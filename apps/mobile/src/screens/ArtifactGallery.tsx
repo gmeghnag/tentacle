@@ -22,6 +22,7 @@ import { ARTIFACT_FEEDS, type ArtifactSnapshot } from "../artifact-feed.ts";
 import {
   CHART_FILTER_LABEL,
   type GalleryItem,
+  deviceOffset,
   galleryItemFor,
   galleryKindCount,
   gallerySummary,
@@ -69,7 +70,7 @@ const LIST_BOX: TileBox = { width: LIST_TILE, height: LIST_TILE };
 const GRID_MARGIN = 14;
 const GRID_LABEL = 18;
 
-/** The `Grafici` chip's test id (the e2e flow and this file's wiring test agree on it). */
+/** The `Charts` chip's test id (the e2e flow and this file's wiring test agree on it). */
 const GRAFICI_CHIP = "artifact-gallery-chip-charts";
 
 /** The device's language, for a chart's numbers and dates (as the transcript row does). */
@@ -133,7 +134,7 @@ export function ArtifactGalleryScreen(props: ArtifactGalleryScreenProps): JSX.El
   const [snapshot, setSnapshot] = useState<ArtifactSnapshot>(() => feed.current());
   const [open, setOpen] = useState<{ meta: ArtifactMeta; versions: number } | null>(null);
   const [seenVersion, setSeenVersion] = useState(0);
-  // The `Grafici` chip (C8): `undefined` = every kind, which is the default — a
+  // The `Charts` chip (C8): `undefined` = every kind, which is the default — a
   // filter that had to be cleared would hide an artifact from someone who never
   // asked for it. The chip is offered only when there IS a chart.
   const [only, setOnly] = useState<ArtifactKind | undefined>(undefined);
@@ -142,7 +143,7 @@ export function ArtifactGalleryScreen(props: ArtifactGalleryScreenProps): JSX.El
   // `galleryView` is pure and its inputs are small: computed per render rather
   // than memoised on a value object that would change identity anyway.
   const now = Date.now();
-  const view = galleryView(snapshot.list, seen, now, "", only);
+  const view = galleryView(snapshot.list, seen, now, "", only, deviceOffset);
   const chartCount = galleryKindCount(snapshot.list, "chart");
   // The tiles' layouts, by sha256: one fetch per version, and only for an
   // artifact `wantsChartThumbnail` says may be drawn (`chart-row.ts`: the kind
@@ -284,7 +285,7 @@ export function ArtifactGalleryScreen(props: ArtifactGalleryScreenProps): JSX.El
         {gallerySummary(view)}
       </Text>
       {chartCount === 0 ? null : (
-        // The `Grafici` chip (C8): it narrows the SAME list (`galleryView`'s
+        // The `Charts` chip (C8): it narrows the SAME list (`galleryView`'s
         // `only`), never a second view, and is offered only when there is a
         // chart — a chip whose only outcome is "no match" is not a control.
         <Pressable
