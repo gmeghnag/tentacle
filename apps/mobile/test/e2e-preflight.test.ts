@@ -206,6 +206,29 @@ describe("parseArgs (--only)", () => {
   });
 });
 
+describe("the prebuilt path (docs/feat/e2e-remote-host.md)", () => {
+  test("prebuilt drops ONLY CocoaPods", () => {
+    const bare: PreflightInput = { platform: "linux", runtimes: [] };
+    const full = preflight(bare, 26).map((item) => item.tool);
+    expect(full).toContain("CocoaPods");
+    expect(preflight(bare, 26, { prebuilt: true }).map((item) => item.tool)).toEqual(
+      full.filter((tool) => tool !== "CocoaPods"),
+    );
+  });
+
+  test("--prebuilt needs --app, unless it only preflights", () => {
+    expect(() => parseArgs(["--prebuilt"])).toThrow("--prebuilt needs --app");
+    expect(parseArgs(["--prebuilt", "--app", "/x.app"])).toEqual({
+      app: "/x.app",
+      prebuilt: true,
+    });
+    expect(parseArgs(["--preflight-only", "--prebuilt"])).toEqual({
+      preflightOnly: true,
+      prebuilt: true,
+    });
+  });
+});
+
 describe("harnessConfigText (the serve's config.jsonc)", () => {
   test("images are ON: the mock model is OpenAI-shaped, whose default is no vision", () => {
     // Without it the daemon refuses every photo (`images_off`) and flow 18's

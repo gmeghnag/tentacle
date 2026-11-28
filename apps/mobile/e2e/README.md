@@ -76,6 +76,51 @@ because `apps/mobile/src` and `packages/*/src` are inputs. `--no-app-cache` (or
 Exit: `0` every counted flow passed · `1` a counted flow failed or timed out ·
 `2` a missing prerequisite, a bad UDID or a tag without its reason · other = build.
 
+### A second Mac too (docs/feat/e2e-remote-host.md)
+
+```sh
+E2E_REMOTE_HOST=user@host E2E_REMOTE_SIM_UDID=<udidR>[,…] \
+  scripts/e2e-gate.sh <local udid>[,…]     # same table, same exit codes
+```
+
+This Mac builds the app and runs the Swift suite, so at least one local udid is
+required. Without a host nothing changes. A flag wins over its env var.
+
+| flag | env | |
+|---|---|---|
+| `--remote-host` | `E2E_REMOTE_HOST` | `user@host`; absent = local only |
+| `--remote-udid` | `E2E_REMOTE_SIM_UDID` | comma list, required with a host |
+| — | `E2E_REMOTE_SSH_KEY` | optional (else ssh config/agent); no spaces |
+| — | `E2E_REMOTE_DIR` | home-relative checkout, default `tentacle-e2e` |
+| — | `E2E_REMOTE_SLOWDOWN` | how much slower a remote sim is, default 1 |
+
+Each run: takes the remote sim lock, pushes the exact local tree (dirty or not;
+your index and branches do not move) into the remote checkout, runs `bun install`
+and a preflight there, builds here, copies the `.app`, splits the flows, and
+fetches each remote shard's screenshots and logs into the run dir. A bad host is
+exit `2` before any build; there is no silent local-only run. A lost connection
+makes that shard's unreported flows RED. `90-perf-stream` (and its group) always
+runs locally. `--hold` is refused with a host.
+
+**One-time host setup.** The Mac needs Xcode, the iOS simulator runtime, Bun,
+Maestro and a JDK (no CocoaPods), key-based ssh with the host key already
+accepted, and, if a non-interactive shell does not find the tools,
+`~/.tentacle-e2e/env.sh` on THAT Mac:
+
+```sh
+eval "$(/opt/homebrew/bin/brew shellenv)"
+export JAVA_HOME=/opt/homebrew/opt/openjdk@17
+export PATH="$HOME/.bun/bin:$JAVA_HOME/bin:$PATH"
+```
+
+The checkout is created and marked (`.git/tentacle-e2e`) on first use; an
+existing directory without the marker is refused, never touched.
+
+**A stale lock.** One gate per host (`~/.tentacle-e2e/sim.lock`). It goes away
+when the gate's ssh session ends. If a network drop left it behind, the next gate
+exits `2`, names the owner and prints the removal command. Check that nothing is
+running there first. A hand run on that Mac does not take the lock.
+
 **Tags** — in the flow's own header (before `---`), each with its reason line:
 
 ```yaml

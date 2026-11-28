@@ -16,6 +16,7 @@
  */
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { cp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { RemoteClient, webSocketChannelFactory } from "@tentacle/client";
 import { PermissionBroker } from "@tentacle/core";
@@ -58,6 +59,7 @@ import {
   preflight,
 } from "./preflight.ts";
 import { type ApnsPayload, type PushSteps, createPushSteps } from "./push-steps.ts";
+import { type RemoteConfig, parseRemote } from "./remote-plan.ts";
 import {
   type AppInput,
   DELETED,
@@ -94,6 +96,8 @@ export function parseArgs(argv: readonly string[]): {
   readonly flowTimeoutS?: number;
   readonly shardOf?: string;
   readonly noAppCache?: true;
+  readonly prebuilt?: true;
+  readonly preflightOnly?: true;
 } {
   // `--shard-of <parentRunDir>`: this process is ONE shard of a parallel run
   // (docs/feat/e2e-parallel-gate.md D5). It never builds (`--app` is required,
@@ -155,7 +159,15 @@ export function parseArgs(argv: readonly string[]): {
     ...(flowTimeoutS === undefined ? {} : { flowTimeoutS }),
     ...(shardOf === undefined ? {} : { shardOf }),
     ...(argv.includes("--no-app-cache") ? { noAppCache: true as const } : {}),
+    // `--prebuilt`: this host will not build, so it needs no CocoaPods.
+    // `--preflight-only`: check the simulators and tools, then exit
+    // (docs/feat/e2e-remote-host.md: the remote host's preflight).
+    ...(argv.includes("--prebuilt") ? { prebuilt: true as const } : {}),
+    ...(argv.includes("--preflight-only") ? { preflightOnly: true as const } : {}),
   };
+  if (withFlows.prebuilt && app === undefined && !withFlows.preflightOnly) {
+    throw new Error("--prebuilt needs --app (there is no build on this path)");
+  }
   // A shard is ONE simulator on a build the parent made: without `--app` it
   // would build too (two xcodebuilds racing the same DerivedData), and a
   // comma-separated `--udid` would make it a parent again.
@@ -228,6 +240,7 @@ export async function simctlDevices(): Promise<string> {
  */
 export async function missingPrerequisites(
   onlys: readonly IosMajor[] = [],
+  options: { readonly prebuilt?: boolean } = {},
 ): Promise<readonly Missing[]> {
   const [xcode, cocoapods, maestro, runtimesJson] = await Promise.all([
     versionOf("xcodebuild", "-version"),
@@ -248,7 +261,7 @@ export async function missingPrerequisites(
     onlys.length === 0 ? [undefined] : [...new Set(onlys)];
   const missing = new Map<string, Missing>();
   for (const only of groups) {
-    for (const item of preflight(input, ...(only === undefined ? [] : [only]))) {
+    for (const item of preflight(input, only, options)) {
       // A tool missing for both devices is one missing tool, named once.
       missing.set(item.tool, item);
     }
@@ -419,6 +432,32 @@ export async function waitForServe(
   await Promise.race([waitForPort(port, timeoutMs), died]);
 }
 
+/** `--preflight-only`: can these simulators run the gate on this host? 0 or 2. */
+async function preflightOnly(
+  udids: readonly string[],
+  only: IosMajor | undefined,
+  prebuilt: boolean,
+): Promise<number> {
+  const devicesJson = await simctlDevices();
+  const majors: IosMajor[] = [];
+  for (const udid of udids) {
+    const choice = deviceChoice(devicesJson, udid, only);
+    if (choice.kind !== "device") {
+      console.error(
+        choice.kind === "unknown" ? choice.message : `e2e:mobile: ${udid} is not a device`,
+      );
+      return 2;
+    }
+    majors.push(choice.major);
+  }
+  const missing = await missingPrerequisites(majors, { prebuilt });
+  if (missing.length > 0) {
+    console.error(missingText(missing));
+    return 2;
+  }
+  return 0;
+}
+
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
   // Checked before any build, so a typo fails in a second, not after one.
@@ -433,11 +472,23 @@ async function main(): Promise<number> {
   }
   const udids = parseUdids(args.udid ?? process.env.E2E_SIM_UDID ?? "");
   const udid = udids.length === 1 ? udids[0] : undefined;
+  if (args.preflightOnly === true) {
+    return preflightOnly(udids, args.only, args.prebuilt === true);
+  }
+  // A second Mac's simulators (docs/feat/e2e-remote-host.md). A bad setting is
+  // a prerequisite failure, never a silent local-only run.
+  let remote: RemoteConfig | undefined;
+  try {
+    remote = parseRemote(process.argv.slice(2), process.env, homedir());
+  } catch (error) {
+    console.error(`e2e:mobile: ${error instanceof Error ? error.message : String(error)}`);
+    return 2;
+  }
   // A parent: several simulators, in ONE run (docs/feat/e2e-parallel-gate.md D1).
   // It does no work itself — it validates the devices, builds once, splits the
   // flows and merges the halves (`parallel.ts`) — so it branches before the
   // single-simulator setup below.
-  if (udids.length > 1) {
+  if (udids.length > 1 || remote !== undefined) {
     if (args.hold === true || process.env.E2E_HOLD === "1") {
       console.error("e2e:mobile: --hold (E2E_HOLD) is a single-simulator form");
       return 2;
@@ -448,6 +499,8 @@ async function main(): Promise<number> {
       only: args.only,
       flowTimeoutS: args.flowTimeoutS,
       noAppCache: args.noAppCache === true,
+      ...(remote === undefined ? {} : { remote }),
+      ...(args.app === undefined ? {} : { app: args.app }),
     });
   }
   const devicesJson = await simctlDevices();
@@ -462,7 +515,9 @@ async function main(): Promise<number> {
     return 2;
   }
   const only: IosMajor | undefined = choice.kind === "device" ? choice.major : choice.only;
-  const missing = await missingPrerequisites(only === undefined ? [] : [only]);
+  const missing = await missingPrerequisites(only === undefined ? [] : [only], {
+    prebuilt: args.prebuilt === true,
+  });
   if (missing.length > 0) {
     console.error(missingText(missing));
     return 2;

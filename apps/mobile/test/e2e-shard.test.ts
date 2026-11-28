@@ -352,6 +352,46 @@ describe("splitShards", () => {
     expect(shards).toHaveLength(3);
     expect(shards.flat()).toEqual(["a"]);
   });
+
+  const local = { remote: false, slowdown: 1 };
+  const remote = (slowdown: number) => ({ remote: true, slowdown });
+
+  test("hosts: all local at slowdown 1 (or an equal remote) is the plain split", () => {
+    const durations = realDurations();
+    const groups = flowGroups(
+      FLOWS.filter((flow) => durations.has(flow) && flow !== "90-perf-stream"),
+      realTextOf,
+    );
+    const plain = splitShards(groups, durations, 2, FLOWS);
+    expect(splitShards(groups, durations, 2, FLOWS, [local, local])).toEqual(plain);
+    expect(splitShards(groups, durations, 2, FLOWS, [local, remote(1)])).toEqual(plain);
+  });
+
+  test("hosts: a remote shard at slowdown 2 gets less, groups still whole", () => {
+    const flows = ["a", "b", "c", "d", "e", "f"];
+    const groups = [["a"], ["b"], ["c"], ["d", "e"], ["f"]];
+    const durations = new Map(flows.map((flow) => [flow, 10]));
+    const shards = splitShards(groups, durations, 2, flows, [local, remote(2)]);
+    expect(shards[1]?.length).toBe(2);
+    expect(shards[0]?.length).toBe(4);
+    expect(shards.flat().sort()).toEqual(flows);
+    for (const group of groups) {
+      expect(shards.filter((shard) => group.some((flow) => shard.includes(flow)))).toHaveLength(1);
+    }
+  });
+
+  test("hosts: the perf flow's whole group stays local, however loaded", () => {
+    const order = ["a", "b", "90-perf-stream", "z"];
+    const durations = new Map([
+      ["a", 500],
+      ["b", 1],
+      ["90-perf-stream", 100],
+      ["z", 100],
+    ]);
+    const groups = [["a"], ["b", "90-perf-stream"], ["z"]];
+    const shards = splitShards(groups, durations, 2, order, [local, remote(1)]);
+    expect(shards.map((shard) => [...shard])).toEqual([["a", "b", "90-perf-stream"], ["z"]]);
+  });
 });
 
 describe("mergeShardResults", () => {

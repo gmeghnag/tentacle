@@ -13,6 +13,7 @@
 import { createHash } from "node:crypto";
 
 import type { FlowResult, GateTag, Verdict } from "./gate.ts";
+import { PERF_FLOW } from "./perf-budget.ts";
 
 /**
  * Where each seeded id a flow is given comes from (`run.ts` `spawnFlow`'s `-e`
@@ -256,6 +257,13 @@ export function splitShards(
   durations: ReadonlyMap<string, number>,
   n: number,
   order: readonly string[],
+  /**
+   * One per shard, when some are on another host (docs/feat/e2e-remote-host.md):
+   * a group then goes where `(load + cost) × slowdown` is smallest, and the
+   * perf flow's group only to a local shard (its budget is a timing measured on
+   * the build Mac).
+   */
+  hosts?: readonly { readonly remote: boolean; readonly slowdown: number }[],
 ): readonly (readonly string[])[] {
   const unknown = medianOf([...durations.values()]);
   const index = new Map(order.map((flow, at) => [flow, at]));
@@ -269,7 +277,15 @@ export function splitShards(
   const shards: string[][] = Array.from({ length: Math.max(n, 1) }, () => []);
   const loads = shards.map(() => 0);
   for (const { group, cost } of queue) {
-    const lightest = loads.indexOf(Math.min(...loads));
+    const localOnly = group.includes(PERF_FLOW);
+    const scores = loads.map((load, shard) => {
+      const host = hosts?.[shard];
+      if (host === undefined) {
+        return load;
+      }
+      return localOnly && host.remote ? Number.POSITIVE_INFINITY : (load + cost) * host.slowdown;
+    });
+    const lightest = scores.indexOf(Math.min(...scores));
     const shard = shards[lightest];
     if (shard === undefined) {
       continue;
