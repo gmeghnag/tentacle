@@ -133,7 +133,7 @@ The session must also end when the run ends while stdin is still open (the test 
 | remote child exits 2 or other | wins the exit code (`parallelExitCode`) |
 | connection lost mid-run / host asleep | ssh keepalive ends it in about 60 s → code 1, flows red |
 | local Ctrl+C or killed parent | run ssh closes → remote watcher sends TERM; holder stdin closes → lock released |
-| network drop the remote sshd does not notice | remote run finishes under its flow timeouts; the lock may stay → next gate refuses and says how to remove it |
+| network drop the remote sshd does not notice | the remote run may continue under its flow timeouts, and its dir is kept. The parent releases the lock; if that does not reach the remote holder, the lock stays and the next gate refuses and says how to remove it. If it does, the next gate may start beside that run (see Notes) |
 | holder dies mid-run | warning printed; the run continues (the lock protects only against a second gate) |
 | fetch fails | shard red, remote dir kept and named |
 | remote shard gets no flows | not spawned (existing filter, `parallel.ts:186`) |
@@ -184,7 +184,8 @@ Details delegated by the owner; the recommended option is taken. No AGENTS §7 t
 - A child's own `summary.txt`/logs keep remote paths; only the merged summary is rebased.
 - Duration history mixes hosts (newest run wins), so with a slowdown the estimates drift somewhat. It affects balance only, never the verdict.
 - A hand run directly on the remote host does not take the gate's lock.
-- A TERM between flow attempts can orphan children, as locally (the signal reap is per attempt, `run.ts` `installSignalReap`); check for it in validation step 6.
+- On the remote, the wrapper ends what is left in the run's process group (including `serve` between flow attempts); a flow attempt has its own group and relies on `run.ts` `installSignalReap`. Check both in validation step 6.
+- The lock is released after ssh 255 too (Design step 8), possibly while the remote run is still alive, so a second gate could run beside it. Keeping the lock then would be a design change.
 - Follow-up (orchestrator): launchers export the `E2E_REMOTE_*` env to adopt the remote host; TODO.md tick at merge.
 
 ## Execution
@@ -260,6 +261,22 @@ killed   ended: 2 not normal: 1 fail
 No test covers `parallel.ts` passing the raw code (not `remoteChildCode`'s result, which turns 255 into 1 and would delete the dir).
 
 **3, live validation — NOT done.** The local sim lock was free; I took it, tried the Validation 4 command once (local `0FA4B51F`, remote `122F620A`), the harness required approval, and I released the lock. No other way was tried. Steps 4–7 stay **unverified**, as do the `remote.ts` effects other than the snapshot and `fetchShard` (tested with fake `ssh`/`rsync`). Someone who can approve it must run steps 4–6, including an interrupt between attempts.
+
+### Fix round 2
+
+*— claude-sonnet-5-5, 2026-11-28*
+
+**3, live validation — still NOT done.** I took the local sim lock and tried the Validation 4 command in the foreground. The first form (quoted `~/` key path) was stopped by a tilde-expansion check. With the absolute key path, the harness required approval. Neither started, and I tried no wrapper or other way round. I released the lock. Steps 4–7 stay **unverified**.
+
+To run it, from this worktree:
+
+`E2E_REMOTE_HOST=gmeghnag@192.168.1.7 E2E_REMOTE_SSH_KEY=/Users/gmeghnag/Documents/keys/mac-m2-key E2E_REMOTE_SIM_UDID=122F620A-C74D-4F5D-A2D3-B0F6ABC5A2BC scripts/e2e-gate.sh 0FA4B51F-A0E3-421B-BE66-CE29EF45213D --only 01-shell,20-lock-immediately`
+
+Take the local sim lock first. Then run steps 5–7, with interrupts both mid-flow and between attempts.
+
+**2, residual (not blocking):** corrected the network-drop row of the failure table and recorded the lock release in Notes. Also updated the orphan note, which round 1 had made out of date.
+
+Docs only: no code or test change, so no new red/green or mutation run. `bun test apps/mobile/test/e2e-`: 316 pass / 0 fail (16 files). The full gate was not run (the orchestrator's).
 
 ## Review
 
