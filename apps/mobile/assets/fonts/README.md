@@ -1,4 +1,4 @@
-# Figtree (bundled for the Settings → Beta "Tema Figtree (prova)" try-out)
+# Figtree (bundled for the Settings → Beta "Figtree font" try-out)
 
 Figtree by The Figtree Project Authors (Erik Kennedy),
 <https://github.com/erikdkennedy/figtree>, licensed under the **SIL Open Font

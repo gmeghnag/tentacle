@@ -7,7 +7,7 @@
     "ios": {
       "bundleIdentifier": "so.tentacle.app",
       "appleTeamId": "8L24B2DUU2",
-      "supportsTablet": true,
+      "supportsTablet": false,
       "entitlements": {
         "keychain-access-groups": [
           "$(AppIdentifierPrefix)so.tentacle.app",

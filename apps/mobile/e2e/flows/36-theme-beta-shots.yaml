@@ -1,7 +1,7 @@
 appId: so.tentacle.app
 ---
 # 36 (docs/feat/mobile-theme-beta.md): the Figtree try-out theme, Settings → Beta →
-# "Tema Figtree (prova)". The owner's evidence set, each screen in light AND dark
+# "Figtree font". The owner's evidence set, each screen in light AND dark
 # (`_shot`): Computers, Settings → Beta, a chat with markdown + tool rows, the
 # Artifacts gallery — first with the switch ON (turned on live, no restart),
 # then after a RELAUNCH (the switch must still be on: remembered) turned OFF

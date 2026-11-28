@@ -27,6 +27,7 @@ const appJson = JSON.parse(readFileSync(new URL("../app.json", import.meta.url),
     ios: {
       bundleIdentifier: string;
       appleTeamId?: string;
+      supportsTablet?: boolean;
       entitlements: Record<string, unknown>;
     };
     plugins: unknown[];
@@ -289,5 +290,12 @@ describe("the Live Activity target compiles the PushCore sources too", () => {
     expect(src).toContain("#if canImport(PushCore)");
     // The import must sit INSIDE the guard: `canImport` elsewhere proves nothing.
     expect(/#if canImport\(PushCore\)\s*\nimport PushCore\s*\n#endif/.test(src)).toBe(true);
+  });
+});
+
+/** docs/fix/store-build-iphone-label.md: the launch build is iPhone-only (owner, 28/11). */
+describe("the store build declares iPhone only", () => {
+  test("supportsTablet is false: no iPad layout has been QA'd for Beta App Review", () => {
+    expect(appJson.expo.ios.supportsTablet).toBe(false);
   });
 });

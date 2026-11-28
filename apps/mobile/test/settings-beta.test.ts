@@ -81,10 +81,10 @@ describe("App hands Settings the stored record and its writer", () => {
 });
 
 /** docs/feat/mobile-theme-beta.md: the Figtree try-out switch, wired end to end. */
-describe("Beta → Tema Figtree (prova)", () => {
-  test("a third switch, named as the owner asked, rendering the stored value", () => {
-    expect(settings).toContain('title="Tema Figtree (prova)"');
-    expect(settings).toContain('accessibilityLabel="Tema Figtree (prova)"');
+describe("Beta → Figtree font", () => {
+  test("a third switch, named as the owner asked (English since 28/11), rendering the stored value", () => {
+    expect(settings).toContain('title="Figtree font"');
+    expect(settings).toContain('accessibilityLabel="Figtree font"');
     expect(settings).not.toContain("Lato");
     expect(settings).toContain('testID="beta-theme-figtree"');
     expect(settings).toContain("value={themeBeta.figtree}");
