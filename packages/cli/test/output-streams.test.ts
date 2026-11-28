@@ -80,7 +80,12 @@ beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "tentacle-streams-"));
   server = Bun.serve({
     port: 0,
-    fetch() {
+    fetch(req) {
+      // Only chat requests take a turn: the provider's server-window probe
+      // (GET /props, /models, /api/ps) must not shift the turn parity.
+      if (req.method !== "POST") {
+        return new Response("not found", { status: 404 });
+      }
       calls += 1;
       return new Response(calls % 2 === 1 ? TOOL_TURN : ANSWER_TURN, {
         headers: { "content-type": "text/event-stream" },
