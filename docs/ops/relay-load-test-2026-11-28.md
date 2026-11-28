@@ -44,3 +44,29 @@ Per-component cost:
   - a podman `--memory` limit, plus a GOMEMLIMIT so Go gives memory back;
   - or a bigger box.
 - Past ~1,000 active users, move to 2–4 vCPU / 4–8 GB. The relay keeps no shared state, so it can also be split across instances.
+
+## Caddy fix applied and verified (same day, ~19:45–20:00)
+
+*— claude-opus-5-5, 2026-11-28 (owner OK)*
+
+Cause, per docs/eval/caddy-memory.md: there is no Caddy leak. Go releases the memory, but THP=[always] on this host keeps it resident, and each proxied WebSocket also holds two 32 KiB copy buffers.
+
+Change applied:
+- the Caddy container was recreated with `-e GODEBUG=disablethp=1 -e GOMEMLIMIT=700MiB --memory=900m --memory-swap=900m` (still `--restart=always`);
+- `stream_buffer_size 4KiB` was added to the relay `reverse_proxy` block (`caddy validate` OK).
+
+Verification: the same ramp from 167.233.87.210 up to 1,000 daemons / 2,000 phones (≈5,000 TLS connections):
+
+| | before | after |
+|---|---|---|
+| Caddy at the peak | 861 MB at ~4,700 conns | **602 MB at ~5,000 conns** |
+| Caddy after close | 862 MB, flat | **78 MB within ~2 min** |
+| errors / refusals | 0 | 0 |
+
+Cleanup:
+- the temporary relay drop-in was removed (`apns.conf` kept, push on) and the owner's daemon re-registered;
+- the generator was deleted from 167.233.87.210 (condo-saas healthy throughout);
+- the stopped old container was removed (the config backups `.bak-2811` are kept);
+- all four sites return 200; 1,047 MB available.
+
+New capacity, at about 0.12 MB per connection under the 900 MB cap: roughly 6,000–7,000 idle connections before Caddy's cap. Streaming is still CPU-bound at ~350–400 sessions.
