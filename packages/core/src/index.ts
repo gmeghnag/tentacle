@@ -28,6 +28,7 @@ export * from "./path-locks.ts";
 export * from "./tool.ts";
 export * from "./permission.ts";
 export * from "./context.ts";
+export * from "./context-budget.ts";
 export * from "./token-counter.ts";
 export * from "./tool-labels.ts";
 export * from "./shell-intent.ts";
