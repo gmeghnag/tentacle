@@ -388,4 +388,71 @@ Gate: `bun run check` green vs the clean lint baseline.
 
 ## Review
 
-*(empty — mandatory fresh-context review: red-team D2/D4/D5, the steering invariant, the pod path)*
+*— claude-opus-5-5, 2026-11-28* (fresh context; same model as the planner, different from the executor (deepseek))
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM, which needs an owner decision or a fix)
+
+**Findings**
+
+1. **MEDIUM — the default 128k window becomes a hard limit for cloud models with bigger windows.**
+   `model.contextWindow` falls back to `DEFAULT_CONTEXT_WINDOW = 128000`
+   (`packages/config/src/defaults.ts:67`, `resolve.ts:659`) whatever the
+   provider is. Before this slice that number only drove the meter and pruning,
+   which are soft. Now `wiring.ts:1096-1102` always turns `contextBudget` on, so
+   the same number caps every request. On Anthropic `maxOutputTokens` is always
+   set (`anthropic-provider.ts:134-136`), so the clamp always applies.
+   (a) `agent.ts:1885-1916`: a long reply gets a smaller `max_tokens`, hits it,
+   and the turn fails with a false "context window is full".
+   (b) `agent.ts:1750-1760`: once the prompt passes about 121k, every request is
+   refused before it is sent.
+   Both happen on a 200k Claude model (or a 1M GPT model) that has 75k+
+   tokens free. The ladder (s3/s4) has not landed yet, so the user's only
+   way out is `/compact` or `/clear`.
+   Repro (`.tentacle/tmp/context-exhaustion-s2/default-window.ts`, cap 64000,
+   config 128000, the 100k prompt measured): `write the big file → ContextFullError
+   max_tokens 25426 | the context window is full (125.4k of 128k tokens)…`.
+   On `main` the same request is sent with `max_tokens 64000`.
+   The Failure modes list does not cover this case, and the changelog does not
+   mention it. Q3 ("config wins") assumes the config is set on purpose. A
+   default the user never chose is a different case.
+   Fix options for the owner:
+   - turn the hard gate and clamp on only when the window is set explicitly or
+     reported by the server; or
+   - give each provider a real default window; or
+   - accept the behaviour, and say so in the doc and the changelog.
+
+**Gate:** I did not run the full `bun run test`; the scope I was given was the
+touched files. The 14 touched test files: 150 pass, 0 fail.
+`bun run lint` is clean. `bun run typecheck` is clean.
+
+**Mutation (all reverted; `git status` clean afterwards):**
+
+| Mutation | Tests that failed |
+|---|---|
+| `length`→context-full branch off | repro, cut-tool-call, e2e fill |
+| clamp dropped | clamp ×2, pre-flight sent, effective window ×2, e2e |
+| `session-host` drops `window` | pre-open daemon test |
+| refusal mapping off | refused, e2e 400 |
+| exact re-count skipped | pre-flight 90k |
+
+None of the new tests is vacuous.
+
+**Premises checked: TRUE**
+- An Anthropic 400 is not retried (`retry.ts:123`).
+- The OpenAI provider uses `req.maxTokens ?? default` (`openai-provider.ts:674`).
+- No `budget_tokens` sits next to `max_tokens` on Anthropic, so the clamp
+  cannot undercut a thinking budget.
+
+**Attacks tried**
+- **Steering:** the round's only real await comes before the drain.
+  `planRequest` waits on a real I/O call only on the `full` path. The
+  step-limit path still drains after its try, with no await. Holds.
+- **Step-limit preflight:** it is swallowed and the turn ends `max_iterations`,
+  as the plan says. Holds.
+- **Pod path:** no cap, no probe. Pre-flight still runs on the config window,
+  and no key leaves the laptop. Holds.
+- **`/model` switch:** the forwarding getters follow the current target. Holds.
+- **Default window:** finding 1.
+
+**Executor:** followed the plan closely. Moving the e2e test from `providers` to
+`cli` is harmless. The tests are well aimed.
