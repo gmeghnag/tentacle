@@ -160,7 +160,7 @@ describe("classifyStop — length", () => {
     [100000, 0, 0, "context_full", "zeros mean unknown"],
   ] as const)(
     "plan %i, usage %i/%i → %s (%s)",
-    (budgetPrompt, promptTokens, completionTokens, expected) => {
+    (budgetPrompt, promptTokens, completionTokens, expected, _label) => {
       expect(
         classifyStop({
           stopReason: "length",
@@ -175,7 +175,7 @@ describe("classifyStop — length", () => {
   test.each([
     [100000, "context_full", "counted prompt fallback (clamped)"],
     [20000, "output_limit", "unclamped fallback"],
-  ] as const)("plan %i with no usage → %s (%s)", (budgetPrompt, expected) => {
+  ] as const)("plan %i with no usage → %s (%s)", (budgetPrompt, expected, _label) => {
     expect(
       classifyStop({ stopReason: "length", budget: plan(budgetPrompt, CAP), produced: true }),
     ).toBe(expected as StopClass);
@@ -190,16 +190,19 @@ describe("classifyStop — length", () => {
   test.each([
     [20000, 500, "output_limit", "short of the room"],
     [20000, 92700, "context_full", "room filled"],
-  ] as const)("cap unset, prompt %i, completion %i → %s (%s)", (prompt, completion, expected) => {
-    expect(
-      classifyStop({
-        stopReason: "length",
-        usage: usage(prompt, completion),
-        budget: plan(prompt),
-        produced: true,
-      }),
-    ).toBe(expected as StopClass);
-  });
+  ] as const)(
+    "cap unset, prompt %i, completion %i → %s (%s)",
+    (prompt, completion, expected, _label) => {
+      expect(
+        classifyStop({
+          stopReason: "length",
+          usage: usage(prompt, completion),
+          budget: plan(prompt),
+          produced: true,
+        }),
+      ).toBe(expected as StopClass);
+    },
+  );
 
   test("an empty answer on a length stop is still classified", () => {
     expect(
