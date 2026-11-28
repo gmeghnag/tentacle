@@ -325,6 +325,96 @@ from a script in `.tentacle/tmp/context-window-engines/` with the real
 
 ## Execution
 
+*— claude (Claude Code 2.1.332; harness `AI_AGENT=claude-code_2-1-332_agent`, model id not
+exposed to me), 2026-11-28*
+
+**Load-bearing check, re-run first (holds).** `rg "ContextFullError\b" -g '!*.md'` →
+constructors/reads are only `core/src/truncation.ts:172`, agent `agent.ts:1763,1854,1915,2177`,
+and tests reading `.stage`/`.message` only (`cli/test/context-window-e2e.test.ts:117-126`,
+`agent/test/context-full.test.ts` throughout). Nothing reads `.used`/`.window` off the error,
+and the error never leaves the turn as data (no client/daemon/tui reference). So widening both
+fields to `number | undefined` changes no consumer — the assumption still stands.
+
+**Repro re-run after the fix** (`bun .tentacle/tmp/context-window-engines/repro.ts`, the doc's
+own script; before-values in Context):
+
+```
+ollama probe: { w: 32768, calls: [ "/props", "/v1/models", "/api/ps" ] }
+strata probe: { w: 65536, calls: [ "/props", "/v1/models" ] }
+isContextRefusal strata_chat true
+isContextRefusal sglang true
+isContextRefusal trt_no_code true
+isContextRefusal llamacpp true
+describeContextFull(refused, unknown window): the server refused the prompt as larger than its
+context window: request exceeds the context window — not asking the model to continue. …
+```
+
+**As built, in dependency order** (red before green on every slice):
+
+1. **Core wording — `core/src/truncation.ts:143-175`** (D3). `describeContextFull` takes
+   `used: number | undefined, window: number | undefined` (`:145-146`) and builds `fill` only when
+   the window is known; `ContextFullError` (`:177-190`) widens both fields, positional order
+   unchanged. A known window keeps the previous text byte-for-byte
+   (`refused (~113.9k of 115k tokens)`); with none, `refused` prints the server's words and no
+   size, `length`/`preflight` render `the context window is full` with no numbers.
+2. **Core phrases — `core/src/context-budget.ts:193-202`** (D2). `"maximum context length"`
+   (SGLang, TensorRT-LLM, OpenAI's classic wording) and `"exceeds the context window"` (Strata)
+   appended, one source comment each. The existing guard test (a phrase only in a non-diagnostic
+   JSON field → not a refusal) still passes unchanged, and the same shape was not weakened.
+3. **`core/src/model.ts:333-341`** — the `serverContextWindow?()` doc comment names
+   Strata/`meta.n_ctx`, Ollama `/api/ps`, and the bounded re-probe (comment only).
+4. **Provider probe — `providers/src/openai-provider.ts`** (D1):
+   `SERVER_WINDOW_REPROBES = 3` (`:52`), `ServerWindowProbe {window, retry}` + `PROBE_MISS`
+   (`:55-61`), fields `serverWindow`/`serverWindowRetry`/`streamedSinceRetry`/`reprobes`
+   (`:231-237`), `serverContextWindow()` re-probes only when the memo was a retryable miss AND a
+   request was sent since AND `reprobes < 3`, else returns the memo (`:262-276`),
+   `boundedServerWindow` records `retry` on resolve (`:278-297`), `probeServerWindow` adds the
+   `/api/ps` step and Strata's `meta.n_ctx` (`:299-379`), and `stream()` sets
+   `streamedSinceRetry = true` at its top (`:471-473`). `/api/show` is never asked.
+5. **Agent — `agent/src/agent.ts:1849-1858`** (D4). The `budget !== undefined` guard is gone
+   (the throw is at `:1853`);
+   `new ContextFullError("refused", budget?.promptTokens, budget?.window, …)`.
+6. **Tests**: `core/test/context-budget.test.ts` (3 refusal bodies + the two number-free rendering
+   tests), `providers/test/server-window.test.ts` (P1, P1b, P2, P3, P4, P4b, P4c, P5, P5b; the
+   existing "two calls → ONE probe" now expects 3 calls), `agent/test/context-full.test.ts`
+   (refusal with no known window, unrelated-400 guard, refusal with no `contextBudget` at all).
+7. **Changelog**: `changelog.d/context-window-engines.fixed.md` (the header's bullet). No
+   `protocol.d/` note: no schema change, `packages/protocol/schema/protocol.json` untouched.
+
+**Drift from the Implementation (three, all inside the Design):**
+
+- `serverContextWindow()` memoises the `{window, retry}` probe, not the number, and derives the
+  number in a `.then` — OD2 needs the memo's `retry` flag synchronously, and a promise cannot be
+  inspected. The `??=` sharing of one in-flight probe is unchanged.
+- A `/v1/models` row that MATCHES the model but carries no window now falls THROUGH to `/api/ps`
+  instead of returning `undefined` (the old code returned on the first matching row). This is what
+  P1 needs: Ollama's row is `{id, object, created, owned_by}` and only `/api/ps` knows the window.
+- Extra tests beyond the plan's list: P1b (`/api/ps` at the server root, so a `/v1`-stripping
+  regression is caught), P4c (a matching `ps` row without `context_length` is memoised, not
+  re-probed), and both `length`/`preflight` number-free renderings.
+
+**Non-vacuity by mutation (each applied, run, reverted):**
+
+| Mutation | File | Result |
+| --- | --- | --- |
+| restore `budget !== undefined &&` | `agent.ts` | 2 fail (`context-full.test.ts`: no-window refusal, no-budget refusal) |
+| drop the `/api/ps` step | `openai-provider.ts` | 8 fail (`server-window.test.ts`) |
+| memoise the retryable miss (`return PROBE_MISS`) | `openai-provider.ts` | 2 fail (P4, P4b) |
+| read `meta.n_ctx_train` | `openai-provider.ts` | 1 fail (P5) |
+| drop the two new phrases | `context-budget.ts` | 3 fail (`context-budget.test.ts`) |
+
+**Tests run** (foreground, per file): `packages/core/test/context-budget.test.ts` 84 pass,
+`packages/providers/test/server-window.test.ts` 20 pass, `packages/agent/test/context-full.test.ts`
+26 pass, plus the neighbouring suites that touch the same seams —
+`cli/test/context-window-e2e.test.ts`, `providers/test/reasoning-echo-openai.test.ts`,
+`daemon/test/session-context-window.test.ts`, `cli/test/model-switch-window.test.ts` — all green.
+`bunx biome check` clean on the 8 touched files.
+
+**Unverified here (left to the orchestrator):** the live Ollama checks L1–L4 (no Ollama was
+driven from this branch; the probe paths are covered by the fake-fetch tests in the live shapes),
+and the Review's two wording checks (vLLM's current refusal text, SGLang's
+`get_input_length_error` body). The gate (`bun run check`) is run by the orchestrator, not here.
+
 ## Review
 
 Checks the Review must state explicitly: vLLM's current refusal wording (still

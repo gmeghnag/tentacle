@@ -194,6 +194,11 @@ const CONTEXT_PHRASES = [
   "exceeds the available context size",
   "context_length_exceeded",
   "prompt is too long",
+  // SGLang `get_input_length_error` and TensorRT-LLM (which may set no code on
+  // its chat path), plus OpenAI's classic wording (docs/fix/context-window-engines.md D2).
+  "maximum context length",
+  // Strata `/v1/chat/completions`: `{type, message}`, no code (same doc).
+  "exceeds the context window",
 ] as const;
 
 /**

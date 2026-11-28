@@ -1846,15 +1846,15 @@ export class Agent {
           messages.push({ role: "assistant", content: text, ...thinking.fact() });
         }
         // The server refused the prompt as too large for its window
-        // (docs/feat/context-exhaustion-s2.md D4): say so, in its own words.
-        if (
-          budget !== undefined &&
-          classifyStop({ error, produced: false }) === "server_refused_context"
-        ) {
+        // (docs/feat/context-exhaustion-s2.md D4): say so, in its own words —
+        // with no known window too, where the message carries no size at all
+        // rather than the default the user never chose
+        // (docs/fix/context-window-engines.md D4).
+        if (classifyStop({ error, produced: false }) === "server_refused_context") {
           throw new ContextFullError(
             "refused",
-            budget.promptTokens,
-            budget.window,
+            budget?.promptTokens,
+            budget?.window,
             error instanceof Error ? error.message : String(error),
           );
         }

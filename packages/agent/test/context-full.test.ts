@@ -415,6 +415,45 @@ describe("a default window the user never chose (review round 1, M1)", () => {
     expect(model.requests[0]?.maxTokens ?? CAP).toBeLessThan(32_000 - 640);
   });
 
+  test("a refusal maps with no known window: the server's words, and no invented size", async () => {
+    const model = scripted([
+      new FakeRequestError(
+        400,
+        '{"error":{"code":"context_length_exceeded","message":"the prompt does not fit","type":"invalid_request_error"}}',
+      ),
+    ]);
+    const { error } = await drive(agentWith(model, implicit), [{ role: "user", content: "hi" }]);
+    expect(error instanceof ContextFullError ? error.stage : undefined).toBe("refused");
+    expect(error instanceof ContextFullError ? error.window : 1).toBeUndefined();
+    const message = error instanceof ContextFullError ? error.message : "";
+    expect(message).toContain("does not fit");
+    expect(message).not.toContain("128");
+    expect(message).not.toContain("k tokens");
+  });
+
+  test("guard: an unrelated 400 stays the original error", async () => {
+    const original = new FakeRequestError(400, '{"error":{"message":"bad tool schema"}}');
+    const { error } = await drive(agentWith(scripted([original]), implicit), [
+      { role: "user", content: "hi" },
+    ]);
+    expect(error).toBe(original);
+  });
+
+  test("a refusal maps even with NO contextBudget configured at all", async () => {
+    const model = scripted([
+      new FakeRequestError(
+        400,
+        '{"error":{"message":"request exceeds the context window (32768)"}}',
+      ),
+    ]);
+    const agent = new Agent({ model, tools: new ToolRegistry(), env: noopEnv });
+    const { error } = await drive(agent, [{ role: "user", content: "hi" }]);
+    expect(error instanceof ContextFullError ? error.stage : undefined).toBe("refused");
+    expect(error instanceof ContextFullError ? error.message : "").toContain(
+      "exceeds the context window",
+    );
+  });
+
   test("the server reports a LARGER window → the server's window is used, not the default (review round 2)", async () => {
     const extras = { maxOutputTokens: CAP, serverContextWindow: async () => 262_144 };
     const model = scripted([anchoredRound(125_000), anchoredRound(0)], extras);

@@ -16,6 +16,7 @@ import {
   planContextBudget,
 } from "../src/index.ts";
 import type { ModelStopReason, Usage } from "../src/model.ts";
+import { describeContextFull } from "../src/truncation.ts";
 
 const WINDOW = 115000;
 const CAP = 32768;
@@ -288,6 +289,48 @@ describe("isContextRefusal", () => {
       serverError("the request exceeds the available context size"),
     ],
     ["in-band server error by code", serverError("bad request", "context_length_exceeded")],
+    // Strata `/v1/chat/completions` 400: `{type, message}`, no code
+    // (docs/fix/context-window-engines.md D2; engine-src/strata_overflow.py:84-85).
+    [
+      "Strata exceeds the context window",
+      requestError(
+        400,
+        JSON.stringify({
+          error: {
+            type: "invalid_request_error",
+            message:
+              "request exceeds the context window (32768): prompt (40000 tokens) does not fit; requests are never truncated",
+          },
+        }),
+      ),
+    ],
+    // SGLang `get_input_length_error` (engine-src/sgl-tm.py:1587).
+    [
+      "SGLang maximum context length",
+      requestError(
+        400,
+        JSON.stringify({
+          object: "error",
+          message: "Requested token count exceeds the model's maximum context length.",
+          type: "BadRequestError",
+          code: 400,
+        }),
+      ),
+    ],
+    // TensorRT-LLM, whose chat path may set no code (engine-src/trt-utils.py:152-154).
+    [
+      "TensorRT-LLM maximum context length, no code",
+      requestError(
+        400,
+        JSON.stringify({
+          object: "error",
+          message:
+            "This model's maximum context length is 4096 tokens. However, your messages resulted in 5000 tokens. Please reduce the length of the messages.",
+          type: "BadRequestError",
+          code: 400,
+        }),
+      ),
+    ],
   ] as const)("%s is a refusal", (_label, error) => {
     expect(isContextRefusal(error)).toBe(true);
   });
@@ -309,6 +352,26 @@ describe("isContextRefusal", () => {
     ["undefined", undefined],
   ] as const)("%s is not", (_label, error) => {
     expect(isContextRefusal(error)).toBe(false);
+  });
+});
+
+describe("describeContextFull with no known window", () => {
+  test("refused: the server's words, and no size we did not measure", () => {
+    const line = describeContextFull("refused", undefined, undefined, "request exceeds it");
+    expect(line).toContain("request exceeds it");
+    expect(line).toContain("refused the prompt");
+    expect(line).not.toContain("k tokens");
+    expect(line).not.toContain("~");
+    expect(line).not.toContain("128");
+  });
+
+  test("length/preflight without a window never print 0/NaN", () => {
+    for (const stage of ["length", "preflight"] as const) {
+      const line = describeContextFull(stage, undefined, undefined);
+      expect(line).toContain("the context window is full");
+      expect(line).not.toContain("0 of");
+      expect(line).not.toContain("NaN");
+    }
   });
 });
 

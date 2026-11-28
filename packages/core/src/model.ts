@@ -332,8 +332,11 @@ export interface ModelProvider {
   readonly maxOutputTokens?: number | undefined;
   /**
    * The context window the SERVER reports (llama.cpp `/props` `n_ctx`, vLLM
-   * `max_model_len`), probed at most once per provider instance. `undefined`:
-   * unknown. Never rejects (docs/feat/context-exhaustion-s2.md D3).
+   * `max_model_len`, Strata `meta.n_ctx`, Ollama `/api/ps` `context_length`),
+   * probed at most once per provider instance — plus, on a provider that says
+   * the model is not loaded yet, a bounded few re-probes after a request.
+   * `undefined`: unknown. Never rejects (docs/feat/context-exhaustion-s2.md D3,
+   * docs/fix/context-window-engines.md D1).
    */
   serverContextWindow?(): Promise<number | undefined>;
 }
