@@ -71,7 +71,12 @@
           "enableBackgroundRemoteNotifications": false
         }
       ],
-      "@bacons/apple-targets"
+      [
+        "@bacons/apple-targets",
+        {
+          "match": "notification-service"
+        }
+      ]
     ],
     "icon": "./assets/icon.png",
     "android": {
