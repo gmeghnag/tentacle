@@ -386,6 +386,39 @@ Gate: `bun run check` green vs the clean lint baseline.
 
 **Not run (left to the orchestrator's gate):** the full suite, the whole-repo `tsc`, and the whole-repo lint. Per-package `tsc -p` does not resolve the workspace paths here, so the type correctness of the new code is unverified until the gate's `bun run typecheck` runs.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-11-28*
+
+**M1 (the default 128k window becomes a hard limit) — FIXED.** The first fix option was taken: the hard gate and the clamp apply only when the window was set explicitly or the server reports one.
+- `agent.ts` `AgentConfig.contextBudget` gains `implicitWindow?`: the built-in default the user never chose. `planRequest` returns `undefined` (no clamp, no pre-flight refusal, no `length`/refusal mapping: the `main` request shape) when no positive server window is known and `window === implicitWindow`.
+- `wiring.ts`: `implicitWindow: config.contextWindow` is set unless `sources.contextWindow` is `env` or `file`.
+- `subagent.ts`: the child's budget is `{ ...deps.contextBudget, window }`, so `implicitWindow` is carried.
+- How a window counts as explicit: a `models` entry or a frontmatter window that differs from the default is hard, because only a user can set a different value. Anything that resolves to the default stays soft.
+- `changelog.d/context-exhaustion-s2.fixed.md` now states the rule.
+
+**Red before green:** the new `context-full` › "a default window the user never chose" tests failed 3 of 5 on the round-0 code. The failures were on the property itself: max_tokens 12690 sent, a pre-flight `ContextFullError`, and a `ContextFullError` instead of the re-ask. All are green after the fix.
+
+New tests:
+- `context-full`: 6 tests, covering the clamp, the pre-flight, the `length` stop, the server-window case, the sub-agent soft/hard case, and a non-default window.
+- `wiring.test.ts` › "context budget: default vs explicit window": 2 tests on the real `buildAgent` (main and sub-agent).
+
+**Mutations (each one turned the pinning test red; all restored):**
+| Mutation | Failing test |
+|---|---|
+| `wiring.ts` never sets `implicitWindow` | `wiring` › default: no request is clamped |
+| `agent.ts` ignores the server window in the soft check | `context-full` › the server reports a window → hard again |
+| `subagent.ts` child budget back to `{ window }` | `context-full` › sub-agent inheriting the default stays soft |
+| soft check absent (the round-0 code) | the 3 red tests above |
+
+**Tests run:**
+- `context-full`, `wiring`, `context-window-e2e`, `context-awareness-loop`, `session-context-window`, `model-switch-window`: 90 pass, 0 fail.
+- `biome check` on the 5 changed source and test files: clean.
+
+**Debt (deliberate):**
+- A pod gets the laptop's window as `carried`, which does not record whether the laptop's value was explicit. A pod also has no server probe. So a pod's budget stays soft (the `main` behaviour) unless the pod's own env or file sets the window.
+- A window set explicitly to exactly 128000 on a `models` entry, while the main window is left on the default, is also soft. This errs on the safe side.
+
 ## Review
 
 *— claude-opus-5-5, 2026-11-28* (fresh context; same model as the planner, different from the executor (deepseek))

@@ -602,7 +602,10 @@ export function createSubagentRunner(deps: SubagentDeps): {
         ? { ...deps.contextPrune, window }
         : deps.contextPrune;
     const contextBudget =
-      deps.contextBudget && window !== undefined ? { window } : deps.contextBudget;
+      // `implicitWindow` carried: a child left on the default is soft too (review round 1, M1).
+      deps.contextBudget && window !== undefined
+        ? { ...deps.contextBudget, window }
+        : deps.contextBudget;
     const child = new Agent({
       model,
       tools: childTools,

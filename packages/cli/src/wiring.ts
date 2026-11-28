@@ -1095,10 +1095,15 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
     : undefined;
   // Each request sized to the room left, a full window called "context full"
   // (docs/feat/context-exhaustion-s2.md). Always on; a getter like the two above.
+  // A window still on the built-in default (no env, no file) is nobody's limit:
+  // it sizes requests only once the server reports one (review round 1, M1).
+  const explicitWindow =
+    config.sources.contextWindow === "env" || config.sources.contextWindow === "file";
   const contextBudget = {
     get window() {
       return mainWindow();
     },
+    ...(explicitWindow ? {} : { implicitWindow: config.contextWindow }),
   };
 
   // One store of approvals and one ask at a time for this session's whole tree

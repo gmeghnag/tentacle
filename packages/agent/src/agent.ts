@@ -792,8 +792,12 @@ export interface AgentConfig {
    * `length` stop / server refusal at a full window ending the turn with a
    * `ContextFullError` instead of a re-ask. `window` is the configured one; the
    * server's smaller one (`serverContextWindow`) wins. Absent → off.
+   * `implicitWindow` is the built-in default the user never chose: a `window`
+   * equal to it is not a limit anyone stated, so with no server window it
+   * sizes nothing (today's request shape; review round 1, M1). Absent → every
+   * window is the user's.
    */
-  readonly contextBudget?: { readonly window: number };
+  readonly contextBudget?: { readonly window: number; readonly implicitWindow?: number };
   readonly contextPrune?: {
     readonly window: number;
     readonly pruneAtPercent: number;
@@ -2356,6 +2360,12 @@ export class Agent {
   ): Promise<ContextBudget | undefined> {
     const configured = this.config.contextBudget;
     if (configured === undefined || !(configured.window > 0)) {
+      return undefined;
+    }
+    // A default window with no server window is nobody's limit: a 200k model
+    // left on the 128k default must not be clamped or refused (review round 1, M1).
+    const serverKnown = server !== undefined && Number.isInteger(server) && server > 0;
+    if (!serverKnown && configured.window === configured.implicitWindow) {
       return undefined;
     }
     const window = effectiveWindow(configured.window, server);

@@ -12,6 +12,7 @@ import {
 } from "@tentacle/agent";
 import {
   AgentJobs,
+  type ChatMessage,
   type ChatRequest,
   type ModelProvider,
   PermissionBroker,
@@ -922,6 +923,66 @@ describe("buildAgent context awareness", () => {
     for (const r of model.requests) {
       expect(r.messages.some((m) => m.content.includes("[context: "))).toBe(false);
     }
+  });
+});
+
+// docs/feat/context-exhaustion-s2.md review round 1, M1: the built-in default
+// window sizes no request (main or sub-agent); a window the user set does.
+describe("buildAgent context budget: default vs explicit window", () => {
+  async function prompted(source: "default" | "file"): Promise<ChatRequest[]> {
+    const script: StreamEvent[][] = [
+      [
+        { type: "text", delta: "x" },
+        { type: "done", usage: { promptTokens: 120_000, completionTokens: 1 } },
+      ],
+      [
+        {
+          type: "tool_call",
+          toolCall: {
+            id: "t1",
+            name: "agent_task",
+            arguments: JSON.stringify({ description: "look", prompt: "sub task" }),
+          },
+        },
+        { type: "done" },
+      ],
+      [{ type: "text", delta: "child report" }, { type: "done" }],
+      [{ type: "text", delta: "ok" }, { type: "done" }],
+    ];
+    const model = Object.assign(new ScriptedModel(script), { maxOutputTokens: 32_000 });
+    const cfg: TentacleConfig = {
+      ...config,
+      subagentsEnabled: true,
+      contextWindow: 128_000,
+      sources: { ...config.sources, contextWindow: source },
+    };
+    const { agent } = buildAgent(cfg, { modelOverride: model });
+    const messages: ChatMessage[] = [{ role: "user", content: "a" }];
+    const drain = async () => {
+      for await (const _ of agent.runMessages(messages, "s", undefined, undefined, {
+        newFrom: messages.length - 1,
+      })) {
+        // drain
+      }
+    };
+    await drain();
+    messages.push({ role: "user", content: "b" });
+    await drain().catch(() => undefined);
+    return model.requests;
+  }
+
+  test("default: no request is clamped or refused, the child included", async () => {
+    const requests = await prompted("default");
+    expect(requests.length).toBe(4);
+    expect(requests.map((r) => r.maxTokens)).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
+  test("set in the file: the 120k prompt is clamped, the child sized too", async () => {
+    const requests = await prompted("file");
+    expect(requests.length).toBe(4);
+    expect(requests[0]?.maxTokens).toBe(32_000);
+    expect(requests[1]?.maxTokens ?? 32_000).toBeLessThan(128_000 - 120_000);
+    expect(requests[2]?.maxTokens).toBe(32_000);
   });
 });
 

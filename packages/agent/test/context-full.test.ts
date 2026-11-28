@@ -19,6 +19,7 @@ import { ToolRegistry } from "@tentacle/tools";
 import { z } from "zod";
 import type { AgentConfig, AgentEvent } from "../src/index.ts";
 import { Agent } from "../src/index.ts";
+import { createSubagentRunner } from "../src/subagent.ts";
 
 const noopEnv: ExecutionEnvironment = {
   id: "noop",
@@ -360,5 +361,87 @@ describe("the effective window", () => {
       { role: "user", content: "hi" },
     ]);
     expect(none.window).toBeUndefined();
+  });
+});
+
+describe("a default window the user never chose (review round 1, M1)", () => {
+  /** The wiring's shape when `contextWindow` is the built-in default. */
+  const implicit = { contextBudget: { window: WINDOW, implicitWindow: WINDOW } };
+
+  test("anchored prompt 100k → the cap is not clamped (request shape unchanged)", async () => {
+    const model = scripted([anchoredRound(100_000), [{ type: "done", stopReason: "stop" }]]);
+    const agent = agentWith(model, implicit);
+    const messages: ChatMessage[] = [{ role: "user", content: "a" }];
+    await drive(agent, messages);
+    messages.push({ role: "user", content: "b" });
+    await drive(agent, messages);
+    expect(model.requests[1]?.maxTokens).toBeUndefined();
+  });
+
+  test("anchored prompt 112k → the request IS sent (no pre-flight refusal)", async () => {
+    const model = scripted([anchoredRound(112_000), anchoredRound(0)]);
+    const agent = agentWith(model, implicit);
+    const messages: ChatMessage[] = [{ role: "user", content: "a" }];
+    await drive(agent, messages);
+    messages.push({ role: "user", content: "b" });
+    const { error } = await drive(agent, messages);
+    expect(error).toBeUndefined();
+    expect(model.requests.length).toBe(2);
+  });
+
+  test("a length stop near the default window → today's output-limit re-ask, not ContextFullError", async () => {
+    const full: StreamEvent[] = [
+      { type: "text", delta: "partial" },
+      {
+        type: "done",
+        stopReason: "length",
+        usage: { promptTokens: 113_900, completionTokens: 1_000 },
+      },
+    ];
+    const model = scripted([full, [{ type: "done", stopReason: "stop" }]]);
+    const { events, error } = await drive(agentWith(model, implicit), [
+      { role: "user", content: "go" },
+    ]);
+    expect(error instanceof ContextFullError).toBe(false);
+    expect(events.some((e) => e.type === "truncated_reply")).toBe(true);
+  });
+
+  test("the server reports a window → the budget is hard again (clamped to it)", async () => {
+    const model = scripted([[{ type: "done", stopReason: "stop" }]], {
+      maxOutputTokens: CAP,
+      serverContextWindow: async () => 32_000,
+    });
+    await drive(agentWith(model, implicit), [{ role: "user", content: "word ".repeat(2_000) }]);
+    expect(model.requests[0]?.maxTokens ?? CAP).toBeLessThan(32_000 - 640);
+  });
+
+  test("a sub-agent whose chosen model inherits the default window stays soft; its own window is hard", async () => {
+    const run = async (contextWindow: number): Promise<number | undefined> => {
+      const child = scripted([[{ type: "done", stopReason: "stop" }]]);
+      const runner = createSubagentRunner({
+        model: scripted([]),
+        modelFor: () => ({ provider: child, contextWindow }),
+        env: noopEnv,
+        tools: new ToolRegistry(),
+        contextBudget: { window: 128_000, implicitWindow: 128_000 },
+      });
+      await runner.run({ type: "general", description: "d", prompt: "go" });
+      return child.requests[0]?.maxTokens;
+    };
+    expect(await run(128_000)).toBeUndefined();
+    // Its own 32k window clamps (the prompt and margin come off it).
+    expect(await run(32_000)).toBeLessThan(32_000);
+  });
+
+  test("a window other than the default (a models entry / frontmatter set it) → hard", async () => {
+    const model = scripted([anchoredRound(112_000)]);
+    const agent = agentWith(model, {
+      contextBudget: { window: WINDOW, implicitWindow: 128_000 },
+    });
+    const messages: ChatMessage[] = [{ role: "user", content: "a" }];
+    await drive(agent, messages);
+    messages.push({ role: "user", content: "b" });
+    const { error } = await drive(agent, messages);
+    expect(error instanceof ContextFullError ? error.stage : undefined).toBe("preflight");
   });
 });
