@@ -1,0 +1,192 @@
+# feat/e2e-remote-host — run the mobile e2e gate on a second Mac too
+
+> **Status:** implementation (APPROVED, delegated by the owner 2026-11-28)
+> **Branch:** `feat/e2e-remote-host`
+> **Type:** feat · **Size:** M · **Blast:** contained (test harness only; no app or runtime code) · **Suited:** Sonnet exec (needs `ssh`/`rsync`) + standard review
+> **Changelog:** none (internal test tooling, AGENTS §10)
+
+## Context
+
+*— claude-sonnet-5-5, 2026-11-28*
+
+The gate on the M4 runs on 2 simulators and takes about 1 h for 77 flows. The sims also cost 23 GB of disk there. A second Mac (M1 Pro) is ready (TODO.md item `feat/e2e-remote-host`): Xcode, iOS 26.5 sims, Maestro, bun, a JDK, and a trial `scripts/e2e-gate.sh <sim> --only 20-lock-immediately` that passed with a cached app (110 s). Goal: split one gate over local and remote sims (target about ½ wall time), keeping the same PASS/FAIL contract. The TODO asks for: (1) a remote-host option, (2) a per-host sim lock, (3) no CocoaPods in the preflight when the app is already built, (4) the flow split.
+
+Constraints: without a remote host the behaviour is byte-identical to today. The host, key and sims come from env or flags, never from the repo.
+
+**Repro** (2026-11-28, the capability is missing):
+
+```
+rg -i "ssh|rsync|remote" apps/mobile/e2e/{run,parallel,shard,preflight}.ts
+```
+
+Only 4 hits, all in `run.ts` and unrelated (`RemoteClient` import and use, one `readdirSync` line and its import). `parseArgs` reads flags by `indexOf` (`apps/mobile/e2e/run.ts:88-189`), so a `--remote…` flag is silently ignored today.
+
+## Implementation
+
+*— claude-sonnet-5-5, 2026-11-28* — **APPROVED** (see Orchestrator decisions)
+
+### Load-bearing assumption
+
+The existing **shard child** runs unchanged on another Mac: given a synced checkout, an absolute `--app` and an absolute `--shard-of`, all it needs is local to that host and all it produces is under the shard dir.
+
+- `--shard-of` requires `--app` and exactly one udid (`run.ts:159-168`). It skips the Swift suite (`run.ts:476`) and never builds (`run.ts:974`; `--app` is installed verbatim, `run.ts:1289-1290`).
+- Its run dir is `<shardOf>/<shardLabel(udid)>` (`run.ts:485-491`). It starts its own serve, mock, relay and hooks there (`run.ts:618` for the config dir) and writes `summary.json` there (`run.ts:1087-1088`).
+- **Paths must be absolute:** `serve` runs with `cwd` = the run dir and `TENTACLE_CONFIG_DIR: join(runDir, "config")` (`run.ts:618`), so a relative `--shard-of` would resolve twice.
+- The single-sim form already passed on the M1 (TODO trial). The live validation below proves the shard form.
+
+### Preconditions
+
+- With 2+ udids `main` delegates to `runParallel` (`run.ts:440-453`). Its order is: devices → `missingPrerequisites` (`parallel.ts:105`) → Swift (`:112`) → boot (`:122`) → one build (`:123-129`) → split (`:154`) → spawn (`:186-187`) → merge (`:191`). `apps/mobile/test/e2e-preflight.test.ts:230-258` pins part of that order by source text; keep it true.
+- Flows sharing a seeded session stay in one group (`shard.ts:137`), and each child seeds its own sessions, so a group can run on either host.
+- A flow that a shard never reports is a red row (`shard.ts:293-333`); child codes outside {0,1} win the exit code (`shard.ts:343-353`).
+- Child lines are relayed with a label suffix (`parallel.ts` `runChildren`); today the child's stdin is `"ignore"` (`parallel.ts:296`).
+- The split is LPT, ties to the lowest index (`shard.ts:254-281`, `:272`).
+- CocoaPods is required unconditionally (`preflight.ts:124-126`), via `missingPrerequisites` (`run.ts:229-262`). Maestro takes `JAVA_HOME`/`PATH` from the env (`run.ts:309-319`).
+- The app cache key excludes `apps/mobile/e2e/` and the tests (`shard.ts:403-409`).
+
+### Design
+
+**Configuration** (pure `parseRemote(argv, env, home)`; flag wins over env):
+
+| flag | env | |
+|---|---|---|
+| `--remote-host` | `E2E_REMOTE_HOST` | `user@host`. Absent ⇒ no remote, other `E2E_REMOTE_*` vars ignored |
+| `--remote-udid` | `E2E_REMOTE_SIM_UDID` | comma list, required with a host |
+| — | `E2E_REMOTE_SSH_KEY` | optional (else ssh config/agent); leading `~/` expanded; no whitespace |
+| — | `E2E_REMOTE_DIR` | home-relative checkout, default `tentacle-e2e` |
+| — | `E2E_REMOTE_SLOWDOWN` | number > 0, default 1: how much slower a remote sim is |
+
+- `--shard-of` ⇒ always `undefined` (local children inherit the env and must not recurse).
+- Errors (exit **2**, named message): a `--remote-udid` flag with no host; a host with no udid; `--hold`/`E2E_HOLD` with a host; a udid in both lists, or two with the same `shardLabel`; host, dir or udid outside a safe charset (no leading `-`, no spaces or shell metacharacters; dir relative, no `..`).
+- At least one local udid stays required: the M4 builds the app and runs the Swift suite.
+- With a host, `main` takes the parallel path even with one local udid.
+
+**Order in `runParallel`** (every remote step is skipped when `remote` is undefined):
+
+1. Existing local checks.
+2. **Remote lock**, then **code sync**, then **remote preflight**. All before the Swift suite and the build, so a bad host costs seconds. Any failure: message, exit **2**. No silent fallback to local-only.
+3. Swift, boot, build as today. With a remote host, `--app` is passed through to `resolveApp`.
+4. **App copy**: `rsync -a --delete <app>/` to `<remoteDir>/.tentacle/tmp/e2e-remote/tentacle.app/` (`mkdir -p` first). Failure: exit **3** ("build/install failed" class).
+5. **Split** over local udids first, then remote.
+6. **Spawn**: local shards as today; a remote shard is `ssh … <wrapper> <absDir> --udid R --app <abs> --only … --shard-of <absDir>/.tentacle/tmp/e2e-mobile/<runId> --prebuilt [--flow-timeout n]`, stdin **piped and kept open**. The parent resolves the timeout (flag, else `E2E_FLOW_TIMEOUT_S`) because env does not cross ssh. Relay and `<label>.log` are reused.
+7. **Fetch**: after the child closes, `rsync -a <remoteShardDir>/ <parentDir>/<label>/`. Rewrite each result's `outDir` from the remote prefix to the local one, then merge as today. After a successful fetch remove that remote shard dir; on failure keep it and print its path.
+8. `finally`: release the lock.
+
+**Remote lock** (per host): `$HOME/.tentacle-e2e/sim.lock` on the remote, outside any checkout. A dedicated long-lived ssh session ("holder") does `mkdir` (atomic), writes `owner` (local hostname, pid, runId, time), prints `locked`, then blocks on `cat`. A trap removes the dir on EOF, HUP, INT or TERM. It also runs `caffeinate -i -w $$ &` if present. Busy ⇒ print the owner and the exact removal command, exit 2. No automatic stealing. The holder is spawned `detached` (a terminal Ctrl+C must not release the lock before the run clients close); the parent releases by ending its stdin and awaiting exit. The **local** lock stays the launcher's job, unchanged.
+
+**Code sync** (the exact local tree, dirty or not, without touching the local index, branch or refs):
+
+- Snapshot: temp `GIT_INDEX_FILE` in the parent run dir; `read-tree HEAD`, `add -A`, `write-tree`, `commit-tree -p HEAD`.
+- Remote init: if the dir is absent, `git init` and create the marker `.git/tentacle-e2e`. If it exists **without** the marker, refuse (so `E2E_REMOTE_DIR=tentacle` cannot wipe a person's clone). Print `pwd -P` (the absolute dir used above).
+- `git push -f <host>:<dir> <sha>:refs/e2e/snapshot` with `GIT_SSH_COMMAND`.
+- Remote: `git checkout -qf --detach <sha> && git clean -qfd` (no `-x`: `node_modules` and `.tentacle/` stay), then `bun install --frozen-lockfile`.
+
+**Remote shell.** Scripts are strings built by the pure module and sent as `sh -c '<script>' sh <quoted args>`; every argument goes through one `shellQuote`. Each script that needs tools first sources `$HOME/.tentacle-e2e/env.sh` if present. Host-specific PATH/`JAVA_HOME` live on the host, not in the repo. ssh options: `BatchMode=yes`, `ConnectTimeout=10`, `ServerAliveInterval=15`, `ServerAliveCountMax=4`, plus `-i key -o IdentitiesOnly=yes` when a key is set.
+
+**Run wrapper** (kills the remote run when the ssh channel goes away). A background job's stdin is `/dev/null` in `sh`, so duplicate it first:
+
+```sh
+cd "$1" || exit 2; shift
+exec 3<&0
+bun apps/mobile/e2e/run.ts "$@" </dev/null 3<&- &
+run=$!
+( cat <&3 >/dev/null; kill -TERM "$run" ) >/dev/null 2>&1 &
+watch=$!
+wait "$run"; code=$?
+kill "$watch" 2>/dev/null
+exit "$code"
+```
+
+The session must also end when the run ends while stdin is still open (the test pins this).
+
+**Two new child flags** in `parseArgs`:
+
+- `--prebuilt`: this host will not build, so the preflight does not require CocoaPods. Needs `--app` unless `--preflight-only`.
+- `--preflight-only`: handled before the `udids.length > 1` branch. Validates each udid (`deviceChoice`, honouring `--ios`), runs `missingPrerequisites(majors, { prebuilt })`, exits 0/2. Used for the remote preflight.
+
+`preflight(input, only?, { prebuilt }?)` skips only the CocoaPods item.
+
+**Split.** `splitShards` gets an optional fifth argument `hosts: { remote, slowdown }[]` (one per shard). A group goes to the allowed shard with the lowest `(load + cost) × slowdown`, ties to the lowest index. A group containing `PERF_FLOW` is allowed on local shards only (its budget is a timing measured on the build Mac). Without the argument the code path is today's. `parent.json` marks remote shards (key absent for local ones).
+
+**Exit codes.** Unchanged meanings. A remote shard's ssh code 255 (connection lost) maps to 1; its unreported flows are red. A failed fetch discards that shard's results (all red), whatever its exit code.
+
+### Files
+
+1. `apps/mobile/e2e/remote-plan.ts` — **new, pure**: `parseRemote`, `shellQuote`, ssh/rsync/push argv, lock path and owner line, the remote scripts, remote paths, shard argv, `rebaseResults`, `remoteChildCode`.
+2. `apps/mobile/e2e/shard.ts` — `splitShards` `hosts` argument.
+3. `apps/mobile/e2e/preflight.ts` — `prebuilt` option.
+4. `apps/mobile/e2e/remote.ts` — **new, effectful only**: holder, snapshot/push, preflight, app copy, fetch.
+5. `apps/mobile/e2e/parallel.ts` — `ParallelOptions.remote?`/`app?`, steps 2–8.
+6. `apps/mobile/e2e/run.ts` — the two flags, `missingPrerequisites` option, `parseRemote` (error ⇒ 2), routing.
+7. `scripts/e2e-gate.sh` (comment only) and `apps/mobile/e2e/README.md` (remote form, env, one-time host setup, stale lock).
+8. Tests: `apps/mobile/test/e2e-remote.test.ts` **new**; additions in `e2e-shard.test.ts`, `e2e-preflight.test.ts`, `e2e-gate.test.ts`.
+
+### Failure modes
+
+| failure | convergence |
+|---|---|
+| host unreachable / bad key / unknown host key | exit 2 before the build, ssh's stderr shown |
+| lock held | exit 2, owner and removal command |
+| dir exists without marker; push, checkout or install fails | exit 2, lock released |
+| missing remote tool, runtime or udid | exit 2 with `missingText` / the device message |
+| app copy fails | exit 3, no shard spawned |
+| remote child exits 2 or other | wins the exit code (`parallelExitCode`) |
+| connection lost mid-run / host asleep | ssh keepalive ends it in about 60 s → code 1, flows red |
+| local Ctrl+C or killed parent | run ssh closes → remote watcher sends TERM; holder stdin closes → lock released |
+| network drop the remote sshd does not notice | remote run finishes under its flow timeouts; the lock may stay → next gate refuses and says how to remove it |
+| holder dies mid-run | warning printed; the run continues (the lock protects only against a second gate) |
+| fetch fails | shard red, remote dir kept and named |
+| remote shard gets no flows | not spawned (existing filter, `parallel.ts:186`) |
+
+### Tests
+
+Red first, against stubs that compile, so each failure is on the assertion. No network and no ssh in tests.
+
+- `parseRemote`: no host ⇒ `undefined` even with the other vars set; flag beats env; defaults; `~/` expansion; `--shard-of` ⇒ `undefined`; every error case above.
+- `shellQuote`: round-trip through a real `sh -c` for spaces, quotes, `$`, `;`.
+- Lock path and ssh/rsync/push/shard argv: lock is under the remote `$HOME`, not the checkout; shard paths are absolute; `--prebuilt` and the timeout present.
+- Lock script in a real `sh` with a temp `HOME`: first prints `locked`; second is refused and shows the owner; closing the first's stdin removes the lock; a later acquire succeeds; TERM removes it too.
+- Wrapper in a real `sh` with a fake `apps/mobile/e2e/run.ts`: exit code passes through with stdin still open; closing stdin TERMs the child. Poll with a throwing timeout, no fixed sleeps.
+- Init script: absent dir created with marker; existing dir without marker refused and untouched.
+- Snapshot in a temp repo: includes a modified, an untracked and a deleted file, excludes an ignored one; local index, HEAD and refs unchanged.
+- `splitShards`: without `hosts` equal to today; all-local slowdown 1 equal to it; slowdown 2 gives the remote shard less; `PERF_FLOW`'s group stays local; groups never split.
+- `rebaseResults`, `remoteChildCode`.
+- `preflight`: `prebuilt` drops only CocoaPods. `parseArgs`: `--prebuilt` without `--app` throws unless `--preflight-only`.
+- The existing `e2e-*` tests, including the quarantine pins, pass unchanged.
+
+### Validation (executor)
+
+1. `bun run check` green (lint baseline clean).
+2. One-time host setup: if absent, create `~/.tentacle-e2e/env.sh` on the remote with the brew shellenv, `PATH` and `JAVA_HOME` lines from the orchestrator brief. Get full udids with `xcrun simctl list devices` there.
+3. Take the **local** sim lock (`.tentacle/tmp/orchestration/sim.lock` in the main checkout; wait if held; remove after).
+4. Live run, one local and one remote sim (pass `--app` with a cached `.app` whose app inputs match this branch, else let it build):
+   `E2E_REMOTE_HOST=… E2E_REMOTE_SSH_KEY=… E2E_REMOTE_SIM_UDID=… scripts/e2e-gate.sh <local> --only 01-shell,20-lock-immediately`
+   Expect: `parent.json` shows one flow on the remote shard (if both land locally, pick another pair); exit 0; the merged summary; the remote shard's screenshots and `maestro.log` locally; afterwards no lock and no leftover `run.ts`/`serve`/Maestro process on the remote.
+5. While the lock is held by hand, the same command exits 2 naming the owner.
+6. Interrupt one run mid-flow (SIGINT to the process group): remote run gone, lock removed.
+7. Record the local and remote seconds for the same flow (input for `E2E_REMOTE_SLOWDOWN`).
+
+#### Orchestrator decisions
+
+Details delegated by the owner; the recommended option is taken. No AGENTS §7 trust rule is weakened: no pod, no model credential (the harness uses the mock model), only the code tree and the built app go to the owner's own host, and the key stays a local path from env.
+
+1. **Sync by snapshot ref into a dedicated, marked checkout**, not `push main:main` into `~/tentacle`: it tests branches and dirty trees, handles deletions, and leaves the person's clone alone.
+2. **Remote failure is a red gate, never a silent local-only run.**
+3. **Lock held by an ssh session, no auto-steal**; the local lock is not moved into the gate.
+4. **Host setup in `~/.tentacle-e2e/env.sh` on the remote** (the executor may create it).
+5. **CocoaPods skip only on the `--prebuilt` remote path**, to keep local behaviour identical. The remote always receives a built app, so this covers TODO (3).
+6. **`PERF_FLOW` local only; `E2E_REMOTE_SLOWDOWN` default 1**, set after measuring.
+7. Remote shard dirs are deleted after a successful fetch (disk); failed ones are kept.
+
+### Notes / debt
+
+- Pre-existing, not fixed: the local-only parallel form ignores `--app` (`parallel.ts:127`).
+- A child's own `summary.txt`/logs keep remote paths; only the merged summary is rebased.
+- Duration history mixes hosts (newest run wins), so with a slowdown the estimates drift somewhat. It affects balance only, never the verdict.
+- A hand run directly on the remote host does not take the gate's lock.
+- A TERM between flow attempts can orphan children, as locally (the signal reap is per attempt, `run.ts` `installSignalReap`); check for it in validation step 6.
+- Follow-up (orchestrator): launchers export the `E2E_REMOTE_*` env to adopt the remote host; TODO.md tick at merge.
+
+## Execution
+
+## Review
