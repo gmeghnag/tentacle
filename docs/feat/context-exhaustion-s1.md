@@ -311,7 +311,96 @@ weakens an AGENTS §7 trust rule)
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+*— deepseek-v4.1-flash, 2026-11-28*
+
+**Load-bearing check re-run first** (as briefed): `rg -n
+"classifyStop|effectiveWindow|planContextBudget" packages apps` → no matches
+(exit 1); the `ContextManager`-word grep still shows only `context.ts:5,6,62,69,71,79`
+and its own test. The capability is missing exactly as Context describes — not
+stale. The Implementation's preconditions were re-verified against the source
+before writing code: `ModelStopReason`/`Usage`/`done{usage,stopReason}`
+(`packages/core/src/model.ts:259,224-235,264-276`),
+`ModelRequestError`/`ModelServerError` field names
+(`packages/providers/src/openai-provider.ts:78-92,100-110`), the loop reading both
+on `done` (`packages/agent/src/agent.ts:1740-1752`), and `core`'s dependencies
+(`packages/core/package.json`: `protocol` + `zod` only). No drift found.
+
+**As built, in the Implementation's order:**
+
+1. `packages/core/test/context-budget.test.ts` (new, 324 lines) — tables as
+   specified: planner edges/clamp/margin/`RangeError`, `effectiveWindow`, the 15
+   `length` rows (labeled with the property each pins), the rest of the stop
+   reasons, refusals by shape, `isContextFull`. Error shapes are built as plain
+   objects with a comment pointing at `openai-provider.ts:78-111` (core must not
+   import providers).
+2. `packages/core/src/context-budget.ts` as a **typed stub** (planner → level
+   `ok`/zeros, `effectiveWindow` → `config`, `classifyStop` → `"completed"`,
+   predicates `false`), plus steps 3–5 below so the stub compiles (the old
+   `ContextBudget` had to leave `context.ts` for the new name to be importable).
+   **Red** — assertion failures only, no import/compile error:
+
+   ```
+    79 tests across 1 file: 23 pass, 56 fail, 97 expect() calls
+   (fail) isContextRefusal > in-band server error by code is a refusal
+     expect(received).toBe(expected)  Expected: true  Received: false
+   (fail) isContextFull > "context_full" → %s
+     expect(received).toBe(expected)  Expected: true  Received: false
+   ```
+3. Implemented `planContextBudget` (`RangeError` on a non-positive-integer
+   window or a non-finite/negative prompt; ceil of the prompt; `margin =
+   ceil(window/50)`; `room`; the Q4 formula with an unset cap ⇒ `maxTokens =
+   room`, `clamped`; room-tested level order), `effectiveWindow` (`min`, an
+   invalid or larger server value ignored), `classifyStop` (error → refusal or
+   `undefined`; `other` → `stream_cut`; `length` → 3a/3b/3c/`output_limit`;
+   else `produced ? completed : empty`) and `isContextRefusal` (`name`/`status
+   400`/`body` or `ModelServerError`, three phrases, a JSON body read only at
+   `message`/`code`/`type` of itself and of its `error`, an unparseable body as
+   whole text), `isContextFull`. `maxTokens`/`clamped`/`level` are exactly the
+   reviewed formulas.
+4. `packages/core/src/index.ts:31` — `export * from "./context-budget.ts";`
+   right after the `context.ts` line.
+5. `packages/core/src/context.ts` — `ContextBudget`, `ContextManager`,
+   `DefaultContextManager` deleted; header rewritten to the token counter and
+   the bounded count; `countTokensBounded`, `COUNT_TOKENS_CAP_MS`, `TokenCounter`
+   kept (still imported by `token-counter.ts:10`).
+6. `packages/core/test/context.test.ts` deleted (its only subject was
+   `DefaultContextManager`).
+
+**Green:** `bun test packages/core/test/context-budget.test.ts` → 79 pass, 0
+fail, 115 `expect()` calls. `rg -n "ContextManager|DefaultContextManager"
+packages apps` → no matches. `bunx biome check` on the four touched files → clean
+(the only hand-fix needed after `--write` was `noParameterAssign` in
+`matchesPhrase`).
+
+**Mutations** (script `.tentacle/tmp/context-exhaustion-s1/mutate.py`: patch →
+run the file → restore; the source was byte-identical afterwards, printed
+`restored: True`):
+
+| Mutation | Result |
+|---|---|
+| 1. swap rules 3a and 3b | 78 pass / **1 fail** — `plan 79932, usage 79932/32768 → output_limit (3a before 3b)` |
+| 2. drop rule 3c | 75 / **4 fail** — `99000/12700`, `100000/0`, `0/0` rows |
+| 3. `room < 4096` → `≤` | 78 / **1 fail** — `prompt 108604 leaves room 4096 (ultimatum)` |
+| 4. completion `0` counts as known | 77 / **2 fail** — `100000/0`, `0/0` |
+| 5. test the raw body even when it parses as JSON | 78 / **1 fail** — `the phrase only in another field is not` |
+
+Every mutation kills a test; none is vacuous.
+
+**Drift from the Implementation:** one, deliberate and inside the plan's intent.
+The spawn prompt asked for a `changelog.d/` fragment; the approved Implementation
+says **none** ("pure code with no caller yet; nothing a user can see changes"),
+and AGENTS §10 exempts dev/internal work from the curated changelog. No fragment
+was written. `scripts/test/changelog-guard.test.ts` only validates the
+well-formedness of fragments that exist, so this cannot fail the gate — but the
+orchestrator should overrule if it wants one anyway. No `protocol.d/` note: no
+wire change. `packages/protocol/schema/protocol.json` untouched: no schema change.
+
+**Not verified here (naming it, per §5):** that the owner's 27/11 empty rounds
+satisfy `promptTokens + completionTokens ≥ 112700`, and that llama-server reports
+`usage` on a `length` stop — unchanged from the Implementation's *Not verified*;
+the tests prove the rule on constructed numbers. Also unverified by me: repo-wide
+typecheck, since the gate is run after this hand-off (I ran only the narrow test
+file and biome on the changed files).
 
 ## Review
 
