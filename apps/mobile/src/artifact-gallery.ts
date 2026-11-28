@@ -14,9 +14,10 @@
  * `other` — saved, never opened.
  *
  * Two clocks meet here: the daemon's `createdAt` (display only, never compared
- * across machines) and this device's `lastGalleryAt`. Both are formatted in UTC,
- * deliberately: a phone's timezone in a test is not a fact, and the daemon's
- * clock is already the only one in the record — one timezone, never a mixed one.
+ * across machines) and this device's `lastGalleryAt`. Both are formatted in the
+ * PHONE's timezone, which arrives as an input (`UtcOffset`, default `UTC`): the
+ * screen passes `deviceOffset`, a test passes a fixed zone, so a test never
+ * depends on the machine's timezone (docs/fix/gallery-english-local-time.md).
  */
 import { type ArtifactCardView, artifactCard } from "@tentacle/core";
 import { type ArtifactKind, type ArtifactMeta, artifactKindOf } from "@tentacle/protocol";
@@ -39,7 +40,7 @@ export interface GalleryItem {
   readonly versions: number;
   /** A version was presented after this device last looked (`unseen`). */
   readonly unseen: boolean;
-  /** The newest version's `createdAt` as a wall clock (`14:02`), UTC. */
+  /** The newest version's `createdAt` as a local wall clock (`14:02`). */
   readonly time: string;
 }
 
@@ -59,19 +60,28 @@ export interface GalleryView {
 
 const pad = (n: number): string => (n < 10 ? `0${n}` : `${n}`);
 
-/** The UTC day index of a timestamp, so two instants on one day share a section. */
-const dayIndex = (at: number): number => Math.floor(at / DAY);
+/** A timezone as the offset east of UTC, in ms, AT an instant (so DST is honoured). */
+export type UtcOffset = (at: number) => number;
 
-/** `14:02`, UTC. */
-function clockTime(at: number): string {
-  const d = new Date(at);
+/** UTC: the default, so a caller that names no zone stays deterministic. */
+export const UTC: UtcOffset = () => 0;
+
+/** This device's timezone, at that instant. */
+export const deviceOffset: UtcOffset = (at) => -new Date(at).getTimezoneOffset() * 60_000;
+
+/** The local day index of a timestamp, so two instants on one local day share a section. */
+const dayIndex = (at: number, offset: UtcOffset): number => Math.floor((at + offset(at)) / DAY);
+
+/** `14:02`, on the local wall clock. */
+function clockTime(at: number, offset: UtcOffset): string {
+  const d = new Date(at + offset(at));
   return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 }
 
-/** `Today` / `Yesterday` / `2026-11-12`, relative to `now` (both UTC days). */
-export function artifactDay(at: number, now: number): string {
-  const today = dayIndex(now);
-  const day = dayIndex(at);
+/** `Today` / `Yesterday` / `2026-11-12`, relative to `now` (both local days). */
+export function artifactDay(at: number, now: number, offset: UtcOffset = UTC): string {
+  const today = dayIndex(now, offset);
+  const day = dayIndex(at, offset);
   if (day >= today) {
     // A daemon clock ahead of this phone is clamped: `Tomorrow` would read as a bug.
     return "Today";
@@ -145,6 +155,7 @@ export function galleryView(
   now: number,
   filter: string,
   only?: ArtifactKind,
+  offset: UtcOffset = UTC,
 ): GalleryView {
   const needle = filter.trim().toLowerCase();
   const keep = (meta: ArtifactMeta): boolean =>
@@ -163,12 +174,12 @@ export function galleryView(
       all: versions,
       versions: versions.length,
       unseen: versions.some((meta) => isUnseen(meta, seen)),
-      time: clockTime(newest.createdAt),
+      time: clockTime(newest.createdAt, offset),
     });
   }
   const sections: GallerySection[] = [];
   for (const item of items) {
-    const day = artifactDay(item.newest.createdAt, now);
+    const day = artifactDay(item.newest.createdAt, now, offset);
     const open = sections.at(-1);
     if (open !== undefined && open.day === day) {
       sections[sections.length - 1] = { ...open, items: [...open.items, item] };
@@ -233,8 +244,8 @@ export function galleryKindCount(list: readonly ArtifactMeta[], kind: ArtifactKi
   return ids.size;
 }
 
-/** The `Grafici` chip's label (the gallery's own language, as its other words are). */
-export const CHART_FILTER_LABEL = "Grafici";
+/** The `Charts` chip's label (English, like the gallery's other words). */
+export const CHART_FILTER_LABEL = "Charts";
 
 /** The line under the gallery's header: `Q3 metrics review · 6 artifacts · 1 new`. */
 export function gallerySummary(view: GalleryView): string {

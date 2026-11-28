@@ -11,6 +11,7 @@ import { describe, expect, test } from "bun:test";
 import type { ArtifactMeta } from "@tentacle/protocol";
 import {
   CHART_FILTER_LABEL,
+  deviceOffset,
   galleryItemFor,
   galleryKindCount,
   gallerySummary,
@@ -183,7 +184,7 @@ describe("filter", () => {
   });
 });
 
-describe("the `only` kind filter (C8: the `Grafici` chip)", () => {
+describe("the `only` kind filter (C8: the `Charts` chip)", () => {
   const list = [
     meta({ artifactId: "revenue", version: 1, title: "Ricavi 2026", kind: "chart" }),
     meta({ artifactId: "latency", version: 1, title: "latency-p99.png" }),
@@ -239,7 +240,7 @@ describe("the `only` kind filter (C8: the `Grafici` chip)", () => {
   });
 
   test("the chip's label is the Italian the rest of the gallery uses", () => {
-    expect(CHART_FILTER_LABEL).toBe("Grafici");
+    expect(CHART_FILTER_LABEL).toBe("Charts");
   });
 
   test("an artifact filed as `other` (an old build's view) is not a chart", () => {
@@ -295,5 +296,46 @@ describe("a transcript card opens ITS artifact (sweep: flow 30)", () => {
     expect(galleryItemFor(view, undefined)).toBeNull();
     expect(galleryItemFor(view, "gone")).toBeNull();
     expect(galleryItemFor(galleryView([], NOTHING_SEEN, NOW, ""), "page")).toBeNull();
+  });
+});
+
+/** docs/fix/gallery-english-local-time.md: times and days in the PHONE's timezone. */
+describe("the gallery reads the phone's clock, not UTC", () => {
+  const ROME = (): number => HOUR; // UTC+1, Europe/Rome in winter
+  const LA = (): number => -8 * HOUR; // UTC-8, Los Angeles in winter
+
+  test("a row's time is the local wall clock (QA 29/11: 23:29 shown for 00:29)", () => {
+    // 23:29 UTC on the 16th is 00:29 on the 17th in Rome.
+    const at = Date.UTC(2026, 10, 16, 23, 29);
+    const list = [meta({ artifactId: "late", version: 1, createdAt: at })];
+    const item = galleryView(list, NOTHING_SEEN, at + MINUTE, "", undefined, ROME).sections[0]
+      ?.items[0];
+    expect(item?.time).toBe("00:29");
+  });
+
+  test("days are cut at LOCAL midnight", () => {
+    // Now 00:30 in Rome (23:30 UTC); made 23:50 Rome the evening before (22:50 UTC):
+    // UTC calls both «Today», the phone calls the artifact «Yesterday».
+    const now = Date.UTC(2026, 10, 16, 23, 30);
+    const list = [
+      meta({ artifactId: "eve", version: 1, createdAt: Date.UTC(2026, 10, 16, 22, 50) }),
+    ];
+    expect(
+      galleryView(list, NOTHING_SEEN, now, "", undefined, ROME).sections.map((s) => s.day),
+    ).toEqual(["Yesterday"]);
+  });
+
+  test("an older day's date is the LOCAL date", () => {
+    // 03:00 UTC on the 10th is still the 9th in Los Angeles.
+    const now = Date.UTC(2026, 10, 16, 20, 0);
+    const list = [meta({ artifactId: "old", version: 1, createdAt: Date.UTC(2026, 10, 10, 3, 0) })];
+    expect(
+      galleryView(list, NOTHING_SEEN, now, "", undefined, LA).sections.map((s) => s.day),
+    ).toEqual(["2026-11-09"]);
+  });
+
+  test("deviceOffset is the platform's offset at THAT instant (DST-aware), in ms east of UTC", () => {
+    const at = Date.UTC(2026, 6, 1, 12, 0);
+    expect(deviceOffset(at)).toBe(-new Date(at).getTimezoneOffset() * MINUTE);
   });
 });

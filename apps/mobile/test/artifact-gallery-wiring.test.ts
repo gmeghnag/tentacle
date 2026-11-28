@@ -163,6 +163,9 @@ describe("openArtifactGallery is the ONE entry (D9)", () => {
     // The chip exists and passes `only` to the ONE view, never a second list.
     expect(gallery).toContain("CHART_FILTER_LABEL");
     expect(gallery).toContain("GRAFICI_CHIP");
+    // docs/fix/gallery-english-local-time.md: the screen hands the ONE view the
+    // phone's timezone; without it the view falls back to UTC.
+    expect(gallery).toContain('galleryView(snapshot.list, seen, now, "", only, deviceOffset)');
   });
 
   // docs/fix/mobile-qa-sweep.md bug 1 (owner screenshot): the gallery is a
