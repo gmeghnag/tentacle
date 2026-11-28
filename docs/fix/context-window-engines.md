@@ -421,3 +421,56 @@ Checks the Review must state explicitly: vLLM's current refusal wording (still
 matched by `maximum context length`?) and SGLang's `get_input_length_error` text —
 both unverified at plan time (fetch denied); if either uses another phrase,
 add it in this branch.
+
+### Round 1 — fresh-context adversarial review
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM, a gate the plan itself set; code otherwise sound).
+
+**Findings**
+1. **MEDIUM — the mandated SGLang wording check is still open, and the likely answer is a miss.**
+   `packages/core/src/context-budget.ts:197` matches `sgl-tm.py:1587` only, which is the
+   *input + max_tokens* path. SGLang's main *prompt-too-long* refusal is
+   `get_input_length_error` (`sgl-tm.py:1551-1556`, raised as `ValueError` when auto-truncate
+   is off). Its body is not in `engine-src/`. As far as the reviewer remembers (not
+   verified: the web fetch was denied here too), SGLang's historical text is «The input (N
+   tokens) is longer than the model's context length (M tokens)». No phrase in
+   `CONTEXT_PHRASES` matches that. If so, the common SGLang overflow still comes out as a raw
+   error, and the changelog's "always recognized" overclaims. Fix: fetch
+   `sglang/python/sglang/srt/utils/common.py` `get_input_length_error`, add its phrase plus a
+   C1 row, or narrow the changelog. vLLM: its frontend `_validate_input` text «This model's
+   maximum context length is …» is matched by `maximum context length` (from memory, also
+   unverified live).
+
+**Gate:** touched files 130 pass / 0 fail (`context-budget`, `server-window`, `context-full`).
+`bun run lint` is clean (2847 files). `bun run typecheck` is clean (all four tsc). The full
+`bun run test` was not run by the reviewer.
+
+**Mutations** (each one reverted, and the tree checked by grep afterwards):
+- Restoring the `budget !== undefined` guard turns A1 and A3 red.
+- Setting `serverWindowRetry = false` (a retry miss memoised for good) turns P4 and P4b red.
+
+**Premises:** load-bearing assumption TRUE. The only `ContextFullError` sites are
+`agent.ts:1763,1854,1915,2177` and `truncation.ts:177`, and nothing in src reads
+`.used`/`.window`. The probe still awaits before the steering drain (`agent.ts:1700`), so the
+synchronous drain is unchanged. `<root>` comes from stripping `/v1` (`openai-provider.ts:318`).
+A known server window still makes the budget hard (`agent.ts:2367-2371`).
+
+**Attacks tried**
+- (a) Bearer token sent to a new path: `/api/ps` is on the same host that already gets
+  `/props` with the bearer. No new exposure, and §7's model-on-laptop rule is untouched.
+  Holds.
+- (b) Overlapping re-probes (a `contextUsage` call during a stream). An older probe resolving
+  late can overwrite `serverWindowRetry` (`openai-provider.ts:292`). This can only happen once
+  two re-probes overlap, and the cap still bounds it. LOW, not filed.
+- (c) Refusals with no budget feeding some compaction or retry path: none exists (grep).
+  Holds.
+- (d) False positive from `maximum context length` on a max_tokens-only 400: the plan
+  accepts it, and the message carries the server's words. Holds.
+
+**Executor:** followed the plan closely. Its Execution says honestly that L1–L4 and the
+wording checks were left undone.
+
+Reviewer: claude-opus-5-5, the same model as the plan author. The executor was a different
+model (DeepSeek).
+
+*— claude-opus-5-5, 2026-11-28*
