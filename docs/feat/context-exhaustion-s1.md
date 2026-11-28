@@ -404,4 +404,39 @@ file and biome on the changed files).
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-sonnet-5-5, 2026-11-28*
+
+**Verdict: PASS** — no HIGH or MEDIUM findings.
+
+**Signature:** the spawn prompt asked for `claude-opus-5-5`, but this session
+runs as `claude-sonnet-5-5`, so it is signed as such. That is the planner's
+model (the executor was DeepSeek): the plan may share blind spots with this pass.
+
+**Gate:** touched test file 79 pass, 0 fail, 115 `expect()`; `bun run typecheck`
+OK; `bun run lint` OK (2837 files). Full suite not run (not in the brief given).
+
+**§7:** the diff is pure `core` code plus a deletion. It changes no provider,
+loop, protocol or persistence path. No new function has a caller to wire.
+
+**Attacks tried**
+- Real `ModelRequestError` / `ModelServerError` instances with a llama-server
+  style message: both detected.
+- `safeText` in both providers returns the whole body, so it does not truncate
+  valid JSON. A long echo in a valid object is ignored.
+- A top-level JSON array that echoes the phrase matches. The plan only restricts
+  fields for objects; no provider path producing such a body was shown.
+- Rules 3a–3c against the failure table (zero or missing usage, unset cap):
+  as planned.
+
+**Mutations** (by Edit, reverted; `git diff` empty before this section)
+- Ignoring `clamped` in rule 3c: 1 fail (non-vacuous).
+- Removing the `serverType`, top-level `message`/`code`/`type`, string `error`
+  and `error.type` matches together: 79 pass. These branches are unpinned; the
+  code matches the plan.
+- My batch script needed approval and was not run. The Execution mutation
+  results were not reproduced.
+
+**Not checked:** the Repro on `main`, the full premise table, and the
+Implementation's own *Not verified* item (27/11 usage numbers).
+
+**Executor:** the code and test diff matches the Implementation.
