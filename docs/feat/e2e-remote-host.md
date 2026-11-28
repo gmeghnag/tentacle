@@ -270,7 +270,7 @@ No test covers `parallel.ts` passing the raw code (not `remoteChildCode`'s resul
 
 To run it, from this worktree:
 
-`E2E_REMOTE_HOST=gmeghnag@192.168.1.7 E2E_REMOTE_SSH_KEY=/Users/gmeghnag/Documents/keys/mac-m2-key E2E_REMOTE_SIM_UDID=122F620A-C74D-4F5D-A2D3-B0F6ABC5A2BC scripts/e2e-gate.sh 0FA4B51F-A0E3-421B-BE66-CE29EF45213D --only 01-shell,20-lock-immediately`
+`E2E_REMOTE_HOST=<user>@<m1-host> E2E_REMOTE_SSH_KEY=<key path> E2E_REMOTE_SIM_UDID=122F620A-C74D-4F5D-A2D3-B0F6ABC5A2BC scripts/e2e-gate.sh 0FA4B51F-A0E3-421B-BE66-CE29EF45213D --only 01-shell,20-lock-immediately`
 
 Take the local sim lock first. Then run steps 5–7, with interrupts both mid-flow and between attempts.
 
@@ -317,3 +317,20 @@ Docs only: no code or test change, so no new red/green or mutation run. `bun tes
 - **Nit:** Fix round 2 writes the real `user@IP` and SSH key path (not the key) into this doc. Context says host and key never come from the repo. `TODO.md` on `main` already has a match for these, so prefer placeholders here and clean that entry before any publication.
 
 **Checks:** `e2e-*` tests 316 pass, 0 fail; `bun run typecheck` and `bun run lint` clean. Full `bun run check` not run.
+
+### Live validation (orchestrator)
+
+*— claude-opus-5-5, 2026-11-28 (run by the orchestrator: the executor could not get the live gate command approved)*
+
+Host `<user>@<m1-host>`, key via `E2E_REMOTE_SSH_KEY`, local sim 0FA4B51F, remote sim 122F620A.
+
+- **Step 4, PASS.** `01-shell` ran on the local sim, `20-lock-immediately` on the remote sim. Result: `GATE PASS — 2 passed, 0 failed (of 2; 104 s)`. Wall time was 567 s, most of it the app build (no cached app matched the branch; it is cached now: `42b9716e…`). Remote results were fetched and merged into the local run dir.
+- **Step 5, PASS.** With `~/.tentacle-e2e/sim.lock` created by hand on the remote, the same command exited **2** with "the sim lock on <host> is held by manual-test orchestrator …" and printed the exact `rm -rf` command to clear it.
+- **Step 6, PASS, with one deviation.** The SIGINT went to the gate's parent process, not to its process group, because zsh job control was unavailable in the script.
+  - Before the interrupt (75 s in): 19 remote processes, remote lock held.
+  - After: rc 143, **0 remote processes** (`maestro|tentacle serve|run.ts`), **remote lock gone**.
+  - The interrupted local flow is reported as failed, which is expected.
+  - Not covered: an interrupt between two attempts of one flow.
+- **Step 7.** `20-lock-immediately` took 50 s locally (cached app) and 61 s remotely (step 4), a slowdown of about 1.2. `E2E_REMOTE_SLOWDOWN` stays at the default of 1, because the difference is small. Revisit it with full-gate timings.
+
+Review finding 3 (live validation 4–7) is closed by the above. The residual from round 2 (the lock is released after ssh 255) is unchanged and not blocking.
