@@ -16,6 +16,7 @@ import {
   PREFLIGHT_SCRIPT,
   REMOVE_SCRIPT,
   type RemoteConfig,
+  childEndedNormally,
   gitSshCommand,
   lockOwner,
   preflightArgs,
@@ -204,11 +205,15 @@ export async function copyApp(config: RemoteConfig, dir: string, app: string): P
   }
 }
 
-/** Fetch one shard's run dir; the remote copy goes only after a good fetch. */
+/**
+ * Fetch one shard's run dir. The remote copy goes only after a good fetch AND a
+ * child that ended normally: otherwise a run there may still be using it.
+ */
 export async function fetchShard(
   config: RemoteConfig,
   remoteDir: string,
   localDir: string,
+  childCode: number | null,
 ): Promise<boolean> {
   await mkdir(localDir, { recursive: true });
   const ran = await run(rsyncArgv(config, `${config.host}:${remoteDir}/`, `${localDir}/`));
@@ -218,6 +223,12 @@ export async function fetchShard(
     );
     return false;
   }
-  await run(sshArgv(config, REMOVE_SCRIPT, [remoteDir]));
+  if (childEndedNormally(childCode)) {
+    await run(sshArgv(config, REMOVE_SCRIPT, [remoteDir]));
+  } else {
+    console.warn(
+      `the remote shard did not end normally (exit ${childCode})\n  kept: ${config.host}:${remoteDir}`,
+    );
+  }
   return true;
 }

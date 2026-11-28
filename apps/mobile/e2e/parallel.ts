@@ -276,9 +276,10 @@ async function gateRun(
       continue;
     }
     const from = `${remoteShardOf(remote.dir, runId)}/${shard.label}`;
-    const fetched = await fetchShard(remote.config, from, join(parentDir, shard.label));
+    const ended = childCodes[at] ?? null;
+    const fetched = await fetchShard(remote.config, from, join(parentDir, shard.label), ended);
     fetchedFrom.set(shard.label, fetched ? from : undefined);
-    codes[at] = remoteChildCode(childCodes[at] ?? null, fetched);
+    codes[at] = remoteChildCode(ended, fetched);
   }
   const resultsOf = (shard: Shard): readonly FlowResult[] | undefined => {
     const results = shardResults(shard, spawning, codes, parentDir);

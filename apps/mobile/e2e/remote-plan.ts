@@ -222,17 +222,32 @@ exec bun apps/mobile/e2e/run.ts "$@"`;
 /**
  * Like `PREFLIGHT_SCRIPT`, but the run is TERMed when stdin closes (the ssh
  * channel went away). A background job's stdin is /dev/null, hence fd 3.
+ *
+ * `set -m`: each job LEADS a process group (the Mac's `sh` is bash, which does
+ * so without a tty). `run.ts` reaps only during a flow attempt, so at any other
+ * moment a TERM would orphan `serve`: however the run ended, what is left in
+ * its group is TERMed — KILLed after 5 s — before this script ends. A flow
+ * attempt leads its own group; `run.ts`'s reap handler takes that one.
  */
 export const RUN_SCRIPT = `${HOST_ENV}
 cd "$1" || exit 2
 shift
+set -m
 exec 3<&0
 bun apps/mobile/e2e/run.ts "$@" </dev/null 3<&- &
 run=$!
 ( cat <&3 >/dev/null; kill -TERM "$run" ) >/dev/null 2>&1 &
 watch=$!
-wait "$run"; code=$?
+wait "$run" 2>/dev/null; code=$?
 kill "$watch" 2>/dev/null
+if kill -TERM -- "-$run" 2>/dev/null; then
+  n=0
+  while kill -0 -- "-$run" 2>/dev/null; do
+    if [ "$n" -ge 50 ]; then kill -KILL -- "-$run" 2>/dev/null; break; fi
+    n=$((n + 1))
+    sleep 0.1
+  done
+fi
 exit "$code"`;
 
 export const MKDIR_SCRIPT = 'mkdir -p "$1"';
@@ -301,6 +316,15 @@ export function rebaseResults(
       ? { ...result, outDir: `${to}${result.outDir.slice(from.length)}` }
       : result,
   );
+}
+
+/**
+ * Whether a shard's child finished by itself (a verdict or a refused
+ * prerequisite). Anything else — ssh lost (255), killed, interrupted, a failed
+ * install — may leave a run still alive on the remote: its dir must stay.
+ */
+export function childEndedNormally(code: number | null): boolean {
+  return code === 0 || code === 1 || code === 2;
 }
 
 /**

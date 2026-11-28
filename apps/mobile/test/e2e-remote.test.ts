@@ -29,7 +29,7 @@ import {
   sshArgv,
   sshOptions,
 } from "../e2e/remote-plan.ts";
-import { snapshotCommit } from "../e2e/remote.ts";
+import { fetchShard, snapshotCommit } from "../e2e/remote.ts";
 
 const temps: string[] = [];
 const procs: ChildProcess[] = [];
@@ -50,8 +50,8 @@ afterEach(() => {
 });
 
 /** Poll a condition, throwing after a timeout (never a fixed sleep). */
-async function until(what: string, condition: () => boolean): Promise<void> {
-  const end = Date.now() + 4000;
+async function until(what: string, condition: () => boolean, ms = 4000): Promise<void> {
+  const end = Date.now() + ms;
   while (!condition()) {
     if (Date.now() > end) {
       throw new Error(`timed out waiting for ${what}`);
@@ -61,8 +61,8 @@ async function until(what: string, condition: () => boolean): Promise<void> {
 }
 
 /** A script in a real `sh`, stdin piped and left open. */
-function sh(script: string, args: readonly string[], env: Record<string, string>) {
-  const proc = spawn("sh", ["-c", script, "sh", ...args], {
+function sh(script: string, args: readonly string[], env: Record<string, string>, shell = "sh") {
+  const proc = spawn(shell, ["-c", script, "sh", ...args], {
     env: { PATH: process.env.PATH ?? "", ...env } as unknown as NodeJS.ProcessEnv,
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -324,6 +324,42 @@ describe("the lock script (real sh, temp HOME)", () => {
 });
 
 describe("the run wrapper (real sh, fake run.ts)", () => {
+  // `bash`: the remote is a Mac, whose `sh` is bash. Linux's dash has no job
+  // control without a tty.
+  const wrapper = (args: readonly string[], vars: Record<string, string>) =>
+    sh(RUN_SCRIPT, args, vars, "bash");
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  /** A run with a `serve`-like child and NO signal handler: between attempts. */
+  function repoWithChild(childScript: string, after = "await child.exited;"): string {
+    const argv = JSON.stringify(["bash", "-c", childScript]);
+    return fakeRepo(
+      [`const child = Bun.spawn(${argv}, { stdio: ["ignore", "ignore", "ignore"] });`, after].join(
+        "\n",
+      ),
+    );
+  }
+  async function childPid(dir: string): Promise<number> {
+    const file = join(dir, "pid");
+    await until("the child", () => existsSync(file) && readFileSync(file, "utf8").endsWith("\n"));
+    return Number(readFileSync(file, "utf8"));
+  }
+  /** The child must be gone; a failing test never leaves it behind either. */
+  async function expectGone(pid: number): Promise<void> {
+    try {
+      await until("the child to die", () => !alive(pid), 1000);
+    } finally {
+      if (alive(pid)) {
+        process.kill(pid, "SIGKILL");
+      }
+    }
+  }
   function fakeRepo(body: string): string {
     const dir = temp();
     mkdirSync(join(dir, "apps", "mobile", "e2e"), { recursive: true });
@@ -334,7 +370,7 @@ describe("the run wrapper (real sh, fake run.ts)", () => {
 
   test("passes args and the exit code through, and ends while stdin is open", async () => {
     const dir = fakeRepo("console.log(process.argv.slice(2).join('|')); process.exit(7);");
-    const run = sh(RUN_SCRIPT, [dir, "--udid", "a b"], env());
+    const run = wrapper([dir, "--udid", "a b"], env());
     await until("the exit", () => run.state.code !== undefined);
     expect(run.state.code).toBe(7);
     expect(run.state.out).toContain("--udid|a b");
@@ -350,7 +386,7 @@ describe("the run wrapper (real sh, fake run.ts)", () => {
         "setTimeout(() => process.exit(0), 20000);",
       ].join("\n"),
     );
-    const run = sh(RUN_SCRIPT, [dir], env());
+    const run = wrapper([dir], env());
     await until("ready", () => run.state.out.includes("ready"));
     run.proc.stdin?.end();
     await until("the exit", () => run.state.code !== undefined);
@@ -363,9 +399,40 @@ describe("the run wrapper (real sh, fake run.ts)", () => {
     const base = env();
     mkdirSync(join(base.HOME, ".tentacle-e2e"));
     writeFileSync(join(base.HOME, ".tentacle-e2e", "env.sh"), "export FROM_HOST=yes\n");
-    const run = sh(RUN_SCRIPT, [dir], base);
+    const run = wrapper([dir], base);
     await until("the exit", () => run.state.code !== undefined);
     expect(run.state.out).toContain("v=yes");
+  });
+
+  test("closing stdin takes the run's children too, with no handler in the run", async () => {
+    const dir = repoWithChild("echo $$ > pid; exec sleep 30");
+    const run = wrapper([dir], env());
+    const pid = await childPid(dir);
+    run.proc.stdin?.end();
+    await until("the exit", () => run.state.code !== undefined);
+    expect(run.state.code).toBe(143);
+    await expectGone(pid);
+  });
+
+  test("a child that ignores TERM is KILLed before the wrapper ends", async () => {
+    const dir = repoWithChild("trap '' TERM; echo $$ > pid; exec sleep 30");
+    const run = wrapper([dir], env());
+    const pid = await childPid(dir);
+    run.proc.stdin?.end();
+    await until("the exit", () => run.state.code !== undefined, 10_000);
+    await expectGone(pid);
+  }, 20_000);
+
+  test("a run that dies by itself leaves no child behind; its code stands", async () => {
+    const dir = repoWithChild(
+      "echo $$ > pid; exec sleep 30",
+      "while (!(await Bun.file('pid').text().catch(() => '')).endsWith('\\n')) await Bun.sleep(10); process.exit(5);",
+    );
+    const run = wrapper([dir], env());
+    const pid = await childPid(dir);
+    await until("the exit", () => run.state.code !== undefined);
+    expect(run.state.code).toBe(5);
+    await expectGone(pid);
   });
 });
 
@@ -432,5 +499,43 @@ describe("snapshotCommit (temp repo)", () => {
     ]);
     expect(git("show", `${sha}:modified`)).toBe("new");
     expect(git("rev-parse", `${sha}^`).trim()).toBe(head);
+  });
+});
+
+describe("fetchShard (fake ssh and rsync on PATH)", () => {
+  /** What reached `ssh` when a shard whose child ended with `code` is fetched. */
+  async function sshCalls(code: number | null, rsyncExit = 0) {
+    const bin = temp();
+    const log = join(bin, "ssh.log");
+    writeFileSync(join(bin, "ssh"), `#!/bin/sh\necho "$@" >> '${log}'\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "rsync"), `#!/bin/sh\nexit ${rsyncExit}\n`, { mode: 0o755 });
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    try {
+      const fetched = await fetchShard(CONFIG, "/r/run/shard", join(temp(), "shard"), code);
+      return { fetched, ssh: existsSync(log) ? readFileSync(log, "utf8") : "" };
+    } finally {
+      process.env.PATH = path;
+    }
+  }
+
+  test("a child that ended normally: the remote dir is removed", async () => {
+    for (const code of [0, 1, 2]) {
+      const got = await sshCalls(code);
+      expect(got.fetched).toBe(true);
+      expect(got.ssh).toContain("rm -rf");
+      expect(got.ssh).toContain("/r/run/shard");
+    }
+  });
+
+  test("a lost, killed or interrupted child: fetched, but the remote dir stays", async () => {
+    for (const code of [255, null, 143, 130]) {
+      const got = await sshCalls(code);
+      expect({ code, ...got }).toEqual({ code, fetched: true, ssh: "" });
+    }
+  });
+
+  test("a failed fetch keeps the remote dir", async () => {
+    expect(await sshCalls(0, 23)).toEqual({ fetched: false, ssh: "" });
   });
 });

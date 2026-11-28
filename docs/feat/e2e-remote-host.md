@@ -230,6 +230,37 @@ killed   preflight: prebuilt ignored: 1 fail
 - **Not done: steps 4–7.** The harness required approval for the live gate command (also in its single-command form), so it never started. Nothing was synced or run remotely. So real ssh, push, rsync, the holder, the shard form, interrupt cleanup (including the orphan note on a TERM between attempts) and the timing for `E2E_REMOTE_SLOWDOWN` are **unverified**.
 - To verify, from this worktree (host, key and udids are in the TODO entry): `E2E_REMOTE_HOST=… E2E_REMOTE_SSH_KEY=… E2E_REMOTE_SIM_UDID=122F620A-C74D-4F5D-A2D3-B0F6ABC5A2BC scripts/e2e-gate.sh <local> --only 01-shell,20-lock-immediately`, then steps 5–7. No cached app matched this tree (key `42b9716e…`), so expect a build. `122F620A` was shut down at probe time; two other sims there were booted.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-11-28*
+
+**1, orphaned remote `serve` — fixed** (`remote-plan.ts`, `RUN_SCRIPT`). `set -m` makes the run lead a process group. However the run ends, the wrapper TERMs what is left in that group and KILLs it after 5 s, before it exits. The watcher still TERMs only `run.ts`. A flow attempt leads its own group and is still left to `run.ts`'s reap handler. `orphan.ts`: before `serveLikeChildAlive: true`, after `{ code: 143, serveLikeChildAlive: false }`.
+- Drift: `dash` turns job control off without a tty (tried on this Mac). The remote is a Mac (`sh` = bash), so the wrapper tests now run under `bash`.
+
+**2, remote dir deleted under a live run — fixed for the dir.** `fetchShard` now takes the child's raw exit code. It removes the remote dir only for 0, 1 or 2 (`childEndedNormally`). Otherwise (255, killed, interrupted, install failure) it still fetches, keeps the dir and prints its path.
+- Not changed: the lock is still released in `finally` (Design step 8). So after a network drop that the remote sshd missed, a run may still be alive when the next gate takes the lock. The failure table's "the lock may stay" holds only if the holder cannot be reached either. Keeping the lock deliberately would be a design change.
+
+**Red first:** on the unfixed code, 44 pass / 4 fail: the 3 child-survival tests ("timed out waiting for the child to die") and "the remote dir stays". `fetchShard` ignored the extra argument then.
+
+**Green:** `bun test apps/mobile/test/e2e-` 316 pass / 0 fail (16 files). After a format-only `biome check --write` on the test file: `e2e-remote.test.ts` 48 / 0, `biome check apps/mobile/e2e apps/mobile/test` clean. `tsc -p apps/mobile` printed nothing.
+
+**Mutations** (scratch `mutate-r1.ts`: apply, run `e2e-remote.test.ts`, restore):
+
+```
+killed   wrapper: no `set -m`: 3 fail
+killed   wrapper: no group sweep: 3 fail
+killed   wrapper: no KILL escalation: 1 fail
+killed   wrapper: no wait before KILL (break at once): 1 fail
+killed   fetch: always removes: 1 fail
+killed   ended: 255 counts as normal: 1 fail
+killed   ended: killed (null) counts as normal: 1 fail
+killed   ended: 2 not normal: 1 fail
+```
+
+No test covers `parallel.ts` passing the raw code (not `remoteChildCode`'s result, which turns 255 into 1 and would delete the dir).
+
+**3, live validation — NOT done.** The local sim lock was free; I took it, tried the Validation 4 command once (local `0FA4B51F`, remote `122F620A`), the harness required approval, and I released the lock. No other way was tried. Steps 4–7 stay **unverified**, as do the `remote.ts` effects other than the snapshot and `fetchShard` (tested with fake `ssh`/`rsync`). Someone who can approve it must run steps 4–6, including an interrupt between attempts.
+
 ## Review
 
 *— claude-opus-5-5, 2026-11-28*
