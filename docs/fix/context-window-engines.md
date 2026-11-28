@@ -552,3 +552,14 @@ model (DeepSeek).
   sat directly under Execution). The reviewer put the heading back. No other edits.
 
 *— claude-opus-5-5, 2026-11-28*
+
+### Orchestrator: merge fix + live verification
+
+*— claude-opus-5-5, 2026-11-28*
+
+- **Main gate RED at the first merge (reverted by the chain):** `packages/cli/test/output-streams.test.ts` failed deterministically on the branch and passed on main. Cause: the test's fake server answered EVERY request and alternated tool/answer turns on a request counter. The probe's GETs counted too. Main's probe makes 2 GETs, an even number, so the turns lined up by coincidence. The new `/api/ps` GET makes 3, and the first chat request then got the answer turn. Not a product defect. Fix 67bc10a2: the fake server counts only chat POSTs and answers 404 to the GETs. Branch gate: 21855 pass / 0 fail. Merged f9e0d2af; main gate: 21855 pass / 0 fail.
+- **Live on Ollama** (127.0.0.1:11434, qwen3:0.6b, `.tentacle/tmp/context-window-engines/live.ts`):
+  - **L2 cold:** `/api/ps` → `{"models":[]}`, and a fresh provider → `undefined`. After one real request it returns 32768. `/api/show` is never called.
+  - **L1 loaded:** `context_length` 32768. A fresh provider → 32768: the runtime window, not the trained 40960.
+  - **L3 soft default** (128k implicit), with a ~101.6k-token message: `ContextFullError` at stage `preflight`, window 32768. The message reads «…needs ~101.6k of 32.8k tokens — it was not sent». 0 POSTs to the chat endpoint. Before this fix the request was sent and Ollama truncated it silently.
+  - **L4 (TUI) not run live.** It is covered by the unit and e2e tests of the message.
