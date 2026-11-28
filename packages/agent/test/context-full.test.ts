@@ -415,6 +415,22 @@ describe("a default window the user never chose (review round 1, M1)", () => {
     expect(model.requests[0]?.maxTokens ?? CAP).toBeLessThan(32_000 - 640);
   });
 
+  test("the server reports a LARGER window → the server's window is used, not the default (review round 2)", async () => {
+    const extras = { maxOutputTokens: CAP, serverContextWindow: async () => 262_144 };
+    const model = scripted([anchoredRound(125_000), anchoredRound(0)], extras);
+    const agent = agentWith(model, implicit);
+    const messages: ChatMessage[] = [{ role: "user", content: "a" }];
+    await drive(agent, messages);
+    messages.push({ role: "user", content: "b" });
+    const { error } = await drive(agent, messages);
+    expect(error).toBeUndefined();
+    expect(model.requests.length).toBe(2);
+    // Clamped against 262k, so the full cap fits: 262144 - ~125k ≫ CAP.
+    expect(model.requests[1]?.maxTokens).toBe(CAP);
+    const usage = await agent.contextUsage(messages);
+    expect(usage.window?.effective).toBe(262_144);
+  });
+
   test("a sub-agent whose chosen model inherits the default window stays soft; its own window is hard", async () => {
     const run = async (contextWindow: number): Promise<number | undefined> => {
       const child = scripted([[{ type: "done", stopReason: "stop" }]]);

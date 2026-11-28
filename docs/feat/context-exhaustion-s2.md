@@ -419,6 +419,27 @@ New tests:
 - A pod gets the laptop's window as `carried`, which does not record whether the laptop's value was explicit. A pod also has no server probe. So a pod's budget stays soft (the `main` behaviour) unless the pod's own env or file sets the window.
 - A window set explicitly to exactly 128000 on a `models` entry, while the main window is left on the default, is also soft. This errs on the safe side.
 
+### Fix round 2
+
+*— claude-opus-5-5, 2026-11-28*
+
+**Round-2 MEDIUM (a default window still caps a server that reports a larger one) — FIXED.**
+- `agent.ts`: a new private `budgetWindow(budget, server)`. When the server window is known and `window === implicitWindow`, it returns the server's window. Otherwise it returns `effectiveWindow(window, server)`, so Q3's "config wins" still holds for a window the user set.
+- Both `planRequest` (the clamp, the pre-flight refusal, the classifier's window) and `windowInfo` (`/context` `effective`) use it, so what is displayed matches what is sent.
+- The awareness and prune paths (`maybePrune`, `noteContextUsage`) are unchanged. They count against `contextAwareness.window`, not the budget, and this finding does not touch them.
+
+**Red before green:** a new `context-full` › "the server reports a LARGER window" test, with an implicit window of 115k, a server window of 262144, and an anchored prompt of 125k. On the round-1 code it was red on the property: `ContextFullError: … needs ~125k of 115k tokens — it was not sent`. After the fix it is green: the request is sent, `maxTokens` = CAP, and `contextUsage().window.effective` = 262144.
+
+**Mutations (each one turned the test red; restored from a scratch copy):**
+| Mutation | Failing test |
+|---|---|
+| `budgetWindow` never takes the implicit branch (the round-1 behaviour) | `context-full` › server reports a LARGER window (pre-flight refusal) |
+| `windowInfo` back to `effectiveWindow(configured, server)` | same test: `Expected: 262144 Received: 115000` |
+
+**Tests run:**
+- `context-full`, `wiring`, `context-window-e2e`, daemon `session-context-window`, `model-switch-window`: 76 pass, 0 fail.
+- `biome check` on both changed files: clean.
+
 ## Review
 
 *— claude-opus-5-5, 2026-11-28* (fresh context; same model as the planner, different from the executor (deepseek))

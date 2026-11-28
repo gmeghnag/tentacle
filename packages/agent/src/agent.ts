@@ -2368,7 +2368,7 @@ export class Agent {
     if (!serverKnown && configured.window === configured.implicitWindow) {
       return undefined;
     }
-    const window = effectiveWindow(configured.window, server);
+    const window = this.budgetWindow(configured, server);
     const configuredMaxTokens = this.config.model.maxOutputTokens;
     const plan = (promptTokens: number): ContextBudget =>
       planContextBudget({ window, promptTokens, configuredMaxTokens });
@@ -2442,10 +2442,33 @@ export class Agent {
     };
   }
 
+  /**
+   * The window a request is budgeted against. "Config wins" (Q3) holds only for
+   * a window the user set: the implicit default under a known server window is
+   * the server's window (review round 2 — a 262k vLLM left on the 128k default
+   * must not be refused at ~121k).
+   */
+  private budgetWindow(
+    budget: { readonly window: number; readonly implicitWindow?: number },
+    server: number | undefined,
+  ): number {
+    const serverKnown = server !== undefined && Number.isInteger(server) && server > 0;
+    if (serverKnown && budget.window === budget.implicitWindow) {
+      return server;
+    }
+    return effectiveWindow(budget.window, server);
+  }
+
   /** The window the session counts against, for `session/context` (D6); `undefined` with no budget. */
   private async windowInfo(): Promise<ContextWindowInfo | undefined> {
-    const configured = this.config.contextBudget?.window;
-    if (configured === undefined || !Number.isInteger(configured) || configured <= 0) {
+    const budget = this.config.contextBudget;
+    const configured = budget?.window;
+    if (
+      budget === undefined ||
+      configured === undefined ||
+      !Number.isInteger(configured) ||
+      configured <= 0
+    ) {
       return undefined;
     }
     const probed = await this.serverWindow();
@@ -2454,7 +2477,7 @@ export class Agent {
     return {
       configured,
       ...(server !== undefined ? { server } : {}),
-      effective: effectiveWindow(configured, server),
+      effective: this.budgetWindow(budget, server),
     };
   }
 
