@@ -296,10 +296,7 @@ export class Session {
    * The context this session would send now, counted by the provider when it
    * can (exact) or estimated (`Agent.contextUsage`): never throws, bounded.
    */
-  contextUsage(
-    signal?: AbortSignal,
-    timeoutMs?: number,
-  ): Promise<{ readonly used: number; readonly exact: boolean }> {
+  contextUsage(signal?: AbortSignal, timeoutMs?: number): ReturnType<Agent["contextUsage"]> {
     return this.agent.contextUsage(this.messages, signal, timeoutMs);
   }
 

@@ -135,6 +135,8 @@ export interface CommandContext {
   readonly modelSwitched: (switched: SwitchedModel) => void;
   /** The ctx count the status bar shows now (null: none yet). */
   readonly contextTokens: () => number | null;
+  /** The context window the view shows now (`/context`'s fallback with an older daemon). */
+  readonly contextWindow: () => number;
   /** Take the frame now (a notice was written straight into `stateRef`). */
   readonly flushNow: () => void;
   /** Back to the bottom of the transcript. */

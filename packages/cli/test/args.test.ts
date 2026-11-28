@@ -258,6 +258,10 @@ describe("tentacle run/attach (end to end, fake API server)", () => {
     model = Bun.serve({
       port: 0,
       async fetch(req) {
+        // The server-window probe (`GET /props`, `/v1/models`): no window here.
+        if (req.method === "GET") {
+          return new Response("not found", { status: 404 });
+        }
         const body = (await req.json()) as { messages: Array<{ content: unknown }> };
         // The context line (docs/feat/context-awareness.md) is the only addition.
         const content = String(body.messages.at(-1)?.content).replace(

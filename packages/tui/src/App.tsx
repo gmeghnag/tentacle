@@ -108,6 +108,7 @@ import { type CatalogueView, currentRun } from "./workflow-view.ts";
 
 export type { AutoAcceptFeed, AutoAcceptSharedFeed };
 
+import { meterWindow, serverWindowNotice } from "./context-window-view.ts";
 import {
   type DaemonQueue,
   type QueuedRows,
@@ -608,7 +609,7 @@ export function App({
   // `pushNotice` is declared BELOW this hook (it needs `flushNow`, and this
   // block's refs are needed by an effect declared above it): it travels as a ref,
   // the same late binding `routeAttachRef`/`runRef`/`warmErrorRef` already use.
-  const pushNoticeRef = useRef<(text: string) => void>(() => {});
+  const pushNoticeRef = useRef<(text: string, level?: "warn") => void>(() => {});
   const dockLayer = useDock({
     sessionRef,
     field,
@@ -707,6 +708,11 @@ export function App({
     skillsSyncRef.current = new SkillsSync(() => setSkillsVersion((n) => n + 1));
   }
   const skillsSync = skillsSyncRef.current;
+  // The view's window, read when `/context` asks (a ref: no command re-binds on it).
+  const contextWindowRef = useRef(contextWindow);
+  contextWindowRef.current = contextWindow;
+  // The sessions already told their server window is smaller (once each, Q3).
+  const windowNoticedRef = useRef(new WeakSet<SessionController>());
   const [contextOpen, setContextOpen] = useState<ContextOpen | null>(null);
   // The ctx count on screen, read when a command asks (`/model`'s window warning).
   const contextOpenRef = useRef(contextOpen);
@@ -1640,6 +1646,12 @@ export function App({
       (open) => {
         if (sessionRef.current === session) {
           setContextOpen(open);
+          // The server's window is smaller than configured: say so once per session.
+          const notice = serverWindowNotice(open.window);
+          if (notice !== null && session !== null && !windowNoticedRef.current.has(session)) {
+            windowNoticedRef.current.add(session);
+            pushNoticeRef.current?.(notice, "warn");
+          }
         }
       },
       () => {},
@@ -1999,6 +2011,7 @@ export function App({
           browserStatusRef,
           modelSwitched: setSwitched,
           contextTokens,
+          contextWindow: () => contextWindowRef.current,
         },
         raw,
         again,
@@ -2557,7 +2570,7 @@ export function App({
         shownModel,
         shownTarget,
         cwd: shownCwd,
-        contextWindow,
+        contextWindow: meterWindow(contextWindow, contextOpen?.window),
         expandAll,
         selection,
         copiedNote,

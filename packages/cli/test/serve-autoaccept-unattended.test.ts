@@ -76,6 +76,10 @@ describe("serve: the daemon answers an auto-accepted ask itself", () => {
     server = Bun.serve({
       port: 0,
       async fetch(req) {
+        // The server-window probe (`GET /props`, `/v1/models`): no window here.
+        if (req.method === "GET") {
+          return new Response("not found", { status: 404 });
+        }
         const body = (await req.json()) as { messages: WireMessage[] };
         requests.push(body.messages);
         // 1: ask for the shell call; 2: finish the turn after it ran.

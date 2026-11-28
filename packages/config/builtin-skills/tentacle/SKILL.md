@@ -60,6 +60,7 @@ that starts with one as `tentacle -- <prompt>`.
 - `/copy`: copy the last assistant reply to the clipboard
 - `/save`: save the transcript to a Markdown file
 - `/tokens`: show token usage for the session
+- `/context`: show the context window: configured · server · in use
 - `/mcp`: MCP servers: reachability, tools — and on/off for this session
 - `/skills`: every skill found: who can use it, problems — and on/off for this session
 - `/tools`: built-in tools: what each costs the context — and on/off for this session

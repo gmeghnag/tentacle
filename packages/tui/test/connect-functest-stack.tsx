@@ -124,6 +124,11 @@ export async function serveStack(
   const api = Bun.serve({
     port: 0,
     async fetch(req) {
+      // The server-window probe (`GET /props`, `GET /v1/models`): no window
+      // here, so the configured one stands (docs/feat/context-exhaustion-s2.md D3).
+      if (req.method === "GET") {
+        return new Response("not found", { status: 404 });
+      }
       const body = (await req.json()) as WireRequest;
       // A TURN, not the ctx meter's `POST /apply-template` count (llama.cpp's
       // exact token figure, `{messages, tools}` and no `model`): numbering by

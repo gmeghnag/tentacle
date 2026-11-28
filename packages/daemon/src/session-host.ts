@@ -813,7 +813,8 @@ export class SessionHost {
           ? new Session(agent, "context-probe", { messages: seed })
           : new Session(agent, "context-probe");
       const usage = await session.contextUsage(signal);
-      return complete ? usage : { used: usage.used, exact: false };
+      // The window rides along either way (docs/feat/context-exhaustion-s2.md D6).
+      return complete ? usage : { ...usage, exact: false };
     } finally {
       artifacts.dispose();
       jobs?.dispose();

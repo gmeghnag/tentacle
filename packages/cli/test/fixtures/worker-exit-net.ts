@@ -63,10 +63,13 @@ const DONE = sse([
 let calls = 0;
 const server = Bun.serve({
   port: 0,
-  fetch: () =>
-    new Response(calls++ === 0 ? START_JOB : DONE, {
-      headers: { "content-type": "text/event-stream" },
-    }),
+  fetch: (req) =>
+    // The server-window probe (`GET /props`, `/v1/models`): no window here.
+    req.method === "GET"
+      ? new Response("not found", { status: 404 })
+      : new Response(calls++ === 0 ? START_JOB : DONE, {
+          headers: { "content-type": "text/event-stream" },
+        }),
 });
 
 process.env.TENTACLE_CONFIG_DIR = join(dir, "config");

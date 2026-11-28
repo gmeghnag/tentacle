@@ -5,6 +5,7 @@
  * was measured: the figures are unknown (`null`, rendered `–`), never a fake 0.
  * The first measured turn gives the real numbers.
  */
+import type { ContextWindowInfo } from "./context-window-view.ts";
 import { schedulesLabel } from "./schedule-view.ts";
 import type { DisplayState, TokenTotals } from "./state.ts";
 
@@ -19,6 +20,8 @@ export interface StatusTokens {
 export interface ContextOpen {
   readonly used: number;
   readonly exact: boolean;
+  /** The window it counts against (docs/feat/context-exhaustion-s2.md D6); absent from an older daemon. */
+  readonly window?: ContextWindowInfo | undefined;
 }
 
 /**

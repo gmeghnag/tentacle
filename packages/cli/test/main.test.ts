@@ -90,7 +90,11 @@ beforeAll(async () => {
   let calls = 0;
   server = Bun.serve({
     port: 0,
-    fetch() {
+    fetch(req) {
+      // The server-window probe (`GET /props`, `/v1/models`): no window here.
+      if (req.method === "GET") {
+        return new Response("not found", { status: 404 });
+      }
       calls += 1;
       const body = calls === 1 ? TURN1 : TURN2;
       return new Response(body, { headers: { "content-type": "text/event-stream" } });

@@ -26,6 +26,8 @@ import {
   COUNT_TOKENS_CAP_MS,
   type ChatMessage,
   type ChatRequest,
+  type ContextBudget,
+  ContextFullError,
   type ContextUsage,
   DSML_REASK_NOTE,
   DsmlToolCallLeakError,
@@ -55,7 +57,11 @@ import {
   answerOutstandingCalls,
   browserSwitchesOf,
   checkAttachmentRefs,
+  classifyStop,
   countTokensBounded,
+  effectiveWindow,
+  isContextFull,
+  planContextBudget,
   subagentReportNote,
   voiceReasoning,
   withSpokenLine,
@@ -652,6 +658,16 @@ function progressToEvent(id: string, event: ToolProgressEvent): AgentEvent {
   }
 }
 
+/**
+ * The window a session counts against (docs/feat/context-exhaustion-s2.md D6):
+ * configured, the server's when it reported one, and the effective (smaller).
+ */
+export interface ContextWindowInfo {
+  readonly configured: number;
+  readonly server?: number;
+  readonly effective: number;
+}
+
 export interface AgentConfig {
   readonly model: ModelProvider;
   /**
@@ -769,6 +785,19 @@ export interface AgentConfig {
    * candidates would save `minGainPercent` of it, ONE batch stubs them all. The
    * stored history is never touched; the set only grows. Absent → off.
    */
+  /**
+   * Size each request to the room its window has left
+   * (docs/feat/context-exhaustion-s2.md): `max_tokens` clamped to it when the
+   * provider's cap is known, a pre-flight refusal when nothing fits, and a
+   * `length` stop / server refusal at a full window ending the turn with a
+   * `ContextFullError` instead of a re-ask. `window` is the configured one; the
+   * server's smaller one (`serverContextWindow`) wins. Absent → off.
+   * `implicitWindow` is the built-in default the user never chose: a `window`
+   * equal to it is not a limit anyone stated, so with no server window it
+   * sizes nothing (today's request shape; review round 1, M1). Absent → every
+   * window is the user's.
+   */
+  readonly contextBudget?: { readonly window: number; readonly implicitWindow?: number };
   readonly contextPrune?: {
     readonly window: number;
     readonly pruneAtPercent: number;
@@ -1211,11 +1240,14 @@ export class Agent {
     tools: readonly ToolDefinition[],
     caps: SessionCapabilities,
     turnFrom: number,
+    server?: number,
   ): void {
-    const prune = this.config.contextPrune;
-    if (prune === undefined || !(prune.window > 0)) {
+    const configured = this.config.contextPrune;
+    if (configured === undefined || !(configured.window > 0)) {
       return;
     }
+    // The server's smaller window wins (docs/feat/context-exhaustion-s2.md D7).
+    const prune = { ...configured, window: effectiveWindow(configured.window, server) };
     const used = estimateUsed(
       this.requestHistory(messages, caps, turnFrom),
       tools,
@@ -1662,6 +1694,15 @@ export class Agent {
         yield { type: "turn_end", reason: "cancelled" };
         return;
       }
+      // The server's window (docs/feat/context-exhaustion-s2.md D3), memoised
+      // per provider: the round's only new await, BEFORE the steering drain, so
+      // the drain → build stretch below stays synchronous.
+      const server = await this.serverWindow();
+      if (signal?.aborted) {
+        this.notifyTurnEnd(sessionId, "cancelled");
+        yield { type: "turn_end", reason: "cancelled" };
+        return;
+      }
 
       // Inject any user messages queued since the last boundary (steering).
       for (const text of drain()) {
@@ -1688,14 +1729,15 @@ export class Agent {
       const tools = this.projectedTools(caps);
       // A prune batch first (it changes what is sent), so the context line
       // below reports the request the model actually gets.
-      this.maybePrune(messages, tools, caps, turnFrom);
-      this.noteContextUsage(messages, unseen, tools, caps, turnFrom);
+      this.maybePrune(messages, tools, caps, turnFrom, server);
+      this.noteContextUsage(messages, unseen, tools, caps, turnFrom, server);
       // The model's copy: stored context lines rendered into `content`, always
       // (enabled or not), so every request repeats the same bytes for a
       // message an earlier one sent — the provider's prompt cache holds.
-      const view = modelView(this.requestHistory(messages, caps, turnFrom));
+      const history = this.requestHistory(messages, caps, turnFrom);
+      const view = modelView(history);
       const voiceTurn = voiceRequest(view.messages);
-      const request: ChatRequest = {
+      let request: ChatRequest = {
         // The live status line (a workflow run's) at the TAIL, request only.
         messages: withStatusLine(voiceTurn.messages, opts.statusLine?.()),
         tools,
@@ -1709,6 +1751,22 @@ export class Agent {
       }
       const sent = messages.length;
       unseen = sent;
+      // Size the request to the room left (docs/feat/context-exhaustion-s2.md
+      // D1/D2/D5): nothing fits → not sent, the turn ends saying why.
+      const budget = await this.planRequest(messages, history, request, server, signal);
+      if (budget?.level === "full") {
+        if (signal?.aborted) {
+          this.notifyTurnEnd(sessionId, "cancelled");
+          yield { type: "turn_end", reason: "cancelled" };
+          return;
+        }
+        throw new ContextFullError("preflight", budget.promptTokens, budget.window);
+      }
+      if (budget !== undefined && this.config.model.maxOutputTokens !== undefined) {
+        request = { ...request, maxTokens: budget.maxTokens };
+      }
+      /** The round's measured usage, for the stop classifier. */
+      let roundUsage: Usage | undefined;
 
       let text = "";
       const toolCalls: ToolCall[] = [];
@@ -1740,6 +1798,7 @@ export class Agent {
             case "done":
               stopReason = event.stopReason;
               reasoning = event.reasoning;
+              roundUsage = event.usage;
               if (event.usage) {
                 this.anchorContext(messages, sent, event.usage);
                 this.addSpend(messages, event.usage);
@@ -1786,6 +1845,19 @@ export class Agent {
         if (text !== "" && !(error instanceof DsmlToolCallLeakError)) {
           messages.push({ role: "assistant", content: text, ...thinking.fact() });
         }
+        // The server refused the prompt as too large for its window
+        // (docs/feat/context-exhaustion-s2.md D4): say so, in its own words.
+        if (
+          budget !== undefined &&
+          classifyStop({ error, produced: false }) === "server_refused_context"
+        ) {
+          throw new ContextFullError(
+            "refused",
+            budget.promptTokens,
+            budget.window,
+            error instanceof Error ? error.message : String(error),
+          );
+        }
         throw error;
       }
 
@@ -1812,6 +1884,39 @@ export class Agent {
           messages.push({ role: "assistant", content: text, ...thinking.fact() });
         }
         throw new ModelStreamCutError("no-stop-reason", text.trim() !== "");
+      }
+
+      // A `length` stop at a full WINDOW is not the output limit
+      // (docs/feat/context-exhaustion-s2.md D4): no re-ask can fit, so the turn
+      // ends saying so. The text already streamed is kept, as in the cut paths;
+      // a tool call cut this way is never run. With the cap unknown no clamp
+      // was SENT, so the plan cannot claim the window set it (`clamped: false`):
+      // only measured usage can then say "full" — no usage, `output_limit`,
+      // today's behaviour.
+      if (
+        budget !== undefined &&
+        stopReason === "length" &&
+        isContextFull(
+          classifyStop({
+            stopReason,
+            usage: roundUsage,
+            budget:
+              this.config.model.maxOutputTokens !== undefined
+                ? budget
+                : { ...budget, clamped: false },
+            produced: text.trim() !== "" || toolCalls.length > 0,
+          }),
+        )
+      ) {
+        if (text !== "") {
+          messages.push({ role: "assistant", content: text, ...thinking.fact() });
+        }
+        const measured = (roundUsage?.promptTokens ?? 0) + (roundUsage?.completionTokens ?? 0);
+        throw new ContextFullError(
+          "length",
+          measured > 0 ? measured : budget.promptTokens,
+          budget.window,
+        );
       }
 
       // A reply cut at the output limit (`finish_reason: "length"`) is real work,
@@ -2032,23 +2137,22 @@ export class Agent {
       markVoice();
       try {
         // No tools are sent, but the system prompt is: its catalog is projected.
-        const view = modelView(this.requestHistory(messages, this.capabilities(), turnFrom));
+        const finalHistory = this.requestHistory(messages, this.capabilities(), turnFrom);
+        const view = modelView(finalHistory);
         if (view.repairs !== null) {
           yield { type: "history_repaired", ...view.repairs };
         }
+        const nudgeMessage: ChatMessage = { role: "user", content: nudge };
         const finalMessages: ChatMessage[] = [
           // The status line before the nudge, so the nudge stays the last word.
           ...withStatusLine(
             voice === null ? view.messages : withSpokenLine(view.messages),
             opts.statusLine?.(),
           ),
-          {
-            role: "user",
-            content: nudge,
-          },
+          nudgeMessage,
         ];
         let finalText = "";
-        const finalRequest: ChatRequest = {
+        let finalRequest: ChatRequest = {
           messages: finalMessages,
           ...(this.config.temperature !== undefined
             ? { temperature: this.config.temperature }
@@ -2059,6 +2163,22 @@ export class Agent {
           // tool calls, so a voice turn's reasoning-off window is closed — only
           // the spoken line still applies to it.
         };
+        // Sized like a round (docs/feat/context-exhaustion-s2.md): nothing fits
+        // → not sent; the throw lands in the catch below, and the turn still
+        // ends as `max_iterations`.
+        const finalBudget = await this.planRequest(
+          messages,
+          [...finalHistory, nudgeMessage],
+          finalRequest,
+          await this.serverWindow(),
+          signal,
+        );
+        if (finalBudget?.level === "full") {
+          throw new ContextFullError("preflight", finalBudget.promptTokens, finalBudget.window);
+        }
+        if (finalBudget !== undefined && this.config.model.maxOutputTokens !== undefined) {
+          finalRequest = { ...finalRequest, maxTokens: finalBudget.maxTokens };
+        }
         this.notifyModelRequest(sessionId, "final", finalRequest);
         const finalThinking = new ThinkingClock(this.config.now ?? (() => performance.now()));
         /** The report's own reasoning, stored with it (D4). */
@@ -2140,11 +2260,14 @@ export class Agent {
     tools: NonNullable<ChatRequest["tools"]>,
     caps: SessionCapabilities,
     turnFrom: number,
+    server?: number,
   ): void {
     const awareness = this.config.contextAwareness;
     if (!awareness) {
       return;
     }
+    // The server's smaller window wins (docs/feat/context-exhaustion-s2.md D7).
+    const window = effectiveWindow(awareness.window, server);
     let target = -1;
     for (let i = messages.length - 1; i >= unseen; i--) {
       const role = messages[i]?.role;
@@ -2164,7 +2287,7 @@ export class Agent {
         this.anchors.get(messages),
         awareness.counter ?? this.counter,
       ),
-      window: awareness.window,
+      window,
     };
     if (shouldEmit(current, lastEmitted(messages), awareness.stepPercent)) {
       messages[target] = { ...message, contextUsage: current };
@@ -2203,6 +2326,72 @@ export class Agent {
   }
 
   /**
+   * The server's context window, when a budget is configured and the provider
+   * can probe one (memoised by the provider: one probe per instance). Never
+   * rejects (docs/feat/context-exhaustion-s2.md D3).
+   */
+  private async serverWindow(): Promise<number | undefined> {
+    if (this.config.contextBudget === undefined) {
+      return undefined;
+    }
+    const probe = this.config.model.serverContextWindow;
+    if (probe === undefined) {
+      return undefined;
+    }
+    try {
+      return await probe.call(this.config.model);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * The plan of one request (docs/feat/context-exhaustion-s2.md D1/D5), or
+   * `undefined` with no `contextBudget`. A `full` estimate is checked ONCE
+   * with the provider's exact count (bounded): a heuristic over-estimate must
+   * not refuse a request that fits. Still `full` → the caller does not send it.
+   */
+  private async planRequest(
+    messages: ChatMessage[],
+    history: readonly ChatMessage[],
+    request: ChatRequest,
+    server: number | undefined,
+    signal: AbortSignal | undefined,
+  ): Promise<ContextBudget | undefined> {
+    const configured = this.config.contextBudget;
+    if (configured === undefined || !(configured.window > 0)) {
+      return undefined;
+    }
+    // A default window with no server window is nobody's limit: a 200k model
+    // left on the 128k default must not be clamped or refused (review round 1, M1).
+    const serverKnown = server !== undefined && Number.isInteger(server) && server > 0;
+    if (!serverKnown && configured.window === configured.implicitWindow) {
+      return undefined;
+    }
+    const window = this.budgetWindow(configured, server);
+    const configuredMaxTokens = this.config.model.maxOutputTokens;
+    const plan = (promptTokens: number): ContextBudget =>
+      planContextBudget({ window, promptTokens, configuredMaxTokens });
+    const estimated = plan(
+      estimateUsed(history, request.tools ?? [], this.anchors.get(messages), this.counter),
+    );
+    if (estimated.level !== "full") {
+      return estimated;
+    }
+    const exact = await countTokensBounded(
+      this.config.model,
+      {
+        messages: request.messages,
+        ...(request.tools ? { tools: request.tools } : {}),
+        ...(this.config.attachments ? { attachments: this.config.attachments } : {}),
+      },
+      signal,
+      CONTEXT_COUNT_TIMEOUT_MS,
+    );
+    return exact === undefined ? estimated : plan(exact);
+  }
+
+  /**
    * The size of the request `messages` would become now — the context a client
    * shows BEFORE any turn measured it (docs/feat/tui-target-badge.md). Counted
    * by the provider without generating when it can (`countTokens`, bounded by
@@ -2213,7 +2402,11 @@ export class Agent {
     messages: ChatMessage[],
     signal?: AbortSignal,
     timeoutMs: number = CONTEXT_COUNT_TIMEOUT_MS,
-  ): Promise<{ readonly used: number; readonly exact: boolean }> {
+  ): Promise<{
+    readonly used: number;
+    readonly exact: boolean;
+    readonly window?: ContextWindowInfo;
+  }> {
     // What the next request would really send: the same projection as a round.
     // Between turns, `turnFrom` is the history's length — what the next turn
     // computes, since a turn's opener is a user message (no answer).
@@ -2221,25 +2414,70 @@ export class Agent {
     const tools = this.projectedTools(caps);
     const sent = this.requestHistory(messages, caps, messages.length);
     // Bounded and silent (`countTokensBounded`): a count that cannot, fails or
-    // is slow falls through to the estimate.
-    const exact = await countTokensBounded(
-      this.config.model,
-      {
-        messages: modelView(sent).messages,
-        tools,
-        ...(this.config.attachments ? { attachments: this.config.attachments } : {}),
-      },
-      signal,
-      timeoutMs,
-    );
+    // is slow falls through to the estimate. The window probe (memoised,
+    // bounded by the provider) runs alongside it.
+    const [exact, window] = await Promise.all([
+      countTokensBounded(
+        this.config.model,
+        {
+          messages: modelView(sent).messages,
+          tools,
+          ...(this.config.attachments ? { attachments: this.config.attachments } : {}),
+        },
+        signal,
+        timeoutMs,
+      ),
+      this.windowInfo(),
+    ]);
+    const windowField = window !== undefined ? { window } : {};
     if (exact !== undefined) {
-      return { used: exact, exact: true };
+      return { used: exact, exact: true, ...windowField };
     }
     return {
       // `sent` keeps every stored message but the system one by identity, so
       // the anchor (keyed by the stored array) still matches past index 0.
       used: estimateUsed(sent, tools, this.anchors.get(messages), this.counter),
       exact: false,
+      ...windowField,
+    };
+  }
+
+  /**
+   * The window a request is budgeted against. "Config wins" (Q3) holds only for
+   * a window the user set: the implicit default under a known server window is
+   * the server's window (review round 2 — a 262k vLLM left on the 128k default
+   * must not be refused at ~121k).
+   */
+  private budgetWindow(
+    budget: { readonly window: number; readonly implicitWindow?: number },
+    server: number | undefined,
+  ): number {
+    const serverKnown = server !== undefined && Number.isInteger(server) && server > 0;
+    if (serverKnown && budget.window === budget.implicitWindow) {
+      return server;
+    }
+    return effectiveWindow(budget.window, server);
+  }
+
+  /** The window the session counts against, for `session/context` (D6); `undefined` with no budget. */
+  private async windowInfo(): Promise<ContextWindowInfo | undefined> {
+    const budget = this.config.contextBudget;
+    const configured = budget?.window;
+    if (
+      budget === undefined ||
+      configured === undefined ||
+      !Number.isInteger(configured) ||
+      configured <= 0
+    ) {
+      return undefined;
+    }
+    const probed = await this.serverWindow();
+    const server =
+      probed !== undefined && Number.isInteger(probed) && probed > 0 ? probed : undefined;
+    return {
+      configured,
+      ...(server !== undefined ? { server } : {}),
+      effective: this.budgetWindow(budget, server),
     };
   }
 

@@ -359,6 +359,8 @@ export interface SubagentDeps {
   readonly contextAwareness?: AgentConfig["contextAwareness"];
   /** Each child prunes its own history the same way (docs/feat/smart-compaction.md; the parent's window). */
   readonly contextPrune?: AgentConfig["contextPrune"];
+  /** Each child sizes its requests to its own window (docs/feat/context-exhaustion-s2.md). */
+  readonly contextBudget?: AgentConfig["contextBudget"];
   /**
    * The session tree's approvals and ask lane: one "always" covers the parent
    * and every child (docs/feat/parallel-agents.md, Design 3). Absent → one
@@ -599,6 +601,11 @@ export function createSubagentRunner(deps: SubagentDeps): {
       deps.contextPrune && window !== undefined
         ? { ...deps.contextPrune, window }
         : deps.contextPrune;
+    const contextBudget =
+      // `implicitWindow` carried: a child left on the default is soft too (review round 1, M1).
+      deps.contextBudget && window !== undefined
+        ? { ...deps.contextBudget, window }
+        : deps.contextBudget;
     const child = new Agent({
       model,
       tools: childTools,
@@ -626,6 +633,7 @@ export function createSubagentRunner(deps: SubagentDeps): {
       ...(deps.resultTransforms ? { resultTransforms: deps.resultTransforms } : {}),
       ...(contextAwareness ? { contextAwareness } : {}),
       ...(contextPrune ? { contextPrune } : {}),
+      ...(contextBudget ? { contextBudget } : {}),
       ...(deps.hooks
         ? {
             hooks: deps.hooks.forAgent(
