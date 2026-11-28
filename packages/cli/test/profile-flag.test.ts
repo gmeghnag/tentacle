@@ -29,6 +29,10 @@ beforeAll(async () => {
   server = Bun.serve({
     port: 0,
     async fetch(req) {
+      // The server-window probe (`GET /props`, `/v1/models`): no window here.
+      if (req.method === "GET") {
+        return new Response("not found", { status: 404 });
+      }
       const body = (await req.json()) as { model: string; messages: Array<{ content: unknown }> };
       // The context line (docs/feat/context-awareness.md) is the only addition.
       const last = String(body.messages.at(-1)?.content).replace(/\n\n\[context: [^\]]+\]$/, "");

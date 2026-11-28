@@ -63,9 +63,19 @@ const call = (id: string, name: string): StreamEvent[] => [
 class Recording implements ModelProvider {
   readonly id = "recording";
   readonly calls: ChatRequest[] = [];
-  constructor(private readonly script: readonly (readonly StreamEvent[])[]) {}
+  /**
+   * `hold`: the FIRST call waits on it, so a test can steer mid-turn
+   * deterministically (never racing its poll's timer against the turn).
+   */
+  constructor(
+    private readonly script: readonly (readonly StreamEvent[])[],
+    private readonly hold?: Promise<void>,
+  ) {}
   async *stream(request: ChatRequest): AsyncIterable<StreamEvent> {
     this.calls.push({ ...request, messages: [...request.messages] });
+    if (this.calls.length === 1 && this.hold) {
+      await this.hold;
+    }
     yield* this.script[this.calls.length - 1] ?? say("ok");
   }
 }
@@ -79,8 +89,8 @@ const freeTool: Tool = {
   execute: async () => ({ content: "looked" }),
 };
 
-function rig(script: readonly (readonly StreamEvent[])[]) {
-  const model = new Recording(script);
+function rig(script: readonly (readonly StreamEvent[])[], hold?: Promise<void>) {
+  const model = new Recording(script, hold);
   const host = new SessionHost({
     defaultCwd: "/tmp/voice-turn",
     createAgent: () => {
@@ -152,12 +162,14 @@ describe("T6 a voice turn on the daemon (§4 + F10)", () => {
   test("a voice `enqueue` marks the REST of its turn, and reopens the window at its round", async () => {
     // The turn starts TYPED (no line, no reasoning); the person then speaks
     // mid-turn. Its own `reasoning:"off"` reopens the window at that round.
-    const r = rig([call("c1", "look"), say("typed answer"), say("spoken answer")]);
+    const gate = Promise.withResolvers<void>();
+    const r = rig([call("c1", "look"), say("typed answer"), say("spoken answer")], gate.promise);
     const { hosted } = r.host.open({ create: true }, { send: () => {} });
     hosted.prompt("T4", [{ type: "text", text: "go" }]);
     await until(() => r.model.calls.length >= 1);
     expect(hasLine(r.model.calls[0])).toBe(false);
     hosted.enqueue("e1", "T4", "and also", { reasoning: "off" });
+    gate.resolve();
     await until(() => r.model.calls.length >= 2);
 
     const after = r.model.calls[1];
@@ -249,7 +261,8 @@ describe("T6 the max_iterations final report still speaks (round-1 LOW)", () => 
     // during that last round is drained into the report's messages — and until
     // now the report never consumed the voice mark, so it answered unspeakably
     // and with no spoken-style line. Fix: the report consumes the mark.
-    const model = new Recording([call("c1", "look"), say("the report")]);
+    const gate = Promise.withResolvers<void>();
+    const model = new Recording([call("c1", "look"), say("the report")], gate.promise);
     const host = new SessionHost({
       defaultCwd: "/tmp/voice-turn-cap",
       createAgent: () => ({
@@ -268,6 +281,7 @@ describe("T6 the max_iterations final report still speaks (round-1 LOW)", () => 
     hosted.prompt("T5", [{ type: "text", text: "go" }]);
     await until(() => model.calls.length >= 1);
     hosted.enqueue("e1", "T5", "and also", { reasoning: "keep" });
+    gate.resolve();
     await until(() => model.calls.length >= 2);
 
     const report = model.calls[1];

@@ -76,6 +76,10 @@ describe("serve: the daemon wakes a detached session on a job exit (its own auto
     server = Bun.serve({
       port: 0,
       async fetch(req) {
+        // The server-window probe (`GET /props`, `/v1/models`): no window here.
+        if (req.method === "GET") {
+          return new Response("not found", { status: 404 });
+        }
         const body = (await req.json()) as { messages: WireMessage[] };
         requests.push(body.messages);
         // 1: start the job; 2: end the turn; 3+: the wake's answer.
@@ -253,6 +257,9 @@ describe("T3: connect's TUI auto-accepts the session's own wake turn", () => {
     server = Bun.serve({
       port: 0,
       async fetch(req) {
+        if (req.method === "GET") {
+          return new Response("not found", { status: 404 }); // the window probe
+        }
         await req.json();
         requests += 1;
         // 1: a background `sleep 0.3`; 2: end the turn; 3 (the WAKE): `echo woke`; 4: end.
