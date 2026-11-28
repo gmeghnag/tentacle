@@ -96,6 +96,7 @@ describe("S0 command smoke: every built-in command answers", () => {
       "/copy",
       "/save",
       "/tokens",
+      "/context",
       "/mcp",
       "/skills",
       "/tools",
@@ -135,6 +136,13 @@ describe("S0 command smoke: every built-in command answers", () => {
     await t.line("hello");
     await t.line("/tokens");
     expect(t.frame()).toContain("Tokens — prompt 7, completion 3, total 10");
+    t.app.unmount();
+  });
+
+  test("/context reports the context window", async () => {
+    const t = await mount(fake());
+    await t.line("/context");
+    expect(t.frame()).toContain("Context — ");
     t.app.unmount();
   });
 

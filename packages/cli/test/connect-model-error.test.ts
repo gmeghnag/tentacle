@@ -63,6 +63,11 @@ function endpoint(answers: Answer[]) {
     hostname: "127.0.0.1",
     port: 0,
     async fetch(req) {
+      // The server-window probe (`GET /props`, `/v1/models`, docs/feat/
+      // context-exhaustion-s2.md D3) is no model call: no window, no answer used.
+      if (req.method === "GET") {
+        return new Response("not found", { status: 404 });
+      }
       calls.push(String(req.url));
       const next = answers.shift();
       return next ? next() : new Response("no scripted answer", { status: 500 });
@@ -299,6 +304,9 @@ test("(2) a carried contextWindow never moves a serve daemon's own window", asyn
     hostname: "127.0.0.1",
     port: 0,
     async fetch(req) {
+      if (req.method === "GET") {
+        return new Response("not found", { status: 404 }); // the window probe
+      }
       bodies.push(await req.text());
       return say("ok");
     },
@@ -338,6 +346,9 @@ test("(R5) a restarted daemon: the client re-opens the same session and sends", 
     hostname: "127.0.0.1",
     port: 0,
     async fetch(req) {
+      if (req.method === "GET") {
+        return new Response("not found", { status: 404 }); // the window probe
+      }
       bodies.push(await req.text());
       return say(bodies.length === 1 ? "first" : "after restart");
     },
