@@ -489,3 +489,49 @@ None of the new tests is vacuous.
 
 **Executor:** followed the plan closely. Moving the e2e test from `providers` to
 `cli` is harmless. The tests are well aimed.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-11-28* (fresh context; reviewed `659a47f8`, the round-1 fix, and `8c9a9298`, the test fixtures)
+
+**Verdict: REQUEST-CHANGES**
+
+**M1 — partly fixed.** With no server window, a default window is now soft:
+no clamp, no pre-flight refusal, and the request shape is the same as on
+`main`. Mutation checks, each turning its test red, all reverted, `git status`
+clean afterwards:
+
+| Mutation | Test that failed |
+|---|---|
+| `wiring.ts` always explicit | `wiring` › default |
+| `agent.ts:2368` drops `!serverKnown` | `context-full` › server reports a window |
+| `subagent.ts` back to `{ window }` | `context-full` › sub-agent stays soft |
+
+**Finding**
+
+1. **MEDIUM — a default window still caps a server that reports a larger one.**
+   In `agent.ts:2366-2371`, a known server window makes the budget hard. It then
+   uses `effectiveWindow(128000, server)`, which is the 128k default the user
+   never chose. So vLLM with `max_model_len` 262144, or llama.cpp with `n_ctx`
+   200k, and no `contextWindow` set, is refused before it is sent at about 121k.
+   That is the round-1 regression, reached through the probe.
+   Repro (`.tentacle/tmp/context-exhaustion-s2/implicit-larger-server.ts`,
+   implicit 128k, server 262144, anchored 125k):
+   `b → ContextFullError | the context window is full: the next request needs ~125k of 128k tokens — it was not sent`.
+   Fix: when `window === implicitWindow` and the server is known, use the
+   server's window. Q3's "config wins" applies only to a config the user set.
+   Add a test with an implicit window under a larger server.
+
+**Regressions in `8c9a9298`:**
+- The fake servers answer `GET` (the probe) with 404, so the soft path is taken
+  as before.
+- `voice-turn.test.ts` now holds the first model call on a gate, so the test no
+  longer races a timer. This fixes a test; it is not a product change.
+
+**Gate:**
+- The touched files of both commits (9 files): 250 pass, 0 fail.
+- `bun run lint`: clean. `bun run typecheck`: clean.
+- I did not run the full suite.
+
+**Accepted debt:** a pod (`carried` source) is soft, and so is an explicit 128000
+on a `models` entry. Both err on the safe side.
