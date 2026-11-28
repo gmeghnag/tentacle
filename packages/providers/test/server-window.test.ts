@@ -38,6 +38,20 @@ function openai(route: Route, model = "m", apiKey?: string) {
   return { provider, ...fake };
 }
 
+/** One empty OpenAI SSE reply, enough to run a real `stream()` to completion. */
+const OPENAI_SSE = `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`;
+
+async function drain(provider: ModelProvider): Promise<void> {
+  for await (const _event of provider.stream({ messages: [{ role: "user", content: "hi" }] })) {
+    // drain
+  }
+}
+
+/** A route keyed by URL path, 404 for everything it does not name. */
+function byPath(routes: Record<string, () => Response>): Route {
+  return (url) => routes[new URL(url).pathname]?.() ?? new Response("", { status: 404 });
+}
+
 describe("OpenAIProvider.serverContextWindow", () => {
   test("llama.cpp /props nested default_generation_settings.n_ctx, at the server root, with the bearer", async () => {
     const { provider, calls, auth } = openai(
@@ -107,11 +121,160 @@ describe("OpenAIProvider.serverContextWindow", () => {
     const { provider, calls } = openai(() => new Response("", { status: 404 }));
     await provider.serverContextWindow();
     await provider.serverContextWindow();
-    expect(calls.length).toBe(2); // /props + /models, once
+    expect(calls.length).toBe(3); // /props + /models + /api/ps, once
     const ok = openai(() => Response.json({ n_ctx: 8192 }));
     await ok.provider.serverContextWindow();
     expect(await ok.provider.serverContextWindow()).toBe(8192);
     expect(ok.calls.length).toBe(1);
+  });
+});
+
+describe("Ollama's live window (/api/ps)", () => {
+  // docs/fix/context-window-engines.md D1: `/props` 404, `/v1/models` without a
+  // window, the runtime window only in `/api/ps` while the model is loaded.
+  test("P1: the loaded model's context_length", async () => {
+    const { provider, calls } = openai(
+      byPath({
+        "/v1/models": () =>
+          Response.json({
+            object: "list",
+            data: [{ id: "qwen3:0.6b", object: "model", created: 1, owned_by: "library" }],
+          }),
+        "/api/ps": () =>
+          Response.json({
+            models: [{ name: "qwen3:0.6b", model: "qwen3:0.6b", context_length: 32768 }],
+          }),
+      }),
+      "qwen3:0.6b",
+    );
+    expect(await provider.serverContextWindow()).toBe(32768);
+    expect(calls).toEqual([
+      "http://h:8080/props",
+      "http://h:8080/v1/models",
+      "http://h:8080/api/ps",
+    ]);
+  });
+
+  test("P1b: `/api/ps` at the server ROOT (baseURL minus /v1)", async () => {
+    const { provider } = openai(
+      byPath({
+        "/api/ps": () => Response.json({ models: [{ model: "m", context_length: 8192 }] }),
+      }),
+    );
+    expect(await provider.serverContextWindow()).toBe(8192);
+  });
+
+  test("P2: `qwen3` matches the loaded `qwen3:latest`; a stranger does not", async () => {
+    const tagged = openai(
+      byPath({
+        "/api/ps": () =>
+          Response.json({ models: [{ name: "qwen3:latest", context_length: 4096 }] }),
+      }),
+      "qwen3",
+    );
+    expect(await tagged.provider.serverContextWindow()).toBe(4096);
+    const stranger = openai(
+      byPath({
+        "/api/ps": () => Response.json({ models: [{ name: "other:7b", context_length: 4096 }] }),
+      }),
+      "qwen3",
+    );
+    expect(await stranger.provider.serverContextWindow()).toBeUndefined();
+  });
+
+  test("P3: `/api/show` (the TRAINED size) is never asked", async () => {
+    const { provider, calls } = openai(
+      byPath({
+        "/api/show": () => Response.json({ model_info: { "qwen3.context_length": 40960 } }),
+        "/api/ps": () => Response.json({ models: [{ name: "m", context_length: 32768 }] }),
+      }),
+    );
+    expect(await provider.serverContextWindow()).toBe(32768);
+    expect(calls.some((url) => url.includes("/api/show"))).toBe(false);
+  });
+
+  test("P4: a model not loaded is re-probed ONCE per request sent, then memoised", async () => {
+    let loaded = false;
+    const { provider, calls } = openai((url) => {
+      if (url.endsWith("/chat/completions")) {
+        loaded = true;
+        return new Response(OPENAI_SSE, { headers: { "content-type": "text/event-stream" } });
+      }
+      if (url.endsWith("/api/ps")) {
+        return Response.json({
+          models: loaded ? [{ name: "m", context_length: 32768 }] : [],
+        });
+      }
+      return new Response("", { status: 404 });
+    });
+    expect(await provider.serverContextWindow()).toBeUndefined();
+    const before = calls.length;
+    expect(await provider.serverContextWindow()).toBeUndefined();
+    expect(calls.length).toBe(before); // no request since: no new probe
+    await drain(provider);
+    expect(await provider.serverContextWindow()).toBe(32768);
+    const after = calls.length;
+    expect(await provider.serverContextWindow()).toBe(32768);
+    expect(calls.length).toBe(after);
+  });
+
+  test("P4b: the re-probe cap — three, one per request sent, then memoised", async () => {
+    const { provider, calls } = openai((url) =>
+      url.endsWith("/chat/completions")
+        ? new Response(OPENAI_SSE, { headers: { "content-type": "text/event-stream" } })
+        : url.endsWith("/api/ps")
+          ? Response.json({ models: [] })
+          : new Response("", { status: 404 }),
+    );
+    await provider.serverContextWindow();
+    for (let i = 0; i < 4; i++) {
+      await drain(provider);
+      expect(await provider.serverContextWindow()).toBeUndefined();
+    }
+    const probes = calls.filter((url) => url.endsWith("/api/ps")).length;
+    expect(probes).toBe(1 + 3);
+  });
+
+  test("P4c: a matching row without context_length is memoised, never re-probed", async () => {
+    const { provider, calls } = openai((url) =>
+      url.endsWith("/chat/completions")
+        ? new Response(OPENAI_SSE, { headers: { "content-type": "text/event-stream" } })
+        : url.endsWith("/api/ps")
+          ? Response.json({ models: [{ name: "m" }] })
+          : new Response("", { status: 404 }),
+    );
+    expect(await provider.serverContextWindow()).toBeUndefined();
+    await drain(provider);
+    expect(await provider.serverContextWindow()).toBeUndefined();
+    expect(calls.filter((url) => url.endsWith("/api/ps")).length).toBe(1);
+  });
+});
+
+describe("Strata's /v1/models meta.n_ctx", () => {
+  test("P5: meta.n_ctx is the window, meta.n_ctx_train is never used", async () => {
+    const { provider } = openai(
+      byPath({
+        "/v1/models": () =>
+          Response.json({ data: [{ id: "m", meta: { n_ctx: 65536, n_ctx_train: 131072 } }] }),
+      }),
+    );
+    expect(await provider.serverContextWindow()).toBe(65536);
+    const trainedOnly = openai(
+      byPath({
+        "/v1/models": () => Response.json({ data: [{ id: "m", meta: { n_ctx_train: 131072 } }] }),
+      }),
+    );
+    expect(await trainedOnly.provider.serverContextWindow()).toBeUndefined();
+  });
+
+  test("P5b: max_model_len beats meta.n_ctx within the same row", async () => {
+    const { provider } = openai(
+      byPath({
+        "/v1/models": () =>
+          Response.json({ data: [{ id: "m", max_model_len: 8192, meta: { n_ctx: 65536 } }] }),
+      }),
+    );
+    expect(await provider.serverContextWindow()).toBe(8192);
   });
 });
 

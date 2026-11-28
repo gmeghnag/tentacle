@@ -45,6 +45,21 @@ import { ToolCallAssembler, type WireToolCallDelta } from "./tool-call-stream.ts
 /** The server-window probe's bound (docs/feat/context-exhaustion-s2.md D3). */
 export const SERVER_WINDOW_PROBE_TIMEOUT_MS = 1500;
 
+/**
+ * How many times a RETRYABLE probe miss (the model was not loaded) is re-done,
+ * one per request this provider sent (docs/fix/context-window-engines.md OD2).
+ */
+export const SERVER_WINDOW_REPROBES = 3;
+
+/** What one probe learned: the window, and whether the miss can be re-probed. */
+interface ServerWindowProbe {
+  readonly window: number | undefined;
+  /** True only when a request may teach the server about the model (Ollama). */
+  readonly retry: boolean;
+}
+
+const PROBE_MISS: ServerWindowProbe = { window: undefined, retry: false };
+
 function positiveInt(value: unknown): number | undefined {
   return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
 }
@@ -213,7 +228,13 @@ export class OpenAIProvider implements ModelProvider {
   private reasoningEchoRefused = false;
 
   /** The memoised server-window probe: every outcome, once per instance (D3). */
-  private serverWindow: Promise<number | undefined> | undefined;
+  private serverWindow: Promise<ServerWindowProbe> | undefined;
+  /** Whether the memoised probe was a RETRYABLE miss (the model was not loaded). */
+  private serverWindowRetry = false;
+  /** A request was sent since the last probe: the server may know the model now. */
+  private streamedSinceRetry = false;
+  /** Re-probes done for a retryable miss, capped at `SERVER_WINDOW_REPROBES`. */
+  private reprobes = 0;
 
   constructor(config: OpenAIProviderConfig) {
     this.config = config;
@@ -227,38 +248,55 @@ export class OpenAIProvider implements ModelProvider {
   }
 
   /**
-   * The server's context window (docs/feat/context-exhaustion-s2.md D3):
-   * llama.cpp `GET <root>/props` → `default_generation_settings.n_ctx` (the
-   * per-slot window), else top-level `n_ctx`; else vLLM `GET <baseURL>/models` →
-   * the entry for this model's `max_model_len`. Probed ONCE per instance,
-   * bounded by `SERVER_WINDOW_PROBE_TIMEOUT_MS`; never rejects.
+   * The server's context window (docs/feat/context-exhaustion-s2.md D3,
+   * docs/fix/context-window-engines.md D1): llama.cpp `GET <root>/props` →
+   * `default_generation_settings.n_ctx` (the per-slot window), else top-level
+   * `n_ctx`; else `<baseURL>/models` → the entry for this model's
+   * `max_model_len`, or Strata's `meta.n_ctx`; else Ollama `GET <root>/api/ps`
+   * → the LOADED model's `context_length` (its TRAINED size, `/api/show`, is
+   * not a window and is never read). Probed ONCE per instance, bounded by
+   * `SERVER_WINDOW_PROBE_TIMEOUT_MS`; never rejects. A retryable miss (Ollama
+   * with the model not loaded) is re-probed after a request was sent, at most
+   * `SERVER_WINDOW_REPROBES` times, then memoised.
    */
   serverContextWindow(): Promise<number | undefined> {
+    if (
+      this.serverWindow !== undefined &&
+      this.serverWindowRetry &&
+      this.streamedSinceRetry &&
+      this.reprobes < SERVER_WINDOW_REPROBES
+    ) {
+      this.streamedSinceRetry = false;
+      this.reprobes++;
+      this.serverWindow = this.boundedServerWindow();
+    }
     this.serverWindow ??= this.boundedServerWindow();
-    return this.serverWindow;
+    return this.serverWindow.then((probe) => probe.window);
   }
 
   /** The probe raced against its bound: a fetch that ignores the abort still ends. */
-  private async boundedServerWindow(): Promise<number | undefined> {
+  private async boundedServerWindow(): Promise<ServerWindowProbe> {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const bound = new Promise<undefined>((resolve) => {
+    const bound = new Promise<ServerWindowProbe>((resolve) => {
       timer = setTimeout(() => {
         controller.abort();
-        resolve(undefined);
+        resolve(PROBE_MISS);
       }, SERVER_WINDOW_PROBE_TIMEOUT_MS);
     });
     try {
-      return await Promise.race([
-        this.probeServerWindow(controller.signal).catch(() => undefined),
+      const probe = await Promise.race([
+        this.probeServerWindow(controller.signal).catch(() => PROBE_MISS),
         bound,
       ]);
+      this.serverWindowRetry = probe.retry;
+      return probe;
     } finally {
       clearTimeout(timer);
     }
   }
 
-  private async probeServerWindow(signal: AbortSignal): Promise<number | undefined> {
+  private async probeServerWindow(signal: AbortSignal): Promise<ServerWindowProbe> {
     const headers: Record<string, string> = {};
     if (this.config.apiKey) {
       headers.authorization = `Bearer ${this.config.apiKey}`;
@@ -286,22 +324,54 @@ export class OpenAIProvider implements ModelProvider {
         : undefined;
     const fromProps = nested ?? positiveInt(props?.n_ctx);
     if (fromProps !== undefined) {
-      return fromProps;
+      return { window: fromProps, retry: false };
     }
     const models = await get(`${this.config.baseURL}/models`);
     const data = models?.data;
-    if (!Array.isArray(data)) {
-      return undefined;
-    }
-    for (const entry of data) {
-      if (typeof entry === "object" && entry !== null) {
-        const row = entry as Record<string, unknown>;
-        if (row.id === this.config.model) {
-          return positiveInt(row.max_model_len);
+    if (Array.isArray(data)) {
+      for (const entry of data) {
+        if (typeof entry === "object" && entry !== null) {
+          const row = entry as Record<string, unknown>;
+          if (row.id === this.config.model) {
+            // vLLM/llama.cpp `max_model_len` first, else Strata's `meta.n_ctx`
+            // (its own bench reads it so); `meta.n_ctx_train` is the TRAINED
+            // size, never the window (OD5).
+            const meta = row.meta;
+            const nCtx =
+              typeof meta === "object" && meta !== null
+                ? positiveInt((meta as Record<string, unknown>).n_ctx)
+                : undefined;
+            const window = positiveInt(row.max_model_len) ?? nCtx;
+            if (window !== undefined) {
+              return { window, retry: false };
+            }
+          }
         }
       }
     }
-    return undefined;
+    // Ollama: the runtime window lives in `/api/ps`, and only while the model
+    // is loaded. A miss with a `models` array is RETRYABLE — a request loads it.
+    const ps = await get(`${root}/api/ps`);
+    const loaded = ps?.models;
+    if (!Array.isArray(loaded)) {
+      return PROBE_MISS;
+    }
+    const names = new Set([this.config.model]);
+    if (!this.config.model.includes(":")) {
+      names.add(`${this.config.model}:latest`);
+    }
+    for (const entry of loaded) {
+      if (typeof entry !== "object" || entry === null) {
+        continue;
+      }
+      const row = entry as Record<string, unknown>;
+      const name = typeof row.name === "string" ? row.name : row.model;
+      if (typeof name === "string" && names.has(name)) {
+        const window = positiveInt(row.context_length);
+        return { window, retry: false };
+      }
+    }
+    return { window: undefined, retry: true };
   }
 
   /**
@@ -398,6 +468,9 @@ export class OpenAIProvider implements ModelProvider {
   }
 
   async *stream(request: ChatRequest): AsyncIterable<StreamEvent> {
+    // Only a request loads a model on Ollama, so only after one may a retryable
+    // probe miss be worth re-probing (docs/fix/context-window-engines.md OD2).
+    this.streamedSinceRetry = true;
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (this.config.apiKey) {
       headers.authorization = `Bearer ${this.config.apiKey}`;

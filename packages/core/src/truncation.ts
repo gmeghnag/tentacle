@@ -142,25 +142,30 @@ function kTokens(n: number): string {
 /** The one user-facing line for a context-full turn (pure, the error's message). */
 export function describeContextFull(
   stage: ContextFullStage,
-  used: number,
-  window: number,
+  used: number | undefined,
+  window: number | undefined,
   serverMessage?: string,
 ): string {
-  const fill = `${kTokens(used)} of ${kTokens(window)} tokens`;
+  // `undefined` ⇒ no window was known (a soft-default refusal, D3): print no
+  // size at all rather than inventing one from a `NaN`.
+  const fill =
+    window === undefined ? undefined : `${kTokens(used ?? 0)} of ${kTokens(window)} tokens`;
   if (stage === "preflight") {
-    return `the context window is full: the next request needs ~${fill} — it was not sent. ${CONTEXT_FULL_REMEDY}`;
+    return fill === undefined
+      ? `the context window is full: the next request does not fit — it was not sent. ${CONTEXT_FULL_REMEDY}`
+      : `the context window is full: the next request needs ~${fill} — it was not sent. ${CONTEXT_FULL_REMEDY}`;
   }
   if (stage === "refused") {
     const raw = (serverMessage ?? "").replace(/\s+/g, " ").trim();
     const words = raw.length > SERVER_MESSAGE_CAP ? `${raw.slice(0, SERVER_MESSAGE_CAP)}…` : raw;
     return (
-      `the server refused the prompt as larger than its context window (~${fill})` +
+      `the server refused the prompt as larger than its context window${fill === undefined ? "" : ` (~${fill})`}` +
       `${words ? `: ${words}` : ""} — not asking the model to continue. ${CONTEXT_FULL_REMEDY}`
     );
   }
   return (
-    `the context window is full (${fill}): the model stopped for lack of room, ` +
-    `not at its output limit — not asking it to continue. ${CONTEXT_FULL_REMEDY}`
+    `the context window is full${fill === undefined ? "" : ` (${fill})`}: the model stopped for ` +
+    `lack of room, not at its output limit — not asking it to continue. ${CONTEXT_FULL_REMEDY}`
   );
 }
 
@@ -172,10 +177,10 @@ export function describeContextFull(
 export class ContextFullError extends Error {
   constructor(
     readonly stage: ContextFullStage,
-    /** The prompt (+ output, for `length`) as measured or estimated. */
-    readonly used: number,
-    /** The effective window the request was planned against. */
-    readonly window: number,
+    /** The prompt (+ output, for `length`) as measured or estimated; `undefined` when no window was known. */
+    readonly used: number | undefined,
+    /** The effective window the request was planned against; `undefined` when none was known. */
+    readonly window: number | undefined,
     /** For `refused`: the server's own words (untrusted; capped in the message). */
     readonly serverMessage?: string,
   ) {
