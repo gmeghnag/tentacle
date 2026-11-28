@@ -278,6 +278,16 @@ The fill meter (TUI status bar, phone header) uses the **effective** window, so
 - **Q5: persist only the notices that explain a history change** (compaction,
   `context_reset`: already epochs). Transient ones (output limit continuing,
   the 90/95 % instructions) are live only.
+- **Q6 (owner 28/11 evening, s2 review M1): the built-in default window is
+  soft.** The hard gate (the `max_tokens` clamp, the pre-flight refusal, the
+  «context full» mapping of a `length` stop) applies only when the window was
+  set by the user (config file, env, a `models` entry, frontmatter) or the
+  server reports one. If neither is true, the 128k default stays what it is on
+  `main`: it drives the meter and pruning only. Reason: otherwise a 200k or 1M
+  cloud model with no configured window is clamped and refused at ~121k. Cost
+  accepted: a local server that does not report its window, with no
+  `contextWindow` configured, still gets the old «output limit» path.
+  A real default window for each provider is a possible later improvement.
 
 ## Execution
 
