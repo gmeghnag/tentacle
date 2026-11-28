@@ -19,6 +19,8 @@
  */
 import { describe, expect, test } from "bun:test";
 import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const appJson = JSON.parse(readFileSync(new URL("../app.json", import.meta.url), "utf8")) as {
   expo: {
@@ -138,6 +140,31 @@ describe("the Notification Service Extension target (N5)", () => {
     // generate an app with no extension, and every push shows the relay's text.
     const plugins = JSON.stringify(appJson.expo.plugins);
     expect(plugins).toContain("@bacons/apple-targets");
+  });
+
+  test("prebuild generates ONLY the notification-service target (fix/store-build-no-widget)", () => {
+    // The Live Activity widget has no SwiftUI `@main` yet, and App Store
+    // Connect refuses an extension without one ("__swift5_entry section is
+    // missing"), so the plugin is scoped to the targets that ship. The glob is
+    // the plugin's own (`config-plugin.js`: `${root}/${match}/expo-target.config.@(json|js)`).
+    // Mutation: drop the `match` option → the widget folder is generated again.
+    const entry = (appJson.expo.plugins as unknown[]).find(
+      (p) =>
+        p === "@bacons/apple-targets" || (Array.isArray(p) && p[0] === "@bacons/apple-targets"),
+    );
+    const props = (Array.isArray(entry) ? entry[1] : undefined) as
+      | { root?: string; match?: string }
+      | undefined;
+    const { root = "./targets", match = "*" } = props ?? {};
+    const pluginDir = dirname(require.resolve("@bacons/apple-targets/package.json"));
+    const { globSync } = require(require.resolve("glob", { paths: [pluginDir] })) as {
+      globSync: (pattern: string, opts: { cwd: string }) => string[];
+    };
+    const mobileRoot = fileURLToPath(new URL("..", import.meta.url));
+    const found = globSync(`${root}/${match}/expo-target.config.@(json|js)`, { cwd: mobileRoot })
+      .map((p) => p.split(/[\\/]/).at(-2))
+      .sort();
+    expect(found).toEqual(["notification-service"]);
   });
 });
 
