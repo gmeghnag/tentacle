@@ -78,7 +78,7 @@ export interface SettingsScreenProps {
   readonly voiceError?: string;
   readonly onVoice?: (next: VoiceSettings) => void;
   /**
-   * Beta → "Tema Figtree (prova)" (docs/feat/mobile-theme-beta.md): the try-out
+   * Beta → "Figtree font" (docs/feat/mobile-theme-beta.md): the try-out
    * theme, OFF by default. Absent = no row.
    */
   readonly themeBeta?: ThemeBeta;
@@ -650,11 +650,11 @@ export function SettingsScreen({
                   <Row
                     palette={palette}
                     minHeight={size.rowSetting}
-                    title="Tema Figtree (prova)"
+                    title="Figtree font"
                     trailing={
                       <Switch
                         testID="beta-theme-figtree"
-                        accessibilityLabel="Tema Figtree (prova)"
+                        accessibilityLabel="Figtree font"
                         value={themeBeta.figtree}
                         trackColor={{ false: palette.fill, true: palette.green }}
                         onValueChange={(figtree) => onThemeBeta({ ...themeBeta, figtree })}

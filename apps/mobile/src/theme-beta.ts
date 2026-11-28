@@ -1,6 +1,6 @@
 /**
  * The Figtree try-out theme (docs/feat/mobile-theme-beta.md): Settings → Beta →
- * "Tema Figtree (prova)", OFF by default.
+ * "Figtree font", OFF by default.
  *
  * Pure and React-free (AGENTS §7): which palette and which font a switch + a
  * colour scheme give, and how one text's own style becomes a Figtree face. `App.tsx`
