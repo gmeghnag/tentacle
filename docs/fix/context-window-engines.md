@@ -52,8 +52,16 @@ it misses three things:
    - NOT added: «is longer than the maximum allowed length» — in the excerpt it
      is a log line on SGLang's *truncating* path (`sgl-tm.py:1557-1560`), not a
      refusal; the refusal text comes from `get_input_length_error` (imported,
-     `sgl-tm.py:150`, body not in the excerpt). vLLM's current wording: NOT
-     verified (web fetch denied on 28/11) — see Review checks.
+     `sgl-tm.py:150`).
+   - **RESOLVED in fix round 1** (sources fetched): `get_input_length_error` lives
+     in `python/sglang/srt/managers/utils.py` on main, and its released-line
+     refusal (v0.4.6 → v0.5.9, `tokenizer_manager.py`) is «The input (N tokens)
+     is longer than the model's context length (M tokens).» — no "maximum", so the
+     phrase above missed it. Added: `is longer than the model's context length`
+     (main's rewritten body, which says «maximum context length» in
+     `get_context_length_sentence`, was already matched). vLLM's current wording
+     is «Input length (N) exceeds model's maximum context length (M).»
+     (`vllm/entrypoints/serve/utils/api_utils.py` `get_max_tokens`, main) — matched.
 
 **Repro** (28/11, `bun .tentacle/tmp/context-window-engines/repro.ts` from the
 worktree root; fake fetch with the live Ollama shapes, the Strata shape of
@@ -415,7 +423,55 @@ driven from this branch; the probe paths are covered by the fake-fetch tests in 
 and the Review's two wording checks (vLLM's current refusal text, SGLang's
 `get_input_length_error` body). The gate (`bun run check`) is run by the orchestrator, not here.
 
-## Review
+### Fix round 1
+
+*— claude (Claude Code 2.1.332; harness `AI_AGENT=claude-code_2-1-332_agent`, model id not
+exposed to me), 2026-11-28*
+
+Round 1's single MEDIUM was the open SGLang wording check. **It was a real miss.** Sources
+fetched and read this round (they were denied at plan time), only for the two engines the
+Review named:
+
+- `python/sglang/srt/managers/tokenizer_manager.py` @ `v0.5.9` (the released line) and
+  `v0.4.6` — the refusal is «The input (N tokens) is longer than the model's context length
+  (M tokens).» raised as a `ValueError` on the `input_token_num >= context_len` guard.
+- `python/sglang/srt/managers/utils.py` @ `main` — `get_input_length_error` now returns «Input
+  length (N tokens) exceeds the maximum allowed length (M tokens). This model's maximum
+  context length is M tokens on this server. …», i.e. main is matched by `maximum context
+  length`; the **released** wording is not, since it carries no "maximum".
+- `vllm/entrypoints/serve/utils/api_utils.py` @ `main`, `get_max_tokens` — «Input length (N)
+  exceeds model's maximum context length (M).» → matched. vLLM needs no change; the old
+  «This model's maximum context length is N tokens. However, you requested …» is matched too.
+
+Changes:
+
+1. `packages/core/src/context-budget.ts:196` — new phrase `is longer than the model's context
+   length`, and the `maximum context length` comment no longer attributes that phrase to
+   SGLang's `get_input_length_error` (it is main's *rewritten* body, plus OpenAI/TensorRT-LLM/
+   vLLM).
+2. `packages/core/test/context-budget.test.ts:320` — a C1 row with the released SGLang 400 body.
+3. `changelog.d/context-window-engines.fixed.md` — "a server's … **always** recognized" →
+   "recognized": no phrase list can be exhaustive, and the sentence was the overclaim the
+   Review flagged.
+4. D2 above — the two open wording items marked RESOLVED with the source citations.
+
+**RED before GREEN** (`bun test packages/core/test/context-budget.test.ts`):
+- before the phrase, with the new row: `(fail) isContextRefusal > SGLang longer than the
+  model's context length is a refusal` — `84 pass / 1 fail`.
+- after: `85 pass / 0 fail` (130 expect calls).
+
+**Mutation:** deleting only `"is longer than the model's context length",` from
+`CONTEXT_PHRASES` (comment left in place) → the same row fails again, `84 pass / 1 fail`;
+restored, `85 pass / 0 fail`.
+
+**Tests run** (foreground, per file): `core/test/context-budget.test.ts` 85 pass,
+`agent/test/context-full.test.ts` 26 pass. `bunx biome check` on the two touched source files:
+clean. The gate (`bun run check`) is the orchestrator's after this round.
+
+**Not done, deliberately:** Review's LOW (b) — two overlapping server-window re-probes can
+have the older one overwrite `serverWindowRetry` (`openai-provider.ts:292`); not filed as a
+finding, the re-probe cap bounds it. Untouched.
+
 
 Checks the Review must state explicitly: vLLM's current refusal wording (still
 matched by `maximum context length`?) and SGLang's `get_input_length_error` text —

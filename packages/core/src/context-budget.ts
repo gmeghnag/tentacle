@@ -194,9 +194,16 @@ const CONTEXT_PHRASES = [
   "exceeds the available context size",
   "context_length_exceeded",
   "prompt is too long",
-  // SGLang `get_input_length_error` and TensorRT-LLM (which may set no code on
-  // its chat path), plus OpenAI's classic wording (docs/fix/context-window-engines.md D2).
+  // OpenAI's classic wording, TensorRT-LLM (`engine-src/trt-utils.py:152-154`),
+  // vLLM's `Input length (N) exceeds model's maximum context length (M)`
+  // (`entrypoints/serve/utils/api_utils.py` `get_max_tokens`, main) and SGLang
+  // on main (`managers/utils.py` `get_input_length_error`).
   "maximum context length",
+  // SGLang's RELEASED refusal — `get_input_length_error` before the wording
+  // refactor, i.e. v0.4.6 through v0.5.9 (`tokenizer_manager.py`):
+  // «The input (N tokens) is longer than the model's context length (M tokens).»
+  // It carries no "maximum", so the phrase above misses it (Review round 1).
+  "is longer than the model's context length",
   // Strata `/v1/chat/completions`: `{type, message}`, no code (same doc).
   "exceeds the context window",
 ] as const;

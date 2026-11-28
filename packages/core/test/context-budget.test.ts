@@ -304,7 +304,8 @@ describe("isContextRefusal", () => {
         }),
       ),
     ],
-    // SGLang `get_input_length_error` (engine-src/sgl-tm.py:1587).
+    // SGLang on `main`: `get_input_length_error` (managers/utils.py) ends with
+    // "Requested token count exceeds the model's maximum context length."
     [
       "SGLang maximum context length",
       requestError(
@@ -312,6 +313,22 @@ describe("isContextRefusal", () => {
         JSON.stringify({
           object: "error",
           message: "Requested token count exceeds the model's maximum context length.",
+          type: "BadRequestError",
+          code: 400,
+        }),
+      ),
+    ],
+    // SGLang's RELEASED wording, `get_input_length_error` / the `context_len`
+    // guard (v0.4.6, and still v0.5.9: tokenizer_manager.py). SGLang's own
+    // tests and issue reports quote this, and no editor MAXIMUM phrase is in it.
+    [
+      "SGLang longer than the model's context length",
+      requestError(
+        400,
+        JSON.stringify({
+          object: "error",
+          message:
+            "The input (9000 tokens) is longer than the model's context length (8192 tokens).",
           type: "BadRequestError",
           code: 400,
         }),
