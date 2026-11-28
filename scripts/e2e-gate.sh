@@ -10,6 +10,9 @@
 #     Each half gets its own `serve`, mock model and Maestro device; the app build
 #     is cached by content key, so a second run of the same tree skips xcodebuild.
 #     `--no-app-cache` (or E2E_NO_APP_CACHE=1) forces a rebuild.
+#   E2E_REMOTE_HOST=user@host E2E_REMOTE_SIM_UDID=<udid> scripts/e2e-gate.sh <udid>
+#     some of the flows run on a SECOND Mac over ssh; same summary and exit codes
+#     (docs/feat/e2e-remote-host.md; settings in apps/mobile/e2e/README.md).
 #
 # Exit: 0 = every counted flow passed (known-bug and quarantined flows are
 # listed, not counted); 1 = a counted flow failed or timed out; 2 = a missing

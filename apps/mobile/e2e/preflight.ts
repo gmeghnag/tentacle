@@ -105,8 +105,13 @@ export function availableIosMajors(runtimes: readonly SimRuntime[]): readonly Io
 /**
  * Everything wrong with this machine, most fundamental first. Empty = run.
  * `--ios <major>` narrows the runtime requirement to just that one.
+ * `prebuilt`: this host is given a built app, so it never needs CocoaPods.
  */
-export function preflight(input: PreflightInput, only?: IosMajor): readonly Missing[] {
+export function preflight(
+  input: PreflightInput,
+  only?: IosMajor,
+  options: { readonly prebuilt?: boolean } = {},
+): readonly Missing[] {
   const missing: Missing[] = [];
   if (input.platform !== "darwin") {
     missing.push({
@@ -121,7 +126,7 @@ export function preflight(input: PreflightInput, only?: IosMajor): readonly Miss
         "install Xcode from the App Store, then `sudo xcode-select -s /Applications/Xcode.app`",
     });
   }
-  if (input.cocoapods === undefined) {
+  if (input.cocoapods === undefined && options.prebuilt !== true) {
     missing.push({ tool: "CocoaPods", install: "`brew install cocoapods`" });
   }
   if (input.maestro === undefined) {

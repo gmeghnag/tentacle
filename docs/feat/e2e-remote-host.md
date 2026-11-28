@@ -189,4 +189,45 @@ Details delegated by the owner; the recommended option is taken. No AGENTS §7 t
 
 ## Execution
 
+*— claude-sonnet-5-5, 2026-11-28*
+
+**Load-bearing re-check: holds, statically.** The cited `run.ts` sites match (shard guards, Swift skip, run dir, `serve` cwd and config dir, `--app` verbatim, `summary.json`). The Context repro gave the same 4 unrelated hits in `run.ts` and none in the other three files. The **shard form has not run on the second Mac** (see Not done).
+
+**As built**, in order. `remote-plan.ts` (pure) and `remote.ts` (effects); `splitShards(…, hosts?)`; `preflight(…, { prebuilt })`; `--prebuilt` and `--preflight-only`; `parseRemote` routing in `run.ts`; steps 2–8 in `parallel.ts` (`runParallel` → `gateRun`, lock released in `finally`); README, `e2e-gate.sh` comment, changelog fragment. No protocol schema change.
+
+**Red first**, against compiling stubs: `e2e-remote.test.ts` 40 fail / 2 pass (the 2 assert "no remote", which a stub satisfies). The 4 new shard and preflight tests were red (87 pass / 4 fail).
+
+**Green:** `bun test apps/mobile/test/e2e-` 310 pass / 0 fail (16 files); `biome check apps/mobile/e2e apps/mobile/test` clean; `tsc -p apps/mobile` clean. The full gate was not run (the orchestrator's). The worktree first needed `bun install --frozen-lockfile`.
+
+**Mutations** (scratch `mutate.ts`: apply, run the test file, restore):
+
+```
+killed   init: no marker refusal: 1 fail
+killed   lock: mkdir -p (not atomic): 1 fail
+killed   lock: no EXIT cleanup: 1 fail
+killed   wrapper: watcher reads fd 0 (no dup): 3 fail
+killed   wrapper: no watcher kill on EOF: 1 fail
+killed   parseRemote: --shard-of recurses: 1 fail
+killed   remoteChildCode: unfetched 0 stays green: 1 fail
+killed   shellQuote: no quote escaping: 1 fail
+killed   snapshot: add -u drops untracked: 1 fail
+killed   split: perf flow may go remote: 1 fail
+killed   split: slowdown ignored: 1 fail
+killed   preflight: prebuilt ignored: 1 fail
+```
+
+**No automated test** covers the effects in `remote.ts` or their wiring in `parallel.ts`: openRemote's exit 2, app copy → exit 3, holder death, fetch failure → discarded rows. Their pure decisions and the remote scripts are tested. The reviewer should read this wiring.
+
+**Drift from Implementation:**
+- Changelog: the header says none, but the executor brief asked for a fragment, so `changelog.d/e2e-remote-host.added.md` exists. Delete it if the header should win.
+- Added check: the absolute dir printed by the init script must match `^/[\w./-]+$`, else exit 2 (`rsync` hands paths to the remote shell). A remote home with spaces is refused.
+- The lock script runs `cat` in the background and `wait`s, so the TERM trap fires at once.
+
+**Validation.**
+- Step 1: left to the orchestrator.
+- Step 2, done: created `~/.tentacle-e2e/env.sh` on the second Mac (it was absent): brew shellenv, `JAVA_HOME=$HOME/.local/jdk-17.0.21.1+2/Contents/Home` (written expanded), and a `PATH` with bun, maestro and Java. Through it: bun 1.4.3, maestro 2.12.1. Read-only probe: no gate running, no `tentacle-e2e` checkout yet.
+- Step 3: took the local sim lock and released it unused.
+- **Not done: steps 4–7.** The harness required approval for the live gate command (also in its single-command form), so it never started. Nothing was synced or run remotely. So real ssh, push, rsync, the holder, the shard form, interrupt cleanup (including the orphan note on a TERM between attempts) and the timing for `E2E_REMOTE_SLOWDOWN` are **unverified**.
+- To verify, from this worktree (host, key and udids are in the TODO entry): `E2E_REMOTE_HOST=… E2E_REMOTE_SSH_KEY=… E2E_REMOTE_SIM_UDID=122F620A-C74D-4F5D-A2D3-B0F6ABC5A2BC scripts/e2e-gate.sh <local> --only 01-shell,20-lock-immediately`, then steps 5–7. No cached app matched this tree (key `42b9716e…`), so expect a build. `122F620A` was shut down at probe time; two other sims there were booted.
+
 ## Review

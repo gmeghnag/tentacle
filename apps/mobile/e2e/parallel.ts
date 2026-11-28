@@ -11,7 +11,8 @@
  *
  * A child is the SINGLE-simulator path with three differences (`--shard-of`): it
  * owns a run dir inside the parent's, it never builds (it is given `--app`), and
- * it never runs the Swift tests (the parent does, once, for both).
+ * it never runs the Swift tests (the parent does, once, for both). It may run on
+ * a second Mac over ssh (docs/feat/e2e-remote-host.md).
  */
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -20,6 +21,18 @@ import { basename, join } from "node:path";
 import { $ } from "bun";
 import { type FlowResult, type Verdict, deviceChoice, summaryText, verdictOf } from "./gate.ts";
 import { type IosMajor, missingText } from "./preflight.ts";
+import {
+  RUN_SCRIPT,
+  type RemoteConfig,
+  flowTimeoutOf,
+  rebaseResults,
+  remoteAppDir,
+  remoteChildCode,
+  remoteShardOf,
+  shardRunArgs,
+  sshArgv,
+} from "./remote-plan.ts";
+import { type RemoteSession, copyApp, fetchShard, openRemote } from "./remote.ts";
 import {
   FLOWS,
   REPO,
@@ -53,12 +66,23 @@ export interface ParallelOptions {
   readonly only: IosMajor | undefined;
   readonly flowTimeoutS: number | undefined;
   readonly noAppCache: boolean;
+  /** A second Mac's simulators (docs/feat/e2e-remote-host.md). */
+  readonly remote?: RemoteConfig;
+  /** `--app`, honoured only with a remote (the local-only form ignores it). */
+  readonly app?: string;
+}
+
+/** The locked, synced remote host of this run. */
+interface RemoteRun extends RemoteSession {
+  readonly config: RemoteConfig;
 }
 
 /** One simulator's share: what the child is told, and what it has taken before. */
 interface Shard {
   readonly label: string;
   readonly udid: string;
+  /** It runs on the remote host. */
+  readonly remote: boolean;
   readonly flows: readonly string[];
   /** The wall time its flows have taken historically; 0 when nothing is known. */
   readonly seconds: number;
@@ -107,6 +131,46 @@ export async function runParallel(
     console.error(missingText(missing));
     return 2;
   }
+  const context = { started, runId, parentDir, firstUdid, devicesJson };
+  if (options.remote === undefined) {
+    return gateRun(udids, options, context, undefined);
+  }
+  // The second Mac FIRST — lock, code, preflight — so a bad host costs seconds,
+  // not a build. Never a silent local-only run.
+  let session: RemoteSession;
+  try {
+    session = await openRemote(options.remote, {
+      repo: REPO,
+      runId,
+      parentDir,
+      only: options.only,
+    });
+  } catch (error) {
+    console.error(`e2e:mobile: ${error instanceof Error ? error.message : String(error)}`);
+    return 2;
+  }
+  try {
+    return await gateRun(udids, options, context, { ...session, config: options.remote });
+  } finally {
+    await session.release();
+  }
+}
+
+/** Everything after the prerequisites: Swift, one build, the split, the merge. */
+async function gateRun(
+  udids: readonly string[],
+  options: ParallelOptions,
+  context: {
+    started: number;
+    runId: number;
+    parentDir: string;
+    firstUdid: string;
+    devicesJson: string;
+  },
+  remote: RemoteRun | undefined,
+): Promise<number> {
+  const { started, runId, parentDir, firstUdid, devicesJson } = context;
+  const allUdids = [...udids, ...(remote?.config.udids ?? [])];
   // The Swift suite ONCE, here: two children running `swift test` would fight
   // over SwiftPM's `.build` lock, and it tests native sources, not a simulator.
   const swift = await runSwiftTests();
@@ -115,7 +179,7 @@ export async function runParallel(
     return 2;
   }
   await mkdir(parentDir, { recursive: true });
-  console.log(`e2e:mobile run ${runId} on ${udids.length} simulators`);
+  console.log(`e2e:mobile run ${runId} on ${allUdids.length} simulators`);
 
   // The app ONCE, on the first simulator: installing needs it booted, and every
   // child boots its own later (D5).
@@ -124,7 +188,7 @@ export async function runParallel(
     device: firstUdid,
     runDir: parentDir,
     major: deviceMajor(devicesJson, firstUdid),
-    app: undefined,
+    app: remote === undefined ? undefined : options.app,
     noAppCache: options.noAppCache,
   });
   if (resolved.code !== 0) {
@@ -135,6 +199,9 @@ export async function runParallel(
   if (appSource === undefined) {
     console.error("build/install produced no .app path");
     return 1;
+  }
+  if (remote !== undefined && !(await copyApp(remote.config, remote.dir, appSource))) {
+    return 3;
   }
 
   // The split. Quarantined flows never reach a child: the parent reports them
@@ -154,22 +221,31 @@ export async function runParallel(
   const halves = splitShards(
     flowGroups(runnable, flowText),
     durations,
-    udids.length,
+    allUdids.length,
     options.flows,
+    remote === undefined
+      ? undefined
+      : allUdids.map((_, at) =>
+          at < udids.length
+            ? { remote: false, slowdown: 1 }
+            : { remote: true, slowdown: remote.config.slowdown },
+        ),
   );
   const shards: Shard[] = halves.map((flows, index) => ({
-    label: shardLabel(udids[index] ?? ""),
-    udid: udids[index] ?? "",
+    label: shardLabel(allUdids[index] ?? ""),
+    udid: allUdids[index] ?? "",
+    remote: index >= udids.length,
     flows,
     seconds: flows.reduce((sum, flow) => sum + (durations.get(flow) ?? 0), 0),
   }));
   const manifest = {
     runId,
-    udids,
+    udids: allUdids,
     appSource,
     shards: shards.map((shard) => ({
       label: shard.label,
       udid: shard.udid,
+      ...(shard.remote ? { remote: true } : {}),
       flows: shard.flows,
       seconds: Math.round(shard.seconds),
     })),
@@ -184,7 +260,36 @@ export async function runParallel(
   // A shard with nothing to run spawns nothing: an `--only` of one flow across
   // two simulators is not an error, the second half is simply empty.
   const spawning = shards.filter((shard) => shard.flows.length > 0);
-  const codes = await runChildren(spawning, { parentDir, appSource, options });
+  const childCodes = await runChildren(spawning, {
+    runId,
+    parentDir,
+    appSource,
+    options,
+    remote,
+  });
+  // A remote shard's results come home before the merge; its reds then point at
+  // the local copies. A shard that cannot be fetched reports nothing: all red.
+  const codes = [...childCodes];
+  const fetchedFrom = new Map<string, string | undefined>();
+  for (const [at, shard] of spawning.entries()) {
+    if (!shard.remote || remote === undefined) {
+      continue;
+    }
+    const from = `${remoteShardOf(remote.dir, runId)}/${shard.label}`;
+    const fetched = await fetchShard(remote.config, from, join(parentDir, shard.label));
+    fetchedFrom.set(shard.label, fetched ? from : undefined);
+    codes[at] = remoteChildCode(childCodes[at] ?? null, fetched);
+  }
+  const resultsOf = (shard: Shard): readonly FlowResult[] | undefined => {
+    const results = shardResults(shard, spawning, codes, parentDir);
+    if (!fetchedFrom.has(shard.label) || results === undefined) {
+      return results;
+    }
+    const from = fetchedFrom.get(shard.label);
+    return from === undefined
+      ? undefined
+      : rebaseResults(results, from, join(parentDir, shard.label));
+  };
 
   // The merge: every flow the parent sent appears exactly once, in `FLOWS`
   // order, and a flow a dead child never reported is RED (never skipped).
@@ -196,7 +301,7 @@ export async function runParallel(
       label: shard.label,
       dir: join(parentDir, shard.label),
       flows: shard.flows,
-      results: shardResults(shard, spawning, codes, parentDir),
+      results: resultsOf(shard),
     })),
   });
   const verdict = verdictOf(merged);
@@ -208,7 +313,7 @@ export async function runParallel(
   }
   const wall = Math.round((Date.now() - started) / 1000);
   console.log(
-    `wall ${wall} s on ${udids.length} simulators (shards: ${shards
+    `wall ${wall} s on ${allUdids.length} simulators (shards: ${shards
       .map((shard) => `${shard.label} ${Math.round(shard.seconds)} s of history`)
       .join(", ")})`,
   );
@@ -271,9 +376,15 @@ export function flowText(flow: string, seen: Set<string> = new Set()): string {
  */
 async function runChildren(
   shards: readonly Shard[],
-  context: { parentDir: string; appSource: string; options: ParallelOptions },
+  context: {
+    runId: number;
+    parentDir: string;
+    appSource: string;
+    options: ParallelOptions;
+    remote: RemoteRun | undefined;
+  },
 ): Promise<readonly (number | null)[]> {
-  const { parentDir, appSource, options } = context;
+  const { runId, parentDir, appSource, options, remote } = context;
   return Promise.all(
     shards.map(async (shard) => {
       const args = [
@@ -291,9 +402,27 @@ async function runChildren(
           ? []
           : ["--flow-timeout", String(options.flowTimeoutS)]),
       ];
-      const child = spawn(process.execPath, args, {
+      // A remote shard is the same child over ssh. Its stdin stays OPEN: when
+      // the channel closes (we die, or kill ssh), the wrapper TERMs the run.
+      const over = shard.remote ? remote : undefined;
+      const [command = "", ...argv] =
+        over === undefined
+          ? [process.execPath, ...args]
+          : sshArgv(
+              over.config,
+              RUN_SCRIPT,
+              shardRunArgs({
+                dir: over.dir,
+                udid: shard.udid,
+                app: remoteAppDir(over.dir),
+                flows: shard.flows,
+                runId,
+                flowTimeoutS: flowTimeoutOf(options.flowTimeoutS, process.env),
+              }),
+            );
+      const child = spawn(command, argv, {
         cwd: REPO,
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: [over === undefined ? "ignore" : "pipe", "pipe", "pipe"],
         env: process.env,
       });
       const lines: string[] = [];
