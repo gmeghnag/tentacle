@@ -556,3 +556,36 @@ clean afterwards:
 
 **Accepted debt:** a pod (`carried` source) is soft, and so is an explicit 128000
 on a `models` entry. Both err on the safe side.
+
+### Round 3
+
+*— claude-opus-5-5, 2026-11-28* (fresh context; reviewed `ee8c10d1`)
+
+**Verdict: APPROVE** (one LOW left, below)
+
+**Round-2 finding — fixed.**
+- `agent.ts` `budgetWindow`: a default window under a known server window now
+  takes the server's window, in the request plan and in the `session/context`
+  `window.effective`.
+- The round-2 repro (`implicit-larger-server.ts`) now sends both requests with
+  `max_tokens 32000` and no refusal.
+- Mutation: forcing `budgetWindow` back to `effectiveWindow` turns
+  `context-full` › "the server reports a LARGER window" red. Reverted;
+  `git status` clean.
+
+**Regressions:**
+- The explicit-window path is unchanged: it still goes through `effectiveWindow`.
+- The TUI notice still fires only when the server is smaller. The meter follows
+  `effective`.
+
+**Gate:**
+- `context-full`, `wiring`, `context-window-e2e`, `session-context-window` and
+  `context-window-view`: 83 pass, 0 fail.
+- `bun run lint`: clean. `bun run typecheck`: clean.
+- I did not run the full suite.
+
+**LOW (not blocking):** `maybePrune` and `noteContextUsage` still use
+`effectiveWindow(configured, server)`. So in the implicit-default-plus-larger-server
+case, the model's awareness line reports against 128k while requests are
+budgeted against the server's window. That is the same as `main`, so it is not a
+regression. It should be aligned when s4 adds the 90/95 % thresholds.
