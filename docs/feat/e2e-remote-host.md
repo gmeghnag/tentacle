@@ -231,3 +231,17 @@ killed   preflight: prebuilt ignored: 1 fail
 - To verify, from this worktree (host, key and udids are in the TODO entry): `E2E_REMOTE_HOST=… E2E_REMOTE_SSH_KEY=… E2E_REMOTE_SIM_UDID=122F620A-C74D-4F5D-A2D3-B0F6ABC5A2BC scripts/e2e-gate.sh <local> --only 01-shell,20-lock-immediately`, then steps 5–7. No cached app matched this tree (key `42b9716e…`), so expect a build. `122F620A` was shut down at probe time; two other sims there were booted.
 
 ## Review
+
+*— claude-opus-5-5, 2026-11-28*
+
+**Verdict: REQUEST-CHANGES.** Scope: `git diff main...HEAD`. No §7 trust or runtime invariant is touched (harness only).
+
+1. **MEDIUM — interrupt can orphan the remote `serve`** (`apps/mobile/e2e/remote-plan.ts:232`). The watcher TERMs only `run.ts`. The reap handler exists only during a flow attempt (`run.ts:2189`). A Ctrl+C or lost channel during setup, seeding or between attempts therefore kills Bun by default. `serve` (`run.ts:644`, not detached) survives, while the lock is released and the next gate starts beside it. This is not "as locally" (Notes): a terminal SIGINT also reaches the local process group. Repro (`.tentacle/tmp/e2e-remote-host/orphan.ts`: real `RUN_SCRIPT`, fake `run.ts` with a `sleep` child and no handler, close stdin): `{ code: 143, serveLikeChildAlive: true }`. The wrapper test only covers a fake that handles TERM. Needs a whole-run reap in the shard child, or a group kill, plus a test.
+2. **MEDIUM — a lost or interrupted shard's dir can be deleted under a live run** (static analysis; `parallel.ts:279`, `remote.ts:221`). On ssh 255 the remote sshd may not have noticed, so the run continues. If the network is back, `rsync` of the partial dir succeeds, then `rm -rf` removes the run dir (config, logs, screenshots) while it is in use, and the lock is released (`parallel.ts:155`). The failure table says that run finishes and the lock may stay. After Ctrl+C the parent survives (forward handlers) and takes the same path while the TERMed run may still be tearing down. Keep the remote dir unless the child ended normally.
+3. **MEDIUM — acceptance not met:** Validation 4–7 never ran. Real ssh, push, rsync, holder, remote shard and interrupt cleanup are unverified. `remote.ts` effects other than the snapshot, and their `parallel.ts` wiring, have no test. Run 4–6 after fixing 1 and 2, interrupting between attempts too.
+
+**Checks:** `bun test apps/mobile/test/e2e-*.test.ts`: 310 pass, 0 fail (16 files). `bun run lint` clean; `bun run typecheck` printed no errors. Full `bun run check`, premise table and the `main` Repro not run (outside the requested scope).
+
+**Mutations:** disabled the watcher TERM, the marker refusal, the failed-fetch ⇒ red rule and perf-local: each failed its own test (100 pass, 4 fail). Reverted; `git diff` was empty before this section.
+
+**Read, nothing found:** without a host the local path is unchanged; shard children cannot recurse; a failed fetch discards partial results. **Executor:** reported the unrun validation honestly; the orphan risk was noted but understated.
