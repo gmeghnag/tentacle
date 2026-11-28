@@ -305,3 +305,15 @@ Docs only: no code or test change, so no new red/green or mutation run. `bun tes
 3. **Open:** Validation 4–7 still not run. Someone who can approve the live command must run 4–6, including an interrupt between attempts.
 
 **Checks:** `e2e-*` tests 316 pass, 0 fail; `bun run typecheck` and `bun run lint` clean. Full `bun run check` not run. Mutations reverted; `git diff` was empty before this note.
+
+### Round 3
+
+*— claude-opus-5-5, 2026-11-28*
+
+**Verdict: REQUEST-CHANGES**, only because finding 3 is open. `git diff HEAD~1` changes this doc only: no new mutation applies, and I found no code regression.
+
+- **2, residual: closed.** The network-drop row and Notes now match the code (the lock is released in `finally`; a run may still be alive). The updated orphan note matches `RUN_SCRIPT`.
+- **3: open.** Validation 4–7 still not run. The blocker is command approval, which another code or doc round will not remove: someone with that approval must run 4–6 (interrupts mid-flow and between attempts) and record the results, plus the step 7 timings. Otherwise the owner must explicitly waive it.
+- **Nit:** Fix round 2 writes the real `user@IP` and SSH key path (not the key) into this doc. Context says host and key never come from the repo. `TODO.md` on `main` already has a match for these, so prefer placeholders here and clean that entry before any publication.
+
+**Checks:** `e2e-*` tests 316 pass, 0 fail; `bun run typecheck` and `bun run lint` clean. Full `bun run check` not run.
