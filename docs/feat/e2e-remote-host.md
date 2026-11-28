@@ -276,3 +276,15 @@ No test covers `parallel.ts` passing the raw code (not `remoteChildCode`'s resul
 **Mutations:** disabled the watcher TERM, the marker refusal, the failed-fetch ⇒ red rule and perf-local: each failed its own test (100 pass, 4 fail). Reverted; `git diff` was empty before this section.
 
 **Read, nothing found:** without a host the local path is unchanged; shard children cannot recurse; a failed fetch discards partial results. **Executor:** reported the unrun validation honestly; the orphan risk was noted but understated.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-11-28*
+
+**Verdict: REQUEST-CHANGES**, only because finding 3 is open. No new code change requested and no regression found in `git diff HEAD~1`.
+
+1. **Fixed.** `orphan.ts` (macOS `sh`) now gives `serveLikeChildAlive: false`. Without `set -m`, 3 tests fail. Without the KILL escalation, the ignore-TERM test fails.
+2. **Deletion fixed.** With removal made unconditional, the "remote dir stays" test fails. Read only: `parallel.ts:279-282` passes the raw child code; no test covers that wiring. **Residual (not blocking):** the lock is still released after ssh 255 (`parallel.ts:155`), possibly while a run is alive. The executor discloses this; correct the failure table or record it in Notes.
+3. **Open:** Validation 4–7 still not run. Someone who can approve the live command must run 4–6, including an interrupt between attempts.
+
+**Checks:** `e2e-*` tests 316 pass, 0 fail; `bun run typecheck` and `bun run lint` clean. Full `bun run check` not run. Mutations reverted; `git diff` was empty before this note.
