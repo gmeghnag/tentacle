@@ -266,6 +266,12 @@ The fill meter (TUI status bar, phone header) uses the **effective** window, so
   session only when the server is smaller, plus a `tentacle doctor` line. A
   larger server does not override the config (a deliberate choice). The
   90/95 % thresholds and the fill meter use this window.
+- **Q3 addendum (owner 28/11 evening): where the effective window is shown.**
+  `tentacle doctor` does not exist, and `tentacle explain` / `config get` only
+  know the config, not the runtime window. So the window is shown on the fill
+  meter in the TUI and the app: `/context`, or a tap on the meter, shows
+  «configured 115k · server 130k · in use 115k». This is done in slice 2. A
+  real `tentacle doctor` is a separate TODO item.
 - **Q4: margin 2 % of the window, floor 4 096 tokens**, fixed for now.
   `max_tokens = min(configured, window − prompt − margin)`; a round whose
   room is below the floor is not sent (the ladder runs instead).
