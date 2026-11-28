@@ -32,6 +32,7 @@ import {
   type SendNowMessage,
   type SendNowTarget,
   type SessionCapabilitiesWire,
+  type SessionContextResult,
   type SessionSettingsReport,
   type SessionSkillsResult,
   type SessionToolsResult,
@@ -1887,7 +1888,7 @@ export class RemoteSession implements SessionStreamListener {
    * conversation a session created now would send. While the eager attach is
    * still opening the session, waits for the id.
    */
-  async context(): Promise<{ readonly used: number; readonly exact: boolean }> {
+  async context(): Promise<SessionContextResult> {
     let id = this.id ?? (this.opening ? await this.opening : null);
     // An attach not opened yet (the TUI asks before its eager open): open it
     // first and count THAT history — never a fresh empty conversation. A failed

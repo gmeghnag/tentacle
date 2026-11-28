@@ -5818,6 +5818,25 @@
         "used": {
           "minimum": 0,
           "type": "integer"
+        },
+        "window": {
+          "additionalProperties": true,
+          "properties": {
+            "configured": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "effective": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "server": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": ["configured", "effective"],
+          "type": "object"
         }
       },
       "required": ["exact", "used"],

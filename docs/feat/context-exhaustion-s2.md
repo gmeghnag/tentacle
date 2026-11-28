@@ -334,7 +334,57 @@ Gate: `bun run check` green vs the clean lint baseline.
 
 ## Execution
 
-*(empty — the executor fills this)*
+*— claude-opus-5-5, 2026-11-28*
+
+**Load-bearing check re-run: holds.** `openai-provider.ts` `req.maxTokens ?? defaultMaxTokens`; `anthropic-provider.ts` `payloadMaxTokens`; `WireChatRequestSchema.maxTokens` positive int; `ProxyModelProvider` forwards `maxTokens`; `laptopRequest` spreads the request. `RETRYABLE_STATUSES = {429,500,502,503,529}`, so a 400 is not retried. The repro reproduced on the base (4 calls, `[undefined ×4]`).
+
+**As built, in dependency order:**
+1. Protocol: an optional `window {configured, server?, effective}` on `SessionContextResultSchema` (`protocol/src/session.ts`). `bun run protocol:bump` with no notes: only `protocol.json` was refreshed and `PROTOCOL_VERSION` is unchanged. Test: `protocol/test/context-window.test.ts`.
+2. Core: `ModelProvider.maxOutputTokens?` and `serverContextWindow?()` (`core/src/model.ts`); `ContextFullError` + `describeContextFull` + `ContextFullStage` (`core/src/truncation.ts`; the server's words are whitespace-collapsed and capped at 300 chars).
+3. Providers: OpenAI `maxOutputTokens` getter (the config's, or undefined) and a memoised `serverContextWindow()`. It tries `/props` nested `default_generation_settings.n_ctx`, then top-level `n_ctx`, then `<baseURL>/models` with `max_model_len` for the entry whose id matches. It sends the bearer, is raced against `SERVER_WINDOW_PROBE_TIMEOUT_MS = 1500` and never rejects. Anthropic: `maxOutputTokens` (the config's or `ANTHROPIC_DEFAULT_MAX_TOKENS`), and `model_context_window_exceeded` was added to `TRUNCATING_STOP_REASONS`. `RetryingModelProvider` forwards both members.
+4. Agent (`agent.ts`): `AgentConfig.contextBudget?: {window}` and the exported `ContextWindowInfo`.
+   - Each round awaits `serverWindow()` at its top, before the steering drain, with an abort check after it. `maybePrune` and `noteContextUsage` take `server` and use `effectiveWindow(configured, server)`.
+   - `planRequest()` (estimate; on `full`, one `countTokensBounded` and a re-plan) runs after the build. `full` → `ContextFullError("preflight")`, not sent. Otherwise `maxTokens` is set only when `model.maxOutputTokens` is known.
+   - `done` usage is captured. `length` + `isContextFull(classifyStop)` → the streamed text is kept and `ContextFullError("length")` is thrown. This check runs BEFORE the cut-tool-call and re-ask branches. In the catch, `server_refused_context` → `ContextFullError("refused", server message)`.
+   - The final request goes through the same plan.
+   - `contextUsage` runs the bounded count and `windowInfo()` in parallel and returns `window`.
+5. `subagent.ts`: the child's `contextBudget` is its model's window (when one is known), else the parent's. The return type of `session.ts` `contextUsage` is now `ReturnType<Agent["contextUsage"]>`.
+6. Daemon `session-host.ts`: the not-yet-ready path is now `{ ...usage, exact: false }`, so `window` is carried.
+7. Client `remote-session.ts`: `context()` now returns `SessionContextResult`.
+8. CLI: `createModelSwitch` forwards `maxOutputTokens` (a getter on `target`) and `serverContextWindow`. `wiring.ts` builds `contextBudget` (a getter on `mainWindow()`) and passes it to the main agent and the sub-agent deps.
+9. TUI:
+   - New pure module `context-window-view.ts` (`describeContextWindow`, `serverWindowNotice`, `meterWindow`, `kTokens`). `ContextOpen.window?`.
+   - New `commands/context-window.ts` (`/context`), registered after `/tokens`.
+   - `CommandContext.contextWindow()` is new.
+   - `App.tsx`: `askContext` pushes `serverWindowNotice` once per session (a `WeakSet` of controllers), and the meter's window is `meterWindow(contextWindow, contextOpen?.window)`.
+
+**Drift from the Implementation (and why):**
+- The fake-server e2e test lives in `packages/cli/test/context-window-e2e.test.ts`, not in `packages/providers/test/`. It drives an `Agent`, and `providers` must not import `agent`; `cli` depends on both.
+- Classifying a `length` stop always passes the plan. With the cap unknown it passes `{ ...budget, clamped: false }` instead of omitting the budget. Without usage this gives the same result (`output_limit`). With usage it is stricter: rule 3c cannot claim the window set a cap that was never sent, and only measured usage (3b) can say "full". Mutation-checked.
+- The step-limit final request: on a pre-flight `full` it is not sent. The `ContextFullError` thrown inside its `try` is swallowed by the existing catch, so the turn still ends `max_iterations` (that path's existing contract), not as a context-full failure.
+- `pushNoticeRef`'s type was widened to take the `"warn"` level. The notice is pushed as a warning.
+- Two existing literal-list tests now include `/context`, because a new command is a decision their comments ask to record: `commands-registry.test.ts`, and `commands.test.ts` (where `/co` matches `/compact`, `/copy`, `/context`).
+- The Context's repro script is unchanged by design: it configures only `contextAwareness`, never `contextBudget` (the gate; `wiring.ts` always sets it). The repro shape under a budget is test 1 of `context-full.test.ts`.
+
+**Red before green:**
+- `agent/test/context-full.test.ts` against the base `agent.ts` (temporary swap from a scratch copy): **11 fail / 5 pass**. The 5 that pass are the guards, green on both by design: real output limit, cap unknown with no usage, cap unknown → no `max_tokens`, no budget, unrelated 400.
+- `cli/test/context-window-e2e.test.ts` against the base agent: **2/2 fail** (`Expected: 1 Received: 2` calls; `Expected "refused" Received undefined`).
+- With the change, both are green.
+
+**Mutations (each mutated, the pinning test went red, then restored):**
+| Mutation | Failing test |
+|---|---|
+| drop `model_context_window_exceeded` from `TRUNCATING_STOP_REASONS` | `server-window` › maps to stopReason length |
+| `RetryingModelProvider.maxOutputTokens` → `undefined` | `server-window` › RetryingModelProvider forwards |
+| `serverWindow ??=` → `=` (no memo) | `server-window` › two calls → ONE probe |
+| switch getter reads `start` instead of `target` | `model-switch-window` › start then selected target |
+| `session-host` back to `{ used: usage.used, exact: false }` | `session-context-window` › pre-open path |
+| `{ ...budget, clamped: false }` → `budget` | `context-full` › cap unknown and no usage → output_limit |
+| final request without `maxTokens` | `context-full` › final request is clamped too |
+
+**Tests run (narrow; all green, 200 pass):** the new files (`context-full`, `context-window-e2e`, `model-switch-window`, `session-context-window`, protocol `context-window`, `server-window`, `app-context-window`, `context-window-view`) plus `json-schema`, `truncated-reply`, `dsml-leak`, `prune-loop`, `context-reset-loop`, `hooks-turn`, `anthropic-provider`, `count-tokens`, `session-context`, `model-switch`, `target-badge`, `commands`, `commands-registry`. `biome check` on every changed file: clean.
+
+**Not run (left to the orchestrator's gate):** the full suite, the whole-repo `tsc`, and the whole-repo lint. Per-package `tsc -p` does not resolve the workspace paths here, so the type correctness of the new code is unverified until the gate's `bun run typecheck` runs.
 
 ## Review
 

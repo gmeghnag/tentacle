@@ -116,3 +116,70 @@ export class ModelStreamCutError extends Error {
       : "the model's stream was cut before it produced a reply (no stop reason)";
   }
 }
+
+/**
+ * Where a context-full turn was stopped (docs/feat/context-exhaustion-s2.md D4/D5):
+ * `preflight` — the request was never sent; `length` — the model stopped for lack
+ * of room; `refused` — the server rejected the prompt as too large.
+ */
+export type ContextFullStage = "preflight" | "length" | "refused";
+
+/** What the server said, at most this long, in a refused turn's message (untrusted). */
+const SERVER_MESSAGE_CAP = 300;
+
+const CONTEXT_FULL_REMEDY =
+  "Make room with /compact or /clear, or use a model with a larger window";
+
+/** `113900` → `113.9k`; below 1000 the plain number. */
+function kTokens(n: number): string {
+  if (n < 1000) {
+    return String(Math.max(0, Math.round(n)));
+  }
+  const k = Math.round(n / 100) / 10;
+  return `${Number.isInteger(k) ? k.toFixed(0) : k.toFixed(1)}k`;
+}
+
+/** The one user-facing line for a context-full turn (pure, the error's message). */
+export function describeContextFull(
+  stage: ContextFullStage,
+  used: number,
+  window: number,
+  serverMessage?: string,
+): string {
+  const fill = `${kTokens(used)} of ${kTokens(window)} tokens`;
+  if (stage === "preflight") {
+    return `the context window is full: the next request needs ~${fill} — it was not sent. ${CONTEXT_FULL_REMEDY}`;
+  }
+  if (stage === "refused") {
+    const raw = (serverMessage ?? "").replace(/\s+/g, " ").trim();
+    const words = raw.length > SERVER_MESSAGE_CAP ? `${raw.slice(0, SERVER_MESSAGE_CAP)}…` : raw;
+    return (
+      `the server refused the prompt as larger than its context window (~${fill})` +
+      `${words ? `: ${words}` : ""} — not asking the model to continue. ${CONTEXT_FULL_REMEDY}`
+    );
+  }
+  return (
+    `the context window is full (${fill}): the model stopped for lack of room, ` +
+    `not at its output limit — not asking it to continue. ${CONTEXT_FULL_REMEDY}`
+  );
+}
+
+/**
+ * Thrown by the agent loop when the context window is full: the turn fails
+ * through the existing failed-turn path, never re-asking the model to continue
+ * (docs/feat/context-exhaustion-s2.md D4). Text already streamed is kept.
+ */
+export class ContextFullError extends Error {
+  constructor(
+    readonly stage: ContextFullStage,
+    /** The prompt (+ output, for `length`) as measured or estimated. */
+    readonly used: number,
+    /** The effective window the request was planned against. */
+    readonly window: number,
+    /** For `refused`: the server's own words (untrusted; capped in the message). */
+    readonly serverMessage?: string,
+  ) {
+    super(describeContextFull(stage, used, window, serverMessage));
+    this.name = "ContextFullError";
+  }
+}

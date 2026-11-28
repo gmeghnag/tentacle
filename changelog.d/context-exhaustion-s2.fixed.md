@@ -1,0 +1,1 @@
+- **A full context window is no longer mistaken for the output limit.** Each request asks for at most the room the window has left; a round that stopped (or was refused) because the context is full ends the turn saying so instead of asking the model to "continue", and `/context` shows the window configured · on the server · in use.

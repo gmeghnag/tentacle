@@ -324,4 +324,16 @@ export interface ModelProvider {
    * Optional (docs/feat/tui-target-badge.md).
    */
   countTokens?(request: ChatRequest): Promise<number | undefined>;
+  /**
+   * The configured output cap this provider sends as `max_tokens` when the
+   * request carries none. `undefined`: no cap is configured — the agent loop
+   * then leaves `ChatRequest.maxTokens` unset (docs/feat/context-exhaustion-s2.md D2).
+   */
+  readonly maxOutputTokens?: number | undefined;
+  /**
+   * The context window the SERVER reports (llama.cpp `/props` `n_ctx`, vLLM
+   * `max_model_len`), probed at most once per provider instance. `undefined`:
+   * unknown. Never rejects (docs/feat/context-exhaustion-s2.md D3).
+   */
+  serverContextWindow?(): Promise<number | undefined>;
 }

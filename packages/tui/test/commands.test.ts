@@ -52,8 +52,8 @@ describe("matchCommands (palette autocomplete)", () => {
 
   test("filters by case-insensitive prefix", () => {
     const names = matchCommands("/co").map((c) => c.name);
-    expect(names).toEqual(["/compact", "/copy"]);
-    expect(matchCommands("/CO").map((c) => c.name)).toEqual(["/compact", "/copy"]);
+    expect(names).toEqual(["/compact", "/copy", "/context"]);
+    expect(matchCommands("/CO").map((c) => c.name)).toEqual(["/compact", "/copy", "/context"]);
   });
 
   test("closes once the name is fully and unambiguously typed", () => {

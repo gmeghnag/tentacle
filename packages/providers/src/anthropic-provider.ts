@@ -62,8 +62,12 @@ export const ANTHROPIC_DEFAULT_VERSION = "2023-06-01";
  * tool inputs (a whole-file write) mid-JSON.
  */
 export const ANTHROPIC_DEFAULT_MAX_TOKENS = 64000;
-/** Stop reasons that mean a `tool_use` in the message may be partial. */
-const TRUNCATING_STOP_REASONS = new Set(["max_tokens", "refusal"]);
+/**
+ * Stop reasons that mean a `tool_use` in the message may be partial.
+ * `model_context_window_exceeded` is a `length` stop the classifier attributes
+ * from usage (docs/feat/context-exhaustion-s2.md D8), never a finished reply.
+ */
+const TRUNCATING_STOP_REASONS = new Set(["max_tokens", "refusal", "model_context_window_exceeded"]);
 
 export interface AnthropicProviderConfig {
   /** Base URL including the API version, e.g. `https://api.anthropic.com/v1`. */
@@ -125,6 +129,11 @@ export class AnthropicProvider implements ModelProvider {
     this.config = config;
     this.id = config.id ?? `anthropic:${config.model}`;
     this.doFetch = config.fetch ?? fetch;
+  }
+
+  /** The `max_tokens` this provider always sends when the request has none (D2). */
+  get maxOutputTokens(): number {
+    return this.config.maxTokens ?? ANTHROPIC_DEFAULT_MAX_TOKENS;
   }
 
   /**

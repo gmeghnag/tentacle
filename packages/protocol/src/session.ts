@@ -2242,6 +2242,18 @@ export const SessionContextResultSchema = z.object({
   used: z.number().int().nonnegative(),
   /** `true`: the provider counted it; `false`: a heuristic estimate. */
   exact: z.boolean(),
+  /**
+   * The window the session counts against (docs/feat/context-exhaustion-s2.md
+   * D6): the configured one, the server's when it reported one, and the
+   * effective one (the smaller). Absent: an older daemon, or no budget known.
+   */
+  window: z
+    .object({
+      configured: z.number().int().positive(),
+      server: z.number().int().positive().optional(),
+      effective: z.number().int().positive(),
+    })
+    .optional(),
 });
 export type SessionContextResult = z.infer<typeof SessionContextResultSchema>;
 

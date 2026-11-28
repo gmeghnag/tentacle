@@ -17,6 +17,7 @@ import { command as browser } from "./browser.ts";
 import { command as clear } from "./clear.ts";
 import { command as close } from "./close.ts";
 import { command as compact } from "./compact.ts";
+import { command as contextWindow } from "./context-window.ts";
 import type { CommandContext } from "./context.ts";
 import { command as copy } from "./copy.ts";
 import { command as exit } from "./exit.ts";
@@ -66,6 +67,7 @@ export const BUILT_INS: readonly Command[] = [
   copy,
   save,
   tokens,
+  contextWindow,
   mcp,
   skills,
   tools,

@@ -179,6 +179,16 @@ export class RetryingModelProvider implements ModelProvider {
     return this.inner.countTokens?.(request);
   }
 
+  /** The wrapped provider's configured output cap (docs/feat/context-exhaustion-s2.md D2). */
+  get maxOutputTokens(): number | undefined {
+    return this.inner.maxOutputTokens;
+  }
+
+  /** The wrapped provider's server window, if it can probe one (D3; no retries). */
+  async serverContextWindow(): Promise<number | undefined> {
+    return this.inner.serverContextWindow?.();
+  }
+
   async *stream(request: ChatRequest): AsyncIterable<StreamEvent> {
     const maxAttempts = this.policy.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
     const sleep = this.policy.sleep ?? abortableSleep;

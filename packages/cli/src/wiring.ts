@@ -1093,6 +1093,13 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
         outputChars: config.contextPrune.pruneOutputChars,
       }
     : undefined;
+  // Each request sized to the room left, a full window called "context full"
+  // (docs/feat/context-exhaustion-s2.md). Always on; a getter like the two above.
+  const contextBudget = {
+    get window() {
+      return mainWindow();
+    },
+  };
 
   // One store of approvals and one ask at a time for this session's whole tree
   // (docs/feat/parallel-agents.md, Design 3). The ONE broker is still the only
@@ -1190,6 +1197,7 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
       ...(hooks ? { hooks } : {}),
       ...(contextAwareness ? { contextAwareness } : {}),
       ...(contextPrune ? { contextPrune } : {}),
+      contextBudget,
       grants,
       // A child's own rounds follow `tools.*` (task 7, owner decision 4).
       toolExecution: config.toolExecution,
@@ -1593,6 +1601,7 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
     ...(options.askHooksTrust ? { askHooksTrust: options.askHooksTrust } : {}),
     ...(contextAwareness ? { contextAwareness } : {}),
     ...(contextPrune ? { contextPrune } : {}),
+    contextBudget,
     ...(contextReset ? { contextReset } : {}),
     grants,
     toolExecution: config.toolExecution,

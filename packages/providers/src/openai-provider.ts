@@ -41,6 +41,14 @@ import {
 } from "./images.ts";
 import { parseSSE } from "./sse.ts";
 import { ToolCallAssembler, type WireToolCallDelta } from "./tool-call-stream.ts";
+
+/** The server-window probe's bound (docs/feat/context-exhaustion-s2.md D3). */
+export const SERVER_WINDOW_PROBE_TIMEOUT_MS = 1500;
+
+function positiveInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
+}
+
 export interface OpenAIProviderConfig {
   /** Base URL including the API version, e.g. `http://host:8080/v1`. */
   readonly baseURL: string;
@@ -204,10 +212,96 @@ export class OpenAIProvider implements ModelProvider {
    */
   private reasoningEchoRefused = false;
 
+  /** The memoised server-window probe: every outcome, once per instance (D3). */
+  private serverWindow: Promise<number | undefined> | undefined;
+
   constructor(config: OpenAIProviderConfig) {
     this.config = config;
     this.id = config.id ?? `openai:${config.model}`;
     this.doFetch = config.fetch ?? fetch;
+  }
+
+  /** The configured `max_tokens`; `undefined` when none is configured (D2). */
+  get maxOutputTokens(): number | undefined {
+    return this.config.maxTokens;
+  }
+
+  /**
+   * The server's context window (docs/feat/context-exhaustion-s2.md D3):
+   * llama.cpp `GET <root>/props` → `default_generation_settings.n_ctx` (the
+   * per-slot window), else top-level `n_ctx`; else vLLM `GET <baseURL>/models` →
+   * the entry for this model's `max_model_len`. Probed ONCE per instance,
+   * bounded by `SERVER_WINDOW_PROBE_TIMEOUT_MS`; never rejects.
+   */
+  serverContextWindow(): Promise<number | undefined> {
+    this.serverWindow ??= this.boundedServerWindow();
+    return this.serverWindow;
+  }
+
+  /** The probe raced against its bound: a fetch that ignores the abort still ends. */
+  private async boundedServerWindow(): Promise<number | undefined> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const bound = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        resolve(undefined);
+      }, SERVER_WINDOW_PROBE_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([
+        this.probeServerWindow(controller.signal).catch(() => undefined),
+        bound,
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async probeServerWindow(signal: AbortSignal): Promise<number | undefined> {
+    const headers: Record<string, string> = {};
+    if (this.config.apiKey) {
+      headers.authorization = `Bearer ${this.config.apiKey}`;
+    }
+    const get = async (url: string): Promise<Record<string, unknown> | undefined> => {
+      try {
+        const res = await this.doFetch(url, { method: "GET", headers, signal });
+        if (!res.ok) {
+          return undefined;
+        }
+        const body = (await res.json().catch(() => undefined)) as unknown;
+        return typeof body === "object" && body !== null && !Array.isArray(body)
+          ? (body as Record<string, unknown>)
+          : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    const root = this.config.baseURL.replace(/\/v1\/?$/, "");
+    const props = await get(`${root}/props`);
+    const settings = props?.default_generation_settings;
+    const nested =
+      typeof settings === "object" && settings !== null
+        ? positiveInt((settings as Record<string, unknown>).n_ctx)
+        : undefined;
+    const fromProps = nested ?? positiveInt(props?.n_ctx);
+    if (fromProps !== undefined) {
+      return fromProps;
+    }
+    const models = await get(`${this.config.baseURL}/models`);
+    const data = models?.data;
+    if (!Array.isArray(data)) {
+      return undefined;
+    }
+    for (const entry of data) {
+      if (typeof entry === "object" && entry !== null) {
+        const row = entry as Record<string, unknown>;
+        if (row.id === this.config.model) {
+          return positiveInt(row.max_model_len);
+        }
+      }
+    }
+    return undefined;
   }
 
   /**

@@ -121,6 +121,12 @@ export function createModelSwitch(
       // `undefined` = this target cannot count: the caller estimates.
       countTokens: (request) =>
         target.provider.countTokens?.(request) ?? Promise.resolve(undefined),
+      // The CURRENT target's cap and server window (docs/feat/context-exhaustion-s2.md).
+      get maxOutputTokens() {
+        return target.provider.maxOutputTokens;
+      },
+      serverContextWindow: () =>
+        target.provider.serverContextWindow?.() ?? Promise.resolve(undefined),
     },
     contextWindow: () => target.contextWindow,
     modelId: () => target.model,
