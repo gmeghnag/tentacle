@@ -472,6 +472,7 @@ clean. The gate (`bun run check`) is the orchestrator's after this round.
 have the older one overwrite `serverWindowRetry` (`openai-provider.ts:292`); not filed as a
 finding, the re-probe cap bounds it. Untouched.
 
+## Review
 
 Checks the Review must state explicitly: vLLM's current refusal wording (still
 matched by `maximum context length`?) and SGLang's `get_input_length_error` text —
@@ -528,5 +529,26 @@ wording checks were left undone.
 
 Reviewer: claude-opus-5-5, the same model as the plan author. The executor was a different
 model (DeepSeek).
+
+*— claude-opus-5-5, 2026-11-28*
+
+### Round 2
+
+**Verdict: PASS.**
+
+- **R1 finding 1 is resolved.** `context-budget.ts:206` adds the phrase "is longer than the
+  model's context length" (SGLang's released wording), with a C1 row in
+  `context-budget.test.ts`. The changelog no longer says "always".
+- **Mutation:** with the new phrase removed, the new C1 row fails (1 fail out of 85). After
+  the revert, `git diff` is empty.
+- **Regression check:** the new phrase is read through the same diagnostic-field-only path
+  (`isContextRefusal`), so a body that echoes user input still can't trigger it. The three
+  touched test files pass (131 / 0). `bun run lint` is clean (2847 files) and `bun run
+  typecheck` is clean (all four tsc runs).
+- **Still unverified:** the exact SGLang and vLLM wording on `main`. Both the executor and
+  the reviewer took it from memory or from the cited file names; neither fetched it live.
+  This is LOW: both phrases are covered.
+- **Doc fix:** the executor's commit had dropped the `## Review` heading (the Round 1 heading
+  sat directly under Execution). The reviewer put the heading back. No other edits.
 
 *— claude-opus-5-5, 2026-11-28*
