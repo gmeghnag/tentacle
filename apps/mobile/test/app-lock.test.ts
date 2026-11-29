@@ -19,6 +19,7 @@ import {
   isWeaker,
   reduceAppLock,
 } from "../src/app-lock.ts";
+import { createLockSettingStore } from "../src/lock-settings-store.ts";
 
 const MINUTE = 60 * 1000;
 
@@ -89,9 +90,9 @@ describe("cold start (F10, Owner Q1)", () => {
     expect(h.dispatch({ type: "loaded", setting: "never" }).cover).toBe("none");
   });
 
-  test("the lock asks once at launch, and only when the app is active", () => {
+  test("the lock asks once the setting is known, and only when the app is active", () => {
     const h = harness();
-    expect(h.dispatch({ type: "launch" }).prompt).toBe(true);
+    expect(h.dispatch({ type: "launch" }).prompt).toBe(false);
     expect(h.dispatch({ type: "loaded", setting: "5m" })).toMatchObject({
       cover: "lock",
       prompt: true,
@@ -416,5 +417,80 @@ describe("createAppLock's subscription — the sheets read `locked` from here (S
     a.subscribe(() => heard.push("a"));
     b.dispatch({ type: "launch" });
     expect(heard).toEqual([]);
+  });
+});
+
+describe("the prompt waits for the setting (fix/mobile-lock-prompts-before-setting)", () => {
+  const covered = { cover: "lock", locked: true, prompt: false } as const;
+
+  test("while loading: covered and locked, never a prompt (F10)", () => {
+    const h = harness();
+    expect(h.dispatch({ type: "launch" })).toMatchObject(covered);
+    expect(h.dispatch({ type: "appState", state: "active" })).toMatchObject(covered);
+    expect(h.dispatch({ type: "capability", capability: "ok" })).toMatchObject(covered);
+  });
+
+  test("loading -> loaded(never) never prompts", () => {
+    const h = harness();
+    const views = [
+      h.dispatch({ type: "launch" }),
+      h.dispatch({ type: "appState", state: "active" }),
+      h.dispatch({ type: "capability", capability: "ok" }),
+      h.dispatch({ type: "loaded", setting: "never" }),
+    ];
+    expect(views.map((view) => view.prompt)).toEqual([false, false, false, false]);
+    expect(views.at(-1)).toMatchObject({ cover: "none", locked: false });
+  });
+
+  test("loading -> loaded prompts once, active: immediately / 5m / 1h", () => {
+    for (const setting of ["immediately", "5m", "1h"] as const) {
+      const h = harness();
+      expect(h.dispatch({ type: "launch" }).prompt).toBe(false);
+      h.dispatch({ type: "capability", capability: "ok" });
+      expect(h.dispatch({ type: "loaded", setting })).toMatchObject({
+        cover: "lock",
+        prompt: true,
+      });
+      expect(h.dispatch({ type: "prompted" }).prompt).toBe(false);
+      h.dispatch({ type: "appState", state: "inactive" });
+      expect(h.dispatch({ type: "appState", state: "active" }).prompt).toBe(false);
+    }
+  });
+
+  test("a setting that lands while inactive is prompted on `active`, once", () => {
+    const h = harness();
+    expect(h.dispatch({ type: "launch" }).prompt).toBe(false);
+    h.dispatch({ type: "appState", state: "inactive" });
+    expect(h.dispatch({ type: "loaded", setting: "5m" }).prompt).toBe(false);
+    expect(h.dispatch({ type: "appState", state: "active" }).prompt).toBe(true);
+    expect(h.dispatch({ type: "prompted" }).prompt).toBe(false);
+  });
+
+  test("background while loading: no prompt until loaded", () => {
+    const h = harness();
+    expect(h.dispatch({ type: "launch" }).prompt).toBe(false);
+    h.dispatch({ type: "appState", state: "background" });
+    h.advance(1000);
+    expect(h.dispatch({ type: "appState", state: "active" })).toMatchObject(covered);
+    expect(h.dispatch({ type: "loaded", setting: "5m" }).prompt).toBe(true);
+  });
+
+  test("an unreadable setting reads 5m and then DOES prompt (F11)", async () => {
+    const store = createLockSettingStore({
+      kv: {
+        get: () => Promise.reject(new Error("keychain locked")),
+        set: () => Promise.resolve(),
+        delete: () => Promise.resolve(),
+      },
+      keychainAccessible: 0,
+    });
+    const h = harness();
+    expect(h.dispatch({ type: "launch" }).prompt).toBe(false);
+    const read = await store.read();
+    expect(read.delay).toBe("5m");
+    expect(h.dispatch({ type: "loaded", setting: read.delay })).toMatchObject({
+      cover: "lock",
+      prompt: true,
+    });
   });
 });
