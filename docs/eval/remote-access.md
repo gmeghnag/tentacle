@@ -456,3 +456,7 @@ gap shaped RA2). Two loose claims were corrected while reading:
 
 A fresh-context review is still due at promotion, because the design is
 load-bearing.
+
+### Owner decisions
+
+- **Q1 quit after `/remote-control` (owner 2026-11-29): DETACH** — closing the TUI closes one window; the session lives on in `serve` (phone, `tentacle connect`). Owner: this is close to the parked `/detach` (docs/eval/local-relay.md, feat/tui-detach): once the session lives in `serve`, «detach» is just quitting the window — the slices should say whether `/detach` becomes the same hop without the relay hint, instead of a separate mechanism.
