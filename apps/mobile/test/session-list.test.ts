@@ -315,7 +315,7 @@ describe("describeError", () => {
     });
     expect(described.message).toContain("update the app");
     expect(described.message).toContain(`app protocol ${PROTOCOL_VERSION}`);
-    expect(described.message).toContain(`serve ${PROTOCOL_VERSION + 1}`);
+    expect(described.message).toContain(`daemon ${PROTOCOL_VERSION + 1}`);
     expect(described.retry).toBe(false);
     const older = describeError(versionMismatch(PROTOCOL_VERSION - 1), { computerName: "Mac" });
     expect(older.message).toContain("older than this app");
