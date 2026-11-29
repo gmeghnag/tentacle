@@ -46,3 +46,13 @@ As planned. Red: 1 fail (live-activity included). Green: `apps/mobile/test/app-c
 The real check is the store build: the archive must contain only `NotificationService.appex`, and App Store Connect must accept it. The result is recorded below once the upload ran.
 
 Follow-up in TODO: `feat/live-activity-widget` (the SwiftUI views, the Expo module, then the target back in `match`).
+
+### Store build result
+
+*— claude-opus-5-5, 2026-11-29*
+
+- **Upload accepted.** Uploaded to App Store Connect on 29/11 at 02:42 (`** EXPORT SUCCEEDED **`, «Upload succeeded»), from main eaf3917b. This includes `fix/store-build-iphone-label` and `fix/gallery-english-local-time`, both found by the simulator QA that runs before every build.
+- **The archive's `PlugIns/` holds exactly one extension,** `notificationservice.appex`: `so.tentacle.app.NotificationService`, `com.apple.usernotifications.service`. The widget is gone.
+- **`UIDeviceFamily` = [1]** (iPhone only).
+- **Pipeline check fixed.** The pipeline's check expected `NotificationService.appex` and stopped the first try. The bundle name is the lowercased target folder, so the check is now case-insensitive.
+- **Remaining warning: «Upload Symbols Failed»** for `hermesvm.framework`. The prebuilt Hermes has no dSYM, so only crashes inside Hermes stay unsymbolicated. It does not block the build.
