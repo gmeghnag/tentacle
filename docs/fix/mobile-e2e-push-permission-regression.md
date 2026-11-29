@@ -304,3 +304,27 @@ inside one install (it does not re-ask).
 
 **Executor:** honest about PARTIAL, and flagged the changelog conflict itself
 instead of hiding it.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-11-29*
+
+**Verdict: REQUEST-CHANGES.** The only remaining blocker is the e2e evidence.
+The code and tests are acceptable.
+
+- **Finding 2 (MEDIUM, changelog fragment): FIXED.** The branch no longer has a
+  `changelog.d/mobile-e2e-push-permission-regression.*` file
+  (`git diff main...HEAD`: 9 files, none in `changelog.d/`). This is a deletion,
+  so no mutation applies. `scripts/test/` runs 269 pass, 0 fail, so nothing in
+  the gate expected the fragment.
+- **Finding 1 (HIGH, e2e not verified): STILL OPEN.** The gate command was
+  refused again, so there is still no red or green simulator evidence. The
+  premise behind flows 18 and 20 (`notifications: allow` leaves the permission
+  `undetermined`) is still unproven.
+- **Regressions:** HEAD~1 touches only the fragment and this doc. No flow
+  changed: `_pair.yaml` was restored byte-identical after the executor's
+  mutation. The new test runs 3 pass, 0 fail. `bun run lint` and
+  `bun run typecheck` are clean. `git status` is clean.
+- **To close:** the owner, or a session allowed to run it, runs the e2e steps
+  under Tests on 0B43D716 and pastes the tables into Execution. If they are
+  green, this becomes PASS with no code change.
