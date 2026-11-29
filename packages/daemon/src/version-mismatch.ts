@@ -57,10 +57,10 @@ function advice(
   // client's protocol; the fix is to put THIS build there. CLI only: another
   // program (the app) has no "build this source" step to point at.
   if ((client.name ?? CLI_NAME) === CLI_NAME && isDevBuild(client.tentacle)) {
-    return 'the client is a newer build than any release: install the same build on that host (build this source there, then run "tentacle serve")';
+    return 'the client is a newer build than any release: install the same build on that host (build this source there, then run "tentacle daemon")';
   }
   // `serve` (a `worker` is the client's own build: never older, unreachable).
-  return 'update the daemon: run "tentacle update" on that host and restart "tentacle serve"';
+  return 'update the daemon: run "tentacle update" on that host and restart "tentacle daemon"';
 }
 
 /** The refusal's message and `data`: `update` is a fact (protocol numbers only grow), never a semver guess. */

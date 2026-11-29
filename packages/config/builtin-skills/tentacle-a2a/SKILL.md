@@ -1,6 +1,6 @@
 ---
 name: tentacle-a2a
-description: Use when the user asks about A2A (Agent2Agent) or Agent Cards - exposing a tentacle serve to other agents, configuring or testing a remote agent in tentacle, or writing and validating an Agent Card for any agent.
+description: Use when the user asks about A2A (Agent2Agent) or Agent Cards - exposing a tentacle daemon to other agents, configuring or testing a remote agent in tentacle, or writing and validating an Agent Card for any agent.
 ---
 # A2A with tentacle
 
@@ -15,10 +15,10 @@ A2A 1.0 over JSON-RPC, in both directions. To write or check an Agent Card
 - Never read or print `config.jsonc`; use `tentacle config get <key>` /
   `tentacle explain <key>`.
 
-## Expose a serve to other agents
+## Expose a daemon to other agents
 
 ```sh
-tentacle serve --host 127.0.0.1 --port 4000 --a2a-token-command <cmd>
+tentacle daemon --host 127.0.0.1 --port 4000 --a2a-token-command <cmd>
 ```
 
 - Without an A2A token, A2A is off. It is a token of its own, never `--token`.
@@ -32,7 +32,7 @@ tentacle serve --host 127.0.0.1 --port 4000 --a2a-token-command <cmd>
 - A client on another host needs a reachable address and TLS (`--tls-cert`,
   `--tls-key`) or a private network; a non-loopback `--host` also needs `--token`.
 
-Serve flags:
+Daemon flags:
 
 <!-- generated:a2a-serve-flags -->
 - `--a2a-token`

@@ -25,7 +25,7 @@ Security fixes go into the **latest release** and the current `main`. Please upd
 In scope: everything in this repository.
 
 - **CLI and TUI** (`packages/*`).
-- **The `serve` daemon** (`tentacle serve`), its MCP endpoint and the pairing flow.
+- **The host daemon** (`tentacle daemon`), its MCP endpoint and the pairing flow.
 - **The relay** (`apps/relay`, run at `relay.tentacle.so`).
 - **The session-apps host** (`apps/apps-host`).
 - **The iPhone app** (`apps/mobile`).

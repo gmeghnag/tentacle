@@ -217,16 +217,16 @@ log on your machine (`<configDir>/sessions/<folder>/<uid>.jsonl`), so
 `tentacle logs` prints it as one line per event — turn boundaries, messages, tool
 calls and results, the title, sub-agent markers — the newest session of the
 current folder by default, or the `<uid>` you name (looked up in this folder's
-store, then this folder's `serve` daemon's, then other folders; the file it read
+store, then this folder's host daemon's, then other folders; the file it read
 is named on stderr). `--tail N` keeps the last N events (default 20), `--only
 turn,tool,error,…` filters by category, `--json` prints NDJSON for scripts (a
 versioned `v` field), and `--summary` counts tools used and files touched and
 reports the turns and the last outcome. It is read-only: no lock, no write, and
 a corrupt log is refused with the parser's reason and the path, never
-half-shown. For a `serve` session it stops at the entry the daemon's state file
+half-shown. For a daemon session it stops at the entry the daemon's state file
 marks, so a crash's uncommitted tail is not shown. `-f` follows the FILE
 (committed events only), resuming by entry id and saying so when the log is
-rewritten. A session a `serve` daemon owns is followed LIVE instead:
+rewritten. A session a host daemon owns is followed LIVE instead:
 `tentacle logs -f <uid> --connect <url>` (the `connect` token/TLS flags) starts a
 read-only watch on that daemon and prints streaming text, asks and their
 answers, and the turn's end — `--only ask,error,turn` narrows the stream, and a
@@ -269,6 +269,6 @@ filesystem? Add `--bin-dir /tmp`. Details:
 [`docs/feat/docker-engine-cli.md`](../feat/docker-engine-cli.md).
 
 
-On a remote host instead: [`serve`, `connect`, A2A and MCP](remote.md).
+On a remote host instead: [`daemon`, `connect`, A2A and MCP](remote.md).
 
 `tentacle --help` lists every flag.

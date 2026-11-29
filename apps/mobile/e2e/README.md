@@ -51,7 +51,7 @@ scripts/e2e-gate.sh <udidA>,<udidB>        # the SAME suite, half the wall time
 One Release build is installed on both; the flows are split between them by
 their last recorded durations (from every finished run's `summary.json`), keeping
 together the ones that read the same seeded session — 07 adds a turn to the
-session 26 renames, so they cannot be separated. Each half gets its own `serve`,
+session 26 renames, so they cannot be separated. Each half gets its own `daemon`,
 mock model and Maestro device, so the halves cannot see each other. The end is
 still ONE table and ONE exit code, in the same `FLOWS` order as a single run:
 
@@ -150,7 +150,7 @@ $W/scripts/e2e-gate.sh <the build's own simulator udid> \
 
 It builds its own simulator Release in `$W/apps/mobile` (`expo prebuild` is
 idempotent, so `build.sh`'s device archive is unaffected) and never touches a
-`serve` on port 4000.
+`daemon` on port 4000.
 
 **Nightly** (doc only — a `launchd` agent or `crontab -e` on the build Mac):
 
@@ -165,11 +165,11 @@ The log's tail is the summary table; the run dir it names holds the evidence.
 
 1. **Preflight** — macOS, Xcode, CocoaPods, Maestro, both runtimes.
 2. **Scratch** — `<repo>/.tentacle/tmp/e2e-mobile/<runId>/` (never `/tmp`):
-   `config/` (`TENTACLE_CONFIG_DIR`), `project/` (the `serve` cwd), logs.
+   `config/` (`TENTACLE_CONFIG_DIR`), `project/` (the `daemon` cwd), logs.
 3. **Mock model** — an OpenAI-style SSE endpoint on an ephemeral port; a prompt
    containing `HOLD` streams slowly, so a session stays visibly `running`.
-4. **Real `serve`** from source, on `127.0.0.1` and a private config dir.
-5. **Phone route** — the app dials `serve`'s own `/e2e` route (task 9), which
+4. **Real `daemon`** from source, on `127.0.0.1` and a private config dir.
+5. **Phone route** — the app dials `daemon`'s own `/e2e` route (task 9), which
    admits a paired device key and tolerates iOS's `Origin`. There is **no proxy**
    any more: 11b.1 deleted `e2e/proxy.ts` / `e2e/strip-origin.ts` and the build
    env (11a's Owner Q4 carry-over).
@@ -193,7 +193,7 @@ The log's tail is the summary table; the run dir it names holds the evidence.
 | `01-shell.yaml` | `_pair` → `Computers` with the new computer's project row |
 | `02-session-list.yaml` | Active (`Charlie` running, `Alpha`) vs Archived (`Bravo`) |
 | `03-refresh.yaml` | a hook creates `Delta`; pull-to-refresh shows it |
-| `05-daemon-down.yaml` | a hook stops `serve` → "Can't connect"; restart → the sessions come back |
+| `05-daemon-down.yaml` | a hook stops `daemon` → "Can't connect"; restart → the sessions come back |
 | `12-pair-declined.yaml` | the human says `n` → `pair-error-declined`, nothing listed |
 | `13-pair-expired.yaml` | a 1.5 s window elapses → `pair-error-expired` |
 | `14-pair-bad-text.yaml` | garbage → `pair-error-invalid-payload`, and `pair` saw no claim |

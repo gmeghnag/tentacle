@@ -31,7 +31,7 @@ describe("versionMismatch (the daemon words the refusal)", () => {
       { protocol: 10, identity: { tentacle: "0.1.0", kind: "serve" } },
     );
     expect(message).toBe(
-      'protocol version mismatch: client 11 (tentacle 0.2.0), daemon 10 (tentacle 0.1.0) — update the daemon: run "tentacle update" on that host and restart "tentacle serve"',
+      'protocol version mismatch: client 11 (tentacle 0.2.0), daemon 10 (tentacle 0.1.0) — update the daemon: run "tentacle update" on that host and restart "tentacle daemon"',
     );
     expect(data.update).toBe("daemon");
   });
@@ -74,7 +74,7 @@ describe("versionMismatch (the daemon words the refusal)", () => {
       { protocol: 16, identity: { tentacle: "0.3.0", kind: "serve" } },
     );
     expect(message).toBe(
-      'protocol version mismatch: client 22 (tentacle-mobile 1.0.0+1a2b3c4d5e6f), daemon 16 (tentacle 0.3.0) — update the daemon: run "tentacle update" on that host and restart "tentacle serve"',
+      'protocol version mismatch: client 22 (tentacle-mobile 1.0.0+1a2b3c4d5e6f), daemon 16 (tentacle 0.3.0) — update the daemon: run "tentacle update" on that host and restart "tentacle daemon"',
     );
   });
 
@@ -97,7 +97,7 @@ describe("versionMismatch (the daemon words the refusal)", () => {
       { protocol: 16, identity: { tentacle: "0.3.0", kind: "serve" } },
     );
     expect(message).toBe(
-      'protocol version mismatch: client 22 (tentacle 0.3.0+1a2b3c4d5e6f), daemon 16 (tentacle 0.3.0) — the client is a newer build than any release: install the same build on that host (build this source there, then run "tentacle serve")',
+      'protocol version mismatch: client 22 (tentacle 0.3.0+1a2b3c4d5e6f), daemon 16 (tentacle 0.3.0) — the client is a newer build than any release: install the same build on that host (build this source there, then run "tentacle daemon")',
     );
     expect(message).not.toContain("tentacle update");
     expect(data.update).toBe("daemon");
@@ -110,7 +110,7 @@ describe("versionMismatch (the daemon words the refusal)", () => {
       { protocol: 16, identity: { tentacle: "0.3.0", kind: "serve" } },
     );
     expect(message).toBe(
-      'protocol version mismatch: client 22 (tentacle 0.4.0), daemon 16 (tentacle 0.3.0) — update the daemon: run "tentacle update" on that host and restart "tentacle serve"',
+      'protocol version mismatch: client 22 (tentacle 0.4.0), daemon 16 (tentacle 0.3.0) — update the daemon: run "tentacle update" on that host and restart "tentacle daemon"',
     );
   });
 

@@ -3058,3 +3058,69 @@ describe("the local TUI's worker start: a failure is an error line + exit 1, nev
     expect(said).not.toContain("in-process");
   });
 });
+
+describe("cli main: `tentacle daemon` is the command (docs/feat/serve-to-daemon.md D1)", () => {
+  const HINT = "[error] `tentacle serve` is now `tentacle daemon` (same flags)\n";
+
+  async function runIn(configDir: string, args: string[]) {
+    const saved = process.env.TENTACLE_CONFIG_DIR;
+    process.env.TENTACLE_CONFIG_DIR = configDir;
+    const err: string[] = [];
+    const started: { host?: string; port?: number }[] = [];
+    try {
+      const code = await main(["bun", "cli", ...args], {
+        out: () => {},
+        err: (t) => err.push(t),
+        terminal: NO_TERMINAL,
+        startDaemon: async (_config, options) => {
+          started.push({ host: options.host, port: options.port });
+          throw new Error("spy: not starting");
+        },
+      });
+      return { code, err: err.join(""), started };
+    } finally {
+      if (saved === undefined) Reflect.deleteProperty(process.env, "TENTACLE_CONFIG_DIR");
+      else process.env.TENTACLE_CONFIG_DIR = saved;
+    }
+  }
+
+  test("`daemon` starts the host daemon with its host and port", async () => {
+    const configDir = await mkdtemp(join(tmpdir(), "daemon-cmd-"));
+    try {
+      const r = await runIn(configDir, ["daemon", "--host", "127.0.0.1", "--port", "0"]);
+      expect(r.started).toEqual([{ host: "127.0.0.1", port: 0 }]);
+      expect(r.err).toContain("[daemon error] spy: not starting");
+    } finally {
+      await rm(configDir, { recursive: true, force: true });
+    }
+  });
+
+  test("`serve` is refused with the hint: exit 2, nothing started, no config, no token echoed", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "daemon-renamed-"));
+    try {
+      for (const args of [
+        ["serve"],
+        ["serve", "--port", "1", "--token", "s3cret"],
+        ["serve", "--help"],
+      ]) {
+        const configDir = join(parent, "never-created");
+        const r = await runIn(configDir, args);
+        expect({ args, code: r.code, err: r.err }).toEqual({ args, code: 2, err: HINT });
+        expect(r.err).not.toContain("s3cret");
+        expect(r.started).toEqual([]);
+        expect(existsSync(configDir)).toBe(false);
+      }
+      // A flag before the command is refused earlier (`extractSessionFlags`):
+      // that refusal names the new command.
+      const early = await runIn(join(parent, "never-created"), ["--model", "x", "serve"]);
+      expect({ code: early.code, err: early.err }).toEqual({
+        code: 1,
+        err: "[error] --model goes after the command: tentacle daemon --model x\n",
+      });
+      expect(early.started).toEqual([]);
+      expect(existsSync(join(parent, "never-created"))).toBe(false);
+    } finally {
+      await rm(parent, { recursive: true, force: true });
+    }
+  });
+});

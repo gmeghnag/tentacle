@@ -58,7 +58,7 @@ describe("explainVersionMismatch", () => {
     const error = new RpcError(DomainErrorCode.VersionMismatch, OLD_DAEMON_LINE);
     const explained = explainVersionMismatch(error);
     expect(explained?.message).toBe(
-      `${OLD_DAEMON_LINE} — the daemon runs an older tentacle (it does not report its version): update the daemon: run "tentacle update" on that host and restart "tentacle serve"`,
+      `${OLD_DAEMON_LINE} — the daemon runs an older tentacle (it does not report its version): update the daemon: run "tentacle update" on that host and restart "tentacle daemon"`,
     );
     expect((explained as RpcError).code).toBe(DomainErrorCode.VersionMismatch);
   });

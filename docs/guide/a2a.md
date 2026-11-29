@@ -3,15 +3,15 @@
 tentacle speaks [A2A](https://a2a-protocol.org) 1.0 (Agent2Agent, JSON-RPC) both
 ways:
 
-- **as a server**: other agents send tasks to a `tentacle serve`;
+- **as a server**: other agents send tasks to a `tentacle daemon`;
 - **as a client**: the agent hands a sub-task to a remote A2A agent.
 
 ## Let other agents call tentacle (server)
 
-Start `serve` with an A2A token of its own:
+Start `daemon` with an A2A token of its own:
 
 ```sh
-tentacle serve --a2a-token-command "cat ~/.config/tentacle/a2a-token"
+tentacle daemon --a2a-token-command "cat ~/.config/tentacle/a2a-token"
 # or --a2a-token <token>
 ```
 
@@ -84,7 +84,7 @@ How it behaves:
   needs no credentials): you approve it once, and it lasts until `/clear`.
 - Never offered in a pod.
 
-Two tentacles work end to end this way: `serve --a2a-token` on one machine, a
+Two tentacles work end to end this way: `daemon --a2a-token` on one machine, a
 `harnesses` entry on the other.
 
 Design: [`docs/feat/a2a-client.md`](../feat/a2a-client.md).

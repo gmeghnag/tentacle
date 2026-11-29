@@ -127,10 +127,10 @@ async function until(read: () => boolean | Promise<boolean>, what: string, ms = 
 
 describe("serve flags", () => {
   test("the four A2A flags are accepted by `serve`; a2a-workflows is a bool", () => {
-    // mutation: drop one from ARGS.serve → parseArgs refuses it as unknown
+    // mutation: drop one from ARGS.daemon → parseArgs refuses it as unknown
     const parsed = parseArgs(
       ["--a2a-token", "t", "--a2a-token-command", "x", "--a2a-asks", "both", "--a2a-workflows"],
-      ARGS.serve,
+      ARGS.daemon,
     );
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {

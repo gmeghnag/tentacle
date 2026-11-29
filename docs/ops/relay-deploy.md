@@ -2,7 +2,7 @@
 
 The **mobile relay** (`apps/relay`, design `docs/feat/mobile-relay.md`) is a
 stateless, end-to-end-encrypted splicer: it carries Noise ciphertext between a
-phone and a `serve` daemon and authorises nothing. It holds no session and no
+phone and a `tentacle daemon` and authorises nothing. It holds no session and no
 state (its one secret, the optional APNs key, is a systemd credential — §6), so it
 has nothing to back up, migrate or reconcile — a restart costs every daemon one
 jittered re-registration (`F3`).
@@ -209,7 +209,7 @@ with a paired phone:
 ```sh
 # laptop, in the project you serve
 tentacle devices                            # ≥ 1 paired device
-tentacle serve --relay wss://relay.tentacle.so
+tentacle daemon --relay wss://relay.tentacle.so
 ```
 
 ```sh
@@ -349,7 +349,7 @@ Expect `push on: topic so.tentacle.app key ABC123DEFG` — the key id and topic,
 **never the key**. Anything else is diagnosed below.
 
 Confirm the daemon side too: on a laptop with a paired phone,
-`tentacle serve --relay wss://relay.tentacle.so` then ask the phone's Settings
+`tentacle daemon --relay wss://relay.tentacle.so` then ask the phone's Settings
 for the Notifications row — `on` means the daemon saw `"push"` in
 `ready.features` and its registrations will be delivered. `relay-no-push` means
 the relay started without a usable key: `journalctl -u relay.service | grep
@@ -400,10 +400,10 @@ or you get a crash loop.
 ### 6.4 Smoke test a real push
 
 The end-to-end proof needs an owner-approved dev build on a real iPhone (D2a: the
-Push Notifications capability and the profile). With a phone paired and `serve`
+Push Notifications capability and the profile). With a phone paired and `tentacle daemon`
 connected to `wss://relay.tentacle.so`, start a turn that asks for permission
 (`rm -rf build` is enough) and **walk away**: the banner must arrive after the
-grace (`push.graceSeconds`, default 30 s, `serve --push-grace` to override).
+grace (`push.graceSeconds`, default 30 s, `tentacle daemon --push-grace` to override).
 Answer at the desk instead and the phone stays silent. The journal shows the
 `push` frame's outcome (`sent`) and an 8-character token PREFIX — a full token,
 a payload or the key in the journal is a bug.
@@ -502,7 +502,7 @@ limit are closed before the relay sees them, so `refusedOversize` omits them.
 | Every client looks like `127.0.0.1` again | `--trust-proxy` missing from the unit, or `header_up X-Forwarded-For` missing from the site block | both are a pair (§4); `systemctl show relay.service -p ExecStart` |
 | `curl` to loopback: refused | the unit is not running | `systemctl status`, step 3 |
 | Unit `failed`, "start-limit-hit" | crash loop; the bound is doing its job | read the journal, fix the cause, `systemctl reset-failed relay.service` |
-| Phone says unreachable, journal shows `4404` | daemon not registered (not running, or its control socket was replaced) | `tentacle devices`, restart `serve` |
+| Phone says unreachable, journal shows `4404` | daemon not registered (not running, or its control socket was replaced) | `tentacle devices`, restart `tentacle daemon` |
 | Journal shows a `version` error | binary/daemon `RELAY_PROTOCOL_VERSION` skew | rebuild both from the same commit (step 7) |
 | Unit fails to start, `243/CREDENTIALS` | the push drop-in is installed but `/etc/tentacle-relay/apns-key.p8` is missing | put the key back, or remove the drop-in with it (§6.3) |
 | `push off:` at start, phone Settings says `relay-no-push` | no key, or a partial `--apns-*` set | the line names what is missing; §6.1 |

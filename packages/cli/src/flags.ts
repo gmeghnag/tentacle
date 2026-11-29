@@ -116,7 +116,7 @@ export const ARGS = {
     conflicts: RESUME_CONFLICTS,
     positional: { min: 0, max: 1 },
   },
-  serve: {
+  daemon: {
     values: {
       host: {},
       port: {},
@@ -731,6 +731,8 @@ export type SessionFlags =
 
 /** Every subcommand word; any other first word starts a one-shot prompt. */
 const SUBCOMMANDS = new Set([
+  "daemon",
+  // The pod daemon's word (`POD_DAEMON_SUBCOMMAND`); alone, `main` refuses it.
   "serve",
   "run",
   "attach",
@@ -748,7 +750,7 @@ const SUBCOMMANDS = new Set([
   "logs",
 ]);
 /** The subcommands that start a session, so take `--model`/`--profile` after them. */
-const SESSION_COMMANDS = new Set(["serve", "run", "attach"]);
+const SESSION_COMMANDS = new Set(["daemon", "serve", "run", "attach"]);
 
 const SESSION_FLAGS = ["model", "profile"] as const;
 type SessionFlag = (typeof SESSION_FLAGS)[number];
@@ -758,7 +760,7 @@ const flagOf = (arg: string): SessionFlag | undefined =>
 /** Why `connect` takes neither: its model and config are the remote daemon's. */
 const CONNECT_REFUSAL: Readonly<Record<SessionFlag, string>> = {
   model:
-    "--model has no effect with connect: it uses the model its `tentacle serve` daemon serves — start that daemon with `tentacle serve --model <id>`",
+    "--model has no effect with connect: it uses the model its `tentacle daemon` serves — start that daemon with `tentacle daemon --model <id>`",
   profile: "--profile has no effect with connect: the remote daemon uses its own config",
 };
 
@@ -819,7 +821,7 @@ export function extractSessionFlags(args: readonly string[]): SessionFlags {
     return {
       ok: false,
       error: SESSION_COMMANDS.has(first)
-        ? `--${firstLead} goes after the command: tentacle ${first} --${firstLead} ${given}`
+        ? `--${firstLead} goes after the command: tentacle ${first === "serve" ? "daemon" : first} --${firstLead} ${given}`
         : `unknown option --${firstLead}`,
     };
   }
@@ -845,7 +847,7 @@ export function infoRequest(parseError: string): "help" | "version" | undefined 
 /** Which path `main` takes, decided from the first argument alone. */
 export type CliMode =
   | "connect"
-  | "serve"
+  | "daemon"
   | "run"
   | "attach"
   | "ps"
@@ -899,7 +901,7 @@ const USES_MODEL: Readonly<Record<CliMode, boolean>> = {
   // `browser` writes the native-messaging host manifest only: no model.
   browser: false,
   // Everything that builds an agent or proxies to a model.
-  serve: true,
+  daemon: true,
   run: true,
   attach: true,
   plain: true,
@@ -925,9 +927,12 @@ export function cliMode(args: readonly string[]): CliMode {
   if (first === undefined) {
     return "empty";
   }
+  // `serve` is only the pod daemon here: `main` refused every other use first.
+  if (first === "daemon" || first === "serve") {
+    return "daemon";
+  }
   if (
     first === "connect" ||
-    first === "serve" ||
     first === "run" ||
     first === "attach" ||
     first === "ps" ||
@@ -957,8 +962,8 @@ export function cliMode(args: readonly string[]): CliMode {
 export const USAGE: Readonly<Record<Exclude<CliMode, "prompt" | "empty">, string>> = {
   connect:
     "tentacle connect ws(s)://host:port [--token T|--token-command CMD] [--ca-cert PEM|--insecure-skip-tls-verify] [--resume [id]|--continue] | connect <name> [--resume [id]|--continue] | connect --pair <line|-> | connect --forget <name>",
-  serve:
-    "tentacle serve [--host H] [--port P] [--token T|--token-command CMD] [--model <id>] [--profile <name>] [...] (see tentacle --help)",
+  daemon:
+    "tentacle daemon [--host H] [--port P] [--token T|--token-command CMD] [--model <id>] [--profile <name>] [...] (see tentacle --help)",
   run: 'tentacle run --image <ref> [--engine kubernetes|docker|podman] [--network <name|none>] [-n|--namespace <ns>] [--context <ctx>] [--insecure-docker-tcp] [--no-mount] [--confirm-mount] [--rm[=true|false]] [--bin-dir <dir>] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--name <n>] [-d|--detach] [--auto-accept[=true|false]] [--prompt <text|->] ["<prompt>"]',
   attach:
     "tentacle attach <name> [--engine kubernetes|docker|podman] [-n|--namespace <ns>] [-c|--container <c>] [--context <ctx>] [--insecure-docker-tcp] [--bin-dir <dir>] [--resume [uid]|--continue] [--model <id>] [--profile <name>]",

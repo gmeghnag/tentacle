@@ -506,16 +506,16 @@ Both stores use ONE class, `LogSessionStore`, and ONE log format (`session-log-f
   - Written by laptop main threads under today's rules: a per-write `.<uid>.lock`, append-what-lacks, asides.
   - This keeps detached runs' several laptop writers working unchanged.
   - Local and pod sessions stay sidecar-less, exactly as today, so the laptop write path does not change.
-- **A sidecar with `host: "serve"` → a `serve` session.**
+- **A sidecar with `host: "daemon"` → a `daemon` session.**
   - Only the `serve` that holds `.lock` writes it. This is today's daemon path.
 - **A sidecar with `host: "laptop"` → a session that `serve` handed back.**
   - It is written by laptop writers.
   - `serve` keeps only the stamp (title, archive) and never loads it.
-- **A new sidecar field:** `host: "serve" | "laptop"`. `DAEMON_STATE_VERSION` is bumped; the new directory means no reader of the old version exists there. When `host` is `laptop`, the minimal sidecar is `{version, host, logHead, title?}`. The turn, asks, keys and schedules are absent: a hand-back happens only at an idle boundary (`session-hop.md` D4), so there is no turn state to carry.
-- **Every laptop write checks ownership.** Under `.<uid>.lock`, it re-reads the sidecar's `host` and refuses if it says `serve` (a sealed writer: one notice, no write). A stale TUI can never double-write a session that `serve` now owns.
+- **A new sidecar field:** `host: "daemon" | "laptop"`. `DAEMON_STATE_VERSION` is bumped; the new directory means no reader of the old version exists there. When `host` is `laptop`, the minimal sidecar is `{version, host, logHead, title?}`. The turn, asks, keys and schedules are absent: a hand-back happens only at an idle boundary (`session-hop.md` D4), so there is no turn state to carry.
+- **Every laptop write checks ownership.** Under `.<uid>.lock`, it re-reads the sidecar's `host` and refuses if it says `daemon` (a sealed writer: one notice, no write). A stale TUI can never double-write a session that `serve` now owns.
 
 **`serve`'s reload, in the shared directory:**
-- It loads only `host: "serve"` sessions (live or archived).
+- It loads only `host: "daemon"` sessions (live or archived).
 - It ignores laptop sessions: no sidecar, or `host: "laptop"`.
 - It **never sets aside a log with no sidecar.** In the shared store that is a laptop session. FM 5, a `serve` session cut before its first sidecar landed, then shows up as a laptop session in the local `/sessions`. Nothing is lost, and the phone never saw it acknowledged.
 - `.lock` keeps meaning "one `serve` per store", NOT "one writer per store". TUIs never take it.
@@ -525,11 +525,11 @@ Both stores use ONE class, `LogSessionStore`, and ONE log format (`session-log-f
 | step | local → `serve` (`/remote-control`) | `serve` → local (`/remote-control off`) |
 |---|---|---|
 | 1 | freeze the worker: `saveNow` → `saver.drain` → `cleanFor(uid)` (exists, `session-hop.md` D1 step 3) | the TUI sends `session/release{sessionId}` (new method). Refused if another client is attached (D7c rule) or a turn runs |
-| 2 | under `.<uid>.lock`: write sidecar `{host: "serve", logHead}` (the commit marker), then seal the TUI's controllers | `serve` seals the session, writes its last unit, then under the lock rewrites the sidecar to `host: "laptop"`. It drops the session from memory (NOT archived), then answers |
-| 3 | the TUI sends `session/open{sessionId, adopt: true}` (new field): `serve` runs its ONE-session reload path (`persister.load(id)` → restore) and checks `host === "serve"` | the TUI re-reads the sidecar (`host: "laptop"`), loads the record from the SAME file, and seeds a fresh worker. The saver continues that file |
+| 2 | under `.<uid>.lock`: write sidecar `{host: "daemon", logHead}` (the commit marker), then seal the TUI's controllers | `serve` seals the session, writes its last unit, then under the lock rewrites the sidecar to `host: "laptop"`. It drops the session from memory (NOT archived), then answers |
+| 3 | the TUI sends `session/open{sessionId, adopt: true}` (new field): `serve` runs its ONE-session reload path (`persister.load(id)` → restore) and checks `host === "daemon"` | the TUI re-reads the sidecar (`host: "laptop"`), loads the record from the SAME file, and seeds a fresh worker. The saver continues that file |
 | gap / double write | none: the worker is frozen and sealed before the flip, and `serve` writes only after the flip | none: `serve` is sealed before the flip, and laptop writes refuse until it |
 | crash before the flip | still a laptop session; the worker is live (rollback = unseal) | still `serve`'s; it reloads on restart. The TUI says "serve gone mid-release — retry" |
-| crash after the flip, before adopt / seed | `host: "serve"`: the next `serve` start loads it as detached, which is Q1's outcome anyway. `--resume` routes to it (below) | `host: "laptop"`: the next `--resume` seeds it locally |
+| crash after the flip, before adopt / seed | `host: "daemon"`: the next `serve` start loads it as detached, which is Q1's outcome anyway. `--resume` routes to it (below) | `host: "laptop"`: the next `--resume` seeds it locally |
 | adopt fails (`serve` down, version) | the TUI flips the sidecar back to laptop under the lock, unseals, and the worker continues. The old session is untouched | — |
 
 `messages` never cross the wire for a hop. The SAME file continues, with one uid and one copy.
@@ -538,7 +538,7 @@ Both stores use ONE class, `LogSessionStore`, and ONE log format (`session-log-f
 - **Local `/sessions` and `--resume`** list every session of the project from the one directory, with a marker on the ones that `serve` owns.
   - Opening a laptop session works as today.
   - Opening a `serve` session attaches to `serve`, starting it if needed (Q2 = start it). This is all RA6 is now.
-- **`session/list` (phone, `connect`)** lists what `serve` hosts: `host: "serve"`, live or archived (Q-U1).
+- **`session/list` (phone, `connect`)** lists what `serve` hosts: `host: "daemon"`, live or archived (Q-U1).
 - **Deletes:** a `serve` session is deleted only through `session/delete`, never by the laptop. A laptop session is deleted by the laptop.
 
 **Pod `run`/`attach` sessions.**
@@ -552,7 +552,7 @@ Both stores use ONE class, `LogSessionStore`, and ONE log format (`session-log-f
 
 **What it removes from Design A:**
 - **RA2 is deleted.** No archived `serve` copy exists to re-seed: `off` is a release that turns the session back into a laptop session, not a close.
-- **RA6 becomes S:** "a `host: serve` uid → attach". The newer-copy comparison and the stale-copy fork guard disappear.
+- **RA6 becomes S:** "a `host: daemon` uid → attach". The newer-copy comparison and the stale-copy fork guard disappear.
 - **RA3 gets smaller:** no `messages` seed, and no laptop copy kept while the session is exposed (the TUI on `serve` saves nothing, like `connect`).
 - **The "two copies of one uid" risk disappears.**
 - **Cost:** one new method (`session/release`) and one new field (`adopt`). Both are free under §7 forward compat (fields and methods are free; an older `serve` answers `MethodNotFound` or ignores `adopt` → a clean refusal). No `PROTOCOL_VERSION` bump is needed.
@@ -577,10 +577,10 @@ Both stores use ONE class, `LogSessionStore`, and ONE log format (`session-log-f
 | id | scope | Size | Blast |
 |---|---|---|---|
 | U0a | Pure modules: the sidecar `host` field and the minimal laptop sidecar schema (`DAEMON_STATE_VERSION` bump); `ownerOf(sidecar \| null)`; the reload filter; the laptop write-refusal predicate; table tests | S | contained |
-| U0b | Store: the new root `<configDir>/store/<projectKey>/` for the laptop saver and `serve`. The laptop write re-checks `host` under `.<uid>.lock`. `serve`'s reload loads `host: "serve"` only and stops setting aside sidecar-less logs. The AGENTS §7 persistence text is rewritten. Tests: a `serve` start beside a laptop session leaves it byte-identical (red today: set aside); a sealed laptop writer refuses after the flip (mutation: drop the re-check → double write) | M | load-bearing |
+| U0b | Store: the new root `<configDir>/store/<projectKey>/` for the laptop saver and `serve`. The laptop write re-checks `host` under `.<uid>.lock`. `serve`'s reload loads `host: "daemon"` only and stops setting aside sidecar-less logs. The AGENTS §7 persistence text is rewritten. Tests: a `serve` start beside a laptop session leaves it byte-identical (red today: set aside); a sealed laptop writer refuses after the flip (mutation: drop the re-check → double write) | M | load-bearing |
 | U0c | Daemon and protocol: `session/release` (new method) and `session/open{adopt}` (new field). The adopt goes through the one-session reload path. Both ends wired, plus the JSON schema regenerated at merge. Tests: a crash at every step of the table above converges (in-memory rig plus a real temp store) | M | load-bearing |
 | RA3′ | The `serve` target factory through freeze → flip → adopt, and the hop back through release → seed. There is no seed copy and no laptop saver for the exposed uid | M | load-bearing |
-| RA6′ | `--resume` and `/sessions`: a `host: serve` uid attaches to `serve` (starting it, per Q2) | S | cross-module |
+| RA6′ | `--resume` and `/sessions`: a `host: daemon` uid attaches to `serve` (starting it, per Q2) | S | cross-module |
 
 RA1, RA4, RA5, RA7 and `/pair` are unchanged. RA2 is deleted.
 

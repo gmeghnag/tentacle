@@ -20,8 +20,8 @@ decision records: [`ARCHITECTURE.md`](./ARCHITECTURE.md).
 | `mcp` | MCP client: servers' tools exposed to the agent |
 | `agent` | Agent loop, sessions, sub-agents, compaction, permission gate |
 | `transport` | JSON-RPC peer over a duplex channel |
-| `daemon` | Session host: `serve`, pod daemons, the in-process worker |
+| `daemon` | Session host: `tentacle daemon`, pod daemons, the in-process worker |
 | `client` | Remote client the TUI drives |
 | `k8s` | Kubernetes client: pods, exec, kubeconfig auth |
-| `cli` | Entry point and runtimes (`run`, `attach`, `serve`, `connect`) |
+| `cli` | Entry point and runtimes (`run`, `attach`, `daemon`, `connect`) |
 | `tui` | Ink/React terminal UI |

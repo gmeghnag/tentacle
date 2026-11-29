@@ -91,6 +91,14 @@ export function selfCommand(
 }
 
 /**
+ * The word a pod's daemon is invoked with, always followed by a
+ * `POD_DAEMON_MODES` flag. It stays `serve` although the user's command is
+ * `tentacle daemon`: the laptop builds this argv and the POD's binary, which
+ * may be older (or newer), runs it (docs/feat/serve-to-daemon.md D2).
+ */
+export const POD_DAEMON_SUBCOMMAND = "serve";
+
+/**
  * The resident a bridge starts. It takes no setting from whoever started it:
  * those come per session (`session/open.settings`, docs/feat/config-carry.md).
  */
@@ -100,7 +108,7 @@ export function residentCommand(
 ): string[] {
   return [
     ...self,
-    "serve",
+    POD_DAEMON_SUBCOMMAND,
     "--resident",
     ...(options.modelProxy ? ["--model-proxy"] : []),
     ...(options.socket !== undefined ? ["--socket", options.socket] : []),
@@ -762,6 +770,20 @@ export const POD_DAEMON_MODES = [
 ] as const;
 
 /**
+ * The one-line refusal of the old command name: `args` is `serve` with no pod
+ * mode. It never repeats the arguments (they may carry `--token`).
+ */
+export function renamedServe(args: readonly string[]): string | undefined {
+  if (
+    args[0] !== POD_DAEMON_SUBCOMMAND ||
+    POD_DAEMON_MODES.some((mode) => args.includes(`--${mode}`))
+  ) {
+    return undefined;
+  }
+  return "[error] `tentacle serve` is now `tentacle daemon` (same flags)";
+}
+
+/**
  * Where a resident mode's DATA line goes (the one-shot commands' JSON answer).
  * The seam exists so `main` hands over its own `out` sink: writing
  * `process.stdout` direct escaped it, and a test's bytes then landed on the
@@ -835,8 +857,8 @@ export async function runResidentMode(
 
 /** The one-shot commands `attach` runs with the pod's OLD binary. */
 export function residentStatusCommand(bin: string): string[] {
-  return [bin, "serve", "--resident-status"];
+  return [bin, POD_DAEMON_SUBCOMMAND, "--resident-status"];
 }
 export function residentStopCommand(bin: string): string[] {
-  return [bin, "serve", "--resident-stop"];
+  return [bin, POD_DAEMON_SUBCOMMAND, "--resident-stop"];
 }

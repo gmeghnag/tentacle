@@ -226,8 +226,8 @@ function detailOf(state: ProjectState, record: ProjectRecordLike, probe: Compute
       return "";
     case "stopped":
       return record.project === undefined
-        ? "run `tentacle serve` in its folder"
-        : `run \`tentacle serve\` in ${record.project.cwd}`;
+        ? "run `tentacle daemon` in its folder"
+        : `run \`tentacle daemon\` in ${record.project.cwd}`;
     case "revoked":
     case "maybe-reset":
     case "broken":
@@ -466,7 +466,7 @@ export function projectMenuActions(row: ProjectRow): readonly ProjectMenuAction[
 export function projectSheetMessage(row: ProjectRow): string {
   const where = row.cwd === undefined ? row.computerName : `${row.computerName} · ${row.cwd}`;
   return row.state === "stopped"
-    ? `${where}\nStopped — the computer answers, this project’s serve does not.`
+    ? `${where}\nStopped — the computer answers, this project’s daemon does not.`
     : where;
 }
 

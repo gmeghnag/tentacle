@@ -87,7 +87,7 @@ describe("--model <entry>", () => {
     ["run", "--image", "img", "--model", "haiku"],
     ["attach", "name", "--model", "haiku"],
     // Unreadable TLS files: were the refusal gone, `serve` would still not listen.
-    ["serve", "--tls-cert", "/nonexistent", "--tls-key", "/nonexistent", "--model", "haiku"],
+    ["daemon", "--tls-cert", "/nonexistent", "--tls-key", "/nonexistent", "--model", "haiku"],
   ]) {
     test(`${args[0]} refuses an entry name: exit 2 and why`, async () => {
       const result = await cli(args);

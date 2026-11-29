@@ -210,7 +210,7 @@ describe("nothing reachable", () => {
     const run = await runPair({ configDir });
     expect(run.code).toBe(1);
     expect(run.err.join("")).toContain(
-      `No \`tentacle serve\` is running in ${PROJECT_DIR} — start it there first`,
+      `No \`tentacle daemon\` is running in ${PROJECT_DIR} — start it there first`,
     );
     // A window left behind would be one a daemon could still find.
     expect(pairingFiles(configDir)).toEqual([]);
@@ -229,7 +229,7 @@ describe("nothing reachable", () => {
     });
     const run = await runPair({ configDir });
     expect(run.code).toBe(1);
-    expect(run.err.join("")).toContain("No `tentacle serve` is running");
+    expect(run.err.join("")).toContain("No `tentacle daemon` is running");
     expect(pairingFiles(configDir)).toEqual([]);
   });
 
@@ -240,7 +240,7 @@ describe("nothing reachable", () => {
     utimesSync(join(configDir, "daemons", `${process.pid}.json`), old, old);
     const run = await runPair({ configDir });
     expect(run.code).toBe(1);
-    expect(run.err.join("")).toContain("No `tentacle serve` is running");
+    expect(run.err.join("")).toContain("No `tentacle daemon` is running");
   });
 
   test("the folder's serve binds loopback with no address: exit 1 with the reachability hint", async () => {
@@ -255,7 +255,7 @@ describe("nothing reachable", () => {
     });
     const run = await runPair({ configDir });
     expect(run.code).toBe(1);
-    expect(run.err.join("")).toContain("serve --host 0.0.0.0");
+    expect(run.err.join("")).toContain("daemon --host 0.0.0.0");
     expect(pairingFiles(configDir)).toEqual([]);
   });
 });
@@ -595,7 +595,7 @@ describe("the addresses of THIS machine (review round 1, finding 1)", () => {
     // payload is printed BEFORE that, which is where the addresses are.
     const run = await runPair({ configDir, ttlMs: 0 });
     expect(run.addresses).toEqual([relay]);
-    expect(run.err.join("")).not.toContain("serve --host 0.0.0.0");
+    expect(run.err.join("")).not.toContain("daemon --host 0.0.0.0");
   });
 
   test("direct addresses come first, the relay LAST (the order the phone tries)", async () => {

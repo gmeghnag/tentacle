@@ -869,7 +869,7 @@ export function workflowCatalogueResult(catalogue: WorkflowCatalogue): WorkflowC
  * result, so `dir` is a placeholder the callers REPLACE with the daemon's own
  * `defaultCwd` — a catalogue with no folder is not a valid answer.
  */
-export const WORKFLOWS_UNAVAILABLE = "workflows run only on a laptop or serve session";
+export const WORKFLOWS_UNAVAILABLE = "workflows run only on a laptop or daemon session";
 
 /**
  * One file a save wrote (or would), in the WIRE's shape (docs/feat/
@@ -3087,7 +3087,7 @@ export class HostedSession {
   async workflow(params: WorkflowParams): Promise<WorkflowResult> {
     const driver = this.workflows;
     if (driver === undefined) {
-      return { ok: false, reason: "workflows run only on a laptop or serve session" };
+      return { ok: false, reason: "workflows run only on a laptop or daemon session" };
     }
     if ("turnId" in params && params.turnId.startsWith(WAKE_TURN_PREFIX)) {
       return { ok: false, reason: "a wake turn id cannot start a workflow" };
@@ -3159,7 +3159,7 @@ export class HostedSession {
     if (driver === undefined) {
       return {
         ok: false,
-        unavailable: "workflows can be edited only on a laptop or serve session",
+        unavailable: "workflows can be edited only on a laptop or daemon session",
       };
     }
     const view = await driver.source(params.name);
@@ -3214,7 +3214,7 @@ export class HostedSession {
       return {
         ok: false,
         refusal: "unavailable",
-        reason: "workflows can be edited only on a laptop or serve session",
+        reason: "workflows can be edited only on a laptop or daemon session",
       };
     }
     const invalid = (reason: string): WorkflowSaveResult => ({
@@ -3313,7 +3313,7 @@ export class HostedSession {
       return {
         ok: false,
         refusal: "unavailable",
-        reason: "workflows can be approved only on a laptop or serve session",
+        reason: "workflows can be approved only on a laptop or daemon session",
       };
     }
     if (params.turnId.startsWith(WAKE_TURN_PREFIX)) {
@@ -3348,7 +3348,7 @@ export class HostedSession {
       return {
         ok: false,
         refusal: "unavailable",
-        reason: "workflows can be deleted only on a laptop or serve session",
+        reason: "workflows can be deleted only on a laptop or daemon session",
       };
     }
     const outcome = driver.remove(params.name, params.hash);
@@ -4813,7 +4813,7 @@ export class HostedSession {
     }
     const driver = this.workflows;
     if (driver === undefined) {
-      return { ok: false, reason: "workflows run only on a laptop or serve session" };
+      return { ok: false, reason: "workflows run only on a laptop or daemon session" };
     }
     if (this.scheduling === undefined) {
       return { ok: false, reason: "this session cannot schedule" };
@@ -5024,7 +5024,7 @@ export class HostedSession {
       this.settleWorkflowFire(job.id, {
         at,
         outcome: "unavailable",
-        reason: "workflows run only on a laptop or serve session",
+        reason: "workflows run only on a laptop or daemon session",
       });
       this.armSchedules();
       return;

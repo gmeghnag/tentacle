@@ -1163,7 +1163,7 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
         : undefined;
     if (tunnelled && Object.values(config.harnesses).some((h) => h.configured)) {
       options.notice?.(
-        "harnesses: ignored in a pod — a harness sub-agent runs only on the laptop or a serve you own",
+        "harnesses: ignored in a pod — a harness sub-agent runs only on the laptop or a daemon you own",
       );
     }
     const agentTypes = mergeAgentTypes(

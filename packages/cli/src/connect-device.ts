@@ -171,7 +171,7 @@ export function deviceConnectError(error: unknown, record: ComputerRecord): Erro
       ? `this laptop's key was refused (revoked?) — pair again with \`tentacle connect --pair\` (\`tentacle devices\` on the host lists what is paired)`
       : error.remoteE2eVersion !== undefined
         ? "the two sides speak different channel versions — update tentacle on the older one"
-        : "no address answered — is `serve` running there? (computer key changed? pair again)";
+        : "no address answered — is `tentacle daemon` running there? (computer key changed? pair again)";
   return new ChannelError(
     error.kind,
     `${record.name}: ${hint} [${error.message}]`,
@@ -435,7 +435,7 @@ export async function pairLaptop(
     throw new Error(
       error.kind === "unauthorized"
         ? `the computer refused the connection — is \`tentacle pair\` still open there? [${error.message}]`
-        : `can't pair: ${error.message} — is \`serve\` running there?`,
+        : `can't pair: ${error.message} — is \`tentacle daemon\` running there?`,
     );
   }
 

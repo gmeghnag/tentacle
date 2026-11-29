@@ -208,7 +208,7 @@ describe("a protocol skew names the side to update (initialize's VersionMismatch
     const skew = { app: 25, serve: 28 };
     const withNote = diagnosisMessage("update-app", "Mac", skew);
     expect(withNote).toContain("app protocol 25");
-    expect(withNote).toContain("serve 28");
+    expect(withNote).toContain("daemon 28");
     // An e2e skew has no numbers to show: the sentence is exactly today's.
     expect(diagnosisMessage("update-app", "Mac")).toBe(
       "'Mac' runs a newer tentacle than this app — update the app",

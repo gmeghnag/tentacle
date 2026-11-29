@@ -166,7 +166,7 @@ describe("modeUsesModel classifies every mode", () => {
     package: false,
     // `logs` reads session log files: no daemon, no model, no session.
     logs: false,
-    serve: true,
+    daemon: true,
     run: true,
     attach: true,
     plain: true,

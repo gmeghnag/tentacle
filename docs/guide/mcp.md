@@ -4,7 +4,7 @@ tentacle speaks the [Model Context Protocol](https://modelcontextprotocol.io) bo
 ways:
 
 - **as a client**: it connects to MCP servers and offers their tools to the agent;
-- **as a server**: a `tentacle serve` can be called by Claude Code and other MCP
+- **as a server**: a `tentacle daemon` can be called by Claude Code and other MCP
   clients, which start and steer tentacle sessions.
 
 ## Use MCP servers (client)
@@ -48,24 +48,24 @@ How it behaves:
   first message.
 - A server's stderr is captured, never printed over the TUI.
 - On `run`/`attach` the pod uses its own config, so the MCP servers that act on
-  the workspace run next to the code. A `serve` session gets the MCP servers of
-  the machine the `serve` runs on.
+  the workspace run next to the code. A daemon session gets the MCP servers of
+  the machine the `daemon` runs on.
 
 Every key, with its full card: `tentacle explain mcpServers`, or the table in
 [configuration.md](configuration.md).
 
 ## Let MCP clients use tentacle (server)
 
-Start `serve` with an MCP token of its own:
+Start `daemon` with an MCP token of its own:
 
 ```sh
-tentacle serve --mcp-token-command "cat ~/.config/tentacle/mcp-token"
+tentacle daemon --mcp-token-command "cat ~/.config/tentacle/mcp-token"
 # or --mcp-token <token>
 ```
 
-`serve` then answers `POST /mcp` (Streamable HTTP) behind
+`daemon` then answers `POST /mcp` (Streamable HTTP) behind
 `Authorization: Bearer <MCP token>`. The token is separate from `--token` and from
-the A2A token; without it MCP is off. At start `serve` prints the line that
+the A2A token; without it MCP is off. At start `daemon` prints the line that
 registers it in Claude Code:
 
 ```sh

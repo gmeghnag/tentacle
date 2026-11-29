@@ -159,7 +159,7 @@ describe("--address", () => {
 describe("nothing reachable", () => {
   test("only loopback daemons and no --address → no addresses (pair refuses)", () => {
     expect(addresses({ records: [record({ host: "127.0.0.1" })], interfaces: LAN })).toEqual([]);
-    expect(REACHABLE_HINT).toContain("serve --host 0.0.0.0");
+    expect(REACHABLE_HINT).toContain("daemon --host 0.0.0.0");
   });
 
   test("a wildcard bind on a machine with no external interface → none either", () => {

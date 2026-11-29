@@ -395,10 +395,10 @@ describe("A6: what the write applies to", () => {
     return appliesToText(doc);
   };
 
-  test("always: sessions started after this, and a running serve keeps its value", () => {
+  test("always: sessions started after this, and a running daemon keeps its value", () => {
     for (const path of ["model.model", "subagents.maxParallel", "tools.writableDirs"]) {
       expect(text(path)).toContain("sessions started after this");
-      expect(text(path)).toContain("serve");
+      expect(text(path)).toContain("daemon");
       expect(text(path)).toContain("until restarted");
     }
   });

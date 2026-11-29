@@ -43,7 +43,7 @@ describe("a signalled serve removes its record", () => {
     test(`${signal}: a graceful stop, exit 0, no record left`, async () => {
       const { project, env, daemons } = scratch();
       const child = Bun.spawn(
-        [process.execPath, join(SRC, "main.ts"), "serve", "--port", "0", "--no-relay"],
+        [process.execPath, join(SRC, "main.ts"), "daemon", "--port", "0", "--no-relay"],
         { cwd: project, env, stdout: "pipe", stderr: "pipe" },
       );
       children.push(child);

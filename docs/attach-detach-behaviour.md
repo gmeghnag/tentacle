@@ -116,8 +116,8 @@
 | Stati in `ps` | `running · attached` / `attached (N)` · `detached · running <N>m`, `detached · idle`, `detached · waiting: permission (<tool>)` · `· auto` · `closing` · `idle (<nota>)` · `interrupted (<nota>)` · `failed: <causa>` | — | — | ✅ |
 | Run detached finita (l'ultimo record è del relay, nessun relay vivo, nessuna TUI) | `up · idle` / `up · failed: <causa>` / `up · interrupted`: `up` è il container, non la run. Dopo un detach di una TUI resta `running · idle` | Resta | — | ✅ |
 | Un job in background finisce, nessuna TUI (`run --detach`) | Il relay avvia da solo un turno di continuazione (`detached · running`), poi `detached · idle`. Con `autoWake: false` nessun turno. Una run `failed` o `interrupted` non si sveglia. Nessun limite ai turni (come nella TUI): si ferma con `tentacle stop` o `attach` | Resta; con keep=false rimosso solo a fine turno, salvataggio confermato; con un'uscita in sospeso resta | Il relay salva anche quel turno | ✅ |
-| Un job in background finisce in una sessione `serve` (`connect` attaccato o uscito) | Il daemon `serve` avvia da solo un turno di continuazione, salvato nel suo record: un client attaccato lo vede dal vivo (e può fermarlo con Esc), dopo un detach `connect --resume` lo mostra. Il daemon è l'unico che sveglia una sessione `serve`, con o senza client (un solo turno; `connect` non sveglia mai). Decide l'`autoWake` del config dell'host `serve` (non quello del laptop, non viaggia): con `false` nessun turno e l'uscita si vede al prossimo attach. Il detach dell'ultimo client non sveglia. Dopo un turno finito in errore o annullato nessun risveglio fino a un turno normale. Nessun limite. Pod, worker locale e `run --detach`: fuori (`docs/feat/serve-autowake.md`) | — | Il daemon salva anche quel turno | ✅ |
-| Un job in background è finito mentre nessuna TUI era attaccata e il relay non c'è più (`serve`/`connect`, `attach`, `--resume`) | La TUI che si attacca legge dall'open `unflushedExits > 0` e, con `autoWake`, avvia da sola un turno di continuazione al mount (dopo il turno in corso, se c'è). Con `autoWake: false` nessun turno | Invariato | — | ✅ |
+| Un job in background finisce in una sessione del daemon host (`connect` attaccato o uscito) | Il daemon host avvia da solo un turno di continuazione, salvato nel suo record: un client attaccato lo vede dal vivo (e può fermarlo con Esc), dopo un detach `connect --resume` lo mostra. Il daemon è l'unico che sveglia una sessione `daemon`, con o senza client (un solo turno; `connect` non sveglia mai). Decide l'`autoWake` del config dell'host `daemon` (non quello del laptop, non viaggia): con `false` nessun turno e l'uscita si vede al prossimo attach. Il detach dell'ultimo client non sveglia. Dopo un turno finito in errore o annullato nessun risveglio fino a un turno normale. Nessun limite. Pod, worker locale e `run --detach`: fuori (`docs/feat/serve-autowake.md`) | — | Il daemon salva anche quel turno | ✅ |
+| Un job in background è finito mentre nessuna TUI era attaccata e il relay non c'è più (`daemon`/`connect`, `attach`, `--resume`) | La TUI che si attacca legge dall'open `unflushedExits > 0` e, con `autoWake`, avvia da sola un turno di continuazione al mount (dopo il turno in corso, se c'è). Con `autoWake: false` nessun turno | Invariato | — | ✅ |
 | Colonna WHERE su kubernetes | `<cluster>/<namespace>`, ricavato dal kubeconfig del laptop solo per la vista. Indice, `attach` e `rm` non cambiano | — | — | ✅ |
 | Engine non raggiungibile | La riga resta; su stderr una nota breve `not reachable (skipped) — …`. Exit 0 | — | — | ✅ |
 | Proprietario sparito a metà run | `relay lost` / `tui lost`; con keep=false anche `· not saved` | Resta finché c'è | — | ✅ |
@@ -132,15 +132,15 @@
 | File `.aside` (copie vecchie messe da parte) | Se ne vanno con la loro sessione | — | — | ✅ |
 | Dove va l'output | Stdout solo per i dati: tabella di `ps`, nomi di `ps -q`, nome rimosso da `rm`, nome di `run --detach` se non è un terminale. Tutto il resto, compresi errori e `y/N`, su stderr | — | — | ✅ |
 
-### 2.6 `connect` / `serve` e scelta del modello
+### 2.6 `connect` / `daemon` e scelta del modello
 
 | Situazione | Cosa vedi | Il pod/container | Cosa resta salvato | Stato |
 |---|---|---|---|---|
-| `connect`, poi `/quit` | Stacca: la sessione e un turno in corso restano su `serve` | — | Nessuna copia sul laptop: il record di `serve` è la verità | ✅ |
-| Sessione chiusa su `serve` | Archiviata; la riapre solo un `reopen` esplicito, mai una riconnessione | — | Daemon `serve` | ✅ |
-| `--model` / `--profile` / `TENTACLE_PROFILE` / `TENTACLE_MODEL` | Scelgono profilo e modello del laptop. I flag vanno dopo il comando di sessione (`run`, `attach`, `serve`, `tentacle` senza comando) | Il pod non riceve nulla | — | ✅ |
-| `tentacle serve --model <id>` | I client `connect` usano quel modello | — | — | ✅ |
-| `connect --model` | Rifiutato, con l'indicazione `tentacle serve --model <id>` | — | — | ✅ |
+| `connect`, poi `/quit` | Stacca: la sessione e un turno in corso restano su `daemon` | — | Nessuna copia sul laptop: il record di `daemon` è la verità | ✅ |
+| Sessione chiusa su `daemon` | Archiviata; la riapre solo un `reopen` esplicito, mai una riconnessione | — | Daemon host | ✅ |
+| `--model` / `--profile` / `TENTACLE_PROFILE` / `TENTACLE_MODEL` | Scelgono profilo e modello del laptop. I flag vanno dopo il comando di sessione (`run`, `attach`, `daemon`, `tentacle` senza comando) | Il pod non riceve nulla | — | ✅ |
+| `tentacle daemon --model <id>` | I client `connect` usano quel modello | — | — | ✅ |
+| `connect --model` | Rifiutato, con l'indicazione `tentacle daemon --model <id>` | — | — | ✅ |
 
 ## 3. ❓ Buchi (casi che un utente può incontrare e che nessuna decisione copre)
 
@@ -149,7 +149,7 @@
 2. **`attach <name>` dopo un `/clear`.** ✅ Chiuso per il `run` non staccato (`dabcfb8`). Ancora aperto per il run staccato: riapre la sessione originale, non l'ultima usata (`attach-plan.ts:73`, `attach-run.ts:485-511`).
    **Raccomandazione:** registrare l'ultima sessione anche nel record del run staccato, come fa già l'indice, e stampare l'id dell'altra con `--resume <id>`.
 3. ✅ **Deciso 2026-11-04, fatto (`8570e25`):** nessun messaggio; `ps` vuoto (o con sole righe `gone`) stampa solo l'intestazione, come `docker ps`.
-4. ✅ **Deciso 2026-11-03, fatto (`8570e25`):** `--model` e `--profile` sono flag SOLO dei comandi di sessione (`run`, `attach`, `serve`, `tentacle` senza comando), scritti dopo il comando. Prima del comando → errore con la forma giusta; su `ps`/`rm`/`update`/`hooks`/`package`/`install` → `unknown option`; `connect` li rifiuta. `ps` mostra sempre tutti i container, indipendentemente dal profilo.
+4. ✅ **Deciso 2026-11-03, fatto (`8570e25`):** `--model` e `--profile` sono flag SOLO dei comandi di sessione (`run`, `attach`, `daemon`, `tentacle` senza comando), scritti dopo il comando. Prima del comando → errore con la forma giusta; su `ps`/`rm`/`update`/`hooks`/`package`/`install` → `unknown option`; `connect` li rifiuta. `ps` mostra sempre tutti i container, indipendentemente dal profilo.
 5. **`ps -q` elenca anche le righe `gone`** (non interroga l'engine, per essere veloce), mentre `ps` le nasconde (`kept-cmd.ts:157-161`).
    **Raccomandazione:** stesse righe di `ps`, con `-a` per averle tutte: `ps -q | xargs tentacle rm` deve vedere ciò che vede `ps`. Costa una lettura dell'engine.
 6. **`ps -v` senza righe non stampa niente**, nemmeno l'intestazione (`kept-cmd.ts:175-177`; `ps` stampa l'intestazione).
@@ -189,4 +189,4 @@
   - `relay.ts:269` (`not saved — workload kept`), `:535-544` (keep=true `not saved`, anche fallito).
   - Test: `relay.test.ts:833` (F6), `:859` (Q-N1), `:907-951` (R6), `reattach.test.ts:514,545` (R7).
 - **2.5:** `run-state.ts:412-481` (`statusOf`); `kept.ts:224` (`whereOf`), `:350` (`shownInPs`), `:489`, `:512` (`unreachableNote`); `kept-cmd.ts:142-195` (`ps`), `:332-342` (`rm`), `:388-396` (senza terminale), `:428` (nome su stdout); `agent/session-store.ts:570-586` (`.aside`). Test: `kept-cmd.test.ts:172-202` (F4), `:294-313`, `:458` (R6), `kept-where.test.ts`, `output-streams.test.ts`, `session-store.test.ts:510` (Q11).
-- **2.6:** `main.ts:187-188,225` (help di `connect`: uscire stacca); `commands.ts:200-202` (`connect` `/exit`); `flags.ts:71`; AGENTS.md §7 (Persistence, `serve` archive). Test: `profile-flag.test.ts:110`, `session-flags.test.ts:169,190,221`.
+- **2.6:** `main.ts:187-188,225` (help di `connect`: uscire stacca); `commands.ts:200-202` (`connect` `/exit`); `flags.ts:71`; AGENTS.md §7 (Persistence, `daemon` archive). Test: `profile-flag.test.ts:110`, `session-flags.test.ts:169,190,221`.

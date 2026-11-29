@@ -148,7 +148,7 @@ describe("session/workflow on a hosted session", () => {
     });
     expect(result).toEqual({
       ok: false,
-      reason: "workflows run only on a laptop or serve session",
+      reason: "workflows run only on a laptop or daemon session",
     });
   });
 
@@ -304,7 +304,7 @@ describe("session/workflow_catalogue on a hosted session (slice 5a)", () => {
   test("a tunnelled session (no driver) says unavailable, never an empty folder", async () => {
     const answer = await hosted().workflowCatalogue();
     expect(answer.workflows).toEqual([]);
-    expect(answer.unavailable).toBe("workflows run only on a laptop or serve session");
+    expect(answer.unavailable).toBe("workflows run only on a laptop or daemon session");
   });
 
   test("a session with a driver answers every row, with its hash and approval", async () => {
@@ -524,7 +524,7 @@ describe("S8b: session/workflow_catalogue before the first message", () => {
     const { client, catalogue } = await connected(host);
     const answer = await catalogue({});
     expect(answer.workflows).toEqual([]);
-    expect(answer.unavailable).toBe("workflows run only on a laptop or serve session");
+    expect(answer.unavailable).toBe("workflows run only on a laptop or daemon session");
     expect(host.size).toBe(0);
     client.close();
   });
@@ -625,7 +625,7 @@ describe("session/workflow_source + workflow_save on a hosted session (slice 3b)
     const session = hosted();
     const source = await session.workflowSource({ sessionId: "s1", name: "task" });
     expect(source.ok).toBe(false);
-    expect(source.unavailable).toBe("workflows can be edited only on a laptop or serve session");
+    expect(source.unavailable).toBe("workflows can be edited only on a laptop or daemon session");
     const saved = await session.workflowSave({
       sessionId: "s1",
       name: "task",
@@ -637,7 +637,7 @@ describe("session/workflow_source + workflow_save on a hosted session (slice 3b)
     expect(saved).toEqual({
       ok: false,
       refusal: "unavailable",
-      reason: "workflows can be edited only on a laptop or serve session",
+      reason: "workflows can be edited only on a laptop or daemon session",
     });
   });
 

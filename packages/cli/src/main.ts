@@ -146,7 +146,7 @@ import { LOG_TAIL_DEFAULT, parseOnly } from "./log-events.ts";
 import { logsCommand } from "./logs-cmd.ts";
 import { packagesCommand, spawnGit } from "./packages-cmd.ts";
 import { pairCommand } from "./pair.ts";
-import { POD_DAEMON_MODES, runResidentMode } from "./pod-resident.ts";
+import { POD_DAEMON_MODES, renamedServe, runResidentMode } from "./pod-resident.ts";
 import { selfCommand } from "./pod-resident.ts";
 import { failedLine, notListedLine } from "./pod-stderr-log.ts";
 import { launchRelay, relayMain, type spawnRelayProcess } from "./relay.ts";
@@ -224,7 +224,7 @@ async function runDeviceCommands(
     const projectDir = parsed.flags.get("project");
     return pairCommand({
       configDir: io.configDir,
-      // The folder whose `serve` the phone pairs with (Owner Q6): `--project`,
+      // The folder whose daemon the phone pairs with (Owner Q6): `--project`,
       // else where `pair` runs (`pairTargetOf` defaults to the cwd).
       ...(projectDir !== undefined ? { projectDir } : {}),
       ...(addresses !== undefined ? { extraAddresses: addresses } : {}),
@@ -380,11 +380,11 @@ Usage:
   tentacle -- <prompt...>  the same, for a prompt that starts with '-' or
                            with a subcommand word (tentacle -- explain how
                            config works: the first bare word IS the subcommand)
-  tentacle serve [opts]    host the remote-control daemon. --address <url>
+  tentacle daemon [opts]   host the remote-control daemon. --address <url>
                            (repeatable) adds a URL this host's interfaces
                            cannot show (a tailnet name, a tunnel): paired
                            phones and this computer's other daemons are told
-                           it. A serve also announces its live siblings
+                           it. A daemon also announces its live siblings
   tentacle connect <url|name> [--resume [id]|--continue]
                            drive a remote daemon with the TUI (a ws(s) URL, or
                            a computer paired with connect --pair); quitting
@@ -422,24 +422,24 @@ Usage:
   tentacle --version       print the version and exit
   --model <id|entry> | --profile <name>
                            flags of the commands that start a session, written
-                           AFTER the command: run, attach, serve, and the bare
+                           AFTER the command: run, attach, daemon, and the bare
                            session (tentacle --model X, -i --profile Y, --resume
                            --model X, --plain, tentacle --model X <prompt>).
                            --profile applies a profile from config.jsonc
                            ("profiles"); --model uses that model id on the
                            active profile's endpoint (beats TENTACLE_MODEL; the
                            context window stays the profile's). In a local
-                           session (not run, attach, serve) a \`models\` entry
+                           session (not run, attach, daemon) a \`models\` entry
                            name wins: the session starts on that entry, its
                            endpoint, key and window; /model switches between
                            entries. attach uses the run's own model unless one
-                           is given. serve: the model its connect clients use.
+                           is given. daemon: the model its connect clients use.
                            Not before a command
                            (tentacle --model X run is an error), and not on
                            connect, ps, rm, update, hooks, package
 
 Remote control:
-  tentacle serve [--host 127.0.0.1] [--port 4000] [--token T|--token-command CMD]
+  tentacle daemon [--host 127.0.0.1] [--port 4000] [--token T|--token-command CMD]
                       [--tls-cert FILE --tls-key FILE] [--address <url>]...
                       [--relay <url> | --no-relay]
                       [--session-ttl 24h|never] [--session-admin-cap DUR] [--max-sessions 64]
@@ -455,10 +455,10 @@ Remote control:
   --mcp-token turns on an MCP server (POST /mcp: session_start/send/status/cancel/
   answer/list, and MCP tasks) with its OWN bearer token, never --token or the A2A
   one. --mcp-asks both lets the caller answer its sessions' tool asks (file
-  approvals stay owner-only). Add it to Claude Code with the line serve prints.
+  approvals stay owner-only). Add it to Claude Code with the line the daemon prints.
   --push-grace <seconds> is how long a permission request waits for a phone
   before it is pushed to it (0 = at once; default push.graceSeconds, 30).
-  With paired devices, serve dials OUT to the mobile relay (relay.tentacle.so by
+  With paired devices, the daemon dials OUT to the mobile relay (relay.tentacle.so by
   default, or relay.url / --relay <url>), so a phone reaches it from anywhere
   with no open port; --no-relay keeps it off. The relay sees only ciphertext.
   tentacle connect ws(s)://host:port [--token T|--token-command CMD]
@@ -466,11 +466,11 @@ Remote control:
                       [--resume [id] | --continue]
   tentacle connect --pair '<tentacle://pair?…>'   (- reads the line from stdin)
   tentacle connect <name> [--resume [id] | --continue]
-                      drive a serve with no reachable address, like a paired
+                      drive a daemon with no reachable address, like a paired
                       phone (direct addresses first, the relay last): run
                       tentacle pair there and --pair its line once.
                       --forget <name> drops it here (revoke it on that host).
-                      No pairing: a tailnet plus serve --address does it too
+                      No pairing: a tailnet plus daemon --address does it too
                       (connect ws://<tailnet-name>:<port> --token T).
   connect: quitting detaches — the session (and a running turn) stays on the
   daemon; --resume picks one of its sessions (or names one), --continue takes
@@ -775,6 +775,14 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     return relayMain(process.env, err);
   }
 
+  // `tentacle serve` was renamed to `daemon`; only a pod's daemon still uses the
+  // word. Refused here: before `--help`, config, scaffold or key commands.
+  const renamed = renamedServe(args);
+  if (renamed !== undefined) {
+    err(`${renamed}\n`);
+    return 2;
+  }
+
   // An explicit `--help` is the command's data (stdout); the help after an
   // error (an empty prompt, below) is stderr's.
   if (args[0] === "--help" || args[0] === "-h") {
@@ -1030,7 +1038,8 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // there does `mkdir ~/.config` → EROFS → the daemon dies and the client sees
   // "connection closed". So the stdio daemon never scaffolds; missing config
   // files fall back to defaults.
-  const isStdioDaemon = mode === "serve" && POD_DAEMON_MODES.some((flag) => parsed.bools.has(flag));
+  const isStdioDaemon =
+    mode === "daemon" && POD_DAEMON_MODES.some((flag) => parsed.bools.has(flag));
   // A command that never calls a model (`ps`, `rm`, `hooks`, `package`) must not
   // run the user's `apiKeyCommand`s: one that fails (`exit 7`, a pinentry that
   // wants a terminal) would stop the very commands a user reaches for when
@@ -1042,7 +1051,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     config = await loadConfig({
       cwd: process.cwd(),
       scaffold: !isStdioDaemon,
-      ...(mode === "serve" && isPodDaemonLoad(parsed.bools) ? { podDaemon: true } : {}),
+      ...(mode === "daemon" && isPodDaemonLoad(parsed.bools) ? { podDaemon: true } : {}),
       ...(usesModel ? {} : { podDaemon: true }),
       ...(profileFlag !== undefined ? { profile: profileFlag } : {}),
       ...(modelFlag !== undefined ? { model: modelFlag } : {}),
@@ -1059,7 +1068,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // `attach`): an entry name would silently reach the wrong one (D6).
   if (
     modelFlag !== undefined &&
-    (mode === "run" || mode === "attach" || mode === "serve") &&
+    (mode === "run" || mode === "attach" || mode === "daemon") &&
     Object.hasOwn(config.models, modelFlag)
   ) {
     err(
@@ -1263,7 +1272,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   }
 
   // Host the remote-control daemon and run until interrupted.
-  if (mode === "serve") {
+  if (mode === "daemon") {
     const { flags, bools } = parsed;
     // `--stdio`: run the daemon over stdin/stdout instead of a WebSocket (used
     // inside a pod, driven over the k8s exec channel — F4). stdout IS the RPC
@@ -1313,7 +1322,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         mcp = { token: mcpToken, asks: mcpAsks };
       }
     } catch (error) {
-      err(`\n[serve error] ${error instanceof Error ? error.message : String(error)}\n`);
+      err(`\n[daemon error] ${error instanceof Error ? error.message : String(error)}\n`);
       return 1;
     }
     const host = flags.get("host") ?? process.env.TENTACLE_REMOTE_HOST ?? "127.0.0.1";
@@ -1372,7 +1381,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       shutdown.dispose();
       return 0;
     } catch (error) {
-      err(`\n[serve error] ${error instanceof Error ? error.message : String(error)}\n`);
+      err(`\n[daemon error] ${error instanceof Error ? error.message : String(error)}\n`);
       return 1;
     }
   }

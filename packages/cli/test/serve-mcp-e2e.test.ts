@@ -128,7 +128,7 @@ describe("flags", () => {
       ),
     ).rejects.toThrow("not both");
     await expect(resolveMcpToken(new Map([["mcp-token", ""]]))).rejects.toThrow("empty");
-    const parsed = parseArgs(["--mcp-token", "x", "--mcp-asks", "both"], ARGS.serve);
+    const parsed = parseArgs(["--mcp-token", "x", "--mcp-asks", "both"], ARGS.daemon);
     expect(parsed.ok).toBe(true);
     if (parsed.ok) expect(parsed.flags.get("mcp-asks")).toBe("both");
   });

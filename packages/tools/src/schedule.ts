@@ -158,7 +158,7 @@ export function createScheduleCreateTool(link: ScheduleLinkSource): Tool<Schedul
       let result: ScheduleCreateResult;
       if (input.workflow !== undefined && input.prompt === undefined) {
         if (schedules.createWorkflow === undefined) {
-          return { content: "workflows run only on a laptop or serve session", isError: true };
+          return { content: "workflows run only on a laptop or daemon session", isError: true };
         }
         result = await schedules.createWorkflow(request);
       } else {

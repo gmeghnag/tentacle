@@ -157,7 +157,7 @@ export const MCP_TOOLS: readonly Record<string, unknown>[] = [
     name: "session_start",
     title: "Start a tentacle session",
     description:
-      "Start a new tentacle session on this serve and run `prompt` as its first turn. Returns at once with {sessionId, turnId}; follow it with session_status.",
+      "Start a new tentacle session on this daemon and run `prompt` as its first turn. Returns at once with {sessionId, turnId}; follow it with session_status.",
     inputSchema: {
       type: "object",
       properties: {
@@ -219,7 +219,7 @@ export const MCP_TOOLS: readonly Record<string, unknown>[] = [
     name: "session_answer",
     title: "Answer a tentacle tool approval",
     description:
-      "Answer one approval listed in session_status `asks` (only when this serve lets callers answer): allow or deny it once. The owner is asked too; the first answer wins.",
+      "Answer one approval listed in session_status `asks` (only when this daemon lets callers answer): allow or deny it once. The owner is asked too; the first answer wins.",
     inputSchema: {
       type: "object",
       properties: {
@@ -248,7 +248,7 @@ export const MCP_TOOLS: readonly Record<string, unknown>[] = [
   {
     name: "session_list",
     title: "List your tentacle sessions",
-    description: "The sessions you started on this serve, newest first (at most 50).",
+    description: "The sessions you started on this daemon, newest first (at most 50).",
     inputSchema: { type: "object", properties: {} },
     outputSchema: { type: "object", properties: { sessions: { type: "array" } } },
     annotations: { readOnlyHint: true, openWorldHint: false },
@@ -588,7 +588,7 @@ export class McpTools {
     }
     const mode = this.modeOf(caller);
     if (mode !== "both") {
-      return toolError("approvals are answered by the owner on this serve (--mcp-asks owner)");
+      return toolError("approvals are answered by the owner on this daemon (--mcp-asks owner)");
     }
     if (this.opts.host.get(sessionId) === undefined) {
       return toolError(NOT_ANSWERABLE);

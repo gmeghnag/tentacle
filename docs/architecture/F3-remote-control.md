@@ -6,7 +6,7 @@ Status: **implemented (core slices)** as of 2026-10-12. Shipped: F3.a transport
 permission mapping), F3.c WebSocket binding (`startWsServer` over `Bun.serve` +
 a real-socket smoke test), F3.d client (`@tentacle/client` — `RemoteClient`/
 `RemoteSession`, reused by the Ink `App` behind a `SessionController` interface)
-and the `serve`/`connect` CLI, F3.e security (bearer-token auth, loopback-safe
+and the `daemon`/`connect` CLI, F3.e security (bearer-token auth, loopback-safe
 bind refusal, Origin allow-list, server-side confinement/permissions), and the
 F3.g protocol additions (`agent_usage`, `seq`, `max_iterations` stop reason,
 diff-as-`resource` content). **Deferred:** F3.f reliability beyond the seq
@@ -50,7 +50,7 @@ reasoning, tool calls/diffs, token meter, and interactive permission prompts).
 ## 2. Requirements
 
 ### 2.1 Functional
-1. Start a daemon: `tentacle serve [--host H] [--port P]`.
+1. Start a daemon: `tentacle daemon [--host H] [--port P]`.
 2. Connect a client: `tentacle connect <url> [--token T]` → full TUI.
 3. Handshake negotiates `PROTOCOL_VERSION`; incompatible majors are refused.
 4. Create/attach sessions; submit prompts; receive streamed updates; cancel a turn.
@@ -377,11 +377,11 @@ All green via `bun run check` at each sub-slice.
 ## 15. CLI surface
 
 ```
-tentacle serve [--host 127.0.0.1] [--port 4000] [--token T|--token-command CMD]
+tentacle daemon [--host 127.0.0.1] [--port 4000] [--token T|--token-command CMD]
                     [--tls-cert FILE --tls-key FILE] [--cwd DIR]
 tentacle connect ws(s)://host:port [--token T]      # launches the TUI, remote
 ```
-- `serve` reuses `loadConfig()` (model, confined cwd, system prompt) and adds a
+- `daemon` reuses `loadConfig()` (model, confined cwd, system prompt) and adds a
   `remote` config block (host/port/token/tls/limits). Refuses unsafe binds (§9.1).
 - `connect` reuses the Ink `App` unchanged: it consumes a `RemoteSession` that
   exposes the same `send()` async-iterable of display events and installs an

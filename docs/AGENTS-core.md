@@ -41,6 +41,7 @@ This is a digest; AGENTS.md is the source of truth and wins on any conflict. Rea
 - Git: commit only on the user's explicit OK; if on `main`, branch first (docs/index carve-out in §10). Repo style: double quotes, trailing commas, no `!` non-null assertions.
 
 ## §7 Architecture invariants (breaking one is a bug; open §7 for the full text when the trigger applies)
+- Terminology: `serve` in §7 = the host daemon, the command `tentacle daemon`; pod daemons keep the internal `serve --stdio` word.
 - TUI always over RPC, one session path (`RemoteClient` <-> `Connection`, `createLocalRuntime`): new execution target = only a transport + lifecycle, never a second agent loop/send path. Open when adding a runtime/transport or copying send/stream logic.
 - Logic in pure modules, components only render. Open when adding logic near a `.tsx`.
 - Single broker: ONE `PermissionBroker` shared by `RemoteClient` and `startTui`; two silently auto-approve. Open if you touch PermissionBroker / `runEngineTui` wiring.

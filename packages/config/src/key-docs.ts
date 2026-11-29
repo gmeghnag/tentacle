@@ -558,7 +558,7 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     scope: "both",
     carried: "no",
     details:
-      "The built-in skills are `tentacle`, `tentacle-a2a` and `tentacle-workflows`; each is off in every new session unless set `true` here. `/skills` switches one for the session only (after a `serve` restart it is off again), and `/<name>` loads one once. A skill of your own with the same name replaces the built-in and is not affected by this key. An unknown name is an error. A profile's map merges per name over the base's. In a pod (`run`/`attach`) the pod's own config decides. Nothing with `loadSkills` off.",
+      "The built-in skills are `tentacle`, `tentacle-a2a` and `tentacle-workflows`; each is off in every new session unless set `true` here. `/skills` switches one for the session only (after a daemon restart it is off again), and `/<name>` loads one once. A skill of your own with the same name replaces the built-in and is not affected by this key. An unknown name is an error. A profile's map merges per name over the base's. In a pod (`run`/`attach`) the pod's own config decides. Nothing with `loadSkills` off.",
     example: '{ "tentacle": true }',
   },
   "skills.builtin.*": {
@@ -747,7 +747,7 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     scope: "both",
     carried: "no",
     details:
-      "Only `claude-code` exists in this version, and it is on by default: when its `command` is on PATH the agent is offered an `agent_task` type `claude` (Claude Code, run headless in its own git worktree holding a snapshot of your tree). Laptop and `serve` only: a pod (`run`/`attach`) never offers it and ignores this key. No spending cap; each report ends with the run's list-price cost, the 5 h / 7 d plan usage and the `claude --resume` session.",
+      "Only `claude-code` exists in this version, and it is on by default: when its `command` is on PATH the agent is offered an `agent_task` type `claude` (Claude Code, run headless in its own git worktree holding a snapshot of your tree). Laptop and `daemon` only: a pod (`run`/`attach`) never offers it and ignores this key. No spending cap; each report ends with the run's list-price cost, the 5 h / 7 d plan usage and the `claude --resume` session.",
   },
   "harnesses.*": {
     summary: "One harness instance's settings (`claude-code`, or a remote `a2a` agent).",
@@ -1017,7 +1017,7 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     env: "TENTACLE_WORKLOAD_SHELL_TOOL",
     sample: "on",
     details:
-      "It dials with YOUR kubeconfig / docker endpoint and runs commands on another workload, so it is OFF unless you turn it on. You are still asked before the first command on each target (and with `always` for the rest of the session). Offered only where tentacle runs on your own host — the local worker and `serve` — never to a pod daemon, which already has its own shell inside its workload.",
+      "It dials with YOUR kubeconfig / docker endpoint and runs commands on another workload, so it is OFF unless you turn it on. You are still asked before the first command on each target (and with `always` for the rest of the session). Offered only where tentacle runs on your own host — the local worker and `daemon` — never to a pod daemon, which already has its own shell inside its workload.",
     example: "true",
   },
   previews: {
@@ -1027,7 +1027,7 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     carried: "no",
   },
   "previews.enabled": {
-    summary: "Offer the agent `container_preview` on `serve`.",
+    summary: "Offer the agent `container_preview` on `daemon`.",
     kind: "leaf",
     type: "boolean",
     scope: "both",
@@ -1036,7 +1036,7 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     resolved: (c) => c.previews.enabled,
     sourceKey: "previewsEnabled",
     details:
-      "A running Docker or Podman container on the `serve` host whose web port is published on loopback (`-p 127.0.0.1:<host>:<port>`) can be opened by your paired devices, over their own encrypted link: no public URL. You approve every one (never «always», never auto-accept); the prompt shows what the engine reports. Host-network, privileged and engine-socket containers and remote engines are refused. Only `serve` offers it — never the local worker, never a pod daemon. OFF until you turn it on.",
+      "A running Docker or Podman container on the `daemon` host whose web port is published on loopback (`-p 127.0.0.1:<host>:<port>`) can be opened by your paired devices, over their own encrypted link: no public URL. You approve every one (never «always», never auto-accept); the prompt shows what the engine reports. Host-network, privileged and engine-socket containers and remote engines are refused. Only `daemon` offers it — never the local worker, never a pod daemon. OFF until you turn it on.",
     example: "true",
   },
   "previews.links": {
@@ -1049,7 +1049,7 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     resolved: (c) => c.previews.links,
     sourceKey: "previewsLinks",
     details:
-      "Needs `previews.enabled`. A container's web port on the `serve` host can be put at `https://<id>.<apps.domain>/` through a tunnel `serve` dials out (no port opens on your side). You approve every one and choose who may open it: whoever has a secret link (default), or anyone with the address (public). Never «always», never auto-accept. Stricter than a device preview: host namespaces, powerful added capabilities, devices and unconfined containers are refused. TLS ends at the apps host. It lasts while the session is open. Only `serve` offers it. OFF until you turn it on.",
+      "Needs `previews.enabled`. A container's web port on the `daemon` host can be put at `https://<id>.<apps.domain>/` through a tunnel `daemon` dials out (no port opens on your side). You approve every one and choose who may open it: whoever has a secret link (default), or anyone with the address (public). Never «always», never auto-accept. Stricter than a device preview: host namespaces, powerful added capabilities, devices and unconfined containers are refused. TLS ends at the apps host. It lasts while the session is open. Only `daemon` offers it. OFF until you turn it on.",
     example: "true",
   },
   apps: {
@@ -1068,7 +1068,7 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     resolved: (c) => c.apps.enabled,
     sourceKey: "appsEnabled",
     details:
-      "An HTML page the agent already showed you (`present`) can be published at `https://<id>.<apps.domain>/`: anyone with the link can open it while the session is open. You approve every publish and every update (never «always», never auto-accept). Offered only where tentacle runs on your own host — the local worker and `serve` — never to a pod daemon. OFF until you turn it on.",
+      "An HTML page the agent already showed you (`present`) can be published at `https://<id>.<apps.domain>/`: anyone with the link can open it while the session is open. You approve every publish and every update (never «always», never auto-accept). Offered only where tentacle runs on your own host — the local worker and `daemon` — never to a pod daemon. OFF until you turn it on.",
     example: "true",
   },
   "apps.domain": {
@@ -1415,33 +1415,33 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     example: '"/usr/local/bin/tentacle-voice"',
   },
   relay: {
-    summary: "The mobile relay a `serve` with paired devices dials out to.",
+    summary: "The mobile relay a daemon with paired devices dials out to.",
     kind: "section",
     scope: "both",
     carried: "no",
   },
   "relay.enabled": {
-    summary: "Whether `serve` dials the mobile relay at all.",
+    summary: "Whether `daemon` dials the mobile relay at all.",
     kind: "leaf",
     type: "boolean",
     scope: "both",
     carried: "no",
-    // `serve` applies the default (`relayChoice`), not `resolveConfig`, which
+    // `daemon` applies the default (`relayChoice`), not `resolveConfig`, which
     // passes the section through untouched (T2b's shape, as `engine`/`rm`).
     defaultText: "`true`",
     details:
-      "On, a `serve` with at least one paired device (or an open pairing window) dials OUT to the relay, so a phone reaches this computer from anywhere with no open port; a user who never pairs never contacts it. `serve --relay <url>` turns it on and names the relay, `serve --no-relay` turns it off, both beating this key. A LAPTOP-ONLY setting: never carried to a pod (a pod daemon has no device route and never dials).",
+      "On, a daemon with at least one paired device (or an open pairing window) dials OUT to the relay, so a phone reaches this computer from anywhere with no open port; a user who never pairs never contacts it. `daemon --relay <url>` turns it on and names the relay, `daemon --no-relay` turns it off, both beating this key. A LAPTOP-ONLY setting: never carried to a pod (a pod daemon has no device route and never dials).",
     example: "false",
   },
   "relay.url": {
-    summary: "Which relay `serve` dials.",
+    summary: "Which relay `daemon` dials.",
     kind: "leaf",
     type: "string",
     scope: "both",
     carried: "no",
     defaultText: "`wss://relay.tentacle.so`",
     details:
-      "`wss://`, or `ws://` to a loopback host only (dev and tests) — the daemon's relay secret travels on the socket, so anything else refuses to start with the reason. The hosted relay is the default: a self-hosted one (`apps/relay`) is named here or with `serve --relay <url>`.",
+      "`wss://`, or `ws://` to a loopback host only (dev and tests) — the daemon's relay secret travels on the socket, so anything else refuses to start with the reason. The hosted relay is the default: a self-hosted one (`apps/relay`) is named here or with `daemon --relay <url>`.",
     example: '"wss://relay.example"',
   },
   push: {
@@ -1451,15 +1451,15 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     carried: "no",
   },
   "push.enabled": {
-    summary: "Whether this `serve` pushes notifications to its paired phones.",
+    summary: "Whether this daemon pushes notifications to its paired phones.",
     kind: "leaf",
     type: "boolean",
     scope: "both",
     carried: "no",
-    // `serve` applies the default, as it does the relay's (`relayChoice`).
+    // `daemon` applies the default, as it does the relay's (`relayChoice`).
     defaultText: "`true`",
     details:
-      "On, a `serve` with paired phones notifies them through the mobile relay: a permission request nobody answers within `push.graceSeconds` (Time Sensitive), and a turn that ends while no client is attached. The content is sealed end-to-end to each phone, so Apple and the relay carry an opaque blob. Off, no registration is accepted and `device/push_register` answers `off`. It needs the relay: `--no-relay` / `relay.enabled: false` mean no push either (`relay-off`). A LAPTOP-ONLY setting: never carried to a pod.",
+      "On, a daemon with paired phones notifies them through the mobile relay: a permission request nobody answers within `push.graceSeconds` (Time Sensitive), and a turn that ends while no client is attached. The content is sealed end-to-end to each phone, so Apple and the relay carry an opaque blob. Off, no registration is accepted and `device/push_register` answers `off`. It needs the relay: `--no-relay` / `relay.enabled: false` mean no push either (`relay-off`). A LAPTOP-ONLY setting: never carried to a pod.",
     example: "false",
   },
   "push.graceSeconds": {
@@ -1470,11 +1470,11 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     carried: "no",
     defaultText: "`30`",
     details:
-      "0 pushes at once; the maximum is 3600 (one hour). At the desk you answer and the phone stays silent: the timer is cancelled the moment the ask settles. Expressed as whole seconds; `serve --push-grace <seconds>` beats this key. Read by the pure rules module, so it is table-tested (`docs/feat/mobile-push.md` Design 1).",
+      "0 pushes at once; the maximum is 3600 (one hour). At the desk you answer and the phone stays silent: the timer is cancelled the moment the ask settles. Expressed as whole seconds; `daemon --push-grace <seconds>` beats this key. Read by the pure rules module, so it is table-tested (`docs/feat/mobile-push.md` Design 1).",
     example: "60",
   },
   liveActivity: {
-    summary: "Whether this `serve` shows a live activity for a running turn on a paired phone.",
+    summary: "Whether this daemon shows a live activity for a running turn on a paired phone.",
     kind: "section",
     type: "object",
     scope: "both",
@@ -1484,7 +1484,7 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     example: '{ "startAfterSeconds": 30 }',
   },
   "liveActivity.enabled": {
-    summary: "Whether a `serve` starts a live activity at all.",
+    summary: "Whether a daemon starts a live activity at all.",
     kind: "leaf",
     type: "boolean",
     scope: "both",

@@ -3,6 +3,7 @@ import { existsSync, utimesSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { projectKey } from "@tentacle/agent";
 import { DomainErrorCode, PROTOCOL_VERSION, SessionListResultSchema } from "@tentacle/protocol";
 import { decodeFiles, filesOf } from "../../daemon/test/support/daemon-store-spy.ts";
 import { type TentacleConfig, loadConfig } from "../src/config.ts";
@@ -535,7 +536,7 @@ describe("serve persistence (end to end, real disk)", () => {
     const first = await serve();
     try {
       await expect(serve()).rejects.toThrow(
-        new RegExp(`another tentacle serve \\(pid ${process.pid}\\) owns`),
+        new RegExp(`another tentacle daemon \\(pid ${process.pid}\\) owns`),
       );
       const otherCwd = join(dir, "other-project");
       await mkdir(otherCwd, { recursive: true });
@@ -722,5 +723,116 @@ describe("serve persistence (end to end, real disk)", () => {
     const left = await readdir(daemonStoreDir(config));
     expect(left).not.toContain("s-half.jsonl");
     expect(left).not.toContain("s-half.state.json");
+  });
+});
+
+describe("the store an old `tentacle serve` wrote (docs/feat/serve-to-daemon.md D3)", () => {
+  // Bytes written by the pre-rename daemon (schema 1), one live and one archived
+  // session; only the header's cwd is filled in. Mutations: `"daemon"` →
+  // `"serve"` in `daemonStoreDir`; `DAEMON_STATE_FORMAT` → `"tentacle-serve-state"`.
+  const ts = 1795981160214;
+  const capabilities = `{"disabledMcp":[],"disabledSkills":["tentacle","tentacle-a2a","tentacle-workflows"],"disabledTools":["browser_click","browser_close","browser_console","browser_net","browser_open","browser_read","browser_shot","browser_tabs","browser_type"]}`;
+  const session = (
+    cwd: string,
+    id: string,
+    inc: string,
+    text: string,
+    archived: boolean,
+  ): Record<string, string> => {
+    const at = (seq: number) => `"seq":${seq},"id":"${inc}/${seq}"`;
+    const chained = (seq: number) => `${at(seq)},"prev":"${inc}/${seq - 1}","ts":${ts}}`;
+    const log = [
+      `{"format":"tentacle-session-log","schemaVersion":1,"id":"${id}","cwd":${JSON.stringify(cwd)},"model":"default","createdAt":${ts}}`,
+      `{"type":"base","critical":true,"inc":"${inc}","reason":"seed","count":2,${at(1)},"ts":${ts}}`,
+      `{"type":"message","critical":true,"message":{"role":"user","content":"${text}"},${chained(2)}`,
+      `{"type":"message","critical":true,"message":{"role":"assistant","content":"ok"},${chained(3)}`,
+      `{"type":"title","title":{"text":"${text}","source":"auto"},${chained(4)}`,
+      `{"type":"capabilities","capabilities":${capabilities},${chained(5)}`,
+      "",
+    ].join("\n");
+    const stamp = archived ? `,"archivedAt":${ts + 10}` : "";
+    const state = `{"format":"tentacle-daemon-state","schemaVersion":1,"id":"${id}","logHead":{"seq":5,"id":"${inc}/5"},"k":2,"tail":[],"lastActiveAt":${ts},"updatedAt":${ts},"title":"${text}","turns":[],"enqueueIds":[],"returned":[]${stamp}}\n`;
+    return { [`${id}.jsonl`]: log, [`${id}.state.json`]: state };
+  };
+
+  test("the renamed daemon loads it unchanged: both listed, the archived one stays archived", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "serve-golden-"));
+    const savedDir = process.env.TENTACLE_CONFIG_DIR;
+    process.env.TENTACLE_CONFIG_DIR = join(dir, "config");
+    try {
+      const config = await loadConfig({ cwd: dir });
+      // The literal path, not `daemonStoreDir`: where the old daemon wrote.
+      const store = join(config.configDir, "daemon", projectKey(config.cwd));
+      await mkdir(store, { recursive: true });
+      const written = {
+        ...session(
+          config.cwd,
+          "golden-live",
+          "543b3ab4-46bf-40c6-93c4-cf970e7d5108",
+          "the live one",
+          false,
+        ),
+        ...session(
+          config.cwd,
+          "golden-archived",
+          "965fa2bf-80d9-40ab-b90e-3254cd83a3f3",
+          "the archived one",
+          true,
+        ),
+      };
+      for (const [name, bytes] of Object.entries(written)) {
+        await writeFile(join(store, name), bytes);
+      }
+      const server = await startDaemon(config, { host: "127.0.0.1", port: 0 });
+      try {
+        const ws = new WebSocket(server.url);
+        const replies: Array<{ id?: number; result?: unknown }> = [];
+        ws.onmessage = (event) => {
+          replies.push(JSON.parse(String(event.data)));
+        };
+        await new Promise<void>((resolve) => {
+          ws.onopen = () => resolve();
+        });
+        const request = async (id: number, method: string, params: unknown) => {
+          ws.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+          const deadline = Date.now() + 3000;
+          while (!replies.some((r) => r.id === id)) {
+            if (Date.now() > deadline) throw new Error(`no reply to ${method}`);
+            await new Promise((r) => setTimeout(r, 10));
+          }
+          return replies.find((r) => r.id === id)?.result;
+        };
+        await request(1, "initialize", {
+          protocolVersion: PROTOCOL_VERSION,
+          clientCapabilities: { streaming: true },
+        });
+        const listed = SessionListResultSchema.parse(await request(2, "session/list", {}));
+        ws.close();
+        expect(
+          listed.sessions
+            .map((s) => ({ id: s.sessionId, title: s.title, archived: s.archived === true }))
+            .sort((a, b) => a.id.localeCompare(b.id)),
+        ).toEqual([
+          { id: "golden-archived", title: "the archived one", archived: true },
+          { id: "golden-live", title: "the live one", archived: false },
+        ]);
+      } finally {
+        await server.stop();
+      }
+      // A load rewrites a LIVE log's segment (a `reload` base; same header, same
+      // messages); an archived session's files are not touched at all.
+      for (const [name, bytes] of Object.entries(written)) {
+        if (name.startsWith("golden-archived")) {
+          expect(await readFile(join(store, name), "utf8")).toBe(bytes);
+        }
+      }
+      const live = (await readFile(join(store, "golden-live.jsonl"), "utf8")).split("\n");
+      expect(live[0]).toBe(written["golden-live.jsonl"]?.split("\n")[0] ?? "");
+      expect(live.join("\n")).toContain('{"role":"user","content":"the live one"}');
+    } finally {
+      if (savedDir === undefined) Reflect.deleteProperty(process.env, "TENTACLE_CONFIG_DIR");
+      else process.env.TENTACLE_CONFIG_DIR = savedDir;
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

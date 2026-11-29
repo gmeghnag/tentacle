@@ -74,7 +74,7 @@ working folder).
 |---|---|---|
 | `tentacle` (TUI, default) | A local worker thread on your machine | Your config + packages + trusted project hooks |
 | `tentacle --plain`, one-shot `tentacle "prompt"` | The tentacle process itself | Your config + packages. **Project hooks never run** (nobody can be asked) |
-| `tentacle serve` (+ `connect`) | The daemon host | The **daemon's** config + packages, and project hooks if the connecting client trusts them |
+| `tentacle daemon` (+ `connect`) | The daemon host | The **daemon's** config + packages, and project hooks if the connecting client trusts them |
 | `tentacle run` / `attach` (pod) | The daemon **inside the pod** | The **pod's own** config, plus the pod workspace's project hooks if you trust them. Your laptop's hooks and packages do **not** run there |
 
 ```
@@ -653,7 +653,7 @@ says `project hooks of <folder> not run this session (no client to ask)`.
   `allow`. **This rule, and the trust answer itself, are enforced by the pod
   daemon** (its `HookRunner`), not by the laptop. An honest pod honours them;
   a compromised pod can ignore both. They are UX, not a security boundary.
-- With `connect` to a `serve` daemon, the connecting client is asked each
+- With `connect` to a host daemon, the connecting client is asked each
   session, and nothing is stored either.
 
 ---
@@ -1198,7 +1198,7 @@ Users then run `tentacle package install https://host/you/demo-pack.git#v0.1.0`.
 |---|---|
 | A hook blocked or rewrote a call | TUI: `⎿ hook <name> blocked <Label>` (+ reason) or `⎿ hook <name> modified <Label> input`, under the tool call. `--plain` / one-shot: `[hook] <name> blocked <Label>` |
 | Injected notes (`turn_start`, `turn_end`, a stopped turn) | Dimmed `[hook <event>] …` lines in the TUI. They are kept in the history |
-| A failure with `onFailure: "ignore"`, a dropped `model_request`, a declined project trust | Local TUI: `<configDir>/logs/daemon-errors.log` (never the screen). `--plain` / one-shot: stderr, `[hook] …`. `tentacle serve`: `[daemon] error: …` on its output. Pod: the pod daemon's stderr (`[daemon] …`), which tentacle buffers and prints after the TUI exits |
+| A failure with `onFailure: "ignore"`, a dropped `model_request`, a declined project trust | Local TUI: `<configDir>/logs/daemon-errors.log` (never the screen). `--plain` / one-shot: stderr, `[hook] …`. `tentacle daemon`: `[daemon] error: …` on its output. Pod: the pod daemon's stderr (`[daemon] …`), which tentacle buffers and prints after the TUI exits |
 | Invalid `hooks` in `config.jsonc` | `[config error] Invalid …config.jsonc: hook "<name>": …`. tentacle does not start |
 | Project hook files | `[hooks] <file>: skipped (…)`, `[hooks] project hooks of … cannot be offered for trust …` at startup |
 | Packages | `[packages] package <name>: skipped (…)`, MCP clash lines, and the pod notice at startup |

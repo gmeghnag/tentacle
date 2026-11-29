@@ -170,7 +170,9 @@ describe("pairLaptop", () => {
     const s = setup({}, async () => {
       throw new ChannelError("unreachable", "no route");
     });
-    await expect(pairLaptop(LINE, s.deps)).rejects.toThrow(/no route.*is `serve` running/);
+    await expect(pairLaptop(LINE, s.deps)).rejects.toThrow(
+      /no route.*is `tentacle daemon` running/,
+    );
     expect(s.keyFiles()).toEqual([]);
   });
 
@@ -327,7 +329,7 @@ describe("deviceConnectError", () => {
   test("unreachable or rejected: is serve running, did the key change (F7, F8)", () => {
     for (const kind of ["unreachable", "rejected"] as const) {
       const message = hint(new ChannelError(kind, "closed"));
-      expect(message).toContain("no address answered — is `serve` running there?");
+      expect(message).toContain("no address answered — is `tentacle daemon` running there?");
       expect(message).toContain("computer key changed? pair again");
       expect(message).toContain("closed");
     }

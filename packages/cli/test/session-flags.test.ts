@@ -26,14 +26,14 @@ describe("session commands take --model and --profile after the command", () => 
       ),
     ).toEqual({ model: "X", profile: "Y" });
     expect(ok(["box", "--model", "X"], ARGS.attach)).toEqual({ model: "X", profile: undefined });
-    expect(ok(["--port", "1", "--model", "X", "--profile", "Y"], ARGS.serve)).toEqual({
+    expect(ok(["--port", "1", "--model", "X", "--profile", "Y"], ARGS.daemon)).toEqual({
       model: "X",
       profile: "Y",
     });
   });
 
   test("serve's own `--model-proxy` is a different flag and still works", () => {
-    expect(ok(["--stdio", "--model-proxy", "--model", "X"], ARGS.serve)).toEqual({
+    expect(ok(["--stdio", "--model-proxy", "--model", "X"], ARGS.daemon)).toEqual({
       model: "X",
       profile: undefined,
     });
@@ -176,9 +176,14 @@ describe("extractSessionFlags", () => {
       ok: false,
       error: "--profile goes after the command: tentacle attach --profile Y",
     });
+    expect(extractSessionFlags(["--model", "X", "daemon"])).toEqual({
+      ok: false,
+      error: "--model goes after the command: tentacle daemon --model X",
+    });
+    // The old name is pointed at the new one (docs/feat/serve-to-daemon.md).
     expect(extractSessionFlags(["--model", "X", "serve"])).toEqual({
       ok: false,
-      error: "--model goes after the command: tentacle serve --model X",
+      error: "--model goes after the command: tentacle daemon --model X",
     });
     // Both given: the first is named.
     expect(extractSessionFlags(["--profile", "Y", "--model", "X", "run"])).toEqual({
@@ -221,7 +226,7 @@ describe("extractSessionFlags", () => {
   test("connect refuses both, wherever they are, and names `serve --model`", () => {
     // Mutation: drop the refusal → `connect --model X` is a silent no-op.
     const model =
-      "--model has no effect with connect: it uses the model its `tentacle serve` daemon serves — start that daemon with `tentacle serve --model <id>`";
+      "--model has no effect with connect: it uses the model its `tentacle daemon` serves — start that daemon with `tentacle daemon --model <id>`";
     const profile = "--profile has no effect with connect: the remote daemon uses its own config";
     for (const args of [
       ["connect", "ws://h:1", "--model", "m1"],

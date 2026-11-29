@@ -14,7 +14,7 @@ export type DaemonKind = "serve" | "container";
 
 const OLDER = "the daemon runs an older tentacle (it does not report its version)";
 
-export const OLD_DAEMON_ADVICE = `${OLDER}: update the daemon: run "tentacle update" on that host and restart "tentacle serve"`;
+export const OLD_DAEMON_ADVICE = `${OLDER}: update the daemon: run "tentacle update" on that host and restart "tentacle daemon"`;
 
 /** The advice for a daemon older than the report, by where it runs. */
 export function oldDaemonAdvice(kind: DaemonKind): string {

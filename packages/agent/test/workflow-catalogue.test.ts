@@ -246,7 +246,7 @@ describe("catalogue (D6)", () => {
     const driver = new WorkflowDriver(withoutList);
     const catalogue = await driver.catalogue();
     expect(catalogue.workflows).toEqual([]);
-    expect(catalogue.unavailable).toBe("workflows run only on a laptop or serve session");
+    expect(catalogue.unavailable).toBe("workflows run only on a laptop or daemon session");
   });
 });
 
