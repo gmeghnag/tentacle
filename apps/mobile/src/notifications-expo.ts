@@ -12,6 +12,7 @@ import { type CurrentScreen, presentFromHints } from "./foreground-presentation.
 import type { PinnedComputer, PushKeyMaterial } from "./notification-action.ts";
 import { NOTIFICATION_CATEGORIES } from "./notification-categories.ts";
 import { FALLBACK_NOTICE_KIND, isOwnFallbackNotice } from "./notification-dispatch.ts";
+import { userInfoOf } from "./notification-user-info.ts";
 
 /**
  * What the app is looking at, for `shouldPresent`: the app sets this from its
@@ -26,8 +27,8 @@ export function setCurrentScreen(screen: CurrentScreen): void {
 }
 
 /** The foreground handler's rule with the app's current screen (Design 7). */
-export function presentHere(userInfo: unknown): boolean {
-  return presentFromHints(userInfo, currentScreen);
+export function presentHere(request: Notifications.NotificationRequest): boolean {
+  return presentFromHints(userInfoOf(request), currentScreen);
 }
 
 /**
@@ -89,7 +90,7 @@ export function toNotificationResponse(
     return undefined;
   }
   const actionId = response.actionIdentifier;
-  const userInfo = (response.notification.request.content.data ?? {}) as Record<string, unknown>;
+  const userInfo = userInfoOf(response.notification.request);
   const userText = typeof response.userText === "string" ? response.userText : undefined;
   const trigger = response.notification.request.trigger as { type?: unknown } | null | undefined;
   return {
@@ -211,8 +212,7 @@ export async function dismissForRequest(
 ): Promise<void> {
   const presented = await Notifications.getPresentedNotificationsAsync();
   for (const notification of presented) {
-    const tn = (notification.request.content.data as { tn?: Record<string, unknown> } | undefined)
-      ?.tn;
+    const tn = userInfoOf(notification.request).tn;
     const hints = tn as { requestId?: string; sessionId?: string } | undefined;
     if (hints && predicates(hints)) {
       await Notifications.dismissNotificationAsync(notification.request.identifier);

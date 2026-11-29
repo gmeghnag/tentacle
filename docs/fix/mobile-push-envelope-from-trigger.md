@@ -227,7 +227,98 @@ action path before.
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-code_2-1-332_agent (Claude Code CLI; the session exposes no model id), 2026-11-29*
+
+**Load-bearing check first (it reproduced, so I proceeded).** Re-ran the Context
+repro against THIS worktree's head (`.tentacle/tmp/mobile-push-envelope-from-trigger/repro-worktree.ts`,
+the same body with `root` pointed at the worktree; `bun install --frozen-lockfile`
+first, as the plan warns — the worktree's `node_modules` had no `@tentacle/*`
+links):
+
+```
+userInfo {}
+open {"ok":false,"reason":"no-envelope"}
+foreground present (on that session) true
+same, fed trigger.payload false
+```
+
+Then verified the assumption in the pinned native source, not from the plan:
+`NotificationRecords.swift` (`UNPushNotificationTrigger` → `self.payload = .value(unwrapped: request.content.userInfo)`; `serializedNotificationData` → `request.content.userInfo["body"]` for a remote request) and `mapNotificationResponse.ts` (only `content` is rewritten).
+
+**Red first.** The four new cases in `notification-wiring.test.ts`, against the
+unchanged sources:
+
+```
+(fail) a real remote push (its userInfo is trigger.payload) > a cold tap opens its session, with nothing refused
+(fail) a real remote push (its userInfo is trigger.payload) > toNotificationResponse reads the payload, without aps and without ownNotice
+(fail) a real remote push (its userInfo is trigger.payload) > the foreground handler keeps the banner off only on that very session
+(fail) a real remote push (its userInfo is trigger.payload) > dismissForRequest dismisses only the banners that name the ask
+ 4 pass
+ 4 fail
+```
+
+All four failed on their assertion (`open ok c1` missing / `{}` vs `{tp, tn}` /
+`true` vs `false` / `[]` vs `["b1"]`), not on an import. The two existing cases
+moved to the real shape (`pushResponse({…})` = `data: null`, hints in
+`trigger.payload`) and stayed green. The new pure-module file's own test cannot
+be red on an assertion (the module did not exist: a missing-module error), so its
+non-vacuity is the mutation below.
+
+**As built, in the plan's order:**
+
+1. `apps/mobile/src/notification-user-info.ts` (new, 54 lines) — `userInfoOf(request: unknown)`,
+   no expo/React imports. Push → `trigger.payload` minus `aps` (a fresh object;
+   `aps` dropped by an `Object.entries` loop, not a destructuring that would leave
+   an unused binding for Biome); any other/absent trigger → `content.data`;
+   a non-plain-object source (null, undefined, string, array) → `{}`.
+2. `apps/mobile/src/notifications-expo.ts` — `:15` import; `:30-31` `presentHere`
+   now takes `Notifications.NotificationRequest` and maps it; `:93`
+   `toNotificationResponse` reads `userInfoOf(response.notification.request)`
+   (`isOwnFallbackNotice` still receives the mapped object, unchanged); `:215`
+   `dismissForRequest` reads `userInfoOf(notification.request).tn` (same cast, same
+   predicate call shape as before).
+3. `apps/mobile/index.ts:40` — `presentHere(notification.request)` (the type change
+   made `content.data` a compile error, as designed).
+4. `apps/mobile/test/notification-wiring.test.ts` — mock gained
+   `getPresentedNotificationsAsync`/`dismissNotificationAsync`; real-shape
+   `pushResponse` helper, `sealPush` keys (computer `c1`), `coldStart(rigged)`;
+   the four new cases; the two push-shaped existing cases moved to the real shape.
+5. `apps/mobile/test/notification-user-info.test.ts` (new) — 10 cases.
+
+**Drift from the Implementation:** none in behaviour or file list. Two details
+worth recording: the `aps` strip uses an entries loop rather than an omitted
+destructuring binding (Biome's unused-variable rule), and the scratch repro
+scripts had to be written with a shell heredoc — the file tool refuses paths
+outside the worktree.
+
+**Mutation checks (both reverted immediately):**
+
+- Drop `triggerType === "timeInterval"` from `isOwnFallbackNotice` →
+  `(fail) the app's own fallback notice > a REMOTE push that copies its hints still says it is unreadable`
+  — 7 pass, 1 fail. Reverted.
+- Disable the push branch of `userInfoOf` (`type === "push-disabled-mutation"`) →
+  6 fail: the four wiring cases plus `a remote push > its userInfo is the trigger's
+  payload, without APNs' aps` and `content.data is NOT a fallback when the payload
+  is missing`. Reverted.
+
+**Acceptance checks:**
+
+- `bun test apps/mobile/test/notification-{action,answer,categories,dispatch,user-info,wiring}.test.ts apps/mobile/test/foreground-presentation.test.ts`
+  and then all `notification-*`/`push-*`/`foreground-presentation` files: **295 pass, 0 fail (22 files)**.
+- `bunx tsc -p apps/mobile`: clean. `bunx biome check` on the five touched files:
+  clean (two formatting fixes applied by `--write`).
+- Plan's grep guard: `content.data` in `apps/mobile/src` + `index.ts` appears only
+  in `notification-user-info.ts` (comments + the local-notification branch).
+- No protocol schema change, so `packages/protocol/schema/protocol.json` is untouched.
+- `bun run check` (whole gate) is the orchestrator's, per the executor brief; the
+  narrow runs above are what I ran.
+
+**Not verified:** a real APNs push on a device. The simulator gate cannot deliver
+one, so per the plan I did not chase it on screen: the owner re-tests case 3 (cold
+tap) on build 3, plus a warm tap and one notification action. The scratch repro's
+`open` line stays `no-envelope` because that script carries a fake envelope and no
+keys; the real sealed one is proven by the wiring test (`open ok c1`, session `s1`,
+`refused: []`).
 
 ## Review
 
