@@ -28,7 +28,7 @@ import { normalizePermissionReply } from "@tentacle/client";
 import type { PermissionResponse } from "@tentacle/core";
 import type { PushMessage } from "@tentacle/protocol";
 import { PushEnvelopeSchema, PushMessageSchema, decodeBase64Url } from "@tentacle/protocol";
-import { PUSH_TOOL_MAX, clipPushText } from "@tentacle/protocol";
+import { PUSH_CWD_MAX, PUSH_TOOL_MAX, clipPushText } from "@tentacle/protocol";
 import { type SealedPush, openPush } from "@tentacle/transport/push";
 import { isRecordOfComputer } from "./computer-store.ts";
 import type { SessionRoute } from "./routes.ts";
@@ -43,6 +43,8 @@ export interface SeenAnswers {
 export interface PinnedComputer {
   readonly id: string;
   readonly computerKey: string;
+  /** The record's project folder (`project.cwd`); absent until the app knows it. */
+  readonly cwd?: string;
 }
 
 /** One of this phone's push keys (base64url), current or still-retained (F8). */
@@ -66,7 +68,23 @@ export interface DecideDeps {
   readonly answered: SeenAnswers;
   /** The phone's clock (ms). */
   readonly now: number;
+  /** Told what opening the envelope came to (the dispatcher's log line). */
+  readonly onOpened?: (result: OpenNotificationResult) => void;
 }
+
+/** Why a notification's envelope did not open. */
+export type UnopenedReason =
+  | "no-envelope"
+  | "no-keys"
+  | "not-opened"
+  | "unknown-plaintext"
+  | "wrong-computer"
+  | "unknown-project";
+
+/** What opening a notification came to. */
+export type OpenNotificationResult =
+  | { readonly ok: true; readonly message: PushMessage; readonly computer: PinnedComputer }
+  | { readonly ok: false; readonly reason: UnopenedReason };
 
 /** How stale a push may be before its actions no longer decide anything (F6). */
 export const ACTION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -92,6 +110,8 @@ export interface AnswerDecision {
 export interface OpenDecision {
   readonly do: "open";
   readonly route: SessionRoute | "computers";
+  /** Why a plain tap could not be opened (then `route` is `computers`). */
+  readonly unopened?: UnopenedReason;
 }
 
 /** A refusal, and why (the app says it, once, and offers the sheet). */
@@ -102,15 +122,16 @@ export interface RefuseDecision {
 
 export type ActionDecision = AnswerDecision | OpenDecision | RefuseDecision;
 
-/** Open on a session, or the computers list when the plaintext names none (`routes.ts`). */
-function openRoute(msg: PushMessage | undefined): OpenDecision {
-  if (!msg) {
-    return { do: "open", route: "computers" };
-  }
+/**
+ * Open on the plaintext's session (`routes.ts`). The computer is the RECORD the
+ * envelope authenticated as: the plaintext's bare `computer` names no record
+ * once a computer is paired per project (`<computerId>.<hash>`).
+ */
+function openRoute(msg: PushMessage, computer: PinnedComputer): OpenDecision {
   return {
     do: "open",
     route: {
-      computerId: msg.computer,
+      computerId: computer.id,
       sessionId: msg.sessionId,
       title: msg.title,
       archived: false,
@@ -119,28 +140,78 @@ function openRoute(msg: PushMessage | undefined): OpenDecision {
 }
 
 /**
- * Open the envelope in `userInfo.tp` and validate the plaintext. Undefined when
- * it does not open: a wrong key id, a sender key that is not one of the pinned
- * computers, a flipped byte (the AEAD refuses), or a payload that does not parse
- * as a `PushMessage` this build knows.
+ * The byte bounds `fitPushMessage` may have cut a plaintext's `cwd` to: the
+ * schema's, then its ladder's (`protocol/push.ts`).
  */
-export function openNotification(
+const CWD_CLIPS = [PUSH_CWD_MAX, 256, 64, 16] as const;
+
+/**
+ * Which record of the authenticated computer is the push's project. All projects
+ * of a computer share its identity key, so the seal names the computer only; the
+ * plaintext's `cwd` names the project. An exact folder, else the one folder that
+ * clips to it, else the one record whose project is not known yet. Never a guess.
+ */
+function recordForProject(
+  records: readonly PinnedComputer[],
+  cwd: string,
+): PinnedComputer | undefined {
+  const only = (found: readonly PinnedComputer[]) => (found.length === 1 ? found[0] : undefined);
+  const exact = records.find((record) => record.cwd === cwd);
+  if (exact) {
+    return exact;
+  }
+  const clipped = records.filter((record) => {
+    const own = record.cwd;
+    return own !== undefined && CWD_CLIPS.some((max) => clipPushText(own, max) === cwd);
+  });
+  return clipped.length > 0
+    ? only(clipped)
+    : only(records.filter((record) => record.cwd === undefined));
+}
+
+/** The directory's peers, each with the project folder its stored record names. */
+export function withRecordProjects(
+  peers: readonly PinnedComputer[],
+  records: readonly {
+    readonly id: string;
+    readonly computer?: { readonly project?: { readonly cwd: string } | undefined };
+  }[],
+): readonly PinnedComputer[] {
+  return peers.map((peer) => {
+    const cwd = records.find((record) => record.id === peer.id)?.computer?.project?.cwd;
+    return cwd === undefined ? peer : { ...peer, cwd };
+  });
+}
+
+/**
+ * Open the envelope in `userInfo.tp` and validate the plaintext. A failure names
+ * why (ids and kinds only, for the app log): `no-envelope` (no readable `tp`),
+ * `no-keys` (this phone holds no pinned computer or no push key), `not-opened`
+ * (a wrong key id, a sender that is not pinned, a flipped byte — the AEAD
+ * refuses), `unknown-plaintext` (not a `PushMessage` this build knows),
+ * `wrong-computer` or `unknown-project` (no ONE record for the plaintext's `cwd`).
+ */
+export function openNotificationResult(
   userInfo: unknown,
   computers: readonly PinnedComputer[],
   pushKeys: readonly PushKeyMaterial[],
-): { readonly message: PushMessage; readonly computer: PinnedComputer } | undefined {
+): OpenNotificationResult {
+  const failed = (reason: UnopenedReason): OpenNotificationResult => ({ ok: false, reason });
   if (userInfo === null || typeof userInfo !== "object") {
-    return undefined;
+    return failed("no-envelope");
   }
   const envelope = PushEnvelopeSchema.safeParse((userInfo as { tp?: unknown }).tp);
   if (!envelope.success) {
-    return undefined;
+    return failed("no-envelope");
   }
   const { k, e, c } = envelope.data;
   const enc = decodeBase64Url(e);
   const ciphertext = decodeBase64Url(c);
   if (!enc || !ciphertext) {
-    return undefined;
+    return failed("no-envelope");
+  }
+  if (computers.length === 0 || pushKeys.length === 0) {
+    return failed("no-keys");
   }
   const sealed: SealedPush = { keyId: k, enc, ciphertext };
   // Every PAIRED computer is tried by its pinned key; the key id inside the
@@ -170,17 +241,38 @@ export function openNotification(
       }
       const message = PushMessageSchema.safeParse(parsed);
       if (!message.success) {
-        return undefined; // it opened: a newer/unknown plaintext. Never half-read (F11).
+        // it opened: a newer/unknown plaintext. Never half-read (F11).
+        return failed("unknown-plaintext");
       }
       if (!isRecordOfComputer(computer.id, message.data.computer)) {
         // The envelope authenticated as this computer but CLAIMS another: a
         // pinned key is the identity, so this is a broken/hostile sender.
-        return undefined;
+        return failed("wrong-computer");
       }
-      return { message: message.data, computer };
+      const record = recordForProject(
+        computers.filter(
+          (other) =>
+            other.computerKey === computer.computerKey &&
+            isRecordOfComputer(other.id, message.data.computer),
+        ),
+        message.data.cwd,
+      );
+      return record
+        ? { ok: true, message: message.data, computer: record }
+        : failed("unknown-project");
     }
   }
-  return undefined;
+  return failed("not-opened");
+}
+
+/** `openNotificationResult` without the reason: undefined when it does not open. */
+export function openNotification(
+  userInfo: unknown,
+  computers: readonly PinnedComputer[],
+  pushKeys: readonly PushKeyMaterial[],
+): { readonly message: PushMessage; readonly computer: PinnedComputer } | undefined {
+  const result = openNotificationResult(userInfo, computers, pushKeys);
+  return result.ok ? { message: result.message, computer: result.computer } : undefined;
 }
 
 /** The option kinds a `PushMessage`'s ask offers (`kind`, not `optionId`: the daemon's own vocabulary). */
@@ -193,27 +285,28 @@ function offers(msg: PushMessage, kind: "allow_once" | "reject_once"): boolean {
  * coordinator does), so every rule above is pinned without a phone.
  */
 export function decideAction(deps: DecideDeps): ActionDecision {
-  const opened = openNotification(deps.userInfo, deps.computers, deps.pushKeys);
-  if (!opened) {
+  const opened = openNotificationResult(deps.userInfo, deps.computers, deps.pushKeys);
+  deps.onOpened?.(opened);
+  if (!opened.ok) {
     // F4/F5/F16: forged, rewritten, or never decrypted. NOTHING is sent. An Open
     // tap still opens the app (it decides nothing), on the computers list — never
     // on a session the payload only CLAIMS. Every answer action refuses.
     return deps.actionId === "tentacle.open" || deps.actionId === "default"
-      ? { do: "open", route: "computers" }
+      ? { do: "open", route: "computers", unopened: opened.reason }
       : { do: "refuse", why: "unverified" };
   }
   const { message, computer } = opened;
 
   // A plain Open (or the default tap) needs no answer: route to the session.
   if (deps.actionId === "tentacle.open" || deps.actionId === "default") {
-    return openRoute(message);
+    return openRoute(message, computer);
   }
 
   // An answer is only ever about an ASK: a turn notice or its resolution has
   // nothing to settle, so a crafted category cannot answer anything with it.
   const ask = message.ask;
   if (message.kind !== "ask" || !ask) {
-    return openRoute(message);
+    return openRoute(message, computer);
   }
 
   const age = deps.now - message.at;

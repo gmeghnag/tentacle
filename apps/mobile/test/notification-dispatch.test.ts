@@ -10,9 +10,13 @@ import { encodeBase64Url } from "@tentacle/protocol";
 import type { PushMessage } from "@tentacle/protocol";
 import { publicKeyOf, sealPush } from "@tentacle/transport/push";
 import type { AuthResult } from "../src/app-lock.ts";
+import { projectRecordId } from "../src/computer-store.ts";
 import type { AnswerDeps } from "../src/notification-answer.ts";
-import { MemoryAnswers, dispatchNotification } from "../src/notification-dispatch.ts";
-import { notificationRoute } from "../src/notification-route.ts";
+import {
+  MemoryAnswers,
+  dispatchNotification,
+  unopenedNotice,
+} from "../src/notification-dispatch.ts";
 
 const NOW = 1_800_000_000_000;
 const key = (fill: number): Uint8Array => new Uint8Array(32).fill(fill);
@@ -22,7 +26,9 @@ const phoneSk = key(9);
 const phonePk = publicKeyOf(phoneSk);
 const otherSk = key(11);
 
-const computers = [{ id: "c1", computerKey: encodeBase64Url(computerPk) }];
+/** How pairing files a record: `<computerId>.<hash>`, never the bare id. */
+const RECORD = projectRecordId("c1", "/home/me/tentacle");
+const computers = [{ id: RECORD, computerKey: encodeBase64Url(computerPk) }];
 const pushKeys = [{ privateKey: encodeBase64Url(phoneSk) }];
 
 const message = (over: Partial<PushMessage> = {}): PushMessage => ({
@@ -63,6 +69,8 @@ const envelope = (msg: PushMessage, senderSk = computerSk): Record<string, unkno
 
 function rig(over: Partial<AnswerDeps> = {}) {
   const navigated: (string | object)[] = [];
+  const unopened: unknown[] = [];
+  const logged: string[] = [];
   const refused: string[] = [];
   const answers: { requestId: string; allowed: boolean; message?: string }[] = [];
   const answerDeps: AnswerDeps = {
@@ -96,12 +104,14 @@ function rig(over: Partial<AnswerDeps> = {}) {
     answered: new MemoryAnswers(),
     now: () => NOW,
     answer: answerDeps,
-    route: (opened: { computer: { id: string }; message: PushMessage } | undefined) =>
-      notificationRoute(opened, { has: (id) => id === "c1" }),
-    navigate: (route: string | object) => navigated.push(route),
+    navigate: (route: string | object, options?: { readonly unopened: string }) => {
+      navigated.push(route);
+      unopened.push(options?.unopened);
+    },
+    log: (line: string) => logged.push(line),
     refuse: (why: string) => refused.push(why),
   };
-  return { deps, navigated, refused, answers, answerDeps };
+  return { deps, navigated, unopened, logged, refused, answers, answerDeps };
 }
 
 describe("dispatchNotification: an answer goes out only from a verified plaintext", () => {
@@ -143,7 +153,12 @@ describe("dispatchNotification: an answer goes out only from a verified plaintex
     );
     expect(outcome).toEqual({
       kind: "navigated",
-      route: { computerId: "c1", sessionId: "s1", title: "Fix the failing test", archived: false },
+      route: {
+        computerId: RECORD,
+        sessionId: "s1",
+        title: "Fix the failing test",
+        archived: false,
+      },
     });
   });
 
@@ -188,5 +203,67 @@ describe("dispatchNotification: an answer goes out only from a verified plaintex
     );
     expect(outcome.kind).toBe("navigated");
     expect(r.answers).toEqual([]);
+  });
+});
+
+describe("a notification tap lands on the session, or says why not", () => {
+  test("a project record: the route names the record the envelope opened as", async () => {
+    // Mutation: build the route from the plaintext's bare `msg.computer` → red:
+    // no record has that id.
+    const r = rig();
+    const outcome = await dispatchNotification(
+      { actionId: "default", userInfo: envelope(message()), source: "cold" },
+      r.deps,
+    );
+    expect(outcome).toMatchObject({
+      kind: "navigated",
+      route: { computerId: RECORD, sessionId: "s1" },
+    });
+    expect(r.logged).toEqual(["tap default cold", `open ok ${RECORD}`, "route session"]);
+    expect(r.refused).toEqual([]);
+    expect(r.unopened).toEqual([undefined]);
+  });
+
+  const unopenable = [
+    { name: "no envelope", reason: "no-envelope", userInfo: {}, material: true },
+    { name: "empty material", reason: "no-keys", userInfo: envelope(message()), material: false },
+    {
+      name: "a forged sender",
+      reason: "not-opened",
+      userInfo: envelope(message(), otherSk),
+      material: true,
+    },
+  ];
+  for (const c of unopenable) {
+    test(`a plain tap with ${c.name} lands on the list and says ${c.reason}`, async () => {
+      const r = rig();
+      const outcome = await dispatchNotification(
+        { actionId: "default", userInfo: c.userInfo },
+        c.material ? r.deps : { ...r.deps, computers: async () => [], pushKeys: async () => [] },
+      );
+      expect(outcome).toEqual({ kind: "navigated", route: "computers" });
+      expect(r.navigated).toEqual(["computers"]);
+      expect(r.refused).toEqual(["unverified"]);
+      expect(r.unopened).toEqual([c.reason]);
+      expect(r.logged).toEqual(["tap default warm", `open fail ${c.reason}`, "route computers"]);
+      expect(r.answers).toEqual([]);
+    });
+  }
+
+  test("an answer action on an unopenable push refuses once and navigates nowhere", async () => {
+    const r = rig();
+    const outcome = await dispatchNotification({ actionId: "tentacle.deny", userInfo: {} }, r.deps);
+    expect(outcome).toEqual({ kind: "refused", why: "unverified" });
+    expect(r.refused).toEqual(["unverified"]);
+    expect(r.navigated).toEqual([]);
+    expect(r.answers).toEqual([]);
+    expect(r.logged).toEqual(["tap tentacle.deny warm", "open fail no-envelope"]);
+  });
+
+  test("the notice's copy is one fixed sentence: the reason is never shown", () => {
+    expect(unopenedNotice("not-opened")).toEqual({
+      title: "Couldn't open this notification",
+      message: "It isn't readable on this phone. Open the session from the list.",
+    });
   });
 });

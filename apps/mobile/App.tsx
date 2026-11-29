@@ -132,7 +132,8 @@ import { createLinkStatusWatcher, followLinkUp } from "./src/link-status-watcher
 import { tapLink } from "./src/links.ts";
 import { authenticate, biometry, capability } from "./src/lock-auth.ts";
 import { LOCK_SETTING_STORE } from "./src/lock-settings-expo.ts";
-import { MemoryAnswers } from "./src/notification-dispatch.ts";
+import { type UnopenedReason, withRecordProjects } from "./src/notification-action.ts";
+import { MemoryAnswers, unopenedNotice } from "./src/notification-dispatch.ts";
 import { createRouteQueue } from "./src/notification-route-queue.ts";
 import { createDraftStore } from "./src/outbox-drafts.ts";
 import { createOutboxDriver } from "./src/outbox-driver.ts";
@@ -2978,6 +2979,12 @@ function useShellRows(): {
   return { settings, error, select };
 }
 
+/** What the notification route queue carries (a route, and why to say it failed). */
+interface NotificationLanding {
+  readonly route: unknown;
+  readonly unopened?: UnopenedReason;
+}
+
 function AppShell({ theme }: { readonly theme: AppTheme }): JSX.Element {
   const palette = theme.palette;
   const shellRows = useShellRows();
@@ -2988,9 +2995,15 @@ function AppShell({ theme }: { readonly theme: AppTheme }): JSX.Element {
   const navigationRef = useNavigationContainerRef<RootStackParams>();
   const routeQueue = useMemo(
     () =>
-      createRouteQueue<unknown>((route) => {
+      createRouteQueue<unknown>((landing) => {
+        const { route, unopened } = landing as NotificationLanding;
         if (route === "computers") {
           navigationRef.navigate("Computers");
+          if (unopened !== undefined) {
+            // A tap that could not be read says so, once, where it lands.
+            const notice = unopenedNotice(unopened);
+            Alert.alert(notice.title, notice.message);
+          }
           return;
         }
         // Back to that session's screen when it is already in the stack, never
@@ -3256,11 +3269,26 @@ function AppShell({ theme }: { readonly theme: AppTheme }): JSX.Element {
   useEffect(() => {
     replayPendingLink();
   }, [replayPendingLink]);
+  // A notification's route waits for the navigator AND for the lock's cover to be
+  // gone: the navigator stays mounted under that `fullScreen` Modal
+  // (docs/fix/mobile-push-tap-lands-on-computers.md Design 3).
+  const routeGate = useCallback(
+    () => ({
+      navigator: navigationRef.isReady(),
+      covered: lock.current?.view().cover === "lock",
+    }),
+    [navigationRef],
+  );
+  const flushRoute = useCallback(() => {
+    if (routeQueue.flush(routeGate())) {
+      APP_LOG.log("info", "notify", { line: "navigate flushed" });
+    }
+  }, [routeQueue, routeGate]);
   // `onReady`: the link replay AND the parked notification route.
   const onNavigatorReady = useCallback(() => {
     replayPendingLink();
-    routeQueue.flush(navigationRef.isReady());
-  }, [replayPendingLink, routeQueue, navigationRef]);
+    flushRoute();
+  }, [replayPendingLink, flushRoute]);
 
   // The app's unmount closes every live client: no socket, no listener left.
   useEffect(() => {
@@ -3302,7 +3330,9 @@ function AppShell({ theme }: { readonly theme: AppTheme }): JSX.Element {
           const link = await LINKS.get(computerId);
           return { client: link.client, hold: link.hold };
         },
-        computers: async () => (await material()).peers,
+        // The seal names the computer; the record's project picks the record.
+        computers: async () =>
+          withRecordProjects((await material()).peers, await KEYCHAIN_STORE.list().catch(() => [])),
         pushKeys: async () => (await material()).pushKeys,
         answered: PUSH_ANSWERS,
         authenticate,
@@ -3312,8 +3342,12 @@ function AppShell({ theme }: { readonly theme: AppTheme }): JSX.Element {
         inForeground: () => AppState.currentState === "active",
         computerName: (computerId: string) => RECORDS.get(computerId)?.name ?? "your computer",
         // Parked until the navigator is up (a tap that launched the app arrives
-        // before it mounts); `onNavigatorReady` replays it.
-        navigate: (route: unknown) => routeQueue.route(route, navigationRef.isReady()),
+        // before it mounts) and the lock's cover is gone; `onNavigatorReady` and
+        // the lock's listener replay it.
+        navigate: (route: unknown, options?: { readonly unopened: UnopenedReason }) => {
+          const outcome = routeQueue.route({ route, ...options }, routeGate());
+          APP_LOG.log("info", "notify", { line: `navigate ${outcome}` });
+        },
         refuse: (why: string) => {
           // One line, never the notification's text (decision 19 / task 14).
           APP_LOG.log("warn", "notify", { line: `refused ${why}` });
@@ -3376,7 +3410,7 @@ function AppShell({ theme }: { readonly theme: AppTheme }): JSX.Element {
       }
       started?.stop();
     };
-  }, [navigationRef, routeQueue]);
+  }, [routeQueue, routeGate]);
 
   // The lock's ONE instance, created lazily on this render (a `useRef` initial
   // value would run on every render — `createAppLock` is cheap but its state is
@@ -3395,6 +3429,26 @@ function AppShell({ theme }: { readonly theme: AppTheme }): JSX.Element {
    */
   const [sheetLocked, setSheetLocked] = useState(() => lockInstance.view().locked);
   useEffect(() => lockInstance.subscribe((view) => setSheetLocked(view.locked)), [lockInstance]);
+  // The uncover sends a parked notification route, one frame later so the lock
+  // Modal's dismissal commits first; the gate is re-read then (a re-lock keeps it).
+  useEffect(() => {
+    let frame: number | undefined;
+    const unsubscribe = lockInstance.subscribe((view) => {
+      if (view.cover !== "none" || frame !== undefined) {
+        return;
+      }
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        flushRoute();
+      });
+    });
+    return () => {
+      unsubscribe();
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame);
+      }
+    };
+  }, [lockInstance, flushRoute]);
   const lockGateDeps = {
     lock: lockInstance,
     authenticate,

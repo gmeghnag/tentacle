@@ -16,8 +16,10 @@ import {
   ACTION_MAX_SKEW_MS,
   type PinnedComputer,
   type SeenAnswers,
+  type UnopenedReason,
   decideAction,
   openNotification,
+  openNotificationResult,
 } from "../src/notification-action.ts";
 
 const NOW = 1_800_000_000_000;
@@ -414,11 +416,13 @@ describe("Open, and everything that is not an ask", () => {
     expect(decide({ userInfo: {}, actionId: "tentacle.open" })).toEqual({
       do: "open",
       route: "computers",
+      unopened: "no-envelope",
     });
     // A default tap too: the app opens, nothing is decided.
     expect(decide({ userInfo: {}, actionId: "default" })).toEqual({
       do: "open",
       route: "computers",
+      unopened: "no-envelope",
     });
   });
 
@@ -495,6 +499,55 @@ describe("openNotification (the seam itself)", () => {
         pushKeys,
       ),
     ).toBeUndefined();
+  });
+
+  test("openNotificationResult names why, one reason per early return; openNotification agrees", () => {
+    const notJson = sealPush(encoder.encode("not json"), computerSk, phonePk, (n) =>
+      new Uint8Array(n).fill(3),
+    );
+    const good = envelopeOf(message()) as { tp: Record<string, unknown> };
+    const cases: readonly {
+      readonly userInfo: unknown;
+      readonly peers?: readonly PinnedComputer[];
+      readonly keys?: typeof pushKeys;
+      readonly reason: string;
+    }[] = [
+      { userInfo: null, reason: "no-envelope" },
+      { userInfo: {}, reason: "no-envelope" },
+      { userInfo: { tp: { ...good.tp, c: "!!!" } }, reason: "no-envelope" },
+      { userInfo: good, peers: [], reason: "no-keys" },
+      { userInfo: good, keys: [], reason: "no-keys" },
+      { userInfo: envelopeOf(message(), otherComputerSk), reason: "not-opened" },
+      {
+        userInfo: {
+          tp: {
+            v: 1,
+            k: notJson.keyId,
+            e: encodeBase64Url(notJson.enc),
+            c: encodeBase64Url(notJson.ciphertext),
+          },
+        },
+        reason: "not-opened",
+      },
+      {
+        userInfo: envelopeOf({ ...message(), v: 9 } as unknown as PushMessage),
+        reason: "unknown-plaintext",
+      },
+      { userInfo: envelopeOf(message({ computer: "computer-2" })), reason: "wrong-computer" },
+    ];
+    for (const c of cases) {
+      const peers = c.peers ?? computers;
+      const keys = c.keys ?? pushKeys;
+      expect(openNotificationResult(c.userInfo, peers, keys)).toEqual({
+        ok: false,
+        reason: c.reason as UnopenedReason,
+      });
+      expect(openNotification(c.userInfo, peers, keys)).toBeUndefined();
+    }
+    expect(openNotificationResult(good, computers, pushKeys)).toMatchObject({
+      ok: true,
+      computer: { id: "computer-1" },
+    });
   });
 
   test("the key id names the computer: an envelope for another computer's kid is refused before decryption", () => {

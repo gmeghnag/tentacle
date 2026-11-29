@@ -11,6 +11,7 @@ import { isRecordOfComputer } from "./computer-store.ts";
 import { type CurrentScreen, presentFromHints } from "./foreground-presentation.ts";
 import type { PinnedComputer, PushKeyMaterial } from "./notification-action.ts";
 import { NOTIFICATION_CATEGORIES } from "./notification-categories.ts";
+import { FALLBACK_NOTICE_KIND, isOwnFallbackNotice } from "./notification-dispatch.ts";
 
 /**
  * What the app is looking at, for `shouldPresent`: the app sets this from its
@@ -76,6 +77,8 @@ export interface NotificationResponse {
   readonly userInfo: Record<string, unknown>;
   /** The text a `Reply…` action collected, when iOS provided one. */
   readonly userText?: string;
+  /** The app's own fallback notice (`isOwnFallbackNotice`). */
+  readonly ownNotice?: boolean;
 }
 
 /** Map an expo response (or a cold-start `getLastNotificationResponseAsync`). */
@@ -88,7 +91,9 @@ export function toNotificationResponse(
   const actionId = response.actionIdentifier;
   const userInfo = (response.notification.request.content.data ?? {}) as Record<string, unknown>;
   const userText = typeof response.userText === "string" ? response.userText : undefined;
+  const trigger = response.notification.request.trigger as { type?: unknown } | null | undefined;
   return {
+    ...(isOwnFallbackNotice(trigger?.type, userInfo) ? { ownNotice: true } : {}),
     // Expo reports a plain tap as `DEFAULT_ACTION_IDENTIFIER`; this app calls it
     // `default` everywhere else (`notification-action.ts`).
     actionId: actionId === Notifications.DEFAULT_ACTION_IDENTIFIER ? "default" : actionId,
@@ -187,7 +192,7 @@ export async function scheduleFallbackNotice(
       interruptionLevel: "timeSensitive" as const,
       // The route for the tap: the SESSION the fallback is about. Not an answer
       // path: opening the app and its sheet is the honest way to finish (F1).
-      data: { tn: { v: 1, kind: "fallback", sessionId: notice.sessionId } },
+      data: { tn: { v: 1, kind: FALLBACK_NOTICE_KIND, sessionId: notice.sessionId } },
     },
     trigger: {
       type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
