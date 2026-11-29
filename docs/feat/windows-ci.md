@@ -512,3 +512,22 @@ still emits all lines, exit 1); opt-in variables, secrets, permissions, triggers
 
 **Executor:** followed the plan; the claims checked here held.
 
+### Round 2
+
+*— claude-sonnet-5-5, 2026-11-29* (diff `HEAD~1`, commit `a193acd7`)
+
+**Verdict: PASS** — both findings closed, no new HIGH/MEDIUM.
+
+- **1 closed** (`scripts/windows-probe.ts:461-468`): header first, each line as
+  it settles, `start <id>` on stderr. Killed mutations: results reported after
+  the loop, no result report, no start report, start after run, header after the
+  probes, print at end (old shape), no stderr start line.
+- **2 closed** (`scripts/test/ci-workflow.test.ts`): killed mutations — `if:
+  false` on either job, the linux checkout or `Check` step, or the install step;
+  `false && …` and `… && false` in a Windows step `if`.
+- Round 1's other mutations are still killed; `bun-version: latest` and
+  `build.ts` unwired still survive (noted in round 1, not findings).
+- Three touched test files, `--rerun-each 3`: 117 pass / 0 fail (39 per run).
+  `bun run typecheck` and `bun run lint` clean. Full `bun run check` not run.
+  Mutations restored. Real Linux/Windows runners remain unverified.
+
