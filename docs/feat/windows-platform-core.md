@@ -655,3 +655,31 @@ http(s)-normalized URLs and generated temp paths, so no leading `/switch`. No `c
 (e) D2 `workspace-mount` stays deferred and fails closed. Holds.
 
 **Executor behaviour:** thorough, with a PC run and recorded mutations, and honest drift notes except finding 2.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-11-29* (fresh-context reviewer of round 1; diff `4515ba7d..HEAD`)
+
+**Verdict: APPROVE.** Both round-1 MEDIUMs are fixed and pinned. No new HIGH/MEDIUM.
+
+- **Finding 1 (pin bypass) — FIXED.** `scripts/test/posix-only.test.ts` now
+  pins the tests that are actually skipped, per file. It counts the call sites
+  of each alias, and an alias that escapes as a value is flagged. It also pins
+  `expectPosixMode` sites and every win32 conditional (`skipIf`/`.if`/`if`/flag),
+  with the two existing inverse guards listed by name. Mutations, applied
+  together then reverted: an extra `onSh("MUTANT")` in `install.test.ts` → `bin`
+  pin red; `test.if(process.platform !== "win32")` → gates test red; a second
+  `expectPosixMode` in `tool-output-round2.test.ts` → mode-assert pin red.
+- **Finding 2 (realpath) — FIXED.** `projectRealpath` (`session-store.ts:186`)
+  returns `.native` on win32 and is unchanged on POSIX. The test pins function
+  identity. Mutation `realpathSync.native` → `realpathSync` → red. U1 is now
+  recorded from the PC, and it shows the finding was real: the JS
+  `realpathSync('C:/PROGRA~1')` stays `C:\PROGRA~1`, while `.native` gives
+  `C:\Program Files`.
+- **Regressions:** the 5 affected files give 59 pass / 0 fail. `bun run lint` is clean
+  (2871 files). `bun run typecheck` is clean. After reverting the mutations,
+  `git status` is clean.
+- **Accepted:** `install.test.ts` skipping 15 tests against "3 + unseen" baseline fails.
+  The script under test is POSIX by design (D7 `bin`, Windows twin W11), so every
+  test that runs it fails on Windows. Nit, not blocking: the gate regex's
+  `[^()]*` misses a condition with nested parentheses (`if (isWin(p))`).
