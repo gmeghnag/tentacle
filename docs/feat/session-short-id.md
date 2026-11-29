@@ -203,6 +203,36 @@ connect --resume: {…,"prefix":"825b145b","attached":"825b145b-295d-46ea-9c15-7
 
 ## Review
 
+*— claude-opus-5-5, 2026-11-29* (fresh context; different model family from the executor, deepseek)
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM, cheap fix).
+
+**Findings**
+1. **MEDIUM — `packages/cli/src/session-projects.ts:77-91` (`findRefInOtherProjects`) summarizes EVERY session of EVERY other project before matching.** `sessionRows` → `LogSessionStore.summarize` reads each whole log (`session-log-store.ts:1306`). The plan said `matchElsewhere` works over the other dirs' *ids*. What goes wrong: a hex typo `tentacle --resume abcd` that matches nothing in this folder reads every log on the laptop (all projects, any size) just to fail with "no session matches". The time grows with the user's whole history. Fix: match over `ids()` first, then call `sessionRows` only for the hits (the same shape `expandRefInStores` already uses).
+
+**Gate.** `bun run typecheck` clean; `bun run lint` clean (2879 files); the 16 touched test files: 452 pass, 0 fail. I did not run the full parallel `bun run check`.
+
+**Mutation (all reverted, `git status` clean afterwards).** Three changes:
+- min-ref check `< 4` → `< 1`: 2 tests fail.
+- `listAllSessions` stops after page 1: 2 tests fail.
+- attach expansion disabled (`main.ts:2120`): 2 `main` tests fail.
+
+Each new test fails on the property it is meant to pin.
+
+**Attacks tried**
+- A prefix reaching a store or a daemon. Resume, connect, logs (local and `--connect`) and attach all expand before load/open/planAttach. Holds.
+- D4 give-back (`flags.ts:438`) and full-UUID passthrough. Hold.
+- `/sessions <ref>` refusals. Busy, switching and current are re-read live after `all()`, then `sessionsChoose` applies Enter's rules. Holds.
+- Hostile title/cwd. Sanitized through `untrustedText` and `oneLine` before the ambiguity text. Holds.
+- Paging loop guard: an empty page with a cursor stops the loop. Holds.
+- §7 trust: resolution reads only the laptop store or the `serve` daemon's own list, and `attach` never asks the pod. Holds.
+
+**Low (not blocking)**
+- `connect` with a non-hex, non-full id now needs `session/list`. If the list call fails, it errors instead of letting the daemon answer (a D2 nuance; pre-public, so acceptable).
+- Attach expands against a stale record's `sessionId` without checking that its `created` matches (`main.ts:2120`). In a reused-name corner case, the plain path could then say "starting fresh".
+
+**Executor.** Followed the plan closely. Tests are real and non-vacuous. The one drift from the plan is finding 1.
+
 ## Appendix — history
 
 ### Red probe (`.tentacle/tmp/session-short-id/red.test.ts`, gitignored)
