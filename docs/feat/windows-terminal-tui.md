@@ -93,6 +93,10 @@ decided by its result.
 
 *— claude-opus-5-5, 2026-11-29*
 
+> Amended by Execution → Fix round 1 (claude-sonnet-5-5): the CB capture (A2), the
+> row VT console-mode restore (A3) and how to read B1/B6 (item 4) supersede the
+> text below.
+
 ### Load-bearing assumption
 
 **Bun's `process.stdin.setRawMode(true)` on a Windows console delivers VT input
@@ -337,6 +341,93 @@ branch's code. The Windows run uses the copy inside `tentacle-w2`, which does.
 
 Mutations: none (no code or tests written). Tests, lint, gate: not run. No
 changelog fragment: the plan ships one only if VT or CB ships.
+
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-11-29*
+
+No production code, repo test, schema or changelog fragment changed: no VT or CB
+trigger has fired.
+
+| Finding | Status |
+|---|---|
+| 1 HIGH, no Windows evidence | **BLOCKED, not fixed** |
+| 2 MEDIUM, CB cannot be triggered | **PARTIAL**: procedure amended (A2); no capture |
+| 3 MEDIUM, QuickEdit left off | **PARTIAL**: row VT amended (A3); no code or test; unverified |
+| 4 MEDIUM, B1/B6 probe artefact | **PARTIAL**: driver fixed and tested on the Mac; not run through ConPTY |
+
+**1.** The read-only `ssh … giuli@192.168.1.2 'cd tentacle-w2; git status
+--short; …'` returned `This command requires approval`. No retry and no other
+route. The resume commands above still apply. It needs a shell or session
+allowed to `ssh` and `scp`, then the owner checklist. **W10 is not done.**
+
+**A2 (replaces the CB trigger capture in checklist step 6).** In Windows
+Terminal, run `bun .tentacle\tmp\windows-terminal-tui\stdin-hex.ts`. Press
+Backspace once, then Ctrl+Backspace once, then wait for `END timeout` (40 s).
+Typing `QQ` should not end it: the script looks for both letters in one chunk.
+Replies to its startup query appear first; use the two `RX` lines that follow the
+key presses. CB fires only if the two differ. If row VT ships, capture **after**
+it, and have `stdin-hex.ts` call `applyVtInput()` (from
+`../../../packages/tui/src/win-console-ffi.ts`) right after `setRawMode(true)`.
+The script sets raw mode itself, so otherwise it captures pre-VT bytes. The CB
+byte must differ from the post-VT plain Backspace byte.
+
+**A3 (added to row VT; applies only if VT fires).**
+- Read the console mode **before** the first real `setRawMode(true)`, and save it
+  once. A later enable must not overwrite it.
+- On `setRawMode(false)`, call the real one, **then** write back the saved mode
+  with `EXTENDED_FLAGS 0x0080` added, so the saved QuickEdit bit is applied.
+- `restoreTerminalOnExit` calls `setRawMode(false)` only when `probeWasLate`
+  (`packages/tui/src/terminal.ts`). It needs a separate console-mode restore that
+  runs regardless of `fullscreen` and `probeWasLate`. It must be idempotent, and
+  a no-op if nothing was saved.
+- Red-first tests: save before enable; two enables keep the first value; restore
+  after the real disable; exit restore with both state flags false; non-win32
+  and failed read write nothing.
+- `session-picker-run.tsx` (the second Ink mount) takes the same wrapper.
+- Owner check: after `/quit`, drag-select still works in that console, if it
+  worked before the start.
+
+**4.** The changes are in the gitignored scratch dir. New `modes.ts` reports each
+of `1049,1000,1002,1006,2004`, in any grouping or order. A missing mode is
+`UNPROVEN`, not FAIL, and does **not** fire the STOP row by itself. Confirm it
+in the app: checklist step 5 (wheel) for B1, step 10 (clean prompt, no mouse
+garbage) for B6. Those steps do not observe every mode: step 9 covers paste, and
+the shell screen returning covers `1049`. This does not excuse other STOP
+triggers.
+
+```ts
+export function modeReport(capture: string, op: "h" | "l", from = 0): ModeReport {
+  const seen = new Set<string>();
+  for (const m of capture.slice(from).matchAll(/\x1b\[\?([0-9;]+)([hl])/g)) {
+    if (m[2] === op) for (const mode of (m[1] ?? "").split(";")) seen.add(mode);
+  }
+  const missing = ENTER_MODES.filter((mode) => !seen.has(mode));
+  const exact = capture.slice(from).includes(op === "h" ? ENTER : LEAVE);
+  return { status: missing.length === 0 ? "PASS" : "UNPROVEN",
+    detail: `exact blob ${exact ? "yes" : "no"}; missing ${missing.join(",") || "none"}` };
+}
+```
+
+In `driver.ts`, B1 waits for the first `mock-model` frame (no longer for the exact
+blob), then calls `modeReport(text(), "h")`. B6 calls
+`modeReport(text(), "l", quitAt)`, with `quitAt` taken before `/quit` is sent.
+
+`modes-check.ts` has 8 cases on synthetic captures: exact ENTER and LEAVE; a
+split, grouped ENTER; consumed mouse modes, and their names; LEAVE only before
+`/quit`; grouped LEAVE after it; `h` not counted as `l`.
+
+- Red, with `modeReport` as the old exact-blob rule: `3 failed` (re-serialised
+  ENTER; names the missing; LEAVE only before /quit, which got PASS).
+- Green: `ALL OK`.
+- Mutation, ignore `from`: `FAIL LEAVE only before /quit` (1 failed).
+- Mutation, no `;` split: `FAIL re-serialised ENTER`, `FAIL LEAVE after /quit`.
+- Mutation, ignore h/l: `FAIL h does not count as l`. All reverted: `ALL OK`.
+- `bun driver.ts B mac`: B1–B8 PASS; B1 and B6 `exact blob yes; missing none`;
+  B5 1757 bytes. It runs main-checkout code (see the note above).
+
+Gate: not run here; the orchestrator's script runs it. No repo test or code file
+changed, so there was no test or Biome target.
 
 ## Review
 
