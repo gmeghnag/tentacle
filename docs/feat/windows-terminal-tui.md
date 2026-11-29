@@ -340,7 +340,67 @@ changelog fragment: the plan ships one only if VT or CB ships.
 
 ## Review
 
-*(reviewer)*
+*— claude-opus-5-5, 2026-11-29*
+
+**Verdict: REQUEST-CHANGES.** The diff is this doc only. S0 never ran, so the
+load-bearing assumption is unproven and no decision row is selected. Execution
+reports this honestly. W10 is not done.
+
+1. **HIGH — no Windows evidence** (Execution, S0). Merging would deliver no
+   probe result and no checklist. Native Windows could have dead wheel, click or
+   paste. Run S0 and the checklist.
+2. **MEDIUM — row CB cannot be triggered** (Design table; checklist step 6;
+   `input-actions.ts:121-138`). The trigger needs the Ctrl+Backspace *byte*, but
+   the checklist runs only the TUI, which shows no bytes. `\x08` and a plain
+   `\x7f` both delete one char. Capture both keys with `stdin-hex.ts` in WT.
+   Also take that capture **after** any VT fix. From Windows console behaviour
+   (not verified here), VT input mode can swap the two Backspace bytes. A byte
+   picked before VT could then make plain Backspace delete a word.
+3. **MEDIUM (plausible, unverified) — row VT can leave QuickEdit off** (Design,
+   `rawVtInputMode`; Failure modes, "Ink toggles raw twice"). It sets
+   `EXTENDED_FLAGS` and clears `QUICK_EDIT`. Per Win32 `SetConsoleMode`, a later
+   restore without `EXTENDED_FLAGS` does not turn QuickEdit back on. So after
+   `/quit`, mouse selection in that console could stay disabled. The plan saves
+   no original mode and tests no restore. Save and restore it, including on the
+   `restoreTerminalOnExit` path.
+4. **MEDIUM (plausible, unverified) — B1/B6 may fail on a healthy app**
+   (`driver.ts`; STOP row). ConPTY may consume or re-serialise mode sequences, so
+   the ssh side need not receive the exact `ENTER_FULLSCREEN` or
+   `LEAVE_FULLSCREEN` bytes. The Mac pty cannot show this. If it happens, STOP is
+   a probe artefact, not an app bug. Check the sequences one by one, or capture
+   app-side.
+
+**Premises:**
+
+| Premise | Result |
+|---|---|
+| Context repro, `driver.ts A mac` / `B mac` | A0, A2, A3 (17/17) and B1–B8 PASS; B5 1757 B. A1 also PASS. Runs main-checkout code (`tui-harness.ts` path) |
+| Ink `App.js` raw mode and `read()` | TRUE |
+| `parse-keypress.js:158-166`; `input-actions.ts:77-85,121-138` | TRUE |
+| `run.tsx:152,224,235`; `terminal.ts:20-22,51-65` | TRUE |
+| `terminal-background-probe.ts:212,299,327-354` | TRUE |
+| `process-group.ts` uses `bun:ffi`; eval L527 `kernel32` PASS | TRUE |
+| `terminal-background.ts:41,146` (200 ms, `dumb`) | TRUE |
+| "Both raw-mode call sites" | Incomplete: `session-picker-run.tsx:37-48` is a second Ink mount. Include it if VT ships (below MEDIUM) |
+| The reader rewrites the mode on each `setRawMode` | NOT VERIFIED |
+
+Not checked: anything on Windows, the other eval line citations, and whether the
+scratch scripts match the Appendix byte for byte.
+
+**Checks:** `bun run lint` clean (2882 files); `bun run typecheck` passed. No
+test file is touched, so no tests ran. The full `bun run check` was not run.
+Mutations: none possible (no code or tests).
+
+**Attacks tried:** other raw-mode sites (picker, above); §7 raw terminal writes,
+broker, protocol and persistence (no code change, nothing affected); VT restore
+(3); the CB trigger (2); probe validity through ConPTY (4); Mac repro (holds). I
+did not try ssh.
+
+**Side effect:** my repro overwrote the planner's `capture-{A,B}-mac.bin` and
+`marks-{A,B}-mac.txt` in the gitignored scratch dir.
+
+**Executor:** stopped at the denied approval, changed no code and claimed no
+result.
 
 ## Appendix — probe scripts (`.tentacle/tmp/windows-terminal-tui/`, gitignored)
 
