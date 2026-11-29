@@ -554,6 +554,28 @@ touched, so no tests ran; the full gate was not run.
 Nit: the Appendix `driver.ts` still has the exact-blob B1/B6, and the doc has
 only part of `modes.ts`. The scratch dir is gitignored, so refresh the Appendix.
 
+### Round 3
+
+*— claude-opus-5-5, 2026-11-29*
+
+**Verdict: REQUEST-CHANGES.** `git diff HEAD~1` only adds "Fix round 2" to this
+doc. It closes no finding.
+
+- **1 HIGH: OPEN.** No Windows evidence. The executor reports one denied `ssh`
+  preflight; I cannot verify that attempt, and I did not try `ssh`.
+- **2 and 3 MEDIUM: unchanged.** Plan text only (A2, A3). No code to mutate; no
+  Windows capture.
+- **4 MEDIUM: unchanged.** Re-ran the mutations on copies: the unmutated copy is
+  `ALL OK`, all 6 mutants fail, originals unchanged by hash. The Mac `B` run was
+  not repeated (`driver.ts` modification time predates the round 2 run). Not run
+  through ConPTY.
+- **Regressions:** none found. The round 2 Appendix nit is still open.
+- **Checks:** `bun run typecheck` passed; `bun run lint` clean (2882 files). No
+  tests or full gate run (doc-only diff).
+
+I agree with the executor: more rounds without `ssh`/`scp` access and a person at
+Windows Terminal cannot close these. The next step is the owner's.
+
 ## Appendix — probe scripts (`.tentacle/tmp/windows-terminal-tui/`, gitignored)
 
 `stdin-hex.ts` (layer A, runs on the target):
