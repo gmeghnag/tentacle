@@ -434,3 +434,33 @@ once (holds). Not verified: whether one frame is enough on device for the Modal
 to dismiss. The premise table and Context repro on `main` were not re-run.
 **Executor:** Execution's mutation claims matched where re-run in kind; the
 plan's single-record assumption was checked only with one-record fixtures.
+
+### Round 2
+
+*— claude-sonnet-5-5, 2026-11-29* (same model as the executor, fresh context at round 1)
+
+**REQUEST-CHANGES** (one test gap; no behaviour defect found in `git diff HEAD~1`).
+
+1. **MEDIUM — the join that makes the HIGH fix work is untested**
+   (`notification-action.ts`, `withRecordProjects`).
+   `test/notification-records.test.ts:14` imports it and never calls it. Fix
+   round 1's «The `withRecordProjects` test covers new API» is false.
+   Mutation `return peer;`: 71 pass, 0 fail. In production no peer would then
+   have a `cwd`, so with two projects paired every tap and answer would end in
+   `unknown-project`. The `App.tsx` pin checks only the call's source text. A
+   test is needed that feeds directory peers plus `ComputerEntry` records
+   (paired and broken) into it, then opens B's push.
+
+**Round 1 findings:** 1 holds (first-record mutation 6 fail; guessing
+`records[0]` 3 fail; no clip ladder 1 fail). 2 holds (`ownNotice` ignored,
+trigger check dropped, adapter mapping dropped: 1 fail each; expo's Swift
+serializer emits `timeInterval` / `push`). 3 holds (cold source 1 fail, wiring
+options 2, App options 1; bare peers in `App.tsx` 1).
+**Regressions checked:** push `cwd` and pairing `project.cwd` are both
+`config.cwd` (`serve.ts:378`, `:773`); the clip sizes seen match the ladder
+(256, 64). `openInApp` has no caller. The old scratch repro still fails, as
+expected: its two peers carry no `cwd`.
+**Gate:** notification and foreground tests 111 pass, 0 fail; typecheck and lint
+clean. `bun run test`: 21980 pass, 5 skip, 1 fail, in
+`packages/mcp/test/connect.test.ts` (outside this diff; 8/8 pass alone).
+All mutations were reverted. Device behaviour is not verified.
