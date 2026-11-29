@@ -303,6 +303,9 @@ at all (fact 9), so:
    when found (Git for Windows; keeps POSIX commands and hook scripts), else
    `pwsh`, else `powershell.exe`; the tool description names the actual shell;
    a config override `shell.program`.
+   **Owner decision (2026-11-29): Git Bash, as recommended** — Git Bash when found, else `pwsh`, else
+   `powershell.exe`; the shell tool's description names the actual shell; config override `shell.program`.
+   ONE `shell` tool (no separate PowerShell tool). Applies to W3.
 3. **Config dir on Windows.** Recommend keeping `%USERPROFILE%\.config\tentacle`
    (what `config/src/load.ts:570` already does; one doc for all OSes) over
    `%APPDATA%\tentacle`.
