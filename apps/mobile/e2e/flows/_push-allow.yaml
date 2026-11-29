@@ -1,0 +1,13 @@
+appId: so.tentacle.app
+---
+# The once-per-install push explainer (docs/fix/mobile-e2e-push-permission-regression.md):
+# Maestro does NOT pre-grant iOS notifications, it answers the SpringBoard sheet.
+# The explainer is an in-app alert, so a flow answers it as a person does; the
+# OS sheet that follows is Maestro's ("all: allow" / "notifications: allow").
+- extendedWaitUntil:
+    visible: "Get notified when a computer needs you"
+    timeout: 30000
+- tapOn: "Continue"
+- extendedWaitUntil:
+    notVisible: "Get notified when a computer needs you"
+    timeout: 10000

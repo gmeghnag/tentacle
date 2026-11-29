@@ -1,0 +1,1 @@
+- **Mobile e2e flows answer the notification explainer.** Flows that pair from a clean install now tap "Continue" on the app's once-per-install explainer, which had been covering the screen. This changes the test harness only; the app behaves as before.

@@ -6,8 +6,9 @@ appId: so.tentacle.app
 # asserted: Maestro cannot reliably answer a SpringBoard prompt.
 #
 # The steps are `_pair`'s, spelled out: the launch must leave notifications
-# `unset` (every other flow runs with them allowed), and the explainer covers the
-# app as soon as the paired computer's link comes up.
+# `unset`, and the explainer covers the app as soon as the paired computer's link
+# comes up. This flow answers «Not now»; the other clean-install pairing flows
+# answer «Continue» (`_push-allow`), and Maestro allows the OS sheet.
 - runScript:
     file: "pair-start.js"
 - clearKeychain

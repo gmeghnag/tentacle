@@ -197,7 +197,53 @@ No app source, protocol or persistence change.
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-sonnet-5-5, 2026-11-29*
+
+**Status: PARTIAL.** The edit and unit test are done. **No simulator run was
+made (neither red nor green), so the e2e fix is not yet verified.**
+`scripts/e2e-gate.sh 0B43D716-9670-421A-BE51-9162004F2963 --only 06-session-open`
+was refused by the permission system ("requires approval"), as it was for the
+planner. It was not retried or invoked another way.
+
+**Load-bearing check (partly re-run; nothing contradicted it).**
+- Re-checked: the cited `step-029` screenshot (run 1795956095307) shows the
+  explainer over Computers. `shouldAskNotificationPermission` requires
+  `permission === "undetermined"` (`push-registration.ts:248-255`).
+- Not re-checked: the `xctest_runner` SpringBoard lines. A search for the log was
+  blocked as outside the allowed directories. So "Maestro answers only the
+  SpringBoard sheet" still rests on the planner's citation. The e2e green run is
+  what would confirm it.
+
+**As built.** New unit test, then new `_push-allow.yaml` (as in Design 1), one
+`runFlow` step each in `_pair`, `18`, `20`, `22-relay-only` and `24-ui-shots`,
+and the flow 49 comment. No app source changed.
+
+**Unit red (flows unedited):** 1 pass, 2 fail. (1) listed `18-camera-denied`,
+`20-camera-close`, `22-relay-only`, `24-ui-shots` and `_pair`. (3) got `""` for
+the missing subflow. (2) passed, as expected. **Green:** 3 pass, 0 fail.
+
+**Mutations (each reverted):**
+- Step removed from `_pair.yaml`: 2 pass, 1 fail; (1) listed `+ "_pair.yaml"`.
+- `_push-allow` tap changed to `"Allow"`: 2 pass, 1 fail;
+  `Expected to contain: "- tapOn: \"Continue\""`. This changes the YAML side
+  only; the app constant was not edited.
+
+**Kept green:** the new test plus the seven named suites: 134 pass, 0 fail. This
+needed `bun install --frozen-lockfile` in the worktree first (`@tentacle/agent`
+and `@noble/hashes` did not resolve). `biome check` on the new test is clean.
+The full gate was left to the orchestrator.
+
+**Drift.**
+- The unit test ignores YAML comment lines. It also pins the `notVisible` wait,
+  rejects `optional:`/`when:` in the subflow, and checks that the scan finds
+  `_pair`.
+- Added `changelog.d/mobile-e2e-push-permission-regression.fixed.md` because the
+  executor instructions require it. This conflicts with "Changelog: none" above
+  and with AGENTS §10 (test-only work). Delete it if the plan should win.
+
+**Still to run:** the e2e steps under Tests. A red run now needs the pre-change
+flows (base `7b643245`). Then run the listed `--only` flows and one full gate,
+and paste the summary tables here.
 
 ## Review
 
