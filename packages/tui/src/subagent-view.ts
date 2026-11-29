@@ -96,7 +96,7 @@ export function subAgentView(sub: SubAgentProgress, opts: SubAgentViewOptions = 
     done: sub.done
       ? {
           ...(sub.stopReason !== undefined ? { stopReason: sub.stopReason } : {}),
-          ...closingRow(sub.stopReason, sub.movedTo),
+          ...closingRow(sub.stopReason),
           ...(sub.stopReason === "background" && sub.movedTo !== undefined
             ? { movedTo: sub.movedTo }
             : {}),
@@ -137,17 +137,13 @@ const OUTCOME_NOTES: Readonly<Record<string, string>> = {
  */
 const BACKGROUND = "background";
 /** The closing row a stop reason earns: one for anything but a clean `end_turn`. */
-function closingRow(
-  stopReason: string | undefined,
-  movedTo?: string,
-): { closing?: string; movedTo?: string } {
+function closingRow(stopReason: string | undefined): { closing?: string } {
   if (stopReason === undefined || stopReason === "end_turn") {
     return {};
   }
   // A move is the work going ON, not a failure: a subtle row, never `✗`.
   if (stopReason === BACKGROUND) {
-    const where = movedTo !== undefined ? ` as ${movedTo}` : "";
-    return { closing: `→ background${where} · its report will arrive later` };
+    return { closing: "→ background · its report will arrive later" };
   }
   return { closing: `✗ ${CLOSING_LABELS[stopReason] ?? stopReason}` };
 }

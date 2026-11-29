@@ -298,7 +298,7 @@ describe("display state reducer", () => {
       toolUses: 4,
     });
     expect(done.text).toBe(
-      "sa-1 finished · 4 tool uses · map repo — the agent gets its report at its next step",
+      "sub-agent · map repo · finished · 4 tool uses — the agent gets its report at its next step",
     );
     expect(done.jobId).toBe("sa-1");
     const stopped = backgroundExitNotice("sa-2", "x", "killed", null, {
@@ -306,7 +306,7 @@ describe("display state reducer", () => {
       toolUses: 1,
     });
     expect(stopped.text).toBe(
-      "sa-2 ended (cancelled) · 1 tool uses · x — the agent gets its report at its next step",
+      "sub-agent · x · ended (cancelled) · 1 tool uses — the agent gets its report at its next step",
     );
     // A child that THREW: `failed`, and the notice no longer claims a report was
     // sent — it says what the agent actually gets (owner Q2, root cause D).
@@ -315,10 +315,10 @@ describe("display state reducer", () => {
       toolUses: 77,
     });
     expect(failed.text).toBe(
-      "sa-3 failed · 77 tool uses · trace smem — the agent gets its error and partial output at its next step",
+      "sub-agent · trace smem · failed · 77 tool uses — the agent gets its error and partial output at its next step",
     );
     expect(backgroundExitNotice("bg-1", "ls", "exited", 0).text).toBe(
-      "background job bg-1 exited (exit=0): ls",
+      "background job · ls · exited (code 0)",
     );
     // Through the event path too (the agent's own `background_exit`).
     const s = applyEvent(
@@ -333,7 +333,7 @@ describe("display state reducer", () => {
       },
       1000,
     );
-    expect((s.items.at(-1) as NoticeItem).text).toContain("sa-1 finished");
+    expect((s.items.at(-1) as NoticeItem).text).toContain("sub-agent · map repo · finished");
   });
 
   test("background_exit appends one notice and does not duplicate by jobId", () => {
@@ -345,7 +345,7 @@ describe("display state reducer", () => {
     const notice = s.items.at(-1) as NoticeItem;
     expect(notice.kind).toBe("notice");
     expect(notice.jobId).toBe("bg-1");
-    expect(notice.text).toContain("exited (exit=0)");
+    expect(notice.text).toContain("exited (code 0)");
 
     // …then the agent's event for the same job is deduped (no second notice).
     s = applyEvent(

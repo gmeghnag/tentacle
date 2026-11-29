@@ -70,6 +70,7 @@ import { hopShownCwd, hopStatusRow } from "./hop-status.ts";
 import { HOP_WAKE_TEXT } from "./hop-wake.ts";
 import { startIdleWarm } from "./idle-warm.ts";
 import { JOB_TAIL_SHOWN, exitOutcome, jobOutputEntry, refreshDue } from "./job-drawer.ts";
+import { emptyLedger, foldExit, foldReports, projectJobItems } from "./job-items.ts";
 import { type KeyHost, executeEffects } from "./keys/execute.ts";
 import { PURE_LAYERS } from "./keys/layers.ts";
 import { resolveLineEffects } from "./keys/line-layer.ts";
@@ -695,6 +696,8 @@ export function App({
   if (sessionRef.current === null) {
     sessionRef.current = makeSession();
   }
+  // What the wire said about each background job: what names its rows.
+  const jobLedgerRef = useRef(emptyLedger(sessionRef.current));
   const { label: shownModel, contextWindow } = viewModel(
     { label: startLabel, contextWindow: startWindow },
     switched,
@@ -832,9 +835,11 @@ export function App({
       // The pill celebrates it for ~5 s (status-view.ts owns the window), then
       // shows the new counts; the LAST one to end leaves no pill at all.
       dockFinishedRef.current = { id: job.id, at: Date.now() };
+      const exit = foldExit(jobLedgerRef.current, sessionRef.current, job);
+      jobLedgerRef.current = exit.state;
       stateRef.current = appendBackgroundExit(
         stateRef.current,
-        backgroundExitNotice(job.id, job.command, job.status, job.exitCode, job.agent),
+        backgroundExitNotice(job.id, exit.label, job.status, job.exitCode, job.agent),
       );
       setScrollOffset(0);
       flushNow();
@@ -1120,8 +1125,17 @@ export function App({
   // row `total` for scroll maths and materialise just the visible window. The
   // whole transcript is assembled on demand (sliceLaid 0..total) only where a
   // full buffer is genuinely needed — a text selection on mouse-release.
-  const blink = blinkState(st.items, st.running);
-  const layout = layoutTranscript(st.items, {
+  // What is DRAWN: job reads named by intent and folded (job-rows-s2 D2). A
+  // render-time projection — `st.items` stays one item per call.
+  jobLedgerRef.current = foldReports(
+    jobLedgerRef.current,
+    sessionRef.current,
+    jobRowsRef.current,
+    subagentsRef.current,
+  );
+  const shownItems = projectJobItems(st.items, jobLedgerRef.current.ledger);
+  const blink = blinkState(shownItems, st.running);
+  const layout = layoutTranscript(shownItems, {
     expandAll,
     width: columns,
     spillInPod: shownInPod,
@@ -2516,7 +2530,7 @@ export function App({
       viewport,
       visibleCount: visible.length,
       expandAll,
-      // The items the laid frame was built from (`layoutTranscript(st.items)`).
+      // By call id: the laid frame's items are `st.items` projected (same ids).
       artifactOf: (id) => artifactOfCall(st.items, id),
     });
     if (mouseStep === "consumed") {

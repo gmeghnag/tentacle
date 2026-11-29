@@ -412,9 +412,100 @@ mutation noted per test.
 
 Gate: `bun run check` (typecheck, lint, test) green vs the baseline (AGENTS §6).
 
+### Plan corrections found in execution
+
+*— claude-sonnet-5-5, 2026-11-29*
+
+1. **D6/D7: a live status answer does not start with the facts line.** It opens
+   with `N background sub-agents (of M allowed)` (`agent-status.ts:113-116`), so
+   the child's line is found at ANY line start (state and head strip). The
+   contract test caught it; the Context's repro transcript omits that header.
+2. **D7 `failed`:** `formatEndedAgent` always writes `ended (<reason>)`
+   (`agent-status.ts:158`); `failed` is only in the `recently ended:` listing.
+   Core maps `ended (error)` → `failed`, as the exit notice does.
+3. **Precondition "each exit's `BackgroundJob.description`" is FALSE in the
+   shipped TUI.** `cli/src/local-runtime.ts:272-279` rebuilds the job from the
+   notice, dropping `description`/`callId` and stamping `startedAt: Date.now()`.
+   `cli` is outside the approved files, so it is unchanged. Instead
+   (`job-items.ts` `foldExit`) the notice is labelled from the ledger entry (the
+   `onJobs` description survives an exit without one) and an exit's `startedAt`
+   is never folded.
+4. **D6 vs Tests:** Tests want `[exited (code 0)]` expanded, so the head strip
+   also applies D7's wording; it is not only the id removal. An ended child's
+   leading `<id> ` is stripped too.
+5. **The Context's "after" frame** shows `Status · Map the auth flow` for a
+   transcript with no `agent_task` and no ledger. D3 gives a bare `Status` there;
+   the label needs the launch row or the live `onSubagents` row.
+
 ## Execution
 
-*— (executor), (date)*
+*— claude-sonnet-5-5, 2026-11-29*
+
+**Load-bearing check:** holds. `layoutTranscript` walks only its argument; the
+hit-test uses `LaidItem.id`; selection reads `snapshot.laid`; `artifactOf` looks
+up by id; the indexed `items[..]` uses are in the fold/resume, not on laid rows.
+
+**Repro** (before, branch = plan commit): same frame as the Context's. The same
+script after (it still passes the command as the exit label, and has no source
+for `sa-1`'s intent, so its filter drops the bare `● Status` row):
+
+```
+● Status 8-K TTWO e MRVL
+⎿ $ ./edgar.sh 8-K TTWO --since 2026-09-01
+● Read output · Status 8-K TTWO e MRVL ×2 · exited (code 0)
+◇ background job · ./edgar.sh 8-K TTWO --since 2026-09-01 · exited (code 0)
+```
+
+**As built, in order:** `displayLine` exported (`shell-intent.ts`) →
+`core/src/job-reads.ts` (+ index export) → `state.ts` (`ToolItem.job`, exit
+notice takes a label), `subagent-view.ts` (moved row), new `tui/src/job-items.ts`
+(projection + the ledger rules, kept out of `App.tsx`), `render-lines.ts`
+(`jobReadLines`, control subtitle/collapsed body), `App.tsx` (ledger +
+projection). Warm paths keep `st.items` (the plan's accepted miss). No
+protocol/daemon/client/cli/mobile file; no schema change.
+
+**Drift** (besides the corrections above): `stripReadHead` takes the verb, so a
+job's own output is never searched; `JobReadBody` carries its source index (the
+adapter's identity check; no `JSON` of the bodies per frame). The fold-path
+`background_exit` event has no `description` (`agent.ts:564-572`), so a notice
+it creates first is labelled by the command (the live feed normally wins).
+
+**Red/green:** the 20 core tests then written failed on assertions against a stub.
+The TUI red is mutation M3 (projection removed). Old text pins updated in
+`state.test.ts`, `subagent-view.test.ts`, `render-lines.test.ts`,
+`auto-wake.test.tsx`.
+
+**Mutations** (each reverted):
+
+| # | mutation | red |
+|---|---|---|
+| M1 | fold key ignores the target id | 3: `A, B, A are three rows`; `'all' is its own target`; `duplicate intents` |
+| M2 | `builtins.ts` launch literal → `started a background job` | contract `a background shell launch` |
+| M3 | App draws `st.items` (no projection) | 5 App tests (repro, Ctrl+O, two rows, live duplicates, kill row) |
+| M4 | `foldExit` labels from the exit alone | `an exit with no description takes the report's intent` |
+| M5 | adapter drops its identity cache hit | `an unchanged row stays the same object` |
+
+**Checks:** the 8 covering files 274 pass / 0 fail. Also run once: shell-row,
+shell-panel, tools-panel, connect-functest, app, key-precedence, sub-agent panel,
+resume, tool-hit, idle-warm and two CLI App tests (their only failures were the 2
+old `auto-wake` pins, fixed). `transcript-parity` is green UNCHANGED (10/10); this
+worktree has no `apps/mobile/node_modules`, so it ran with a temporary
+`@tentacle` → `packages` link, since removed. `biome check packages/core
+packages/tools packages/tui` clean. A `tsc` scoped to the touched files reports
+nothing in them (two errors in untouched files come from the narrowed include).
+Full `bun run check`: not run by the executor (the orchestrator's script).
+
+**Left over (for the orchestrator, with s2b/D11):**
+- A background `agent_task` LAUNCH row still prints `started in background as
+  sa-N: …` (or `moved to background as sa-N: …` where no sub-agent tree is
+  drawn, e.g. resume). D8 does not list it.
+- Expanded only: a kill/message result, an ended/not-found status answer's prose
+  and a `recently ended:` line still name ids. A collapsed control row also hides
+  a hook line or a denial reply until expanded.
+- `cli/local-runtime.ts` should pass `description`/`callId` through (correction
+  3). Until then, an exit of a job never seen in a live report is labelled by its
+  command.
+- Not verified in a real terminal against a live daemon.
 
 ## Review
 

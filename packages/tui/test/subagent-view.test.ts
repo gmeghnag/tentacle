@@ -336,11 +336,11 @@ describe("subAgentReport: the outcome is said once", () => {
 // and the block closes with a subtle row that says where the work went — never
 // `✗`.
 describe("T28: a child that moved to the background", () => {
-  test("closes with `→ background as sa-1 …`, and carries `movedTo`", () => {
+  test("closes with `→ background …` (no id on screen), and carries `movedTo`", () => {
     const view = subAgentView(sub({ done: true, stopReason: "background", movedTo: "sa-1" }));
     expect(view.done).toEqual({
       stopReason: "background",
-      closing: "→ background as sa-1 · its report will arrive later",
+      closing: "→ background · its report will arrive later",
       movedTo: "sa-1",
     });
     // Never the failure row (a move is the work going on, not ending).

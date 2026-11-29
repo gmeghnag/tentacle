@@ -13,8 +13,10 @@ import {
   type ToolResultDetail,
   type ToolResultSpill,
   artifactCard,
+  readTarget,
   shellExitCode,
   shellRowParts,
+  stripReadHead,
   toolLabel,
 } from "@tentacle/core";
 import type { ArtifactMeta } from "@tentacle/protocol";
@@ -733,6 +735,10 @@ function toolSubtitle(
   args: Record<string, unknown>,
   str: (key: string) => string | undefined,
 ): string {
+  // A job's control names its target by intent, never by id (job-rows-s2 D8).
+  if (tool.job?.kind === "control") {
+    return tool.job.subtitle;
+  }
   switch (tool.name) {
     case "fs_read":
     case "fs_write":
@@ -1003,6 +1009,10 @@ function toolLines(tool: ToolItem, opts: RenderOptions): string[] {
       ? shellIntentLines(tool, shell, cols, opts)
       : plainShellLines(tool, cols, opts);
   }
+  // A background job's read has its own one-line shape (job-rows-s2 D6).
+  if (tool.job?.kind === "read") {
+    return jobReadLines(tool, tool.job, cols, opts);
+  }
   if (tool.status === "queued") {
     // Approved, not started: one dim row, no body, no spinner.
     return [queuedToolRow(tool, cols)];
@@ -1023,6 +1033,10 @@ function toolLines(tool: ToolItem, opts: RenderOptions): string[] {
   const opens = tool.name === PRESENT_TOOL && tool.detail?.kind === "artifact";
   const target = opens ? chalk.underline(fitted) : fitted;
   const header = `${head}${fitted === "" ? "" : ` ${theme.subtle(target)}`}${theme.subtle(elapsed)}`;
+  // A job kill/message result names the job's id: collapsed like a read's.
+  if (tool.job?.kind === "control" && !expanded) {
+    return [header];
+  }
   if (expanded && subtitle !== "") {
     // One shape for every expanded tool row (owner 2026-11-24), like a shell
     // row's `⎿ $ cmd`: the whole target (path, pattern, description…) opens the
@@ -1031,6 +1045,45 @@ function toolLines(tool: ToolItem, opts: RenderOptions): string[] {
     return [header, ...target, ...toolBodyLines(tool, cols, opts).map((l) => INDENT + l)];
   }
   return [header, ...toolBodyRows(tool, cols, opts)];
+}
+
+/**
+ * `● Read output · <intent> ×N · <state>` (docs/feat/job-rows-s2.md D6): no
+ * duration and, collapsed, no body. Expanded: each folded read's output in
+ * order, its id already removed by the projection.
+ */
+function jobReadLines(
+  tool: ToolItem,
+  view: Extract<ToolItem["job"], { kind: "read" }>,
+  cols: number,
+  opts: RenderOptions,
+): string[] {
+  const count = view.count > 1 ? ` ×${view.count}` : "";
+  const trailing = `${count}${view.state === "" ? "" : ` · ${view.state}`}`;
+  const budget = cols - stringWidth(`${BULLET} ${view.verb} · ${trailing}`) - 1;
+  const label = view.label === "" ? "" : ` · ${fitSubtitle(view.label, budget)}`;
+  const header = `${bullet(tool)} ${chalk.bold(view.verb)}${label}${theme.subtle(trailing)}`;
+  if (opts.expandAll !== true && !isExpanded(opts.expandedIds ?? [], tool.id)) {
+    return [header];
+  }
+  const id = readTarget(tool)?.id;
+  const body = view.bodies.flatMap((read, i) => {
+    // Only the drawn call's own spill note is at hand: it is the last body.
+    const spill =
+      tool.resultText !== undefined && i === view.bodies.length - 1 ? tool.spill : undefined;
+    return toolBodyLines(
+      {
+        ...tool,
+        job: undefined,
+        status: tool.status === "error" ? "error" : "ok",
+        resultText: read.text,
+        spill: spill && { ...spill, head: stripReadHead(spill.head, view.verb, id) },
+      },
+      cols,
+      opts,
+    );
+  });
+  return [header, ...bodyRows(body)];
 }
 
 /** A tool's body under its header: cut, the first line on the `⎿` connector. */
