@@ -512,3 +512,28 @@ but the same model as the plan's author: shared blind spots are possible.)
 Notes/debt carried in from the plan: U1–U5 unverified until the checklist runs;
 native win32 keeps `clip` with UTF-8 input (`clipboard.ts:10-11`, :35), likely
 the same encoding defect, left to W2.
+
+### Round 2
+
+**Verdict: PASS** (diff `HEAD~1`, commit `2cb7e9b2`). No HIGH/MEDIUM.
+
+1. **FIXED** — `ENOEXEC` now falls back. `review/e2e.ts` (real `Bun.spawn`,
+   macOS): `opened`, `spawned: explorer.exe xdg-open`. Red: `ENOENT` only,
+   `ENOEXEC` only, fall back on anything, second catch widened, fallback handed
+   the `%2C` URL.
+2. **FIXED** — `INSTALL.md` says keep-awake is macOS-only and nothing warns;
+   matches `keep-awake.ts:37,43,62`.
+3. **FIXED** — red: `wsl` constant false, `winPath` identity, exit code ignored,
+   empty accepted, LF-only trim, wrong argv, runner error wrapped.
+
+**Checks:** 16/16 mutations red (incl. 4 re-run from round 1), sources restored,
+tree clean afterwards; 6 files (`host-env`, `os-open`, `clipboard`, `links`,
+`app-links`, `app-artifacts`) 125 pass / 0 fail; `bun run lint` and
+`bun run typecheck` clean. Full `bun run test` not run.
+
+**Residual (not blocking):** Bun's errno for an unrunnable `.exe` on Linux/WSL is
+unverified (macOS only here): the "interop off" checklist line should be run with
+`explorer.exe` still on `PATH` and must open via `xdg-open`. The real
+`runWslPath` adapter runs only where `wslpath` exists. U1–U5 stay unverified.
+
+*— claude-sonnet-5-5, 2026-11-29*
