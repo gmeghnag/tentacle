@@ -522,3 +522,24 @@ for (const sig of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] as const) {
 | `bun:ffi` → `kernel32.dll` `GetCurrentProcessId` | PASS |
 
 Read: W5 (local IPC over named pipes) and the W3/W4 process primitives stand on what Bun provides; the ACL/token question for pipes (W5) is still open — the probe proves the pipe works, not who may dial it. **The one real gap is W7**: an atomic `rename` over an open file fails with `EPERM` on Windows, which is exactly the persistence path (session-log segment rewrite, sidecar write, `update` rename-aside while a reader holds the file). W7 must design a retry/backoff + share-mode strategy (or write-then-swap with readers that reopen), not assume POSIX rename semantics. Signal listeners installing ≠ signals being delivered: delivery (Ctrl+C, console close, `taskkill`) is still a W4 manual check.
+
+### Addendum — the test suite run natively on Windows (2026-11-29)
+
+Same PC, `main` 07d6631a cloned from a bundle (`core.autocrlf=false`), `bun install --filter '!@tentacle/mobile'`, run SERIALLY one `bun test <file>` per file (120 s timeout; the parallel runner is too heavy for 2 cores), 1498 s. **15,447 pass · 366 fail · 6 skip, in 113 of 1136 files**; no file timed out or crashed. Classes from a regex over each failure's error text (heuristic):
+
+| Class | Failing tests |
+|---|---|
+| paths / drive letters / separators (catch-all) | ~146 |
+| `/bin/sh` / `sh -c` spawn | 96 |
+| file modes (expect 0o600=384, Windows reports 0o666=438) | 44 |
+| other POSIX binaries (`sleep`, `pkill`, `mkfifo`) | 32 |
+| signals / process groups | 12 |
+| unix sockets | 8 |
+| timeouts (slow box) | 7 |
+| symlinks | 5 |
+| case-insensitive FS | 4 |
+| rename over an open file → EPERM (W7) | 4 |
+| line endings | 1 |
+| unclassified | 3 |
+
+5 files under `apps/mobile` fail with `Cannot find module '@tentacle/core'` — most likely the filtered install, not Windows (unverified on macOS). The 6 skips were not matched against the 3 opt-in baseline skips. Read: ~97.7 % of the suite already passes natively; W2's first moves are a shell seam (`shellArgv`) + a `posixOnly` marker for tests that spawn `sh`/`sleep`/`pkill`, the `paths` module, and win32-aware mode assertions with a pinned skip count.
