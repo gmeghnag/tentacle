@@ -15,10 +15,30 @@ import type { ExecOptions } from "./execution.ts";
 
 export type JobStatus = "running" | "exited" | "killed";
 
+/**
+ * The launch metadata of a background job (docs/feat/job-rows-s1.md): what the
+ * launching tool call told the user, so a UI can label the job with its INTENT
+ * and join a later read/exit row back to the transcript row that launched it.
+ *
+ * Display-only labels: never an input to a permission, an allowlist or any other
+ * laptop effect (AGENTS §7 — a pod's daemon is not trusted). Both are optional;
+ * absent when unknown, never an empty-string placeholder.
+ */
+export interface JobMeta {
+  /** The `description` the model gave the launching call. */
+  readonly description?: string;
+  /** The launching call's id: the id the transcript shows for that call. */
+  readonly callId?: string;
+}
+
 export interface BackgroundJob {
   readonly id: string;
   readonly command: string;
   readonly pid?: number;
+  /** Set from the launch (`JobMeta`); absent when the launcher knew none. */
+  readonly description?: string;
+  /** The launching call's id; absent outside the agent loop (`toolCallId`). */
+  readonly callId?: string;
   readonly startedAt: number;
   readonly status: JobStatus;
   /** Exit code once finished; null while running, or if killed by signal. */
@@ -53,8 +73,14 @@ export interface JobTail {
 }
 
 export interface JobController {
-  /** Launch a command in the background; returns immediately. */
-  start(command: string, options?: ExecOptions): BackgroundJob;
+  /**
+   * Launch a command in the background; returns immediately.
+   *
+   * `meta` carries the launching call's labels (its `description`, its
+   * `callId`) so every `BackgroundJob` this controller hands out can show them.
+   * Optional and additive: a caller that has none passes nothing.
+   */
+  start(command: string, options?: ExecOptions, meta?: JobMeta): BackgroundJob;
   /**
    * The job plus any output captured since the previous read (so a caller
    * polling a chatty server sees only what is new). Undefined if `id` is

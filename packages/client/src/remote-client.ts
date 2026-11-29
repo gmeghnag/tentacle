@@ -164,7 +164,7 @@ import {
   liveness,
   stopped,
 } from "./link-machine.ts";
-import { gateExitText } from "./mapping.ts";
+import { gateExitMeta, gateExitText } from "./mapping.ts";
 import {
   answerLostCause,
   normalizePermissionReply,
@@ -407,6 +407,13 @@ export interface BackgroundExitNotice {
   readonly command: string;
   readonly status: string;
   readonly exitCode: number | null;
+  /**
+   * The launch metadata the exit carries (docs/feat/job-rows-s1.md): the job's
+   * intent and the id of the call that launched it. Gated like `command`, and
+   * absent when the daemon sent none (an older daemon).
+   */
+  readonly description?: string;
+  readonly callId?: string;
   /** Set when a sub-agent exited (`jobId` is its `sa-N`); absent for a shell job. */
   readonly agent?: { readonly stopReason: string; readonly toolUses: number };
 }
@@ -4605,6 +4612,8 @@ export class RemoteClient {
           status,
           exitCode,
           ...(agent ? { agent } : {}),
+          // The launch labels take the SAME gate, from the one helper beside it.
+          ...gateExitMeta(update.description, update.callId),
         };
         if (this.exitListeners.size === 0) {
           // Kept for the first subscriber: one per job, the newest 64.

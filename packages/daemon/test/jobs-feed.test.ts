@@ -248,6 +248,76 @@ describe("the jobs feed", () => {
   });
 });
 
+describe("job-rows-s1: the launch metadata rides the row, the snapshot and the exit", () => {
+  const hostile = `a\nb\u001b[31m${"z".repeat(300)}`;
+  const withMeta = (id: string): BackgroundJob => ({
+    ...job(id),
+    description: hostile,
+    callId: "call_7",
+  });
+  const exitFrame = (frames: readonly SessionUpdate[]) =>
+    frames.find(
+      (f): f is Extract<SessionUpdate, { type: "background_exit" }> => f.type === "background_exit",
+    );
+  const assertBounded = (description: string | undefined) => {
+    expect(description).toBeDefined();
+    expect(description?.length ?? 999).toBeLessThanOrEqual(200);
+    expect(description).not.toContain("\n");
+    expect(description).not.toContain("\u001b");
+    expect(description?.startsWith("a")).toBe(true);
+  };
+
+  test("jobs frame, snapshot first page and shell exit carry description (one line, ≤ 200) and callId", () => {
+    const jobs = controllableJobs();
+    const { hosted, frames } = makeHosted(jobs);
+    jobs.fireStart(withMeta("bg-1"));
+
+    const row = jobFrames(frames)[0]?.jobs[0];
+    const rowDescription = row?.description ?? "";
+    assertBounded(row?.description);
+    expect(row?.callId).toBe("call_7");
+
+    const snap = hosted.snapshotPage().jobs?.[0];
+    assertBounded(snap?.description);
+    expect(snap?.callId).toBe("call_7");
+
+    jobs.fireExit({ ...withMeta("bg-1"), status: "exited", exitCode: 0 });
+    const exit = exitFrame(frames);
+    assertBounded(exit?.description);
+    expect(exit?.callId).toBe("call_7");
+    // Row and exit come from the SAME projection: they cannot drift.
+    expect(exit?.description).toBe(rowDescription);
+  });
+
+  test("a job started without meta: neither key in the frame, the snapshot or the exit", () => {
+    const jobs = controllableJobs();
+    const { hosted, frames } = makeHosted(jobs);
+    jobs.fireStart(job("bg-1"));
+    const row = jobFrames(frames)[0]?.jobs[0] ?? {};
+    const snap = hosted.snapshotPage().jobs?.[0] ?? {};
+    jobs.fireExit({ ...job("bg-1"), status: "exited", exitCode: 0 });
+    const exit = exitFrame(frames) ?? {};
+    for (const carrier of [row, snap, exit]) {
+      expect("description" in carrier).toBe(false);
+      expect("callId" in carrier).toBe(false);
+    }
+  });
+
+  test("a label that cuts to nothing is absent, never an empty string", () => {
+    const rows = jobRows([{ ...job("bg-1"), description: "\u001b\n \u0007", callId: "" }]);
+    expect(rows[0] && "description" in rows[0]).toBe(false);
+    expect(rows[0] && "callId" in rows[0]).toBe(false);
+  });
+
+  test("sameJobs sees a changed description or callId", () => {
+    const a = jobRows([withMeta("bg-1")]);
+    const first = a[0];
+    if (first === undefined) throw new Error("no row");
+    expect(sameJobs(a, [{ ...first, description: "other" }])).toBe(false);
+    expect(sameJobs(a, [{ ...first, callId: "call_8" }])).toBe(false);
+  });
+});
+
 describe("jobs-view", () => {
   test("jobRows keeps running jobs only, one line, bounded", () => {
     const rows = jobRows([

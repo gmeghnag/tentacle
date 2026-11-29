@@ -30,6 +30,8 @@ import {
 import { ToolRegistry } from "@tentacle/tools";
 import { RpcError, RpcPeer, createChannelPair } from "@tentacle/transport";
 import {
+  JOB_CALL_ID_MAX,
+  JOB_DESCRIPTION_MAX,
   JOB_LINE_MAX,
   MAX_JOB_LINES,
   MAX_JOB_ROWS,
@@ -142,6 +144,27 @@ describe("boundJobs: the row list is the client's (≤ 32, one line, bounded)", 
     expect(clean?.command.endsWith("…")).toBe(true);
     // The numbers are kept as they came.
     expect(clean?.startedAt).toBe(1);
+  });
+
+  test("job-rows-s1: description and callId are kept, sanitised and capped; absent or empty → no key", () => {
+    const [meta, bare, empty] = boundJobs([
+      jobRow(1, {
+        description: `Wait\n\u001b[31mfor${"z".repeat(500)}`,
+        callId: `call_7\u0000${"c".repeat(300)}`,
+      }),
+      jobRow(2),
+      jobRow(3, { description: "\u001b\u0000 ", callId: "\n" }),
+    ]);
+    expect(meta?.description?.startsWith("Wait")).toBe(true);
+    expect(CONTROL.test(meta?.description ?? "\u0000")).toBe(false);
+    expect(meta?.description?.length ?? 999).toBeLessThanOrEqual(JOB_DESCRIPTION_MAX);
+    expect(meta?.callId?.startsWith("call_7")).toBe(true);
+    expect(CONTROL.test(meta?.callId ?? "\u0000")).toBe(false);
+    expect(meta?.callId?.length ?? 999).toBeLessThanOrEqual(JOB_CALL_ID_MAX);
+    for (const row of [bare, empty]) {
+      expect(row && "description" in row).toBe(false);
+      expect(row && "callId" in row).toBe(false);
+    }
   });
 
   test("a snapshot's list goes through the same bounding; absent stays undefined", () => {
@@ -292,6 +315,32 @@ describe("a hostile daemon's `jobs` frame is bounded like any other", () => {
       expect(CONTROL.test(row.command)).toBe(false);
       expect(row.command.length).toBeLessThanOrEqual(200);
     }
+
+    // job-rows-s1, the PHONE host's path (`RemoteSession.onJobs`): the launch
+    // labels reach the rows, gated like the command.
+    const rows: JobRow[][] = [];
+    session.onJobs((r) => rows.push([...r.rows]));
+    peer.notify(Notification.SessionUpdate, {
+      sessionId: "s1",
+      seq: ++seq,
+      update: {
+        type: "jobs",
+        jobs: [
+          {
+            id: "bg-1",
+            command: "c",
+            startedAt: 1,
+            status: "running",
+            description: "Wait\u001b[2J",
+            callId: "call_7",
+          },
+        ],
+      },
+    });
+    await tick();
+    expect(rows.at(-1)?.[0]?.callId).toBe("call_7");
+    expect(rows.at(-1)?.[0]?.description?.startsWith("Wait")).toBe(true);
+    expect(CONTROL.test(rows.at(-1)?.[0]?.description ?? "\u0000")).toBe(false);
     client.close();
   });
 });

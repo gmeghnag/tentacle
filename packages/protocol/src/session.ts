@@ -1358,6 +1358,18 @@ export const JobRowSchema = z.object({
   startedAt: z.number().int().nonnegative(),
   /** A free string, like `SubagentRow.state`: a newer daemon's state is shown as is. */
   status: z.string(),
+  /**
+   * The `description` the model gave the launching call — the job's INTENT, i.e.
+   * the label a UI shows instead of the `bg-N` handle (docs/feat/job-rows-s1.md).
+   * Unbounded, like `command`: the client cuts. Absent when the launcher gave none.
+   */
+  description: z.string().optional(),
+  /**
+   * The launching call's id: what joins this row to the transcript row the model
+   * saw. Absent outside the agent loop (`ToolContext.toolCallId`), and a
+   * daemon-supplied label like `command` — it authorises nothing.
+   */
+  callId: z.string().optional(),
 });
 export type JobRow = z.infer<typeof JobRowSchema>;
 

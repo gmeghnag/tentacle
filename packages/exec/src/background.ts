@@ -23,6 +23,7 @@ import type {
   ExecOptions,
   ExecutionEnvironment,
   JobController,
+  JobMeta,
   JobOutput,
   JobStatus,
   JobTail,
@@ -131,6 +132,8 @@ class Job {
     readonly id: string,
     readonly command: string,
     readonly pid?: number,
+    /** The launching call's labels; handed to every snapshot, never stored twice. */
+    readonly meta?: JobMeta,
   ) {}
 
   snapshot(): BackgroundJob {
@@ -138,6 +141,8 @@ class Job {
       id: this.id,
       command: this.command,
       ...(this.pid !== undefined ? { pid: this.pid } : {}),
+      ...(this.meta?.description ? { description: this.meta.description } : {}),
+      ...(this.meta?.callId ? { callId: this.meta.callId } : {}),
       startedAt: this.startedAt,
       status: this.status,
       exitCode: this.exitCode,
@@ -161,13 +166,13 @@ export class BackgroundJobs implements JobController {
 
   constructor(private readonly env: ExecutionEnvironment) {}
 
-  start(command: string, options?: ExecOptions): BackgroundJob {
+  start(command: string, options?: ExecOptions, meta?: JobMeta): BackgroundJob {
     if (!this.env.spawnBackground) {
       throw new Error("background execution is not supported by this environment");
     }
     const handle = this.env.spawnBackground(command, options);
     const id = `bg-${++this.seq}`;
-    const job = new Job(id, command, handle.pid);
+    const job = new Job(id, command, handle.pid, meta);
     this.jobs.set(id, job);
     this.handles.set(id, () => handle.kill());
 

@@ -115,6 +115,30 @@ describe("BackgroundJobs", () => {
     expect(exits).toEqual([`${job.id}:exited:2`]);
   });
 
+  test("job-rows-s1: the launch meta rides every snapshot (start, list, read, onStart, onExit)", async () => {
+    const fake = fakeHandle();
+    const jobs = new BackgroundJobs(envWith(fake.handle));
+    const meta = { description: "Wait for the build", callId: "call_7" };
+    const seen: unknown[] = [];
+    jobs.onStart((job) => seen.push({ description: job.description, callId: job.callId }));
+    jobs.onExit((job) => seen.push({ description: job.description, callId: job.callId }));
+
+    const job = jobs.start("build", {}, meta);
+    expect(job).toMatchObject(meta);
+    expect(jobs.list()[0]).toMatchObject(meta);
+    expect(jobs.read(job.id)?.job).toMatchObject(meta);
+    fake.finish(0);
+    await tick();
+    expect(seen).toEqual([meta, meta]);
+  });
+
+  test("job-rows-s1: a start without meta carries neither key", () => {
+    const jobs = new BackgroundJobs(envWith(fakeHandle().handle));
+    const job = jobs.start("build");
+    expect("description" in job).toBe(false);
+    expect("callId" in job).toBe(false);
+  });
+
   test("kill marks the job killed and invokes the handle", async () => {
     const fake = fakeHandle();
     const jobs = new BackgroundJobs(envWith(fake.handle));

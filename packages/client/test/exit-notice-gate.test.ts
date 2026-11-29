@@ -94,6 +94,45 @@ describe("a hostile `background_exit` is gated by the CLIENT (review 5)", () => 
     r.close();
   });
 
+  test("job-rows-s1: the notice carries the gated description and callId; absent when the frame has none", async () => {
+    const r = await rig();
+    r.send({
+      type: "background_exit",
+      jobId: "bg-1",
+      command: "sleep 100",
+      status: "exited",
+      exitCode: 0,
+      description: `Wait\u001b]0;PWNED\u0007 for‮ the build${"z".repeat(400)}`,
+      callId: "call_7\u001b[2J",
+    });
+    r.send({ type: "background_exit", jobId: "bg-2", command: "c", status: "exited", exitCode: 0 });
+    // A label that gates to nothing is dropped, never `""`.
+    r.send({
+      type: "background_exit",
+      jobId: "bg-3",
+      command: "c",
+      status: "exited",
+      exitCode: 0,
+      description: "\u001b​",
+      callId: " ",
+    });
+    await tick();
+
+    expect(r.exits).toHaveLength(3);
+    const [meta, bare, empty] = r.exits;
+    expect(meta?.description?.startsWith("Wait")).toBe(true);
+    expect(CONTROL.test(meta?.description ?? "\u0000")).toBe(false);
+    expect(FORMAT.test(meta?.description ?? "​")).toBe(false);
+    expect(meta?.description?.length ?? 999).toBeLessThanOrEqual(200);
+    expect(meta?.callId?.startsWith("call_7")).toBe(true);
+    expect(CONTROL.test(meta?.callId ?? "\u0000")).toBe(false);
+    for (const n of [bare, empty]) {
+      expect(n && "description" in n).toBe(false);
+      expect(n && "callId" in n).toBe(false);
+    }
+    r.close();
+  });
+
   test("the SECOND door (`updateToEvent`) gates the same two strings", async () => {
     // `mapping.ts` builds the same notice for a turn-scoped path; both doors share
     // `gateExitText`, so a fix in one cannot leave the other open.
