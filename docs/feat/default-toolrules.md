@@ -234,4 +234,83 @@ is to be examined and reported, not blindly re-pinned.
 
 ## Execution
 
+*— deepseek-v4.1-flash (tentacle), 2026-11-30*
+
+**Load-bearing check, on `eeb0fc33` + the plan commit, before any edit:** the
+Context Repro (`.tentacle/tmp/default-toolrules/repro.ts`) reproduced exactly —
+`new install has <rules>: false`, `default bytes: 549`,
+`existing install prompt source: file`. The assumption holds as cited:
+`readPromptFile` is the only reader of the prompt file, called at start-up
+(`load.ts:836`) and at a context reset (`load.ts:480`), and `resolve.ts:681`
+picks env > file > constant (`pick`, `resolve.ts:436-448`).
+
+**As built, in plan order**
+
+1. `packages/config/src/defaults.ts:183-187` — the `<rules>` block appended to
+   `DEFAULT_SYSTEM_PROMPT` exactly as benched (blank line, no final period on
+   rule 1, one on rule 2, ending in one `\n`); constant now 671 bytes
+   (549 + 122).
+2. `packages/config/src/defaults.ts:189-207` — `FORMER_DEFAULT_SYSTEM_PROMPTS:
+   readonly string[]`, one literal entry (the old text, written verbatim — not
+   derived from the new constant), with the "append the text being replaced"
+   comment.
+3. `packages/config/src/load.ts:373-388` — `readPromptFile` maps an exact match
+   of a former default to `undefined` when `required` is false; doc comment
+   updated (exact match, never rewritten, explicit file always the user's). The
+   scaffold at `load.ts:808` is unchanged. `FORMER_DEFAULT_SYSTEM_PROMPTS`
+   imported at `load.ts:17`.
+4. `packages/config/src/key-docs.ts:502` — `systemPromptFile.details` gained the
+   sentence about an untouched earlier `PROMPT.md`.
+5. Tests: `packages/config/test/default-prompt.test.ts` (the table's T1/T2 block,
+   one case per row R1–R6, both texts as literals, no import of the former
+   list) and
+   `packages/cli/test/default-tool-rules.test.ts` (T3, real `loadConfig` +
+   `buildAgent` with a recording model).
+6. `changelog.d/default-toolrules.changed.md` — one bullet.
+
+**Red before green.** On the unchanged code the new config test was `2 pass /
+4 fail`: red on R1 (`toBe(BENCHED)`), R2 (fresh dir has no `<rules>`), R3 (the
+old file sent verbatim, source `file`), R4 (same at refresh); the two guards
+R5/R6 were green as designed. After step 3 all six were green.
+
+**Drift from the Implementation (one, a test assertion I had added):** I first
+also asserted `sources.systemPrompt === "default"` on R2 (a fresh config dir).
+That is not what the plan asks and not what the code does: the scaffold writes
+the *current* default into `PROMPT.md` before it is read, so a fresh install has
+always reported source `file`. Only a *former* default maps to `default`. The
+extra assertion was wrong, not the code; it was removed (R2 now asserts the
+sent prompt and the written file, as the plan's table says).
+`refreshSessionContext` is exercised in R4 and in guards R5/R6 (load **and**
+reset), as the plan's table asks of rows 4 and 6.
+
+**Mutation checks (each run, then reverted; all four killed the intended
+assertion)**
+
+- `<rules>` block deleted from the constant → T3 red on both assertions (`rule
+  names` → `[]`, and `</rules>\n\n<cwd>` missing from the head).
+- `includes(text)` → `some((f) => text.startsWith(f))` → R5 (guard: edited file
+  kept) red.
+- `!required && …` → `…` (drop `!required`) → R6 (guard: explicit
+  `systemPromptFile` kept) red.
+- T3's config set to `{"tools":{"enabled":{"shell":false}}}` → the offered-tools
+  assertion red (`shell` no longer in `request.tools`, as decision 2 accepts).
+
+**Post-change repro** (same script, extended): `new install has <rules>: true`,
+`default bytes: 671`, `existing install prompt source: default`,
+`existing install has <rules>: true`, `existing PROMPT.md bytes untouched: true`,
+`edited install prompt source: file`.
+
+**Verification run:** `bun test packages/config` → 538 pass / 0 fail;
+`bun test packages/config/test/{default-prompt,key-docs,readme-config-table}.test.ts
+packages/cli/test/{default-tool-rules,system-prompt-environment,explain,config-effective}.test.ts`
+→ all pass. `bunx biome check` on the five changed files → clean. Narrow
+`tsc -p packages/config` → clean. The config guide's table renders `summary`,
+not `details`, so `docs:config` regeneration is not needed
+(`key-docs.ts:1959-1981`). The full gate is the orchestrator's.
+
+**Unverified here:** the whole-repo gate (`bun run check`), including the root
+`tsc --noEmit`; no test outside `packages/config`/`packages/cli` hard-codes the
+prompt text (`rg "capable, precise software engineering agent"` finds only
+`defaults.ts` and the new test), so no other suite is expected to move.
+
 ## Review

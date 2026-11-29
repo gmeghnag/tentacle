@@ -499,7 +499,7 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     // (`defaultResponse` is not a resolved setting), so the default is a name.
     defaultText: "`PROMPT.md` in the config dir",
     details:
-      "Default `PROMPT.md` in the config dir (scaffolded on first run). `TENTACLE_SYSTEM_PROMPT` is NOT a path: it is the whole prompt, inline, and wins. The repo's `AGENTS.md` and the skills catalog are appended after it, never replacing it.",
+      "Default `PROMPT.md` in the config dir (scaffolded on first run). `TENTACLE_SYSTEM_PROMPT` is NOT a path: it is the whole prompt, inline, and wins. The repo's `AGENTS.md` and the skills catalog are appended after it, never replacing it. A `PROMPT.md` left exactly as an earlier version wrote it counts as the built-in default.",
     example: '"PROMPT.md"',
   },
   systemPromptEnvironment: {

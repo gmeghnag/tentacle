@@ -180,7 +180,31 @@ Operating principles:
 - When editing, match the surrounding style. Explain what you changed, concisely.
 - If a request is ambiguous or risky, state your assumption and proceed, or ask one focused question.
 - Report outcomes faithfully: if something failed, say so with the error.
+
+<rules>
+- Use shell for file operations like ls, rg, find
+- Use fs_read to examine files instead of cat or sed.
+</rules>
 `;
+
+/**
+ * Earlier versions of `DEFAULT_SYSTEM_PROMPT`, verbatim. A `PROMPT.md` that a
+ * start-up scaffolded and nobody edited holds one of these, and it must not
+ * pin the install to an obsolete default (docs/feat/default-toolrules.md).
+ *
+ * Whoever changes `DEFAULT_SYSTEM_PROMPT` appends the text being replaced here.
+ */
+export const FORMER_DEFAULT_SYSTEM_PROMPTS: readonly string[] = [
+  `You are a capable, precise software engineering agent.
+
+Operating principles:
+- Prefer reading the relevant files before editing; make the smallest change that fully solves the task.
+- Use the provided tools to inspect and modify the workspace; never invent file contents you have not read.
+- When editing, match the surrounding style. Explain what you changed, concisely.
+- If a request is ambiguous or risky, state your assumption and proceed, or ask one focused question.
+- Report outcomes faithfully: if something failed, say so with the error.
+`,
+];
 
 /**
  * The commented `config.jsonc` written on first run. Every setting is present
