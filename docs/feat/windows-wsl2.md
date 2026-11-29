@@ -280,7 +280,87 @@ iterating; `bun run check` before Review.
 
 ## Execution
 
-*— (executor)*
+*— claude (Anthropic), 2026-11-29. The exact model id is not exposed in this
+session; the running agent is a Claude-family executor. Files touched:
+`host-env.ts` (new), `os-open.ts`, `clipboard.ts`, three test files, `INSTALL.md`,
+`README.md`, `changelog.d/windows-wsl2.added.md`.*
+
+### Load-bearing check, re-run first (passed)
+
+`createLinkOpener` / `createArtifactOpener` are built only at `run.tsx:220-221`,
+and both reach the OS through `osOpener` (`os-open.ts:101`, `:140` → now the one
+`launch`). `copyToClipboard` / `readClipboard` are the App's defaults
+(`App.tsx:245-246`); every other path uses the injected props (`useMouse.ts:149`,
+`commands/copy.ts:16`, `usePanels.ts:481`, `App.tsx:2249`, `:2392`). A repo-wide
+`rg` finds no other consumer of `OsOpenDeps`, `osOpener` or the clipboard
+candidates. So one WSL branch per module does cover every TUI path.
+
+Repro (`.tentacle/tmp/windows-wsl2/repro.ts`, inside the worktree because the
+tooling cannot write outside it; gitignored either way) reproduced the doc's
+output verbatim — `spawned: xdg-open wl-copy xclip xsel wl-paste xclip xsel`,
+both notices, and the `normalizeUrl` line with `& | ^ % $ ( ) ; ,` intact.
+
+### As built, in order
+
+1. `host-env.ts` (new): `HostEnv` + `isWsl` (D1) — Linux **and** (non-empty
+   `WSL_DISTRO_NAME` **or** `/proc/version` matching `/microsoft/i`; a read error
+   ⇒ false; a non-Linux platform never reads the file). Stub-first: `isWsl`
+   returned `false` → 4 red on the positive assertions → implemented → green.
+2. `os-open.ts`: `OsOpenDeps` gains `wsl` (default `() => isWsl()`) and `winPath`
+   (default `wslPath`, one `Bun.spawn` of `wslpath -w` with stdout piped and its
+   own stream set, trailing newline trimmed, non-zero exit or empty output
+   rejected, a missing binary unwrapped so `code: "ENOENT"` survives). One
+   private `launch(deps, target)` now serves both openers: non-WSL = the old
+   single spawn with its old errors; WSL = commas → `%2C` for a URL / `winPath`
+   for a file, one `["explorer.exe", argument]` spawn accepting 0 and 1 (D5),
+   then the Linux tool with the ORIGINAL target only on `ENOENT`, and both
+   missing ⇒ `code: "ENOENT"`, `path: "explorer.exe or xdg-open"`. Seam-first
+   (behaviour unchanged) kept all 16 old tests green, then the new WSL block was
+   8 red on assertions → implemented → 28 green.
+3. `clipboard.ts`: `ClipboardDeps = HostEnv & { write, read }`, candidates
+   computed from the injected platform + `isWsl(deps)`, a write candidate
+   carrying its encoding (`clip.exe` UTF-16LE, all others UTF-8), paste =
+   `powershell.exe -NoProfile -NonInteractive -Command <D7 constant>` then the
+   Linux list. darwin / win32 / plain Linux keep argv, order, bytes and errors.
+   The seam export first (to avoid a red-on-import), 14 red on assertions, then
+   14 green.
+4. Docs (`INSTALL.md`, `README.md`) and the `added` changelog fragment.
+
+### Drift from the Implementation (all additive, none changes a decision)
+
+- `host-env.ts` also exports `hostEnv()` (the process's defaults), so
+  `clipboard.ts` reuses one `readFileSync` default instead of duplicating it.
+- `clipboard.ts` also exports `spawnClipboard` (the two default `Bun.spawn`
+  adapters). Without an export the plan's "default adapters round-trip through
+  `sh -c 'cat > …'`" test cannot exist; the test proves byte fidelity on the
+  write side and UTF-8 capture on the read side, never touching a clipboard.
+- The link opener's pre-existing `ENOENT` renaming now only fills in `path` when
+  `launch` left it unset — otherwise it would clobber the both-missing
+  `explorer.exe or xdg-open` that D3's step 4 asks `linkOpenError` to name.
+- The comma guard is one check after the argument is computed: URLs are
+  comma-replaced first (so it can never fire for them), a converted Windows path
+  holding `,` is refused with no spawn.
+- `os-open.test.ts`'s `fake()` took a third, optional `failure` argument
+  (`missing`/`codes`/`throws`, per command) so interop-off and non-ENOENT cases
+  are expressible without a second fake; existing calls are unchanged.
+
+### Mutation checks (each turned its test red, then reverted)
+
+| Mutation | Result |
+|---|---|
+| `isWsl` ignores `/proc/version` (`return false` in place of the test) | `host-env.test.ts`: 3 fail (kernel-decided cases) |
+| UTF-8 sent to `clip.exe` (`Buffer.from(text, "utf8")`) | `clipboard.test.ts`: 1 fail (UTF-16LE bytes / length) |
+| comma replacement dropped (`target.url`) | `os-open.test.ts`: 2 fail (comma arrives as `%2C`) |
+
+### Narrow tests run
+
+`bun test packages/tui/test/{host-env,os-open,clipboard}.test.ts` → 50 pass, 0
+fail; `packages/tui/test/app-links.test.tsx` (the link-notice path) → 7 pass.
+`bunx biome check` on the six changed files → clean. The full `bun run check` is
+run by the orchestrator's gate after this branch, not here.
+
+Unverified: U1–U5 and every manual checklist item below (no WSL host); the WSL
+branch is exercised only through injected deps.
 
 ### Manual WSL2 checklist (owner, real Windows 11 + WSL2 Ubuntu)
 

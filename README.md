@@ -37,7 +37,8 @@
 
 ## Install
 
-On macOS or Linux (x64 and arm64):
+On macOS or Linux (x64 and arm64), or Windows through WSL2 (see
+[`INSTALL.md`](INSTALL.md)):
 
 ```sh
 curl -fsSL tentacle.so/install | sh

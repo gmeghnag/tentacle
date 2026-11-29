@@ -1,0 +1,199 @@
+/**
+ * docs/feat/windows-wsl2.md D6–D8, T-* — the clipboard's candidates and bytes,
+ * through injected deps: no test may touch the real clipboard, and none may
+ * depend on the host being, or not being, WSL.
+ */
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type ClipboardDeps,
+  copyToClipboard,
+  readClipboard,
+  spawnClipboard,
+} from "../src/clipboard.ts";
+
+/** D7's command, verbatim: nothing is ever interpolated into it. */
+const PS_READ = [
+  "powershell.exe",
+  "-NoProfile",
+  "-NonInteractive",
+  "-Command",
+  "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; [Console]::Out.Write((Get-Clipboard -Raw))",
+];
+
+interface Behaviour {
+  readonly codes?: Readonly<Record<string, number>>;
+  readonly throws?: Readonly<Record<string, unknown>>;
+  readonly out?: Readonly<Record<string, string>>;
+}
+
+interface Fake {
+  readonly deps: ClipboardDeps;
+  readonly writes: { argv: readonly string[]; bytes: Uint8Array }[];
+  readonly reads: (readonly string[])[];
+}
+
+/**
+ * A host with the clipboard seams recorded. `wsl` goes through the real
+ * `isWsl` (the marker Windows sets in the env), so the wiring is exercised too.
+ */
+function fake(platform: string, wsl: boolean, behaviour: Behaviour = {}): Fake {
+  const writes: { argv: readonly string[]; bytes: Uint8Array }[] = [];
+  const reads: (readonly string[])[] = [];
+  const outcome = (cmd: string): number => {
+    const thrown = behaviour.throws?.[cmd];
+    if (thrown !== undefined) {
+      throw thrown;
+    }
+    return behaviour.codes?.[cmd] ?? 0;
+  };
+  const deps: ClipboardDeps = {
+    platform,
+    env: wsl ? { WSL_DISTRO_NAME: "Ubuntu" } : {},
+    readFile: () => {
+      throw Object.assign(new Error("no /proc/version"), { code: "ENOENT" });
+    },
+    write: async (argv, bytes) => {
+      writes.push({ argv, bytes });
+      return outcome(argv[0] ?? "");
+    },
+    read: async (argv) => {
+      reads.push(argv);
+      const code = outcome(argv[0] ?? "");
+      return { code, out: behaviour.out?.[argv[0] ?? ""] ?? "" };
+    },
+  };
+  return { deps, writes, reads };
+}
+
+const TEXT = "è €\n漢 😀";
+
+describe("WSL2 copy (D6–D8)", () => {
+  test("clip.exe first, the text as UTF-16LE with NO BOM", async () => {
+    const f = fake("linux", true);
+    await copyToClipboard(TEXT, f.deps);
+    expect(f.writes.length).toBe(1);
+    expect(f.writes[0]?.argv).toEqual(["clip.exe"]);
+    const bytes = f.writes[0]?.bytes ?? new Uint8Array();
+    expect(bytes.length).toBe(TEXT.length * 2);
+    expect(Buffer.from(bytes).equals(Buffer.from(TEXT, "utf16le"))).toBe(true);
+    // A BOM would be an invisible first character in the Windows clipboard.
+    expect([bytes[0], bytes[1]]).not.toEqual([0xff, 0xfe]);
+  });
+
+  test("clip.exe exiting non-zero falls through to wl-copy, which gets UTF-8", async () => {
+    const f = fake("linux", true, { codes: { "clip.exe": 1 } });
+    await copyToClipboard(TEXT, f.deps);
+    expect(f.writes.map((w) => w.argv[0])).toEqual(["clip.exe", "wl-copy"]);
+    expect(Buffer.from(f.writes[1]?.bytes ?? new Uint8Array()).toString("utf8")).toBe(TEXT);
+  });
+
+  test("clip.exe throwing (interop off) falls through to wl-copy too", async () => {
+    const f = fake("linux", true, { throws: { "clip.exe": new Error("not found") } });
+    await copyToClipboard("a", f.deps);
+    expect(f.writes.map((w) => w.argv[0])).toEqual(["clip.exe", "wl-copy"]);
+    expect(Buffer.from(f.writes[1]?.bytes ?? new Uint8Array()).toString("utf8")).toBe("a");
+  });
+
+  test("every tool failing rejects with the usual message naming each", async () => {
+    const codes = { "clip.exe": 1, "wl-copy": 1, xclip: 1, xsel: 1 };
+    await expect(copyToClipboard("a", fake("linux", true, { codes }).deps)).rejects.toThrow(
+      "no clipboard tool available (clip.exe exited 1; wl-copy exited 1; xclip exited 1; xsel exited 1)",
+    );
+  });
+});
+
+describe("WSL2 paste (D7–D8)", () => {
+  test("exactly D7's argv, and the text comes back unchanged", async () => {
+    const f = fake("linux", true, { out: { "powershell.exe": "riga 1\r\n漢 😀" } });
+    expect(await readClipboard(f.deps)).toBe("riga 1\r\n漢 😀");
+    expect(f.reads).toEqual([PS_READ]);
+  });
+
+  test('an empty (or image-only) clipboard reads as ""', async () => {
+    expect(await readClipboard(fake("linux", true).deps)).toBe("");
+  });
+
+  test("PowerShell failing falls back to wl-paste", async () => {
+    const f = fake("linux", true, {
+      codes: { "powershell.exe": 1 },
+      out: { "wl-paste": "from x" },
+    });
+    expect(await readClipboard(f.deps)).toBe("from x");
+    expect(f.reads.map((argv) => argv[0])).toEqual(["powershell.exe", "wl-paste"]);
+  });
+
+  test("all of them failing rejects, naming each", async () => {
+    const codes = { "powershell.exe": 1, "wl-paste": 1, xclip: 1, xsel: 1 };
+    await expect(readClipboard(fake("linux", true, { codes }).deps)).rejects.toThrow(
+      "no clipboard tool available (powershell.exe exited 1; wl-paste exited 1; xclip exited 1; xsel exited 1)",
+    );
+  });
+});
+
+describe("the platforms without WSL keep today's argv, order and bytes", () => {
+  const write = [
+    ["darwin", "pbcopy"],
+    ["win32", "clip"],
+    ["linux", "wl-copy"],
+  ] as const;
+
+  for (const [platform, command] of write) {
+    test(`${platform} writes with ${command}, UTF-8`, async () => {
+      const f = fake(platform, false);
+      await copyToClipboard(TEXT, f.deps);
+      expect(f.writes.map((w) => w.argv)).toEqual([[command]]);
+      expect(Buffer.from(f.writes[0]?.bytes ?? new Uint8Array()).toString("utf8")).toBe(TEXT);
+    });
+  }
+
+  test("plain linux never tries a Windows tool", async () => {
+    const f = fake("linux", false, {
+      codes: { "wl-copy": 1, xclip: 1 },
+      throws: { xsel: new Error("no xsel") },
+    });
+    await copyToClipboard("a", f.deps).catch(() => undefined);
+    expect(f.writes.map((w) => w.argv[0])).toEqual(["wl-copy", "xclip", "xsel"]);
+    const r = fake("linux", false, {
+      codes: { "wl-paste": 1, xclip: 1 },
+      throws: { xsel: new Error("no xsel") },
+    });
+    await readClipboard(r.deps).catch(() => undefined);
+    expect(r.reads.map((argv) => argv[0])).toEqual(["wl-paste", "xclip", "xsel"]);
+  });
+
+  test("the read order is pinned per platform", async () => {
+    for (const [platform, first] of [
+      ["darwin", "pbpaste"],
+      ["win32", "powershell"],
+      ["linux", "wl-paste"],
+    ] as const) {
+      const f = fake(platform, false, { codes: { [first]: 1 }, out: {} });
+      await readClipboard(f.deps).catch(() => "");
+      expect(f.reads[0]?.[0]).toBe(first);
+    }
+  });
+});
+
+describe("the default adapters", () => {
+  test("move bytes through a real child process, never the clipboard", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tentacle-clipboard-"));
+    try {
+      // The write side carries BYTES, not a string: UTF-16LE arrives verbatim.
+      const binary = join(dir, "bytes");
+      const bytes = Buffer.from(TEXT, "utf16le");
+      expect(await spawnClipboard.write(["sh", "-c", `cat > "${binary}"`], bytes)).toBe(0);
+      expect(Buffer.from(readFileSync(binary)).equals(bytes)).toBe(true);
+      // The read side captures stdout as UTF-8 text.
+      const text = join(dir, "text");
+      writeFileSync(text, Buffer.from(TEXT, "utf8"));
+      const read = await spawnClipboard.read(["cat", text]);
+      expect(read.code).toBe(0);
+      expect(read.out).toBe(TEXT);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
