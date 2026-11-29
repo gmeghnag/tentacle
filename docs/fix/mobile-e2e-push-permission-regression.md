@@ -245,6 +245,26 @@ The full gate was left to the orchestrator.
 flows (base `7b643245`). Then run the listed `--only` flows and one full gate,
 and paste the summary tables here.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-11-29*
+
+- **HIGH (e2e not verified): PARTIAL, still open.** For the red run, the
+  `runFlow` step was temporarily removed from `_pair.yaml`, then
+  `scripts/e2e-gate.sh 0B43D716-9670-421A-BE51-9162004F2963 --only 06-session-open`
+  was run. The permission system refused it ("requires approval"). It was not
+  invoked another way. No simulator ran, so there is no red or green e2e
+  evidence and no summary table. The step is restored. Someone allowed to run
+  the gate must do the e2e steps under Tests before merge.
+- **MEDIUM (changelog fragment): FIXED.** Deleted
+  `changelog.d/mobile-e2e-push-permission-regression.fixed.md`, which
+  supersedes the "Added" drift note above. This is a deletion, so it has no
+  red test.
+- **Mutation** (`_pair.yaml` step removed): 2 pass, 1 fail:
+  `expect(missing).toEqual([])` received `[ "_pair.yaml" ]`.
+- **Restored:** `e2e-push-ask-flows.test.ts` plus
+  `scripts/test/changelog*.test.ts`: 24 pass, 0 fail (3 files).
+
 ## Review
 
 *— claude-opus-5-5, 2026-11-29* (fresh context; same model as the planner, other than the deepseek executor)
