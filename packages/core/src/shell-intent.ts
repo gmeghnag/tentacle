@@ -38,15 +38,12 @@ function parseArgs(args: string): Record<string, unknown> | null {
 }
 
 /**
- * The sentence to show for a `shell` call's raw `args` JSON, or `null` (⇒ the
- * row as it was: no sentence). Controls and ANSI become spaces, invisible
- * format characters are removed, whitespace collapses; cut to `INTENT_MAX` code
- * points + `…`, never splitting a surrogate pair.
+ * Untrusted text as ONE display line, or `null` when nothing is left. Controls
+ * and ANSI become spaces, invisible format characters are removed, whitespace
+ * collapses; cut to `max` code points + `…`, never splitting a surrogate pair.
  */
-export function shellIntent(args: string): string | null {
-  const description = parseArgs(args)?.description;
-  if (typeof description !== "string") return null;
-  const clean = description
+export function displayLine(text: string, max = INTENT_MAX): string | null {
+  const clean = text
     .replace(ANSI, " ")
     .replace(CONTROL, " ")
     .replace(INVISIBLE, "")
@@ -54,7 +51,16 @@ export function shellIntent(args: string): string | null {
     .trim();
   if (clean === "") return null;
   const points = Array.from(clean);
-  return points.length > INTENT_MAX ? `${points.slice(0, INTENT_MAX).join("")}…` : clean;
+  return points.length > max ? `${points.slice(0, max).join("")}…` : clean;
+}
+
+/**
+ * The sentence to show for a `shell` call's raw `args` JSON, or `null` (⇒ the
+ * row as it was: no sentence): its `description`, through `displayLine`.
+ */
+export function shellIntent(args: string): string | null {
+  const description = parseArgs(args)?.description;
+  return typeof description === "string" ? displayLine(description) : null;
 }
 
 /** The `command` of a `shell` call's raw `args` JSON; `""` when absent. */

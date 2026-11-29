@@ -17,7 +17,14 @@ import type {
   ToolResultDetail,
   ToolResultSpill,
 } from "@tentacle/core";
-import { describeEmptyTurn, describeRepairs, describeTruncation } from "@tentacle/core";
+import {
+  type JobRowView,
+  describeEmptyTurn,
+  describeRepairs,
+  describeTruncation,
+  exitStateText,
+  jobLabel,
+} from "@tentacle/core";
 import { imageRowText } from "./attach-draft.ts";
 import { stripInlineMarkdown } from "./harness-text.ts";
 import { HOP_WAKE_ROW } from "./hop-wake.ts";
@@ -149,6 +156,11 @@ export interface ToolItem {
   readonly denialReply?: string;
   /** Set when this tool call is a sub-agent (`agent_task`) with nested progress. */
   readonly sub?: SubAgentProgress;
+  /**
+   * How a call about a background job is DRAWN. Set only by `job-items.ts`'s
+   * render-time projection: never by the fold, never persisted.
+   */
+  readonly job?: JobRowView;
 }
 
 /**
@@ -208,15 +220,20 @@ function append(items: readonly DisplayItem[], item: DisplayItem): DisplayItem[]
   return [...items, item];
 }
 
-/** Build the display notice for a finished background job. */
+/**
+ * Build the display notice for a finished background job. It is named by
+ * `label` (core's `jobLabel`: the intent, else the command), never by `jobId`,
+ * which only dedupes the two feeds (docs/feat/job-rows-s2.md D8).
+ */
 export function backgroundExitNotice(
   jobId: string,
-  command: string,
+  label: string,
   status: string,
   exitCode: number | null,
   /** Set for a sub-agent's exit: `jobId` is its `sa-N`. */
   agent?: { readonly stopReason: string; readonly toolUses: number },
 ): NoticeItem {
+  const named = (kind: string, rest: string) => [kind, label, rest].filter(Boolean).join(" · ");
   if (agent) {
     // A child that THREW `failed`, and never "report sent": at queue time the
     // note only reaches the model at its next step, and a failure's "report" is
@@ -233,11 +250,10 @@ export function backgroundExitNotice(
     return {
       kind: "notice",
       jobId,
-      text: `${jobId} ${how} · ${agent.toolUses} tool uses · ${command} — ${gets}`,
+      text: `${named("sub-agent", `${how} · ${agent.toolUses} tool uses`)} — ${gets}`,
     };
   }
-  const code = exitCode !== null ? ` (exit=${exitCode})` : "";
-  return { kind: "notice", jobId, text: `background job ${jobId} ${status}${code}: ${command}` };
+  return { kind: "notice", jobId, text: named("background job", exitStateText(status, exitCode)) };
 }
 
 /** Append a standalone system notice (e.g. a failed session save). */
@@ -697,7 +713,13 @@ export function applyEvent(state: DisplayState, event: AgentEvent, now: number):
     case "background_exit":
       return appendBackgroundExit(
         state,
-        backgroundExitNotice(event.jobId, event.command, event.status, event.exitCode, event.agent),
+        backgroundExitNotice(
+          event.jobId,
+          jobLabel({ command: event.command }),
+          event.status,
+          event.exitCode,
+          event.agent,
+        ),
       );
 
     case "steer":

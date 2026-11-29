@@ -1999,7 +1999,7 @@ describe("a tool call's command: width-derived cut, and per-call expansion", () 
 });
 
 // docs/feat/subagent-detach.md T29: a child that MOVED to the background closes
-// with a SUBTLE row (`→ background as sa-1 · its report will arrive later`),
+// with a SUBTLE row (`→ background · its report will arrive later`),
 // never `✗ background`, and shows no report body of its own: its report arrives
 // later as the ordinary `[background]` note, which is its own item.
 describe("T29: a moved sub-agent block", () => {
@@ -2032,9 +2032,9 @@ describe("T29: a moved sub-agent block", () => {
     );
     const joined = rows.join("\n");
     // The row says where the work went…
-    expect(
-      rows.some((r) => r.trim() === "└─ → background as sa-1 · its report will arrive later"),
-    ).toBe(true);
+    expect(rows.some((r) => r.trim() === "└─ → background · its report will arrive later")).toBe(
+      true,
+    );
     // …and it is never a failure.
     expect(joined).not.toContain("✗");
     // No report body: the tool's own text is the row's job now, and the real
