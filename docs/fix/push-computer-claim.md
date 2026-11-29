@@ -377,4 +377,30 @@ is tested). The real-daemon cold tap is for the next TestFlight build's QA.
 
 ## Review
 
-*— <model-id>, <date>*
+*— claude-opus-5-5, 2026-11-29* (fresh context; same model as the planner, different from the executor)
+
+**Verdict: APPROVE.** No HIGH/MEDIUM findings.
+
+- **Gate:** `bun run test` 22232 pass / 5 skip (opt-in) / 0 fail; `bun run typecheck` clean;
+  `bun run lint` clean (2883 files); `bun run test:swift` 19 XCTest pass, 0 fail.
+  Touched TS files: 60 pass.
+- **Mutation (non-vacuity):** (1) re-add the claim filter (`other.id` prefix =
+  `message.computer`) in `notification-action.ts:248` → all 4 contract cases + the
+  notification-action suite red; (2) hint back to `msg.computer` (`push-render.ts:156`)
+  → render + fixture-vector tests red; (3) foreground `===` instead of
+  `isRecordOfComputer` (`foreground-presentation.ts:46`) → project-record case red.
+  Reverted; `git status` clean.
+- **Premises:** checked TRUE — readers of `message.computer` all rewired (grep: none
+  left in app/NSE); `openInApp` had no caller; answered-set keyed by the opened
+  record id on both `has` (`notification-action.ts:308`) and `add`
+  (`notification-dispatch.ts:147`), same record as before for honest senders.
+- **Attacks tried:** (a) cross-computer landing via a forged `computer` — impossible,
+  filter is by the authenticating pinned key only; (b) same-name computers — pinned
+  by contract test; (c) NSE kid lookup returning a project record — hint stripped by
+  `computerIdOfRecord`, Swift-tested; (d) `tn.computerId` used for trust — no, only
+  the latent foreground decision reads it. All found nothing.
+- **§7 trust boundary** (identity with the user): unchanged — the reachable record
+  set is exactly the key's records, as before.
+- **Not verified:** real-daemon cold tap on a device (the simulator e2e gate was not
+  run in this review, so there is no e2e red→green pair); stays with the next TestFlight QA.
+- **Executor behaviour:** followed the plan file-for-file; no drift found.
