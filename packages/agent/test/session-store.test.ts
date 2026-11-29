@@ -64,4 +64,35 @@ describe("projectKey", () => {
     expect(projectKey(join(dir, "proj-b"))).not.toBe(projectKey(a)); // absent: still keyed
     expect(projectKey("/")).toMatch(/^root-[0-9a-f]{12}$/);
   });
+
+  test("POSIX goldens: the key a store is named after does not move (W2)", () => {
+    // The hash covers the HOST's resolved path, so these exact values hold on a
+    // POSIX host (the supported platforms); win32 keys are the D3 cases below.
+    if (process.platform === "win32") {
+      return;
+    }
+    // Today's values, pinned: `<configDir>/sessions/<key>/`, the daemon store and
+    // device scopes all read this. A drift here renames every user's store.
+    for (const platform of ["linux", "darwin"]) {
+      expect(projectKey("/nonexistent-w2/My Repo", { platform })).toBe("My_Repo-717d92f6b775");
+      expect(projectKey("/nonexistent-w2/my repo", { platform })).toBe("my_repo-c5f9c862858b");
+    }
+  });
+
+  test("win32: one key per directory, whatever the case, separators or existence", () => {
+    // `realpath` injected: the pure rule is what is tested (a live Windows dir
+    // is the PC run's job). A deleted cwd keeps the resolved path, as on POSIX.
+    const gone = (): string => {
+      throw new Error("ENOENT");
+    };
+    const live = (p: string): string => p.replaceAll("/", "\\").toUpperCase();
+    const w = { platform: "win32" } as const;
+    const a = projectKey("C:\\Repo", { ...w, realpath: live });
+    // Mutation: drop the fold (case or separator) → these three split apart.
+    expect(projectKey("c:/repo/", { ...w, realpath: live })).toBe(a);
+    expect(projectKey("C:\\REPO", { ...w, realpath: gone })).toBe(a);
+    expect(a).toMatch(/^repo-[0-9a-f]{12}$/); // lower-cased basename
+    expect(projectKey("C:\\Repo2", { ...w, realpath: live })).not.toBe(a); // sibling
+    expect(projectKey("C:\\", { ...w, realpath: gone })).toMatch(/^root-[0-9a-f]{12}$/);
+  });
 });

@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, statSync, writeFileSync } from "node:
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import {
   type InstallCandidate,
   choosePlacement,
@@ -153,6 +154,9 @@ describe("choosePlacement", () => {
 // write + exec proof, the cleanup, the skips. A `noexec` mount needs root to
 // build, so it is not reproduced here (docs/fix/inject-bin-dir-probe.md, Review).
 describe("placementScript under a real sh", () => {
+  // The fixture IS `sh` (a POSIX binary, and the script is pod-side by design
+  // — docs/feat/windows-platform-core.md D7 "bin"): no such thing on win32.
+  const onSh = posixOnly("bin");
   let root: string;
   beforeAll(async () => {
     root = await mkdtemp(join(tmpdir(), "tentacle-place-"));
@@ -178,14 +182,14 @@ describe("placementScript under a real sh", () => {
     return parsed;
   };
 
-  test("a writable dir passes; the dirs the probe created are removed again", () => {
+  onSh("a writable dir passes; the dirs the probe created are removed again", () => {
     const dir = join(root, "new", "a", "bin");
     const parsed = run([{ kind: "dir", dir }], { HOME: root });
     expect(parsed.dirs).toEqual([{ ok: true, dir }]);
     expect(existsSync(join(root, "new"))).toBe(false);
   });
 
-  test("an unwritable dir fails at `write` and leaves no probe file", () => {
+  onSh("an unwritable dir fails at `write` and leaves no probe file", () => {
     if (process.getuid?.() === 0) {
       return; // root writes anywhere: nothing to prove
     }
@@ -197,7 +201,7 @@ describe("placementScript under a real sh", () => {
     expect(parsed.dirs).toEqual([{ ok: false, step: "write", dir }]);
   });
 
-  test("$HOME empty or / → `home`; then the private tmp dir, its parent kept 0700", () => {
+  onSh("$HOME empty or / → `home`; then the private tmp dir, its parent kept 0700", () => {
     const tmp = join(root, "tmp1");
     mkdirSync(tmp);
     const parsed = run([{ kind: "home" }, { kind: "tmp" }], { HOME: "/", TMPDIR: tmp });
@@ -210,7 +214,7 @@ describe("placementScript under a real sh", () => {
     expect(existsSync(join(tmp, `tentacle-${uid}`, "bin"))).toBe(false);
   });
 
-  test("only up to the first dir that passes; a later one is `skip`, never touched", () => {
+  onSh("only up to the first dir that passes; a later one is `skip`, never touched", () => {
     const home = join(root, "home1");
     mkdirSync(home);
     const tmp = join(root, "tmp2");
@@ -221,7 +225,7 @@ describe("placementScript under a real sh", () => {
     expect(existsSync(join(tmp, `tentacle-${process.getuid?.() ?? 0}`))).toBe(false);
   });
 
-  test("a candidate inside the workspace mount is skipped, and nothing is created there", () => {
+  onSh("a candidate inside the workspace mount is skipped, and nothing is created there", () => {
     const mount = join(root, "work");
     mkdirSync(mount);
     const dir = join(mount, "bin");
@@ -230,25 +234,28 @@ describe("placementScript under a real sh", () => {
     expect(existsSync(dir)).toBe(false);
   });
 
-  test("a tentacle in ANY candidate is asked `--version --build-id`, even past the chosen dir", () => {
-    const first = join(root, "first");
-    mkdirSync(first);
-    const home = join(root, "home2");
-    mkdirSync(join(home, ".local", "bin"), { recursive: true });
-    const bin = join(home, ".local", "bin", "tentacle");
-    writeFileSync(
-      bin,
-      '#!/bin/sh\n[ "$2" = --build-id ] && printf "tentacle 0.3.0\\nabcdefabcdef\\n"\n',
-    );
-    chmodSync(bin, 0o755);
-    const parsed = run(
-      [{ kind: "dir", dir: first }, { kind: "home" }],
-      { HOME: home },
-      { buildId: true },
-    );
-    expect(parsed.dirs[0]).toEqual({ ok: true, dir: first });
-    expect(parsed.binaries).toEqual([
-      { path: bin, exitCode: 0, stdout: "tentacle 0.3.0\nabcdefabcdef\n" },
-    ]);
-  });
+  onSh(
+    "a tentacle in ANY candidate is asked `--version --build-id`, even past the chosen dir",
+    () => {
+      const first = join(root, "first");
+      mkdirSync(first);
+      const home = join(root, "home2");
+      mkdirSync(join(home, ".local", "bin"), { recursive: true });
+      const bin = join(home, ".local", "bin", "tentacle");
+      writeFileSync(
+        bin,
+        '#!/bin/sh\n[ "$2" = --build-id ] && printf "tentacle 0.3.0\\nabcdefabcdef\\n"\n',
+      );
+      chmodSync(bin, 0o755);
+      const parsed = run(
+        [{ kind: "dir", dir: first }, { kind: "home" }],
+        { HOME: home },
+        { buildId: true },
+      );
+      expect(parsed.dirs[0]).toEqual({ ok: true, dir: first });
+      expect(parsed.binaries).toEqual([
+        { path: bin, exitCode: 0, stdout: "tentacle 0.3.0\nabcdefabcdef\n" },
+      ]);
+    },
+  );
 });

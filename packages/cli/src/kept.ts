@@ -10,6 +10,7 @@
  * that came from a file or a workload is sanitised before it is printed.
  */
 import { isValidSessionId } from "@tentacle/agent";
+import { tildeForm } from "@tentacle/core";
 import type { Kubeconfig } from "@tentacle/k8s";
 import type { EngineKind } from "./engine-host.ts";
 import { untrustedText } from "./untrusted-text.ts";
@@ -292,14 +293,15 @@ export function formatAge(nowMs: number, created: string): string {
 }
 
 /** MOUNT: `~/…` under home, the path otherwise, `—` without one. */
-export function formatMount(path: string | undefined, home: string): string {
+export function formatMount(
+  path: string | undefined,
+  home: string,
+  platform: string = process.platform,
+): string {
   if (path === undefined || path === "") {
     return "—";
   }
-  if (path === home) {
-    return "~";
-  }
-  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+  return tildeForm(path, home, platform);
 }
 
 /** What the engine said about one entry. */

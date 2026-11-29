@@ -375,7 +375,159 @@ macOS: full `bun run check` green, gate skips still exactly the 3 opt-in ones.
 
 ## Execution
 
-*(empty until execution)*
+*— deepseek-v4.1-flash, 2026-11-29*
+
+**Load-bearing check re-run first** (`.tentacle/tmp/windows-platform-core/repro.ts`,
+unchanged from Context) — reproduced exactly, so the task is not stale:
+
+```
+tildePath "C:\\Users\\u\\proj\\log.txt"          ← want ~\proj\log.txt
+formatMount "c:\\users\\u\\proj"                 ← want ~\proj
+clipboard win32 write [["clip","c3a0e282ac"]]    ← want clip.exe, UTF-16LE
+opener win32 argv ["xdg-open https://example.com/"]
+projectKey My_Repo-717d92f6b775 / my_repo-c5f9c862858b   ← POSIX goldens = Context
+```
+
+The POSIX goldens matched the doc byte for byte: the load-bearing assumption
+("POSIX returns what it returns today") held before the edit and still holds.
+
+**As built, in the plan's order** (each slice red → green on macOS):
+
+1. **core** — `packages/core/src/platform/paths.ts` (new, node-free:
+   `pathFold`, `isRootPath`, `isWithinDir`, `isStrictlyInside`, `tildeForm`,
+   `expandHomeTilde`), exported from `packages/core/src/index.ts:40`;
+   `packages/core/test/platform-paths.test.ts` (12 tests: every Design row on
+   both flavours + boundary/mixed-case/root/UNC/empty-`home`). Written against
+   a POSIX-for-every-platform stub first: **8 fail** on the win32 properties,
+   then green.
+   - `isWithinDir`'s POSIX rule keeps today's exact shape
+     (`child === dir || child.startsWith(dir + "/")`), so `lies` and `owns`
+     return identical answers on POSIX.
+   - A UNC root without a trailing `\` (`\\server\share`) counts as a root too
+     (the Design says `\\server\share\`; a root is a root either way).
+2. **config** — `expandTilde` → `expandHomeTilde(p, home, process.platform)`
+   (`packages/config/src/load.ts:9,330-336`). `~\cfg` now works on win32; the
+   POSIX branch is today's (`~`, `~/x`). All three call sites already pass the
+   result through `resolvePath`/`join`, so the concat-vs-`join` difference is
+   unobservable (noted under *Drift*). D8 literals fixed in
+   `packages/config/test/load.test.ts` (`"/launch"` → `resolve("/launch")`, the
+   skill diagnostic's `bad-yaml/SKILL.md` → `bad-yaml${sep}SKILL.md`).
+3. **agent** — `projectKey(cwd, deps)` (`session-store.ts:151-186`): POSIX body
+   verbatim; win32 = `win32.resolve` → injected `realpath` → `pathFold`, hash
+   and `win32.basename` both from the folded string (D3).
+   `tool-output.ts:186-198,285`: `lies` = `isRootPath` guard + `isWithinDir`,
+   `owns` = `isStrictlyInside`, both `process.platform`.
+   `session-store.test.ts`: POSIX goldens (green before and after) + the win32
+   D3 cases (equal for `C:\Repo` / `c:/repo/` / a deleted `C:\REPO`, different
+   for `C:\Repo2`).
+4. **cli** — `tildePath(path, home, platform)` → `tildeForm`
+   (`pod-stderr-log.ts:96-100`), `formatMount(path, home, platform)` →
+   `tildeForm` (`kept.ts:295-303`). Win32 + unchanged-POSIX assertions in
+   `pod-stderr-log.test.ts` and `kept.test.ts`.
+5. **tui** — `os-open.ts`: `pathOf(platform)` for every join
+   (`:83,148,255,267,284`), `osOpener` → `explorer.exe` on win32
+   (`:127-130`), and a native-win32 branch in `launch` before the WSL one
+   (`:165-186`): URL `,`→`%2C`, a path with a comma refused, `[explorer.exe,
+   argument]`, exit 0 **and** 1 accepted; ENOENT keeps its `path`. No Linux
+   fallback on native win32. `clipboard.ts:74-77,94`: win32 writes `CLIP_EXE`
+   (UTF-16LE, no BOM) and reads `POWERSHELL_READ`. Tests: 9 native-win32 cases
+   in `os-open.test.ts` (link, comma URL, comma path refused, exit 1, ENOENT
+   naming `explorer.exe`, backslash joins for artifact/save/tmp) + the win32
+   clipboard rows rewritten (write `clip.exe` + UTF-16LE bytes, read
+   `powershell.exe`).
+6. **scripts/tests** — `scripts/test/support/posix-only.ts` (the two markers as
+   designed) and `scripts/test/posix-only.test.ts`: pins the `bin` count (5) and
+   the `mode` count (3) **by file list**, and refuses any bare win32 skip
+   elsewhere plus a second `skipIf` inside the helper.
+7. Changelog fragment `changelog.d/windows-platform-core.changed.md`, this
+   section. No protocol change; `packages/protocol/schema/protocol.json` is
+   untouched (no schema edit).
+
+**Markers actually applied** (each matched against
+`.tentacle/tmp/windows-pc/out/suite-out/*.log.err`, first cause per test):
+`bin` — `tui/test/clipboard.test.ts` (`sh -c` fixture), `cli/test/pod-install-dir.test.ts`
+(the whole "under a real sh" describe, 6 tests), `scripts/test/install.test.ts`
+(both `scripts/install.sh` describes, 15 tests), `cli/test/kept-cmd.test.ts`
+(5 tests whose lock holder is a real `sleep`). `mode` —
+`cli/test/kept-cmd.test.ts` (3 tests that deny with `chmod`), and
+`expectPosixMode` at the `0600`/`0700` assertions of
+`cli/test/pod-stderr-log.test.ts`, `agent/test/tool-output.test.ts:211`,
+`agent/test/tool-output-round2.test.ts:72`.
+**Deliberately not marked**: `exec/host-execution`, `exec/process-tree`,
+`cli/main`, `cli/model-free-commands`, `config/models-load`,
+`tools/search` (source `/bin/sh` — W3's red) and the 9 remaining
+`agent/test/tool-output*.test.ts` containment/fallback assertions, which are
+test-side path literals (D8's follow-up `feat/windows-test-paths`), not a
+POSIX binary or a permission bit.
+
+**Windows PC run** (`ssh … giuli@192.168.1.2`, 2 cores, SERIAL one
+`bun test ./<file>` per file; the change shipped as a tar of the 23 touched
+files over the clone — nothing was committed; the clone's HEAD is
+`da4be428`, an eval-doc commit after the baseline's `07d6631a`). "before" is
+the baseline log's fail count for that file:
+
+| file | before fail | after pass/fail/skip |
+|---|---|---|
+| `core/test/platform-paths.test.ts` | (new) | 12 / 0 / 0 |
+| `agent/test/session-store.test.ts` | 0 | 6 / 0 / 0 |
+| `agent/test/tool-output.test.ts` | 4 | 12 / 4 / 0 |
+| `agent/test/tool-output-round2.test.ts` | 7 | 10 / 5 / 0 |
+| `agent/test/tool-output-round3.test.ts` | 4 | 1 / 3 / 0 |
+| `cli/test/pod-stderr-log.test.ts` | 2 | 15 / 0 / 0 |
+| `cli/test/kept.test.ts` | 0 | 20 / 0 / 0 |
+| `config/test/load.test.ts` | 3 | 38 / 0 / 0 |
+| `tui/test/os-open.test.ts` | 8 | 44 / 0 / 0 |
+| `tui/test/clipboard.test.ts` | 1 | 15 / 0 / 1 |
+| `scripts/test/posix-only.test.ts` | (new) | 4 / 0 / 0 |
+| `cli/test/pod-install-dir.test.ts` | 5 | 11 / 0 / 6 |
+| `cli/test/kept-cmd.test.ts` | 9 | 51 / 0 / 9 |
+| `scripts/test/install.test.ts` | 3 (+ others unseen) | 0 / 0 / 15 |
+| **sum (these files)** | **46 named fails** | **12 fails, 31 skips** |
+
+The 12 left are all `agent/test/tool-output*.test.ts`: 3 `0600`/`0700`
+assertions (W6's ACL slice) and 9 test-side containment/fallback assertions
+over `C:\…` literals (`feat/windows-test-paths`, D8). No source-side `/bin/sh`
+file is marked or moved (the W3 baseline stays visible).
+
+**Mutations** (each reverted; the numbers are `pass/fail` of the named file):
+
+- `pathFold` without lower-case → `core 6/6`, `agent/session-store 5/1`,
+  `cli 33/2` (red on the win32 property, green after revert).
+- `isWithinDir` win32 without the separator boundary → `core 11/1`, red on
+  "the sibling boundary still holds".
+- clipboard win32 back to `clip` + UTF-8 → `tui/clipboard 14/2`.
+- `osOpener` back to `xdg-open` on win32 → `tui/os-open 43/1`.
+- one extra `posixOnly` marker → the pin is red (count 4→5).
+- a bare `test.skipIf(process.platform === "win32")` in a test file → the
+  scanner is red.
+- Not run here: "os-open back to the host `join` → the darwin-fake save test
+  red" — that mutation is only visible ON Windows (on macOS host `join` IS
+  `posix.join`). What covers it instead: the PC run's `tui/os-open 44/0`,
+  which was 8 fails at the baseline for exactly that cause.
+
+**Drift from the Implementation** (and why):
+
+- `expandHomeTilde`'s POSIX arm builds the joined path by concatenation
+  (`${home}/${rest}`) instead of `node:path`'s `join` (core is node-free). All
+  three call sites (`load.ts:562,565,568,600`) normalize with `resolvePath` or
+  `join`, so no observable value moves; the pure function differs only for an
+  un-normalized input like `~/a//b`.
+- `formatMount` now returns the path itself when `home` is `""`, where the old
+  body prefixed `~` to any absolute path. Unreachable: `home` comes from
+  `homedir()` (`kept-cmd.ts`), never `""`; `tildePath` already had the guard.
+- `isRootPath` accepts `\\server\share` (no trailing separator) and `\\?\C:\`
+  as roots — the Design names only the trailing-`\` forms; a root is a root, and
+  both readings keep `lies` from losing a spill.
+- The single POSIX golden test in `session-store.test.ts` returns early on a
+  win32 host: the hash covers the HOST's resolved path, so that exact value is
+  a POSIX-host fact (the supported platforms); the win32 keys have their own
+  test. It is a plain `if`, not a skip, so the pinned marker counts stay honest.
+- The plan's "Changelog: none" was overridden by the owner's spawn brief
+  ("write ONE fragment"): the fragment is worded so it claims no Windows
+  support.
+- Process note: a repo-wide `tsc --noEmit -p tsconfig.json` was run once by
+  mistake (output filtered to the touched files, one real error found and
+  fixed); the gate's own run is the authority.
 
 ## Review
 

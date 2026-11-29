@@ -12,6 +12,7 @@ import {
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { posixOnly } from "./support/posix-only.ts";
 
 // scripts/install.sh run for real (sh, curl) against a fake release server.
 // The "tentacle" asset is a shell stub: `--version` prints its version and
@@ -86,16 +87,22 @@ const updateLog = () =>
   existsSync(join(dir, "update.log")) ? readFileSync(join(dir, "update.log"), "utf8") : "";
 
 describe("scripts/install.sh", () => {
-  test("installs the verified CLI, then hands the pod binaries to `tentacle update` for that version", async () => {
-    publish("0.1.0");
-    const r = await install();
-    expect(r.code).toBe(0);
-    expect(readFileSync(installed(), "utf8")).toBe(assets[ASSET] ?? "");
-    expect(updateLog()).toBe("update --version v0.1.0\n");
-    expect(leftovers()).toEqual([]);
-  });
+  // The script under test IS a POSIX shell script, and stays one (its Windows
+  // twin is W11, docs/feat/windows-platform-core.md D7 "bin").
+  const onSh = posixOnly("bin");
+  onSh(
+    "installs the verified CLI, then hands the pod binaries to `tentacle update` for that version",
+    async () => {
+      publish("0.1.0");
+      const r = await install();
+      expect(r.code).toBe(0);
+      expect(readFileSync(installed(), "utf8")).toBe(assets[ASSET] ?? "");
+      expect(updateLog()).toBe("update --version v0.1.0\n");
+      expect(leftovers()).toEqual([]);
+    },
+  );
 
-  test("a checksum mismatch installs nothing and leaves no staged file", async () => {
+  onSh("a checksum mismatch installs nothing and leaves no staged file", async () => {
     publish("0.1.0", { badSum: true });
     writeFileSync(join(dir, "keep"), "");
     const r = await install();
@@ -106,7 +113,7 @@ describe("scripts/install.sh", () => {
     expect(updateLog()).toBe("");
   });
 
-  test("a failed install keeps the existing tentacle untouched", async () => {
+  onSh("a failed install keeps the existing tentacle untouched", async () => {
     publish("0.1.0", { badSum: true });
     await install({ TENTACLE_NO_POD_BINARIES: "1" }); // creates bin/ (fails)
     writeFileSync(installed(), "old tentacle");
@@ -115,7 +122,7 @@ describe("scripts/install.sh", () => {
     expect(readFileSync(installed(), "utf8")).toBe("old tentacle");
   });
 
-  test("a version before 0.1.0 is refused before any download", async () => {
+  onSh("a version before 0.1.0 is refused before any download", async () => {
     publish("0.1.0-beta.1");
     for (const v of ["v0.1.0-beta.1", "0.0.9", "latest-ish"]) {
       const r = await install({ TENTACLE_VERSION: v });
@@ -124,7 +131,7 @@ describe("scripts/install.sh", () => {
     expect(hits).toEqual([]);
   });
 
-  test("a pinned version must match what the release actually contains", async () => {
+  onSh("a pinned version must match what the release actually contains", async () => {
     publish("0.1.0");
     const r = await install({ TENTACLE_VERSION: "v0.2.0" });
     expect(r.code).not.toBe(0);
@@ -132,14 +139,14 @@ describe("scripts/install.sh", () => {
     expect(existsSync(installed())).toBe(false);
   });
 
-  test("latest resolving to a pre-0.1.0 build is refused", async () => {
+  onSh("latest resolving to a pre-0.1.0 build is refused", async () => {
     publish("0.1.0-beta.1");
     const r = await install();
     expect(r.code).not.toBe(0);
     expect(existsSync(installed())).toBe(false);
   });
 
-  test("TENTACLE_NO_POD_BINARIES=1 skips `tentacle update`", async () => {
+  onSh("TENTACLE_NO_POD_BINARIES=1 skips `tentacle update`", async () => {
     publish("0.1.0");
     const r = await install({ TENTACLE_NO_POD_BINARIES: "1" });
     expect(r.code).toBe(0);
@@ -151,6 +158,8 @@ describe("scripts/install.sh", () => {
 // The macOS voice helper (docs/feat/voice-release.md). `uname` is faked on PATH,
 // so the Darwin path runs on a Linux CI host too (every asset is a shell stub).
 describe("scripts/install.sh — the voice helper", () => {
+  // Same POSIX script (D7 "bin").
+  const onSh = posixOnly("bin");
   const VOICE = "tentacle-voice-darwin";
   const voiceStub = (runs = true) =>
     runs
@@ -188,7 +197,7 @@ describe("scripts/install.sh — the voice helper", () => {
   const helper = () => join(dir, "bin", "tentacle-voice");
   const mac = () => ({ PATH: fakeUname("Darwin", "arm64"), TENTACLE_NO_POD_BINARIES: "1" });
 
-  test("on macOS the verified helper is installed next to tentacle, executable", async () => {
+  onSh("on macOS the verified helper is installed next to tentacle, executable", async () => {
     publishFor("bun-darwin-arm64", {});
     const r = await install(mac());
     expect(r.code).toBe(0);
@@ -199,17 +208,20 @@ describe("scripts/install.sh — the voice helper", () => {
     expect(leftovers()).toEqual([]);
   });
 
-  test("a release without the helper (older) installs the CLI and says so in one line", async () => {
-    publishFor("bun-darwin-arm64", null);
-    const r = await install(mac());
-    expect(r.code).toBe(0);
-    expect(existsSync(installed())).toBe(true);
-    expect(existsSync(helper())).toBe(false);
-    expect(hits).not.toContain(VOICE); // known absent from SHA256SUMS: not even requested
-    expect(r.out.split("\n").filter((l) => l.includes("voice helper"))).toHaveLength(1);
-  });
+  onSh(
+    "a release without the helper (older) installs the CLI and says so in one line",
+    async () => {
+      publishFor("bun-darwin-arm64", null);
+      const r = await install(mac());
+      expect(r.code).toBe(0);
+      expect(existsSync(installed())).toBe(true);
+      expect(existsSync(helper())).toBe(false);
+      expect(hits).not.toContain(VOICE); // known absent from SHA256SUMS: not even requested
+      expect(r.out.split("\n").filter((l) => l.includes("voice helper"))).toHaveLength(1);
+    },
+  );
 
-  test("a helper checksum mismatch keeps the old helper, installs the CLI, exits 0", async () => {
+  onSh("a helper checksum mismatch keeps the old helper, installs the CLI, exits 0", async () => {
     publishFor("bun-darwin-arm64", { badSum: true });
     mkdirSync(join(dir, "bin"), { recursive: true });
     writeFileSync(helper(), "old helper");
@@ -221,7 +233,7 @@ describe("scripts/install.sh — the voice helper", () => {
     expect(leftovers()).toEqual([]);
   });
 
-  test("a helper listed but not downloadable is skipped, not fatal", async () => {
+  onSh("a helper listed but not downloadable is skipped, not fatal", async () => {
     publishFor("bun-darwin-arm64", { listedOnly: true });
     const r = await install(mac());
     expect(r.code).toBe(0);
@@ -231,7 +243,7 @@ describe("scripts/install.sh — the voice helper", () => {
     expect(leftovers()).toEqual([]);
   });
 
-  test("a helper that does not run here (macOS older than 26) is not installed", async () => {
+  onSh("a helper that does not run here (macOS older than 26) is not installed", async () => {
     publishFor("bun-darwin-arm64", { body: voiceStub(false) });
     const r = await install(mac());
     expect(r.code).toBe(0);
@@ -241,31 +253,41 @@ describe("scripts/install.sh — the voice helper", () => {
     expect(leftovers()).toEqual([]);
   });
 
-  test("the helper is installed before the pod binaries, so their failure does not lose it", async () => {
-    publishFor("bun-darwin-arm64", {});
-    // The CLI stub fails `update`, as a network error fetching the pod binaries would.
-    const failing =
-      '#!/bin/sh\ncase "$1" in\n  --version) echo "tentacle 0.1.0" ;;\n  *) exit 1 ;;\nesac\n';
-    assets["tentacle-bun-darwin-arm64"] = failing;
-    assets.SHA256SUMS = `${sha(failing)}  tentacle-bun-darwin-arm64\n${sha(voiceStub())}  ${VOICE}\n`;
-    const r = await install({ PATH: fakeUname("Darwin", "arm64") });
-    expect(r.code).not.toBe(0);
-    expect(readFileSync(helper(), "utf8")).toBe(voiceStub());
-  }, 30_000);
+  onSh(
+    "the helper is installed before the pod binaries, so their failure does not lose it",
+    async () => {
+      publishFor("bun-darwin-arm64", {});
+      // The CLI stub fails `update`, as a network error fetching the pod binaries would.
+      const failing =
+        '#!/bin/sh\ncase "$1" in\n  --version) echo "tentacle 0.1.0" ;;\n  *) exit 1 ;;\nesac\n';
+      assets["tentacle-bun-darwin-arm64"] = failing;
+      assets.SHA256SUMS = `${sha(failing)}  tentacle-bun-darwin-arm64\n${sha(voiceStub())}  ${VOICE}\n`;
+      const r = await install({ PATH: fakeUname("Darwin", "arm64") });
+      expect(r.code).not.toBe(0);
+      expect(readFileSync(helper(), "utf8")).toBe(voiceStub());
+    },
+    30_000,
+  );
 
-  test("the asset name is one truth: CI builds, uploads and requires the name install.sh fetches", () => {
-    const yml = readFileSync(resolve(import.meta.dir, "../../.github/workflows/build.yml"), "utf8");
-    const sh = readFileSync(SCRIPT, "utf8");
-    expect(sh).toContain(`asset=${VOICE}`);
-    expect(yml).toContain(`mv dist/tentacle-voice dist/${VOICE}`);
-    expect(yml).toMatch(new RegExp(`upload-artifact@v4\\s+with:\\s+name: ${VOICE}\\b`));
-    // The release job refuses to publish without it, and it lands in SHA256SUMS
-    // through the `tentacle-*` download pattern + `sha256sum tentacle-*`.
-    expect(yml).toMatch(new RegExp(`for f in [^;]*\\b${VOICE}\\b[^;]*; do`));
-    expect(yml).toContain("needs: [build, voice]");
-  });
+  onSh(
+    "the asset name is one truth: CI builds, uploads and requires the name install.sh fetches",
+    () => {
+      const yml = readFileSync(
+        resolve(import.meta.dir, "../../.github/workflows/build.yml"),
+        "utf8",
+      );
+      const sh = readFileSync(SCRIPT, "utf8");
+      expect(sh).toContain(`asset=${VOICE}`);
+      expect(yml).toContain(`mv dist/tentacle-voice dist/${VOICE}`);
+      expect(yml).toMatch(new RegExp(`upload-artifact@v4\\s+with:\\s+name: ${VOICE}\\b`));
+      // The release job refuses to publish without it, and it lands in SHA256SUMS
+      // through the `tentacle-*` download pattern + `sha256sum tentacle-*`.
+      expect(yml).toMatch(new RegExp(`for f in [^;]*\\b${VOICE}\\b[^;]*; do`));
+      expect(yml).toContain("needs: [build, voice]");
+    },
+  );
 
-  test("on Linux the helper is never fetched, even when the release lists it", async () => {
+  onSh("on Linux the helper is never fetched, even when the release lists it", async () => {
     publishFor("bun-linux-x64", {});
     const r = await install({ PATH: fakeUname("Linux", "x86_64"), TENTACLE_NO_POD_BINARIES: "1" });
     expect(r.code).toBe(0);

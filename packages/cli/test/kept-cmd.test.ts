@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import type { EngineHost, WorkloadFacts } from "../src/engine-host.ts";
 import { ARGS, parseArgs } from "../src/flags.ts";
 import {
@@ -811,58 +812,68 @@ describe("tentacle rm", () => {
     expect(removal.forgetError).toContain("EISDIR");
   });
 
-  test("`rm` after a successful delete but a failed forget: says `gone`, never `not removed`", async () => {
-    // Mutation: `forgetKept` throwing becomes `failed` → "not removed: EACCES",
-    // although the container IS gone (docs/feat…lifecycle.md, Review 3).
-    const docker = new FakeEngine();
-    docker.set("a", { status: "exited", labels: DOCKER_KEPT });
-    const s = setup([entry("a")], { [key]: docker });
-    chmodSync(s.dir, 0o500); // the index cannot be written to: `unlink` fails
-    try {
-      expect(await rmCommand("a", { force: true }, s.deps())).toBe(0);
-    } finally {
-      chmodSync(s.dir, 0o700);
-    }
-    expect(docker.calls).toContain("remove:a");
-    expect(s.errText()).toContain("Removed a (docker, local).");
-    expect(s.errText()).not.toContain("not removed");
-    expect(s.errText()).toContain("[warn] its entry in the kept index was not dropped");
-  });
+  posixOnly("mode")(
+    "`rm` after a successful delete but a failed forget: says `gone`, never `not removed`",
+    async () => {
+      // Mutation: `forgetKept` throwing becomes `failed` → "not removed: EACCES",
+      // although the container IS gone (docs/feat…lifecycle.md, Review 3).
+      const docker = new FakeEngine();
+      docker.set("a", { status: "exited", labels: DOCKER_KEPT });
+      const s = setup([entry("a")], { [key]: docker });
+      chmodSync(s.dir, 0o500); // the index cannot be written to: `unlink` fails
+      try {
+        expect(await rmCommand("a", { force: true }, s.deps())).toBe(0);
+      } finally {
+        chmodSync(s.dir, 0o700);
+      }
+      expect(docker.calls).toContain("remove:a");
+      expect(s.errText()).toContain("Removed a (docker, local).");
+      expect(s.errText()).not.toContain("not removed");
+      expect(s.errText()).toContain("[warn] its entry in the kept index was not dropped");
+    },
+  );
 
-  test("a foreign workload whose entry will not drop: left alone is said, the entry too", async () => {
-    const docker = new FakeEngine();
-    docker.set("a", { status: "running", labels: {} });
-    const s = setup([entry("a")], { [key]: docker });
-    chmodSync(s.dir, 0o500);
-    try {
-      expect(await rmCommand("a", { force: true }, s.deps())).toBe(1);
-    } finally {
-      chmodSync(s.dir, 0o700);
-    }
-    expect(docker.calls.filter((c) => c.startsWith("remove:"))).toEqual([]);
-    expect(s.errText()).toContain("left it alone");
-    // The entry was NOT dropped, so the first line must not say it was: only the
-    // `[warn]` may mention it (docs/feat…lifecycle.md, Review fix round 1 — B).
-    expect(s.errText()).not.toContain("dropped its stale entry");
-    expect(s.errText()).toContain("[warn] its entry in the kept index was not dropped");
-  });
+  posixOnly("mode")(
+    "a foreign workload whose entry will not drop: left alone is said, the entry too",
+    async () => {
+      const docker = new FakeEngine();
+      docker.set("a", { status: "running", labels: {} });
+      const s = setup([entry("a")], { [key]: docker });
+      chmodSync(s.dir, 0o500);
+      try {
+        expect(await rmCommand("a", { force: true }, s.deps())).toBe(1);
+      } finally {
+        chmodSync(s.dir, 0o700);
+      }
+      expect(docker.calls.filter((c) => c.startsWith("remove:"))).toEqual([]);
+      expect(s.errText()).toContain("left it alone");
+      // The entry was NOT dropped, so the first line must not say it was: only the
+      // `[warn]` may mention it (docs/feat…lifecycle.md, Review fix round 1 — B).
+      expect(s.errText()).not.toContain("dropped its stale entry");
+      expect(s.errText()).toContain("[warn] its entry in the kept index was not dropped");
+    },
+  );
 
-  test("gone with a failed forget: the line never says the ENTRY was removed", async () => {
-    // Mutation: print "Removed the entry of …" whenever `gone` (finding B) → it
-    // contradicts the `[warn]` right below it: the entry is still there.
-    const docker = new FakeEngine();
-    docker.set("a", null);
-    const s = setup([entry("a")], { [key]: docker });
-    chmodSync(s.dir, 0o500); // the index cannot be written to: `unlink` fails
-    try {
-      expect(await rmCommand("a", { force: true }, s.deps())).toBe(0);
-    } finally {
-      chmodSync(s.dir, 0o700);
-    }
-    expect(s.errText()).toContain("The container of a (docker, local) no longer exists.");
-    expect(s.errText()).not.toContain("Removed the entry");
-    expect(s.errText()).toContain("[warn] its entry in the kept index was not dropped");
-  });
+  // `chmod 0o500` is how it denies the write: NTFS has no POSIX bits — D7 "mode".
+  posixOnly("mode")(
+    "gone with a failed forget: the line never says the ENTRY was removed",
+    async () => {
+      // Mutation: print "Removed the entry of …" whenever `gone` (finding B) → it
+      // contradicts the `[warn]` right below it: the entry is still there.
+      const docker = new FakeEngine();
+      docker.set("a", null);
+      const s = setup([entry("a")], { [key]: docker });
+      chmodSync(s.dir, 0o500); // the index cannot be written to: `unlink` fails
+      try {
+        expect(await rmCommand("a", { force: true }, s.deps())).toBe(0);
+      } finally {
+        chmodSync(s.dir, 0o700);
+      }
+      expect(s.errText()).toContain("The container of a (docker, local) no longer exists.");
+      expect(s.errText()).not.toContain("Removed the entry");
+      expect(s.errText()).toContain("[warn] its entry in the kept index was not dropped");
+    },
+  );
 
   test("unreachable → error, entry KEPT; a failed delete → error, entry kept", async () => {
     const docker = new FakeEngine();
@@ -882,6 +893,8 @@ describe("tentacle rm", () => {
 
   describe("a detached run (docs/feat/detached-relay-lifecycle.md L29)", () => {
     const e = entry("a");
+    // The lock holder IS a real `sleep` (a POSIX binary) — D7 "bin".
+    const onSleep = posixOnly("bin");
     /** A real process holds the run's lock: `rm` must really stop it. */
     const holder = (s: ReturnType<typeof setup>, state = "running") => {
       const dir = ensureRunDir(runDirIn(s.dir, e));
@@ -896,30 +909,33 @@ describe("tentacle rm", () => {
     /** The OS's word: a child's `exitCode` lags behind a kill by an event-loop turn. */
     const alive = (dir: string, pid: number) => lockHolder(dir, laptopProc)?.pid === pid;
 
-    test("y: the prompt names pid and state, the stop comes before the delete, the run dir goes", async () => {
-      // Mutation: remove with no stop → the workload goes under a live relay.
-      const docker = new FakeEngine();
-      docker.set("a", running());
-      const s = setup([e], { [key]: docker });
-      const { dir, child, pid } = holder(s, "waiting-permission");
-      s.interactive("y");
-      let locked: unknown = "never removed";
-      docker.onRemove = () => {
-        locked = lockHolder(dir, laptopProc);
-      };
-      expect(await rmCommand("a", {}, s.deps())).toBe(0);
-      expect(s.asked).toHaveLength(1);
-      expect(s.asked[0]).toContain(`pid ${pid}`);
-      expect(s.asked[0]).toContain("detached · waiting: permission");
-      expect(locked).toBeNull();
-      expect(s.errText()).toContain(`stopping the detached run (pid ${pid})…`);
-      expect(s.errText()).toContain("Removed a (docker, local).");
-      expect(readKept(s.dir).entries).toEqual([]);
-      expect(existsSync(dir)).toBe(false);
-      child.kill("SIGKILL");
-    });
+    onSleep(
+      "y: the prompt names pid and state, the stop comes before the delete, the run dir goes",
+      async () => {
+        // Mutation: remove with no stop → the workload goes under a live relay.
+        const docker = new FakeEngine();
+        docker.set("a", running());
+        const s = setup([e], { [key]: docker });
+        const { dir, child, pid } = holder(s, "waiting-permission");
+        s.interactive("y");
+        let locked: unknown = "never removed";
+        docker.onRemove = () => {
+          locked = lockHolder(dir, laptopProc);
+        };
+        expect(await rmCommand("a", {}, s.deps())).toBe(0);
+        expect(s.asked).toHaveLength(1);
+        expect(s.asked[0]).toContain(`pid ${pid}`);
+        expect(s.asked[0]).toContain("detached · waiting: permission");
+        expect(locked).toBeNull();
+        expect(s.errText()).toContain(`stopping the detached run (pid ${pid})…`);
+        expect(s.errText()).toContain("Removed a (docker, local).");
+        expect(readKept(s.dir).entries).toEqual([]);
+        expect(existsSync(dir)).toBe(false);
+        child.kill("SIGKILL");
+      },
+    );
 
-    test('"n" stops nothing; no terminal refuses, naming the pid', async () => {
+    onSleep('"n" stops nothing; no terminal refuses, naming the pid', async () => {
       // Mutation: stop before asking → a "no" has already cancelled the turn.
       const docker = new FakeEngine();
       docker.set("a", { status: "exited", labels: DOCKER_KEPT });
@@ -937,7 +953,7 @@ describe("tentacle rm", () => {
       child.kill("SIGKILL");
     });
 
-    test("-f with no terminal stops and removes, no question", async () => {
+    onSleep("-f with no terminal stops and removes, no question", async () => {
       const docker = new FakeEngine();
       docker.set("a", running());
       const s = setup([e], { [key]: docker });
@@ -948,7 +964,7 @@ describe("tentacle rm", () => {
       child.kill("SIGKILL");
     });
 
-    test("an unreachable engine stops nothing: the run goes on", async () => {
+    onSleep("an unreachable engine stops nothing: the run goes on", async () => {
       const docker = new FakeEngine();
       docker.set("a", new Error("socket not found"));
       const s = setup([e], { [key]: docker });
@@ -962,20 +978,23 @@ describe("tentacle rm", () => {
       child.kill("SIGKILL");
     });
 
-    test("gone after a stop is the relay's own `--rm` removal: the normal line, exit 0", async () => {
-      const docker = new FakeEngine();
-      docker.set("a", running(), null);
-      const s = setup([e], { [key]: docker });
-      const { dir, child } = holder(s);
-      expect(await rmCommand("a", { force: true }, s.deps())).toBe(0);
-      expect(s.errText()).toContain("Removed a (docker, local).");
-      expect(s.errText()).not.toContain("no longer exists");
-      expect(docker.calls).not.toContain("remove:a");
-      expect(existsSync(dir)).toBe(false);
-      child.kill("SIGKILL");
-    });
+    onSleep(
+      "gone after a stop is the relay's own `--rm` removal: the normal line, exit 0",
+      async () => {
+        const docker = new FakeEngine();
+        docker.set("a", running(), null);
+        const s = setup([e], { [key]: docker });
+        const { dir, child } = holder(s);
+        expect(await rmCommand("a", { force: true }, s.deps())).toBe(0);
+        expect(s.errText()).toContain("Removed a (docker, local).");
+        expect(s.errText()).not.toContain("no longer exists");
+        expect(docker.calls).not.toContain("remove:a");
+        expect(existsSync(dir)).toBe(false);
+        child.kill("SIGKILL");
+      },
+    );
 
-    test("a stop that throws: [error], nothing removed", async () => {
+    onSleep("a stop that throws: [error], nothing removed", async () => {
       const docker = new FakeEngine();
       docker.set("a", running());
       const s = setup([e], { [key]: docker });

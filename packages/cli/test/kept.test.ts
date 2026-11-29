@@ -133,10 +133,19 @@ describe("formatting", () => {
   });
 
   test("formatMount: ~, outside home, none", () => {
-    expect(formatMount("/Users/me/code/tentacle", HOME)).toBe("~/code/tentacle");
-    expect(formatMount("/Users/me", HOME)).toBe("~");
-    expect(formatMount("/Users/meow/x", HOME)).toBe("/Users/meow/x");
-    expect(formatMount(undefined, HOME)).toBe("—");
+    expect(formatMount("/Users/me/code/tentacle", HOME, "linux")).toBe("~/code/tentacle");
+    expect(formatMount("/Users/me", HOME, "linux")).toBe("~");
+    expect(formatMount("/Users/meow/x", HOME, "linux")).toBe("/Users/meow/x");
+    expect(formatMount(undefined, HOME, "linux")).toBe("—");
+  });
+
+  test("formatMount on win32: the profile path shortens, whatever the case (W2)", () => {
+    // Mutation: `path === home || path.startsWith(home + "/")` → no shortening.
+    const winHome = "C:\\Users\\u";
+    expect(formatMount("C:\\Users\\u\\proj", winHome, "win32")).toBe("~\\proj");
+    expect(formatMount("c:\\users\\u\\proj", winHome, "win32")).toBe("~\\proj");
+    expect(formatMount("c:\\users\\u", winHome, "win32")).toBe("~");
+    expect(formatMount("C:\\Users\\u2\\proj", winHome, "win32")).toBe("C:\\Users\\u2\\proj");
   });
 });
 

@@ -17,7 +17,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { posix, win32 } from "node:path";
 import { type ArtifactWrap, type OpenPlan, wrapArtifactBytes } from "./artifact-open.ts";
 import { type HostEnv, isWsl } from "./host-env.ts";
 import { normalizeUrl } from "./links.ts";
@@ -80,7 +80,7 @@ export interface ArtifactOpener {
 export const osOpenDeps = (): OsOpenDeps => ({
   platform: process.platform,
   tmpdir,
-  downloads: () => join(homedir(), "Downloads"),
+  downloads: () => pathOf(process.platform).join(homedir(), "Downloads"),
   mkdtemp: (prefix) => mkdtempSync(prefix),
   writeFile: (path, bytes, opts) => fsWriteFile(path, bytes, opts),
   rm: (path) => rmSync(path, { recursive: true, force: true }),
@@ -122,8 +122,12 @@ export async function wslPath(path: string, run: PathRunner = runWslPath): Promi
   return converted;
 }
 
-/** The platform's "open with the default app" command. */
-const osOpener = (platform: string): string => (platform === "darwin" ? "open" : "xdg-open");
+/** The Windows helper `explorer.exe`; never `cmd.exe /c start` (D3). */
+const EXPLORER = "explorer.exe";
+
+/** The platform's "open with the default app" command (win32: D5). */
+const osOpener = (platform: string): string =>
+  platform === "darwin" ? "open" : platform === "win32" ? EXPLORER : "xdg-open";
 
 /** `<hex8>.<ext>`: what `openPlan` produces, and nothing else may be written. */
 const PLAN_FILE_RE = /^[0-9a-f]{8}\.[a-z]{2,4}$/;
@@ -138,8 +142,11 @@ export interface LinkOpener {
   open(url: string): Promise<void>;
 }
 
-/** The Windows helper `explorer.exe`; never `cmd.exe /c start` (D3). */
-const EXPLORER = "explorer.exe";
+/**
+ * The path flavour of the injected platform (D5): a fake darwin/linux host on a
+ * Windows machine must still join with `/`, or every saved-file row is wrong.
+ */
+const pathOf = (platform: string): typeof posix => (platform === "win32" ? win32 : posix);
 
 /**
  * Is this throw "the Windows tool cannot be used here"? `ENOENT` when interop
@@ -163,6 +170,20 @@ type OpenTarget = { readonly url: string } | { readonly file: string };
 async function launch(deps: OsOpenDeps, target: OpenTarget): Promise<void> {
   const local = "file" in target ? target.file : target.url;
   const opener = osOpener(deps.platform);
+  if (deps.platform === "win32" && !deps.wsl()) {
+    // Native win32 (D5): the WSL branch's argument rules over ONE argv, and no
+    // Linux fallback — there is no `xdg-open` to fall back to. `explorer.exe`
+    // exits 1 even when it worked (U3), so both 0 and 1 are success.
+    const argument = "file" in target ? target.file : target.url.replaceAll(",", "%2C");
+    if (argument.includes(",")) {
+      throw new Error("this path holds a comma, which the Windows opener may split on");
+    }
+    const code = await deps.spawn([EXPLORER, argument], QUIET_STDIO).exited;
+    if (code !== 0 && code !== 1) {
+      throw new Error(`${EXPLORER} exited with code ${code}`);
+    }
+    return;
+  }
   if (!deps.wsl()) {
     const code = await deps.spawn([opener, local], QUIET_STDIO).exited;
     if (code !== 0) {
@@ -245,7 +266,7 @@ export function createArtifactOpener(over: Partial<OsOpenDeps> = {}): ArtifactOp
   let dir: string | null = null;
   const tempDir = (): string => {
     if (dir === null) {
-      const made = deps.mkdtemp(join(deps.tmpdir(), "tentacle-artifacts-"));
+      const made = deps.mkdtemp(pathOf(deps.platform).join(deps.tmpdir(), "tentacle-artifacts-"));
       dir = made;
       deps.onExit(() => deps.rm(made));
     }
@@ -257,7 +278,7 @@ export function createArtifactOpener(over: Partial<OsOpenDeps> = {}): ArtifactOp
       if (plan.kind === "save-only" || plan.file === null || !PLAN_FILE_RE.test(plan.file)) {
         throw new Error("not an openable artifact");
       }
-      const path = join(tempDir(), plan.file);
+      const path = pathOf(deps.platform).join(tempDir(), plan.file);
       await deps.writeFile(path, wrapArtifactBytes(plan.wrap, plan.network, bytes), {
         mode: 0o600,
         flag: "w",
@@ -274,7 +295,10 @@ export function createArtifactOpener(over: Partial<OsOpenDeps> = {}): ArtifactOp
       const ext = request.name.slice(dot);
       const data = wrapArtifactBytes(request.wrap, false, bytes);
       for (let n = 0; n < SAVE_ATTEMPTS; n++) {
-        const path = join(deps.downloads(), n === 0 ? request.name : `${stem} (${n})${ext}`);
+        const path = pathOf(deps.platform).join(
+          deps.downloads(),
+          n === 0 ? request.name : `${stem} (${n})${ext}`,
+        );
         try {
           await deps.writeFile(path, data, { mode: 0o600, flag: "wx" });
           return path;
