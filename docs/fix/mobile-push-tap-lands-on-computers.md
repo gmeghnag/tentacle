@@ -1,0 +1,274 @@
+# fix/mobile-push-tap-lands-on-computers — A notification tap lands on Computers, not on its session
+
+> **Status:** implementation (APPROVED)
+> **Branch:** `fix/mobile-push-tap-lands-on-computers`
+> **Type:** fix · **Size:** M · **Blast:** contained (mobile notification routing; no wire, persistence or trust change) · **Suited:** Opus plan, Sonnet exec, standard Review
+> **Changelog:** `changelog.d/mobile-push-tap-lands-on-computers.fixed.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-11-29*
+
+TestFlight build 1, iOS 18.3.1: tapping a delivered `ask` notification, then
+entering the passcode, lands on **Computers**, not on the session the
+notification is about. App lock delay is «Never», so the passcode at launch is
+the app lock's fail-closed `loading` cover or iOS's own unlock, not a lock
+episode (`app-lock.ts:170` — `never` uncovers once the setting is read).
+
+**Owner 2026-11-29 10:30:** the app was fully CLOSED (swiped away) when the
+notification was tapped, so this is the COLD-START path
+(`drainColdStartResponse`, `notifications-expo.ts:105`), with the passcode
+asked at launch. Reproduce that path first.
+
+The fix ships in TestFlight build 2. `fix/mobile-push-permission-never-asked`
+runs first in the same area; this branch is rebased after it merges (expect an
+`App.tsx` conflict at most).
+
+The tap path, as it is: the response goes to `dispatchNotification`
+(`notification-wiring.ts:142-146`; the cold one comes from the drain at
+`:152-159`) → `decideAction` → `navigate` → `routeQueue.route(route,
+navigationRef.isReady())` (`App.tsx:3299`), which parks it until `onReady`
+(`App.tsx:3242-3246`).
+
+**Repro** (2026-11-29, `.tentacle/tmp/mobile-push-tap-lands-on-computers/repro.test.ts`,
+run with `bun test <path>` from the worktree root; real `sealPush`, real
+`dispatchNotification`, real `createAppLock` and `createRouteQueue`):
+
+```ts
+const RECORD = projectRecordId("c1", "/home/me/tentacle");           // how pairing files a record (pairing-flow.ts:476)
+const peers = [{ id: RECORD, computerKey: encodeBase64Url(publicKeyOf(computerSk)) }];
+const keys = [{ privateKey: encodeBase64Url(phoneSk) }];
+// userInfo = { tp: sealPush(JSON(msg with computer: "c1", sessionId: "s1"), computerSk, phonePk) }
+
+test("(d) a genuine tap on a PROJECT record routes to the record the envelope opened as", async () => {
+  const out = await dispatchNotification({ actionId: "default", userInfo }, deps({ peers, keys }));
+  expect(out).toMatchObject({ kind: "navigated", route: { computerId: RECORD, sessionId: "s1" } });
+});
+test("(a) cold start before the material is readable: silent 'computers', no reason said", async () => {
+  const r = deps({ peers: [], keys: [] });
+  await dispatchNotification({ actionId: "default", userInfo }, r.d);
+  expect(r.refused).not.toEqual([]);
+});
+test("(c) re-pair: same project → same record id, same pinned key → still opens", ...);
+test("(b) a tap while the app lock covers: the route goes out under the cover", () => {
+  const lock = createAppLock({ now: () => NOW });                    // cold start: covered
+  const q = createRouteQueue((r) => went.push(r));
+  q.route({ computerId: RECORD, sessionId: "s1" }, /* navigator ready */ true);
+  expect(went).toEqual([]);
+});
+```
+
+```
+record: c1.9ecca7673623f910 outcome: {"kind":"navigated","route":{"computerId":"c1","sessionId":"s1","title":"Fix the failing test","archived":false}}
+(fail) repro > (d) …            expected computerId "c1.9ecca7673623f910", received "c1"
+outcome: {"kind":"navigated","route":"computers"} refused: []
+(fail) repro > (a) …            Expected: not []
+re-pair record id: true
+(pass) repro > (c) …
+lock state at cold start: {"cover":"lock","prompt":false,"locked":true}
+navigated while locked: 1
+(fail) repro > (b) …            received [{ computerId: "c1.9ecca7673623f910", sessionId: "s1" }]
+ 1 pass  3 fail
+```
+
+**What the repro says, per candidate:**
+
+- **(d) — not in the TODO, CONFIRMED, a code bug.** A genuine envelope opens
+  as the project record `c1.<hash>` (`isRecordOfComputer`,
+  `computer-store.ts:107-109`, lets it), but the route is built from the
+  plaintext's bare `msg.computer` (`notification-action.ts:106-119`, called at
+  `:208-209`). No record has the id `c1` (records are `<computerId>.<hash>`,
+  `computer-store.ts:92-99`, `pairing-flow.ts:476`), so the Session screen's
+  `LINKS.get("c1")` throws `unknown computer c1` (`App.tsx:770-776`,
+  `:2063-2068`). The correct route builder already exists twice and is dead:
+  the dispatcher's `route` dep (`notification-dispatch.ts:37-42`) is never
+  called, and `notification-wiring.ts:124-135` (which uses
+  `opened.computer.id`) feeds it. The existing dispatch test passes only
+  because its fixture's record id IS the bare id
+  (`notification-dispatch.test.ts:25,146`).
+- **(a) — the code cannot be "not loaded yet", but the failure is SILENT.**
+  The keys and peers are read from the shared Keychain item at the moment of
+  the tap (`App.tsx:3282-3289` → `push-directory-expo.ts:129-141`), not from
+  React's `computers` state, so a cold start does not race the store load.
+  What IS wrong: every way the envelope can fail to open (no `tp` — the NSE's
+  placeholder sets `userInfo = [:]`, per `docs/fix/mobile-push-tap-open.md`
+  M1; an empty directory; no key/computer pair opens it; an unknown
+  plaintext) is the same undefined (`notification-action.ts:127-186`), and a
+  plain tap on it navigates to `computers` with NO refusal and NO log line
+  (`notification-action.ts:196-203` returns `open`, not `refuse`, so
+  `notification-dispatch.ts:82-88`'s `refuse` never runs).
+- **(b) — CONFIRMED in the model.** The route queue's only gate is
+  `navigationRef.isReady()` (`App.tsx:3299`); `LockGate` keeps the navigator
+  MOUNTED under the cover (`LockGate.tsx:182-198`: children rendered, a
+  `fullScreen` `Modal` above), so a cold tap is pushed under a presented
+  modal. The lock was meant to hold it (`app-lock.ts:59`: "F20: task 17
+  routes a notification's Open after the unlock") — never wired. Whether
+  react-native-screens drops that push on device is not unit-testable; the fix
+  removes the question by not navigating under the cover.
+- **(c) — ruled out.** A re-pair of the same project gives the same record id
+  (`projectRecordId` is deterministic, repro line `re-pair record id: true`)
+  and the computer's pinned key is unchanged, so the envelope still opens; the
+  directory is rewritten on every store change (`push-directory-expo.ts:15-17`).
+  If it ever did not open, the new log line names it (`not-opened`).
+
+So the device symptom «Computers» is one of: the NSE placeholder / an
+unopenable envelope (silent today), or the push under the cover lost by the
+native stack; and once either is fixed, (d) would land the tap on a session
+error. All three are fixed; the new log lines tell, on the phone, which one
+the owner hit.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-11-29* · **APPROVED** (orchestrator, delegated)
+
+### Load-bearing assumption
+
+**The record the envelope authenticated as is the record the app holds and
+opens.** `openNotification` iterates the directory's peers, whose ids are the
+store's record ids (`push-directory-expo.ts:104-110` `publicHalf` →
+`computer.id`; read back as `peer.computerId` at `:139`), and returns that
+peer as `computer` (`notification-action.ts:185`). The Session screen resolves
+that same id through `LINKS.get` → the store (`App.tsx:770-776`). Repro (d)
+proves the opened record is `c1.<hash>` while the route says `c1`.
+
+### Preconditions
+
+- The route comes only from the plaintext THIS app opened, never from
+  `userInfo.tn` (`notification-action.ts:196-203`, Design 3 / F5). Using
+  `computer.id` (the pinned record the AEAD authenticated as) keeps that and is
+  stricter than the claimed `msg.computer`. No trust rule moves.
+- `LockGate` renders its children under the cover (`LockGate.tsx:182-198`);
+  the lock has ONE instance with `subscribe` (`app-lock.ts:320-347`,
+  `App.tsx:3367-3371`), whose listener runs on every `dispatch` including the
+  `setSetting` that uncovers a `never` launch (`App.tsx:3424`).
+- The queue exists and is pure (`notification-route-queue.ts`), one slot, last
+  wins (docs/fix/mobile-push-tap-open.md Design 2).
+- The wiring's `log` is the app-log `notify` channel, ids and kinds only
+  (`App.tsx:3304`).
+
+### Design
+
+1. **(d) One route builder.** `openRoute(message, computer)` in
+   `notification-action.ts` sets `computerId: computer.id` (the opened record).
+   Delete the dead second and third builders: the `route` dep of
+   `NotificationDispatchDeps`, the `route`/`title`/`archived` fields of
+   `notification-wiring.ts` (App passes neither `title` nor `archived`), and
+   `src/notification-route.ts` + `test/notification-route.test.ts` (no prod
+   caller once the dep is gone). One truth, no rig that injects a route the
+   code never calls.
+2. **(a) An unopened tap says why.** `openNotification` gets a sibling
+   `openNotificationResult(...)` returning `{ ok: true, message, computer } |
+   { ok: false, reason }`, `reason ∈ "no-envelope" | "no-keys" | "not-opened" |
+   "unknown-plaintext" | "wrong-computer"` (`no-keys` = no peers or no push
+   keys; the others map 1:1 to the existing early returns at `:131-185`);
+   `openNotification` stays a thin wrapper (its callers unchanged). The open
+   decision for an unopened tap becomes `{ do: "open", route: "computers",
+   unopened: reason }`; the dispatcher passes it on as `navigate("computers",
+   { unopened: reason })` and also calls `refuse("unverified")` (one log line,
+   as for an action). The app, when that route LANDS (step 3), shows one native
+   `Alert`: «Couldn't open this notification» / «It isn't readable on this
+   phone. Open the session from the list.» — copy from a pure
+   `unopenedNotice(reason)` in `notification-dispatch.ts` (the reason is
+   logged, not shown: the person can't act on it).
+3. **(b) The target waits for the unlock AND the navigator.** The queue's gate
+   becomes `{ navigator: boolean; covered: boolean }`; ready = `navigator &&
+   !covered`. `route` returns `"sent" | "parked-nav" | "parked-lock"`, `flush`
+   returns whether it sent. `App.tsx`: the gate is `{ navigator:
+   navigationRef.isReady(), covered: lock.current?.view().cover === "lock" }`;
+   `flush` runs in `onNavigatorReady` (as now) AND in a `lockInstance.subscribe`
+   listener when `view.cover === "none"`, deferred one `requestAnimationFrame`
+   so the Modal's dismissal commits before the push (re-reads the gate then).
+   Either order (navigator first or unlock first) converges on one send.
+4. **Log lines** (app-log `notify`, ids/kinds only, never text): the
+   dispatcher gets an optional `log` dep and writes `tap <actionId>
+   <cold|warm>` (the source is passed by the wiring: drain vs listener),
+   `open ok <recordId>` / `open fail <reason>`, `route session|computers`; the
+   App writes `navigate sent|parked-nav|parked-lock` and `navigate flushed`.
+
+### Files
+
+1. `apps/mobile/src/notification-action.ts` — `openNotificationResult` +
+   reason; `openRoute` uses `computer.id`; unopened open carries `unopened`.
+2. `apps/mobile/src/notification-dispatch.ts` — drop `route` dep; `navigate`
+   gets the optional `{ unopened }`; `refuse` on an unopened tap; optional
+   `log`; `unopenedNotice`.
+3. `apps/mobile/src/notification-route-queue.ts` — the `{navigator, covered}`
+   gate and the returned outcome.
+4. `apps/mobile/src/notification-wiring.ts` — drop `route`/`title`/`archived`;
+   pass `log` and the cold/warm source; `navigate` signature.
+5. `apps/mobile/App.tsx` — gate from the lock, lock-listener flush, Alert on
+   an unopened landing, log lines (`:2971-2990`, `:3242-3246`, `:3299`).
+6. Delete `apps/mobile/src/notification-route.ts`,
+   `apps/mobile/test/notification-route.test.ts`.
+7. Tests (below) + `changelog.d/mobile-push-tap-lands-on-computers.fixed.md`:
+   `- **A notification tap opens its session.** Tapping a notification — also with the app closed or locked — now opens the session it is about instead of the Computers list, and a notification the phone cannot read says so.`
+
+### Failure modes
+
+- **Tap while ready and uncovered (warm, unlocked):** sent at once, as today.
+- **Cold start, navigator not mounted (`computers === null`, `App.tsx:3536-3543`):**
+  `parked-nav` → `onReady` flush; if still covered it stays parked → the lock
+  listener flushes at uncover. Unlock first, navigator later: the listener's
+  flush finds `navigator: false`, keeps it; `onReady` sends. One send either way.
+- **Auth cancelled / app backgrounded while covered:** stays parked; the next
+  uncover sends it (the target is still valid). Never sent under the cover.
+- **Two taps before the flush:** last wins (one slot, unchanged).
+- **Re-lock between park and flush:** the deferred flush re-reads the gate and
+  keeps it parked.
+- **Unopenable tap:** lands on Computers after the unlock with one Alert and a
+  `open fail <reason>` line — never silent. An answer action on it still
+  refuses `unverified`, sends nothing (unchanged).
+- **Record removed between tap and flush:** the Session screen shows its
+  existing `unknown computer` error (today's behaviour for a stale route; not
+  widened).
+- **Unmount / `stop()`:** the parked route dies with the app (nothing to land on).
+- **Version skew:** none (no wire or on-disk change).
+
+### Tests
+
+Red before green on the property's assertion (§9), each shown failing on the
+current code first:
+
+- `test/notification-dispatch.test.ts`: (d) a project record `c1.<hash>` →
+  `route.computerId === "c1.<hash>"` (red: `"c1"`; the rig's fixture moves to a
+  project record id so the existing Open test stops passing vacuously);
+  (a) a default tap with no `tp`, with empty material, with a forged sender →
+  `navigate("computers", { unopened: "no-envelope" | "no-keys" | "not-opened" })`,
+  `refused === ["unverified"]`, and a `open fail <reason>` log line (red:
+  `refused` empty, no reason); a genuine tap logs `tap default cold`, `open ok
+  c1.<hash>`, `route session`.
+- `test/notification-action.test.ts`: `openNotificationResult` reasons, one
+  per early return; `openNotification` unchanged on the same inputs.
+- `test/notification-route-queue.test.ts`: ready navigator + covered →
+  `parked-lock`, nothing sent (red: sent); uncover → one send; navigator first
+  vs unlock first → exactly one send; re-cover before flush → still parked;
+  two taps → last wins.
+- Mutation check: revert `openRoute` to `msg.computer` → the (d) test fails;
+  drop `covered` from the gate → the lock test fails.
+- On device (not unit-testable, unverified until build 2): the owner's
+  cold-start tap lands on the session; app-log shows `tap default cold`, `open
+  ok`, `navigate parked-lock`, `navigate flushed`.
+
+#### Orchestrator decisions
+
+- **Dead route builders: delete (recommended)** vs keep `notification-route.ts`
+  and make the dispatcher call it. Delete: one builder, and the dead seam is
+  what hid (d). Chosen: delete.
+- **Unopened tap: native `Alert` after landing (recommended)** vs an inline
+  line on the Computers screen. Alert: no new component, no mockup, shown once,
+  only after the unlock. Chosen: Alert.
+- **Flush on uncover: deferred one frame (recommended)** vs synchronous in the
+  lock listener. Deferred: the Modal's dismissal commits first, and the gate is
+  re-read. Chosen: deferred.
+
+None of these weakens an AGENTS §7 trust rule: the route still comes only from
+the plaintext this phone opened, now keyed by the pinned record it
+authenticated as.
+
+## Execution
+
+*— <model-id>, <YYYY-MM-DD>*
+
+## Review
+
+*— <model-id>, <YYYY-MM-DD>*
