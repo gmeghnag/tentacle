@@ -526,3 +526,13 @@ So the stored `asked`/`pairedNow` predicate is NOT the whole story. Either a pla
 **Attacks, no HIGH/MEDIUM:** reusing the `SessionsRoute` watcher (`stop()` clears `current`); a suspended or background dial (`up` fires on re-dial, per finding 1); `forget` racing a pending ask (the client getter is lazy); tracing keeps the error object, so `-32601` survives; logged fields carry no token. §7: no wire, broker or persistence-format change. Note: `probeAll` dials through `LINKS`, so the explainer can show over the Computers list at launch (follows from the registry trigger).
 
 **Not done:** the e2e flow 49 / simulator run, the device check, and a red run on `main` (Repro, R1–R3).
+
+### Round 2
+
+*— claude-opus-5-5, 2026-11-29* (requested signature; the session's model id is claude-sonnet-5-5)
+
+**PASS.** `git diff HEAD~1` (75a9c0f0) touches two test files and this doc, with no production code. Both round 1 findings are closed:
+- Deleting `onUp("link-up")` now fails 1 test; firing it on every state also fails 1.
+- Moving `markAsked()` after `explain()` now fails 1 test (R10).
+
+The full mutation set was re-run with `link-status-watcher.test.ts` added: 16 of 18 red. The 2 survivors are the ones round 1 rated below MEDIUM (`asking ??`, the zero-computer view rule). R10 syncs on a polled condition, not a fixed sleep. The three tests files run for finding closure (`link-status-watcher`, `push-manager`, `connection`): 80 pass, 0 fail. Typecheck and lint clean. Sources were restored (`git status` clean before this append). The full suite was not re-run in this round.
