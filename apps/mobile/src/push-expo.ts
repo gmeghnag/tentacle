@@ -167,7 +167,7 @@ export async function readPushFacts(log?: PushLog): Promise<PushFacts | undefine
       () => Notifications.getDevicePushTokenAsync(),
       { log },
       // Yes or no, never the token itself.
-      { timeoutMs: PUSH_CALL_TIMEOUT_MS, describe: () => ({ token: true }) },
+      { timeoutMs: PUSH_CALL_TIMEOUT_MS, describe: () => ({ hasToken: true }) },
     );
     // `data` is the raw token: iOS's own `NotificationsAppDelegateSubscriber`
     // hex-encodes the bytes before handing them over (P0(d)).

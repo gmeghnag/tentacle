@@ -111,7 +111,7 @@ export function tracedPushPlatform(platform: PushPlatform, deps: PushTraceDeps):
       pushStep("facts", () => platform.facts(), deps, {
         timeoutMs: PUSH_FACTS_TIMEOUT_MS,
         // Yes or no, NEVER the token.
-        describe: (value) => ({ token: value !== undefined }),
+        describe: (value) => ({ hasToken: value !== undefined }),
       }),
   };
 }

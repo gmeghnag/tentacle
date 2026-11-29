@@ -168,7 +168,7 @@ describe("every push step is in the exported log", () => {
       "go=true",
       "step=request",
       "step=facts",
-      "token=true",
+      "hasToken=true",
       "step=register-sent",
       "status=on",
       "ms=",
@@ -177,5 +177,20 @@ describe("every push step is in the exported log", () => {
     }
     expect(lines).not.toContain(TOKEN);
     expect(lines).not.toContain(KEY);
+    // docs/fix/mobile-log-token-field.md: no line may read like a leaked query
+    // (`token=…`) — flow 21's canary and a person reading the exported log both
+    // take it as one, even when the value is only a yes/no.
+    expect(lines).not.toMatch(/\btoken=/i);
+  });
+});
+
+describe("log field names (docs/fix/mobile-log-token-field.md)", () => {
+  // push-expo.ts runs only on a device; its `describe` is pinned by source text,
+  // as the other expo-effectful modules are.
+  test("no push step logs a field named `token` (it reads as a leaked `token=…`)", async () => {
+    for (const file of ["../src/push-expo.ts", "../src/push-trace.ts"]) {
+      const source = await Bun.file(new URL(file, import.meta.url)).text();
+      expect(source).not.toMatch(/describe:[^\n]*\{\s*token\s*:/);
+    }
   });
 });
