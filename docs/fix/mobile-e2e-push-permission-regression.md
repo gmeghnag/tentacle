@@ -247,4 +247,40 @@ and paste the summary tables here.
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-opus-5-5, 2026-11-29* (fresh context; same model as the planner, other than the deepseek executor)
+
+**Verdict: REQUEST-CHANGES.**
+
+1. **HIGH: the fix is not verified.** Neither the red nor the green simulator run
+   was made (Execution, Status PARTIAL). The premise that `notifications: allow`
+   (`18-camera-denied.yaml:21`, `20-camera-close.yaml:20`) leaves the permission
+   `undetermined` is inferred from one runner log, which came from a `_pair`
+   flow. If it is wrong, `_push-allow` times out at 30 s in 18 and 20. That
+   failure is loud, but the gate stays red. Needed: the plan's e2e red → green
+   runs on 0B43D716, with the summary tables pasted into Execution.
+2. **MEDIUM: the changelog fragment breaks the rules.**
+   `changelog.d/mobile-e2e-push-permission-regression.fixed.md` contradicts the
+   metadata ("Changelog: none") and AGENTS §10 ("test-only work adds no
+   fragment"). It would put a harness-only line into the user-facing
+   CHANGELOG. Delete it.
+
+**Gate (touched scope):** the new test plus the 7 kept suites: 134 pass, 0 fail.
+`bun run lint` is clean. `bun run typecheck` is clean. The full `bun run test`
+was not run (scope given).
+
+**Mutations (restored from scratch copies; `git status` clean afterwards):**
+- `_push-allow` step removed from `22-relay-only`: test 1 fails.
+- The `tapOn` in `_push-allow` rewritten as `optional: true`: test 3 fails.
+
+**Premises:** these are TRUE. The scan matches the six clean-install pairings.
+The other `clearState` flows (10, 15, 16, 17, 19-lock, 20-lock, 43) pair via
+`_pair`. `19-deep-link` never completes a pairing. `37` pairs a second time
+inside one install (it does not re-ask).
+
+**Attacks tried:**
+- A flow with two pairings that only `findIndex` would check: none exists.
+- A comment line satisfying an assertion: filtered out.
+- The vacuous empty scan: guarded by the `_pair` check.
+
+**Executor:** honest about PARTIAL, and flagged the changelog conflict itself
+instead of hiding it.
