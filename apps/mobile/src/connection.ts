@@ -21,12 +21,14 @@ import {
   type ChannelFactoryDeps,
   type DialFailure,
   type DialMemory,
+  type FirstAnsweringOptions,
   RemoteClient,
   type WebSocketCtor,
   firstAnswering,
   webSocketCarrierFactory,
 } from "@tentacle/client";
 import type { LinkStatus } from "@tentacle/client";
+import { PAIRING_OPEN_DEADLINE_MS } from "@tentacle/client/pairing";
 import { secureChannelFactory } from "@tentacle/client/secure-channel";
 import { PermissionBroker } from "@tentacle/core";
 import {
@@ -93,6 +95,12 @@ export interface OpenComputerDeps {
    * never a reason to fail or delay the dial.
    */
   readonly onAnswered?: (address: string) => void | Promise<void>;
+  /**
+   * The dial race's knobs. A TEST's only (as `pairing.ts`'s `race`): the app
+   * passes nothing and gets the real timer, `STAGGER_MS` and
+   * `PAIRING_OPEN_DEADLINE_MS`.
+   */
+  readonly race?: Pick<FirstAnsweringOptions, "timer" | "staggerMs" | "openDeadlineMs">;
   /**
    * Where the socket diagnostics go (docs/feat/mobile-lock.md D7). Omitted = a
    * module-private ring, so a link built without one still has a log and no call
@@ -386,7 +394,13 @@ export async function openComputer(
    */
   const dial = async (): Promise<DuplexChannel> => {
     dialStartedAt = Date.now();
-    const channel = await firstAnswering(computer.addresses, steps, memory);
+    // Bounded per round, as the CLI's dial is (`connect-device.ts`): a socket
+    // that never opens must not wait for iOS's TCP timeout (~63 s). The first
+    // dial is awaited before any client exists, so no link deadline covers it.
+    const channel = await firstAnswering(computer.addresses, steps, memory, {
+      openDeadlineMs: PAIRING_OPEN_DEADLINE_MS,
+      ...deps.race,
+    });
     diagnosis.ok();
     const winner = memory.lastGood === undefined ? undefined : computer.addresses[memory.lastGood];
     if (winner !== undefined && winner !== answered) {

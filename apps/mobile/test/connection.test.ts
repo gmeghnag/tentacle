@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { Agent } from "@tentacle/agent";
 import { RemoteClient, type WebSocketCtor, webSocketChannelFactory } from "@tentacle/client";
 import { ChannelError } from "@tentacle/client";
+import { PAIRING_OPEN_DEADLINE_MS } from "@tentacle/client/pairing";
 import { type ModelProvider, PermissionBroker } from "@tentacle/core";
 import {
   DeviceAuthority,
@@ -43,7 +44,7 @@ import {
   withDiagnostics,
 } from "../src/connection.ts";
 import { sha256Hex } from "../src/hash.ts";
-import { createLinkDiagnoser } from "../src/link-diagnosis.ts";
+import { MAYBE_RESET_STREAK, createLinkDiagnoser } from "../src/link-diagnosis.ts";
 import type { RNWebSocketCtor } from "../src/rn-websocket.ts";
 import { rnWebSocketCtor } from "../src/rn-websocket.ts";
 
@@ -1038,4 +1039,117 @@ describe("fix/mobile-connect-latency: the persisted winner, the phase timings, r
       }
     });
   });
+});
+
+describe("fix/mobile-probe-dead-project: the phone's open is bounded", () => {
+  /** A bound that THROWS: what is awaited is "the dial settled", never a sleep. */
+  async function within<T>(ms: number, work: Promise<T>): Promise<T> {
+    let handle: ReturnType<typeof setTimeout> | undefined;
+    const bound = new Promise<never>((_resolve, reject) => {
+      handle = setTimeout(() => reject(new Error(`the dial did not settle within ${ms} ms`)), ms);
+    });
+    try {
+      return await Promise.race([work, bound]);
+    } finally {
+      clearTimeout(handle);
+    }
+  }
+
+  /**
+   * The log's shape: a relay leg that opens and is closed 1001 at once (daemon
+   * absent), and two addresses whose sockets never open (black holes). The ring
+   * starts at the relay (`lastAddress`).
+   */
+  async function withDeadProject(run: (computer: StoredComputer) => Promise<void>): Promise<void> {
+    const holes = [0, 1].map(() =>
+      Bun.listen({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: { open() {}, data() {}, close() {} },
+      }),
+    );
+    const relayLike = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req, server) {
+        return server.upgrade(req, { data: {} }) ? undefined : new Response("no", { status: 400 });
+      },
+      websocket: {
+        open(ws) {
+          ws.close(1001);
+        },
+        message() {},
+      },
+    });
+    const relay = `ws://127.0.0.1:${relayLike.port}/e2e`;
+    try {
+      await withDaemon(async (d) => {
+        await run({
+          ...d.computer,
+          addresses: [...holes.map((hole) => `ws://127.0.0.1:${hole.port}/e2e`), relay],
+          lastAddress: relay,
+        });
+      });
+    } finally {
+      for (const hole of holes) {
+        hole.stop(true);
+      }
+      relayLike.stop(true);
+    }
+  }
+
+  /** One bounded dial of that computer: what it rejected with. */
+  const dialDead = (computer: StoredComputer, diagnosis = createLinkDiagnoser()) =>
+    within(
+      3_000,
+      openComputer(computer, {
+        WebSocket: RNShapedWebSocket,
+        random: systemRandomBytes,
+        diagnosis,
+        race: { staggerMs: 10, openDeadlineMs: 300 },
+      }).then(
+        () => undefined,
+        (error: unknown) => error,
+      ),
+    );
+
+  test("T1: addresses that never open end the dial as `unreachable` at the open deadline (the 69 s case)", async () => {
+    await withDeadProject(async (computer) => {
+      const error = await dialDead(computer);
+      expect(error).toBeInstanceOf(ChannelError);
+      expect((error as ChannelError).kind).toBe("unreachable");
+    });
+  }, 30_000);
+
+  test("T1b: repeated deadline-ended dials of a stopped project never read `maybe-reset` (mutation: no `failed` at the deadline → red)", async () => {
+    await withDeadProject(async (computer) => {
+      const diagnosis = createLinkDiagnoser();
+      for (let dial = 0; dial < MAYBE_RESET_STREAK; dial += 1) {
+        await dialDead(computer, diagnosis);
+      }
+      expect(diagnosis.current()).toBe("unreachable");
+    });
+  }, 30_000);
+
+  test("T2: production arms the open deadline with PAIRING_OPEN_DEADLINE_MS (mutation: drop the default → red)", async () => {
+    await withDaemon(async (d) => {
+      const delays: number[] = [];
+      // A timer that only records: the one address is refused at once, so the
+      // round ends without any timer having to fire.
+      const timer = {
+        schedule: (_fn: () => void, ms: number) => {
+          delays.push(ms);
+          return { cancel: () => {} };
+        },
+      };
+      await within(
+        3_000,
+        openComputer(
+          { ...d.computer, addresses: [freeLoopbackAddress()] },
+          { WebSocket: RNShapedWebSocket, random: systemRandomBytes, race: { timer } },
+        ).catch(() => {}),
+      );
+      expect(delays).toContain(PAIRING_OPEN_DEADLINE_MS);
+    });
+  }, 30_000);
 });

@@ -51,8 +51,12 @@ function manualTimer() {
     },
     /** Fire only the timers armed for `ms` (the deadline, not the stagger). */
     fireFor(ms: number) {
-      for (const entry of due.splice(0)) {
-        if (!entry.cancelled && entry.ms === ms) {
+      const hit = due.filter((entry) => entry.ms === ms);
+      for (const entry of hit) {
+        due.splice(due.indexOf(entry), 1);
+      }
+      for (const entry of hit) {
+        if (!entry.cancelled) {
           entry.fn();
         }
       }
@@ -525,6 +529,46 @@ describe("firstAnswering: the open deadline (pairing's 15 s)", () => {
     expect(clock.armed()).toBe(0); // the deadline timer was cancelled
     h.confirm(0, "answer-A");
     await expect(answering).resolves.toBe("answer-A");
+  });
+
+  test("a deadline-ended round reports its pending opens to `failed`; a later rejection does not (mutation: drop the reporting → red)", async () => {
+    const C = "ws://c.example/e2e";
+    const clock = manualTimer();
+    const h = harness();
+    const reported: { address: string; error: unknown }[] = [];
+    const steps: DialSteps<string, string> = {
+      ...h.steps,
+      failed: (failure) => {
+        reported.push(failure);
+      },
+    };
+    const answering = firstAnswering([A, B, C], steps, memory(), {
+      timer: clock.timer,
+      openDeadlineMs: 15_000,
+    });
+    const caught = answering.catch((error: unknown) => error);
+    await settle();
+    // A opens and its handshake fails: the next round is B, C.
+    h.open(0, "raw-A");
+    await settle();
+    h.confirmFail(0, new ChannelError("unreachable", "closed 1001"));
+    await settle();
+    // B is started, the stagger starts C. Both hang.
+    clock.fireFor(STAGGER_MS);
+    await settle();
+    expect(h.started).toEqual([A, B, C]);
+    expect(reported).toEqual([]);
+    clock.fireFor(15_000);
+    const error = await caught;
+    expect((error as ChannelError).kind).toBe("unreachable");
+    expect(reported.map((failure) => failure.address)).toEqual([B, C]);
+    for (const failure of reported) {
+      expect(failure.error).toBe(error);
+    }
+    // Decided: a late rejection says nothing (the existing rule).
+    h.fail(1, new Error("TCP timeout"));
+    await settle();
+    expect(reported).toHaveLength(2);
   });
 
   test("no deadline by default (a link's own dial deadline covers the caller)", async () => {
