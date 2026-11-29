@@ -456,6 +456,29 @@ clean. The full repo gate is left to the orchestrator.
   registered while iOS Settings had shown no Notifications entry. The new `push`
   log lines are the way to check this on the next build.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-11-29*
+
+Tests only, no production change: both review findings were unpinned behaviour in
+correct code, so each red run is a mutation of that code.
+
+- **Finding 1:** `link-status-watcher.test.ts`, with a fake `StatusSource`:
+  each later `up` fires `link-up`; `reconnecting` and `stopped` fire nothing.
+- **Finding 2:** `push-manager.test.ts` R10: while `explain` is still pending,
+  the asked flag is set and was written once.
+
+| mutation (applied, seen red, reverted) | red |
+|---|---|
+| delete `onUp("link-up")` | finding 1 test: `Expected - 2` (both `link-up` missing), 4 pass 1 fail |
+| fire `link-up` on every state | finding 1 test: `Received + 2`, 4 pass 1 fail |
+| `markAsked()` moved after `explain()` | R10: `Expected: true, Received: false`, 43 pass 1 fail |
+
+**Gate (scoped).** `link-status-watcher`, `push-manager` and `connection` tests:
+80 pass, 0 fail. `biome check` on the two changed test files: clean. `git status`
+before this append listed only those two files. The full gate is left to the
+orchestrator's script.
+
 ## Review
 
 ### Orchestrator addendum (2026-11-29 10:20, device evidence after the plan) — part of the APPROVED scope

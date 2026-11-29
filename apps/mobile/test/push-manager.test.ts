@@ -479,6 +479,23 @@ describe("fix/mobile-push-permission-never-asked: the ask comes with a link-up",
     await Promise.all([synced, flipped]);
     expect(count.requests).toBe(1);
   });
+
+  test("R10: the flag is written BEFORE the explainer, so a kill mid-ask never nags again", async () => {
+    let answer: (go: boolean) => void = () => {};
+    const { manager, count, flag } = freshInstall({
+      explain: () =>
+        new Promise<boolean>((resolve) => {
+          answer = resolve;
+        }),
+    });
+    const synced = manager.sync("c1", () => fakeClient());
+    await until(() => count.explains === 1);
+    // The explainer is still up: this is what a kill here would leave behind.
+    expect(flag()).toBe(true);
+    expect(count.marks).toBe(1);
+    answer(false);
+    await synced;
+  });
 });
 
 /** A bounded poll of the very condition the next assertion reads (§9). */
