@@ -429,6 +429,40 @@ split, grouped ENTER; consumed mouse modes, and their names; LEAVE only before
 Gate: not run here; the orchestrator's script runs it. No repo test or code file
 changed, so there was no test or Biome target.
 
+### Fix round 2
+
+*— claude-sonnet-5-5, 2026-11-29*
+
+Doc only. No production code, repo test, probe script, schema or changelog
+fragment changed: no VT or CB trigger has fired.
+
+| Finding (round 2) | Status |
+|---|---|
+| 1 HIGH, no Windows evidence | **OPEN, not fixed** (blocked) |
+| 2 MEDIUM, CB trigger | **PARTIAL**: A2 stands; no Windows capture |
+| 3 MEDIUM, QuickEdit | **PARTIAL**: A3 stands; no code or test; Win32 behaviour unverified |
+| 4 MEDIUM, B1/B6 artefact | **PARTIAL**: probe fix reviewed on the Mac; not run through ConPTY |
+
+I tried S0's read-only preflight once:
+
+```sh
+ssh -o BatchMode=yes -o ConnectTimeout=10 -i ~/.ssh/win-pc-key giuli@192.168.1.2 \
+  'cd tentacle-w2; git status --short; git log --oneline -1; Test-Path node_modules; bun --version'
+```
+
+Output: `This command requires approval`. I did not retry or try another route,
+so there was no `scp` and no remote `reset`. Whether the PC is reachable is still
+unverified.
+
+**Needed from the owner:** allow `ssh` and `scp` to the PC for an executor
+session, or run the "To resume" commands (top of Execution) yourself.
+Then run the owner checklist with A2, which needs a person at Windows Terminal.
+Another executor round without that access cannot close any of the four findings.
+
+Red/green and mutations: none this round (no code or test to change). Tests and
+lint: not run (no target). Gate: left to the orchestrator's script. W10 is not
+done.
+
 ## Review
 
 *— claude-opus-5-5, 2026-11-29*
