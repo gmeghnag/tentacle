@@ -1,0 +1,213 @@
+import { describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+// The CI gate is a file, so it is testable (docs/feat/windows-ci.md): these
+// assertions are what keeps `.github/workflows/test.yml` running the gate
+// itself on Linux and the Windows smoke steps in order. Bun's YAML parser is
+// `Bun.YAML.parse` (as in packages/agent/src/workflow-driver.ts).
+
+const ROOT = join(import.meta.dir, "..", "..");
+const WORKFLOW = join(ROOT, ".github", "workflows", "test.yml");
+const BUILD_WORKFLOW = join(ROOT, ".github", "workflows", "build.yml");
+const PACKAGE_JSON = join(ROOT, "package.json");
+
+interface Step {
+  readonly name?: string;
+  readonly id?: string;
+  readonly run?: string;
+  readonly if?: string;
+  readonly uses?: string;
+  readonly env?: Record<string, string>;
+}
+
+interface Job {
+  readonly "runs-on"?: string;
+  readonly "timeout-minutes"?: number;
+  readonly if?: string;
+  readonly steps?: readonly Step[];
+}
+
+interface Trigger {
+  readonly branches?: readonly string[];
+}
+
+interface Workflow {
+  readonly on?: Record<string, Trigger | null>;
+  readonly permissions?: Record<string, string>;
+  readonly concurrency?: { readonly group?: string; readonly "cancel-in-progress"?: unknown };
+  readonly env?: Record<string, string>;
+  readonly jobs?: Record<string, Job>;
+}
+
+/**
+ * `Bun.YAML` exists on the required runtime (Bun >= 1.4.3, `engines.bun`) but
+ * not in the pinned `@types/bun` types, hence the narrow typed view (the same
+ * cast as packages/config/src/skills.ts).
+ */
+const yaml = (Bun as unknown as { YAML: { parse(text: string): unknown } }).YAML;
+
+function parseYaml(path: string): Workflow {
+  return yaml.parse(readFileSync(path, "utf8")) as Workflow;
+}
+
+const workflow = parseYaml(WORKFLOW);
+const raw = readFileSync(WORKFLOW, "utf8");
+
+/** The `run` steps of a job, in order (the `uses` steps are not ours). */
+function runSteps(job: Job | undefined): readonly Step[] {
+  return (job?.steps ?? []).filter((step) => step.run !== undefined);
+}
+
+/** The one gate condition a later Windows step may carry (`if` is exact, below). */
+const GATE_IF = "${{ !cancelled() && steps.install.outcome == 'success' }}";
+
+/** The Windows steps, in the order docs/feat/windows-ci.md fixes them. */
+const WINDOWS_STEPS: readonly { run: string; target?: string }[] = [
+  { run: "bun install --frozen-lockfile" },
+  { run: "bun run typecheck" },
+  { run: "bun scripts/windows-probe.ts" },
+  {
+    run: "bun test scripts/test/windows-probe.test.ts scripts/test/binary-outfile.test.ts",
+  },
+  { run: "bun run compile", target: "bun-windows-x64" },
+  { run: "./dist/tentacle.exe --version" },
+  { run: "bun run compile", target: "bun-windows-arm64" },
+];
+
+describe("triggers, permissions, concurrency", () => {
+  test("push to main, pull_request, workflow_dispatch — nothing else", () => {
+    expect(Object.keys(workflow.on ?? {}).sort()).toEqual([
+      "pull_request",
+      "push",
+      "workflow_dispatch",
+    ]);
+    expect(workflow.on?.push?.branches).toEqual(["main"]);
+    // Present, with or without settings; `pull_request_target` is a never (raw text).
+    expect(workflow.on).toHaveProperty("pull_request");
+    expect(workflow.on).toHaveProperty("workflow_dispatch");
+  });
+
+  test("read-only permissions, and a group that cancels only superseded PR runs", () => {
+    expect(workflow.permissions).toEqual({ contents: "read" });
+    expect(workflow.concurrency?.group).toBe("test-${{ github.ref }}");
+    expect(workflow.concurrency?.["cancel-in-progress"]).toBe(
+      "${{ github.event_name == 'pull_request' }}",
+    );
+  });
+});
+
+describe("the linux job runs the gate", () => {
+  test("ubuntu-latest, with a bound", () => {
+    expect(workflow.jobs?.linux?.["runs-on"]).toBe("ubuntu-latest");
+    expect(workflow.jobs?.linux?.["timeout-minutes"]).toBe(30);
+  });
+
+  test("its run steps are exactly: install, then `bun run check`", () => {
+    expect(runSteps(workflow.jobs?.linux).map((step) => step.run)).toEqual([
+      "bun install --frozen-lockfile",
+      "bun run check",
+    ]);
+  });
+
+  test("nothing can switch it off: no `if` on the job, none on any of its steps", () => {
+    expect(workflow.jobs?.linux?.if).toBeUndefined();
+    const gated = (workflow.jobs?.linux?.steps ?? []).filter((step) => step.if !== undefined);
+    // `if: false` skips the gate silently, and the gate is the whole job.
+    expect(gated.map((step) => step.name ?? step.uses)).toEqual([]);
+  });
+
+  test("`check` is still typecheck → lint → test (what CI believes green means)", () => {
+    const pkg = JSON.parse(readFileSync(PACKAGE_JSON, "utf8")) as {
+      scripts?: Record<string, string>;
+    };
+    expect(pkg.scripts?.check).toBe("bun run typecheck && bun run lint && bun run test");
+  });
+
+  test("no mobile filter: `typecheck` runs `tsc -p apps/mobile`, which needs its dependencies", () => {
+    const installs = Object.values(workflow.jobs ?? {}).flatMap((job) =>
+      runSteps(job)
+        .map((step) => step.run ?? "")
+        .filter((run) => run.startsWith("bun install")),
+    );
+    expect(installs.length).toBe(2);
+    for (const install of installs) {
+      expect(install).not.toContain("--filter");
+    }
+  });
+});
+
+describe("the windows job: one command per step, every failure reported", () => {
+  const windows = workflow.jobs?.windows;
+  const steps = runSteps(windows);
+
+  test("windows-latest, with a bound", () => {
+    expect(windows?.["runs-on"]).toBe("windows-latest");
+    expect(windows?.["timeout-minutes"]).toBe(30);
+    expect(windows?.if).toBeUndefined();
+  });
+
+  test("its run steps, in order, are the seven of the plan", () => {
+    const expected: { run: string | undefined; target: string | undefined }[] = WINDOWS_STEPS.map(
+      (step) => ({ run: step.run, target: step.target }),
+    );
+    expect(steps.map((step) => ({ run: step.run, target: step.env?.TARGET }))).toEqual(expected);
+  });
+
+  test("the install step is the one later steps gate on, and is not gated itself", () => {
+    expect(steps[0]?.id).toBe("install");
+    // A gated install would skip every later step with it.
+    expect(steps[0]?.if).toBeUndefined();
+  });
+
+  test("steps 2–7 run even after a failure, gated on the install having succeeded", () => {
+    const later = steps.slice(1);
+    expect(later.length).toBe(WINDOWS_STEPS.length - 1);
+    for (const step of later) {
+      // EXACT equality, never `toContain`: `${{ false && !cancelled() && … }}`
+      // contains both fragments and never runs the step.
+      expect({ name: step.name, if: step.if }).toEqual({ name: step.name, if: GATE_IF });
+    }
+  });
+});
+
+describe("the file stays honest", () => {
+  test("every script or test path a run step names exists", () => {
+    const named = [...raw.matchAll(/scripts\/[\w./-]+\.ts/g)].map((match) => match[0]);
+    expect(named.length).toBeGreaterThan(0);
+    for (const path of named) {
+      // A test path is named with its directory (`scripts/test/x.test.ts`).
+      expect({ path, exists: existsSync(join(ROOT, path)) }).toEqual({ path, exists: true });
+    }
+  });
+
+  test("BUN_VERSION matches engines.bun and build.yml", () => {
+    const pkg = JSON.parse(readFileSync(PACKAGE_JSON, "utf8")) as {
+      engines?: Record<string, string>;
+    };
+    const minimum = (pkg.engines?.bun ?? "").replace(/^>=/, "");
+    expect(minimum).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(workflow.env?.BUN_VERSION).toBe(minimum);
+    expect(parseYamlFile(BUILD_WORKFLOW).env?.BUN_VERSION).toBe(minimum);
+  });
+
+  test("no opt-in live-test variable, no continue-on-error, no pull_request_target, no secrets", () => {
+    expect(raw).not.toContain("TENTACLE_K8S_SERVER");
+    expect(raw).not.toContain("TENTACLE_DOCKER_TESTS");
+    expect(raw).not.toContain("TENTACLE_SLOW_TESTS");
+    expect(raw).not.toContain("continue-on-error");
+    expect(raw).not.toContain("pull_request_target");
+    expect(raw).not.toContain("secrets.");
+  });
+
+  test("build.yml is untouched by this task: it keeps its own filtered install", () => {
+    expect(readFileSync(BUILD_WORKFLOW, "utf8")).toContain(
+      "bun install --frozen-lockfile --filter '!@tentacle/mobile'",
+    );
+  });
+});
+
+/** build.yml's env block only (a full Workflow shape is test.yml's). */
+function parseYamlFile(path: string): { env?: Record<string, string> } {
+  return yaml.parse(readFileSync(path, "utf8")) as { env?: Record<string, string> };
+}
