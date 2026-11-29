@@ -548,3 +548,14 @@ Same PC, `main` 07d6631a cloned from a bundle (`core.autocrlf=false`), `bun inst
 | unclassified | 3 |
 
 5 files under `apps/mobile` fail with `Cannot find module '@tentacle/core'` — most likely the filtered install, not Windows (unverified on macOS). The 6 skips were not matched against the 3 opt-in baseline skips. Read: ~97.7 % of the suite already passes natively; W2's first moves are a shell seam (`shellArgv`) + a `posixOnly` marker for tests that spawn `sh`/`sleep`/`pkill`, the `paths` module, and win32-aware mode assertions with a pinned skip count.
+
+### Addendum — native recount after W2 (2026-11-29 evening)
+
+Same PC and method (serial, one `bun test <file>` per file, 120 s timeout), a clean clone of `main` d251b1c8 (W2 = 14706d52 included), runner `run-suite.ps1` (orchestrator tmp, not committed). This run listed every `*.test.ts(x)` tracked file (1517); the first run had 1136, so the comparison is over the **1136 files both runs have**:
+
+| | pass | fail |
+|---|---|---|
+| before W2 (07d6631a) | 15,447 | 366 |
+| after W2 (d251b1c8) | 15,506 | **321** (−45, −12 %) |
+
+Biggest drops: `scripts/test/install` −14, `cli/kept-cmd` −9, `tui/os-open` −8, `cli/pod-install-dir` −6, `config/load` −3. New fails on the same files: `cli/engine-runtime` +3, `cli/tool-output-wiring` +1 (not yet triaged: a W2 side effect, a later commit, or the slow box). The 381 files only in the new list add 216 fails (`tools/search` 37, `cli/main` 26, `scripts/release` 19, `exec/process-tree` 15, `mobile/e2e-remote` 14, …), mostly the shell/process classes W3–W5 own. Total over all 1517 files: **18,173 pass · 537 fail · 37 skip, 0 timeouts, 1343 s**. Read: W2 moved the needle less than the class table promised (~146 path fails expected) — the remaining path-class fails need a per-file triage before W10/W6 plans rely on "paths are done".
