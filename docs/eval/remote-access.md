@@ -594,3 +594,4 @@ RA1, RA4, RA5, RA7 and `/pair` are unchanged. RA2 is deleted.
 ```
 
 **Q-U3 — Name of the new root.** Recommended: **`<configDir>/store/<projectKey>/`**. It is neutral: it names neither "laptop" nor "daemon", which is the point. Alternative: `<configDir>/projects/<projectKey>/sessions/`, which leaves room for other per-project state later.
+- **Command name (owner 2026-11-29): `tentacle serve` → `tentacle daemon`** (clean break, no alias; pre-public). Everywhere this doc says `serve` read `tentacle daemon` for the user-facing command; the sidecar field `host: "serve"` becomes `host: "daemon"`. The pods' internal `serve --stdio` is not user-facing (rename optional, same slice). Owner also wants flags (exact attachment to be confirmed): `--remote-control`, `--pair` (shows the QR + compare code at once), `--continue`, `--resume`.
