@@ -403,3 +403,48 @@ Windows pid). Owner's PC: Bun 1.4.3, clone, `bun scripts/windows-probe.ts`.
 
 ## Review
 
+*— claude-sonnet-5-5, 2026-11-29* (the spawn prompt asked for an Opus
+signature; this session runs Sonnet 5.5, so it is signed as such. Same model as
+the planner: shared blind spots are possible.)
+
+**Verdict: REQUEST-CHANGES**
+
+1. **MEDIUM — `scripts/windows-probe.ts:441-443`: no output until every probe
+   ends.** The header and results print after `runProbes` returns. A Bun panic
+   or native crash in a late probe (pipe, ffi: the untried win32 paths) loses
+   every line, with no clue which probe did it. A synchronous hang
+   (`renameSync`, an ffi call) also defeats the timer and ends at the 30-minute
+   job limit with nothing. Shown: a scratch copy with `SIGKILL` of itself inside
+   `spawn-detached` → exit 137, empty output, 10 finished results lost. Needed:
+   print the header first and each line as its probe settles (ideally also which
+   probe is starting).
+2. **MEDIUM — `scripts/test/ci-workflow.test.ts:105-110,160-165`: a disabled
+   gate stays green.** The plan's failure mode "Workflow edited so it no longer
+   runs the gate → red" is not met. These mutations all SURVIVED: `if: false` on
+   job `linux`; `if: false` on its `Check` step; Windows step `if` changed to
+   `${{ false && !cancelled() && … }}` (only `toContain` is checked). Needed: no
+   `if` on the linux job or its steps, none on the windows job, and exact
+   equality for the step `if`.
+
+**Gate:** three touched test files 35 pass / 0 fail; `bun run lint` clean (2863
+files); `bun run typecheck` clean. Full `bun run check` NOT run (outside this
+review's brief).
+
+**Mutations** (restored; tree clean afterwards): killed — `--filter`,
+`TENTACLE_SLOW_TESTS`, outfile returns `base`, `kill0-dead` on a live pid, wrong
+echo bytes, no marker, rename no-op, no cleanup. Survived — the three in
+finding 2; `bun-version: latest`; `build.ts` unwired from `binaryOutfile` (only
+the CI Windows compile step would catch it).
+
+**Premises:** TRUE — `package.json:9,19`, `tsconfig.json:35`,
+`apps/mobile/tsconfig.json:2`, `apps/mobile/package.json:33`,
+`build.yml:29,52`, `pod-binary-build.ts:125`, `workflow-driver.ts:464-467`,
+`workspace-io.test.ts:303`, `chart-args-roundtrip.test.ts:49`. Symptom: a Windows
+target writes only `tentacle.exe` (scratch `Bun.build`; not re-run on `main`).
+
+**Attacks with no finding:** helper spawn ENOENT (Bun prints the async errors,
+still emits all lines, exit 1); opt-in variables, secrets, permissions, triggers;
+§7 invariants (diff touches none).
+
+**Executor:** followed the plan; the claims checked here held.
+
