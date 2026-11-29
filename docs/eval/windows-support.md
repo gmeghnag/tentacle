@@ -505,3 +505,20 @@ for (const sig of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] as const) {
   catch (e) { console.log("listener failed:", sig, (e as Error).message); }
 }
 ```
+
+### Addendum — first run ON Windows (2026-11-29, owner's test PC)
+
+`bun scripts/windows-probe.ts` (from feat/windows-ci) on Windows 11 Home build 26300, AMD64, Bun 1.4.5, over SSH (PowerShell 5.1). Exit 1 (one FAIL):
+
+| Probe | Result |
+|---|---|
+| realpath (`realpathSync` vs `.native`) | PASS — agree |
+| named pipe via `node:net` | PASS — echo over `\\.\pipe\…` |
+| named pipe via `Bun.connect` | PASS |
+| signal listeners SIGINT / SIGTERM / SIGHUP / SIGBREAK | PASS — install + remove |
+| `process.kill(pid, 0)` live / dead | PASS / PASS (`ESRCH`) |
+| **rename over a file another process holds open** | **FAIL — `EPERM: operation not permitted`** |
+| `detached` + `unref` grandchild survives its parent | PASS |
+| `bun:ffi` → `kernel32.dll` `GetCurrentProcessId` | PASS |
+
+Read: W5 (local IPC over named pipes) and the W3/W4 process primitives stand on what Bun provides; the ACL/token question for pipes (W5) is still open — the probe proves the pipe works, not who may dial it. **The one real gap is W7**: an atomic `rename` over an open file fails with `EPERM` on Windows, which is exactly the persistence path (session-log segment rewrite, sidecar write, `update` rename-aside while a reader holds the file). W7 must design a retry/backoff + share-mode strategy (or write-then-swap with readers that reopen), not assume POSIX rename semantics. Signal listeners installing ≠ signals being delivered: delivery (Ctrl+C, console close, `taskkill`) is still a W4 manual check.
