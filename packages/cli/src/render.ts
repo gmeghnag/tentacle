@@ -253,6 +253,14 @@ export class AnswerSplit {
     return lead ? text : `\n${text}`;
   }
 
+  /**
+   * A closing stderr line (the one-shot's `[usage]` summary), on its own line of
+   * the stream's cursor — never glued to a mid-line answer or trace.
+   */
+  trailer(text: string): string {
+    return this.freshLine(text);
+  }
+
   /** The `[error]` line (stderr) for a failure mid-run, on its own line of the stream's cursor. */
   error(error: unknown): string {
     return errorLine(error, this.errCursorAtLineStart);

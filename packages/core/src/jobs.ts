@@ -69,6 +69,14 @@ export interface JobController {
   /** Subscribe to job-exit events; returns an unsubscribe function. */
   onExit(listener: (job: BackgroundJob) => void): () => void;
   /**
+   * Subscribe to job-OUTPUT events: the listener gets a job id after output was
+   * appended to that job's buffer, which `read` still hands out. Returns an
+   * unsubscribe function. Optional: a controller that cannot observe appends
+   * omits it, and a caller that wanted to wait (`shell_output{wait_s}`) says so
+   * instead of silently blocking for the whole timeout.
+   */
+  onOutput?(listener: (jobId: string) => void): () => void;
+  /**
    * The job's last lines, read WITHOUT moving `read`'s cursor (a UI paints it;
    * the model's `shell_output` still sees everything). Optional: a registry
    * that cannot tail omits it, and a caller answers a typed refusal.

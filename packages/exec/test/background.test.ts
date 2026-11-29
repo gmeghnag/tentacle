@@ -373,4 +373,30 @@ describe("BackgroundJobs", () => {
     const jobs = new BackgroundJobs(env);
     expect(() => jobs.start("x")).toThrow("background execution is not supported");
   });
+
+  test("shell-wait T-B1.11: onOutput fires per stdout AND stderr chunk; unsubscribe stops it; a throwing listener does not stop the pump", async () => {
+    const fake = fakeHandle();
+    const jobs = new BackgroundJobs(envWith(fake.handle));
+    const seen: string[] = [];
+    jobs.onOutput(() => {
+      throw new Error("broken observer");
+    });
+    const off = jobs.onOutput((id) => seen.push(id));
+    const job = jobs.start("serve");
+
+    fake.emitOut("a\n");
+    await tick();
+    fake.emitErr("b\n");
+    await tick();
+    expect(seen).toEqual([job.id, job.id]);
+    // The chunk is already in the buffer when the listener is told.
+    expect(jobs.read(job.id)?.output).toBe("a\nb\n");
+
+    off();
+    fake.emitOut("c\n");
+    await tick();
+    expect(seen).toEqual([job.id, job.id]);
+    // The throwing observer never stopped the pump.
+    expect(jobs.read(job.id)?.output).toBe("c\n");
+  });
 });

@@ -149,6 +149,8 @@ export class BackgroundJobs implements JobController {
   private readonly jobs = new Map<string, Job>();
   private readonly listeners = new Set<(job: BackgroundJob) => void>();
   private readonly startListeners = new Set<(job: BackgroundJob) => void>();
+  /** Output observers (one notification per chunk, either stream, after it landed). */
+  private readonly outputListeners = new Set<(jobId: string) => void>();
   /**
    * Kill callbacks, keyed by job id. Kept after the job exits: a child it
    * backgrounded (`cmd &`) can outlive it, and the handle still reaches it.
@@ -169,11 +171,22 @@ export class BackgroundJobs implements JobController {
     this.jobs.set(id, job);
     this.handles.set(id, () => handle.kill());
 
-    // Both pumps append to the SAME buffer, so the interleaving is the process's
-    // own (see the module comment). Each keeps its own decoder: a multi-byte
-    // character split across chunks of one stream is still reassembled.
-    void this.pump(handle.stdout, (s) => job.output.append(s));
-    void this.pump(handle.stderr, (s) => job.output.append(s));
+    // Both pumps append through ONE sink, so the interleaving is the process's
+    // own (see the module comment) AND an `onOutput` observer sees every chunk
+    // of either stream. Each pump keeps its own decoder: a multi-byte character
+    // split across chunks of one stream is still reassembled.
+    const append = (s: string): void => {
+      job.output.append(s);
+      for (const listener of this.outputListeners) {
+        try {
+          listener(id);
+        } catch {
+          // ignored: a broken observer must never stop a pump
+        }
+      }
+    };
+    void this.pump(handle.stdout, append);
+    void this.pump(handle.stderr, append);
     handle.exited.then((code) => this.finish(job, code)).catch(() => this.finish(job, null));
 
     const started = job.snapshot();
@@ -251,6 +264,13 @@ export class BackgroundJobs implements JobController {
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
+    };
+  }
+
+  onOutput(listener: (jobId: string) => void): () => void {
+    this.outputListeners.add(listener);
+    return () => {
+      this.outputListeners.delete(listener);
     };
   }
 
