@@ -41,3 +41,32 @@ Items moved out of [TODO.md](../TODO.md) (AGENTS.md §10 index). One line each; 
 - feat/mobile-hub-center — done 2026-11-26 (a50b94b1) · [doc](feat/mobile-hub-center.md)
 - fix/e2e-26-drawer-pro — done 2026-11-26 (d80656f4) · [doc](fix/e2e-26-drawer-pro.md)
 - fix/reask-budget-and-compact-length — done 2026-11-13 (db718660) · [doc](fix/reask-budget-and-compact-length.md)
+
+## v0.1.0 stabilization + roadmap — closed in the 29/11 audit
+
+Points of the slug-less TODO.md sections (stabilization Blocks 1–11, Roadmap, tail) that the current code shows FIXED or OBSOLETE. Evidence is `file:line` or the merge commit.
+
+- Block 2 — `explore` (read-only) sub-agent writes spill files into the project — FIXED: spills go to the daemon host's cache, never the project (`agent/src/agent.ts:3383-3387`, `subagent.ts:377` uses the parent's sink; `fix/tool-output-location` merged 39674758)
+- Block 3 — a throw from the permission requester / `gate.authorize` escapes `runMessages` — FIXED: `repairHistory` / `answerOutstandingCalls` close dangling calls (`core/src/history-validity.ts:129,310`; `feat/history-validity-invariant` merged 118fb8f)
+- Block 3 — `compactedHistory` can leave two consecutive `user` messages — OBSOLETE: decided to leave them alone, servers in use tolerate them (`core/src/history-validity.ts:13,126`)
+- Block 6 — diff bars pad by character count, not display width — FIXED: `stringWidth` (`tui/src/render-lines.ts:334,337`)
+- Block 6 — model knows how full its context is (`contextAwareness`) — FIXED: merged 867a4d0, `config/src/schema.ts:513-516`, `docs/feat/context-awareness.md` Status done
+- Block 6 — model-initiated context reset (`context_reset`) — FIXED: slices merged e58d8bf, 031cb52, 5fe4d20; `agent/src/context-reset.ts`
+- Block 6 — Parallel execution split into 7 tasks — FIXED: all merged (`feat/parallel-tools` a4271214, `feat/parallel-agents` 745cf132, `fix/parallel-agents-followups` 40d86c06)
+- Block 6 — Parallel tool calls (eval `parallel-tools`) — FIXED: `feat/parallel-tools` merged a4271214
+- Block 8 — `fix/detach-live` — FIXED: merged 0edf0be (the candidates it left live on in `fix/detach-open-items`)
+- Block 8 — truncated tool-call persisted when the SSE stream ends before `finish_reason` — FIXED: stop reason `other` fails the turn, only the text is kept, the call is never persisted (`agent/src/agent.ts:1879-1888`; `fix/truncated-reply-silent` merged 6aaf85cb)
+- Block 8 — Anthropic provider drops `thinking` blocks — FIXED: signed `thinking` / `redacted_thinking` echoed back (`providers/src/anthropic-provider.ts:34-35,115-119`; `fix/reasoning-echo` merged 262e8cf2)
+- Block 8 — OpenAI provider treats an in-band SSE `{"error":…}` as an empty stream — FIXED: `inBandError` throws `ModelServerError` (`providers/src/openai-provider.ts:136-160,559`)
+- Block 11 — Sessions die with their connection; no re-attach — FIXED: children 1–8b all merged (`daemon/src/session-host.ts`, `docs/feat/client-reattach.md`); the still-open children stay as a one-line pointer in TODO.md
+- Block 11 — Skills support (Agent Skills, `SKILL.md`) parent — FIXED: sub-tasks core / compaction / slash done (`docs/eval/agent-skills.md` Status promoted; `feat/builtin-skills` e90734f1); only the `skills-subagent` child stays open in TODO.md
+- Block 11 — No changelog discipline — FIXED: `CHANGELOG.md` + `changelog.d/` fragments, `docs/feat/changelog-fragments.md`, AGENTS.md §10
+- Block 11 — Permission prompt "No, let's talk about it" — FIXED: merged 1ee6123 (`permission-reply`)
+- Roadmap queue — 1 `connect-sessions` (6319beb), 2 `context-awareness` (867a4d0), 3b skills hot-reload (067cd49), 4c session log JSONL (`feat/session-log-laptop-store` 3031822f, `feat/session-log-serve-store` 79ccf1b3), 6 `permission-reply` (1ee6123), 7 parallel tools + sub-agents (a4271214, 745cf132) — FIXED
+- Roadmap queue — DONE notes: `fix/musl-image-detect` cf66a70, `fix/agent-defs-warn`, `fix/tool-duration` 9511c0e, mobile `feat/e2e-channel` e9a1e30 (binary-frames debt lives in `eval/binary-frames`), `fix/detach-live` 0edf0be, `fix/detach-live-followups` 8570e25, eval `docker-runtime` open-note (`feat/engine-ps-rm` 8894e396 merged) — FIXED
+- Roadmap — F4 Pod execution (`run --image`, F4.e.2 read-only-rootfs residual) — FIXED: the spill no longer writes to the pod's cwd (`agent/src/agent.ts:3383-3387`, merged 39674758); `--bin-dir` and `scaffold:false` shipped
+- Earlier deferrals — Sub-agents: background / parallel execution (SA.d) — FIXED: `feat/parallel-agents` merged 745cf132
+- Earlier deferrals — Parallel tool calls within a round — FIXED: `feat/parallel-tools` merged a4271214 (no longer strictly sequential)
+- Earlier deferrals — F2 container execution environment — FIXED: Docker/Podman engines (`feat/engine-ps-rm` 8894e396)
+- Earlier deferrals — Add `.tentacle/` to the workspace `.gitignore` guidance (spilled output) — OBSOLETE: spills go to the host cache, not the workspace (`agent/src/agent.ts:3383-3387`)
+- Branding — Startup pixel mascot (`feat/tui-mascot`) — FIXED: merged 63dceb54 (shipped builds hide the sprite, `fix/tui-mascot-hidden` 3868666d)

@@ -14,6 +14,7 @@ the rest are "value-add" improvements layered on the harness.
 - [ ] **feat/container-apps-devices** (owner 2026-11-26 ~18:30 «partiamo dalla versione privata sui dispositivi») — session-apps P5, PRIVATE first (docs/feat/session-apps.md §7 option 4): a live container port on the `serve`'s host, viewable ONLY on the owner's paired devices — the phone opens it in an in-app WebView through the EXISTING relay/Noise channel; no public URL, no domain, no apps-host. Binding from §7: any local container, the owner approves EACH exposure through the single broker (never allow_always), the prompt names engine/container/image/port as the ENGINE reports them; refused: host-network, privileged, the engine socket, remote engines; the serve dials the container's published 127.0.0.1 port and re-resolves it on every new connection; HTTP/1.1 + WebSocket only; down when the session, the container or the link ends. Phone: entry via the hub (mobile-hub-vision) + the session. Public secret-link exposure stays a later task (after feat/a2a-relay). Type: feat · Size: L (split if needed) · Blast: load-bearing (trust: what the workload can expose; relay streams) · Suited: Opus plan + fresh Opus security review, Sonnet exec.
 - [ ] **feat/live-activity-widget** (found 2026-11-28 at the first TestFlight upload; AFTER the launch) — the Live Activity was never complete. Slice L10 (de134ba5) shipped `targets/live-activity/` with LACore + PushCore, but there is NO SwiftUI `@main WidgetBundle` / `ActivityConfiguration` view and NO Expo module `modules/live-activity`. App Store validation refuses the appex («__swift5_entry section is missing»), so fix/store-build-no-widget scoped `@bacons/apple-targets` to `match: "notification-service"`. To do: the SwiftUI views (docs/feat/mobile-live-activity.md Design 6), the Expo module (start, push-to-start token), then widen `match` and update the app-config test; real-device checklist D5. Type: feat · Size: M · Blast: cross-module · Suited: Opus plan, Sonnet exec (simulator/device loop).
 - [ ] **feat/mobile-same-names-and-rename** (owner 2026-11-29: AFTER TestFlight build 2; mockups `.tentacle/mockups/mobile-same-names/`; CHOSEN by the owner: **A2** (a second line with the abbreviated path, only on a collision; computers: the detail line) + **B2** («…» → «Rename…» sheet, reset to the computer's own name, real hostname shown; phone-side label)) — the Computers screen shows only the computer name and the folder basename, so two Macs named alike are two identical section titles and `~/work/api` + `~/personal/api` are two «api» rows (repro `.tentacle/tmp/same-names/repro.ts`; identity is already unique: computerId + hash(realpath)). Disambiguate ONLY on a collision; plus **rename a computer from the phone** (owner). Type: feat · Size: M · Blast: contained (mobile) · Suited: Opus plan, Sonnet exec.
+- [ ] **feat/session-short-id** (owner 2026-11-29; first slice of the eval/remote-access execution order, after feat/job-rows-s2 merges) — a 6-hex-char short session id = the uid prefix (no new hash, no format/protocol change; lengthened git-style only on a collision in the listing). Shown wherever sessions are listed (`/sessions` today shows 8 chars at `packages/tui/src/sessions-panel.ts:133` → align to 6; `connect`'s list; the `--resume` picker); accepted wherever a session is named (`--resume`, `connect --resume`, `/sessions`) as any unique prefix ≥ 4 chars; ambiguous → fail listing the candidates (id · name · folder). FIRST verify the existing hint `connect --resume <short>` (`sessions-panel.ts:326`): no session prefix match was found (only `devices-cmd.ts:253` for devices), so it may be broken today → red test first. Phone: only in the session info. Spec: docs/eval/remote-access.md § «Owner decisions — tentacle ps and session short ids». Type: feat · Size: S · Blast: cross-module · Suited: Sonnet plan, DeepSeek exec.
 - [ ] **feat/job-rows-s2** (slice 2 of feat/job-rows-and-notices; owner 2026-11-29 «lancia job-rows s2 subito», ahead of context-exhaustion) — the TUI timeline rows for background jobs and sub-agent status, using s1's launch metadata (docs/feat/job-rows-s1.md): `shell_output` reads = B4 compact rows «Read output · <intent>», state trailing, no ms, output collapsed; `agent_status` = «Status · <intent>»; consecutive reads of the same job/agent aggregated (×N, last state); job/agent ids (bg-N, sa-N) never shown (label = intent, fallback = abbreviated command, duplicate intents → start time). Mockups: `.tentacle/mockups/bg-job-rows/snapshot.html`. TUI only (phone = s3, notices = s4). Type: feat · Size: M · Blast: cross-module · Suited: Opus plan, Sonnet exec.
 - [ ] **feat/job-rows-and-notices** (owner 2026-11-28 night, mockups `.tentacle/mockups/bg-job-rows/` — snapshot.html; decisions taken; **s1 merged 29/11 43185cf1** (job launch metadata on the wire); next s2 TUI rows → s3 phone rows → s4 notices (needs context-exhaustion s5 `turn_notice`; context-exhaustion s1+s2 merged, s3/s4/s5/s2b open); owner order: AFTER context-exhaustion) — phone + TUI timeline rows for background jobs, sub-agent status and system notices. Owner decisions: (1) `shell_output` reads = **B4** (B + I1): compact rows "Read output · <intent>", state trailing, no ms, output collapsed; (2) `agent_status` = "Status · <intent>"; (3) **consecutive reads aggregated** (×N, last state), for job AND agent reads; (4) job/agent ids (bg-N, sa-N) **never shown** in the UI (phone + TUI dock; reverses the earlier Q5(b)); the model keeps bg-N (no wire rename); label = intent, fallback = abbreviated command, duplicate intents → start time; (5) notices = **NA**: a ring glyph on the step rail with «!» / «–», dashed ring = transient (e.g. stream lost), short sentence-case text ("Empty reply · output limit, retry failed"), full text on tap; colour-blind safe (no meaning by hue). Needs: the job stores its description + launching callId and sends them structured (protocol.d note). Depends on context-exhaustion's typed `turn_notice` (its slice 5) for the notices part. Type: feat · Size: L (split: protocol/daemon job metadata → TUI rows → phone rows → notices) · Blast: cross-module · Suited: Opus plan, Sonnet exec.
 - [ ] **feat/doctor** (owner 2026-11-28: «doctor in TODO», idea only) — a `tentacle doctor` diagnostic command: model server reachable (and its real window: llama.cpp `/props` n_ctx, vLLM `max_model_len`) vs config, effective window, API keys resolvable (apiKeyCommand), relay reachable, MCP servers start, serve/pairing state. Does not exist today (`explain` = key docs, `config get` = file value). Type: feat · Size: M · Blast: contained · Suited: Sonnet.
@@ -181,6 +182,8 @@ here as we go; fixes applied in a batch at the end. Severity: 🔴 blocker ·
       when `maxInlineChars < previewChars` (misconfig only; defaults are safe).
 - [ ] 🔵 `exec` kills with SIGTERM only (no SIGKILL escalation on timeout); tool
       args are JSON-parsed twice (permission gate + registry). Both harmless.
+      (still open 29/11: double parse `agent.ts:3661` + `tools/src/registry.ts:81`; the
+      SIGTERM-only half is fixed — SIGKILL after grace, `host-execution.ts:424-441`.)
 - [ ] 🟡 **Oversize / degenerate tool-call guard (anti-runaway).** A real
       incident (2026-10-16): the local model repetition-looped emitting `"` and
       produced an `fs_multi_edit` tool-call with **167,794-char arguments** →
@@ -198,14 +201,12 @@ here as we go; fixes applied in a batch at the end. Severity: 🔴 blocker ·
       Precedent: the daemon already caps inbound RPC frames (`maxFrameBytes`,
       Block 4) — this is the analogous cap one layer up, on model output.
       Keeps normal editing untouched. Plan not yet written.
+      (UNSURE 29/11: the session-poison half is closed — `repairHistory` swaps invalid
+      arguments for a marker, `core/src/history-validity.ts:129`, merged 118fb8f; no
+      argument-size cap exists in `agent/src` or `providers/src`.)
 
 ### Block 2 — tools (fs_*, shell, background, task/subagent)
 
-- [ ] 🔵 **`explore` (read-only) sub-agent still writes spill files** to
-      `.tentacle/tool-output/` via the result pipeline (`subagent.ts` passes
-      `resultTransforms`), contradicting "cannot modify anything".
-      Tentacle-internal + confined, but either exclude the spill write for
-      read-only types or note it.
 - [ ] 🔵 `fs_read` with `offset` past EOF yields a backwards header
       (`lines 500-499 of 10`) + empty body; `shell` labels any `exit=124` as
       "killed/timed out" even when a command legitimately exits 124.
@@ -220,16 +221,9 @@ here as we go; fixes applied in a batch at the end. Severity: 🔴 blocker ·
 - [ ] 🔵 `programTokens` strips leading `sudo` in both suggest and match, so
       approving `sudo systemctl restart` creates the rule `systemctl restart`
       (and a later non-sudo `systemctl restart` auto-runs, and vice versa).
-- [ ] 🔵 A throw from the permission `requester` (or `gate.authorize`) escapes
-      `runMessages` uncaught, same class as Block-1 ①. **Subsumed by**
-      `docs/eval/history-validity-invariant.md`. The interactive requester
-      resolves `allowed:false` rather than throwing, so low-risk in practice.
 - [ ] 🔵 `agent-defs.ts`: `parseFrontmatter` needs `\n---\n` → a CRLF file loses
       its frontmatter silently; `tools: foo` (bare string, no `[]`) falls through
       to `"all"` instead of a single-tool list — a footgun that over-grants.
-- [ ] 🔵 `compactedHistory` can leave two consecutive `user` messages (summary +
-      next send); OpenAI-compatible servers tolerate it, but note for strict ones.
-      **Subsumed by** `docs/eval/history-validity-invariant.md`.
 
 ### Block 4 — remote (transport `RpcPeer`, daemon ws-server/connection/host)
 
@@ -275,6 +269,8 @@ here as we go; fixes applied in a batch at the end. Severity: 🔴 blocker ·
       Esc while the first `send` is still opening the session does not cancel
       the turn (`client/remote-session.ts`, the abort listener is attached
       after `openSession`).
+      (UNSURE 29/11: (a) looks fixed — queued rows now carry an id, `tui/src/queued.ts:3`;
+      (b) `restoreInput` exists, `useTurnDriver.ts:331`; (c) not re-checked.)
 
 ### Block 5 — config (resolve/load/schema)
 
@@ -298,8 +294,6 @@ Findings are in the App glue and terminal lifecycle:
       bottom area past the terminal height while running (viewport clamps at 3).
 - [ ] 🔵 After the Block-1 ① fix, a cancelled turn just stops silently — consider
       a subtle `⎿ cancelled` notice so the user sees it was interrupted, not done.
-- [ ] 🔵 (aesthetic) diff bars pad to width by character count, not display
-      width, so CJK/emoji lines misalign the full-width background bars.
 - [ ] 🟡 **A dropped connection leaks the raw Bun socket error into the TUI.** A
       transport close mid-turn (candidate sources: the model-provider
       `fetch`/SSE stream, an MCP connection, or the local worker channel)
@@ -345,26 +339,6 @@ Daily-driver work (done 2026-10-14):
       generated config, docs and tests follow. Sub-agents' default too
       (50 → `-1`, `:18`; owner "si grazie"). Type: fix · Size: S · Blast: contained ·
       Suited: Sonnet executes, Opus reviews.
-- [ ] **The model knows how full its context is (`contextAwareness`)**
-      ([`docs/eval/context-awareness.md`](docs/eval/context-awareness.md);
-      owner, 2026-10-25, decided) — a line `context: 82k / 128k tokens (64%)`
-      once per new percentage point, on the message that crosses it; provider
-      usage when available; `"contextAwareness": { "enabled": true,
-      "stepPercent": 1 }`. BEFORE `context-reset`. Type: feat · Size: M ·
-      Blast: load-bearing · Suited: Opus executes; mandatory fresh-context Review.
-      **Status (2026-10-26):** executed on `feat/context-awareness` — task doc
-      [`docs/feat/context-awareness.md`](docs/feat/context-awareness.md);
-      `DAEMON_RECORD_VERSION` 7; pod window = the laptop's (`--context-window`);
-      line hidden from the TUI. Awaiting Review.
-- [ ] **Model-initiated context reset (`context_reset({ prompt })`)**
-      ([`docs/eval/context-reset.md`](docs/eval/context-reset.md); owner,
-      2026-10-25, 9 decisions taken) — the model renews its own context when
-      a new part of a plan starts: same session, history replaced by the
-      fresh system prompt (re-read: identity, `AGENTS.md`, skills) + the
-      model's restart prompt + running jobs list; approval like other tools;
-      anti-loop rule + configurable cap (default unlimited); feature on by
-      default, configurable. Next: promote and plan. Type: feat · Size: M–L
-      (to confirm) · Blast: load-bearing · Suited: strong model, fresh review.
 
 - [ ] 🔵 **TUI: a re-layout at the old width can wipe a fresh resize warm**
       (Review finding 1 of `fix/tui-expand-latency`, 2026-10-25; owner: separate
@@ -377,13 +351,6 @@ Daily-driver work (done 2026-10-14):
       while a resize warm is in flight, gate every re-layout on the pending
       width, or key the cache on both widths. S · contained.
 
-- [ ] **Parallel execution — split into 7 tasks** ([`docs/eval/parallel-execution-plan.md`](docs/eval/parallel-execution-plan.md);
-      owner answered PE-Q1..Q6 on 2026-10-26: default = read-only parallel, R2,
-      shared workspace, one "always" for the session tree, trust MCP
-      `readOnlyHint` + override, cap sub-agents at llama.cpp slots). Order: 1
-      `feat/fs-path-locks` (S, DONE `bfffdb4`) · 2 `feat/subagent-progress-wire` (M, DONE `ada7918`) · 3
-      `feat/model-retry-429` (S, DONE `bb43767`) · 4 `feat/permission-call-attribution` DONE `206adbf` → 5 `feat/round-groups-persistence` DONE `1ee6123` (merged with permission-reply, shared record v8; owner 2026-11-04: phase-1 "Interrupted" accepted; `beforeRun` → `Promise<boolean>`, `true` for never-persisted sessions; task 6 adds the one-at-a-time fallback on a failed write AND the laptop `cutHistory` option (b): "Interrupted" for calls the laptop saw a `tool_start` for, "Not run" for the rest) → 6 → 7 (load-bearing, strictly
-      ordered).
 - [ ] **fix: engine architecture mismatch** (found live 2026-11-04): an amd64 image on arm64 podman runs the x64 binary under qemu → Bun MemoryExhaustion. Pull/create for the native platform, and refuse a mismatch before copying the binary. Type: fix · Size: S–M · Blast: cross-module.
 - [ ] **feat/run-oneshot** (owner 2026-11-04, separate from run-prompt): one-shot streaming run in a container, non-TTY stdin (`--prompt -` without `--detach`). Type: feat · Size: M · Blast: cross-module. (stale? last touched 2026-11-05)
 - [ ] **tui-light-theme-followups** (LOW, from its review round 3): (1) the timeout hand-over of a cut UTF-8 character (`carry`) has no repo test — a reviewer mutation survived; (2) after a seeded residue, hex keys typed first are dropped; (3) not live-checked: a terminal that never answers the OSC-11 query (mute), and `connect --resume` against a real `serve`. Type: fix · Size: S · Blast: contained.
@@ -412,11 +379,6 @@ Daily-driver work (done 2026-10-14):
 - [ ] **fix/tool-output-location-followups** (LOW, round-2 review, `docs/fix/tool-output-location.md`): (3) on a case-insensitive FS (default APFS) session ids `AB`/`ab` share one spill dir; (4) a swept spill name can be reused by a server that reuses call ids (old banner then reads new content); (5) `HOME=/w`, `cwd=/w/sub` still writes into `/w/.cache` (Q1 only checks root-inside-cwd); (6) tests using the real `toolOutputStore()` (`serve-persistence.test.ts:419,439`) reach the real `$TMPDIR/tentacle-<uid>/tool-output`, outside the test env guard; two `agent-spill-sink` tests leave `project` in tmp. Type: fix · Size: S · Blast: contained. (stale? last touched never mentioned in git/docs)
 - [ ] **feat/parallel-agents follow-ups** (task 7 review, 2026-11-06) — items (1) and (3) DONE in fix/parallel-agents-followups, merged 40d86c0 (cells-width rows; `[agents]` prefix, live one-shot shows `[agents] sub-agents capped at 1 at once…`); only the live `-np 2` checklist remains: (1) `tui/src/permission-ui.ts:81` (and `PermissionPrompt.tsx:11-13` `truncate`) cut by UTF-16 length, not cells — a CJK / wide label makes the dialog one row taller than `permissionPromptRows` says; one width-aware helper (string-width, like `cells.ts`). (3) `cli/src/wiring.ts:294` logs `sub-agents capped at N at once…` through `options.log`, which `main.ts` prefixes with `[hook]`: give it its own prefix. (5) DONE in fix/tool-output-location (exclusive-create spills). **Live, not yet run:** fan-out with a server at `-np 2`+ (N=1 vs N=3 timing, `subagents.execution: parallel` vs `sequential`, the permission prompt naming the child, Esc on one child / the parent). Type: fix · Size: S · Blast: contained.
 - [ ] **feat/pod-laptop-only-notice** (owner 2026-11-05, config-carry Q5): when a session runs in a pod/container, the laptop says once which of ITS setup does not apply there — `hooks`, `mcpServers`, `PROMPT.md`, `agents/` — like the existing packages line (`main.ts:641-646`; `docs/container-config-sources.md` §3.3, eval project-config rule 10). Right after feat/config-carry. Then an owner discussion: what more can be carried into the pod/container (eval project-config Q9 MCP, skills, sub-agent defs). Type: feat · Size: S · Blast: contained. (stale? last touched 2026-11-05)
-- [ ] **Parallel tool calls** ([`docs/eval/parallel-tools.md`](docs/eval/parallel-tools.md);
-      owner, 2026-10-25) — run a round's calls in parallel where safe; which
-      tools are parallel-safe to evaluate; setting `sequential` | `parallel`,
-      default to recommend (owner's first idea: sequential). AFTER task 7
-      and `context-reset`. Type: eval → feat · Blast: load-bearing.
 
 ### Block 8 — cross-cutting audit (2026-10-17, each verified by a fresh-context sub-agent repro)
 
@@ -436,18 +398,6 @@ Daily-driver work (done 2026-10-14):
       version stays 1). Second review pass, Finding 4, of
       `docs/fix/compact-empty-summary-wipe.md`. Type: feat · Size: S ·
       Blast: cross-module.
-- [ ] **Detach `fix/detach-live`** ([task doc](docs/fix/detach-live.md)): the live
-      test's defects in S1–S3. `/quit` closes the session for every TUI on it (y/N
-      with others), FAIL 39, the attach notice, the launcher line; auto-accept
-      inherited on attach, Shift+Tab per session and shared. EXECUTED 2026-11-01,
-      awaiting the fresh-context Review and the owner's live re-run.
-      Type: fix · Size: L · Blast: load-bearing · Suited: Opus, fresh review.
-      Candidates left by it (owner's list, not planned): footer `↑0 ↓0 · ctx 0%`
-      after attach; the `thinking…` timer starts at attach; Enter on a permission
-      prompt opening while typing `/quit` approves it; `MultiEdit` ask shows `—`;
-      `[resume] … — (empty)` left after exit; `attach` without `--profile` shows the
-      default model; `dispose()`'s same late read (one `seal`); a window close or
-      crash during this TUI's model call fails the other's turn (needs re-routing).
 - [ ] 🔵 **TUI: close a turn's still-running tool calls when the turn fails**
       (Review of `feat/tui-tool-blink`, 2026-10-30; owner: separate task) — after
       a failed turn a tool call stays `running` in the session state (seen as a
@@ -466,17 +416,9 @@ Daily-driver work (done 2026-10-14):
 - [ ] 🟡 **Worker death after handshake hangs the TUI forever** (Bun fires
       `close`; nobody listens). CONFIRMED. **Eval:** `docs/eval/worker-crash-hang.md`.
       Type: eval · Size: S · Blast: contained.
-- [ ] 🟡 **Truncated tool-call persisted when the SSE stream ends before
-      `finish_reason`** (Esc abort is NOT a trigger in practice). PARTIALLY
-      CONFIRMED. **Eval:** `docs/eval/sse-abort-truncated-toolcall.md`.
-      Type: eval · Size: S · Blast: cross-module.
 - [ ] 🔵 **Oversize (8–16 MiB) frame on `connect` hangs the request** (null-id
       error can't be correlated). PARTIALLY CONFIRMED (the `--resume` trigger was
       wrong). **Eval:** `docs/eval/oversize-frame-hang.md`. Type: eval · Size: S ·
-      Blast: cross-module.
-- [ ] 🟡 **Anthropic provider drops `thinking` blocks instead of echoing them
-      back.** Quality-only or a hard 400 in tool loops: undetermined, needs a live
-      test. **Eval:** `docs/eval/anthropic-thinking-echo.md`. Type: eval · Size: M ·
       Blast: cross-module.
 - [ ] 🟢 **Graceful shutdown for background jobs** (follow-up of
       `fix/background-process-groups`). On the worker path, and in practice on
@@ -487,11 +429,6 @@ Daily-driver work (done 2026-10-14):
       stays the fallback. Likely folded into the v2 `session-registry` child.
       See Notes/debt in `docs/fix/background-process-groups.md`.
       Type: feat · Size: S–M · Blast: load-bearing.
-- [ ] 🟡 **OpenAI provider treats an in-band SSE `{"error":…}` chunk as an empty
-      stream** (HTTP 200, no throw), so callers see a silent empty response (e.g.
-      `/compact` wiping history). See `docs/fix/compact-empty-summary-wipe.md`
-      (the wipe is guarded there; this provider defect — which also affects
-      normal turns — is the separate follow-up).
 
 ### Block 10 — remote execution model (pod mode: what runs where; 2026-10-17, measured on OCP)
 
@@ -544,60 +481,13 @@ trusted"). Do them in order. `docs/fix/steering-over-rpc.md` goes right after 1.
       unanswered. **Eval:** `docs/eval/subagent-in-pod.md`. Type: eval → feat ·
       Size: M–L · Blast: load-bearing.
 
-- [ ] **Sessions die with their connection; no re-attach** (blocker for the
-      mobile app). Protocol-v2 redesign: daemon-owned sessions, `session/open`,
-      seq'd byte-bounded stream + consistent-cut snapshot, compaction barrier,
-      idempotent commands, permissions as events (no timeout: the turn suspends
-      until a human answers), 24 h idle TTL, multi-attach, thin-client
-      profile, JSON Schema export. CONFIRMED (repro); fresh-context review
-      F1–F8 integrated. **Parent eval:** `docs/eval/session-reattach.md`.
-      Children drafted (Implementation per child) and owner decisions A–G, D1–D10
-      recorded in the parent (2026-10-19).
-      Type: eval (parent) · Size: L → split · Blast: load-bearing. Children, in order:
-      1. **Fix (DONE 2026-10-19, `fix/background-process-groups`):** `docs/fix/background-process-groups.md` · S–M · load-bearing
-      2. **Feat (DONE 2026-10-19, `feat/protocol-schema-export`):** `docs/feat/protocol-schema-export.md` · S–M · cross-module
-      2b. **Fix (DONE 2026-10-20, `fix/daemon-compact-turn-guard`):** `docs/fix/daemon-compact-turn-guard.md` (before 3c)
-      (Steps 3a–3c are the three parts of `docs/eval/session-event-stream.md`,
-      now closed: all three merged.)
-      3a. **Feat (DONE 2026-10-20, `feat/session-wire-classes`):** `docs/feat/session-wire-classes.md` · M · load-bearing
-      3b. **Feat (DONE 2026-10-20, `feat/session-turn-events`):** `docs/feat/session-turn-events.md` · M · load-bearing
-      3c. **Feat (DONE 2026-10-20, `feat/session-history-cut`):** `docs/feat/session-history-cut.md` · M · load-bearing
-      4. **Feat (DONE 2026-10-20, `feat/session-registry`):** `docs/feat/session-registry.md` · L · load-bearing
-      5. **Feat (DONE 2026-10-20, `feat/session-ttl-limits`):** `docs/feat/session-ttl-limits.md` · M · load-bearing
-      5b. **Fix (DONE 2026-10-20, `fix/session-store-durability`):** `docs/fix/session-store-durability.md` · M · load-bearing (before 6)
-      6. **Feat (DONE 2026-10-20, `feat/daemon-side-persistence`):** `docs/feat/daemon-side-persistence.md` (Part A, `serve` only) · M · load-bearing
-      7a. **Feat (DONE 2026-10-20, `feat/permission-events`):** `docs/feat/permission-events.md` · L · load-bearing
-      7b. **Feat (DONE 2026-10-20, `feat/suspended-turn-resume`):** `docs/feat/suspended-turn-resume.md` · M · load-bearing
-      — **Fix (DONE 2026-10-20, `fix/cancel-hung-disk`):** `docs/fix/cancel-hung-disk.md` — a
-        hung disk no longer traps `cancel` of a turn waiting on a permission (the
-        gate's clear-before-run wait now ends on the turn's abort) · S · load-bearing
-        (fresh-context Review waived by the owner)
-      8a. **Feat (DONE 2026-10-20, `feat/client-reattach`):** `docs/feat/client-reattach.md` · L · load-bearing
-      8b. **Feat (DONE 2026-10-20, `feat/client-reattach-frontends`):** `docs/feat/client-reattach-frontends.md` · M · load-bearing
-      9. **Eval:** `docs/eval/session-handoff.md` — continue a `serve` session from another device (owner requirement 2026-10-20: mobile → TUI, live) · L → split · load-bearing
-      — **Eval:** `docs/eval/attachments.md` (sister) · 4 sub-tasks · load-bearing
-      — **Feat (DONE 2026-10-20, `feat/pod-attach-resilience`):** `docs/feat/pod-attach-resilience.md` — Layer 1: exec-channel keepalive (WS ping + blank stdin + pong-gated dead-man) · S · contained
-      — **Eval (DECIDED 2026-10-23):** `docs/eval/mobile-app.md` — iOS-first React Native (Expo) app: E2E-encrypted
-        channel over the tentacle.so relay / Tailscale / cloudflared / own domain, per-computer QR pairing, E2E push
-        + Live Activity in v1. 21 owner decisions; 19 tasks + TestFlight in 7 phases (decision 21). Task 0 DONE
-        2026-10-23 (`feat/mobile-spike`, `docs/feat/mobile-spike.md`); task 1 (`feat/session-list`) executing;
-        plans ready: 1, 8; planning: 4. Absorbs the open questions of 9. Type: eval → feat · Size: L → split · Blast: load-bearing
-      — **Eval (deferred, low):** `docs/fix/reaper-gc-flaky-test.md` — test-only flake, at the end of v2
+- [ ] **Sessions re-attach** (parent eval `docs/eval/session-reattach.md`) — core DONE 2026-10-20 (closed in the 29/11 audit, `docs/TODO-done.md`); still open children: `docs/eval/session-handoff.md` (continue a `serve` session from another device), `docs/eval/mobile-app.md` (the mobile app, in progress), `docs/fix/reaper-gc-flaky-test.md` (deferred, low).
 
-- [ ] **Skills support (Agent Skills, `SKILL.md`)** — packaged procedural
-      guidance the model opts into (skills = *how to do it*; the result pipeline
-      = *the guarantee the context stays clean*). Next on the roadmap. Owner
-      decisions recorded 2026-10-20; promotion-ready.
-      Split into 4 feats: skills-core → skills-compaction → skills-slash /
-      skills-subagent. **Eval:** `docs/eval/agent-skills.md`. Type: eval →
-      feat ×4 · Size: L → split · Blast: load-bearing.
       - [ ] **skills-subagent** (`agent_task{skill}`: the parent passes the name,
         the sub-agent loads it before its first round) — eval written 2026-10-21,
         owner decisions Q1–Q8 open: `docs/eval/skills-subagent.md`. Type: eval →
         feat · Size: S–M · Blast: load-bearing (model-facing schema).
 
-- [ ] **No changelog discipline** (no `CHANGELOG.md`). **Eval:**
-      `docs/eval/changelog-discipline.md`. Type: eval. Open.
 
 - [ ] 🔵 **`/save` still exports the model's spill banner** (Review of
       `tui-spill-note`, 2026-10-25) — the export writes the raw tool content
@@ -611,33 +501,6 @@ trusted"). Do them in order. `docs/fix/steering-over-rpc.md` goes right after 1.
       (`\x1b[3;3~`) deletes the previous word instead of the next. Needs the
       raw sequence (Ink's `useInput` does not expose it) — check
       `docs/library-bugs.md` and Ink's parser first. S · contained.
-- [ ] **Permission prompt: "No, let's talk about it"** (owner, 2026-10-24) — a
-      third answer next to Yes / Yes, always / No: it opens a text field; the
-      model gets the rejection TOGETHER with the user's text (e.g. "Rejected
-      by the user: why do you need to delete build/? Try just bun run build
-      first") and the turn CONTINUES — the agent answers or changes plan, and
-      asks again if it still needs the tool. Unlike `Ctrl+X Ctrl+S` (stops the
-      turn, sends the queue), the text answers that one request. Shape: an
-      optional text on the permission answer (additive, no
-      `PROTOCOL_VERSION` bump); the text leaves the laptop like every answer,
-      so it holds for every target. Order: after send-now 4d, before the app's
-      tasks (task 13's approvals inherit it). **Planned 2026-10-24** (slug
-      `permission-reply`, awaiting the owner): re-sized M · load-bearing. **DONE 2026-11-04, merged `1ee6123`** (rebased onto main, record v8 shared with parallel task 5). A
-      rejection already does not end the turn (it becomes the call's `tool`
-      result and the model runs again — proved), so only the rejection's
-      content changes. Wire: `permission_request.reply?: {maxChars}` (the
-      DAEMON declares the request accepts a text — the client never guesses)
-      and `session/resolve_permission.message?` (≤ 2000 chars, no control
-      chars but `\n`/`\t`); no bump. Rejected: a new option kind (an older
-      client could no longer parse the whole blocking update); sending text
-      to an older daemon (it would drop the user's words silently).
-      **APPROVED by the owner 2026-10-24:** the model sees today's rejection,
-      then `The user replied:` + the text, then one guidance line; empty text
-      + Enter = a plain No; **Shift+Tab while typing turns auto-accept on AND
-      approves the request being answered** (owner's change; the draft moves
-      to the main input with a notice, never lost); a request withdrawn while
-      typing (send-now, cancel, another device) → the draft moves to the main
-      input with a notice.
 - [ ] **The model cannot ask the user a structured question** (owner, 2026-10-30):
       today it can only ask in plain text, which ends the turn. Proposal: an
       `ask_user` tool — one call carries 1–4 questions (short header, 2–4
@@ -687,8 +550,6 @@ Pre-§10 docs with no TODO entry until now; not sized yet (size them when picked
   Suited: DeepSeek exec, Opus plan + review.
 
 > **Owner queue (2026-10-25, updated 2026-10-26), next code tasks in this order:**
-> 1. ~~task 7 `connect-sessions`~~ DONE, merged `6319beb` (2026-10-26; `docs/feat/connect-sessions.md`);
-> 2. ~~`context-awareness`~~ DONE, merged `867a4d0` (2026-10-26; `docs/feat/context-awareness.md`; record v7);
 > 3. `context-reset` (`docs/eval/context-reset.md`; re-planned 2026-10-26,
 >    3 branches; owner answered CR-Q1/CR-Q2; takes record v8 if it needs one) —
 >    slice 1 `feat/context-reset-refresh` DONE, merged `e58d8bf`; slice 2
@@ -700,93 +561,21 @@ Pre-§10 docs with no TODO entry until now; not sized yet (size them when picked
 >    memory it is refused — mark the reset head in the record at the NEXT
 >    record bump (permission-reply's v8). Unverified: a real reset under pod
 >    `run`/`attach` and across a `serve` restart.
-> 3b. skills hot-reload for the USER (`/name` list + `/skills` panel follow a
->    reset / new skill without restart) — DONE, merged `067cd49` (protocol v13; D1 owner-accepted; small debt in `docs/feat/skills-hot-reload.md`);
 > 4b. **Detached runs** (**S1 `pod-daemon-resident` DONE, merged `9f17376` 2026-10-30, no tag**; **S2 `detached-relay` DONE, merged `e7620d7` 2026-10-31** (live 17/20, items 3, 8, 17 carried to S2b); **S2b + S4 `detached-relay-lifecycle` DONE, merged `4f0fc2f` 2026-10-31**; **S3 `detached-handover` DONE, merged `9ec10d1` 2026-10-31** ([task doc](docs/feat/detached-handover.md); fresh Opus Review + Opus fix + DeepSeek fix; live items 27–57 in the S2b checklist), then the owner's one hand-run live checklist; S5 `/detach` + `adopt` left;  release with protocol 14 after S3 — task doc [`docs/feat/detached-runs.md`](docs/feat/detached-runs.md)) (owner 2026-10-27, draft — eval [`docs/eval/detached-runs.md`](docs/eval/detached-runs.md) written, DR-1…DR-9 DECIDED by the owner 2026-10-27; still to verify: k8s exec survival; AFTER docker E). Leave a `run` working with no TUI and re-attach later. The model stays on the laptop (AGENTS §7), so a detached run needs a LAPTOP-SIDE background relay (keeps the `model/stream` proxy + the single permission broker + session persistence alive without Ink); it stops if the Mac sleeps/powers off.
 >    - CLI: `tentacle run --detach` — open question: only in one-shot mode (prompt given on the command line) or also as "start interactive, detach later"? + `--auto-accept[=true|false]` to launch detached with auto-accept on (explicit opt-in; a detached run with auto-accept off would stall on the first permission — say so in the message).
 >    - TUI: `/detach` — leaves the session running in the background relay and exits the TUI cleanly (pod/container kept). Requirement (owner 2026-11-06): after `/detach` the relay's auto-wake (fix/detached-autowake + fix/autowake-unbounded) must work on the handed-over session — pin it with a test.
 >    - Re-attach: `tentacle attach <name>` (slice E resolves engine/location) reconnects the TUI to the relay; `tentacle ps` shows a DETACHED/ATTACHED state + last activity.
 >    - To decide: relay lifetime (until the turn ends? until `rm`?), where its logs go (never the terminal), notifications on finish (mobile app task 17 later), what `--keep=false` means for a detached run (delete when the relay ends).
-> **DONE 2026-11-02, merged `e9a1e30`:** mobile app task 8 `feat/e2e-channel` (Noise IK secure channel, `docs/feat/e2e-channel.md`) — 2 fix rounds, Hermes check passed on the iOS simulator (1 MiB frame ~0.8 s: task 11). Wanted debt: binary WS frames before the app ships.
-> **DONE 2026-11-02, merged `0edf0be`:** `fix/detach-live` (`docs/fix/detach-live.md`, L · load-bearing) — 10 fix rounds, live re-run green + owner item 12 (lid) passed; gate on main after merge 4082/3/0, lint 0. **Follow-up `fix/detach-live-followups`** (S–M): Q8 marker for a turn cut mid-stream by a lone `/quit`; Q11 delete the Q6 aside files with the session/`rm`; Q12 per-file lock for the store guard window; Q13 a failed keep=true run also shows `not saved`; comment that R9 relies on the synchronous idle flush; `--model` flag on attach (Q-A1); drop the `RpcError:` prefix in the TUI error line; `↑0 ↓0`/ctx 0% after a failed turn; `rm` with several names; prune or hide `gone` rows in `ps`. Q9 (revision counter in the laptop record) rides `permission-reply`'s record bump; Q-B1/Q-B2 (keep partial text on Esc / close mid-stream) ride `feat/resume-after-model-loss`.
->
-> **DONE 2026-11-04, merged `8570e25`:** `fix/detach-live-followups` (`docs/fix/detach-live-followups.md`) — the follow-ups above (Q8 closed with evidence → Q-B1; Q12 deferred) plus owner 2026-11-03: `--model`/`--profile` are flags ONLY of the session commands (`run`, `attach`, `serve`, bare `tentacle`), written after the command; empty `ps` prints only the header. 4 rounds (exec Opus ×2 + Sonnet ×2; reviews Opus ×3 + one quick check). Spec of the target behaviour: `docs/attach-detach-behaviour.md` (awaiting the owner's review).
 > 4g. **Order agreed with the owner (2026-11-01):** (1) close detach — `fix/detach-live` (fix round, live re-run incl. owner item 12), release (protocol 14), S5 `/detach`, then the attach/detach/quit cases document (Italian, from the as-built code); (1b) `feat/resume-after-model-loss` (also **Q-N1**: a turn that fails before its first event must still be read back and saved on the laptop — today it is not, and a keep=true run then shows no `not saved`; the F6 test in `relay.test.ts` pins today's behaviour; owner 2026-11-02, after the lid live test: a model stream lost mid-reply — e.g. laptop sleep — pauses the turn, waits for the network (bounded), then continues keeping the partial text, no duplicates, with a visible "connection lost … resumed" note; the cut-and-show path of fix/detach-live round 10 stays the fallback); (2) `permission-reply` (item 6) together with **attachments sub-task 1** `feat/attachments-history` (`docs/eval/attachments.md`, plan of 2026-10-19 to refresh against today's main) — both bump the session record, so one bump or back-to-back; (2b) parallel execution tasks 5 `feat/round-groups-persistence` → 6 `feat/parallel-tools` → 7 `feat/parallel-agents` (owner 2026-11-02: right after permission-reply; 5 also bumps the session record, coordinate with (2)); (3) attachments sub-tasks 2–4 (store, prompt block, TUI paste/path); (4) mobile app task 9 onward. In parallel (disjoint files): mobile task 8 `feat/e2e-channel` (in review), UI mockups approved (`docs/eval/mobile-app.md`). App attachments stay after v1 (decision 11).
-> 4c. **Session log format: JSON vs JSONL** (owner 2026-10-27; eval `docs/eval/session-log-format.md`, AFTER the shared record v8 of permission-reply + task 5 is merged). Today both stores rewrite the whole record per turn (temp file + rename, `agent/src/session-store.ts`); pi and Claude Code append one JSON line per message. Weigh: write cost growing with session size (largest local records ~600 KB), crash loses the whole in-flight turn vs only the last line, streaming tools (`tail -f`/`jq`), full history kept after compaction/context-reset (mobile "review everything"), versus today's simplicity (file = state, strict whole-record `schemaVersion`, in-place fields like title/archive/`pending[]`).
 > 4d. **Docker live-test bugs** (owner's first `run --engine docker`, 2026-10-27; fix task `fix/pod-binary-staleness`, S–M): (1) a STALE prebuilt pod binary in `<configDir>/bin/tentacle-<target>` (22 Oct) was injected silently — every build says `0.1.0`, so neither `run` nor `attach`'s replace-older-tentacle notices; the old daemon died on `unknown option --context-window` → compare a build id (content hash / commit) not the version string; (2) that daemon stderr never reached the user: only `[container] failed: connection closed` (AGENTS §7 says buffered daemon stderr is flushed on the pre-mount failure path — it was not); (3) the `kept <name> — resume with …` line is printed TWICE — on failure AND on a normal Ctrl+C exit of `run` (owner repro: `tentacle run --engine docker --image node:22`, then Ctrl+C).
 > 4e. **`ps`/`rm` follow-ups** (slice E review, 2026-10-27; S): (1) same name on the same engine in two locations (two k8s contexts/namespaces) → `rm` cannot pick one and wrongly suggests `--engine`; add `--context`/`--namespace` filters and print the exact command to re-run (`kept.ts:325`, `kept-cmd.ts:160`); (2) re-attaching to an indexed k8s cluster uses today's `TENTACLE_K8S_TOKEN`, possibly another cluster's (`engine-select.ts` `buildEngineHost`); (3) nit: no uid check between label re-read and delete (`kept-cmd.ts:210-215`); (4) OWNER QUESTION (recommend yes): should `ps` also scan local docker/podman for kept containers missing from the index (created before E or on another machine)?
-> 4f. **CI on every push** (owner 2026-10-27; S): `.github/workflows/build.yml` runs only on `v*` tags, so nothing runs `bun run check` on push/PR — add a workflow (install with `--filter '!@tentacle/mobile'`, the three opt-in skips stay skipped), then add a "build passing" badge to the README.
+> 4f. **CI on every push** (owner 2026-10-27; S): `.github/workflows/build.yml` runs only on `v*` tags, so nothing runs `bun run check` on push/PR — add a workflow (install with `--filter '!@tentacle/mobile'`, the three opt-in skips stay skipped), then add a "build passing" badge to the README. (still open 29/11: the workflow exists — `.github/workflows/test.yml` runs on push to main + PRs — but README.md has no test badge.)
 > 4. `docker-runtime` (slice A `feat/docker-engine-client` DONE, merged `116d45f`; A2 `feat/docker-ssh-dialer` DONE, merged `1168217`; B `feat/docker-engine-seam` DONE (EngineHost); C `feat/docker-engine-cli` DONE (merged today: `--engine`, `engine:` user config/profiles/`TENTACLE_ENGINE`, podman socket, `--keep[=true|false]` + `keep:` config, DEFAULT TRUE (owner 2026-10-27)), then D `feat/docker-workspace-mount` (cwd bind-mount, masks, y/N gate, labels for E — DONE 2026-10-27, merged (commit `6d1fa2c`; 3 review rounds, case-insensitive file-mask refusal verified live); follow-up: a copy/sync workspace for a remote engine, owner M3), then E `tentacle ps` / `tentacle rm <name>` for kept containers/pods (owner 2026-10-27) — E `feat/engine-ps-rm` DONE 2026-10-27, merged (commit `904a6e9`; review MERGE, live-tested ps/rm on Docker Desktop) (laptop index, one file per workload; `attach <name>` resolves), awaiting the mandatory fresh-context Review ([`docs/feat/engine-ps-rm.md`](docs/feat/engine-ps-rm.md))) — `run`/`attach --engine kubernetes|docker|podman`, default configurable (owner 2026-10-26) (`docs/eval/docker-runtime.md`,
 >    owner answers 2026-10-26; promote to `feat/` when picked; slices A
 >    `packages/docker`, B neutral `SandboxHost` seam, `ssh://` dial-stdio, C CLI/docs);
    - FUSE name-filter for hidden files on case-insensitive filesystems (agent non-root; removes the refuse rule) — [`docs/feat/docker-workspace-mount.md`](docs/feat/docker-workspace-mount.md) (fix round 2).
 > 5. default `maxIterations` = `-1` (agent and sub-agents);
-> 6. `permission-reply` ("No, let's talk about it"; plan of 2026-10-24 to
->    refresh against today's main);
-> 7. parallel tools and parallel sub-agents (`docs/eval/parallel-tools.md`,
->    `docs/eval/parallel-agents.md`; evaluate first).
->
-> **DONE 2026-10-26, merged `cf66a70`:** `fix/musl-image-detect` — musl /
-> loader-less / unsupported-arch images fail before the transfer with a clear
-> message (k8s now, Docker later; `docs/fix/musl-image-detect.md`).
->
-> **DONE 2026-10-26** (merged, `fix/agent-defs-warn`, by the local tentacle agent):
-> ~~**Debt (found in context-awareness, 2026-10-26):**~~ `parseAgentDefinition`
-> (`packages/agent/src/agent-defs.ts`) silently ignores an invalid `model` or
-> `contextWindow` in a sub-agent's frontmatter — surface it (a load warning),
-> never a silent drop. Type: fix · Size: S · Blast: contained.
-> Then the mobile app tasks resume (task 8 onward, `docs/eval/mobile-app.md`).
->
-> **Eval open (owner, 2026-10-26):** `docker-runtime` — `run`/`attach` on a
-> local or remote Docker (Engine API `exec` over a hand-written HTTP/1.1
-> upgrade, same JSON-RPC over another byte stream; `docs/eval/docker-runtime.md`).
-> Owner questions answered; slotted as queue item 4 (after context-reset).
->
-> **DONE 2026-10-26, merged `9511c0e`:** `fix/tool-duration` — Type: fix · Size: M · Blast:
-> load-bearing (additive wire field + persisted `ChatMessage` format) ·
-> Suited: Opus exec, fresh Opus review. A tool row rebuilt from history
-> (`--resume`, reconnect, session switch, compaction replace) shows a fake
-> `0.0s`: `messagesToItems` stamps `startedAt: 0`/`endedAt: 0`
-> (`packages/tui/src/resume.ts:31,42`) and `toolLines` prints any defined
-> `endedAt` (`render-lines.ts:489`). Repro: same `sleep 2` call → live
-> `2.0s`, replayed `0.0s`. Owner decision (2026-10-26, option A): the daemon
-> measures each tool call's duration and stores it on the tool `ChatMessage`
-> as a metadata field like `spill` (never sent to the model: zero context
-> cost), carried on the `tool_result` update; live AND replayed rows show it
-> (also more exact over `connect`, where client receipt time adds network
-> latency). A row whose duration is unknown (older records) shows NO time,
-> never a fake `0.0s`. Plan must settle: record/store versioning for the new
-> field (strict laptop parser), and sub-agent tool rows.
-> **Status (2026-10-26):** plan approved and executed on `fix/tool-duration`
-> — task doc `docs/fix/tool-duration.md`; `DAEMON_RECORD_VERSION` is now 6
-> (context-awareness / permission-reply / parallel-tools renumber to 7+);
-> fresh-context Review MERGE (APPROVE-WITH-NITS), gate 2789 / 2 / 0.
 
-- [~] **F4 — Pod execution** (`run --image <ref> [--namespace <ns>] [<name>]`): run the agent inside a
-      k8s pod (the sandbox), driven from the local TUI. Self-contained (no
-      kubectl/oc — direct API via kubeconfig + the `v4.channel.k8s.io` exec WS)
-      with a **reverse-tunnel for the model over the RPC channel** so the local
-      endpoint/secret never leave the laptop. Reuses the whole client/daemon/RPC
-      stack (new transport + lifecycle only). Full design + slice plan in
-      `docs/architecture/F4-pod-execution.md`. MVP = F4.a–F4.e.
-      - [~] **F4.e.2 — read-only-rootfs pods** (2026-10-16): a hardened pod
-        (`readOnlyRootFilesystem`, e.g. coredns on OCP 4.22) broke injection
-        twice. FIXED: (a) `--bin-dir <dir>` / `TENTACLE_POD_BIN_DIR` installs to
-        a writable+exec dir (e.g. `/tmp`) instead of `/usr/local/bin`, exec'd by
-        absolute path; (b) the pod daemon (`serve --stdio`) loads config with
-        `scaffold:false` — it no longer `mkdir`s `~/.config` (was `EROFS` →
-        daemon dies → client sees "connection closed").
-        **OPEN 🔵 residual (fully read-only pods):** `spillLargeOutput` writes a
-        large tool result to `<cwd>/.tentacle/tool-output/` (`agent/agent.ts`);
-        on a read-only pod cwd this write fails. Only triggers on big output (not
-        startup), so attach/run work, but a tool with huge output would error.
-        Fix options: make the spill best-effort (skip + keep inline on write
-        failure), or spill to a writable dir (`/tmp`, or the `--bin-dir` dir).
-        Not yet done. **Audit 2026-10-19 — to verify with a repro:** the code
-        already looks best-effort (`agent/src/agent.ts:474-480` catches the write
-        and returns `null`; `result-pipeline.ts:74-77` keeps a preview + "could
-        not be saved"), so the residual may only be "full output lost", not an
-        error.
 - [ ] **AGENTS.md auto-load — folder-trust gate** (follow-up to the above): v1
       loads a discovered repo's `AGENTS.md` into the prompt UNCONDITIONALLY — a
       prompt-injection surface if tentacle is launched in an untrusted/cloned repo
@@ -838,31 +627,15 @@ wired in order: redact → dedup → tabulate → (summarize | spill).
       client: `docs/feat/mcp-remote-transport.md`.
 - [ ] **MCP**: resources & prompts; MCP in the `serve` daemon; `headersCommand`
       (secret headers off the config file).
-- [ ] **Sub-agents**: background / parallel execution (SA.d).
-      **Eval:** `docs/eval/parallel-subagents.md` (open — leans background-first, must split; needs a use-case).
-- [ ] **Parallel tool calls within a round** (today strictly sequential,
-      `agent.ts:304`; pi, Claude Code and opencode all run them in parallel).
-      **Eval:** `docs/eval/parallel-tool-calls.md` (**DEFER**, 2026-10-19: design
-      ready — consecutive `shared` batches, serial prompts then concurrent run —
-      but on 53 Qwen sessions only 4.3% of calls would go parallel, all
-      ms-scale `fs_read`. Promote on: parallel sub-agents approved, a frontier
-      model as regular driver, or network MCP becoming common).
-      Type: eval → feat · Size: M · Blast: load-bearing.
-- [ ] **F2**: container execution environment (behind the existing
-      `ExecutionEnvironment` contract).
 - [ ] **Remote control (F3)**: heartbeat/idle-timeout/reconnect, multi-client
       observers, `config.jsonc` `remote` block, operator docs. **Superseded**
       (heartbeat, reconnect, multi-client) by the protocol-v2 redesign
       `docs/eval/session-reattach.md` (children `session-ttl-limits`,
       `session-registry`, `client-reattach`); the `remote` config block and
-      operator docs remain.
-- [ ] Add `.tentacle/` to the workspace `.gitignore` guidance (spilled output).
+      operator docs remain. (still open 29/11: no `remote` block in `config/src/schema.ts`.)
 
 ## Branding
 
-- [ ] **Startup pixel mascot in the TUI** (`feat/tui-mascot`): half-block
-      banner beside the welcome text; design + palette prototyped in
-      `docs/feat/mascot.md` (Context). Type: feat · Size: S · Blast: contained.
 - [ ] **Mascot follow-ups**: dark-mode README variant (`<picture>`), small-size
       icon (16–32 px). See
       `docs/feat/mascot.md` (Review).
