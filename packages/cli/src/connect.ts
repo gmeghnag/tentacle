@@ -33,8 +33,10 @@ import {
   startTui,
 } from "@tentacle/tui";
 import {
+  type AllSessionsOutcome,
   type ConnectResumeRequest,
   type ListOutcome,
+  listAllSessions,
   needsList,
   openError,
   planConnectResume,
@@ -64,6 +66,7 @@ export function sessionsViewFrom(result: SessionListResult): SessionsView {
       running: s.running,
       attached: s.attached,
       archived: s.archived,
+      cwd: s.cwd,
       ...(s.pinned === true ? { pinned: true } : {}),
     }));
   return {
@@ -407,6 +410,14 @@ export async function connectTui(
       autoAcceptShared: autoAccept,
       sessions: {
         list: () => client.sessionList({ limit: MAX_SESSION_LIST }).then(sessionsViewFrom),
+        // `/sessions <id>`: a prefix is matched over EVERY page (session-short-id D7).
+        all: () =>
+          listAllSessions((cursor) =>
+            client.sessionList({
+              limit: MAX_SESSION_LIST,
+              ...(cursor === undefined ? {} : { cursor }),
+            }),
+          ).then((sessions) => sessionsViewFrom({ sessions })),
         open: (id, reopen) => {
           const session = track(
             client.newSession(undefined, id, undefined, { attach: reopen ? { reopen } : {} }),
@@ -497,13 +508,26 @@ async function resumeFirst(
     return null;
   }
   const request: ConnectResumeRequest = { ...options.resume, tty: deps.pick !== undefined };
-  const list: ListOutcome | undefined = needsList(request)
-    ? await client.sessionList({ limit: MAX_SESSION_LIST }).then(
+  const page = (cursor?: string) =>
+    client.sessionList({ limit: MAX_SESSION_LIST, ...(cursor === undefined ? {} : { cursor }) });
+  // A prefix needs EVERY page (the match may be on page 3); `--continue` and the
+  // picker only need the newest, so they read one page as before.
+  let list: ListOutcome | undefined;
+  let all: AllSessionsOutcome | undefined;
+  if (needsList(request)) {
+    if (request.id === undefined) {
+      list = await page().then(
         (result) => ({ ok: true, result }) as const,
         (error: unknown) => ({ ok: false, error }) as const,
-      )
-    : undefined;
-  let plan = planConnectResume(request, list);
+      );
+    } else {
+      all = await listAllSessions(page).then(
+        (sessions) => ({ ok: true, sessions }) as const,
+        (error: unknown) => ({ ok: false, error }) as const,
+      );
+    }
+  }
+  let plan = planConnectResume(request, list, all);
   if (plan.kind === "pick") {
     const id = deps.pick && list?.ok ? await deps.pick(plan.choices) : null;
     if (id === null || !list?.ok) {

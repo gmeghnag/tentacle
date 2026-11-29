@@ -120,3 +120,17 @@ describe("pickerKey", () => {
     expect(pickerKey("c", none)).toBe("none");
   });
 });
+
+describe("pickerView short ids (docs/feat/session-short-id.md)", () => {
+  test("6 characters per row, lengthened over ALL choices — an off-window twin counts", () => {
+    // Mutation: compute over `visible` only → row 0 would show "abcdef".
+    const at = (id: string): SessionChoice => ({ id, title: id, updatedAt: 0, messageCount: 1 });
+    const choices = [
+      at("abcdef01-0000-4000-8000-000000000001"),
+      at("12345678-0000-4000-8000-000000000002"),
+      at("abcdef02-0000-4000-8000-000000000003"),
+    ];
+    const view = pickerView(choices, 0, 0, 2);
+    expect(view.rows.map((r) => r.shortId)).toEqual(["abcdef01", "123456"]);
+  });
+});

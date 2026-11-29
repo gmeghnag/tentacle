@@ -519,7 +519,7 @@ describe("connect: quit detaches, resume attaches", () => {
     const [daemonCh, clientCh] = createChannelPair();
     new Connection(daemonCh, g.host);
     let mounted = false;
-    const id = "0123456789abcdef";
+    const id = "01234567-0000-4000-8000-00000000abcd";
     await expect(
       connectTui({ url: "ws://fake", resume: { id, resume: false, latest: false } }, () => {}, {
         dial: () => async () => clientCh,
@@ -527,7 +527,7 @@ describe("connect: quit detaches, resume attaches", () => {
           mounted = true;
         },
       }),
-    ).rejects.toThrow("no session 01234567 on this daemon (ended, deleted, or never created)");
+    ).rejects.toThrow("no session 012345 on this daemon (ended, deleted, or never created)");
     expect(mounted).toBe(false);
     expect(g.host.size).toBe(0);
   });
@@ -589,7 +589,7 @@ describe("connect: quit detaches, resume attaches", () => {
     });
     expect(writtenDuringTui).toBe(0);
     expect(written).toEqual([
-      `[connect] left session ${id.slice(0, 8)} on the daemon — resume: tentacle connect ws://h:1 --resume ${id}\n`,
+      `[connect] left session ${id.slice(0, 6)} on the daemon — resume: tentacle connect ws://h:1 --resume ${id}\n`,
     ]);
   });
 

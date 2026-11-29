@@ -109,6 +109,8 @@ export interface CommandContext {
   readonly reResolve: (raw: string) => void;
   /** Quit the TUI (Ink's `useApp().exit`). */
   readonly exit: () => void;
+  /** Switch this view to session `id` — the SAME port as Enter in `/sessions`. */
+  readonly switchTo: (id: string, reopen: boolean) => void;
   /** The `'sessions'` directory, when the runtime has one. */
   readonly sessions: AppProps["sessions"];
   /** Open a list panel: its loading state, then whatever the load resolves to. */

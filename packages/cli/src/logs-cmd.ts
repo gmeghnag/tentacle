@@ -28,6 +28,7 @@ import {
   pollWatch,
   webSocketChannelFactory,
 } from "@tentacle/client";
+import { acceptsResumeWord, isFullSessionId } from "@tentacle/core";
 import {
   LogSessionStore,
   type ParsedLogFile,
@@ -39,9 +40,16 @@ import {
   type KnownLogEntry,
   KnownLogEntrySchema,
   PROTOCOL_VERSION,
+  type SessionListResult,
   type WatchCategory,
 } from "@tentacle/protocol";
 import { type DuplexChannel, RpcPeer } from "@tentacle/transport";
+import {
+  type AllSessionsOutcome,
+  type SessionPageFetch,
+  listAllSessions,
+  planConnectResume,
+} from "./connect-resume.ts";
 import type { EngineHost } from "./engine-host.ts";
 import { findPodBinary, podDaemonCommand } from "./engine-runtime.ts";
 import { keptDir, readKept } from "./kept-index.ts";
@@ -64,6 +72,7 @@ import { type RunCandidate, type RunPick, pickRun } from "./logs-run.ts";
 import { lockHolder } from "./pod-resident.ts";
 import { laptopProc, readOwner } from "./run-state.ts";
 import { relayLogPath, runDirFor } from "./run-state.ts";
+import { expandRefInStores } from "./session-projects.ts";
 import { untrustedText } from "./untrusted-text.ts";
 import { formatUsage, usageReport } from "./usage-report.ts";
 import { CLIENT_INFO } from "./version.ts";
@@ -271,12 +280,28 @@ type Resolution =
 
 /** Find and parse the session's log (the explicit uid, or the newest of this project). */
 async function resolve(deps: LogsDeps, uid: string | undefined): Promise<Resolution> {
-  if (uid !== undefined && !isValidSessionId(uid)) {
+  if (uid !== undefined && !isValidSessionId(uid) && !acceptsResumeWord(uid)) {
     return { ok: false, message: `[error] ${JSON.stringify(uid)} is not a valid session id\n` };
   }
   const dirs = await candidateDirs(deps.configDir, deps.cwd);
+  // docs/feat/session-short-id.md: a session-id PREFIX is expanded HERE, over
+  // this project's two stores first (a local match wins outright), then the
+  // others — so everything below searches for a full id.
+  let wanted = uid;
+  if (uid !== undefined && !isFullSessionId(uid)) {
+    for (const tier of [dirs.slice(0, 2), dirs.slice(2)]) {
+      const hit = await expandRefInStores(
+        tier.map((dir) => new LogSessionStore(dir)),
+        uid,
+      );
+      if (hit === null) continue;
+      if (hit.kind === "ambiguous") return { ok: false, message: `${hit.text}\n` };
+      wanted = hit.id;
+      break;
+    }
+  }
   let unreadable: { readonly file: string; readonly reason: string } | undefined;
-  const chosen = uid ?? (await newestSession(dirs.slice(0, 2)));
+  const chosen = wanted ?? (await newestSession(dirs.slice(0, 2)));
   if (chosen === undefined) {
     return {
       ok: false,
@@ -284,7 +309,7 @@ async function resolve(deps: LogsDeps, uid: string | undefined): Promise<Resolut
     };
   }
   // An explicit uid searches everywhere; a chosen one is in those two stores.
-  const search = uid !== undefined ? dirs : dirs.slice(0, 2);
+  const search = wanted !== undefined ? dirs : dirs.slice(0, 2);
   for (const dir of search) {
     const found = await candidate(dir, chosen);
     if (found.kind === "unreadable") {
@@ -311,8 +336,8 @@ async function resolve(deps: LogsDeps, uid: string | undefined): Promise<Resolut
   return {
     ok: false,
     message:
-      uid !== undefined
-        ? `[error] no session ${uid} in ${deps.cwd} or another project (looked in ${join(deps.configDir, "sessions")} and ${join(deps.configDir, "daemon")})\n`
+      wanted !== undefined
+        ? `[error] no session ${wanted} in ${deps.cwd} or another project (looked in ${join(deps.configDir, "sessions")} and ${join(deps.configDir, "daemon")})\n`
         : `[logs] no session in ${deps.cwd} yet\n`,
   };
 }
@@ -467,11 +492,12 @@ async function followDaemon(
  */
 async function watchChannel(
   deps: LogsDeps,
-  uid: string,
+  word: string,
   opts: LogsOptions,
   channel: DuplexChannel,
   where: string,
 ): Promise<number> {
+  let uid = word;
   const peer = new RpcPeer(channel, {
     onNotification: () => {},
     onRequest: async (method) => {
@@ -490,6 +516,14 @@ async function watchChannel(
       clientCapabilities: { streaming: true },
       clientInfo: CLIENT_INFO,
     });
+    // docs/feat/session-short-id.md: a session-id PREFIX is resolved over the
+    // daemon's OWN list, on this peer, and before anything names a session.
+    const target = await expandUidOnPeer(peer, uid);
+    if (target.kind === "error") {
+      deps.err(`[logs] ${target.error}\n`);
+      return 1;
+    }
+    uid = target.id;
     const opened = await openWatch(peer, uid, opts.only as readonly WatchCategory[] | undefined);
     watching = opened.watchId;
     deps.err(`[logs] watching ${uid} ${where} (live: asks, streaming text, turn ends)\n`);
@@ -633,10 +667,11 @@ function errorText(error: unknown): string {
  */
 async function readDaemon(
   deps: LogsDeps,
-  uid: string,
+  word: string,
   opts: LogsOptions,
   url: string,
 ): Promise<number> {
+  let uid = word;
   const dial = deps.dial ?? webSocketChannelFactory;
   let channel: DuplexChannel;
   try {
@@ -661,6 +696,14 @@ async function readDaemon(
       clientCapabilities: { streaming: true },
       clientInfo: CLIENT_INFO,
     });
+    // docs/feat/session-short-id.md: a session-id PREFIX is resolved over the
+    // daemon's OWN list, on this peer, and before anything names a session.
+    const target = await expandUidOnPeer(peer, uid);
+    if (target.kind === "error") {
+      deps.err(`[logs] ${target.error}\n`);
+      return 1;
+    }
+    uid = target.id;
     // A watch is how this connection earns the right to `session/log` (the
     // daemon's rule): it attaches nothing, so `--tail` stays read-only.
     const opened = await openWatch(peer, uid, opts.only as readonly WatchCategory[] | undefined);
@@ -683,6 +726,47 @@ async function readDaemon(
 
 /** How many pages of `session/log` a `--tail` read follows before it stops (a bound, not a limit). */
 const LOG_PAGES_MAX = 200;
+
+/**
+ * `--connect`: a session-id PREFIX resolved over the daemon's OWN list (every
+ * page of `session/list`, on the same peer) — a `serve` daemon is trusted for
+ * its own ids (AGENTS §7). A full id names the session outright and sends NO
+ * list, so a daemon without `session/list` still serves `logs <full id>`.
+ */
+async function expandUidOnPeer(
+  peer: RpcPeer,
+  uid: string,
+): Promise<
+  { readonly kind: "id"; readonly id: string } | { readonly kind: "error"; readonly error: string }
+> {
+  if (isFullSessionId(uid)) return { kind: "id", id: uid };
+  const page: SessionPageFetch = async (cursor) =>
+    (await peer.request(
+      "session/list",
+      cursor === undefined ? {} : { cursor },
+    )) as SessionListResult;
+  let all: AllSessionsOutcome;
+  try {
+    all = { ok: true, sessions: await listAllSessions(page) };
+  } catch (error) {
+    all = { ok: false, error };
+  }
+  // The same plan `connect --resume` uses: one → full id, several → the
+  // candidates, none → the refusal. A `logs` id is an id, never a pick.
+  const plan = planConnectResume(
+    { id: uid, resume: false, latest: false, tty: false },
+    undefined,
+    all,
+  );
+  switch (plan.kind) {
+    case "open":
+      return { kind: "id", id: plan.id };
+    case "error":
+      return { kind: "error", error: plan.message };
+    default:
+      return { kind: "error", error: `no session matches "${uid}" on this daemon` };
+  }
+}
 /** Every entry of a session's committed log, page by page (the current segment). */
 async function readLog(peer: RpcPeer, uid: string): Promise<readonly KnownLogEntry[]> {
   const entries: KnownLogEntry[] = [];
@@ -861,7 +945,7 @@ export async function logsCommand(opts: LogsOptions, deps: LogsDeps): Promise<nu
       );
       return 1;
     }
-    if (!isValidSessionId(opts.uid)) {
+    if (!isValidSessionId(opts.uid) && !acceptsResumeWord(opts.uid)) {
       deps.err(`[error] ${JSON.stringify(opts.uid)} is not a valid session id\n`);
       return 1;
     }

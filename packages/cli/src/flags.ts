@@ -7,6 +7,7 @@
  */
 import { X509Certificate } from "node:crypto";
 import type { TlsOptions } from "@tentacle/client";
+import { acceptsResumeWord, isFullSessionId } from "@tentacle/core";
 import { MAX_PAIRING_ADDRESSES, isPairingAddress } from "@tentacle/protocol";
 
 export interface ParsedFlags {
@@ -40,7 +41,21 @@ export interface ArgSpec {
    * Flags whose value is optional: the next word is taken only when `accepts`
    * it (else the flag is a bool); `--k=v` is always explicit.
    */
-  readonly optional?: Readonly<Record<string, { readonly accepts: (word: string) => boolean }>>;
+  readonly optional?: Readonly<
+    Record<
+      string,
+      {
+        readonly accepts: (word: string) => boolean;
+        /**
+         * Hand a separate word this flag took back to the positionals when
+         * nothing else names the command's target (`connect`, `attach`: the
+         * target is required, so `attach --resume cafe` still means "attach
+         * `cafe`"). docs/feat/session-short-id.md D4.
+         */
+        readonly yields?: boolean;
+      }
+    >
+  >;
   /**
    * Flags that take a value AND may be given more than once (`pair --address
    * a --address b`): a list, not an override. Their values land in
@@ -56,9 +71,13 @@ export type ParsedArgs =
   | ({ readonly ok: true } & ParsedFlags)
   | { readonly ok: false; readonly error: string };
 
-/** A session uid (`--resume <uid>`): the store names sessions by UUID. */
-const SESSION_UID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const RESUME = { resume: { accepts: (word: string) => SESSION_UID.test(word) } } as const;
+/**
+ * `--resume <ref>`: a full uid, or any hex prefix of 4+ characters, expanded to
+ * the full id at the edge (docs/feat/session-short-id.md).
+ */
+const RESUME = { resume: { accepts: acceptsResumeWord } } as const;
+/** `connect`/`attach` need a target, so a word taken by `--resume` can be given back (D4). */
+const RESUME_YIELDS = { resume: { accepts: acceptsResumeWord, yields: true } } as const;
 /** `--continue` resumes the newest session; `--resume` picks one (docs/feat/resume-picker.md). */
 const CONTINUE = { continue: {} } as const;
 /**
@@ -93,7 +112,7 @@ export const ARGS = {
     // the exactly-one-target rule is the pure router's (`routeConnect`).
     values: { ...TOKEN, "ca-cert": {}, pair: {}, forget: {} },
     bools: { "insecure-skip-tls-verify": {}, ...CONTINUE },
-    optional: RESUME,
+    optional: RESUME_YIELDS,
     conflicts: RESUME_CONFLICTS,
     positional: { min: 0, max: 1 },
   },
@@ -186,7 +205,7 @@ export const ARGS = {
       ...SESSION_MODEL,
     },
     bools: { ...CONTINUE, ...ENGINE_BOOLS },
-    optional: RESUME,
+    optional: RESUME_YIELDS,
     conflicts: RESUME_CONFLICTS,
     positional: { min: 1, max: 1 },
   },
@@ -335,6 +354,8 @@ export function parseArgs(args: readonly string[], spec: ArgSpec): ParsedArgs {
   const flags = new Map<string, string>();
   const bools = new Set<string>();
   const repeats = new Map<string, string[]>();
+  /** The last word an optional flag took as a SEPARATE word (`--resume cafe`, not `--resume=cafe`). */
+  let yielded: { readonly name: string; readonly value: string } | undefined;
   const isRepeated = (name: string): boolean => spec.repeated?.includes(name) === true;
   const kind = (name: string): "value" | "bool" | "optional" | undefined =>
     spec.values && Object.hasOwn(spec.values, name)
@@ -395,6 +416,7 @@ export function parseArgs(args: readonly string[], spec: ArgSpec): ParsedArgs {
       if (takes) {
         value = next;
         i++;
+        yielded = { name, value };
       } else if (type === "optional") {
         bools.add(name);
         continue;
@@ -410,6 +432,19 @@ export function parseArgs(args: readonly string[], spec: ArgSpec): ParsedArgs {
     }
   }
   const given = (name: string): boolean => flags.has(name) || bools.has(name) || repeats.has(name);
+  // D4 (docs/feat/session-short-id.md): a prefix is a `--resume` VALUE, which for
+  // a command that needs a target would consume the target itself. With nothing
+  // else naming it, the word goes back: `attach --resume cafe` attaches `cafe`.
+  if (
+    yielded !== undefined &&
+    spec.optional?.[yielded.name]?.yields === true &&
+    positional.length === 0 &&
+    !isFullSessionId(yielded.value)
+  ) {
+    positional.push(yielded.value);
+    flags.delete(yielded.name);
+    bools.add(yielded.name);
+  }
   for (const [a, b] of spec.conflicts ?? []) {
     if (given(a) && given(b)) {
       return { ok: false, error: `--${a} and --${b} cannot be used together` };

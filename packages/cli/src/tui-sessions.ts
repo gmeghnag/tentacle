@@ -11,7 +11,7 @@ import type { ChatMessage } from "@tentacle/core";
 import { LogSessionStore } from "@tentacle/daemon";
 import type { NoticeFeed, SessionPick } from "@tentacle/tui";
 import { NoticeHub } from "./notice-hub.ts";
-import { findInOtherProjects } from "./session-projects.ts";
+import { findInOtherProjects, findRefInOtherProjects } from "./session-projects.ts";
 import { resolveResume } from "./session-resume.ts";
 import { type DrainOptions, SessionSaver } from "./session-saver.ts";
 
@@ -121,7 +121,12 @@ export async function openTuiSessions(
   const resolved = await resolveResume(
     store,
     resume.uid,
-    { cwd: where.cwd, key, elsewhere: (uid) => findInOtherProjects(where.root, key, uid) },
+    {
+      cwd: where.cwd,
+      key,
+      elsewhere: (uid) => findInOtherProjects(where.root, key, uid),
+      matchElsewhere: (ref) => findRefInOtherProjects(where.root, key, ref),
+    },
     guarded,
   );
   if (pickFailed) {

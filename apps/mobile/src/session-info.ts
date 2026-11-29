@@ -14,6 +14,7 @@
  * another section's (F2, F3, F4).
  */
 import { appStateOf } from "@tentacle/client";
+import { shortSessionId } from "@tentacle/core";
 import type {
   AppRow,
   ArtifactMeta,
@@ -724,6 +725,12 @@ function sessionSection(facts: InfoFacts): InfoSection {
       accessibilityLabel: entry.cwd,
     });
   }
+  // The short id the computer lists and accepts (docs/feat/session-short-id.md D9).
+  rows.push({
+    title: "ID",
+    value: sanitizeDisplay(shortSessionId(entry.sessionId)),
+    accessibilityLabel: sanitizeDisplay(entry.sessionId),
+  });
   rows.push({ title: "Devices", value: devicesText(entry.attached) });
   if (entry.jobs !== undefined && entry.jobs > 0) {
     rows.push({

@@ -6,6 +6,8 @@ import { projectKey } from "@tentacle/agent";
 import { entryLines, headerLine } from "@tentacle/daemon";
 import type { KnownLogEntry } from "@tentacle/protocol";
 import { main } from "../src/index.ts";
+import { keptDir, recordKept } from "../src/kept-index.ts";
+import { KEPT_SCHEMA_VERSION } from "../src/kept.ts";
 import { logsCommand } from "../src/logs-cmd.ts";
 
 // docs/feat/logs-cmd.md sub-task 1 (`logs-tail`): the file reader — session
@@ -573,5 +575,77 @@ describe("logsCommand directly (no main): the output streams", () => {
     expect(code).toBe(0);
     expect(err).toContain("[logs] ");
     expect(out).not.toContain("[logs] ");
+  });
+});
+
+describe("logsCommand: a session-id PREFIX (docs/feat/session-short-id.md)", () => {
+  const FULL = "abc12def-0000-4000-8000-000000000001";
+  const TWIN = "abc12def-0000-4000-8000-000000000002";
+
+  test("a unique prefix reads that session, and the line names the full id", async () => {
+    // Mutation: no expansion → `"abc12def" is not a valid session id`, and the
+    // log the person asked for is silently not shown (D2 forbids a guess).
+    const file = await writeLaptop(FULL, sampleLog("short-p"));
+    const run = await logs([FULL.slice(0, 8)]);
+    expect(run.code).toBe(0);
+    expect(run.err).toContain(file);
+    expect(run.out).toContain("turn end t1");
+  });
+
+  test("an ambiguous prefix lists both candidates and reads nothing", async () => {
+    // Mutation: take the first match → one of the two logs is shown as if it
+    // were the one asked for.
+    await writeLaptop(FULL, sampleLog("amb-1"));
+    await writeLaptop(TWIN, sampleLog("amb-2"));
+    const run = await logs(["abc12def"]);
+    expect(run.code).toBe(1);
+    expect(run.err).toContain('session "abc12def" is ambiguous');
+    expect(run.err).toContain(FULL);
+    expect(run.err).toContain(TWIN);
+    expect(run.out).toBe("");
+  });
+
+  test("another project's prefix is found, but a match in THIS project wins over it", async () => {
+    // Mutation: one pool of every store (or tier 2 first) → a local session is
+    // hidden behind another project's, and `logs <ref>` reads the wrong log.
+    const elsewhere = "/some/other/project";
+    const far = await writeLaptop(
+      "bee11aaa-0000-4000-8000-000000000001",
+      sampleLog("far"),
+      elsewhere,
+    );
+    const readFar = await logs(["bee11aaa"]);
+    expect(readFar.code).toBe(0);
+    expect(readFar.err).toContain(far);
+    const near = await writeLaptop("bee11aaa-0000-4000-8000-000000000002", sampleLog("near"));
+    const readNear = await logs(["bee11aaa"]);
+    expect(readNear.code).toBe(0);
+    expect(readNear.err).toContain(near);
+    expect(readNear.err).not.toContain(far);
+  });
+
+  test("a detached run's name is still tried first, even when it looks like a ref", async () => {
+    // Mutation: expand the word as a ref before `resolveWord` → a hex-looking
+    // run name is refused instead of followed.
+    const runId = "def34abc-0000-4000-8000-000000000001";
+    const file = await writeLaptop(runId, sampleLog("name-run"));
+    const kept = keptDir(configDir);
+    recordKept(kept, {
+      schemaVersion: KEPT_SCHEMA_VERSION,
+      name: "abc123",
+      engine: "docker",
+      endpoint: "unix:///nonexistent/prefix.sock",
+      cwd: CWD,
+      model: "m",
+      created: "2026-11-15T10:00:00.000Z",
+      sessionId: runId,
+    });
+    try {
+      const run = await logs(["abc123"]);
+      expect(run.code).toBe(0);
+      expect(run.err).toContain(file);
+    } finally {
+      await rm(kept, { recursive: true, force: true });
+    }
   });
 });

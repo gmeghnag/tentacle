@@ -84,9 +84,18 @@ function fake(
   return { ctrl, name, log, raise: (a) => listener?.(a), aborted: () => abortedFlag };
 }
 
-function directory(view: SessionsView, journal: string[], next: Map<string, Fake>) {
+function directory(
+  view: SessionsView,
+  journal: string[],
+  next: Map<string, Fake>,
+  every: SessionsView = view,
+) {
   const dir: SessionDirectory = {
     list: () => Promise.resolve(view),
+    all: () => {
+      journal.push("dir.all");
+      return Promise.resolve(every);
+    },
     open: (id, reopen) => {
       journal.push(`dir.open:${id}:${reopen}`);
       const f = next.get(id);
@@ -592,6 +601,7 @@ describe("/sessions current is always the live session (Review R3-1)", () => {
         await listGate.p;
         return { sessions: [entry("A"), entry("N")], more: false };
       },
+      all: () => Promise.resolve({ sessions: [entry("A"), entry("N")], more: false }),
       open: () => {
         throw new Error("unused");
       },
@@ -625,6 +635,7 @@ describe("/sessions current is always the live session (Review R3-1)", () => {
     const removeGate = gate();
     const dir: SessionDirectory = {
       list: () => Promise.resolve({ sessions: [entry("A"), entry("B"), entry("C")], more: false }),
+      all: () => Promise.resolve({ sessions: [entry("A"), entry("B"), entry("C")], more: false }),
       open: (id) => {
         journal.push(`dir.open:${id}`);
         return b.ctrl;
@@ -729,6 +740,124 @@ describe("/sessions current is always the live session (Review R3-1)", () => {
     expect(frame).toContain("Sessions (2)");
     expect(frame).not.toContain("title C");
     app.stdin.write(ESC);
+    app.unmount();
+  });
+});
+
+describe("short session ids (docs/feat/session-short-id.md)", () => {
+  const A = "aaaa1111-0000-4000-8000-000000000001";
+  const B = "bbbb2222-0000-4000-8000-000000000002";
+  const C1 = "cccc3333-0000-4000-8000-000000000003";
+  const C2 = "cccc3399-0000-4000-8000-000000000004";
+
+  test("the /sessions column shows 6 characters, a colliding pair longer, and the id survives a long title", async () => {
+    // Mutation: the old 8-character id → "bbbb2222" on screen; window-only shorts → "cccc33" twice.
+    const journal: string[] = [];
+    const a = fake(A, journal);
+    const view = {
+      sessions: [
+        entry(A),
+        entry(B, { title: `very long ${"title ".repeat(30)}end` }),
+        entry(C1),
+        entry(C2),
+      ],
+      more: false,
+    };
+    const { app } = await mount([a], {
+      detachOnQuit: true,
+      sessions: directory(view, journal, new Map()),
+    });
+    await type(app.stdin, "/sessions");
+    const frame = app.lastFrame() ?? "";
+    expect(frame).toContain("· bbbb22");
+    expect(frame).not.toContain("bbbb2222");
+    expect(frame).toContain("· aaaa11 ·");
+    // The pair sharing 6 characters lengthens until each is unique (7 here).
+    expect(frame).toContain("· cccc333");
+    expect(frame).toContain("· cccc339");
+    expect(frame).not.toContain("· cccc33 ");
+    app.stdin.write(ESC);
+    app.unmount();
+  });
+
+  test("/sessions <prefix> lists ALL pages, then detaches and opens the FULL id", async () => {
+    // Mutation: match over `list()` (the first page) → B is not found, nothing switches.
+    const journal: string[] = [];
+    const a = fake(A, journal);
+    const b = fake(B, journal);
+    const firstPage = { sessions: [entry(A)], more: true };
+    const every = { sessions: [entry(A), entry(B)], more: false };
+    const { app } = await mount([a], {
+      detachOnQuit: true,
+      sessions: directory(firstPage, journal, new Map([[B, b]]), every),
+    });
+    journal.length = 0;
+    await type(app.stdin, "/sessions BBBB");
+    await delay(40);
+    expect(journal).toEqual([
+      "dir.all",
+      `${A}.unwatch`,
+      `${A}.detach`,
+      `dir.open:${B}:false`,
+      `${B}.watch`,
+      `${B}.open`,
+    ]);
+    app.unmount();
+  });
+
+  test("/sessions <ambiguous|unknown|own> → a notice; nothing detached", async () => {
+    const journal: string[] = [];
+    const a = fake(A, journal);
+    const view = { sessions: [entry(A), entry(C1, { cwd: "/w/one" }), entry(C2)], more: false };
+    const { app } = await mount([a], {
+      detachOnQuit: true,
+      sessions: directory(view, journal, new Map()),
+    });
+    await type(app.stdin, "/sessions cccc");
+    await delay(30);
+    let frame = app.lastFrame() ?? "";
+    expect(frame).toContain('session "cccc" is ambiguous');
+    expect(frame).toContain("cccc333 · title cccc3333");
+    expect(frame).toContain("cccc339 · title cccc3399");
+    expect(frame).toContain("/w/one");
+    await type(app.stdin, "/sessions ffff");
+    await delay(30);
+    frame = app.lastFrame() ?? "";
+    expect(frame).toContain('No session matches "ffff"');
+    await type(app.stdin, "/sessions aaaa");
+    await delay(30);
+    expect(app.lastFrame() ?? "").toContain("Already in that session.");
+    expect(a.log).not.toContain("detach");
+    expect(journal.some((j) => j.startsWith("dir.open"))).toBe(false);
+    app.unmount();
+  });
+
+  test("/sessions <prefix> while another device's turn streams → Enter's refusal, no detach", async () => {
+    // Mutation: skip `sessionsChoose` and switch at once → A.detach is logged.
+    const journal: string[] = [];
+    const a = fake(A, journal);
+    const b = fake(B, journal);
+    const view = { sessions: [entry(A), entry(B)], more: false };
+    const { app } = await mount([a], {
+      detachOnQuit: true,
+      sessions: directory(view, journal, new Map([[B, b]])),
+    });
+    let wake: () => void = () => {};
+    const events: AsyncIterable<SessionEvent> = {
+      async *[Symbol.asyncIterator]() {
+        yield { type: "user_message", text: "theirs" } as SessionEvent;
+        await new Promise<void>((r) => {
+          wake = r;
+        });
+      },
+    };
+    a.raise({ kind: "turn", turnId: "F", events, cancel: () => {} } as SessionActivity);
+    await delay(40);
+    await type(app.stdin, "/sessions bbbb");
+    await delay(30);
+    expect(app.lastFrame() ?? "").toContain("Can't switch while a turn is running");
+    expect(a.log).not.toContain("detach");
+    wake();
     app.unmount();
   });
 });

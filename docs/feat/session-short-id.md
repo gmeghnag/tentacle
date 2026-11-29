@@ -154,6 +154,53 @@ Red first: write each against the current code, see the property assertion fail,
 
 ## Execution
 
+*— deepseek (partial, stopped by the watchdog) + claude-opus-5-5 (resumed, finished), 2026-11-29*
+
+**Load-bearing check.** Holds: every reader expands at its edge before anything opens/loads/sends — `resolveResume` (`session-resume.ts` `expandIfRef`, before `isValidSessionId`/`load`), `connect` (`connect-resume.ts` `planRef` → `open` of the full id), `attach` (`main.ts`, before `planAttach`), `logs` local (`logs-cmd.ts` `resolve`) and `--connect` (`expandUidOnPeer`, after `initialize`, before `openWatch`). Mutating each edge away turns its tests red (below).
+
+**As-built, in plan order.**
+1. `core/session-ref.ts` (+ index export) as designed; `daemon/session-log-store.ts`: `ids()` public.
+2. `cli`: `flags.ts` (`acceptsResumeWord`, `yields` on `connect`/`attach`, D4 give-back); `session-projects.ts` (`sessionRows`, `findRefInOtherProjects`, `expandRefInStores`/`Store`/`Project`); `session-resume.ts` (tiers D3, D2 fatals); `tui-sessions.ts` (`matchElsewhere`); `connect-resume.ts` (`listAllSessions`, 50-page bound, `planRef`, `shortId` = 6); `connect.ts` (all pages for a ref; `sessions.all()`); `logs-cmd.ts` (local two tiers, `--connect` over the peer's list); `main.ts` (attach expansion, help line).
+3. `tui`: `sessions-panel.ts` (shorts over ALL rows, title gives way at `width`, `sessionsArg`/`sessionsByRef`, D5 hint with the full id + `<url|name>`); `commands/sessions.ts` (`/sessions <ref>` → `all()` → live `sessionsChoose` → `switchTo`); `commands/context.ts` + `App.tsx` (wire `switchTo`); `app-types.ts` (`SessionDirectory.all`); `session-picker.ts` + `SessionPicker.tsx` (`age · id · meta`).
+4. `apps/mobile/src/session-info.ts`: `ID` row after `Project`.
+5. `changelog.d/session-short-id.added.md`.
+
+**Drift (and why).**
+- `SessionsEntry` gained optional `cwd` (filled by `sessionsViewFrom`), so the TUI's ambiguity text can name the folder as the spec requires; the plan did not list it.
+- `/sessions <own id>` → notice `_Already in that session._` (plan: "stay → notice"; text chosen here).
+- A prefix whose only other-project hit is an UNREADABLE file says `belongs to another project and is unreadable` (no folder to name) instead of `belongs to <empty>`.
+- `expandRefInStores` (attach): an id named only by the run's owner record (no laptop copy) is still a candidate, shown as `(not saved here)`, so an ambiguity never lists one of two.
+- Past 50 pages the error reaches the user through `listError`: `could not list the daemon's sessions: this daemon lists more than 50 pages of sessions; pass --resume <full id>`.
+- Cleanups of the partial edit: a duplicated docblock in `session-resume.ts`, a comment glued onto a code line in `logs-cmd.ts`.
+
+**Repro, now** (`.tentacle/tmp/session-short-id/red.test.ts`, Appendix; 0 pass · 5 fail on `a24fadd9` per Context):
+```
+tui: [["resume","ab12cd34"]]
+connect: [["resume","ab12cd34"]]
+run: {"positional":[],"flags":[["image","x"],["resume","ab12cd34"]],"bools":[]}
+attach: [["resume","ab12cd34"]]
+local: {"id":"ab12cd34-0000-4000-8000-000000000001","fatal":false,"lines":["[resume] ab12cd34-0000-4000-8000-000000000001 — hi\n"]}
+connect --resume: {…,"prefix":"825b145b","attached":"825b145b-295d-46ea-9c15-769cfcc1f462","error":"",…}
+ 5 pass · 0 fail
+```
+
+**Mutations (each applied, tests run, reverted by hand):**
+| Mutation | Red |
+|---|---|
+| `matchSessionRef` min length 4 → 3 + `shortSessionIds` ignores collisions | core: 4 fail (short, collision, no-trailing-dash, candidate text) |
+| `resolveResume` never expands | session-ref-resume: 8 fail |
+| `listAllSessions` stops after page 1 | connect-resume (cursor/bound) + logs-watch (page-2 match) fail |
+| attach expansion result dropped | main: "prefix of the run's own session joins it" fails |
+| D4 give-back removed | args: D4 test fails |
+| logs local expansion result dropped | logs-cmd: 2 fail |
+| `/sessions <ref>` matches `list()` (page 1) instead of `all()` | connect-sessions: "lists ALL pages…" fails |
+| `/sessions <ref>` ignores busy | connect-sessions: "refusal, no detach" fails |
+| panel / picker shorts over the window only | sessions-panel + session-picker: 1 fail each |
+
+**Tests run** (narrow, foreground): core/session-ref, cli session-ref-resume, session-resume, tui-sessions, args, connect-resume, connect-resume-main, connect, logs-cmd, logs-watch, main; tui connect-sessions, session-picker(-ui), sessions-panel, app-keys-precedence, app-session-link-structure → **607 pass**; the 3 fails are `scripts/` tests importing `apps/mobile/src/*` (`Cannot find module '@tentacle/core'`): `apps/mobile/node_modules` is absent in this worktree — files untouched here.
+
+**Unverified:** `apps/mobile/test/session-info.test.ts` (new `ID` row test, two row-index updates) was not run (no mobile install here) — verify in the gate. Root typecheck was not run (owner budget; `tsc -p packages/<x>` is noisy with pre-existing resolution errors) — the gate runs it. Biome on every changed file: clean.
+
 ## Review
 
 ## Appendix — history
