@@ -509,4 +509,32 @@ Full `bun run check`: not run by the executor (the orchestrator's script).
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-11-29* (fresh context; same model as the planner, different from the executor)
+
+**Verdict: APPROVE-WITH-NITS** — no HIGH/MEDIUM finding.
+
+- **Gate (touched files):** 9 files (core job-reads + shell-intent, tools contract,
+  tui job-rows/render-lines/state/subagent-view/auto-wake, mobile
+  transcript-parity UNCHANGED) → 284 pass / 0 fail. `bun run lint` clean (2876
+  files), `bun run typecheck` clean. The full parallel suite was not re-run here.
+- **Mutations (each reverted; `git status` clean afterwards):** App uses `st.items`
+  instead of the projection → 5 App-frame tests red; fold key without the id →
+  A,B,A + agent-fold red; adapter returns a fresh object → the identity test red;
+  the agent-launch regex without `moved to` → core test red.
+- **§7 attacks:** *logic in pure modules* holds (rules in `core/job-reads.ts`,
+  the TUI keeps an identity adapter + rendering). *Pod not trusted* holds: every
+  label/state goes through `displayLine` (32-cap states), and labels are used
+  only for display. *Persistence/protocol*: `ToolItem.job` is set only by the
+  render-time projection; the fold and parity test are untouched, no wire change.
+  *Hit-test/expansion* key by call id (the drawn row keeps the last read's id).
+- **Attacks that found nothing:** `sa-1` vs `sa-10` prefix collisions in the
+  facts-line match; a session switch (the ledger resets on `sessionRef` owner);
+  the `background_exit` event path labelling with the command (it loses the dedupe
+  race to the immediate `jobs.onExit`, which consults the ledger).
+- **Nits:** (1) `tools/test/job-reads-contract.test.ts` does not feed the REAL
+  `moved to background as` text (`task.ts:221-223`) to the parser. Only a core
+  literal pins it, so a format change there would not fail a test. (2) The expanded
+  bodies all take the LAST read's ok/error status (`render-lines.ts:1078`).
+  (3) The warm paths still warm `st.items` (accepted in the plan).
+- **Executor:** followed the plan and recorded 5 honest plan corrections (the
+  `local-runtime` dropping `description` was real and is out of scope).
