@@ -222,7 +222,101 @@ then `bun run check` against the clean lint baseline. Then V1.
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-code agent (harness `AI_AGENT=claude-code_2-1-332_agent`; this agent is
+not given its own model id, so none is invented here), 2026-11-29*
+
+### Load-bearing check: V1 now VERIFIED (both pages read 2026-11-29)
+
+`curl` (not the planning session's refused WebFetch) fetched both pages; quoted:
+
+- `developer.chrome.com/docs/extensions/develop/concepts/native-messaging`,
+  «Native messaging host location» → «the user-level native messaging hosts are
+  looked up in the `NativeMessagingHosts/` subdirectory of the user profile
+  directory», and «Linux (user-specific, default path)»: Google Chrome
+  `~/.config/google-chrome/NativeMessagingHosts/<name>.json`, Chromium
+  `~/.config/chromium/NativeMessagingHosts/<name>.json`. **L1, L2 confirmed.**
+- `chromium.googlesource.com/chromium/src/+/main/docs/user_data_dir.md` «Linux»:
+  the default is `~/.config/google-chrome` (Chrome stable) / `~/.config/chromium`,
+  and «The `~/.config` portion of the default location can be overridden by
+  `$CHROME_CONFIG_HOME` (since M61) or by `$XDG_CONFIG_HOME`». **L3 confirmed**,
+  including the order the design assumed (`CHROME_CONFIG_HOME` listed first,
+  i.e. it wins — Chromium's `GetDefaultUserDataDirectory` checks it first).
+  No design change needed.
+
+The same page also names `~/.config/google-chrome-for-testing` and Chrome
+Beta/Dev/Canary (`-beta`, `-unstable`, `-canary`): deliberately NOT covered
+(decision 1), unchanged.
+
+### As built, in order
+
+1. **Repro on the pre-change code** (`bun .tentacle/tmp/browser-install-linux/repro.ts`,
+   `process.platform` faked to `linux`, both `~/.config` browser dirs created):
+   `host manifest: …/home/Library/Application Support/Google/Chrome/NativeMessagingHosts/…`,
+   both Linux paths `MISSING`, exit 0 — the bug reproduced.
+2. **Tests first, `packages/cli/test/browser-install.test.ts`**: the shared `env`
+   pinned to `platform: "darwin"`, `env: {}`; a new `describe` block with 10
+   Linux/unsupported-platform cases (literal paths only, no new imports) + the
+   `darwin` empty-home guard. **RED on the unchanged code: 13 pass, 10 fail** —
+   every failure on an assertion (path written, exit code, «by hand», managed
+   note), never on a compile/import error.
+3. `packages/cli/src/browser-install.ts`: `BrowserInstallEnv` `platform` + `env`
+   seams; `BrowserInstallError`; `BrowserTarget` + `browserTargets()` as the ONE
+   source of truth (darwin: one always-present target, `manifestPath` unchanged;
+   linux: `<config home>/google-chrome`, `<config home>/chromium`, present ⇔ the
+   dir exists; other platforms: none); `linuxConfigHome()` (`CHROME_CONFIG_HOME`,
+   else `XDG_CONFIG_HOME`, both absolute and non-empty, else `~/.config`);
+   `installBrowser` resolves the targets before any write and throws with none;
+   `uninstallBrowser` removes every candidate's manifest; `nativeHostInstalled`
+   needs the wrapper plus EVERY present target current; `chromeManaged` is
+   `darwin`-only; `statusBrowser` reports «no … found» instead of advising an
+   install that would fail, and appends «start Chrome or Chromium by hand» to
+   the Linux not-running line; `browserCommand` catches only
+   `BrowserInstallError` → `err`, exit 1. Header comment names both platforms.
+4. `packages/cli/src/browser-status.ts`: `defaultBrowserLinkProbes`' `Pick<…>`
+   widened with `platform` + `env` (types only).
+5. **GREEN**: `bun test packages/cli/test/browser-install.test.ts
+   packages/cli/test/browser-status.test.ts` → 31 pass, 0 fail.
+6. Repro re-run: both manifests `present` under `~/.config/…`, the macOS path
+   gone, plus the «start Chrome or Chromium by hand» line.
+7. `changelog.d/browser-install-linux.fixed.md` (one bullet).
+
+No drift from the Implementation, except one detail it left open: the
+`host manifest (<name>): <path>` form is Linux-only, the macOS line stays
+`host manifest: <path>` (the Design requires «byte-identical» macOS output).
+The «start by hand» install line sits after the manifest lines, before
+`extension:`.
+
+### Mutation checks (§9 non-vacuity — each applied, run, reverted)
+
+| Mutation | Result |
+|---|---|
+| `present.every` → `present.some` in `nativeHostInstalled` (the plan's own check) | `1 fail` — «status: installed with both; stale when one is lost; …» |
+| `linuxConfigHome`: `XDG_CONFIG_HOME` before `CHROME_CONFIG_HOME` | `1 fail` — «config home: XDG honoured, CHROME_CONFIG_HOME wins, …» |
+| `chromeManaged`: drop the `darwin` gate | `1 fail` — «a managed-Chrome policy is a macOS note only …» |
+| `uninstallBrowser`: only the first candidate's manifest | `1 fail` — «uninstall removes every browser's manifest, the wrapper and the extension …» |
+
+Restored → 23 pass, 0 fail. Also verified after the revert that no stray edit
+survived (one explanatory comment line eaten by a `perl -pi` revert was put
+back).
+
+### Gate
+
+- `bunx biome check` on the three changed files: clean.
+- `bunx tsc -p packages/cli/tsconfig.json --noEmit`, filtered to
+  `packages/cli/**/browser-*`: no errors (the package config reports
+  pre-existing noise: `@tentacle/protocol`/`@tentacle/browser` paths missing
+  from it, and `packages/tui` `--jsx` — untouched by this task).
+  One real error found and fixed: an untyped `?? ""` index in my own test.
+- Full `bun run check`: run by the orchestrator's script after this branch (not
+  run here, per the owner's token budget).
+- No protocol change → no `protocol.d/` note, `protocol.json` untouched.
+
+### Unverified
+
+- That Chrome/Chromium on a real Linux box load the host from these paths
+  (tests prove we WRITE them; the docs pages above prove the browser reads
+  them). Needs a real Linux browser: install → load the extension →
+  `tentacle browser status` → `connected`.
 
 ## Review
 

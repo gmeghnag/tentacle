@@ -2,12 +2,18 @@
  * `tentacle browser install|status|uninstall` (docs/feat/browser-inspect.md §1).
  * Chrome's host manifest `path` takes no arguments (F2), so install writes a
  * 2-line wrapper `<configDir>/browser/host` that runs `<tentacle>
- * __browser-host`, and the manifest at F1's per-user path naming ONLY our
- * extension origins (no wildcards): the key-pinned dev id and, once known, the
- * Chrome Web Store id (`browserExtensionIds`, docs/feat/browser-extension-store.md).
+ * __browser-host`, and the manifest at the per-user path F1 names, naming ONLY
+ * our extension origins (no wildcards): the key-pinned dev id and, once known,
+ * the Chrome Web Store id (`browserExtensionIds`,
+ * docs/feat/browser-extension-store.md).
+ *
+ * The manifest path is per-platform (`browserTargets`): on macOS one browser
+ * reads `~/Library/Application Support/Google/Chrome/…`; on Linux Google Chrome
+ * and Chromium each read `<config home>/<browser>/NativeMessagingHosts/…`
+ * (docs/fix/browser-install-linux.md).
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { BROWSER_HOST_NAME, BROWSER_HOST_SUBCOMMAND, browserExtensionIds } from "@tentacle/browser";
 import { EXTENSION_ASSETS } from "./browser-extension-assets.ts";
 import { browserDir, hubSocketPath, probeSocket } from "./browser-host.ts";
@@ -27,21 +33,99 @@ export interface BrowserInstallEnv {
   readonly extensionAssets?: Readonly<Record<string, string | Uint8Array>>;
   /** The org-managed-Chrome policy file (tests inject). */
   readonly managedPolicyPath?: string;
+  /** The platform the manifest paths follow (tests inject); default `process.platform`. */
+  readonly platform?: NodeJS.Platform;
+  /** The variables naming Linux's config home (tests inject); default `process.env`. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}
+
+/** `install` cannot register this host where any browser would read it (exit 1, nothing written). */
+export class BrowserInstallError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BrowserInstallError";
+  }
 }
 
 const MANAGED_POLICY = "/Library/Managed Preferences/com.google.Chrome.plist";
 
-export function manifestPath(home: string): string {
-  return join(
-    home,
-    "Library",
-    "Application Support",
-    "Google",
-    "Chrome",
-    "NativeMessagingHosts",
-    `${BROWSER_HOST_NAME}.json`,
-  );
+/** Where one browser reads this host's manifest. */
+export interface BrowserTarget {
+  readonly name: string;
+  /** The browser's user data directory (its `NativeMessagingHosts/` lives in it). */
+  readonly dir: string;
+  readonly manifest: string;
+  /** The browser is installed AND has run once: its own directory exists. */
+  readonly present: boolean;
 }
+
+const LINUX_BROWSERS = [
+  { name: "Google Chrome", dir: "google-chrome" },
+  { name: "Chromium", dir: "chromium" },
+] as const;
+
+function macChromeDir(home: string): string {
+  return join(home, "Library", "Application Support", "Google", "Chrome");
+}
+
+export function manifestPath(home: string): string {
+  return join(macChromeDir(home), "NativeMessagingHosts", `${BROWSER_HOST_NAME}.json`);
+}
+
+/**
+ * Linux's config home: `$CHROME_CONFIG_HOME`, else `$XDG_CONFIG_HOME` — both
+ * replace `~/.config` wholesale, so a relative or empty value is not one and is
+ * ignored (`~/.config` then). Chromium: docs/user_data_dir.md, «Linux».
+ */
+function linuxConfigHome(env: Pick<BrowserInstallEnv, "home" | "env">): string {
+  for (const v of [env.env?.CHROME_CONFIG_HOME, env.env?.XDG_CONFIG_HOME]) {
+    if (v !== undefined && v !== "" && isAbsolute(v)) return v;
+  }
+  return join(env.home, ".config");
+}
+
+/**
+ * Every browser that reads this host, and where. ONE source of truth: install,
+ * uninstall, `nativeHostInstalled` and `status` all go through it, so no two of
+ * them can disagree about the path. A platform with no candidate registers
+ * nothing (exit 1) rather than writing a path no browser reads.
+ */
+export function browserTargets(
+  env: Pick<BrowserInstallEnv, "home" | "platform" | "env">,
+): BrowserTarget[] {
+  const platform = env.platform ?? process.platform;
+  if (platform === "darwin") {
+    // macOS: one browser, written unconditionally — Chrome creates its own
+    // profile directory, so a presence check would only break existing installs.
+    const manifest = manifestPath(env.home);
+    return [{ name: "Google Chrome", dir: macChromeDir(env.home), manifest, present: true }];
+  }
+  if (platform !== "linux") return [];
+  const configHome = linuxConfigHome(env);
+  return LINUX_BROWSERS.map((b) => {
+    const dir = join(configHome, b.dir);
+    return {
+      name: b.name,
+      dir,
+      manifest: join(dir, "NativeMessagingHosts", `${BROWSER_HOST_NAME}.json`),
+      // We never create a browser's profile root: its existence is what says
+      // the browser is installed and has run once.
+      present: existsSync(dir),
+    };
+  });
+}
+
+/** `no Google Chrome or Chromium found (looked for <dir>, <dir>)`. */
+function noBrowserFound(targets: readonly BrowserTarget[]): string {
+  const dirs = targets.map((t) => t.dir).join(", ");
+  return `no Google Chrome or Chromium found (looked for ${dirs})`;
+}
+
+function noBrowserMessage(targets: readonly BrowserTarget[]): string {
+  if (targets.length === 0) return "tentacle browser install supports macOS and Linux only";
+  return `${noBrowserFound(targets)} — start the browser once, then run \`tentacle browser install\` again (Snap and Flatpak browsers are not supported)`;
+}
+
 export function extensionDir(configDir: string): string {
   return join(browserDir(configDir), "extension");
 }
@@ -81,14 +165,32 @@ export function manifestJson(wrapper: string, extensionIds: readonly string[]): 
 
 export function installBrowser(env: BrowserInstallEnv): string[] {
   const ids = env.extensionIds ?? browserExtensionIds();
+  const targets = browserTargets(env);
+  const present = targets.filter((t) => t.present);
+  // Resolve the browsers BEFORE any write: with none, nothing is written at all
+  // (no wrapper, no extension, no manifest) — an install that cannot work must
+  // not look like one that did.
+  if (present.length === 0) throw new BrowserInstallError(noBrowserMessage(targets));
   const wrapper = wrapperPath(env.configDir);
   mkdirSync(browserDir(env.configDir), { recursive: true, mode: 0o700 });
   writeFileSync(wrapper, wrapperScript(env.self, env.configDir));
   chmodSync(wrapper, 0o755);
-  const manifest = manifestPath(env.home);
-  mkdirSync(join(manifest, ".."), { recursive: true });
-  writeFileSync(manifest, manifestJson(wrapper, ids));
-  const out = [`host wrapper: ${wrapper}`, `host manifest: ${manifest}`];
+  const out = [`host wrapper: ${wrapper}`];
+  // macOS has one browser and keeps its old output; Linux names each one.
+  const named = (env.platform ?? process.platform) !== "darwin";
+  for (const t of targets) {
+    if (!t.present) {
+      out.push(`${t.name}: not found (no ${t.dir}) — skipped`);
+      continue;
+    }
+    mkdirSync(join(t.manifest, ".."), { recursive: true });
+    writeFileSync(t.manifest, manifestJson(wrapper, ids));
+    out.push(named ? `host manifest (${t.name}): ${t.manifest}` : `host manifest: ${t.manifest}`);
+  }
+  // No background launch off macOS (browser-link.ts): say it, don't imply it.
+  if (named) {
+    out.push("on Linux tentacle does not start the browser: start Chrome or Chromium by hand");
+  }
   const assets = env.extensionAssets ?? EXTENSION_ASSETS;
   const dest = extensionDir(env.configDir);
   rmSync(dest, { recursive: true, force: true });
@@ -119,7 +221,8 @@ export function installBrowser(env: BrowserInstallEnv): string[] {
 export function uninstallBrowser(env: BrowserInstallEnv): string[] {
   const removed: string[] = [];
   for (const p of [
-    manifestPath(env.home),
+    // Every candidate, present or not: a leftover browser dir may hold a stale one.
+    ...browserTargets(env).map((t) => t.manifest),
     wrapperPath(env.configDir),
     extensionDir(env.configDir),
   ]) {
@@ -138,11 +241,21 @@ export function uninstallBrowser(env: BrowserInstallEnv): string[] {
  * `status` command and `browser/status` (B5b) share it.
  */
 export function nativeHostInstalled(
-  env: Pick<BrowserInstallEnv, "configDir" | "home" | "extensionIds">,
+  env: Pick<BrowserInstallEnv, "configDir" | "home" | "extensionIds" | "platform" | "env">,
 ): boolean {
-  const want = extensionOrigins(env.extensionIds ?? browserExtensionIds());
   const wrapper = wrapperPath(env.configDir);
-  const manifest = manifestPath(env.home);
+  if (!existsSync(wrapper)) return false;
+  const present = browserTargets(env).filter((t) => t.present);
+  // No browser would read it (Linux, none installed): not installed, whatever
+  // manifest happens to sit on disk (e.g. one an older build wrote for macOS).
+  if (present.length === 0) return false;
+  const want = extensionOrigins(env.extensionIds ?? browserExtensionIds());
+  // EVERY present browser: one added after the install shows stale, not «installed».
+  return present.every((t) => manifestCurrent(t.manifest, wrapper, want));
+}
+
+/** This manifest names THIS wrapper and exactly our origins, in order. */
+function manifestCurrent(manifest: string, wrapper: string, want: readonly string[]): boolean {
   if (!existsSync(manifest)) return false;
   try {
     const m = JSON.parse(readFileSync(manifest, "utf8")) as {
@@ -153,8 +266,7 @@ export function nativeHostInstalled(
       m.path === wrapper &&
       Array.isArray(m.allowed_origins) &&
       m.allowed_origins.length === want.length &&
-      want.every((o, i) => m.allowed_origins?.[i] === o) &&
-      existsSync(wrapper)
+      want.every((o, i) => m.allowed_origins?.[i] === o)
     );
   } catch {
     return false;
@@ -162,22 +274,33 @@ export function nativeHostInstalled(
 }
 
 /** Chrome is managed by an organization (a policy may block the extension or the debugger). */
-export function chromeManaged(env: Pick<BrowserInstallEnv, "managedPolicyPath">): boolean {
+export function chromeManaged(
+  env: Pick<BrowserInstallEnv, "managedPolicyPath" | "platform">,
+): boolean {
+  // That plist is macOS's; an org policy on Linux lives elsewhere and is not modelled.
+  if ((env.platform ?? process.platform) !== "darwin") return false;
   return existsSync(env.managedPolicyPath ?? MANAGED_POLICY);
 }
 
 export async function statusBrowser(env: BrowserInstallEnv): Promise<string[]> {
+  const platform = env.platform ?? process.platform;
   const lines: string[] = [];
+  const targets = browserTargets(env);
+  const noBrowser = targets.length > 0 && !targets.some((t) => t.present);
   lines.push(
     nativeHostInstalled(env)
       ? "native host: installed"
-      : "native host: not installed (or stale) — run `tentacle browser install`",
+      : noBrowser
+        ? // Naming an install that would fail only wastes the user's time.
+          `native host: not installed — ${noBrowserFound(targets)}`
+        : "native host: not installed (or stale) — run `tentacle browser install`",
   );
-  lines.push(
-    (await probeSocket(hubSocketPath(env.configDir)))
-      ? "chrome link: connected (extension running)"
-      : "chrome link: not running (Chrome closed, or the tentacle extension is not enabled)",
-  );
+  const linked = await probeSocket(hubSocketPath(env.configDir));
+  const link = linked
+    ? "chrome link: connected (extension running)"
+    : "chrome link: not running (Chrome closed, or the tentacle extension is not enabled)";
+  // Nothing starts a browser off macOS (browser-link.ts), so say who must.
+  lines.push(platform === "linux" && !linked ? `${link} — start Chrome or Chromium by hand` : link);
   if (chromeManaged(env)) {
     lines.push(
       "note: this Chrome is managed by an organization — a policy may block developer-mode extensions or the debugger API",
@@ -193,8 +316,16 @@ export async function browserCommand(
 ): Promise<number> {
   const sub = positional[0];
   if (sub === "install") {
-    for (const l of installBrowser(env)) io.out(`${l}\n`);
-    return 0;
+    try {
+      for (const l of installBrowser(env)) io.out(`${l}\n`);
+      return 0;
+    } catch (e) {
+      // Only «no browser to register with» is a normal failure; anything else
+      // (a permission error, a full disk) is a crash we must not swallow.
+      if (!(e instanceof BrowserInstallError)) throw e;
+      io.err(`${e.message}\n`);
+      return 1;
+    }
   }
   if (sub === "uninstall") {
     const removed = uninstallBrowser(env);
