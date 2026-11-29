@@ -14,6 +14,7 @@ import {
   CONFIG_FILENAME,
   DEFAULT_CONFIG_JSONC,
   DEFAULT_SYSTEM_PROMPT,
+  FORMER_DEFAULT_SYSTEM_PROMPTS,
   MAX_AGENT_TASK_DESCRIPTION_BYTES,
   PROMPT_FILENAME,
 } from "./defaults.ts";
@@ -372,10 +373,18 @@ async function findAgentsFile(startDir: string): Promise<string | undefined> {
  * Read the identity prompt file. A missing file is `undefined` (the default
  * prompt applies) unless `required` — an explicit `systemPromptFile` — then it
  * is a `ConfigError`.
+ *
+ * An untouched scaffold of an earlier default is `undefined` too, when the file
+ * is the implicit `PROMPT.md`: it is the built-in default of the version that
+ * wrote it, not the user's prompt, so the current default applies (in memory —
+ * the file is never rewritten; `FORMER_DEFAULT_SYSTEM_PROMPTS`). Matching is
+ * exact: an edited file differs by some byte, and an explicit `systemPromptFile`
+ * is always the user's.
  */
 async function readPromptFile(promptPath: string, required: boolean): Promise<string | undefined> {
   if (await pathExists(promptPath)) {
-    return readFile(promptPath, "utf8");
+    const text = await readFile(promptPath, "utf8");
+    return !required && FORMER_DEFAULT_SYSTEM_PROMPTS.includes(text) ? undefined : text;
   }
   if (required) {
     throw new ConfigError(`systemPromptFile not found: ${promptPath}`);
