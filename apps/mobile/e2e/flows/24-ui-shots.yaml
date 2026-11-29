@@ -62,6 +62,7 @@ appId: so.tentacle.app
       SHOT: "24-pair-compare"
 - runScript:
     file: "pair-answer.js"
+- runFlow: _push-allow.yaml
 - assertVisible:
     id: "computers-list"
 - assertVisible:
