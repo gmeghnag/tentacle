@@ -381,4 +381,37 @@ also still the owner's.
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-11-29* (fresh context; same model as the plan's author, a different one from the executor)
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM, docs only; code is sound).
+
+**Findings**
+1. MEDIUM — D4 is incomplete: runbooks still tell users to run the command that now exits 2.
+   `docs/ops/relay-deploy.md:212,352` (`tentacle serve --relay wss://…`), `:406` (`serve --push-grace`),
+   `:505`; `docs/ops/apps-host-deploy.md:358,367,376,396`; `docs/architecture/F3-remote-control.md:53,380`.
+   Scenario: an operator following the relay deploy runbook copies `tentacle serve --relay …` and hits the
+   refusal hint. It converges in one step, but this is the outcome D4 says must not happen. The plan's Files
+   list left out `docs/ops/` and `docs/architecture/`. Fix: rename the user command there; leave pod-internal
+   `serve --stdio/--bridge` alone.
+
+**Gate:** typecheck clean; lint clean (2882 files); touched files: 220 pass / 0 fail across 7 files. Full
+`bun run test`: 22231 tests, 4 fail + 1 error, all in `docker/test/ssh-dialer.test.ts` (the diff does not
+touch it; it passes alone: 24/0). That is a parallel-load flake from before this branch, not this branch's.
+**Mobile e2e** `--only 05-daemon-down`: GATE FAIL twice, both `maestro.DeviceUnreachableException … during
+viewHierarchy` (the simulator driver). The harness's `daemon` argv itself worked: daemon listening, seeded,
+pairing line printed (runs 1795983453574, 1795983504844). So the e2e result is **inconclusive (infra)**:
+not red, not green. Stopped there under the two-strike rule. The orchestrator re-runs it before merge.
+
+**Mutations (each reverted, `git status` clean):** `POD_DAEMON_SUBCOMMAND`→`"daemon"` → 4 fail (pin plus
+main D1 tests). Note: the old `main.test.ts` pod-mode tests stayed green, unlike the plan's claim, because
+they pass literal `serve`. The pin is the guard. Dropping the `renamedServe` call in `main` → the hint test
+fails. `daemonStoreDir` `"daemon"`→`"serve"` → the golden old-store test fails.
+
+**Attacks tried:** (a) old laptop → new pod binary: `serve --bridge/--stdio/--resident*` passes
+`renamedServe`, `cliMode`→`daemon`, same `ARGS` spec. Holds. (b) Token echo: hint is a constant. Holds.
+(c) Refusal before scaffold/`apiKeyCommand` (`main.ts:778`, before `loadConfig`): test asserts no configDir
+created. Holds. (d) Remaining argv builders that emit the old word: `rg '"serve"' packages/*/src`. Only the
+constant, `SUBCOMMANDS`/`cliMode`, and process-local `kind` are left. Holds. (e) Wire/disk values: no
+`protocol.d` needed, store dir and format unchanged (golden test). Holds. (f) User docs: finding 1.
+
+**Executor:** minimal, faithful to D1–D5. It recorded the P3 correction honestly as drift.
