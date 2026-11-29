@@ -1485,3 +1485,7 @@ console.log("\n### E. live load timing and late content (chars of innerText)");
 console.log(t(["page", "DCL ms", "load ms", "chars@DCL", "@load", "@+1s", "@+3s", "late growth after DCL", "pages @20k"],
   rows.map((r) => { const m = fx[r.slug]; return [short(r.slug), m.msDcl, m.msLoad, m.charsDcl, m.charsLoad, m.chars1, m.chars3, `${Math.round((100 * (m.chars3 - m.charsDcl)) / Math.max(1, m.chars3))}%`, r.pagesAt20k]; }) ));
 ```
+
+### Owner decisions
+
+- **Q5 consent (owner 2026-11-29):** default `leave` — report the overlay with its buttons as refs, click nothing. **In auto-accept** the agent dismisses a detected consent wall by itself: a pure «reject» if offered, otherwise «accept»; never «rifiuta e abbonati» or anything that pays, subscribes or registers; every such click is in the transcript. This is a deliberate, NARROW exception to «auto-accept never answers `browser_action`» (docs/feat/browser-inspect.md B5): only for an overlay the geometric detector classified as a consent wall, never for a page-supplied control elsewhere.
