@@ -1,0 +1,43 @@
+# TODO — done / superseded
+
+Items moved out of [TODO.md](../TODO.md) (AGENTS.md §10 index). One line each; the narrative lives in the task doc and in git.
+
+## 2026-11
+
+- fix/mobile-lock-prompts-before-setting — done 2026-11-29 (0aa4d86e) · [doc](fix/mobile-lock-prompts-before-setting.md)
+- fix/browser-install-linux — done 2026-11-29 (40ec569d) · [doc](fix/browser-install-linux.md)
+- fix/mobile-push-tap-lands-on-computers — done 2026-11-29 (efe5e74e) · [doc](fix/mobile-push-tap-lands-on-computers.md)
+- fix/mobile-push-permission-never-asked — done 2026-11-29 (0cbdf334) · [doc](fix/mobile-push-permission-never-asked.md)
+- fix/mobile-probe-dead-project — done 2026-11-29 (3bb1589b) · [doc](fix/mobile-probe-dead-project.md)
+- feat/job-rows-s1 — done 2026-11-29 (43185cf1) · [doc](feat/job-rows-s1.md)
+- fix/mobile-e2e-push-permission-regression — done 2026-11-29 (07d6631a) · [doc](fix/mobile-e2e-push-permission-regression.md)
+- feat/windows-wsl2 — done 2026-11-29 (e528f0a7) · [doc](feat/windows-wsl2.md)
+- feat/windows-ci — done 2026-11-29 (d79f10cc) · [doc](feat/windows-ci.md)
+- eval/windows-support — done 2026-11-29 (no merge: decision/ops record) · [doc](eval/windows-support.md)
+- feat/shell-wait-and-usage — done 2026-11-29 (3bbc8b87) · [doc](feat/shell-wait-and-usage.md)
+- feat/mobile-ui-fluidity-s0 — done 2026-11-28 (87e90a4f) · [doc](feat/mobile-ui-fluidity-s0.md)
+- feat/mobile-ui-fluidity-s1 — done 2026-11-28 (caac0dff) · [doc](feat/mobile-ui-fluidity-s1.md)
+- feat/mobile-ui-fluidity-s2 — done 2026-11-28 (ab3a158c) · [doc](feat/mobile-ui-fluidity-s2.md)
+- feat/mobile-ui-fluidity-s3 — done 2026-11-28 (d3e98913) · [doc](feat/mobile-ui-fluidity-s3.md)
+- feat/mobile-ui-fluidity-s4 — done 2026-11-28 (48316c61) · [doc](feat/mobile-ui-fluidity-s4.md)
+- feat/mobile-ui-fluidity-s5 — done 2026-11-28 (0663297c) · [doc](feat/mobile-ui-fluidity-s5.md)
+- feat/mobile-ui-fluidity-s6 — done 2026-11-28 (0510b3c3) · [doc](feat/mobile-ui-fluidity-s6.md)
+- feat/mobile-ui-fluidity-s7 — done 2026-11-28 (a6da148d) · [doc](feat/mobile-ui-fluidity-s7.md)
+- feat/context-exhaustion-s2 — done 2026-11-28 (030ad98d) · [doc](feat/context-exhaustion-s2.md)
+- fix/context-window-engines — done 2026-11-28 (f9e0d2af) · [doc](fix/context-window-engines.md)
+- feat/context-exhaustion-s1 — done 2026-11-28 (495ca26c) · [doc](feat/context-exhaustion-s1.md)
+- ops/caddy-memory-cap — done 2026-11-28 (no merge: decision/ops record)
+- feat/e2e-remote-host — done 2026-11-28 (22801567) · [doc](feat/e2e-remote-host.md)
+- fix/mobile-fluidity-e2e — done 2026-11-28 (d91ba146) · [doc](fix/mobile-fluidity-e2e.md)
+- feat/image-heic — done 2026-11-27 (6b420258) · [doc](feat/image-heic.md)
+- feat/model-switch — done 2026-11-27 (5f95746b) · [doc](feat/model-switch.md)
+- feat/session-apps-container-ports — done 2026-11-27 (4ecfe1fc) · [doc](feat/session-apps-container-ports.md)
+- feat/builtin-skills — done 2026-11-27 (e90734f1) · [doc](feat/builtin-skills.md)
+- feat/builtin-skills — done 2026-11-27 (e90734f1) · [doc](feat/builtin-skills.md) [earlier TODO entry of the same slug]
+- feat/relay-status — done 2026-11-26 (071b78e3) · [doc](feat/relay-status.md)
+- fix/mobile-session-open-empty — done 2026-11-26 (40de2153) · [doc](fix/mobile-session-open-empty.md)
+- fix/mobile-workflow-run-jank — done 2026-11-26 (fce60a8e) · [doc](fix/mobile-workflow-run-jank.md)
+- feat/mobile-composer-compact — done 2026-11-26 (83a459c3) · [doc](feat/mobile-composer-compact.md)
+- feat/mobile-hub-center — done 2026-11-26 (a50b94b1) · [doc](feat/mobile-hub-center.md)
+- fix/e2e-26-drawer-pro — done 2026-11-26 (d80656f4) · [doc](fix/e2e-26-drawer-pro.md)
+- fix/reask-budget-and-compact-length — done 2026-11-13 (db718660) · [doc](fix/reask-budget-and-compact-length.md)
