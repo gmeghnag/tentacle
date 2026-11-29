@@ -132,7 +132,7 @@ import { createLinkStatusWatcher, followLinkUp } from "./src/link-status-watcher
 import { tapLink } from "./src/links.ts";
 import { authenticate, biometry, capability } from "./src/lock-auth.ts";
 import { LOCK_SETTING_STORE } from "./src/lock-settings-expo.ts";
-import type { UnopenedReason } from "./src/notification-action.ts";
+import { type UnopenedReason, withRecordProjects } from "./src/notification-action.ts";
 import { MemoryAnswers, unopenedNotice } from "./src/notification-dispatch.ts";
 import { createRouteQueue } from "./src/notification-route-queue.ts";
 import { createDraftStore } from "./src/outbox-drafts.ts";
@@ -3330,7 +3330,9 @@ function AppShell({ theme }: { readonly theme: AppTheme }): JSX.Element {
           const link = await LINKS.get(computerId);
           return { client: link.client, hold: link.hold };
         },
-        computers: async () => (await material()).peers,
+        // The seal names the computer; the record's project picks the record.
+        computers: async () =>
+          withRecordProjects((await material()).peers, await KEYCHAIN_STORE.list().catch(() => [])),
         pushKeys: async () => (await material()).pushKeys,
         answered: PUSH_ANSWERS,
         authenticate,

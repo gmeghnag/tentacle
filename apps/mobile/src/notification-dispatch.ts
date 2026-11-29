@@ -65,6 +65,20 @@ export function unopenedNotice(_reason: UnopenedReason): {
   };
 }
 
+/** The `tn.kind` of the app's own «tap to answer» local notification. */
+export const FALLBACK_NOTICE_KIND = "fallback";
+
+/**
+ * Is this the app's own fallback notice? It carries no envelope by design, so a
+ * tap on it is not an unreadable push. `triggerType` is iOS's own: a remote push
+ * is `push`, so a relay cannot pose as the local notice by copying `data`. It
+ * only silences the notice: the route still never comes from `tn`.
+ */
+export function isOwnFallbackNotice(triggerType: unknown, data: unknown): boolean {
+  const tn = (data as { tn?: { kind?: unknown } } | null | undefined)?.tn;
+  return triggerType === "timeInterval" && tn?.kind === FALLBACK_NOTICE_KIND;
+}
+
 /** What a dispatch came to (display/tests). */
 export type DispatchOutcome =
   | { readonly kind: "navigated"; readonly route: SessionRoute | "computers" }
@@ -83,6 +97,8 @@ export async function dispatchNotification(
     readonly userText?: string;
     /** `cold`: the response that launched the app (the drain), else the listener's. */
     readonly source?: "cold" | "warm";
+    /** `isOwnFallbackNotice`: nothing to report when it does not open. */
+    readonly ownNotice?: boolean;
   },
   deps: NotificationDispatchDeps,
   answerer: NotificationAnswerer = new NotificationAnswerer(deps.answer),
@@ -114,7 +130,7 @@ export async function dispatchNotification(
 
   if (decision.do === "open") {
     deps.log?.(`route ${decision.route === "computers" ? "computers" : "session"}`);
-    if (decision.unopened === undefined) {
+    if (decision.unopened === undefined || response.ownNotice === true) {
       deps.navigate(decision.route);
     } else {
       // A tap that could not be read is never silent: one refusal line, and the

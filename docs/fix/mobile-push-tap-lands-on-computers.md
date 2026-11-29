@@ -331,6 +331,60 @@ result proves nothing; the queue tests are the evidence for (b).
 a cold-start tap should land on the session, with app-log `tap default cold`,
 `open ok`, `navigate parked-lock` (or `parked-nav`), `navigate flushed`.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-11-29*
+
+1. **HIGH, wrong project's record: FIXED.** The load-bearing assumption above
+   was false: the seal authenticates the computer, not the record. Among the
+   records with that key, `recordForProject` (`notification-action.ts`) now
+   picks by the plaintext's `cwd`: the exact `project.cwd`, else the one folder
+   that `fitPushMessage` could have clipped to it, else the one record whose
+   project is unknown. Otherwise the result is `unknown-project` (a tap says it
+   is unreadable; an action refuses `unverified`). Answer actions and the
+   answered set use the same record. `App.tsx` adds each record's project to the
+   directory peers (`withRecordProjects`, from `KEYCHAIN_STORE.list()`; if that
+   read fails, several records give `unknown-project`).
+2. **MEDIUM, fallback notice raised a false error: FIXED.**
+   `isOwnFallbackNotice` requires the local `timeInterval` trigger AND
+   `tn.kind` = `fallback`. Such a tap lands on Computers with no Alert and no
+   `refused` line (`open fail no-envelope` is still logged). A remote push that
+   copies `tn` still gets the notice. No route comes from `tn`.
+3. **MEDIUM, unpinned notice and cold source: FIXED.**
+   `test/notification-wiring.test.ts` runs the real wiring and expo adapter over
+   a fake `expo-notifications`. The `App.tsx` half is pinned by source text only.
+
+**Drift:** the plan did not list `notifications-expo.ts` logic or a record join.
+Both are needed for findings 1 and 2. No directory-format, Swift or wire change.
+`openInApp` (`notifications-expo.ts`) still takes the first matching record; `rg`
+over `src` and `App.tsx` finds no caller, so it is left untouched.
+
+**Red (before the fix):** records and wiring files, 4 pass, 9 fail, all on
+assertions (e.g. expected B's id, received A's; the fallback tap). The
+`App.tsx` project-join pin: 15 pass, 1 fail. The cold-source and options pins
+were green before the fix (finding 3 is missing coverage), so mutations prove
+them. The `withRecordProjects` test covers new API and has no behavioural red.
+
+**Mutations** (each reverted; fail counts)
+- exact match → first record: 8 (records).
+- clipped-`cwd` match disabled: 1.
+- `ownNotice` ignored by the dispatcher: 1 (own notice tap).
+- trigger type ignored: 1 (remote push copying the hints).
+- wiring drops `options`: 2 (cold start, remote push).
+- wiring drops `source: "cold"`: 1.
+- `App.tsx` drops `...options`: 1.
+- `App.tsx` `computers` returns bare peers: 1.
+
+**Checks:** notification, foreground, push, app-lock, deep-link, pending-link,
+computer, workflow-screens and native-sheets tests: 499 pass, 0 fail.
+`tsc -p apps/mobile` clean; `biome check .` clean. Full gate not run (the
+orchestrator's script).
+
+**Unverified (device, build 2):** that iOS reports the fallback's trigger as
+`timeInterval` through expo (if not, the old false Alert shows); with two
+projects paired, that a tap opens the pushing project's session. A `cwd` clipped
+to 16 bytes could match a paired sibling when the pushing project is unpaired.
+
 ## Review
 
 *— claude-sonnet-5-5, 2026-11-29*

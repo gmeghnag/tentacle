@@ -70,6 +70,7 @@ export interface StartedNotifications {
     userInfo: unknown;
     userText?: string;
     source?: "cold" | "warm";
+    ownNotice?: boolean;
   }): Promise<DispatchOutcome>;
   stop(): void;
 }
@@ -134,6 +135,7 @@ export async function startNotifications(
     userInfo: unknown;
     userText?: string;
     source?: "cold" | "warm";
+    ownNotice?: boolean;
   }): Promise<DispatchOutcome> => dispatchNotification(response, dispatchDeps, answerer);
   const unsubscribe = onNotificationResponse((response) => {
     void handle(response).catch(() => undefined);

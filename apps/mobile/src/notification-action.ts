@@ -28,7 +28,7 @@ import { normalizePermissionReply } from "@tentacle/client";
 import type { PermissionResponse } from "@tentacle/core";
 import type { PushMessage } from "@tentacle/protocol";
 import { PushEnvelopeSchema, PushMessageSchema, decodeBase64Url } from "@tentacle/protocol";
-import { PUSH_TOOL_MAX, clipPushText } from "@tentacle/protocol";
+import { PUSH_CWD_MAX, PUSH_TOOL_MAX, clipPushText } from "@tentacle/protocol";
 import { type SealedPush, openPush } from "@tentacle/transport/push";
 import { isRecordOfComputer } from "./computer-store.ts";
 import type { SessionRoute } from "./routes.ts";
@@ -43,6 +43,8 @@ export interface SeenAnswers {
 export interface PinnedComputer {
   readonly id: string;
   readonly computerKey: string;
+  /** The record's project folder (`project.cwd`); absent until the app knows it. */
+  readonly cwd?: string;
 }
 
 /** One of this phone's push keys (base64url), current or still-retained (F8). */
@@ -76,7 +78,8 @@ export type UnopenedReason =
   | "no-keys"
   | "not-opened"
   | "unknown-plaintext"
-  | "wrong-computer";
+  | "wrong-computer"
+  | "unknown-project";
 
 /** What opening a notification came to. */
 export type OpenNotificationResult =
@@ -137,12 +140,56 @@ function openRoute(msg: PushMessage, computer: PinnedComputer): OpenDecision {
 }
 
 /**
+ * The byte bounds `fitPushMessage` may have cut a plaintext's `cwd` to: the
+ * schema's, then its ladder's (`protocol/push.ts`).
+ */
+const CWD_CLIPS = [PUSH_CWD_MAX, 256, 64, 16] as const;
+
+/**
+ * Which record of the authenticated computer is the push's project. All projects
+ * of a computer share its identity key, so the seal names the computer only; the
+ * plaintext's `cwd` names the project. An exact folder, else the one folder that
+ * clips to it, else the one record whose project is not known yet. Never a guess.
+ */
+function recordForProject(
+  records: readonly PinnedComputer[],
+  cwd: string,
+): PinnedComputer | undefined {
+  const only = (found: readonly PinnedComputer[]) => (found.length === 1 ? found[0] : undefined);
+  const exact = records.find((record) => record.cwd === cwd);
+  if (exact) {
+    return exact;
+  }
+  const clipped = records.filter((record) => {
+    const own = record.cwd;
+    return own !== undefined && CWD_CLIPS.some((max) => clipPushText(own, max) === cwd);
+  });
+  return clipped.length > 0
+    ? only(clipped)
+    : only(records.filter((record) => record.cwd === undefined));
+}
+
+/** The directory's peers, each with the project folder its stored record names. */
+export function withRecordProjects(
+  peers: readonly PinnedComputer[],
+  records: readonly {
+    readonly id: string;
+    readonly computer?: { readonly project?: { readonly cwd: string } | undefined };
+  }[],
+): readonly PinnedComputer[] {
+  return peers.map((peer) => {
+    const cwd = records.find((record) => record.id === peer.id)?.computer?.project?.cwd;
+    return cwd === undefined ? peer : { ...peer, cwd };
+  });
+}
+
+/**
  * Open the envelope in `userInfo.tp` and validate the plaintext. A failure names
  * why (ids and kinds only, for the app log): `no-envelope` (no readable `tp`),
  * `no-keys` (this phone holds no pinned computer or no push key), `not-opened`
  * (a wrong key id, a sender that is not pinned, a flipped byte — the AEAD
- * refuses), `unknown-plaintext` (not a `PushMessage` this build knows) or
- * `wrong-computer`.
+ * refuses), `unknown-plaintext` (not a `PushMessage` this build knows),
+ * `wrong-computer` or `unknown-project` (no ONE record for the plaintext's `cwd`).
  */
 export function openNotificationResult(
   userInfo: unknown,
@@ -202,7 +249,17 @@ export function openNotificationResult(
         // pinned key is the identity, so this is a broken/hostile sender.
         return failed("wrong-computer");
       }
-      return { ok: true, message: message.data, computer };
+      const record = recordForProject(
+        computers.filter(
+          (other) =>
+            other.computerKey === computer.computerKey &&
+            isRecordOfComputer(other.id, message.data.computer),
+        ),
+        message.data.cwd,
+      );
+      return record
+        ? { ok: true, message: message.data, computer: record }
+        : failed("unknown-project");
     }
   }
   return failed("not-opened");

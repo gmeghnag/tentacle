@@ -130,4 +130,14 @@ describe("App wiring", () => {
     expect(app).toContain("unopenedNotice(");
     expect(app).toContain("Alert.alert(notice.title, notice.message)");
   });
+  test("the unopened reason is queued with its route, and read where it lands", () => {
+    expect(app).toContain("routeQueue.route({ route, ...options }, routeGate())");
+    expect(app).toContain("const { route, unopened } = landing as NotificationLanding;");
+    expect(app).toContain("if (unopened !== undefined) {");
+  });
+  test("the paired computers carry their record's project", () => {
+    expect(app).toMatch(
+      /computers: async \(\) =>\s*withRecordProjects\(\s*\(await material\(\)\)\.peers,\s*await KEYCHAIN_STORE\.list\(\)/,
+    );
+  });
 });
