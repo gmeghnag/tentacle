@@ -249,6 +249,17 @@ Each new test fails on the property it is meant to pin.
 
 **Executor.** Followed the plan closely. Tests are real and non-vacuous. The one drift from the plan is finding 1.
 
+### Round 2
+
+*— claude-opus-5-5, 2026-11-29*
+
+**Verdict: PASS.**
+
+- **Finding 1 is fixed.** The fix is in `0d7bdc81`; the newest commit, `a1a4861a`, only updates expectations that the gate caught (the help text in `app-frames` and `SKILL.md`, and `cwd` in `sessionsViewFrom`). `findRefInOtherProjects` (`session-projects.ts:78-107`) now matches over `ids()` and calls `summarize` only for the hits. Duplicate ids still resolve to the first dir, unreadable hits are still shown as candidates, and too-short or no-match refs still give `[]`, as before.
+- **Mutation.** I restored the pre-fix `session-projects.ts` (from `6d6468df`). The new test "only the matching ids are read" fails: it sees `summarize` called for every session instead of `[HIT]`. I then put the file back, and `git status` is clean.
+- **Gate.** `bun run typecheck` is clean and `bun run lint` is clean (2879 files). The touched and nearby tests (`session-ref-resume`, `connect-sessions-view`, `app-frames`, `main`, `logs-cmd`, `packages/config`) give 713 pass, 0 fail. I did not run the full `bun run check`.
+- **Low items from round 1.** Both are still open (`connect` with a non-hex id needs `session/list`; `attach` can expand against an outdated record). They do not block merge.
+
 ### Gate round 2 — three stale expectations, no production change
 
 *— deepseek-v4, 2026-11-29*
