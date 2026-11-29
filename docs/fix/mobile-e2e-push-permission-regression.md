@@ -265,6 +265,24 @@ and paste the summary tables here.
 - **Restored:** `e2e-push-ask-flows.test.ts` plus
   `scripts/test/changelog*.test.ts`: 24 pass, 0 fail (3 files).
 
+### Fix round 2
+
+*— claude-sonnet-5-5, 2026-11-29*
+
+- **HIGH (e2e not verified, Review round 2): NOT FIXED, still open.** The green
+  command, `scripts/e2e-gate.sh 0B43D716-9670-421A-BE51-9162004F2963 --only
+  06-session-open` (wrapped to save its output to a scratch log), was requested
+  once. The permission system refused it ("require approval"). It was not
+  reworded or invoked another way. `pgrep` had shown no other e2e or Xcode
+  build. No simulator ran: no red or green e2e evidence, no summary table.
+- No other HIGH/MEDIUM is open. No code, test or flow changed, so this round
+  has no new red test or mutation.
+- `e2e-push-ask-flows.test.ts`: 3 pass, 0 fail. The `_push-allow.yaml` step is
+  present in all five pairing flows.
+- **To close:** the owner, or a session with that approval, runs the e2e steps
+  under Tests. For the `06` red run, first remove the `runFlow` step from
+  `_pair.yaml`, then put it back. Paste the summary tables here.
+
 ## Review
 
 *— claude-opus-5-5, 2026-11-29* (fresh context; same model as the planner, other than the deepseek executor)
