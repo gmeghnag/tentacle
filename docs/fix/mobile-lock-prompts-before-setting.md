@@ -336,4 +336,45 @@ system sheet; «5 minutes» → cold start asks once.
 
 ## Review
 
-*— pending*
+**Verdict: APPROVE** — no HIGH or MEDIUM findings.
+
+**Checks:** `app-lock.test.ts` 38 pass, 0 fail; `bun run lint` clean;
+`bun run typecheck` clean. The full `bun run test` was **not** run (the review
+brief limited tests to the touched file), so the merge gate still has to run it.
+
+**Mutations** (made one at a time and reverted; the code was back to a clean tree):
+
+| mutation | result |
+|---|---|
+| remove the `loading` gate (the old logic) | 7 fail |
+| `loaded` drops the pending prompt | 5 fail |
+| `never` keeps the pending prompt | 1 fail |
+| remove the `loading` clause from `cover` (line unchanged by this diff) | 38 pass: not pinned on its own |
+
+The last row is a low, older gap: `locked` also covers the normal launch.
+
+**Premises checked:** TRUE: the only automatic call is `LockGate.tsx:136-149`;
+no other app source reads the lock view's `prompt`; the read is at
+`App.tsx:3050-3051`; read errors and bad records give the default
+(`lock-settings-store.ts`); both `LockGate` mounts share `lockGateDeps`. The
+symptom was reproduced through the first mutation, not by a run on `main`.
+
+**Attacks tried** (read from code):
+- Fail-open: `cover` and `locked` are unchanged. No finding.
+- `loaded` lands while a tapped Unlock is running: `asking` blocks a second
+  sheet, and `authResult` clears the pending prompt. No finding.
+- Background or `inactive` while loading: the prompt stays pending or is raised
+  again on return (also tested). No finding.
+- `LockGate` swapping from spinner to navigator: same root element type, so it
+  is not remounted. No finding.
+- Unlock succeeds before `loaded`, and `capability(none)` arrives before
+  `loaded`: both are older behaviour, already listed in the doc.
+
+**Not verified:** a `LockGate` render run end to end, and the iOS sheet
+(build 2 or a simulator).
+
+**Executor:** the diff matches the plan and stays in scope.
+
+*— claude-sonnet-5-5, 2026-11-29* (the brief asked for a `claude-opus-5-5`
+signature, but this session's model ID is `claude-sonnet-5-5`. It is the same
+model as the planner, in a fresh context, so they may share blind spots.)
