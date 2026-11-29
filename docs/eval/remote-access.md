@@ -463,3 +463,4 @@ load-bearing.
 - **Q2 no `serve` running (owner 2026-11-29): START IT** in the background for that project (it stays up afterwards, like a hand-started `tentacle serve`), then hop; one TUI line «started serve (port …) · session exposed».
 - **Q3 command during a turn (owner 2026-11-29): QUEUED** to the turn boundary, like `/move` (TUI line «remote-control queued · runs at turn end»).
 - **Q4 `/remote-control off` (owner 2026-11-29): BACK TO THE LAPTOP** — the reverse hop at a turn boundary; the session returns to the local worker inside the TUI and is no longer available to the phone.
+- **Q5 no phone paired (owner 2026-11-29): EXPOSE + HINT** — the hop still happens; the TUI says «no phone paired · run `/pair`». **New: `/pair`** = the TUI-command equivalent of `tentacle pair` (QR + paste text + the 6-digit compare code + the [y/N] confirm, all inside the TUI) — an extra slice; the pairing security stays as designed (owner kept the SAS, option A, same day).
