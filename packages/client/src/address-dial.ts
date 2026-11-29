@@ -106,7 +106,10 @@ export interface FirstAnsweringOptions {
    * `unreachable` (default: no deadline — a link's own dial deadline already
    * covers the caller). A socket that opens after it is `abandon`ed on arrival.
    * It bounds the OPEN only, never a handshake: a winner's `confirm` may wait on
-   * a human for as long as its own design allows.
+   * a human for as long as its own design allows. The opens still pending when it
+   * fires are reported to `steps.failed`, with the deadline's own error: the race
+   * is undecided at that moment, and a diagnosis must hear that those paths did
+   * not open (their own later rejection is dropped).
    */
   readonly openDeadlineMs?: number;
 }
@@ -213,6 +216,8 @@ function raceOnce<TOpened, TAnswer>(
     let next = 0;
     /** Opens still in flight (the round cannot be called "all failed" while any is). */
     let inFlight = 0;
+    /** WHICH opens those are: what a deadline reports as failed. */
+    const pending = new Set<Candidate>();
     /** A socket has opened: no address starts after this one, the race is decided. */
     let winner = false;
     let settled = false;
@@ -252,16 +257,19 @@ function raceOnce<TOpened, TAnswer>(
       }
       next += 1;
       inFlight += 1;
+      pending.add(candidate);
       // Armed BEFORE the open is awaited, so the timer covers an open that hangs
       // (the whole point: a socket that never opens must not hold the list back).
       arm();
       steps.open(candidate.address).then(
         (opened) => {
           inFlight -= 1;
+          pending.delete(candidate);
           onOpened(candidate, slot, opened);
         },
         (error: unknown) => {
           inFlight -= 1;
+          pending.delete(candidate);
           if (settled || winner) {
             return; // late, and the round is already decided
           }
@@ -304,15 +312,16 @@ function raceOnce<TOpened, TAnswer>(
 
     if (openDeadlineMs !== undefined) {
       // Armed BEFORE the first open, so it bounds an open that never settles.
-      deadline = timer.schedule(
-        () =>
-          finish({
-            kind: "failed",
-            error: new ChannelError("unreachable", `no address opened within ${openDeadlineMs} ms`),
-            at: undefined,
-          }),
-        openDeadlineMs,
-      );
+      deadline = timer.schedule(() => {
+        const error = new ChannelError(
+          "unreachable",
+          `no address opened within ${openDeadlineMs} ms`,
+        );
+        for (const { address } of pending) {
+          steps.failed?.({ address, error });
+        }
+        finish({ kind: "failed", error, at: undefined });
+      }, openDeadlineMs);
     }
     startNext();
   });

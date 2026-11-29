@@ -79,7 +79,6 @@ import type { ComposeHandle, PickedPhoto } from "./src/compose-controller.ts";
 import { composeHandleOf, foldingOutboxSession } from "./src/compose-handle.ts";
 import { type ComputerMemory, forgetComputer, withForgottenRecord } from "./src/computer-memory.ts";
 import {
-  type ComputerProbe,
   type ComputerRecordLike,
   type ComputerRow,
   computerRows,
@@ -155,6 +154,7 @@ import { inUseCopies, prunePhotoCopies } from "./src/photo-copies.ts";
 import { PHOTO_SETTINGS } from "./src/photo-settings-expo.ts";
 import type { PhotoSettings } from "./src/photo-settings-store.ts";
 import { photosRoot, pickFromLibrary, takePhoto } from "./src/photo-source.ts";
+import { type SectionInputs, probeRound, withObservation } from "./src/probe-round.ts";
 import {
   openCreatedSession,
   projectNewSessionTap,
@@ -861,10 +861,39 @@ function errorText(error: unknown): string {
 /** How many sessions a project row's probe reads (its count says "N+" past this). */
 const PROBE_PAGE = 20;
 
+/** One record's probe, with what its diagnoser says AS IT LANDS. */
+async function observeOne(
+  entry: Extract<ComputerEntry, { state: "paired" }>,
+): Promise<ProjectObservation> {
+  let more = false;
+  const probe = await probeComputer(async () => {
+    const link = await LINKS.get(entry.id);
+    const page = await link.client.sessionList({ limit: PROBE_PAGE });
+    more = page.cursor !== undefined;
+    return [...(page.pinned ?? []), ...page.sessions];
+  });
+  const diagnoser = diagnoserFor(entry.id);
+  return {
+    probe: probe.ok && more ? { ...probe, more: true } : probe,
+    diagnosis: diagnoser.current(),
+    absent: diagnoser.absent(),
+  };
+}
+
+/** Told of one record's probe as it settles, with the records of ITS read. */
+type OnLanded = (
+  records: readonly ProjectRecordLike[],
+  id: string,
+  observation: ProjectObservation,
+) => void;
+
 /** Every listed record, probed once (a `broken` one is never dialled, F-K2). */
-async function probeAll(onRecords?: (records: readonly ProjectRecordLike[]) => void): Promise<{
+async function probeAll(
+  onRecords?: (records: readonly ProjectRecordLike[]) => void,
+  onLanded?: OnLanded,
+): Promise<{
   readonly entries: readonly ComputerEntry[];
-  readonly probes: readonly ComputerProbe[];
+  readonly observations: readonly ProjectObservation[];
 }> {
   const entries = await SOURCE.list();
   RECORDS.clear();
@@ -876,25 +905,12 @@ async function probeAll(onRecords?: (records: readonly ProjectRecordLike[]) => v
   // The records are known BEFORE any dial (docs/fix/mobile-project-first-tap.md):
   // the screen can draw every row as `checking` instead of showing nothing, and
   // a row that has not been asked yet never claims the computer is unreachable.
-  onRecords?.(recordsOf(entries));
-  const probes = await Promise.all(
-    entries.map(
-      async (entry: ComputerEntry): Promise<ComputerProbe> =>
-        entry.state === "broken"
-          ? { ok: true as const, entries: [] }
-          : await (async () => {
-              let more = false;
-              const probe = await probeComputer(async () => {
-                const link = await LINKS.get(entry.id);
-                const page = await link.client.sessionList({ limit: PROBE_PAGE });
-                more = page.cursor !== undefined;
-                return [...(page.pinned ?? []), ...page.sessions];
-              });
-              return probe.ok && more ? { ...probe, more: true } : probe;
-            })(),
-    ),
+  const records = recordsOf(entries);
+  onRecords?.(records);
+  const observations = await probeRound(entries, observeOne, (id, observation) =>
+    onLanded?.(records, id, observation),
   );
-  return { entries, probes };
+  return { entries, observations };
 }
 
 /** The last pairing's record id and when (the 4 s "Paired just now", §6). */
@@ -916,12 +932,6 @@ function recordsOf(entries: readonly ComputerEntry[]): readonly ProjectRecordLik
   );
 }
 
-/** The Computers screen's inputs, before they are projected (docs/fix/mobile-project-first-tap.md). */
-interface SectionInputs {
-  readonly records: readonly ProjectRecordLike[];
-  readonly observations: readonly ProjectObservation[];
-}
-
 /**
  * Every listed record and what its probe observed. The projection is a separate
  * step (`projectSections`) so the screen can show the SAME records as `checking`
@@ -930,16 +940,10 @@ interface SectionInputs {
  */
 async function readSectionInputs(
   onRecords?: (records: readonly ProjectRecordLike[]) => void,
+  onLanded?: OnLanded,
 ): Promise<SectionInputs> {
-  const { entries, probes } = await probeAll(onRecords);
-  return {
-    records: recordsOf(entries),
-    observations: entries.map((entry, index) => ({
-      probe: probes[index] ?? { ok: false, error: new Error("no answer") },
-      diagnosis: entry.state === "broken" ? "ok" : diagnoserFor(entry.id).current(),
-      absent: entry.state === "broken" ? false : diagnoserFor(entry.id).absent(),
-    })),
-  };
+  const { entries, observations } = await probeAll(onRecords, onLanded);
+  return { records: recordsOf(entries), observations };
 }
 
 /** The sections for these inputs, with the records whose probe is in flight as `checking`. */
@@ -986,7 +990,7 @@ async function foldDiscovery(id: string, link: ComputerLink): Promise<void> {
 
 /** The rows for the source's entries: a `broken` one never dialled (F-K2). */
 async function loadRows(): Promise<readonly ComputerRow[]> {
-  const { entries, probes } = await probeAll();
+  const { entries, observations } = await probeAll();
   // The wording is decided in `computer-rows.ts`, never here: a ChannelError's
   // own text names a cause iOS could not tell apart (review round 1 finding 5),
   // and on `/e2e` the diagnosis is the authenticated truth.
@@ -996,7 +1000,7 @@ async function loadRows(): Promise<readonly ComputerRow[]> {
       name: entry.state === "broken" ? entry.name : entry.computer.name,
       ...(entry.state === "broken" ? { broken: true } : {}),
     })),
-    probes,
+    observations.map((observation) => observation.probe),
     entries.map((entry) => (entry.state === "broken" ? "ok" : diagnoserFor(entry.id).current())),
   );
 }
@@ -1255,6 +1259,18 @@ function ComputersRoute({
   const sentOffscreen = useRef(true);
   /** Has a completed read painted real states? (records-first is a FIRST paint only) */
   const painted = useRef(false);
+  /** The row a tap is waiting on, and WHICH wait set it: only that one clears it. */
+  const tapping = useRef<{ readonly id: string; readonly wait: number } | undefined>(undefined);
+  /**
+   * The last inputs, with a tapped row held at `checking`: a probe landing from
+   * another read must not flip it back to its stale verdict.
+   */
+  const paint = useCallback((): void => {
+    const inputs = inputsRef.current;
+    if (inputs !== undefined) {
+      setSections(sectionsOf(inputs, tapping.current === undefined ? [] : [tapping.current.id]));
+    }
+  }, []);
   /**
    * The person asked for something else: every wait already running is now stale
    * and must NOT act when its probe lands (Review round 1's MEDIUM — a tap on a
@@ -1282,16 +1298,30 @@ function ComputersRoute({
           }
         }
       };
-      void readSectionInputs(showRecords).then(
+      // Each row is painted as ITS probe lands: one dead project must not hold
+      // the others (docs/fix/mobile-probe-dead-project.md).
+      const showLanded: OnLanded = (records, id, observation) => {
+        if (live) {
+          inputsRef.current = withObservation(inputsRef.current, records, id, observation);
+          painted.current = true;
+          paint();
+          setError(undefined);
+        }
+      };
+      void readSectionInputs(showRecords, showLanded).then(
         (inputs) => {
           if (!live) {
             return;
           }
-          inputsRef.current = inputs;
+          // With no record nothing landed, so nothing replaced the last list.
+          // Otherwise every row has landed already, and a tap's newer one stands.
+          if (inputs.records.length === 0) {
+            inputsRef.current = inputs;
+          }
           painted.current = true;
-          const built = sectionsOf(inputs);
-          setSections(built);
+          paint();
           setError(undefined);
+          const built = sectionsOf(inputsRef.current ?? inputs);
           // §6 Live behaviour (Owner Q12): a stopped / unreachable project is
           // re-dialled every 15 s while this screen is in front; "Paired just
           // now" fades after its 4 s.
@@ -1330,7 +1360,7 @@ function ComputersRoute({
         }
         subscription.remove();
       };
-    }, [tick, supersede]),
+    }, [tick, supersede, paint]),
   );
 
   useFocusEffect(
@@ -1361,18 +1391,26 @@ function ComputersRoute({
       const mine = ++tapGeneration.current;
       // The row turns into `Checking…` while its probe runs (from the inputs of
       // the last read), so the tap is visibly AN ANSWER, not a no-op.
-      const before = inputsRef.current;
-      if (before !== undefined) {
-        setSections(sectionsOf(before, [id]));
-      }
+      tapping.current = { id, wait: mine };
+      paint();
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        const inputs = await Promise.race([
-          readSectionInputs(),
+        // The wait is for THIS row's probe, not for the slowest of the read. A
+        // read that ends without it (the record is gone) ends the wait too.
+        const landing = await Promise.race([
+          new Promise<Parameters<OnLanded> | undefined>((resolve, reject) => {
+            readSectionInputs(undefined, (...landed) => {
+              if (landed[1] === id) {
+                resolve(landed);
+              }
+            }).then(() => resolve(undefined), reject);
+          }),
           new Promise<undefined>((resolve) => {
             timer = setTimeout(() => resolve(undefined), TAP_WAIT_MS);
           }),
         ]);
+        const inputs =
+          landing === undefined ? undefined : withObservation(inputsRef.current, ...landing);
         // The person asked for something else while this ran: no repaint and no
         // navigation of theirs (Review round 1's MEDIUM — the generation used to
         // be only this wait's own, so it could never be stale).
@@ -1389,8 +1427,9 @@ function ComputersRoute({
           return;
         }
         if (inputs !== undefined) {
+          tapping.current = undefined;
           inputsRef.current = inputs;
-          setSections(sectionsOf(inputs));
+          paint();
           setError(undefined);
         }
         if (outcome === "open" && settledRow !== undefined) {
@@ -1403,12 +1442,15 @@ function ComputersRoute({
         // the row is not frozen by a probe that failed once.
         setTick((n) => n + 1);
       } finally {
+        if (tapping.current?.wait === mine) {
+          tapping.current = undefined;
+        }
         if (timer !== undefined) {
           clearTimeout(timer);
         }
       }
     },
-    [onOpen, supersede],
+    [onOpen, supersede, paint],
   );
 
   return (

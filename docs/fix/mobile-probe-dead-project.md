@@ -360,7 +360,71 @@ records each red run in Execution.
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-sonnet-5-5, 2026-11-29*
+
+**Load-bearing check re-run: holds.** The Repro, before any edit, printed the
+two lines of the Context verbatim. After D2, line 2 reads
+`failed() reported for: [d0,d1,d2,d3]` (line 1 passes no deadline, so it is
+unchanged: it calls the shared function as `main`'s phone did). The script ran
+from the main checkout's `.tentacle/tmp/mobile-probe-dead-project/repro.ts`,
+with its import pointed at this worktree. A `repro.ts` was already there and was
+overwritten with that copy (the script is the one pasted above).
+
+Setup: the worktree had no `apps/mobile` dependencies →
+`bun install --frozen-lockfile` (no tracked file changed).
+
+**As built, in order (Files 1–9, all done):**
+
+1. D2, `address-dial.ts`: a `pending` set in `raceOnce`; the deadline reports
+   each to `steps.failed` with the one error it then finishes with.
+   T3 RED: `expected [B, C], received []`.
+2. D1, `connection.ts`: `deps.race`, `openDeadlineMs: PAIRING_OPEN_DEADLINE_MS`.
+   RED before: T1 and T1b `the dial did not settle within 3000 ms`; T2
+   `Expected to contain: 15000, Received: []`. T1b's red on the old code is the
+   hang; its own assertion is shown red by M1.
+3. `probe-round.ts` (+ the `projectSections` type): first the faithful
+   `Promise.all` extraction → T4, T5 and the F7 broken-entry test RED
+   (`expected ["c"], received []`; section `checking`, expected `online`);
+   T6 green, as planned. Then progressive → 7/7.
+4. `App.tsx` wiring; changelog fragment. No protocol or schema change.
+
+**Mutations** (each reverted):
+
+| mutation | red |
+|---|---|
+| M1: deadline does not call `steps.failed` | T1b `Expected "unreachable", Received "maybe-reset"` (F1); T3 |
+| M2: drop the `openDeadlineMs` default | T2 `Received: []` |
+| landings only after all settle (the extraction) | T4, T5, F7 broken entry |
+
+**Drift from Implementation:**
+
+- Test helper `manualTimer.fireFor` (`address-dial.test.ts`) dropped every
+  pending timer, including ones it did not fire, so firing the stagger lost the
+  round's deadline (T3 timed out). It now keeps the others.
+- `tapping` is `useRef<{ id, wait } | undefined>`, not `string | undefined`:
+  with ids alone, an earlier wait on the same row would clear a later one's
+  hold. "Own" cannot be `tapGeneration`, which `supersede()` also bumps.
+- The tap's race also ends when its whole read ends without the tapped id (a
+  removed record), so that case does not wait out `TAP_WAIT_MS`; a read that
+  rejects before the landing rejects the wait, as before.
+- The focus read's completion assigns `inputsRef` only when there are no
+  records (F7). Otherwise all rows have landed, and re-assigning the whole read
+  could overwrite a tap's newer observation.
+- `loadRows` takes its probes from the observations; it still reads its
+  diagnoses after all have landed (D4).
+
+**Checks** (narrow; the full gate is the orchestrator's):
+`bun test --parallel apps/mobile/test packages/client/test/address-dial.test.ts
+packages/cli/test/connect-device.test.ts packages/client/test/pairing.test.ts`
+→ 6162 pass, 0 fail, 372 files. `tsc -p apps/mobile` clean. `biome check` on the
+8 changed TS/TSX files clean (after `--write` sorted imports).
+
+**Unverified:** the `App.tsx` wiring has no behavioural test (not importable
+from Bun; only the existing source guards cover it), and nothing ran on a
+phone. To verify: on 4G with one paired project's `serve` stopped, healthy rows
+should paint within seconds, the stopped one at ~21 s, never «pair again» across
+3+ reprobes; tapping a row during a reprobe should keep it «Checking…» until its
+own probe lands.
 
 ## Review
 

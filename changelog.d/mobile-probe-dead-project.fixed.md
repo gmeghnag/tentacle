@@ -1,0 +1,1 @@
+- **A stopped project no longer holds the phone's Computers list in «Checking…».** Each project row shows its state as soon as its own check ends, and when no address of a computer answers, the phone gives up after 15 s instead of waiting for iOS's ~60 s timeout.

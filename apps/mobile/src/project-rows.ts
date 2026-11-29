@@ -253,7 +253,8 @@ function detailOf(state: ProjectState, record: ProjectRecordLike, probe: Compute
  */
 export function projectSections(
   records: readonly ProjectRecordLike[],
-  observations: readonly ProjectObservation[],
+  /** Parallel to `records`; a hole is a probe that has not landed (`checking`). */
+  observations: readonly (ProjectObservation | undefined)[],
   options: {
     readonly now?: number;
     readonly justPaired?: { id: string; at: number };
