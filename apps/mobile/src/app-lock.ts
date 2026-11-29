@@ -15,7 +15,8 @@
  *    whatever order the events arrive in.
  * 2. **Locking wins every tie**: the threshold is strictly `>` (exactly 5:00
  *    does not lock, F9), a clock that moved BACKWARDS locks (F8), a setting
- *    still `loading` covers the first frame (F10), an unreadable setting is
+ *    still `loading` covers the first frame and does NOT prompt (F10 — the
+ *    setting may be `never`), an unreadable setting is
  *    `5m` and never `never` (F11, in `lock-settings-store.ts`), and a device
  *    with no passcode runs unlocked with a notice rather than a lock nobody can
  *    open (F2).
@@ -54,7 +55,10 @@ export type LockNotice = "no-passcode";
 export interface LockView {
   /** `lock` = the content tree is covered (hidden from VoiceOver and Maestro too, D5). */
   readonly cover: "none" | "lock";
-  /** Raise the system prompt NOW (once per lock episode, and only while `active`). */
+  /**
+   * Raise the system prompt NOW (once per lock episode, only while `active`,
+   * and only once the setting is KNOWN — a `never` setting must not ask).
+   */
   readonly prompt: boolean;
   /** F20: task 17 routes a notification's "Open" after the unlock. */
   readonly locked: boolean;
@@ -304,8 +308,9 @@ export function lockView(state: AppLockState): LockView {
     cover,
     // NOT gated on `cover`: Owner Q6's weakening prompt happens while the app is
     // unlocked and visible. Only interactivity gates it (an evaluation started
-    // while not active fails at once, `not_interactive`).
-    prompt: state.prompt && state.appState === "active",
+    // while not active fails at once, `not_interactive`), and a known setting:
+    // `never` must not raise a sheet (fix/mobile-lock-prompts-before-setting).
+    prompt: state.prompt && state.appState === "active" && state.setting !== "loading",
     locked,
     ...(notice === undefined ? {} : { notice }),
   };

@@ -1,0 +1,1 @@
+- **With the app lock set to «Never», the iPhone app no longer asks for Face ID or the passcode when it starts.** The app stays covered while the setting is read, and asks only if the setting calls for a lock.

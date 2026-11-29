@@ -274,7 +274,65 @@ altered by it; a candidate follow-up.
 
 ## Execution
 
-*— pending*
+*— claude-sonnet-4-5, 2026-11-29*
+
+**Load-bearing check re-run first, passed.** `LockGate.tsx:136-149` is still the
+only automatic `authenticate()` call (keyed on `view.prompt`, guarded by
+`asking.current`); the other is the Unlock button (`:151-163`); `loaded` reaches
+the state through the same `dispatch` (`:87-95, 105, 110-112`). `App.tsx:2993`
+starts the setting `loading`, `:3050-3051` dispatches it from the Keychain read,
+and the unrelated notification path is `:3291`. No drift from the plan.
+
+**Repro on branch head `a06fa1e5`** (`.tentacle/tmp/mobile-lock-prompts-before-setting/repro.ts`)
+— as the Context records: `launch` / `appState active` / `capability ok` all
+report `prompt:true` while the setting is `loading`, for `never` AND for `5m`.
+
+**Steps, in order:**
+
+1. Tests added first (`apps/mobile/test/app-lock.test.ts`): the import of
+   `createLockSettingStore` and the new `describe("the prompt waits for the
+   setting…")` block, exactly as *Tests* specifies. **RED on unchanged code:
+   `32 pass, 6 fail`** — all six new tests, every one on its `prompt`
+   assertion (matches the planner's dry run).
+2. `apps/mobile/src/app-lock.ts:308` — the one condition
+   (`prompt: … && state.setting !== "loading"`), plus the three comment updates
+   the Design names: the module header's F10 clause (`:18-20`), the
+   `LockView.prompt` doc (`:57-60`), and the comment above the condition
+   (`:305-310`).
+3. **GREEN after the condition, before touching the old assertion:
+   `37 pass, 1 fail`** — only `app-lock.test.ts:95`, `Expected: true,
+   Received: false`, i.e. the line the plan says pinned the bug. It became
+   `.toBe(false)`.
+4. **`38 pass, 0 fail`**; repro now: `launch`/`active`/`capability` report
+   `prompt:false` for both settings, `loaded never` → `cover:"none",
+   prompt:false`, `loaded 5m` → `cover:"lock", prompt:true`. Matches the plan's
+   fixed-copy output.
+5. `changelog.d/mobile-lock-prompts-before-setting.fixed.md`, the plan's bullet
+   verbatim. No protocol/schema change (nothing to regenerate).
+
+**Drift (one, deliberate):** the old test's *title* also changed — «the lock asks
+once at launch…» → «the lock asks once **the setting is known**…». The plan
+changed only its assertion; after the fix the old title asserted the opposite of
+what the test pins, which would mislead the next reader. The assertion body is
+otherwise the plan's.
+
+**Mutation checks** (`§9` non-vacuity; each reverted immediately):
+
+| mutation | result |
+|---|---|
+| gate removed (`prompt: state.prompt && active`) | `31 pass, 7 fail` — the 6 new tests + the updated launch assertion |
+| wrong gate shape (`state.setting !== "never"`, i.e. skip instead of wait) | `31 pass, 7 fail` — same 7: loading still prompts, so the suite does not accept the plausible-but-wrong fix |
+| `DEFAULT_LOCK_DELAY` temporarily `"never"` (`lock-settings-store.ts`) | `37 pass, 1 fail` — only the F11 test (`an unreadable setting reads 5m…`), so that row of the failure-mode table is really pinned |
+| correct gate restored | `38 pass, 0 fail`; `git diff --stat` shows only the two files of *Files* |
+
+**Gate:** not run in full here (the orchestrator's script runs `bun run check`
+after the executor). Narrow runs only: `bun test apps/mobile/test/app-lock.test.ts`
+(38/0) and `bunx biome check apps/mobile/src/app-lock.ts
+apps/mobile/test/app-lock.test.ts` → clean.
+
+**Not verified here:** the iOS sheet itself on a device — as the plan says,
+confirm on build 2 (or a Face ID simulator): «Never» → cold start shows no
+system sheet; «5 minutes» → cold start asks once.
 
 ## Review
 
