@@ -146,7 +146,7 @@ const GATES = new Map(
 );
 
 /** `{ file: count }` without the zeroes, as sorted entries — the pinned shape. */
-function entries(counts: Readonly<Record<string, number>>): [string, number][] {
+function entries(counts: Readonly<Record<string, number>>): readonly [string, number][] {
   return Object.entries(counts)
     .filter(([, count]) => count > 0)
     .sort(([a], [b]) => (a < b ? -1 : 1));
