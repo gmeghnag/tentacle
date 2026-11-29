@@ -448,3 +448,17 @@ constant, `SUBCOMMANDS`/`cliMode`, and process-local `kind` are left. Holds. (e)
 `protocol.d` needed, store dir and format unchanged (golden test). Holds. (f) User docs: finding 1.
 
 **Executor:** minimal, faithful to D1–D5. It recorded the P3 correction honestly as drift.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-11-29*
+
+**Verdict: PASS.** Commit b4542f30 touches Markdown only (`docs/ops/relay-deploy.md`, `docs/ops/apps-host-deploy.md`,
+`docs/architecture/F3-remote-control.md`, `F4-pod-execution.md`, `skills.md`, `CONTRIBUTING.md`).
+- Finding 1 fixed: every user command I listed now reads `tentacle daemon`. A re-grep leaves only
+  `tailscale serve` (F3:95, a different tool) and a dated deploy-log entry (apps-host-deploy:417, a record).
+  Pod-internal `serve --stdio/--bridge` wording is left alone, as D2 requires.
+- Mutation: not applicable (no code or test changed); the Round 1 mutations still stand.
+- Regressions: none possible from prose. typecheck clean; lint clean (2882 files).
+- Still open from Round 1: the mobile e2e result for `05-daemon-down` was inconclusive (the simulator
+  driver failed, `DeviceUnreachableException`). The orchestrator re-runs it before merge.
