@@ -1,0 +1,523 @@
+# feat/windows-terminal-tui — the Ink TUI on native Windows Terminal
+
+> **Status:** implementation (APPROVED, conditional on the S0 probe table — see Design)
+> **Branch:** `feat/windows-terminal-tui`
+> **Type:** feat · **Size:** S–M · **Blast:** contained (TUI terminal input on `win32` only; macOS/Linux paths unchanged, pinned by test) · **Suited:** Sonnet exec (needs ssh to the Windows PC), standard Review
+> **Changelog:** `changelog.d/windows-terminal-tui.fixed.md` — ONLY if a code fix ships (row VT or CB below); a probe that finds nothing to fix ships `none`.
+
+## Context
+
+*— claude-opus-5-5, 2026-11-29*
+
+W10 of `docs/eval/windows-support.md` (L223-233, table row L366): the TUI on
+native Windows Terminal is unverified on four points — Bun's `setRawMode` on a
+Windows console, the escape sequences we emit (alt-screen, SGR mouse, bracketed
+paste: `packages/tui/src/terminal.ts:20-22`), key parsing (Alt, Ctrl+Backspace,
+Shift+Enter, arrows, Esc) and wide glyphs in Cascadia. The eval is explicit that
+`ink-testing-library` cannot catch any of it (no real tty). Baseline: the native
+recount after W2 (eval L552-561: 18,173 pass · 537 fail · 37 skip over 1517 files;
+no TUI-terminal class among the named fails).
+
+The evidence path the TODO item prescribes: a **scripted `ssh -tt` probe** (sshd on
+Windows runs the session inside ConPTY — the same pseudoconsole Windows Terminal
+hosts) for every byte-level property, plus a **≤10-step owner checklist** in
+Windows Terminal for what only eyes/physical keys can judge.
+
+**What the ssh probe can and cannot prove.** It proves the *app side*: which VT
+bytes ConPTY hands to Bun's `process.stdin` in raw mode, and what the real TUI
+writes back. It cannot prove what Windows Terminal *sends* for a physical key: WT
+talks to ConPTY in win32-input-mode (`?9001h`), a pipe on the Mac does not. So
+physical-key questions (Ctrl+Backspace, Shift+Enter) and glyph width are owner
+checklist items, not probe items.
+
+**Repro (2026-11-29).** Scripts in `.tentacle/tmp/windows-terminal-tui/` (pasted
+in full in the Appendix). Two layers, one driver on the Mac:
+
+- **Layer A** `stdin-hex.ts`: raw mode + the TUI's modes (`?1000/1002/1006/2004h`),
+  writes the TUI's `BACKGROUND_QUERY`, then prints `RX +<ms> <hex>` per stdin chunk.
+  The driver sends 17 sequences one at a time and checks received hex == sent hex.
+- **Layer B** `tui-harness.ts`: the REAL TUI (`packages/cli/src/main.ts`, local
+  runtime, private `TENTACLE_CONFIG_DIR`) against the e2e mock model
+  (`apps/mobile/e2e/mock-model.ts`, `SHOWCASE` = a ~20-line markdown reply). The
+  driver checks the bytes below.
+
+| # | Property | Bytes that prove it |
+|---|---|---|
+| A0 | raw mode works, stdin/stdout are TTYs | `READY … stdinTTY=true stdoutTTY=true raw=ok` |
+| A1 | (info) the OSC 11 query passes ConPTY | `ESC ]11;? ESC \` in the ssh output |
+| A2 | (info) what answers the query (ConPTY's own DA1?) | `RX` lines before any input |
+| A3 | each key/mouse/paste sequence reaches Bun unchanged | per send: `RX` hex == sent hex (17 rows) |
+| B1 | alt-screen + SGR mouse + paste are enabled | exact `ENTER_FULLSCREEN` bytes |
+| B2 | the background probe runs before Ink | `BACKGROUND_QUERY` precedes `ENTER_FULLSCREEN` |
+| B3 | typed UTF-8 (CJK + emoji + è) is echoed | the prompt's UTF-8 bytes in the frame |
+| B4 | Enter submits, the reply renders | `detaches` (last SHOWCASE line) in the output |
+| B5 | SGR wheel reaches the app | > 0 bytes redrawn after 3 wheel-ups on an overflowing transcript |
+| B6 | the terminal is restored on `/quit` | exact `LEAVE_FULLSCREEN` bytes |
+| B7 | clean exit | `HARNESS_EXIT code=0` |
+| B8 | input bytes round-trip to the model | the mock's recorded prompt contains the exact UTF-8 prompt |
+
+macOS baseline (local pty via `pty-bridge.py`, 100×30, Bun 1.4.3), observed:
+
+```
+A/mac: 641 bytes captured           (A0's FAIL here was my regex vs the pty's \r\r\n — fixed since)
+PASS A1 … PASS A2 — []
+PASS A3 letter — sent 61 got 61
+PASS A3 utf8 — sent c3a8e4bda0f09f9099 got c3a8e4bda0f09f9099
+PASS A3 up / ctrl-left / alt-left / alt-b / backspace-7f / ctrl-h-08 / alt-backspace
+PASS A3 enter / alt-enter / esc / ctrl-c / tab
+PASS A3 paste — sent 1b5b3230307e68691b5b3230317e got 1b5b3230307e68691b5b3230317e
+PASS A3 wheel-up — sent 1b5b3c36343b31303b354d got 1b5b3c36343b31303b354d
+PASS A3 click — sent …354d…356d got …354d…356d
+
+B/mac: 20885 bytes captured
+PASS B1 … PASS B4
+PASS B5 SGR wheel reaches the app (a redraw follows) — 1757 bytes
+PASS B6 LEAVE_FULLSCREEN on /quit
+PASS B7 clean exit — HARNESS_EXIT code=0 prompts=["","[Sun 2026-11-29 21:45 CET]\nSHOWCASE hello 你好🐙 è …","SHOWCASE again"]
+PASS B8 the model got the exact prompt (bytes round-tripped)
+timeline: ENTER_FULLSCREEN +1086 ms · reply +259 ms after Enter · exit +52 ms after /quit⏎
+```
+
+B5 non-vacuity: an earlier run with a short (non-overflowing) transcript gave
+`B5 … — 0 bytes` on the same Mac, so B5 measures the wheel, not background noise.
+`/quit` must be sent as `/quit` then `\r` in a separate write (one chunk left
+`/quit` in the prompt — the palette swallows the `\r`; a probe detail, not a bug
+under test).
+
+**Windows run: NOT YET DONE.** This planner session's permission mode denied
+`ssh` to 192.168.1.2 (`This command requires approval`), so the Windows column of
+the table is empty. Running it is step S0 of Execution (below); the fix set is
+decided by its result.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-11-29*
+
+### Load-bearing assumption
+
+**Bun's `process.stdin.setRawMode(true)` on a Windows console delivers VT input
+bytes (SGR mouse reports, bracketed-paste markers, CSI arrows) to `stdin.read()`
+unchanged.** Every TUI input path stands on it: Ink reads `stdin.read()` chunks
+after `stdin.setRawMode(true)` (`ink/build/components/App.js:119-120,135`), and
+our mouse (`packages/tui/src/mouse.ts`), paste (`packages/tui/src/paste.ts`) and
+key routing (`packages/tui/src/input-actions.ts`) parse those bytes. **Not proven:**
+it depends on whether Bun puts the console in `ENABLE_VIRTUAL_TERMINAL_INPUT`
+(libuv's `UV_TTY_MODE_RAW` does not; `UV_TTY_MODE_RAW_VT` does). Without it, the
+console reports the mouse as `MOUSE_EVENT` records the reader drops, so wheel and
+clicks vanish while letters and arrows (synthesized by the reader) still work. A3
+`wheel-up`/`click`/`paste` + B5 decide it.
+
+### Preconditions
+
+- Raw mode is entered by Ink through the `stdin` we hand it, once, ref-counted
+  (`App.js:104-131`: `setRawMode(true)` at the first listener, `false` at the
+  last) — so a wrapper around that stream's `setRawMode` sees every enable.
+- Ink accepts a `Proxy` over `process.stdin`: production already passes one
+  (`lateGuard`, `packages/tui/src/terminal-background-probe.ts:327-354`) through
+  `run.tsx:152` → `render(…, { stdin })` (`run.tsx:224`).
+- The background probe goes raw on its OWN, before Ink, on `processIo()`'s stdin
+  (`terminal-background-probe.ts:212`, `:299`) — its reply is VT input too, so any
+  VT-input fix must cover this call site as well as Ink's.
+- `canProbe` does not require `TERM` (`terminal-background.ts:146`: only
+  `!== "dumb"`), so Windows Terminal (no `TERM`) still probes; a mute terminal
+  costs `PROBE_TIMEOUT_MS` = 200 ms (`terminal-background.ts:41`) and leaves raw +
+  `lateGuard` (`run.tsx:152`), restored by `restoreTerminalOnExit`
+  (`terminal.ts:51-65`).
+- Ctrl+C is not a signal in raw mode: `exitOnCtrlC: false` (`run.tsx:235`), the
+  App handles the `0x03` byte.
+- Backspace bytes: Ink maps `\b`/`ESC \b` → `backspace` and `\x7f`/`ESC \x7f` →
+  `delete` (`ink/build/parse-keypress.js:158-166`); we treat both as one-char
+  delete and `meta`+either as word delete (`input-actions.ts:121-138`).
+  Ctrl+Backspace therefore deletes ONE char today on every OS.
+- Shift+Enter is deliberately not a newline: `\` + Enter is
+  (`input-actions.ts:77-85`); a terminal that sends `\r` for Shift+Enter submits.
+- `bun:ffi` → `kernel32.dll` works on the owner's PC (eval L527: `ffi-kernel32`
+  PASS), and the repo already uses `bun:ffi` in production
+  (`packages/exec/src/process-group.ts:1,55`).
+
+### Design
+
+**S0 — run the probe on Windows (executor, first, before any edit).**
+
+1. Mac: `git -C <worktree> bundle create /Users/gmeghnag/tentacle/.tentacle/tmp/windows-terminal-tui/branch.bundle feat/windows-terminal-tui`.
+2. `scp -i ~/.ssh/win-pc-key` the bundle to `giuli@192.168.1.2:` and the two
+   target-side scripts (`stdin-hex.ts`, `tui-harness.ts`; `driver.ts` and
+   `pty-bridge.py` stay on the Mac) to `tentacle-w2/.tentacle/tmp/windows-terminal-tui/`
+   (create it).
+3. In `%USERPROFILE%\tentacle-w2` (never `%USERPROFILE%\tentacle`):
+   `git fetch $env:USERPROFILE\branch.bundle feat/windows-terminal-tui` and
+   `git reset --hard FETCH_HEAD` (a clean probe clone). No `bun install` needed if
+   `node_modules` exists (the harness imports only repo files).
+4. Mac: `bun driver.ts A win` then `bun driver.ts B win` from the scratch dir;
+   paste both outputs + `marks-*-win.txt` into Execution.
+
+**Decision table (each row pre-decided; the executor applies only rows whose
+trigger fired).**
+
+| Row | Trigger (probe) | Fix |
+|---|---|---|
+| OK | all of A0, A3, B1-B8 PASS | **no code.** Owner checklist only; changelog `none`. |
+| VT | A3 `wheel-up`/`click`/`paste` get `(nothing)` or altered bytes, and/or B5 0 bytes | VT input mode on win32 (below). |
+| CB | owner checklist step 6: Ctrl+Backspace arrives as a byte DIFFERENT from plain Backspace | map that byte to `deleteWord` on win32 only (below). |
+| Q | A1 FAIL or no reply in A2 (query swallowed / unanswered) | **no fix**: the 200 ms timeout path is the designed behaviour; record the cost. |
+| STOP | anything else (A0 raw THREW, B1/B6 bytes altered, B3/B8 mojibake, B7 non-zero, a late OSC reply visible in the prompt) | **stop and return to the planner** with the capture; no improvised fix. |
+
+**Row VT — VT input on a Windows console.**
+- Pure `packages/tui/src/win-console.ts`: the mode bits as named constants and
+  `rawVtInputMode(current: number): number` = `(current | VT_INPUT 0x0200 |
+  EXTENDED_FLAGS 0x0080) & ~(PROCESSED 0x0001 | LINE 0x0002 | ECHO 0x0004 |
+  QUICK_EDIT 0x0040)`; and `withVtInput(stdin, apply, platform)`: on `win32` a
+  `Proxy` whose `setRawMode(true)` calls the real one, THEN `apply()` (the reader
+  rewrites the console mode on every `setRawMode`, so it must be re-applied after
+  each enable); `setRawMode(false)` passes through untouched; on any other
+  platform returns `stdin` itself (identity — macOS/Linux unchanged).
+- Thin adapter `packages/tui/src/win-console-ffi.ts`: `applyVtInput()` —
+  `dlopen("kernel32.dll", GetStdHandle, GetConsoleMode, SetConsoleMode)`,
+  `GetStdHandle(-10)`, read the mode, write `rawVtInputMode(mode)`. Any failure
+  (not a console — mintty, a pipe; ffi load error) is a silent no-op returning
+  `false`: nothing is written to the terminal (AGENTS §7 "never write raw while Ink
+  owns it").
+- Wiring, both raw-mode call sites: `run.tsx:152` wraps the stream it gives Ink
+  (inside `lateGuard`'s target, so the late filter still sees VT bytes), and
+  `processIo()` (`terminal-background-probe.ts:299`) wraps the probe's stdin.
+
+**Row CB — Ctrl+Backspace on Windows.** `input-actions.ts` gets the platform
+through its existing snapshot input (no `process.platform` read inside the pure
+module); on `win32` only, the byte the checklist identified as Ctrl+Backspace
+returns `{ kind: "deleteWord", dir: -1 }`. Every other platform keeps today's
+one-char rule (`input-actions.ts:121-138`).
+
+**Orchestrator decisions** (owner delegated; none weakens a §7 trust rule):
+1. *Windows run blocked for the planner* → S0 moves to the executor, fix rows are
+   pre-decided, anything off-table is STOP. Recommended over waiting: the probe is
+   scripted and the table bounds the executor's latitude.
+2. *VT fix seam* → a stdin `Proxy` re-applying the console mode after each
+   `setRawMode(true)`, not a one-shot `SetConsoleMode` at startup (the reader
+   resets the mode on every call, so a one-shot is undone by Ink's own enable).
+3. *Shift+Enter* → no change; it submits, `\`+Enter is the newline (the
+   checklist confirms, not a fix).
+4. *OSC 11 unanswered* → accept the 200 ms; no win32 skip of the probe (WT may
+   answer it; a skip would lose the light theme there).
+5. *Changelog* → `fixed` fragment only if VT or CB ships.
+
+### Files
+
+Only for the rows that fire, in dependency order (all `tui`):
+- VT: `packages/tui/src/win-console.ts` (new, pure) ·
+  `packages/tui/src/win-console-ffi.ts` (new, adapter) ·
+  `packages/tui/src/run.tsx` (~L152) · `packages/tui/src/terminal-background-probe.ts`
+  (`processIo`, ~L299) · `packages/tui/test/win-console.test.ts` (new).
+- CB: `packages/tui/src/input-actions.ts` + `packages/tui/test/input-actions.test.ts`
+  (+ the snapshot field's source, `packages/tui/src/keys/snapshot.ts`, if the
+  platform is not already reachable).
+- `changelog.d/windows-terminal-tui.fixed.md` if VT or CB ships.
+- This doc (Execution: probe outputs, before/after).
+
+### Failure modes
+
+- **Not win32** → `withVtInput` is identity; the ffi module is never loaded (pinned
+  by a test with `platform: "darwin"`: same object back, `apply` never called).
+- **Not a console on win32** (mintty/Git Bash pty, a pipe) → `GetConsoleMode`
+  fails → no-op; behaviour is today's. Owner checklist runs in WT only; mintty is
+  out of scope (W10 = Windows Terminal).
+- **ffi load error** → caught, no-op, nothing written to the terminal.
+- **Ink toggles raw twice** (ref-count) → apply after every `true`; a `false`
+  passes straight through so the reader restores cooked mode on unmount, and
+  `restoreTerminalOnExit` (`terminal.ts:51-65`) is unchanged.
+- **Probe timed out (late reply)** → `lateGuard` wraps the VT-wrapped stream, so a
+  late OSC reply is still filtered (B3 would show the reply bytes in the prompt
+  otherwise → STOP row).
+- **Ctrl+C** with PROCESSED cleared → arrives as `0x03` (same as libuv raw today),
+  handled by the App.
+- **Window closed** (CTRL_CLOSE_EVENT) → the console is gone; nothing to restore.
+
+### Tests
+
+- VT, red first: write `win-console.test.ts` against a stub `win-console.ts`
+  that returns its input unchanged / never calls `apply`, show the assertions fail
+  (not an import error), then implement. Pins: (1) `rawVtInputMode` sets 0x0200 and
+  0x0080 and clears 0x1/0x2/0x4/0x40, keeps other bits (e.g. 0x0010 MOUSE_INPUT);
+  (2) `withVtInput(fake, apply, "win32").setRawMode(true)` calls the real
+  `setRawMode(true)` BEFORE `apply` (order recorded); twice → `apply` twice;
+  (3) `setRawMode(false)` never calls `apply`; (4) `"darwin"` / `"linux"` → returns
+  the same object, `apply` never called. Mutation: drop the re-apply on the second
+  `true` → (2) fails; swap the order → (2) fails.
+- VT, empirical: `bun driver.ts A win` / `B win` re-run after the fix — A3
+  wheel/click/paste and B5 go from FAIL to PASS (paste both runs).
+- CB, red first: `input-actions.test.ts` case — the identified byte with
+  `platform: "win32"` → `deleteWord`; same byte with `"darwin"` → `deleteBack`
+  (unchanged); fails on today's code.
+- Gate: `bun test packages/tui/test/<file>` while iterating; `bun run check`
+  before done (lint baseline clean).
+
+### Owner checklist (Windows Terminal, ≤ 5 min)
+
+Setup: a PowerShell tab in Windows Terminal, default font (Cascadia), `cd
+$env:USERPROFILE\tentacle-w2`, then `bun .tentacle\tmp\windows-terminal-tui\tui-harness.ts`.
+
+1. **Start.** Expected: the TUI fills the window (header `tentacle dev`,
+   `mock-model`); nothing like `]11;rgb:` or `[?61;…c` appears in the prompt.
+2. **Theme.** Quit (`/quit`), switch the WT profile to a light colour scheme,
+   start again. Expected: the palette follows (dark text on the light background).
+3. **Wide glyphs.** Type `ciao 你好 🐙 è`. Expected: all render, the cursor sits
+   right after `è`, and the input box's right edge and the status line stay
+   aligned.
+4. **Submit.** Enter. Expected: `Hello from the mock model.` streams in and the
+   spinner stops.
+5. **Mouse.** Type `SHOWCASE` + Enter twice, then scroll with the wheel up and
+   down. Expected: the transcript scrolls; the table borders are aligned; no
+   `[<64;…M` text appears.
+6. **Word delete.** Type `one two three`, then Ctrl+Backspace; then Alt+Backspace;
+   then Ctrl+W. Expected after the CB fix: each deletes one word. **Today:**
+   Ctrl+Backspace deletes ONE char — note what happens (this decides row CB).
+7. **Navigation.** On an empty prompt press ↑. Expected: the last prompt comes
+   back. Then Ctrl+← / Ctrl+→. Expected: the cursor jumps by words.
+8. **Newline.** Shift+Enter on a non-empty prompt. Expected: it submits (as
+   designed). Type `a\` then Enter. Expected: a new line, no submit.
+9. **Paste.** Copy three lines of text elsewhere, paste with Ctrl+V (or
+   right-click). Expected: one paste, nothing submitted early.
+10. **Exit.** `SHOWCASE` + Enter, press Esc while it streams (Expected: the turn
+    stops), then `/quit` + Enter. Expected: back to a clean PowerShell prompt;
+    typing echoes, clicking prints no `[<0;…` garbage.
+
+## Execution
+
+*(executor — start with S0)*
+
+## Review
+
+*(reviewer)*
+
+## Appendix — probe scripts (`.tentacle/tmp/windows-terminal-tui/`, gitignored)
+
+`stdin-hex.ts` (layer A, runs on the target):
+
+```ts
+const out = process.stdout;
+const t0 = Date.now();
+const line = (s: string): void => {
+  out.write(`${s}\r\n`);
+};
+let raw = "ok";
+try {
+  process.stdin.setRawMode(true);
+} catch (e) {
+  raw = `THREW ${(e as Error).message}`;
+}
+out.write("\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?2004h");
+line(
+  `READY platform=${process.platform} bun=${Bun.version} stdinTTY=${process.stdin.isTTY} stdoutTTY=${process.stdout.isTTY} raw=${raw} TERM=${process.env.TERM ?? ""} WT_SESSION=${process.env.WT_SESSION ? "set" : ""} cols=${out.columns} rows=${out.rows}`,
+);
+out.write("\x1b]11;?\x1b\\\x1b[c"); // = BACKGROUND_QUERY
+const done = (why: string): void => {
+  out.write("\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l");
+  line(`END ${why}`);
+  try {
+    process.stdin.setRawMode(false);
+  } catch {}
+  process.exit(0);
+};
+process.stdin.on("data", (b: Buffer) => {
+  line(`RX +${Date.now() - t0}ms ${b.toString("hex")}`);
+  if (b.toString("latin1").includes("QQ")) {
+    done("QQ");
+  }
+});
+setTimeout(() => done("timeout"), 40_000);
+```
+
+`tui-harness.ts` (layer B, runs on the target; also the owner checklist's launcher):
+
+```ts
+import { mkdirSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { startMockModel } from "../../../apps/mobile/e2e/mock-model.ts";
+
+const repo = resolve(import.meta.dir, "../../..");
+const scratch = join(import.meta.dir, `run-${process.pid}`);
+const config = join(scratch, "config");
+const work = join(scratch, "work");
+mkdirSync(config, { recursive: true });
+mkdirSync(work, { recursive: true });
+const mock = startMockModel({ holdMs: 5_000 });
+const child = Bun.spawn([process.execPath, join(repo, "packages", "cli", "src", "main.ts")], {
+  cwd: work,
+  env: {
+    ...process.env,
+    TENTACLE_CONFIG_DIR: config,
+    TENTACLE_MODEL_BASE_URL: mock.baseUrl,
+    TENTACLE_MODEL: "mock-model",
+  },
+  stdio: ["inherit", "inherit", "inherit"],
+});
+const code = await child.exited;
+mock.stop();
+process.stdout.write(`\r\nHARNESS_EXIT code=${code} prompts=${JSON.stringify(mock.prompts)}\r\n`);
+rmSync(scratch, { recursive: true, force: true });
+process.exit(0);
+```
+
+`pty-bridge.py` (Mac baseline only — a local pty standing in for ConPTY):
+
+```python
+import fcntl, os, pty, select, struct, sys, termios
+
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[1], sys.argv[1:])
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+inp = sys.stdin.fileno()
+open_in = True
+while True:
+    r, _, _ = select.select([fd] + ([inp] if open_in else []), [], [])
+    if fd in r:
+        try:
+            data = os.read(fd, 65536)
+        except OSError:
+            break
+        if not data:
+            break
+        os.write(1, data)
+    if open_in and inp in r:
+        data = os.read(inp, 65536)
+        if not data:
+            open_in = False
+        else:
+            os.write(fd, data)
+_, status = os.waitpid(pid, 0)
+sys.exit(os.waitstatus_to_exitcode(status))
+```
+
+`driver.ts` (runs on the Mac: `bun driver.ts <A|B> <mac|win>`):
+
+```ts
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const [layer = "A", target = "mac"] = process.argv.slice(2);
+const here = import.meta.dir;
+const script = layer === "A" ? "stdin-hex.ts" : "tui-harness.ts";
+const WIN = "giuli@192.168.1.2";
+const KEY = `${process.env.HOME}/.ssh/win-pc-key`;
+const argv =
+  target === "win"
+    ? ["ssh", "-tt", "-i", KEY, WIN,
+        `cd $env:USERPROFILE\\tentacle-w2; & $env:USERPROFILE\\.bun\\bin\\bun.exe .tentacle\\tmp\\windows-terminal-tui\\${script}`]
+    : ["python3", "-I", join(here, "pty-bridge.py"), process.execPath, join(here, script)];
+
+const t0 = Date.now();
+const chunks: Buffer[] = [];
+const marks: string[] = [];
+const proc = Bun.spawn(argv, {
+  cwd: here,
+  env: { ...process.env, TERM: "xterm-256color" },
+  stdin: "pipe",
+  stdout: "pipe",
+  stderr: "pipe",
+});
+(async () => {
+  for await (const c of proc.stdout) {
+    chunks.push(Buffer.from(c));
+  }
+})();
+const all = (): Buffer => Buffer.concat(chunks);
+const text = (): string => all().toString("latin1");
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function until(pred: () => boolean, ms: number, what: string): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (pred()) {
+      marks.push(`+${Date.now() - t0}ms seen ${what}`);
+      return true;
+    }
+    await sleep(50);
+  }
+  marks.push(`+${Date.now() - t0}ms TIMEOUT ${what}`);
+  return false;
+}
+const send = (name: string, s: string): void => {
+  marks.push(`+${Date.now() - t0}ms send ${name} ${Buffer.from(s, "utf8").toString("hex")}`);
+  proc.stdin.write(Buffer.from(s, "utf8"));
+  proc.stdin.flush();
+};
+const results: string[] = [];
+const verdict = (ok: boolean, prop: string, detail = ""): void => {
+  results.push(`${ok ? "PASS" : "FAIL"} ${prop}${detail ? ` — ${detail}` : ""}`);
+};
+const hasBytes = (s: string): boolean => text().includes(s);
+
+if (layer === "A") {
+  const SENDS: [string, string][] = [
+    ["letter", "a"], ["utf8", "è你🐙"], ["up", "\x1b[A"], ["ctrl-left", "\x1b[1;5D"],
+    ["alt-left", "\x1b[1;3D"], ["alt-b", "\x1bb"], ["backspace-7f", "\x7f"],
+    ["ctrl-h-08", "\x08"], ["alt-backspace", "\x1b\x7f"], ["enter", "\r"],
+    ["alt-enter", "\x1b\r"], ["esc", "\x1b"], ["ctrl-c", "\x03"], ["tab", "\t"],
+    ["paste", "\x1b[200~hi\x1b[201~"], ["wheel-up", "\x1b[<64;10;5M"],
+    ["click", "\x1b[<0;10;5M\x1b[<0;10;5m"],
+  ];
+  const ready = await until(() => /READY [^\r\n]*\r/.test(text()), 30_000, "READY");
+  verdict(ready, "A0 stdin-hex started", (text().match(/READY[^\r\n]*/) ?? [""])[0]);
+  verdict(hasBytes("\x1b]11;?\x1b\\"), "A1 OSC 11 query reaches the outer terminal", "FAIL = ConPTY swallowed it");
+  await sleep(800); // anything ConPTY itself answers to the query (DA1) lands now
+  const rxBefore = [...text().matchAll(/RX \+\d+ms ([0-9a-f]+)/g)].map((m) => m[1]);
+  verdict(true, "A2 replies before any input", JSON.stringify(rxBefore));
+  for (const [name, s] of SENDS) {
+    const n = [...text().matchAll(/RX \+/g)].length;
+    send(name, s);
+    await until(() => [...text().matchAll(/RX \+/g)].length > n, 1_500, `RX for ${name}`);
+    await sleep(250);
+    const rx = [...text().matchAll(/RX \+\d+ms ([0-9a-f]+)/g)].slice(n).map((m) => m[1]).join("");
+    const want = Buffer.from(s, "utf8").toString("hex");
+    verdict(rx === want, `A3 ${name}`, `sent ${want} got ${rx || "(nothing)"}`);
+  }
+  send("end", "QQ");
+  await until(() => hasBytes("END "), 5_000, "END");
+} else {
+  const ENTER = "\x1b[?1049h\x1b[H\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?2004h";
+  const LEAVE = "\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?1049l";
+  const QUERY = "\x1b]11;?\x1b\\\x1b[c";
+  const entered = await until(() => hasBytes(ENTER), 60_000, "ENTER_FULLSCREEN");
+  verdict(entered, "B1 alt-screen + SGR mouse + paste enabled (ENTER_FULLSCREEN bytes)");
+  const qAt = text().indexOf(QUERY);
+  verdict(qAt >= 0, "B2 background query emitted before the alt-screen", `at byte ${qAt}`);
+  await until(() => /mock-model/.test(text().slice(text().indexOf(ENTER))), 20_000, "first frame");
+  await sleep(1_500);
+  const PROMPT = "SHOWCASE hello 你好🐙 è";
+  send("prompt", PROMPT);
+  const typed = await until(() => text().includes(Buffer.from(PROMPT, "utf8").toString("latin1")), 5_000, "typed echo");
+  verdict(typed, "B3 typed UTF-8 (CJK + emoji) echoed in the frame");
+  send("enter", "\r");
+  const replied = await until(() => text().includes("detaches"), 20_000, "reply");
+  await sleep(500);
+  const n0 = text().split("detaches").length;
+  send("prompt2", "SHOWCASE again");
+  await sleep(200);
+  send("enter2", "\r");
+  await until(() => text().split("detaches").length > n0, 20_000, "reply2");
+  verdict(replied, "B4 Enter submits; the mock reply renders");
+  await sleep(800);
+  const before = all().length;
+  send("wheel-up x3", "\x1b[<64;10;5M\x1b[<64;10;5M\x1b[<64;10;5M");
+  await sleep(1_200);
+  verdict(all().length > before, "B5 SGR wheel reaches the app (a redraw follows)", `${all().length - before} bytes`);
+  send("quit", "/quit");
+  await sleep(600);
+  send("enter-quit", "\r");
+  await until(() => hasBytes("HARNESS_EXIT"), 15_000, "exit");
+  verdict(hasBytes(LEAVE), "B6 LEAVE_FULLSCREEN on /quit");
+  const exit = (text().match(/HARNESS_EXIT[^\r\n]*/) ?? [""])[0];
+  verdict(exit.includes("code=0"), "B7 clean exit", exit);
+  const want = Buffer.from(JSON.stringify(PROMPT).slice(1, -1), "utf8").toString("latin1");
+  verdict(exit.includes(want), "B8 the model got the exact prompt (bytes round-tripped)");
+}
+await sleep(300);
+proc.kill();
+writeFileSync(join(here, `capture-${layer}-${target}.bin`), all());
+writeFileSync(join(here, `marks-${layer}-${target}.txt`), `${marks.join("\n")}\n`);
+console.log(`${layer}/${target}: ${all().length} bytes captured`);
+console.log(results.join("\n"));
+process.exit(0);
+```
+
+`strip.ts` (reading a capture): `bun strip.ts capture-B-win.bin 1500` prints the
+last 1500 chars with escape sequences removed.
