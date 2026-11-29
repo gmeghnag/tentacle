@@ -366,3 +366,27 @@ evidence.
   permission. Stop the review loop. The owner should either run the e2e steps
   under Tests and paste the tables, or explicitly accept merging with the
   simulator check deferred.
+
+### Round 4
+
+*— claude-opus-5-5, 2026-11-29*
+
+**Verdict: PASS.** Finding 1 (HIGH) is closed by the orchestrator's simulator
+runs, checked against the logs in
+`.tentacle/tmp/orchestration/runs/`.
+
+- **Red.** `06-session-open` FAILS on efe5e74e (`triage-06-head.log:89`,
+  `GATE FAIL`) and on 0cbdf334 (`triage-06.log:17`, `FAIL 60`). It PASSES on
+  0aa4d86e (`triage-06.log:15`) and in `triage-06-probe.log:120` and
+  `triage-06-pre-local.log:121`.
+- **Green.** The full parallel gate at HEAD 47dbf885
+  (`regression-e2e-full.log:696`): GATE PASS, 70 passed, 0 failed, 1
+  known-bug, 7 quarantined, of 78. Every flow this branch changes passes: 06,
+  18, 20, 22-relay-only, 24, 37, and 49 (which declines the prompt). Every
+  other flow that pairs through `_pair` also passes.
+- **No new exclusions.** The known-bug is `90-perf-stream`. The 7 quarantined
+  are `19-lock-unlock-button`, `push-placeholder` and `22-notify-*`, each with
+  its pre-existing reason. The branch changes only flow YAML, the new test and
+  this doc. It does not touch `run.ts` or any quarantine or known-bug list, so
+  it cannot add an exclusion.
+- Finding 2 was fixed in Round 2. No open HIGH or MEDIUM.
