@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { LinkStatus } from "@tentacle/client";
-import { createLinkStatusWatcher } from "../src/link-status-watcher.ts";
+import { createLinkStatusWatcher, followLinkUp } from "../src/link-status-watcher.ts";
 
 const UP: LinkStatus = { state: "up" };
 const DOWN: LinkStatus = { state: "reconnecting", attempt: 1, nextAtMs: 0 };
@@ -35,6 +35,22 @@ function fakeClient(name: string) {
     },
   };
 }
+
+describe("followLinkUp", () => {
+  test("every later `up` fires `link-up`; no other state fires (mutation: drop it → red)", () => {
+    const reasons: string[] = [];
+    const a = fakeClient("a");
+    followLinkUp(a, (reason) => reasons.push(reason));
+    expect(reasons).toEqual(["link-open"]);
+    a.emit(DOWN);
+    a.emit({ state: "stopped", reason: "closed" });
+    expect(reasons).toEqual(["link-open"]);
+    a.emit(UP);
+    a.emit(DOWN);
+    a.emit(UP);
+    expect(reasons).toEqual(["link-open", "link-up", "link-up"]);
+  });
+});
 
 describe("createLinkStatusWatcher", () => {
   test("a status change on the watched link reaches the listener", () => {

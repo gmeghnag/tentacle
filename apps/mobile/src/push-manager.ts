@@ -8,10 +8,11 @@
  * `App.tsx` imports React Native and no test can load it).
  *
  * How a computer registers, end to end:
- *  - its link coming UP (`onStatus("up")`) is the trigger: a phone only
- *    registers with a computer it is actually talking to, over the same
- *    authenticated Noise channel as everything else (AGENTS §7, one session
- *    path);
+ *  - its link coming UP is the trigger (`followLinkUp`: the freshly opened link
+ *    and every later `up`), and with it the one automatic permission ask
+ *    (`askOnce`): a phone only registers with a computer it is actually talking
+ *    to, over the same authenticated Noise channel as everything else (AGENTS §7,
+ *    one session path);
  *  - the registrar decides from `(token, env, pushKey)` + the store's stored
  *    fingerprint, so a reconnect storm, a remount or a daemon restart sends
  *    NOTHING, while a rotated token or a regenerated key sends one;
@@ -21,6 +22,7 @@
 import type { PushRegisterStatus } from "@tentacle/protocol";
 import type { StoredComputer } from "./computer-store.ts";
 import {
+  PUSH_ASK_ROW_TEXT,
   type PushFacts,
   type PushMemory,
   type PushPermission,
@@ -33,6 +35,13 @@ import {
   shouldAskNotificationPermission,
 } from "./push-registration.ts";
 import type { PushToggleStore } from "./push-toggle-store.ts";
+import {
+  type PushLog,
+  type PushTimer,
+  type PushTraceDeps,
+  tracedPushPlatform,
+  tracedPushSink,
+} from "./push-trace.ts";
 
 /** The store calls the memory needs (`KEYCHAIN_STORE` and its `setPush`). */
 export interface PushMemoryStore {
@@ -60,9 +69,16 @@ export interface PushClient {
 export interface PushPlatform {
   readonly permission: () => Promise<PushPermission>;
   readonly request: () => Promise<PushPermission>;
+  /** Whether THIS INSTALL already ran its automatic ask (not the OS status). */
   readonly asked: () => Promise<boolean>;
+  readonly markAsked: () => Promise<void>;
+  /** The explainer before the OS sheet; `true` = Continue. */
+  readonly explain: () => Promise<boolean>;
   readonly facts: () => Promise<PushFacts | undefined>;
 }
+
+/** Why a sync ran, for the log. */
+export type PushSyncReason = "link-open" | "link-up" | "toggle";
 
 /** `PushMemory` over the Keychain, keyed by ONE computer id. */
 export function keychainPushMemory(store: PushMemoryStore, computerId: string): PushMemory {
@@ -118,6 +134,11 @@ export function notificationsView(
   computerName: string,
   permission: PushPermission,
 ): NotificationsView {
+  // iOS has no entry for an app that never asked: the row offers the ask. A
+  // failed step keeps its own copy, so a hung read is never dressed up as this.
+  if (permission === "undetermined" && state.phase !== "failed") {
+    return { enabled: false, detail: PUSH_ASK_ROW_TEXT, switchable: true };
+  }
   const blocked =
     state.phase === "daemon-too-old" || permission === "denied" || permission === "unavailable";
   const detail =
@@ -137,7 +158,13 @@ export function notificationsView(
  */
 export interface PushManager {
   /** Called whenever a computer's link is UP. Idempotent: the registrar decides. */
-  sync(computerId: string, link: () => PushClient | undefined): Promise<void>;
+  sync(
+    computerId: string,
+    link: () => PushClient | undefined,
+    reason?: PushSyncReason,
+  ): Promise<void>;
+  /** The OS permission through the logged, bounded seam (rejects if it never settles). */
+  permission(): Promise<PushPermission>;
   /** The Settings toggle for one computer. */
   setEnabled(
     computerId: string,
@@ -171,7 +198,7 @@ export interface PushManager {
   ): NotificationsView;
   /** The state, for a test and for a re-render. */
   stateOf(computerId: string): PushState | undefined;
-  /** The permission prompt, on the FIRST successful pairing (decision 10). */
+  /** A pairing succeeded: the same once-per-install ask as a link-up (decision 10). */
   paired(computerId: string, hasComputer: boolean): Promise<void>;
   /** Forget a computer's registrar (Remove / a re-pair). */
   forget(computerId: string): void;
@@ -192,6 +219,10 @@ export interface PushManagerDeps {
    */
   readonly toggle: PushToggleStore;
   readonly now?: () => number;
+  /** Where every push step is recorded (the app log); omitted = nowhere. */
+  readonly log?: PushLog;
+  /** The bound on native calls (tests inject one; omitted = `setTimeout`). */
+  readonly timer?: PushTimer;
   /** Re-render hook: called with the computer whose state changed. */
   readonly onChange?: (computerId: string, state: PushState) => void;
 }
@@ -199,6 +230,9 @@ export interface PushManagerDeps {
 export function createPushManager(deps: PushManagerDeps): PushManager {
   const registrars = new Map<string, PushRegistrar>();
   const now = deps.now ?? Date.now;
+  // Step durations read the real clock: `now` stamps the stored records.
+  const trace: PushTraceDeps = { log: deps.log, timer: deps.timer };
+  const platform = tracedPushPlatform(deps.platform, trace);
   /**
    * The phone-wide decision, as last read from (or written to) the Keychain. It
    * is the row's `enabled` for every computer, including one whose link has never
@@ -247,8 +281,8 @@ export function createPushManager(deps: PushManagerDeps): PushManager {
     const created = createPushRegistrar({
       computerId,
       memory: keychainPushMemory(deps.store, computerId),
-      permission: () => deps.platform.permission(),
-      facts: () => deps.platform.facts(),
+      permission: () => platform.permission(),
+      facts: () => platform.facts(),
       now,
       onChange: (state) => deps.onChange?.(computerId, state),
       initial: initialState(),
@@ -279,18 +313,90 @@ export function createPushManager(deps: PushManagerDeps): PushManager {
    */
   const toggleSink = (link: () => PushClient | undefined): PushSink | undefined => {
     const client = link();
-    return client === undefined ? undefined : linkPushSink(() => client);
+    if (client === undefined) {
+      return undefined;
+    }
+    const sink = linkPushSink(() => client);
+    return tracedPushSink(sink, trace);
   };
+
+  /** The one permission ask in flight, for the whole manager. */
+  let asking: Promise<void> | undefined;
+  /** An ask ran this launch: holds even when the flag's write failed. */
+  let askedThisSession = false;
+
+  /** Run `work` as THE ask in flight, after any other one has finished. */
+  const exclusiveAsk = async (work: () => Promise<void>): Promise<void> => {
+    while (asking !== undefined) {
+      await asking;
+    }
+    // A failed step is already logged; the registrar reports the row's state.
+    const run = work()
+      .catch(() => {})
+      .finally(() => {
+        asking = undefined;
+      });
+    asking = run;
+    return run;
+  };
+
+  const markAsked = async (): Promise<void> => {
+    askedThisSession = true;
+    await platform.markAsked().catch(() => {});
+  };
+
+  /**
+   * The automatic ask: at most once per install, and ONE for every caller that
+   * arrives while it runs. The flag is written BEFORE the explainer shows, so a
+   * kill mid-ask never nags again (Settings still offers the ask).
+   */
+  const askOnce = (computerId: string, hasComputer: boolean): Promise<void> =>
+    asking ??
+    exclusiveAsk(async () => {
+      if (askedThisSession) {
+        return;
+      }
+      const permission = await platform.permission();
+      const askedThisInstall = await platform.asked().catch(() => true);
+      if (
+        !shouldAskNotificationPermission({ hasComputer, enabled, permission, askedThisInstall })
+      ) {
+        return;
+      }
+      await markAsked();
+      if (await platform.explain()) {
+        await platform.request();
+      }
+      deps.onChange?.(computerId, registrarOf(computerId).state());
+    });
+
+  /**
+   * The Settings flip ON while iOS was never asked: the tap and the row's text
+   * are the explanation, so it requests directly.
+   */
+  const askFromSettings = (): Promise<void> =>
+    exclusiveAsk(async () => {
+      if ((await platform.permission()) !== "undetermined") {
+        return;
+      }
+      await markAsked();
+      await platform.request();
+    });
 
   return {
     ready,
 
-    async sync(computerId, link) {
+    permission: () => platform.permission(),
+
+    async sync(computerId, link, reason = "link-up") {
+      deps.log?.("info", { step: "sync", reason });
       await ready();
-      await registrarOf(computerId).sync(linkPushSink(link));
+      await askOnce(computerId, true);
+      await registrarOf(computerId).sync(tracedPushSink(linkPushSink(link), trace));
     },
 
     async setEnabled(computerId, next, link) {
+      deps.log?.("info", { step: "sync", reason: "toggle" });
       await ready();
       await registrarOf(computerId).setEnabled(next, toggleSink(link));
       await rememberEnabled(next);
@@ -306,7 +412,11 @@ export function createPushManager(deps: PushManagerDeps): PushManager {
     },
 
     async setEnabledForAll(computers, next, linkOf) {
+      deps.log?.("info", { step: "sync", reason: "toggle" });
       await ready();
+      if (next && computers.length > 0) {
+        await askFromSettings();
+      }
       for (const computer of computers) {
         await registrarOf(computer.id).setEnabled(next, toggleSink(linkOf(computer.id)));
       }
@@ -319,8 +429,10 @@ export function createPushManager(deps: PushManagerDeps): PushManager {
       if (computers.length === 0) {
         // Nothing to register WITH: the switch is shown (it explains why) and is
         // not operable — a tap would have no computer to reach.
+        // No reason to ask yet either, so no ask is offered.
+        const shownPermission = permission === "undetermined" ? "granted" : permission;
         return {
-          ...notificationsView(initialState(), "this computer", permission),
+          ...notificationsView(initialState(), "this computer", shownPermission),
           switchable: false,
         };
       }
@@ -359,7 +471,8 @@ export function createPushManager(deps: PushManagerDeps): PushManager {
       // computers that DO deliver (review round 1, H4). The phone-wide switch can
       // always be flipped; only the OS's own refusal stops it.
       const switchable = !(permission === "denied" || permission === "unavailable");
-      return { ...view, enabled, switchable };
+      // The ask's row is already the phone's: off (nothing can arrive), operable.
+      return view.detail === PUSH_ASK_ROW_TEXT ? view : { ...view, enabled, switchable };
     },
 
     stateOf(computerId) {
@@ -367,16 +480,8 @@ export function createPushManager(deps: PushManagerDeps): PushManager {
     },
 
     async paired(computerId, hasComputer) {
-      // The pure decision (decision 10): once, after the FIRST successful
-      // pairing, and only while the OS still says `undetermined`.
-      const [permission, asked] = await Promise.all([
-        deps.platform.permission(),
-        deps.platform.asked(),
-      ]);
-      if (!shouldAskNotificationPermission({ pairedNow: true, hasComputer, permission, asked })) {
-        return;
-      }
-      await deps.platform.request();
+      await ready();
+      await askOnce(computerId, hasComputer);
       // The registrar reads the permission again on the next sync, so a grant
       // registers at once on the next connect (and a denial shows its copy).
       deps.onChange?.(computerId, registrarOf(computerId).state());

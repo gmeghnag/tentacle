@@ -1914,6 +1914,9 @@ export const FLOWS: readonly string[] = [
   // Fix round 1 (finding 1): a granted Scan tap's preview can be CLOSED, and it
   // never outlives the intake.
   "20-camera-close",
+  // docs/fix/mobile-push-permission-never-asked.md: the one flow with
+  // notifications `unset` — the explainer, then the row's ask.
+  "49-push-ask-undetermined",
   // 12c's session screens.
   "06-session-open",
   "07-prompt",

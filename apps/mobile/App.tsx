@@ -128,7 +128,7 @@ import { foregroundAction } from "./src/foreground-gate.ts";
 import { playHaptic } from "./src/haptics.ts";
 import { createLinkDiagnoser } from "./src/link-diagnosis.ts";
 import { createLinkRegistry } from "./src/link-registry.ts";
-import { createLinkStatusWatcher } from "./src/link-status-watcher.ts";
+import { createLinkStatusWatcher, followLinkUp } from "./src/link-status-watcher.ts";
 import { tapLink } from "./src/links.ts";
 import { authenticate, biometry, capability } from "./src/lock-auth.ts";
 import { LOCK_SETTING_STORE } from "./src/lock-settings-expo.ts";
@@ -174,10 +174,18 @@ import {
   wasBackgrounded,
 } from "./src/project-rows.ts";
 import { rewritePushDirectory } from "./src/push-directory-expo.ts";
-import { readAsked, readPermission, readPushFacts, requestPermission } from "./src/push-expo.ts";
+import {
+  explainPushAsk,
+  markAskedThisInstall,
+  readAskedThisInstall,
+  readPermission,
+  readPushFacts,
+  requestPermission,
+} from "./src/push-expo.ts";
 import { createPushManager } from "./src/push-manager.ts";
 import type { PushPermission } from "./src/push-registration.ts";
 import { createPushToggleStore } from "./src/push-toggle-store.ts";
+import type { PushLog } from "./src/push-trace.ts";
 import { queueTrace } from "./src/queue-trace.ts";
 import {
   type ArtifactGalleryRoute,
@@ -328,14 +336,23 @@ const PUSH = createPushManager({
   platform: {
     permission: readPermission,
     request: requestPermission,
-    asked: readAsked,
-    facts: readPushFacts,
+    asked: readAskedThisInstall,
+    markAsked: markAskedThisInstall,
+    explain: explainPushAsk,
+    facts: () => readPushFacts(logPush),
   },
+  // Every step, so «Export logs» shows where the push path stops.
+  log: (level, fields) => logPush(level, fields),
   // A registrar's state moved (a registration landed, a refusal, "daemon too
   // old"): the Settings row re-renders. `App` installs this on mount, so the
   // manager itself stays React-free and testable.
   onChange: () => pushChanged?.(),
 });
+
+/** A push step into the app log (a function, so `APP_LOG` below is read at call time). */
+function logPush(...[level, fields]: Parameters<PushLog>): void {
+  APP_LOG.log(level, "push", fields);
+}
 
 /** The app's re-render hook for the push row (installed by `App`, tests pass none). */
 let pushChanged: (() => void) | undefined;
@@ -791,6 +808,14 @@ const LINKS = createLinkRegistry<ComputerLink>({
     }
     LIVE_LINKS.add(link);
     CLIENTS.set(id, link.client);
+    // P9: a link coming UP is the ONE moment a phone registers for push
+    // (docs/feat/mobile-push.md Design 7), and the moment it first has a reason
+    // to ask for the permission. Here, at the registry, so EVERY paired
+    // computer's link counts, whatever screen dialled it, the first connection
+    // included. The registrar's fingerprint keeps a reconnect storm silent.
+    followLinkUp(link, (reason) => {
+      void PUSH.sync(id, () => CLIENTS.get(id), reason);
+    });
     void foldDiscovery(id, link);
     return link;
   },
@@ -1555,16 +1580,9 @@ function SessionsRoute({
     () =>
       createLinkStatusWatcher<ComputerLink>((up) => {
         controllerRef.current?.link(up);
-        // P9: a link coming UP is the ONE moment a phone registers for push
-        // (docs/feat/mobile-push.md Design 7) — over the same authenticated
-        // channel as everything else. The registrar decides from `(token, env,
-        // pushKey)` + the stored fingerprint, so a reconnect storm or a daemon
-        // restart sends nothing at all.
-        if (up) {
-          void PUSH.sync(computerId, () => CLIENTS.get(computerId));
-        }
       }),
-    [computerId],
+    // A switch of computer rebuilds the controller, whose cleanup `stop()`s this.
+    [],
   );
   // The controller is created once per computer; the watcher reaches the current
   // one through the ref, so it is never re-created (a re-created watcher would
@@ -2996,8 +3014,8 @@ function AppShell({ theme }: { readonly theme: AppTheme }): JSX.Element {
    * shown (a person may have changed it in iOS's own Settings and come back),
    * and `pushEpoch` forces the row to re-render when a registrar's state moves.
    */
-  // `undetermined` until the first read lands: the row then says "Not checked
-  // yet", which is the truth, rather than showing a spinner over a toggle.
+  // `undetermined` until the first read lands; the row waits for that read
+  // (`pushReady`), so a granted person never sees a frame offering the ask.
   const [pushPermission, setPushPermission] = useState<PushPermission>("undetermined");
   const [pushEpoch, setPushEpoch] = useState(0);
   /**
@@ -3015,9 +3033,8 @@ function AppShell({ theme }: { readonly theme: AppTheme }): JSX.Element {
   // values again — a registrar's state is not React state.
   const refreshPush = useCallback(() => {
     setPushEpoch((epoch) => epoch + 1);
-    void readPermission().then((permission) => {
-      setPushPermission(permission);
-    });
+    // A read that never settles rejects (and is logged): the row keeps what it had.
+    void PUSH.permission().then(setPushPermission, () => {});
   }, []);
   useEffect(() => {
     refreshPush();
@@ -3025,9 +3042,9 @@ function AppShell({ theme }: { readonly theme: AppTheme }): JSX.Element {
   // The stored switch, once: `PUSH.ready()` is the same read every manager method
   // awaits, so this cannot race a registration. After it lands the row renders.
   useEffect(() => {
-    void PUSH.ready().then(() => {
-      setPushReady(true);
-    });
+    void Promise.all([PUSH.ready(), PUSH.permission().then(setPushPermission)])
+      .catch(() => {})
+      .then(() => setPushReady(true));
   }, []);
   // The manager's own signal (a registration landed, a refusal, "daemon too
   // old"): one re-render of the Settings row, and nothing else. Installed here
@@ -3590,10 +3607,11 @@ function AppShell({ theme }: { readonly theme: AppTheme }): JSX.Element {
                     PUSH.forget(superseded);
                     void forgetComputer(MEMORY, superseded);
                   }
-                  // The FIRST successful pairing's one extra step (P9, decision
-                  // 10): the notification prompt, with its explainer, once. It is
-                  // fired here rather than in `runPairing` so it cannot delay the
-                  // screen, and it is not awaited: the OS sheet is the person's.
+                  // The notification ask (P9, decision 10), once per install:
+                  // the push manager's `askOnce` (explainer, then the OS sheet),
+                  // which a link coming up reaches too. Fired here rather than in
+                  // `runPairing` so it cannot delay the screen, and not awaited:
+                  // the sheet is the person's.
                   void PUSH.paired(computerId, true);
                   // A re-pair keeps the id (Q7) and replaces the device key, so
                   // the live link (sealed over the OLD key, likely `stopped` and

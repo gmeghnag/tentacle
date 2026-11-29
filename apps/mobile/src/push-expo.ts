@@ -1,6 +1,7 @@
 import type { PushEnvironment } from "@tentacle/protocol";
 import { getIosPushNotificationServiceEnvironmentAsync } from "expo-application";
 import { getRandomBytes } from "expo-crypto";
+import { File, Paths } from "expo-file-system";
 /**
  * `expo-notifications` behind the app's push seams (docs/feat/mobile-push.md
  * slice P9, Design 7; decision 19). The ONE native import of the push path, kept
@@ -26,9 +27,18 @@ import { getRandomBytes } from "expo-crypto";
  *    NOTHING: a guessed environment is the bug itself.
  */
 import * as Notifications from "expo-notifications";
+import { Alert } from "react-native";
 import { pushEnvironmentOfAps } from "./push-env.ts";
 import { ensurePushKeypair } from "./push-key.ts";
-import type { PushFacts, PushPermission } from "./push-registration.ts";
+import {
+  PUSH_ASK_BODY,
+  PUSH_ASK_CONTINUE,
+  PUSH_ASK_LATER,
+  PUSH_ASK_TITLE,
+  type PushFacts,
+  type PushPermission,
+} from "./push-registration.ts";
+import { PUSH_CALL_TIMEOUT_MS, type PushLog, PushTimeoutError, pushStep } from "./push-trace.ts";
 import { KEYCHAIN_ACCESSIBLE, pushKeychain } from "./secure-kv.ts";
 
 /** `expo-secure-store`'s `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY` (the class every write carries). */
@@ -39,10 +49,18 @@ export const PUSH_KEYCHAIN_ACCESSIBLE = KEYCHAIN_ACCESSIBLE;
  * cannot be read at all (no native half: a simulator build of a non-Xcode
  * workflow), which the caller reports as "no facts" rather than guessing.
  */
-async function signedPushEnvironment(): Promise<PushEnvironment | undefined> {
+async function signedPushEnvironment(log?: PushLog): Promise<PushEnvironment | undefined> {
   try {
-    return pushEnvironmentOfAps(await getIosPushNotificationServiceEnvironmentAsync());
-  } catch {
+    return await pushStep(
+      "env",
+      async () => pushEnvironmentOfAps(await getIosPushNotificationServiceEnvironmentAsync()),
+      { log },
+      { timeoutMs: PUSH_CALL_TIMEOUT_MS, describe: (env) => ({ value: env ?? "none" }) },
+    );
+  } catch (error) {
+    if (error instanceof PushTimeoutError) {
+      throw error;
+    }
     return undefined;
   }
 }
@@ -87,16 +105,39 @@ export async function requestPermission(): Promise<PushPermission> {
 }
 
 /**
- * Whether the OS has already asked (so the prompt is not re-shown): iOS keeps
- * `undetermined` until its one prompt has been answered.
+ * "This install already ran its automatic ask": a file in the DOCUMENT
+ * directory, which iOS keeps across an upgrade and deletes on uninstall. Never
+ * the Keychain (it survives a reinstall) and never the cache (iOS purges it).
+ * Only its existence is read.
  */
-export async function readAsked(): Promise<boolean> {
+export const PUSH_ASKED_FILE = "tentacle-push-asked";
+
+export async function readAskedThisInstall(): Promise<boolean> {
   try {
-    const permissions = await Notifications.getPermissionsAsync();
-    return permissions.status !== "undetermined";
+    return new File(Paths.document, PUSH_ASKED_FILE).exists;
   } catch {
-    return false;
+    // Unreadable counts as asked: no nagging, and Settings still offers the ask.
+    return true;
   }
+}
+
+export async function markAskedThisInstall(): Promise<void> {
+  new File(Paths.document, PUSH_ASKED_FILE).write("v1");
+}
+
+/** The explainer before the OS sheet; `true` = Continue. */
+export function explainPushAsk(): Promise<boolean> {
+  return new Promise((resolve) => {
+    Alert.alert(
+      PUSH_ASK_TITLE,
+      PUSH_ASK_BODY,
+      [
+        { text: PUSH_ASK_LATER, style: "cancel", onPress: () => resolve(false) },
+        { text: PUSH_ASK_CONTINUE, onPress: () => resolve(true) },
+      ],
+      { cancelable: false },
+    );
+  });
 }
 
 /**
@@ -107,7 +148,7 @@ export async function readAsked(): Promise<boolean> {
  * The token is RE-READ on every call on purpose: iOS rotates it (F11), and the
  * registration fingerprint is what turns a rotation into a re-register.
  */
-export async function readPushFacts(): Promise<PushFacts | undefined> {
+export async function readPushFacts(log?: PushLog): Promise<PushFacts | undefined> {
   const keypair = await ensurePushKeypair({
     store: pushKeychain,
     random: (length) => getRandomBytes(length),
@@ -115,17 +156,27 @@ export async function readPushFacts(): Promise<PushFacts | undefined> {
   });
   // BEFORE the token: an environment this build cannot state is a registration
   // that could only ever be refused, so nothing is sent (and no token read).
-  const env = await signedPushEnvironment();
+  const env = await signedPushEnvironment(log);
   if (env === undefined) {
     return undefined;
   }
   let token: string;
   try {
-    const devicePushToken = await Notifications.getDevicePushTokenAsync();
+    const devicePushToken = await pushStep(
+      "token",
+      () => Notifications.getDevicePushTokenAsync(),
+      { log },
+      // Yes or no, never the token itself.
+      { timeoutMs: PUSH_CALL_TIMEOUT_MS, describe: () => ({ token: true }) },
+    );
     // `data` is the raw token: iOS's own `NotificationsAppDelegateSubscriber`
     // hex-encodes the bytes before handing them over (P0(d)).
     token = String(devicePushToken.data).toLowerCase();
-  } catch {
+  } catch (error) {
+    // A call that never settled is a FAILURE the row shows, not "no token".
+    if (error instanceof PushTimeoutError) {
+      throw error;
+    }
     return undefined;
   }
   if (!/^[0-9a-f]{64,200}$/.test(token)) {

@@ -52,6 +52,34 @@ describe("the OS permission maps to this app's vocabulary", () => {
   });
 });
 
+describe("the asked flag lives where a reinstall clears it (never the Keychain)", () => {
+  /** The flag's pair: from its constant to the explainer. */
+  const flag = SOURCE.slice(
+    SOURCE.indexOf("export const PUSH_ASKED_FILE"),
+    SOURCE.indexOf("export function explainPushAsk"),
+  );
+
+  test("a file in the document directory (mutation: point it at `pushKeychain` → red)", () => {
+    expect(flag).toContain("new File(Paths.document, PUSH_ASKED_FILE).exists");
+    expect(flag).toContain('new File(Paths.document, PUSH_ASKED_FILE).write("v1")');
+    expect(flag).not.toContain("pushKeychain");
+    expect(flag).not.toContain("SecureStore");
+    expect(flag).not.toContain("Paths.cache");
+  });
+
+  test("no `asked` is derived from the OS status", () => {
+    expect(SOURCE).not.toContain("function readAsked(");
+    expect(flag).not.toContain("getPermissionsAsync");
+  });
+
+  test("the env and token calls are bounded and logged, and a timeout is not swallowed", () => {
+    expect(SOURCE).toContain('"env",');
+    expect(SOURCE).toContain('"token",');
+    expect(SOURCE.split("timeoutMs: PUSH_CALL_TIMEOUT_MS").length).toBe(3);
+    expect(SOURCE.split("error instanceof PushTimeoutError").length).toBe(3);
+  });
+});
+
 describe("decision 19: the RAW APNs token, never Expo's push service", () => {
   test("the adapter calls getDevicePushTokenAsync and never getExpoPushTokenAsync", () => {
     // The CALL, not the word: the module's own comment names the forbidden one to

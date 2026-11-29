@@ -435,31 +435,25 @@ describe("the Settings toggle", () => {
   });
 });
 
-describe("the permission prompt is asked once, after the first pairing (decision 10)", () => {
-  test("asked only on the pairing that succeeds with a computer stored and nothing asked yet", () => {
-    expect(
-      shouldAskNotificationPermission({
-        pairedNow: true,
-        hasComputer: true,
-        permission: "undetermined",
-        asked: false,
-      }),
-    ).toBe(true);
+describe("the permission prompt is asked once per install, with a reason (decision 10)", () => {
+  const due = {
+    hasComputer: true,
+    enabled: true,
+    permission: "undetermined" as const,
+    askedThisInstall: false,
+  };
+
+  test("R1: due with NO pairing in this session (the pairings were already stored)", () => {
+    expect(shouldAskNotificationPermission(due)).toBe(true);
   });
 
-  test("never without a successful pairing, and never twice (mutation: drop `asked` → red)", () => {
-    const base = {
-      pairedNow: true,
-      hasComputer: true,
-      permission: "undetermined" as const,
-      asked: false,
-    };
-    expect(shouldAskNotificationPermission({ ...base, pairedNow: false })).toBe(false);
-    expect(shouldAskNotificationPermission({ ...base, hasComputer: false })).toBe(false);
-    expect(shouldAskNotificationPermission({ ...base, asked: true })).toBe(false);
-    expect(shouldAskNotificationPermission({ ...base, permission: "granted" })).toBe(false);
-    expect(shouldAskNotificationPermission({ ...base, permission: "denied" })).toBe(false);
-    expect(shouldAskNotificationPermission({ ...base, permission: "unavailable" })).toBe(false);
+  test("never without a computer, with the switch off, twice, or once decided (mutation: drop `askedThisInstall` → red)", () => {
+    expect(shouldAskNotificationPermission({ ...due, hasComputer: false })).toBe(false);
+    expect(shouldAskNotificationPermission({ ...due, enabled: false })).toBe(false);
+    expect(shouldAskNotificationPermission({ ...due, askedThisInstall: true })).toBe(false);
+    for (const permission of ["granted", "denied", "unavailable"] as const) {
+      expect(shouldAskNotificationPermission({ ...due, permission })).toBe(false);
+    }
   });
 });
 

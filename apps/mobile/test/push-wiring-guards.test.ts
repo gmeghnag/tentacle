@@ -18,23 +18,39 @@ const secureKv = readFileSync(join(APP, "src", "secure-kv.ts"), "utf8");
 const expo = readFileSync(join(APP, "src", "push-expo.ts"), "utf8");
 
 describe("a computer's link coming UP is what registers for push", () => {
-  test("the link-up handler syncs that computer (mutation: drop the call → red)", () => {
-    const start = app.indexOf("createLinkStatusWatcher<ComputerLink>((");
+  /** The link registry's `open`: the one place EVERY computer's link is born. */
+  const registry = (): string => {
+    const start = app.indexOf("const LINKS = createLinkRegistry<ComputerLink>({");
     expect(start).toBeGreaterThan(-1);
-    const watcher = app.slice(start, start + 900);
-    expect(watcher).toContain("if (up) {");
-    expect(watcher).toContain("PUSH.sync(computerId");
+    return app.slice(start, app.indexOf("  close: (link) => {", start));
+  };
+
+  test("every link the registry opens syncs, the first connection included (mutation: drop the call → red)", () => {
+    const open = registry();
+    expect(open).toContain("followLinkUp(link, (reason) => {");
     // With the CLIENT of the computer whose link just came up: a link dialled for
     // one computer must never register another's.
-    expect(watcher).toContain("CLIENTS.get(computerId)");
+    expect(open).toContain("PUSH.sync(id, () => CLIENTS.get(id), reason)");
+    // …after the client is there to be found.
+    expect(open.indexOf("CLIENTS.set(id, link.client)")).toBeLessThan(
+      open.indexOf("followLinkUp(link"),
+    );
   });
 
-  test("the watcher is rebuilt per computer, so its sync cannot outlive one", () => {
-    // The dependency list is the whole reason a switch between computers cannot
-    // cross their registrations: a memo with `[]` would keep the FIRST id.
-    const start = app.indexOf("createLinkStatusWatcher<ComputerLink>((");
-    const tail = app.slice(start, start + 1200);
-    expect(tail).toContain("[computerId]");
+  test("one trigger only: no screen syncs on its own", () => {
+    expect(app.split("PUSH.sync(").length).toBe(2);
+  });
+});
+
+describe("fix/mobile-push-permission-never-asked: the ask's wiring", () => {
+  test("the platform passes the per-install flag, the explainer and the log (mutation: drop one → red)", () => {
+    const start = app.indexOf("const PUSH = createPushManager({");
+    const push = app.slice(start, app.indexOf("onChange:", start));
+    expect(push).toContain("asked: readAskedThisInstall");
+    expect(push).toContain("markAsked: markAskedThisInstall");
+    expect(push).toContain("explain: explainPushAsk");
+    expect(push).toContain("readPushFacts(logPush)");
+    expect(push).toContain("log: (level, fields) => logPush(level, fields)");
   });
 });
 

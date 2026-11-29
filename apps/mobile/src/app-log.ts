@@ -62,7 +62,12 @@ export type AppLogKind =
    * session screen did meanwhile, and the hub fan's open latencies — numbers
    * and short enums only, built by the pure `perf-trace.ts`.
    */
-  | "ptrace";
+  | "ptrace"
+  /**
+   * The push path, one line per step (docs/fix/mobile-push-permission-never-asked.md):
+   * step names, answers, `ms`, failure classes. Never the token or a key.
+   */
+  | "push";
 
 /** What a field may hold: a number, a boolean, or a short enum/id-shaped string. */
 export type AppLogField = number | boolean | string;
