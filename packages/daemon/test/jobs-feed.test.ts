@@ -273,6 +273,7 @@ describe("job-rows-s1: the launch metadata rides the row, the snapshot and the e
     jobs.fireStart(withMeta("bg-1"));
 
     const row = jobFrames(frames)[0]?.jobs[0];
+    const rowDescription = row?.description ?? "";
     assertBounded(row?.description);
     expect(row?.callId).toBe("call_7");
 
@@ -285,7 +286,7 @@ describe("job-rows-s1: the launch metadata rides the row, the snapshot and the e
     assertBounded(exit?.description);
     expect(exit?.callId).toBe("call_7");
     // Row and exit come from the SAME projection: they cannot drift.
-    expect(exit?.description).toBe(row?.description);
+    expect(exit?.description).toBe(rowDescription);
   });
 
   test("a job started without meta: neither key in the frame, the snapshot or the exit", () => {
