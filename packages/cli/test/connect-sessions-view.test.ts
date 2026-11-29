@@ -56,6 +56,8 @@ describe("sessionsViewFrom", () => {
       running: false,
       attached: 0,
       archived: false,
+      // session-short-id: the row carries the folder, for the ambiguity text.
+      cwd: "/work",
     });
   });
 });

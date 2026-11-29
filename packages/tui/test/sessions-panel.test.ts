@@ -8,13 +8,16 @@ import {
   type SessionsEntry,
   refreshedSessions,
   sessionRows,
+  sessionsArg,
   sessionsAt,
+  sessionsByRef,
   sessionsChoose,
   sessionsDelete,
   sessionsKey,
   sessionsRefreshApplies,
   sessionsRowText,
   sessionsView,
+  switchRefusedNotice,
   switchingRefusal,
 } from "../src/sessions-panel.ts";
 
@@ -33,11 +36,11 @@ const entry = (id: string, o: Partial<SessionsEntry> = {}): SessionsEntry => ({
 });
 
 describe("sessionsRowText", () => {
-  test("title · age · id8 · markers; the current row counts the OTHER devices", () => {
+  test("title · age · id6 · markers; the current row counts the OTHER devices", () => {
     // Mutation: count `attached` on the current row too → "on 2 devices".
     expect(
       sessionsRowText(entry("0123456789ab", { running: true, attached: 2 }), "0123456789ab", NOW),
-    ).toBe("title 0123456789ab  5m ago · 01234567 · current · running · on 1 device");
+    ).toBe("title 0123456789ab  5m ago · 012345 · current · running · on 1 device");
     expect(sessionsRowText(entry("x", { attached: 2 }), "other", NOW)).toBe(
       "title x  5m ago · x · on 2 devices",
     );
@@ -48,8 +51,73 @@ describe("sessionsRowText", () => {
 
   test("daemon strings are display-safe: a bidi override / newline in a title or id never reaches the row", () => {
     expect(sessionsRowText(entry("ab‮cd\nef", { title: "evil‮\ntitle" }), null, NOW)).toBe(
-      "evil title  5m ago · abcd ef",
+      "evil title  5m ago · abcd e",
     );
+  });
+
+  test("a long title gives way at `width`: age · id · marks stay whole (session-short-id)", () => {
+    // Mutation: drop the width cap → the row is longer than 40 and the id is cut by the panel.
+    const row = sessionsRowText(entry("abcdef12-x", { title: "t".repeat(80) }), null, NOW, {
+      width: 40,
+    });
+    expect(row.length).toBeLessThanOrEqual(40);
+    expect(row.endsWith("  5m ago · abcdef")).toBe(true);
+  });
+});
+
+describe("sessionsView short ids (docs/feat/session-short-id.md)", () => {
+  test("6 characters; a pair sharing them lengthens, a third row stays 6 — over ALL rows, not the window", () => {
+    // Mutation: compute the short ids over the window only → the off-screen twin is not seen.
+    const data = {
+      sessions: [
+        entry("abcdef01-0000-4000-8000-000000000001"),
+        entry("123456aa-0000-4000-8000-000000000002"),
+        entry("abcdef02-0000-4000-8000-000000000003"),
+      ],
+      more: false,
+    };
+    const texts = sessionsView(data, SESSIONS_START, null, NOW, 120, 2).rows.map((r) => r.text);
+    expect(texts.some((t) => t.includes("· abcdef01 ·") || t.endsWith("· abcdef01"))).toBe(true);
+    expect(texts.some((t) => t.endsWith("· 123456"))).toBe(true);
+    expect(texts.join("\n")).not.toContain("· abcdef ");
+  });
+});
+
+describe("sessionsByRef / sessionsArg (D7)", () => {
+  const data = {
+    sessions: [
+      entry("abcdef01-0000-4000-8000-000000000001", { cwd: "/w/one" }),
+      entry("abcdef02-0000-4000-8000-000000000002", { cwd: "/w/two" }),
+      entry("12345678-0000-4000-8000-000000000003"),
+    ],
+    more: false,
+  };
+  test("the argument after /sessions; none → the panel", () => {
+    expect(sessionsArg("/sessions")).toBe("");
+    expect(sessionsArg("/sessions  ABCD ")).toBe("ABCD");
+  });
+  test("a unique prefix (any case) names the entry; exact id wins", () => {
+    const one = sessionsByRef(data, "1234");
+    expect(one.kind === "one" && one.entry.id).toBe("12345678-0000-4000-8000-000000000003");
+    const upper = sessionsByRef(data, "ABCDEF02");
+    expect(upper.kind === "one" && upper.entry.id).toBe("abcdef02-0000-4000-8000-000000000002");
+  });
+  test("ambiguous lists both candidates with their folders; short and none say why", () => {
+    const many = sessionsByRef(data, "abcd");
+    expect(many.kind).toBe("notice");
+    const text = many.kind === "notice" ? many.text : "";
+    expect(text).toContain('session "abcd" is ambiguous');
+    expect(text).toContain("abcdef01 · title abcdef01-0000-4000-8000-000000000001 · /w/one");
+    expect(text).toContain("abcdef02 ·");
+    const short = sessionsByRef(data, "abc");
+    expect(short.kind === "notice" && short.text).toContain("at least 4");
+    const none = sessionsByRef(data, "ffff");
+    expect(none.kind === "notice" && none.text).toContain('No session matches "ffff"');
+  });
+  test("the refused-switch hint carries the FULL id, --resume and a target placeholder (D5)", () => {
+    const id = "abcdef01-0000-4000-8000-000000000001";
+    const text = switchRefusedNotice(id);
+    expect(text).toContain(`tentacle connect <url|name> --resume ${id}`);
   });
 });
 

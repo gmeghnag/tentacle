@@ -185,6 +185,59 @@ describe("parseArgs: --resume [uid]", () => {
   });
 });
 
+describe("parseArgs: a session-id prefix is a --resume value (docs/feat/session-short-id.md)", () => {
+  test("a hex prefix of 4+ characters is taken by tui, run, attach and connect", () => {
+    // RED before the change: only a full uuid was taken, so the prefix became
+    // the positional (tui: an error; run: the PROMPT).
+    expect(ok(["--resume", "ab12cd34"], ARGS.tui)).toEqual({
+      flags: { resume: "ab12cd34" },
+      bools: [],
+      positional: [],
+    });
+    expect(ok(["--image", "x", "--resume", "ab12cd34"], ARGS.run)).toEqual({
+      flags: { image: "x", resume: "ab12cd34" },
+      bools: [],
+      positional: [],
+    });
+    expect(ok(["mypod", "--resume", "ab12cd34"], ARGS.attach)).toEqual({
+      flags: { resume: "ab12cd34" },
+      bools: [],
+      positional: ["mypod"],
+    });
+    expect(ok(["ws://h:1", "--resume", "ab12cd34"], ARGS.connect)).toEqual({
+      flags: { resume: "ab12cd34" },
+      bools: [],
+      positional: ["ws://h:1"],
+    });
+  });
+
+  test("fewer than 4 characters, or not hex, is not a ref", () => {
+    expect(error(["--resume", "abc"], ARGS.tui)).toBe('unexpected argument "abc"');
+    // A word that is not a ref is left where it was, exactly as today.
+    expect(error(["--resume", "nope"], ARGS.tui)).toBe('unexpected argument "nope"');
+    // Not taken: it stays a positional (`abc` counts against attach's max of 1).
+    expect(error(["--resume", "abc", "mypod"], ARGS.attach)).toBe('unexpected argument "mypod"');
+  });
+
+  test("D4: with no other positional, a non-full word goes back to the target", () => {
+    // `attach --resume cafe` still means "attach cafe": connect/attach need a target.
+    expect(ok(["--resume", "cafe"], ARGS.attach)).toEqual({
+      flags: {},
+      bools: ["resume"],
+      positional: ["cafe"],
+    });
+    expect(ok(["--resume", "cafe"], ARGS.connect)).toEqual({
+      flags: {},
+      bools: ["resume"],
+      positional: ["cafe"],
+    });
+    // With a target already given the prefix IS the resume value (above);
+    // `--resume=<word>` is explicit and is never given back.
+    expect(ok(["ws://h:1", "--resume=cafe"], ARGS.connect).flags).toEqual({ resume: "cafe" });
+    expect(ok(["mypod", "--resume", UID], ARGS.attach).flags).toEqual({ resume: UID });
+  });
+});
+
 describe("parseArgs: --continue (docs/feat/resume-picker.md)", () => {
   test("a bool on the TUI, run and attach", () => {
     expect(ok(["--continue"], ARGS.tui).bools).toEqual(["continue"]);

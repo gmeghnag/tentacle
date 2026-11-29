@@ -1407,7 +1407,7 @@ describe("cli main: --engine", () => {
       model: "m",
       created: "2026-10-27T10:00:00.000Z",
     };
-    const setup = (holder: string): void => {
+    const setup = (holder: string, owner: Partial<OwnerRecord> = {}): void => {
       const config = join(dir, "config");
       rmSync(keptIndexDir(config), { recursive: true, force: true });
       recordKept(keptIndexDir(config), entry);
@@ -1423,6 +1423,7 @@ describe("cli main: --engine", () => {
         lastActivityAt: 1,
         autoAccept: false,
         created: entry.created,
+        ...owner,
       });
     };
     const live = () => `${process.pid} ${laptopProc(process.pid)?.start}`;
@@ -1602,6 +1603,53 @@ describe("cli main: --engine", () => {
       });
       return { code, text: out.join(""), seen, runtime };
     };
+
+    test("a session-id prefix of the run's own session joins it (docs/feat/session-short-id.md)", async () => {
+      // Mutation: no attach-side expansion → `planAttach` reads the prefix as
+      // another session and goes plain, where `resolveResume` refuses it.
+      setup(`${2 ** 30} 1`);
+      await withEnv(unreachable, async () => {
+        const r = await attached(["attach", "box", "--resume", "44444444"]);
+        expect(r.code).toBe(0);
+        expect(r.seen.sessionId).toBe("44444444-4444-4444-8444-444444444444");
+      });
+      rmSync(keptIndexDir(join(dir, "config")), { recursive: true, force: true });
+    });
+
+    test("a prefix shared with another saved session of the run's folder: exit 1, nothing dialled", async () => {
+      // The run's folder is NOT this command's folder, and its record names a
+      // session whose laptop copy is not there: only the attach-side expansion
+      // (over `owner.cwd`'s store plus the record's id) sees BOTH candidates.
+      // Mutation: ids from the store only → one hit elsewhere, "belongs to".
+      const runFolder = join(dir, "prefix-run-folder");
+      const runId = "ab12cd34-0000-4000-8000-000000000001";
+      const otherId = "ab12cd34-0000-4000-8000-000000000002";
+      setup(`${2 ** 30} 1`, { cwd: runFolder, sessionId: runId });
+      const store = new LogSessionStore(join(dir, "config", "sessions", projectKey(runFolder)));
+      await saveFixture(store, {
+        id: otherId,
+        cwd: runFolder,
+        model: "m",
+        createdAt: 1,
+        updatedAt: 1000,
+        title: "another one",
+        messages: [{ role: "user", content: "hi" }],
+      });
+      await store.drain();
+      try {
+        await withEnv(unreachable, async () => {
+          const r = await attached(["attach", "box", "--resume", "ab12cd34"]);
+          expect(r.code).toBe(1);
+          expect(r.text).toContain('session "ab12cd34" is ambiguous');
+          expect(r.text).toContain(otherId.slice(0, 6));
+          expect(r.text).toContain("(not saved here)");
+          expect(r.text).not.toContain("attaching to");
+          expect(r.seen.sessionId).toBeUndefined();
+        });
+      } finally {
+        rmSync(keptIndexDir(join(dir, "config")), { recursive: true, force: true });
+      }
+    });
 
     test("attach of a name not in `ps`: ONE `[error]` line, no `failed:`, no log path", async () => {
       // Mutation: print `failedLine` for a not-found → `[pod] failed: pod "x" not found … · log:`.

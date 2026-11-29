@@ -1351,8 +1351,12 @@ export class LogSessionStore {
     }
   }
 
-  /** The ids of the folder's `<uid>.jsonl` files (a missing folder: none). */
-  private async ids(): Promise<string[]> {
+  /**
+   * The ids of the folder's `<uid>.jsonl` files (a missing folder: none) —
+   * answered from the file NAMES, so an unreadable file's id is here too
+   * (docs/feat/session-short-id.md: a prefix is matched over ids, then loaded).
+   */
+  async ids(): Promise<string[]> {
     let names: string[];
     try {
       names = await readdir(this.dir);

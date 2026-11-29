@@ -9,6 +9,13 @@
  * `oneLine`, an id is shown as its first 8 characters and used verbatim only
  * as the opaque key.
  */
+import {
+  MIN_SESSION_REF,
+  ambiguousSessionText,
+  matchSessionRef,
+  shortSessionId,
+  shortSessionIds,
+} from "@tentacle/core";
 import { oneLine, paletteWindow } from "./commands.ts";
 import { pickerAge } from "./session-picker.ts";
 import { type PanelKeyState, type PanelView, fit, noteView } from "./tree-panel.ts";
@@ -25,6 +32,8 @@ export interface SessionsEntry {
   readonly archived: boolean;
   /** Pinned (`session/pin`). Absent: not pinned, or an older daemon. */
   readonly pinned?: boolean;
+  /** The session's folder (the daemon's `cwd`), named when a `/sessions <id>` is ambiguous. */
+  readonly cwd?: string;
 }
 
 /** The first page of the list, as the daemon ordered it. */
@@ -129,28 +138,31 @@ export function switchingRefusal(
   return SWITCH_GUARDED.has(input.name) ? SWITCHING_NOTICE : null;
 }
 
-/** The id as shown. */
-export const shortSessionId = (id: string): string => oneLine(id).slice(0, 8);
-
-/** One row's text (no cursor marker): title · age · id8 · markers. */
+/** One row's text (no cursor marker): title · age · id · markers, `age · id · marks` always kept. */
 export function sessionsRowText(
   entry: SessionsEntry,
   currentId: string | null,
   now: number,
+  opts: { readonly short?: string; readonly width?: number } = {},
 ): string {
   const current = entry.id === currentId;
   // On the current row this TUI is one of the attached clients: count the others.
   const others = current ? Math.max(0, entry.attached - 1) : entry.attached;
   const marks = [
     pickerAge(entry.updatedAt, now),
-    shortSessionId(entry.id),
+    // 6 characters, lengthened when another row of this listing shares them.
+    opts.short ?? shortSessionId(oneLine(entry.id)),
     ...(current ? ["current"] : []),
     ...(entry.running ? ["running"] : []),
     ...(others > 0 ? [`on ${others} ${others === 1 ? "device" : "devices"}`] : []),
     ...(entry.archived ? ["archived"] : []),
   ];
+  const tail = `  ${marks.join(" · ")}`;
+  // A long title gives way to `age · id · marks` (never fewer than 8 columns of it).
+  const room =
+    opts.width === undefined ? Number.POSITIVE_INFINITY : Math.max(8, opts.width - tail.length);
   const title = `${entry.pinned === true ? `${PIN_MARK} ` : ""}${oneLine(entry.title)}`;
-  return `${title}  ${marks.join(" · ")}`;
+  return `${fit(title, room)}${tail}`;
 }
 
 /** The panel at `width` columns with at most `maxBody` body rows, windowed on the cursor. */
@@ -172,9 +184,16 @@ export function sessionsView(
   const count = order.length;
   const cursor = clamp(state.cursor, count);
   const win = paletteWindow(count, cursor, Math.max(1, maxBody - (data.more ? 1 : 0)));
+  // Over the WHOLE view, not the window: two sessions sharing a 6-character
+  // prefix must not be shown alike because one is off-screen (D8).
+  const shorts = shortSessionIds(order.map((entry) => oneLine(entry.id)));
   const rows = order.slice(win.start, win.end).map((entry, i) => {
     const selected = win.start + i === cursor;
-    const text = `${selected ? "❯ " : "  "}${sessionsRowText(entry, currentId, now)}`;
+    const short = shorts.get(oneLine(entry.id));
+    const text = `${selected ? "❯ " : "  "}${sessionsRowText(entry, currentId, now, {
+      ...(short !== undefined ? { short } : {}),
+      width: Math.max(1, width - 2),
+    })}`;
     return { text: fit(text, width), kind: "head" as const, selected };
   });
   const footer = data.more
@@ -286,6 +305,53 @@ export function sessionsChoose(
   return { kind: "switch", id: entry.id, reopen: entry.archived };
 }
 
+/** The id a `/sessions <id>` line names (`""`: none — the panel opens, as before). */
+export function sessionsArg(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^\/sessions\b/, "")
+    .trim();
+}
+
+/** What a `/sessions <ref>` names: one entry, or the notice to show instead. */
+export type SessionsByRef =
+  | { readonly kind: "one"; readonly entry: SessionsEntry }
+  | { readonly kind: "notice"; readonly text: string };
+
+/**
+ * `/sessions <ref>` over EVERY listed session (docs/feat/session-short-id.md
+ * D7): an exact id or a unique prefix of 4+ characters names one entry; the
+ * rest is a notice (ambiguous with the candidates, none, too short). The
+ * caller then applies `sessionsChoose`, so the refusals are Enter's.
+ */
+export function sessionsByRef(view: SessionsView, ref: string): SessionsByRef {
+  const match = matchSessionRef(ref, [...(view.pinned ?? []), ...view.sessions]);
+  const shown = oneLine(ref);
+  switch (match.kind) {
+    case "one":
+      return { kind: "one", entry: match.item };
+    case "many":
+      return {
+        kind: "notice",
+        text: ambiguousSessionText(
+          shown,
+          match.items.map((e) => ({
+            id: oneLine(e.id),
+            name: oneLine(e.title),
+            folder: oneLine(e.cwd ?? ""),
+          })),
+        ),
+      };
+    case "short":
+      return {
+        kind: "notice",
+        text: `_Give at least ${MIN_SESSION_REF} characters of the session id._`,
+      };
+    case "none":
+      return { kind: "notice", text: `_No session matches "${shown}" on this daemon._` };
+  }
+}
+
 /** `x` on `entry`: the first press arms, a second on the same row deletes; never the current session. */
 export function sessionsDelete(
   state: SessionsState,
@@ -323,7 +389,9 @@ export function deleteFailedNotice(error: unknown): string {
 
 /** A switch the daemon cannot do (its detach failed: an older daemon answers `MethodNotFound`). */
 export function switchRefusedNotice(id: string): string {
-  return `_This daemon can't switch sessions on one connection — /exit, then \`connect --resume ${shortSessionId(id)}\`._`;
+  // D5: a command a person copies carries the FULL id (a command never carries
+  // a prefix), and `connect` needs its target: say the placeholder, not a guess.
+  return `_This daemon can't switch sessions on one connection — /exit, then \`tentacle connect <url|name> --resume ${oneLine(id)}\` (the target you started with)._`;
 }
 
 /** Why the session the view switched to could not be opened (a fresh one takes its place). */

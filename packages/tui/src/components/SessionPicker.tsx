@@ -23,7 +23,7 @@ export function SessionPicker({
   view: PickerView;
   columns: number;
 }): ReactElement {
-  const metas = view.rows.map((r) => `${r.age} · ${r.meta}`);
+  const metas = view.rows.map((r) => `${r.age} · ${r.shortId} · ${r.meta}`);
   const metaWidth = metas.reduce((w, m) => Math.max(w, m.length), 0);
   const longest = view.rows.reduce((w, r) => Math.max(w, r.title.length), 0);
   // "❯ " + title + "  " + meta must fit the terminal; the title gives way.

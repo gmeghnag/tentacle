@@ -386,3 +386,118 @@ describe("logs -f --connect: the live follower", () => {
     expect(hosted?.attachedCount).toBe(attachedBefore);
   }, 15_000);
 });
+
+/** A peer that serves only the methods a test scripts, recording every call. */
+function scriptedDaemon(handlers: Record<string, (params: unknown) => unknown>) {
+  const [daemonCh, clientCh] = createChannelPair();
+  const calls: string[] = [];
+  new RpcPeer(daemonCh, {
+    onNotification: () => {},
+    onRequest: async (method, params) => {
+      calls.push(method);
+      const handler = handlers[method];
+      if (handler === undefined) {
+        throw new RpcError(ErrorCode.MethodNotFound, `no ${method}`);
+      }
+      return handler(params);
+    },
+  });
+  return { clientCh, calls };
+}
+
+/** A watched-but-empty session: the follower's minimum it never prints. */
+const emptyWatch = () => ({ watchId: "w1", state: { pending: [], running: false } });
+const emptyLog = () => ({ entries: [], more: false, tip: { seq: 1, id: "e1" } });
+
+describe("logs --connect: a session-id PREFIX (docs/feat/session-short-id.md)", () => {
+  const OTHER = "9f1d2c3b-aaaa-4bbb-8ccc-0123456789ab";
+
+  /** Open `id` on the daemon as its own client (the id is chosen, as a client may). */
+  const openOn = async (host: SessionHost, id: string): Promise<void> => {
+    const [dd, dc] = createChannelPair();
+    new Connection(dd, host);
+    const peer = new RpcPeer(dc, { onNotification: () => {}, onRequest: async () => ({}) });
+    await peer.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      clientCapabilities: { streaming: true },
+    });
+    await peer.request("session/open", { sessionId: id, create: true });
+  };
+
+  test("a prefix is expanded over the daemon's own list, and THAT session is read", async () => {
+    // Mutation: send the prefix as an id → "no session 025e6a9d on this daemon"
+    // (or, with no expansion at all, "not a valid session id").
+    const d = daemon();
+    await openOn(d.host, UID);
+    await openOn(d.host, OTHER);
+    const [fd, fc] = createChannelPair();
+    new Connection(fd, d.host);
+    const result = await logs([UID.slice(0, 8), "--connect", "ws://x"], fc);
+    expect(result.code).toBe(0);
+    expect(result.err).toContain(UID); // the FULL id, never the prefix
+  });
+
+  test("an ambiguous prefix names both candidates and watches nothing", async () => {
+    // Mutation: take the newest match → the follower watches a session the
+    // person did not name.
+    const A1 = "abc12def-0000-4000-8000-000000000001";
+    const A2 = "abc12def-0000-4000-8000-000000000002";
+    const d = daemon();
+    await openOn(d.host, A1);
+    await openOn(d.host, A2);
+    const [fd, fc] = createChannelPair();
+    new Connection(fd, d.host);
+    const result = await logs(["abc12def", "--connect", "ws://x"], fc);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('session "abc12def" is ambiguous');
+    expect(result.err).toContain(A1);
+    expect(result.err).toContain(A2);
+    expect(result.err).not.toContain("watching");
+  });
+
+  test("every page is read: a match on page 2 is found", async () => {
+    // Mutation: read page 1 only → "no session matches … on this daemon" for a
+    // session that is there.
+    const row = (sessionId: string, updatedAt: number) => ({
+      sessionId,
+      title: "t",
+      cwd: "/w",
+      createdAt: 1,
+      updatedAt,
+      running: false,
+      attached: 0,
+      archived: false,
+    });
+    const s = scriptedDaemon({
+      "session/list": (params) => {
+        const { cursor } = params as { cursor?: string };
+        return cursor === undefined
+          ? { sessions: [row(OTHER, 1)], cursor: "page-2" }
+          : { sessions: [row(UID, 2)] };
+      },
+      initialize: () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: {} }),
+      "session/watch": emptyWatch,
+      "session/unwatch": () => ({}),
+      "session/log": emptyLog,
+    });
+    const run = await logs([UID.slice(0, 8), "--connect", "ws://x"], s.clientCh);
+    expect(run.code).toBe(0);
+    expect(run.err).toContain(UID);
+    expect(s.calls).toContain("session/list");
+    expect(s.calls.filter((call) => call === "session/list")).toHaveLength(2);
+  });
+
+  test("a full id sends no list (a daemon without session/list still works)", async () => {
+    // Mutation: always list → an older daemon (MethodNotFound) breaks `logs`
+    // for an id that needs no resolution at all.
+    const s = scriptedDaemon({
+      initialize: () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: {} }),
+      "session/watch": emptyWatch,
+      "session/unwatch": () => ({}),
+      "session/log": emptyLog,
+    });
+    const run = await logs([UID, "--connect", "ws://x"], s.clientCh);
+    expect(run.code).toBe(0);
+    expect(s.calls).not.toContain("session/list");
+  });
+});

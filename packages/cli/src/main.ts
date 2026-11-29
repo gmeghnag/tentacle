@@ -21,7 +21,7 @@ import { createInterface } from "node:readline";
  */
 import { BUILTIN_AGENT_TYPES, Session, mergeAgentTypes, recordFromSnapshot } from "@tentacle/agent";
 import { type ConnectOptions, type TlsOptions, webSocketChannelFactory } from "@tentacle/client";
-import { type ChatMessage, PermissionBroker } from "@tentacle/core";
+import { type ChatMessage, PermissionBroker, isFullSessionId } from "@tentacle/core";
 import { DELETE_CONTAINER_SUBCOMMAND, deleteContainerFromEnv } from "@tentacle/docker";
 import { DELETE_POD_SUBCOMMAND, deletePodFromEnv, readKubeconfig } from "@tentacle/k8s";
 import { McpStatusTracker, connectMcpServers } from "@tentacle/mcp";
@@ -176,6 +176,7 @@ import { awaitServeShutdown } from "./serve-signals.ts";
 import { startDaemon, startStdioDaemon } from "./serve.ts";
 import { autoAcceptOf, routingAutoAccept, seedAutoAcceptOf } from "./session-auto-accept.ts";
 import { seedCapabilitiesOf } from "./session-capabilities.ts";
+import { expandRefInProject } from "./session-projects.ts";
 import { NOT_A_TERMINAL, dimIf, termOf } from "./streams.ts";
 import { startTerminal } from "./terminal.ts";
 import {
@@ -306,7 +307,8 @@ Usage:
   tentacle                 start the rich interactive TUI (when stdin is a TTY)
   tentacle -i              force the interactive TUI
   tentacle --plain         plain line-based REPL (for pipes / no TTY)
-  tentacle --resume [uid]  resume a saved session of this folder (pick one if no uid)
+  tentacle --resume [uid]  resume a saved session of this folder (pick one if no uid;
+                          a uid PREFIX of 4+ characters works)
   tentacle --continue      resume this folder's most recent session
   tentacle run --image <ref> [--engine kubernetes|docker|podman] [--network <name|none>] [--rm[=true|false]] [--no-mount] [--confirm-mount] [-n|--namespace <ns>] [--bin-dir <dir>] [--resume [uid]|--continue] [--name <n>] [--auto-accept[=true|false]] ["<prompt>" | --prompt <text>]
                                 run the agent inside a new Kubernetes pod or Docker/Podman
@@ -2109,6 +2111,26 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         const pid = run.holder?.pid ?? 0;
         err(`[error] ${elsewhereMessage(name, { pid, owner: run.owner }, places)}\n`);
         return 1;
+      }
+      // docs/feat/session-short-id.md: a session-id PREFIX is expanded HERE, at
+      // the edge, over the run folder's store plus the record's own session id —
+      // before `planAttach` compares it with that id, where a prefix reads as
+      // another session and the attach silently goes plain.
+      const resumeRef = attachFlags.get("resume");
+      if (run.owner.kind === "owner" && resumeRef !== undefined && !isFullSessionId(resumeRef)) {
+        const expanded = await expandRefInProject(
+          join(config.configDir, "sessions"),
+          run.owner.owner.cwd ?? config.cwd,
+          resumeRef,
+          [run.owner.owner.sessionId],
+        );
+        if (expanded?.kind === "ambiguous") {
+          err(`${expanded.text}\n`);
+          return 1;
+        }
+        if (expanded?.kind === "one") {
+          attachFlags.set("resume", expanded.id);
+        }
       }
       const plan = planAttach({
         owner: run.owner,

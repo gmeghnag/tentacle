@@ -524,6 +524,8 @@ export interface SessionController {
  */
 export interface SessionDirectory {
   list(): Promise<SessionsView>;
+  /** EVERY page of the list: a `/sessions <id>` prefix is matched over all of them. */
+  all(): Promise<SessionsView>;
   open(id: string, reopen: boolean): SessionController;
   remove(id: string): Promise<void>;
 }

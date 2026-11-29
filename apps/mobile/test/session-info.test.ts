@@ -200,10 +200,10 @@ describe("the MODEL section", () => {
 describe("the SESSION section", () => {
   test("project (shortened), devices, background only when there are jobs", () => {
     const one = section(facts(), "session");
-    expect(one.rows.map((row) => row.title)).toEqual(["Project", "Devices"]);
+    expect(one.rows.map((row) => row.title)).toEqual(["Project", "ID", "Devices"]);
     expect(one.rows[0]?.value).toBe("…/tentacle/apps");
     expect(one.rows[0]?.accessibilityLabel).toBe("/Users/me/tentacle/apps");
-    expect(one.rows[1]?.value).toBe("Only this phone");
+    expect(one.rows[2]?.value).toBe("Only this phone");
 
     const busy = section(
       facts({
@@ -221,9 +221,33 @@ describe("the SESSION section", () => {
       }),
       "session",
     );
-    expect(busy.rows.map((row) => row.title)).toEqual(["Project", "Devices", "Background"]);
-    expect(busy.rows[1]?.value).toBe("This phone + 2 others");
-    expect(busy.rows[2]?.value).toBe("2 jobs running");
+    expect(busy.rows.map((row) => row.title)).toEqual(["Project", "ID", "Devices", "Background"]);
+    expect(busy.rows[2]?.value).toBe("This phone + 2 others");
+    expect(busy.rows[3]?.value).toBe("2 jobs running");
+  });
+
+  test("the ID row: the 6-character short id, the full id as its label (docs/feat/session-short-id.md D9)", () => {
+    const sessionId = "ab12cd34-0000-4000-8000-000000000001";
+    const model = section(
+      facts({
+        entry: ready({
+          sessionId,
+          title: "t",
+          cwd: "/srv/app",
+          createdAt: 0,
+          updatedAt: 0,
+          running: false,
+          attached: 1,
+          archived: false,
+        }),
+      }),
+      "session",
+    );
+    const id = model.rows.find((row) => row.title === "ID");
+    expect(id?.value).toBe("ab12cd");
+    expect(id?.accessibilityLabel).toBe(sessionId);
+    // No entry (not on the first page): no ID row either.
+    expect(section(facts({ entry: ready(null) }), "session").rows).toHaveLength(0);
   });
 
   test("a session missing from the first list page omits the rows, never '0' (F8)", () => {

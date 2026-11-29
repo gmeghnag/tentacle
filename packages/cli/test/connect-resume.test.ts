@@ -8,6 +8,7 @@ import {
 import { RpcError } from "@tentacle/transport";
 import {
   type ConnectResumeRequest,
+  listAllSessions,
   needsList,
   openError,
   planConnectResume,
@@ -43,12 +44,13 @@ describe("planConnectResume", () => {
     expect(planConnectResume(req({}))).toEqual({ kind: "new" });
   });
 
-  test("--resume <id> → open it as an explicit reopen; no list needed", () => {
+  test("--resume <full id> → open it as an explicit reopen; no list needed", () => {
     // Mutation: reopen false → an archived id is refused instead of reopened.
-    expect(needsList(req({ id: "abc" }))).toBe(false);
-    expect(planConnectResume(req({ id: "abc" }))).toEqual({
+    const full = "0f0e0d0c-0000-4000-8000-000000000001";
+    expect(needsList(req({ id: full }))).toBe(false);
+    expect(planConnectResume(req({ id: full }))).toEqual({
       kind: "open",
-      id: "abc",
+      id: full,
       reopen: true,
     });
   });
@@ -62,7 +64,7 @@ describe("planConnectResume", () => {
       kind: "open",
       id: "aaaaaaaa-1",
       reopen: true,
-      line: "[resume] aaaaaaaa — title aaaaaaaa-1",
+      line: "[resume] aaaaaa — title aaaaaaaa-1",
     });
     expect(planConnectResume(req({ latest: true }), list(newer))).toMatchObject({ reopen: false });
   });
@@ -108,7 +110,7 @@ describe("planConnectResume", () => {
     ).toEqual({
       kind: "error",
       message:
-        "this daemon cannot list sessions (no session/list) — update tentacle on the daemon, or pass --resume <id>",
+        "this daemon cannot list sessions (no session/list) — update tentacle on the daemon, or pass --resume <full id>",
     });
     expect(
       planConnectResume(req({ resume: true }), { ok: false, error: new Error("link down") }),
@@ -125,6 +127,88 @@ describe("planConnectResume", () => {
   });
 });
 
+describe("connect --resume with a session-id PREFIX (docs/feat/session-short-id.md)", () => {
+  const A = "aaaa1111-0000-4000-8000-000000000001";
+  const B = "aaaa1122-0000-4000-8000-000000000002";
+  const all = (...sessions: SessionListEntry[]) => ({ ok: true, sessions }) as const;
+
+  test("a prefix needs the daemon's list; a full id does not", () => {
+    expect(needsList(req({ id: "aaaa111" }))).toBe(true);
+    expect(needsList(req({ id: A }))).toBe(false);
+  });
+
+  test("a unique prefix opens the full id, as an explicit reopen, saying which", () => {
+    // RED before the change: the prefix went to the daemon verbatim and it
+    // answered "no session aaaa11 on this daemon".
+    // Mutation: open the ref itself → the daemon gets a prefix (another id).
+    expect(planConnectResume(req({ id: "aaaa111" }), undefined, all(entry(A), entry(B)))).toEqual({
+      kind: "open",
+      id: A,
+      reopen: true,
+      line: `[resume] aaaa11 — title ${A}`,
+    });
+  });
+
+  test("an ambiguous prefix is an error naming the candidates; an unknown hex ref too", () => {
+    const ambiguous = planConnectResume(req({ id: "aaaa11" }), undefined, all(entry(A), entry(B)));
+    expect(ambiguous.kind).toBe("error");
+    const text = ambiguous.kind === "error" ? ambiguous.message : "";
+    expect(text).toContain('session "aaaa11" is ambiguous');
+    expect(text).toContain(`  aaaa111 · title ${A} · /w`);
+    expect(text).toContain(`  aaaa112 · title ${B} · /w`);
+    expect(planConnectResume(req({ id: "cafe" }), undefined, all(entry(A)))).toEqual({
+      kind: "error",
+      message: 'no session matches "cafe" on this daemon (ended, deleted, or never created)',
+    });
+    expect(planConnectResume(req({ id: "abc" }), undefined, all(entry(A)))).toEqual({
+      kind: "error",
+      message: "give at least 4 characters of the id",
+    });
+  });
+
+  test("a non-hex word is still the daemon's to answer (today's path)", () => {
+    expect(planConnectResume(req({ id: "a-custom-id" }), undefined, all(entry(A)))).toEqual({
+      kind: "open",
+      id: "a-custom-id",
+      reopen: true,
+    });
+  });
+
+  test("a failed list is an error: no silent new session, and the advice names the full id", () => {
+    expect(
+      planConnectResume(req({ id: "aaaa111" }), undefined, {
+        ok: false,
+        error: new RpcError(JsonRpcErrorCode.MethodNotFound, "nope"),
+      }),
+    ).toEqual({
+      kind: "error",
+      message:
+        "this daemon cannot list sessions (no session/list) — update tentacle on the daemon, or pass --resume <full id>",
+    });
+  });
+
+  test("listAllSessions follows every cursor, and gives up past the page bound", async () => {
+    // A match on page 2 is only found when every page is read.
+    const pages: Record<string, SessionListResult> = {
+      "": { sessions: [entry(A)], cursor: "p2" },
+      p2: { sessions: [entry(B)] },
+    };
+    const seen: (string | undefined)[] = [];
+    const sessions = await listAllSessions(async (cursor) => {
+      seen.push(cursor);
+      return pages[cursor ?? ""] ?? { sessions: [] };
+    });
+    expect(sessions.map((s) => s.sessionId)).toEqual([A, B]);
+    expect(seen).toEqual([undefined, "p2"]);
+
+    const forever: SessionListResult = { sessions: [entry(A)], cursor: "again" };
+    await expect(listAllSessions(async () => forever)).rejects.toThrow(
+      "lists more than 50 pages of sessions; pass --resume <full id>",
+    );
+  });
+});
+
+// `--resume` through `connect`'s own front: the full id is what gets opened.
 describe("openError (decided by CODE)", () => {
   test("archived / deleted / unknown → one plain line; anything else names its message", () => {
     for (const code of [
@@ -133,11 +217,11 @@ describe("openError (decided by CODE)", () => {
       DomainErrorCode.UnknownSession,
     ]) {
       expect(openError("0123456789", new RpcError(code, "any text"))).toBe(
-        "no session 01234567 on this daemon (ended, deleted, or never created)",
+        "no session 012345 on this daemon (ended, deleted, or never created)",
       );
     }
     expect(openError("0123456789", new RpcError(DomainErrorCode.TooManySessions, "full"))).toBe(
-      "could not open session 01234567: full",
+      "could not open session 012345: full",
     );
   });
 });

@@ -2008,6 +2008,7 @@ export function App({
           requestHop,
           reResolve: (line: string) => handleCommandRef.current?.(line, true),
           exit,
+          switchTo,
           sessions,
           openPanel,
           mcpStatus,
@@ -2058,6 +2059,7 @@ export function App({
       skills,
       skillsSync,
       startCompaction,
+      switchTo,
       toggleAgents,
     ],
   );

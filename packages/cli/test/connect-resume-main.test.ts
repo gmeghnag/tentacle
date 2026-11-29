@@ -2,9 +2,11 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { webSocketChannelFactory } from "@tentacle/client";
 import { PROTOCOL_VERSION } from "@tentacle/protocol";
 import type { SessionChoice } from "@tentacle/tui";
 import { type TentacleConfig, loadConfig } from "../src/config.ts";
+import { connectTui } from "../src/connect.ts";
 import { main } from "../src/index.ts";
 import { startDaemon } from "../src/serve.ts";
 
@@ -26,10 +28,12 @@ import { startDaemon } from "../src/serve.ts";
 let dir: string;
 let config: TentacleConfig;
 let daemon: Awaited<ReturnType<typeof startDaemon>>;
+/** The two seeded sessions, in creation order (`--resume` needs 2+ for a picker). */
+let seeded: string[] = [];
 const saved: Record<string, string | undefined> = {};
 
-/** Two sessions on the daemon — `--resume` needs 2+ before it shows a picker. */
-async function seedTwoSessions(url: string): Promise<void> {
+/** Seed sessions on the daemon and return their ids — `--resume` needs 2+ before it shows a picker. */
+async function seedTwoSessions(url: string): Promise<string[]> {
   const ws = new WebSocket(url);
   const replies = new Map<number, { result?: unknown; error?: { message?: string } }>();
   ws.onmessage = (event) => {
@@ -40,7 +44,7 @@ async function seedTwoSessions(url: string): Promise<void> {
     ws.onopen = () => resolve();
   });
   let id = 0;
-  const request = async (method: string, params: unknown): Promise<void> => {
+  const request = async (method: string, params: unknown): Promise<unknown> => {
     const n = ++id;
     ws.send(JSON.stringify({ jsonrpc: "2.0", id: n, method, params }));
     for (let i = 0; i < 300 && !replies.has(n); i++) {
@@ -50,14 +54,16 @@ async function seedTwoSessions(url: string): Promise<void> {
     if (reply?.error !== undefined) {
       throw new Error(`seed ${method}: ${reply.error.message ?? "failed"}`);
     }
+    return reply?.result;
   };
   await request("initialize", {
     protocolVersion: PROTOCOL_VERSION,
     clientCapabilities: { streaming: true },
   });
-  await request("session/open", { create: true });
-  await request("session/open", { create: true });
+  const first = (await request("session/open", { create: true })) as { sessionId: string };
+  const second = (await request("session/open", { create: true })) as { sessionId: string };
   ws.close();
+  return [first.sessionId, second.sessionId];
 }
 
 beforeAll(async () => {
@@ -69,7 +75,9 @@ beforeAll(async () => {
   await writeFile(join(configDir, "config.jsonc"), '{ "tui": { "theme": "light" } }\n', "utf8");
   config = await loadConfig({ cwd: dir });
   daemon = await startDaemon(config, { host: "127.0.0.1", port: 0 });
-  await seedTwoSessions(daemon.url);
+  await seedTwoSessions(daemon.url).then((ids) => {
+    seeded = ids;
+  });
 });
 
 afterAll(async () => {
@@ -85,6 +93,38 @@ afterAll(async () => {
     process.env.TENTACLE_CONFIG_DIR = previous;
   }
   await rm(dir, { recursive: true, force: true });
+});
+
+describe("connect --resume <prefix> over the wire (docs/feat/session-short-id.md)", () => {
+  test("a 7-char prefix attaches that daemon session; the TUI gets the FULL id", async () => {
+    // RED before the change: the prefix went to `session/open` verbatim and the
+    // daemon answered "no session <prefix> on this daemon".
+    // Mutation: skip `listAllSessions` (one page) → a match past page 1 is lost;
+    // open the ref itself → the daemon never hears a full id.
+    const full = seeded[0] ?? "";
+    const other = seeded[1] ?? "";
+    expect(full).not.toBe("");
+    // Make the prefix unique on purpose: extend it only as far as it must go.
+    let ref = full.slice(0, 6);
+    for (let n = 7; n <= full.length && other.startsWith(ref); n++) ref = full.slice(0, n);
+    expect(other.startsWith(ref)).toBe(false);
+    const lines: string[] = [];
+    // A holder, not a `let`: TS narrows `let x: string | null = null` to `null`
+    // (the only assignment is in a closure), so `expect(x)` would accept only `null`.
+    const seen: { id: string | null } = { id: null };
+    await connectTui(
+      { url: daemon.url, resume: { id: ref, resume: false, latest: false } },
+      (line) => lines.push(line),
+      {
+        dial: () => webSocketChannelFactory(daemon.url, {}),
+        startTui: async (_agent, options) => {
+          seen.id = options.createSession?.().sessionId ?? null;
+        },
+      },
+    );
+    expect(seen.id).toBe(full);
+    expect(lines[0]).toContain(`[resume] ${full.slice(0, 6)} — `);
+  });
 });
 
 describe("connect --resume reaches the picker (the setting, not a ReferenceError)", () => {

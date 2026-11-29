@@ -3,6 +3,7 @@
  * the rows to show, the selection, and which key does what. The component in
  * `components/SessionPicker.tsx` only renders what this computes.
  */
+import { shortSessionIds } from "@tentacle/core";
 
 /**
  * One session the picker offers: mapped by the CLI from its `SessionRecord`
@@ -50,6 +51,8 @@ export interface PickerRow {
   readonly id: string;
   readonly title: string;
   readonly age: string;
+  /** The short id: 6 characters, longer when another choice shares them (session-short-id). */
+  readonly shortId: string;
   /** "N msgs". */
   readonly meta: string;
   readonly selected: boolean;
@@ -108,11 +111,14 @@ export function pickerView(
   const maxStart = Math.max(0, choices.length - size);
   const start = Math.min(maxStart, Math.max(0, selected - Math.floor((size - 1) / 2)));
   const visible = choices.slice(start, start + size);
+  // Over ALL choices, not the window: an off-screen twin still lengthens the id.
+  const shorts = shortSessionIds(choices.map((c) => c.id));
   return {
     rows: visible.map((c, i) => ({
       id: c.id,
       title: c.title,
       age: pickerAge(c.updatedAt, now),
+      shortId: shorts.get(c.id) ?? c.id,
       meta: choiceMeta(c),
       selected: start + i === selected,
     })),

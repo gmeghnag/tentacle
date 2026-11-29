@@ -39,9 +39,10 @@ describe("SessionPickerApp", () => {
     await delay(30);
     const lines = (lastFrame() ?? "").split("\n");
     expect(lines[0]).toContain("Resume a session");
-    expect(lines[1]).toMatch(/^❯ quick question\s+1m ago · 2 msgs$/);
-    expect(lines[2]).toMatch(/^ {2}fix flaky test\s+3h ago · 14 msgs$/);
-    expect(lines[3]).toMatch(/^ {2}refactor the parser\s+2d ago · 40 msgs$/);
+    // The short id sits between age and meta (docs/feat/session-short-id.md D8).
+    expect(lines[1]).toMatch(/^❯ quick question\s+1m ago · a · 2 msgs$/);
+    expect(lines[2]).toMatch(/^ {2}fix flaky test\s+3h ago · b · 14 msgs$/);
+    expect(lines[3]).toMatch(/^ {2}refactor the parser\s+2d ago · c · 40 msgs$/);
     unmount();
   });
 

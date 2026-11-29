@@ -493,6 +493,15 @@ describe("S6a review finding 2: a card survives every history REPLACE", () => {
           ],
           more: false,
         }),
+      // One page: `all` (what a `/sessions <ref>` matches over) is `list` here.
+      all: () =>
+        Promise.resolve({
+          sessions: [
+            { id: "A", title: "A", updatedAt: 2, running: false, attached: 1, archived: false },
+            { id: "B", title: "B", updatedAt: 1, running: false, attached: 0, archived: false },
+          ],
+          more: false,
+        }),
       open: (id) => (id === "B" ? b.session : a.session),
       remove: () => Promise.resolve(),
     };
@@ -533,6 +542,15 @@ describe("S6a review finding 2: a card survives every history REPLACE", () => {
     const b = raisable([DASHBOARD]);
     const dir: SessionDirectory = {
       list: () =>
+        Promise.resolve({
+          sessions: [
+            { id: "A", title: "A", updatedAt: 2, running: false, attached: 1, archived: false },
+            { id: "B", title: "B", updatedAt: 1, running: false, attached: 0, archived: false },
+          ],
+          more: false,
+        }),
+      // One page: `all` (what a `/sessions <ref>` matches over) is `list` here.
+      all: () =>
         Promise.resolve({
           sessions: [
             { id: "A", title: "A", updatedAt: 2, running: false, attached: 1, archived: false },
