@@ -493,6 +493,33 @@ did not try ssh.
 **Executor:** stopped at the denied approval, changed no code and claimed no
 result.
 
+### Round 2
+
+*— claude-opus-5-5, 2026-11-29*
+
+**Verdict: REQUEST-CHANGES.** Reviewed `git diff HEAD~1` (this doc only).
+
+| Finding | Result |
+|---|---|
+| 1 HIGH, no Windows evidence | **OPEN.** S0 and the checklist have not run. Honestly reported |
+| 2 MEDIUM, CB trigger | Plan fixed (A2): captures bytes, and after VT. Checked `stdin-hex.ts` (one-chunk `QQ`, 40 s). No capture yet; no code to mutate |
+| 3 MEDIUM, QuickEdit | Plan amended (A3): save once, restore, exit path, picker. No code to mutate; the Win32 behaviour stays unverified until VT fires |
+| 4 MEDIUM, B1/B6 artefact | Fixed for the probe, on the Mac. Not run through ConPTY |
+
+**Mutations** (on copies in scratch `review2/`; originals unchanged by hash).
+The unmutated copy is `ALL OK`. Each mutant fails: exact-blob status rule (2),
+ignore `from` (1), no `;` split (2), ignore h/l (1), always PASS (3), drop the
+missing-mode names (1). My exact-blob mutant changes only the status, so it is
+not the executor's old rule, whose red count was 3.
+
+**Regressions:** none HIGH or MEDIUM. `bun driver.ts B mac`: B1–B8 PASS, B5 1757
+bytes (main-checkout code; it overwrote the Mac B capture and marks again).
+`bun run typecheck` passed; `bun run lint` clean (2882 files). No repo test is
+touched, so no tests ran; the full gate was not run.
+
+Nit: the Appendix `driver.ts` still has the exact-blob B1/B6, and the doc has
+only part of `modes.ts`. The scratch dir is gitignored, so refresh the Appendix.
+
 ## Appendix — probe scripts (`.tentacle/tmp/windows-terminal-tui/`, gitignored)
 
 `stdin-hex.ts` (layer A, runs on the target):
