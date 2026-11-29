@@ -176,7 +176,8 @@ export function isWsl(over?: Partial<HostEnv>): boolean; // D1
   1. argument = URL with `,`→`%2C` (D4), or `winPath(path)`;
   2. spawn `[explorer.exe, argument]` with `QUIET_STDIO`; accept 0/1; any other
      code rejects `explorer.exe exited with code N`;
-  3. only on ENOENT (from `explorer.exe` or `wslpath`) spawn
+  3. only when the Windows tool cannot be used (an `ENOENT`/`ENOEXEC` throw from
+     `explorer.exe`, or an `ENOENT` from `wslpath`) spawn
      `[xdg-open, original URL or Linux path]`, which must exit 0;
   4. both missing ⇒ reject with `code: "ENOENT"`,
      `path: "explorer.exe or xdg-open"`, so `linkOpenError` (`links.ts:373`)
@@ -222,8 +223,8 @@ No protocol, daemon, client, cli or persistence change.
 | `/proc/version` unreadable, no env var | not WSL ⇒ today's behaviour |
 | `WSL_DISTRO_NAME` missing (sudo, service, ssh) | `/proc/version` decides |
 | False positive (container on a WSL2 kernel) | Windows tool ENOENT ⇒ Linux fallback |
-| Interop off / Windows PATH not appended | ENOENT ⇒ Linux tools; if none, the existing notice names what was tried |
-| `explorer.exe` found but cannot exec (non-ENOENT throw) | rejects ⇒ notice; no fallback |
+| Interop off / Windows PATH not appended | `ENOENT` (tool absent) or `ENOEXEC` (on `PATH` but unrunnable: the `WSLInterop` binfmt entry is gone) ⇒ Linux tools; if none, the existing notice names what was tried |
+| `explorer.exe` throws anything else (`EACCES`, …) | rejects ⇒ notice; no fallback |
 | `wslpath` exits non-zero or prints nothing | rejects; nothing spawned |
 | `clip.exe` / PowerShell non-zero or throws | next candidate; all fail ⇒ existing rejection ⇒ `_Clipboard unavailable._` / copy notice |
 | Empty or image-only clipboard | `""`; the paste handlers ignore it |
@@ -251,12 +252,21 @@ false.
 - commas arrive as `%2C`; argv[0] is never cmd/powershell/wslview;
 - exit 1 resolves, exit 2 rejects;
 - `explorer.exe` ENOENT ⇒ `xdg-open` with the ORIGINAL URL; its exit 1 rejects;
+- `explorer.exe` ENOEXEC (interop off, tool still on `PATH`) ⇒ the same fallback,
+  for a link and for an artifact (the Linux path, not the converted one); a
+  broken `xdg-open` keeps its own errno;
 - both ENOENT ⇒ rejects with `path: "explorer.exe or xdg-open"`;
-- a non-ENOENT throw rejects with one spawn only;
+- a non-ENOENT/non-ENOEXEC throw rejects with one spawn only;
 - non-http URL ⇒ no spawn;
 - artifact: bytes written as today, `winPath` gets the Linux path, spawn gets
   the converted one; `winPath` ENOENT ⇒ `xdg-open` with the Linux path; other
   `winPath` failure or a comma in the result ⇒ rejects, no spawn.
+- production seams (`osOpenDeps`, exported): the default `wsl` IS `isWsl` (a WSL
+  host ⇒ true, a plain Linux one ⇒ false), the default `winPath` really runs
+  `wslpath` (it converts, never echoes; `ENOENT` when absent), and `wslPath`'s
+  own rows with an injected runner: one trailing newline trimmed (LF and CRLF),
+  a non-zero exit rejects even with output, empty output rejects, a missing
+  binary keeps `code: "ENOENT"`.
 
 `clipboard.test.ts`:
 
@@ -383,6 +393,66 @@ Not run yet. Record result and date per line.
 - [ ] Ctrl+V in tentacle after copying the same strings in Windows: exact text, no extra trailing newline (U5); image-only clipboard does nothing.
 - [ ] With `appendWindowsPath=false` (or interop off) in `/etc/wsl.conf`: a clear notice, no hang.
 - [ ] A project under `/mnt/c`: note slowness or permission oddities.
+
+### Fix round 1 — review findings 1–3
+
+**1. MEDIUM — `xdg-open` fallback on `ENOEXEC`: FIXED.** `os-open.ts`: one
+`cannotRun(error)` helper (`code === "ENOENT" || code === "ENOEXEC"`) replaces
+the `!== "ENOENT"` test in `launch`'s **first** catch only — so interop off with
+`explorer.exe` still on `PATH` now falls back to `xdg-open`, while a broken
+`xdg-open` keeps its own errno, exactly as it does off WSL (deliberately not
+widened: the second catch is unchanged). Red first: the three new tests failed
+with the raw `error: Exec format error / code: "ENOEXEC"` escaping `open()`
+(28 pass / 3 fail), green after. `INSTALL.md:31-34` now names both shapes of
+interop off; the failure-mode table's "interop off ⇒ ENOENT" row and design
+step 3 are corrected.
+
+**2. MEDIUM — false keep-awake claim: FIXED (text).** `INSTALL.md:43-45` drops
+"the TUI says so": `keep-awake.ts:37` `keepsAwake` is darwin-only, its warning
+(`:47`) is behind `if (usable)`, and `relay.ts:187` passes the real platform, so
+on Linux there is no message at all. The doc now says keep-awake is macOS-only
+and Windows may sleep with nothing warning you. No code change (adding a WSL
+notice is a behaviour change nobody approved).
+
+**3. MEDIUM — untested production wiring: FIXED.** Pure additive seams:
+`defaults()` → exported `osOpenDeps()`; the `wsl` dep is now typed
+`(over?: Partial<HostEnv>) => boolean` and its default **is** `isWsl` (identity,
+so a host override reaches it); `wslPath` is exported with an injectable
+`PathRunner` (its real spawn is `runWslPath`, behaviour unchanged). Six tests in
+a new `describe("the production WSL seams")` reach those defaults with no WSL
+host: the detector answers true for a WSL host and false for a plain Linux one;
+the default converter converts and never echoes (it fails `ENOENT` where
+`wslpath` is absent); and `wslPath`'s untested rows — LF/CRLF trim and argv, a
+non-zero exit with output, empty output, a missing binary left unwrapped.
+These pass on the unmutated code by construction (the finding is about the
+wiring, not a broken assertion), so their red evidence is the mutation table
+below.
+
+**Mutation checks** (`os-open.ts`, each reverted; `cmp` confirmed identical
+afterwards):
+
+| Mutation | Result |
+|---|---|
+| `cannotRun` → `code === "ENOENT"` only | 3 fail (both ENOEXEC fallbacks + the xdg-open-errno test) |
+| second catch also uses `cannotRun` | 1 fail ("a broken xdg-open keeps its OWN errno") |
+| `wsl: isWsl` → `wsl: () => false` | 1 fail (default detector) |
+| `winPath: wslPath` → `async (path) => path` | 1 fail (default converter echoes) |
+| `wslPath` ignores the exit code | 1 fail (non-zero exit) |
+| `wslPath` accepts empty output | 1 fail (printed no path) |
+| trim `/\r?\n$/` → `/\n$/` | 1 fail (CRLF) |
+
+`bun test packages/tui/test/{os-open,app-links,app-artifacts}` → 73 pass, 0
+fail; `bunx biome check` on the two changed sources → clean.
+`tsc --noEmit -p packages/tui` reports nothing in `os-open.ts` or
+`os-open.test.ts` (it does report unrelated pre-existing noise under that
+non-canonical config). Full `bun run check` is the orchestrator's gate.
+
+Drift: the plan's D9 parenthetical ("`keep-awake.ts:47` already logs") is FALSE
+— left in place as plan history, superseded by finding 2 above and by the
+shipped `INSTALL.md` text. `OsOpenDeps.wsl` widening to accept a host override,
+and the new exports, are additive test seams, not behaviour.
+
+*— claude agent (the session exposes no exact model id), 2026-11-29*
 
 ## Review
 

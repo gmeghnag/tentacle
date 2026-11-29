@@ -29,13 +29,14 @@ WSL2 distro (x64 or arm64, a glibc one such as Ubuntu), not on native Windows.
 5. Links, artifacts and the clipboard go to Windows (`explorer.exe`,
    `clip.exe`, PowerShell), so they need interop: the default, and with the
    Windows `PATH` appended (`appendWindowsPath`, on by default in
-   `/etc/wsl.conf`). With interop off, tentacle falls back to the Linux tools
-   (`xdg-open`, `wl-copy`/`xclip`/`xsel`) and, when there are none, the notice
-   names what it tried.
+   `/etc/wsl.conf`). With interop off — the Windows tools are then missing from
+   `PATH`, or, with `explorer.exe` still on it, unrunnable — tentacle falls back
+   to the Linux tools (`xdg-open`, `wl-copy`/`xclip`/`xsel`) and, when there are
+   none, the notice names what it tried.
 
 Not supported: native Windows; the browser tools against a Windows Chrome;
-keep-awake (Windows may still sleep — the TUI says so). If a link or an
-artifact does not open, check interop first.
+keep-awake (it is macOS-only, so Windows may still sleep and nothing warns
+you). If a link or an artifact does not open, check interop first.
 
 ## Getting started
 

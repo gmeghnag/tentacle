@@ -12,14 +12,14 @@
  * On Windows-through-WSL2 (docs/feat/windows-wsl2.md D3) the SAME one-argv
  * spawn goes to `explorer.exe` — chosen over `cmd.exe /c start`, which
  * re-parses `& | ^ %` and would let a model-supplied URL run a command — with
- * the Linux tools only as the fallback when it is missing (D8).
+ * the Linux tools only as the fallback when it is missing or unrunnable (D8).
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { writeFile as fsWriteFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ArtifactWrap, type OpenPlan, wrapArtifactBytes } from "./artifact-open.ts";
-import { isWsl } from "./host-env.ts";
+import { type HostEnv, isWsl } from "./host-env.ts";
 import { normalizeUrl } from "./links.ts";
 
 export type QuietStdio = readonly ["ignore", "ignore", "ignore"];
@@ -47,8 +47,12 @@ export interface OsOpenDeps {
     opts: { readonly stdio: QuietStdio },
   ) => { readonly exited: Promise<number> };
   readonly onExit: (fn: () => void) => void;
-  /** Is this Windows seen through WSL2? (`host-env.ts`, D1) */
-  readonly wsl: () => boolean;
+  /**
+   * Is this Windows seen through WSL2? (`host-env.ts`, D1) The default IS
+   * `isWsl`, override and all, so a test on a non-WSL host can still pin the
+   * real detector: a constant `false` would silently disable all of D3–D8.
+   */
+  readonly wsl: (over?: Partial<HostEnv>) => boolean;
   /**
    * The Windows form of a Linux path (`wslpath -w`), so the Windows opener can
    * reach it. Rejects on a non-zero exit or empty output; a missing binary
@@ -69,7 +73,11 @@ export interface ArtifactOpener {
   save(request: SaveRequest, bytes: Uint8Array): Promise<string>;
 }
 
-const defaults = (): OsOpenDeps => ({
+/**
+ * The production seams. Exported so a test can reach the two a fake always
+ * replaced (the WSL detector and the `wslpath` converter) and pin them.
+ */
+export const osOpenDeps = (): OsOpenDeps => ({
   platform: process.platform,
   tmpdir,
   downloads: () => join(homedir(), "Downloads"),
@@ -78,23 +86,32 @@ const defaults = (): OsOpenDeps => ({
   rm: (path) => rmSync(path, { recursive: true, force: true }),
   spawn: (argv, opts) => Bun.spawn([...argv], { stdio: [...opts.stdio] }),
   onExit: (fn) => void process.once("exit", fn),
-  wsl: () => isWsl(),
+  wsl: isWsl,
   winPath: wslPath,
 });
+
+/** `wslpath`'s own spawn: the one that captures stdout. Injectable, so its rows are tested. */
+export type PathRunner = (
+  argv: readonly string[],
+) => Promise<{ readonly out: string; readonly code: number }>;
+
+const runWslPath: PathRunner = async (argv) => {
+  const proc = Bun.spawn([...argv], {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  const out = await new Response(proc.stdout).text();
+  return { out, code: await proc.exited };
+};
 
 /**
  * `wslpath -w <path>`: the path Windows can open (`\\wsl.localhost\…`). Its own
  * spawn, because it is the one that needs stdout; a missing binary throws with
  * `code: "ENOENT"` and is not wrapped.
  */
-async function wslPath(path: string): Promise<string> {
-  const proc = Bun.spawn(["wslpath", "-w", path], {
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-  const out = await new Response(proc.stdout).text();
-  const code = await proc.exited;
+export async function wslPath(path: string, run: PathRunner = runWslPath): Promise<string> {
+  const { out, code } = await run(["wslpath", "-w", path]);
   const converted = out.replace(/\r?\n$/, "");
   if (code !== 0) {
     throw new Error(`wslpath exited with code ${code}`);
@@ -123,6 +140,16 @@ export interface LinkOpener {
 
 /** The Windows helper `explorer.exe`; never `cmd.exe /c start` (D3). */
 const EXPLORER = "explorer.exe";
+
+/**
+ * Is this throw "the Windows tool cannot be used here"? `ENOENT` when interop
+ * leaves it off `PATH`, and `ENOEXEC` when it is on it but the `WSLInterop`
+ * binfmt entry is gone — the two ways interop off presents itself (D8).
+ */
+const cannotRun = (error: unknown): boolean => {
+  const code = (error as { code?: unknown }).code;
+  return code === "ENOENT" || code === "ENOEXEC";
+};
 
 /** What `launch` is handed: a link's URL, or an artifact's Linux file path. */
 type OpenTarget = { readonly url: string } | { readonly file: string };
@@ -157,8 +184,10 @@ async function launch(deps: OsOpenDeps, target: OpenTarget): Promise<void> {
     }
     return;
   } catch (error) {
-    // Interop off or the Windows PATH not appended (D8): the Linux tools may work.
-    if ((error as { code?: unknown }).code !== "ENOENT") {
+    // Interop off, or the Windows PATH not appended (D8): the Linux tools may
+    // work. Only the Windows tool widens — a broken `xdg-open` below keeps its
+    // own errno, exactly as it does off WSL.
+    if (!cannotRun(error)) {
       throw error;
     }
   }
@@ -187,7 +216,7 @@ async function launch(deps: OsOpenDeps, target: OpenTarget): Promise<void> {
 export function createLinkOpener(
   over: Partial<OsOpenDeps & { env: Readonly<Record<string, string | undefined>> }> = {},
 ): LinkOpener {
-  const deps = { ...defaults(), env: process.env, ...over };
+  const deps = { ...osOpenDeps(), env: process.env, ...over };
   const { SSH_CONNECTION, SSH_TTY } = deps.env;
   return {
     ssh: Boolean(SSH_CONNECTION) || Boolean(SSH_TTY),
@@ -212,7 +241,7 @@ export function createLinkOpener(
 }
 
 export function createArtifactOpener(over: Partial<OsOpenDeps> = {}): ArtifactOpener {
-  const deps = { ...defaults(), ...over };
+  const deps = { ...osOpenDeps(), ...over };
   let dir: string | null = null;
   const tempDir = (): string => {
     if (dir === null) {
