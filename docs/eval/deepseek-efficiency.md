@@ -409,3 +409,22 @@ Q6 → B1 + B2 + B5 → A3 tuning → B3/B4 only if the re-runs still show tails
 - **Q1:** DeepSeek costs the owner TIME, not money (free to use) — plus the moral cost of a model looping and wasting energy/resources: efficiency matters for both. Consequence: optimise wall time and wasted calls; prefer one whole read over many slices (fewer round trips) → A4 adopted; A2 (script-run gate) is the top time saver.
 *— recorded by claude-opus-5-5 (orchestrator), 2026-11-18*
 - **Q2–Q6 (owner 2026-11-18 ~11:10): yes to all.** Applied the same day in the orchestration (`night-task5.sh`): A4 reads (≤400 lines whole, once), A1/A2 (DeepSeek never runs the full suite / whole-repo typecheck / lint; the script runs the gate after exec and after each fix round, one DeepSeek gate-fix round on red), A3 watchdog (>250 tool calls, a `sleep` ≥60, ≥2 full `bun test`, the same call ×4 → stop DeepSeek and redo the step with Opus). B1+B2+B5 → `feat/shell-wait-and-usage` (TODO). Q6 measurement before re-opening parallel DeepSeek.
+
+### Q6 measurement (2026-11-29) — PASS
+
+*— claude-opus-5-5 (orchestrator), 2026-11-29*
+
+The protocol was the one in «How to measure success». The binary was built from main 43185cf1, which includes `feat/shell-wait-and-usage` (3bbc8b87). DeepSeek ran with no watchdog. Opus graded every diff against the merged fix (report: `.tentacle/tmp/q6-2911/REPORT.md`, gitignored).
+
+| re-run | calls (vs baseline) | sleeps | full suites | kills | grade | wall |
+|---|---|---|---|---|---|---|
+| mobile-step-thought-marker r1 | 57 / 171 (33%) | 0 | 0 | 0 | A | 151 s |
+| mobile-step-thought-marker r2 | 53 / 171 (31%) | 0 | 0 | 0 | A | 142 s |
+| clear-connect-unbound r1 | 62 / 117 (53%) | 0 | 0 | 0 | A | 375 s |
+| clear-connect-unbound r2 | 54 / 117 (46%) | 0 | 0 | 0 | A | 245 s |
+
+Caveats:
+- `shell_output wait_s` was used 0 times, because neither task needed a background job. The drop comes from the whole package: A1/A2/A4/A5 (brief + script gate), B2 (`sleep` guard) and B5 (now measurable). B1 alone is NOT shown by this measurement.
+- `mine.ts` flags a heredoc that only mentions `bun run check` as a full suite (false positive).
+
+Lifting «one DeepSeek at a time» is the owner's call.
