@@ -9,7 +9,7 @@
 
 *— claude-sonnet-5-5, 2026-11-29*
 
-Spec: TODO.md:17 and `docs/eval/remote-access.md:606-608`. The short id is the first 6 characters of the session uid (no new hash, no format or protocol change), lengthened only when two sessions in one listing share it. It is shown wherever sessions are listed, and any unique prefix of at least 4 characters is accepted wherever a session is named. An ambiguous prefix fails and lists the candidates (id · name · folder). The phone shows it only in the session info.
+Spec: TODO.md:17 and `docs/feat/remote-access.md:606-608`. The short id is the first 6 characters of the session uid (no new hash, no format or protocol change), lengthened only when two sessions in one listing share it. It is shown wherever sessions are listed, and any unique prefix of at least 4 characters is accepted wherever a session is named. An ambiguous prefix fails and lists the candidates (id · name · folder). The phone shows it only in the session info.
 
 **Today no prefix works anywhere, and the hint the TUI prints is broken.**
 
