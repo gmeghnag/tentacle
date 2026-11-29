@@ -819,7 +819,13 @@
           "required": ["stopReason", "toolUses"],
           "type": "object"
         },
+        "callId": {
+          "type": "string"
+        },
         "command": {
+          "type": "string"
+        },
+        "description": {
           "type": "string"
         },
         "exitCode": {
@@ -1986,7 +1992,13 @@
     "JobRow": {
       "additionalProperties": true,
       "properties": {
+        "callId": {
+          "type": "string"
+        },
         "command": {
+          "type": "string"
+        },
+        "description": {
           "type": "string"
         },
         "id": {

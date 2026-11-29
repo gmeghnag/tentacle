@@ -207,7 +207,7 @@ import type { AppRecord } from "./apps-records.ts";
 import { ArtifactBudget, ArtifactStore } from "./artifact-store.ts";
 import { AttachmentStore, UploadBudget } from "./attachment-store.ts";
 import type { ModelLink } from "./connection.ts";
-import { jobRows, sameJobs } from "./jobs-view.ts";
+import { JOB_CALL_ID_MAX, jobMetaWire, jobRows, sameJobs } from "./jobs-view.ts";
 import {
   contentToText,
   eventToUpdate,
@@ -1502,6 +1502,10 @@ export class HostedSession {
         command: job.command,
         status: job.status,
         exitCode: job.exitCode,
+        // The row this job had leaves the list (`jobRows` keeps running jobs
+        // only), so the launch labels ride the exit too — from the SAME
+        // `jobMetaWire` the row used, so the two carriers cannot drift.
+        ...jobMetaWire(job),
       });
       this.publishJobs();
       // The daemon may wake (re-checked on the macrotask).
@@ -1533,13 +1537,21 @@ export class HostedSession {
       // The list first (its row is gone), then the exit notice, then the wake.
       // `drive` already published the end through `changed()`, so no kick here:
       // a kick would only arm a timer that sends nothing.
+      //
+      // `command` keeps carrying the child's description (no meaning change);
+      // `description` is the explicit copy, and `callId` is what joins this exit
+      // to the transcript row that launched the child (docs/feat/job-rows-s1.md).
+      const agentDescription = wireLine(exit.description, 512);
+      const agentCallId = wireLine(exit.callId, JOB_CALL_ID_MAX);
       this.emit({
         type: "background_exit",
         jobId: exit.agentId,
-        command: wireLine(exit.description, 512),
+        command: agentDescription,
         status: exit.stopReason === "cancelled" ? "killed" : "exited",
         exitCode: null,
         agent: { stopReason: exit.stopReason, toolUses: exit.toolUses },
+        ...(agentDescription ? { description: agentDescription } : {}),
+        ...(agentCallId ? { callId: agentCallId } : {}),
       });
       this.kickWake();
     });

@@ -193,6 +193,10 @@ describe("T19: a child outlives its turn; its exit streams, logs, wakes once", (
       status: "exited",
       exitCode: null,
       agent: { stopReason: "end_turn" },
+      // job-rows-s1: the explicit intent and the launching call, so the end row
+      // joins back to the transcript row of `c1` after the child's row is gone.
+      description: "map repo",
+      callId: "c1",
     });
     expect(typesOf(r.frames).indexOf("background_exit")).toBeGreaterThan(
       typesOf(r.frames).indexOf("turn_end"),

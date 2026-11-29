@@ -147,6 +147,27 @@ export function gateExitText(
   return { jobId: gateLabel(jobId, cap), command: gateLabel(command, cap) };
 }
 
+/**
+ * The same gate for a `background_exit`'s LAUNCH labels (docs/feat/job-rows-s1.md):
+ * the job's intent and its launching call id, both pod-supplied labels that reach
+ * the transcript. Absent stays absent, and a label that sanitises to nothing is
+ * dropped — never sent on as `""`.
+ */
+export function gateExitMeta(
+  description?: string,
+  callId?: string,
+): { description?: string; callId?: string } {
+  const intent = description === undefined ? "" : gateLabel(description, PROGRESS_TEXT_MAX);
+  const call = callId === undefined ? "" : gateLabel(callId, EXIT_CALL_ID_MAX);
+  return {
+    ...(intent ? { description: intent } : {}),
+    ...(call ? { callId: call } : {}),
+  };
+}
+
+/** A launching call's id is a handle, not prose: the cap the daemon cuts it to. */
+const EXIT_CALL_ID_MAX = 128;
+
 function gateLabel(value: string, cap: number): string {
   const clean = progressText(value).replace(INVISIBLE_TEXT, "").trim();
   return clean.length > cap ? `${clean.slice(0, cap - 1)}…` : clean;

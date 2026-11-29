@@ -276,4 +276,67 @@ Gate: `bun run check` green vs the clean lint baseline (AGENTS §4/§6).
 
 ## Execution
 
+*— claude-opus-5-5, 2026-11-29* (resumed a DeepSeek run stopped by the
+watchdog; its production edits for steps 1, 3–6 and the tools test were in the
+tree and were kept after review against the Design)
+
+**Load-bearing check** re-verified: the Context repro (run by the planner on
+main `fd2487c0`, output above) shows `start()` got no meta; on the partial tree
+it still printed `start() args: ["sleep 100",{}]` because `builtins.ts` built
+`meta` but did not pass it. After the fix:
+
+```
+start() args: ["sleep 100",{},{"description":"Wait for the build","callId":"call_7"}]
+jobRows: [{"id":"bg-1","command":"sleep 100","startedAt":1,"status":"running"}]   (input job has no meta — expected)
+JobRowSchema strips: {…,"status":"running","description":"d","callId":"call_7"}
+BackgroundExitSchema strips: {…,"exitCode":0,"description":"d","callId":"call_7"}
+```
+
+As built, in plan order:
+
+1. core `jobs.ts`: `JobMeta`, `BackgroundJob.description?/callId?`, `start(…, meta?)`.
+2. protocol: both fields on `JobRowSchema` and `BackgroundExitSchema`;
+   `protocol.json` regenerated (drift test green). No `protocol.d/` note (D4).
+3. exec `background.ts`: `Job` keeps `meta`; `snapshot()` spreads each only when non-empty.
+4. tools `builtins.ts`: `ctx.jobs.start(input.command, options, meta)` (the one
+   missing line — RED shown first: 2 fails in `builtins.test.ts`, `[undefined]`).
+5. daemon `jobs-view.ts`: `JOB_DESCRIPTION_MAX=200`, `JOB_CALL_ID_MAX=128`,
+   `jobMetaWire()` used by `jobRows` AND the shell exit in `hosted-session.ts`;
+   `sameJobs` compares both; sub-agent exit adds `description`/`callId` when non-empty.
+6. client: `boundRow` keeps both (dropped when empty after sanitising);
+   `gateExitMeta()` in `mapping.ts`; `BackgroundExitNotice` += both, gated at the
+   `RemoteClient` door.
+
+**Drift from Implementation (minor):**
+- Client `callId` is sanitised with `sanitizeJobText(…, 128)` rather than
+  `progressText(…)` + a 128 cap — same effect (one line, control chars gone,
+  bounded), one helper for both labels.
+- `gateExitMeta` caps `description` at `PROGRESS_TEXT_MAX` (the cap `gateLabel`
+  already uses for the exit's `command`), not `JOB_COMMAND_MAX`; both are ≤ 200.
+- The second door (`updateToEvent` → core `AgentEvent`) is not extended (D5).
+- Changelog: none, per this doc's header (metadata only; AGENTS §10 "internal
+  work adds no fragment"), although the executor prompt asked for one — slices 2–4 add it.
+
+**Tests added** (Tests 1–6): `tools/test/builtins.test.ts` (2), `exec/test/background.test.ts` (2),
+`protocol/test/job-rows.test.ts` (new, 5), `daemon/test/jobs-feed.test.ts` (4: row +
+snapshot + exit with a hostile 300-char multi-line ESC description; no-meta → absent
+in all three; cut-to-empty → absent; `sameJobs`), `daemon/test/subagent-background.test.ts`
+(T19 asserts `description:"map repo", callId:"c1"`), `client/test/jobs.test.ts`
+(`boundJobs` unit + `RemoteSession.onJobs` = phone path), `client/test/exit-notice-gate.test.ts`
+(gated, absent, empty-dropped).
+
+**Mutation check** (all sites broken at once, then each test file run):
+drop the `meta` arg (tools) · `new Job(…)` without meta (exec) · remove the two
+fields from `BackgroundExitSchema` and `callId` from `JobRowSchema` · drop
+`...jobMetaWire` from `jobRows` and the `description` compare in `sameJobs` ·
+drop the sub-agent `callId` · drop the spreads in `boundRow` · drop
+`gateExitMeta` at the exit door → **12 fail / 87 pass**, every new test red
+(incl. T19 and the phone-path test). Separately, dropping only the shell exit's
+`...jobMetaWire(job)` in `hosted-session.ts` → the jobs-feed row/snapshot/exit
+test red (1 fail). All reverted; prod diff identical to before.
+
+**Gate (narrow):** the 8 touched/covering test files → 121 pass, 0 fail;
+`biome check` on the 18 changed files clean. Full `bun run check` left to the
+orchestrator's gate (per the run's budget rule).
+
 ## Review

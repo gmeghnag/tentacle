@@ -112,6 +112,14 @@ export const BackgroundExitSchema = z.object({
   command: z.string(),
   status: z.string(),
   exitCode: z.number().int().nullable(),
+  /**
+   * The exit's launch metadata, the same two labels its `jobs` row carried
+   * (docs/feat/job-rows-s1.md): once the job exits its row leaves the list, so
+   * this frame is the only carrier left that a UI can join to the launch.
+   * Daemon-supplied display labels, cut daemon-side and again client-side.
+   */
+  description: z.string().optional(),
+  callId: z.string().optional(),
   /** Present: a sub-agent's exit (`jobId` is its `sa-N` id). It rides this update, not a second one. */
   agent: z.object({ stopReason: z.string(), toolUses: z.number().int().nonnegative() }).optional(),
 });

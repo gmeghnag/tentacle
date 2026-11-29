@@ -14,6 +14,10 @@ import { progressText } from "./mapping.ts";
 export const MAX_JOB_ROWS = 32;
 /** How long a row's command may be — this module's own cap, not a panel's. */
 export const JOB_COMMAND_MAX = 200;
+/** How long a row's intent label may be: the command's cap, which it stands in for. */
+export const JOB_DESCRIPTION_MAX = 200;
+/** How long a launching call's id may be: a handle, not prose (the daemon's own cap). */
+export const JOB_CALL_ID_MAX = 128;
 /** How many lines one stream may carry (a hostile daemon may send more). */
 export const MAX_JOB_LINES = 200;
 /** How long one output line may be: `progressText`'s 200 is a label, not a line. */
@@ -49,11 +53,18 @@ export function sanitizeJobText(value: string, cap: number = JOB_LINE_MAX): stri
 
 /** One row, safe to render: every string one line and bounded, the numbers as sent. */
 function boundRow(row: JobRow): JobRow {
+  // The launch labels (docs/feat/job-rows-s1.md) are pod-supplied like the
+  // command, and an older daemon sends neither: absent stays absent, and a
+  // label that sanitises to nothing is DROPPED, never `""`.
+  const description = sanitizeJobText(row.description ?? "", JOB_DESCRIPTION_MAX).trim();
+  const callId = sanitizeJobText(row.callId ?? "", JOB_CALL_ID_MAX).trim();
   return {
     id: progressText(row.id).trim(),
     command: sanitizeJobText(row.command, JOB_COMMAND_MAX).trim(),
     startedAt: row.startedAt,
     status: progressText(row.status).trim(),
+    ...(description ? { description } : {}),
+    ...(callId ? { callId } : {}),
   };
 }
 

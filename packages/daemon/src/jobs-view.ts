@@ -20,6 +20,30 @@ import { wireLine } from "./mapping.ts";
 /** One command label's cap: a panel row, never a log line. */
 export const JOB_COMMAND_MAX = 200;
 
+/** A job's intent label: the same cap as the command it stands in for. */
+export const JOB_DESCRIPTION_MAX = 200;
+
+/** A launching call's id: a handle (`call_…`), never prose. */
+export const JOB_CALL_ID_MAX = 128;
+
+/**
+ * The launch metadata a frame may carry — ONE function for both carriers (the
+ * `jobs` row and the `background_exit`), so they can never drift
+ * (docs/feat/job-rows-s1.md). Each label is made one line and bounded HERE, and
+ * a key that was absent, or empty after the cut, stays ABSENT: never `""`.
+ */
+export function jobMetaWire(job: {
+  readonly description?: string;
+  readonly callId?: string;
+}): { description?: string; callId?: string } {
+  const description = wireLine(job.description ?? "", JOB_DESCRIPTION_MAX);
+  const callId = wireLine(job.callId ?? "", JOB_CALL_ID_MAX);
+  return {
+    ...(description ? { description } : {}),
+    ...(callId ? { callId } : {}),
+  };
+}
+
 /** The rows as the wire carries them: running jobs only, one line, bounded. */
 export function jobRows(jobs: readonly BackgroundJob[]): JobRow[] {
   return jobs
@@ -29,6 +53,7 @@ export function jobRows(jobs: readonly BackgroundJob[]): JobRow[] {
       command: wireLine(job.command, JOB_COMMAND_MAX),
       startedAt: job.startedAt,
       status: wireLine(job.status, 32),
+      ...jobMetaWire(job),
     }));
 }
 
@@ -53,7 +78,9 @@ export function sameJobs(a: readonly JobRow[], b: readonly JobRow[]): boolean {
       row.id === other.id &&
       row.command === other.command &&
       row.startedAt === other.startedAt &&
-      row.status === other.status
+      row.status === other.status &&
+      row.description === other.description &&
+      row.callId === other.callId
     );
   });
 }

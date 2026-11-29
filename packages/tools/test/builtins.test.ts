@@ -4,6 +4,7 @@ import type {
   ExecResult,
   ExecutionEnvironment,
   JobController,
+  JobMeta,
   JobOutput,
   ToolContext,
 } from "@tentacle/core";
@@ -51,28 +52,38 @@ function fakeEnv(
   };
 }
 
-function ctx(env: ExecutionEnvironment, jobs?: JobController): ToolContext {
-  return { sessionId: "s1", signal: new AbortController().signal, env, ...(jobs ? { jobs } : {}) };
+function ctx(env: ExecutionEnvironment, jobs?: JobController, toolCallId?: string): ToolContext {
+  return {
+    sessionId: "s1",
+    signal: new AbortController().signal,
+    env,
+    ...(jobs ? { jobs } : {}),
+    ...(toolCallId ? { toolCallId } : {}),
+  };
 }
 
 /** A minimal in-memory JobController recording calls, for the shell tools. */
 function fakeJobs(): JobController & {
   readonly starts: string[];
+  readonly metas: (JobMeta | undefined)[];
   readonly kills: string[];
   setOutput(id: string, out: JobOutput): void;
 } {
   const starts: string[] = [];
+  const metas: (JobMeta | undefined)[] = [];
   const kills: string[] = [];
   const outputs = new Map<string, JobOutput>();
   let seq = 0;
   return {
     starts,
+    metas,
     kills,
     setOutput(id, out) {
       outputs.set(id, out);
     },
-    start(command) {
+    start(command, _options, meta) {
       starts.push(command);
+      metas.push(meta);
       const job: BackgroundJob = {
         id: `bg-${++seq}`,
         command,
@@ -358,6 +369,26 @@ describe("built-in tools", () => {
     expect(result.isError).toBe(false);
     expect(result.content).toContain("bg-1");
     expect(result.content).toContain("shell_output");
+  });
+
+  test("shell run_in_background hands the launch metadata to start", async () => {
+    const env = fakeEnv();
+    const jobs = fakeJobs();
+    await shellTool.execute(
+      { command: "sleep 100", description: "Wait for the build", run_in_background: true },
+      ctx(env, jobs, "call_7"),
+    );
+    // The intent and the launching call id, RAW: the daemon owns the cut (it is
+    // where the wire starts), and the row/exit labels come from here.
+    expect(jobs.metas).toEqual([{ description: "Wait for the build", callId: "call_7" }]);
+  });
+
+  test("shell run_in_background without a description or a call id adds no metadata key", async () => {
+    const env = fakeEnv();
+    const jobs = fakeJobs();
+    await shellTool.execute({ command: "sleep 100", run_in_background: true }, ctx(env, jobs));
+    // Never an empty-string placeholder: the keys are simply absent.
+    expect(jobs.metas).toEqual([{}]);
   });
 
   test("shell run_in_background errors when no job controller is wired", async () => {

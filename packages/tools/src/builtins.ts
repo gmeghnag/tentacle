@@ -11,6 +11,7 @@
 import type {
   ExecOptions,
   HeicConverter,
+  JobMeta,
   Tool,
   ToolContext,
   ToolDiffDetail,
@@ -611,7 +612,15 @@ export const shellTool: Tool<z.infer<typeof shellInput>> = {
         return { content: "background execution is not available here", isError: true };
       }
       const options: ExecOptions = { ...(input.cwd ? { cwd: input.cwd } : {}) };
-      const job = ctx.jobs.start(input.command, options);
+      // The launch metadata, RAW (docs/feat/job-rows-s1.md): the daemon owns the
+      // cut, because the daemon is where the wire starts. Absent keys stay absent,
+      // never an empty string — the model may omit `description`, and
+      // `toolCallId` is missing outside the agent loop.
+      const meta: JobMeta = {
+        ...(input.description ? { description: input.description } : {}),
+        ...(ctx.toolCallId ? { callId: ctx.toolCallId } : {}),
+      };
+      const job = ctx.jobs.start(input.command, options, meta);
       const pid = job.pid !== undefined ? ` (pid ${job.pid})` : "";
       return {
         content: `started background job ${job.id}${pid}: \`${input.command}\`\nRead output with shell_output({ job_id: "${job.id}" }); stop it with shell_kill({ job_id: "${job.id}" }).`,
