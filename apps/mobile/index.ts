@@ -37,7 +37,7 @@ void (async () => {
     // before anything is sent (Design 3).
     Notifications.setNotificationHandler({
       handleNotification: async (notification) => {
-        const present = presentHere(notification.request.content.data);
+        const present = presentHere(notification.request);
         return {
           shouldShowBanner: present,
           shouldShowList: present,
