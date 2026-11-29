@@ -484,3 +484,22 @@ So the stored `asked`/`pairedNow` predicate is NOT the whole story. Either a pla
 3. **Check that a link `up` triggers the registrar sync on this path,** including a link that is already up when the push manager first runs. Add a test for it.
 
 **Update 10:20.** Switching the Settings toggle OFF → ON fixed it on the device. The row went to «On — this computer can send notifications», and the serve logged `push-registered 9c0b2045 production` (the new device id from the re-pair). So the native calls work. What was missing is the TRIGGER: neither the re-pair (`PUSH.paired`) nor the link coming up started the registrar on that install, and only the toggle's `setEnabled` did. Point 3 above is the probable root cause: reproduce it first, red before green.
+
+## Review
+
+*— claude-opus-5-5, 2026-11-29* (requested signature; this session's model id is claude-sonnet-5-5, the same family as the executor line in the doc, so blind spots may be shared)
+
+**REQUEST-CHANGES** (tests only; no HIGH, and no production defect found).
+
+1. **MEDIUM**, `apps/mobile/src/link-status-watcher.ts:32-34`: deleting `onUp("link-up")` leaves the six touched test files green. `connection.test.ts:242-256` pins only `link-open`. The branch also removed the old source guard on `if (up) { PUSH.sync`. Failure: after that regression, a re-dial never syncs. A first sync that failed (drop, token timeout, daemon restart) is then not retried until a new link is opened. Needed: a fake `StatusSource` test where `up` fires `link-up` and other states fire nothing.
+2. **MEDIUM**, `apps/mobile/src/push-manager.ts:366-367`: moving `markAsked()` after `explain()` leaves the same files green. Decision 3 and the "killed with the explainer up" failure mode are unpinned. Failure: a kill mid-ask leaves no flag, so the next launch nags again. Needed: assert the flag is set while `explain` is still pending.
+
+**Gate:** typecheck and lint clean (2857 files). `bun run test`: 21947 pass, 5 skip, 0 fail (1501 files). The baseline names 3 opt-in skips; I did not identify the other 2 (the touched files have none). Touched files: 125 pass, 0 skip.
+
+**Mutations** (`.tentacle/tmp/mobile-push-permission-never-asked/mutate.ts`; files restored, `git status` clean before this append). 14 of 18 went red: link-open, asked flag, phone switch, session flag, Settings ask, ask serialisation, asked-read fault, ask in sync, attempt catch, timeout, ask row, `viewForAll` override, Keychain flag, registry sync. Survivors: findings 1 and 2; `asking ??` (redundant with the wait loop and session flag); the zero-computer view rule (low).
+
+**Premises:** "`PUSH.sync` runs on every link-up" was FALSE (corrected in the doc). TRUE: the registrar reads the permission on each sync; `onLinkStatus` keeps a Set, so `followLinkUp` and the screen watcher coexist; `dial()` emits `up`. `File.write` writes a missing file (`FileSystemFile.swift:112-119`).
+
+**Attacks, no HIGH/MEDIUM:** reusing the `SessionsRoute` watcher (`stop()` clears `current`); a suspended or background dial (`up` fires on re-dial, per finding 1); `forget` racing a pending ask (the client getter is lazy); tracing keeps the error object, so `-32601` survives; logged fields carry no token. §7: no wire, broker or persistence-format change. Note: `probeAll` dials through `LINKS`, so the explainer can show over the Computers list at launch (follows from the registry trigger).
+
+**Not done:** the e2e flow 49 / simulator run, the device check, and a red run on `main` (Repro, R1–R3).
