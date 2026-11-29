@@ -355,7 +355,7 @@ pointed at the new one.
 ## 12. Turning publishing on
 
 The publisher is part of tentacle (`docs/feat/session-apps-publish.md`); this
-section is for the computer that runs `serve` or the TUI, after §5 passed.
+section is for the computer that runs `tentacle daemon` or the TUI, after §5 passed.
 
 **Config** (host config file only, never carried to a pod; both keys also work in
 a profile):
@@ -364,7 +364,7 @@ a profile):
 "apps": { "enabled": true, "domain": "apps.tentacle.so" }
 ```
 
-Restart `serve` after changing it. With `enabled` off (the default) the agent is
+Restart `tentacle daemon` after changing it. With `enabled` off (the default) the agent is
 not offered `app_publish` / `app_unpublish`. Pod daemons (`run`, `attach`) are
 never offered them.
 
@@ -373,7 +373,7 @@ never offered them.
 computer. The host accepts renew, update and delete only from it. An unreadable
 or damaged file is refused with its path and never replaced.
 
-**Rotation.** Stop every live app (`/apps`, `s`), stop `serve`, remove the key
+**Rotation.** Stop every live app (`/apps`, `s`), stop `tentacle daemon`, remove the key
 file, start again: the next approved publish makes a new key. Removing it with
 apps live leaves them to lapse within one lease (5 min); they cannot be renewed
 or deleted afterwards. A new key counts against the host's new-keys-per-address
@@ -393,9 +393,9 @@ already has 5 live apps».
 4. `/apps`, `s`: the URL goes offline at once.
 5. Publish again, then quit the TUI (a worker asks first) or close the session:
    offline.
-6. On `serve`: publish, restart `serve` within 5 minutes, check `up`. On a
+6. On `tentacle daemon`: publish, restart it within 5 minutes, check `up`. On a
    laptop: sleep longer than 5 minutes, wake, check the same URL comes back with
-   no new ask (the worker or a never-restarted `serve` still holds the page).
+   no new ask (the worker or a never-restarted daemon still holds the page).
 7. The phone: session info shows «Apps» with Copy and Stop.
 
 **What the publisher cannot see.**
@@ -403,7 +403,7 @@ already has 5 live apps».
 - Under the `all` kill switch (§6) renewals keep working, so `/apps` says `up`
   while visitors get the maintenance page. Under `publish` a new publish answers
   «publishing is paused by the operator».
-- A `serve` restart longer than one lease cannot revive its apps: the page bytes
+- A daemon restart longer than one lease cannot revive its apps: the page bytes
   are in memory only. The row says «publish again».
 - A `DELETE` that never reaches the host (offline, process killed) leaves the
   page up until its lease lapses (≤ 5 min).

@@ -379,6 +379,39 @@ the owner's `~/assistant` launcher or a launchd job starts `serve` is
 unverified: check those before restarting. The website hits in decision 6 are
 also still the owner's.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-11-29*
+
+**Finding 1 (MEDIUM, D4 docs): FIXED.** The host command is renamed in
+`docs/ops/relay-deploy.md`, `docs/ops/apps-host-deploy.md` and
+`docs/architecture/F3-remote-control.md`. The same defect was also in
+`docs/architecture/skills.md`, `CONTRIBUTING.md` and two host mentions in
+`docs/architecture/F4-pod-execution.md`, now renamed too. Kept on purpose:
+pod-internal `serve --stdio` (D2), `Bun.serve`, `tailscale serve`, the verb,
+and the dated ops-log entry (`apps-host-deploy.md`, 2026-11-27, a record). No
+code changed, so no new test; the guard is a grep.
+
+```
+G='tentacle serve\b(?! --stdio)'; P='docs/ops docs/architecture CONTRIBUTING.md'
+RED:   git grep -nP "$G" HEAD -- $P
+HEAD:docs/architecture/F3-remote-control.md:53:1. Start a daemon: `tentacle serve [--host H] [--port P]`.
+HEAD:docs/architecture/F3-remote-control.md:380:tentacle serve [--host 127.0.0.1] [--port 4000] [--token T|--token-command CMD]
+HEAD:docs/ops/relay-deploy.md:212:tentacle serve --relay wss://relay.tentacle.so
+HEAD:docs/ops/relay-deploy.md:352:`tentacle serve --relay wss://relay.tentacle.so` then ask the phone's Settings
+GREEN: git grep -nP "$G" -- $P        → no output, exit 1
+MUTATION (F3:53 put back to the old command, then reverted):
+docs/architecture/F3-remote-control.md:53:1. Start a daemon: `tentacle serve [--host H] [--port P]`.   (exit 0)
+```
+
+The guard only matches the `tentacle serve` form. The bare `` `serve` ``
+mentions were checked by reading `git grep -nw serve` over the same paths.
+
+The tests that read the two runbooks (`apps/relay/test/deploy.test.ts`,
+`apps/apps-host/test/deploy.test.ts`) give `49 pass, 0 fail`. Mobile e2e was
+not re-run (docs only): Review's `05-daemon-down` result is still inconclusive
+and still to be re-run by the orchestrator before merge.
+
 ## Review
 
 *— claude-opus-5-5, 2026-11-29* (fresh context; same model as the plan's author, a different one from the executor)

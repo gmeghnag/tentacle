@@ -50,7 +50,7 @@ workspace, and auth-plugin coverage beyond what §4 lists.
 The harness already separates **TUI (client)** from **agent daemon (server)**
 behind a transport-agnostic `RpcPeer` over a `DuplexChannel`. Three transports
 exist today: an in-memory pipe (tests), `messagePortChannel` (the default local
-worker daemon), and WebSocket (`serve`/`connect`). **A pod is a fourth transport
+worker daemon), and WebSocket (`daemon`/`connect`). **A pod is a fourth transport
 scenario**; everything above it is reused verbatim:
 
 - `session/prompt`, streamed `session/update`, `snapshot`, resume seed, and the
@@ -104,7 +104,7 @@ Auth is kubeconfig/RBAC (§4) — **no listening socket in the pod, no token
 management** of our own. The daemon process lifecycle *is* the exec: it dies
 when the WS closes.
 
-**Alternative kept in reserve:** `serve` over a `portforward` WebSocket (also
+**Alternative kept in reserve:** `daemon` over a `portforward` WebSocket (also
 `v4.channel.k8s.io`) + the existing `connect` ws path. It reuses more F3 code but
 needs a listening server in the pod + a bearer token + port-forward lifecycle.
 Exec/stdio is the recommended primary.

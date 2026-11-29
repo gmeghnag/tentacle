@@ -295,7 +295,7 @@ Three skills ship inside tentacle (`docs/feat/builtin-skills.md`):
 - **On for good.** `skills.builtin: { "tentacle": true }`
   (`tentacle config set skills.builtin.tentacle true`), per profile too; a
   profile's map merges per name. An unknown name is a config error.
-- **`serve` restart.** A reloaded session gets a built-in off again unless the
+- **`tentacle daemon` restart.** A reloaded session gets a built-in off again unless the
   config turns it on, whatever its record says: a record cannot tell "turned
   on" from "written before the skill existed".
 - **Shadowing.** A skill of yours (or of a repository, or a package) with the
@@ -303,7 +303,7 @@ Three skills ship inside tentacle (`docs/feat/builtin-skills.md`):
 - **Pods.** The pod's daemon writes them in the pod's config folder; the pod's
   own config decides. The laptop sends no skill state.
 - **Generated text.** The blocks between `<!-- generated:… -->` markers come
-  from the code (commands, slash commands, config keys, `serve` A2A flags,
+  from the code (commands, slash commands, config keys, `daemon` A2A flags,
   workflow fields and limits): `bun run skills:gen`; a test fails while one is
   stale.
 
@@ -315,7 +315,7 @@ filesystem:
 | Mode | Whose skills |
 |---|---|
 | TUI, plain, one-shot (in-process worker) | The laptop's |
-| `serve` / `connect` | The daemon host's |
+| `daemon` / `connect` | The daemon host's |
 | Pod (`run` / `attach`) | The pod's only: `.agents/skills` under the container's working folder (if the repo is there), and the container user's folders. **Laptop skills are never sent to a pod.** |
 
 Reading a body (at activation and at compaction) goes through the session's
@@ -337,7 +337,7 @@ Startup diagnostics (skipped or shadowed skills, warnings, caps reached) are
 printed as `[skills] …` lines on **stderr**, right after the config loads,
 before the TUI takes the screen. In the TUI you therefore see them after you
 quit. They are printed for the modes that build the agent locally (TUI, plain,
-one-shot, `serve`), not for `run`/`attach`/`connect`.
+one-shot, `daemon`), not for `run`/`attach`/`connect`.
 
 ## All limits
 
