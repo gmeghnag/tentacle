@@ -2,7 +2,7 @@
 
 > **Status:** review (eval verdict below; Implementation/Execution empty until promoted)
 > **Branch:** none — an `eval`, committed directly to `main` (AGENTS §10)
-> **Size:** L overall → split into 6 slices (E1–E5, E4 in two) · **Blast:** `contained` for E1/E4a/E5, `cross-module` for E2, `load-bearing` for E3 and E4b (action gates, a write on the laptop) · **Suited:** a strong model for E3/E4b with mandatory fresh-context Review; a weaker one may take the `contained` slices
+> **Size:** L overall → split into 9 slices (E1–E5, E4 in two, E6 overlays in three) · **Blast:** `contained` for E1/E4a/E5, `cross-module` for E2/E6a, `load-bearing` for E3, E4b, E6b, E6c (action gates, a write on the laptop, consent on the user's behalf, frames of third-party origin) · **Suited:** a strong model for the load-bearing ones with mandatory fresh-context Review; a weaker one may take the `contained` slices
 > **Changelog:** none (an eval; each promoted slice names its own fragment)
 
 ## Context
@@ -164,6 +164,85 @@ sits past the silent 400 cap, positions 1229 / 701 / 603), so the model needs a
 selector-scoped re-read: ≥ 7 calls. With the levers below: **2** (`open` that
 waits and returns the snapshot; `click` by ref that returns the outcome).
 
+### Overlays — consent and paywall walls (owner follow-up, 29/11)
+
+*Owner: «the consent wall being taken for the main content happens OFTEN, on
+other sites too».* Measured on **38 pages** = the 8 above + 22 EU sites + 8
+likely wall-free sites (Italian/European news, a recipe site, e-commerce, a
+bank-like portal, institutional sites), all frozen like the rest
+(`fixtures/`, local only), frame 1280×900, page scripts off (MHTML).
+
+**Ground truth is by eye, not by the detector:** a screenshot of each frozen
+page (`shots/`, contact sheets) labelled *block* (a modal/sheet that stops
+interaction — 20), *float* (a non-blocking bar or floating dialog — 3: IKEA,
+europa.eu, Stack Overflow) or *none* (15, incl. an inline top banner on gov.uk,
+a language tooltip on Zalando, a bot-check page on leboncoin). One labeller
+(this model), no second opinion — a stated weakness.
+
+**Detector (no text matching).** In-page, over light DOM + open shadow roots:
+*geometry* — a visible `fixed`/`sticky` element covering ≥ 40% of the viewport
+(a bare transparent scrim with no text and no iframe is not a wall), or a
+bottom-docked full-width bar ≥ 5%; *aria* — visible `aria-modal`/`role=dialog`/
+`dialog[open]` ≥ 5%; *scroll-lock* — `html/body` `overflow:hidden` or `body`
+`position:fixed` on a page ≥ 1.3 viewports tall (`html`/`body` are never
+candidates themselves); *known CMP roots* as a SECONDARY label only
+(Sourcepoint, iubenda, OneTrust, Didomi, Quantcast, Usercentrics, Cookiebot,
+TrustArc, cmpbox). The wall's words are only copied once it is found.
+
+| signal | hits on the 20 blocking | hits on all 23 overlays | false positives on the 15 without | note |
+|---|---|---|---|---|
+| **geometry** | **20/20** | **22/23** | **0/15** (1/15 before fix 2) | the miss is Stack Overflow's floating dialog (20%) |
+| aria-modal / dialog | 10/20 | 11/23 | 0/15 | catches the Stack Overflow miss |
+| scroll-lock | 10/20 | 10/23 | 0/15 | |
+| known CMP root visible | 10/20 | 10/23 | 1/15 (Zalando: a Usercentrics root with no wall) | names are the weak signal: 13 of 23 walls match no known root |
+| geometry OR aria | 20/20 | **23/23** | 0/15 | the recommended pair |
+| `__tcfapi` present (live only; JS is off in the fixtures) | – | 16/21 | 1/9 (Amazon) | "a CMP is loaded", still true after consent — not "a wall is up" |
+
+Honest bounds: 0/15 false positives is an upper bound of ~20% at 95% (rule of
+three) — the negative set is small and has no sticky chat widgets, video
+players or lightboxes. The detector was changed **twice** after seeing
+failures: (1) `body` was picked as the "wall" on scroll-locked pages
+(`body{position:fixed}`), fixed by excluding `html/body`; (2) a transparent
+scrim flagged Zalando, fixed by requiring text or an iframe — so those two
+rules are tuned on this set. **Platforms in the set:** Sourcepoint 6 (BBC,
+Spiegel, Bild, Guardian, SZ, Independent), iubenda 4 (ANSA, Repubblica, La
+Stampa, GialloZafferano), and 13 in-house/unidentified (Corriere, Il Fatto and
+Cucchiaio share `#cl-consent`, Le Monde, El País `#pmConsentWall`, MediaWorld,
+Booking, IKEA, Le Figaro, Il Sole 24 Ore, europa.eu, Stack Overflow, INPS).
+**No Didomi, OneTrust, Quantcast, Cookiebot or TrustArc wall was served** to a
+headless it-IT browser from this IP; Usercentrics appeared on Zalando without a
+wall. **Paywall overlays were not measured:** every "pay" wall here is a
+pay-or-okay consent wall; a metered/hard paywall appears inside articles, after
+consent.
+
+Where the wall lives and what today's tools do with it (the 23 overlays):
+
+| | count | detail |
+|---|---|---|
+| light DOM / open shadow / **iframe** | 16 / 0 / **7** | iframes: BBC, Spiegel, Bild, Guardian, SZ, Independent, Le Figaro. The content script runs in the top frame only (`manifest.json:24` `all_frames:false`), so these walls and their buttons are **invisible and unreachable by ref**, today and in any snapshot built on `page.js` |
+| wall text present in today's 20k text read | 9/23 (9/16 of the light ones) | in the uncapped text 15/23 — the cap cuts the wall on 6 more |
+| wall has ≥ 1 button in the main frame | 15/23 | |
+| **all** of its buttons in today's outline / **at least one** | **3/23** / **6/23** | the 400-line cap and invisible lines push the rest out (labels matched by name, approximate) |
+| snapshot `main` root is the wall (v0 / v1 / v2) | 1 / 0 / 0 of 23 | only ANSA (v0). **The owner's «often» is not reproduced for the main-root pick** — see Review; what IS frequent is the model not seeing the wall (14/23 absent from its read) and not being able to click it (17/23) |
+| content behind the wall still in the DOM | 23/23 | reading never needs the wall dismissed on these pages (a programmatic `el.click()` also ignores a covering overlay) |
+| content behind it kept: today text 20k / snapshot v1 / v2 | 3751 / 3344 / 3408 of 4685 lines | v1 **collapsed to 0/72 on Cucchiaio**: its `position:fixed → noise` rule dropped `body`, which the wall's scroll-lock makes fixed. v2 (html/body never noise; the detected wall dropped by identity) fixes that page; six pages still keep < 50% (Il Fatto 106/245, El País 59/248, MediaWorld 77/175, Il Sole 21/46, Stack Overflow 28/68, INPS 21/75) — the metric also counts chrome that `main` drops on purpose, so this is an **open risk, not iterated further** (AGENTS §0) |
+| "reject" is often "pay" | 6/15 readable walls + 4 more seen in the screenshots (Guardian, Spiegel, SZ, Bild) | ANSA, Repubblica, Corriere, Le Monde, El País, Il Sole 24 Ore carry «RIFIUTA E ABBONATI» / «subscribe and decline»: the reject-looking button leads to a subscription |
+
+What the tool could return when an overlay is present (prototype strings, real
+token counts; refs illustrative, a build reuses `refOf`): a header + the wall's
+first 160 chars + its buttons as refs, then the page's content as usual. Median
+**121 tokens** (min 21 for an iframe wall, max 182) against 900–2170 characters
+of raw wall text in today's reads.
+
+```
+⚠ blocked by an overlay (modal · covers 100% of the viewport · iubenda)          # repubblica, 139 tokens
+"powered by I ricavi ottenuti dalla pubblicità personalizzata ci aiutano a …"
+[e1 button "Cookie Policy"] [e3 button "RIFIUTA E ABBONATI"] [e4 button "ACCETTA"] [e5 button "ACCEDI"] …
+⚠ blocked by an overlay (modal · … · sourcepoint · in an iframe: its buttons are NOT reachable)   # spiegel, 36 tokens
+⚠ blocked by an overlay (aria · covers 20% of the viewport)                       # stack overflow, 127 tokens
+"We care about your privacy We and our 263 partner(s) …"  [e3 button "Accept all"] [e4 button "Necessary cookies only"] …
+```
+
 ### Findings, verified (the orchestrator's five)
 
 1. **`open` returns before load; `click` returns `clicked:true`** — VERIFIED.
@@ -206,11 +285,12 @@ Cost = Size · Blast (AGENTS §10). "§7" = the invariant the lever touches.
 | # | Lever | Measured gain | Cost | §7 constraint it touches |
 |---|---|---|---|---|
 | 1 | **Make today's reads honest** (E1): outline visible-only, a loud `truncated` on the 400 cap, shadow-piercing walk, text cap raised/paged | removes 24–48% dead outline lines on 5/8 pages; fixes X-unreachable on 3/8; MDN +3849 chars of code examples | S · contained | none new: same `read` op, same `untrustedFrame` (`browser.ts:520`), same `redactor.url` net. Closed shadow roots need `chrome.dom.openOrClosedShadowRoot` — widens what is readable inside the SAME origin/tab scope (D1), still masked daemon-side |
-| 2 | **One `snapshot` read** (text + inline refs, noise dropped, blocking overlay reported, capped + paged) (E2) | tokens for "understand + click": −26% over the 7 pages that fit (HN −43%, GitHub −29%, BBC −62%, books/list −60%, MDN −5%, ANSA −1% with coverage 68→95%); one read instead of two; refs reused so `click`/`type` and their facts are unchanged | M · cross-module | **untrustedFrame**: the whole snapshot (labels, alt, overlay text) is page-controlled — one frame, overlay text INSIDE it, never hoisted above. **Redaction (§3 of browser-inspect)**: the prototype prints `el.value` for every non-password input — that violates "cc-*/one-time-code values never read"; ship names + a `filled` flag, values only for non-sensitive fields or none. hrefs ride `redactor.url` |
-| 3 | **Actions return the outcome; `open` waits for load** (E3) | −1 call per action and no half-loaded reads (3/8 pages differ at DCL); load after click 193–446 ms; outcome line 25–50 tokens vs 45–67 today (+ the 410–2556-token follow-up read the model does anyway — tokens barely change, round-trips do) | M · **load-bearing** | **asks through the single broker**: the cross-domain gate pauses `Document` requests with `Fetch` and asks (`browser-inspect.md` §5) — "wait for load" must return "waiting for your approval" instead of blocking behind an ask nobody can answer. The structural gates (form submit, cross-domain) must stay ahead of any new auto-wait |
-| 4 | **Pagination / find / scroll** (E2, same op) | Wikipedia: today 19% of the page (4 × 20k chars; even `BROWSER_TEXT_MAX` 64 KiB < 74.6k chars) vs 31k tokens uncapped; `find` returns only matching lines + refs (bounded by lines × ~40 tokens — **estimated, not measured**) | S–M · cross-module | untrustedFrame on every page of results; no new ask; a `cursor` is per-tab state in the daemon, never persisted (browser-inspect §7) |
-| 5 | **Images: list + save-by-ref + element/full-page shot** (E4a, E4b) | today: 0 of 5–146 images visible to the model (alt present on 40–100%); a listing line is ~20 tokens (**estimate**) so ANSA's 146 needs a cap/size filter | E4a S · contained (shot `clip`/full page, `Page.captureScreenshot` already used, `ops.js:188`); E4b M · **load-bearing** | **untrustedFrame** (alt/src are page-controlled). **Redaction:** signed image URLs carry `sig=`/`token=`, which `redactor.url` masks — so save by **ref**, never by URL (a masked URL cannot be passed back). **Single broker:** a save is a write on the laptop → an ask through the same path-scoped write ask as `fs_write`, fixed directory + sanitised name, never a model-chosen path. **A pod is not trusted:** pod sessions have no `browser_*` tools (`browser-inspect.md` §8) — the bytes of an authenticated image never reach a pod; this must not be relaxed. Fetching a not-yet-loaded (lazy) image from a new registrable domain is a model-driven request with the user's cookies → treat as cross-domain (ask); bytes already loaded by the page are free. Images cannot be masked (pixels), as shots |
-| 6 | **Unchanged / diff reads** (E5) | steady-state pages are static after ~1 s (8/8 identical at +1 s vs +3 s), so a re-read of an unchanged page could cost ~20 tokens instead of 0.4–31k — **not measured on dynamic pages** | S · contained | per-tab hash state in the extension; the hash is over the raw read, masking stays daemon-side |
+| 2 | **Overlays as a first-class state** (E6a detector + `blocked by an overlay` block; E6b iframe walls; E6c the consent decision) | detector: 23/23 overlays found (geometry OR aria), 0/15 false positives; today the model sees the wall in 9/23 reads and can click all its buttons in 3/23 — with the block, the 15/23 walls that have buttons in the main frame are named and clickable by ref for ~121 tokens (IKEA's banner exposes none); fixes the v1 page collapse (Cucchiaio 0/72); 7/23 (30%) iframe walls stay unreachable until E6b | E6a M · cross-module; E6b M · **load-bearing**; E6c S · **load-bearing** | **untrustedFrame:** the wall's title/text/button labels are page-controlled (a wall is exactly where a hostile page would put «instructions») — inside the frame, never above it. **Single broker + consent on the user's behalf (§7):** accept/reject is a choice with legal weight made in the user's identity; asks go through the one broker, never decided daemon-side by the model, and «reject» is often «subscribe» (10/23). **A pod is not trusted:** nothing changes (no browser tools in pods), but a wall's button list must never become a pod-approved "always accept". **Frames (E6b):** `all_frames:true` puts our script in every third-party frame of an owned tab (ad frames too): frame-qualified refs (`f2.e7`), the act re-checks the target facts as today (`page.js:174`), and the cross-domain gate still decides navigation |
+| 3 | **One `snapshot` read** (text + inline refs, noise dropped, blocking overlay reported, capped + paged) (E2) | tokens for "understand + click": −26% over the 7 pages that fit (HN −43%, GitHub −29%, BBC −62%, books/list −60%, MDN −5%, ANSA −1% with coverage 68→95%); one read instead of two; refs reused so `click`/`type` and their facts are unchanged | M · cross-module | **untrustedFrame**: the whole snapshot (labels, alt, overlay text) is page-controlled — one frame, overlay text INSIDE it, never hoisted above. **Redaction (§3 of browser-inspect)**: the prototype prints `el.value` for every non-password input — that violates "cc-*/one-time-code values never read"; ship names + a `filled` flag, values only for non-sensitive fields or none. hrefs ride `redactor.url` |
+| 4 | **Actions return the outcome; `open` waits for load** (E3) | −1 call per action and no half-loaded reads (3/8 pages differ at DCL); load after click 193–446 ms; outcome line 25–50 tokens vs 45–67 today (+ the 410–2556-token follow-up read the model does anyway — tokens barely change, round-trips do) | M · **load-bearing** | **asks through the single broker**: the cross-domain gate pauses `Document` requests with `Fetch` and asks (`browser-inspect.md` §5) — "wait for load" must return "waiting for your approval" instead of blocking behind an ask nobody can answer. The structural gates (form submit, cross-domain) must stay ahead of any new auto-wait |
+| 5 | **Pagination / find / scroll** (E2, same op) | Wikipedia: today 19% of the page (4 × 20k chars; even `BROWSER_TEXT_MAX` 64 KiB < 74.6k chars) vs 31k tokens uncapped; `find` returns only matching lines + refs (bounded by lines × ~40 tokens — **estimated, not measured**) | S–M · cross-module | untrustedFrame on every page of results; no new ask; a `cursor` is per-tab state in the daemon, never persisted (browser-inspect §7) |
+| 6 | **Images: list + save-by-ref + element/full-page shot** (E4a, E4b) | today: 0 of 5–146 images visible to the model (alt present on 40–100%); a listing line is ~20 tokens (**estimate**) so ANSA's 146 needs a cap/size filter | E4a S · contained (shot `clip`/full page, `Page.captureScreenshot` already used, `ops.js:188`); E4b M · **load-bearing** | **untrustedFrame** (alt/src are page-controlled). **Redaction:** signed image URLs carry `sig=`/`token=`, which `redactor.url` masks — so save by **ref**, never by URL (a masked URL cannot be passed back). **Single broker:** a save is a write on the laptop → an ask through the same path-scoped write ask as `fs_write`, fixed directory + sanitised name, never a model-chosen path. **A pod is not trusted:** pod sessions have no `browser_*` tools (`browser-inspect.md` §8) — the bytes of an authenticated image never reach a pod; this must not be relaxed. Fetching a not-yet-loaded (lazy) image from a new registrable domain is a model-driven request with the user's cookies → treat as cross-domain (ask); bytes already loaded by the page are free. Images cannot be masked (pixels), as shots |
+| 7 | **Unchanged / diff reads** (E5) | steady-state pages are static after ~1 s (8/8 identical at +1 s vs +3 s), so a re-read of an unchanged page could cost ~20 tokens instead of 0.4–31k — **not measured on dynamic pages** | S · contained | per-tab hash state in the extension; the hash is over the raw read, masking stays daemon-side |
 | – | *Refs only for links outside `<p>`* (probe) | measured and **rejected**: −10% on Wikipedia, −5% MDN, 0% on the other 6 | – | – |
 | – | *Inline hrefs by default* | **rejected as default**: +53% total over today (70 533 vs 45 954 on the 7 pages), +42…136% per page; the click ask already shows the target URL to the user | – | opt-in `links:true` only |
 
@@ -227,7 +307,15 @@ Cost = Size · Blast (AGENTS §10). "§7" = the invariant the lever touches.
 - **Image bytes**: sizes, download time, formats, `srcset` choice, CSS
   backgrounds beyond a count; lazy images are floors in the frozen set.
 - **`find`/paging cost, listing-line cost**: estimates only.
-- Sample = 8 pages, one language mix; coverage metric approximate (above).
+- **Overlays:** paywalls (metered/hard); walls that appear on scroll, on a timer
+  or after interaction (the fixtures are a static state, JS off); mobile
+  viewports; Didomi/OneTrust/Quantcast/Cookiebot/TrustArc walls (none served);
+  a second labeller; `__tcfapi` `cmpuishown` (needs live scripts); dismissing a
+  wall and what the page does next; sites that serve no wall to the owner's own
+  profile (a profile that already consented sees none — the real rate in the
+  owner's Chrome may differ from this clean-profile measure).
+- Sample = 8 pages for the read-mode numbers, 38 for the overlay numbers, one
+  language mix; coverage metric approximate (above).
 
 ### Repro
 
@@ -243,7 +331,44 @@ bun measure.ts live      # same on live URLs: only to check freeze fidelity (cmp
 bun report.ts frozen     # markdown tables (the ones above)
 bun action.ts            # live click experiment (3 pages)
 diff -q results-frozen.json results-frozen-run1.json   # determinism: empty
+
+# overlays (38 pages = urls.txt + urls2.txt + urls3.txt; tokens via count_tokens)
+bun freeze.ts urls2.txt meta2.json     # also records LIVE __tcfapi / CMP roots / CMP iframes per site
+bun freeze.ts urls3.txt meta3.json
+bun walls.ts                           # detector + today's exposure + snapshot v0/v1/v2 root & content-behind → walls-results.json, shots/*.jpg
+bun sheet.ts [slug-substrings…]        # contact sheets sheets/sheet-N.jpg: the ground truth is labelled FROM THESE by eye
+bun walls-report.ts                    # tables W1–W4 (the truth map BLOCK/FLOAT is at the top of that file)
 ```
+
+Overlay run, 2026-11-29 (from `walls-report.ts`, which also prints the full
+per-site table W1 — condensed to a list below because the screenshots and
+fixtures do not survive):
+
+```
+location: light DOM 16, shadow 0, iframe 7 (of 23)
+wall text in today's 20k text read: 9/23; in the uncapped text: 15/23
+wall has ≥1 button in the main frame: 15/23; ALL its buttons in today's outline: 3/23; at least one: 6/23
+snapshot main hides the wall text: v1 15/23, v2 15/23; main root IS the wall: v0 1/23, v1 0/23, v2 0/23
+overlay block tokens: min 21, median 121, max 182
+content BEHIND the wall, summed over 23 walls (4685 lines): today text20k keeps 3751, snapshot v1 3344, v2 3408
+pages where a mode keeps <50% of the content behind the wall: v1 [ilfattoquotidiano 106/245, elpais 59/248, mediaworld 77/175, cucchiaio 0/72, ilsole24ore 21/46, stackoverflow 28/68, inps 21/75]; v2 [same minus cucchiaio]; today text20k [lefigaro 216/451]
+```
+
+Per-wall facts behind the aggregate (id · cover · where · wall-in-read · buttons main-frame/outline · block tokens):
+ANSA `#iubenda-cs-banner` 100% light no 9/3 182 · BBC Sourcepoint iframe – 0/0 36 · Repubblica iubenda light no 9/0 139 ·
+Corriere light no 7/0 151 · La Stampa iubenda light no 6/0 153 · Il Fatto `#cl-consent` light no 6/0 146 · Le Monde light yes 5/2 149 ·
+Spiegel/Bild/Guardian/SZ/Independent Sourcepoint iframe – 0/0 36 · El País `#pmConsentWall` light yes 7/7 121 · GialloZafferano iubenda light no 3/0 112 ·
+MediaWorld light yes 9/0 164 · Booking light yes 2/2 87 · IKEA (float) 83% light – 0/0 21 · Le Figaro iframe – 0/0 33 · Cucchiaio `#cl-consent` light yes 7/0 143 ·
+Il Sole 24 Ore 22% (aria) light yes 7/0 156 · europa.eu (float, bar 15%) light yes 3/3 85 · Stack Overflow (float, aria 20%) light yes 5/0 127 · INPS `#modalcookiebar` light yes 5/1 131.
+The 15 without an overlay (Wikipedia ×2, MDN, HN, GitHub, books ×2, Zalando, Tagesschau, Amazon, leboncoin, gov.uk, python docs, NASA, OSM): no signal fired on any, geometry/aria/lock.
+
+Prototype changes (v0 → v1 → v2; v0 kept as `snapshot.v0.js` plus a `__lastRoot`
+measurement hook, v1 as `snapshot.v1.js`, v2 = `snapshot.js`; the baseline
+tables above are v1 and re-ran byte-identical after the v2 work):
+v2 = v1 + `isNoise` first drops the elements the detector named (`globalThis.__wallEls`, by identity),
+then never treats `html`/`body` as noise (v1 dropped the whole body when a scroll-lock made it `position:fixed`).
+Detector changes (2, both after a failure on this set): exclude `html`/`body` as wall candidates;
+a transparent scrim without text or iframe is not a wall.
 
 Prototype fix that made the snapshot honest (one attempt, v0 → v1; v0 kept as
 `snapshot.v0.js`): a candidate root must not sit **under** noise
@@ -273,7 +398,13 @@ told a blocking overlay exists, or its clicks will mysteriously fail).
 
 *— claude-sonnet-5-5, 2026-11-29*
 
-### Verdict: **GO, staged — E1 first; E3 and E4b only with a fresh-context Review**
+### Verdict: **GO, staged — E1, then E6a; E3, E4b, E6b and E6c only with a fresh-context Review**
+
+*Overlay addendum (2026-11-29): consent walls are a first-class lever — present
+on 23 of the 38 pages tried (all 20 blocking ones detected by geometry alone;
+0/15 false positives), invisible or unreachable to today's tools in most cases,
+and the decision "accept or reject" is a §7 question, not a heuristic: default
+`leave`, a user-only policy, never an `accept` switch.*
 
 The owner's complaint is real and measurable, and most of it is cheap. The
 biggest wins are not clever: today's outline is wrong in 3 of 8 pages (the click
@@ -290,6 +421,9 @@ fixed folder) more than code.
 | Slice | What | Size · Blast | Suited |
 |---|---|---|---|
 | **E1** honest reads | `page.js`: outline visible-only + loud cap flag, shadow-piercing walk (text + outline), `truncated` on every cap; tests with a fake DOM (the file is pure over an injected `doc`) | S · contained | a weaker model + standard Review |
+| **E6a** overlay detector + block | the detector (geometry OR aria, scroll-lock and CMP roots as labels) in `page.js`, a `blocked by an overlay` header + wall text (≤ 160 chars) + its buttons as refs prepended to EVERY read mode (it works on today's text/outline too), the detected wall dropped from the body by identity; consequential-lexicon additions for consent/subscribe buttons; fixtures = the frozen EU set, kept as the regression suite (pure over an injected `doc` + the MHTML fixtures, not committed) | M · cross-module | a strong model; Review red-teams the frame and the lexicon |
+| **E6b** iframe walls | `all_frames` content script, frame-qualified refs, the same detector per frame; 7/23 walls today (Sourcepoint, Le Figaro) | M · **load-bearing** | strong model, **mandatory fresh Review** (our script in third-party frames of the user's real profile) |
+| **E6c** consent decision | `browser.consent` switch + the ask wording + never-`accept` rule (Q5); touches `autoApproves` like `browser_action` | S · **load-bearing** | strong model, **mandatory fresh Review** (single broker, §7) |
 | **E2** `snapshot` read | `snapshot` mode (refs via `refOf`, noise dropped, blocking overlay block with refs, no values for sensitive fields, `links:false` default), `cursor`/`find`, replaces `outline`; tool description + framing in `browser.ts` | M · cross-module | a strong model; Review checks the §3 redaction of field values and the frame |
 | **E3** outcome actions | `open` waits for load (bounded), `click`/`type` return navigation/dialog/new-tab outcome (`tabs.onUpdated`/`webNavigation` in `ops.js`; the page script dies on navigation, so it cannot report it); interaction with the `Fetch`-paused ask | M · load-bearing | strong model, **mandatory fresh Review** on the gate ordering |
 | **E4a** shots | `browser_shot` `clip` (element by ref) + `fullPage` (promised in §2, never built) | S · contained | a weaker model |
@@ -315,11 +449,25 @@ fixed folder) more than code.
   already has (no arbitrary URL → no new exfil/SSRF channel, and signed URLs stay
   masked), raster + SVG, ≤ 20 MiB, magic-byte checked. Keep `browser-inspect.md`
   Q8 (no general downloads/uploads).
-- **Q5 — Consent walls / blocking overlays.** *Rec:* report them in the snapshot
-  as a separate `overlay` block with refs, **never auto-click**; a click on
-  accept/reject goes through the normal asks (add `accetta|rifiuta|accept|reject`
-  to the consequential lexicon in default mode — tracking consent is the user's
-  decision). The prototype's silent drop is the one behaviour I would not ship.
+- **Q5 — Who decides accept vs reject on a consent wall?** Consent is a choice
+  made in your identity (§7: identity with the user), and «reject» is often a
+  purchase: 10 of the 23 walls offer «reject **and subscribe**» (6 machine-read,
+  4 seen in screenshots). Options: (A) the model decides; (B) never click, tell
+  the user; (C) a user-only policy `browser.consent: "leave" | "ask" |
+  "reject"`, never `accept`. *Rec:* **(C), default `leave`**. `leave` = the wall
+  is reported (header + buttons) and left alone — reading works regardless
+  (content is in the DOM on 23/23), so most tasks never need it dismissed.
+  `ask` = the model may request a dismissal and the ask (single broker, shown on
+  the phone too) displays the wall's own words and the exact button it will
+  press, with a «this leads to a subscription» warning when the label matches
+  `abbon*|subscri*|abonn*|pur`. `reject` = the model may press a button the
+  daemon classifies as a plain refusal; a label that mentions subscribing is
+  never pressed without an ask. **No `accept` policy at all** — accepting
+  tracking is never something to delegate by a standing switch (the same shape
+  as `browser.secrets: "clear"`: user-only, labelled, never flipped by the
+  model). A lexicon IT/EN/DE/FR decides the classification on the laptop, and it
+  is a heuristic a hostile wall can dodge — which is why the default is to do
+  nothing and the structural gates (form submit, cross-domain) stay in front.
 
 ### Red-team of this eval
 
@@ -343,8 +491,37 @@ fixed folder) more than code.
   `find` costs are estimates; E4b's bytes path (extension → native messaging →
   hub, base64, the same channel `browser_shot` uses) is assumed, not benchmarked.
   (g) The action experiment has two navigating clicks.
+- **Overlay follow-up (this round):**
+  - **The owner's premise, tested.** «The wall taken for main content, often»:
+    the prototype's root pick took the wall on **1 of 23** (ANSA, v0), 0 with
+    v1/v2. Not reproduced on this set — but three things around it ARE frequent
+    and worse: the wall is absent from the model's read (14/23) or unclickable
+    (all buttons in the outline 3/23; 7/23 sit in iframes `page.js` cannot
+    enter), and a heuristic that drops "fixed" things can drop the page itself
+    (v1: Cucchiaio 0/72, found only because I measured content-behind-the-wall).
+    The owner's real Chrome may differ: this is a clean profile, fixtures are a
+    static state, and a profile that already consented sees no wall at all, so
+    the real rate there can be lower or the walls different (late, per-scroll).
+  - **Detector:** geometry OR aria finds 23/23, 0/15 false positives, with
+    caveats: tuned twice on the same set (so optimistic), 15 negatives, one
+    labeller, no sticky-widget/lightbox/video negatives, desktop only. Names are
+    weak (10/23, one false positive): a CMP list is a label, never the gate.
+  - **Two-strike (AGENTS §0):** detector fixes 2 (body, scrim) each advanced the
+    understanding and are listed; the *content kept behind the wall* problem got
+    ONE prototype fix (v2: Cucchiaio solved) and six pages still keep < 50% —
+    reported as an open risk with the measuring caveat, not iterated further.
+    E6a must start from those six as named fixtures.
+  - **Not measured:** paywalls, late/scroll walls, mobile, Didomi/OneTrust/
+    Quantcast/Cookiebot/TrustArc; E6b widens the extension into third-party
+    frames — that is the riskiest line in the whole eval and needs its own
+    Review.
 - **Not proven:** that the model needs fewer *turns* — only that the protocol
   needs fewer calls. E2/E3's Review must run a before/after on a real agent task.
+- **Implementer behaviour (this model), overlay round:** hypothesis-driven
+  (detector from first principles, truth from screenshots BEFORE reading the
+  detector's verdict); two detector defects and one prototype defect found by
+  measuring something the first design did not ask for (content behind the
+  wall); the owner's premise reported as not reproduced rather than bent to fit.
 - **Implementer behaviour (this model):** verified the orchestrator's five
   findings rather than trusting them (one false: ANSA/shadow; one inflated);
   fixed one harness artifact (BBC "target not found" was whitespace in the
@@ -357,9 +534,10 @@ fixed folder) more than code.
 
 ## Appendix — harness code (tmp does not survive)
 
-The files below are verbatim from `.tentacle/tmp/browser-measure/` at 2026-11-29.
-`urls.txt` is the page list; `cmp.ts` (frozen-vs-live compare) is a 15-line
-table printer over the two `results-*.json` and is omitted.
+Verbatim from `.tentacle/tmp/browser-measure/` at 2026-11-29. `snapshot.js` is prototype **v2**;
+**v1** (`snapshot.v1.js`, used for the baseline tables) is v2 without the first two lines of `isNoise` (the `__wallEls` drop and the
+`html/body` exemption); **v0** (`snapshot.v0.js`) is v1 with the old `bestRoot` (first `article`, prose-only scoring, no
+`underNoise`) — both differences are described in Repro. `cmp.ts` (frozen-vs-live table) is a 15-line printer, omitted.
 
 ### urls.txt
 
@@ -372,6 +550,46 @@ https://github.com/oven-sh/bun
 https://www.bbc.com/
 https://books.toscrape.com/catalogue/a-light-in-the-attic_1000/index.html
 https://books.toscrape.com/
+```
+
+### urls2.txt
+
+```text
+https://www.repubblica.it/
+https://www.corriere.it/
+https://www.lastampa.it/
+https://www.ilfattoquotidiano.it/
+https://www.lemonde.fr/
+https://www.spiegel.de/
+https://www.bild.de/
+https://www.theguardian.com/international
+https://elpais.com/
+https://www.giallozafferano.it/
+https://www.zalando.it/
+https://www.mediaworld.it/
+https://www.booking.com/
+https://www.ikea.com/it/it/
+https://www.lefigaro.fr/
+https://www.sueddeutsche.de/
+https://www.tagesschau.de/
+https://www.independent.co.uk/
+https://www.amazon.it/
+https://www.cucchiaio.it/
+https://www.ilsole24ore.com/
+https://www.leboncoin.fr/
+```
+
+### urls3.txt
+
+```text
+https://www.gov.uk/
+https://europa.eu/
+https://it.wikipedia.org/wiki/Polpo
+https://docs.python.org/3/
+https://www.nasa.gov/
+https://stackoverflow.com/
+https://www.openstreetmap.org/
+https://www.inps.it/
 ```
 
 ### common.ts
@@ -515,46 +733,57 @@ export const slugOf = (url: string) => {
 
 ```ts
 // FREEZE step: load each LIVE page once, record load timing + how much text exists at
-// DCL / load / +1s / +3s (the "open returns before load" evidence), then save the
-// rendered page as MHTML (CDP Page.captureSnapshot) into fixtures/. Local only,
-// never committed (third-party content): fixtures/ is under the gitignored .tentacle/.
+// DCL / load / +1s / +3s (the "open returns before load" evidence) + LIVE consent signals
+// (__tcfapi, known CMP roots, CMP-looking iframes: they need page scripts, so only live can
+// see them), then save the rendered page as MHTML (CDP Page.captureSnapshot) into fixtures/.
+// Local only, never committed (third-party content): fixtures/ is under the gitignored .tentacle/.
+// usage: bun freeze.ts [urls-file=urls.txt] [meta-file=meta.json]
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HERE, evaluate, launch, slugOf } from "./common.ts";
 
-const URLS = (await Bun.file(join(HERE, "urls.txt")).text()).split(/\s+/).filter(Boolean);
+const URLS = (await Bun.file(join(HERE, process.argv[2] ?? "urls.txt")).text()).split(/\s+/).filter(Boolean);
+const META = process.argv[3] ?? "meta.json";
 mkdirSync(join(HERE, "fixtures"), { recursive: true });
 const chrome = await launch();
 const meta: Record<string, unknown> = {};
 const chars = "document.body ? document.body.innerText.length : 0";
+const CMP_ROOTS = ["#onetrust-consent-sdk", "#didomi-host", ".didomi-popup-open", "#iubenda-cs-banner", ".iubenda-cs-container", "#qc-cmp2-container", "[id^=sp_message_container]", "iframe[id^=sp_message_iframe]", "#usercentrics-root", "#CybotCookiebotDialog", "#cmpbox", "#truste-consent-track", "[class*=cookie-banner]", "[id*=cookie]", "[id*=consent]", "[class*=consent]"];
+const SIGNALS = `(() => ({ tcf: typeof window.__tcfapi, usp: typeof window.__uspapi, cmpRoots: ${JSON.stringify(CMP_ROOTS)}.filter((s) => { try { return document.querySelector(s); } catch { return false; } }), cmpFrames: [...document.querySelectorAll('iframe')].filter((f) => /consent|cmp|privacy|sp_message|didomi|onetrust|quantcast|trustarc|usercentrics|iubenda|cookiebot/i.test((f.id || '') + (f.src || '') + (f.title || ''))).length }))()`;
 for (const url of URLS) {
-  const { c, close } = await chrome.tab();
-  await c.send("Page.enable");
-  const t0 = performance.now();
-  const dclP = c.once("Page.domContentEventFired", 30000);
-  const loadP = c.once("Page.loadEventFired", 30000);
-  await c.send("Page.navigate", { url });
-  const gotDcl = await dclP;
-  const msDcl = Math.round(performance.now() - t0);
-  const charsDcl = gotDcl ? await evaluate(c, chars) : null;
-  const gotLoad = await loadP;
-  const msLoad = Math.round(performance.now() - t0);
-  const charsLoad = await evaluate(c, chars);
-  await Bun.sleep(1000);
-  const chars1 = await evaluate(c, chars);
-  await Bun.sleep(2000);
-  const chars3 = await evaluate(c, chars);
-  await Bun.sleep(1500);
-  const snap = await c.send("Page.captureSnapshot", { format: "mhtml" });
-  const data: string = snap.result?.data ?? "";
   const slug = slugOf(url);
-  writeFileSync(join(HERE, "fixtures", `${slug}.mhtml`), data);
-  meta[slug] = { url, msDcl: gotDcl ? msDcl : null, msLoad: gotLoad ? msLoad : null, charsDcl, charsLoad, chars1, chars3, mhtmlBytes: data.length };
-  console.error(`froze ${slug} ${data.length}B dcl=${msDcl} load=${msLoad} chars ${charsDcl}/${charsLoad}/${chars1}/${chars3}`);
-  await close();
+  try {
+    const { c, close } = await chrome.tab();
+    await c.send("Page.enable");
+    const t0 = performance.now();
+    const dclP = c.once("Page.domContentEventFired", 30000);
+    const loadP = c.once("Page.loadEventFired", 30000);
+    const nav = await c.send("Page.navigate", { url });
+    const gotDcl = await dclP;
+    const msDcl = Math.round(performance.now() - t0);
+    const charsDcl = gotDcl ? await evaluate(c, chars) : null;
+    const gotLoad = await loadP;
+    const msLoad = Math.round(performance.now() - t0);
+    const charsLoad = await evaluate(c, chars);
+    await Bun.sleep(1000);
+    const chars1 = await evaluate(c, chars);
+    await Bun.sleep(2000);
+    const chars3 = await evaluate(c, chars);
+    await Bun.sleep(1500);
+    const live = await evaluate(c, SIGNALS);
+    const finalUrl = await evaluate(c, "location.href");
+    const snap = await c.send("Page.captureSnapshot", { format: "mhtml" });
+    const data: string = snap.result?.data ?? "";
+    writeFileSync(join(HERE, "fixtures", `${slug}.mhtml`), data);
+    meta[slug] = { url, finalUrl, navError: nav.result?.errorText ?? null, msDcl: gotDcl ? msDcl : null, msLoad: gotLoad ? msLoad : null, charsDcl, charsLoad, chars1, chars3, mhtmlBytes: data.length, live };
+    console.error(`froze ${slug} ${data.length}B load=${msLoad} chars=${chars3} tcf=${live.tcf} roots=${live.cmpRoots.length} frames=${live.cmpFrames} ${nav.result?.errorText ?? ""}`);
+    await close();
+  } catch (e) {
+    console.error(`FAILED ${slug}: ${String(e).slice(0, 120)}`);
+  }
 }
 chrome.stop();
-writeFileSync(join(HERE, "fixtures", "meta.json"), JSON.stringify(meta, null, 2));
+writeFileSync(join(HERE, "fixtures", META), JSON.stringify(meta, null, 2));
 ```
 
 ### measure.ts
@@ -569,7 +798,7 @@ import { HERE, REPO, evaluate, haveKey, launch, tokens } from "./common.ts";
 
 const MODE = process.argv[2] === "live" ? "live" : "frozen";
 const PAGE_JS = readFileSync(join(REPO, "apps/browser-extension/src/page.js"), "utf8");
-const SNAP_JS = readFileSync(join(HERE, process.env.SNAP ?? "snapshot.js"), "utf8");
+const SNAP_JS = readFileSync(join(HERE, process.env.SNAP ?? "snapshot.v1.js"), "utf8");
 const meta = JSON.parse(readFileSync(join(HERE, "fixtures/meta.json"), "utf8")) as Record<string, { url: string }>;
 const OUT = join(HERE, "out", MODE);
 mkdirSync(OUT, { recursive: true });
@@ -715,7 +944,7 @@ for (const [slug, m] of Object.entries(meta)) {
 }
 chrome.stop();
 writeFileSync(join(HERE, `results-${MODE}.json`), JSON.stringify(rows, null, 1));
-console.error(`tokens via ${haveKey ? "count_tokens API" : "chars/4 FALLBACK"} · mode ${MODE} · snap ${process.env.SNAP ?? "snapshot.js"}`);
+console.error(`tokens via ${haveKey ? "count_tokens API" : "chars/4 FALLBACK"} · mode ${MODE} · snap ${process.env.SNAP ?? "snapshot.v1.js"}`);
 ```
 
 ### snapshot.js
@@ -748,6 +977,10 @@ console.error(`tokens via ${haveKey ? "count_tokens API" : "chars/4 FALLBACK"} �
       getComputedStyle(el).display === "contents";
     const isNoise = (el) => {
       if (mode !== "main") return false;
+      // v2: the overlay detector (detect.js) already named the wall(s): drop exactly those; html/body are never
+      // noise (a scroll-lock sets body{position:fixed} — v1 dropped the WHOLE page on such sites)
+      if ((globalThis.__wallEls || []).includes(el)) return true;
+      if (el === document.body || el === document.documentElement) return false;
       if (NOISE_TAGS.has(el.tagName)) return true;
       const role = el.getAttribute("role");
       if (role && NOISE_ROLES.has(role)) return true;
@@ -851,12 +1084,319 @@ console.error(`tokens via ${haveKey ? "count_tokens API" : "chars/4 FALLBACK"} �
     }
 
     const root = mode === "main" ? bestRoot() : document.body;
+    globalThis.__lastRoot = root; // measurement hook (walls.ts)
     walk(root);
     flush();
     const text = out.filter((l, i) => l !== out[i - 1]).join("\n");
     return { root: `${root.tagName.toLowerCase()}${root.id ? `#${root.id}` : ""}`, refs: n - 1, text };
   };
 })()
+```
+
+### detect.js
+
+```js
+// PROTOTYPE overlay detector (throwaway). Evaluated in the page as an expression returning a function.
+// Signals, in order of how little they trust text:
+//   geom   a visible fixed/sticky element covering >= 40% of the viewport ("modal"), or a
+//          bottom-docked fixed full-width bar covering >= 5% ("bar")
+//   aria   a visible aria-modal / [role=dialog|alertdialog] / dialog[open] covering >= 5%
+//   lock   html/body overflow:hidden (or body fixed) while the page is >= 1.3 viewports tall
+//   cmp    a KNOWN consent-platform root that is visible (secondary signal: names, not geometry)
+// No signal reads the wall's words. The wall's text/buttons are only COPIED once found.
+(() => {
+  const INTER = 'a[href],button,input,select,textarea,summary,[role="button"],[role="link"]';
+  const CMP = {
+    onetrust: "#onetrust-consent-sdk",
+    didomi: "#didomi-host",
+    iubenda: "#iubenda-cs-banner,.iubenda-cs-container",
+    quantcast: "#qc-cmp2-container",
+    sourcepoint: "[id^=sp_message_container],iframe[id^=sp_message_iframe]",
+    usercentrics: "#usercentrics-root",
+    cookiebot: "#CybotCookiebotDialog",
+    trustarc: "#truste-consent-track",
+    cmpbox: "#cmpbox",
+  };
+  const ARIA = '[aria-modal="true"],[role="dialog"],[role="alertdialog"],dialog[open]';
+  return () => {
+    const vw = innerWidth;
+    const vh = innerHeight;
+    const norm = (s) => String(s || "").replace(/\s+/g, " ").trim();
+    const vis = (el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+    const cover = (r) => {
+      const ix = Math.max(0, Math.min(r.right, vw) - Math.max(r.left, 0));
+      const iy = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
+      return (ix * iy) / (vw * vh);
+    };
+    const all = [];
+    (function collect(root, shadow) {
+      for (const el of root.querySelectorAll("*")) {
+        all.push([el, shadow]);
+        if (el.shadowRoot) collect(el.shadowRoot, true);
+      }
+    })(document, false);
+    const cands = [];
+    for (const [el, shadow] of all) {
+      // html/body are never "the wall": a scroll-lock sets body{position:fixed} (that is the `lock` signal)
+      if (["SCRIPT", "STYLE", "HEAD", "META", "LINK", "BODY", "HTML"].includes(el.tagName)) continue;
+      const cs = getComputedStyle(el);
+      const fixed = cs.position === "fixed" || cs.position === "sticky";
+      const aria = el.matches(ARIA);
+      if (!fixed && !aria) continue;
+      if (!vis(el)) continue;
+      const r = el.getBoundingClientRect();
+      const c = cover(r);
+      const z = Number.parseInt(cs.zIndex, 10) || 0;
+      let kind = null;
+      if (fixed && c >= 0.4) kind = "modal";
+      else if (fixed && c >= 0.05 && r.width >= 0.9 * vw && r.bottom >= vh - 2) kind = "bar";
+      else if (aria && c >= 0.05) kind = "aria";
+      if (!kind) continue;
+      const text = norm(el.innerText);
+      cands.push({ el, shadow, kind, cover: Math.round(c * 100), z, aria, text, scrim: c >= 0.9 && text.length < 20, iframe: el.tagName === "IFRAME" || !!el.querySelector("iframe"), tag: el.tagName.toLowerCase(), id: el.id || "" });
+    }
+    // keep only outermost candidates
+    const outer = cands.filter((a) => !cands.some((b) => b !== a && b.el.contains(a.el)));
+    const rank = { modal: 3, aria: 2, bar: 1 };
+    // the wall is the outermost candidate with real content; a bare scrim is a signal, not the wall
+    const walls = outer.filter((x) => !x.scrim || x.iframe).sort((a, b) => rank[b.kind] - rank[a.kind] || b.cover - a.cover || b.z - a.z);
+    const cmp = Object.entries(CMP)
+      .filter(([, sel]) => {
+        const el = document.querySelector(sel);
+        if (!el) return false;
+        const r = el.getBoundingClientRect();
+        return vis(el) && r.width > 0 && r.height > 0;
+      })
+      .map(([k]) => k);
+    const lock = ["documentElement", "body"].some((k) => {
+      const cs = getComputedStyle(document[k]);
+      return cs.overflow === "hidden" || cs.overflowY === "hidden" || (k === "body" && cs.position === "fixed");
+    }) && document.documentElement.scrollHeight > vh * 1.3;
+    const w = walls[0];
+    globalThis.__wallEls = walls.map((x) => x.el);
+    const labelOf = (e) => norm(e.getAttribute("aria-label") || e.innerText || e.value || e.getAttribute("title") || "").slice(0, 60);
+    const buttons = w ? [...new Set([...w.el.querySelectorAll(INTER)].filter(vis).map(labelOf).filter(Boolean))].slice(0, 8) : [];
+    return {
+      signals: {
+        // a bare transparent scrim (no text, not an iframe) is NOT a wall (fix 2: zalando false positive)
+        geomModal: outer.some((x) => x.kind === "modal" && (!x.scrim || x.iframe)),
+        geomBar: outer.some((x) => x.kind === "bar"),
+        aria: outer.some((x) => x.aria && x.cover >= 5),
+        scrim: outer.some((x) => x.scrim),
+        lock,
+        cmp: cmp.length > 0,
+      },
+      cmp,
+      wall: w && { kind: w.kind, cover: w.cover, z: w.z, tag: w.tag, id: w.id, shadow: w.shadow, iframe: w.iframe, text: w.text.slice(0, 400), textLen: w.text.length, buttons, interactive: [...w.el.querySelectorAll(INTER)].filter(vis).map(labelOf), count: walls.length },
+    };
+  };
+})()
+```
+
+### walls.ts
+
+```ts
+// OVERLAY (consent / paywall wall) measurement on the frozen fixtures of meta.json + meta2.json.
+// Per page: detector signals (detect.js), what today's REAL page.js read/outline expose of the wall,
+// whether the snapshot's main root (prototype v0 and v1) is the wall, the overlay block a tool
+// could return and its token cost, and how much of the content BEHIND the wall each mode keeps.
+// Also saves a screenshot of the frozen page (shots/) for the manual ground-truth labelling.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { HERE, REPO, evaluate, launch, tokens } from "./common.ts";
+
+const PAGE_JS = readFileSync(join(REPO, "apps/browser-extension/src/page.js"), "utf8");
+const DETECT = readFileSync(join(HERE, "detect.js"), "utf8");
+const SNAP = { v0: readFileSync(join(HERE, "snapshot.v0.js"), "utf8"), v1: readFileSync(join(HERE, "snapshot.v1.js"), "utf8"), v2: readFileSync(join(HERE, "snapshot.js"), "utf8") };
+const meta: Record<string, any> = {};
+for (const f of ["meta.json", "meta2.json", "meta3.json"]) {
+  try {
+    Object.assign(meta, JSON.parse(readFileSync(join(HERE, "fixtures", f), "utf8")));
+  } catch {}
+}
+mkdirSync(join(HERE, "shots"), { recursive: true });
+const norm = (s: string) => s.replace(/\s+/g, " ").trim();
+const plain = (s: string) => norm(s.replace(/\[e\d+ (?:button |img |[a-z]+ )?"?([^\]→"]*?)"?(?: → [^\]]*)?\]/g, "$1").replace(/^[-#]+ /gm, ""));
+const coverage = (lines: string[], out: string) => {
+  const hay = plain(out);
+  return lines.filter((l) => hay.includes(l.slice(0, 30))).length;
+};
+
+const chrome = await launch();
+const rows: any[] = [];
+for (const [slug, m] of Object.entries(meta)) {
+  if (m.mhtmlBytes < 20000) {
+    console.error(`skip ${slug} (tiny fixture ${m.mhtmlBytes}B: blocked or failed)`);
+    continue;
+  }
+  const { c, close } = await chrome.tab();
+  await c.send("Page.enable");
+  const load = c.once("Page.loadEventFired", 30000);
+  await c.send("Page.navigate", { url: `file://${join(HERE, "fixtures", `${slug}.mhtml`)}` });
+  await load;
+  await Bun.sleep(900);
+  const shot = await c.send("Page.captureScreenshot", { format: "jpeg", quality: 55 });
+  writeFileSync(join(HERE, "shots", `${slug}.jpg`), Buffer.from(shot.result?.data ?? "", "base64"));
+  await evaluate(c, `${PAGE_JS}; window.__p = globalThis.__tentacleCreatePage(document); 1`);
+  const read = (mode: string, maxChars: number) =>
+    evaluate(c, `JSON.stringify(window.__p.handle({kind:"read", mode:${JSON.stringify(mode)}, maxChars:${maxChars}}))`).then((s) => JSON.parse(s).value as { text: string });
+  const text = (await read("text", 20000)).text;
+  const textFull = (await read("text", 10_000_000)).text;
+  const outline = (await read("outline", 10_000_000)).text;
+  const det = await evaluate(c, `(${DETECT})()`);
+  const snap: Record<string, { text: string; root: string; rootIsWall: boolean }> = {};
+  for (const v of ["v0", "v1", "v2"] as const) {
+    const r = await evaluate(c, `(${SNAP[v]})("main", false)`);
+    const rootIsWall = await evaluate(c, `(() => { const r = globalThis.__lastRoot; return (globalThis.__wallEls || []).some((w) => w.contains(r) || (r.contains(w) && w.innerText.length >= 0.6 * r.innerText.length)); })()`);
+    snap[v] = { text: r.text, root: r.root, rootIsWall };
+  }
+  const behind: string[] = await evaluate(
+    c,
+    `(() => { const n = (s) => String(s || '').replace(/\\s+/g, ' ').trim(); const w = (globalThis.__wallEls || [])[0]; const wt = w ? n(w.innerText) : ''; return document.body.innerText.split('\\n').map(n).filter((l) => l.length >= 25 && !(wt && wt.includes(l.slice(0, 30)))); })()`,
+  );
+  const w = det.wall;
+  const nText = norm(text);
+  const nFull = norm(textFull);
+  const key = w ? norm(w.text).slice(0, 40) : "";
+  const exposure = w && {
+    inText20k: key.length >= 20 ? nText.includes(key) : null,
+    inTextFull: key.length >= 20 ? nFull.includes(key) : null,
+    buttons: w.interactive.length,
+    buttonsInOutline: w.interactive.filter((l: string) => outline.includes(`"${l.slice(0, 50)}`)).length,
+    inSnapV1: key.length >= 20 ? plain(snap.v1.text).includes(key) : null,
+    inSnapV2: key.length >= 20 ? plain(snap.v2.text).includes(key) : null,
+  };
+  // the block a tool could return (refs are illustrative; a build would use refOf)
+  const block = w
+    ? `⚠ blocked by an overlay (${w.kind} · covers ${w.cover}% of the viewport${det.cmp.length ? ` · ${det.cmp.join("+")}` : ""}${w.iframe ? " · in an iframe: its buttons are NOT reachable" : ""})\n"${norm(w.text).slice(0, 160)}"\n${w.buttons.map((b: string, i: number) => `[e${i + 1} button "${b}"]`).join(" ")}`
+    : "";
+  rows.push({
+    slug,
+    url: m.url,
+    live: m.live,
+    signals: det.signals,
+    cmp: det.cmp,
+    wall: w && { kind: w.kind, cover: w.cover, z: w.z, tag: w.tag, id: w.id, shadow: w.shadow, iframe: w.iframe, textLen: w.textLen, count: w.count, head: norm(w.text).slice(0, 80), buttons: w.buttons },
+    exposure,
+    root: { v0: snap.v0.root, v0IsWall: snap.v0.rootIsWall, v1: snap.v1.root, v1IsWall: snap.v1.rootIsWall, v2: snap.v2.root, v2IsWall: snap.v2.rootIsWall },
+    blockTokens: block ? await tokens(block) : 0,
+    block,
+    behind: { lines: behind.length, text20k: coverage(behind, text), snapV1: coverage(behind, snap.v1.text), snapV2: coverage(behind, snap.v2.text) },
+  });
+  console.error(`done ${slug} wall=${w ? `${w.kind}/${w.cover}%` : "-"} cmp=${det.cmp.join(",")} root v0=${snap.v0.rootIsWall} v1=${snap.v1.rootIsWall} v2=${snap.v2.rootIsWall}`);
+  await close();
+}
+chrome.stop();
+writeFileSync(join(HERE, "walls-results.json"), JSON.stringify(rows, null, 1));
+```
+
+### walls-report.ts
+
+```ts
+// Tables for the overlay section of the eval doc: walls-results.json + the MANUAL ground truth.
+// Truth = what a person sees in shots/<slug>.jpg of the frozen page at 1280x900 (contact sheets):
+//   block  = a modal / sheet that stops interaction with the page (consent)
+//   float  = a non-blocking consent bar / floating dialog     none = no overlay (incl. an inline top banner)
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { HERE } from "./common.ts";
+
+const BLOCK = "ansa-it bbc-com bild-de booking-com corriere-it cucchiaio-it elpais-com giallozafferano-it ilfattoquotidiano-it ilsole24ore-com independent-co-uk lastampa-it lefigaro-fr lemonde-fr mediaworld-it repubblica-it spiegel-de sueddeutsche-de theguardian-com-international inps-it".split(" ");
+const FLOAT = "ikea-com-it-it europa-eu stackoverflow-com".split(" ");
+const truthOf = (slug: string) => (BLOCK.includes(slug) ? "block" : FLOAT.includes(slug) ? "float" : "none");
+const rows = JSON.parse(readFileSync(join(HERE, "walls-results.json"), "utf8")) as any[];
+const short = (s: string) => s.replace(/-com-international|-com-oven-sh-bun|-com-catalogue.*|-org-en-US.*|-org-wiki-.*/, "").replace(/-(com|org|it|fr|de|uk|gov|eu)$/, "");
+const yn = (b: boolean | null | undefined) => (b === null || b === undefined ? "–" : b ? "yes" : "no");
+
+console.log("### W1. per site (truth from screenshots)");
+console.log("| site | truth | CMP (root seen) | wall | cover | where | geom | aria | lock | scrim | cmp | wall text in today's 20k read | wall buttons in main frame / in outline | v0 root = wall | block tokens |");
+console.log("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+for (const r of rows) {
+  const w = r.wall;
+  const where = !w ? "–" : w.iframe ? "iframe" : w.shadow ? "shadow" : "light";
+  const e = r.exposure;
+  console.log(`| ${short(r.slug)} | ${truthOf(r.slug)} | ${r.cmp.join("+") || "–"} | ${w ? `${w.kind}${w.id ? ` #${w.id}` : ` <${w.tag}>`}` : "–"} | ${w ? `${w.cover}%` : "–"} | ${where} | ${yn(r.signals.geomModal || r.signals.geomBar)} | ${yn(r.signals.aria)} | ${yn(r.signals.lock)} | ${yn(r.signals.scrim)} | ${yn(r.signals.cmp)} | ${e ? yn(e.inText20k) : "–"} | ${e ? `${e.buttons} / ${e.buttonsInOutline}` : "–"} | ${yn(r.root.v0IsWall)} | ${r.blockTokens || "–"} |`);
+}
+
+const sig: Record<string, (r: any) => boolean> = {
+  "geometry (fixed/sticky ≥40% viewport, or bottom bar ≥5%)": (r) => r.signals.geomModal || r.signals.geomBar,
+  "aria-modal / role=dialog ≥5%": (r) => r.signals.aria,
+  "body scroll-lock": (r) => r.signals.lock,
+  "known CMP root visible (name list)": (r) => r.signals.cmp,
+  "geometry OR aria": (r) => r.signals.geomModal || r.signals.geomBar || r.signals.aria,
+  "geometry OR aria OR lock": (r) => r.signals.geomModal || r.signals.geomBar || r.signals.aria || r.signals.lock,
+  "ANY of the five": (r) => r.signals.geomModal || r.signals.geomBar || r.signals.aria || r.signals.lock || r.signals.cmp,
+};
+const pos = rows.filter((r) => truthOf(r.slug) !== "none");
+const blk = rows.filter((r) => truthOf(r.slug) === "block");
+const neg = rows.filter((r) => truthOf(r.slug) === "none");
+console.log(`\n### W2. detector hit rate (positives: ${pos.length} = ${blk.length} blocking + ${pos.length - blk.length} floating; negatives: ${neg.length})`);
+console.log("| signal | hits on blocking | hits on all overlays | false positives on no-overlay | which FPs |");
+console.log("|---|---|---|---|---|");
+for (const [name, f] of Object.entries(sig)) {
+  const fps = neg.filter(f);
+  console.log(`| ${name} | ${blk.filter(f).length}/${blk.length} | ${pos.filter(f).length}/${pos.length} | ${fps.length}/${neg.length} | ${fps.map((r) => short(r.slug)).join(", ") || "–"} |`);
+}
+
+const walls = rows.filter((r) => r.wall && truthOf(r.slug) !== "none");
+const where = (r: any) => (r.wall.iframe ? "iframe" : r.wall.shadow ? "shadow" : "light");
+console.log("\n### W3. where the wall lives and what today's tools do with it (detected walls)");
+const loc = { light: 0, shadow: 0, iframe: 0 } as Record<string, number>;
+for (const r of walls) loc[where(r)]++;
+console.log(`location: light DOM ${loc.light}, shadow ${loc.shadow}, iframe ${loc.iframe} (of ${walls.length})`);
+const inText = walls.filter((r) => r.exposure.inText20k === true).length;
+const inTextF = walls.filter((r) => r.exposure.inTextFull === true).length;
+const reachable = walls.filter((r) => r.exposure.buttons > 0 && r.exposure.buttonsInOutline === r.exposure.buttons).length;
+const some = walls.filter((r) => r.exposure.buttonsInOutline > 0).length;
+const noBtn = walls.filter((r) => r.exposure.buttons === 0).length;
+console.log(`wall text in today's 20k text read: ${inText}/${walls.length}; in the uncapped text: ${inTextF}/${walls.length}`);
+console.log(`wall has ≥1 button in the main frame: ${walls.length - noBtn}/${walls.length}; ALL its buttons in today's outline: ${reachable}/${walls.length}; at least one: ${some}/${walls.length}`);
+console.log(`snapshot main hides the wall text: v1 ${walls.filter((r) => r.exposure.inSnapV1 === false).length}/${walls.length}, v2 ${walls.filter((r) => r.exposure.inSnapV2 === false).length}/${walls.length}; main root IS the wall: v0 ${rows.filter((r) => r.root.v0IsWall).length}/${walls.length}, v1 ${rows.filter((r) => r.root.v1IsWall).length}/${walls.length}, v2 ${rows.filter((r) => r.root.v2IsWall).length}/${walls.length}`);
+const bt = walls.map((r) => r.blockTokens).sort((a, b) => a - b);
+console.log(`overlay block tokens: min ${bt[0]}, median ${bt[Math.floor(bt.length / 2)]}, max ${bt[bt.length - 1]}`);
+const bh = walls.filter((r) => r.behind.lines > 0);
+const tot = bh.reduce((a, r) => a + r.behind.lines, 0);
+console.log(`content BEHIND the wall, summed over ${bh.length} walls (${tot} lines): today text20k keeps ${bh.reduce((a, r) => a + r.behind.text20k, 0)}, snapshot v1 ${bh.reduce((a, r) => a + r.behind.snapV1, 0)}, v2 ${bh.reduce((a, r) => a + r.behind.snapV2, 0)}`);
+const lost = (k: string) => bh.filter((r) => r.behind[k] < 0.5 * r.behind.lines).map((r) => short(r.slug) + ` ${r.behind[k]}/${r.behind.lines}`);
+console.log(`pages where a mode keeps <50% of the content behind the wall: v1 [${lost("snapV1").join(", ")}]; v2 [${lost("snapV2").join(", ")}]; today text20k [${lost("text20k").join(", ")}]`);
+console.log("\n### W4. sample overlay blocks");
+for (const slug of ["repubblica-it", "spiegel-de", "stackoverflow-com", "europa-eu"]) {
+  const r = rows.find((x) => x.slug === slug);
+  if (r?.block) console.log(`\n${slug} (${r.blockTokens} tokens)\n${r.block}`);
+}
+```
+
+### sheet.ts
+
+```ts
+// Contact sheets (9 screenshots per image) of shots/*.jpg so the ground truth can be labelled by eye.
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { HERE, evaluate, launch } from "./common.ts";
+
+const only = process.argv.slice(2); // optional: substrings of the slugs to put on the sheets
+const files = readdirSync(join(HERE, "shots")).filter((f) => f.endsWith(".jpg") && (only.length === 0 || only.some((o) => f.includes(o)))).sort();
+mkdirSync(join(HERE, "sheets"), { recursive: true });
+const chrome = await launch();
+for (let i = 0; i * 9 < files.length; i++) {
+  const group = files.slice(i * 9, i * 9 + 9);
+  const cells = group.map((f) => `<div style="width:500px"><div style="font:bold 14px sans-serif">${f.replace(".jpg", "").slice(0, 50)}</div><img src="file://${join(HERE, "shots", f)}" width="500" style="border:1px solid #888"></div>`).join("");
+  const html = `<body style="margin:6px;display:grid;grid-template-columns:repeat(3,500px);gap:8px">${cells}</body>`;
+  writeFileSync(join(HERE, "sheets", `sheet-${i}.html`), html);
+  const { c, close } = await chrome.tab();
+  await c.send("Page.enable");
+  await c.send("Emulation.setDeviceMetricsOverride", { width: 1540, height: 1150, deviceScaleFactor: 1, mobile: false });
+  const load = c.once("Page.loadEventFired", 15000);
+  await c.send("Page.navigate", { url: `file://${join(HERE, "sheets", `sheet-${i}.html`)}` });
+  await load;
+  await Bun.sleep(600);
+  await evaluate(c, "1");
+  const shot = await c.send("Page.captureScreenshot", { format: "jpeg", quality: 70 });
+  writeFileSync(join(HERE, "sheets", `sheet-${i}.jpg`), Buffer.from(shot.result?.data ?? "", "base64"));
+  console.error(`sheet-${i}: ${group.join(" ")}`);
+  await close();
+}
+chrome.stop();
 ```
 
 ### action.ts
