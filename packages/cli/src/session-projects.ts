@@ -71,26 +71,39 @@ export async function sessionRows(
 /**
  * The OTHER projects' sessions matching `ref` — what a prefix that matched
  * nothing in this folder may be (docs/feat/session-short-id.md D3). Matching is
- * the pure one, over this tier only: one row is a hit elsewhere, several are an
- * ambiguity among them.
+ * the pure one (`matchSessionRef`), over the other dirs' IDS only: a summary
+ * reads a whole log, so only the hits are read. One row is a hit elsewhere,
+ * several are an ambiguity among them.
  */
 export async function findRefInOtherProjects(
   root: string,
   key: string,
   ref: string,
 ): Promise<SessionRefRow[]> {
-  const dirs = await otherProjectDirs(root, key);
-  const seen = new Set<string>();
-  const rows: SessionRefRow[] = [];
-  for (const dir of dirs) {
+  const owner = new Map<string, LogSessionStore>();
+  for (const dir of await otherProjectDirs(root, key)) {
     const store = new LogSessionStore(dir);
-    const ids = (await store.ids()).filter((id) => !seen.has(id));
-    for (const id of ids) {
-      seen.add(id);
+    for (const id of await store.ids()) {
+      if (!owner.has(id)) owner.set(id, store);
     }
-    rows.push(...(await sessionRows(store, ids)));
   }
-  return matchRows(ref, rows);
+  const match = matchSessionRef(
+    ref,
+    [...owner.keys()].map((id) => ({ id })),
+  );
+  const hits =
+    match.kind === "one"
+      ? [match.item.id]
+      : match.kind === "many"
+        ? match.items.map((item) => item.id)
+        : [];
+  const rows: SessionRefRow[] = [];
+  for (const id of hits) {
+    const store = owner.get(id);
+    if (store === undefined) continue;
+    rows.push(...(await sessionRows(store, [id])));
+  }
+  return rows;
 }
 
 /** How a prefix reads in ONE folder's store (docs/feat/session-short-id.md). */
@@ -165,15 +178,6 @@ export async function expandRefInProject(
   also: readonly string[] = [],
 ): Promise<RefInStore> {
   return expandRefInStore(new LogSessionStore(join(root, projectKey(cwd))), ref, also);
-}
-
-/** Match a ref over rows, keeping only the candidates (one, or all of an ambiguity). */
-function matchRows(ref: string, rows: readonly SessionRefRow[]): SessionRefRow[] {
-  const wrapped = rows.map((row) => ({ id: row.id, row }));
-  const match = matchSessionRef(ref, wrapped);
-  if (match.kind === "one") return [match.item.row];
-  if (match.kind === "many") return match.items.map((item) => item.row);
-  return [];
 }
 
 /** Every project directory under `root` except `key` (a missing root: none). */

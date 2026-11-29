@@ -4,7 +4,7 @@
  * for a hex ref that matched nothing here — the other projects (D3). A prefix
  * that reaches a store is read as another id: a silent new session.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -170,5 +170,27 @@ describe("resolveResume: this folder's tier first, then the other projects (D3)"
     expect(text).toContain('session "cafe2" is ambiguous');
     // Both other-project candidates, each with the folder it belongs to.
     expect(text.split("\n").filter((l) => l.endsWith(`· ${THERE}`))).toHaveLength(2);
+  });
+
+  test("only the matching ids are read: the other tier is matched over ids, not summarized whole", async () => {
+    const NOISE = "/work/noise";
+    const noise = new LogSessionStore(join(ROOT(), projectKey(NOISE)));
+    for (let i = 0; i < 6; i += 1) {
+      await saveFixture(noise, rec(`beef0000-0000-4000-8000-00000000000${i}`, 500 + i, NOISE));
+    }
+    const HIT = "cafe3333-0000-4000-8000-000000000005";
+    await saveFixture(noise, rec(HIT, 900, NOISE));
+    await noise.drain();
+    // Every `summarize` reads a whole log file, so the count is the user's cost.
+    const spy = spyOn(LogSessionStore.prototype, "summarize");
+    try {
+      const rows = await findRefInOtherProjects(ROOT(), projectKey(HERE), "cafe3");
+      expect(rows.map((row) => row.id)).toEqual([HIT]);
+      expect(rows[0]?.folder).toBe(NOISE);
+      // RED before the fix: every session of every other project was summarized.
+      expect(spy.mock.calls.map((call) => call[0])).toEqual([HIT]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

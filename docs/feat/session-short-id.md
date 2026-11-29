@@ -201,6 +201,22 @@ connect --resume: {…,"prefix":"825b145b","attached":"825b145b-295d-46ea-9c15-7
 
 **Unverified:** `apps/mobile/test/session-info.test.ts` (new `ID` row test, two row-index updates) was not run (no mobile install here) — verify in the gate. Root typecheck was not run (owner budget; `tsc -p packages/<x>` is noisy with pre-existing resolution errors) — the gate runs it. Biome on every changed file: clean.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-11-29*
+
+**Finding 1 (MEDIUM, `findRefInOtherProjects` summarized every session of every other project).** FIXED — `packages/cli/src/session-projects.ts:77-108`: the other dirs' `ids()` are collected into `owner: Map<id, store>` first, `matchSessionRef` runs over those ids, and `sessionRows` is called only for the hits (one store each, as `expandRefInStores` already does). `matchRows` (only caller) deleted.
+
+Regression test `packages/cli/test/session-ref-resume.test.ts:174` ("only the matching ids are read…"): six non-matching sessions plus one hit in another project, `spyOn(LogSessionStore.prototype, "summarize")`, asserting the summarized ids are exactly `[HIT]`. **RED before the fix** on that assertion (`+ 9` extra ids summarized, incl. the other project's sessions), green after.
+
+**Mutations (applied, run, reverted — `git status` clean):**
+| Mutation | Red |
+|---|---|
+| summarize every id of `owner`, then filter to hits (same output, old cost) | session-ref-resume: 1 fail, on the spy assertion (`:191`) |
+| `many` → `match.items.slice(0, 1)` | session-ref-resume: "several in other projects: ambiguous" fails (`:170`) |
+
+**Tests** (narrow, foreground): session-ref-resume, session-resume, tui-sessions, connect-resume → **57 pass, 0 fail**. `bunx biome check` on both changed files: clean. Gate run by the orchestrator (not run here, per the owner's budget).
+
 ## Review
 
 *— claude-opus-5-5, 2026-11-29* (fresh context; different model family from the executor, deepseek)
