@@ -1,0 +1,204 @@
+# fix/mobile-e2e-push-permission-regression — e2e flows blocked by the push explainer
+
+> **Status:** implementation (APPROVED)
+> **Branch:** `fix/mobile-e2e-push-permission-regression`
+> **Size:** S · **Blast:** cross-module · **Suited:** Opus plan, Sonnet exec (simulator loop), standard Review
+> **Changelog:** none — test harness only; the app's behaviour does not change.
+
+Type: fix · Size: S · Blast: cross-module (mobile e2e harness ↔ push ask copy) · Suited: Sonnet exec + simulator
+
+## Context
+
+*— claude-opus-5-5, 2026-11-29*
+
+After the merge of `fix/mobile-push-permission-never-asked` (0cbdf334), the
+mobile e2e gate fails on almost every session flow. This blocks TestFlight
+build 2. Bisect on `06-session-open`, same simulator 0B43D716 (TODO.md item):
+0aa4d86e PASS · **0cbdf334 FAIL** (60 s) · efe5e74e FAIL (57 s).
+
+**Repro / evidence** (run 1795956095307 at efe5e74e, in the `main-ro` worktree,
+`.tentacle/worktrees/main-ro/.tentacle/tmp/e2e-mobile/1795956095307/ios26/06-session-open/`):
+
+- `maestro.log`: `[Failed] 06-session-open (48s) (Assertion is false: id: sessions-list is visible)`.
+- `screenshots/step-029-assertCondition-sessions-list.png`: the **Computers**
+  screen ("gmeghnag-mac · Online") is covered by the app's own explainer alert
+  "Get notified when a computer needs you … [Not now] [Continue]". `tapOn
+  computer-<id>` hit the alert's dimmed area, so the Sessions screen never opened.
+- `xctest_runner_*.log:61,78-80`: Maestro's iOS driver gets `POST /setPermissions`
+  and then, on every hierarchy read, logs `Foreground app is springboard
+  attempting to tap on permissions dialog`. So Maestro does **not** pre-grant
+  notifications on iOS (`applesimutils` is not installed here). It *answers the
+  SpringBoard sheet* when one is in front.
+- `triage-06-head.log:70-83` (`RpcError: connection closed` at `e2e/seed.ts:130`)
+  is teardown noise. `run.ts:1138` closes the seeded client after the flows,
+  so it is a consequence of the failure, not its cause.
+
+A fresh run on this branch (`scripts/e2e-gate.sh 0B43D716-… --only 06-session-open`)
+was **not** made: the planner session could not get approval for the command.
+The executor makes it as the red step (Tests).
+
+**Root cause (one sentence).** The previous plan's precondition, "Maestro grants
+every permission by default" (`docs/fix/mobile-push-permission-never-asked.md:137-141`),
+is false on iOS. Notifications stay `undetermined` after a `clearState` launch,
+so the new once-per-install explainer (an in-app `Alert`, which Maestro never
+answers) now covers every flow that pairs from a clean install.
+
+Why 0aa4d86e passed: its `paired()` called `platform.request()` directly
+(`git diff 0aa4d86e 0cbdf334 -- apps/mobile/src/push-manager.ts`, removed
+`await deps.platform.request()`). That raised the **SpringBoard** sheet, which
+Maestro taps "Allow" on. 0cbdf334 shows `explainPushAsk()` first
+(`apps/mobile/src/push-expo.ts` `Alert.alert(PUSH_ASK_TITLE, …)`), from
+`askOnce` (`apps/mobile/src/push-manager.ts` `askOnce`). `askOnce` runs on every
+link-open (`App.tsx` `LINKS` `followLinkUp(... PUSH.sync ...)`).
+
+Constraint: the explainer is the owner-approved product behaviour (decision 10 in
+`docs/fix/mobile-push-permission-never-asked.md`) and stays. The app has no
+test-only branch (`e2e/flows/_pair.yaml:30-31`). The previous task's tests stay
+green.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-11-29* — **APPROVED** (orchestrator decision below, delegated by the owner)
+
+### Load-bearing assumption
+
+On a `clearState` launch, Maestro leaves the notification permission
+`undetermined` and only answers a SpringBoard sheet. It never answers an in-app
+alert. Proof:
+- The explainer appears at all only if `shouldAskNotificationPermission`
+  returned true. That needs `permission === "undetermined"`
+  (`apps/mobile/src/push-registration.ts` `shouldAskNotificationPermission`),
+  and the screenshot shows the explainer.
+- Maestro's handler acts only when "Foreground app is springboard"
+  (`xctest_runner_2026-11-29_134148.log:78`). An RN `Alert` belongs to
+  `so.tentacle.app`, so the handler never sees it.
+
+### Preconditions
+
+- The explainer text and button are constants: `PUSH_ASK_TITLE` = "Get notified
+  when a computer needs you" (`push-registration.ts:258`) and
+  `PUSH_ASK_CONTINUE` = "Continue" (`:262`).
+- XCUITest can read and tap a native `UIAlertController`'s labels by text, as
+  flow 49 already does (`e2e/flows/49-push-ask-undetermined.yaml:39-42`). This
+  is unlike RN text, which needs testIDs.
+- The ask runs at most once per install (`askedThisSession` plus the Documents
+  file, `push-manager.ts` `askOnce` and `push-expo.ts` `PUSH_ASKED_FILE`). So a
+  later `launchApp` without `clearState` (`22-relay-only.yaml:85`,
+  `37-projects.yaml:88,112`) and a second pairing (`37-projects.yaml:51`) never
+  show it again.
+- The phone-wide switch defaults to `enabled: true` when it is absent, including
+  after `clearKeychain` (`apps/mobile/src/push-toggle-store.ts:50`). So every
+  clean install that pairs meets the explainer, deterministically.
+- Flows that pair from a clean install (`clearState: true` and the
+  `pair-answer.js` step): `_pair.yaml:58`, `18-camera-denied.yaml:78`,
+  `20-camera-close.yaml:74`, `22-relay-only.yaml:46`, `24-ui-shots.yaml:64`, and
+  `49-push-ask-undetermined.yaml:38` (which answers "Not now" on purpose).
+  `12`/`13`/`14` never complete a pairing. `19-deep-link` has no `pair-answer.js`.
+- `FLOWS` in `e2e/run.ts` lists only top-level flows. A `_` subflow needs no entry.
+
+### Orchestrator decisions
+
+- **Options.**
+  - (A) The flows answer the explainer with "Continue", as a person does. The OS
+    sheet then appears and Maestro allows it, as it did before 0cbdf334.
+  - (B) Pre-grant notifications with `applesimutils`. This is a new tool on both
+    Macs, and it skips the real explainer → sheet path.
+  - (C) A test-only switch in the app. Rejected: `_pair.yaml:30-31` says the app
+    has no test-only branch.
+- **Recommended and taken: A.** No app change and no new dependency, and the
+  gate now walks the real first-run path. No AGENTS §7 trust rule is touched, so
+  no owner question is needed.
+
+### Design
+
+1. New subflow `apps/mobile/e2e/flows/_push-allow.yaml`:
+   ```yaml
+   appId: so.tentacle.app
+   ---
+   # The once-per-install push explainer (docs/fix/mobile-e2e-push-permission-regression.md):
+   # Maestro does NOT pre-grant iOS notifications, it answers the SpringBoard sheet.
+   # The explainer is an in-app alert, so a flow answers it as a person does; the
+   # OS sheet that follows is Maestro's ("all: allow" / "notifications: allow").
+   - extendedWaitUntil:
+       visible: "Get notified when a computer needs you"
+       timeout: 30000
+   - tapOn: "Continue"
+   - extendedWaitUntil:
+       notVisible: "Get notified when a computer needs you"
+       timeout: 10000
+   ```
+   The wait is deterministic. It never uses `optional:` or `when:`, because the
+   alert comes asynchronously at link-open and a conditional step would race it.
+2. In each of `_pair.yaml`, `18`, `20`, `22-relay-only` and `24-ui-shots`, the
+   step right after `- runScript: file: "pair-answer.js"` is
+   `- runFlow: _push-allow.yaml`. For 24 this comes before the `24-computers`
+   shot, so the shot is clean.
+3. Flow 49's header comment (`:8-10`, "every other flow runs with them allowed")
+   is corrected: the other flows answer "Continue", and Maestro allows the sheet.
+
+### Files
+
+1. `apps/mobile/e2e/flows/_push-allow.yaml` (new)
+2. `apps/mobile/e2e/flows/_pair.yaml`, `18-camera-denied.yaml`,
+   `20-camera-close.yaml`, `22-relay-only.yaml`, `24-ui-shots.yaml` (one step each)
+3. `apps/mobile/e2e/flows/49-push-ask-undetermined.yaml` (comment only)
+4. `apps/mobile/test/e2e-push-ask-flows.test.ts` (new)
+
+No app source, protocol or persistence change.
+
+### Failure modes
+
+- **The explainer never appears** (a future change to the ask, or a pre-granted
+  sim). `_push-allow` fails loudly after 30 s on its first step, so a dropped
+  first-run ask can never pass silently. If the ask is removed on purpose, the
+  subflow goes with it, and the unit test points at every caller.
+- **The copy changes.** The unit test pins the YAML text to `PUSH_ASK_TITLE` and
+  `PUSH_ASK_CONTINUE`, so a copy edit goes red in `bun run test`, not 30 s into a
+  simulator run.
+- **The OS sheet is still up at the next step.** Maestro's SpringBoard handler
+  runs on every hierarchy read (runner log `:78`). This is the path that was
+  green before 0cbdf334. The `notVisible` wait also forces a hierarchy read.
+- **A new clean-install pairing flow forgets the step.** The unit test scans
+  *all* flows (below).
+- **A relaunch or second pairing in the same install** does not re-ask (see
+  Preconditions), so no second answer is needed. `37` is covered by `_pair`.
+- **Teardown `RpcError: connection closed`** (`seed.ts:130`) is out of scope. If
+  it shows up on a GREEN run, the executor records it as a follow-up in TODO.md.
+
+### Tests
+
+- **Unit, red → green:** `apps/mobile/test/e2e-push-ask-flows.test.ts`, which
+  reads the flows the way `workflow-start-wiring.test.ts:24` does.
+  1. For every `e2e/flows/*.yaml` with both `clearState: true` and
+     `file: "pair-answer.js"`, except `49-push-ask-undetermined`, the next step
+     after the `pair-answer.js` runScript is `runFlow: _push-allow.yaml`. The
+     failure message names the flow.
+  2. `49` answers the explainer itself: it contains `tapOn: "Not now"`, which is
+     `PUSH_ASK_LATER`.
+  3. `_push-allow.yaml` contains `PUSH_ASK_TITLE` and `tapOn: "<PUSH_ASK_CONTINUE>"`
+     (imported from `src/push-registration.ts`).
+  Red: on the current tree, (1) fails for all five flows and (3) fails because
+  the file is missing. Assert on the property, not on an import error: read the
+  file with `.catch(() => "")`. Non-vacuity: after green, delete the step from
+  `_pair.yaml` and (1) must name `_pair`; then revert.
+- **E2e, red → green** (one iOS build at a time):
+  - Red: `scripts/e2e-gate.sh 0B43D716-9670-421A-BE51-9162004F2963 --only 06-session-open`
+    on this branch before the edit. Expect FAIL with the explainer in the
+    screenshot.
+  - Green: the same command after the edit, then `--only` the changed flows
+    (`18-camera-denied`, `20-camera-close`, `22-relay-only`, `24-ui-shots`,
+    `37-projects`, `49-push-ask-undetermined`, `06-session-open`). Then one full
+    gate on 0B43D716 to confirm the other session flows are back, with every
+    non-known red explained. Paste the summary tables into Execution.
+- **Kept green:** the previous task's suites in `apps/mobile/test`
+  (`push-manager`, `push-registration`, `push-trace`, `push-expo-rules`,
+  `push-wiring-guards`, `link-status-watcher`, `connection`) are untouched. Run
+  them, then `bun run check`.
+
+## Execution
+
+*— <model-id>, <YYYY-MM-DD>*
+
+## Review
+
+*— <model-id>, <YYYY-MM-DD>*
