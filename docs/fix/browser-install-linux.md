@@ -412,3 +412,23 @@ and presence behaviour (unchanged); §7 (manifest content and `allowed_origins`
 unchanged, no pod path). No end-to-end run on real Linux.
 
 **Executor:** tidy, small scope, but missed a stated default and reported no drift.
+
+### Round 2
+
+*— claude-sonnet-5-5, 2026-11-29* (same reviewer session as round 1; diff
+`HEAD~1`, commit 4b4b7946)
+
+**Verdict: PASS**
+
+- Finding 1 **fixed**: `packages/cli/src/browser-install.ts:84`
+  `env.env ?? process.env`. The round 1 script now writes the XDG manifest, also
+  with a leftover `~/.config/google-chrome`.
+- Mutations (file restored, hash identical), all killed: no fallback (the 2 new
+  tests fail), injected env ignored (8 fail), XDG before CHROME (1), no
+  `isAbsolute` (1).
+- Regressions: none found in the diff. The new tests restore both variables in a
+  `finally`; the async `statusBrowser` case reads them before its first `await`,
+  so the early restore does not affect its first line.
+- Gate: touched test files 33 pass / 0 fail; lint and typecheck clean. Full
+  `bun run check` and a real Linux browser: not run.
+- Still open, low: the non-`BrowserInstallError` rethrow is unpinned.
