@@ -62,11 +62,28 @@ const TOOL_TURN = sse([
     ],
   },
   { choices: [{ delta: {}, finish_reason: "tool_calls" }] },
+  // B5: the spend, as an OpenAI-compatible server streams it.
+  {
+    choices: [],
+    usage: {
+      prompt_tokens: 100,
+      completion_tokens: 10,
+      prompt_tokens_details: { cached_tokens: 60 },
+    },
+  },
 ]);
 const ANSWER_TURN = sse([
   { choices: [{ delta: { content: "The answer " } }] },
   { choices: [{ delta: { content: "is 42." } }] },
   { choices: [{ delta: {}, finish_reason: "stop" }] },
+  {
+    choices: [],
+    usage: {
+      prompt_tokens: 200,
+      completion_tokens: 20,
+      prompt_tokens_details: { cached_tokens: 150 },
+    },
+  },
 ]);
 
 let server: ReturnType<typeof Bun.serve>;
@@ -147,6 +164,41 @@ describe("one-shot (D5): the answer alone on stdout, the trace on stderr", () =>
     expect(r.err).toContain("[diff] a.txt");
     expect(r.err).not.toContain("The answer");
   });
+
+  test("B5: stderr ends with the [usage] summary; stdout is still exactly the answer", async () => {
+    // Mutations: drop the `finally` write → no line; route it to `out` → stdout changes.
+    const launch = process.cwd();
+    process.chdir(dir);
+    let r: Awaited<ReturnType<typeof capture>>;
+    try {
+      calls = 0;
+      r = await capture(["write", "a.txt"]);
+    } finally {
+      process.chdir(launch);
+    }
+    expect(r.code).toBe(0);
+    expect(r.out).toBe("The answer is 42.\n");
+    expect(r.err).toMatch(
+      /(^|\n)\[usage\] rounds=2 prompt=300 cached=210 completion=30 wall=\d+\.\ds\n$/,
+    );
+  });
+
+  test("B5: a failed run still ends with the summary, right after the [error] line", async () => {
+    const base = process.env.TENTACLE_MODEL_BASE_URL;
+    // A port that stays CLOSED (AGENTS §9): the model call fails.
+    process.env.TENTACLE_MODEL_BASE_URL = "http://127.0.0.1:1/v1";
+    let r: Awaited<ReturnType<typeof capture>>;
+    try {
+      r = await capture(["hello"]);
+    } finally {
+      process.env.TENTACLE_MODEL_BASE_URL = base;
+    }
+    expect(r.code).toBe(1);
+    expect(r.out).toBe("");
+    expect(r.err).toMatch(
+      /\[error\] [^\n]*\n\[usage\] rounds=0 \(the provider reported no usage\) wall=\d+\.\ds\n$/,
+    );
+  }, 20000);
 });
 
 describe("errors and usage (D6): stderr for every command; stdout empty", () => {

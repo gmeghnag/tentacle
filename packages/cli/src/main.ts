@@ -162,6 +162,7 @@ import {
   runStem,
 } from "./run-state.ts";
 import { localAutoAccept, styleInfo } from "./run-ui.ts";
+import { RunUsage } from "./run-usage.ts";
 import { type ServeA2AOptions, describeA2A, parseA2AAsks } from "./serve-a2a.ts";
 import {
   type ServeMcpOptions,
@@ -2514,6 +2515,9 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     err(HELP);
     return 1;
   }
+  // B5 (docs/feat/shell-wait-and-usage.md): what the user waited, MCP connect included.
+  const startedAt = Date.now();
+  const runUsage = new RunUsage();
 
   // One-shot, no Ink: an ignored hook failure goes to stderr.
   const { agent, tools } = buildAgent(config, {
@@ -2534,8 +2538,10 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   const userMessage: ChatMessage = { role: "user", content: prompt.join(" ") };
   // D5: the answer alone on stdout; the trace (and an error) on stderr.
   const split = new AnswerSplit(outTty && errTerm.tty);
+  let failed = false;
   try {
     for await (const event of agent.run(crypto.randomUUID(), [userMessage], controller.signal)) {
+      runUsage.push(event);
       const chunk = split.push(event);
       if (chunk.out !== "") {
         out(chunk.out);
@@ -2547,9 +2553,15 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     return 0;
   } catch (error) {
     err(split.error(error));
+    failed = true;
     return 1;
   } finally {
     process.off("SIGINT", onSignal);
+    // B5: every exit path (success, model error, cancel) ends with the spend.
+    // The `[error]` line already ended stderr's line; otherwise the trailer
+    // keeps the summary off a mid-line answer or trace.
+    const summary = `${runUsage.line(Date.now() - startedAt)}\n`;
+    err(failed ? summary : split.trailer(summary));
     mcp.dispose();
   }
 }

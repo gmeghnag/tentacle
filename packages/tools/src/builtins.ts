@@ -40,6 +40,7 @@ import { shellKillTool, shellOutputTool } from "./background.ts";
 import { pathConcurrency } from "./concurrency.ts";
 import { type ImageFileOptions, readImageFile } from "./image-file.ts";
 import { type PdfExtractedPage, extractPdf } from "./pdf/extract.ts";
+import { SLEEP_GUARD_S, foregroundSleepSeconds } from "./sleep-guard.ts";
 
 /** Build a unified-diff detail and count changed lines. */
 function makeDiff(path: string, before: string, after: string): ToolDiffDetail {
@@ -594,14 +595,14 @@ const shellInput = z.object({
     .boolean()
     .optional()
     .describe(
-      "Start the command in the background and return a job id immediately instead of waiting. Use this for a long-running process (a dev server, a watcher, `tail -f`). Read its output later with `shell_output` and stop it with `shell_kill`.",
+      "Start the command in the background and return a job id immediately instead of waiting. Use this for a long-running process (a dev server, a watcher, `tail -f`) — NOT for a command that ends on its own (tests, a build, `tsc`): that one stays in the foreground with a larger `timeout`. Read its output later with `shell_output` and stop it with `shell_kill`.",
     ),
 });
 
 export const shellTool: Tool<z.infer<typeof shellInput>> = {
   name: "shell",
   description:
-    "Run a shell command and capture stdout, stderr and the exit code. By default the command runs in the FOREGROUND and BLOCKS until it exits, so a long-running process (a server, a watcher, `tail -f`) would hang the turn and be killed at the timeout. For those, set `run_in_background: true` — it returns a job id at once and keeps running; read its output with `shell_output` and stop it with `shell_kill`. Always give `description`.",
+    "Run a shell command and capture stdout, stderr and the exit code. By default the command runs in the FOREGROUND and BLOCKS until it exits, which is what a command that ends on its own (tests, a build, `tsc`) should do — give it a larger `timeout` instead of backgrounding it. A process that KEEPS running (a server, a watcher, `tail -f`) would hang the turn, so set `run_in_background: true`: it returns a job id at once, and you read its output with `shell_output` and stop it with `shell_kill`. To WAIT on a background job, use `shell_output({ job_id, wait_s })` — never `sleep`: a foreground `sleep` of 30 s or more is refused. Always give `description`.",
   inputSchema: shellInput,
   permission: "ask",
   async execute(input, ctx) {
@@ -618,6 +619,16 @@ export const shellTool: Tool<z.infer<typeof shellInput>> = {
       };
     }
     const timeoutMs = (input.timeout ?? DEFAULT_SHELL_TIMEOUT_S) * 1000;
+    // B2: a foreground wait by sleeping costs the whole turn and starts the
+    // poll loop the background job + `shell_output{wait_s}` exist to remove.
+    // Refused, never rewritten: the user approved THIS command (D4).
+    const sleepS = foregroundSleepSeconds(input.command);
+    if (sleepS >= SLEEP_GUARD_S) {
+      return {
+        content: `refused: a foreground sleep of ${sleepS}s blocks the turn. To wait on a background job use shell_output({ job_id, wait_s }); a command that ends on its own runs in the foreground with a larger timeout.`,
+        isError: true,
+      };
+    }
     const options: ExecOptions = {
       signal: ctx.signal,
       timeoutMs,
@@ -630,7 +641,7 @@ export const shellTool: Tool<z.infer<typeof shellInput>> = {
       .trim();
     const killed = result.exitCode === KILLED_EXIT_CODE;
     const note = killed
-      ? `\n[killed — timed out after ${input.timeout ?? DEFAULT_SHELL_TIMEOUT_S}s or was interrupted; for a long-running process pass run_in_background: true]`
+      ? `\n[killed — timed out after ${input.timeout ?? DEFAULT_SHELL_TIMEOUT_S}s or was interrupted; a process that keeps running needs run_in_background: true, and waiting on it is shell_output({ job_id, wait_s }), not sleep]`
       : "";
     return { content: `exit=${result.exitCode}\n${body}${note}`, isError: result.exitCode !== 0 };
   },

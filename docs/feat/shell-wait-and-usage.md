@@ -271,7 +271,42 @@ Gate before done: `bun run check` (lint baseline clean).
 
 ## Execution
 
-*— (executor), date*
+*— claude-opus-5-5, 2026-11-29* (resumed a stopped DeepSeek run: its B1/B2 production edits were in the working tree; kept, after review, with the two fixes below)
+
+**Load-bearing check re-run:** `exit-drain.ts` → `runs=20 output-incomplete-at-onExit=0`. Holds.
+
+**As built, in order**
+1. core `packages/core/src/jobs.ts` — optional `onOutput` on `JobController` (as planned).
+2. exec `packages/exec/src/background.ts` — `outputListeners` set; the two pump sinks are one `append` that writes to the buffer and then notifies (try/catch per listener); `onOutput` mirrors `onExit`.
+3. tools `packages/tools/src/background.ts` — `wait_s` / `until` schema, `readResult` (today's formatting, extracted), `waitForJob` (subscribe → first read/`list()` → race event/timer/abort → one read). `wait_s` absent/0 → today's path, byte-identical.
+4. tools `packages/tools/src/sleep-guard.ts` (new) + `builtins.ts` — guard in the foreground branch before `env.exec`; `shell` / `run_in_background` descriptions and the kill note rewritten (D6).
+5. cli `packages/cli/src/run-usage.ts` (new), `render.ts` (`AnswerSplit.trailer` = `freshLine`), `main.ts` one-shot (`startedAt` after the prompt check, `runUsage.push` in the loop, the line written in `finally`).
+6. `changelog.d/shell-wait-and-usage.added.md`.
+
+**Drift from Implementation (and why)**
+- **Bug found and fixed (tools):** the inherited `waitForJob` copied `jobs.onOutput` into a local and called it detached. On the real `BackgroundJobs` that loses `this` → `TypeError` on every default-mode wait. The fake controller (closures) hid it. It now calls `jobs.onOutput(...)` as a method. Caught by a test that was not in the plan, **T-B1.9b** (real process, default `until`: `sleep 0.2; echo hi; sleep 30` → returns `hi`, running).
+- **Bug found and fixed (B2):** the inherited regex accepted a lone `&` and `|` as separators, so `sleep 60 &` was refused. The separators are now exactly `;` / `&&` / `||` / newline, as the plan says. Red first: `allowed: "sleep 60 &"` and `"sleep 60 & echo started"` failed, then passed.
+- **B5 field name:** `subagentRounds` instead of the plan's `subagentCalls`. `subagent_usage` is emitted once per CHILD MODEL ROUND (`packages/agent/src/subagent.ts:697-704`), not once per call, so "calls" would mislabel it.
+- **B5 after an error:** `AnswerSplit.error()` does not advance the stderr cursor, and its line always ends in `\n`. So on the failure path the summary is written as-is (not through `trailer`), which avoids a stray blank line.
+- **Red-first caveat:** B1/B2 production code predated these tests (the stopped run wrote it first). Red was therefore shown by putting back the old behaviour: `wait_s` forced to 0 (the pre-change path) → 10/11 shell-wait tests fail on their assertions (T-B1.7 "unknown job" passes on both by nature). B5 was red against empty stubs: 6/6 failing on assertions.
+- Test placement: T-B1.11 is in `packages/exec/test/background.test.ts`; T-B1.9/9b import exec by relative path (`../../exec/src/index.ts`; tools does not depend on exec — precedent: `packages/client/test/permission-share.test.ts`). B2's tool-level boundary (`cd x && sleep 30` refused, `sleep 29` runs) is in `sleep-guard.test.ts`, because the `>=` lives in `builtins.ts`.
+- Extra failure-mode test (not in the plan): a one-shot against the closed port `127.0.0.1:1` → exit 1, stdout empty, stderr `[error] …\n[usage] rounds=0 (the provider reported no usage) wall=…s\n`.
+- Existing test touched: `packages/cli/test/output-streams.test.ts`. Its mock SSE turns now carry an OpenAI `usage` chunk; the original one-shot test's assertions are unchanged (they still pass).
+
+**Mutations (each reverted afterwards)**
+
+| Mutation | Result |
+|---|---|
+| `wait_s` forced to 0 (old behaviour) | 10/11 shell-wait tests fail |
+| output subscribe moved after the first read + `await` | T-B1.4 fails (only it) |
+| `jobs.read(id)` before the abort check | T-B1.5 fails (+1, 3, 4, 9) |
+| exec notify dropped (loop over `[]`) | T-B1.11 fails; T-B1.9b times out. T-B1.1 uses the fake, so it is unaffected (plan said "1 and 11") |
+| B2 `>= 30` → `> 30` | the tool-level boundary test fails |
+| B5 `finally` write dropped | B5 e2e fails |
+| B5 line routed to `out` | B5 e2e and the original stdout test fail |
+
+**Evidence:** `bun test` on the 6 touched files → `103 pass, 0 fail`. `bunx biome check` on the 13 changed files → clean. Per-package `tsc -p packages/{cli,tools}` shows no error in a changed line; the errors it does show (tui, auto-accept, protocol path resolution) appear only when one package's config runs alone. The whole-repo gate is left to the orchestrator's script.
+**No protocol / persistence change**, so no `protocol.d/` note and `protocol.json` was not regenerated.
 
 ## Review
 
