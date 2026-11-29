@@ -322,4 +322,43 @@ keys; the real sealed one is proven by the wiring test (`open ok c1`, session `s
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-sonnet-5-5, 2026-11-29*
+
+**Verdict: PASS (APPROVE).** No HIGH or MEDIUM findings in `git diff main...HEAD`.
+The spawn prompt asked for a `claude-opus-5-5` signature. This session runs
+`claude-sonnet-5-5`, so it is signed as that: a fresh context, but the same model
+as the plan's author, so they may share blind spots.
+
+**Checks:** the 2 touched test files 18/0; notification, foreground-presentation
+and push files 295/0 (22 files); `bun run lint` clean (2878 files);
+`bun run typecheck` clean. Not run: full `bun run check` (outside the requested
+scope) and the simulator gate (the plan says it cannot deliver a real APNs push).
+
+| Premise (expo-notifications 58.1.9) | Result |
+|---|---|
+| push: `trigger.payload` = whole `userInfo` (`NotificationRecords.swift:256-258`) | TRUE |
+| push: `content.data` = `userInfo["body"]` (`:328-333`) | TRUE |
+| JS mapper rewrites only `content` (`mapNotificationResponse.ts:34-51`) | TRUE |
+| local notice needs `timeInterval` (`notification-dispatch.ts:77-80`) | TRUE |
+| NSE placeholder `{}`; rendered `{tn, tp}` (`NotificationService.swift:81`, `:111-118`) | TRUE |
+
+**Mutations** (each one failed, then the original bytes were written back):
+`content.data` restored at each of the three readers (2, 1 and 1 failing tests;
+this is also the red on the old behaviour, including the cold tap); `aps` kept
+(3); push fallback to `content.data` (1); arrays accepted (1); input mutated (1);
+trigger-type check dropped (the copied-fallback test fails); old `index.ts`
+argument (`tsc` TS2345). `git status` was clean before this section was added.
+
+**Attacks tried:**
+1. Another reader of the old location: a search of `apps/mobile` outside tests
+   found none.
+2. Cold start and presented list skipping the mapped shape: expo's response and
+   notification mappers keep `trigger`. Nothing found.
+3. Hostile push posing as the fallback notice: the trigger stays `push`, and a
+   test pins it. Nothing found.
+4. Single broker and trust (§7): no broker, protocol or persistence change. A
+   real push's `tp` now reaches the existing opener, which this diff does not
+   change.
+
+**Unverified:** the run-time shape on a device. As the plan says, re-test a cold
+tap, a warm tap and one notification action on build 3.
