@@ -1,6 +1,6 @@
 # eval/remote-control — expose a live local session on the relay via `serve`
 
-> **Command label (owner 2026-11-29):** `/remote-control` (renamed from the brief's `/remote-access` throughout; the file/slug stays `remote-access`).
+> **Command label (owner 2026-11-29):** `/remote-control` (renamed from the brief's `/remote-control` throughout; the file/slug stays `remote-access`).
 
 > **Status:** context + review verdict — awaiting owner answers (Q1–Q5)
 > **Branch:** none (an `eval` is committed directly to `main`, AGENTS §10). Promotion → `feat/remote-control`.
@@ -464,3 +464,133 @@ load-bearing.
 - **Q3 command during a turn (owner 2026-11-29): QUEUED** to the turn boundary, like `/move` (TUI line «remote-control queued · runs at turn end»).
 - **Q4 `/remote-control off` (owner 2026-11-29): BACK TO THE LAPTOP** — the reverse hop at a turn boundary; the session returns to the local worker inside the TUI and is no longer available to the phone.
 - **Q5 no phone paired (owner 2026-11-29): EXPOSE + HINT** — the hop still happens; the TUI says «no phone paired · run `/pair`». **New: `/pair`** = the TUI-command equivalent of `tentacle pair` (QR + paste text + the 6-digit compare code + the [y/N] confirm, all inside the TUI) — an extra slice; the pairing security stays as designed (owner kept the SAS, option A, same day).
+
+## Unified session store
+
+*— claude-opus-5-5, 2026-11-29* · owner follow-up: «can we UNIFY where sessions are saved between serve and the local TUI, so we dedupe from the start?» · owner constraint: **no migration, no backward compatibility** (pre-public clean break).
+
+### Evidence: the two stores today
+
+Both stores use ONE class, `LogSessionStore`, and ONE log format (`session-log-file.ts`, header `{format, schemaVersion, id, cwd, model, createdAt}`, `:7`, `:50`). They differ in their root, their writer and their sidecar.
+
+| | laptop store | `serve` daemon store |
+|---|---|---|
+| path | `<configDir>/sessions/<projectKey(cwd)>/` (`main.ts:1431`, `:1518`; `tui-sessions.ts:85-90`) | `<configDir>/daemon/<projectKey(cwd)>/` (`daemonStoreDir`, `serve.ts:223-225`) |
+| keying | `projectKey` = `<basename>-<sha256(realpath)[:12]>` (`agent/src/session-store.ts:151-163`) | the same function |
+| writer | the TUI main thread, through ONE `SessionSaver` (`tui-sessions.ts:101`). It saves entries the client read with `session/log`, validated and re-serialized (store header, `session-log-store.ts:1-14`). Several laptop writers may share one file: two TUIs of a detached run, or a relay. Every write holds `.<uid>.lock`; a writer appends only what the file lacks, or skips when the file is ahead (`:16-21`). | the `serve` process's `SessionPersister`, writing its OWN entries (`serve.ts:656-663`) |
+| sidecar | none | `<uid>.state.json`, written AFTER the log; it is the unit's commit marker. It holds the turn, pending asks, keys, title, archive stamp, schedules and `logHead` (`daemon-state-file.ts:1-21`, `:71`) |
+| reload lock | none; the lock is taken per write | `.lock` = one `serve` per store (`acquireStoreLock`, `session-persister.ts:670-695`; `serve.ts:605`) |
+| aside | a replace that would drop uncontained content sets it aside first, as `<uid>.stale-<ms>-<hex>.aside` (`session-log-store.ts:9-14`, `:375-380`) | the same. At start-up, **every log with no state file is set aside** (`serve.ts:1003-1009`; `NO_STATE`, `session-persister.ts:132`, `:412-413`) |
+| superseded history | `sessions.keepSuperseded` from the laptop config (`tui-sessions.ts:90-91`; store `:823`) | the same switch, from THIS host's config (`serve.ts:646-648`) |
+| `/clear` fork | a NEW session (`SessionSaver` "fork", `session-saver.ts:104-110`; `saveAside`, `session-log-store.ts:519`) | written ARCHIVED (AGENTS §7) |
+| pod `run`/`attach` | persisted HERE by the laptop, filed under the original folder's key (`main.ts:2058-2060`). Pod daemons store nothing (§7). | never |
+| lineage | a resumed or hopped session restates its segment (`session-hop.md:219-223`) | a seeded open continues the client's head (`session-host.ts:1246-1250`). A reload continues the log lineage only up to the sidecar's `logHead` (`daemon-state-file.ts:12-17`) |
+| deletes | the file is removed under its lock | tombstones in the store dir (`serve.ts:655`), finished on reload (`:995-999`) |
+
+**How the stores are read:**
+- `--resume`, `--continue` and the picker read the laptop store of THIS folder only (`tui-sessions.ts:69-110`; scope filter `session-resume.ts:73`).
+- The local `/sessions` reads the same laptop directory.
+- `session/list` (`connect`, the phone) reads `serve`'s registry: live sessions plus an archived index built from sidecars (`session-list.ts:25-49`; `serve.ts:983-1020`, through `daemonFiles`, `session-log-store.ts:1289-1303`).
+- Neither side ever sees the other's sessions. That is the duplication the owner wants gone: after a hop to `serve`, one uid lives in two files (Design A's "two copies" risk, plus RA2 and RA6).
+
+**The blocker that a naive unification hits:** if both point at one directory, the next `serve` start-up sets aside every laptop session, because a laptop log has no state file (`serve.ts:1003-1009`). It would also reload, as its own live sessions, any session that has a sidecar. So unifying cannot be "change a path". It needs an ownership rule the reload honours.
+
+### Decision: one store per project, ownership in the sidecar
+
+**Where.** ONE directory per project, `<configDir>/store/<projectKey(cwd)>/`. Every writer uses it: the laptop TUI (local and pod sessions) and `serve`.
+- **Why per project and not global:** a `serve` hosts exactly one project (`serve.ts:607-609`). Devices pair to a project (`serve.ts:768-775`). `--resume` is already scoped per folder.
+- **Why a new name:** the owner wants old files left untouched and not loaded. Reusing `sessions/<key>/` would load the old laptop logs, and reusing `daemon/<key>/` would reload old `serve` sessions.
+
+**The ownership rule** (one writer class per session at a time, §7). The sidecar becomes the ownership marker:
+- **No `<uid>.state.json` → a laptop session.**
+  - Written by laptop main threads under today's rules: a per-write `.<uid>.lock`, append-what-lacks, asides.
+  - This keeps detached runs' several laptop writers working unchanged.
+  - Local and pod sessions stay sidecar-less, exactly as today, so the laptop write path does not change.
+- **A sidecar with `host: "serve"` → a `serve` session.**
+  - Only the `serve` that holds `.lock` writes it. This is today's daemon path.
+- **A sidecar with `host: "laptop"` → a session that `serve` handed back.**
+  - It is written by laptop writers.
+  - `serve` keeps only the stamp (title, archive) and never loads it.
+- **A new sidecar field:** `host: "serve" | "laptop"`. `DAEMON_STATE_VERSION` is bumped; the new directory means no reader of the old version exists there. When `host` is `laptop`, the minimal sidecar is `{version, host, logHead, title?}`. The turn, asks, keys and schedules are absent: a hand-back happens only at an idle boundary (`session-hop.md` D4), so there is no turn state to carry.
+- **Every laptop write checks ownership.** Under `.<uid>.lock`, it re-reads the sidecar's `host` and refuses if it says `serve` (a sealed writer: one notice, no write). A stale TUI can never double-write a session that `serve` now owns.
+
+**`serve`'s reload, in the shared directory:**
+- It loads only `host: "serve"` sessions (live or archived).
+- It ignores laptop sessions: no sidecar, or `host: "laptop"`.
+- It **never sets aside a log with no sidecar.** In the shared store that is a laptop session. FM 5, a `serve` session cut before its first sidecar landed, then shows up as a laptop session in the local `/sessions`. Nothing is lost, and the phone never saw it acknowledged.
+- `.lock` keeps meaning "one `serve` per store", NOT "one writer per store". TUIs never take it.
+
+**Hand-over: the hop no longer copies the log.**
+
+| step | local → `serve` (`/remote-control`) | `serve` → local (`/remote-control off`) |
+|---|---|---|
+| 1 | freeze the worker: `saveNow` → `saver.drain` → `cleanFor(uid)` (exists, `session-hop.md` D1 step 3) | the TUI sends `session/release{sessionId}` (new method). Refused if another client is attached (D7c rule) or a turn runs |
+| 2 | under `.<uid>.lock`: write sidecar `{host: "serve", logHead}` (the commit marker), then seal the TUI's controllers | `serve` seals the session, writes its last unit, then under the lock rewrites the sidecar to `host: "laptop"`. It drops the session from memory (NOT archived), then answers |
+| 3 | the TUI sends `session/open{sessionId, adopt: true}` (new field): `serve` runs its ONE-session reload path (`persister.load(id)` → restore) and checks `host === "serve"` | the TUI re-reads the sidecar (`host: "laptop"`), loads the record from the SAME file, and seeds a fresh worker. The saver continues that file |
+| gap / double write | none: the worker is frozen and sealed before the flip, and `serve` writes only after the flip | none: `serve` is sealed before the flip, and laptop writes refuse until it |
+| crash before the flip | still a laptop session; the worker is live (rollback = unseal) | still `serve`'s; it reloads on restart. The TUI says "serve gone mid-release — retry" |
+| crash after the flip, before adopt / seed | `host: "serve"`: the next `serve` start loads it as detached, which is Q1's outcome anyway. `--resume` routes to it (below) | `host: "laptop"`: the next `--resume` seeds it locally |
+| adopt fails (`serve` down, version) | the TUI flips the sidecar back to laptop under the lock, unseals, and the worker continues. The old session is untouched | — |
+
+`messages` never cross the wire for a hop. The SAME file continues, with one uid and one copy.
+
+**`--resume`, `/sessions` and `session/list`, unified:**
+- **Local `/sessions` and `--resume`** list every session of the project from the one directory, with a marker on the ones that `serve` owns.
+  - Opening a laptop session works as today.
+  - Opening a `serve` session attaches to `serve`, starting it if needed (Q2 = start it). This is all RA6 is now.
+- **`session/list` (phone, `connect`)** lists what `serve` hosts: `host: "serve"`, live or archived (Q-U1).
+- **Deletes:** a `serve` session is deleted only through `session/delete`, never by the laptop. A laptop session is deleted by the laptop.
+
+**Pod `run`/`attach` sessions.**
+- They are laptop sessions: no sidecar, and the writer is the laptop main thread, which keeps writing only entries it validated and re-serialized (§7).
+- The pod still writes nothing durable.
+- `serve` never loads a sidecar-less session on reload. It adopts only on an explicit `/remote-control`, which is refused from a pod place (Design A).
+- So pod-supplied history never reaches the trusted daemon by itself, and "a pod is not trusted" is not weakened.
+- **Pre-existing and unchanged:** a session that went `/move local` from a pod already carries pod-originated history into the worker, and that move is always confirmed.
+
+**Old files:** `<configDir>/sessions/<key>/` and `<configDir>/daemon/<key>/` are left exactly as they are: never loaded, moved, set aside or deleted by the new build. To open an old session by hand, run the last pre-unification build from that folder (e.g. `git checkout <tag> && bun packages/cli/src/main.ts --resume <uid>`). It reads the old directories, which the new build never touches.
+
+**What it removes from Design A:**
+- **RA2 is deleted.** No archived `serve` copy exists to re-seed: `off` is a release that turns the session back into a laptop session, not a close.
+- **RA6 becomes S:** "a `host: serve` uid → attach". The newer-copy comparison and the stale-copy fork guard disappear.
+- **RA3 gets smaller:** no `messages` seed, and no laptop copy kept while the session is exposed (the TUI on `serve` saves nothing, like `connect`).
+- **The "two copies of one uid" risk disappears.**
+- **Cost:** one new method (`session/release`) and one new field (`adopt`). Both are free under §7 forward compat (fields and methods are free; an older `serve` answers `MethodNotFound` or ignores `adopt` → a clean refusal). No `PROTOCOL_VERSION` bump is needed.
+- **AGENTS §7 persistence text** must be rewritten: one store per project, the writer named by the sidecar. That is a substantive rule change, so it rides the feat branch (§10).
+
+**Overlap with `feat/windows-platform-core` (W2, running now).** W2 moves `projectKey` into a `paths` module (case-insensitive on win32, `windows-support.md:169-175`, `:353`). The unified store is keyed by that same function.
+- Under §10 there is one code task at a time, so U lands after W2 merges and uses W2's `projectKey`.
+- If W2 changes keys on any platform, the clean break absorbs it: the new store starts with W2's key and nothing old is read.
+
+### U1 vs U2 vs U3
+
+| | what | cost | what it leaves |
+|---|---|---|---|
+| **U1 — unify now, as RA0 before RA2** | the ownership rule plus a hop through adopt/release | U0a–U0c below (S + M + M) | RA2 deleted, RA6 S, and one copy per session from the first exposed session |
+| U2 — two stores, the hop copies | Design A as written | RA2 (M, load-bearing) plus RA6 (S, load-bearing fork guard) | two files per exposed uid forever. The dedupe the owner asked for never happens |
+| U3 — unify later | A now, unify after | U2's cost now, plus U1's later, plus reconciling copies that U2 created (by then they are real sessions to dedupe) | U3 pays twice, and the later unify would face a migration the clean break avoids today |
+
+**Recommendation: U1.** Today there is no migration to do, by the owner's decision. Unifying first deletes RA2 and the hardest half of RA6, so the total work is about the same as U2 and the result has one copy per session. U3 is strictly worse than U1.
+
+### Slices (replacing RA2; dependency order, after W2 merges)
+
+| id | scope | Size | Blast |
+|---|---|---|---|
+| U0a | Pure modules: the sidecar `host` field and the minimal laptop sidecar schema (`DAEMON_STATE_VERSION` bump); `ownerOf(sidecar \| null)`; the reload filter; the laptop write-refusal predicate; table tests | S | contained |
+| U0b | Store: the new root `<configDir>/store/<projectKey>/` for the laptop saver and `serve`. The laptop write re-checks `host` under `.<uid>.lock`. `serve`'s reload loads `host: "serve"` only and stops setting aside sidecar-less logs. The AGENTS §7 persistence text is rewritten. Tests: a `serve` start beside a laptop session leaves it byte-identical (red today: set aside); a sealed laptop writer refuses after the flip (mutation: drop the re-check → double write) | M | load-bearing |
+| U0c | Daemon and protocol: `session/release` (new method) and `session/open{adopt}` (new field). The adopt goes through the one-session reload path. Both ends wired, plus the JSON schema regenerated at merge. Tests: a crash at every step of the table above converges (in-memory rig plus a real temp store) | M | load-bearing |
+| RA3′ | The `serve` target factory through freeze → flip → adopt, and the hop back through release → seed. There is no seed copy and no laptop saver for the exposed uid | M | load-bearing |
+| RA6′ | `--resume` and `/sessions`: a `host: serve` uid attaches to `serve` (starting it, per Q2) | S | cross-module |
+
+RA1, RA4, RA5, RA7 and `/pair` are unchanged. RA2 is deleted.
+
+### Owner questions
+
+**Q-U1 — What the phone's list shows.** Recommended: **only the sessions `serve` hosts** (exposed with `/remote-control`, or started on the phone or a `connect` TUI). Laptop-only sessions stay invisible to devices. Alternative: every session of the project, read-only. That widens what a paired device can read to every local and pod session of the project.
+
+**Q-U2 — `--resume` of a `serve`-owned session while `serve` is not running.** Recommended: **start `serve` and attach** (consistent with Q2: the session lives in `serve`). Alternative: take it back locally. With `.lock` free, no `serve` runs, so the TUI could flip the sidecar to `host: "laptop"` under the session lock safely.
+```
+  session ab12cd34 lives in serve (not running) — starting serve… ✓ attached
+```
+
+**Q-U3 — Name of the new root.** Recommended: **`<configDir>/store/<projectKey>/`**. It is neutral: it names neither "laptop" nor "daemon", which is the point. Alternative: `<configDir>/projects/<projectKey>/sessions/`, which leaves room for other per-project state later.
