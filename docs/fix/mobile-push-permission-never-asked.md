@@ -361,3 +361,28 @@ Execution.
 ## Execution
 
 ## Review
+
+### Orchestrator addendum (2026-11-29 10:20, device evidence after the plan) — part of the APPROVED scope
+
+*— claude-opus-5-5 (orchestrator)*
+
+**What the owner saw on the TestFlight build 1 iPhone (iOS 18.3.1):**
+- They re-paired `assistant` through the app (so `onDone` → `PUSH.paired(id, true)` ran). **No permission prompt appeared.**
+- Settings → Notifications shows the switch **ON** with **«Not checked yet»** (phase `unknown`).
+- iOS Settings → tentacle has **no Notifications entry**.
+
+So the stored `asked`/`pairedNow` predicate is NOT the whole story. Either a platform call never settles (e.g. `permission()` / `getPermissionsAsync`, `asked()`, or `getIosPushNotificationServiceEnvironmentAsync`, which hang in this build), or the registrar's sync is never triggered (link `up` → `onStatus`). A throw would have shown «unavailable» copy, not `unknown`.
+
+**Add to this fix:**
+1. **App-log lines on every push step,** through the existing `APP_LOG` (same pattern as the `timing` lines in `connection.ts`):
+   - permission read: value + ms;
+   - `asked`: value;
+   - explain / request: outcome + ms;
+   - env read: value or failure;
+   - token obtained: yes/no + ms, NEVER the token;
+   - `pushRegister` sent / answer status;
+   - sync triggered by: reason.
+
+   This is how the next build's «Export logs» shows where it stops.
+2. **A timeout on each native push call** (permission, request, env, token). A call that never settles becomes a logged failure with a phase the row can show, never a silent `unknown`. Test it red-before-green with a fake that never resolves.
+3. **Check that a link `up` triggers the registrar sync on this path,** including a link that is already up when the push manager first runs. Add a test for it.
