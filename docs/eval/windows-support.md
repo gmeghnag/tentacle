@@ -558,4 +558,22 @@ Same PC and method (serial, one `bun test <file>` per file, 120 s timeout), a cl
 | before W2 (07d6631a) | 15,447 | 366 |
 | after W2 (d251b1c8) | 15,506 | **321** (−45, −12 %) |
 
-Biggest drops: `scripts/test/install` −14, `cli/kept-cmd` −9, `tui/os-open` −8, `cli/pod-install-dir` −6, `config/load` −3. New fails on the same files: `cli/engine-runtime` +3, `cli/tool-output-wiring` +1 (not yet triaged: a W2 side effect, a later commit, or the slow box). The 381 files only in the new list add 216 fails (`tools/search` 37, `cli/main` 26, `scripts/release` 19, `exec/process-tree` 15, `mobile/e2e-remote` 14, …), mostly the shell/process classes W3–W5 own. Total over all 1517 files: **18,173 pass · 537 fail · 37 skip, 0 timeouts, 1343 s**. Read: W2 moved the needle less than the class table promised (~146 path fails expected) — the remaining path-class fails need a per-file triage before W10/W6 plans rely on "paths are done".
+Biggest drops: `scripts/test/install` −14, `cli/kept-cmd` −9, `tui/os-open` −8, `cli/pod-install-dir` −6, `config/load` −3. New fails on the same files: `cli/engine-runtime` +3, `cli/tool-output-wiring` +1 (not yet triaged: a W2 side effect, a later commit, or the slow box). The 381 files only in the new list add 216 fails — **all `apps/mobile`** (193 load errors from the filtered install + 23 real test fails; corrected by the triage below: `tools/search`, `cli/main`, `scripts/release` are in the common set and failed before W2 too). Total over all 1517 files: **18,173 pass · 537 fail · 37 skip, 0 timeouts, 1343 s**. Read: W2 moved the needle less than the class table promised (~146 path fails expected) — the remaining path-class fails need a per-file triage before W10/W6 plans rely on "paths are done".
+
+### Addendum — triage of the 537 native fails (2026-11-30, night)
+
+Every fail classified by root cause from its own error output (Sonnet agent; full report with file:line evidence: `.tentacle/tmp/windows-recount/TRIAGE.md`, scripts `windows-triage-scripts/`, gitignored). Counts sum to 537.
+
+| Owner of the fix | Fails | What |
+|---|---:|---|
+| runner (not Windows) | 197 | `apps/mobile` deps missing after `--filter '!@tentacle/mobile'` (the recount runner did not exclude mobile) |
+| TEST-ONLY | 130 | POSIX mode asserts 39, path literals in tests 37, POSIX binaries spawned by tests 31, other POSIX 14, `URL.pathname` as a path 6, stale W2 expectation 3 |
+| W3 (shell) | 108 | `/bin/sh` ENOENT 107 (`tools/search` 37, `exec/process-tree` 15, …), confinement case 1 |
+| W8 | 36 | container workspace-mount gate is POSIX-only (`cli/src/workspace-mount.ts:599,672`, 34 — a SECURITY gate, not in W8's pipe-only row) + docker dial errors 2 |
+| W2 leftovers | 32 | `scripts/release.ts:101-107` glob keys 19, basename `split("/")` in `tools/src/builtins.ts:113` + `image-file.ts:52` 10, WS close code 1006 on Bun/win32 3 (`client/src/ws-channel.ts:206-233`: a bad token reads as transient) |
+| W7 / W4 / W5 / W6 / W9 / W11 / W12 / W10 | 8 / 5 / 5 / 3 / 3 / 3 / 2 / 1 | as the slice table; W6's 3 = `agent/src/tool-output.ts:107` POSIX-mode check → spills land in the project on win32 |
+| flaky 2 · unclassified 2 | 4 | `agent/resume`, `cli/diagram-wiring`; `cli/packages-cmd` N2, `daemon/ws-server` backpressure |
+
+**Why W2 removed only 45:** (i) the first table's "~146 paths" was a catch-all regex (any `C:\` stack trace); of those 146, 14 no longer fail, 88 are really path-shaped but mostly out of W2's scope (mount gate D2, test literals D8, kubeconfig W9; `release`/basename/`.pathname` were in no plan), 44 are not paths; (ii) W2 applied few of the planned `posixOnly` markers (57 planned). **The 4 regressions are W2's, deterministic:** `cli/engine-runtime` +3 = a stale test expectation after `tildePath` shortens on win32; `cli/tool-output-wiring` +1 = W2 made `lies()` correct and so exposed the W6 mode-check bug (spills now refused on win32). **Side finding:** `scripts/test-env-guard.ts:61` sets only `HOME`; `os.homedir()` on win32 reads `USERPROFILE`, so tests see the real profile on Windows.
+
+**Recommended order (upper-bound reductions from 537):** runner excludes mobile (−220 → 317) · `windows-test-hygiene` (markers, literals, `.pathname`, stale; −107 → 210) · `windows-paths-2` (basename, `release.ts`; −29) · WS close code (−3; before any "Windows as a client" claim) · W3 (≤ −108) · W8 incl. the mount gate (re-size as load-bearing) · W7 · W4 · W5 · W6 (small, can move up) · W9/W11/W12/W10. Owner decides the order.
