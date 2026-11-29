@@ -1,0 +1,1 @@
+- **Windows through WSL2 is supported.** On WSL2 the TUI hands links, artifacts and the clipboard to Windows (`explorer.exe`, `clip.exe`, a constant PowerShell read) through the same single, shell-free argv spawn, falling back to the Linux tools when interop is off; `INSTALL.md` gains a Windows (WSL2) section.

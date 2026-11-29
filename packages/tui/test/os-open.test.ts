@@ -12,6 +12,8 @@ import {
   QUIET_STDIO,
   createArtifactOpener,
   createLinkOpener,
+  osOpenDeps,
+  wslPath,
 } from "../src/os-open.ts";
 
 interface Fake {
@@ -23,7 +25,14 @@ interface Fake {
   exit: () => void;
 }
 
-function fake(over: Partial<OsOpenDeps> = {}, exitCode = 0): Fake {
+/** How a fake spawn fails, per command: `missing` throws `ENOENT` (D8's case). */
+interface Failure {
+  readonly missing?: readonly string[];
+  readonly codes?: Readonly<Record<string, number>>;
+  readonly throws?: Readonly<Record<string, unknown>>;
+}
+
+function fake(over: Partial<OsOpenDeps> = {}, exitCode = 0, failure: Failure = {}): Fake {
   const files = new Map<string, { bytes: Uint8Array; mode: number; flag: string }>();
   const spawns: { argv: readonly string[]; opts: unknown }[] = [];
   const temps: string[] = [];
@@ -47,9 +56,22 @@ function fake(over: Partial<OsOpenDeps> = {}, exitCode = 0): Fake {
     rm: (path) => removed.push(path),
     spawn: (argv, opts) => {
       spawns.push({ argv, opts });
-      return { exited: Promise.resolve(exitCode) };
+      const cmd = argv[0] ?? "";
+      if (failure.missing?.includes(cmd)) {
+        throw Object.assign(new Error(`no ${cmd}`), { code: "ENOENT" });
+      }
+      const thrown = failure.throws?.[cmd];
+      if (thrown !== undefined) {
+        throw thrown;
+      }
+      return { exited: Promise.resolve(failure.codes?.[cmd] ?? exitCode) };
     },
     onExit: (fn) => exits.push(fn),
+    // No test may depend on the host being WSL: the seams are pinned here.
+    wsl: () => false,
+    winPath: async () => {
+      throw new Error("no wslpath in this fake");
+    },
     ...over,
   };
   return {
@@ -244,5 +266,272 @@ describe("createLinkOpener (docs/feat/tui-clickable-links.md §6)", () => {
     expect(createLinkOpener({ env: { SSH_TTY: "/dev/ttys001" } }).ssh).toBe(true);
     expect(createLinkOpener({ env: { SSH_CONNECTION: "" } }).ssh).toBe(false);
     expect(createLinkOpener({ env: {} }).ssh).toBe(false);
+  });
+});
+
+/**
+ * docs/feat/windows-wsl2.md D3–D8 — Windows through WSL2: `explorer.exe` first,
+ * one argv spawn, the Linux tools only when it is missing.
+ */
+describe("WSL2 (docs/feat/windows-wsl2.md)", () => {
+  const WIN = "\\\\wsl.localhost\\Ubuntu";
+  /** A WSL host: the seam on, and a `wslpath` that just prefixes the Windows root. */
+  const wsl = (exitCode = 0, failure: Failure = {}, over: Partial<OsOpenDeps> = {}): Fake =>
+    fake(
+      { platform: "linux", wsl: () => true, winPath: async (path) => `${WIN}${path}`, ...over },
+      exitCode,
+      failure,
+    );
+
+  test("a link is ONE spawn of explorer.exe, quiet stdio, the URL as one argument", async () => {
+    const f = wsl();
+    const url = "https://e.com/x?a=1&b=%22;rm%20-rf#frag";
+    await createLinkOpener({ ...f.deps, env: {} }).open(url);
+    expect(f.spawns).toEqual([{ argv: ["explorer.exe", url], opts: QUIET_STDIO }]);
+  });
+
+  test("a comma arrives as %2C — explorer.exe may split on it (D4)", async () => {
+    const f = wsl();
+    await createLinkOpener({ ...f.deps, env: {} }).open("https://e.com/a,b?x=1,2&y=%2C,z#f,");
+    expect(f.spawns[0]?.argv).toEqual([
+      "explorer.exe",
+      "https://e.com/a%2Cb?x=1%2C2&y=%2C%2Cz#f%2C",
+    ]);
+  });
+
+  test("nothing re-parses the argument: no shell, no cmd, no PowerShell, no wslview", async () => {
+    const f = wsl();
+    await createLinkOpener({ ...f.deps, env: {} }).open("https://e.com/a?x=1&y=%25PATH%25");
+    const banned = ["sh", "bash", "cmd", "cmd.exe", "powershell", "powershell.exe", "wslview"];
+    expect(f.spawns.filter((s) => banned.includes(s.argv[0] ?? ""))).toEqual([]);
+    expect(f.spawns.length).toBe(1);
+  });
+
+  test("explorer.exe exits 1 even on success (U2, D5); 2 is a failure", async () => {
+    const one = wsl(1);
+    await createLinkOpener({ ...one.deps, env: {} }).open("https://e.com/");
+    expect(one.spawns.length).toBe(1);
+    const two = wsl(2);
+    await expect(createLinkOpener({ ...two.deps, env: {} }).open("https://e.com/")).rejects.toThrow(
+      "explorer.exe exited with code 2",
+    );
+  });
+
+  test("interop off: explorer.exe missing ⇒ xdg-open with the ORIGINAL url", async () => {
+    const f = wsl(0, { missing: ["explorer.exe"] });
+    const url = "https://e.com/a,b?x=1";
+    await createLinkOpener({ ...f.deps, env: {} }).open(url);
+    expect(f.spawns.map((s) => s.argv)).toEqual([
+      ["explorer.exe", "https://e.com/a%2Cb?x=1"],
+      ["xdg-open", url],
+    ]);
+  });
+
+  test("the fallback must exit 0 as well", async () => {
+    const f = wsl(1, { missing: ["explorer.exe"] });
+    await expect(createLinkOpener({ ...f.deps, env: {} }).open("https://e.com/")).rejects.toThrow(
+      "xdg-open exited with code 1",
+    );
+  });
+
+  test("neither opener on the machine ⇒ ENOENT naming BOTH (the notice says so)", async () => {
+    const f = wsl(0, { missing: ["explorer.exe", "xdg-open"] });
+    await expect(
+      createLinkOpener({ ...f.deps, env: {} }).open("https://e.com/"),
+    ).rejects.toMatchObject({ code: "ENOENT", path: "explorer.exe or xdg-open" });
+  });
+
+  // Review round 1, finding 1: with interop off (or the `WSLInterop` binfmt
+  // entry unregistered) `explorer.exe` is still on PATH but unrunnable, so the
+  // throw is `ENOEXEC` — the Linux fallback must fire there too, not only on
+  // `ENOENT` (INSTALL.md's "with interop off, tentacle falls back").
+  const UNRUNNABLE = {
+    "explorer.exe": Object.assign(new Error("Exec format error"), {
+      code: "ENOEXEC",
+      path: "explorer.exe",
+    }),
+  };
+
+  test("interop off with the tool still on PATH: ENOEXEC ⇒ xdg-open, like ENOENT", async () => {
+    const f = wsl(0, { throws: UNRUNNABLE });
+    const url = "https://e.com/a,b?x=1";
+    await createLinkOpener({ ...f.deps, env: {} }).open(url);
+    expect(f.spawns.map((s) => s.argv)).toEqual([
+      ["explorer.exe", "https://e.com/a%2Cb?x=1"],
+      ["xdg-open", url],
+    ]);
+  });
+
+  test("an artifact on ENOEXEC: xdg-open gets the LINUX path back, not the Windows one", async () => {
+    const f = wsl(0, { throws: UNRUNNABLE });
+    await createArtifactOpener(f.deps).open(HTML_PLAN, body);
+    expect(f.spawns.map((s) => s.argv)).toEqual([
+      ["explorer.exe", `${WIN}/T/tentacle-artifacts-0/ab12cd34.html`],
+      ["xdg-open", "/T/tentacle-artifacts-0/ab12cd34.html"],
+    ]);
+  });
+
+  test("a broken xdg-open keeps its OWN errno: only the Windows tool widens", async () => {
+    const f = wsl(0, {
+      // Bun's spawn error carries `path` = the command name.
+      throws: {
+        ...UNRUNNABLE,
+        "xdg-open": Object.assign(new Error("Exec format error"), {
+          code: "ENOEXEC",
+          path: "xdg-open",
+        }),
+      },
+    });
+    await expect(
+      createLinkOpener({ ...f.deps, env: {} }).open("https://e.com/"),
+    ).rejects.toMatchObject({ code: "ENOEXEC", path: "xdg-open" });
+  });
+
+  test("a non-ENOENT failure of explorer.exe rejects at once: one spawn, no fallback", async () => {
+    const f = wsl(0, {
+      throws: { "explorer.exe": Object.assign(new Error("cannot exec"), { code: "EACCES" }) },
+    });
+    await expect(createLinkOpener({ ...f.deps, env: {} }).open("https://e.com/")).rejects.toThrow(
+      "cannot exec",
+    );
+    expect(f.spawns.length).toBe(1);
+  });
+
+  test("a non-http URL is refused before any spawn, on WSL too", async () => {
+    const f = wsl();
+    await expect(
+      createLinkOpener({ ...f.deps, env: {} }).open("file:///etc/passwd"),
+    ).rejects.toThrow("not an http(s) link");
+    expect(f.spawns).toEqual([]);
+  });
+
+  test("an artifact: wslpath gets the Linux path, explorer.exe the converted one", async () => {
+    const seen: string[] = [];
+    const f = wsl(
+      0,
+      {},
+      {
+        winPath: async (path) => {
+          seen.push(path);
+          return `${WIN}${path}`;
+        },
+      },
+    );
+    await createArtifactOpener(f.deps).open(HTML_PLAN, body);
+    expect(seen).toEqual(["/T/tentacle-artifacts-0/ab12cd34.html"]);
+    expect(f.files.get("/T/tentacle-artifacts-0/ab12cd34.html")?.mode).toBe(0o600);
+    expect(f.spawns).toEqual([
+      {
+        argv: ["explorer.exe", `${WIN}/T/tentacle-artifacts-0/ab12cd34.html`],
+        opts: QUIET_STDIO,
+      },
+    ]);
+  });
+
+  test("no wslpath ⇒ xdg-open with the Linux path", async () => {
+    const f = wsl(
+      0,
+      {},
+      {
+        winPath: async () => {
+          throw Object.assign(new Error("no wslpath"), { code: "ENOENT" });
+        },
+      },
+    );
+    await createArtifactOpener(f.deps).open(HTML_PLAN, body);
+    expect(f.spawns.map((s) => s.argv)).toEqual([
+      ["xdg-open", "/T/tentacle-artifacts-0/ab12cd34.html"],
+    ]);
+  });
+
+  test("a failed conversion, or a comma in the Windows path, rejects with no spawn (D4)", async () => {
+    const conversions: ((path: string) => Promise<string>)[] = [
+      async () => {
+        throw new Error("wslpath exited with code 1");
+      },
+      async () => `${WIN}\\T\\te,mp\\ab12cd34.html`,
+    ];
+    for (const winPath of conversions) {
+      const f = wsl(0, {}, { winPath });
+      await expect(createArtifactOpener(f.deps).open(HTML_PLAN, body)).rejects.toThrow();
+      expect(f.spawns).toEqual([]);
+    }
+  });
+});
+
+/**
+ * Review round 1, finding 3 — the PRODUCTION wiring of the two WSL seams.
+ * Every test above names its own fakes, so `wsl: () => isWsl()` could become
+ * `() => false` (silently turning off all of D3–D8: links and artifacts lose
+ * WSL support) and `winPath: wslPath` an identity, with the suite green. These
+ * reach the real defaults and need no WSL host.
+ */
+describe("the production WSL seams (review round 1, finding 3)", () => {
+  test("the default wsl seam IS the real detector, not a constant", () => {
+    const { wsl } = osOpenDeps();
+    expect(wsl({ platform: "linux", env: { WSL_DISTRO_NAME: "Ubuntu" }, readFile: () => "" })).toBe(
+      true,
+    );
+    expect(wsl({ platform: "linux", env: {}, readFile: () => "6.6.0 (microsoft-standard)" })).toBe(
+      true,
+    );
+    expect(wsl({ platform: "linux", env: {}, readFile: () => "Linux version 6.6.0" })).toBe(false);
+  });
+
+  test("the default winPath really runs wslpath: it converts, never echoes", async () => {
+    const path = "/tmp/tentacle-wiring-check.html";
+    let converted: string | null = null;
+    try {
+      converted = await osOpenDeps().winPath(path);
+    } catch (error) {
+      // No wslpath on this machine: the missing binary is left unwrapped.
+      expect((error as { code?: unknown }).code).toBe("ENOENT");
+    }
+    // On a WSL host the conversion cannot equal the Linux path; elsewhere the
+    // try above already pinned it to a real (failed) spawn.
+    if (converted !== null) {
+      expect(converted).not.toBe(path);
+    }
+  });
+
+  test("wslpath: trims one trailing newline (CRLF too), and its own argv", async () => {
+    const seen: (readonly string[])[] = [];
+    const run = async (out: string, code: number) => {
+      const runner = async (argv: readonly string[]) => {
+        seen.push(argv);
+        return { out, code };
+      };
+      return wslPath("/T/x.html", runner);
+    };
+    expect(await run("\\\\wsl.localhost\\Ubuntu\\T\\x.html\r\n", 0)).toBe(
+      "\\\\wsl.localhost\\Ubuntu\\T\\x.html",
+    );
+    expect(await run("\\\\wsl.localhost\\Ubuntu\\T\\x.html\n", 0)).toBe(
+      "\\\\wsl.localhost\\Ubuntu\\T\\x.html",
+    );
+    expect(seen).toEqual([
+      ["wslpath", "-w", "/T/x.html"],
+      ["wslpath", "-w", "/T/x.html"],
+    ]);
+  });
+
+  test("wslpath: a non-zero exit rejects, even with output", async () => {
+    const run = async () => ({ out: "\\\\wsl.localhost\\Ubuntu\\\n", code: 1 });
+    await expect(wslPath("/T/x.html", run)).rejects.toThrow("wslpath exited with code 1");
+  });
+
+  test("wslpath: empty output rejects", async () => {
+    const run = async () => ({ out: "\n", code: 0 });
+    await expect(wslPath("/T/x.html", run)).rejects.toThrow("wslpath printed no path");
+  });
+
+  test("wslpath: a missing binary is not wrapped (code ENOENT survives)", async () => {
+    const run = async () => {
+      throw Object.assign(new Error("Executable not found in $PATH"), {
+        code: "ENOENT",
+        path: "wslpath",
+      });
+    };
+    await expect(wslPath("/T/x.html", run)).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
