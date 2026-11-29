@@ -199,7 +199,11 @@ proves the opened record is `c1.<hash>` while the route says `c1`.
 5. `apps/mobile/App.tsx` — gate from the lock, lock-listener flush, Alert on
    an unopened landing, log lines (`:2971-2990`, `:3242-3246`, `:3299`).
 6. Delete `apps/mobile/src/notification-route.ts`,
-   `apps/mobile/test/notification-route.test.ts`.
+   `apps/mobile/test/notification-route.test.ts`. (Corrected at execution:
+   that test file also holds the ONLY tests of `foreground-presentation.ts`
+   (`shouldPresent`, `presentFromHints`), so those `describe` blocks move
+   verbatim to `test/foreground-presentation.test.ts`; only the
+   `notificationRoute` block is deleted.)
 7. Tests (below) + `changelog.d/mobile-push-tap-lands-on-computers.fixed.md`:
    `- **A notification tap opens its session.** Tapping a notification — also with the app closed or locked — now opens the session it is about instead of the Computers list, and a notification the phone cannot read says so.`
 
@@ -267,7 +271,65 @@ authenticated as.
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-sonnet-5-5, 2026-11-29*
+
+**Load-bearing check (before any edit):** `publicHalf` writes `computer.id`
+(`push-directory-expo.ts`), `readAnswerMaterial` reads it back as the peer id.
+Re-ran the Context repro: (a), (b), (d) fail, (c) passes (1 pass, 3 fail); (d)
+received `computerId: "c1"`, expected `c1.9ecca7673623f910`.
+
+**As built**
+1. Dispatch tests first, RED on the old code (5 pass, 6 fail, all on
+   assertions: `"c1"` for the record id, `refused` empty, no log lines). Queue
+   and App-wiring tests, RED (1 pass, 13 fail, all on assertions).
+2. `notification-action.ts`: `openNotificationResult` (`openNotification` wraps
+   it), `openRoute(message, computer)`, `unopened` on the open decision, and an
+   `onOpened` callback on `DecideDeps` so the dispatcher logs `open ok|fail`
+   without opening the envelope twice.
+3. `notification-dispatch.ts`: `route` dep removed; `navigate(route,
+   {unopened})`, `refuse("unverified")` on an unopened tap, `log`, `source`,
+   `unopenedNotice`.
+4. `notification-route-queue.ts`: `{navigator, covered}` gate, `RouteOutcome`,
+   `flush` returns boolean.
+5. `notification-wiring.ts`: `route`/`title`/`archived` removed; `log` passed;
+   the cold drain sends `source: "cold"`.
+6. `App.tsx`: `routeGate`, `flushRoute` (`onReady` and the lock listener, one
+   `requestAnimationFrame` later), `Alert` on an unopened landing, `navigate
+   <outcome>` / `navigate flushed` lines. The queue carries
+   `{route, unopened}`, so last-wins covers the notice too.
+7. Deleted `notification-route.ts` and its test; changelog fragment added.
+
+**Drift**
+- `notification-route.test.ts` also held the only `foreground-presentation.ts`
+  tests: moved verbatim to `test/foreground-presentation.test.ts` (plan
+  corrected under Files).
+- Two assertions in `notification-action.test.ts` (unopened `default` / `open`
+  tap) now expect `unopened: "no-envelope"`, per Design 2.
+- The dispatcher's `refuse` → `navigate("computers")` branch for a plain tap
+  is unreachable, as it already was before this change (`decideAction` never
+  refuses a plain tap); left untouched.
+- The `openNotificationResult` and `unopenedNotice` tests cover new API, so
+  they have no behavioural red.
+
+**Mutations** (each reverted)
+- `openRoute` → `msg.computer`: 2 fail (`an Open tap navigates to the
+  plaintext's session`, `a project record: …`); 89 pass.
+- `covered` dropped from the queue gate: 4 fail (`a ready navigator under the
+  cover parks`, `navigator first, unlock later`, `re-covered before the
+  deferred flush`, `two taps under the cover`); 10 pass.
+- `App.tsx` gate `covered: false`: 1 fail (`the gate is the navigator AND the
+  lock's cover`); 13 pass.
+
+**Checks:** the notification, foreground, push, app-lock, deep-link,
+pending-link, workflow-screens and native-sheets test files: 414 pass, 0 fail.
+`tsc -p apps/mobile` clean; `biome check apps/mobile` clean. No schema or
+protocol change. The full gate was not run here (the orchestrator's). The old
+repro now reports 4 pass, but its (b) still passes a boolean gate, so its (b)
+result proves nothing; the queue tests are the evidence for (b).
+
+**Unverified:** `App.tsx` wiring is pinned by source-text tests only. On build 2,
+a cold-start tap should land on the session, with app-log `tap default cold`,
+`open ok`, `navigate parked-lock` (or `parked-nav`), `navigate flushed`.
 
 ## Review
 

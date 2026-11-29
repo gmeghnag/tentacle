@@ -1,66 +1,10 @@
 /**
- * docs/feat/mobile-notifications.md Design 7 / slice N7: an Open tap's
- * destination comes from the plaintext the APP opened, never from the
- * notification's relay-visible hints.
+ * docs/feat/mobile-notifications.md Design 7: whether a notification that
+ * arrives in the foreground shows a banner (`foreground-presentation.ts`).
  */
 import { describe, expect, test } from "bun:test";
 import type { PushMessage } from "@tentacle/protocol";
 import { presentFromHints, shouldPresent } from "../src/foreground-presentation.ts";
-import { notificationRoute } from "../src/notification-route.ts";
-
-const opened = (over: { computer?: string; sessionId?: string; title?: string } = {}) => ({
-  computer: { id: over.computer ?? "c1" },
-  message: {
-    sessionId: over.sessionId ?? "s1",
-    title: over.title ?? "Fix the failing test",
-  },
-});
-
-const known = (
-  over: {
-    has?: (id: string) => boolean;
-    title?: string;
-    archived?: boolean;
-  } = {},
-) => ({
-  has: over.has ?? (() => true),
-  title: () => over.title,
-  archived: () => over.archived === true,
-});
-
-describe("notificationRoute", () => {
-  test("a verified notification opens its session, with the plaintext's title", () => {
-    expect(notificationRoute(opened(), known())).toEqual({
-      computerId: "c1",
-      sessionId: "s1",
-      title: "Fix the failing test",
-      archived: false,
-    });
-  });
-
-  test("a notification that does not open lands on the computers list (F5)", () => {
-    // Mutation: trust `userInfo.tn` for the route → a hostile relay picks the
-    // session the app opens.
-    expect(notificationRoute(undefined, known())).toBe("computers");
-  });
-
-  test("a computer this phone no longer holds lands on the list (F9)", () => {
-    expect(notificationRoute(opened({ computer: "gone" }), known({ has: () => false }))).toBe(
-      "computers",
-    );
-  });
-
-  test("the store's title fills in when the plaintext's is empty; archived rides along", () => {
-    expect(
-      notificationRoute(opened({ title: "" }), known({ title: "Renamed later", archived: true })),
-    ).toEqual({
-      computerId: "c1",
-      sessionId: "s1",
-      title: "Renamed later",
-      archived: true,
-    });
-  });
-});
 
 const message = (over: Partial<PushMessage> = {}): PushMessage =>
   ({

@@ -12,7 +12,11 @@ import type { PinnedComputer, PushKeyMaterial, SeenAnswers } from "./notificatio
  */
 import type { AnswerDeps, AnswerLink, FallbackNotice } from "./notification-answer.ts";
 import { type AnswerAction, NotificationAnswerer, answerDecision } from "./notification-answer.ts";
-import type { DispatchOutcome, NotificationDispatchDeps } from "./notification-dispatch.ts";
+import type {
+  DispatchOutcome,
+  NotificationDispatchDeps,
+  UnopenedLanding,
+} from "./notification-dispatch.ts";
 import { dispatchNotification } from "./notification-dispatch.ts";
 import {
   drainColdStartResponse,
@@ -43,8 +47,8 @@ export interface NotificationWiring {
   readonly inForeground: () => boolean;
   /** The computer's display name, for the fallback's sentence. */
   readonly computerName: (computerId: string) => string;
-  /** Where Open lands (a session, or the computers list). */
-  readonly navigate: (route: SessionRoute | "computers") => void;
+  /** Where Open lands (a session, or the computers list; `unopened` = say why not). */
+  readonly navigate: (route: SessionRoute | "computers", options?: UnopenedLanding) => void;
   /** Say why an action was refused, once (Design 3). */
   readonly refuse: (
     why: "unverified" | "expired" | "no-option" | "empty-reply" | "answered",
@@ -53,10 +57,6 @@ export interface NotificationWiring {
   readonly log: (line: string) => void;
   /** The app's own outcome notice (only meaningful in the foreground). */
   readonly notice: (notice: { kind: string; text: string }) => void;
-  /** The archived flag of a session the app knows (F20). */
-  readonly archived?: (computerId: string, sessionId: string) => boolean;
-  /** The store's title, when the plaintext's is empty. */
-  readonly title?: (computerId: string, sessionId: string) => string | undefined;
   /** A background action's budget (N0(d)). */
   readonly budgetMs?: number;
   /** The clock (ms). */
@@ -69,6 +69,7 @@ export interface StartedNotifications {
     actionId: string;
     userInfo: unknown;
     userText?: string;
+    source?: "cold" | "warm";
   }): Promise<DispatchOutcome>;
   stop(): void;
 }
@@ -121,19 +122,8 @@ export async function startNotifications(
     answered: wiring.answered,
     now: () => wiring.now?.() ?? Date.now(),
     answer: answerDeps,
-    route: (opened) =>
-      opened === undefined
-        ? "computers"
-        : {
-            computerId: opened.computer.id,
-            sessionId: opened.message.sessionId,
-            title:
-              opened.message.title ||
-              wiring.title?.(opened.computer.id, opened.message.sessionId) ||
-              "",
-            archived: wiring.archived?.(opened.computer.id, opened.message.sessionId) === true,
-          },
-    navigate: (route) => wiring.navigate(route),
+    navigate: (route, options) => wiring.navigate(route, options),
+    log: (line) => wiring.log(line),
     refuse: (why) => wiring.refuse(why),
     unlockApp: () => wiring.unlockApp(),
   };
@@ -143,6 +133,7 @@ export async function startNotifications(
     actionId: string;
     userInfo: unknown;
     userText?: string;
+    source?: "cold" | "warm";
   }): Promise<DispatchOutcome> => dispatchNotification(response, dispatchDeps, answerer);
   const unsubscribe = onNotificationResponse((response) => {
     void handle(response).catch(() => undefined);
@@ -152,7 +143,7 @@ export async function startNotifications(
   void drainColdStartResponse()
     .then((response) => {
       if (response) {
-        void handle(response).catch(() => undefined);
+        void handle({ ...response, source: "cold" }).catch(() => undefined);
       }
     })
     .catch(() => undefined);
