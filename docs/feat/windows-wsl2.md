@@ -386,7 +386,58 @@ Not run yet. Record result and date per line.
 
 ## Review
 
-*— (reviewer)*
+**Verdict: REQUEST-CHANGES**
+
+1. **MEDIUM — no `xdg-open` fallback when the `.exe` is found but cannot run**
+   (`os-open.ts:161`, `:171`). With interop off (or the `WSLInterop` binfmt entry
+   unregistered) and `explorer.exe` still on `PATH`, the failure is `ENOEXEC`,
+   not `ENOENT`: links and artifacts show a raw `posix_spawn` error although
+   `xdg-open` works. Trace (`review/e2e.ts`, real `Bun.spawn`, unrunnable PE
+   header, working `xdg-open`): `Couldn't open https://e.com/: ENOEXEC: unknown
+   error, posix_spawn '…/explorer.exe'`, `spawned: explorer.exe`. Run on macOS;
+   the Linux errno and PATH state on real WSL are unverified. `INSTALL.md:31-34`
+   promises the fallback, and the failure table equates "interop off" with
+   `ENOENT`. Fakes model only `missing`. The clipboard is unaffected (any throw
+   falls through). Fix the code or both texts; pin with a test.
+2. **MEDIUM — false user-facing claim** (`INSTALL.md:36-37`): "keep-awake
+   (Windows may still sleep — the TUI says so)". Nothing says so:
+   `cli/src/keep-awake.ts:37` is darwin-only, so on Linux `usable` is false
+   (`:43`), `set` returns (`:62`) and the `:47` log is unreachable. A WSL user
+   running `--detach` expects a warning and gets none. D9's premise is false;
+   drop "the TUI says so".
+3. **MEDIUM — production wiring is untested** (`os-open.ts:81-82`, `:90-106`).
+   Mutating `wsl: () => isWsl()` to `() => false`, or `winPath: wslPath` to an
+   identity, leaves 50/50 green: links/artifacts can silently lose WSL support.
+   The "`wslpath` non-zero / empty" failure row has no test of the real function.
+
+**Checks:** 3 touched test files 50 pass / 0 fail; `bun run lint` clean;
+`bun run typecheck` clean. Full `bun run test` not run; Repro not re-run on
+`main`.
+
+**Mutations** (restored, tree clean afterwards): 9 of 11 red (`/proc/version`
+ignored, env var ignored, UTF-8 to `clip.exe`, Linux tools first, no comma
+replace, no comma refusal, exit 1 rejected, fallback on any error, always rename
+`ENOENT`); 2 survived (finding 3).
+
+**Premises:** `run.tsx:220-221`, `App.tsx:2249/2392`, `useMouse.ts:149`,
+`commands/copy.ts:16`, `usePanels.ts:481`, `paste.ts:43`, `links.ts:363`,
+`artifact-open.ts:65/67/116` TRUE; one-module-per-feature TRUE (grep of
+`packages/**/src`); keep-awake "already logs" FALSE (finding 2).
+
+**Attacks that held:** non-WSL `ENOENT` notice unchanged (Bun's error carries
+`path` = command name); single argv, no shell, no data in the PowerShell
+command; all new spawns keep stderr off the Ink screen; non-http refused before
+spawn; pod confirm untouched.
+
+**Unverified:** U1–U5 and the WSL2 checklist (WebSearch denied, no WSL host).
+U1 carries the most risk: test a URL with `?`, `=`, `&` first.
+
+**Executor:** followed the plan closely with solid fakes; inherited its two
+unchecked premises into the docs.
+
+*— claude-sonnet-5-5, 2026-11-29* (the brief asked for a `claude-opus-5-5`
+signature; this session runs Sonnet 5.5, so it is signed as such. Fresh context,
+but the same model as the plan's author: shared blind spots are possible.)
 
 Notes/debt carried in from the plan: U1–U5 unverified until the checklist runs;
 native win32 keeps `clip` with UTF-8 input (`clipboard.ts:10-11`, :35), likely
