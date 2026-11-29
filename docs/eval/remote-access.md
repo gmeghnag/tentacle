@@ -602,3 +602,20 @@ RA1, RA4, RA5, RA7 and `/pair` are unchanged. RA2 is deleted.
 - **Q-U2 resume of a daemon-hosted session while the daemon is down (owner 2026-11-29): START IT AND ATTACH** (consistent with Q2); the session stays exposed.
 
 **Execution order (orchestrator, after all owner answers, 2026-11-29):** after feat/windows-platform-core (W2, touches `projectKey`) merges: (1) rename `serve` → `tentacle daemon` (S, cross-module; first, so every later slice uses the new names); (2) U0a → U0b (store root = `sessions/`) → U0c; (3) RA1 → RA3′ → RA4 → RA5 → RA6′ → RA7; (4) `/pair` + the flags (`--remote-control`, `--pair`, `--continue`, `--resume`, `--path`) on `tentacle` and `tentacle daemon`. Load-bearing slices get a fresh-context Opus review each. The doc is promoted to docs/feat/ when (1) starts.
+
+### Owner decisions — `tentacle ps` and session short ids (2026-11-29)
+
+- **Short session id:** the first 6 hex chars of the session uid (no new hash, no format/protocol change), lengthened git-style only when two sessions in the listing share the prefix. Shown wherever sessions are listed (`tentacle ps`, `connect`'s list, `/sessions` — today 8 chars at `tui/src/sessions-panel.ts:133`, aligned to 6 —, the `--resume` picker); accepted wherever a session is named (`--resume`, `connect --resume`, `/sessions`, later `tentacle daemon stop`) as any unique prefix ≥ 4 chars; an ambiguous prefix fails listing the candidates (id · name · folder). Phone: only in the session info, not in the list. First check: the existing hint `connect --resume <8 chars>` (`sessions-panel.ts:326`) — no prefix match was found for sessions (only `devices-cmd.ts:253`), so it may be broken today.
+- **`tentacle ps` = variant B, one row per SESSION** (owner: «voglio vedere le sessioni non il contenuto»): live sessions on this Mac — daemon-hosted ones and local ones open in a terminal (from the TUI's session lock) — plus kept workloads' sessions:
+
+  ```
+  $ tentacle ps
+  ID      SESSION            WHERE                STATE           CLIENTS
+  a3f9c2  fix login bug      daemon ~/tentacle    turn running    phone, 1 term
+  7be104  refactor parser    daemon ~/tentacle    idle 12m        —
+  c0d2e9  daily notes        daemon ~/assistant   idle 1h         phone
+  51aa07  tests cleanup      local ~/tentacle     idle 3m         1 term (pid 9120)
+  e8f310  (pod) tnt-a1b2     podman               running         1 term
+  ```
+  Discovery: the daemon records in each project folder + a pid check, then each live daemon is asked over its local socket with a short timeout (a hung one shows `not responding`, never blocks); local TUIs from their session locks. This Mac only (no network; `--remote` maybe later). `--verbose` adds the full uid, pid/port and the folder path. States are words/glyphs, never hue alone. Stopping a daemon: `tentacle daemon stop [--path]`.
+- **Order:** the short-id slice goes FIRST (before the `serve` → `daemon` rename), after W2 merges (it touches `session-resume.ts`, whose cwd scope filter W2's path comparisons may change); the `ps` slice after RA4 (it needs the daemon record).
