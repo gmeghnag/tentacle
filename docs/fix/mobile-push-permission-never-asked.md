@@ -110,6 +110,14 @@ through the push manager, without pairing.** Proven:
   the stale `a3b1d932` sandbox record. Its ring, `push-sent … <new id>`, is the
   device check.
 
+> **Corrected in Execution (claude-sonnet-5-5): this was FALSE for the first
+> connection.** `openComputer` resolves after `initialize`, which emits no link
+> status. Only `RemoteClient.dial()` (a re-dial) calls `emitStatus` with `up`,
+> and the watcher subscribes after that resolve. So `PUSH.sync` ran only after a
+> drop and re-dial. The guard test pinned that the call exists in the source, not
+> that it ever fires. The trigger is now `followLinkUp` in the link registry's
+> `open` (addendum point 3). «No new App.tsx trigger» no longer holds.
+
 ### Preconditions
 
 - The OS permission read never prompts (`readPermission`, `push-expo.ts:71-78`).
@@ -359,6 +367,94 @@ Execution.
   `push-sent ask <new id>`.
 
 ## Execution
+
+*— claude-sonnet-5-5, 2026-11-29*
+
+**Load-bearing check: FAILED as written.** See the note under «Load-bearing
+assumption». I did not stop the task. Addendum point 3, part of the approved
+scope, names this failure as the probable root cause and orders «reproduce it
+first, red before green», so I did that and fixed it there. **The orchestrator
+should confirm this call.**
+
+**Red before green.**
+- Trigger, real in-process daemon (`connection.test.ts`, «a link that is ALREADY
+  up»), with `followLinkUp` doing only the old bare `onStatus` subscription:
+  `expect(received).toEqual(expected) · Expected - 3 + Received + 1` (received
+  `[]`, expected `["link-open"]`), `0 pass 1 fail`. Green after adding the
+  immediate call.
+- R1–R3 on the unchanged sources: `push-manager.test.ts` 35 pass / 8 fail (R2,
+  R3, R3b, R4, R5, R6, R8b, R9). R1 and its table failed in
+  `push-registration.test.ts` (`Expected: true, Received: undefined`). R7 and R8
+  are negative properties, so they were green on the old code.
+
+**As built, in order.**
+1. `push-trace.ts` (new, pure): `pushStep` (log with `ms`, plus the bound),
+   `tracedPushPlatform` and `tracedPushSink`. Bounds: permission 10 s, facts
+   25 s, env and token 10 s each (inside `push-expo.ts`), request 120 s because a
+   person is answering. The explainer and the register RPC are logged but not
+   bounded here. New log kind `push`.
+2. `push-registration.ts`: the predicate, the copy constants, and `attempt`. A
+   sync that throws now sets phase `failed`.
+3. `push-manager.ts`: `askOnce`, the Settings-flip ask, the `undetermined` row
+   rule, the sync reason in the log.
+4. `link-status-watcher.ts`: `followLinkUp`.
+5. `push-expo.ts`: the asked-file pair, the explainer, bounded env and token;
+   `readAsked` deleted.
+6. `App.tsx`: platform and log wiring, the trigger, the permission reads, the
+   comment.
+7. E2e flow `49-push-ask-undetermined.yaml` plus its entry in `e2e/run.ts`
+   `FLOWS`, the `mobile-push.md` pointer, and the changelog fragment (it also
+   mentions first-connection registration). No schema change.
+
+**Drift from Implementation.**
+- **The trigger moved** from the Sessions screen's watcher to `LINKS.open`, so
+  every screen's dial counts. The watcher's `PUSH.sync` is gone and its memo
+  dependencies are `[]` (Biome). **Visible consequence:** the Computers list
+  dials paired computers, so the explainer can now appear at launch over that
+  list. Decision 1 had rejected that timing.
+- A link dialled while the app is held in the background also syncs at once. A
+  needed explainer is then raised in the background, and a register attempt on
+  that link ends as `failed` until the `up` on resume.
+- The `undetermined` row rule does not apply to phase `failed`. Without this
+  exception a hung permission read would show the ask copy and hide the failure.
+- In the registrar, the permission read moved after the H2 debt drain, so a hung
+  read cannot block an owed unregister.
+- `App.tsx` reads the permission through `PUSH.permission()` (bounded and
+  logged). `pushReady` is set even if that read rejects.
+- `paired()` also awaits `ready()`.
+- The worktree had no mobile dependencies, so I ran
+  `bun install --frozen-lockfile`.
+
+**Mutations** (each applied, seen red, reverted):
+
+| mutation | red |
+|---|---|
+| drop `!askedThisInstall` | R1 table, R5, R8 |
+| drop the in-flight ask (`asking ??` and the wait loop) | R3b, R9 |
+| `sync` calls `syncOnce` instead of `attempt` | 3 `push-trace` tests (permission, facts, next sync) |
+| drop the `request` bound | `push-trace` request test |
+| flag read through `pushKeychain` | `push-expo-rules` flag guard |
+| drop `markAsked:` in `App.tsx` | ask-wiring guard |
+| drop `PUSH.sync` in `LINKS.open` | both trigger guards |
+| no immediate call in `followLinkUp` | real-daemon test (the red run above) |
+
+**Gate (scoped).** `bun test --parallel ./apps/mobile/test`: 6129 pass, 0 fail
+(370 files). `tsc -p apps/mobile --noEmit`: clean. `biome check apps/mobile`:
+clean. The full repo gate is left to the orchestrator.
+
+**Not verified.**
+- The e2e flow was not run (no simulator run). Its text assertion on
+  `notifications-detail` and its `checked: false` selector are the likely weak
+  points: `push-placeholder.yaml` warns that Maestro may not see RN text.
+- `push-expo.ts` (`File`, `Alert`) is only type-checked and source-guarded. The
+  device check in the plan still applies.
+- If the explainer `Alert` were never presented, the ask would stay in flight,
+  and syncs and the toggle would wait behind it until relaunch.
+- The device evidence is **not fully explained**. The missing first-link sync
+  explains «Not checked yet» and why the toggle fixed it. It does not explain why
+  the re-pair showed no prompt, or how the old toggle path (which never requests)
+  registered while iOS Settings had shown no Notifications entry. The new `push`
+  log lines are the way to check this on the next build.
 
 ## Review
 

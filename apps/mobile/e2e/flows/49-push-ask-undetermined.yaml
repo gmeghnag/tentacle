@@ -1,0 +1,54 @@
+appId: so.tentacle.app
+---
+# docs/fix/mobile-push-permission-never-asked.md: with iOS never asked, the app
+# explains once and then asks; after «Not now» the Settings row offers the ask
+# (switch off) and names no iOS Settings entry. The OS sheet itself is not
+# asserted: Maestro cannot reliably answer a SpringBoard prompt.
+#
+# The steps are `_pair`'s, spelled out: the launch must leave notifications
+# `unset` (every other flow runs with them allowed), and the explainer covers the
+# app as soon as the paired computer's link comes up.
+- runScript:
+    file: "pair-start.js"
+- clearKeychain
+- launchApp:
+    clearState: true
+    permissions:
+      all: allow
+      notifications: unset
+- runFlow: _unlock.yaml
+- extendedWaitUntil:
+    visible:
+      id: "pair-paste-input"
+    timeout: 30000
+- tapOn:
+    id: "pair-paste-input"
+- inputText: ${output.payload}
+- tapOn:
+    id: "pair-paste-submit"
+- assertVisible:
+    id: "pair-review"
+- tapOn:
+    id: "pair-confirm"
+- runScript:
+    file: "pair-confirm.js"
+- assertVisible:
+    id: "pair-sas-${output.sas}"
+- runScript:
+    file: "pair-answer.js"
+- extendedWaitUntil:
+    visible: "Get notified when a computer needs you"
+    timeout: 30000
+- tapOn: "Not now"
+- assertVisible:
+    id: "computers-list"
+- tapOn:
+    id: "open-settings"
+- assertVisible:
+    id: "settings"
+- assertVisible:
+    id: "notifications-detail"
+    text: "Turn on to get notified when a computer needs you.*"
+- assertVisible:
+    id: "notifications-toggle"
+    checked: false

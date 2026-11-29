@@ -17,6 +17,7 @@ import {
   keychainPushMemory,
   notificationsView,
 } from "../src/push-manager.ts";
+import * as registration from "../src/push-registration.ts";
 import type { PushFacts, PushPermission } from "../src/push-registration.ts";
 import type { PushToggleStore } from "../src/push-toggle-store.ts";
 
@@ -91,6 +92,8 @@ function fakeToggle(
 function platform(over: Partial<PushPlatform> = {}): PushPlatform & { requests: () => number } {
   let requests = 0;
   const base = {
+    markAsked: over.markAsked ?? (async () => {}),
+    explain: over.explain ?? (async () => true),
     permission: over.permission ?? (async () => "granted" as PushPermission),
     request: async () => {
       requests += 1;
@@ -303,6 +306,196 @@ describe("the permission prompt", () => {
     expect(decided.requests()).toBe(0);
   });
 });
+
+/**
+ * An install as `fix/mobile-push-permission-never-asked` found it: computers
+ * already stored, the OS still `undetermined`, no pairing in this session.
+ */
+function freshInstall(
+  options: {
+    readonly explain?: () => Promise<boolean>;
+    readonly answer?: PushPermission;
+    readonly permission?: PushPermission;
+    readonly asked?: boolean;
+    readonly toggle?: boolean;
+    readonly over?: Partial<PushPlatform>;
+  } = {},
+) {
+  let permission: PushPermission = options.permission ?? "undetermined";
+  let flag = options.asked ?? false;
+  const count = { explains: 0, requests: 0, marks: 0 };
+  const manager = createPushManager({
+    toggle: fakeToggle(options.toggle),
+    store: fakeStore(),
+    now: () => 1,
+    platform: {
+      permission: async () => permission,
+      request: async () => {
+        count.requests += 1;
+        permission = options.answer ?? "granted";
+        return permission;
+      },
+      asked: async () => flag,
+      markAsked: async () => {
+        count.marks += 1;
+        flag = true;
+      },
+      explain: async () => {
+        count.explains += 1;
+        return (options.explain ?? (async () => true))();
+      },
+      facts: async () => facts(),
+      ...options.over,
+    },
+  });
+  return { manager, count, flag: () => flag };
+}
+
+describe("fix/mobile-push-permission-never-asked: the ask comes with a link-up", () => {
+  test("R2: while `undetermined` the row offers the ask, and names no iOS Settings entry", () => {
+    const { manager } = freshInstall();
+    const state = { enabled: true, phase: "notifications-off" } as const;
+    for (const view of [
+      notificationsView(state, "Mac", "undetermined"),
+      manager.viewForAll([{ id: "c1", name: "Mac" }], "undetermined"),
+    ]) {
+      expect(view.enabled).toBe(false);
+      expect(view.switchable).toBe(true);
+      expect(view.detail).not.toContain("iOS Settings");
+      expect(view.detail).toBe(registration.PUSH_ASK_ROW_TEXT);
+    }
+    // Non-vacuity: a DECIDED permission keeps today's copy.
+    expect(notificationsView(state, "Mac", "denied").detail).toContain("iOS Settings");
+  });
+
+  test("R3: stored computers, no pairing → ONE explainer, ONE request, then a register", async () => {
+    const { manager, count } = freshInstall();
+    const client = fakeClient();
+    await manager.sync("c1", () => client);
+    expect(client.registers.length).toBe(1);
+    await manager.sync("c1", () => client);
+    await manager.sync("c1", () => client);
+    await Promise.all([manager.sync("c1", () => client), manager.sync("c2", () => client)]);
+    expect(count).toEqual({ explains: 1, requests: 1, marks: 1 });
+    expect(client.registers.length).toBe(2);
+  });
+
+  test("R3b: links coming up at once share ONE ask (mutation: drop the in-flight promise → red)", async () => {
+    const { manager, count } = freshInstall();
+    const client = fakeClient();
+    await Promise.all([manager.sync("c1", () => client), manager.sync("c2", () => client)]);
+    expect(count).toEqual({ explains: 1, requests: 1, marks: 1 });
+    expect(client.registers.length).toBe(2);
+  });
+
+  test("R4: «Not now» requests nothing, never re-nags; the Settings flip asks with no explainer", async () => {
+    const { manager, count, flag } = freshInstall({ explain: async () => false });
+    const client = fakeClient();
+    await manager.sync("c1", () => client);
+    await manager.sync("c1", () => client);
+    expect(count).toEqual({ explains: 1, requests: 0, marks: 1 });
+    expect(flag()).toBe(true);
+    await manager.setEnabledForAll([{ id: "c1" }], true, () => () => client);
+    expect(count.explains).toBe(1);
+    expect(count.requests).toBe(1);
+    expect(client.registers.length).toBe(1);
+  });
+
+  test("R5: already asked this install → no automatic ask; the flip ON still requests", async () => {
+    const { manager, count } = freshInstall({ asked: true });
+    await manager.sync("c1", () => fakeClient());
+    expect(count).toEqual({ explains: 0, requests: 0, marks: 0 });
+    await manager.setEnabledForAll([{ id: "c1" }], true, () => () => fakeClient());
+    expect(count.requests).toBe(1);
+    expect(count.explains).toBe(0);
+  });
+
+  test("R6: the switch stored OFF suppresses the automatic ask, never the flip", async () => {
+    const { manager, count } = freshInstall({ toggle: false });
+    await manager.sync("c1", () => fakeClient());
+    expect(count).toEqual({ explains: 0, requests: 0, marks: 0 });
+    await manager.setEnabledForAll([{ id: "c1" }], true, () => () => fakeClient());
+    expect(count.requests).toBe(1);
+  });
+
+  test("R7: a decided permission is never explained nor requested; granted registers", async () => {
+    for (const permission of ["granted", "denied", "unavailable"] as const) {
+      const { manager, count } = freshInstall({ permission });
+      const client = fakeClient();
+      await manager.sync("c1", () => client);
+      await manager.setEnabledForAll([{ id: "c1" }], true, () => () => client);
+      expect(count).toEqual({ explains: 0, requests: 0, marks: 0 });
+      expect(client.registers.length > 0).toBe(permission === "granted");
+    }
+  });
+
+  test("turning the switch OFF never asks", async () => {
+    const { manager, count } = freshInstall({ asked: true });
+    await manager.setEnabledForAll([{ id: "c1" }], false, () => () => fakeClient());
+    expect(count.requests).toBe(0);
+  });
+
+  test("R8: a flag READ that throws counts as asked", async () => {
+    const { manager, count } = freshInstall({
+      over: {
+        asked: async () => {
+          throw new Error("unreadable");
+        },
+      },
+    });
+    await manager.sync("c1", () => fakeClient());
+    expect(count).toEqual({ explains: 0, requests: 0, marks: 0 });
+  });
+
+  test("R8b: a flag WRITE that fails still explains once per session", async () => {
+    const { manager, count } = freshInstall({
+      explain: async () => false,
+      over: {
+        markAsked: async () => {
+          throw new Error("unwritable");
+        },
+      },
+    });
+    await manager.sync("c1", () => fakeClient());
+    await manager.sync("c1", () => fakeClient());
+    expect(count.explains).toBe(1);
+  });
+
+  test("R9: a Settings flip racing the explainer waits for it: one request", async () => {
+    let answer: (go: boolean) => void = () => {};
+    const { manager, count } = freshInstall({
+      explain: () =>
+        new Promise<boolean>((resolve) => {
+          answer = resolve;
+        }),
+    });
+    const client = fakeClient();
+    const synced = manager.sync("c1", () => client);
+    await until(() => count.explains === 1);
+    const flipped = manager.setEnabledForAll([{ id: "c1" }], true, () => () => client);
+    await settle();
+    expect(count.requests).toBe(0);
+    answer(true);
+    await Promise.all([synced, flipped]);
+    expect(count.requests).toBe(1);
+  });
+});
+
+/** A bounded poll of the very condition the next assertion reads (§9). */
+async function until(condition: () => boolean): Promise<void> {
+  for (let i = 0; i < 200; i += 1) {
+    if (condition()) {
+      return;
+    }
+    await settle();
+  }
+  throw new Error("condition never held");
+}
+
+/** One macrotask: every queued microtask has run. */
+function settle(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
 
 describe("the ONE Settings row, over every paired computer", () => {
   test("no computer: the row is on by default and says nothing was checked", () => {

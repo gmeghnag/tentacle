@@ -406,7 +406,9 @@ the NSE and actions).**
 - Ask for notification permission once, right after the **first successful
   pairing**, with one explainer line (decision 10: "asked only when needed and
   explained"). Settings gets a "Notifications" row (on/off + status), next to
-  task 14's lock settings (Owner Q7).
+  task 14's lock settings (Owner Q7). Since
+  `docs/fix/mobile-push-permission-never-asked.md`: asked at the first link-up or
+  pairing of an install.
 
 ### Slices
 

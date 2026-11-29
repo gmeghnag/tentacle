@@ -45,6 +45,7 @@ import {
 } from "../src/connection.ts";
 import { sha256Hex } from "../src/hash.ts";
 import { MAYBE_RESET_STREAK, createLinkDiagnoser } from "../src/link-diagnosis.ts";
+import { followLinkUp } from "../src/link-status-watcher.ts";
 import type { RNWebSocketCtor } from "../src/rn-websocket.ts";
 import { rnWebSocketCtor } from "../src/rn-websocket.ts";
 
@@ -238,6 +239,23 @@ async function seeded(url: string): Promise<RemoteClient> {
 }
 
 describe("openComputer over /e2e", () => {
+  test("a link that is ALREADY up reaches `followLinkUp` (the client announces only RE-dials)", async () => {
+    // docs/fix/mobile-push-permission-never-asked.md, addendum 3: `openComputer`
+    // resolves after `initialize`, which emits no status, so a bare `onStatus`
+    // subscription never heard the first link-up and push never synced.
+    await withDaemon(async (d) => {
+      const link = await open(d);
+      const reasons: string[] = [];
+      try {
+        followLinkUp(link, (reason) => reasons.push(reason));
+        await link.client.sessionList();
+        expect(reasons).toEqual(["link-open"]);
+      } finally {
+        await link.close();
+      }
+    });
+  });
+
   test("initialize + sessionList reach the daemon through the one client stack", async () => {
     await withDaemon(async (d) => {
       const seeder = await seeded(d.url);

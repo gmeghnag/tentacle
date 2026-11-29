@@ -15,6 +15,27 @@ export interface StatusSource {
   onStatus(listener: (status: LinkStatus) => void): () => void;
 }
 
+/**
+ * Every moment a FRESHLY OPENED link is up: now, and on each later `up`.
+ *
+ * `openComputer` resolves only once `initialize` answered, so the link handed in
+ * IS up, and the client emits no status for that first connection (only for its
+ * own re-dials). A bare subscription therefore never hears it, which is how push
+ * stayed unsynced until a drop (docs/fix/mobile-push-permission-never-asked.md).
+ * The subscription lives as long as the link: closing it silences the client.
+ */
+export function followLinkUp(
+  link: StatusSource,
+  onUp: (reason: "link-open" | "link-up") => void,
+): void {
+  link.onStatus((status) => {
+    if (status.state === "up") {
+      onUp("link-up");
+    }
+  });
+  onUp("link-open");
+}
+
 export interface LinkStatusWatcher<T extends StatusSource> {
   /** Subscribe to `link`, replacing the previous subscription (idempotent per link). */
   watch(link: T): void;

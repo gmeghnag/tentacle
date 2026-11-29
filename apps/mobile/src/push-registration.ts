@@ -226,27 +226,43 @@ export function pushPhaseText(phase: PushPhase, computerName = "this computer"):
 }
 
 /**
- * Whether the OS permission prompt may be shown NOW.
+ * Whether the app may ask for the notification permission by itself, NOW.
  *
- * Decision 10 ("asked only when needed and explained"): exactly once, and only
- * after the FIRST successful pairing — a person who never paired a computer has
- * no reason to be asked, and one who denied it is never nagged again.
+ * Decision 10 ("asked only when needed and explained"): there is a reason (a
+ * paired computer), the OS has not been asked, the phone's switch is on, and
+ * this INSTALL never ran its automatic ask. It deliberately does NOT require a
+ * pairing in this session: an install that finds its pairings already in the
+ * Keychain (an upgrade, a reinstall) never pairs, and must still be asked
+ * (docs/fix/mobile-push-permission-never-asked.md).
  */
 export interface PermissionAskInput {
-  /** A pairing succeeded in this session (the caller passes the app's own fact). */
-  readonly pairedNow: boolean;
-  /** This phone has paired at least one computer (the store answered non-empty). */
+  /** This phone has at least one paired computer. */
   readonly hasComputer: boolean;
+  /** The phone-wide switch. */
+  readonly enabled: boolean;
   readonly permission: PushPermission;
-  /** The OS's "we already asked" flag (`ios.status === UNDETERMINED` otherwise). */
-  readonly asked: boolean;
+  /** The app's own per-install flag (a Documents file), NOT the OS status. */
+  readonly askedThisInstall: boolean;
 }
 
 export function shouldAskNotificationPermission(input: PermissionAskInput): boolean {
   return (
-    input.pairedNow && input.hasComputer && !input.asked && input.permission === "undetermined"
+    input.hasComputer &&
+    input.enabled &&
+    !input.askedThisInstall &&
+    input.permission === "undetermined"
   );
 }
+
+/** The explainer shown before the OS sheet (iOS's own prompt carries no app text). */
+export const PUSH_ASK_TITLE = "Get notified when a computer needs you";
+export const PUSH_ASK_BODY =
+  "tentacle tells this iPhone when a computer asks for your approval or finishes a task. iOS will ask you to allow it next.";
+export const PUSH_ASK_LATER = "Not now";
+export const PUSH_ASK_CONTINUE = "Continue";
+/** The Settings row while iOS has not been asked: there is no iOS entry to send anyone to. */
+export const PUSH_ASK_ROW_TEXT =
+  "Turn on to get notified when a computer needs you — iOS will ask to allow it";
 
 // --- the one runner -------------------------------------------------------
 
@@ -397,7 +413,6 @@ export function createPushRegistrar(deps: PushRegistrarDeps): PushRegistrar {
 
   /** One registration attempt, unserialised: `sync` and `setEnabled` both wrap it. */
   async function syncOnce(sink: PushSink): Promise<void> {
-    const permission = await deps.permission();
     let last = await deps.memory.read(deps.computerId).catch(() => undefined);
     // H2 first, and regardless of the permission or the toggle: a `off` debt
     // means the daemon may still hold this device's registration, and the only
@@ -411,6 +426,7 @@ export function createPushRegistrar(deps: PushRegistrarDeps): PushRegistrar {
       // settling and registering are not in tension).
       last = await deps.memory.read(deps.computerId).catch(() => undefined);
     }
+    const permission = await deps.permission();
     const enabledFacts = state.enabled && permission === "granted" ? await deps.facts() : undefined;
     const plan = planPushRegistration({ state, permission, facts: enabledFacts, last });
     if (plan.kind === "skip") {
@@ -425,11 +441,20 @@ export function createPushRegistrar(deps: PushRegistrarDeps): PushRegistrar {
     await register(sink, enabledFacts, plan.hash);
   }
 
+  /**
+   * A sync that THREW (an OS call that failed or never settled) is a state the
+   * row shows, never a silent `unknown`; the next connect tries again.
+   */
+  const attempt = (sink: PushSink): Promise<void> =>
+    syncOnce(sink).catch(() => {
+      set({ ...state, phase: "failed" });
+    });
+
   return {
     state: () => state,
 
     sync(sink: PushSink): Promise<void> {
-      return serialise(() => syncOnce(sink));
+      return serialise(() => attempt(sink));
     },
 
     setEnabled(enabled: boolean, sink: PushSink | undefined): Promise<void> {
@@ -446,7 +471,7 @@ export function createPushRegistrar(deps: PushRegistrarDeps): PushRegistrar {
             ...(state.registeredHash === undefined ? {} : { registeredHash: state.registeredHash }),
           });
           if (sink !== undefined) {
-            await syncOnce(sink);
+            await attempt(sink);
           }
           return;
         }
