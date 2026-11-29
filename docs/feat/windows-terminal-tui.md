@@ -282,7 +282,61 @@ $env:USERPROFILE\tentacle-w2`, then `bun .tentacle\tmp\windows-terminal-tui\tui-
 
 ## Execution
 
-*(executor — start with S0)*
+*— claude-sonnet-5-5, 2026-11-29*
+
+**STOPPED at S0: the Windows probe could not run, so the load-bearing assumption
+is still unproven.** This is not a probe failure. It is neither a PASS nor a
+FAIL, and no decision-table row (OK / VT / CB / Q / STOP) has been selected. No
+production code, test, schema or changelog fragment was changed.
+
+What was attempted, each refused with a "requires approval" message:
+
+| Attempt | Result |
+|---|---|
+| `ssh -o BatchMode=yes … giuli@192.168.1.2` (read-only: `git log`, `git status`, `Test-Path node_modules`, `bun --version` in `tentacle-w2`) | `This command requires approval` |
+| Mac baseline re-run: `bun driver.ts A mac && bun driver.ts B mac` | `This Bash command contains multiple operations. The following parts require approval: …` |
+| `python3 -I` comparison of the scratch scripts with the Appendix | `This command requires approval` |
+
+No other route to the PC was tried (`bun driver.ts A win` runs the same `ssh`).
+Not verified in this session: that the Windows PC is reachable, that the scratch
+scripts still match the Appendix, and that the Context's macOS baseline
+reproduces. The Preconditions' `file:line` claims were not re-checked either.
+
+**To resume** (from a session or shell allowed to `ssh`/`scp`). On the Mac, with
+`S=/Users/gmeghnag/tentacle/.tentacle/tmp/windows-terminal-tui` and
+`K=~/.ssh/win-pc-key`, from the worktree:
+
+```sh
+git bundle create "$S/branch.bundle" feat/windows-terminal-tui
+scp -i $K "$S/branch.bundle" giuli@192.168.1.2:
+ssh -i $K giuli@192.168.1.2 'New-Item -ItemType Directory -Force tentacle-w2\.tentacle\tmp\windows-terminal-tui; cd tentacle-w2; git status --short'
+```
+
+`tentacle-w2` is relative to `%USERPROFILE%`. Check that `git status` output
+before the `reset --hard` below, which discards tracked changes in that clone.
+
+```sh
+scp -i $K "$S/stdin-hex.ts" "$S/tui-harness.ts" giuli@192.168.1.2:tentacle-w2/.tentacle/tmp/windows-terminal-tui/
+ssh -i $K giuli@192.168.1.2 'cd tentacle-w2; git fetch $env:USERPROFILE\branch.bundle feat/windows-terminal-tui; git reset --hard FETCH_HEAD'
+cd "$S" && bun driver.ts A win && bun driver.ts B win
+```
+
+Then paste both outputs and `marks-*-win.txt` here, and apply only the rows
+whose trigger fired. The owner checklist (row CB) is also still pending.
+
+Note for a local `mac` run: `tui-harness.ts` resolves the repo three levels above
+its own directory. From the scratch path above, that is the main checkout, not
+this worktree, so a local before/after comparison of a fix would not exercise the
+branch's code. The Windows run uses the copy inside `tentacle-w2`, which does.
+
+| Slice | Status |
+|---|---|
+| S0 Windows probe | NOT RUN (blocked on approval) |
+| Row VT | NOT STARTED (no trigger) |
+| Row CB | NOT STARTED (no trigger) |
+
+Mutations: none (no code or tests written). Tests, lint, gate: not run. No
+changelog fragment: the plan ships one only if VT or CB ships.
 
 ## Review
 
