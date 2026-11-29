@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { realpathSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChatMessage } from "@tentacle/core";
-import { projectKey, recordFromSnapshot, sessionTitle } from "../src/index.ts";
+import { projectKey, projectRealpath, recordFromSnapshot, sessionTitle } from "../src/index.ts";
 
 let dir: string;
 beforeAll(async () => {
@@ -94,5 +95,14 @@ describe("projectKey", () => {
     expect(a).toMatch(/^repo-[0-9a-f]{12}$/); // lower-cased basename
     expect(projectKey("C:\\Repo2", { ...w, realpath: live })).not.toBe(a); // sibling
     expect(projectKey("C:\\", { ...w, realpath: gone })).toMatch(/^root-[0-9a-f]{12}$/);
+  });
+
+  test("the default realpath is the native one on win32, plain on POSIX (D3/U1)", () => {
+    // `.native` expands an 8.3 short name to the long one, so `C:\PROGRA~1\x`
+    // and `C:\Program Files\x` reach ONE key. A short name resolved by the JS
+    // `realpathSync` could give two stores for one directory (U1, the PC check).
+    expect(projectRealpath("win32")).toBe(realpathSync.native);
+    expect(projectRealpath("linux")).toBe(realpathSync);
+    expect(projectRealpath("darwin")).toBe(realpathSync);
   });
 });

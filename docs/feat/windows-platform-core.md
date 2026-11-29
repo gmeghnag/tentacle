@@ -529,6 +529,84 @@ file is marked or moved (the W3 baseline stays visible).
   mistake (output filtered to the touched files, one real error found and
   fixed); the gate's own run is the authority.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-11-29* (executor; review round 1's two MEDIUM findings)
+
+**Finding 2 — the win32 default realpath (FIXED).**
+`packages/agent/src/session-store.ts:180-190` adds `projectRealpath(platform)`
+(`realpathSync.native` on win32, `realpathSync` on POSIX, unchanged) and
+`projectKey` defaults through it (`:159`). The branch used the JS `realpathSync`
+for BOTH platforms, i.e. not the Design's `.native` — now it does.
+
+**U1 recorded, from the Windows PC** (the planner's own check, finally run —
+`bun -e` over `ssh -i ~/.ssh/win-pc-key giuli@192.168.1.2`):
+```
+fs.realpathSync('C:/PROGRA~1')           → C:\PROGRA~1
+fs.realpathSync.native('C:/PROGRA~1')    → C:\Program Files
+fs.realpathSync.native('c:/users/GIULI') → C:\Users\giuli
+fs.realpathSync('c:/users/GIULI')        → c:\users\GIULI
+```
+So the reviewed default gave ONE directory TWO keys when a cwd was reached by its
+8.3 short name; `.native` closes that (case was already covered by `pathFold`).
+
+**Red → green.** `packages/agent/test/session-store.test.ts:100` pins the default:
+`projectRealpath("win32") === realpathSync.native`, POSIX `toBe(realpathSync)`.
+Red with the pre-fix default as the only difference (`return realpathSync;`):
+`Expected: [Function: realpathNativeSync] / Received: [Function: realpathSync]`,
+`6 pass 1 fail`; with the fix, `7 pass 0 fail`.
+
+**Finding 1 — the D7 pin counts skip SITES (FIXED).**
+`scripts/test/posix-only.test.ts` now pins what actually skips:
+- `posixOnly("bin"|"mode")` must be used inline, or bound once to a name and used
+  only by CALLING it — every call is one skipped test (`onSh(…)` ×15 in
+  `install.test.ts`, not ×1 for the binding). A shape it cannot count (alias
+  passed around, template) is an offender.
+- `expectPosixMode` sites are pinned (`PINNED_MODE_ASSERTS`).
+- win32 gates are scanned beyond `skipIf(…win32…)`: `.if(`, an in-test `if (`, and
+  a flag bound to the platform (`IS_WIN`) used in any of them. The two that exist
+  on purpose are pinned with a comment each (`windows-probe` adds a win32-only
+  test; `session-store` guards its POSIX goldens).
+
+**Counts now match the PC:** 28 `bin` sites + 3 `mode` = **31** win32 skips. The
+old pin counted marker *expressions* — 8 (5 + 3) — which is exactly why a PC run
+showed 31 skips against a pin saying 8.
+
+**Red on the OLD pin (bug proven).** Three skips added to
+`scripts/test/install.test.ts` — one more `onSh(…)` call, `test.skipIf(IS_WIN)`
+with `const IS_WIN = process.platform === "win32"`, and
+`test.if(process.platform !== "win32")`:
+```
+4 pass / 0 fail      ← the old pin, blind to all three
+```
+**Red on the NEW pin, same three** (then removed):
+```
+-15 / +16  bin sites (install.test.ts)  → every test skipped on win32 for "bin" is a pinned one
++ install.test.ts, 2  (gates)           → no test writes a win32 skip of its own
+… 4 pass / 2 fail
+```
+then probes removed → `6 pass / 0 fail`.
+
+**Mutations** (temporary, reverted; `git status` shows only the three intended
+files): (1) `const probes = onSh;` → red, `` `onSh` is used as a value, not only
+called ``; (2) `test.skipIf(process.platform === "win32")(…)` in a test file →
+red on the gates pin; (3) `PINNED_MODE_ASSERTS` 2 → 3 → red on `every
+expectPosixMode site is pinned`; (4) an extra alias call (probe C) → red on the
+`bin` pin.
+
+Note: the review says "5 `expectPosixMode` sites"; the tree has 4
+(`pod-stderr-log` ×2, `tool-output` ×1, `tool-output-round2` ×1) and the pin holds
+the real 4.
+
+**Narrow runs:** `bun test scripts/test/posix-only.test.ts
+packages/agent/test/session-store.test.ts` → 13 pass / 0 fail. `bunx biome check`
+on the three touched files → clean. The full `bun run check` is the orchestrator's
+gate (scope given).
+
+**Not verified here:** the pin's arithmetic against a live PC run (I read the
+count; I did not re-run that suite on the PC), and `bun run typecheck` for
+`realpathSync.native`'s overloads — the gate covers both.
+
 ## Review
 
 *— claude-opus-5-5, 2026-11-29* (fresh context; same family as the planner, different from the executor)

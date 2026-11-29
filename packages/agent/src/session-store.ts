@@ -156,7 +156,7 @@ export function isValidSessionId(id: string): boolean {
  */
 export function projectKey(cwd: string, deps: Partial<ProjectKeyDeps> = {}): string {
   const platform = deps.platform ?? process.platform;
-  const realpath = deps.realpath ?? realpathSync;
+  const realpath = deps.realpath ?? projectRealpath(platform);
   if (platform === "win32") {
     const absolute = win32.resolve(cwd);
     let real = absolute;
@@ -175,6 +175,16 @@ export function projectKey(cwd: string, deps: Partial<ProjectKeyDeps> = {}): str
     // Deleted (or unreadable) cwd: the resolved path still names it.
   }
   return keyOf(real, basename);
+}
+
+/**
+ * The realpath `projectKey` uses when its caller injects none: `.native` on
+ * win32, so an 8.3 short name (`C:\PROGRA~1\x`) resolves to the long one
+ * (`C:\Program Files\x`) and ONE directory cannot give two stores (U1);
+ * `realpathSync` unchanged on POSIX, where the key must not move.
+ */
+export function projectRealpath(platform: string): (path: string) => string {
+  return platform === "win32" ? realpathSync.native : realpathSync;
 }
 
 /** How `projectKey` reaches the filesystem and the platform (a seam for its tests). */
