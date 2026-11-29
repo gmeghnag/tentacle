@@ -324,7 +324,56 @@ UNCHANGED `serve`.
 
 ## Execution
 
-*— <model-id>, <date>*
+*— claude-sonnet-5-5, 2026-11-29*
+
+**Load-bearing check: holds.** `recordFor` writes `computerKey =
+encodeBase64Url(payload.key)` for both record shapes, and `pairing-handler.ts`
+returns `computer.id = deviceIdOf(identity.publicKey)`.
+
+**Red first** (production code untouched):
+
+- `push-contract.test.ts`: 4/4 fail, `Received: "wrong-computer"`.
+- That file plus `notification-action`, `push-render` and
+  `foreground-presentation`: 32 pass, 28 fail. The project-record screen case
+  failed with `Received: true`.
+- `bun run test:swift`, new fixture and old Swift: `Executed 18 tests, with 13
+  failures`, all `testEveryRenderVectorMatches` (the hint was the name).
+
+**As built:** Files 1–7 and 9 as planned (protocol comment; open by key and
+`wrong-computer` removed; `openInApp` deleted; TS and Swift hints from
+`peer.computerId`; `computerIdOfRecord`; foreground compare through
+`isRecordOfComputer`; fixture; changelog). No schema change, so `protocol.json`
+was not regenerated (`json-schema.test.ts` passes).
+
+**Drift:**
+
+- The worktree had no workspace dependencies, so no mobile test could load. Ran
+  `bun install --frozen-lockfile` (no tracked change).
+- The contract test imports `push-notifier`, `push-store` and `device-store` by
+  relative path: the `@tentacle/daemon` index does not export them.
+- `setCurrentScreen` has no production caller, but `notification-wiring.test.ts`
+  calls it. That test passes unchanged.
+- `shouldPresent` also shows the banner when the screen has no `computerId`.
+- The old lookalike assertion (`computer-10`, same key → refused) is gone: the
+  same key now means the same computer.
+
+**Mutations** (each applied, seen red, reverted):
+
+| Mutation | Result |
+|---|---|
+| Filter candidates by the plaintext's `computer` again | contract + action: 23 fail (all 4 contract cases) |
+| TS hint = `msg.computer`, and foreground compares ids whole (one run) | 4 fail: 3 `push-render` (incl. the vectors), 1 project-record foreground case |
+| `computerIdOfRecord` returns the whole id | Swift: 19 tests, 1 failure |
+| Swift hint = `message.computer` (the pre-change code) | 13 failures (red run above) |
+
+**Final:** 14 covering files: `183 pass, 0 fail`. `test:swift`: `19 tests, 0
+failures`. `bunx tsc -p apps/mobile`: clean. `biome check` on `apps/mobile/src`,
+`apps/mobile/test` and `push.ts`: clean. The full `bun run check` is left to the
+orchestrator. No simulator e2e was run (the plan needs none).
+
+**Unverified:** no test covers the `PushPipeline.swift` call that passes
+`computerIdOfRecord(peer.computerId)` (it compiles under `test:swift`; the helper
+is tested). The real-daemon cold tap is for the next TestFlight build's QA.
 
 ## Review
 

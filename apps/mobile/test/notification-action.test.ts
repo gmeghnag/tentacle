@@ -50,7 +50,8 @@ const message = (over: Partial<PushMessage> = {}): PushMessage => ({
   id: "0123456789abcdef0123456789abcdef",
   at: NOW,
   kind: "ask",
-  computer: "computer-1",
+  // A display NAME, as the daemon sends it: never a record id, never routed by.
+  computer: "Gabriel's Mac",
   cwd: "/home/me/tentacle",
   sessionId: "sess-1",
   title: "Fix the failing test",
@@ -459,24 +460,30 @@ describe("openNotification (the seam itself)", () => {
     expect(opened?.message.ask?.requestId).toBe("req-1");
   });
 
-  test("a plaintext claiming ANOTHER computer is refused, even under a pinned key", () => {
-    // Mutation: identify the computer from the plaintext's own `computer` → red: a
-    // daemon could then attribute its push to an unpinned peer.
-    expect(
-      openNotification(envelopeOf(message({ computer: "computer-2" })), computers, pushKeys),
-    ).toBeUndefined();
+  test("a plaintext naming ANOTHER computer opens on the authenticating key's own record", () => {
+    // docs/fix/push-computer-claim.md: the pinned key is the identity, and
+    // `computer` is a display field. Mutation: route by the claim again → red.
+    const other: PinnedComputer = {
+      id: "computer-2",
+      computerKey: encodeBase64Url(otherComputerPk),
+    };
+    for (const claim of ["computer-2", "Gabriel's Mac"]) {
+      const opened = openNotification(
+        envelopeOf(message({ computer: claim })),
+        [other, computer],
+        pushKeys,
+      );
+      expect(opened?.computer.id).toBe("computer-1");
+    }
   });
 
-  test("a PROJECT record of the claimed computer opens it (docs/feat/mobile-projects.md §6 id ripple; mutation: compare the record id whole → red)", () => {
+  test("a PROJECT record of the authenticating computer opens it (docs/feat/mobile-projects.md §6)", () => {
     const projectRecord: PinnedComputer = {
       id: "computer-1.0123456789abcdef",
       computerKey: computer.computerKey,
     };
     const opened = openNotification(envelopeOf(message()), [projectRecord], pushKeys);
     expect(opened?.computer.id).toBe("computer-1.0123456789abcdef");
-    // …and a record whose id merely STARTS with the claim (no dot) is another computer.
-    const lookalike: PinnedComputer = { id: "computer-10", computerKey: computer.computerKey };
-    expect(openNotification(envelopeOf(message()), [lookalike], pushKeys)).toBeUndefined();
   });
 
   test("an unparsable plaintext (a future version) is refused, never half-read (F11)", () => {
@@ -533,7 +540,6 @@ describe("openNotification (the seam itself)", () => {
         userInfo: envelopeOf({ ...message(), v: 9 } as unknown as PushMessage),
         reason: "unknown-plaintext",
       },
-      { userInfo: envelopeOf(message({ computer: "computer-2" })), reason: "wrong-computer" },
     ];
     for (const c of cases) {
       const peers = c.peers ?? computers;

@@ -49,7 +49,7 @@ const message = (over: Partial<PushMessage> = {}): PushMessage => ({
   id: "0123456789abcdef0123456789abcdef",
   at: NOW,
   kind: "ask",
-  computer: "computer-1",
+  computer: "Gabriel's Mac",
   cwd: "/home/me/tentacle",
   sessionId: "sess-1",
   title: "Fix the failing test",
@@ -57,7 +57,7 @@ const message = (over: Partial<PushMessage> = {}): PushMessage => ({
   ...over,
 });
 
-const peer = { computerName: "MacBook" };
+const peer = { computerName: "MacBook", computerId: "c0ffee01" };
 
 describe("render: the banner's words (decision 17: one session title)", () => {
   test("an ask names the computer and the project, the session as subtitle, the command as body", () => {
@@ -88,7 +88,7 @@ describe("render: the banner's words (decision 17: one session title)", () => {
     expect(r.hints).toEqual({
       v: 1,
       kind: "ask_resolved",
-      computerId: "computer-1",
+      computerId: "c0ffee01",
       sessionId: "sess-1",
     });
   });
@@ -158,7 +158,7 @@ describe("render: the banner's words (decision 17: one session title)", () => {
     expect(render(message(), peer, NOW).hints).toEqual({
       v: 1,
       kind: "ask",
-      computerId: "computer-1",
+      computerId: "c0ffee01",
       sessionId: "sess-1",
       requestId: "req-1",
     });
@@ -262,7 +262,7 @@ describe("render: display integrity (a pod's text is untrusted)", () => {
         cwd: "/home/me/\u0007repo",
         ask: ask({ title: "Run\u001b[31m", preview: "ls\u0007 -la" }),
       }),
-      { computerName: "Mac\u001b[0mBook" },
+      { ...peer, computerName: "Mac\u001b[0mBook" },
       NOW,
     );
     expect(r.title).toBe("MacBook · repo");
@@ -327,7 +327,7 @@ describe("vectors: one spec, two implementations (decision 20)", () => {
     const cases = file.cases as {
       name: string;
       message: PushMessage;
-      peer: { computerName: string };
+      peer: { computerName: string; computerId: string };
       now: number;
       expected: Rendered;
     }[];

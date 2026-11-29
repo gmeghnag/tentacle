@@ -1,15 +1,6 @@
-import {
-  PushEnvelopeSchema,
-  PushMessageSchema,
-  decodeBase64Url,
-  encodeBase64Url,
-} from "@tentacle/protocol";
-import type { PushMessage } from "@tentacle/protocol";
-import { openPush } from "@tentacle/transport/push";
+import { encodeBase64Url } from "@tentacle/protocol";
 import * as Notifications from "expo-notifications";
-import { isRecordOfComputer } from "./computer-store.ts";
 import { type CurrentScreen, presentFromHints } from "./foreground-presentation.ts";
-import type { PinnedComputer, PushKeyMaterial } from "./notification-action.ts";
 import { NOTIFICATION_CATEGORIES } from "./notification-categories.ts";
 import { FALLBACK_NOTICE_KIND, isOwnFallbackNotice } from "./notification-dispatch.ts";
 import { userInfoOf } from "./notification-user-info.ts";
@@ -129,54 +120,6 @@ export function onNotificationResponse(
     }
   });
   return () => subscription.remove();
-}
-
-/**
- * Open a delivered notification's envelope with the app's own keys — the
- * "re-open in JS" of Design 3, so an answer never trusts `userInfo.tn`.
- * `undefined` when it does not open (the caller refuses `unverified`).
- */
-export function openInApp(
-  userInfo: unknown,
-  computers: readonly PinnedComputer[],
-  pushKeys: readonly PushKeyMaterial[],
-): { readonly message: PushMessage; readonly computer: PinnedComputer } | undefined {
-  if (userInfo === null || typeof userInfo !== "object") {
-    return undefined;
-  }
-  const envelope = PushEnvelopeSchema.safeParse((userInfo as { tp?: unknown }).tp);
-  if (!envelope.success) {
-    return undefined;
-  }
-  const { k, e, c } = envelope.data;
-  const enc = decodeBase64Url(e);
-  const ciphertext = decodeBase64Url(c);
-  if (!enc || !ciphertext) {
-    return undefined;
-  }
-  for (const computer of computers) {
-    const senderPub = decodeBase64Url(computer.computerKey);
-    if (!senderPub) {
-      continue;
-    }
-    for (const key of pushKeys) {
-      const recipient = decodeBase64Url(key.privateKey);
-      if (!recipient) {
-        continue;
-      }
-      try {
-        const plaintext = openPush({ keyId: k, enc, ciphertext }, recipient, senderPub);
-        const parsed = PushMessageSchema.safeParse(JSON.parse(new TextDecoder().decode(plaintext)));
-        if (parsed.success && isRecordOfComputer(computer.id, parsed.data.computer)) {
-          return { message: parsed.data, computer };
-        }
-      } catch {
-        // That key/computer pair is not it: try the next (a retained key, or
-        // another paired computer).
-      }
-    }
-  }
-  return undefined;
 }
 
 /** The local fallback notification of Design 4 step 2 (its canceller). */

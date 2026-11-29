@@ -168,7 +168,10 @@ final class PushCoreTests: XCTestCase {
                 continue
             }
             let peerJSON = try XCTUnwrap(testCase["peer"] as? [String: Any])
-            let peer = RenderPeer(computerName: try XCTUnwrap(peerJSON["computerName"] as? String))
+            let peer = RenderPeer(
+                computerName: try XCTUnwrap(peerJSON["computerName"] as? String),
+                computerId: try XCTUnwrap(peerJSON["computerId"] as? String)
+            )
             let expected = try XCTUnwrap(testCase["expected"] as? [String: Any], name)
             let rendered = renderMessage(message, peer: peer)
             XCTAssertEqual(rendered.title, expected["title"] as? String, "\(name).title")
@@ -308,6 +311,13 @@ final class PushCoreTests: XCTestCase {
         func write(_ item: String, value: String) {
             items[item] = value
         }
+    }
+
+    /// A project record's peer and a legacy one name the same computer, whichever
+    /// the kid lookup returns first.
+    func testComputerIdOfRecordDropsTheProjectSuffix() {
+        XCTAssertEqual(computerIdOfRecord("c1.0123456789abcdef"), "c1")
+        XCTAssertEqual(computerIdOfRecord("c1"), "c1")
     }
 
     func testUnknownDirectoryVersionIsAbsent() {

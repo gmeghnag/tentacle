@@ -37,6 +37,13 @@ public struct DirectoryPeer: Equatable {
     }
 }
 
+/// The COMPUTER id behind a directory peer's record id (`<computerId>` or
+/// `<computerId>.<hash>`): the text before the first `.`. The rule of
+/// `isRecordOfComputer` / `computerIdOf` (`computer-store.ts`).
+public func computerIdOfRecord(_ recordId: String) -> String {
+    String(recordId.prefix { $0 != "." })
+}
+
 public struct DirectoryKey: Equatable {
     public let priv: String
     public let pub: String

@@ -1,0 +1,1 @@
+- **Tapping a push notification opens its session again.** A real push from your computer was refused as «Couldn't open this notification»: the app now recognises the computer by the key it paired with, not by its name.

@@ -52,7 +52,13 @@ public enum PushPipeline {
                     .adding(id: message.id, at: message.at, now: now)
                     .serialized()
             )
-            return renderMessage(message, peer: RenderPeer(computerName: peer.name))
+            return renderMessage(
+                message,
+                peer: RenderPeer(
+                    computerName: peer.name,
+                    computerId: computerIdOfRecord(peer.computerId)
+                )
+            )
         }
         return nil
     }
