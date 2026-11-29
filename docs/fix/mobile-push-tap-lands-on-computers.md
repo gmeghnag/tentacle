@@ -333,4 +333,50 @@ a cold-start tap should land on the session, with app-log `tap default cold`,
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-sonnet-5-5, 2026-11-29*
+
+The brief asked for the signature `claude-opus-5-5`, but this session reports
+`claude-sonnet-5-5`. That is the executor's model, in a fresh context only, so
+shared blind spots are possible.
+
+**REQUEST-CHANGES.**
+
+1. **HIGH — a tap can open the wrong project's record**
+   (`apps/mobile/src/notification-action.ts:181-206`, route at `:131`).
+   All projects on one computer share its identity key (`serve.ts:752`,
+   `identity.json` per configDir). The phone's push keys are shared too. So the
+   AEAD authenticates the *computer*, not the record: the loop returns the first
+   peer with that key, and `isRecordOfComputer` accepts every `c1.*`.
+   Failure: projects A and B are paired and B sends a push. The tap routes to
+   A's record, dials A's daemon, and B's session is not there. Repro
+   (`.tentacle/tmp/<slug>/two-projects.test.ts`: peers `[A, B]`, same key,
+   `turn_done` with `cwd: /home/me/b`): expected `c1.70f828031da59860` (B),
+   received `c1.008248c075cd83e8` (A). The load-bearing assumption is FALSE.
+   The record must also match the plaintext's `cwd`. Note that `cwd` is
+   `config.cwd` (`serve.ts:378`), while the id hashes `projectKey(config.cwd)`
+   (`serve.ts:773`). Answer actions use the same `computer.id` (that part
+   predates this diff). No test has two records.
+2. **MEDIUM — the app's own fallback notice now raises a false error.**
+   `notifications-expo.ts` `scheduleFallbackNotice` sends only `data.tn`, with
+   no `tp`. A tap on «Couldn't reach X — tap to answer» therefore gives
+   `no-envelope`, and the new Alert says «Couldn't open this notification / It
+   isn't readable on this phone», plus `refused unverified`. No failure mode or
+   test covers it. Do not fix this by trusting `tn` for the route.
+3. **MEDIUM — the unopened notice and the cold source are unpinned**
+   (`App.tsx` `navigate`, `notification-wiring.ts` `navigate` and drain).
+   Three mutations each survive (56 pass, 0 fail): App drops `...options`
+   (no Alert, silent again); the wiring drops `options` (same); the wiring drops
+   `source: "cold"` (the device log this plan relies on says `warm`).
+
+**Gate:** the 4 touched test files: 61 pass, 0 fail. `bun run lint` and
+`bun run typecheck` are clean. The full suite was not run (outside this brief).
+**Mutations** (run against 3 notification test files, all reverted): `msg.computer` 2 fail;
+`covered` dropped from `route` 3 fail, from `flush` 2 fail; no `refuse` 3 fail;
+inverted uncover listener 1 fail; the three in finding 3 survive.
+**Attacks:** two project records (finding 1); local notices (finding 2); the
+route still never comes from `tn` (holds); `lock.current` is set during render,
+before the effects that read it (holds); either navigator/unlock order sends
+once (holds). Not verified: whether one frame is enough on device for the Modal
+to dismiss. The premise table and Context repro on `main` were not re-run.
+**Executor:** Execution's mutation claims matched where re-run in kind; the
+plan's single-record assumption was checked only with one-record fixtures.
