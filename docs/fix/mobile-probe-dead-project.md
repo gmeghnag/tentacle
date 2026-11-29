@@ -428,4 +428,35 @@ own probe lands.
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-opus-5-5, 2026-11-29* (fresh context; same model family as the plan's author, different from the executor)
+
+**Verdict: APPROVE.** No HIGH/MEDIUM findings on `git diff main...HEAD`.
+
+- **Gate (scoped, as briefed):** touched suites `connection`, `probe-round`,
+  `address-dial`, `connect-device`, `pairing`, `project-rows` → 111 pass / 0 fail;
+  `bun run lint` clean (2855 files); `bun run typecheck` clean (all four tsc).
+  Full `bun run test` not re-run in this pass.
+- **Mutations (all red, then reverted; `git status` empty afterwards):**
+  M1 no `failed` at the deadline (`address-dial.ts:321`) → T1b + T3 red;
+  M2 no `openDeadlineMs` default (`connection.ts:401`) → T2 red;
+  M3 `probeRound` emits landings only after `Promise.all` → T4, T5, F7 red.
+- **Attacks tried:** (1) F1 streak: relay opened-unconfirmed (+1) then the
+  deadline's `opened:false` for each pending direct → last state `unreachable`
+  (`link-diagnosis.ts:167-171`). Holds. (2) Deadline vs. winner: the timer is
+  cancelled on the first open, so `failed` never fires after the race is decided;
+  the pending opens' later rejections are still dropped. Holds. (3) The tapped row
+  stuck at `checking`: timeout → `finally` clears `tapping`, then `setTick` → a
+  new read repaints. On `drop` (backgrounded) nothing repaints until refocus,
+  which is what `main` does too. Not a regression. (4) The focus read's completion
+  no longer replaces `inputsRef`: every entry lands through `onLanded` before
+  `Promise.all` resolves, and `[]` is handled explicitly (`App.tsx:1318`). Holds.
+  (5) CLI and pairing pass no `failed` → unchanged behaviour (their suites are
+  green).
+- **§7:** no protocol, persistence, broker or pod path touched. The dial stays the
+  single `firstAnswering` path. Logic is in the pure `probe-round.ts`, and
+  `App.tsx` only wires it.
+- **Residual (not blocking):** the progressive wiring in `App.tsx` (the `tapping`
+  hold, last-wins between the tap read and the focus read) has no component test.
+  It was checked by reading only.
+- **Executor:** stayed on the plan's scope, the tests name their mutations, and
+  there was no drift worth a finding.
