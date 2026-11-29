@@ -310,4 +310,12 @@ Gate before done: `bun run check` (lint baseline clean).
 
 ## Review
 
-*— (reviewer), date*
+*— claude-opus-5-5, 2026-11-29* (fresh context; same model as the planner, different from the executor)
+
+**Verdict: APPROVE** — no HIGH/MEDIUM finding.
+
+- **Gate (narrow + static):** touched files `shell-wait`, `sleep-guard`, `run-usage`, `output-streams`, `exec/background` → 76 pass / 0 fail; `bun run lint` clean (2852 files); `bun run typecheck` clean (all four tsc). Full `bun run test` not re-run by this reviewer.
+- **Mutations (all caught, then reverted; `git status` clean):** drop the exec notify → T-B1.1, T-B1.4, T-B1.9b, T-B1.11 fail; remove the post-wait abort check → T-B1.5 fails; skip the `onOutput` subscribe → T-B1.1/4 fail; threshold 31 → the `cd x && sleep 30` boundary + the tool-level test fail; drop the `finally` summary → both B5 e2e tests fail.
+- **Attacks tried:** (1) subscription leak on every early return (unknown id, pre-aborted, already exited, `until:"exit"` finished) — each path calls `stop()`; holds. (2) exit/output landing between the check and the wait — subscribed first, `woke` resolves even if fired before the `await`; holds. (3) §7 invariants — no protocol/persistence/peer/terminal change; the B5 line goes to `err` in the no-Ink one-shot only; `remoteJobsView` untouched by the optional member; holds. (4) `subagent_usage` semantics — emitted once per child `usage` event (`subagent.ts:697-701`), so `subagentRounds` is the honest label (the plan said `subagentCalls`; the drift is the better name).
+- **LOW (not blocking):** `sleep-guard.ts:34` treats a newline as a statement separator, so a MULTI-line readiness loop (`do\n  sleep 30\ndone`) is refused while the one-line form is allowed — inconsistent with the module comment's "loop bodies are left alone"; recoverable in one round (`sleep 29`), UX-only.
+- **Executor behaviour:** implemented the plan as written; only drift found is the label above.
