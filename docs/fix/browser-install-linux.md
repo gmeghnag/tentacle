@@ -320,4 +320,51 @@ back).
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-sonnet-5-5, 2026-11-29* (fresh context; same model as the planner, so
+blind spots may be shared. The spawn brief asked for an Opus signature; this
+records the model that actually ran.)
+
+**Verdict: REQUEST-CHANGES**
+
+1. **HIGH** — `packages/cli/src/browser-install.ts:80-81`: `linuxConfigHome`
+   reads `env.env?.…` with no `process.env` fallback, though `:38`, Design
+   «Seams» and Preconditions require that default. Production passes no `env`
+   (`main.ts:1082-1085`, `serve.ts:636`, `worker.ts:353`), so
+   `CHROME_CONFIG_HOME` / `XDG_CONFIG_HOME` are ignored. With XDG set and Chrome
+   there: install exits 1 «none found»; with a leftover `~/.config/google-chrome`
+   it writes there and reports success, while the XDG dir gets no manifest (the
+   original false success). Decision 4 and the changelog claim are false. Tests
+   always inject `env`. Needed: `env.env ?? process.env`, plus a test that omits
+   `env` and sets `process.env` (red first).
+
+Script `.tentacle/tmp/browser-install-linux/review-env.ts`
+(`process.env.XDG_CONFIG_HOME=<tmp>/xdg`, `xdg/google-chrome` exists, no `env`):
+
+```
+target <tmp>/home/.config/google-chrome present=false
+ERR: no Google Chrome or Chromium found (looked for <tmp>/home/.config/…)
+--- with a leftover ~/.config/google-chrome:
+host manifest (Google Chrome): <tmp>/home/.config/google-chrome/NativeMessagingHosts/…
+XDG manifest exists: false
+```
+
+**Gate:** the two touched test files 31 pass / 0 fail; lint clean; typecheck
+clean. Full `bun run check` not run (not requested). Repro on `main` not re-run;
+the removed lines show the unconditional macOS write.
+
+**Premises:** TRUE: `build.yml` Linux targets, the three production call sites,
+darwin-only launch and `pgrep`, `linkState` with unknown Chrome. FALSE as built:
+«seams default to the process values» for `env`. V1: the saved `ud.html` names
+both variables; `nm.html` has the Chromium path.
+
+**Mutations** (file restored, hash identical): killed — `every`→`some`, no darwin
+gate, no early throw, no `isAbsolute`, always present, variables ignored.
+Survived — removing the non-`BrowserInstallError` rethrow (unpinned, low);
+uninstall over present targets only (equivalent).
+
+**Attacks:** production-shaped env (finding 1); partial write failure (non-zero,
+nothing swallowed); stale macOS manifest on Linux (not installed); macOS output
+and presence behaviour (unchanged); §7 (manifest content and `allowed_origins`
+unchanged, no pod path). No end-to-end run on real Linux.
+
+**Executor:** tidy, small scope, but missed a stated default and reported no drift.
