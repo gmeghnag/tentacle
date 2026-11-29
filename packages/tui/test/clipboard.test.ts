@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import {
   type ClipboardDeps,
   copyToClipboard,
@@ -143,10 +144,33 @@ describe("WSL2 paste (D7–D8)", () => {
   });
 });
 
+describe("native win32 takes the SAME constants (W2, D6)", () => {
+  test("clip.exe, UTF-16LE with no BOM (the W0 defect: `clip` + UTF-8 mangles accents)", async () => {
+    const f = fake("win32", false);
+    await copyToClipboard(TEXT, f.deps);
+    expect(f.writes.map((w) => w.argv)).toEqual([["clip.exe"]]);
+    const bytes = f.writes[0]?.bytes ?? new Uint8Array();
+    expect(bytes.length).toBe(TEXT.length * 2);
+    expect(sameBytes(bytes, utf16le(TEXT))).toBe(true);
+    expect([bytes[0], bytes[1]]).not.toEqual([0xff, 0xfe]);
+  });
+
+  test("the read is the constant PowerShell command, and nothing else is tried", async () => {
+    const f = fake("win32", false, { out: { "powershell.exe": "riga" } });
+    expect(await readClipboard(f.deps)).toBe("riga");
+    expect(f.reads).toEqual([PS_READ]);
+  });
+
+  test("clip.exe failing rejects: there is no Linux tool on native Windows", async () => {
+    await expect(
+      copyToClipboard("a", fake("win32", false, { codes: { "clip.exe": 1 } }).deps),
+    ).rejects.toThrow("no clipboard tool available (clip.exe exited 1)");
+  });
+});
+
 describe("the platforms without WSL keep today's argv, order and bytes", () => {
   const write = [
     ["darwin", "pbcopy"],
-    ["win32", "clip"],
     ["linux", "wl-copy"],
   ] as const;
 
@@ -177,7 +201,7 @@ describe("the platforms without WSL keep today's argv, order and bytes", () => {
   test("the read order is pinned per platform", async () => {
     for (const [platform, first] of [
       ["darwin", "pbpaste"],
-      ["win32", "powershell"],
+      ["win32", "powershell.exe"],
       ["linux", "wl-paste"],
     ] as const) {
       const f = fake(platform, false, { codes: { [first]: 1 }, out: {} });
@@ -188,7 +212,8 @@ describe("the platforms without WSL keep today's argv, order and bytes", () => {
 });
 
 describe("the default adapters", () => {
-  test("move bytes through a real child process, never the clipboard", async () => {
+  // Its fixture IS `sh -c` (a POSIX binary), not tentacle's behaviour: D7 "bin".
+  posixOnly("bin")("move bytes through a real child process, never the clipboard", async () => {
     const dir = mkdtempSync(join(tmpdir(), "tentacle-clipboard-"));
     try {
       // The write side carries BYTES, not a string: UTF-16LE arrives verbatim.

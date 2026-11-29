@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { expectPosixMode, posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { createToolOutputStore, resolveToolOutputRoot, segment } from "../src/tool-output.ts";
 
 const dirs: string[] = [];
@@ -208,7 +209,7 @@ describe("resolveToolOutputRoot", () => {
       uid: process.getuid?.() ?? 0,
     });
     expect(root).toBe(join(tmp, `tentacle-${process.getuid?.() ?? 0}`, "tool-output"));
-    expect(mode(resolve(root ?? "", ".."))).toBe(0o700);
+    expectPosixMode(mode(resolve(root ?? "", "..")), 0o700);
   });
 
   test("a tmp parent that is a symlink, or loosely moded, or someone else's → null", () => {

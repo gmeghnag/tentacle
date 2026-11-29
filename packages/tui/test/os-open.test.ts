@@ -460,6 +460,94 @@ describe("WSL2 (docs/feat/windows-wsl2.md)", () => {
 });
 
 /**
+ * docs/feat/windows-platform-core.md D5 — NATIVE win32: `explorer.exe`, one
+ * argv, the WSL branch's argument rules, and NO Linux fallback (there is no
+ * `xdg-open` on Windows: a fallback would just hide the real error).
+ */
+describe("native win32 (W2, D5)", () => {
+  const win = (over: Partial<OsOpenDeps> = {}, exitCode = 0, failure: Failure = {}): Fake =>
+    fake({ platform: "win32", wsl: () => false, ...over }, exitCode, failure);
+
+  test("a link is ONE `explorer.exe <url>` spawn with quiet stdio (not xdg-open)", async () => {
+    const f = win();
+    await createLinkOpener({ ...f.deps, env: {} }).open("https://e.com/x?a=1");
+    expect(f.spawns).toEqual([
+      { argv: ["explorer.exe", "https://e.com/x?a=1"], opts: QUIET_STDIO },
+      // Mutation: `osOpener` without the win32 row → this is `xdg-open`.
+    ]);
+    expect(f.files.size).toBe(0);
+  });
+
+  test("a comma arrives as %2C — explorer.exe may split on it", async () => {
+    const f = win();
+    await createLinkOpener({ ...f.deps, env: {} }).open("https://e.com/a,b");
+    expect(f.spawns[0]?.argv).toEqual(["explorer.exe", "https://e.com/a%2Cb"]);
+  });
+
+  test("exit 1 is success (U3); 2 rejects, and neither falls back", async () => {
+    for (const [code, rejects] of [
+      [0, false],
+      [1, false],
+      [2, true],
+    ] as const) {
+      const f = win({}, code);
+      const opening = createLinkOpener({ ...f.deps, env: {} }).open("https://e.com/");
+      if (rejects) {
+        await expect(opening).rejects.toThrow("explorer.exe exited with code 2");
+      } else {
+        await opening;
+      }
+      // ONE spawn either way: a native Windows host has no second opener.
+      expect(f.spawns.map((s) => s.argv[0])).toEqual(["explorer.exe"]);
+    }
+  });
+
+  test("a missing explorer.exe rejects as ENOENT naming explorer.exe", async () => {
+    const f = win({}, 0, { missing: ["explorer.exe"] });
+    await expect(
+      createLinkOpener({ ...f.deps, env: {} }).open("https://e.com/"),
+    ).rejects.toMatchObject({ code: "ENOENT", path: "explorer.exe" });
+    expect(f.spawns.length).toBe(1); // attempted once, no xdg-open after it
+  });
+
+  test("an artifact path holding a comma is refused before the spawn", async () => {
+    // The WSL branch's guard, applied to the path we would hand over (D4/D5).
+    const f = win({ tmpdir: () => "C:\\Users\\u, x\\T" });
+    await expect(createArtifactOpener(f.deps).open(HTML_PLAN, body)).rejects.toThrow("comma");
+    expect(f.spawns).toEqual([]);
+  });
+
+  test("artifacts and saves join with BACKSLASHES: the flavour of deps.platform", async () => {
+    const f = win({ tmpdir: () => "C:\\T", downloads: () => "C:\\Users\\u\\Downloads" });
+    const opener = createArtifactOpener(f.deps);
+    expect(await opener.save({ name: "report.html", wrap: "csp" }, body)).toBe(
+      "C:\\Users\\u\\Downloads\\report.html",
+    );
+    await opener.open(HTML_PLAN, body);
+    expect(f.spawns.at(-1)?.argv).toEqual([
+      "explorer.exe",
+      "C:\\T\\tentacle-artifacts-0\\ab12cd34.html",
+    ]);
+  });
+});
+
+/**
+ * The mirror of the row above: an INJECTED darwin/linux platform joins with `/`
+ * on any host (the Windows-PC baseline failed 8 tests on this alone).
+ */
+describe("a POSIX platform on any host (W2)", () => {
+  test("the save path and the temp file are POSIX, even where `node:path` is win32", async () => {
+    const f = fake({ platform: "linux", tmpdir: () => "/T", downloads: () => "/home/u/Downloads" });
+    const opener = createArtifactOpener(f.deps);
+    expect(await opener.save({ name: "report.html", wrap: null }, body)).toBe(
+      "/home/u/Downloads/report.html",
+    );
+    await opener.open(HTML_PLAN, body);
+    expect(f.spawns.at(-1)?.argv).toEqual(["xdg-open", "/T/tentacle-artifacts-0/ab12cd34.html"]);
+  });
+});
+
+/**
  * Review round 1, finding 3 — the PRODUCTION wiring of the two WSL seams.
  * Every test above names its own fakes, so `wsl: () => isWsl()` could become
  * `() => false` (silently turning off all of D3–D8: links and artifacts lose

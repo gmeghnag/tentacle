@@ -7,6 +7,7 @@
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
+import { expandHomeTilde } from "@tentacle/core";
 import { type ParseError, parse, printParseErrorCode } from "jsonc-parser";
 import {
   AGENTS_FILENAME,
@@ -328,13 +329,8 @@ export interface TentacleConfig {
 }
 
 function expandTilde(p: string, home: string): string {
-  if (p === "~") {
-    return home;
-  }
-  if (p.startsWith("~/")) {
-    return join(home, p.slice(2));
-  }
-  return p;
+  // `~` and `~/x` on POSIX; `~\x` too on win32 (`config/src/load.ts` D4, W2).
+  return expandHomeTilde(p, home, process.platform);
 }
 
 async function pathExists(p: string): Promise<boolean> {

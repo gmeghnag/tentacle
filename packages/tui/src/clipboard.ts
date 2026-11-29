@@ -72,8 +72,9 @@ function writeCandidates(platform: string, wsl: boolean): WriteCandidate[] {
     return [utf8(["pbcopy"])];
   }
   if (platform === "win32") {
-    // Native Windows keeps `clip` and UTF-8 (W2's debt): unchanged here.
-    return [utf8(["clip"])];
+    // Native Windows (W2, D6) takes the SAME constants as WSL: `clip.exe` reads
+    // UTF-16LE (UTF-8 mangles accents), and the read is the constant command.
+    return [CLIP_EXE];
   }
   const linux = [
     utf8(["wl-copy"]),
@@ -88,7 +89,7 @@ function readCandidates(platform: string, wsl: boolean): (readonly string[])[] {
     return [["pbpaste"]];
   }
   if (platform === "win32") {
-    return [["powershell", "-NoProfile", "-Command", "Get-Clipboard"]];
+    return [POWERSHELL_READ];
   }
   const linux = [
     ["wl-paste"],

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import {
   AGENTS_FILENAME,
   CONFIG_FILENAME,
@@ -41,7 +41,7 @@ describe("loadConfig scaffolding", () => {
     expect(raw).toContain("tentacle configuration");
     // With everything commented out, resolved values are the defaults.
     expect(cfg.systemPrompt).toBe(DEFAULT_SYSTEM_PROMPT);
-    expect(cfg.cwd).toBe("/launch");
+    expect(cfg.cwd).toBe(resolve("/launch"));
     expect(cfg.sources.apiKey).toBe("none");
   });
 
@@ -165,7 +165,7 @@ describe("loadConfig reading", () => {
       configDir: join(dir, "envcwd"),
       cwd: "/launch",
     });
-    expect(cfg.cwd).toBe("/launch");
+    expect(cfg.cwd).toBe(resolve("/launch"));
   });
 
   test("reports a JSONC parse error", async () => {
@@ -556,8 +556,8 @@ describe("loadConfig skills discovery", () => {
     expect(own(cfg.skills).map((s) => [s.name, s.modelInvocable])).toEqual([["hidden", false]]);
     expect(cfg.systemPrompt).not.toContain("<name>hidden</name>");
     expect(cfg.skillDiagnostics.length).toBe(2);
-    expect(cfg.skillDiagnostics[0]).toContain("bad-yaml/SKILL.md: unparseable frontmatter");
-    expect(cfg.skillDiagnostics[1]).toContain("no-desc/SKILL.md: no description");
+    expect(cfg.skillDiagnostics[0]).toContain(`bad-yaml${sep}SKILL.md: unparseable frontmatter`);
+    expect(cfg.skillDiagnostics[1]).toContain(`no-desc${sep}SKILL.md: no description`);
   });
 
   test("bundled files: relative, sorted, no dot-entries / node_modules / SKILL.md, bounded", async () => {

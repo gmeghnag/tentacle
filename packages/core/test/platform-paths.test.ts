@@ -1,0 +1,114 @@
+import { describe, expect, test } from "bun:test";
+import {
+  expandHomeTilde,
+  isRootPath,
+  isStrictlyInside,
+  isWithinDir,
+  pathFold,
+  tildeForm,
+} from "../src/platform/paths.ts";
+
+const HOME = "/home/u";
+const WINHOME = "C:\\Users\\u";
+
+describe("pathFold — one canonical form per directory on win32, nothing on POSIX", () => {
+  test("POSIX: the string is returned untouched", () => {
+    for (const p of ["/home/U/x/", "/", "rel/x", "C:\\Users\\U"]) {
+      expect(pathFold(p, "linux")).toBe(p);
+      expect(pathFold(p, "darwin")).toBe(p);
+    }
+  });
+
+  test("win32: separators unify, case folds, a trailing separator goes (roots keep theirs)", () => {
+    expect(pathFold("C:/Users/U/x/", "win32")).toBe("c:\\users\\u\\x");
+    expect(pathFold("C:\\Users\\U\\x", "win32")).toBe("c:\\users\\u\\x");
+    expect(pathFold("C:/", "win32")).toBe("c:\\");
+    expect(pathFold("C:\\", "win32")).toBe("c:\\");
+    expect(pathFold("", "win32")).toBe("");
+  });
+
+  test("win32: a UNC share root keeps its trailing separator", () => {
+    expect(pathFold("\\\\Server\\Share\\", "win32")).toBe("\\\\server\\share\\");
+    expect(pathFold("\\\\Server\\Share\\Dir", "win32")).toBe("\\\\server\\share\\dir");
+  });
+
+  test("win32: a \\\\?\\ prefix is left as is (a distinct, stable form, never a crash)", () => {
+    expect(pathFold("\\\\?\\C:\\Repo\\", "win32")).toBe("\\\\?\\c:\\repo");
+  });
+});
+
+describe("isRootPath — a filesystem root holds no project", () => {
+  test("POSIX: only /", () => {
+    expect(isRootPath("/", "linux")).toBe(true);
+    expect(isRootPath("/home", "linux")).toBe(false);
+    expect(isRootPath("", "linux")).toBe(false);
+    expect(isRootPath("C:\\", "linux")).toBe(false);
+  });
+
+  test("win32: a drive root or a UNC share root", () => {
+    for (const root of ["C:\\", "c:/", "\\\\server\\share\\", "\\\\SERVER\\Share"]) {
+      expect(isRootPath(root, "win32")).toBe(true);
+    }
+    for (const not of ["C:\\Repo", "\\\\server\\share\\dir", "", "c:"]) {
+      expect(isRootPath(not, "win32")).toBe(false);
+    }
+  });
+});
+
+describe("isWithinDir / isStrictlyInside — on a path boundary, on both flavours", () => {
+  test("POSIX", () => {
+    expect(isWithinDir("/home/u/x", HOME, "linux")).toBe(true);
+    expect(isWithinDir(HOME, HOME, "linux")).toBe(true);
+    expect(isWithinDir("/home/u2/x", HOME, "linux")).toBe(false);
+    expect(isWithinDir("/a", "/", "linux")).toBe(true);
+    expect(isStrictlyInside(HOME, HOME, "linux")).toBe(false);
+    expect(isStrictlyInside("/home/u/x", HOME, "linux")).toBe(true);
+  });
+
+  test("win32: case and separators fold, the sibling boundary still holds", () => {
+    expect(isWithinDir("C:\\Users\\U\\x", "c:/users/u", "win32")).toBe(true);
+    expect(isWithinDir("C:\\Users\\u", "C:\\Users\\u", "win32")).toBe(true);
+    expect(isWithinDir("C:\\Users\\u2\\x", "C:\\Users\\u", "win32")).toBe(false);
+    expect(isWithinDir("c:\\a", "c:\\", "win32")).toBe(true);
+    expect(isWithinDir("d:\\a", "c:\\", "win32")).toBe(false);
+    expect(isStrictlyInside("C:\\Users\\u", "c:\\USERS\\U", "win32")).toBe(false);
+    expect(isStrictlyInside("C:/Users/u/x", "C:\\Users\\u\\", "win32")).toBe(true);
+  });
+});
+
+describe("tildeForm — today's `~` shortening, extended to win32 separators", () => {
+  test("POSIX: byte-for-byte today's tildePath", () => {
+    expect(tildeForm("/home/u", HOME, "linux")).toBe("~");
+    expect(tildeForm("/home/u/.config/t/daemon.log", HOME, "linux")).toBe("~/.config/t/daemon.log");
+    expect(tildeForm("/home/u2/x", HOME, "linux")).toBe("/home/u2/x");
+    expect(tildeForm("/tmp/x", "", "linux")).toBe("/tmp/x");
+  });
+
+  test("win32: shortened, with the path's OWN separators kept in the rest", () => {
+    expect(tildeForm("C:\\Users\\u", WINHOME, "win32")).toBe("~");
+    expect(tildeForm("C:\\Users\\u\\proj\\log.txt", WINHOME, "win32")).toBe("~\\proj\\log.txt");
+    expect(tildeForm("c:\\users\\u\\proj", WINHOME, "win32")).toBe("~\\proj");
+    expect(tildeForm("C:/Users/U/x", "c:\\users\\u", "win32")).toBe("~/x");
+    expect(tildeForm("C:\\Users\\u\\", WINHOME, "win32")).toBe("~\\");
+    expect(tildeForm("C:\\Users\\u2\\x", WINHOME, "win32")).toBe("C:\\Users\\u2\\x");
+    expect(tildeForm("D:\\x", "", "win32")).toBe("D:\\x");
+    expect(tildeForm("C:\\Users\\u\\proj", "C:\\Users\\u\\", "win32")).toBe("~\\proj");
+  });
+});
+
+describe("expandHomeTilde — a config value's `~`, joined in the platform's flavour", () => {
+  test("POSIX: today's forms, untouched anything else", () => {
+    expect(expandHomeTilde("~", HOME, "linux")).toBe(HOME);
+    expect(expandHomeTilde("~/cfg", HOME, "linux")).toBe(`${HOME}/cfg`);
+    expect(expandHomeTilde("/abs/x", HOME, "linux")).toBe("/abs/x");
+    expect(expandHomeTilde("rel/x", HOME, "linux")).toBe("rel/x");
+  });
+
+  test("win32: `~` and `~\\x` (and a `/`-rooted rest) join with a backslash", () => {
+    expect(expandHomeTilde("~", WINHOME, "win32")).toBe(WINHOME);
+    expect(expandHomeTilde("~\\cfg", WINHOME, "win32")).toBe(`${WINHOME}\\cfg`);
+    expect(expandHomeTilde("~/cfg", WINHOME, "win32")).toBe(`${WINHOME}\\cfg`);
+    expect(expandHomeTilde("rel\\x", WINHOME, "win32")).toBe("rel\\x");
+    expect(expandHomeTilde("C:\\abs", WINHOME, "win32")).toBe("C:\\abs");
+  });
+});

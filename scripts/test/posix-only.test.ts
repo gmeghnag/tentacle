@@ -1,0 +1,229 @@
+/**
+ * docs/feat/windows-platform-core.md D7 — the markers cannot grow quietly.
+ *
+ * A `posixOnly` marker (or a win32 conditional written by hand) HIDES a Windows
+ * failure, so the set of them is a decision, not a convenience. This file pins
+ * what actually SKIPS, not how often the helper is named:
+ *
+ * - `posixOnly("bin"|"mode")` must be used inline, or bound ONCE to a name and
+ *   used only by CALLING that name — every call is one skipped test, so the
+ *   count follows a new test written with an alias (`onSh(…)` ×13 in
+ *   `install.test.ts`, not ×1 for the binding). Any other shape (a template, an
+ *   alias passed around) is uncountable, and therefore an offender.
+ * - `expectPosixMode(…)` sites are pinned too: it skips an assertion on win32.
+ * - Any other win32 conditional — `test.skipIf(process.platform === "win32")`,
+ *   `test.if(process.platform !== "win32")`, a `skipIf(IS_WIN)` flag, or a bare
+ *   `if (process.platform === "win32")` guard — is a bypass: offline the gate
+ *   runs on POSIX, so only this file can see it.
+ *
+ * Non-vacuity: the Execution record of the fix round shows three such skips
+ * added with the old pin still green, and this pin red on all three.
+ */
+import { describe, expect, test } from "bun:test";
+import { readFileSync, readdirSync } from "node:fs";
+import { join, relative } from "node:path";
+
+const ROOT = join(import.meta.dir, "..", "..");
+const HELPER = join(ROOT, "scripts", "test", "support", "posix-only.ts");
+/** This file names the forbidden forms in prose and in its own pins. */
+const SELF = "scripts/test/posix-only.test.ts";
+/** Directories with no test of ours (deps, build output, scratch repros). */
+const SKIP_DIRS = new Set(["node_modules", ".git", ".tentacle", "dist", "build", "coverage"]);
+
+/** Every `*.test.ts(x)` in the repo, as repo-relative POSIX paths, sorted. */
+function testFiles(dir = ROOT): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (SKIP_DIRS.has(entry.name)) {
+      continue;
+    }
+    const at = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...testFiles(at));
+      continue;
+    }
+    if (/\.test\.tsx?$/.test(entry.name)) {
+      out.push(relative(ROOT, at).split("\\").join("/"));
+    }
+  }
+  return out.sort();
+}
+
+/**
+ * Source without its comments: prose carries the very words scanned for, and a
+ * comment never skips a test. (A trailing `// …` is left in place on purpose —
+ * over-reading a comment is cheap, missing a skip is not.)
+ */
+function code(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+}
+
+type Reason = "bin" | "mode";
+
+/** What one test file contributes to the pins. */
+interface Contribution {
+  readonly skips: Record<Reason, number>;
+  readonly modeAsserts: number;
+  /** Marker uses that cannot be counted, so cannot be pinned. */
+  readonly uncountable: readonly string[];
+}
+
+/** A marker used as the test itself: `posixOnly("bin")("name", fn)`. */
+const INLINE_MARKER = /posixOnly\("(bin|mode)"\)\(\s*/g;
+/** A marker bound once to a name, then called: `const onSh = posixOnly("bin");`. */
+const ALIAS_DECL = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*posixOnly\("(bin|mode)"\);/g;
+
+function contributionOf(file: string, source: string): Contribution {
+  const src = code(source);
+  const skips: Record<Reason, number> = { bin: 0, mode: 0 };
+  const uncountable: string[] = [];
+  let accounted = 0;
+
+  for (const match of src.matchAll(INLINE_MARKER)) {
+    skips[match[1] as Reason] += 1;
+    accounted += 1;
+  }
+  const aliases = new Map<string, Reason>();
+  for (const match of src.matchAll(ALIAS_DECL)) {
+    // The same name may be re-bound per `describe` (`install.test.ts` does), so
+    // the sites are counted per NAME once, never once per binding.
+    aliases.set(match[1] ?? "", match[2] as Reason);
+    accounted += 1;
+  }
+  for (const [name, reason] of aliases) {
+    const uses = [...src.matchAll(new RegExp(`\\b${name}\\b`, "g"))].length;
+    const declarations = [...src.matchAll(new RegExp(`\\b(?:const|let|var)\\s+${name}\\b`, "g"))]
+      .length;
+    const calls = [...src.matchAll(new RegExp(`\\b${name}\\s*\\(`, "g"))].length;
+    skips[reason] += calls;
+    if (uses !== calls + declarations) {
+      // `const other = onSh`, `[onSh]`, `export { onSh }`: a marker that escapes
+      // as a value can be called anywhere, and the count would not see it.
+      uncountable.push(`${file}: \`${name}\` is used as a value, not only called`);
+    }
+  }
+  if ([...src.matchAll(/posixOnly\s*\(/g)].length !== accounted) {
+    uncountable.push(`${file}: a marker in a form this scan cannot count`);
+  }
+
+  return {
+    skips,
+    modeAsserts: [...src.matchAll(/expectPosixMode\s*\(/g)].length,
+    uncountable,
+  };
+}
+
+/**
+ * The win32 conditionals of one file — the shapes that skip (or partly skip) a
+ * test without the helper: the `skipIf`/`.if` family, an in-test `if` guard,
+ * and a flag bound to the platform (`const IS_WIN = process.platform === "win32"`)
+ * wherever it is used as one of those conditions.
+ */
+function win32Gates(source: string): number {
+  const src = code(source);
+  const flags = new Set(
+    [...src.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*[^;\n]*\bwin32\b/gi)].map(
+      (match) => match[1] ?? "",
+    ),
+  );
+  let gates = 0;
+  for (const match of src.matchAll(/(?:\bskipIf|\.if|(?:^|[^.\w$])if)\s*\(([^()]*)\)/gm)) {
+    const condition = match[1] ?? "";
+    if (/win32|is_?win(?:dows)?\b|onWindows/i.test(condition) || flags.has(condition.trim())) {
+      gates += 1;
+    }
+  }
+  return gates;
+}
+
+const FILES = testFiles().filter((file) => file !== SELF);
+const CONTRIBUTIONS = FILES.map((file) => ({
+  file,
+  ...contributionOf(file, readFileSync(join(ROOT, file), "utf8")),
+}));
+const GATES = new Map(
+  FILES.map((file) => [file, win32Gates(readFileSync(join(ROOT, file), "utf8"))] as const),
+);
+
+/** `{ file: count }` without the zeroes, as sorted entries — the pinned shape. */
+function entries(counts: Readonly<Record<string, number>>): readonly [string, number][] {
+  return Object.entries(counts)
+    .filter(([, count]) => count > 0)
+    .sort(([a], [b]) => (a < b ? -1 : 1));
+}
+
+/**
+ * The pinned counts. A change here is a decision, taken with the Windows
+ * baseline that caused it (D7): `bin` = the test spawns a POSIX tool as its own
+ * fixture, or runs a script that is POSIX by design; `mode` = it asserts POSIX
+ * permission bits (W6 brings an ACL check and takes these down).
+ */
+const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
+  bin: [
+    ["packages/cli/test/kept-cmd.test.ts", 6],
+    ["packages/cli/test/pod-install-dir.test.ts", 6],
+    ["packages/tui/test/clipboard.test.ts", 1],
+    ["scripts/test/install.test.ts", 15],
+  ],
+  mode: [["packages/cli/test/kept-cmd.test.ts", 3]],
+};
+
+/** `expectPosixMode` sites: a win32 skip of an assertion, inside a running test. */
+const PINNED_MODE_ASSERTS: readonly [string, number][] = [
+  ["packages/agent/test/tool-output-round2.test.ts", 1],
+  ["packages/agent/test/tool-output.test.ts", 1],
+  ["packages/cli/test/pod-stderr-log.test.ts", 2],
+];
+
+/**
+ * The win32 conditionals that exist on purpose, out of the helper's reach — both
+ * are the INVERSE of a marker, so neither hides a Windows failure:
+ * `windows-probe.test.ts` ADDS a win32-only test (a plain `if`, and its comment
+ * says why it is not a `skipIf`), `session-store.test.ts` guards the POSIX
+ * goldens (`projectKey` may not move for them) while the rest of that test runs.
+ */
+const PINNED_GATES: readonly [string, number][] = [
+  ["packages/agent/test/session-store.test.ts", 1],
+  ["scripts/test/windows-probe.test.ts", 1],
+];
+
+describe("the posixOnly markers are pinned (D7)", () => {
+  for (const reason of ["bin", "mode"] as const) {
+    test(`every test skipped on win32 for "${reason}" is a pinned one`, () => {
+      const actual = entries(
+        Object.fromEntries(CONTRIBUTIONS.map((one) => [one.file, one.skips[reason]])),
+      );
+      // Per file, so a new marked test in a file that already has one is red.
+      expect(actual).toEqual(PINS[reason]);
+    });
+  }
+
+  test("every expectPosixMode site is pinned", () => {
+    const actual = entries(
+      Object.fromEntries(CONTRIBUTIONS.map((one) => [one.file, one.modeAsserts])),
+    );
+    expect(actual).toEqual(PINNED_MODE_ASSERTS);
+  });
+
+  test("every marker use is countable", () => {
+    const offenders = CONTRIBUTIONS.flatMap((one) => one.uncountable);
+    expect(offenders).toEqual([]);
+  });
+
+  test("no test writes a win32 skip of its own, outside the helper", () => {
+    const offenders = entries(Object.fromEntries(GATES));
+    expect(offenders).toEqual(PINNED_GATES);
+    // The helper itself IS the one place allowed to skip on win32 — and with
+    // exactly one form, so a second bypass there is red too.
+    const helper = code(readFileSync(HELPER, "utf8"));
+    expect(helper.match(/skipIf\(/g)?.length).toBe(1);
+    expect(helper).toContain("test.skipIf(onWindows())");
+  });
+
+  test("the helper is the only definition of the two markers", () => {
+    const definitions = FILES.filter((file) =>
+      /function posixOnly|function expectPosixMode/.test(readFileSync(join(ROOT, file), "utf8")),
+    );
+    expect(definitions).toEqual([]);
+  });
+});

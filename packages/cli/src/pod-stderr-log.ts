@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
+import { tildeForm } from "@tentacle/core";
 import { RefusalError, StaleBuildError, type WorkloadNotFoundError } from "./engine-host.ts";
 import { untrustedText } from "./untrusted-text.ts";
 
@@ -93,10 +94,12 @@ export function openDaemonLog(
 }
 
 /** `path` with the home directory written `~` (what the one-line report shows). */
-export function tildePath(path: string, home: string = homedir()): string {
-  return home !== "" && (path === home || path.startsWith(`${home}/`))
-    ? `~${path.slice(home.length)}`
-    : path;
+export function tildePath(
+  path: string,
+  home: string = homedir(),
+  platform: string = process.platform,
+): string {
+  return tildeForm(path, home, platform);
 }
 
 const SHORT_CAUSE_MAX = 120;

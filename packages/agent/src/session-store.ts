@@ -7,8 +7,8 @@
  */
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { basename, resolve } from "node:path";
-import type { ChatMessage } from "@tentacle/core";
+import { basename, resolve, win32 } from "node:path";
+import { type ChatMessage, pathFold } from "@tentacle/core";
 import type { SessionCapabilities } from "./capabilities.ts";
 import type { SessionSnapshot } from "./session.ts";
 
@@ -147,17 +147,55 @@ export function isValidSessionId(id: string): boolean {
  * A directory name for the project at `cwd`: `<basename>-<sha256(realpath)[:12]>`.
  * The basename keeps it readable, the hash keeps distinct paths apart (and the
  * name short). A cwd that no longer exists falls back to its resolved path.
+ *
+ * On win32 (W2, D3) the resolved path is also FOLDED (separators unified, case
+ * lowered) before the hash and the basename are taken: one case-insensitive
+ * disk must give one store for `C:\Repo`, `c:/repo/` and a deleted `C:\REPO`.
+ * POSIX is today's body, unchanged: this key names `<configDir>/sessions/<key>/`,
+ * the daemon store and device scopes, so nothing may move for them.
  */
-export function projectKey(cwd: string): string {
+export function projectKey(cwd: string, deps: Partial<ProjectKeyDeps> = {}): string {
+  const platform = deps.platform ?? process.platform;
+  const realpath = deps.realpath ?? projectRealpath(platform);
+  if (platform === "win32") {
+    const absolute = win32.resolve(cwd);
+    let real = absolute;
+    try {
+      real = realpath(absolute);
+    } catch {
+      // Deleted (or unreadable) cwd: the resolved path still names it.
+    }
+    return keyOf(pathFold(real, platform), win32.basename);
+  }
   const absolute = resolve(cwd);
   let real = absolute;
   try {
-    real = realpathSync(absolute);
+    real = realpath(absolute);
   } catch {
     // Deleted (or unreadable) cwd: the resolved path still names it.
   }
+  return keyOf(real, basename);
+}
+
+/**
+ * The realpath `projectKey` uses when its caller injects none: `.native` on
+ * win32, so an 8.3 short name (`C:\PROGRA~1\x`) resolves to the long one
+ * (`C:\Program Files\x`) and ONE directory cannot give two stores (U1);
+ * `realpathSync` unchanged on POSIX, where the key must not move.
+ */
+export function projectRealpath(platform: string): (path: string) => string {
+  return platform === "win32" ? realpathSync.native : realpathSync;
+}
+
+/** How `projectKey` reaches the filesystem and the platform (a seam for its tests). */
+export interface ProjectKeyDeps {
+  readonly platform: string;
+  readonly realpath: (path: string) => string;
+}
+
+function keyOf(real: string, baseOf: (path: string) => string): string {
   const hash = createHash("sha256").update(real).digest("hex").slice(0, 12);
-  const base = basename(real)
+  const base = baseOf(real)
     .replace(/[^A-Za-z0-9._-]/g, "_")
     .replace(/^\.+/, "");
   return `${base || "root"}-${hash}`;

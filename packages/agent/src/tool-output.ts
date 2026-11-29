@@ -25,6 +25,7 @@ import {
 } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { isRootPath, isStrictlyInside, isWithinDir } from "@tentacle/core";
 import { projectKey } from "./session-store.ts";
 
 /** What an `Agent` needs to spill a result. Resolves to the saved path, or `null`. */
@@ -182,16 +183,18 @@ function real(path: string): string {
 
 /**
  * Whether `inner` is `outer` or lies under it (both resolved through
- * symlinks). A cwd of `/` contains no root: it is not a project (a pod with
- * WORKDIR `/`), and "inside /" would lose every spill.
+ * symlinks). A cwd of `/` (or a Windows drive root) contains no root: it is not
+ * a project (a pod with WORKDIR `/`), and "inside /" would lose every spill.
+ * The comparison itself is the platform's (`@tentacle/core`): win32 folds case
+ * and separators, POSIX is the byte comparison it always was.
  */
 function lies(inner: string, outer: string): boolean {
   const i = real(inner);
   const o = real(outer);
-  if (o === "/") {
+  if (isRootPath(o, process.platform)) {
     return false;
   }
-  return i === o || i.startsWith(o.endsWith("/") ? o : `${o}/`);
+  return isWithinDir(i, o, process.platform);
 }
 
 /**
@@ -277,7 +280,7 @@ export function createToolOutputStore(
       write: (sessionId, tool, callId, contents) =>
         writeIn(cwd, projectKey(cwd), sessionId, tool, callId, contents),
     }),
-    owns: (absPath) => roots().some((r) => absPath.startsWith(`${r}/`)),
+    owns: (absPath) => roots().some((r) => isStrictlyInside(absPath, r, process.platform)),
     async removeSession(sessionId) {
       const name = sessionDirName(sessionId);
       try {

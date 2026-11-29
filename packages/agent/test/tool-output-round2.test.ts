@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectPosixMode } from "../../../scripts/test/support/posix-only.ts";
 import { createToolOutputStore, resolveToolOutputRoot } from "../src/tool-output.ts";
 
 const dirs: string[] = [];
@@ -69,7 +70,7 @@ describe("F1/F2: the store never overwrites", () => {
 
   test("a new file is 0600", async () => {
     const p = await createToolOutputStore(temp()).forProject(temp()).write("s", "t", "1", "x");
-    expect(statModeOf(p ?? "")).toBe(0o600);
+    expectPosixMode(statModeOf(p ?? ""), 0o600);
   });
 });
 

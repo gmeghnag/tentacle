@@ -3,6 +3,7 @@ import { chmodSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectPosixMode } from "../../../scripts/test/support/posix-only.ts";
 import { RefusalError, StaleBuildError, WorkloadNotFoundError } from "../src/engine-host.ts";
 import {
   failedLine,
@@ -29,7 +30,7 @@ describe("openDaemonLog (the pod daemon's stderr, per run)", () => {
     const path = join(dir, "a", "b", "daemon.log");
     const log = openDaemonLog(path);
     expect(log.path).toBe(path);
-    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expectPosixMode(statSync(path).mode, 0o600);
     expect(log.hasContent()).toBe(false);
   });
 
@@ -39,7 +40,7 @@ describe("openDaemonLog (the pod daemon's stderr, per run)", () => {
     writeFileSync(path, "old\n", { mode: 0o644 });
     chmodSync(path, 0o644);
     openDaemonLog(path);
-    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expectPosixMode(statSync(path).mode, 0o600);
     expect(readFileSync(path, "utf8")).toBe("old\n");
   });
 
@@ -107,11 +108,24 @@ describe("openDaemonLog (the pod daemon's stderr, per run)", () => {
 
 describe("tildePath", () => {
   test("writes the home directory as ~, only on a path boundary", () => {
-    expect(tildePath("/home/u/.config/t/daemon.log", "/home/u")).toBe("~/.config/t/daemon.log");
-    expect(tildePath("/home/u", "/home/u")).toBe("~");
-    expect(tildePath("/home/user2/x", "/home/u")).toBe("/home/user2/x");
-    expect(tildePath("/tmp/x", "/home/u")).toBe("/tmp/x");
-    expect(tildePath("/tmp/x", "")).toBe("/tmp/x");
+    expect(tildePath("/home/u/.config/t/daemon.log", "/home/u", "linux")).toBe(
+      "~/.config/t/daemon.log",
+    );
+    expect(tildePath("/home/u", "/home/u", "linux")).toBe("~");
+    expect(tildePath("/home/user2/x", "/home/u", "linux")).toBe("/home/user2/x");
+    expect(tildePath("/tmp/x", "/home/u", "linux")).toBe("/tmp/x");
+    expect(tildePath("/tmp/x", "", "linux")).toBe("/tmp/x");
+  });
+
+  test("win32: a profile path is shortened too (W2; the default home is still homedir())", () => {
+    // Mutation: compare with `${home}/` on win32 → nothing is ever shortened.
+    expect(tildePath("C:\\Users\\u\\proj\\log.txt", "C:\\Users\\u", "win32")).toBe(
+      "~\\proj\\log.txt",
+    );
+    expect(tildePath("c:\\users\\u", "C:\\Users\\u", "win32")).toBe("~");
+    expect(tildePath("C:\\Users\\u2\\log.txt", "C:\\Users\\u", "win32")).toBe(
+      "C:\\Users\\u2\\log.txt",
+    );
   });
 });
 
