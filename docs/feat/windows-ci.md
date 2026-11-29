@@ -401,6 +401,70 @@ win32 branch of the probes (`ffi-kernel32`, the named-pipe path of `net-pipe` /
 `bun-connect-pipe`, `rename-over-open` over a Windows open handle, `ESRCH` from a
 Windows pid). Owner's PC: Bun 1.4.3, clone, `bun scripts/windows-probe.ts`.
 
+### Fix round 1
+
+*— claude-code 2.1.332 (a Claude Code CLI session; the exact model variant is
+not exposed to the agent), 2026-11-29*
+
+Both findings were MEDIUM; no HIGH was raised. No `git checkout/restore` was
+used: every mutation ran against a `cp` backup in `.tentacle/tmp/windows-ci/`,
+restored and `diff -q`-verified.
+
+**1 (MEDIUM) — output streams as each probe settles.** `scripts/windows-probe.ts`:
+`ProbeReporter` (`:65`) is the new optional 4th parameter of `runProbes`
+(`:378`), called `start` before a probe runs and `result` the moment it settles
+(`:386`, `:390`). The `import.meta.main` block prints the header BEFORE the first
+probe (`:464`), each result line as it settles, and `start <id>` on stderr
+(`:466`) so a probe that never returns is named by the last progress line — the
+synchronous-hang half of the finding. stdout keeps exactly one line per probe
+plus the header, so the existing shape test still holds; progress goes to stderr
+and the CI log interleaves both.
+No explicit flush is needed: measured first with a scratch script
+(`.tentacle/tmp/windows-ci/flush-probe.ts`, spawned with piped stdout/stderr and
+`SIGKILL`ing itself), both `console.log` and `process.stderr.write` lines reach
+the reader (child exit 137, both lines present).
+
+RED on the pre-fix script (`git show HEAD:scripts/windows-probe.ts` copied to
+`.tentacle/tmp/windows-ci/buggy-probe.ts`, with the review's repro — a `SIGKILL`
+of itself injected into `probeSpawnDetached`):
+`{"code":137,"stdout":"","stderr":""}` → the new test fails on
+`toStartWith("tentacle windows probe")`: the header and all 10 settled results
+lost. GREEN: 19 pass / 0 fail in `scripts/test/windows-probe.test.ts`
+(new tests at `:218`, `:228`, `:241`).
+
+**2 (MEDIUM) — a disabled gate goes red.** `scripts/test/ci-workflow.test.ts`:
+`Job.if` is typed; a new "nothing can switch it off" test (`:113`) asserts no
+`if` on job `linux` nor on any of its steps; `windows?.if` (`:147`) and the
+install step's `if` (`:160`) are asserted undefined; steps 2–7 compare the `if`
+EXACTLY against `GATE_IF` (`:63`, `:169`) instead of two `toContain`s.
+
+**3 (no finding, and one of my own corrected)** — the changelog fragment is
+there: `changelog.d/windows-ci.fixed.md` exists in HEAD (Implementation file 5),
+with wording better than the plan's (it names `ENOENT … dist/tentacle` and the
+`--version`/build-marker checks). I first concluded it was missing from a
+*truncated* `ls changelog.d/ | head`, overwrote it, then restored HEAD's exact
+text: `git diff changelog.d/windows-ci.fixed.md` is empty, so this round changes
+that file not at all.
+
+**Mutation checks** (`.github/workflows/test.yml` and `scripts/windows-probe.ts`
+mutated against their backups, each run then restored):
+
+| Mutation (the pre-fix / disabled shape) | Result |
+| --- | --- |
+| results printed after `runProbes` returns | 1 fail (`SIGKILL` test) |
+| no `start <id>` progress line on stderr | 1 fail (its stderr assertion) |
+| `report.result` called only after the loop | 2 fail (interleave + crash) |
+| `if: false` on job `linux` | 1 fail (`Received: false`) |
+| `if: false` on the `Check` step | 1 fail (step named) |
+| `if: false` on job `windows` | 1 fail |
+| `if: false` on the `install` step | 1 fail |
+| `${{ false && !cancelled() && steps.install.outcome == 'success' }}` | 1 fail (exact equality) |
+
+**Gate:** run by the orchestrator after this round. Local, this round only: the
+three touched test files 39 pass / 0 fail; `biome check` on the three changed
+files clean; a scoped `tsc -p` over just those three files clean (the whole-repo
+typecheck/lint/test were deliberately not run, per the round's brief).
+
 ## Review
 
 *— claude-sonnet-5-5, 2026-11-29* (the spawn prompt asked for an Opus

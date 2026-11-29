@@ -24,6 +24,7 @@ interface Step {
 interface Job {
   readonly "runs-on"?: string;
   readonly "timeout-minutes"?: number;
+  readonly if?: string;
   readonly steps?: readonly Step[];
 }
 
@@ -57,6 +58,9 @@ const raw = readFileSync(WORKFLOW, "utf8");
 function runSteps(job: Job | undefined): readonly Step[] {
   return (job?.steps ?? []).filter((step) => step.run !== undefined);
 }
+
+/** The one gate condition a later Windows step may carry (`if` is exact, below). */
+const GATE_IF = "${{ !cancelled() && steps.install.outcome == 'success' }}";
 
 /** The Windows steps, in the order docs/feat/windows-ci.md fixes them. */
 const WINDOWS_STEPS: readonly { run: string; target?: string }[] = [
@@ -106,6 +110,13 @@ describe("the linux job runs the gate", () => {
     ]);
   });
 
+  test("nothing can switch it off: no `if` on the job, none on any of its steps", () => {
+    expect(workflow.jobs?.linux?.if).toBeUndefined();
+    const gated = (workflow.jobs?.linux?.steps ?? []).filter((step) => step.if !== undefined);
+    // `if: false` skips the gate silently, and the gate is the whole job.
+    expect(gated.map((step) => step.name ?? step.uses)).toEqual([]);
+  });
+
   test("`check` is still typecheck → lint → test (what CI believes green means)", () => {
     const pkg = JSON.parse(readFileSync(PACKAGE_JSON, "utf8")) as {
       scripts?: Record<string, string>;
@@ -133,6 +144,7 @@ describe("the windows job: one command per step, every failure reported", () => 
   test("windows-latest, with a bound", () => {
     expect(windows?.["runs-on"]).toBe("windows-latest");
     expect(windows?.["timeout-minutes"]).toBe(30);
+    expect(windows?.if).toBeUndefined();
   });
 
   test("its run steps, in order, are the seven of the plan", () => {
@@ -142,16 +154,19 @@ describe("the windows job: one command per step, every failure reported", () => 
     expect(steps.map((step) => ({ run: step.run, target: step.env?.TARGET }))).toEqual(expected);
   });
 
-  test("the install step is the one later steps gate on", () => {
+  test("the install step is the one later steps gate on, and is not gated itself", () => {
     expect(steps[0]?.id).toBe("install");
+    // A gated install would skip every later step with it.
+    expect(steps[0]?.if).toBeUndefined();
   });
 
   test("steps 2–7 run even after a failure, gated on the install having succeeded", () => {
     const later = steps.slice(1);
     expect(later.length).toBe(WINDOWS_STEPS.length - 1);
     for (const step of later) {
-      expect(step.if).toContain("!cancelled()");
-      expect(step.if).toContain("steps.install.outcome == 'success'");
+      // EXACT equality, never `toContain`: `${{ false && !cancelled() && … }}`
+      // contains both fragments and never runs the step.
+      expect({ name: step.name, if: step.if }).toEqual({ name: step.name, if: GATE_IF });
     }
   });
 });

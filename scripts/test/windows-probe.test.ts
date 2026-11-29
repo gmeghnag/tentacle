@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   PROBES,
@@ -209,6 +210,61 @@ describe("the script runs on a bare checkout", () => {
     }
     for (const probe of PROBES) {
       expect(lines.slice(1).filter((line) => line.includes(` ${probe.id} — `))).toHaveLength(1);
+    }
+  }, 120_000);
+});
+
+describe("results stream out: a crash takes nothing already settled", () => {
+  test("the reporter sees each result as it settles, before the next probe starts", async () => {
+    const seen: string[] = [];
+    await runProbes([fake("first", () => "ok"), fake("second", () => "ok")], "darwin", 1000, {
+      start: (probe) => seen.push(`start ${probe.id}`),
+      result: (result) => seen.push(`result ${result.id}`),
+    });
+    // Interleaved, never start-start-result-result: the line is out first.
+    expect(seen).toEqual(["start first", "result first", "start second", "result second"]);
+  });
+
+  test("a SKIP reports a result and no start (nothing ran, so nothing can hang)", async () => {
+    const seen: string[] = [];
+    const results = await runProbes([fake("win-only", () => "ok", ["win32"])], "darwin", 1000, {
+      start: (probe) => seen.push(`start ${probe.id}`),
+      result: (result) => seen.push(`result ${result.id}:${result.status}`),
+    });
+    expect(results.map((result) => result.status)).toEqual(["skip"]);
+    expect(seen).toEqual(["result win-only:skip"]);
+  });
+
+  // The review's repro (docs/feat/windows-ci.md, round 1): SIGKILL of itself
+  // inside a late probe used to lose every earlier line, because the header and
+  // the results printed only after `runProbes` returned.
+  test("the header and every settled line survive a probe that SIGKILLs the process", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tentacle-probe-crash-"));
+    try {
+      const source = readFileSync(SCRIPT, "utf8");
+      const anchor = "async function probeSpawnDetached(ctx: ProbeContext): Promise<string> {";
+      expect(source).toContain(anchor);
+      const path = join(dir, "windows-probe-crash.ts");
+      writeFileSync(
+        path,
+        source.replace(anchor, `${anchor}\n  process.kill(process.pid, "SIGKILL");`),
+      );
+      const proc = Bun.spawn([process.execPath, path], { stdout: "pipe", stderr: "pipe" });
+      const [stdout, stderr] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+      ]);
+      await proc.exited;
+      const lines = stdout.trimEnd().split("\n");
+      expect(lines[0]).toStartWith("tentacle windows probe");
+      // Every probe BEFORE the one that killed us is on the log already.
+      const settled = lines.slice(1).map((line) => line.split(" ")[1]);
+      expect(settled).toEqual(EXPECTED_IDS.slice(0, EXPECTED_IDS.indexOf("spawn-detached")));
+      // And stderr names the probe that never came back.
+      expect(stderr).toContain("start spawn-detached");
+      expect(stderr).not.toContain("start ffi-kernel32");
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
     }
   }, 120_000);
 });

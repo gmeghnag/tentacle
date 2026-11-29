@@ -55,6 +55,20 @@ export interface ProbeResult {
   readonly detail: string;
 }
 
+/**
+ * Progress, delivered as it happens (docs/feat/windows-ci.md, review round 1):
+ * a probe can kill the process outright (a native panic, `process.kill` of
+ * itself) or hang it synchronously (an ffi call), so whatever is already
+ * settled must be OUT before the next probe runs, and the last `start` names
+ * the probe that hung.
+ */
+export interface ProbeReporter {
+  /** Called right before a probe runs. */
+  start?(probe: Probe): void;
+  /** Called as each probe settles, in order (a SKIP included). */
+  result?(result: ProbeResult): void;
+}
+
 /** Default per-probe timeout: a hung probe must not hang the job. */
 export const DEFAULT_TIMEOUT_MS = 15_000;
 
@@ -354,20 +368,26 @@ async function runOne(probe: Probe, timeoutMs: number): Promise<ProbeResult> {
 /**
  * Run every applicable probe, one result each: a probe that throws or never
  * settles becomes ONE `fail` line, so a broken probe never crashes the script
- * and the next probe still runs.
+ * and the next probe still runs. `report` sees each result the moment it
+ * settles, so a later crash cannot take the earlier ones with it.
  */
 export async function runProbes(
   probes: readonly Probe[],
   platform: string,
   timeoutMs = DEFAULT_TIMEOUT_MS,
+  report: ProbeReporter = {},
 ): Promise<ProbeResult[]> {
   const results: ProbeResult[] = [];
   for (const probe of probes) {
+    let result: ProbeResult;
     if (probe.platforms !== undefined && !probe.platforms.includes(platform)) {
-      results.push({ id: probe.id, status: "skip", detail: `${probe.platforms.join("/")} only` });
-      continue;
+      result = { id: probe.id, status: "skip", detail: `${probe.platforms.join("/")} only` };
+    } else {
+      report.start?.(probe);
+      result = await runOne(probe, timeoutMs);
     }
-    results.push(await runOne(probe, timeoutMs));
+    results.push(result);
+    report.result?.(result);
   }
   return results;
 }
@@ -438,9 +458,14 @@ if (import.meta.main) {
   if (argv[0] === "--child") {
     process.exit(await runChild(argv.slice(1)));
   }
-  const results = await runProbes(PROBES, process.platform, DEFAULT_TIMEOUT_MS);
+  // The header and every settled line are printed as it happens, never at the
+  // end: a probe that panics or hangs loses nothing already reported, and the
+  // last `start` line on stderr names the probe that never came back.
   console.log(headerLine());
-  for (const result of results) console.log(formatResult(result));
+  const results = await runProbes(PROBES, process.platform, DEFAULT_TIMEOUT_MS, {
+    start: (probe) => process.stderr.write(`start ${probe.id}\n`),
+    result: (result) => console.log(formatResult(result)),
+  });
   // An explicit exit: a probe that leaked a handle must not keep us alive.
   process.exit(exitCodeFor(results));
 }
