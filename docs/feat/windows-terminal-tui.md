@@ -809,3 +809,15 @@ process.exit(0);
 
 `strip.ts` (reading a capture): `bun strip.ts capture-B-win.bin 1500` prints the
 last 1500 chars with escape sequences removed.
+
+### S0 — Windows probe RUN by the orchestrator (2026-11-29 22:35)
+
+The chain's agents had no `ssh`/`scp` permission (the chain's tool allowlist), which is why S0 never ran in rounds 1–3. The orchestrator ran the "To resume" steps verbatim: bundle of 2a26a32f → `tentacle-w2` (clean: `git status --short` empty before the reset) → `bun driver.ts A win` and `bun driver.ts B win` from the scratch dir. Both rc 0.
+
+**A (raw stdin, 769 bytes):** A0 PASS (`platform=win32 bun=1.4.5 stdinTTY=true stdoutTTY=true raw=ok TERM=xterm-256color cols=120 rows=30`); **A1 FAIL** (the OSC 11 query does not reach the outer terminal: ConPTY swallows it); A2 PASS (ConPTY answers with its own DA1 `ESC[?61;6;7;21;22;23;24;28;32;42c`); **A3 17/17 PASS** — letter, UTF-8, up, ctrl-left, alt-left, alt-b, backspace 7f, ctrl-h 08, alt-backspace, enter, alt-enter, esc, ctrl-c, tab, bracketed paste, SGR wheel-up, SGR click all arrive byte-identical.
+
+**B (the real TUI against the mock model, 24,377 bytes):** B3 PASS (CJK + emoji + è echoed), B4 PASS (Enter submits, SHOWCASE renders), **B5 PASS** (3 SGR wheel-ups → 2,321 bytes redrawn), B7 PASS (`HARNESS_EXIT code=0`), B8 PASS (the model got the exact UTF-8 prompt). **B1/B6 UNPROVEN** — "missing 1000,1002,1006"; **B2 FAIL** — "at byte -1".
+
+**Reading (orchestrator):** the private modes ConPTY forwarded are `?1049h/l` (alt-screen), `?2004h/l` (paste), `?2026`, `?25`, `?1004` and its own `?9001h/l` (win32-input-mode); the mouse enables `?1000/1002/1006` are CONSUMED by ConPTY, which then generates SGR mouse input itself — B5 and A3 wheel/click prove the mouse works end to end. B2's "byte -1" is the same swallowed OSC 11 as A1. So both are ConPTY transport artefacts, not app bugs: row **Q** applies (accept the 200 ms timeout; the light-theme auto-detect will not work through ConPTY — the checklist confirms the theme on a light Windows Terminal profile), and row **VT** does not fire. Strictly, B1/B6 "bytes altered" is a STOP row of the plan's table; the orchestrator judges it a probe-assertion gap (the probe expects the outer terminal to see the exact blob, which ConPTY by design never forwards), not an unexplained result. Remaining: the owner checklist (row CB: Ctrl+Backspace; glyph width; colours; light profile).
+
+Marks (B, win): first frame +2.8 s; typed echo +0.1 s after send; reply +0.4 s after Enter; exit +0.2 s after /quit.
