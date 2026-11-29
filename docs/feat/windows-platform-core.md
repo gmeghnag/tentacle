@@ -531,4 +531,49 @@ file is marked or moved (the W3 baseline stays visible).
 
 ## Review
 
-*(empty until review)*
+*— claude-opus-5-5, 2026-11-29* (fresh context; same family as the planner, different from the executor)
+
+**Verdict: REQUEST-CHANGES** (two MEDIUM, no HIGH; POSIX behaviour holds).
+
+**Findings**
+1. **MEDIUM — the D7 pin counts marker *expressions*, not skipped tests; it can grow quietly.**
+   `scripts/test/posix-only.test.ts:43` matches `posixOnly("bin")` text, but
+   `install.test.ts:92,162`, `pod-install-dir.test.ts:159` and
+   `kept-cmd.test.ts:897` bind it to an alias (`onSh`/`onSleep`) used 15 + 6 + 6
+   times. A new `onSh("…")` test is skipped on Windows with the pin green (pins
+   say 8; the PC run shows 31 skips). `expectPosixMode` (5 sites:
+   `tool-output.test.ts:212`, `tool-output-round2.test.ts:73`,
+   `pod-stderr-log.test.ts:33,43`) is not counted at all. The scanner regex
+   (`:51`) also misses `test.if(process.platform !== "win32")` and an
+   `IS_WIN`-style flag. Contradicts D7 ("the count cannot be bypassed") and
+   the marking rule: `install.test.ts` skips 15 tests vs "3 (+ others unseen)"
+   baseline fails. Fix: forbid aliasing (call `posixOnly(r)(…)` inline, or count
+   the alias's call sites), pin `expectPosixMode`, widen the scanner.
+2. **MEDIUM — `projectKey` on win32 uses the JS `realpathSync`, not `.native` (D3/Design).**
+   `packages/agent/src/session-store.ts:159` (`deps.realpath ?? realpathSync`)
+   applies to both branches. D3 chose `.native` to expand 8.3 short names (U1),
+   so a cwd reached as `C:\PROGRA~1\x` and `C:\Program Files\x` could give two
+   stores. This change from the plan is not listed under *Drift*, and U1's
+   `bun -e` check is not recorded in Execution. Fix: default to
+   `realpathSync.native` on win32 and record U1, or record the drift with
+   U1's evidence that Bun's `realpathSync` already expands it.
+
+**Gate (macOS):** the 13 touched test files run together: 278 pass / 0 fail. `bun run lint` is clean
+(2871 files). `bun run typecheck` is clean. The full `bun run check` was not re-run (scope given: touched files).
+
+**Mutations** (temporary, reverted; `git status` is clean afterwards): `foldRaw` without
+`toLowerCase` → 9 fails across platform-paths + session-store; native-win32
+`launch` branch disabled → 3 os-open fails; win32 clipboard back to `clip`+UTF-8
+→ 2 fails. All three tests are non-vacuous.
+
+**Attacks tried:** (a) POSIX drift. `tildeForm`/`isWithinDir`/`lies`/`owns` POSIX
+arms are the old expressions; `projectKey` POSIX is the same code with an injectable `realpath`.
+Holds. (b) `expandHomeTilde` concat vs `join`: the call sites at
+`load.ts:558-564,915` resolve the result, and `writableDirs` (`:970`) is resolved in
+`writableRootsOf` (`exec/src/host-execution.ts:288`), so no observable value moves.
+The Execution claim "all call sites normalize" is loose (`:970`/`:596` don't), but nothing breaks. (c) `owns` is only a
+hint (`cli/src/wiring.ts:959`), not a gate. No security reach. (d) explorer.exe argv:
+http(s)-normalized URLs and generated temp paths, so no leading `/switch`. No `cmd /c`. Holds.
+(e) D2 `workspace-mount` stays deferred and fails closed. Holds.
+
+**Executor behaviour:** thorough, with a PC run and recorded mutations, and honest drift notes except finding 2.
