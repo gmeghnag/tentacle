@@ -13,29 +13,39 @@
  * turn (decision 8: "never a silent loss"), and the app's own dismissal logic
  * removes a banner whose ask was resolved meanwhile.
  */
-import type { PushMessage } from "@tentacle/protocol";
+import { isRecordOfComputer } from "./computer-store.ts";
 
 /** The screen the app is on, as far as a banner decision goes. */
 export interface CurrentScreen {
   readonly kind: "other" | "session";
+  /** The RECORD id the screen's session is open on. */
   readonly computerId?: string;
   readonly sessionId?: string;
 }
 
+/** What a notification is about: the COMPUTER id and the session. */
+export interface NotificationTarget {
+  readonly computerId: string;
+  readonly sessionId: string;
+}
+
 /**
- * Whether to present the banner. `message`: the plaintext this app opened, or
- * undefined when it could not open (then: always show — the NSE's content is the
+ * Whether to present the banner. `target`: what the notification is about, or
+ * undefined when that is unknown (then: always show — the NSE's content is the
  * only thing there is, and a verified envelope is what makes an answer possible).
  */
-export function shouldPresent(message: PushMessage | undefined, screen: CurrentScreen): boolean {
-  if (!message) {
-    return true;
-  }
-  if (screen.kind !== "session") {
+export function shouldPresent(
+  target: NotificationTarget | undefined,
+  screen: CurrentScreen,
+): boolean {
+  if (!target || screen.kind !== "session" || screen.computerId === undefined) {
     return true;
   }
   // Foreground on that very session: the sheet/turn UI is what the person reads.
-  return !(screen.computerId === message.computer && screen.sessionId === message.sessionId);
+  return !(
+    isRecordOfComputer(screen.computerId, target.computerId) &&
+    screen.sessionId === target.sessionId
+  );
 }
 
 /**
@@ -55,8 +65,5 @@ export function presentFromHints(userInfo: unknown, screen: CurrentScreen): bool
   }
   const computerId = typeof tn.computerId === "string" ? tn.computerId : "";
   const sessionId = typeof tn.sessionId === "string" ? tn.sessionId : "";
-  return shouldPresent(
-    { v: 1, id: "", at: 0, kind: "ask", computer: computerId, cwd: "", sessionId, title: "" },
-    screen,
-  );
+  return shouldPresent({ computerId, sessionId }, screen);
 }

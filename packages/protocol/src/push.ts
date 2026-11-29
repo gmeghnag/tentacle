@@ -68,7 +68,11 @@ export const PUSH_KID_LENGTH = 12;
 /** `enc`: a 32-byte X25519 public key, base64url, unpadded. */
 export const PUSH_ENC_TEXT_LENGTH = 43;
 
-/** A computer's display name on a push (the same bound as pairing's). */
+/**
+ * A computer's display name on a push (the same bound as pairing's). Display
+ * only: the phone routes by the pinned key that authenticated the envelope,
+ * never by this field.
+ */
 export const PUSH_COMPUTER_MAX = 64;
 /** The project directory: the app's project key (as in discovery, `daemon.ts`). */
 export const PUSH_CWD_MAX = 4096;

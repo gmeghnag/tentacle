@@ -30,7 +30,6 @@ import type { PushMessage } from "@tentacle/protocol";
 import { PushEnvelopeSchema, PushMessageSchema, decodeBase64Url } from "@tentacle/protocol";
 import { PUSH_CWD_MAX, PUSH_TOOL_MAX, clipPushText } from "@tentacle/protocol";
 import { type SealedPush, openPush } from "@tentacle/transport/push";
-import { isRecordOfComputer } from "./computer-store.ts";
 import type { SessionRoute } from "./routes.ts";
 
 /** The team's wallet of ids the app has already answered, kept by the app (Design 3 step 3). */
@@ -78,7 +77,6 @@ export type UnopenedReason =
   | "no-keys"
   | "not-opened"
   | "unknown-plaintext"
-  | "wrong-computer"
   | "unknown-project";
 
 /** What opening a notification came to. */
@@ -188,8 +186,8 @@ export function withRecordProjects(
  * why (ids and kinds only, for the app log): `no-envelope` (no readable `tp`),
  * `no-keys` (this phone holds no pinned computer or no push key), `not-opened`
  * (a wrong key id, a sender that is not pinned, a flipped byte — the AEAD
- * refuses), `unknown-plaintext` (not a `PushMessage` this build knows),
- * `wrong-computer` or `unknown-project` (no ONE record for the plaintext's `cwd`).
+ * refuses), `unknown-plaintext` (not a `PushMessage` this build knows) or
+ * `unknown-project` (no ONE record for the plaintext's `cwd`).
  */
 export function openNotificationResult(
   userInfo: unknown,
@@ -244,17 +242,10 @@ export function openNotificationResult(
         // it opened: a newer/unknown plaintext. Never half-read (F11).
         return failed("unknown-plaintext");
       }
-      if (!isRecordOfComputer(computer.id, message.data.computer)) {
-        // The envelope authenticated as this computer but CLAIMS another: a
-        // pinned key is the identity, so this is a broken/hostile sender.
-        return failed("wrong-computer");
-      }
+      // The pinned key that authenticated the envelope IS the computer: the
+      // plaintext's `computer` is a display name and never routes.
       const record = recordForProject(
-        computers.filter(
-          (other) =>
-            other.computerKey === computer.computerKey &&
-            isRecordOfComputer(other.id, message.data.computer),
-        ),
+        computers.filter((other) => other.computerKey === computer.computerKey),
         message.data.cwd,
       );
       return record

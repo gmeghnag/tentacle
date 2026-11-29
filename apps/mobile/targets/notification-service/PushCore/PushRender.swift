@@ -160,12 +160,15 @@ public func categoryFor(ask: PushAsk) -> String {
     return ask.replyMaxChars != nil ? NotificationCategoryId.askReply : NotificationCategoryId.ask
 }
 
-/// The peer a push came from, as far as display goes.
+/// The peer a push came from: the phone's own name and id for the key that opened it.
 public struct RenderPeer: Equatable {
     public let computerName: String
+    /// The COMPUTER id (never a project record's), for the routing hints.
+    public let computerId: String
 
-    public init(computerName: String) {
+    public init(computerName: String, computerId: String) {
         self.computerName = computerName
+        self.computerId = computerId
     }
 }
 
@@ -185,7 +188,7 @@ public func renderMessage(_ message: PushMessage, peer: RenderPeer) -> Rendered 
     func hints(_ requestId: String? = nil) -> NotificationHints {
         NotificationHints(
             kind: message.kind.rawValue,
-            computerId: message.computer,
+            computerId: peer.computerId,
             sessionId: message.sessionId,
             requestId: requestId
         )

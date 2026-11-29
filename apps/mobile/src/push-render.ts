@@ -129,9 +129,11 @@ export function categoryFor(ask: PushAsk): NotificationCategory {
   return ask.reply !== undefined ? CATEGORY_ASK_REPLY : CATEGORY_ASK;
 }
 
-/** The peer a push came from, as far as display goes (the name the person gave). */
+/** The peer a push came from: the phone's own name and id for the key that opened it. */
 export interface RenderPeer {
   readonly computerName: string;
+  /** The COMPUTER id (never a project record's), for the routing hints. */
+  readonly computerId: string;
 }
 
 /**
@@ -151,7 +153,7 @@ export function render(msg: PushMessage, peer: RenderPeer, now: number): Rendere
   const hints = (extra: { requestId?: string } = {}): NotificationHints => ({
     v: 1,
     kind: msg.kind,
-    computerId: msg.computer,
+    computerId: peer.computerId,
     sessionId: msg.sessionId,
     ...(extra.requestId !== undefined ? { requestId: extra.requestId } : {}),
   });

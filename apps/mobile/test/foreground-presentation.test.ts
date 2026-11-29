@@ -3,21 +3,9 @@
  * arrives in the foreground shows a banner (`foreground-presentation.ts`).
  */
 import { describe, expect, test } from "bun:test";
-import type { PushMessage } from "@tentacle/protocol";
 import { presentFromHints, shouldPresent } from "../src/foreground-presentation.ts";
 
-const message = (over: Partial<PushMessage> = {}): PushMessage =>
-  ({
-    v: 1,
-    id: "0123456789abcdef0123456789abcdef",
-    at: 1,
-    kind: "ask",
-    computer: "c1",
-    cwd: "/home/me/repo",
-    sessionId: "s1",
-    title: "t",
-    ...over,
-  }) as PushMessage;
+const message = () => ({ computerId: "c1", sessionId: "s1" });
 
 describe("shouldPresent (the foreground handler)", () => {
   test("foreground on that very session: no banner (the sheet already asks)", () => {
@@ -36,6 +24,20 @@ describe("shouldPresent (the foreground handler)", () => {
       true,
     );
     expect(shouldPresent(message(), { kind: "other" })).toBe(true);
+  });
+
+  test("a PROJECT record's screen matches its computer's id", () => {
+    // docs/fix/push-computer-claim.md: the screen holds the RECORD id, the hint
+    // the computer id. Mutation: compare the two whole → red.
+    const screen = {
+      kind: "session" as const,
+      computerId: "c1.0123456789abcdef",
+      sessionId: "s1",
+    };
+    expect(presentFromHints({ tn: { computerId: "c1", sessionId: "s1" } }, screen)).toBe(false);
+    expect(presentFromHints({ tn: { computerId: "c1", sessionId: "s2" } }, screen)).toBe(true);
+    expect(presentFromHints({ tn: { computerId: "c", sessionId: "s1" } }, screen)).toBe(true);
+    expect(presentFromHints({ tn: { sessionId: "s1" } }, screen)).toBe(true);
   });
 
   test("an unverifiable notification is always shown (never a silent drop)", () => {
