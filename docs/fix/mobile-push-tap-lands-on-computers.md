@@ -501,3 +501,18 @@ expected: its two peers carry no `cwd`.
 clean. `bun run test`: 21980 pass, 5 skip, 1 fail, in
 `packages/mcp/test/connect.test.ts` (outside this diff; 8/8 pass alone).
 All mutations were reverted. Device behaviour is not verified.
+
+### Round 3
+
+*— claude-sonnet-5-5, 2026-11-29* (same model as the executor)
+
+**PASS.** Round 2's finding is fixed. `git diff HEAD~1` changes one test file
+and this doc, with no production code. The two new tests run the real store,
+directory write and read, and `withRecordProjects`, over an in-memory Keychain.
+**Mutations** (`notification-records.test.ts`, each reverted): bare peer 2 fail;
+join by position 1; broken entry not tolerated 2; broken peers dropped 1; first
+record's folder for every peer 2.
+**Checks:** the `notification*`, push-directory and foreground tests: 128 pass,
+0 fail; `bun run typecheck` and `bun run lint` clean. The full suite was not
+re-run this round (round 2's run is above). Device behaviour is not verified
+(build 2).
