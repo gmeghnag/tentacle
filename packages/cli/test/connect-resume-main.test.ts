@@ -109,18 +109,20 @@ describe("connect --resume <prefix> over the wire (docs/feat/session-short-id.md
     for (let n = 7; n <= full.length && other.startsWith(ref); n++) ref = full.slice(0, n);
     expect(other.startsWith(ref)).toBe(false);
     const lines: string[] = [];
-    let attached: string | null = null;
+    // A holder, not a `let`: TS narrows `let x: string | null = null` to `null`
+    // (the only assignment is in a closure), so `expect(x)` would accept only `null`.
+    const seen: { id: string | null } = { id: null };
     await connectTui(
       { url: daemon.url, resume: { id: ref, resume: false, latest: false } },
       (line) => lines.push(line),
       {
         dial: () => webSocketChannelFactory(daemon.url, {}),
         startTui: async (_agent, options) => {
-          attached = options.createSession?.().sessionId ?? null;
+          seen.id = options.createSession?.().sessionId ?? null;
         },
       },
     );
-    expect(attached).toBe(full);
+    expect(seen.id).toBe(full);
     expect(lines[0]).toContain(`[resume] ${full.slice(0, 6)} — `);
   });
 });

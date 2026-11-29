@@ -39,6 +39,24 @@ const strip = (s: string | undefined) =>
   (s ?? "").replace(/\x1b\[[0-9;]*m/g, "");
 const ENTER = "\r";
 
+/**
+ * The daemon's sessions for a `/sessions` swap: `B` alone, one page — so `all`
+ * (what a `/sessions <ref>` matches over) says exactly what `list` does.
+ */
+const pageB = () => ({
+  sessions: [
+    {
+      id: "B",
+      title: "title B",
+      updatedAt: Date.now(),
+      running: false,
+      attached: 0,
+      archived: false,
+    },
+  ],
+  more: false,
+});
+
 /** Wait (bounded) until `cond` holds: beats a fixed sleep for a settle. */
 async function until(cond: () => boolean, ms = 1500): Promise<void> {
   const start = Date.now();
@@ -287,20 +305,8 @@ describe("S9b: onActivity executes the pure decision, on the live latches (H3)",
       return Promise.resolve();
     };
     const dir: SessionDirectory = {
-      list: () =>
-        Promise.resolve({
-          sessions: [
-            {
-              id: "B",
-              title: "title B",
-              updatedAt: Date.now(),
-              running: false,
-              attached: 0,
-              archived: false,
-            },
-          ],
-          more: false,
-        }),
+      list: () => Promise.resolve(pageB()),
+      all: () => Promise.resolve(pageB()),
       open: () => second.ctrl,
       remove: () => Promise.resolve(),
     };
@@ -383,20 +389,8 @@ describe("S9b: swapSession and switchTo are the ONE way the view moves", () => {
     const second = fake();
     first.ctrl.detach = () => Promise.resolve();
     const dir: SessionDirectory = {
-      list: () =>
-        Promise.resolve({
-          sessions: [
-            {
-              id: "B",
-              title: "title B",
-              updatedAt: Date.now(),
-              running: false,
-              attached: 0,
-              archived: false,
-            },
-          ],
-          more: false,
-        }),
+      list: () => Promise.resolve(pageB()),
+      all: () => Promise.resolve(pageB()),
       open: () => second.ctrl,
       remove: () => Promise.resolve(),
     };
@@ -443,20 +437,8 @@ describe("S9b: swapSession and switchTo are the ONE way the view moves", () => {
       return Promise.resolve();
     };
     const dir: SessionDirectory = {
-      list: () =>
-        Promise.resolve({
-          sessions: [
-            {
-              id: "B",
-              title: "title B",
-              updatedAt: Date.now(),
-              running: false,
-              attached: 0,
-              archived: false,
-            },
-          ],
-          more: false,
-        }),
+      list: () => Promise.resolve(pageB()),
+      all: () => Promise.resolve(pageB()),
       open: (id, reopen) => {
         journal.push(`dir.open:${id}:${reopen}`);
         return second.ctrl;

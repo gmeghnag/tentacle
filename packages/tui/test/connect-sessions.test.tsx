@@ -686,6 +686,7 @@ describe("/sessions current is always the live session (Review R3-1)", () => {
         }
         return { sessions: [entry("A"), entry("B")], more: false };
       },
+      all: () => Promise.resolve({ sessions: [entry("A"), entry("B")], more: false }),
       open: () => {
         throw new Error("unused");
       },
@@ -717,6 +718,8 @@ describe("/sessions current is always the live session (Review R3-1)", () => {
     let rows = [entry("A"), entry("B"), entry("C")];
     const dir: SessionDirectory = {
       list: () => Promise.resolve({ sessions: rows, more: false }),
+      // One page: `all` (what a `/sessions <ref>` matches over) is `list` here.
+      all: () => Promise.resolve({ sessions: rows, more: false }),
       open: () => {
         throw new Error("unused");
       },
