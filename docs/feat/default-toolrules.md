@@ -314,3 +314,20 @@ prompt text (`rg "capable, precise software engineering agent"` finds only
 `defaults.ts` and the new test), so no other suite is expected to move.
 
 ## Review
+
+*— claude-opus-5-5, 2026-11-30* (fresh context; a different family from the DeepSeek executor)
+
+**Verdict: APPROVE.** No HIGH or MEDIUM findings.
+
+- **Gate:** `bun run typecheck` clean; `bun run lint` clean (2885 files); `bun run test`
+  22240 pass / 5 skip (opt-in) / 0 fail; touched tests (`packages/config` + T3) 540 pass.
+- **Premises:** `readPromptFile` is the only reader of the prompt file (start-up `load.ts:845`,
+  reset `load.ts:489`): TRUE. `required` = `systemPromptFile !== undefined`, computed after the
+  profile is folded in (`load.ts:818-844`), so a profile's file is also never reinterpreted: TRUE.
+  The `FORMER` literal equals main's constant (the diff removes no line from it): TRUE.
+- **Mutations (each reverted, `git status` clean afterwards):** dropping `!required` fails R6;
+  a `startsWith` prefix match fails R5; a broken former literal fails R3 and R4. The tests are not vacuous.
+- **Attacks that found nothing:** a profile-level `systemPromptFile`; a CRLF or edited file
+  (kept, as intended); `TENTACLE_SYSTEM_PROMPT` still wins (`load.ts:491`, `resolve.ts:681`); the
+  scaffold still writes the new text; no §7 invariant touched (no wire, persistence or trust path).
+- **Executor:** followed the plan exactly, with literals in the tests as required. No drift.
