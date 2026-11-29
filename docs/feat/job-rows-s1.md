@@ -340,3 +340,32 @@ test red (1 fail). All reverted; prod diff identical to before.
 orchestrator's gate (per the run's budget rule).
 
 ## Review
+
+*— claude-opus-5-5, 2026-11-29*
+
+**Verdict: APPROVE.** No HIGH/MEDIUM findings. Scope: `git diff main...HEAD` only.
+
+- **Gate (what I ran):** the 8 touched test files (client jobs + exit-notice-gate, daemon
+  jobs-feed + subagent-background, exec background, protocol job-rows + json-schema,
+  tools builtins) → 121 pass / 0 fail; `bun run lint` clean (2853 files); `bun run
+  typecheck` clean (all 4 projects). I did not run the full `bun run check`: that is left
+  to the merge gate.
+- **Mutations (all red, then reverted; `git status` clean afterwards):** drop
+  `jobMetaWire` on the shell exit → jobs-feed 1 fail; drop `meta` in `shell` start →
+  builtins 2 fail; drop `gateExitMeta` in `RemoteClient` → exit-notice-gate 1 fail; drop the
+  sub-agent exit `callId` → subagent-background 1 fail; drop `meta` in `new Job` → exec
+  background 1 fail.
+- **Attacks tried:** (1) other `JobController` implementations that drop `meta`: the only
+  production one is `BackgroundJobs`, and `hop-runtime.ts:156` forwards `...args`, so
+  nothing is dropped. (2) Protocol bump (D4): `background_exit` and `jobs` are `display`
+  (`updates.ts:593,624`), and the new fields are optional on strip schemas, so no note is
+  needed. (3) §7 "a pod is not trusted": both labels are cut daemon-side (`jobMetaWire`)
+  AND gated client-side (`boundRow`, `gateExitMeta`), and they feed no permission or
+  allowlist. (4) A label that is empty, or empty after sanitising, is absent in all
+  three carriers (row, snapshot, exit), and tests pin it. (5) `sameJobs` compares both
+  new fields, so a changed label is not deduplicated away. (6) The phone path:
+  `RemoteSession.onJobs` is asserted. All six held.
+- **Executor:** followed the plan without drift. Its tests pin the exact properties in
+  the plan.
+- **Model note:** the reviewer (Opus) is a different model family from the executor
+  (DeepSeek), and ran in a fresh context.
