@@ -318,6 +318,50 @@ back).
   them). Needs a real Linux browser: install → load the extension →
   `tentacle browser status` → `connected`.
 
+### Fix round 1
+
+*— claude-code executor agent (claude-code 2.1.332, no model id exposed by the
+CLI, so this records the executor that actually ran), 2026-11-29*
+
+Finding 1 (HIGH) only; no MEDIUM was raised.
+
+**Fixed** — `packages/cli/src/browser-install.ts:83-85`: `linuxConfigHome` now
+reads `const vars = env.env ?? process.env;`. The Design's «Seams» bullet and
+Preconditions (`:38`) always said the `env` seam defaults to `process.env`;
+as built it read `env.env?.…` only, so the three production call sites
+(`main.ts:1082-1085`, `serve.ts:636`, `worker.ts:353`), which pass no `env`,
+ignored `CHROME_CONFIG_HOME`/`XDG_CONFIG_HOME` — decision 4 and the changelog
+bullet were false. An injected `{}` still means «no variables», so every
+existing test is unaffected. Comment on the function records the default.
+
+**Red before green** — `packages/cli/test/browser-install.test.ts:355-405`, two
+tests in the production shape (no `env` field; `process.env` set/restored in a
+`finally`, the computed-`delete` pattern of `:230`):
+
+```
+$ bun test packages/cli/test/browser-install.test.ts -t 'no injected env'
+BrowserInstallError: no Google Chrome or Chromium found (looked for <tmp>/home/.config/google-chrome, …)
+(fail) … no injected env → the CONFIG HOME comes from process.env, install and status agree
+Expected: true   Received: false     (the XDG manifest; the leftover ~/.config one was written instead)
+(fail) … no injected env: a leftover ~/.config/google-chrome never beats $XDG_CONFIG_HOME
+ 2 fail
+```
+
+The first fails on the install throw, the second on the assertion of the exact
+property (the false success: manifest written to the legacy dir, XDG untouched).
+After the fix: 25 pass / 0 fail; with `browser-status.test.ts`, 33 pass / 0 fail.
+
+**Mutations (§9)** — file restored, `shasum` identical:
+`env.env ?? process.env` → `env.env ?? {}` ⇒ the 2 new tests fail; precedence
+swapped (`XDG_CONFIG_HOME` before `CHROME_CONFIG_HOME`) ⇒ the existing
+«CHROME_CONFIG_HOME wins» test fails.
+
+**Gate:** `bunx biome check` on the two changed files clean; the two test files
+33 pass. Full `bun run check` is run by the orchestrator's script after this
+branch (not run here, per the owner's token budget).
+
+**Drift:** none — the fix is the Design as approved, not a new decision.
+
 ## Review
 
 *— claude-sonnet-5-5, 2026-11-29* (fresh context; same model as the planner, so

@@ -346,6 +346,53 @@ describe("tentacle browser install on Linux (docs/fix/browser-install-linux.md)"
     expect(existsSync(join(root, "rel"))).toBe(false);
   });
 
+  // The production call sites pass no `env` at all (main.ts, serve.ts,
+  // worker.ts), so the seam's DEFAULT is the contract: `process.env` — an
+  // injected `{}` in every other test cannot stand in for it (Review round 1).
+  const prodShape = () => {
+    const { configDir, home, self, managedPolicyPath } = env;
+    return { configDir, home, self, managedPolicyPath, platform: "linux" as const };
+  };
+  function withProcessVars<T>(vars: Record<string, string | undefined>, run: () => T): T {
+    const keys = ["XDG_CONFIG_HOME", "CHROME_CONFIG_HOME"];
+    const saved = keys.map((k) => process.env[k]);
+    for (const k of keys) {
+      const v = vars[k];
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    try {
+      return run();
+    } finally {
+      for (const [i, k] of keys.entries()) {
+        const v = saved[i];
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  }
+
+  test("no injected env → the CONFIG HOME comes from process.env, install and status agree", async () => {
+    const xdg = join(root, "xdg-proc");
+    makeBrowserDirs(xdg, ["google-chrome"]);
+    const prod = prodShape();
+    withProcessVars({ XDG_CONFIG_HOME: xdg }, () => installBrowser(prod));
+    expect(existsSync(manifestOf(xdg, "google-chrome"))).toBe(true);
+    expect(existsSync(join(env.home, ".config"))).toBe(false);
+    const status = await withProcessVars({ XDG_CONFIG_HOME: xdg }, () => statusBrowser(prod));
+    expect(status[0]).toBe("native host: installed");
+  });
+
+  test("no injected env: a leftover ~/.config/google-chrome never beats $XDG_CONFIG_HOME", () => {
+    const xdg = join(root, "xdg-proc2");
+    makeBrowserDirs(xdg, ["google-chrome"]);
+    const legacy = join(env.home, ".config");
+    makeBrowserDirs(legacy, ["google-chrome"]);
+    withProcessVars({ XDG_CONFIG_HOME: xdg }, () => installBrowser(prodShape()));
+    expect(existsSync(manifestOf(xdg, "google-chrome"))).toBe(true);
+    expect(existsSync(manifestOf(legacy, "google-chrome"))).toBe(false);
+  });
+
   test("status: installed with both; stale when one is lost; stale when a browser appears later", async () => {
     const cfg = join(env.home, ".config");
     makeBrowserDirs(cfg, LINUX_BROWSERS);

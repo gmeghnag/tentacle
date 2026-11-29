@@ -76,9 +76,13 @@ export function manifestPath(home: string): string {
  * Linux's config home: `$CHROME_CONFIG_HOME`, else `$XDG_CONFIG_HOME` — both
  * replace `~/.config` wholesale, so a relative or empty value is not one and is
  * ignored (`~/.config` then). Chromium: docs/user_data_dir.md, «Linux».
+ *
+ * The default IS `process.env`: production callers pass no `env` (main.ts,
+ * serve.ts, worker.ts), so reading only `env.env` would ignore both variables.
  */
 function linuxConfigHome(env: Pick<BrowserInstallEnv, "home" | "env">): string {
-  for (const v of [env.env?.CHROME_CONFIG_HOME, env.env?.XDG_CONFIG_HOME]) {
+  const vars = env.env ?? process.env;
+  for (const v of [vars.CHROME_CONFIG_HOME, vars.XDG_CONFIG_HOME]) {
     if (v !== undefined && v !== "" && isAbsolute(v)) return v;
   }
   return join(env.home, ".config");
