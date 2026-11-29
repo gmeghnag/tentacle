@@ -106,7 +106,9 @@ export async function copyToClipboard(
   const errors: string[] = [];
   for (const { argv, encoding } of writeCandidates(deps.platform, isWsl(deps))) {
     try {
-      const code = await deps.write(argv, Buffer.from(text, encoding));
+      // Copied into a plain `Uint8Array`: bun-types' `Buffer` is not assignable
+      // to lib's `Uint8Array<ArrayBufferLike>` (its `slice()` narrows `buffer`).
+      const code = await deps.write(argv, new Uint8Array(Buffer.from(text, encoding)));
       if (code === 0) {
         return;
       }

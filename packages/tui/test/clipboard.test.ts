@@ -70,6 +70,16 @@ function fake(platform: string, wsl: boolean, behaviour: Behaviour = {}): Fake {
 
 const TEXT = "è €\n漢 😀";
 
+/** UTF-16LE bytes, BOM-less: exactly what `clip.exe` must receive (D6). */
+const utf16le = (text: string): Uint8Array => new Uint8Array(Buffer.from(text, "utf16le"));
+
+/**
+ * Byte-for-byte equality. `Buffer#equals` takes lib's `Uint8Array`, which a
+ * `Buffer` (bun-types) is not assignable to — a typing gap, not a runtime one.
+ */
+const sameBytes = (a: Uint8Array, b: Uint8Array): boolean =>
+  a.length === b.length && a.every((byte, i) => byte === b[i]);
+
 describe("WSL2 copy (D6–D8)", () => {
   test("clip.exe first, the text as UTF-16LE with NO BOM", async () => {
     const f = fake("linux", true);
@@ -78,7 +88,7 @@ describe("WSL2 copy (D6–D8)", () => {
     expect(f.writes[0]?.argv).toEqual(["clip.exe"]);
     const bytes = f.writes[0]?.bytes ?? new Uint8Array();
     expect(bytes.length).toBe(TEXT.length * 2);
-    expect(Buffer.from(bytes).equals(Buffer.from(TEXT, "utf16le"))).toBe(true);
+    expect(sameBytes(bytes, utf16le(TEXT))).toBe(true);
     // A BOM would be an invisible first character in the Windows clipboard.
     expect([bytes[0], bytes[1]]).not.toEqual([0xff, 0xfe]);
   });
@@ -183,12 +193,12 @@ describe("the default adapters", () => {
     try {
       // The write side carries BYTES, not a string: UTF-16LE arrives verbatim.
       const binary = join(dir, "bytes");
-      const bytes = Buffer.from(TEXT, "utf16le");
+      const bytes = utf16le(TEXT);
       expect(await spawnClipboard.write(["sh", "-c", `cat > "${binary}"`], bytes)).toBe(0);
-      expect(Buffer.from(readFileSync(binary)).equals(bytes)).toBe(true);
+      expect(sameBytes(new Uint8Array(readFileSync(binary)), bytes)).toBe(true);
       // The read side captures stdout as UTF-8 text.
       const text = join(dir, "text");
-      writeFileSync(text, Buffer.from(TEXT, "utf8"));
+      writeFileSync(text, new TextEncoder().encode(TEXT));
       const read = await spawnClipboard.read(["cat", text]);
       expect(read.code).toBe(0);
       expect(read.out).toBe(TEXT);
