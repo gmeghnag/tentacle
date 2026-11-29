@@ -1,0 +1,95 @@
+# The gate on Linux + a native-Windows smoke job. `bun run check` is typecheck →
+# lint → test (see docs/feat/windows-ci.md). Binary builds and releases stay in
+# build.yml; this file only answers "is it green?".
+#
+# Both jobs install the FULL workspace, mobile included: `typecheck` runs
+# `tsc -p apps/mobile`, whose dependencies (expo, highlight.js) are declared only
+# in apps/mobile/package.json, so build.yml's `--filter '!@tentacle/mobile'`
+# would leave them missing and the gate red for the wrong reason.
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  # A superseded PR run is wasted; a push to main is never cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  BUN_VERSION: "1.4.3" # keep in sync with package.json `engines.bun` and build.yml
+
+jobs:
+  linux:
+    name: linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Check
+        run: bun run check
+
+  windows:
+    name: windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      # One command per step: a multi-line PowerShell step can hide a failing
+      # exit code. Every later step is gated on the install having SUCCEEDED but
+      # still runs after an earlier failure (`!cancelled()`), so one push
+      # reports every Windows failure instead of only the first.
+      - name: Install dependencies
+        id: install
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun run typecheck
+
+      # What native Windows actually does, one PASS/FAIL/SKIP line per probe:
+      # realpath, named pipes, signal listeners, kill(pid, 0), rename over an
+      # open file, a detached grandchild, kernel32 via bun:ffi. A FAIL is the
+      # finding and the job goes red — no allow-failure escape, no expected-fail list.
+      - name: Probe native Windows behaviour
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun scripts/windows-probe.ts
+
+      - name: Probe and build-outfile tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun test scripts/test/windows-probe.test.ts scripts/test/binary-outfile.test.ts
+
+      - name: Compile (windows x64)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        env:
+          TARGET: bun-windows-x64
+        run: bun run compile
+
+      - name: Smoke test
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: ./dist/tentacle.exe --version
+
+      - name: Compile (windows arm64)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        env:
+          TARGET: bun-windows-arm64
+        run: bun run compile

@@ -271,4 +271,135 @@ write its marker; return `base` for a Windows target.
 
 ## Execution
 
+*— claude, 2026-11-29* (the harness does not expose an exact model version id)
+
+**Load-bearing check first: it HOLDS.** In this worktree (no
+`apps/mobile/node_modules`), `bunx tsc -p apps/mobile --noEmit` fails on
+mobile-only packages — `Cannot find module '@react-navigation/native' … 'expo-crypto' …` —
+and `expo` (`apps/mobile/package.json:14`) and `highlight.js` (`:33`) are declared
+in no other `package.json`. A `--filter '!@tentacle/mobile'` install cannot
+satisfy `typecheck`, so both jobs install the FULL workspace. No STOP.
+
+**Repro re-run before the fix** (Bun 1.4.3, macOS arm64, `dist/` emptied):
+
+```text
+$ TARGET=bun-windows-x64 bun run compile
+$ bun run scripts/build.ts
+ENOENT: no such file or directory, open '…/dist/tentacle'
+error: script "compile" exited with code 1
+$ ls dist/          # …and this is what Bun actually wrote
+tentacle.exe
+```
+
+### Slice A — `scripts/binary-outfile.ts` + `scripts/build.ts`
+
+Pure `binaryOutfile(base, target, platform)`: `.exe` when `target` names
+windows, else `.exe` on a win32 host with no target, else `base`. `build.ts`
+keeps asking Bun for `dist/tentacle` (Bun appends `.exe` itself) and now reads
+the file back through the helper — `built` at `scripts/build.ts:56`, used by the
+version-marker read (`:78-79`), the build-marker read (`:93`) and the final log
+line (`:112`), so both error messages name the file that exists.
+
+*Drift (D1):* the Implementation said "the build, both marker checks and the
+final log line use the real file". Only the read-backs and the log line do:
+passing the `.exe` name into `buildBinary` would risk a second suffix and
+changes no behaviour. Evidence below (both Windows targets verify, the native
+build still writes `dist/tentacle`).
+
+### Slice B — `scripts/windows-probe.ts`
+
+Imports `node:*` + `bun:ffi` only. `PROBES` (the 12 of the table),
+`runProbes(probes, platform, timeoutMs)`, `formatResult`, `exitCodeFor`,
+`DEFAULT_TIMEOUT_MS = 15_000`; `runOne` races the probe against a per-probe
+timeout and runs `ctx.defer` cleanups (LIFO, throwing ones swallowed) after
+pass, throw and timeout. Waits are `waitFor(what, ready, ms)` — polling the very
+condition the next line reads, with a THROWING deadline (AGENTS §9); no fixed
+sleep anywhere. Child roles (`--child sleeper|holder|intermediate|grandchild`)
+are bounded (≤ 20 s) so nothing is orphaned; the intermediate exits before the
+parent writes `go`, and only then may the grandchild write its marker.
+
+*Drift (D2):* the `rename-over-open` holder announces readiness by writing a
+`ready` FILE, not by printing `ready` — same signal, no stdout framing to parse,
+and it cannot be lost to a pipe buffer. *Drift (D3):* `realpath` compares win32
+paths after normalising `\` → `/` as well as lowercasing; a separator-only
+difference is not the behaviour under test.
+
+### Slice C — `.github/workflows/test.yml` (new; `build.yml` untouched)
+
+`test`: push→main / `pull_request` / `workflow_dispatch`; `permissions:
+contents: read`; concurrency `test-${{ github.ref }}`, `cancel-in-progress` only
+for `pull_request`; `env.BUN_VERSION: "1.4.3"`. Job `linux` (ubuntu-latest, 30
+min): install → `bun run check`. Job `windows` (windows-latest, 30 min): install
+(`id: install`) then the six later steps, one command per step, each
+`if: ${{ !cancelled() && steps.install.outcome == 'success' }}` — typecheck,
+`bun scripts/windows-probe.ts`, the two new test files, compile x64,
+`./dist/tentacle.exe --version`, compile arm64. No opt-in variable, no
+allow-failure escape, no `secrets.`, no `pull_request_target`.
+
+No schema change: `packages/protocol/schema/protocol.json` is untouched and no
+`protocol.d/` note is needed (a workflow and two scripts; nothing on the wire).
+
+### Red before green (each on an assertion, not an import)
+
+| Stub | Red |
+|---|---|
+| `binaryOutfile` returning `base` | `2 pass · 3 fail` (5 total) |
+| `PROBES = []`, `runProbes` → `[]`, `formatResult` → id | `2 pass · 14 fail` (16) |
+| `test.yml` = `jobs: {}` | `3 pass · 11 fail` (14) |
+
+### Mutation checks (break → RED → restore; `cp` backups, never git)
+
+| Mutation | Result |
+|---|---|
+| M1 `--filter '!@tentacle/mobile'` added to both installs | `11 pass · 3 fail` |
+| M2 `TENTACLE_SLOW_TESTS: "1"` on the linux job | `13 pass · 1 fail` |
+| M3 `kill0-dead` pointed at a LIVE pid | `14 pass · 2 fail` |
+| M4 `net-pipe` server replies with other bytes | `14 pass · 2 fail` |
+| M5 grandchild never writes its marker | `14 pass · 2 fail` |
+| M6 `binaryOutfile` returns `base` for a Windows target | `2 pass · 3 fail` |
+
+After every restore: `35 pass · 0 fail` across the three new test files. (M3–M5
+fail twice: the real-probe test AND the spawned-script test.)
+
+### Validation
+
+1. **Compile, after the fix** — `TARGET=bun-windows-x64` → `version marker 0.9.0
+   ok` / `build marker … ok` / `compiled tentacle 0.9.0+… → dist/tentacle.exe`;
+   `TARGET=bun-windows-arm64` → same; plain `bun run compile` → `ad-hoc signed
+   (codesign)` … `→ dist/tentacle`.
+2. **`bun scripts/windows-probe.ts` on this Mac, exit 0** (one line each):
+
+   ```text
+   tentacle windows probe — darwin arm64 · bun 1.4.3 · home /Users/gmeghnag · tmp /var/folders/…
+   PASS realpath — realpathSync and .native agree: /private/var/folders/…/tentacle-probe-realpath-…
+   PASS net-pipe — node:net echoed net-21200 over /var/folders/…/tentacle-probe-pipe-…/s
+   PASS bun-connect-pipe — Bun.connect echoed bun-21200 over /var/folders/…/tentacle-probe-pipe-…/s
+   PASS signal-SIGINT — SIGINT listener installed and removed
+   PASS signal-SIGTERM — SIGTERM listener installed and removed
+   PASS signal-SIGHUP — SIGHUP listener installed and removed
+   PASS signal-SIGBREAK — SIGBREAK listener installed and removed
+   PASS kill0-live — process.kill(21202, 0) on a running child did not throw
+   PASS kill0-dead — process.kill(21203, 0) on the exited child throws ESRCH
+   PASS rename-over-open — rename over an open file succeeded, target reads new content
+   PASS spawn-detached — grandchild wrote its marker after the intermediate exited: written by 21206
+   SKIP ffi-kernel32 — win32 only
+   ```
+
+3. **`actionlint`: not installed here** (`command -v actionlint` → nothing). The
+   workflow's shape is pinned by `ci-workflow.test.ts` instead.
+4. **Linux container run of the full gate: NOT run.** It needs a full install and
+   the whole suite, which this executor's budget forbids; the orchestrator's
+   `bun run check` covers the suite locally, and the first real Linux answer comes
+   from the first workflow run (Q6: if it is red there, that is a `fix` task —
+   never weaken the job).
+5. **Types/lint on the change:** a scratch tsconfig (three new scripts + their
+   tests + `build.ts`, NOT the repo-wide typecheck) reports nothing from
+   `scripts/`; `bunx biome check` on the six changed files → no fixes applied.
+
+**Not verified until a push the owner OKs:** both jobs on real runners, and every
+win32 branch of the probes (`ffi-kernel32`, the named-pipe path of `net-pipe` /
+`bun-connect-pipe`, `rename-over-open` over a Windows open handle, `ESRCH` from a
+Windows pid). Owner's PC: Bun 1.4.3, clone, `bun scripts/windows-probe.ts`.
+
 ## Review
+

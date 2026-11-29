@@ -29,6 +29,7 @@ import {
   readBinaryVersion,
 } from "../packages/cli/src/version-marker.ts";
 import { devBuildVersion } from "../packages/cli/src/version.ts";
+import { binaryOutfile } from "./binary-outfile.ts";
 
 const root = resolve(import.meta.dir, "..");
 const outfile = resolve(root, "dist/tentacle");
@@ -48,6 +49,11 @@ const ok = await buildBinary(outfile, target, buildId);
 if (!ok) {
   process.exit(1);
 }
+
+// The file Bun actually wrote: for a Windows TARGET it appends `.exe` to the
+// name we asked for (`scripts/binary-outfile.ts`), so every read-back below
+// must name THAT file or it fails with ENOENT on a cross-build.
+const built = binaryOutfile(outfile, target, process.platform);
 
 // Re-sign ad-hoc on macOS so the binary stays valid after being copied/moved
 // (see the macOS note above). Only when producing a macOS binary.
@@ -69,11 +75,11 @@ if (process.platform === "darwin" && targetsMac) {
 // only — the binary is never modified here. CI runs this for every target.
 // Exactly ONE well-formed marker (review N1): a second one could shadow it.
 const expected = cliVersion();
-const markers = findAllVersionMarkers(new Uint8Array(await Bun.file(outfile).arrayBuffer()));
-const marked = await readBinaryVersion(outfile);
+const markers = findAllVersionMarkers(new Uint8Array(await Bun.file(built).arrayBuffer()));
+const marked = await readBinaryVersion(built);
 if (markers.length !== 1 || markers[0] !== expected || marked !== expected) {
   console.error(
-    `error: ${outfile} carries version marker(s) [${markers.join(", ") || "none"}], expected exactly one: ${expected}`,
+    `error: ${built} carries version marker(s) [${markers.join(", ") || "none"}], expected exactly one: ${expected}`,
   );
   process.exit(1);
 }
@@ -84,14 +90,14 @@ console.log(`version marker ${marked} ok`);
 // then plain (below). Exactly one well-formed marker either way, so a second
 // one can never shadow it (review N1).
 const expectedBuild = buildId;
-const builds = findAllBuildMarkers(new Uint8Array(await Bun.file(outfile).arrayBuffer()));
+const builds = findAllBuildMarkers(new Uint8Array(await Bun.file(built).arrayBuffer()));
 if (
   expectedBuild === undefined
     ? builds.length !== 0
     : builds.length !== 1 || builds[0] !== expectedBuild
 ) {
   console.error(
-    `error: ${outfile} carries build marker(s) [${builds.join(", ") || "none"}], expected ${expectedBuild === undefined ? "none (a release build)" : `exactly one: ${expectedBuild}`}`,
+    `error: ${built} carries build marker(s) [${builds.join(", ") || "none"}], expected ${expectedBuild === undefined ? "none (a release build)" : `exactly one: ${expectedBuild}`}`,
   );
   process.exit(1);
 }
@@ -103,4 +109,4 @@ console.log(
 
 // The version the binary reports is `marked` — the package.json version, plus
 // `+<build id>` for anything that is not a release build (`devBuildVersion`).
-console.log(`compiled tentacle ${devBuildVersion(marked, expectedBuild)} → ${outfile}`);
+console.log(`compiled tentacle ${devBuildVersion(marked, expectedBuild)} → ${built}`);
