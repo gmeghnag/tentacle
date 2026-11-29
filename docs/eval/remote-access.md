@@ -460,3 +460,4 @@ load-bearing.
 ### Owner decisions
 
 - **Q1 quit after `/remote-control` (owner 2026-11-29): DETACH** — closing the TUI closes one window; the session lives on in `serve` (phone, `tentacle connect`). Owner: this is close to the parked `/detach` (docs/eval/local-relay.md, feat/tui-detach): once the session lives in `serve`, «detach» is just quitting the window — the slices should say whether `/detach` becomes the same hop without the relay hint, instead of a separate mechanism.
+- **Q2 no `serve` running (owner 2026-11-29): START IT** in the background for that project (it stays up afterwards, like a hand-started `tentacle serve`), then hop; one TUI line «started serve (port …) · session exposed».
