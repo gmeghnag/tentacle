@@ -39,8 +39,15 @@ interface Workflow {
   readonly jobs?: Record<string, Job>;
 }
 
+/**
+ * `Bun.YAML` exists on the required runtime (Bun >= 1.4.3, `engines.bun`) but
+ * not in the pinned `@types/bun` types, hence the narrow typed view (the same
+ * cast as packages/config/src/skills.ts).
+ */
+const yaml = (Bun as unknown as { YAML: { parse(text: string): unknown } }).YAML;
+
 function parseYaml(path: string): Workflow {
-  return Bun.YAML.parse(readFileSync(path, "utf8")) as Workflow;
+  return yaml.parse(readFileSync(path, "utf8")) as Workflow;
 }
 
 const workflow = parseYaml(WORKFLOW);
@@ -129,11 +136,10 @@ describe("the windows job: one command per step, every failure reported", () => 
   });
 
   test("its run steps, in order, are the seven of the plan", () => {
-    expect(steps.map((step) => ({ run: step.run, target: step.env?.TARGET }))).toEqual(
-      WINDOWS_STEPS.map((step) =>
-        step.target === undefined ? { run: step.run } : { run: step.run, target: step.target },
-      ),
+    const expected: { run: string | undefined; target: string | undefined }[] = WINDOWS_STEPS.map(
+      (step) => ({ run: step.run, target: step.target }),
     );
+    expect(steps.map((step) => ({ run: step.run, target: step.env?.TARGET }))).toEqual(expected);
   });
 
   test("the install step is the one later steps gate on", () => {
@@ -188,5 +194,5 @@ describe("the file stays honest", () => {
 
 /** build.yml's env block only (a full Workflow shape is test.yml's). */
 function parseYamlFile(path: string): { env?: Record<string, string> } {
-  return Bun.YAML.parse(readFileSync(path, "utf8")) as { env?: Record<string, string> };
+  return yaml.parse(readFileSync(path, "utf8")) as { env?: Record<string, string> };
 }
