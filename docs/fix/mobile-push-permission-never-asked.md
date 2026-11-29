@@ -386,3 +386,5 @@ So the stored `asked`/`pairedNow` predicate is NOT the whole story. Either a pla
    This is how the next build's «Export logs» shows where it stops.
 2. **A timeout on each native push call** (permission, request, env, token). A call that never settles becomes a logged failure with a phase the row can show, never a silent `unknown`. Test it red-before-green with a fake that never resolves.
 3. **Check that a link `up` triggers the registrar sync on this path,** including a link that is already up when the push manager first runs. Add a test for it.
+
+**Update 10:20.** Switching the Settings toggle OFF → ON fixed it on the device. The row went to «On — this computer can send notifications», and the serve logged `push-registered 9c0b2045 production` (the new device id from the re-pair). So the native calls work. What was missing is the TRIGGER: neither the re-pair (`PUSH.paired`) nor the link coming up started the registrar on that install, and only the toggle's `setEnabled` did. Point 3 above is the probable root cause: reproduce it first, red before green.
