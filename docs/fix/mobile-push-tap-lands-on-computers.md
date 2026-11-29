@@ -385,6 +385,43 @@ orchestrator's script).
 projects paired, that a tap opens the pushing project's session. A `cwd` clipped
 to 16 bytes could match a paired sibling when the pushing project is unpaired.
 
+### Fix round 2
+
+*— claude-sonnet-5-5, 2026-11-29*
+
+1. **MEDIUM, the `withRecordProjects` join was untested: FIXED** (test only,
+   no production change). Fix round 1's «The `withRecordProjects` test covers
+   new API» was false: no test called it. Two tests in
+   `test/notification-records.test.ts` now run the app's path over in-memory
+   Keychains: `createComputerStore` (projects A and B, plus one record that
+   goes unreadable after the directory named it), `rewritePushDirectory`,
+   `readAnswerMaterial`, `withRecordProjects`. One asserts each peer's folder
+   (records reversed; the broken one gets none). The other seals B's push to
+   the directory's push key and opens B's record.
+
+**Red** (the code was already right, so the red is by mutation; each reverted,
+`test/notification-records.test.ts`, green 11 pass, 0 fail):
+
+```
+== return the bare peer
+(fail) … > each peer gets its own record's folder; a broken record gets none
+(fail) … > a push from B, sealed to the directory's key, opens B's record
+ 9 pass  2 fail
+== join by position
+(fail) … > each peer gets its own record's folder; a broken record gets none
+ 10 pass  1 fail
+== broken entry not tolerated
+(fail) … > each peer gets its own record's folder; a broken record gets none
+(fail) … > a push from B, sealed to the directory's key, opens B's record
+ 9 pass  2 fail
+restored: true
+```
+
+**Checks:** the `test/notification*` files and `push-directory.test.ts`: 123
+pass, 0 fail. Mobile `tsc` clean; `biome check` on the changed test clean.
+Full gate not run (the orchestrator's script). Device behaviour is still
+unverified (build 2, as above).
+
 ## Review
 
 *— claude-sonnet-5-5, 2026-11-29*
