@@ -242,7 +242,7 @@ describe("S0 frame set", () => {
         /clear     clear the transcript and start a fresh session
         /compact   summarise the conversation to free up context
         /rename    rename this session (the title every device shows)
-        /sessions  list this daemon's sessions and switch
+        /sessions  list this daemon's sessions and switch (/sessions <id>: switch to it)
         /close     end this session and quit
         /model     show or switch the model (/model <name>, /model default)
         /move      move this session to a container, or back to local

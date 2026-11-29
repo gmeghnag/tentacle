@@ -249,6 +249,21 @@ Each new test fails on the property it is meant to pin.
 
 **Executor.** Followed the plan closely. Tests are real and non-vacuous. The one drift from the plan is finding 1.
 
+### Gate round 2 — three stale expectations, no production change
+
+*— deepseek-v4, 2026-11-29*
+
+The orchestrator gate after round 1 failed on three assertions that still pinned the
+shape/description from BEFORE this branch; all three are the intended new behaviour:
+- `packages/cli/test/connect-sessions-view.test.ts` "absent `pinned` stays absent":
+  the exact-shape row now carries `cwd` (as-built drift 169). Expectation updated to
+  `cwd: "/work"`; the mutation guards (`"pinned" in view`) unchanged.
+- `packages/tui/test/app-frames.test.tsx` "palette open": `/sessions` now renders its
+  `<id>` form (`commands/sessions.ts:31`). Inline snapshot updated; the other 13 frames pass.
+- `packages/cli/test/builtin-skills.test.ts` (T8): `packages/config/builtin-skills/tentacle/SKILL.md`
+  was not regenerated after the description changed — `bun run skills:gen` rewrote exactly
+  that one line.
+
 ## Appendix — history
 
 ### Red probe (`.tentacle/tmp/session-short-id/red.test.ts`, gitignored)
