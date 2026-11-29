@@ -140,6 +140,7 @@ Each quarantined / known-bug flow needs its line here (`apps/mobile/test/e2e-gat
 - [ ] e2e flow `push-placeholder` is quarantined: Maestro does not see SpringBoard notification banners on the iOS 26 simulator (a plain `simctl push` banner was not found during a 20 s wait), so the banner step cannot be asserted; re-enable when Maestro can read banners (or assert the presentation another way).
 - [ ] e2e flow `22-notify-render` is quarantined: Maestro does not see SpringBoard notification banners on the iOS 26 simulator (a plain `simctl push` banner was not found during a 20 s wait), so the banner step cannot be asserted; re-enable when Maestro can read banners (or assert the presentation another way).
 - [ ] e2e flow `19-lock-unlock-button` is quarantined: on the simulator a resume auto-prompts Face ID over the Unlock button (by design) and a nomatch cannot be scripted, so the button cannot be driven; re-enable when a failed/cancelled evaluation can be scripted (or drive it on a device). Logic covered by `app-lock.test.ts`.
+- [ ] e2e flow `90-perf-stream` is known-bug: the session screen janks under a fast stream on a long session — the AI-free perf gate of feat/mobile-ui-fluidity-s0 (merged; moved to docs/TODO-done.md by the 29/11 cleanup); cleared by the fluidity slices 1–7 (docs/eval/mobile-ui-fluidity.md).
 
 ## v0.1.0 stabilization review (in progress)
 
