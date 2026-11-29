@@ -219,7 +219,7 @@ describe("schedule_create with a workflow target (agent-workflows slice 10)", ()
   test("a runtime with no workflows (no createWorkflow) → refused", async () => {
     const result = await run({ workflow: "nightly", every: "2h" }, fakeLink());
     expect(result).toEqual({
-      content: "workflows run only on a laptop or serve session",
+      content: "workflows run only on a laptop or daemon session",
       isError: true,
     });
   });

@@ -692,7 +692,7 @@ export function acquireStoreLock(dir: string): StoreLock {
     }
     if (Number.isSafeInteger(holder) && holder > 0 && processAlive(holder)) {
       throw new Error(
-        `another tentacle serve (pid ${holder}) owns ${dir}; stop it, or remove ${path} if it is not running`,
+        `another tentacle daemon (pid ${holder}) owns ${dir}; stop it, or remove ${path} if it is not running`,
       );
     }
     rmSync(path, { force: true });

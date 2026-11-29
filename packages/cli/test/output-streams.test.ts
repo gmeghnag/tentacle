@@ -211,7 +211,7 @@ describe("errors and usage (D6): stderr for every command; stdout empty", () => 
     ["package", "bogus"],
     ["attach"],
     ["run", "--engine", "docker"],
-    ["serve", "--nope"],
+    ["daemon", "--nope"],
   ]) {
     test(`tentacle ${args.join(" ")}`, async () => {
       const r = await capture(args);
@@ -269,7 +269,7 @@ describe("serve (D2): every line is a log, on stderr", () => {
     let stop = (): void => {};
     const settled = (): boolean => stop !== noop;
     const noop = stop;
-    const done = capture(["serve"], {
+    const done = capture(["daemon"], {
       startDaemon: async (_config, options) => {
         options.onAudit?.("audit line");
         options.onNotice?.("notice line");

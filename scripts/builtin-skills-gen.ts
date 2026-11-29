@@ -73,7 +73,7 @@ export function generatedBlocks(): Record<string, string> {
       .filter((path) => path === "harnesses" || path.startsWith("harnesses."))
       .map(keyLine)
       .join("\n"),
-    "a2a-serve-flags": [...Object.keys(ARGS.serve.values), ...Object.keys(ARGS.serve.bools)]
+    "a2a-serve-flags": [...Object.keys(ARGS.daemon.values), ...Object.keys(ARGS.daemon.bools)]
       .filter((flag) => flag.startsWith("a2a-"))
       .map((flag) => `- \`--${flag}\``)
       .join("\n"),

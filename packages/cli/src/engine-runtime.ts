@@ -78,6 +78,7 @@ import {
   placementScript,
 } from "./pod-install-dir.ts";
 import {
+  POD_DAEMON_SUBCOMMAND,
   residentGuard,
   residentSkewWarning,
   residentStatusCommand,
@@ -102,7 +103,7 @@ import { type WorkspaceMount, attachCwdWarning } from "./workspace-mount.ts";
  * (docs/feat/config-carry.md).
  */
 export function podDaemonCommand(bin: string): string[] {
-  return [bin, "serve", "--bridge", "--model-proxy"];
+  return [bin, POD_DAEMON_SUBCOMMAND, "--bridge", "--model-proxy"];
 }
 
 /**

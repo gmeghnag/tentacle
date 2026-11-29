@@ -236,4 +236,4 @@ export function recordAddressList(
 
 /** The refusal when nothing a phone can dial exists: the two ways to make one. */
 export const REACHABLE_HINT =
-  "no daemon this phone can reach: start one with `tentacle serve --host 0.0.0.0`, or pass --address ws://<host>:<port>/e2e";
+  "no daemon this phone can reach: start one with `tentacle daemon --host 0.0.0.0`, or pass --address ws://<host>:<port>/e2e";

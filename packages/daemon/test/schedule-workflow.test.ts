@@ -297,7 +297,7 @@ describe("session/schedule_create (slice 10)", () => {
     const r = rig({ driver: false });
     expect(await create(r)).toEqual({
       ok: false,
-      reason: "workflows run only on a laptop or serve session",
+      reason: "workflows run only on a laptop or daemon session",
     });
   });
 

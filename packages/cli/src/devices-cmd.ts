@@ -494,7 +494,7 @@ export async function resetCommand(
     deps.out("Reset. Every phone must pair again.\n");
     if (rotated > 0) {
       deps.err(
-        `The mobile relay address rotated for ${rotated} project${rotated === 1 ? "" : "s"}. Restart every \`tentacle serve\` to pick up the new one.\n`,
+        `The mobile relay address rotated for ${rotated} project${rotated === 1 ? "" : "s"}. Restart every \`tentacle daemon\` to pick up the new one.\n`,
       );
     }
     return 0;

@@ -48,7 +48,7 @@ export const MCP_PATH = "/mcp";
 const PROGRESS_MS = 15_000;
 
 export const MCP_INSTRUCTIONS =
-  "Delegate work to a tentacle session on this serve: session_start, then session_status (waitSeconds to wait) until it ends; session_send steers or continues it, session_cancel stops it.";
+  "Delegate work to a tentacle session on this daemon: session_start, then session_status (waitSeconds to wait) until it ends; session_send steers or continues it, session_cancel stops it.";
 
 export interface McpHttpOptions {
   readonly tools: McpTools;

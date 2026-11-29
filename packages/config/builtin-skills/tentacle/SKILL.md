@@ -1,6 +1,6 @@
 ---
 name: tentacle
-description: Use when the user asks how to use tentacle - its commands (run, attach, serve, connect, pair, config), TUI slash commands, settings, resuming or detaching, remote access, or registering it in Claude Code over MCP.
+description: Use when the user asks how to use tentacle - its commands (run, attach, daemon, connect, pair, config), TUI slash commands, settings, resuming or detaching, remote access, or registering it in Claude Code over MCP.
 ---
 # tentacle
 
@@ -22,7 +22,7 @@ the commands below; do not guess flags.
 
 <!-- generated:cli-commands -->
 - `tentacle connect ws(s)://host:port [--token T|--token-command CMD] [--ca-cert PEM|--insecure-skip-tls-verify] [--resume [id]|--continue] | connect <name> [--resume [id]|--continue] | connect --pair <line|-> | connect --forget <name>`
-- `tentacle serve [--host H] [--port P] [--token T|--token-command CMD] [--model <id>] [--profile <name>] [...] (see tentacle --help)`
+- `tentacle daemon [--host H] [--port P] [--token T|--token-command CMD] [--model <id>] [--profile <name>] [...] (see tentacle --help)`
 - `tentacle run --image <ref> [--engine kubernetes|docker|podman] [--network <name|none>] [-n|--namespace <ns>] [--context <ctx>] [--insecure-docker-tcp] [--no-mount] [--confirm-mount] [--rm[=true|false]] [--bin-dir <dir>] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--name <n>] [-d|--detach] [--auto-accept[=true|false]] [--prompt <text|->] ["<prompt>"]`
 - `tentacle attach <name> [--engine kubernetes|docker|podman] [-n|--namespace <ns>] [-c|--container <c>] [--context <ctx>] [--insecure-docker-tcp] [--bin-dir <dir>] [--resume [uid]|--continue] [--model <id>] [--profile <name>]`
 - `tentacle ps [--engine kubernetes|docker|podman] [-a|--all] [-q|--quiet] [-v|--verbose]`
@@ -115,9 +115,9 @@ shows the file. `--profile <name>` selects a named profile. The top-level keys:
 - `beta`: Opt-in display features still being tried; off unless set.
 - `sessions`: The laptop's session logs: what they keep of a history that was replaced.
 - `voice`: Voice dictation in the local TUI on the Mac: speak instead of typing.
-- `relay`: The mobile relay a `serve` with paired devices dials out to.
+- `relay`: The mobile relay a daemon with paired devices dials out to.
 - `push`: Push notifications for the paired phones, through the mobile relay.
-- `liveActivity`: Whether this `serve` shows a live activity for a running turn on a paired phone.
+- `liveActivity`: Whether this daemon shows a live activity for a running turn on a paired phone.
 - `mount`: What a docker/podman run hides from the container's workspace mount.
 - `mcpServers`: MCP servers to connect to, keyed by name; their tools join the agent.
 - `packages`: Installed packages to switch off: `{ "<name>": false }`.
@@ -164,14 +164,14 @@ A tool that needs permission waits for the user unless `--auto-accept` is set.
 ### Drive an agent on another machine
 
 ```sh
-tentacle serve --host 127.0.0.1 --port 4000     # on the host
+tentacle daemon --host 127.0.0.1 --port 4000     # on the host
 tentacle connect ws://<host>:4000               # from the other machine
 ```
 
 A non-loopback `--host` needs a token (`--token-command <cmd>`). Quitting
 `connect` detaches: the session keeps running on the host.
 
-### Reach a serve with no open port (the mobile relay)
+### Reach a daemon with no open port (the mobile relay)
 
 On the host run `tentacle pair`. On the other machine run
 `tentacle connect --pair '<tentacle://pair?...>'` once, answer `y` on the host
@@ -184,11 +184,11 @@ same `tentacle pair` line. `tentacle devices` lists paired devices and
 Start the daemon with its own MCP token, then register it:
 
 ```sh
-tentacle serve --mcp-token-command <cmd>
+tentacle daemon --mcp-token-command <cmd>
 claude mcp add --transport http tentacle http://127.0.0.1:4000/mcp --header "Authorization: Bearer <token>"
 ```
 
-`serve` prints the registration line. The owner is asked first;
+`daemon` prints the registration line. The owner is asked first;
 `--mcp-asks both` also lets the caller answer tool asks. For A2A use the
 `tentacle-a2a` skill; for workflows use `tentacle-workflows` (if they are off,
 the user turns one on with `/skills`, or for good with

@@ -12,7 +12,7 @@ default.
 - The page is served at `<id>.apps.tentacle.so` with the network off (it cannot
   call anything), behind a first-visit warning with a Report link, within size,
   rate and count limits.
-- It stays up while the session is open (a lease the `serve` renews) and goes
+- It stays up while the session is open (a lease the `daemon` renews) and goes
   away when the session ends; `app_unpublish` or `/apps` take it down earlier.
 - `/apps` in the TUI (and Session info on the phone) lists the session's apps
   with their state and stops one.
@@ -31,14 +31,14 @@ default.
 ## Container previews (private)
 
 Separate from public apps: with `previews.enabled` (off by default) on a
-`serve`, the agent can ask to show a running Docker or Podman container's web
+`daemon`, the agent can ask to show a running Docker or Podman container's web
 port, published on loopback, **only to your paired devices**. You approve each
 one; there is no public URL and nothing is kept. The phone viewer comes in a
 later release.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `previews.enabled` | `false` | Offer the agent `container_preview` on `serve`. |
+| `previews.enabled` | `false` | Offer the agent `container_preview` on `daemon`. |
 
 ## Run your own apps host
 

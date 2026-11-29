@@ -310,7 +310,7 @@ describe("daemon ↔ client (in-memory)", () => {
       }),
     ).rejects.toMatchObject({
       code: DomainErrorCode.VersionMismatch,
-      message: `protocol version mismatch: client 999, daemon ${PROTOCOL_VERSION} — update the daemon: run "tentacle update" on that host and restart "tentacle serve"`,
+      message: `protocol version mismatch: client 999, daemon ${PROTOCOL_VERSION} — update the daemon: run "tentacle update" on that host and restart "tentacle daemon"`,
       data: { client: { protocol: 999 }, daemon: { protocol: PROTOCOL_VERSION }, update: "daemon" },
     });
   });

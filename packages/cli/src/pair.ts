@@ -257,7 +257,7 @@ export function pairPrompt(name: string, sas: string, project: string): string {
 
 /** The refusal when the target folder has no live `serve` (Owner Q6). */
 export function noServeHint(dir: string): string {
-  return `No \`tentacle serve\` is running in ${untrustedText(dir)} — start it there first, then run \`tentacle pair\` again.`;
+  return `No \`tentacle daemon\` is running in ${untrustedText(dir)} — start it there first, then run \`tentacle pair\` again.`;
 }
 
 /**

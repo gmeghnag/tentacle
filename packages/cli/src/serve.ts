@@ -600,7 +600,7 @@ export async function startDaemon(
   });
   if (relay.kind === "refused") {
     devices?.stop();
-    throw new Error(`cannot start serve: ${relay.reason}`);
+    throw new Error(`cannot start daemon: ${relay.reason}`);
   }
   const lock = acquireStoreLock(dir);
   let persister: SessionPersister | undefined;
@@ -753,7 +753,7 @@ function deviceAuthority(
   if (!identity.ok) {
     if (!isLoopbackHost(options.host) && !options.token) {
       throw new Error(
-        `cannot start serve: ${identity.path} is unusable (${identity.reason}) — fix it or run "tentacle devices reset"`,
+        `cannot start daemon: ${identity.path} is unusable (${identity.reason}) — fix it or run "tentacle devices reset"`,
       );
     }
     // Not fatal here: the plain route is gated another way (loopback, or the
@@ -1155,7 +1155,7 @@ function listen(
     options.onNotice?.(
       relay !== undefined
         ? `mobile relay off: ${relaySecret.detail} (delete it, or run "tentacle devices reset", for a new id)`
-        : `serve id unavailable (direct device address stays /e2e): ${relaySecret.detail} (delete it, or run "tentacle devices reset", for a new id)`,
+        : `daemon id unavailable (direct device address stays /e2e): ${relaySecret.detail} (delete it, or run "tentacle devices reset", for a new id)`,
     );
   }
   // The relay's own address joins the record's, LAST: the phone tries direct

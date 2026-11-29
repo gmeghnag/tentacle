@@ -1,10 +1,10 @@
-# Remote: `serve` and `connect`
+# Remote: `daemon` and `connect`
 
-**`serve` + `connect`: on a remote host.** Run the agent as a daemon on one
+**`daemon` + `connect`: on a remote host.** Run the agent as a daemon on one
 machine and drive it from another machine's TUI:
 
 ```sh
-tentacle serve --host 127.0.0.1 --port 4000 [--token T | --token-command CMD]
+tentacle daemon --host 127.0.0.1 --port 4000 [--token T | --token-command CMD]
 tentacle connect ws://host:4000 [--token T] [--resume [id] | --continue]
 ```
 
@@ -17,7 +17,7 @@ one; an ended session is reopened), `--continue` takes the newest. In the TUI,
 starts a fresh one. `connect` keeps no laptop copy: the daemon's record is
 the truth.
 
-A `serve` with no reachable address can be driven the way a paired phone does
+A daemon with no reachable address can be driven the way a paired phone does
 it, through the mobile relay ([relay.md](relay.md)): run `tentacle pair` on the host, `tentacle
 connect --pair '<tentacle://pair?…>'` once on the laptop (answer `y` on the host
 after comparing the code), then `tentacle connect <name>` — direct addresses
@@ -27,11 +27,11 @@ project; its key is kept in the macOS Keychain, else a `0600` file. `connect
 revoke`.
 
 A non-loopback `--host` requires a token. TLS: `--tls-cert`/`--tls-key` on
-`serve`; `--ca-cert FILE` on `connect` for a private CA. Details:
+`daemon`; `--ca-cert FILE` on `connect` for a private CA. Details:
 [`docs/architecture/F3-remote-control.md`](../architecture/F3-remote-control.md).
 
 **A2A, MCP, the relay and apps** each have their own guide: other agents calling
-a `serve` or being called by it — [a2a.md](a2a.md); Claude Code and other MCP
-clients driving a `serve`, and MCP servers in tentacle — [mcp.md](mcp.md); a
-`serve` with no open port, pairing a phone or a laptop — [relay.md](relay.md);
+a daemon or being called by it — [a2a.md](a2a.md); Claude Code and other MCP
+clients driving a daemon, and MCP servers in tentacle — [mcp.md](mcp.md); a
+`daemon` with no open port, pairing a phone or a laptop — [relay.md](relay.md);
 pages the agent publishes — [apps.md](apps.md).

@@ -38,7 +38,7 @@ card cannot disagree; the long notes a row cannot hold are on the card.
 | `harnesses.*.model` | — | — | The model when an `agent_task` call names none (unset: `opus`). |
 | `harnesses.*.tokenCommand` | — | — | A command printing an `a2a` agent's bearer token (never the token itself). |
 | `hooks` | — | — | Shell commands run on agent events, with a JSON input on stdin. |
-| `liveActivity.enabled` | — | `true` | Whether a `serve` starts a live activity at all. |
+| `liveActivity.enabled` | — | `true` | Whether a daemon starts a live activity at all. |
 | `liveActivity.startAfterSeconds` | — | `20` | How long a turn must run before a phone that is not watching it gets an activity. |
 | `loadAgentsMd` | `TENTACLE_NO_AGENTS_MD` (inverted) | true | Auto-load a per-repo `AGENTS.md` into the system prompt. |
 | `loadSkills` | `TENTACLE_NO_SKILLS` (inverted) | true | Discover Agent Skills and offer the `skill` tool. |
@@ -80,12 +80,12 @@ card cannot disagree; the long notes a row cannot hold are on the card.
 | `mount.hideExtra` | — | — | Extra paths to hide, ADDED to the default list. |
 | `network` | `TENTACLE_NETWORK` | — | Network of `run`'s container: a name, or `none` for air-gapped runs; `--network` wins. |
 | `packages.*` | — | — | Whether this installed package is enabled. |
-| `previews.enabled` | — | false | Offer the agent `container_preview` on `serve`. |
+| `previews.enabled` | — | false | Offer the agent `container_preview` on `daemon`. |
 | `previews.links` | — | false | Offer the agent `container_share`: a container port on the internet. |
-| `push.enabled` | — | `true` | Whether this `serve` pushes notifications to its paired phones. |
+| `push.enabled` | — | `true` | Whether this daemon pushes notifications to its paired phones. |
 | `push.graceSeconds` | — | `30` | How long an unanswered permission request waits before a phone is pushed. |
-| `relay.enabled` | — | `true` | Whether `serve` dials the mobile relay at all. |
-| `relay.url` | — | `wss://relay.tentacle.so` | Which relay `serve` dials. |
+| `relay.enabled` | — | `true` | Whether `daemon` dials the mobile relay at all. |
+| `relay.url` | — | `wss://relay.tentacle.so` | Which relay `daemon` dials. |
 | `rm` | — | false | Whether `run` removes its pod/container when the run ends. |
 | `schedules.expiryDays` | — | 7 | A recurring wake's life, and its longest interval, in days (1–30). |
 | `schedules.maxAheadDays` | — | 7 | How far ahead a one-shot wake may point, in days (1–30). |
@@ -135,13 +135,13 @@ card cannot disagree; the long notes a row cannot hold are on the card.
 
 **`--model <id>` and `--profile <name>`** are flags of the commands that start a
 session, written **after** the command: `tentacle run --image x --model m`,
-`tentacle attach box --model m`, `tentacle serve --model m`, and for the bare
+`tentacle attach box --model m`, `tentacle daemon --model m`, and for the bare
 local session right after `tentacle` (`tentacle --model m`, `tentacle -i
 --profile p`, `tentacle --resume --model m`, `tentacle --plain …`, a one-shot
 `tentacle --model m "prompt"`). `--model` is `TENTACLE_MODEL`'s twin: that model
 id on the active profile's endpoint (the context window stays the profile's),
 no config change; `--profile` beats `TENTACLE_PROFILE`. `attach` uses the run's
-own model unless one is given. `serve --model` is the model its `connect`
+own model unless one is given. `daemon --model` is the model its `connect`
 clients use: `connect` itself, like `ps`, `rm`, `update`, `hooks` and
 `package`, refuses both (`tentacle --model m run …`, before the command, is an
 error naming the right form).
@@ -201,7 +201,7 @@ It is still stored in **plaintext** in that file (mode `0600`), which the
 command says when it succeeds; `model.apiKeyCommand` — a command whose output is
 the key at startup — keeps it out of the file entirely.
 
-A change applies to **sessions started after it**: a running `serve` daemon keeps
+A change applies to **sessions started after it**: a running host daemon keeps
 its value until restarted, and on `run`/`attach` the laptop's value is carried to
 a pod when a session is opened (a few settings, like `tools.writableDirs`, are
 the pod's own and are never carried).

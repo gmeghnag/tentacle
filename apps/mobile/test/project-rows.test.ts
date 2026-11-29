@@ -141,32 +141,32 @@ describe("projectSections", () => {
     expect(off?.state).toBe("offline");
     expect(off?.note).toContain("None of its projects answers");
     expect(projectSections(pair, [answered(), failed()])[0]?.rows[1]?.detail).toBe(
-      "run `tentacle serve` in /u/website",
+      "run `tentacle daemon` in /u/website",
     );
   });
 
   test('a protocol skew names the side to update, never "stopped" (docs/fix/mobile-version-mismatch-diagnosis.md)', () => {
     // Two projects of ONE computer: the sibling answered, this one's `initialize`
     // was refused with `VersionMismatch`. On main this read "Stopped · run
-    // `tentacle serve`" — a daemon that was running and answering.
+    // `tentacle daemon`" — a daemon that was running and answering.
     const pair = [rec("p", "mac", "tentacle"), rec("q", "mac", "notes")];
     const newer = projectSections(pair, [answered(), skew(PROTOCOL_VERSION + 1)])[0];
     const row = newer?.rows[1];
     expect(row?.state).toBe("update-app");
     expect(row?.word).toBe("Update the app");
     expect(row?.detail).toContain(`app protocol ${PROTOCOL_VERSION}`);
-    expect(row?.detail).toContain(`serve ${PROTOCOL_VERSION + 1}`);
+    expect(row?.detail).toContain(`daemon ${PROTOCOL_VERSION + 1}`);
     // One project alone: today "Not reachable" — also false, it answered.
     const alone = projectSections([rec("p", "mac", "tentacle")], [skew(PROTOCOL_VERSION + 1)])[0];
     expect(alone?.rows[0]?.state).toBe("update-app");
-    expect(alone?.rows[0]?.detail).toContain(`serve ${PROTOCOL_VERSION + 1}`);
+    expect(alone?.rows[0]?.detail).toContain(`daemon ${PROTOCOL_VERSION + 1}`);
   });
 
   test("a serve OLDER than the app → update-computer (mutation: always update-app → red)", () => {
     const older = projectSections([rec("p", "mac", "tentacle")], [skew(PROTOCOL_VERSION - 2)])[0];
     expect(older?.rows[0]?.state).toBe("update-computer");
     expect(older?.rows[0]?.word).toBe("Update tentacle");
-    expect(older?.rows[0]?.detail).toContain(`serve ${PROTOCOL_VERSION - 2}`);
+    expect(older?.rows[0]?.detail).toContain(`daemon ${PROTOCOL_VERSION - 2}`);
   });
 
   test('the relay\'s 4404 does not turn a skew into "stopped" (mutation: skew branch after the fallback → red)', () => {

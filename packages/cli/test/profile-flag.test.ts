@@ -98,7 +98,7 @@ describe("tentacle --profile (end-to-end)", () => {
     // daemon seam, which throws at once: red in milliseconds, no real daemon.
     const out: string[] = [];
     const started: string[] = [];
-    const code = await main(["bun", "cli", "--profile", "p", "serve"], {
+    const code = await main(["bun", "cli", "--profile", "p", "daemon"], {
       err: (t) => out.push(t),
       out: () => {},
       startDaemon: async (config) => {
@@ -108,14 +108,14 @@ describe("tentacle --profile (end-to-end)", () => {
     });
     expect(started).toEqual([]);
     expect(code).toBe(1);
-    expect(out.join("")).toContain("--profile goes after the command: tentacle serve --profile p");
+    expect(out.join("")).toContain("--profile goes after the command: tentacle daemon --profile p");
   });
 
   test("`serve --model x --profile p` (after the command) reaches the daemon with that model", async () => {
     // Owner OQ3: `serve --model` is the model its `connect` clients use.
     const out: string[] = [];
     const started: string[] = [];
-    const code = await main(["bun", "cli", "serve", "--model", "x", "--profile", "p"], {
+    const code = await main(["bun", "cli", "daemon", "--model", "x", "--profile", "p"], {
       err: (t) => out.push(t),
       out: () => {},
       startDaemon: async (config) => {
@@ -174,7 +174,7 @@ describe("tentacle --model (end-to-end)", () => {
       [["--profile", "p", "--model=foo", "-h"], /Usage:/],
       [["run", "--profile", "p", "--help"], /Usage:/],
       [["attach", "box", "--model", "foo", "--help"], /Usage:/],
-      [["serve", "--model", "foo", "--help"], /Usage:/],
+      [["daemon", "--model", "foo", "--help"], /Usage:/],
     ] as const) {
       const out: string[] = [];
       const code = await main(["bun", "cli", ...argv], {
@@ -209,7 +209,7 @@ describe("tentacle --model (end-to-end)", () => {
     expect(out.join("")).toContain("--model goes after the command: tentacle run --model x");
     out.length = 0;
     expect(await main(["bun", "cli", "connect", "ws://h:1", "--model", "x"], io)).toBe(1);
-    expect(out.join("")).toContain("start that daemon with `tentacle serve --model <id>`");
+    expect(out.join("")).toContain("start that daemon with `tentacle daemon --model <id>`");
     expect(requests).toEqual([]);
   });
 });

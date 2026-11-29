@@ -322,7 +322,7 @@ describe("session/workflow_step over the wire", () => {
       name: "task",
     })) as { ok: boolean; unavailable?: string };
     expect(source.ok).toBe(false);
-    expect(source.unavailable).toContain("edited only on a laptop or serve session");
+    expect(source.unavailable).toContain("edited only on a laptop or daemon session");
     const saved = (await peer.request(Method.WorkflowSave, {
       sessionId: "s1",
       name: "task",
@@ -333,6 +333,6 @@ describe("session/workflow_step over the wire", () => {
     })) as { ok: boolean; refusal?: string; reason?: string };
     expect(saved.ok).toBe(false);
     expect(saved.refusal).toBe("unavailable");
-    expect(saved.reason).toContain("edited only on a laptop or serve session");
+    expect(saved.reason).toContain("edited only on a laptop or daemon session");
   });
 });

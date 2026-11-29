@@ -118,7 +118,7 @@ describe("connect through main", () => {
     await addRecord("app");
     const { code, text } = await run(["connect", "app"]);
     expect(code).toBe(1);
-    expect(text).toContain("app: no address answered — is `serve` running there?");
+    expect(text).toContain("app: no address answered — is `tentacle daemon` running there?");
   });
 
   test("a missing key says to pair again (F2)", async () => {

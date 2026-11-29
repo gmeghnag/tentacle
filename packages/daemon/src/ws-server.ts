@@ -387,7 +387,7 @@ export function startWsServer(options: WsServerOptions): RunningServer {
         }
         if (route === "elsewhere") {
           // Before the limiter and before any crypto (P8): "not this serve".
-          return new Response("no such serve here", { status: 404 });
+          return new Response("no such daemon here", { status: 404 });
         }
       }
       if (!authorize(req)) {

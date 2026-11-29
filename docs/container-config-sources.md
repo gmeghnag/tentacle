@@ -8,7 +8,7 @@ Scopo: elencare, per ogni pezzo di setup, **chi lo legge** (laptop o
 container/daemon), **da quale percorso**, **quando**, e **cosa passa** dal
 laptop al container. Casi: `tentacle run` / `run --detach` / `attach` su
 Kubernetes (pod), Docker e Podman; per confronto la sessione locale e
-`connect` verso un daemon `serve`. Fonte: codice su `main` @ `7bcae4b`.
+`connect` verso un daemon host. Fonte: codice su `main` @ `7bcae4b`.
 
 Glossario breve:
 - **laptop** = il processo `tentacle` dell'utente (TUI, relay di `--detach`).
@@ -20,24 +20,24 @@ Glossario breve:
 
 ## 1. Tabella riassuntiva
 
-| Voce | locale (worker) | k8s (`run`/`attach`) | docker | podman | `connect` → `serve` |
+| Voce | locale (worker) | k8s (`run`/`attach`) | docker | podman | `connect` → `daemon` |
 |---|---|---|---|---|---|
-| `config.jsonc` + profilo | laptop | laptop (modello, engine, keep, mount) **+ pod** (tutto il resto) | come k8s | come k8s | host di `serve` |
-| `--profile` / `--model` | laptop | solo laptop; non inoltrati al pod | come k8s | come k8s | flag di `serve`; vietati su `connect` |
-| context window | laptop | laptop → `session/open.settings` (P) | come k8s | come k8s | host di `serve` |
-| provider, endpoint, API key | laptop | laptop (tunnel `model/stream`) | come k8s | come k8s | host di `serve` |
+| `config.jsonc` + profilo | laptop | laptop (modello, engine, keep, mount) **+ pod** (tutto il resto) | come k8s | come k8s | host di `daemon` |
+| `--profile` / `--model` | laptop | solo laptop; non inoltrati al pod | come k8s | come k8s | flag di `daemon`; vietati su `connect` |
+| context window | laptop | laptop → `session/open.settings` (P) | come k8s | come k8s | host di `daemon` |
+| provider, endpoint, API key | laptop | laptop (tunnel `model/stream`) | come k8s | come k8s | host di `daemon` |
 | server MCP | laptop (worker) | **nessuno** | **nessuno** | **nessuno** | **nessuno** |
-| skill | laptop | pod (FS del pod) | container (+ progetto montato) | come docker | host di `serve` |
-| sub-agent (`agents/*.md`) | laptop | pod configDir | container configDir | come docker | host di `serve` |
-| `PROMPT.md` + `AGENTS.md` | laptop | pod | container (AGENTS.md dal mount) | come docker | host di `serve` |
-| workspace root | cwd laptop | `WORKDIR` dell'immagine | cwd laptop montato (stesso path) / `WORKDIR` con `--no-mount` | come docker | cwd di `serve` |
-| hook utente | laptop | pod config | container config | come docker | host di `serve` |
-| project hooks + trust | laptop, trust salvato | pod scopre, laptop chiede, **mai salvato** | come k8s | come k8s | `serve` scopre, laptop chiede, mai salvato |
+| skill | laptop | pod (FS del pod) | container (+ progetto montato) | come docker | host di `daemon` |
+| sub-agent (`agents/*.md`) | laptop | pod configDir | container configDir | come docker | host di `daemon` |
+| `PROMPT.md` + `AGENTS.md` | laptop | pod | container (AGENTS.md dal mount) | come docker | host di `daemon` |
+| workspace root | cwd laptop | `WORKDIR` dell'immagine | cwd laptop montato (stesso path) / `WORKDIR` con `--no-mount` | come docker | cwd di `daemon` |
+| hook utente | laptop | pod config | container config | come docker | host di `daemon` |
+| project hooks + trust | laptop, trust salvato | pod scopre, laptop chiede, **mai salvato** | come k8s | come k8s | `daemon` scopre, laptop chiede, mai salvato |
 | permessi | broker unico laptop | broker unico laptop (via RPC) | come k8s | come k8s | broker laptop (via RPC) |
-| `tools.*` | laptop | env/file del pod, altrimenti laptop (W) | env/file del container, altrimenti laptop (W) | come docker | host di `serve` |
-| `subagents.*`, `model.autoTitle` | laptop | sempre laptop (P) | come k8s | come k8s | host di `serve` |
+| `tools.*` | laptop | env/file del pod, altrimenti laptop (W) | env/file del container, altrimenti laptop (W) | come docker | host di `daemon` |
+| `subagents.*`, `model.autoTitle` | laptop | sempre laptop (P) | come k8s | come k8s | host di `daemon` |
 | binario | — | laptop inietta in `/usr/local/bin` (o `--bin-dir`) | come k8s | come k8s | — |
-| storia sessioni | laptop `<configDir>/sessions` | laptop; pod solo in memoria | come k8s | come k8s | solo `serve` (`<configDir>/daemon/…`) |
+| storia sessioni | laptop `<configDir>/sessions` | laptop; pod solo in memoria | come k8s | come k8s | solo `daemon` (`<configDir>/daemon/…`) |
 
 ## 2. Dettaglio per voce
 
@@ -80,7 +80,7 @@ Glossario breve:
 - `attach`: usa il modello/profilo del run, salvo `--profile`/`--model`
   espliciti (`main.ts:1242-1264`); ricarica la config come se fosse lanciato
   dalla cartella del run (`main.ts:1280-1297`).
-- `serve`: `loadConfig` normale sull'host del daemon, con i suoi
+- `daemon`: `loadConfig` normale sull'host del daemon, con i suoi
   `--profile`/`--model` (`main.ts:212-215`, `main.ts:541-546`).
 
 ### 2.2 Modello: provider, endpoint, API key
@@ -97,7 +97,7 @@ Glossario breve:
 - Override per tipo di sub-agent ignorati nel tunnel (`wiring.ts:243-247`,
   `wiring.ts:384`). Titoli: decide il laptop (`--auto-title`, `titleModel`)
   (`serve.ts:359-366`).
-- `serve`: il provider e la chiave sono quelli dell'**host di serve**
+- `daemon`: il provider e la chiave sono quelli dell'**host di daemon**
   (`wiring.ts:280`); `connect` non manda modello (`connect.ts:129`, provider
   `undefined`).
 
@@ -105,7 +105,7 @@ Glossario breve:
 
 - Avviati **solo** nelle sessioni locali: worker (`worker.ts:74-93`), one-shot
   (`main.ts:1662`). Config: `mcpServers` del laptop (+ pacchetti, `load.ts:524-528`).
-- `serve` e pod daemon **non avviano MCP** (`packages/daemon/src/session-host.ts:125-128`;
+- `daemon` e pod daemon **non avviano MCP** (`packages/daemon/src/session-host.ts:125-128`;
   nessuna chiamata in `serve.ts` / `pod-resident.ts`). I `mcpServers` del
   laptop non vanno nel pod, e quelli del pod non vengono usati.
 - I pacchetti del laptop non sono caricati in un pod (avviso
@@ -197,7 +197,7 @@ Glossario breve:
 - Run/attach: env e file del pod, altrimenti il valore del laptop portato in
   `session/open.settings`. Idem `maxIterations`, `contextAwareness`,
   `contextReset`, `loadAgentsMd`, `loadSkills`. `subagents.*` è sempre del laptop.
-  `autoWake` non viaggia: lo legge solo la TUI del laptop (e un daemon `serve`
+  `autoWake` non viaggia: lo legge solo la TUI del laptop (e un daemon host
   il proprio, per le sessioni senza client: `docs/feat/serve-autowake.md`).
 - Output grande (`fix/tool-output-location`, as-built): spill nella cache
   dell'host del daemon — `$XDG_CACHE_HOME` o `~/.cache`, poi
@@ -233,9 +233,9 @@ Glossario breve:
   `relay.ts:318`), scritto dal saver di `createLocalRuntime`
   (`engine-runtime.ts:23-24`, `627`, `978`).
 - Pod daemon: **nessuna** persistenza; sessioni solo in memoria nel resident
-  (`serve.ts:422-454`, nessun persister). Solo `serve` scrive
+  (`serve.ts:422-454`, nessun persister). Solo `daemon` scrive
   `<configDir>/daemon/<projectKey(cwd)>/` (`serve.ts:91-133`).
-- `connect`: nessuna copia sul laptop; vale il record di `serve`
+- `connect`: nessuna copia sul laptop; vale il record di `daemon`
   (AGENTS.md §7).
 - Log errori locale: `<configDir>/logs/daemon-errors.log` (`worker.ts:134`).
 
@@ -251,7 +251,7 @@ Glossario breve:
    inoltrare dal laptop un sottoinsieme non segreto (`tools.*`,
    `maxIterations`, `subagents`, `contextAwareness`/`contextReset`) come flag,
    come già si fa per `--context-window`.
-2. **MCP assente in run/attach/serve.** I `mcpServers` del laptop spariscono
+2. **MCP assente in run/attach/daemon.** I `mcpServers` del laptop spariscono
    e quelli del pod non vengono avviati (`session-host.ts:126`). → Decidere
    se il pod debba avviare i *suoi* MCP (calcolo vicino al codice, §7) e
    dirlo all'utente all'avvio come per i pacchetti.

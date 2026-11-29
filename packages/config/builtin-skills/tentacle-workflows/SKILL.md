@@ -5,7 +5,7 @@ description: Use when the user asks to create, edit, run, schedule or debug a te
 # tentacle workflows
 
 A workflow is a file you write and the user approves; tentacle's code then runs
-the steps in order. Workflows work in a laptop or `serve` session, not inside a
+the steps in order. Workflows work in a laptop or `daemon` session, not inside a
 pod (`run`/`attach`).
 
 ## The file

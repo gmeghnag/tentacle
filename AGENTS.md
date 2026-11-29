@@ -157,7 +157,8 @@ style suggestions.
 
 These are load-bearing. Verify you are not violating one *before* writing code;
 each has bitten us. Cited symbols are the source of truth — read them, don't
-assume.
+assume. Terminology: `serve` below = the host daemon, the command `tentacle
+daemon`; pod daemons keep the internal `serve --stdio` word.
 
 - **TUI always over RPC — one session path.** Every runtime (in-process worker,
   pod `run`, pod `attach`, remote `connect`) drives the TUI through the SAME

@@ -93,13 +93,13 @@ describe("parseArgs: nothing is silently ignored", () => {
     expect(error(["pod", "--contaner", "x"], ARGS.attach)).toBe("unknown option --contaner");
     expect(error(["pod", "-x"], ARGS.attach)).toBe("unknown option -x");
     expect(error(["--frobnicate"], ARGS.tui)).toBe("unknown option --frobnicate");
-    expect(error(["--port", "1", "--prot", "2"], ARGS.serve)).toBe("unknown option --prot");
+    expect(error(["--port", "1", "--prot", "2"], ARGS.daemon)).toBe("unknown option --prot");
   });
 
   test("a value flag needs a value; a value starting with '-' needs the = form", () => {
     expect(error(["pod", "-n"], ARGS.attach)).toBe("-n needs a value");
     expect(error(["-n", "--image", "x"], ARGS.run)).toBe("-n needs a value");
-    expect(error(["--max-sessions", "--port", "1"], ARGS.serve)).toBe(
+    expect(error(["--max-sessions", "--port", "1"], ARGS.daemon)).toBe(
       "--max-sessions needs a value",
     );
     expect(error(["pod", "--namespace="], ARGS.attach)).toBe("--namespace needs a value");
@@ -113,7 +113,7 @@ describe("parseArgs: nothing is silently ignored", () => {
   });
 
   test("a bool takes no value", () => {
-    expect(error(["--stdio=yes"], ARGS.serve)).toBe("--stdio takes no value");
+    expect(error(["--stdio=yes"], ARGS.daemon)).toBe("--stdio takes no value");
   });
 
   describe("connect TLS trust (docs/feat/client-tls-trust.md)", () => {
@@ -155,7 +155,7 @@ describe("parseArgs: nothing is silently ignored", () => {
     expect(error([], ARGS.attach)).toBe("missing argument");
     expect(error(["a", "b"], ARGS.attach)).toBe('unexpected argument "b"');
     expect(error(["--image", "x", "a", "b"], ARGS.run)).toBe('unexpected argument "b"');
-    expect(error(["extra"], ARGS.serve)).toBe('unexpected argument "extra"');
+    expect(error(["extra"], ARGS.daemon)).toBe('unexpected argument "extra"');
   });
 
   test("`--` ends the options", () => {

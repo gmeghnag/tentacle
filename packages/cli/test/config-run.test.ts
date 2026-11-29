@@ -169,7 +169,7 @@ describe("a set writes the file, atomically, with the right mode", () => {
   test("the write reports what it applies to (eval A6)", async () => {
     const { out } = await run(setOp("subagents.maxParallel", "3"));
     expect(out).toContain("sessions started after this");
-    expect(out).toContain("serve");
+    expect(out).toContain("daemon");
     expect(out).toContain("carried to a pod");
     const local = await run(setOp("tools.writableDirs", '["/tmp"]'));
     expect(local.out).toContain("not carried to a pod");

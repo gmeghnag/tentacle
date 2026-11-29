@@ -128,8 +128,8 @@ export function skewState(skew: ProtocolSkew): "update-app" | "update-computer" 
 /** The two numbers, for a sentence: `app protocol 25, serve 28`. */
 export function protocolSkewNote(skew: ProtocolSkew): string {
   return skew.serve === undefined
-    ? `app protocol ${skew.app}, its serve predates the version report`
-    : `app protocol ${skew.app}, serve ${skew.serve}`;
+    ? `app protocol ${skew.app}, its daemon predates the version report`
+    : `app protocol ${skew.app}, daemon ${skew.serve}`;
 }
 
 /** The note in parentheses, or nothing when the failure named no numbers. */
@@ -207,13 +207,13 @@ export function diagnosisMessage(
     case "update-app":
       return `'${computerName}' runs a newer tentacle than this app — update the app${skewNote(skew)}`;
     case "update-computer":
-      return `tentacle on '${computerName}' is older than this app — update it and restart \`tentacle serve\`${skewNote(skew)}`;
+      return `tentacle on '${computerName}' is older than this app — update it and restart \`tentacle daemon\`${skewNote(skew)}`;
     case "unreachable":
       // Covers F23 (an older tentacle has no `/e2e`): its 401/refused upgrade is
       // a dial that never opened, and "update it" is the fix. The relay is named
       // because it IS a path a phone can take (docs/feat/mobile-relay.md R6):
       // with one paired, "nowhere to go" usually means the daemon's relay is off
       // (`serve --no-relay`, an unreadable `relay.json`) rather than no network.
-      return `Can't reach '${computerName}' — same network, Tailscale, or the relay? \`tentacle serve --host 0.0.0.0\` running and up to date?`;
+      return `Can't reach '${computerName}' — same network, Tailscale, or the relay? \`tentacle daemon --host 0.0.0.0\` running and up to date?`;
   }
 }

@@ -9,7 +9,7 @@ import { MAX_PAIRING_ADDRESSES } from "@tentacle/protocol";
 import { ARGS, parseArgs, parseServeLimits } from "../src/flags.ts";
 
 function limitsFor(argv: string[]) {
-  const parsed = parseArgs(argv, ARGS.serve);
+  const parsed = parseArgs(argv, ARGS.daemon);
   if (!parsed.ok) {
     throw new Error(`parse failed: ${parsed.error}`);
   }

@@ -33,7 +33,7 @@ describe("parseDuration", () => {
 
 describe("parseServeLimits (serve flags)", () => {
   const limits = (args: string[]) => {
-    const parsed = parseArgs(args, ARGS.serve);
+    const parsed = parseArgs(args, ARGS.daemon);
     if (!parsed.ok) throw new Error(parsed.error);
     return parseServeLimits(parsed);
   };
@@ -159,7 +159,7 @@ describe("startDaemon bounds sessions (end to end over a real socket)", () => {
       const old = await client(server.url, PROTOCOL_VERSION + 1);
       expect(old.init?.error).toEqual({
         code: DomainErrorCode.VersionMismatch,
-        message: `protocol version mismatch: client ${PROTOCOL_VERSION + 1}, daemon ${PROTOCOL_VERSION} (tentacle ${APP_VERSION}) — update the daemon: run "tentacle update" on that host and restart "tentacle serve"`,
+        message: `protocol version mismatch: client ${PROTOCOL_VERSION + 1}, daemon ${PROTOCOL_VERSION} (tentacle ${APP_VERSION}) — update the daemon: run "tentacle update" on that host and restart "tentacle daemon"`,
         data: {
           client: { protocol: PROTOCOL_VERSION + 1 },
           daemon: { protocol: PROTOCOL_VERSION, tentacle: APP_VERSION },
@@ -594,9 +594,9 @@ describe("startDaemon bounds sessions (end to end over a real socket)", () => {
 // docs/feat/config-carry.md: the values go per session now, no compat.
 describe("serve's removed flags", () => {
   test("--context-window and --auto-title are refused", () => {
-    expect(parseArgs(["--stdio", "--context-window", "200000"], ARGS.serve).ok).toBe(false);
-    expect(parseArgs(["--stdio", "--auto-title"], ARGS.serve).ok).toBe(false);
-    expect(parseArgs(["--bridge", "--model-proxy"], ARGS.serve).ok).toBe(true);
+    expect(parseArgs(["--stdio", "--context-window", "200000"], ARGS.daemon).ok).toBe(false);
+    expect(parseArgs(["--stdio", "--auto-title"], ARGS.daemon).ok).toBe(false);
+    expect(parseArgs(["--bridge", "--model-proxy"], ARGS.daemon).ok).toBe(true);
   });
 });
 

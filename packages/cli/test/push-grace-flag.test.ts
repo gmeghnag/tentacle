@@ -4,18 +4,18 @@
  *
  * The flag was documented, advertised in `ServeLimits.pushGraceSeconds`, read by
  * `parseServeLimits` and consumed by `serve.ts` — but never added to
- * `ARGS.serve`, so `parseArgs` answered `unknown option --push-grace` before any
+ * `ARGS.daemon`, so `parseArgs` answered `unknown option --push-grace` before any
  * of that could run. Nothing caught it because every test drove the
  * `ServeOptions` field directly instead of the command line a person types.
  *
- * RED before the fix: `parseArgs(["--push-grace","0"], ARGS.serve)` returned
+ * RED before the fix: `parseArgs(["--push-grace","0"], ARGS.daemon)` returned
  * `{ok:false,error:"unknown option --push-grace"}` (transcript in the task doc).
  */
 import { describe, expect, test } from "bun:test";
 import { ARGS, parseArgs, parseServeLimits } from "../src/flags.ts";
 
 function limitsFor(argv: string[]) {
-  const parsed = parseArgs(argv, ARGS.serve);
+  const parsed = parseArgs(argv, ARGS.daemon);
   if (!parsed.ok) {
     throw new Error(`parse failed: ${parsed.error}`);
   }
@@ -24,8 +24,8 @@ function limitsFor(argv: string[]) {
 
 describe("serve --push-grace", () => {
   test("the flag is one `serve` accepts (the defect: it was not)", () => {
-    expect(Object.hasOwn(ARGS.serve.values, "push-grace")).toBe(true);
-    expect(parseArgs(["--push-grace", "0"], ARGS.serve).ok).toBe(true);
+    expect(Object.hasOwn(ARGS.daemon.values, "push-grace")).toBe(true);
+    expect(parseArgs(["--push-grace", "0"], ARGS.daemon).ok).toBe(true);
   });
 
   test("it reaches `ServeLimits.pushGraceSeconds`", () => {

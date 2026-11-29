@@ -710,7 +710,7 @@ describe("connect: the reconnecting client (docs/feat/client-reattach-frontends.
         },
       }),
     ).rejects.toThrow(
-      'protocol version mismatch: client 10, daemon 9 — the daemon runs an older tentacle (it does not report its version): update the daemon: run "tentacle update" on that host and restart "tentacle serve"',
+      'protocol version mismatch: client 10, daemon 9 — the daemon runs an older tentacle (it does not report its version): update the daemon: run "tentacle update" on that host and restart "tentacle daemon"',
     );
     expect(mounted).toBe(false);
     // `connect` reaches a trusted `serve`, so it declares its device name too
@@ -751,7 +751,7 @@ describe("connect: the reconnecting client (docs/feat/client-reattach-frontends.
     ).rejects.toThrow(
       // `PROTOCOL_VERSION` (not a literal): this assertion is about the WORDING,
       // and a bump must not fail it (docs/feat/attachments-core.md, 23).
-      `protocol version mismatch: client ${PROTOCOL_VERSION} (tentacle 0.3.0+1a2b3c4d5e6f), daemon 16 (tentacle 0.3.0) — the client is a newer build than any release: install the same build on that host (build this source there, then run "tentacle serve")`,
+      `protocol version mismatch: client ${PROTOCOL_VERSION} (tentacle 0.3.0+1a2b3c4d5e6f), daemon 16 (tentacle 0.3.0) — the client is a newer build than any release: install the same build on that host (build this source there, then run "tentacle daemon")`,
     );
     expect(mounted).toBe(false);
   });

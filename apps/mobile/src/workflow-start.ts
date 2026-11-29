@@ -99,7 +99,7 @@ export function runningNotice(name: string): string {
   return `Workflow ${oneLine(name)} is already running`;
 }
 /** What a session that cannot run workflows at all says (a pod's daemon). */
-export const START_UNAVAILABLE = "Workflows run only on a laptop or serve session";
+export const START_UNAVAILABLE = "Workflows run only on a laptop or daemon session";
 /** What an older daemon (no `workflow_catalogue`) says. */
 export const START_UPDATE_TENTACLE = "Update tentacle on this computer";
 

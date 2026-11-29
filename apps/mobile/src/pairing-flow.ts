@@ -165,7 +165,7 @@ const MESSAGES: Record<
   },
   unreachable: {
     message:
-      "Can't reach the computer at its addresses — same network or Tailscale? `tentacle serve --host 0.0.0.0` running and up to date?",
+      "Can't reach the computer at its addresses — same network or Tailscale? `tentacle daemon --host 0.0.0.0` running and up to date?",
     retry: "retry",
   },
   store: {

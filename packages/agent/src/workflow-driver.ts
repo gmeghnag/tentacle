@@ -458,7 +458,7 @@ export interface WorkflowSourceView {
   readonly unavailable?: string;
 }
 
-const NOT_EDITABLE_HERE = "workflows can be edited only on a laptop or serve session";
+const NOT_EDITABLE_HERE = "workflows can be edited only on a laptop or daemon session";
 
 /** `Bun.YAML.parse`, or undefined off-Bun (the daemon always has it). */
 function yamlParser(): ((text: string) => unknown) | undefined {
@@ -855,7 +855,7 @@ export class WorkflowDriver {
       return {
         workflows: [],
         dir: "",
-        unavailable: "workflows run only on a laptop or serve session",
+        unavailable: "workflows run only on a laptop or daemon session",
       };
     }
     const listing = await list();

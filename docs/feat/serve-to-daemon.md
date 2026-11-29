@@ -114,6 +114,11 @@ Proof:
   `--model`/`--profile` extraction, so `tentacle --model X serve` is seen as
   `serve` too. `SESSION_COMMANDS` decides which words take those flags after
   them (`cli/src/flags.ts:751`).
+  **Corrected in Execution:** that last clause is wrong. A leading
+  `--model`/`--profile` before a subcommand makes `extractSessionFlags` return
+  `ok: false` (exit 1) before `main` sees `rest`. So this case does not get
+  the hint: the existing «goes after the command» refusal names `tentacle
+  daemon` instead.
 - P4 — `serve`'s single argument spec is `ARGS.serve`
   (`flags.ts:119-…`), its usage `USAGE.serve` (`:960-961`), its mode member
   (`:848`), `USES_MODEL.serve` (`:902`), `cliMode` (`:930`), `SUBCOMMANDS`
@@ -314,7 +319,65 @@ reports any hit outside the repo instead of editing it.
 
 ## Execution
 
-*— (executor), (date)*
+*— claude-sonnet-5-5, 2026-11-29*
+
+**Load-bearing check: holds.** A grep for the literal `"serve"` outside tests
+finds only these: the process-local `DaemonKind`/`DaemonIdentity.kind`, the pod
+argv, the CLI `mode` sites and `e2e/run.ts:648`. The store dir and
+`DAEMON_STATE_FORMAT` read as the plan says, and `VersionMismatchDataSchema` has
+no kind. The repro (`.tentacle/tmp/serve-to-daemon/repro.ts`) matched the
+Context output exactly.
+
+**As built, in order.** CLI D1/D2, then user strings (tests first), then the
+golden test, `key-docs` and skills (regenerated), docs, the e2e harness and the
+changelog fragment. No schema changed, so there is no `protocol.json` change and
+no `protocol.d/` note.
+
+**Red before green.**
+- Test 1 (`daemon`): `Expected [{host,port}] / Received []`.
+- Test 2 (`serve`): `"code": 2` expected, `1` received, stderr `[serve error] spy: not starting` (it started the daemon).
+- Strings: 25 fails on the old texts before the source change (`339 pass, 25 fail`). Further old-text assertions turned red after it and were updated: `pair`, `pair-addresses`, `connect-pair`, `connect-device-main`, `model-free-commands`, and mobile `project-rows`.
+- `pod-resident.test.ts` is new; it tests new symbols, so its evidence is the mutations below.
+
+**Mutations (each applied, shown red, reverted).**
+| Mutation | Red |
+|---|---|
+| `daemonStoreDir` `"daemon"` → `"serve"` | golden test: listed `[]` (`Expected -12 / Received +1`) |
+| `DAEMON_STATE_FORMAT` → `"tentacle-serve-state"` | golden test: listed `[]` |
+| `POD_DAEMON_SUBCOMMAND` → `"daemon"` | `Expected "serve" / Received "daemon"` (pin); the `renamedServe` table also fails |
+| drop the pod-mode exemption in `renamedServe` | the table, `serve refuses the removed flags`, and the status probe test (`main.test.ts:277`) |
+
+**Drift.**
+1. **P3 was wrong.** `tentacle --model X serve` fails in `extractSessionFlags`
+   (exit 1) before `renamedServe` runs. Instead of the hint (exit 2), the
+   existing refusal now names `tentacle daemon --model X`. Nothing is loaded or
+   started. The alternative was pod-mode knowledge in the pure `flags.ts`.
+2. **Test 3's mutation claim.** `POD_DAEMON_SUBCOMMAND = "daemon"` does not
+   turn `main.test.ts:277` red, because it types a literal `serve` that then
+   stops being refused. The pin catches it. The exemption mutation above is what
+   exercises `:277`.
+3. **Test 4's byte check** is narrowed, as the plan allowed. A load rewrites the
+   live log's segment (a `reload` base). The test checks that the archived
+   session's two files are byte-identical, and that the live log keeps its
+   header and messages. The fixture bytes came from the current writer
+   (`.tentacle/tmp/serve-to-daemon/golden.test.ts`); this branch changes no
+   format code.
+4. **Files beyond the list.** `docs/guide/*.md` (user docs). The app's
+   skew note, «serve N» → «daemon N», plus «its daemon predates…»
+   (`link-diagnosis.ts`, user-visible; the field name `skew.serve` is kept).
+   `session-flags.test.ts` also pins the new refusal text.
+
+**Evidence.**
+- Covering tests, run with `--parallel` over the CLI `main`/`serve-*`/`connect*`/flags/`engine-runtime` files, config, the touched daemon/client/agent/tools files and the mobile text files: `1754 pass, 1 skip (opt-in), 0 fail` (105 files). An earlier run also covered CLI `pair*`, `logs*`, `devices*` and `model-free`; its only 5 fails were old texts, fixed and rerun green.
+- `bunx tsc -p apps/mobile --noEmit`: clean. `bunx biome check` on the changed TS/JSON files found 2 format issues, fixed with `--write`.
+- E2E, `scripts/e2e-gate.sh 0B43D716-… --only 05-daemon-down` (harness spawns `daemon`; pairing, stop, restart): `05-daemon-down PASS 90 s` / `GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 90 s)` (run 1795981396847). No e2e run on the base commit: there the old harness and the old CLI agree. The red half of the argv change is test 2.
+- Not run here (the orchestrator's gate): full suite, whole-repo typecheck and lint.
+- Local setup: `bun install --frozen-lockfile` in this worktree, for the mobile tests.
+
+**Outside the repo, not edited.** I did not search outside the repo, so whether
+the owner's `~/assistant` launcher or a launchd job starts `serve` is
+unverified: check those before restarting. The website hits in decision 6 are
+also still the owner's.
 
 ## Review
 

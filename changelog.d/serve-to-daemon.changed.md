@@ -1,0 +1,1 @@
+- **`tentacle serve` is now `tentacle daemon`.** Same flags; `tentacle serve` now stops with a one-line hint. A daemon already running keeps running — restart it (and any script or service that starts it) with `tentacle daemon` after installing this version. Its sessions, paired phones and settings are kept as they are.

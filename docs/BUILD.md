@@ -19,7 +19,7 @@ embeds the Bun runtime). Run it like any binary:
 ./dist/tentacle --help
 ./dist/tentacle                       # interactive TUI
 ./dist/tentacle "summarise this repo" # one-shot
-./dist/tentacle serve --token "$(cat ~/.cache/harness-remote-token)"
+./dist/tentacle daemon --token "$(cat ~/.cache/harness-remote-token)"
 ```
 
 Configuration still comes from `~/.config/tentacle/` and the `TENTACLE_*`

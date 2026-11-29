@@ -125,7 +125,7 @@ describe("main dispatches them before any config load", () => {
         terminal: NO_TERMINAL,
       });
       expect(code).toBe(1);
-      expect(err.join("")).toContain("No `tentacle serve` is running in");
+      expect(err.join("")).toContain("No `tentacle daemon` is running in");
       // A prompt would have tried to answer; nothing reached STDOUT.
       expect(out).toEqual([]);
     } finally {

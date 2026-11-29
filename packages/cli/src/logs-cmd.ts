@@ -646,7 +646,7 @@ function refusalOf(error: unknown): string | undefined {
     return "this daemon is too old for `logs -f` (no session/watch): use `logs --tail`";
   }
   if (code === -32003) {
-    return `${message} — nothing live to follow; \`logs --tail\` reads a serve host's stored log`;
+    return `${message} — nothing live to follow; \`logs --tail\` reads a daemon host's stored log`;
   }
   if (code === -32018) {
     return `${message} — ${UNKNOWN_WATCH_HINT}`;
@@ -955,8 +955,8 @@ export async function logsCommand(opts: LogsOptions, deps: LogsDeps): Promise<nu
       // what to run instead.
       deps.err(
         opts.summary
-          ? "[logs] --summary reads a session's log file on THIS laptop; for a serve session, run it on that host\n"
-          : "[logs] --usage reads a session's log file on THIS laptop; for a serve session, run it on that host\n",
+          ? "[logs] --summary reads a session's log file on THIS laptop; for a daemon session, run it on that host\n"
+          : "[logs] --usage reads a session's log file on THIS laptop; for a daemon session, run it on that host\n",
       );
       return 1;
     }

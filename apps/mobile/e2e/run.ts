@@ -645,7 +645,7 @@ async function main(): Promise<number> {
       [
         process.execPath,
         join(REPO, "packages", "cli", "src", "main.ts"),
-        "serve",
+        "daemon",
         "--port",
         `${port}`,
         "--token",
