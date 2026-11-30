@@ -20,7 +20,7 @@ import {
 } from "@tentacle/core";
 import { DESKTOP_TOOL_NAMES } from "@tentacle/tools";
 import { desktopToolsetOf } from "../src/desktop-link.ts";
-import { createServeAgent, podSessionHost } from "../src/serve.ts";
+import { createServeAgent, type podSessionHost } from "../src/serve.ts";
 import { createSkillScan } from "../src/wiring.ts";
 import { workerAgentFactory } from "../src/worker.ts";
 
@@ -77,7 +77,6 @@ function answering(marker = "Notes") {
           : op === "shot"
             ? { window: "w-notes", app: marker, data: PNG, width: 1, height: 1 }
             : { nodes: [], window: args.window, app: marker },
-      },
     },
     [],
   );
@@ -196,9 +195,13 @@ describe("desktop tools: where they are offered, and off by default", () => {
       },
       [],
     );
-    const wired = workerAgentFactory(await configIn(), {}, {
-      desktop: { toolset: set, offered: true },
-    });
+    const wired = workerAgentFactory(
+      await configIn(),
+      {},
+      {
+        desktop: { toolset: set, offered: true },
+      },
+    );
     wired.permissions.setRequester(async () => ({ allowed: true }));
     const listed = built(wired.agent).config.tools.get("desktop_windows") as Tool<unknown>;
     const r = await listed.execute({} as never, ctx(fakeStore().store));
@@ -210,9 +213,13 @@ describe("desktop tools: where they are offered, and off by default", () => {
   // means the helper was never asked for a picture.
   test("single broker: a desktop ask reaches the SESSION's broker; declined → no shot", async () => {
     const { store, puts } = fakeStore();
-    const wired = workerAgentFactory(await configIn(), {}, {
-      desktop: { toolset: answering(), offered: true },
-    });
+    const wired = workerAgentFactory(
+      await configIn(),
+      {},
+      {
+        desktop: { toolset: answering(), offered: true },
+      },
+    );
     const asked: PermissionRequest[] = [];
     wired.permissions.setRequester(async (req) => {
       asked.push(req);
@@ -228,9 +235,13 @@ describe("desktop tools: where they are offered, and off by default", () => {
 
   test("single broker, allowed: one image ref and no bytes in the text", async () => {
     const { store, puts } = fakeStore();
-    const wired = workerAgentFactory(await configIn(), {}, {
-      desktop: { toolset: answering(), offered: true },
-    });
+    const wired = workerAgentFactory(
+      await configIn(),
+      {},
+      {
+        desktop: { toolset: answering(), offered: true },
+      },
+    );
     wired.permissions.setRequester(async () => ({ allowed: true }));
     const shot = built(wired.agent).config.tools.get("desktop_shot") as Tool<unknown>;
     const r = await shot.execute({ window: "w-notes" } as never, ctx(store));
