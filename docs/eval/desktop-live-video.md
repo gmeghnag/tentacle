@@ -1,6 +1,6 @@
 # eval/desktop-live-video — live video of the computer's screen or one window to the phone, a TV on the LAN, and a TV in another home
 
-> **Status:** context · review (pending the owner's verdict)
+> **Status:** context · review round 2 (owner answers of 2026-12-01 folded in: unlocked Mac accepted; most efficient / lowest-latency path, any permission granted)
 > **Branch:** none (an `eval`: committed directly to `main`, AGENTS §10)
 > Type: eval · **Size:** L if built (split into the slices in §8; no slice is XL) · **Blast:** load-bearing if built (a new person-grant next to the desktop lease, a new media plane beside the session pipe, a TURN service on the relay host) · **Suited:** Opus plans LV1/LV2/LV4 + mandatory fresh-context review red-teaming §7 (identity on the laptop, single broker, pod not trusted, no `neverCapture` leak); Sonnet/DeepSeek may execute LV3/LV5/LV6 after the plan
 > **Changelog:** none (an eval carries no code)
@@ -112,7 +112,9 @@ VideoToolbox. Apple's low-latency mode
 (`kVTVideoEncoderSpecification_EnableLowLatencyRateControl`, WWDC21 "Explore
 low-latency video encoding with VideoToolbox") removes the encoder's frame
 queue — and **ffmpeg does not expose it** (its `h264_videotoolbox` options
-list has no such flag, checked below), which E1 shows is decisive. H.264
+list has no such flag, checked below). E1 + E1b show that calling
+VideoToolbox directly is what matters (≈ 6 ms native vs 118–234 ms through
+ffmpeg). H.264
 (Constrained Baseline/High, no B-frames) is the codec every receiver decodes;
 HEVC only phone-side and only if E1b shows a gain on text. Audio: SCStream
 captures app audio (`capturesAudio`) → Opus in WebRTC, no loopback driver.
@@ -146,9 +148,42 @@ is 21 ms, so the pipe is not the cause; the flushed last frame comes out in
 22–38 ms, so the hardware encode itself is fast. **Verdict: FAIL for the
 ffmpeg path** (the DLNA prototype in the owner's Go library inherits these
 ~120–230 ms, small next to the TV's 1.5–3 s buffer, but fatal for (3)).
-Native VideoToolbox with `EnableLowLatencyRateControl` is required → **E1b**
-(the Swift program `vtlat.swift` is written; compiling it needs `swiftc`,
-which this session was not allowed to run).
+E1b (below) shows the queue is **ffmpeg's wrapper**, not VideoToolbox: the
+fix is to call VideoToolbox directly.
+
+**E1b — native VideoToolbox, submit → output-callback latency (round 2,
+run).** `vtlat.swift`: `VTCompressionSessionCreate` with
+`RequireHardwareAcceleratedVideoEncoder` + `EnableLowLatencyRateControl`,
+`RealTime = true`, `AllowFrameReordering = false` (no B-frames), GOP 2 s,
+`MaxFrameDelayCount = 0` requested. Same synthetic scrolling-text frames (BGRA
+`CVPixelBuffer`s from an IOSurface pool), paced at real time, 300 frames,
+first 5 dropped. **Synthetic frames, not ScreenCaptureKit:** this session's
+process has no Screen Recording grant. Budget: **p95 ≤ 16 ms**.
+
+| Codec | Size @ fps | Target | p50 | p95 | max | Bitrate out | ≤ 16 ms |
+|---|---|---|---|---|---|---|---|
+| H.264 low-latency | 1920×1080 @ 60 | 8 Mbit/s | **5.73 ms** | **5.88** | 17.07 | 8.1 Mbit/s | **PASS** |
+| H.264 low-latency | 1920×1080 @ 30 | 8 Mbit/s | 5.85 | 6.10 | 17.48 | 6.5 Mbit/s | **PASS** |
+| HEVC low-latency | 1920×1080 @ 60 | 8 Mbit/s | 6.07 | 6.27 | 6.60 | 5.9 Mbit/s | **PASS** |
+| H.264 low-latency | 2560×1440 @ 60 | 10 Mbit/s | 9.35 | 10.24 | 23.82 | 10.3 Mbit/s | **PASS** |
+| H.264 low-latency | 3024×1964 @ 30 (Retina panel) | 12 Mbit/s | 14.23 | 15.31 | 35.32 | 12.0 Mbit/s | PASS (marginal) |
+| HEVC low-latency | 3024×1964 @ 30 | 12 Mbit/s | 15.26 | 16.31 | 17.79 | 10.5 Mbit/s | FAIL (marginal) |
+| H.264 **default** rate control (control arm) | 1920×1080 @ 60 | 8 Mbit/s | 6.52 | 7.00 | 23.53 | **9.1 Mbit/s** (overshoot) | PASS |
+
+Reading:
+- **Native VideoToolbox is one frame in, one frame out in ≈ 6 ms at 1080p**,
+  even with default rate control. E1's 118–234 ms is ffmpeg's queue.
+- **Low-latency rate control matters for the rate, not the delay here:** it
+  holds the target (8.1 vs 9.1 Mbit/s for the default), which is what keeps a
+  congested link from building a queue.
+- `MaxFrameDelayCount = 0` is **rejected** (`-12900`,
+  `kVTPropertyNotSupportedErr`) by the hardware encoder in this mode; it is
+  not needed, there is no frame delay to remove.
+- **Stream at ≤ 1440p** (10 ms p95); native Retina resolution sits on the
+  budget edge and buys nothing on a 1080p/4K TV for UI content.
+- Real frames should be no slower: SCStream can deliver `420v` (NV12)
+  IOSurface buffers, removing the BGRA→YUV conversion these runs made VT do.
+  To confirm with a granted helper (E3).
 
 **E2 — can the Noise cipher carry video?** `@noble/ciphers`
 ChaCha20-Poly1305 (the exact function `noise.ts` uses) in Bun on this Mac:
@@ -248,11 +283,48 @@ E2 (`e2.ts`): `chacha20poly1305(key, nonce).encrypt(pt)` from
 1200-B records and 100 MB of 64-KiB records (and `crypto.subtle` AES-GCM for
 comparison), printing MB/s; output in the table above.
 
-E1b (`vtlat.swift`, not run): `VTCompressionSessionCreate` with
-`EnableLowLatencyRateControl` + `RequireHardwareAcceleratedVideoEncoder`,
-`RealTime`, no reordering, same synthetic frames paced at real time,
-submit → output-callback latency p50/p95/max for H.264/HEVC at
-1080p60, 1440p30, 3024×1964@30. Run: `swiftc -O vtlat.swift -o vtlat && ./vtlat h264 1920 1080 60 8000`.
+E1b (`vtlat.swift`, run in round 2), the encoder set-up and the timing:
+
+```swift
+var spec: [CFString: Any] = [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true]
+if !CommandLine.arguments.contains("--no-lowlatency") {
+  spec[kVTVideoEncoderSpecification_EnableLowLatencyRateControl] = true
+}
+VTCompressionSessionCreate(allocator: nil, width: Int32(W), height: Int32(H), codecType: codec,
+  encoderSpecification: spec as CFDictionary, imageBufferAttributes: nil, compressedDataAllocator: nil,
+  outputCallback: nil, refcon: nil, compressionSessionOut: &session)
+VTSessionSetProperty(s, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
+VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
+VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: kbps * 1000 as CFNumber)
+VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: fps * 2 as CFNumber)
+VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: fps as CFNumber)
+VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxFrameDelayCount, value: 0 as CFNumber) // → -12900
+// per frame (BGRA CVPixelBuffer from an IOSurface pool, scrolled text page + moving block), paced at real time:
+let t0 = now()
+VTCompressionSessionEncodeFrame(s, imageBuffer: buf, presentationTimeStamp: CMTime(value: CMTimeValue(i),
+  timescale: CMTimeScale(fps)), duration: .invalid, frameProperties: nil, infoFlagsOut: nil) { status, _, sb in
+  lat.append(now() - t0) /* + bytes, keyframe flag */ }
+```
+
+```
+$ swiftc -O vtlat.swift -o vtlat
+$ ./vtlat h264 1920 1080 60 8000
+note: MaxFrameDelayCount=0 not accepted (-12900)
+h264 1920x1080@60 target 8000 kb/s: n=295 p50=5.73ms p95=5.88ms max=17.07ms actual=8096 kb/s keyframes=3
+$ ./vtlat h264 1920 1080 30 8000
+h264 1920x1080@30 target 8000 kb/s: n=295 p50=5.85ms p95=6.10ms max=17.48ms actual=6520 kb/s keyframes=5
+$ ./vtlat hevc 1920 1080 60 8000
+hevc 1920x1080@60 target 8000 kb/s: n=295 p50=6.07ms p95=6.27ms max=6.60ms actual=5891 kb/s keyframes=3
+$ ./vtlat h264 1920 1080 60 8000 --no-lowlatency
+h264 1920x1080@60 target 8000 kb/s: n=295 p50=6.52ms p95=7.00ms max=23.53ms actual=9119 kb/s keyframes=3
+$ ./vtlat h264 2560 1440 60 10000
+h264 2560x1440@60 target 10000 kb/s: n=295 p50=9.35ms p95=10.24ms max=23.82ms actual=10269 kb/s keyframes=3
+$ ./vtlat h264 3024 1964 30 12000
+h264 3024x1964@30 target 12000 kb/s: n=295 p50=14.23ms p95=15.31ms max=35.32ms actual=11998 kb/s keyframes=5
+$ ./vtlat hevc 3024 1964 30 12000
+hevc 3024x1964@30 target 12000 kb/s: n=295 p50=15.26ms p95=16.31ms max=17.79ms actual=10533 kb/s keyframes=5
+```
+(every run printed the `-12900` note; shown once.)
 
 </details>
 
@@ -261,12 +333,83 @@ submit → output-callback latency p50/p95/max for H.264/HEVC at
 | Hop | Good network | Lossy Wi-Fi (1–3 % loss) | Note |
 |---|---|---|---|
 | Capture (SCStream at 60 fps) | 0–17 ms | same | frame interval |
-| Encode (native VT low-latency) | ≤ 20 ms [E1b] | same | ffmpeg path ≈ 118–234 ms (E1, measured) |
+| Encode (native VT low-latency) | **≈ 6 ms** at 1080p, 10 ms at 1440p (E1b, measured, synthetic frames) | same | ffmpeg path ≈ 118–234 ms (E1, measured) |
 | Pacing + network one-way, P2P same country | 10–30 ms | + 1 RTT per NACK'd frame | via TURN on our relay: + the detour |
-| Jitter buffer (WebRTC adaptive) | 20–50 ms | 50–150 ms | `jitterBufferTarget` can pin it low |
+| Jitter buffer (WebRTC adaptive) | 20–50 ms | 50–150 ms | sender-side `playout-delay` extension (§7) pins it low, also on old engines |
 | Decode (TV SoC / Chromecast) | 10–30 ms | same | [E4] |
 | TV picture processing | 10–20 ms game mode / 50–120 ms otherwise | same | the receiver page cannot switch the TV's mode |
 | **Total** | **≈ 100–250 ms** | **≈ 200–450 ms** | today's WS relay: same on a clean line, **seconds** of stall under loss (TCP head-of-line) |
+
+### 7. The WebRTC stack for the Mac sender (round 2)
+
+*— claude-opus-5-5, 2026-12-01*
+
+**The fixed point:** capture stays in the desktop helper, because the Screen
+Recording grant is attached to its stable signed identity
+(`docs/feat/desktop-control.md:228`). So the question is where the RTP/SRTP
+sender lives, and how encoded frames reach it.
+
+| | **libwebrtc in the Swift helper** | **pion** (Go) | **werift** (pure TS, in Bun) | **libdatachannel** (C++; `node-datachannel` in Bun, or linked into the helper) |
+|---|---|---|---|---|
+| How frames reach it | **in-process, zero-copy**: SCStream `CVPixelBuffer` (IOSurface) → a custom `RTCVideoEncoderFactory` wrapping our own low-latency VT session → libwebrtc's packetizer. No pixel or NAL copy across processes. | **IPC**: the helper encodes (E1b), writes NAL units to a local Unix socket (≈ 10–60 KB/frame; one copy, tens of µs); pion's `TrackLocalStaticSample` packetizes pre-encoded H.264. A back-channel carries bitrate targets and keyframe requests to the helper. | IPC as pion, into the daemon's own event loop | IPC (Bun) or in-process (helper, C API) |
+| Pacing + congestion control | **GCC** (delay + loss, transport-cc), pacer, and **encoder rate adaptation and frame dropping** wired together; screencast mode (`contentHint "detail"`/"text", zero-hertz: no frames while nothing changes) | GCC bandwidth estimator + pluggable pacer in `pion/interceptor` (`pkg/gcc`, `pkg/cc`) ([pkg.go.dev](https://pkg.go.dev/github.com/pion/interceptor@v0.1.12/pkg/gcc)); younger than libwebrtc's; we wire the estimate to VT ourselves | no GCC documented in the README ([werift](https://github.com/shinyoshiaki/werift-webrtc)) | **none** built in (packetizers, SR reports, NACK responder, PLI handler, but no bandwidth estimation — from the project README, to verify); we would write CC |
+| NACK / FEC / PLI | NACK, RED/ULPFEC, FlexFEC, PLI/FIR → keyframe, all built in | NACK, TWCC, RFC 8888, **FlexFEC** interceptors ([pion/interceptor](https://github.com/pion/interceptor)); PLI → our back-channel → VT `ForceKeyFrame` | NACK, PLI; FEC unclear | NACK responder, PLI handler |
+| Receiver jitter-buffer control | sender sets the **`playout-delay` RTP extension** (min = 0) — the documented setting for remote access ([webrtc.org](https://webrtc.googlesource.com/src/+/main/docs/native-code/rtp-hdrext/playout-delay/README.md)); honoured by Chrome and Safari ([Mozilla bug](https://bugzilla.mozilla.org/show_bug.cgi?id=1592988)), so it works on old TV engines that lack `jitterBufferTarget` ([intent to ship](https://groups.google.com/a/chromium.org/g/blink-dev/c/bReU8otUmdk)) | any header extension can be registered → same | possible by hand | possible by hand |
+| Simulcast / SVC | both (VP9/AV1 SVC, H.264 simulcast) — not needed 1:1 | simulcast yes; SVC passes through | simulcast send unfinished | manual |
+| CPU | hardware encode, native SRTP | hardware encode in helper; Go SRTP (AES-NI/ARMv8 crypto), small | **JS SRTP on the daemon's event loop**: GC pauses land on the render-critical path | native, small |
+| Binary size | the prebuilt `WebRTC.xcframework` (unofficial, built from unmodified sources, current M15x: [stasel/WebRTC](https://github.com/stasel/WebRTC)) is the largest option — order of tens of MB per arch, **to measure** (E9) | +several MB on a Go static binary (the owner's Go relay measured 7.2 MB) | npm package, no native | a few MB |
+| Maintenance | follow Chrome milestones for security fixes (every ~4 weeks); dynamic framework must be signed with the helper (hardened runtime library validation: same Team ID) | active (v4), pure Go, easy cross-compile | one main maintainer, Node-targeted; Bun `dgram` compatibility unverified | active; `node-datachannel` under Bun N-API and `bun build --compile` with a `.node` addon unverified |
+
+**Recommendation: libwebrtc inside the Swift helper**, with our own
+VideoToolbox low-latency encoder plugged in through a custom encoder factory.
+It is the only option with **zero copies and zero hops** from capture to
+packet, and the only one where congestion control, pacing, frame dropping and
+keyframe requests are already one loop with the encoder — the things that
+decide latency on lossy Wi-Fi. Its cost is size and an update cadence, both
+paid in a release asset we already ship.
+
+- **pion is the runner-up**, and the right choice only if the sender must be
+  a single cross-platform static binary (e.g. a later Linux/Windows sender
+  fed by a native encoder). It costs an IPC hop (negligible, tens of µs) and
+  a GCC↔encoder loop we would build ourselves. **Not inside the owner's Go TV
+  binary:** that binary is a separate, private project; tentacle (public)
+  cannot ship a feature whose security-critical sender (the grant, the
+  `neverCapture` filter, the stop rules) lives in a repo it does not own. The
+  Go binary keeps what it is good at: SSAP/DLNA/Cast control of the LAN TV.
+- **werift: rejected** — media crypto and congestion control on the daemon's
+  JS event loop, unfinished features, Bun unverified.
+- **libdatachannel: rejected** for the sender — light, but no congestion
+  control: we would rebuild GCC.
+
+### 8. The LAN TV through its own browser (round 2)
+
+*— claude-opus-5-5, 2026-12-01*
+
+The owner's LG C2 is **already SSAP-paired** (`client-key` obtained,
+`home-assistant-mcp/docs/streaming.md` §(d)), so the TV agent's option is open:
+SSAP `system.launcher/open` with a URL starts the TV browser on our receiver
+page, no prompt.
+
+- **Engine:** webOS TV 22 = **Chromium 87** ([LG webOS TV web engine](https://webostv.developer.lge.com/develop/specifications/web-api-and-web-engine)).
+  `RTCPeerConnection` exists in that engine; whether WebRTC H.264 is
+  **hardware-decoded** in the TV browser, and at what frame rate, is not
+  documented (forum reports are mixed, §4) → **E5**. Newer receiver knobs
+  (`jitterBufferTarget`) are missing at M87, which is why the sender-side
+  `playout-delay` extension matters.
+- **Where the page comes from:** the daemon serves the receiver page and a
+  signalling WebSocket **on the LAN interface only, to the TV's IP only**,
+  with a single-use ticket in the URL fragment — the same rules as the Go
+  library's DLNA server ("URL with a random token, only the TV's IP, bind on
+  the interface that reaches it"). A receive-only `RTCPeerConnection` does
+  not need a secure context, so plain `http://` on the LAN works (no
+  certificate). Media is host-candidate P2P: no STUN, no TURN, no relay.
+- **Expected latency:** capture + encode ≈ 10–25 ms (E1b) + LAN ≈ 5–20 ms +
+  jitter buffer 20–50 ms + decode + TV processing → **≈ 100–250 ms**, against
+  **1.5–3 s** for DLNA. Fold-in: **LG browser via SSAP is the primary for
+  destination (2) on the owner's TV; DLNA stays the no-pairing fallback**
+  (any other TV on the LAN, or if E5 fails).
+- The Go TV binary does the launch (`system.launcher/open`) when tentacle asks
+  it (MCP); tentacle owns the page, the ticket and the stream.
 
 ## Implementation
 
@@ -280,7 +423,7 @@ submit → output-callback latency p50/p95/max for H.264/HEVC at
 
 ### Verdict
 
-*— claude-opus-5-5, 2026-12-01*
+*— claude-opus-5-5, 2026-12-01 (round 1; round 2 edits marked "round 2": the stack in §7, E1b measured, the LG browser path in §8, the permission list)*
 
 **One architecture for all three destinations: "a WebRTC media plane,
 signalled over the existing E2E session pipe, granted by a person, encoded in
@@ -309,8 +452,12 @@ the desktop helper".**
 
 2. **Encode + WebRTC sender inside the macOS desktop helper** (Swift, libwebrtc
    `WebRTC.xcframework`, VideoToolbox low-latency H.264, Opus from SCStream
-   audio). Raw pixels never leave the process that holds the Screen Recording
-   grant; the helper **enforces** the grant itself: the filter is fixed at
+   audio). *Round 2:* the stack is chosen in §7 — libwebrtc in-process with a
+   **custom encoder factory around our own low-latency VT session** (E1b:
+   ≈ 6 ms at 1080p, zero copies from SCStream's IOSurface to the packetizer),
+   the sender setting `playout-delay` min = 0; pion is the runner-up, not in
+   the owner's Go TV binary. Stream at ≤ 1440p. Raw pixels never leave the
+   process that holds the Screen Recording grant; the helper **enforces** the grant itself: the filter is fixed at
    start (one window, or display minus `neverCapture` apps), the stream stops
    on expiry from its own latch (as the lease latch does), on a lock screen
    (the helper already detects it), and on the menu-bar Stop. The daemon only
@@ -343,11 +490,19 @@ the desktop helper".**
      phone); the **phone itself on HDMI** (hotels; ≈ zero added latency);
      phone → AirPlay (+100–300 ms). TV-browser and a TV app come later, only
      if E5 passes / for the owner's own TVs.
-   - **(2) TV on the LAN:** the same receiver page — via Cast where present,
-     via the webOS browser launched by SSAP on the owner's LG (paired once at
-     home, then no prompt; E5); **DLNA MPEG-TS stays the no-pairing fallback**
-     in the owner's Go library (1.5–3 s, fine for showing, not for pointing).
-     The LAN path is the same WebRTC session with host candidates: no relay.
+   - **(2) TV on the LAN** (*round 2, §8*): on the owner's LG, **the TV's own
+     browser opened by SSAP `system.launcher/open`** (already paired, no
+     prompt) on a receiver page the **daemon serves on the LAN, to the TV's
+     IP only, with a single-use ticket**: host-candidate WebRTC, no relay,
+     ≈ 100–250 ms vs DLNA's 1.5–3 s (gated on E5). Cast TVs on the LAN: the
+     Cast receiver. **DLNA MPEG-TS stays the no-pairing fallback** in the
+     owner's Go library for any other TV.
+
+   | Destination | Primary (lowest latency) | Fallback | Expected glass-to-glass |
+   |---|---|---|---|
+   | (1) Phone | helper libwebrtc → `react-native-webrtc`, P2P (LAN host candidates at home) | TURN; WS relay; D4 thumbnail | ≈ 60–150 ms LAN, 100–250 ms remote |
+   | (2) LAN TV | LG browser via SSAP (E5) / Cast receiver | DLNA MPEG-TS (Go library) | ≈ 100–250 ms; DLNA 1.5–3 s |
+   | (3) TV in another home | Cast Web Receiver launched from the phone (E4) | laptop browser on HDMI; phone on HDMI; phone → AirPlay | ≈ 100–250 ms good, 200–450 ms lossy; AirPlay +100–300 ms |
 
 5. **Input back-channel: not in v1.** Remote control of the Mac from the
    phone/TV is a remote-desktop capability, a larger trust step than viewing;
@@ -359,28 +514,50 @@ the desktop helper".**
    a grant is live. Phone receiver: hardware decode; 5 Mbit/s ≈ 2.3 GB/hour on
    cellular — show the rate and cap to 720p on cellular by default.
 
-### What blocks destination (3) outright — owner decision needed
+### The locked-Mac question — decided
 
-- **The Mac must be awake and unlocked**: ScreenCaptureKit gives the helper
-  nothing usable on a lock screen (`Probe.swift:142-143`). At a friend's
-  home, that means leaving the home Mac unlocked (or with screen lock
-  disabled) while away. Options: (a) accept it, recommend a dedicated macOS
-  user/space for the session; (b) a "view only while unlocked" rule and the
-  owner unlocks through Apple's own Screen Sharing first; (c) drop (3) for
-  locked Macs. **Recommendation: (a) with a warning in the grant sheet**, plus
-  E3 to see exactly what SCStream delivers when locked.
+- **The Mac must be awake and unlocked**: the helper refuses on a lock screen
+  (`Probe.swift:142-143`). **Owner, 2026-12-01: accepted** — the Mac stays
+  unlocked while mirroring to another home. Consequences for the design: the
+  grant sheet says so; while a grant is live the helper holds a
+  prevent-display-sleep power assertion (no permission needed); the stream
+  still stops cleanly if the Mac locks (E3 checks what SCStream delivers).
+
+### Every permission and approval the owner must give (round 2)
+
+*— claude-opus-5-5, 2026-12-01*
+
+Exactly what the lowest-latency path needs; nothing here is needed for the
+fallbacks that are not listed.
+
+| # | Where | What | Needed for | Notes |
+|---|---|---|---|---|
+| P1 | home Mac, macOS TCC | **Screen & System Audio Recording** for `tentacle-desktop` (the helper) | every destination: SCStream video **and** app/system audio | already granted for desktop control (D2); the same grant covers audio, so **no BlackHole / loopback driver** is needed. Recent macOS versions may periodically re-confirm screen-recording access — confirm on the installed version (E3) |
+| P2 | home Mac, macOS TCC | **Local Network** for the helper (and for `tentacle` serving the LAN receiver page) | (1) at home, (2), and (3) when the receiver is on the same LAN; host-candidate ICE to LAN IPs, the LAN page/signalling, SSAP | macOS prompts on first LAN contact; without it only relay/TURN paths work |
+| P3 | home Mac, firewall | allow incoming connections for the helper (UDP, ICE) and `tentacle` (the LAN page) | P2P media | only if the macOS application firewall is on |
+| P4 | home Mac, settings | screen lock off / "require password" never while away; no sleep (or "wake for network access") | (3) | owner accepted (above) |
+| P5 | home Mac, per stream | the in-app **`screen view` grant** from the phone (window by default; **whole screen = a separate choice**) | every stream | tentacle's own rule, not the OS; time-boxed, Stop anywhere |
+| — | home Mac | **not needed:** Accessibility (viewing only; input is out of v1), Microphone, Camera | — | |
+| P6 | iPhone (tentacle app) | **Local Network** | Cast discovery, LAN ICE | iOS prompt; the Cast SDK also needs `NSBonjourServices` entries in the app (build-time) |
+| P7 | iPhone (tentacle app) | **Camera** | scanning the QR of a laptop/TV-browser receiver | only for that fallback |
+| P8 | Google | **Cast developer account, $5 one-time**; register the test Chromecast's serial for E4; then **publish** the receiver (HTTPS URL) so it runs on friends' TVs | (3) primary, (2) on Cast TVs | ([Cast registration](https://developers.google.com/cast/docs/registration)) |
+| P9 | tentacle.so web host | host the receiver page over **HTTPS** | (3) Cast + laptop receivers | the LAN page (2) is served by the daemon, no host |
+| P10 | relay host | run a **TURN server**: open **UDP 3478**, a UDP relay port range, and **TLS on 443** for hotels that allow only 443 — 443 is Caddy's today, so either a **second IPv4** on the host (small monthly fee) or TURN-TLS on 5349 (fails behind strict hotel firewalls) | (3)/(1) when P2P fails (~15–22 %) | egress ≈ 2.5 GB/hour per relayed stream at 1080p text; check the host's traffic allowance |
+| P11 | LG TV | SSAP pairing (**done**); keep "LG Connect Apps" / network wake on | (2) primary | DLNA fallback needs DLNA sharing on (already answers) |
+| P12 | AirPlay TVs | allow the device ("require code" once) | (3) AirPlay fallback only | optional |
+| — | home router | **nothing** (no port forwarding) | — | UPnP optional; CGNAT at home just means TURN |
 
 ### Slices (dependency order; each is a `feat` per AGENTS §10)
 
 | # | Slice | Size · Blast | Suited |
 |---|---|---|---|
-| LV0 | Run E1b, E3, E4 (gates; no product code) | S · contained | Sonnet + owner hardware |
-| LV1 | Helper: `stream/start|stop` (SCStream window / display-minus-neverCapture → VT low-latency → libwebrtc sender, Opus audio), latch + lock + Stop enforcement, wire tests with a fake peer | L · cross-module (native helper, release asset size) | Opus plan + exec, fresh review |
+| LV0 | Run E3, E4, E5, E9 (gates; no product code) | S · contained | Sonnet + owner hardware |
+| LV1 | Helper: `stream/start|stop` (SCStream window / display-minus-neverCapture, `420v` IOSurface → custom encoder factory around a low-latency VT session → libwebrtc sender with `playout-delay` min 0, Opus audio), latch + lock + Stop enforcement, power assertion, wire tests with a fake peer | L · cross-module (native helper, `WebRTC.xcframework` in the release asset, signing) | Opus plan + exec, fresh review |
 | LV2 | Protocol + daemon: the `screen view` person grant (device-only, time-boxed, indicator), `session/desktop_stream_*` signalling methods, a display-class `desktop_stream` update; refuse from pods and tools | M · **load-bearing** (person grant beside the lease, §7 gating) | Opus, mandatory fresh review |
 | LV3 | Phone receiver (`react-native-webrtc`, Expo config plugin), D4 banner → live, full-screen view, cellular cap | M · cross-module | Sonnet/DeepSeek after plan |
 | LV4 | TURN beside the relay: relay-minted ephemeral credentials for registered ids, per-id byte budget, TLS 443 | M · cross-module (relay ops + abuse limits) | Opus plan, DeepSeek exec |
 | LV5 | Web receiver page (one page: browser + Cast receiver), QR/code ticket flow, Cast sender in the app, Cast console publish | M–L · cross-module | Opus plan, Sonnet exec |
-| LV6 | LAN TV: webOS browser launch via SSAP in the owner's Go library + ticket; DLNA stays the fallback | S · contained (other repo) | DeepSeek |
+| LV6 | LAN TV: the daemon serves the receiver page + signalling on the LAN (TV IP only, single-use ticket); the owner's Go library gets a "open URL" (SSAP `system.launcher/open`) tool; DLNA stays the fallback | M · cross-module (a LAN listener in the daemon) + S in the other repo | Opus plan (listener exposure), DeepSeek exec |
 | LV7 | (later, own eval) person input from the phone | — | — |
 
 ### Experiments (E1..E8, pass/fail)
@@ -388,7 +565,7 @@ the desktop helper".**
 | # | Experiment | Needs | Pass | Status |
 |---|---|---|---|---|
 | E1 | ffmpeg VideoToolbox vs x264 zerolatency, frame-in → packet-out | this Mac | VT p95 ≤ 40 ms at 1080p60 | **run: FAIL** (VT p50 118–234 ms, a ~7-frame queue; x264 21 ms) |
-| E1b | native VT `EnableLowLatencyRateControl` (`vtlat.swift`) | this Mac + `swiftc` | p95 ≤ 20 ms at 1080p60 and 1440p30, H.264 | written, not run (no `swiftc` permission here) |
+| E1b | native VT `EnableLowLatencyRateControl` (`vtlat.swift`), synthetic frames | this Mac + `swiftc` | p95 ≤ 16 ms at 1080p30/60 | **run: PASS** (H.264 p95 5.9–6.1 ms, HEVC 6.3 ms at 1080p; 1440p60 10.2 ms; Retina 30 fps 15.3/16.3 ms = edge) |
 | E2 | Noise cipher throughput at video rates | this Mac | ≤ 5 % of a core at 20 Mbit/s | **run: PASS** (2.9–3.8 %) |
 | E3 | SCStream window stream: occluded / moved / minimised window, Space switch, **locked screen** | Mac + Screen Recording grant | occluded window keeps streaming its own pixels; lock → a clean `locked` stop | to run (owner grants TCC) |
 | E4 | Custom Cast receiver with `RTCPeerConnection` receiving H.264 from a Chrome tab on the Mac; glass-to-glass by filming a ms clock on both screens | a Chromecast/Google TV + $5 account (unpublished receiver, registered serial) | plays ≥ 30 fps, ≤ 250 ms on LAN | to run — **the load-bearing assumption for (3)** |
@@ -396,22 +573,29 @@ the desktop helper".**
 | E6 | Cross-home ICE: phone on 5G/CGNAT ↔ Mac at home; candidate-pair type; Network Link Conditioner 2 % loss → freeze/recovery time | phone + Mac | P2P or TURN connects < 3 s; recovery < 1 s at 2 % loss | to run |
 | E7 | TURN on the relay host at 6 Mbit/s for 10 min | relay host | CPU < 5 %, no impact on relay p95 | to run |
 | E8 | Phone receiver on HDMI (USB-C adapter), glass-to-glass | iPhone 15+ + adapter | ≤ 200 ms over the internet | after LV3 |
+| E9 | Stack spike: a Swift helper prototype (libwebrtc + custom VT factory + SCStream) → Chrome on the LAN, vs the same NALs over a Unix socket into a pion sender; glass-to-glass (filmed ms clock) and recovery after a 2 % loss burst (Network Link Conditioner); measure the `WebRTC.xcframework` size | Mac + Screen Recording grant | libwebrtc ≤ pion on p95 latency and recovery, framework ≤ 40 MB per arch; else revisit §7 | to run |
 
 ### Owner questions (one at a time, each with a recommendation)
 
 1. **Architecture:** WebRTC media plane for all three destinations, helper as
    sender, signalling over Noise, TURN on the relay host? *Recommend yes.*
-2. **Locked Mac at a friend's home:** (a) accept unlocked + warning /
-   (b) unlock via Apple Screen Sharing first / (c) no (3) when locked?
-   *Recommend (a).*
+2. ~~Locked Mac~~ — **answered 2026-12-01: unlocked accepted.**
+   Also answered: the owner wants the most efficient, lowest-latency path and
+   grants every permission it needs (listed above, P1–P12).
 3. **Cast:** pay the $5 Cast developer account and publish a receiver?
    *Recommend yes, after E4 passes on an unpublished receiver.*
 4. **Input from the phone/TV:** out of v1, its own eval later? *Recommend yes.*
+5. **TURN on 443 (P10):** a second IPv4 on the relay host (works behind
+   hotel firewalls) or TURN-TLS on 5349 (free, fails behind strict
+   firewalls)? *Recommend the second IPv4.*
 
 ### How this eval was done
 
-Reviewed in context only (an eval with no code). The two local experiments
-are real measurements on this Mac; E1b could not be compiled in this session
-(`swiftc` not permitted), so the native-VideoToolbox number is still an
-assumption, and the Cast-receiver WebRTC support (E4) is **undocumented** —
-the recommendation for destination (3) stands or falls on E4.
+Reviewed in context only (an eval with no code). Real measurements on this
+Mac: E1 (ffmpeg), E1b (native VideoToolbox, round 2, **synthetic frames** —
+no Screen Recording grant in this session) and E2 (cipher). Not measured: any
+glass-to-glass figure (needs a receiver and a camera), the libwebrtc
+framework size, and the TV-side decoders. The Cast-receiver WebRTC support
+(E4) and the LG browser's WebRTC decode (E5) are **undocumented** — the
+primaries for destinations (3) and (2) stand or fall on them; their fallbacks
+(laptop/phone on HDMI; DLNA) do not.
