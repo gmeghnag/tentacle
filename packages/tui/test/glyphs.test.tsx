@@ -132,7 +132,9 @@ describe("one source for each glyph", () => {
     // nothing at all, so the scan's own reach is pinned.
     const all = sources();
     expect(all.length).toBeGreaterThan(50);
-    expect(all.some((p) => p.endsWith("components/StatusBar.tsx"))).toBe(true);
+    expect(all.some((p) => p.replaceAll("\\", "/").endsWith("components/StatusBar.tsx"))).toBe(
+      true,
+    );
     const own = withoutComments(readFileSync(join(SRC, "glyphs.ts"), "utf8"));
     expect(own).toContain("\u276f");
     expect(own).toContain("\u23f5");

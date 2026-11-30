@@ -15,6 +15,11 @@ import { join } from "node:path";
  *   is what win32 reads for the profile, and what a spawned child's `homedir()`
  *   takes).
  *
+ * - `WT_SESSION` is set, so the TUI's glyph choice (`glyphs.ts`: ASCII on win32
+ *   outside Windows Terminal) is the Unicode set on EVERY host: the TUI tests
+ *   assert Unicode, and a native Windows runner over ssh has no `WT_SESSION`.
+ *   `glyphs.test.tsx` pins the ASCII fallback through `setGlyphHost`, not env.
+ *
  * Explicit opt-ins keep their own variables (the live tests read them at load):
  * `TENTACLE_K8S_SERVER` (+ `_TOKEN`, `_NAMESPACE`) for live-k8s,
  * `TENTACLE_DOCKER_TESTS=1` (+ every `TENTACLE_DOCKER_*`, the docker client
@@ -63,6 +68,7 @@ export function applyTestEnvGuard(
     env.HOME = scratch;
     env.USERPROFILE = scratch;
   }
+  env.WT_SESSION = "tentacle-test-guard";
   env.XDG_CONFIG_HOME = join(scratch, "config");
   env.XDG_RUNTIME_DIR = join(scratch, "run");
 }
