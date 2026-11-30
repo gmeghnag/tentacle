@@ -394,3 +394,24 @@ TRUE: TLS comes only from the `--tls-cert` flag (`main.ts:1352`), so our child c
 
 **Executor:** followed the plan closely, and its deviation from the plan (the hook placed
 inside the guard) is documented with a sound reason. It missed the second interleaving.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-11-30* (fresh context; reviewed `git diff HEAD~1`, commit `82321483`)
+
+**Verdict: APPROVE.**
+
+- **Finding 1 (MEDIUM) is fixed.** There is a new test for the sequential case (`store-lock.test.ts`):
+  the `beforeGuard` hook rewrites `.lock` to a live pid that is not ours (`process.ppid`). I
+  repeated the round-1 mutation (in-guard re-read set to `undefined`): it now gives
+  **3 pass / 1 fail**, and the failing test is the new one. Mutation reverted; `git status` is
+  clean.
+- **The round-1 nit is fixed.** The winner's `.lock` is now asserted to contain `process.pid`.
+- **No regressions in the source change.** It only adds an optional call,
+  `hooks.beforeGuard?.()`, between the stale read and the guard's `openSync`. Production passes no
+  hooks, so production behaviour is unchanged.
+- **Checks:** `store-lock` + `serve-start` give 14 pass / 0 fail. `bun run lint` is clean
+  (2944 files) and `bun run typecheck` is clean. I did not run the full `bun run check` in this
+  round.
+- **Executor:** addressed exactly the two findings, with a minimal diff and a mutation note in
+  the test.
