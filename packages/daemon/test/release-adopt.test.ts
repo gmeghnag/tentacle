@@ -313,7 +313,7 @@ describe("T5 release (design 5)", () => {
     await host.release(ID, 1).then(() => a.updates.push({ update: { type: "answer" } } as never));
     const kinds = a.updates.map((u) => u.update.type);
     expect(kinds).toContain("session_closed");
-    expect(kinds.at(-1)).toBe("answer");
+    expect(String(kinds.at(-1))).toBe("answer");
     // The flip: a laptop marker whose logHead is the log's tip (the daemon's last turn).
     const marker = markerOf(await stateText(where));
     expect(marker.host).toBe("laptop");

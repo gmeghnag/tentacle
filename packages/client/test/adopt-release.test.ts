@@ -67,6 +67,7 @@ async function rig() {
     store: new LogSessionStore(where),
     cwd: META.cwd,
     model: META.model,
+    onError: () => {},
   });
   const host = new SessionHost({
     defaultCwd: META.cwd,
