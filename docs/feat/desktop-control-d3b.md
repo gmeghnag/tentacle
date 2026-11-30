@@ -298,6 +298,70 @@ and `desktop-helper-contract.test.ts` with `TENTACLE_DESKTOP_HELPER` + the
 owner checklist — the agent process holds no TCC grants; the owner runs them
 on the built helper before merge.
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-11-30 (executor)*
+
+All three MEDIUMs fixed, all in the Swift helper. No TS, no wire, no schema change
+(so no `protocol.d/` note, no `PROTOCOL_VERSION` edit).
+
+1. **FIXED — `covered` sees every layer, own windows included.** `windowFrames`
+   (`Actions.swift:63-81`) reads `CGWindowListCopyWindowInfo(.optionOnScreenOnly)`
+   instead of the layer-0 `windowFacts`: every on-screen window, front to back,
+   any layer, the helper's own included. `windowAt` (`Control.swift:219-224`)
+   drops its layer filter, so the first match IS what a click reaches. A drag is
+   hit-tested at both ends (`mouseReach`, `Control.swift:226-234`), and
+   `requireUncovered` (`main.swift:277-284`) refuses on any point whose topmost
+   window is not the leased one. Which windows a lease can name is unchanged
+   (`windowsResult` still reports layer 0 only), so this errs closed.
+2. **FIXED — `arm` reads the controls live.** `refreshFacts`
+   (`Control.swift:349-358`) re-reads `CGEvent.tapIsEnabled(tap: port)` on the
+   port the helper created (injectable, so a test can revoke it), stores the
+   answer and returns it; `note` (`:338`) is the single writer, used by `start()`.
+   `armOutcome` (`Control.swift:564-566`) arms against `refreshFacts()`, never
+   `start()`'s snapshot, and the re-enable path records its answer too
+   (`Control.swift:505`), so a tap the OS will not give back refuses every later
+   arm. `armResult` (`main.swift:286`) goes through it.
+3. **FIXED — a stop mid-gesture releases what was pressed.** The latch is checked
+   once per pair — before a chord's down (`Input.swift:279`), a unicode chunk's
+   (`:239`), a click's (`:326`), a drag's (`:341`) — and the down's up is posted
+   unconditionally (`post` = no check, `postChecked` = check first,
+   `Input.swift:289-361`). A stop between pairs is still honoured, and nothing is
+   ever left held. `EventPoster` (`postToHID` by default) lets the tests pin this
+   without posting into the frontmost app.
+
+**Drift from the Implementation.** The Design's "re-checks the latch before EVERY
+posted event" becomes "before every down" — finding 3 requires exactly that (its
+up can never be skipped). Nothing else changed shape: an op still posts nothing
+after a stop; only the pair already down completes.
+
+**Red before green.** Seams landed first, behaviour-neutral (injectable poster,
+injectable live-tap read, pure `mouseReach`), then the tests: 7 failures across
+the three properties —
+`testWindowAtPicksTheFrontmostWindowWhateverItsLayer`,
+`testArmReadsTheControlsLiveNotTheStartupSnapshot`,
+`testAStopMidChordStillReleasesTheKey`, `testAStopMidTypingStillReleasesTheKey`,
+`testAStopMidDragStillReleasesTheButton` (`testADragIsHitTestedAtBothEnds` is a new
+pure fn, so it was green from the start and is pinned by mutation instead). Green
+after the fixes.
+
+**Mutations** (`swift test` after each, each reverted from a backup copy — never
+git — and `git status` shows only my edits):
+| Mutation | Result |
+|---|---|
+| `windowAt` filters `layer == 0` again | red: `…WhateverItsLayer` (2 asserts) |
+| `mouseReach` returns the start point only | red: `testADragIsHitTestedAtBothEnds` |
+| `armOutcome` uses `control.facts` (the snapshot) | red: `…LiveNotTheStartupSnapshot` (2 asserts) |
+| a latch check before every posted event (the pre-fix shape) | red: all three `testAStopMid…` tests |
+
+**Gate.** `swift test` in `native/desktop-mac`: 49 XCTest, 0 failures, 0 warnings
+(44 before; +5). No TS/Biome surface touched, so `bun run check` is the
+orchestrator's. Unverified here: the real hit test against real overlays, and the
+tap-revoke/re-enable path — both need a TCC grant; the owner's
+`desktop-helper-contract` run covers them. Residual risk taken knowingly: a
+transparent full-window overlay from another app now refuses the click (`covered`,
+errs closed) rather than being filtered as "invisible".
+
 ## Review
 
 *— claude-opus-5-5, 2026-11-30* — fresh context. Same model family as the plan's author (not as the executor, DeepSeek). Scope: `git diff main...HEAD`.

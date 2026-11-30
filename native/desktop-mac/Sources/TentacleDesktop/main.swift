@@ -269,6 +269,18 @@ func requireFocus(_ fact: WindowFact, control: DesktopControl) throws {
     }
 }
 
+/// `covered`: EVERY point a mouse op touches — where it goes down, and for a
+/// drag where it ends — must have the leased window frontmost. Any other window
+/// refuses the op: a banner or a panel over the leased window, the Dock, the
+/// indicator and its open menu (the hit test keeps every layer and the helper's
+/// own windows), so a click can never land on one of them.
+func requireUncovered(_ mouse: MouseAction, window: String) throws {
+    let frames = windowFrames()
+    for point in mouseReach(mouse) where windowAt(point, windows: frames) != window {
+        throw HelperError(code: FailureCode.covered, message: "another window covers that spot")
+    }
+}
+
 /// `arm`: TS decides, the helper refuses only what it cannot stop (O13) or a
 /// second session (the one-session rule).
 func armResult(
@@ -298,7 +310,7 @@ func armResult(
         kind: kind,
         expiresAt: control.latch.now + Double(expiresInMs) / 1000
     )
-    switch control.latch.arm(candidate, controls: control.facts) {
+    switch armOutcome(candidate, control: control) {
     case let .refused(code, message):
         throw HelperError(code: code, message: message)
     case .armed:
@@ -321,13 +333,7 @@ func inputResult(
     _ = try requireUsableDesktop(unisolated: unisolated)
     try requireFocus(fact, control: control)
     if case let .mouse(mouse) = payload {
-        let point = CGPoint(x: mouse.x, y: mouse.y)
-        if let top = windowAt(point, windows: windowFrames()), top != fact.id {
-            throw HelperError(
-                code: FailureCode.covered,
-                message: "another window covers that spot"
-            )
-        }
+        try requireUncovered(mouse, window: fact.id)
     }
     if payload.isTextual {
         let refusal = inputRefusal(

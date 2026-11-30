@@ -163,15 +163,17 @@ final class ControlTests: XCTestCase {
         )
     }
 
-    // Mutation: skip the hit test → a click lands in whatever window covers the
-    // spot (a dialog, another app) → red.
-    func testWindowAtPicksTheFrontmostLayerZeroWindow() {
+    // Mutation: filter the hit test to layer 0 (or drop the helper's own
+    // windows) → a notification banner, another app's floating panel, the Dock
+    // or the indicator's open menu over the leased window reads as clear, and
+    // the click lands on it → red.
+    func testWindowAtPicksTheFrontmostWindowWhateverItsLayer() {
         let leased = WindowFrame(id: "42", frame: CGRect(x: 0, y: 0, width: 800, height: 600))
         let cover = WindowFrame(id: "77", frame: CGRect(x: 100, y: 100, width: 200, height: 200))
         let overlay = WindowFrame(
             id: "99",
             frame: CGRect(x: 0, y: 0, width: 800, height: 600),
-            layer: 3
+            layer: 25
         )
         XCTAssertEqual(
             windowAt(CGPoint(x: 150, y: 150), windows: [cover, leased, overlay]),
@@ -183,8 +185,54 @@ final class ControlTests: XCTestCase {
         )
         // A click outside every window hits nothing.
         XCTAssertNil(windowAt(CGPoint(x: 5000, y: 5000), windows: [leased]))
-        // A panel above the window is not what a click reaches.
-        XCTAssertEqual(windowAt(CGPoint(x: 150, y: 150), windows: [overlay, leased]), "42")
+        // A banner (or the Dock, a panel, the indicator's own menu) above the
+        // leased window IS what a click reaches — never something to skip.
+        XCTAssertEqual(windowAt(CGPoint(x: 150, y: 150), windows: [overlay, leased]), "99")
+        XCTAssertEqual(windowAt(CGPoint(x: 700, y: 500), windows: [overlay, leased]), "99")
+    }
+
+    // Mutation: hit-test only where a drag starts → a drag that ENDS over a
+    // banner still reports a click there → red.
+    func testADragIsHitTestedAtBothEnds() {
+        XCTAssertEqual(
+            mouseReach(MouseAction(action: "click", x: 10, y: 20)),
+            [CGPoint(x: 10, y: 20)]
+        )
+        XCTAssertEqual(
+            mouseReach(MouseAction(action: "drag", x: 10, y: 20, toX: 300, toY: 400)),
+            [CGPoint(x: 10, y: 20), CGPoint(x: 300, y: 400)]
+        )
+        XCTAssertEqual(
+            mouseReach(MouseAction(action: "scroll", x: 5, y: 6, deltaY: -1)),
+            [CGPoint(x: 5, y: 6)]
+        )
+    }
+
+    // MARK: - O13: the controls are LIVE, not a start-time snapshot
+
+    // Mutation: arm against `control.facts` (what `start()` saw) instead of the
+    // live read → a tap the OS revoked still reports `inputTap: true`, the arm
+    // succeeds, and "any input of yours stops it" is dead while the model types
+    // → red.
+    func testArmReadsTheControlsLiveNotTheStartupSnapshot() {
+        var tapEnabled = true
+        let control = DesktopControl(
+            latch: ActionLatch(clock: { 0 }),
+            emit: { _ in },
+            tapIsLive: { _ in tapEnabled }
+        )
+        control.note(ControlFacts(hotkey: true, inputTap: true))
+        XCTAssertEqual(armOutcome(token("a"), control: control), .armed(updated: false))
+
+        // The OS takes the session tap away after start-up.
+        tapEnabled = false
+        XCTAssertEqual(
+            armOutcome(token("b"), control: control),
+            .refused(code: "not_armed", message: "kill switch unavailable (event tap)")
+        )
+        // And the snapshot now reports it: the read landed in `facts`.
+        XCTAssertEqual(control.facts, ControlFacts(hotkey: true, inputTap: false))
+        XCTAssertEqual(control.refreshFacts(), ControlFacts(hotkey: true, inputTap: false))
     }
 
     // Mutation: check Secure Event Input after the password field (or skip either)

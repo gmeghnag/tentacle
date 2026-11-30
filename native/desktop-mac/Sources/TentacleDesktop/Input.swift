@@ -8,8 +8,10 @@ import Foundation
 ///
 /// TS decides WHAT to post (`SPELLED` chords: `packages/core/src/desktop-keys.ts`
 /// already refused every system chord), this side only posts it — but it posts
-/// NOTHING without a live token, re-checked before EVERY event: a person's
-/// keypress, the kill switch or a 30 s-old token stops the loop mid-way.
+/// NOTHING without a live token, re-checked before every chord, chunk, click and
+/// move: a person's keypress, the kill switch or a 30 s-old token stops the loop
+/// midway. A DOWN already posted is finished (its up always follows): a stop
+/// must never leave a synthetic key or button held down.
 
 // MARK: - the payload
 
@@ -198,15 +200,30 @@ func requireArmed(_ latch: ActionLatch, _ token: String) throws {
     }
 }
 
+/// Where one synthetic event goes. Injected so the tests can pin the down/up
+/// pairing without posting into whatever is in front (a real post needs a TCC
+/// grant and would type into the person's app).
+typealias EventPoster = (CGEvent) -> Void
+
+/// The real one: the HID tap, the only place the model's events may come from.
+let postToHID: EventPoster = { $0.post(tap: .cghidEventTap) }
+
 /// Type TEXT: a private-state source, the marker in `eventSourceUserData`, and
 /// one unicode string chunk per event pair (no keycode, so an accented letter or
 /// an emoji is not a layout accident).
-func postText(_ text: String, latch: ActionLatch, token: String) throws {
+///
+/// The latch is checked once per PAIR, before its down: a stop must never land
+/// between a down and its up (`the down is out, so its up always follows`).
+func postText(
+    _ text: String,
+    latch: ActionLatch,
+    token: String,
+    post: EventPoster = postToHID
+) throws {
     let source = eventSource()
     let units = Array(text.utf16)
     var index = 0
     while index < units.count {
-        try requireArmed(latch, token)
         let chunk = Array(units[index..<min(index + 20, units.count)])
         index += chunk.count
         guard
@@ -216,9 +233,12 @@ func postText(_ text: String, latch: ActionLatch, token: String) throws {
         for event in [down, up] {
             event.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
             event.setIntegerValueField(.eventSourceUserData, value: DESKTOP_EVENT_MARKER)
-            try requireArmed(latch, token)
-            event.post(tap: .cghidEventTap)
         }
+        // Both, or neither: a held-down key would join the person's next
+        // keystroke to it, so the token is re-checked before the PAIR only.
+        try requireArmed(latch, token)
+        post(down)
+        post(up)
         // A beat between chunks: a burst faster than the target can read is the
         // classic "typed nothing" bug.
         usleep(1000)
@@ -226,73 +246,104 @@ func postText(_ text: String, latch: ActionLatch, token: String) throws {
 }
 
 /// Press each chord in order (`down down enter`), re-checking the token before
-/// every single event.
-func postChords(_ chords: [String], latch: ActionLatch, token: String) throws {
+/// every chord — never between a chord's down and its up (see `postText`).
+func postChords(
+    _ chords: [String],
+    latch: ActionLatch,
+    token: String,
+    post: EventPoster = postToHID
+) throws {
     let source = eventSource()
     for chord in chords {
         guard let keys = chordKeys(chord) else {
             throw HelperError(code: FailureCode.badRequest, message: "unknown key chord \(chord)")
         }
-        for keyDown in [true, false] {
-            try requireArmed(latch, token)
-            guard
-                let event = CGEvent(
-                    keyboardEventSource: source,
-                    virtualKey: keys.keyCode,
-                    keyDown: keyDown
-                )
-            else {
-                throw HelperError(code: FailureCode.internalError, message: "cannot make a key event")
-            }
+        guard
+            let down = CGEvent(
+                keyboardEventSource: source,
+                virtualKey: keys.keyCode,
+                keyDown: true
+            ),
+            let up = CGEvent(
+                keyboardEventSource: source,
+                virtualKey: keys.keyCode,
+                keyDown: false
+            )
+        else {
+            throw HelperError(code: FailureCode.internalError, message: "cannot make a key event")
+        }
+        for event in [down, up] {
             event.flags = keys.flags
             event.setIntegerValueField(.eventSourceUserData, value: DESKTOP_EVENT_MARKER)
-            event.post(tap: .cghidEventTap)
         }
+        try requireArmed(latch, token)
+        post(down)
+        post(up)
         usleep(10_000)
     }
 }
 
 /// The mouse op: move, click, double, right, drag or scroll at GLOBAL points the
 /// caller computed (already hit-tested by the caller: `covered`).
-func postMouse(_ mouse: MouseAction, latch: ActionLatch, token: String) throws {
+func postMouse(
+    _ mouse: MouseAction,
+    latch: ActionLatch,
+    token: String,
+    post send: EventPoster = postToHID
+) throws {
     let source = eventSource()
     let start = CGPoint(x: mouse.x, y: mouse.y)
 
+    /// Mark and post one event, with no latch check: for a pair's `up`, and for
+    /// the moves that belong to a down already out. A stop must never leave a
+    /// key or a button held down (the person's next keystroke or mouse move would
+    /// join it).
     func post(_ event: CGEvent?) throws {
         guard let event else {
             throw HelperError(code: FailureCode.internalError, message: "cannot make a mouse event")
         }
         event.setIntegerValueField(.eventSourceUserData, value: DESKTOP_EVENT_MARKER)
+        send(event)
+    }
+
+    /// One event that holds nothing down (a move, a scroll): the latch comes
+    /// first, so a stop posts it not at all.
+    func postChecked(_ event: CGEvent?) throws {
         try requireArmed(latch, token)
-        event.post(tap: .cghidEventTap)
+        try post(event)
     }
 
     switch mouse.action {
     case "move":
-        try post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: start, mouseButton: .left))
+        try postChecked(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: start, mouseButton: .left))
     case "click", "double", "right":
         let button: CGMouseButton = mouse.action == "right" ? .right : .left
         let downType: CGEventType = mouse.action == "right" ? .rightMouseDown : .leftMouseDown
         let upType: CGEventType = mouse.action == "right" ? .rightMouseUp : .leftMouseUp
-        try post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: start, mouseButton: button))
+        try postChecked(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: start, mouseButton: button))
         let clicks = mouse.action == "double" ? 2 : 1
         for click in 1...clicks {
             try requireArmed(latch, token)
             let down = CGEvent(mouseEventSource: source, mouseType: downType, mouseCursorPosition: start, mouseButton: button)
             down?.setIntegerValueField(.mouseEventClickState, value: Int64(click))
-            try post(down)
             let up = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: start, mouseButton: button)
             up?.setIntegerValueField(.mouseEventClickState, value: Int64(click))
+            // The click's down and its up, unconditionally: the check above
+            // covers both.
+            try post(down)
             try post(up)
             usleep(20_000)
         }
     case "drag":
         let end = CGPoint(x: mouse.toX ?? mouse.x, y: mouse.toY ?? mouse.y)
+        // One check, before the button goes down: a stop is honoured before a
+        // drag starts, and never between its down and its up.
+        try requireArmed(latch, token)
         try post(CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: start, mouseButton: .left))
         try post(CGEvent(mouseEventSource: source, mouseType: .leftMouseDragged, mouseCursorPosition: end, mouseButton: .left))
         try post(CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: end, mouseButton: .left))
     case "scroll":
-        try post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: start, mouseButton: .left))
+        try postChecked(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: start, mouseButton: .left))
         guard
             let event = CGEvent(
                 scrollWheelEvent2Source: source,
@@ -306,7 +357,7 @@ func postMouse(_ mouse: MouseAction, latch: ActionLatch, token: String) throws {
             throw HelperError(code: FailureCode.internalError, message: "cannot make a scroll event")
         }
         event.location = start
-        try post(event)
+        try postChecked(event)
     default:
         throw HelperError(code: FailureCode.badRequest, message: "unknown mouse action \(mouse.action)")
     }

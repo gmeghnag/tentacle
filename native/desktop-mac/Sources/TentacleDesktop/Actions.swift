@@ -24,7 +24,8 @@ struct WindowFact {
 }
 
 /// The on-screen windows, front to back, layer 0 (ordinary app windows) only and
-/// never the helper's own.
+/// never the helper's own. This is what the ACTING ops read (a window to focus,
+/// close or type into); the hit test is `windowFrames` and keeps every layer.
 func windowFacts() -> [WindowFact] {
     let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
     guard let raw = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]
@@ -54,9 +55,24 @@ func windowFact(_ id: String) -> WindowFact? {
     windowFacts().first { $0.id == id }
 }
 
-/// Just what the hit test needs, in the same front-to-back order.
+/// The hit test's view of the screen: EVERY on-screen window, front to back —
+/// any layer, the helper's own windows included. Whatever is frontmost at a
+/// point is what a click reaches, so nothing may be filtered out here: a
+/// notification banner, another app's floating panel, the Dock, the indicator
+/// and its open menu are all things the model must never click through.
 func windowFrames() -> [WindowFrame] {
-    windowFacts().map { WindowFrame(id: $0.id, frame: $0.frame, layer: 0) }
+    let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+    guard let raw = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]
+    else { return [] }
+    return raw.compactMap { row -> WindowFrame? in
+        guard
+            let number = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+            let layer = (row[kCGWindowLayer as String] as? NSNumber)?.intValue,
+            let bounds = row[kCGWindowBounds as String] as? [String: Any],
+            let frame = rectFromBounds(bounds)
+        else { return nil }
+        return WindowFrame(id: String(number), frame: frame, layer: layer)
+    }
 }
 
 /// Is the app's focused field a password field? (The second refusal; Secure

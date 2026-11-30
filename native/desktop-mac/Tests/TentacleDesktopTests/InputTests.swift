@@ -3,6 +3,13 @@ import XCTest
 
 @testable import tentacle_desktop
 
+/// A mutable clock and the list of what was posted, shared by the fake latch and
+/// the fake poster, so a "stop" can land exactly mid-gesture.
+private final class StopBox {
+    var now: TimeInterval = 0
+    var posted: [CGEventType] = []
+}
+
 /// The keycode table, the input decode and the status view model (d3b S4/S5).
 /// PURE: a wrong table here posts the wrong key on a person's Mac, so the table
 /// is pinned by name, and O12's F-keys are in it like every other key.
@@ -139,6 +146,85 @@ final class InputTests: XCTestCase {
         )
         XCTAssertNil(rectFromBounds(nil))
         XCTAssertNil(rectFromBounds(["x": 1.0]))
+    }
+
+    // MARK: - a stop mid-gesture never leaves a key or a button held down
+    //
+    // O3's stop can land between a `down` and its `up` (a hotkey, the person's
+    // own keypress, the tap being taken away). A held synthetic button turns the
+    // person's next mouse move into a drag inside the leased window; a held key
+    // turns their next keystroke into a chord. So: once a down is posted, its up
+    // is posted too, without another latch check.
+    //
+    // Mutation: check the latch before every SINGLE event (the pre-fix shape) →
+    // the up is skipped after a stop → these go red on the balance they assert.
+
+    private func armedLatch(_ box: StopBox) -> ActionLatch {
+        let latch = ActionLatch(clock: { box.now })
+        XCTAssertEqual(
+            latch.arm(
+                ArmedToken(
+                    token: "a",
+                    window: "42",
+                    app: "TextEdit",
+                    title: "Untitled",
+                    session: "tentacle-desktop · 1a2b3c4d",
+                    kind: "once",
+                    expiresAt: 100
+                ),
+                controls: ControlFacts(hotkey: true, inputTap: true)
+            ),
+            .armed(updated: false)
+        )
+        return latch
+    }
+
+    /// Records what was posted and stops the model after the FIRST event it sees:
+    /// the mid-gesture case a per-event latch check gets wrong.
+    private func stoppingPoster(_ box: StopBox) -> EventPoster {
+        { event in
+            box.posted.append(event.type)
+            box.now = 1000
+        }
+    }
+
+    func testAStopMidChordStillReleasesTheKey() {
+        let box = StopBox()
+        let latch = armedLatch(box)
+        // `b` is never posted: the stop is honoured before the next down.
+        XCTAssertThrowsError(
+            try postChords(["a", "b"], latch: latch, token: "a", post: stoppingPoster(box))
+        )
+        XCTAssertEqual(box.posted, [.keyDown, .keyUp])
+    }
+
+    func testAStopMidTypingStillReleasesTheKey() {
+        let box = StopBox()
+        let latch = armedLatch(box)
+        // Two chunks' worth of text: the second chunk never starts.
+        XCTAssertThrowsError(
+            try postText(
+                "a line long enough to be two chunks",
+                latch: latch,
+                token: "a",
+                post: stoppingPoster(box)
+            )
+        )
+        XCTAssertEqual(box.posted, [.keyDown, .keyUp])
+    }
+
+    func testAStopMidDragStillReleasesTheButton() {
+        let box = StopBox()
+        let latch = armedLatch(box)
+        // A drag already begun is FINISHED (dragged + up), then the stop holds
+        // for the next op: it must never return with the button down.
+        try? postMouse(
+            MouseAction(action: "drag", x: 10, y: 20, toX: 30, toY: 40),
+            latch: latch,
+            token: "a",
+            post: stoppingPoster(box)
+        )
+        XCTAssertEqual(box.posted, [.leftMouseDown, .leftMouseDragged, .leftMouseUp])
     }
 
     // MARK: - the status view model (S5)

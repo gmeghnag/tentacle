@@ -211,11 +211,22 @@ struct WindowFrame: Equatable {
     var layer: Int = 0
 }
 
-/// `covered`: which window is frontmost at this point. Layer 0 is an ordinary
-/// application window (menus, panels, overlays live above it); the first match
-/// in the front-to-back list is the one a click would reach.
+/// `covered`: which window is frontmost at this point. The list is the on-screen
+/// windows front to back over EVERY layer — a notification banner, another app's
+/// floating panel, the Dock, the indicator and its open menu all sit above layer
+/// 0 — so the first match is what a click actually reaches, never something a
+/// layer filter hid under it.
 func windowAt(_ point: CGPoint, windows: [WindowFrame]) -> String? {
-    windows.first { $0.layer == 0 && $0.frame.contains(point) }?.id
+    windows.first { $0.frame.contains(point) }?.id
+}
+
+/// The points one mouse op touches: where it lands — and, for a drag, where it
+/// ends. BOTH are hit-tested: a drag that ends over a banner presses whatever
+/// the banner's button is, so the end point is as much the model's to check.
+func mouseReach(_ mouse: MouseAction) -> [CGPoint] {
+    let start = CGPoint(x: mouse.x, y: mouse.y)
+    guard mouse.action == "drag" else { return [start] }
+    return [start, CGPoint(x: mouse.toX ?? mouse.x, y: mouse.toY ?? mouse.y)]
 }
 
 /// The two refusals that precede any posting into a window (D3).
@@ -290,6 +301,7 @@ func menuDecision(_ action: MenuAction, origin: EventOrigin) -> MenuDecision {
 final class DesktopControl: @unchecked Sendable {
     let latch: ActionLatch
     private let emitEvent: (DesktopEvent) -> Void
+    private let tapIsLive: (CFMachPort?) -> Bool
     private let factsLock = NSLock()
     private var current = ControlFacts(hotkey: false, inputTap: false)
     private var hotKeyRef: EventHotKeyRef?
@@ -299,9 +311,20 @@ final class DesktopControl: @unchecked Sendable {
     private var sweeper: Timer?
     weak var indicator: StatusIndicator?
 
-    init(latch: ActionLatch, emit: @escaping (DesktopEvent) -> Void) {
+    /// `tapIsLive` is the OS read of the session tap's state (it takes the port
+    /// this helper created), injected so the tests can take the tap away without
+    /// a TCC grant.
+    init(
+        latch: ActionLatch,
+        emit: @escaping (DesktopEvent) -> Void,
+        tapIsLive: @escaping (CFMachPort?) -> Bool = { port in
+            guard let port else { return false }
+            return CGEvent.tapIsEnabled(tap: port)
+        }
+    ) {
         self.latch = latch
         self.emitEvent = emit
+        self.tapIsLive = tapIsLive
     }
 
     /// What the probe reports. Thread-safe: the reader thread answers `probe`.
@@ -311,14 +334,33 @@ final class DesktopControl: @unchecked Sendable {
         return current
     }
 
+    /// Record the controls as they are now — the ONE writer of `current`.
+    func note(_ facts: ControlFacts) {
+        factsLock.lock()
+        current = facts
+        factsLock.unlock()
+    }
+
+    /// The controls as they are RIGHT NOW (O13): `start()`'s answer is a
+    /// snapshot, and the OS can take the event tap away (a timeout, another app)
+    /// or refuse to give it back at any moment. Keeps the answer, so `facts`
+    /// reports what `arm` decided on.
+    @discardableResult
+    func refreshFacts() -> ControlFacts {
+        factsLock.lock()
+        let hotkey = current.hotkey
+        factsLock.unlock()
+        let next = ControlFacts(hotkey: hotkey, inputTap: tapIsLive(tapPort))
+        note(next)
+        return next
+    }
+
     /// Create the controls and the expiry backstop. MAIN THREAD ONLY, before
     /// `NSApplication.shared.run()`.
     func start() {
         let hotkey = installHotKey()
         let tap = installEventTap()
-        factsLock.lock()
-        current = ControlFacts(hotkey: hotkey, inputTap: tap)
-        factsLock.unlock()
+        note(ControlFacts(hotkey: hotkey, inputTap: tap))
         // `.common` so the clock keeps ticking while a menu is open.
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.tick()
@@ -456,7 +498,12 @@ final class DesktopControl: @unchecked Sendable {
                     )
                 )
             }
-            if let tapPort { CGEvent.tapEnable(tap: tapPort, enable: true) }
+            if let tapPort {
+                CGEvent.tapEnable(tap: tapPort, enable: true)
+                // The re-enable can be refused (the OS keeps it off): record the
+                // answer, so the next `arm` is refused instead of trusted.
+                refreshFacts()
+            }
             refresh()
             return
         }
@@ -506,4 +553,14 @@ final class DesktopControl: @unchecked Sendable {
     private func hotKeyPressed() {
         stopAll(reason: StopReason.hotkey)
     }
+}
+
+// MARK: - arm's O13 gate
+
+/// `arm`'s O13 gate: the latch's answer against the controls as they are NOW
+/// (`refreshFacts`), never `start()`'s snapshot — a tap the OS revoked, or would
+/// not give back, refuses the arm instead of promising "any input of yours stops
+/// it" with the kill switch dead.
+func armOutcome(_ candidate: ArmedToken, control: DesktopControl) -> ArmOutcome {
+    control.latch.arm(candidate, controls: control.refreshFacts())
 }
