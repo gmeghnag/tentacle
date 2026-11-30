@@ -527,3 +527,58 @@ probe now waits on `flushed()` (the read-back in flight) instead of a 30 ms
 sleep. Non-vacuity: with that `if` disabled the test goes red; with it, green
 3/3. Neighbours re-run green: `local-runtime` (81), `local-runtime-persist`,
 `clear-fork-controller`, `context-reset-e2e`, `session-saver`.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-11-30* (fresh-context reviewer, same one as round 1)
+
+**Verdict: APPROVE.** The scope is the commits from `175bab35` to `HEAD`.
+
+Gate: typecheck clean, lint clean (2937 files). Full `bun run test`: **22693
+pass / 0 fail / 14 skip**. The skips are the same as round 1's, all opt-in.
+
+**Round-1 findings, re-checked by mutation** (every mutation reverted, and the
+tree confirmed clean afterwards):
+
+1. **Gate red: fixed.**
+   - The red desktop CLI tests are green again.
+   - The wiring test now pins the three read-only tools and that none of the
+     seven acting tools is registered (O4).
+2. **The protocol bump would refuse the shipped helper: fixed.**
+   - `DESKTOP_HELPER_PROTOCOL` is back to 1 (`packages/tools/src/desktop-wire.ts:30`).
+   - `probe.controls` is an optional, additive field, so a D2 helper keeps the
+     read-only three and never receives an acting op.
+   - The bump moves to S4, together with the Swift change.
+3. **A click by `node` had no `moved` guard: fixed.** `expectOf(…, "tree")`
+   now sends the tree's frame. Mutating it to read only the shot cache turns
+   2 mouse tests red.
+4. **The stale-extend test was vacuous: fixed.** The new case sends an
+   `extend` to a lease that is still held but past its cap. Removing the
+   `!extended.ok` check turns that test red.
+5. **Lease-covered keys reached hard ops: fixed (O10).**
+   - `isLeaseCoveredChord` uses an allowlist: ⌘A/Z/⇧Z/S/F/G, and ⌘ with
+     navigation keys. Every other ⌘ chord and every ⌃⌥ combo becomes a hard
+     ask with no grant (rule 6b), on its own one-shot token, and the lease
+     itself is untouched.
+   - Making the function always return `true` turns 4 tests red (1 in tools,
+     3 in core).
+
+**Regressions checked on the diff:**
+- A hard chord can no longer open a lease: rule 6b runs before rule 7 and sets
+  `grants: false`.
+- The duplicated dead `armFor` block is gone.
+
+**The `local-runtime.ts:789-797` change (a flush on `context_reset`):**
+- It touches §7 persistence, but it only adds one more save point, just as a
+  compaction triggers one. It writes no new data and takes no new lock.
+- Disabling the new `if` turns W1 red, so the change is not vacuous.
+- It is out of this task's scope. The orchestrator should note it in the merge
+  message or split it into its own `fix`.
+
+**Low, not blocking:**
+- The lease still covers plain F-keys and ⌃F-keys other than ⌃F2/F3/F8; for
+  example F11 (Show Desktop) and ⌃F7 (keyboard navigation). The helper's
+  focus-lost check limits F11, so these belong in S4's keycode table.
+
+**Executor:** fixed every finding, with a red→green mutation for each, and
+documented the W1 fix with evidence.
