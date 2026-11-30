@@ -282,4 +282,24 @@ the check that closes it.
 
 ## Review
 
-*— (reviewer)*
+**Verdict: APPROVE (PASS).** No HIGH or MEDIUM finding in `git diff main...HEAD`.
+
+**Gate:** the 6 touched test files give 125 pass, 0 fail (322 expects). `bun run lint` is clean (2907 files) and `bun run typecheck` is clean. The full `bun run test` was not run (outside this review's brief), so it is still due before merge.
+
+**Mutations (all red, all reverted; tree clean before this section):** row 6 without `attach`; TLS check off; `hopAutoAcceptable` testing `workload` only; `cancel` accepting extra words; `attachedOthers === null` ignored; loopback widened to the `127.` prefix. The executor's own four mutations were not repeated.
+
+**Premises checked:** the Repro on `main` (`git grep`) is TRUE. These are TRUE too: the tool schema and the laptop re-parse list only `local|container|attach`; `projectRecordOf`; the strict `isLoopbackHost` set and the plain-route token rule (`ws-server.ts`); `DaemonRecord` has no token fact; `hopPlan` has no production caller. The other cited lines were not opened.
+
+**Attacks tried:**
+- Silent fall-through: searched `packages/*/src` for `target`/`kind` branches on specs and places. The only one found is the factory's, now guarded. Nothing builds a daemon spec outside the unregistered parser.
+- §7 pod trust (D11): the model cannot name `daemon`. A daemon target is never auto-answered, and neither is `local` from a daemon origin.
+- Leave/tidy with a daemon origin (`hop-feed.ts:213`): `createHopLeave` returns `null`, so nothing is removed.
+- Daemon pick: a dead newest record is filtered out; a refused newest one has no fall-back; this change adds no dial or other write. No protocol, persistence, broker or lifecycle change.
+
+**Carry-over (pre-existing, not a finding here):** `hopPlan` is unwired, so none of the new refusals runs in production. RA3′ must call it before any daemon hop, as Notes/debt says. Without that, D10 and the jobs refusal protect nothing.
+
+**Executor:** the diff matches the Implementation and stays within this task. The reviewer is a fresh context, but it is the same model as the plan's author (`claude-sonnet-5-5`), so blind spots may be shared. The commit names DeepSeek as executor.
+
+**Signature note:** the spawn brief asked for `claude-opus-5-5`. This session reports `claude-sonnet-5-5`, so it is signed as that. If an Opus review is required, this one does not count as it.
+
+*— claude-sonnet-5-5, 2026-11-30*
