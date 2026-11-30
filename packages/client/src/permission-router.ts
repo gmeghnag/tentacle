@@ -21,6 +21,7 @@ import {
   BROWSER_ACTION_TOOL,
   CONTAINER_PREVIEW_TOOL,
   CONTAINER_SHARE_TOOL,
+  DESKTOP_ACTION_TOOL,
   type PermissionRequest,
   type PermissionResponse,
   WORKFLOW_APPROVE_TOOL,
@@ -172,6 +173,10 @@ export function toPermissionRequest(update: AskUpdate): PermissionRequest {
     ...(update.tool === CONTAINER_PREVIEW_TOOL ? { kind: "container_preview" as const } : {}),
     // Putting it on the internet (session-apps-container-ports OD1): same rule.
     ...(update.tool === CONTAINER_SHARE_TOOL ? { kind: "container_share" as const } : {}),
+    // A keystroke / click / capture on the person's OWN desktop
+    // (docs/feat/desktop-control.md, D0): same rule, and more so — the session's
+    // auto-accept never answers it and no surface offers "always".
+    ...(update.tool === DESKTOP_ACTION_TOOL ? { kind: "desktop_action" as const } : {}),
     tool: update.tool,
     level: "ask",
     title: update.title,

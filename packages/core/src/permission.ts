@@ -39,6 +39,15 @@ export const WORKFLOW_APPROVE_TOOL = "workflow_approve";
 export const BROWSER_ACTION_TOOL = "browser_action";
 
 /**
+ * The wire `tool` of a desktop action ask (docs/feat/desktop-control.md,
+ * slice D0): a keystroke, click, capture or window action on the user's OWN
+ * desktop; the client maps it back to `kind: "desktop_action"`. Never
+ * auto-accepted and never answered by an external caller: a wrong one acts on
+ * the machine the person is sitting at.
+ */
+export const DESKTOP_ACTION_TOOL = "desktop_action";
+
+/**
  * The wire `tool` of the ask to use a remote agent the MODEL proposed
  * (docs/feat/a2a-client.md C11): the client maps it back to `kind:
  * "agent_add"`, which auto-accept never answers (a model-supplied URL may come
@@ -68,6 +77,9 @@ export interface PermissionRequest {
    * A `container_share` puts a container's port on the INTERNET
    * (docs/feat/session-apps-container-ports.md OD1): once-only, never
    * auto-accepted; its two approvals are a secret link and public.
+   * A `desktop_action` (a keystroke, click, capture or window action on the
+   * person's own desktop, docs/feat/desktop-control.md) is once-only and never
+   * auto-accepted either.
    */
   readonly kind?:
     | "tool"
@@ -79,7 +91,8 @@ export interface PermissionRequest {
     | "agent_add"
     | "app_publish"
     | "container_preview"
-    | "container_share";
+    | "container_share"
+    | "desktop_action";
   /**
    * Slack (laptop-internal, never on the wire): this `session_hop` is one
    * auto-accept MAY answer, because the LAPTOP's own rule said so
@@ -156,6 +169,9 @@ export const EXTERNAL_ANSWER: { readonly [K in PermissionKind]: "once" | "owner-
   container_preview: "owner-only",
   // Putting it on the internet (session-apps-container-ports OD1).
   container_share: "owner-only",
+  // A keystroke/click on the owner's own desktop (desktop-control D0): the
+  // owner's alone, in every mode (a remote is not trusted, AGENTS §7).
+  desktop_action: "owner-only",
 };
 
 /** May an external caller answer an ask of this kind? `undefined` = not known = never (fail-closed). */
@@ -433,6 +449,9 @@ export function autoApproves(req: PermissionRequest, own = true): boolean {
     // and the internet likewise (session-apps-container-ports OD1).
     req.kind !== "container_preview" &&
     req.kind !== "container_share" &&
+    // A desktop action acts on the machine the person is sitting at, so the
+    // session's auto-accept never answers it (desktop-control D0).
+    req.kind !== "desktop_action" &&
     (req.kind !== "session_hop" || req.hopAuto === true)
   );
 }
@@ -468,7 +487,8 @@ export function onceOnlyAsk(req: PermissionRequest): boolean {
     req.kind === "agent_add" ||
     req.kind === "app_publish" ||
     req.kind === "container_preview" ||
-    req.kind === "container_share"
+    req.kind === "container_share" ||
+    req.kind === "desktop_action"
   );
 }
 

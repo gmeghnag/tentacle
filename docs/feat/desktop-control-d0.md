@@ -336,7 +336,122 @@ baseline clean, AGENTS §6).
 
 ## Execution
 
-*— (executor), (date)*
+*— claude-sonnet-4-5, 2026-11-30*
+
+**Load-bearing check, re-run first** (this worktree; script
+`.tentacle/tmp/desktop-control-d0/repro.ts`, unchanged paths):
+
+```
+$ bun /Users/gmeghnag/tentacle/.tentacle/tmp/desktop-control-d0/repro.ts   # before any edit
+client kind: (none = tool) | autoApproves: true | onceOnlyAsk: false
+external kind: tool | externalMayAnswer: true
+$ … same script, after D0
+client kind: desktop_action | autoApproves: false | onceOnlyAsk: true
+external kind: desktop_action | externalMayAnswer: false
+```
+
+It reproduced (every value the unsafe one), so the task is live; it now prints
+the plan's expected values.
+
+**As built, in the plan's order** (no protocol schema file touched, `version.ts`
+and `protocol.json` untouched):
+
+1. `protocol.d/desktop-action.md` — new note (one paragraph; name matches
+   `^[a-z0-9][a-z0-9-]*$`, no continuation line starts with `<digits>:`).
+2. `packages/core/src/permission.ts` — `DESKTOP_ACTION_TOOL` (`:48`, beside
+   `BROWSER_ACTION_TOOL`), `"desktop_action"` in the `kind` union + its doc
+   (`:80-82`, member at `:95`), `EXTERNAL_ANSWER.desktop_action = "owner-only"` (`:174`),
+   `req.kind !== "desktop_action"` in `autoApproves` (`:454`), `req.kind ===
+   "desktop_action"` in `onceOnlyAsk` (`:491`).
+3. `packages/core/src/desktop-lease.ts` — new pure module (297 lines): the
+   types of the plan, `leaseStatus` (`:132`), `decideDesktopAction` (`:154`,
+   rules 1–9 in order), `grantLease` (`:205`), `endLease` (`:224`),
+   `isPersonOrigin` (`:229`), `extendLease` (`:250`), `desktopAskRequest`
+   (`:279`). No I/O, no clock of its own (`now` injected), React-free.
+4. `packages/core/src/index.ts` — `export * from "./desktop-lease.ts";`.
+5. `packages/daemon/src/external/asks.ts` — the `askOf` arm (`:90`) + the
+   mapping comment.
+6. `packages/client/src/permission-router.ts` — the spread (`:179`) + import.
+7. Tests: `packages/core/test/permission-kinds.test.ts` (+ the fail-open guard),
+   `packages/core/test/desktop-lease.test.ts` (new, 22 cases),
+   `packages/client/test/desktop-action-permission.test.ts` (new),
+   `packages/daemon/test/external-asks.test.ts` (+1 case),
+   `packages/daemon/test/desktop-permission-map.test.ts`,
+   `packages/tui/test/desktop-action-choices.test.ts`,
+   `apps/mobile/test/permission-sheet-desktop.test.ts` (new, one case each).
+
+**Red before green** (each new assertion run against unmodified code first):
+
+- core kinds: `14 tests, 4 fail` — the `EXTERNAL_ANSWER` row, `autoApproves`
+  → `true`, `onceOnlyAsk` → `false` (behaviour, not an import), then green
+  `14 pass`.
+- client mapping: `desktop_action on the client` → `Expected
+  "desktop_action", Received: undefined` (both cases) + the daemon `askOf` case,
+  then green.
+- **Not a valid behavioural red, stated honestly:** `desktop-lease.ts` is a new
+  file, so its test's first run is an import error (`Cannot find module
+  '../src/desktop-lease.ts'`) — that proves nothing. Its non-vacuity is the
+  mutation table below, plus the same for the three surface tests (they cover
+  `onceOnlyAsk` through `permissionOptions` / `buildPermissionChoices` /
+  `sheetOptions`, which the core red already pinned).
+
+**Mutation checks** (surgical edit → the named test must fail → revert; two runs
+of the harness, `.tentacle/tmp/desktop-control-d0/mutations{,2}.sh`):
+
+| Mutation | mutated | reverted |
+|---|---|---|
+| M1 `autoApproves` forgets the kind | 12 pass **2 fail** | 14 pass 0 fail |
+| M2 `onceOnlyAsk` forgets the kind | 13 pass **4 fail** | 17 pass 0 fail |
+| M3 client wire mapping missing | 1 pass **2 fail** | 3 pass 0 fail |
+| M4 `askOf` arm missing | 6 pass **1 fail** | 7 pass 0 fail |
+| M5 lease live AT `expiresAt` | 19 pass **3 fail** | 22 pass 0 fail |
+| M6 `neverCapture` rule dropped | 20 pass **2 fail** | 22 pass 0 fail |
+| M7 extend resets to `now + 10` | 21 pass **1 fail** | 22 pass 0 fail |
+| M8 lease ignores its `turnId` | 20 pass **2 fail** | 22 pass 0 fail |
+| M9 the ordinary ask stops granting | 18 pass **4 fail** | 22 pass 0 fail |
+| M10 a hard ask starts granting | 21 pass **1 fail** | 22 pass 0 fail |
+
+(M9/M10's first harness run reverted with a non-unique anchor and damaged two
+`grants:` lines; repaired by hand and re-run with unique anchors — the table
+above is the clean run, and `rg -n "grants: (true|false)"` shows rules 1–8
+`false`, rule 9 `true`.)
+
+**Drift from the Implementation (and why):**
+
+1. **Rule 1 is WINDOW-scoped only.** My first test asserted that a
+   `display_capture` is refused while a `neverCapture` window exists; the code —
+   and the plan's rule 1, which reads `action.window` — say a whole-display
+   capture names no window and is rule 2's hard ask. The test was corrected to
+   the plan, not the plan to the test. Residual, for D2/D5: the OS helper is
+   where a whole-display capture must learn that a `neverCapture` window is on
+   screen (refusing it here would need a window the capture does not name).
+2. **Two reason strings the plan left open** were chosen and pinned by tests:
+   rule 4 `"the action names no window"`, rule 9 `"no control lease on this
+   window"`; hard ops get one reason each (`launch`, `close`, the two clipboard
+   ops) instead of a shared sentence, so the ask's title says what is asked.
+3. **`isPersonOrigin` is exported** (one extra export, not in the Files list):
+   `extendLease` needs the runtime check, and D4's wire boundary should validate
+   before it calls. No behaviour beyond the plan's.
+4. **No changelog fragment**, per this doc's metadata ("D0 adds no tool and no
+   surface"; nothing raises a `desktop_action` until D3) and AGENTS §10
+   (internal-only work adds none). The executor brief's generic "write one
+   fragment" is overridden by the approved doc; if Review prefers a fragment,
+   it is one file, `changelog.d/desktop-control-d0.added.md`.
+5. **Worktree environment gap (not caused by this change):**
+   `apps/mobile/node_modules` does not exist here (the install excludes
+   `@tentacle/mobile`, AGENTS §6), so `apps/mobile/test/*.test.ts` cannot resolve
+   `@tentacle/core` — the PRE-EXISTING `permission-sheet-browser.test.ts` failed
+   identically (`Cannot find module '@tentacle/core'`). I restored resolution
+   with gitignored symlinks `apps/mobile/node_modules/@tentacle/{core,client,protocol}`
+   → `../../../../packages/*`; both the new and the pre-existing mobile test then
+   pass (2 pass). Nothing tracked changed.
+
+**Verification run here:** `bun test` on the 12 changed/nearby files — 101 pass,
+0 fail; `bunx biome check` on all 12 changed files — clean; `bunx tsc --noEmit -p
+packages/core` and `-p packages/daemon` — clean. `tsc -p packages/client` reports
+one error in an UNTOUCHED file (`packages/agent/src/harness/a2a-map.ts:520`,
+`URL` lib/clash), pre-existing and unrelated; the full `bun run check` is the
+orchestrator's, not run here (executor budget).
 
 ## Review
 
