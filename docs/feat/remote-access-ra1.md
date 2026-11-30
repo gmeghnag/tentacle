@@ -193,7 +193,92 @@ Narrow files while iterating, then `bun run check` against the clean lint baseli
 
 ## Execution
 
-*— (executor)*
+*— claude (Claude Code CLI 2.1.332; exact model id not exposed in-session), 2026-11-30*
+
+### Load-bearing check re-run (first thing)
+
+`rg -n 'parseRemoteControl|pickDaemon|target: "daemon"|hopPlan\(' packages/` on `645bff43`:
+
+```
+packages/cli/src/hop-plan.ts:92:export function hopPlan(input: HopPlanInput): HopPlan {
+packages/cli/test/hop-plan.test.ts:31:const plan = (over: Partial<HopPlanInput>) => hopPlan({ ...base, ...over });
+```
+
+It holds: no parser, no daemon target, no pick, no `packages/cli/src/serve-pick.ts`. The
+one hazard the plan names is real — `createHopTargets` sent every spec that was neither
+`local` nor `attach` to `containerTarget` (mutation M4 below reproduces it).
+
+### As built, in order
+
+1. **Types and stubs** (so the red run fails on ASSERTIONS, not imports): `HopSpec` daemon
+   member + `REMOTE_CONTROL_USAGE` + `parseRemoteControl` stub (usage error) in
+   `hop-command.ts`; `HopPlaceView` daemon member (`app-types.ts`); `HopPlace` daemon member
+   and the required `HopPlanInput.attachedOthers` (`hop-plan.ts`, `hop-plan.test.ts` base);
+   `serve-pick.ts` with the two refusal texts, `DaemonPick` and `pickDaemon` returning
+   `none`; the factory left as the container fall-through (with a cast, i.e. today's
+   behaviour — that is the bug being pinned).
+2. **Red**, 6 files: 13 fail (`remote-control-command` 4, `hop-plan` daemon rows 7, factory
+   1) + `serve-pick` 8 assertion fails (its 3 `none` rows pass against the stub, by
+   construction). `hop-status`/`hop-turn` had no red run — see drift (e).
+3. **Implement**: the parser (empty → daemon spec, `off` → local+`remoteOff`, `cancel`,
+   anything else → usage); plan rows 2, 3, 5, 6, 7/8 in the table's order; `pickDaemon`
+   (alive filter → `projectRecordOf` reused → one record classified: non-loopback `token`,
+   else `tls`, else `ws://<host>:<port>` with `::1` bracketed); the factory's explicit
+   daemon `failed` branch.
+4. **Green**: 125 pass / 0 fail (the 6 files), then 158 / 0 over the neighbouring hop files
+   (`hop-feed`, `hop-feed-turn`, `hop-leave`, `hop-live-line`, `hop-prompt-facts`,
+   `hop-prompt`, `hop-proposal`, `session-hop`, `app-hop-structure`, `hop-command`,
+   `hop-ready`, `hop-wake`) and 41 / 0 over the three Ink views
+   (`hop-proposal-app`, `session-hop.tsx`, `use-hop`).
+
+### Mutations (each red, then reverted)
+
+| # | mutation | result |
+|---|---|---|
+| M1 | plan row 2 moved after row 4 | 1 fail: `off` from local (D2) |
+| M2 | `serve-pick`: `alive` filter dropped | 1 fail: dead pids are skipped |
+| M3 | `serve-pick`: loopback check dropped | 3 fail: non-loopback, TLS, "an older twin is NOT used" |
+| M4 | factory's daemon branch removed (falls into `containerTarget`) | 1 fail: the RA1 factory row |
+| M5 | `hopPlaceText`: daemon branch removed | 1 fail: `hopPlaceText` daemon row |
+| M6 | `hopAutoAcceptable`: daemon rule dropped | 1 fail: the D11 row |
+
+`bunx biome check --write` over the 19 touched files: "Checked 19 files… Fixed 3 files",
+0 errors/warnings afterwards.
+
+### Drift from the Implementation
+
+- **(a) Line numbers only.** Every site the fall-out table names exists; some moved by one
+  to five lines: `hop-runtime.ts:253` (not 249), `hop-feed.ts:276/289` (275/287),
+  `session-hop.ts:313-321` (312), `hop-proposal.ts:187/248/261` (185/244),
+  `hop-turn.ts:166/187/237` (178/230), `hop-leave.ts:58/72/93` (53/71/92),
+  `hop-targets.ts:211/775` (202/773). Same change each.
+- **(b) A site the table did not list: `hop-feed.ts:213`** (`before.kind !== "local"`) still
+  calls `deps.leave` for a non-local place. Left alone on purpose: `createHopLeave` now
+  answers `null` for every non-workload place, which IS the table's `hop-leave` guard, so a
+  daemon place has nothing to tidy and no further branch is needed. No typecheck error.
+- **(c) `badgeOf` and `folderFate` written as their final inert forms in step 1**, not as
+  stubs: they are type fall-out, not deliverables under test.
+- **(d) The red-phase factory stub deliberately KEPT the container fall-through** (behind a
+  `(spec as { image?: string })` cast) instead of getting an inert branch: that made the
+  red test reproduce the real hazard the plan calls out, rather than a wrong message.
+- **(e) No red run for `hopPlaceText`'s daemon branch and `hopAutoAcceptable`'s D11 rule.**
+  Both were implemented together with their type change in step 1, so their tests were red
+  once only as part of the 13. Compensated by M5/M6: each branch's removal turns its row
+  red, so the rows are non-vacuous. This is the one §9 gap, stated rather than papered over.
+- **(f) No changelog fragment and no `protocol.d/` note**, per the approved plan's own
+  metadata ("Changelog: none") and AGENTS §10 (`changelog-fragments.md:223`: internal work
+  adds none) — nothing here is reachable by a user: the command is registered in RA5,
+  `parseRemoteControl` and `pickDaemon` have no production caller, and `hopPlan` still has
+  none (Notes/debt). The spawn prompt asked for one fragment; this is the only instruction it
+  gave that I did not follow, and the reason is that a bullet about unreachable code would
+  be a false release note. No schema changed, so `protocol.json` is untouched.
+
+### Not verified here
+
+`bun run check` is the orchestrator's; I ran only the narrow files above (green) and lint on
+the 19 touched files (clean). The type-level claim rests on the per-site branches being
+explicit narrowings, plus the neighbouring tests compiling — one whole-repo `tsc` is still
+the check that closes it.
 
 ## Review
 

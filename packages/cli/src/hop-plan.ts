@@ -19,7 +19,13 @@ export type HopPlace =
       readonly container?: string;
       /** k8s only (OD1): the namespace the session's pod is in. */
       readonly namespace?: string;
-    };
+    }
+  /**
+   * The project's `tentacle daemon` (docs/feat/remote-access.md RA1): the place
+   * `/remote-control` hops to. No fields — the record and the URL it dials are
+   * the target's (`cli/src/serve-pick.ts`), never the place's.
+   */
+  | { readonly kind: "daemon" };
 
 export interface HopPlanInput {
   readonly spec: HopSpec;
@@ -42,6 +48,14 @@ export interface HopPlanInput {
   readonly running: boolean;
   /** Messages queued daemon-side (D4: they run first). */
   readonly queued: number;
+  /**
+   * The clients ATTACHED to the daemon session other than this TUI
+   * (docs/feat/remote-access.md RA1, D10): read only for the hop back from the
+   * daemon; every other caller passes 0. `null` = the caller could not tell, and
+   * a doubt is a refusal (as `ownUidVerdict`). RA3′ measures it as own
+   * `attached - 1` from `ownUseOf` (`cli/src/relay-state.ts`).
+   */
+  readonly attachedOthers: number | null;
 }
 
 export type HopPlan =
@@ -69,13 +83,20 @@ function workloadKey(workload: HopWorkload): string {
 
 /** The same, for the place the session is at now (`local` has no badge). */
 export function placeText(place: HopPlace): string {
-  return place.kind === "local" ? "local" : workloadText(place);
+  if (place.kind === "local") {
+    return "local";
+  }
+  // RA1: the daemon has no engine and no workload name — the user-facing word.
+  return place.kind === "daemon" ? "daemon" : workloadText(place);
 }
 
 /** Is `spec` asking for the place we are already at? (An exact place: a k8s container is part of it.) */
 function samePlace(spec: HopSpec, current: HopPlace): boolean {
   if (spec.target === "local") {
     return current.kind === "local";
+  }
+  if (spec.target === "daemon") {
+    return current.kind === "daemon";
   }
   if (spec.target !== "attach" || current.kind !== "workload") {
     return false;
@@ -106,10 +127,45 @@ export function hopPlan(input: HopPlanInput): HopPlan {
   if (input.compacting) {
     return notice("can't move: a compaction is running");
   }
+  // RA1 row 2 (D2): `off` is only about the daemon. It must come BEFORE the
+  // already-there row, or `off` from local would read `already local`.
+  if (input.spec.target === "local" && input.spec.remoteOff === true) {
+    if (input.current.kind !== "daemon") {
+      return notice("remote control is not on");
+    }
+  }
+  // RA1 row 3: nothing to do, and nothing is built.
+  if (input.spec.target === "daemon" && input.current.kind === "daemon") {
+    return notice("remote control is already on");
+  }
   if (samePlace(input.spec, input.current)) {
     return notice(
       input.current.kind === "local" ? "already local" : `already in ${placeText(input.current)}`,
     );
+  }
+  // RA1 row 5: the daemon is a single place, reachable only from the laptop —
+  // a pod's session goes home first (the pod is not trusted, AGENTS §7).
+  if (input.spec.target === "daemon" && input.current.kind === "workload") {
+    return notice(`can't use remote control from ${placeText(input.current)}: /move local first`);
+  }
+  // RA1 row 6 (D4): releasing the daemon and moving on are two steps, never one.
+  if (
+    input.current.kind === "daemon" &&
+    (input.spec.target === "container" || input.spec.target === "attach")
+  ) {
+    return notice("can't move from the daemon: /remote-control off first");
+  }
+  // RA1 rows 7/8 (D10): the hop back takes the session away from every client
+  // attached to it, and the laptop cannot always see them. A doubt is a refusal.
+  if (input.current.kind === "daemon" && input.spec.target === "local") {
+    if (input.attachedOthers === null) {
+      return notice("can't tell whether another client is attached — staying on the daemon");
+    }
+    if (input.attachedOthers > 0) {
+      return notice(
+        "another client is attached — close it, or quit (the session stays on the daemon)",
+      );
+    }
   }
   // Q2: closing the old daemon would kill this work silently, so it is refused
   // — never killed, and never quietly deferred behind a turn that may run it again.

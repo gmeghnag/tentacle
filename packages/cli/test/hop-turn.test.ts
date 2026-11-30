@@ -258,6 +258,22 @@ describe("OD4 hopAutoAcceptable: every model move but one may be answered for th
     expect(hopAutoAcceptable(local, { kind: "local" })).toBe(true);
   });
 
+  test("the daemon: never a hop ONTO it, and never a move to local FROM it (RA1/D11)", () => {
+    // docs/feat/remote-access.md RA1 D11: a hop to the daemon is a new execution
+    // place, so it always asks; and the daemon session asking to run commands on
+    // this machine is the `local`-from-not-local row, exactly as a pod is.
+    // Mutation: only test `origin.kind === "workload"` → the second row flips to
+    // auto-accepted.
+    const toDaemon: HopSpec = { target: "daemon", keep: true };
+    expect(hopAutoAcceptable(toDaemon, { kind: "local" })).toBe(false);
+    expect(hopAutoAcceptable(toDaemon, origin)).toBe(false);
+    expect(hopAutoAcceptable(toDaemon, { kind: "daemon" })).toBe(false);
+    expect(hopAutoAcceptable(local, { kind: "daemon" })).toBe(false);
+    // Everything already auto-answered stays answered from the daemon too.
+    expect(hopAutoAcceptable(container, { kind: "daemon" })).toBe(true);
+    expect(hopAutoAcceptable(attach, { kind: "daemon" })).toBe(true);
+  });
+
   test("the request carries the marker ONLY when the rule allows it", () => {
     // Mutation: set `hopAuto` unconditionally → the second request flips to auto.
     expect(hopPromptRequest(container, {}, { auto: true }).hopAuto).toBe(true);

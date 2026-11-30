@@ -50,7 +50,18 @@ export interface HopNamespace {
  * `keep` is about the workload we LEAVE: `--rm` deletes it, if this hop created it.
  */
 export type HopSpec =
-  | { readonly target: "local"; readonly keep: boolean }
+  | {
+      readonly target: "local";
+      readonly keep: boolean;
+      /**
+       * `/remote-control off` (docs/feat/remote-access.md RA1, D1): a hop back to
+       * local that is only legal FROM the daemon. It builds exactly like
+       * `/move local`; the flag is what lets the plan tell the two apart — and it
+       * survives queuing, because the spec is what is queued.
+       */
+      readonly remoteOff?: true;
+    }
+  | { readonly target: "daemon"; readonly keep: true }
   | { readonly target: "container"; readonly image?: string; readonly keep: boolean }
   | { readonly target: "attach"; readonly workload: HopWorkload; readonly keep: boolean };
 
@@ -217,6 +228,48 @@ export function parseHopCommand(raw: string): HopParse {
     return { kind: "spec", spec: { target: "attach", workload, keep } };
   }
   return { kind: "error", text: HOP_USAGE };
+}
+
+/**
+ * `/remote-control` (docs/feat/remote-access.md RA1): the ONE line every refusal
+ * of the command prints. No `--keep`/`--rm`/`--force`: a hop to the daemon
+ * leaves no workload behind, and under the unified store there is no stale laptop
+ * copy to resume from (D6).
+ */
+export const REMOTE_CONTROL_USAGE =
+  "Usage: /remote-control · /remote-control off · /remote-control cancel";
+
+/** `/remote-control <text>` → the hop it names, or the one line to show instead. */
+export function parseRemoteControl(raw: string): HopParse {
+  // Same split as `parseHopCommand`: the slash dispatch hands over the whole line,
+  // so `tokens[0]` is the command itself and is dropped. Matching is exact and
+  // lower-case (`OFF` is an error, never a silent no-op).
+  const args = raw
+    .trim()
+    .split(/\s+/)
+    .filter((token) => token !== "")
+    .slice(1);
+  const [word, ...rest] = args;
+  if (word === undefined) {
+    // D1: no argument is the hop TO the project's daemon. `keep: true` is not a
+    // choice (there is no workload to leave behind) but the spec's own field.
+    return { kind: "spec", spec: { target: "daemon", keep: true } };
+  }
+  if (word === "off") {
+    // D1/D2: a hop back to local that only the PLAN may allow — the flag is what
+    // tells it from `/move local`, and it survives being queued.
+    return rest.length === 0
+      ? { kind: "spec", spec: { target: "local", keep: true, remoteOff: true } }
+      : { kind: "error", text: REMOTE_CONTROL_USAGE };
+  }
+  if (word === "cancel") {
+    // D5: the owner queues the command like any other, so a queued one needs a
+    // cancel.
+    return rest.length === 0 ? { kind: "cancel" } : { kind: "error", text: REMOTE_CONTROL_USAGE };
+  }
+  // D6: an unknown word or a flag (`--force`, `--keep`, `--rm`) is the usage —
+  // never an accepted-and-ignored argument.
+  return { kind: "error", text: REMOTE_CONTROL_USAGE };
 }
 
 type FlagRead =

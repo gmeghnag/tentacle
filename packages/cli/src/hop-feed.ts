@@ -276,6 +276,9 @@ export function hopLabel(spec: HopSpec): string {
   if (spec.target === "local") {
     return "local";
   }
+  if (spec.target === "daemon") {
+    return "the daemon";
+  }
   if (spec.target === "attach") {
     // ONE label (OD1), so the row and the prompt cannot say it differently.
     return workloadText(spec.workload);
@@ -283,11 +286,14 @@ export function hopLabel(spec: HopSpec): string {
   return spec.image === undefined ? "a container" : `a container (${spec.image})`;
 }
 
-/** The place the session is now, as ONE line (`local`, `docker:box`): the model's notice. */
+/** The place the session is now, as ONE line (`local`, `daemon`, `docker:box`): the model's notice. */
 export function hopPlaceLabel(view: HopTargetView): string {
   const place = view.place;
   if (place.kind === "local") {
     return "local";
+  }
+  if (place.kind === "daemon") {
+    return "daemon";
   }
   return workloadText(place);
 }

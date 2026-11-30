@@ -29,6 +29,7 @@ export {
   HOP_QUEUED_NOTICE,
   HOP_USAGE,
   HOP_WORKLOAD_PART_MAX,
+  REMOTE_CONTROL_USAGE,
   type HopEngine,
   type HopNamespace,
   type HopParse,
@@ -41,6 +42,7 @@ export {
   hopStep,
   hopWorkload,
   parseHopCommand,
+  parseRemoteControl,
   workloadText,
 } from "./hop-command.ts";
 export { hopStatusRow } from "./hop-status.ts";
