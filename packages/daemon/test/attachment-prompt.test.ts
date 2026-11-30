@@ -27,6 +27,7 @@ import { ToolRegistry } from "@tentacle/tools";
 import { RpcPeer, createChannelPair } from "@tentacle/transport";
 import { Connection, type ImagePolicy, SessionHost } from "../src/index.ts";
 import { stampLine, stripped } from "./support/model-prompt.ts";
+import { uploadBlob } from "./support/upload-blob.ts";
 
 const CHUNK = 256 * 1024;
 
@@ -63,6 +64,7 @@ type Seen = { request: ChatRequest; source: AttachmentSource | undefined };
 interface Harness {
   readonly host: SessionHost;
   readonly client: RpcPeer;
+  readonly channel: { sendBytes(data: Uint8Array): void };
   readonly model: Recorder;
   /** What the factory was given as `AgentContext.attachments`, per build. */
   readonly sources: (AttachmentSource | undefined)[];
@@ -123,7 +125,7 @@ function harness(policy?: ImagePolicy): Harness {
       throw new Error(`unexpected request ${method}`);
     },
   });
-  return { host, client, model, sources, frames, updates };
+  return { host, client, channel: c, model, sources, frames, updates };
 }
 
 async function ready(h: Harness, sessionId = "S"): Promise<void> {
@@ -134,18 +136,9 @@ async function ready(h: Harness, sessionId = "S"): Promise<void> {
   await h.client.request(Method.Open, { sessionId, create: true });
 }
 
-/** Upload `bytes` in chunks through `attachment/put`, the way a client does. */
+/** Upload `bytes` the way a client does: `blob/open` and chunk frames. */
 async function put(h: Harness, bytes: Uint8Array, sessionId = "S"): Promise<void> {
-  const id = sha(bytes);
-  for (let offset = 0; offset < bytes.length; offset += CHUNK) {
-    await h.client.request(Method.AttachmentPut, {
-      sessionId,
-      id,
-      size: bytes.length,
-      offset,
-      data: b64(bytes.subarray(offset, offset + CHUNK)),
-    });
-  }
+  await uploadBlob(h.client, h.channel, sessionId, bytes);
 }
 
 const prompt = (h: Harness, turnId: string, content: unknown[], skill?: string): Promise<unknown> =>
@@ -295,15 +288,8 @@ describe("store policy: refusals record nothing and leave the turnId free", () =
     const h = harness(storePolicy());
     await ready(h);
     const bytes = bytesFor("partial");
-    const id = sha(bytes);
-    // Only the first half: a probe plus one chunk.
-    await h.client.request(Method.AttachmentPut, {
-      sessionId: "S",
-      id,
-      size: bytes.length,
-      offset: 0,
-      data: b64(bytes.subarray(0, 3)),
-    });
+    // Only the first 3 bytes: an open plus one chunk.
+    await uploadBlob(h.client, h.channel, "S", bytes, 3);
     await refused(
       h,
       [{ type: "attachment", ref: refFor("partial") }],

@@ -942,7 +942,7 @@ export class RemoteSession implements SessionStreamListener {
    * a prompt then names, or a refusal to show.
    *
    * The method lives on the SESSION, not the client, because a fresh one is
-   * LAZY: the daemon's `attachment/put` only knows a session opened on this
+   * LAZY: the daemon's `blob/open` only knows a session opened on this
    * connection (*r2* of the task doc), and only the session can await its own
    * open. It is the SAME memoized open the first `send` uses, so a prompt right
    * after reuses it (no second `session/open`), and it goes through
@@ -1018,7 +1018,7 @@ export class RemoteSession implements SessionStreamListener {
   /**
    * Turn one attached PDF into the wire block a prompt names (docs/feat/pdf-read.md
    * D6) — the SESSION does it, because a fresh one is LAZY (an upload's
-   * `attachment/put` only knows a session opened on this connection, and only
+   * `blob/open` only knows a session opened on this connection, and only
    * the session can await its own open). It delegates to
    * `RemoteClient.attachDocument`, which alone decides upload vs laptop-extract
    * from the daemon's capability — no second session path (AGENTS §7).

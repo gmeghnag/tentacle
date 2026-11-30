@@ -110,4 +110,8 @@
 // already-written laptop path* (RA3′) whose failure mode on skew is a
 // half-completed hand-over. Recorded as a drift from
 // `docs/feat/remote-access.md:558` ("no bump is needed"), per U0c D5.
-export const PROTOCOL_VERSION = 31 as const;
+// 32: Image and PDF uploads are byte frames: `attachment/put` (base64 chunks) is
+// removed. `blob/open` opens or probes a stream, blob chunk frames carry the bytes,
+// `blob/have` acks each one and `blob/close` retires the stream
+// (docs/feat/blob-upload.md). Breaking: no compat path.
+export const PROTOCOL_VERSION = 32 as const;

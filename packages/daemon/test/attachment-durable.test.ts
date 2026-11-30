@@ -24,6 +24,7 @@ import { Method, PROTOCOL_VERSION } from "@tentacle/protocol";
 import { ToolRegistry } from "@tentacle/tools";
 import { RpcPeer, createChannelPair } from "@tentacle/transport";
 import { Connection, LogSessionStore, SessionHost, SessionPersister } from "../src/index.ts";
+import { uploadBlob } from "./support/upload-blob.ts";
 
 const CWD = "/tmp/attachment-durable";
 const env = {
@@ -100,18 +101,12 @@ function rigOn(dir: string) {
     const got = await last?.attachments?.read(ref);
     return got ? Buffer.compare(got, bytes) === 0 : got;
   };
-  return { store, persister, host, client, model, errors, init, prompt, lastRead };
+  return { store, persister, host, client, channel: c, model, errors, init, prompt, lastRead };
 }
 
 /** Upload `bytes` into `sessionId` (one chunk), then send them in a prompt. */
 async function uploadAndAsk(rig: ReturnType<typeof rigOn>, sessionId: string): Promise<void> {
-  const ack = await rig.client.request(Method.AttachmentPut, {
-    sessionId,
-    id: ref.id,
-    size: ref.size,
-    offset: 0,
-    data: Buffer.from(bytes).toString("base64"),
-  });
+  const ack = await uploadBlob(rig.client, rig.channel, sessionId, bytes);
   expect(ack).toEqual({ have: ref.size, complete: true });
   await rig.prompt(sessionId, "t1", [
     { type: "text", text: "what is this?" },

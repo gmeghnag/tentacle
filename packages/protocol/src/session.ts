@@ -298,7 +298,7 @@ export const AgentCapabilitiesSchema = z.object({
    * Absent = it takes none. `input` is a bounded FREE string, not an enum: an
    * enum would make an older client refuse a newer daemon's whole `initialize`
    * result (the `MessageNote` rule), while an unknown value just means "off"
-   * client-side. Known values: `"upload"` (bytes go by `attachment/put`, then
+   * client-side. Known values: `"upload"` (bytes go by `blob/open`, then
    * refs) and `"client"` (the client that serves the model holds the bytes;
    * refs only).
    */
@@ -312,7 +312,7 @@ export const AgentCapabilitiesSchema = z.object({
   /**
    * What this daemon does with attached documents (docs/feat/pdf-read.md D4).
    * Absent = it takes none (the client does not offer PDF attach). Free strings,
-   * the `images` rule: `input` `"upload"` (bytes by `attachment/put`, then a
+   * the `images` rule: `input` `"upload"` (bytes by `blob/open`, then a
    * `document{ref}`; this daemon extracts) or `"client"` (a pod: the client
    * extracts and sends `document{text}` — PDF bytes never enter it). FAIL-SOFT:
    * a value this build cannot read is dropped, never a refused `initialize`.

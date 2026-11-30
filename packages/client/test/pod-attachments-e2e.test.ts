@@ -221,10 +221,10 @@ describe("T9 — the whole pod path, with the laptop holding the bytes", () => {
     expect(serialised).toContain("image");
     expect(serialised).toContain("what is this?");
 
-    // (b) The laptop held the bytes: no `attachment/put` went to the pod, and
+    // (b) The laptop held the bytes: no `blob/open` went to the pod, and
     // no frame toward the pod carried the base64 (only the ref crossed).
     const parsed = towardPod.map((frame) => JSON.parse(frame) as { method?: string });
-    expect(parsed.filter((f) => f.method === "attachment/put")).toEqual([]);
+    expect(parsed.filter((f) => f.method === "blob/open")).toEqual([]);
     for (const frame of towardPod) {
       expect(frame).not.toContain(b64);
     }

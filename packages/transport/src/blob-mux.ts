@@ -46,13 +46,17 @@ export class BlobMux {
   private readonly retired = new Set<number>();
   private late = 0;
 
-  /** Reserve a stream for a transfer of `size` bytes (`0 < size ≤ cap`). */
-  open(size: number, cap: number): BlobMuxOpen {
+  /**
+   * Reserve a stream for a transfer of `size` bytes (`0 < size ≤ cap`) that
+   * resumes at `have` (`0 ≤ have < size`): the first chunk must start there.
+   */
+  open(size: number, cap: number, have = 0): BlobMuxOpen {
     if (this.streams.size >= MAX_OPEN_STREAMS) return { refused: "too-many" };
     if (!Number.isSafeInteger(size) || size <= 0 || size > cap) return { refused: "size" };
+    if (!Number.isSafeInteger(have) || have < 0 || have >= size) return { refused: "size" };
     const stream = this.nextId;
     this.nextId += 1;
-    this.streams.set(stream, { size, have: 0 });
+    this.streams.set(stream, { size, have });
     return { stream };
   }
 

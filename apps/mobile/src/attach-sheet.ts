@@ -27,7 +27,7 @@ const BASE: readonly AttachKind[] = ["photo", "camera"];
 /**
  * The sheet for one session's document capability.
  *
- * `upload` is the only mode the PHONE can serve: the bytes go by `attachment/put`
+ * `upload` is the only mode the PHONE can serve: the bytes go by `blob/open`
  * and the daemon extracts. `laptop` means the daemon expects THIS client to
  * extract the text — which a pod's laptop does with the CLI's binary extractor,
  * and the phone cannot (no pdf.js in Hermes, and the phone is never the pod's

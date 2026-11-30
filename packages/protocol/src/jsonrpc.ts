@@ -49,10 +49,10 @@ export const DomainErrorCode = {
   /** A `session/open` of an id removed by `session/delete` (the daemon keeps a tombstone): never recreate it. */
   SessionDeleted: -32015,
   /**
-   * An `attachment/put` the store will not take: `data.reason` is
-   * `AttachmentRefusedReason` (`too_large` | `store_full` | `hash_mismatch` |
-   * `bad_chunk`, docs/feat/attachments-upload.md). A `hash_mismatch` drops the
-   * partial, so the client may resend the blob from 0.
+   * An upload (`blob/open`, or a `blob/have` error) the store will not take:
+   * `data.reason` is `AttachmentRefusedReason` (`too_large` | `store_full` |
+   * `hash_mismatch` | `bad_chunk` | `busy`, docs/feat/blob-upload.md). A
+   * `hash_mismatch` drops the partial, so the client may resend from 0.
    */
   AttachmentRefused: -32016,
   /**

@@ -44,8 +44,8 @@ function blob(size: number, seed = 7): Uint8Array {
   return out;
 }
 
-const chunkAt = (bytes: Uint8Array, offset: number, length = CHUNK): string =>
-  Buffer.from(bytes.subarray(offset, offset + length)).toString("base64");
+const chunkAt = (bytes: Uint8Array, offset: number, length = CHUNK): Uint8Array =>
+  bytes.subarray(offset, offset + length);
 
 /** A store plus the budgets it charges, for the assertions that read them. */
 function store(opts: { maxBytes?: number; partialIdleMs?: number; now?: () => number } = {}): {
@@ -68,7 +68,7 @@ function upload(
       id,
       size: bytes.length,
       offset,
-      data: chunkAt(bytes, offset, Math.min(CHUNK, bytes.length - offset)),
+      bytes: chunkAt(bytes, offset, Math.min(CHUNK, bytes.length - offset)),
     });
   }
   return ack;
@@ -104,7 +104,7 @@ describe("happy path: in-order chunks become one verified blob", () => {
     const bytes = blob(CHUNK);
     const id = sha(bytes);
     upload(s, bytes);
-    expect(s.put({ id, size: bytes.length, offset: 0, data: "" })).toEqual({
+    expect(s.put({ id, size: bytes.length, offset: 0 })).toEqual({
       have: bytes.length,
       complete: true,
     });
@@ -113,7 +113,7 @@ describe("happy path: in-order chunks become one verified blob", () => {
   test("a single chunk smaller than the chunk size completes at once", () => {
     const { store: s } = store();
     const bytes = blob(10);
-    expect(s.put({ id: sha(bytes), size: 10, offset: 0, data: chunkAt(bytes, 0, 10) })).toEqual({
+    expect(s.put({ id: sha(bytes), size: 10, offset: 0, bytes: chunkAt(bytes, 0, 10) })).toEqual({
       have: 10,
       complete: true,
     });
@@ -126,16 +126,16 @@ describe("idempotent and order-tolerant", () => {
     const bytes = blob(3 * CHUNK);
     const id = sha(bytes);
     // Chunks 0 and 1.
-    s.put({ id, size: bytes.length, offset: 0, data: chunkAt(bytes, 0) });
-    s.put({ id, size: bytes.length, offset: CHUNK, data: chunkAt(bytes, CHUNK) });
+    s.put({ id, size: bytes.length, offset: 0, bytes: chunkAt(bytes, 0) });
+    s.put({ id, size: bytes.length, offset: CHUNK, bytes: chunkAt(bytes, CHUNK) });
     // A RETRY of chunk 0 with corrupted bytes: acked, never written (rule 7).
-    const lying = Buffer.alloc(CHUNK, 0xff).toString("base64");
-    expect(s.put({ id, size: bytes.length, offset: 0, data: lying })).toEqual({
+    const lying = new Uint8Array(CHUNK).fill(0xff);
+    expect(s.put({ id, size: bytes.length, offset: 0, bytes: lying })).toEqual({
       have: 2 * CHUNK,
       complete: false,
     });
     // The rest, honestly.
-    s.put({ id, size: bytes.length, offset: 2 * CHUNK, data: chunkAt(bytes, 2 * CHUNK) });
+    s.put({ id, size: bytes.length, offset: 2 * CHUNK, bytes: chunkAt(bytes, 2 * CHUNK) });
     const read = await s.read({ id, mimeType: "image/png", size: bytes.length });
     expect(Buffer.from(read ?? new Uint8Array()).toString("hex")).toBe(
       Buffer.from(bytes).toString("hex"),
@@ -146,18 +146,18 @@ describe("idempotent and order-tolerant", () => {
     const { store: s } = store();
     const bytes = blob(3 * CHUNK);
     const id = sha(bytes);
-    s.put({ id, size: bytes.length, offset: 0, data: chunkAt(bytes, 0) });
+    s.put({ id, size: bytes.length, offset: 0, bytes: chunkAt(bytes, 0) });
     // Chunk 2 before chunk 1: out of order.
     expect(
-      s.put({ id, size: bytes.length, offset: 2 * CHUNK, data: chunkAt(bytes, 2 * CHUNK) }),
+      s.put({ id, size: bytes.length, offset: 2 * CHUNK, bytes: chunkAt(bytes, 2 * CHUNK) }),
     ).toEqual({ have: CHUNK, complete: false });
     // Now the right one: it lands, then chunk 2 completes the blob.
-    expect(s.put({ id, size: bytes.length, offset: CHUNK, data: chunkAt(bytes, CHUNK) })).toEqual({
+    expect(s.put({ id, size: bytes.length, offset: CHUNK, bytes: chunkAt(bytes, CHUNK) })).toEqual({
       have: 2 * CHUNK,
       complete: false,
     });
     expect(
-      s.put({ id, size: bytes.length, offset: 2 * CHUNK, data: chunkAt(bytes, 2 * CHUNK) }),
+      s.put({ id, size: bytes.length, offset: 2 * CHUNK, bytes: chunkAt(bytes, 2 * CHUNK) }),
     ).toEqual({ have: 3 * CHUNK, complete: true });
   });
 
@@ -165,14 +165,14 @@ describe("idempotent and order-tolerant", () => {
     const { store: s } = store();
     const bytes = blob(2 * CHUNK);
     const id = sha(bytes);
-    s.put({ id, size: bytes.length, offset: 0, data: chunkAt(bytes, 0, CHUNK / 2) });
+    s.put({ id, size: bytes.length, offset: 0, bytes: chunkAt(bytes, 0, CHUNK / 2) });
     // Starts before `have`, ends after it: neither a duplicate nor contiguous.
     expect(
       s.put({
         id,
         size: bytes.length,
         offset: CHUNK / 4,
-        data: chunkAt(bytes, CHUNK / 4, CHUNK / 2),
+        bytes: chunkAt(bytes, CHUNK / 4, CHUNK / 2),
       }),
     ).toEqual({ have: CHUNK / 2, complete: false });
   });
@@ -181,7 +181,7 @@ describe("idempotent and order-tolerant", () => {
     const { store: s, budget } = store();
     const bytes = blob(2 * CHUNK);
     const id = sha(bytes);
-    expect(s.put({ id, size: bytes.length, offset: CHUNK, data: chunkAt(bytes, CHUNK) })).toEqual({
+    expect(s.put({ id, size: bytes.length, offset: CHUNK, bytes: chunkAt(bytes, CHUNK) })).toEqual({
       have: 0,
       complete: false,
     });
@@ -194,15 +194,15 @@ describe("refusals", () => {
     const { store: s } = store();
     const bytes = blob(100);
     const id = sha(bytes);
-    s.put({ id, size: 100, offset: 0, data: chunkAt(bytes, 0, 30) });
+    s.put({ id, size: 100, offset: 0, bytes: chunkAt(bytes, 0, 30) });
     expect(
-      refusal(() => s.put({ id, size: 100, offset: 90, data: chunkAt(bytes, 50, 20) })),
+      refusal(() => s.put({ id, size: 100, offset: 90, bytes: chunkAt(bytes, 50, 20) })),
     ).toEqual({
       code: DomainErrorCode.AttachmentRefused,
       reason: "bad_chunk",
     });
     // Its verified prefix survives.
-    expect(sync(s.put({ id, size: 100, offset: 0, data: "" })).have).toBe(30);
+    expect(sync(s.put({ id, size: 100, offset: 0 })).have).toBe(30);
   });
 
   test("a wrong last chunk is `hash_mismatch`: the entry and its reservation go", () => {
@@ -212,17 +212,17 @@ describe("refusals", () => {
     const before = budget.used;
     const corrupted = blob(CHUNK, 99);
     expect(
-      refusal(() => s.put({ id, size: CHUNK, offset: 0, data: chunkAt(corrupted, 0) })),
+      refusal(() => s.put({ id, size: CHUNK, offset: 0, bytes: chunkAt(corrupted, 0) })),
     ).toEqual({ code: DomainErrorCode.AttachmentRefused, reason: "hash_mismatch" });
     expect(budget.used).toBe(before);
     // Dropped, not left half-there: a probe now starts over.
-    expect(s.put({ id, size: CHUNK, offset: 0, data: "" })).toEqual({ have: 0, complete: false });
+    expect(s.put({ id, size: CHUNK, offset: 0 })).toEqual({ have: 0, complete: false });
   });
 
   test("a size above MAX_IMAGE_BYTES is `too_large` (the schema's backstop)", () => {
     const { store: s } = store();
     expect(
-      refusal(() => s.put({ id: "a".repeat(64), size: MAX_IMAGE_BYTES + 1, offset: 0, data: "" })),
+      refusal(() => s.put({ id: "a".repeat(64), size: MAX_IMAGE_BYTES + 1, offset: 0 })),
     ).toEqual({ code: DomainErrorCode.AttachmentRefused, reason: "too_large" });
   });
 
@@ -231,7 +231,7 @@ describe("refusals", () => {
     const bytes = blob(10);
     const id = sha(bytes);
     upload(s, bytes);
-    expect(refusal(() => s.put({ id, size: 11, offset: 0, data: "" }))).toEqual({
+    expect(refusal(() => s.put({ id, size: 11, offset: 0 }))).toEqual({
       code: DomainErrorCode.AttachmentRefused,
       reason: "bad_chunk",
     });
@@ -241,8 +241,8 @@ describe("refusals", () => {
     const { store: s } = store();
     const bytes = blob(2 * CHUNK);
     const id = sha(bytes);
-    s.put({ id, size: bytes.length, offset: 0, data: chunkAt(bytes, 0) });
-    expect(refusal(() => s.put({ id, size: bytes.length + 1, offset: 0, data: "" }))).toEqual({
+    s.put({ id, size: bytes.length, offset: 0, bytes: chunkAt(bytes, 0) });
+    expect(refusal(() => s.put({ id, size: bytes.length + 1, offset: 0 }))).toEqual({
       code: DomainErrorCode.AttachmentRefused,
       reason: "bad_chunk",
     });
@@ -252,16 +252,16 @@ describe("refusals", () => {
 describe("bounded memory", () => {
   test("a begun upload reserves its DECLARED size before any byte arrives", () => {
     const { store: s, budget } = store();
-    s.put({ id: "b".repeat(64), size: MAX_IMAGE_BYTES, offset: 0, data: "" });
+    s.put({ id: "b".repeat(64), size: MAX_IMAGE_BYTES, offset: 0 });
     expect(budget.used).toBe(MAX_IMAGE_BYTES);
     expect(s.held).toBe(MAX_IMAGE_BYTES);
   });
 
   test("the session cap refuses a new upload with `store_full`, reserving nothing", () => {
     const { store: s, budget } = store({ maxBytes: 1000 });
-    s.put({ id: "b".repeat(64), size: 600, offset: 0, data: "" });
+    s.put({ id: "b".repeat(64), size: 600, offset: 0 });
     const used = budget.used;
-    expect(refusal(() => s.put({ id: "c".repeat(64), size: 500, offset: 0, data: "" }))).toEqual({
+    expect(refusal(() => s.put({ id: "c".repeat(64), size: 500, offset: 0 }))).toEqual({
       code: DomainErrorCode.AttachmentRefused,
       reason: "store_full",
     });
@@ -273,14 +273,14 @@ describe("bounded memory", () => {
     const budget = new UploadBudget(1000);
     const a = new AttachmentStore(budget);
     const b = new AttachmentStore(budget);
-    a.put({ id: "a".repeat(64), size: 700, offset: 0, data: "" });
-    expect(refusal(() => b.put({ id: "b".repeat(64), size: 400, offset: 0, data: "" }))).toEqual({
+    a.put({ id: "a".repeat(64), size: 700, offset: 0 });
+    expect(refusal(() => b.put({ id: "b".repeat(64), size: 400, offset: 0 }))).toEqual({
       code: DomainErrorCode.AttachmentRefused,
       reason: "store_full",
     });
     expect(budget.used).toBe(700);
     // Room is shared, so a smaller one fits.
-    expect(sync(b.put({ id: "b".repeat(64), size: 300, offset: 0, data: "" })).have).toBe(0);
+    expect(sync(b.put({ id: "b".repeat(64), size: 300, offset: 0 })).have).toBe(0);
     expect(budget.used).toBe(1000);
   });
 
@@ -292,18 +292,18 @@ describe("bounded memory", () => {
   test("a stale partial is evicted to make room; a fresh one is not", () => {
     let clock = 0;
     const { store: s, budget } = store({ maxBytes: 1000, now: () => clock });
-    s.put({ id: "a".repeat(64), size: 600, offset: 0, data: "" });
+    s.put({ id: "a".repeat(64), size: 600, offset: 0 });
     clock = 5 * 60 * 1000;
-    s.put({ id: "b".repeat(64), size: 200, offset: 0, data: "" });
+    s.put({ id: "b".repeat(64), size: 200, offset: 0 });
     // Not stale yet (both touched within 10 min): the new one is refused.
     clock = 9 * 60 * 1000;
-    expect(refusal(() => s.put({ id: "c".repeat(64), size: 500, offset: 0, data: "" }))).toEqual({
+    expect(refusal(() => s.put({ id: "c".repeat(64), size: 500, offset: 0 }))).toEqual({
       code: DomainErrorCode.AttachmentRefused,
       reason: "store_full",
     });
     // 11 min after `a` was touched (and 6 after `b`): only `a` is stale.
     clock = 11 * 60 * 1000;
-    expect(sync(s.put({ id: "c".repeat(64), size: 500, offset: 0, data: "" })).have).toBe(0);
+    expect(sync(s.put({ id: "c".repeat(64), size: 500, offset: 0 })).have).toBe(0);
     expect(budget.used).toBe(700); // b (200, kept: fresh) + c (500)
   });
 
@@ -313,7 +313,7 @@ describe("bounded memory", () => {
     const bytes = blob(600);
     upload(s, bytes);
     clock = 60 * 60 * 1000;
-    expect(refusal(() => s.put({ id: "c".repeat(64), size: 500, offset: 0, data: "" }))).toEqual({
+    expect(refusal(() => s.put({ id: "c".repeat(64), size: 500, offset: 0 }))).toEqual({
       code: DomainErrorCode.AttachmentRefused,
       reason: "store_full",
     });
@@ -323,7 +323,7 @@ describe("bounded memory", () => {
     const { store: s, budget } = store();
     const complete = blob(CHUNK);
     upload(s, complete);
-    s.put({ id: "b".repeat(64), size: 4096, offset: 0, data: "" });
+    s.put({ id: "b".repeat(64), size: 4096, offset: 0 });
     expect(budget.used).toBe(CHUNK + 4096);
     s.dispose();
     expect(budget.used).toBe(0);
@@ -338,7 +338,7 @@ describe("the 2b seam: `read`", () => {
     const { store: s } = store();
     const bytes = blob(2 * CHUNK);
     const id = sha(bytes);
-    s.put({ id, size: bytes.length, offset: 0, data: chunkAt(bytes, 0) });
+    s.put({ id, size: bytes.length, offset: 0, bytes: chunkAt(bytes, 0) });
     expect(await s.read({ id, mimeType: "image/png", size: bytes.length })).toBeNull();
     expect(await s.read({ id: "f".repeat(64), mimeType: "image/png", size: 4 })).toBeNull();
     upload(s, bytes);
@@ -352,7 +352,7 @@ describe("`holds`: the synchronous twin of `read` (attachments-prompt D2)", () =
     const bytes = blob(2 * CHUNK);
     const id = sha(bytes);
     const ref = { id, mimeType: "image/png", size: bytes.length };
-    s.put({ id, size: bytes.length, offset: 0, data: chunkAt(bytes, 0) });
+    s.put({ id, size: bytes.length, offset: 0, bytes: chunkAt(bytes, 0) });
     expect(s.holds(ref)).toBe(false); // a partial
     upload(s, bytes);
     expect(s.holds(ref)).toBe(true);
@@ -371,7 +371,7 @@ describe("`holds`: the synchronous twin of `read` (attachments-prompt D2)", () =
 describe("synchronous by contract (AGENTS §7: the peer is never serialized)", () => {
   test("`put` returns a plain ack object, never a Promise", () => {
     const { store: s } = store();
-    const ack = s.put({ id: "a".repeat(64), size: 10, offset: 0, data: "" });
+    const ack = s.put({ id: "a".repeat(64), size: 10, offset: 0 });
     expect(ack).toEqual({ have: 0, complete: false });
     expect(ack).not.toBeInstanceOf(Promise);
   });
@@ -491,8 +491,8 @@ describe("disk-backed (`serve`): docs/feat/attachments-durable.md T3", () => {
     const s = new AttachmentStore(new UploadBudget(), { disk });
     const bytes = blob(50);
     const first = upload(s, bytes);
-    const dup = s.put({ id: sha(bytes), size: 50, offset: 0, data: chunkAt(bytes, 0, 50) });
-    const probe = s.put({ id: sha(bytes), size: 50, offset: 0, data: "" });
+    const dup = s.put({ id: sha(bytes), size: 50, offset: 0, bytes: chunkAt(bytes, 0, 50) });
+    const probe = s.put({ id: sha(bytes), size: 50, offset: 0 });
     expect(dup).toBe(first);
     expect(probe).toBe(first);
     expect(disk.writes).toBe(1);
@@ -505,8 +505,8 @@ describe("disk-backed (`serve`): docs/feat/attachments-durable.md T3", () => {
     const s = new AttachmentStore(new UploadBudget(), { disk });
     const bytes = blob(3 * CHUNK);
     const id = sha(bytes);
-    const a = s.put({ id, size: bytes.length, offset: 0, data: chunkAt(bytes, 0) });
-    const b = s.put({ id, size: bytes.length, offset: CHUNK, data: chunkAt(bytes, CHUNK) });
+    const a = s.put({ id, size: bytes.length, offset: 0, bytes: chunkAt(bytes, 0) });
+    const b = s.put({ id, size: bytes.length, offset: CHUNK, bytes: chunkAt(bytes, CHUNK) });
     expect(a).toEqual({ have: CHUNK, complete: false });
     expect(b).toEqual({ have: 2 * CHUNK, complete: false });
     expect(a).not.toBeInstanceOf(Promise);
@@ -522,7 +522,7 @@ describe("disk-backed (`serve`): docs/feat/attachments-durable.md T3", () => {
     expect(budget.used).toBe(0);
     const got = await s.read(ref(bytes));
     expect(same(got, bytes)).toBe(true);
-    expect(s.put({ id: sha(bytes), size: 70, offset: 0, data: "" })).toEqual({
+    expect(s.put({ id: sha(bytes), size: 70, offset: 0 })).toEqual({
       have: 70,
       complete: true,
     });
@@ -545,7 +545,7 @@ describe("disk-backed (`serve`): docs/feat/attachments-durable.md T3", () => {
     const { disk } = fakeDisk(new Map([[sha(bytes), bytes]]));
     const s = new AttachmentStore(new UploadBudget(), { disk, maxBytes: 100 });
     const other = blob(30, 9);
-    expect(refusal(() => s.put({ id: sha(other), size: 30, offset: 0, data: "" }))).toEqual({
+    expect(refusal(() => s.put({ id: sha(other), size: 30, offset: 0 }))).toEqual({
       code: DomainErrorCode.AttachmentRefused,
       reason: "store_full",
     });

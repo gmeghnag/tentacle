@@ -287,7 +287,7 @@ describe("what it refuses", () => {
     const loaded = await createOutboxStore(fs, paths).load();
     expect(loaded.kind).toBe("loaded");
     if (loaded.kind !== "loaded") return;
-    // The block is what a resume must NOT redo (it names an `attachment/put`
+    // The block is what a resume must NOT redo (it names an `blob/open`
     // already paid for, or text a pod's daemon awaits): losing it re-uploads.
     expect(loaded.data.items[0]?.documents).toEqual([
       { file: "/c/a.pdf", name: "a.pdf", block: BLOCK },

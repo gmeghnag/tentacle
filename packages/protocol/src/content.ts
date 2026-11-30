@@ -41,7 +41,7 @@ export type ContentBlock = z.infer<typeof ContentBlockSchema>;
 /**
  * A prompt names an image by REF, never by bytes
  * (docs/feat/attachments-prompt.md): the daemon that runs the model already
- * holds the blob (`attachment/put`), and the laptop that runs it keeps its own
+ * holds the blob (`blob/open`), and the laptop that runs it keeps its own
  * (`LaptopImages`). Prompt-only on purpose — a daemon never emits this block, so
  * it stays out of `ContentBlockSchema` and the `session/update` schemas need no
  * class (`UPDATE_CLASS`) and no `client/mapping.ts` reverse mapping.
@@ -62,7 +62,7 @@ export const MAX_DOCUMENT_TEXT_CHARS = 64 * 1024;
 /**
  * Where an attached document's content comes from — EXACTLY one, by its tag
  * (the JSON Schema export takes no untagged union):
- * `ref`: its bytes are in this daemon's store (`attachment/put`; id = sha256,
+ * `ref`: its bytes are in this daemon's store (`blob/open`; id = sha256,
  * size bounded by the upload cap), the daemon extracts;
  * `text`: the client extracted it (a pod, where PDF bytes never go).
  */

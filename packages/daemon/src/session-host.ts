@@ -122,7 +122,7 @@ export const DEFAULT_MAX_DETACHED_SESSIONS = 16;
  * `images_off`, and `initialize` advertises no `images` capability.
  *
  * `store`: this daemon runs the model, so it holds the bytes — the client
- * uploads them (`attachment/put`) and the provider reads them from the
+ * uploads them (`blob/open`) and the provider reads them from the
  * session's store; `maxBytes` is the advertised per-image cap.
  * `client`: the LAPTOP runs the model (a pod `--model-proxy`), so it keeps the
  * bytes; the pod receives refs only and checks nothing (upload Owner Q2).
@@ -326,7 +326,7 @@ export interface SessionHostOptions extends TurnErrorPolicy {
   readonly ringBytes?: number;
   /**
    * This daemon's image-upload allowance, shared by every session's store
-   * (`attachment/put`, docs/feat/attachments-upload.md; default
+   * (`blob/open`, docs/feat/attachments-upload.md; default
    * `DAEMON_UPLOAD_BYTES`).
    */
   readonly uploadBytes?: number;

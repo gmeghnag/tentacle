@@ -29,7 +29,7 @@ import {
   failedTurnNote,
   parseLogFile,
 } from "@tentacle/daemon";
-import { DomainErrorCode } from "@tentacle/protocol";
+import { DomainErrorCode, encodeBlobChunk } from "@tentacle/protocol";
 import { ToolRegistry, shellTool } from "@tentacle/tools";
 import { RpcPeer, createChannelPair } from "@tentacle/transport";
 import { stripped } from "../../daemon/test/support/model-prompt.ts";
@@ -2717,7 +2717,7 @@ describe("durable images on the laptop (docs/feat/attachments-durable.md T7/T8)"
     }
   }
 
-  /** Every frame the laptop sent: method + (for a put) its data length. */
+  /** Every frame the laptop sent: its method (`chunk` for a blob frame), a chunk's length, an open's id. */
   type Sent = { method: string; data?: number; id?: string };
 
   /** A daemon whose provider is `model` (`store`: it holds the bytes; `client`: a --model-proxy pod; `off`: images off). */
@@ -2764,20 +2764,21 @@ describe("durable images on the laptop (docs/feat/attachments-durable.md T7/T8)"
       send: (data: string) => {
         const frame = JSON.parse(data) as {
           method?: string;
-          params?: { data?: string; id?: string };
+          params?: { id?: string };
         };
         if (frame.method !== undefined) {
           sent.push({
             method: frame.method,
-            ...(frame.method === "attachment/put"
-              ? { data: frame.params?.data?.length ?? 0, id: frame.params?.id ?? "" }
-              : {}),
+            ...(frame.method === "blob/open" ? { id: frame.params?.id ?? "" } : {}),
           });
         }
         clientCh.send(data);
       },
       close: () => clientCh.close(),
-      sendBytes: (d: Uint8Array) => clientCh.sendBytes(d),
+      sendBytes: (d: Uint8Array) => {
+        sent.push({ method: "chunk", data: d.length });
+        clientCh.sendBytes(d);
+      },
       setOnBytes: (h: (data: Uint8Array) => void) => clientCh.setOnBytes(h),
       setOnMessage: (handler: (d: string) => void) => clientCh.setOnMessage(handler),
       setOnClose: (handler: () => void) => clientCh.setOnClose(handler),
@@ -2874,10 +2875,10 @@ describe("durable images on the laptop (docs/feat/attachments-durable.md T7/T8)"
     const session = runtime.createSession();
     await drain(session.send("again"));
     const methods = daemon.sent.map((s) => s.method);
-    const firstPut = methods.indexOf("attachment/put");
+    const firstPut = methods.indexOf("chunk");
     expect(firstPut).toBeGreaterThanOrEqual(0);
     expect(firstPut).toBeLessThan(methods.indexOf("session/prompt"));
-    expect(daemon.sent.some((s) => s.method === "attachment/put" && (s.data ?? 0) > 0)).toBe(true);
+    expect(methods.indexOf("blob/open")).toBeLessThan(firstPut);
     const last = model.requests.at(-1);
     expect(JSON.stringify(last?.messages)).toContain(a.ref.id);
     expect(same(await last?.attachments?.read(a.ref), a.bytes)).toBe(true);
@@ -2890,7 +2891,7 @@ describe("durable images on the laptop (docs/feat/attachments-durable.md T7/T8)"
     const { runtime, daemon, logStore } = await runtimeOn("six", { resume: recordWith("R6", six) });
     for (const x of six) await logStore.putBlob("R6", x.ref.id, x.bytes);
     await drain(runtime.createSession().send("again"));
-    const ids = new Set(daemon.sent.filter((s) => s.method === "attachment/put").map((s) => s.id));
+    const ids = new Set(daemon.sent.filter((s) => s.method === "blob/open").map((s) => s.id));
     expect([...ids].sort()).toEqual(
       six
         .slice(1)
@@ -2938,21 +2939,19 @@ describe("durable images on the laptop (docs/feat/attachments-durable.md T7/T8)"
       create: true,
       messages: record.messages,
     });
-    await other.request("attachment/put", {
+    const opened = (await other.request("blob/open", {
       sessionId: "RH",
       id: a.ref.id,
       size: a.ref.size,
-      offset: 0,
-      data: Buffer.from(a.bytes).toString("base64"),
-    });
+    })) as { stream: number };
+    c.sendBytes(encodeBlobChunk({ stream: opened.stream, offset: 0, payload: a.bytes }));
     await drain(runtime.createSession().send("again"));
-    const puts = daemon.sent.filter((s) => s.method === "attachment/put");
-    expect(puts.length).toBeGreaterThan(0);
-    expect(puts.every((s) => s.data === 0)).toBe(true);
+    expect(daemon.sent.some((s) => s.method === "blob/open")).toBe(true);
+    expect(daemon.sent.filter((s) => s.method === "chunk")).toEqual([]);
     await runtime.dispose();
   });
 
-  test("--model-proxy pod (laptop mode): restored from disk with ZERO attachment/put frames; the laptop's provider reads the bytes", async () => {
+  test("--model-proxy pod (laptop mode): restored from disk with ZERO upload frames; the laptop's provider reads the bytes", async () => {
     const a = img("pod-a");
     const { runtime, daemon, model, logStore } = await runtimeOn("pod", {
       policy: "client",
@@ -2962,7 +2961,7 @@ describe("durable images on the laptop (docs/feat/attachments-durable.md T7/T8)"
     const session = runtime.createSession();
     expect(session.imageInput().kind).toBe("laptop");
     await drain(session.send("again"));
-    expect(daemon.sent.filter((s) => s.method === "attachment/put")).toEqual([]);
+    expect(daemon.sent.filter((s) => s.method === "blob/open" || s.method === "chunk")).toEqual([]);
     const last = model.requests.at(-1);
     expect(JSON.stringify(last?.messages)).toContain(a.ref.id);
     expect(same(await last?.attachments?.read(a.ref), a.bytes)).toBe(true);
@@ -3027,7 +3026,7 @@ describe("durable images on the laptop (docs/feat/attachments-durable.md T7/T8)"
     expect(session.imageInput().kind).toBe("off");
     await drain(session.send("again"));
     expect(notices).toEqual([]);
-    expect(daemon.sent.filter((s) => s.method === "attachment/put")).toEqual([]);
+    expect(daemon.sent.filter((s) => s.method === "blob/open" || s.method === "chunk")).toEqual([]);
     expect(daemon.sent.some((s) => s.method === "session/prompt")).toBe(true);
     await runtime.dispose();
   });

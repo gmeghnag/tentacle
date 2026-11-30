@@ -27,6 +27,25 @@ describe("BlobMux (BF3, receiver side)", () => {
     expect(again.stream).toBe(5);
   });
 
+  test("a resumed stream starts at `have`: that offset is a chunk, 0 is a duplicate", () => {
+    const mux = new BlobMux();
+    const opened = mux.open(10, 100, 6);
+    if ("refused" in opened) throw new Error(opened.refused);
+    const { stream } = opened;
+    expect(mux.have(stream)).toBe(6);
+    expect(mux.accept(chunk(stream, 0, 4))).toEqual({ kind: "duplicate" });
+    expect(mux.accept(chunk(stream, 8, 2))).toEqual({ kind: "violation", reason: "gap" });
+    expect(mux.accept(chunk(stream, 6, 4)).kind).toBe("chunk");
+    expect(mux.have(stream)).toBe(10);
+  });
+
+  test("a start at or past the size, negative or fractional, is refused", () => {
+    const mux = new BlobMux();
+    for (const have of [10, 11, -1, 1.5, Number.NaN]) {
+      expect(mux.open(10, 100, have)).toEqual({ refused: "size" });
+    }
+  });
+
   test("in-order chunks advance have, and a resend of what we hold is a duplicate", () => {
     const mux = new BlobMux();
     const opened = mux.open(6, 100);

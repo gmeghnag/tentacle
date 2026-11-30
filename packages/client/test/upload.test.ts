@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 /**
- * `RemoteClient.upload()` over a real daemon `Connection`
- * (docs/feat/attachments-upload.md T5).
+ * `RemoteClient.upload()` over a real daemon `Connection`, as blob frames
+ * (docs/feat/attachments-upload.md T5, docs/feat/blob-upload.md T1/T4).
  *
  * The property: a blob reaches the daemon store complete and byte-identical in
- * a bounded number of frames, at most 2 puts at a time; a drop
+ * a bounded number of frames, at most 2 chunks at a time; a drop
  * mid-upload resumes from what the store kept; and a daemon that lies or
  * refuses cannot make the laptop send forever, read a file, or report success.
  */
@@ -15,18 +15,14 @@ import { Connection, SessionHost, type SessionHost as SessionHostType } from "@t
 import {
   ATTACHMENT_CHUNK_BYTES,
   DomainErrorCode,
-  JsonRpcErrorCode,
   MAX_IMAGE_BYTES,
   Method,
+  Notification,
   PROTOCOL_VERSION,
+  decodeBlobFrame,
 } from "@tentacle/protocol";
 import { type DuplexChannel, RpcError, RpcPeer, createChannelPair } from "@tentacle/transport";
-import {
-  AttachmentsUnsupportedError,
-  type Clock,
-  RemoteClient,
-  UploadAbortedError,
-} from "../src/index.ts";
+import { type Clock, RemoteClient, UploadAbortedError } from "../src/index.ts";
 import { UploadLinkLostError, UploadProtocolError } from "../src/upload-window.ts";
 
 const CHUNK = ATTACHMENT_CHUNK_BYTES;
@@ -81,52 +77,43 @@ async function storedHex(
 
 /** A dial target: fresh in-memory links to ONE host, and every outbound client frame. */
 class Dialer {
-  readonly frames: { method?: string; params?: Record<string, unknown> }[][] = [];
+  /** Per generation, what the client wrote: text frames parsed, chunk frames decoded. */
+  readonly frames: Sent[][] = [];
   last: DuplexChannel | null = null;
   calls = 0;
-  /** Called after the n-th DATA chunk (`data !== ""`) is written, before it is answered. */
+  /** Called after the n-th chunk frame is written, before it is answered. */
   onDataPut: ((n: number) => void) | null = null;
-  /** Peak `attachment/put` frames written and not yet answered (the real concurrency). */
+  /** Peak chunk frames written and not yet answered (the real concurrency). */
   readonly peak: { value: number } = { value: 0 };
-  private dataPuts = 0;
+  private chunks = 0;
   private outstanding = 0;
-  private readonly putIds = new Set<string>();
   constructor(readonly host: SessionHostType) {}
   connect(): DuplexChannel {
     const [d, c] = createChannelPair();
     new Connection(d, this.host);
-    const log: { method?: string; params?: Record<string, unknown> }[] = [];
+    const log: Sent[] = [];
     this.frames.push(log);
     const tapped: DuplexChannel = {
       send: (data) => {
-        const frame = JSON.parse(data) as {
-          id?: string;
-          method?: string;
-          params?: Record<string, unknown>;
-        };
-        log.push(frame);
-        if (frame.method === Method.AttachmentPut) {
-          this.outstanding += 1;
-          this.peak.value = Math.max(this.peak.value, this.outstanding);
-          if (frame.id !== undefined) this.putIds.add(frame.id);
-          c.send(data);
-          if (frame.params?.data !== "") {
-            this.dataPuts += 1;
-            this.onDataPut?.(this.dataPuts);
-          }
-          return;
-        }
+        log.push(JSON.parse(data) as Sent);
         c.send(data);
       },
       close: () => c.close(),
-      sendBytes: (d) => c.sendBytes(d),
+      sendBytes: (data) => {
+        const decoded = decodeBlobFrame(data);
+        if (!decoded.ok) throw new Error(`a bad frame left the client: ${decoded.reason}`);
+        log.push({ chunk: { offset: decoded.offset, length: decoded.payload.length } });
+        this.outstanding += 1;
+        this.peak.value = Math.max(this.peak.value, this.outstanding);
+        c.sendBytes(data);
+        this.chunks += 1;
+        this.onDataPut?.(this.chunks);
+      },
       setOnBytes: (h) => c.setOnBytes(h),
       setOnMessage: (handler) =>
         c.setOnMessage((data) => {
-          // Count an answer to a put as it comes back (a failed generation's
-          // answers never arrive: the link is gone).
-          const frame = JSON.parse(data) as { id?: string; error?: unknown };
-          if (frame.id !== undefined && frame.error === undefined && this.putIds.delete(frame.id)) {
+          // A failed generation's answers never arrive: the link is gone.
+          if ((JSON.parse(data) as Sent).method === Notification.BlobHave) {
             this.outstanding = Math.max(0, this.outstanding - 1);
           }
           handler(data);
@@ -140,16 +127,20 @@ class Dialer {
     this.calls += 1;
     return this.connect();
   };
-  /** Every outbound `attachment/put` across all generations. */
-  puts(): { offset: number; data: string }[] {
+  /** Every outbound `blob/open` (length 0) and chunk, across all generations. */
+  puts(): { offset: number; length: number }[] {
     return this.frames.flatMap((log) =>
-      log.flatMap((f) =>
-        f.method === Method.AttachmentPut
-          ? [{ offset: Number(f.params?.offset), data: String(f.params?.data) }]
-          : [],
-      ),
+      log.flatMap((f) => {
+        if (f.chunk) return [f.chunk];
+        return f.method === Method.BlobOpen ? [{ offset: 0, length: 0 }] : [];
+      }),
     );
   }
+}
+
+interface Sent {
+  readonly method?: string;
+  readonly chunk?: { offset: number; length: number };
 }
 
 const tick = (ms = 5): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -187,7 +178,7 @@ function manualClock(): { clock: Clock; advance: (ms: number) => void } {
 /**
  * A circuit breaker for a client that would otherwise retry with no I/O at all
  * (review finding 1: a synchronous microtask spin). Past `limit`
- * `attachment/put` attempts it trips — `upload()` re-reads the caller's signal
+ * `blob/open` attempts it trips — `upload()` re-reads the caller's signal
  * synchronously at the top of each iteration, so a spinning loop ENDS and the
  * test fails on its assertion instead of hanging the runner. (Bun's per-test
  * timeout cannot fire while microtasks never yield: measured, it does not.)
@@ -197,7 +188,7 @@ function breaker(limit: number, trip: () => void): { restore: () => void; count:
   const real = proto.request;
   let attempts = 0;
   proto.request = function (this: RpcPeer, ...args: Parameters<typeof real>) {
-    if (args[0] === Method.AttachmentPut) {
+    if (args[0] === Method.BlobOpen) {
       attempts += 1;
       if (attempts > limit) trip();
     }
@@ -212,20 +203,33 @@ function breaker(limit: number, trip: () => void): { restore: () => void; count:
 }
 
 /**
- * A daemon that answers `initialize` / `open` / `put` with no session
- * bookkeeping, so a client can upload to a session id it never opened (the
- * link-loss paths below).
+ * A hand-written daemon: `initialize` / `open` with no session bookkeeping (so a
+ * client can upload to a session id it never opened), and `blob/*` answered by
+ * the test. `open` returns the `blob/open` result; `chunk` reacts to a frame.
  */
-function fakeUploadDaemon(link: DuplexChannel, onDataPut?: (n: number) => void): void {
-  let dataPuts = 0;
-  new RpcPeer(link, {
+interface Chunk {
+  readonly stream: number;
+  readonly offset: number;
+  readonly length: number;
+}
+
+function scriptedDaemon(
+  link: DuplexChannel,
+  script: {
+    open?: (n: number, size: number) => Record<string, unknown>;
+    chunk?: (chunk: Chunk, peer: RpcPeer, size: number) => void;
+  } = {},
+): void {
+  let opens = 0;
+  let size = 0;
+  const peer: RpcPeer = new RpcPeer(link, {
     onRequest: async (method, params) => {
       if (method === Method.Initialize) {
         return { protocolVersion: PROTOCOL_VERSION, agentCapabilities: {}, daemonKind: "serve" };
       }
       if (method === Method.Open) {
         return {
-          sessionId: "S",
+          sessionId: String((params as { sessionId?: string }).sessionId),
           epoch: "e0",
           created: true,
           resync: false,
@@ -233,15 +237,40 @@ function fakeUploadDaemon(link: DuplexChannel, onDataPut?: (n: number) => void):
           title: { source: "auto" },
         };
       }
-      if (method === Method.AttachmentPut) {
-        const chunk = params as { offset: number; data: string; size: number };
-        if (chunk.data === "") return { have: 0, complete: false };
-        dataPuts += 1;
-        onDataPut?.(dataPuts);
-        const end = chunk.offset + Buffer.from(chunk.data, "base64").length;
-        return { have: end, complete: end === chunk.size };
+      if (method === Method.BlobOpen) {
+        opens += 1;
+        size = (params as { size: number }).size;
+        return script.open?.(opens, size) ?? { have: 0, complete: false, stream: opens };
       }
       return {};
+    },
+  });
+  link.setOnBytes((frame) => {
+    const decoded = decodeBlobFrame(frame);
+    if (!decoded.ok) throw new Error(decoded.reason);
+    const { stream, offset, payload } = decoded;
+    script.chunk?.({ stream, offset, length: payload.length }, peer, size);
+  });
+}
+
+/** An honest ack of one chunk. */
+const ackAll = (chunk: Chunk, peer: RpcPeer, size: number): void => {
+  const have = chunk.offset + chunk.length;
+  peer.notify(Notification.BlobHave, {
+    stream: chunk.stream,
+    offset: chunk.offset,
+    have,
+    complete: have === size,
+  });
+};
+
+function fakeUploadDaemon(link: DuplexChannel, onDataPut?: (n: number) => void): void {
+  let dataPuts = 0;
+  scriptedDaemon(link, {
+    chunk: (chunk, peer, size) => {
+      dataPuts += 1;
+      onDataPut?.(dataPuts);
+      ackAll(chunk, peer, size);
     },
   });
 }
@@ -260,6 +289,48 @@ async function connected(h: SessionHostType): Promise<{
 }
 
 describe("a blob reaches the daemon store", () => {
+  test("the bytes cross as byte frames: no big text frame, `size + 16 × chunks` bytes (T1)", async () => {
+    const h = host();
+    const dial = new Dialer(h);
+    const wire = dial.connect();
+    const text: number[] = [];
+    let binary = 0;
+    const spy: DuplexChannel = {
+      send: (data) => {
+        text.push(data.length);
+        wire.send(data);
+      },
+      sendBytes: (data) => {
+        binary += data.length;
+        wire.sendBytes(data);
+      },
+      close: () => wire.close(),
+      setOnMessage: (handler) => wire.setOnMessage(handler),
+      setOnBytes: (handler) => wire.setOnBytes(handler),
+      setOnClose: (handler) => wire.setOnClose(handler),
+    };
+    const client = new RemoteClient(spy, new PermissionBroker());
+    await client.initialize();
+    const sessionId = await client.openSession(undefined, undefined, "S");
+    const bytes = blob(1024 * 1024 + 1);
+    await client.upload(sessionId, bytes);
+    expect(Math.max(...text)).toBeLessThan(4096);
+    expect(binary).toBe(bytes.length + 16 * Math.ceil(bytes.length / CHUNK));
+    expect(await storedHex(h, sessionId, sha(bytes), bytes.length)).toBe(
+      Buffer.from(bytes).toString("hex"),
+    );
+    client.close();
+  });
+
+  test("6 uploads at once all land: the client never opens a 5th stream (`busy`)", async () => {
+    const h = host();
+    const { client, sessionId } = await connected(h);
+    const blobs = [1, 2, 3, 4, 5, 6].map((seed) => blob(2 * CHUNK + seed, seed));
+    const results = await Promise.all(blobs.map((bytes) => client.upload(sessionId, bytes)));
+    expect(results.map((r) => r.id)).toEqual(blobs.map(sha));
+    client.close();
+  });
+
   test("1 MiB + 1 byte: `{id: sha256, size}`, and the store holds the same bytes", async () => {
     const h = host();
     const { client, sessionId } = await connected(h);
@@ -307,8 +378,8 @@ describe("the window bounds what is on the wire", () => {
 
     // 5 data chunks + 1 probe: the dedupe probe comes first, always.
     const puts = dial.puts();
-    expect(puts.filter((p) => p.data === "").length).toBe(1);
-    expect(puts.filter((p) => p.data !== "").length).toBe(5);
+    expect(puts.filter((p) => p.length === 0).length).toBe(1);
+    expect(puts.filter((p) => p.length > 0).length).toBe(5);
     // The real concurrency, measured on the wire: at most TWO puts written and
     // unanswered at any moment, and never more than one per chunk (nothing was
     // resent). The literal 2 is deliberate — comparing against the imported
@@ -320,7 +391,7 @@ describe("the window bounds what is on the wire", () => {
     expect(dial.peak.value).toBe(2);
     // Never more than one put per chunk: the five data offsets are distinct
     // (nothing was resent), plus the single probe at 0.
-    const data = puts.filter((p) => p.data !== "");
+    const data = puts.filter((p) => p.length > 0);
     expect(new Set(data.map((p) => p.offset)).size).toBe(5);
     expect(data.map((p) => p.offset).sort((a, b) => a - b)).toEqual([
       0,
@@ -378,99 +449,148 @@ describe("reconnect mid-upload resumes", () => {
     // Bounded: the blob's own size plus a couple of chunks of slack.
     const dataBytes = dial
       .puts()
-      .filter((p) => p.data !== "")
-      .reduce((n, p) => n + Buffer.from(p.data, "base64").length, 0);
+      .filter((p) => p.length > 0)
+      .reduce((n, p) => n + p.length, 0);
     expect(dataBytes).toBeLessThan(bytes.length + 3 * CHUNK);
     // The first put after the drop is a probe.
     const gen1 = dial.frames[1] ?? [];
-    const firstPut = gen1.find((f) => f.method === Method.AttachmentPut);
-    expect(firstPut?.params?.data).toBe("");
+    const firstPut = gen1.find((f) => f.method === Method.BlobOpen || f.chunk !== undefined);
+    expect(firstPut?.method).toBe(Method.BlobOpen);
     expect(dial.puts().length).toBeGreaterThan(before);
     client.close();
   });
 });
 
-describe("refusals and hostile daemons", () => {
-  test("an older daemon (`MethodNotFound`) → `AttachmentsUnsupportedError`", async () => {
+describe("refusals and hostile daemons (T4)", () => {
+  /** A client on a scripted daemon; `chunks` / `opens` count what it sent. */
+  async function against(script: Parameters<typeof scriptedDaemon>[1]) {
     const [a, b] = createChannelPair();
-    // A daemon that knows no `attachment/put`: it answers MethodNotFound for it.
-    new RpcPeer(b, {
-      onRequest: async (method) => {
-        if (method === Method.Initialize) {
-          return { protocolVersion: PROTOCOL_VERSION, agentCapabilities: {}, daemonKind: "serve" };
-        }
-        if (method === Method.Open) {
-          return { sessionId: "S", messages: [], title: { source: "auto" } };
-        }
-        if (method === Method.AttachmentPut) {
-          throw new RpcError(JsonRpcErrorCode.MethodNotFound, `unknown method: ${method}`);
-        }
-        return {};
+    const counts = { opens: 0, chunks: 0, bytes: 0 };
+    scriptedDaemon(b, {
+      open: (n, size) => {
+        counts.opens += 1;
+        // The test's own bound: a client that never stops must fail, not hang.
+        if (counts.opens > 50) throw new Error("the client opened streams for ever");
+        return script?.open?.(n, size) ?? { have: 0, complete: false, stream: n };
+      },
+      chunk: (chunk, peer, size) => {
+        counts.chunks += 1;
+        counts.bytes += chunk.length;
+        (script?.chunk ?? ackAll)(chunk, peer, size);
       },
     });
     const client = new RemoteClient(a, new PermissionBroker());
     await client.initialize();
-    await expect(client.upload("S", blob(4))).rejects.toBeInstanceOf(AttachmentsUnsupportedError);
-    client.close();
-  });
-
-  test("a daemon that answers `have: 0` forever → `UploadProtocolError`, in bounded frames", async () => {
-    const [a, b] = createChannelPair();
-    let puts = 0;
-    // A BOUND the test can enforce itself: past it, the fake daemon fails the
-    // call with its own error. Belt and braces — without it an unbounded window
-    // spins in a microtask loop and starves even the test's own timer, and a
-    // hang is not a red test (AGENTS §9).
-    const LIMIT = 3 * 4 + 4;
-    new RpcPeer(b, {
-      onRequest: async (method) => {
-        if (method === Method.Initialize) {
-          return { protocolVersion: PROTOCOL_VERSION, agentCapabilities: {}, daemonKind: "serve" };
-        }
-        if (method === Method.Open) {
-          return { sessionId: "S", messages: [], title: { source: "auto" } };
-        }
-        if (method === Method.AttachmentPut) {
-          puts += 1;
-          if (puts > LIMIT) throw new Error(`the client sent ${puts} puts for one 2-chunk image`);
-          return { have: 0, complete: false };
-        }
-        return {};
-      },
-    });
-    const client = new RemoteClient(a, new PermissionBroker());
-    await client.initialize();
-    const bytes = blob(2 * CHUNK);
-    const outcome = await client.upload("S", bytes).then(
+    return { client, counts, daemonEnd: b };
+  }
+  const outcomeOf = (p: Promise<unknown>): Promise<unknown> =>
+    p.then(
       () => "resolved" as const,
       (error: unknown) => error,
     );
-    expect(outcome).toBeInstanceOf(UploadProtocolError);
-    // 3 passes over the blob + a little slack, never unbounded.
-    expect(puts).toBeLessThanOrEqual(LIMIT);
-    client.close();
+
+  test("a daemon that answers `have: 0` forever → `UploadProtocolError`, in bounded bytes", async () => {
+    const t = await against({
+      chunk: (chunk, peer) =>
+        peer.notify(Notification.BlobHave, {
+          stream: chunk.stream,
+          offset: chunk.offset,
+          have: 0,
+          complete: false,
+        }),
+    });
+    expect(await outcomeOf(t.client.upload("S", blob(2 * CHUNK)))).toBeInstanceOf(
+      UploadProtocolError,
+    );
+    // 3 passes over the blob + one window, never unbounded.
+    expect(t.counts.bytes).toBeLessThanOrEqual(3 * 2 * CHUNK + 2 * CHUNK);
+    t.client.close();
   });
 
-  test("a daemon that claims `complete` early → `UploadProtocolError`", async () => {
-    const [a, b] = createChannelPair();
-    new RpcPeer(b, {
-      onRequest: async (method) => {
-        if (method === Method.Initialize) {
-          return { protocolVersion: PROTOCOL_VERSION, agentCapabilities: {}, daemonKind: "serve" };
-        }
-        if (method === Method.Open) {
-          return { sessionId: "S", messages: [], title: { source: "auto" } };
-        }
-        if (method === Method.AttachmentPut) {
-          return { have: 0, complete: true };
-        }
-        return {};
+  test("a lying `blob/have` (`have` past the blob, early `complete`) → `UploadProtocolError`", async () => {
+    for (const lie of [
+      { have: 10 * CHUNK, complete: false },
+      { have: CHUNK, complete: true },
+      { have: -1, complete: false },
+    ]) {
+      const t = await against({
+        chunk: (chunk, peer) =>
+          peer.notify(Notification.BlobHave, {
+            stream: chunk.stream,
+            offset: chunk.offset,
+            ...lie,
+          }),
+      });
+      expect(await outcomeOf(t.client.upload("S", blob(3 * CHUNK)))).toBeInstanceOf(
+        UploadProtocolError,
+      );
+      expect(t.counts.bytes).toBe(2 * CHUNK);
+      t.client.close();
+    }
+  });
+
+  test("an open that claims `complete` early, or gives no stream → `UploadProtocolError`", async () => {
+    for (const open of [
+      { have: 0, complete: true },
+      { have: 0, complete: false },
+    ]) {
+      const t = await against({ open: () => open });
+      expect(await outcomeOf(t.client.upload("S", blob(CHUNK + 1)))).toBeInstanceOf(
+        UploadProtocolError,
+      );
+      expect(t.counts.chunks).toBe(0);
+      t.client.close();
+    }
+  });
+
+  test("a `blob/have` for a stream the client does not run is ignored", async () => {
+    const t = await against({
+      chunk: (chunk, peer, size) => {
+        peer.notify(Notification.BlobHave, {
+          stream: chunk.stream + 99,
+          offset: 0,
+          have: 0,
+          complete: false,
+          error: { code: DomainErrorCode.AttachmentRefused, message: "not yours" },
+        });
+        ackAll(chunk, peer, size);
       },
     });
-    const client = new RemoteClient(a, new PermissionBroker());
-    await client.initialize();
-    await expect(client.upload("S", blob(CHUNK + 1))).rejects.toBeInstanceOf(UploadProtocolError);
-    client.close();
+    const bytes = blob(2 * CHUNK);
+    expect(await t.client.upload("S", bytes)).toEqual({ id: sha(bytes), size: bytes.length });
+    t.client.close();
+  });
+
+  test("a `blob/have` error rejects with that `RpcError`, and is not retried", async () => {
+    const t = await against({
+      chunk: (chunk, peer) =>
+        peer.notify(Notification.BlobHave, {
+          stream: chunk.stream,
+          offset: chunk.offset,
+          have: 0,
+          complete: false,
+          error: {
+            code: DomainErrorCode.AttachmentRefused,
+            message: "the bytes do not hash",
+            reason: "hash_mismatch",
+          },
+        }),
+    });
+    const error = await outcomeOf(t.client.upload("S", blob(CHUNK)));
+    expect(error).toBeInstanceOf(RpcError);
+    expect(error).toMatchObject({
+      code: DomainErrorCode.AttachmentRefused,
+      message: "the bytes do not hash",
+      data: { reason: "hash_mismatch" },
+    });
+    expect(t.counts.opens).toBe(1);
+    t.client.close();
+  });
+
+  test("a byte frame from the daemon closes the link", async () => {
+    const t = await against({ chunk: () => t.daemonEnd.sendBytes(new Uint8Array([1])) });
+    expect(await outcomeOf(t.client.upload("S", blob(CHUNK)))).toBeInstanceOf(UploadLinkLostError);
+    t.client.close();
   });
 
   test("a `store_full` refusal reaches the caller as that error, not a retry", async () => {
@@ -549,7 +669,7 @@ describe("abort", () => {
     const resumed = dial.puts().length;
     await client.upload(sessionId, bytes);
     const after = dial.puts().slice(resumed);
-    const firstDataOffset = after.find((p) => p.data !== "")?.offset;
+    const firstDataOffset = after.find((p) => p.length > 0)?.offset;
     expect(firstDataOffset).toBeGreaterThan(0);
     expect(await storedHex(h, sessionId, sha(bytes), bytes.length)).toBe(
       Buffer.from(bytes).toString("hex"),
@@ -638,8 +758,8 @@ describe("a dead link ends the upload — it never spins", () => {
     } finally {
       guard.restore();
     }
-    // One attempt (the probe), not a retry loop: the link is gone for good.
-    expect(guard.count()).toBe(1);
+    // No open on a link known to be gone, and no retry loop.
+    expect(guard.count()).toBe(0);
     expect(outcome).toBeInstanceOf(UploadLinkLostError);
     expect(controller.signal.aborted).toBe(false);
     client.close();
@@ -748,33 +868,21 @@ describe("a dead link ends the upload — it never spins", () => {
     // this time starving the redial timer so the link never comes back.
     const [d, c] = createChannelPair();
     let links = 0;
-    const opens: string[] = [];
+    let chunks = 0;
     const daemon = (link: DuplexChannel): void => {
-      new RpcPeer(link, {
-        onRequest: async (method, params) => {
-          if (method === Method.Initialize) {
-            return {
-              protocolVersion: PROTOCOL_VERSION,
-              agentCapabilities: {},
-              daemonKind: "serve",
-            };
+      scriptedDaemon(link, {
+        chunk: (chunk, peer) => {
+          chunks += 1;
+          if (chunk.offset > 0) {
+            c.close(); // drop on the 2nd chunk
+            return;
           }
-          if (method === Method.Open) {
-            opens.push(String((params as { sessionId?: string }).sessionId));
-            return {
-              sessionId: String((params as { sessionId?: string }).sessionId),
-              epoch: "e0",
-              created: true,
-              resync: false,
-            };
-          }
-          if (method === Method.AttachmentPut) {
-            const chunk = params as { offset: number; data: string; size: number };
-            if (chunk.data === "") return { have: 0, complete: false };
-            if (chunk.offset > 0) c.close(); // drop on the 2nd data chunk
-            return { have: chunk.offset, complete: false };
-          }
-          return {};
+          peer.notify(Notification.BlobHave, {
+            stream: chunk.stream,
+            offset: chunk.offset,
+            have: chunk.length,
+            complete: false,
+          });
         },
       });
     };
@@ -807,14 +915,14 @@ describe("a dead link ends the upload — it never spins", () => {
     } finally {
       guard.restore();
     }
-    // Bounded and never a loop: the probe + the first data chunk + the one that
-    // found the link dead is the whole attempt (no retry — nothing to replay).
+    // Bounded and never a loop: one open and one window of chunks is the whole
+    // attempt (no retry — nothing to replay).
     expect(outcome).toBeInstanceOf(UploadLinkLostError);
-    expect(guard.count()).toBe(3);
+    expect(guard.count()).toBe(1);
+    expect(chunks).toBe(2);
     expect(controller.signal.aborted).toBe(false);
     expect(links).toBe(0); // no redial was needed, let alone a spin
     client.close();
-    void opens;
   });
 
   test("with a reconnect that works, a drop is resumed, not failed", async () => {

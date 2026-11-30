@@ -284,7 +284,7 @@ describe("T8 — the laptop's scoped source at every serving cast", () => {
     t.laptop.close();
   });
 
-  test("attachImage sent no attachment/put frame (the bytes stayed here)", async () => {
+  test("attachImage sent no upload frame (the bytes stayed here)", async () => {
     const model = new RecordingModel();
     const [daemonCh, clientCh] = createChannelPair();
     const sent: string[] = [];
@@ -358,7 +358,7 @@ describe("T8 — the laptop's scoped source at every serving cast", () => {
       refused = error;
     }
     expect(refused).toBeInstanceOf(ImagesUnavailableError);
-    // Not one `attachment/put`, not one chunk of the bytes: the frame log is
+    // Not one `blob/open`, not one chunk of the bytes: the frame log is
     // the proof, and it covers every write this client made.
     expect(sent.slice(before)).toEqual([]);
     expect(laptop.imageInput().kind).toBe("off");

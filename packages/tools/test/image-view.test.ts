@@ -255,7 +255,7 @@ describe("image_view (T5, T9)", () => {
     const real = new AttachmentStore(new UploadBudget());
     const bytes = gray(500, 4);
     const id = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
-    real.put({ id, size: 500, offset: 0, data: Buffer.from(bytes).toString("base64") });
+    real.put({ id, size: 500, offset: 0, bytes });
     const r = viewImage({ ref: id.slice(0, 12) }, { images: real }, "auto");
     expect(r.isError).toBe(true);
     expect(r.image).toBeUndefined();

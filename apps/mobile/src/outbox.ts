@@ -46,7 +46,7 @@ export interface OutboxPhoto {
  * send whether the bytes go up (`document{ref}`) or the daemon expects this
  * client to extract (`document{text}`), and its answer is what `block` keeps.
  * A `block` on disk is therefore what a resume must NOT redo: it can name an
- * `attachment/put` this phone already paid for, or text a pod's daemon awaits.
+ * `blob/open` this phone already paid for, or text a pod's daemon awaits.
  */
 export interface OutboxDocument {
   /** Path of the copy (`pdf-source.ts` writes it `overwrite: false`). */

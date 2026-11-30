@@ -11,7 +11,12 @@ import {
   ArtifactReadParamsSchema,
   ArtifactReadResultSchema,
 } from "./artifact.ts";
-import { AttachmentPutParamsSchema, AttachmentPutResultSchema } from "./attachment-upload.ts";
+import {
+  BlobCloseParamsSchema,
+  BlobHaveParamsSchema,
+  BlobOpenParamsSchema,
+  BlobOpenResultSchema,
+} from "./attachment-upload.ts";
 import {
   DaemonDiscoverParamsSchema,
   DaemonDiscoverySchema,
@@ -292,13 +297,15 @@ export const Method = {
   /** The next batch of a watch (long-polled; one in flight per watch). */
   WatchNext: "session/watch_next",
   Unwatch: "session/unwatch",
-  /** Client → daemon: one chunk of an image's bytes into the session's store (docs/feat/attachments-upload.md). */
-  AttachmentPut: "attachment/put",
   /**
+   * Client → daemon: open (or probe) one image/PDF upload into the session's
+   * store; the bytes follow as blob frames (docs/feat/blob-upload.md).
+   */
+  BlobOpen: "blob/open" /**
    * The artifacts the model PRESENTED in this session — every version, oldest
    * first (docs/feat/model-artifacts.md). An older daemon answers
    * `MethodNotFound`, which the client shows as "needs a newer tentacle".
-   */
+   */,
   ArtifactList: "artifact/list",
   /** One chunk of an artifact version's bytes, content-addressed by `sha256`. */
   ArtifactRead: "artifact/read",
@@ -371,6 +378,10 @@ export const Notification = {
   PreviewData: "preview/data",
   PreviewAck: "preview/ack",
   PreviewClose: "preview/close",
+  /** Daemon → client: one blob chunk was stored (or refused) (docs/feat/blob-upload.md). */
+  BlobHave: "blob/have",
+  /** Client → daemon: retire a blob stream. */
+  BlobClose: "blob/close",
 } as const;
 export type NotificationName = (typeof Notification)[keyof typeof Notification];
 
@@ -489,10 +500,7 @@ export const RequestSchemas: Readonly<Record<MethodName, RequestSchema>> = {
   [Method.Watch]: { params: WatchParamsSchema, result: WatchResultSchema },
   [Method.WatchNext]: { params: WatchNextParamsSchema, result: WatchNextResultSchema },
   [Method.Unwatch]: { params: UnwatchParamsSchema, result: UnwatchResultSchema },
-  [Method.AttachmentPut]: {
-    params: AttachmentPutParamsSchema,
-    result: AttachmentPutResultSchema,
-  },
+  [Method.BlobOpen]: { params: BlobOpenParamsSchema, result: BlobOpenResultSchema },
   [Method.ArtifactList]: { params: ArtifactListParamsSchema, result: ArtifactListResultSchema },
   [Method.ArtifactRead]: { params: ArtifactReadParamsSchema, result: ArtifactReadResultSchema },
   [Method.DevicePair]: { params: DevicePairParamsSchema, result: DevicePairResultSchema },
@@ -534,6 +542,8 @@ export const NotificationSchemas: Readonly<Record<NotificationName, z.ZodTypeAny
   [Notification.PreviewData]: PreviewDataParamsSchema,
   [Notification.PreviewAck]: PreviewAckParamsSchema,
   [Notification.PreviewClose]: PreviewCloseParamsSchema,
+  [Notification.BlobHave]: BlobHaveParamsSchema,
+  [Notification.BlobClose]: BlobCloseParamsSchema,
 };
 
 export function isMethodName(value: string): value is MethodName {

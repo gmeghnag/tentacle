@@ -98,7 +98,7 @@ async function link(
   return { laptop, frames, host: h };
 }
 
-const putFrames = (frames: Frame[]): Frame[] => frames.filter((f) => f.method === "attachment/put");
+const putFrames = (frames: Frame[]): Frame[] => frames.filter((f) => f.method === "blob/open");
 
 describe("upload mode: the daemon runs the model", () => {
   test("the ref is built from the LAPTOP's bytes and the store holds them", async () => {

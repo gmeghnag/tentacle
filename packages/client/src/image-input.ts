@@ -3,7 +3,7 @@
  *
  * The rule the whole feature turns on: **whoever runs the provider holds the
  * bytes.** A daemon that runs the model can only use bytes it holds, so the
- * client uploads them (`attachment/put`) and names the ref; a LAPTOP that runs
+ * client uploads them (`blob/open`) and names the ref; a LAPTOP that runs
  * the model for a pod keeps the bytes and never sends them (upload Owner Q2,
  * AGENTS §7 "a pod is not trusted"). The daemon says which case applies —
  * `initialize.agentCapabilities.images` — and this table decides, once, for 3b.
@@ -29,8 +29,7 @@ export const IMAGES_PROTOCOL_VERSION = 23;
 
 /**
  * A daemon that really predates images (docs/feat/images-off-reason.md): the
- * ONE update advice, shared with `attachment/put`'s `MethodNotFound` refusal so
- * the two surfaces cannot word "update the daemon" differently.
+ * ONE update advice, so no two surfaces word "update the daemon" differently.
  */
 export const OLD_DAEMON_IMAGES = "this daemon predates images — update it";
 
@@ -149,7 +148,7 @@ export interface LocalImageConfig {
 
 /**
  * What a client may do with an image:
- * - `upload`: send the bytes by `attachment/put`, then name the ref (the daemon runs the model);
+ * - `upload`: send the bytes by `blob/open`, then name the ref (the daemon runs the model);
  * - `laptop`: keep the bytes here and name the ref only (this laptop runs the model);
  * - `off`: refuse, with a sentence a user reads (nothing is uploaded, nothing is sent).
  */

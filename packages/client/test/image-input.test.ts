@@ -13,7 +13,6 @@ import {
   OLD_DAEMON_IMAGES,
   imageInput,
 } from "../src/image-input.ts";
-import { ATTACHMENTS_OLD_DAEMON } from "../src/remote-client.ts";
 
 const servesModel = { servesModel: true };
 /** The current daemon: the protocol this build speaks (images arrived at 23). */
@@ -125,10 +124,6 @@ describe("no capability: WHY (docs/feat/images-off-reason.md)", () => {
     // A lone surrogate would make this false (it cannot be encoded as UTF-8).
     expect(Buffer.from(reason, "utf8").toString("utf8")).toBe(reason);
     expect(reason).toContain("…");
-  });
-
-  test("T6 one source for the update advice: the attachment/put refusal shares it", () => {
-    expect(ATTACHMENTS_OLD_DAEMON).toBe(OLD_DAEMON_IMAGES);
   });
 
   // Fix round 1, finding 1: the key and the command live wherever the model

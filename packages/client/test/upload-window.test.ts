@@ -6,9 +6,13 @@
  * `have: 0` forever) trips a violation instead of making the laptop send more.
  */
 import { describe, expect, test } from "bun:test";
+import type { BlobHaveParams } from "@tentacle/protocol";
 import {
+  BlobStreams,
+  StreamSlots,
   UPLOAD_MAX_SENT_FACTOR,
   UPLOAD_WINDOW,
+  UploadAbortedError,
   UploadProtocolError,
   UploadWindow,
 } from "../src/upload-window.ts";
@@ -178,5 +182,147 @@ describe("the node is done as soon as the blob is", () => {
     w.finish();
     expect(w.next()).toEqual({ kind: "done" });
     expect(w.have).toBe(2 * CHUNK);
+  });
+});
+
+describe("`ack` says when the stream must be re-opened (docs/feat/blob-upload.md T5)", () => {
+  const first = (): { w: UploadWindow; offset: number } => {
+    const w = new UploadWindow(4 * CHUNK, { chunk: CHUNK, window: 2 });
+    const step = w.next();
+    if (step.kind !== "send") throw new Error("expected a send");
+    return { w, offset: step.offset };
+  };
+
+  test("`in-order` exactly when `have` is the end of the chunk it answers", () => {
+    const { w, offset } = first();
+    expect(w.ack(offset, { have: CHUNK, complete: false })).toBe("in-order");
+  });
+
+  test("`resync` when the daemon holds less, or more (another writer)", () => {
+    for (const have of [0, CHUNK - 1, CHUNK + 1, 3 * CHUNK]) {
+      const { w, offset } = first();
+      expect(w.ack(offset, { have, complete: false })).toBe("resync");
+    }
+  });
+
+  test("a `complete` is never a `resync`, even for an early chunk", () => {
+    const { w, offset } = first();
+    expect(w.ack(offset, { have: 4 * CHUNK, complete: true })).toBe("in-order");
+  });
+});
+
+/** Settle every pending microtask without a timer. */
+const turn = async (): Promise<void> => {
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
+};
+
+describe("StreamSlots", () => {
+  test("6 uploads never hold more than 4 slots; waiters go first in, first out", async () => {
+    const slots = new StreamSlots();
+    const granted: number[] = [];
+    const releases: (() => void)[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      void slots.acquire().then((release) => {
+        granted.push(i);
+        releases.push(release);
+      });
+    }
+    await turn();
+    expect(granted).toEqual([0, 1, 2, 3]);
+    releases[1]?.();
+    releases[1]?.(); // idempotent: frees one slot, once
+    await turn();
+    expect(granted).toEqual([0, 1, 2, 3, 4]);
+    releases[0]?.();
+    await turn();
+    expect(granted).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+
+  test("an aborted waiter leaves the queue and takes no slot", async () => {
+    const slots = new StreamSlots(1);
+    const held = await slots.acquire();
+    const stop = new AbortController();
+    const aborted = slots.acquire(stop.signal);
+    const next = slots.acquire();
+    stop.abort();
+    await expect(aborted).rejects.toBeInstanceOf(UploadAbortedError);
+    held();
+    expect(typeof (await next)).toBe("function");
+    const gone = new AbortController();
+    gone.abort();
+    await expect(slots.acquire(gone.signal)).rejects.toBeInstanceOf(UploadAbortedError);
+  });
+
+  test("a lost link rejects the waiters and every later acquire", async () => {
+    const slots = new StreamSlots(1);
+    await slots.acquire();
+    const waiting = slots.acquire();
+    slots.fail(new Error("gone"));
+    await expect(waiting).rejects.toThrow("gone");
+    await expect(slots.acquire()).rejects.toThrow("gone");
+  });
+});
+
+describe("BlobStreams routes `blob/have` to the upload that owns the stream", () => {
+  const ack = (stream: number): BlobHaveParams => ({
+    stream,
+    offset: 0,
+    have: 1,
+    complete: false,
+  });
+  const owner = () => {
+    const got: number[] = [];
+    const failed: unknown[] = [];
+    return {
+      got,
+      failed,
+      have: (a: BlobHaveParams) => {
+        got.push(a.stream);
+      },
+      fail: (error: unknown) => {
+        failed.push(error);
+      },
+    };
+  };
+
+  test("an unknown or released stream is ignored", () => {
+    const streams = new BlobStreams();
+    const a = owner();
+    const release = streams.register(1, a);
+    streams.have(ack(2));
+    streams.have(ack(1));
+    release();
+    streams.have(ack(1));
+    expect(a.got).toEqual([1]);
+  });
+
+  test("a stream id already owned is refused (a daemon that reuses one)", () => {
+    const streams = new BlobStreams();
+    streams.register(1, owner());
+    expect(() => streams.register(1, owner())).toThrow(UploadProtocolError);
+  });
+
+  test("a malformed `blob/have` fails its stream; with no readable id, all of them", () => {
+    const streams = new BlobStreams();
+    const a = owner();
+    const b = owner();
+    streams.register(1, a);
+    streams.register(2, b);
+    streams.invalid({ stream: 9, have: -1 });
+    streams.invalid({ stream: 1, have: -1 });
+    expect(a.failed).toHaveLength(1);
+    expect(b.failed).toHaveLength(0);
+    streams.invalid(null);
+    expect(b.failed).toHaveLength(1);
+  });
+
+  test("a lost link fails every owner and slot waiter, and refuses a new owner", async () => {
+    const streams = new BlobStreams();
+    const a = owner();
+    streams.register(1, a);
+    streams.fail(new Error("gone"));
+    expect(a.failed).toHaveLength(1);
+    expect(() => streams.register(2, owner())).toThrow("gone");
+    await expect(streams.slots.acquire()).rejects.toThrow("gone");
   });
 });

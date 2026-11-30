@@ -22,7 +22,7 @@
 import { MAX_ATTACHMENTS_PER_MESSAGE } from "@tentacle/core";
 import type { DocumentContent } from "@tentacle/protocol";
 
-/** What one chip is: an image (`attachment/put` + a ref) or a document (a `document` block). */
+/** What one chip is: an image (`blob/open` + a ref) or a document (a `document` block). */
 export type ChipKind = "image" | "document";
 
 /** Where one chip is. `refused` carries the person-facing reason (13c's detail). */

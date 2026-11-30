@@ -131,7 +131,7 @@ async function documentText(
   }
   const bytes = await deps.store.read({ id: source.id, size: source.size });
   if (bytes === null) {
-    throw refuse(`${block.name}: not uploaded (attachment/put it first)`);
+    throw refuse(`${block.name}: not uploaded (upload it first)`);
   }
   if (createHash("sha256").update(bytes).digest("hex") !== source.id) {
     throw refuse(`${block.name}: the uploaded bytes do not match their id`);

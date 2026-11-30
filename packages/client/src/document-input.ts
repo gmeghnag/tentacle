@@ -4,7 +4,7 @@
  *
  * The rule is the images rule (`image-input.ts`) applied to a document: the
  * bytes may only be where the model runs. A daemon that runs the model holds
- * them and extracts (`input: "upload"` — one `attachment/put`, then a
+ * them and extracts (`input: "upload"` — one `blob/open`, then a
  * `document{ref}`). A POD may never hold them, so the laptop extracts and sends
  * the TEXT (`input: "client"`, a `document{text}`) — AGENTS §7 "a pod is not
  * trusted" by construction: only text crosses.
@@ -34,7 +34,7 @@ export const DOCUMENT_KINDS: readonly string[] = ["pdf"];
 
 /**
  * The default per-document byte cap: the upload cap (`MAX_IMAGE_BYTES`), because
- * `attachment/put` and `DocumentSourceSchema.size` are bounded by it. A daemon
+ * `blob/open` and `DocumentSourceSchema.size` are bounded by it. A daemon
  * may advertise less; it can never advertise more usefully.
  */
 export const MAX_DOCUMENT_BYTES = MAX_IMAGE_BYTES;
@@ -73,7 +73,7 @@ export type ExtractDocumentHere = (
 
 /**
  * What a client may do with an attached PDF:
- * - `upload`: send the bytes by `attachment/put`, then name the ref (the daemon extracts);
+ * - `upload`: send the bytes by `blob/open`, then name the ref (the daemon extracts);
  * - `laptop`: extract HERE and send the text (a pod: PDF bytes never enter it);
  * - `off`: refuse, with a sentence a user reads (nothing is uploaded, nothing sent).
  */
