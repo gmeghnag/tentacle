@@ -137,7 +137,10 @@ function fakeProc(opts: { pid?: number; onWrite?: (line: string, f: Fake) => voi
 function fakeGroups(fake: Fake, dies: readonly NodeJS.Signals[]) {
   const ops: string[] = [];
   const groups: ProcessGroups = {
-    track: (p) => void ops.push(`track:${p}`),
+    track: (p) => {
+      ops.push(`track:${p}`);
+      return p; // the ref that addresses the unit: the pgid on POSIX
+    },
     untrack: (p) => void ops.push(`untrack:${p}`),
     kill: (_p, sig) => {
       fake.log.push(`group:${sig}`);

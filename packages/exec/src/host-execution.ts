@@ -38,7 +38,13 @@ import type {
 } from "@tentacle/core";
 import { FileTooLargeError } from "@tentacle/core";
 import type { Subprocess } from "bun";
-import { isLingering, killGroup, releaseGroup, trackGroup } from "./process-group.ts";
+import {
+  type GroupRef,
+  isLingering,
+  killGroup,
+  releaseGroup,
+  trackGroup,
+} from "./process-group.ts";
 import {
   type HostShell,
   NoPosixShellError,
@@ -348,6 +354,12 @@ export class HostExecution implements ExecutionEnvironment {
   /** Commands whose leader exited (their group was handed to `releaseGroup`). */
   private readonly released = new WeakSet<Subprocess>();
   /**
+   * Each command's kill-unit ref (`trackGroup`'s, never the pid: win32 recycles
+   * a pid, on POSIX they coincide — docs/feat/windows-shell.md, Review round 1
+   * finding 2), so a stop can only ever reach that command's own tree.
+   */
+  private readonly groups = new WeakMap<Subprocess, GroupRef>();
+  /**
    * Commands THIS instance killed where the OS no longer reports it (win32: a
    * `TerminateJobObject` yields a plain exit code, D6), so they are reported as
    * killed — `exec` → 124, a background job → `null`.
@@ -466,9 +478,14 @@ export class HostExecution implements ExecutionEnvironment {
       // the job object replaces it, and the child stays hidden instead (D7).
       ...(IS_WINDOWS ? ({ windowsHide: true } as object) : ({ detached: true } as object)),
     });
-    trackGroup(proc.pid);
+    const group = trackGroup(proc.pid);
+    if (group !== undefined) {
+      this.groups.set(proc, group);
+    }
     void proc.exited.then(() => {
-      releaseGroup(proc.pid);
+      if (group !== undefined) {
+        releaseGroup(group);
+      }
       this.released.add(proc);
     });
     return proc;
@@ -486,10 +503,14 @@ export class HostExecution implements ExecutionEnvironment {
    * pgid may already be recycled. True if anything was signalled.
    */
   private terminate(proc: Subprocess): boolean {
-    if (this.released.has(proc) && !isLingering(proc.pid)) {
+    const group = this.groups.get(proc);
+    if (group === undefined) {
       return false;
     }
-    if (!killGroup(proc.pid, "SIGTERM")) {
+    if (this.released.has(proc) && !isLingering(group)) {
+      return false;
+    }
+    if (!killGroup(group, "SIGTERM")) {
       return false;
     }
     if (IS_WINDOWS) {
@@ -499,7 +520,7 @@ export class HostExecution implements ExecutionEnvironment {
       this.killed.add(proc);
       return true;
     }
-    setTimeout(() => killGroup(proc.pid, "SIGKILL"), this.killGraceMs).unref();
+    setTimeout(() => killGroup(group, "SIGKILL"), this.killGraceMs).unref();
     return true;
   }
 

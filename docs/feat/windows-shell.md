@@ -312,7 +312,10 @@ needed). Green = after, on macOS AND natively. No new skip on macOS/Linux
 
 *— claude-opus-5-5, 2026-11-30* (resuming DeepSeek's partial tree after the watchdog stop)
 
-**Load-bearing check: NOT RE-RUN — open.** This session could not reach the
+**Load-bearing check: NOT RE-RUN — open.** (Fix round 1: still open — this
+executor has no PC credential either; the exact native close, and which part the
+win32 kill-unit unit tests now cover off-Windows, is under "Fix round 1"
+below.) This session could not reach the
 PC: every `ssh … giuli@192.168.1.2` needed an approval the session did not
 have. DeepSeek's probe scripts are in `.tentacle/tmp/windows-shell/`
 (`probe0-3.ts`, `probe3.ps1`, `dbg.ts`; `probe1.ts` = create job → spawn Git
@@ -384,6 +387,106 @@ listed under Tests.
 `tsc -p packages/exec` clean. In the other packages' `tsc -p`, every error is
 in a file this task did not touch. `biome check` on the 20 changed files clean.
 The full gate is left to the orchestrator's script.
+
+### Fix round 1
+
+*— claude-code_2-1-332_agent (AI_AGENT env; the exact model id is not surfaced to the executor), 2026-11-30*
+
+Responds to Review round 1. **Finding 2 (MEDIUM) FIXED**; **finding 1 (HIGH)
+PARTIAL — blocked on PC access** (below).
+
+**Finding 2 — a win32 kill unit is no longer keyed by a recyclable pid.**
+`trackGroup(pid)` now returns a `GroupRef` (`process-group.ts:51`, `:187`;
+POSIX: the pgid, win32: an opaque, never-reused ref) and every kill-side call
+takes that ref instead of the pid. The win32 map moved into `WinJobRegistry`
+(`win-job.ts:201-254`), whose units are keyed by the ref (`track` never reuses
+one) and which `process-group.ts`'s win32 branch delegates to
+(`:187`, `:141-149`) — so a recycled pid cannot overwrite a live unit, and a
+stale ref is REFUSED (`isGroupRef`, `process-group.ts:133-135`) rather than
+addressing somebody else's tree. Call sites now carry the ref:
+`host-execution.ts:361` (`WeakMap<Subprocess, GroupRef>`), `:481-490`,
+`:506-523`; `docker/src/ssh-dialer.ts:205`, `:223`, `:228`, `:317-325`; the
+harness seam `agent/src/harness/process.ts:56-60` (+ `:266`, `:284-286`,
+`:317`) with its fakes in `harness-process.test.ts:140`,
+`harness-permissions.test.ts:213`, `subagent-harness.test.ts:170`.
+`win-job.ts` also takes the `kernel32` ops as an injected `WinJobOps`
+(`win-job.ts:174-182`), so this logic is now provable on macOS
+(`packages/exec/test/win-job.test.ts`, new).
+
+**Red before green** (the pre-fix semantics — `units.set(pid, …)` and
+`return pid`, exactly today's `winJobs.set(pgid, …)`), same test file:
+```
+(fail) … a recycled pid gets its OWN unit: killing the first never reaches the second
+  Expected: not 4242 — at win-job.test.ts:60
+(fail) … untracking closes that unit's handle only; a released ref is then dead
+  [ - true, false, + true ] at win-job.test.ts:78   # untrack(P) closed B's job, A's leaked
+ 1 pass · 2 fail
+```
+After the fix: `4 pass, 0 fail` (win-job.test.ts), and
+`process-group.test.ts` pins the new contract (`trackGroup` returns the pgid on
+POSIX — red on the old `void`).
+
+**Mutations (§9), each reverted (`cp` from
+`.tentacle/tmp/windows-shell/win-job.green.ts`, `git diff` checked):**
+- units keyed by pid again → the 2 fails above.
+- `active()` reads a failed query (`-1`) as empty (`> 0` instead of `!== 0`) →
+  `(fail) an unanswerable job query counts as ALIVE, so a release never closes
+  a live tree`. That closes the reviewer's asymmetry nit: `-1` now means
+  "cannot tell" = alive, as POSIX `EPERM` does — the dangerous direction was
+  `releaseGroup` → `untrackGroup` → `closeJob`, i.e. kill-on-close killing a
+  tree the query could not see.
+- **Not runnable on macOS:** `HostExecution.terminate`/`spawnShell` using
+  `proc.pid` instead of the ref (POSIX: identical value), and `isGroupRef`
+  accepting a bare pid — win32-only, so they belong to finding 1's native list.
+
+**Finding 1 — still open, and I could not close it: no credential.**
+`ssh -o BatchMode=yes giuli@192.168.1.2 'echo SSH_OK'` →
+`Permission denied (publickey,password,keyboard-interactive)`; no key of this
+host is authorised and no password is available (an interactive prompt would
+hang the run). Recorded fact, not an attempt to hide it: **nothing has been run
+on Windows.** Also stale in Execution above: the probe scripts that Execution
+refers to are NOT in `.tentacle/tmp/windows-shell/` (only `old-shell.ts`,
+`red.test.ts`) — that directory was session-local to another worktree, so the
+native run must be repeated, not re-read.
+
+What the fix DOES remove from the native-only list: the win32 kill-unit
+*logic* (arming order, what a kill/untrack touches, ref vs pid, the `-1`
+reading) is now unit-tested on macOS with fakes. Still native-only, unchanged:
+the FFI struct offsets (`win-job.ts`), `AssignProcessToJobObject` succeeding
+against a `Bun.spawn`ed Git Bash, `TerminateJobObject` reaching a `sleep &`
+grandchild, kill-on-close on `taskkill /F /PID` (no `/T`), and D4 (a
+`detached` sibling survives).
+
+**Exact next step for whoever has the PC** (`%USERPROFILE%\tentacle-w2`, light
+load, never reboot) — this is the whole native close, no probe file needed,
+because `process-tree.test.ts` already encodes the assumption:
+```powershell
+$bun = "$env:USERPROFILE\.bun\bin\bun.exe"
+# 1. native RED: the SAME four files on main (b1b29259) — the plan's recorded
+#    counts (Tests above): search 37, process-tree 15, host-execution 10 fails.
+# 2. native GREEN: on feat/windows-shell, expect 0 fail (`win-job.test.ts` is
+#    new — POSIX too, so it runs here already):
+foreach ($f in "shell","process-tree","host-execution","win-job") {
+  & $bun test "packages/exec/test/$f.test.ts" 2>&1 | Select-String -Pattern "^\s*\d+ (pass|fail)"
+}
+& $bun test packages/tools/test/search.test.ts 2>&1 | Select-String -Pattern "^\s*\d+ (pass|fail)"
+# 3. the two win32-only mutations (each must turn its test red, then revert):
+#    (c) win-job.ts armJob: OpenProcess(…, pid) → OpenProcess(…, process.pid)   → process-tree (c) fails
+#    (b) win-job.ts armJob: `assigned = true` without AssignProcessToJobObject   → process-tree (b) fails
+# 4. optional, the one thing no test pins: `bun -e` a `WinJob` log of
+#    sizeof/offsetof after armJob → {handle} at +0, x64 = arm64.
+`process-tree.test.ts` (b) is exactly kill-on-close (hard-kill the fixture,
+`taskkill /F /PID` with no `/T`, and its shell tree must be gone) and (c) is
+D4; the plain cases are `TerminateJobObject` reach.
+
+**Results (macOS, narrow):** `packages/exec/test/` +
+`docker/test/ssh-dialer` + `agent/test/harness-process` +
+`harness-permissions` + `subagent-harness` + `cli/test/worker-exit-net` +
+`cli/test/harness-wiring` → **262 pass, 0 fail, 0 skip**. `tsc --noEmit -p`
+clean for `exec` and `docker`; for `agent`, clean in every file this task
+touched (`harness/a2a-map.ts`, `harness-a2a-registry.test.ts` keep their
+pre-existing lib errors). `biome check` on the 10 changed files: clean. The
+full gate is the orchestrator's.
 
 ## Review
 

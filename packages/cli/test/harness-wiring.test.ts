@@ -105,7 +105,11 @@ describe("harness wiring (D5)", () => {
       return proc;
     };
     const wired = buildAgent(config, {
-      harnesses: { ...ON_PATH, spawner, groups: { track() {}, untrack() {}, kill: () => false } },
+      harnesses: {
+        ...ON_PATH,
+        spawner,
+        groups: { track: () => undefined, untrack() {}, kill: () => false },
+      },
     });
     const ctx = { sessionId: "s", signal: new AbortController().signal } as unknown as ToolContext;
     const result = await wired.tools.execute(

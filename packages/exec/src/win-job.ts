@@ -167,6 +167,101 @@ export function closeJob(job: WinJob): void {
 }
 
 /**
+ * The win32 primitives the registry below drives, in one shape so a test can
+ * replace them (`win-job.test.ts`): the FFI calls plus the D5 `taskkill`
+ * fallback. `winJobOps` is the real one.
+ */
+export interface WinJobOps {
+  /** Create a job and put `pid` in it; `undefined` when no job can be made. */
+  armJob(pid: number): WinJob | undefined;
+  activeProcesses(job: WinJob): number;
+  terminate(job: WinJob): boolean;
+  close(job: WinJob): void;
+  taskkill(pid: number): boolean;
+}
+
+/** One tracked kill unit: its job (or `null`: the D5 fallback) and whose it is. */
+interface WinJobUnit {
+  readonly job: WinJob | null;
+  readonly pid: number;
+}
+
+/**
+ * The win32 kill units, one per tracked command (D3), and the reference that
+ * addresses one.
+ *
+ * Keyed by an opaque REF, not by pid: a win32 pid is recyclable as soon as its
+ * process object's last handle closes — while a command it led can still hold
+ * orphans in job A. A pid key would then let a later command's `track`
+ * overwrite A's entry, leaking A's job and making a stop of A terminate the
+ * NEW command's tree instead (Review round 1, finding 2). A ref is never
+ * reused, so it can only ever address the unit it was handed out for; a
+ * released one is refused, never misdirected.
+ */
+export class WinJobRegistry {
+  private readonly units = new Map<number, WinJobUnit>();
+  private nextRef = 1;
+
+  constructor(private readonly ops: WinJobOps) {}
+
+  /** Arm a kill unit for `pid` now (assignment is not retroactive) and return its ref. */
+  track(pid: number): number {
+    const ref = this.nextRef++;
+    this.units.set(ref, { job: this.ops.armJob(pid) ?? null, pid });
+    return ref;
+  }
+
+  /** Whether `ref` is a unit we still hold (a stale or foreign ref is not). */
+  has(ref: number): boolean {
+    return this.units.has(ref);
+  }
+
+  /** Kill the unit's whole tree: the job, or the D5 `taskkill` of its pid. */
+  kill(ref: number): boolean {
+    const unit = this.units.get(ref);
+    if (unit === undefined) {
+      return false;
+    }
+    return unit.job === null ? this.ops.taskkill(unit.pid) : this.ops.terminate(unit.job);
+  }
+
+  /**
+   * Whether the unit still holds processes. No job: unanswerable → not alive
+   * (D5's stated gap). A failed query counts as ALIVE, as POSIX `EPERM` does: the
+   * caller then keeps the unit instead of CLOSING a job whose close would kill a
+   * tree we could not see.
+   */
+  active(ref: number): boolean {
+    const unit = this.units.get(ref);
+    if (unit === undefined || unit.job === null) {
+      return false;
+    }
+    return this.ops.activeProcesses(unit.job) !== 0;
+  }
+
+  /** Forget the unit; an empty job's handle is closed (a non-empty one dies with it). */
+  untrack(ref: number): void {
+    const unit = this.units.get(ref);
+    if (unit === undefined) {
+      return;
+    }
+    this.units.delete(ref);
+    if (unit.job !== null) {
+      this.ops.close(unit.job);
+    }
+  }
+}
+
+/** The real primitives (see `WinJobOps`). */
+export const winJobOps: WinJobOps = {
+  armJob,
+  activeProcesses: jobActiveProcesses,
+  terminate: terminateJob,
+  close: closeJob,
+  taskkill: taskkillTree,
+};
+
+/**
  * The D5 fallback: kill `pid`'s tree with `%SystemRoot%\System32\taskkill.exe`,
  * by absolute path, argv carrying nothing but the pid, and an env holding only
  * `SystemRoot` — a third-party binary gets the flags and the pid, never a

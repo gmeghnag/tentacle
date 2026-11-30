@@ -167,7 +167,7 @@ function claudeAdapter(spawner: Spawner): HarnessAdapter {
     command: "claude",
     codec: createClaudeCodeCodec,
     caps: CLAUDE_CODE_CAPS,
-    groups: { track: () => {}, untrack: () => {}, kill: () => false },
+    groups: { track: () => undefined, untrack: () => {}, kill: () => false },
     spawner,
     defaultTools: CLAUDE_DEFAULT_TOOLS,
     interruptGraceMs: 200,

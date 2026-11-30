@@ -28,8 +28,10 @@ import { FFIType, dlopen, ptr } from "bun:ffi";
  * its pgid, so a lingering pgid is never a recycled one.
  *
  * win32 has no process groups (docs/feat/windows-shell.md D3–D8): the same
- * exports are backed by ONE Job Object per tracked pid (`win-job.ts`), assigned
- * right after the spawn. "Group alive" is the job's `ActiveProcesses`, kill is
+ * exports are backed by ONE Job Object per tracked COMMAND (`win-job.ts`),
+ * assigned right after the spawn and addressed by a never-reused ref that
+ * `trackGroup` returns — never by the pid, which win32 recycles. "Group alive"
+ * is the job's `ActiveProcesses`, kill is
  * `TerminateJobObject`, release of an empty job closes the handle — so the
  * lingering semantics above hold unchanged. When no job can be made, the
  * fallback is `taskkill /T /F` while the leader still runs (D5; a leader that
@@ -39,14 +41,14 @@ import { FFIType, dlopen, ptr } from "bun:ffi";
  * signals). POSIX behaviour is untouched.
  */
 import { isMainThread } from "node:worker_threads";
-import {
-  type WinJob,
-  armJob,
-  closeJob,
-  jobActiveProcesses,
-  taskkillTree,
-  terminateJob,
-} from "./win-job.ts";
+import { WinJobRegistry, winJobOps } from "./win-job.ts";
+
+/**
+ * The identity of one tracked kill unit. POSIX: the pgid itself. win32: an opaque
+ * ref from `WinJobRegistry` — a pid is recyclable there, so it must never be the
+ * key of a kill unit (docs/feat/windows-shell.md, Review round 1 finding 2).
+ */
+export type GroupRef = number;
 
 export type GroupOp = "add" | "remove";
 /** Carries a worker's group add/remove to the main thread. */
@@ -102,11 +104,17 @@ let netInstalled = false;
 /** This thread's released-but-not-empty groups (whoever spawned them probes). */
 const lingering = new Set<number>();
 /**
- * win32: the job arming each tracked pid; `null` = no job could be made, so the
- * `taskkill` fallback applies. Process-wide handles, so a Worker's own entry is
- * enough (D8).
+ * win32: the kill unit arming each tracked command, keyed by a ref that is never
+ * reused (`win-job.ts`; `null` job = the `taskkill` fallback). Process-wide
+ * handles, so a Worker's own registry is enough (D8). Built on first use, so a
+ * POSIX host never makes one.
  */
-const winJobs = new Map<number, WinJob | null>();
+let winRegistry: WinJobRegistry | undefined;
+function winUnits(): WinJobRegistry {
+  winRegistry ??= new WinJobRegistry(winJobOps);
+  return winRegistry;
+}
+
 let probeTimer: ReturnType<typeof setInterval> | null = null;
 
 /**
@@ -118,24 +126,29 @@ function isSignalablePgid(pgid: unknown): pgid is number {
 }
 
 /**
- * Signal the whole process group led by `pgid`. Never throws: a group already
- * gone (`ESRCH`) or an invalid pgid returns false.
+ * Whether `ref` is a kill unit we may act on: on POSIX a signalable pgid, on
+ * win32 a ref this process handed out (so a stale ref, or a bare pid a caller
+ * still holds, is refused instead of addressing somebody else's tree).
  */
-export function killGroup(pgid: number, signal: NodeJS.Signals): boolean {
-  if (!isSignalablePgid(pgid)) {
+function isGroupRef(ref: unknown): ref is GroupRef {
+  return isWindows ? Number.isInteger(ref) && winUnits().has(ref as number) : isSignalablePgid(ref);
+}
+
+/**
+ * Kill the whole unit `ref` names. Never throws: a unit already gone (`ESRCH`) or
+ * an unknown/invalid ref returns false.
+ */
+export function killGroup(ref: GroupRef, signal: NodeJS.Signals): boolean {
+  if (!isGroupRef(ref)) {
     return false;
   }
   if (isWindows) {
-    const job = winJobs.get(pgid);
-    if (job === undefined) {
-      return false; // never tracked by us
-    }
-    // No job: the pid is only trustworthy while its leader runs, and a released
-    // group is untracked (`groupAlive` answers from the leader) — D5's gap.
-    return job === null ? taskkillTree(pgid) : terminateJob(job);
+    // Hard and immediate, whatever the signal (D6); a no-job unit (D5) taskkills
+    // its pid — the pid is only trustworthy while its leader runs.
+    return winUnits().kill(ref);
   }
   try {
-    process.kill(-pgid, signal);
+    process.kill(-ref, signal);
     return true;
   } catch {
     return false;
@@ -143,8 +156,8 @@ export function killGroup(pgid: number, signal: NodeJS.Signals): boolean {
 }
 
 function killAll(): void {
-  for (const pgid of live) {
-    killGroup(pgid, "SIGKILL");
+  for (const ref of live) {
+    killGroup(ref, "SIGKILL");
   }
 }
 
@@ -170,64 +183,58 @@ function installNet(): void {
   }
 }
 
-/** Register a live group so tentacle's exit kills it. */
-export function trackGroup(pgid: number): void {
-  if (!isSignalablePgid(pgid)) {
-    return;
+/** Register a live kill unit so tentacle's exit kills it; returns its ref. */
+export function trackGroup(pid: number): GroupRef | undefined {
+  if (!isSignalablePgid(pid)) {
+    return undefined;
   }
   if (isWindows) {
     // Arm the job NOW: Windows adds only a job member's FUTURE children, so a
-    // delay lets the shell fork its tree out of reach (D3).
-    winJobs.set(pgid, armJob(pgid) ?? null);
-    live.add(pgid);
+    // delay lets the shell fork its tree out of reach (D3). The ref — not the
+    // pid — is what addresses this unit from now on.
+    const ref = winUnits().track(pid);
+    live.add(ref);
     installNet();
-    return;
+    return ref;
   }
   if (!isMainThread) {
-    forwarder?.("add", pgid);
-    return;
+    forwarder?.("add", pid);
+    return pid;
   }
-  live.add(pgid);
+  live.add(pid);
   installNet();
+  return pid;
 }
 
-/** Forget a group whose leader exited (so the net never hits a recycled pgid). */
-export function untrackGroup(pgid: number): void {
-  if (!isSignalablePgid(pgid)) {
+/** Forget a unit whose leader exited (so the net never hits a recycled one). */
+export function untrackGroup(ref: GroupRef): void {
+  if (!isGroupRef(ref)) {
     return;
   }
   if (isWindows) {
-    const job = winJobs.get(pgid);
-    winJobs.delete(pgid);
-    live.delete(pgid);
-    if (job != null) {
-      // Released AND empty: closing the handle kills nothing.
-      closeJob(job);
-    }
+    live.delete(ref);
+    // Released AND empty: closing the handle kills nothing.
+    winUnits().untrack(ref);
     return;
   }
   if (!isMainThread) {
-    forwarder?.("remove", pgid);
+    forwarder?.("remove", ref);
     return;
   }
-  live.delete(pgid);
+  live.delete(ref);
 }
 
-/** Whether the group still has members. `EPERM` counts as alive (conservative). */
-function groupAlive(pgid: number): boolean {
+/** Whether the unit still has members. `EPERM` counts as alive (conservative). */
+function groupAlive(ref: GroupRef): boolean {
   if (isWindows) {
-    const job = winJobs.get(pgid);
-    if (job === undefined) {
-      return false;
-    }
     // A job answers for its whole tree, orphans included. Without one (D5) the
-    // only handle is the leader's pid, and `groupAlive` is asked only once the
-    // leader EXITED — its pid may already be recycled, so the group counts as
-    // empty (never kept, never taskkilled later: the stated orphan gap).
-    return job !== null && jobActiveProcesses(job) > 0;
+    // only handle is the leader's pid, and this is asked only once the leader
+    // EXITED — its pid may already be recycled, so the unit counts as empty
+    // (never kept, never taskkilled later: the stated orphan gap).
+    return winUnits().active(ref);
   }
   try {
-    process.kill(-pgid, 0);
+    process.kill(-ref, 0);
     return true;
   } catch (error) {
     return (error as { code?: unknown }).code !== "ESRCH";
@@ -235,31 +242,31 @@ function groupAlive(pgid: number): boolean {
 }
 
 /**
- * The leader of `pgid` exited: forget the group if it is empty, else keep it
+ * The leader of `ref` exited: forget the unit if it is empty, else keep it
  * tracked as lingering (children it backgrounded still hold it) until a probe
  * finds it empty.
  */
-export function releaseGroup(pgid: number): void {
-  if (!isSignalablePgid(pgid)) {
+export function releaseGroup(ref: GroupRef): void {
+  if (!isGroupRef(ref)) {
     return;
   }
-  if (!groupAlive(pgid)) {
-    untrackGroup(pgid);
+  if (!groupAlive(ref)) {
+    untrackGroup(ref);
     return;
   }
-  lingering.add(pgid);
+  lingering.add(ref);
   if (probeTimer === null) {
     probeTimer = setInterval(probeLingering, LINGER_PROBE_MS);
     probeTimer.unref();
   }
 }
 
-/** Untrack every lingering group that has emptied (run by the probe timer). */
+/** Untrack every lingering unit that has emptied (run by the probe timer). */
 export function probeLingering(): void {
-  for (const pgid of lingering) {
-    if (!groupAlive(pgid)) {
-      lingering.delete(pgid);
-      untrackGroup(pgid);
+  for (const ref of lingering) {
+    if (!groupAlive(ref)) {
+      lingering.delete(ref);
+      untrackGroup(ref);
     }
   }
   if (lingering.size === 0 && probeTimer !== null) {
@@ -268,9 +275,9 @@ export function probeLingering(): void {
   }
 }
 
-/** Whether `pgid` was released by its leader but still has members. */
-export function isLingering(pgid: number): boolean {
-  return lingering.has(pgid);
+/** Whether `ref` was released by its leader but still has members. */
+export function isLingering(ref: GroupRef): boolean {
+  return lingering.has(ref);
 }
 
 /** In a Worker: where to send group add/remove (the main thread owns the net). */
@@ -303,7 +310,7 @@ export function applyGroupMessage(data: unknown): boolean {
   return true;
 }
 
-/** The pgids the net would kill now (tests). */
-export function trackedGroups(): readonly number[] {
+/** The units the net would kill now (tests). */
+export function trackedGroups(): readonly GroupRef[] {
   return [...live];
 }

@@ -47,11 +47,16 @@ export interface SpawnOptions {
 /** Spawns `cmd` detached (its own process group, pgid = pid). Throws if it cannot start. */
 export type Spawner = (cmd: readonly string[], options: SpawnOptions) => HarnessProc;
 
-/** `@tentacle/exec`'s `trackGroup` / `untrackGroup` / `killGroup`, injected. */
+/**
+ * `@tentacle/exec`'s `trackGroup` / `untrackGroup` / `killGroup`, injected.
+ * `track` returns the run's kill-unit ref, which addresses it from then on (the
+ * pgid on POSIX; on win32 an opaque ref, because a pid there is recyclable —
+ * docs/feat/windows-shell.md, Review round 1 finding 2).
+ */
 export interface ProcessGroups {
-  track(pgid: number): void;
-  untrack(pgid: number): void;
-  kill(pgid: number, signal: NodeJS.Signals): boolean;
+  track(pgid: number): number | undefined;
+  untrack(group: number): void;
+  kill(group: number, signal: NodeJS.Signals): boolean;
 }
 
 export const HARNESS_LINE_CAP = 8 * 1024 * 1024;
@@ -258,7 +263,7 @@ export function createProcessAdapter(deps: ProcessAdapterDeps): HarnessAdapter {
     const argv = codec.argv(spec); // throws on a spec the codec refuses: before any spawn
     const proc = spawner([deps.command, ...argv], { cwd: spec.cwd, env: childEnv() });
     const pgid = proc.pid;
-    deps.groups.track(pgid);
+    const group = deps.groups.track(pgid);
 
     const queue = new EventQueue<HarnessEvent>();
     const allowedTools = spec.tools ?? deps.defaultTools;
@@ -276,15 +281,18 @@ export function createProcessAdapter(deps: ProcessAdapterDeps): HarnessAdapter {
     const endSeen = new Promise<void>((resolve) => {
       resolveEnd = resolve;
     });
+    const untrack = (): void => {
+      if (group !== undefined) deps.groups.untrack(group);
+    };
     const exitCode = proc.exited.then(
       (code) => {
         exited = true;
-        deps.groups.untrack(pgid);
+        untrack();
         return code;
       },
       () => {
         exited = true;
-        deps.groups.untrack(pgid);
+        untrack();
         return -1;
       },
     );
@@ -306,7 +314,7 @@ export function createProcessAdapter(deps: ProcessAdapterDeps): HarnessAdapter {
       }
     };
     const killTree = (sig: NodeJS.Signals): void => {
-      if (!deps.groups.kill(pgid, sig)) {
+      if (group === undefined || !deps.groups.kill(group, sig)) {
         try {
           proc.kill(sig);
         } catch {}
