@@ -387,6 +387,8 @@ describe("connect: quit detaches, resume attaches", () => {
         setTimeout(() => c.send(data), 10);
       },
       close: () => c.close(),
+      sendBytes: (d) => c.sendBytes(d),
+      setOnBytes: (h) => c.setOnBytes(h),
       setOnMessage: (h: (data: string) => void) => c.setOnMessage(h),
       setOnClose: (h: () => void) => c.setOnClose(h),
     };
@@ -654,6 +656,8 @@ describe("connect: the reconnecting client (docs/feat/client-reattach-frontends.
           clientCh.send(data);
         },
         close: () => clientCh.close(),
+        sendBytes: (d) => clientCh.sendBytes(d),
+        setOnBytes: (h) => clientCh.setOnBytes(h),
         setOnMessage: (h: (data: string) => void) => clientCh.setOnMessage(h),
         setOnClose: (h: () => void) => clientCh.setOnClose(h),
       };

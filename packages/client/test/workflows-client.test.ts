@@ -91,6 +91,8 @@ function fakeDaemon(
   const spy: DuplexChannel = {
     send: (data) => daemonCh.send(data),
     close: () => daemonCh.close(),
+    sendBytes: (d) => daemonCh.sendBytes(d),
+    setOnBytes: (h) => daemonCh.setOnBytes(h),
     setOnMessage: (handler) =>
       daemonCh.setOnMessage((data) => {
         const frame = JSON.parse(data) as { method?: unknown; params?: unknown };

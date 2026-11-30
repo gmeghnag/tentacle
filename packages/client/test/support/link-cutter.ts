@@ -38,6 +38,8 @@ export function cutLink(k: number): CutLink {
     },
     close: () => inner.close(),
     setOnMessage: (h) => inner.setOnMessage(h),
+    sendBytes: (d) => inner.sendBytes(d),
+    setOnBytes: (h) => inner.setOnBytes(h),
     setOnClose: (h) => inner.setOnClose(h),
   });
   return {
@@ -64,6 +66,8 @@ export function stripSince(inner: DuplexChannel): DuplexChannel {
       inner.send(data);
     },
     close: () => inner.close(),
+    sendBytes: (d) => inner.sendBytes(d),
+    setOnBytes: (h) => inner.setOnBytes(h),
     setOnMessage: (h) => inner.setOnMessage(h),
     setOnClose: (h) => inner.setOnClose(h),
   };
@@ -81,6 +85,8 @@ export function delayOutbound(inner: DuplexChannel, method: string, ms: number):
     },
     close: () => inner.close(),
     setOnMessage: (h) => inner.setOnMessage(h),
+    sendBytes: (d) => inner.sendBytes(d),
+    setOnBytes: (h) => inner.setOnBytes(h),
     setOnClose: (h) => inner.setOnClose(h),
   };
 }

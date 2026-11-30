@@ -297,7 +297,9 @@ describe("T8 — the laptop's scoped source at every serving cast", () => {
         clientCh.send(data);
       },
       close: () => clientCh.close(),
-      setOnMessage: (handler: (d: string) => void) => clientCh.setOnMessage(handler),
+      setOnMessage: (handler) => clientCh.setOnMessage(handler),
+      sendBytes: (d) => clientCh.sendBytes(d),
+      setOnBytes: (h) => clientCh.setOnBytes(h),
       setOnClose: (handler: () => void) => clientCh.setOnClose(handler),
     };
     const connection = new Connection(daemonCh, podHost());
@@ -328,7 +330,9 @@ describe("T8 — the laptop's scoped source at every serving cast", () => {
         clientCh.send(data);
       },
       close: () => clientCh.close(),
-      setOnMessage: (handler: (d: string) => void) => clientCh.setOnMessage(handler),
+      setOnMessage: (handler) => clientCh.setOnMessage(handler),
+      sendBytes: (d) => clientCh.sendBytes(d),
+      setOnBytes: (h) => clientCh.setOnBytes(h),
       setOnClose: (handler: () => void) => clientCh.setOnClose(handler),
     };
     // A `store` host advertises exactly `{input:"upload", maxBytes}`.

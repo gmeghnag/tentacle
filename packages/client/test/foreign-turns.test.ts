@@ -169,6 +169,8 @@ function daemon(opts: { readonly ringBytes?: number; readonly persist?: boolean 
           o.onSend?.(frame, wrapped);
         },
         close: () => c.close(),
+        sendBytes: (d) => c.sendBytes(d),
+        setOnBytes: (h) => c.setOnBytes(h),
         setOnMessage: (h) => {
           const rewrite = o.rewrite;
           c.setOnMessage(rewrite ? (data) => h(rewrite(data)) : h);
@@ -1371,6 +1373,8 @@ describe("session/detach — the client side", () => {
       },
       close: () => clientEnd.close(),
       setOnMessage: (h) => clientEnd.setOnMessage(h),
+      sendBytes: (d) => clientEnd.sendBytes(d),
+      setOnBytes: (h) => clientEnd.setOnBytes(h),
       setOnClose: (h) => clientEnd.setOnClose(h),
     };
     const client = new RemoteClient(slow, new PermissionBroker());

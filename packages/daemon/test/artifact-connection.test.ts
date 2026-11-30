@@ -125,6 +125,8 @@ function measure(ch: DuplexChannel, onSend: (len: number) => void): DuplexChanne
       ch.send(t);
     },
     close: () => ch.close(),
+    sendBytes: (d) => ch.sendBytes(d),
+    setOnBytes: (h) => ch.setOnBytes(h),
     setOnMessage: (h) => ch.setOnMessage(h),
     setOnClose: (h) => ch.setOnClose(h),
   };
@@ -138,6 +140,8 @@ function measureBytes(ch: ByteCarrier, onSend: (len: number) => void): ByteCarri
       ch.send(b);
     },
     close: () => ch.close(),
+    sendBytes: (d) => ch.sendBytes(d),
+    setOnBytes: (h) => ch.setOnBytes(h),
     setOnMessage: (h) => ch.setOnMessage(h),
     setOnClose: (h) => ch.setOnClose(h),
   };

@@ -181,7 +181,9 @@ describe("T9 — the whole pod path, with the laptop holding the bytes", () => {
         clientCh.send(data);
       },
       close: () => clientCh.close(),
-      setOnMessage: (handler: (d: string) => void) => clientCh.setOnMessage(handler),
+      setOnMessage: (handler) => clientCh.setOnMessage(handler),
+      sendBytes: (d) => clientCh.sendBytes(d),
+      setOnBytes: (h) => clientCh.setOnBytes(h),
       setOnClose: (handler: () => void) => clientCh.setOnClose(handler),
     };
 

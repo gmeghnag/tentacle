@@ -222,6 +222,8 @@ function lossy(inner: DuplexChannel, method: string): DuplexChannel {
       inner.send(data);
     },
     close: () => inner.close(),
+    sendBytes: (d) => inner.sendBytes(d),
+    setOnBytes: (h) => inner.setOnBytes(h),
     setOnMessage: (next) => {
       handler = next;
     },

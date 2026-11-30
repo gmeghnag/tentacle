@@ -102,7 +102,9 @@ function daemon(policy: ImagePolicy | "off" = { source: "store", maxBytes: 4 * 1
         c.send(data);
       },
       close: () => c.close(),
-      setOnMessage: (handler: (d: string) => void) => c.setOnMessage(handler),
+      setOnMessage: (handler) => c.setOnMessage(handler),
+      sendBytes: (d) => c.sendBytes(d),
+      setOnBytes: (h) => c.setOnBytes(h),
       setOnClose: (handler: () => void) => c.setOnClose(handler),
     };
     const client = new RemoteClient(tap, new PermissionBroker());
@@ -322,7 +324,9 @@ describe("an own turn re-delivered after a reset", () => {
         c.send(data);
       },
       close: () => c.close(),
-      setOnMessage: (handler: (data: string) => void) => c.setOnMessage(handler),
+      setOnMessage: (handler) => c.setOnMessage(handler),
+      sendBytes: (d) => c.sendBytes(d),
+      setOnBytes: (h) => c.setOnBytes(h),
       setOnClose: (handler: () => void) => c.setOnClose(handler),
     };
     const client = new RemoteClient(tap, new PermissionBroker());

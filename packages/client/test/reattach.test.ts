@@ -99,6 +99,8 @@ class Target {
       },
       close: () => c.close(),
       setOnMessage: (h) => c.setOnMessage(h),
+      sendBytes: (d) => c.sendBytes(d),
+      setOnBytes: (h) => c.setOnBytes(h),
       setOnClose: (h) => c.setOnClose(h),
     };
     this.last = tapped;
@@ -308,6 +310,8 @@ describe("re-attach: link lifecycle", () => {
     const gen0: DuplexChannel = {
       send: (data) => c.send(data),
       close: () => c.close(),
+      sendBytes: (d) => c.sendBytes(d),
+      setOnBytes: (h) => c.setOnBytes(h),
       setOnMessage: (h) => {
         late = h;
         c.setOnMessage(h);
@@ -730,6 +734,8 @@ function lossy(inner: DuplexChannel, loss: { on: boolean }): DuplexChannel {
   return {
     send: (data) => inner.send(data),
     close: () => inner.close(),
+    sendBytes: (d) => inner.sendBytes(d),
+    setOnBytes: (h) => inner.setOnBytes(h),
     setOnMessage: (h) =>
       inner.setOnMessage((data: string) => {
         const f = JSON.parse(data);
@@ -903,6 +909,8 @@ describe("re-attach: review findings (docs/feat/client-reattach.md, Review)", ()
             queueMicrotask(() => inbound?.(JSON.stringify({ jsonrpc: "2.0", id: f.id, error })));
           },
           close: () => inner.close(),
+          sendBytes: (d) => inner.sendBytes(d),
+          setOnBytes: (h) => inner.setOnBytes(h),
           setOnMessage: (h) => {
             inbound = h;
             inner.setOnMessage(h);
@@ -975,6 +983,8 @@ describe("re-attach: review findings (docs/feat/client-reattach.md, Review)", ()
     const channel: DuplexChannel = {
       send: (data) => c.send(data),
       close: () => c.close(),
+      sendBytes: (d) => c.sendBytes(d),
+      setOnBytes: (h) => c.setOnBytes(h),
       setOnMessage: (h) => {
         inbound = h;
         c.setOnMessage(h);
@@ -1052,6 +1062,8 @@ describe("re-attach: review findings (docs/feat/client-reattach.md, Review)", ()
         c.send(data);
       },
       close: () => c.close(),
+      sendBytes: (d) => c.sendBytes(d),
+      setOnBytes: (h) => c.setOnBytes(h),
       setOnMessage: (h) => {
         inbound = h;
         c.setOnMessage((data: string) => {
@@ -1128,6 +1140,8 @@ function halfOpen(inner: DuplexChannel) {
     },
     close: () => inner.close(),
     setOnClose: (handler) => inner.setOnClose(handler),
+    sendBytes: (d) => inner.sendBytes(d),
+    setOnBytes: (h) => inner.setOnBytes(h),
     setOnMessage: (handler) =>
       inner.setOnMessage((data) => {
         if (mode !== "both") handler(data);
@@ -1579,6 +1593,8 @@ describe("re-attach: send-now across a drop (docs/feat/send-now-b.md)", () => {
       {
         send: (data) => first.send(data),
         close: () => first.close(),
+        sendBytes: (d) => first.sendBytes(d),
+        setOnBytes: (h) => first.setOnBytes(h),
         setOnMessage: (h) => first.setOnMessage((data: string) => (mute.on ? undefined : h(data))),
         setOnClose: (h) => first.setOnClose(h),
       },

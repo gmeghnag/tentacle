@@ -208,6 +208,8 @@ describe("mcp/status", () => {
       },
       close: () => c.close(),
       setOnMessage: (h) => c.setOnMessage(h),
+      sendBytes: (d) => c.sendBytes(d),
+      setOnBytes: (h) => c.setOnBytes(h),
       setOnClose: (h) => c.setOnClose(h),
     };
     const client = new RemoteClient(tapped, new PermissionBroker(), undefined, {

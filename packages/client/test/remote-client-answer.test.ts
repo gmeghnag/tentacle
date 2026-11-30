@@ -207,6 +207,8 @@ async function fakeDaemon(
       clientCh.send(data);
     },
     close: () => clientCh.close(),
+    sendBytes: (d: Uint8Array) => clientCh.sendBytes(d),
+    setOnBytes: (h: (data: Uint8Array) => void) => clientCh.setOnBytes(h),
     setOnMessage: (handler: (data: string) => void) => clientCh.setOnMessage(handler),
     setOnClose: (handler: () => void) => clientCh.setOnClose(handler),
   };

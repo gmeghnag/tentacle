@@ -107,4 +107,6 @@ export interface ExecChannelOptions {
   readonly keepalive?: { readonly intervalMs?: number; readonly timers?: IntervalTimers };
   /** The cap on one stdout line, in bytes. Default `MAX_STREAM_LINE_BYTES` (`@tentacle/transport`). */
   readonly maxLineBytes?: number;
+  /** The cap on one stdout byte frame, in bytes. Default `MAX_BYTES_FRAME`. */
+  readonly maxFrameBytes?: number;
 }

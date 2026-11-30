@@ -3647,10 +3647,17 @@ export class RemoteClient {
     const channel: DuplexChannel = this.channelFactory
       ? {
           send: (data) => raw.send(data),
+          sendBytes: (data) => raw.sendBytes(data),
           close: () => raw.close(),
           setOnClose: (handler) => raw.setOnClose(handler),
           setOnMessage: (handler) =>
             raw.setOnMessage((data) => {
+              if (current()) this.lastInboundAt = this.clock.now();
+              handler(data);
+            }),
+          setOnBytes: (handler) =>
+            raw.setOnBytes((data) => {
+              // A byte frame is a sign of life too (BF3).
               if (current()) this.lastInboundAt = this.clock.now();
               handler(data);
             }),

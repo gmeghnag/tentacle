@@ -204,6 +204,8 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
           if (reply.ok) waiter.resolve(reply.result);
           else waiter.reject(new DesktopHelperError(reply.error.code, reply.error.message));
         },
+        // The helper speaks JSON only: a byte frame is a protocol violation.
+        onBytes: () => killChild("the desktop helper sent a byte frame"),
         onViolation: () => killChild(OVERSIZE),
       },
       options.maxLineBytes ?? DESKTOP_MAX_LINE_BYTES,

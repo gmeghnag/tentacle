@@ -20,10 +20,15 @@
  */
 import { z } from "zod";
 import { ATTACHMENT_ID_RE, MAX_IMAGE_BYTES } from "./attachment.ts";
+import { BLOB_CHUNK_MAX_BYTES } from "./blob.ts";
 import { SessionIdSchema } from "./session.ts";
 
-/** Raw image bytes per `put` — the flow-control sweet spot (docs/feat/attachments-upload.md P9). */
-export const ATTACHMENT_CHUNK_BYTES = 256 * 1024;
+/**
+ * Raw image bytes per `put` — the flow-control sweet spot
+ * (docs/feat/attachments-upload.md P9), and the same number as a blob frame's
+ * payload (`BLOB_CHUNK_MAX_BYTES`): one constant, two carriers.
+ */
+export const ATTACHMENT_CHUNK_BYTES = BLOB_CHUNK_MAX_BYTES;
 
 /** `ATTACHMENT_CHUNK_BYTES` as base64 (349 528 chars): the cap schema-validated before any handler. */
 export const ATTACHMENT_CHUNK_B64_MAX = Math.ceil(ATTACHMENT_CHUNK_BYTES / 3) * 4;

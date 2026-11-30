@@ -21,8 +21,8 @@
  * reconnects. Without a pong it never closes: an idle daemon sends nothing, so
  * silence alone proves nothing.
  */
-import type { DuplexChannel } from "@tentacle/transport";
-import { ExecDemux, encodeStdin } from "./exec-frame.ts";
+import { type DuplexChannel, checkBytesFrame, unownedBytesReason } from "@tentacle/transport";
+import { ExecDemux, encodeStdin, encodeStdinBytes } from "./exec-frame.ts";
 
 /** The slice of a `WebSocket` the exec channel needs (browser/Bun shape). */
 export interface WebSocketLike {
@@ -55,6 +55,8 @@ export interface ExecChannelOptions {
   readonly keepalive?: KeepaliveOptions;
   /** The cap on one stdout line, in bytes. Default `MAX_STREAM_LINE_BYTES`. */
   readonly maxLineBytes?: number;
+  /** The cap on one stdout byte frame, in bytes. Default `MAX_BYTES_FRAME`. */
+  readonly maxFrameBytes?: number;
 }
 
 export interface KeepaliveOptions {
@@ -103,6 +105,7 @@ function toBytes(data: unknown): Uint8Array | null {
 /** Wrap an exec WebSocket as the duplex channel an `RpcPeer` rides. */
 export function execChannel(ws: WebSocketLike, options: ExecChannelOptions = {}): DuplexChannel {
   let onMessage: ((data: string) => void) | undefined;
+  let onBytes: ((data: Uint8Array) => void) | undefined;
   let onClose: (() => void) | undefined;
   let closed = false;
   // The WebSocket is async: it is CONNECTING until the HTTP upgrade completes.
@@ -180,6 +183,17 @@ export function execChannel(ws: WebSocketLike, options: ExecChannelOptions = {})
     }
   };
 
+  // The pod broke the framing (or sent bytes nobody owns): say why, then drop the exec.
+  const drop = (message: string): void => {
+    options.onStderr?.(`[k8s] ${message}\n`);
+    try {
+      ws.close();
+    } catch {
+      // already closing / closed
+    }
+    fireClose();
+  };
+
   const demux = new ExecDemux(
     {
       onFrame: (frame) => {
@@ -187,20 +201,25 @@ export function execChannel(ws: WebSocketLike, options: ExecChannelOptions = {})
           onMessage?.(frame);
         }
       },
+      onBytes: (body) => {
+        if (closed) {
+          return;
+        }
+        const handler = onBytes;
+        if (!handler) {
+          // D4: a pod's byte frame nobody owns closes the exec, never a drop.
+          drop(unownedBytesReason("pod stdout"));
+          return;
+        }
+        handler(body);
+      },
       ...(options.onStderr ? { onStderr: options.onStderr } : {}),
       ...(options.onStatus ? { onError: options.onStatus } : {}),
       // The pod broke the framing: say why, then drop the exec.
-      onViolation: (message) => {
-        options.onStderr?.(`[k8s] ${message}\n`);
-        try {
-          ws.close();
-        } catch {
-          // already closing / closed
-        }
-        fireClose();
-      },
+      onViolation: drop,
     },
     options.maxLineBytes,
+    options.maxFrameBytes,
   );
 
   try {
@@ -243,6 +262,18 @@ export function execChannel(ws: WebSocketLike, options: ExecChannelOptions = {})
         queue.push(frame);
       }
     },
+    sendBytes(data: Uint8Array): void {
+      checkBytesFrame(data);
+      if (closed) {
+        return;
+      }
+      const frame = encodeStdinBytes(data);
+      if (opened) {
+        ws.send(frame);
+      } else {
+        queue.push(frame);
+      }
+    },
     close(): void {
       try {
         ws.close();
@@ -253,6 +284,9 @@ export function execChannel(ws: WebSocketLike, options: ExecChannelOptions = {})
     },
     setOnMessage(handler: (data: string) => void): void {
       onMessage = handler;
+    },
+    setOnBytes(handler: (data: Uint8Array) => void): void {
+      onBytes = handler;
     },
     setOnClose(handler: () => void): void {
       onClose = handler;

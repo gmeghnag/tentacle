@@ -16,12 +16,19 @@
  * unknown type, the size cap — closes the raw channel, discards partial
  * reassembly, reports through `onViolation` and delivers nothing. Never drops.
  */
-import type { ByteCarrier, CarrierFrame, DuplexChannel } from "./channel.ts";
 import {
+  type ByteCarrier,
+  type CarrierFrame,
+  type DuplexChannel,
+  checkBytesFrame,
+} from "./channel.ts";
+import {
+  type ReassembledFrame,
   Reassembler,
   TYPE_CONFIRM,
   binaryFrame,
   chunk,
+  chunkBytes,
   readVersioned,
   withVersion,
 } from "./noise-frame.ts";
@@ -164,8 +171,9 @@ function readVerdict(
 class Secured implements SecureChannel {
   private closed = false;
   private onMessage: ((data: string) => void) | undefined;
+  private onBytes: ((data: Uint8Array) => void) | undefined;
   private onClose: (() => void) | undefined;
-  private readonly queue: string[] = [];
+  private readonly queue: ReassembledFrame[] = [];
   private queuedUnits = 0;
   private closePending = false;
   private closeDelivered = false;
@@ -186,6 +194,14 @@ class Secured implements SecureChannel {
   send(data: string): void {
     if (this.closed) return;
     for (const plaintext of chunk(data)) {
+      if (!this.emit(plaintext)) return;
+    }
+  }
+
+  sendBytes(data: Uint8Array): void {
+    checkBytesFrame(data);
+    if (this.closed) return;
+    for (const plaintext of chunkBytes(data)) {
       if (!this.emit(plaintext)) return;
     }
   }
@@ -219,6 +235,11 @@ class Secured implements SecureChannel {
     this.scheduleFlush();
   }
 
+  setOnBytes(handler: (data: Uint8Array) => void): void {
+    this.onBytes = handler;
+    this.scheduleFlush();
+  }
+
   setOnClose(handler: () => void): void {
     this.onClose = handler;
     this.scheduleFlush();
@@ -240,7 +261,7 @@ class Secured implements SecureChannel {
 
   receive(frame: CarrierFrame): void {
     if (this.closed) return;
-    let whole: string | null;
+    let whole: ReassembledFrame | null;
     try {
       whole = this.reassembler.push(this.rx.decryptWithAd(EMPTY, binaryFrame(frame)));
     } catch (error) {
@@ -258,18 +279,24 @@ class Secured implements SecureChannel {
     this.flush();
   }
 
-  private deliver(data: string): void {
-    if (this.onMessage && this.queue.length === 0) {
-      this.onMessage(data);
-      return;
+  private deliver(frame: ReassembledFrame): void {
+    if (this.queue.length === 0) {
+      if (frame.kind === "text" && this.onMessage) {
+        this.onMessage(frame.data);
+        return;
+      }
+      if (frame.kind === "bytes" && this.onBytes) {
+        this.onBytes(frame.data);
+        return;
+      }
     }
     // Before the handlers exist (`RpcPeer` sets both right after the resolve).
-    this.queuedUnits += data.length;
+    this.queuedUnits += frameUnits(frame);
     if (this.queuedUnits > this.maxMessageBytes) {
       this.violate(new NoiseError("bad-frame", "undelivered frames exceed the message cap"));
       return;
     }
-    this.queue.push(data);
+    this.queue.push(frame);
     this.scheduleFlush();
   }
 
@@ -282,12 +309,24 @@ class Secured implements SecureChannel {
     });
   }
 
-  /** Frames first, then the close. */
+  /** Frames first (in arrival order, each kind to its own handler), then the close. */
   private flush(): void {
-    while (this.queue.length > 0 && this.onMessage) {
-      const data = this.queue.shift() ?? "";
-      this.queuedUnits -= data.length;
-      this.onMessage(data);
+    while (this.queue.length > 0) {
+      const frame = this.queue[0];
+      if (frame === undefined) return;
+      if (frame.kind === "text") {
+        if (!this.onMessage) return; // held until the owner sets the handler
+      } else if (!this.onBytes) {
+        // D4: a byte frame nobody owns closes the channel, never a silent drop.
+        this.queue.length = 0;
+        this.queuedUnits = 0;
+        this.violate(new NoiseError("bad-frame", "a byte frame with no bytes handler"));
+        break;
+      }
+      this.queue.shift();
+      this.queuedUnits -= frameUnits(frame);
+      if (frame.kind === "text") this.onMessage?.(frame.data);
+      else this.onBytes?.(frame.data);
     }
     if (this.queue.length === 0 && this.closePending && this.onClose && !this.closeDelivered) {
       this.closeDelivered = true;
@@ -298,10 +337,17 @@ class Secured implements SecureChannel {
   private violate(error: NoiseError): void {
     if (this.closed) return;
     this.closed = true;
+    this.queue.length = 0;
+    this.queuedUnits = 0;
     this.reassembler = new Reassembler(this.maxMessageBytes);
     this.raw.close();
     this.report?.(error);
   }
+}
+
+/** How much of `queuedUnits` one held frame costs (its payload, either kind). */
+function frameUnits(frame: ReassembledFrame): number {
+  return frame.data.length;
 }
 
 type Phase =

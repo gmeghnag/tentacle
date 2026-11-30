@@ -372,4 +372,106 @@ needs a caller: it is BF4's.
 
 ## Execution
 
+*— claude-sonnet-4-5-20250929, 2026-11-30 (executor)*
+
+**Load-bearing check re-run first** (`.tentacle/tmp/channel-bytes/repro.ts`, Bun 1.4.3),
+output identical to the plan's Repro: `pair has sendBytes: undefined`;
+`framer on {}\n + NUL frame: line:{} , violation:reserved-tag`;
+port `text(one) , ArrayBuffer(262160) , text(two) | sender detached: true`;
+WS `text(c1) , Buffer(262160) , text(c2)` / `text(s1) , ArrayBuffer(262160) , text(s2)`.
+The assumption holds (order across kinds is kept by every channel; the NUL tag is
+free), so the slice was implemented.
+
+**As built, in the plan's dependency order (S1–S6 = the plan's Files 1–6):**
+
+1. `packages/protocol/src/blob.ts` (new) + `index.ts` export + `test/blob.test.ts`
+   (T4, green: 5 tests). `attachment-upload.ts` now derives
+   `ATTACHMENT_CHUNK_BYTES = BLOB_CHUNK_MAX_BYTES` (drift, see below).
+2. `packages/transport/src/`: `channel.ts` (`sendBytes`/`setOnBytes` on
+   `DuplexChannel`, `checkBytesFrame`, `unownedBytesReason`, `MAX_BYTES_FRAME`
+   re-export, a byte-capable `createChannelPair` that copies per D2 and closes per
+   D4); `byte-framer.ts` (frame mode, `encodeByteFrame`, the three violation kinds,
+   the length checked before the one allocation); `port-channel.ts` (copy +
+   transfer, `carrierFrameOf`-style receive); `stream-channel.ts`;
+   `noise-frame.ts` (`TYPE_BYTES_CONTINUATION`/`_FINAL`, `chunkBytes`, a kind-aware
+   `Reassembler`); `noise-channel.ts` (`Secured.sendBytes`/`setOnBytes`, one ordered
+   queue of both kinds, D4 at flush); `blob-mux.ts` (new) + `index.ts`.
+3. `packages/k8s/src/exec-frame.ts` (`ExecDemux.onBytes`, `encodeStdinBytes`) and
+   `exec-channel.ts` (`sendBytes` queues/writes one stdin message, `setOnBytes`,
+   `maxFrameBytes`); `packages/docker/src/exec-channel.ts` + `types.ts` (same).
+4. `packages/daemon/src/ws-server.ts`: the plain `WsEnd` gained
+   `sendBytes`/`setOnBytes`/`deliverBytes` (bounded, D4), and `message` routes a
+   non-string through `carrierFrameOf` instead of `message.toString()`.
+5. `packages/client/src/ws-channel.ts` (`binaryType="arraybuffer"`, `carrierFrameOf`,
+   `sendBytes`), `remote-client.ts` (`makePeer` wrapper forwards both and counts an
+   inbound byte frame as `lastInboundAt`).
+6. `packages/cli/src/worker.ts` (`heldChannel`: one ordered queue of both kinds,
+   drained on the same microtask); `browser-host.ts`, `browser-link.ts`,
+   `desktop-link.ts` gained the now-required text-only framer `onBytes` (a byte
+   frame from a JSON-only hub/helper is a protocol violation → same action as
+   `onViolation`).
+
+**Tests landed and green** (each run narrow, §4): `protocol/test/blob.test.ts` (T4,
+5), `transport/test/byte-framer.test.ts` (T2 incl. the every-split-point frame
+fuzz, 23), `transport/test/blob-mux.test.ts` (T5, 5), `transport/test/peer.test.ts`
+(T7 assumption pin + the existing suite, 32), `transport/test/noise-frame.test.ts`
+(`chunkBytes` round-trip, kind-switch, byte cap, 15), and
+`transport/test/channel-bytes.test.ts` + `support/bytes-contract.ts` (T1 over the
+pair, `MessagePort` and `PassThrough` streams, 18). Smoke-run after the literal
+sweep: `client/test/reattach.test.ts` + `daemon/test/artifact-connection.test.ts` +
+`transport/test/noise-channel.test.ts` = 121 pass, 0 fail.
+
+**Red before green.** Base-commit evidence: the re-run repro above (`sendBytes:
+undefined`, `violation:reserved-tag`); the T2 frame assertions therefore failed on
+the old framer, and T1/T5/T4 exercised a capability that did not exist.
+
+**Mutations (§9, both reverted, both re-greened):** removing the framer's
+`length > maxFrameBytes` check before the allocation → `byte-framer.test.ts` 21
+pass / **2 fail**; making the pair keep the caller's buffer (`data` instead of
+`data.slice()`) → `channel-bytes.test.ts` 16 pass / **2 fail**. After revert: 41
+pass, 0 fail.
+
+**Drift from the Implementation (and why):**
+- `BLOB_CHUNK_MAX_BYTES` is the literal `256 * 1024` and `ATTACHMENT_CHUNK_BYTES`
+  derives from it, not the reverse: importing `attachment-upload.ts` from `blob.ts`
+  would drag zod + the session schema into every transport import graph. Still one
+  constant (pinned by `blob.test.ts`).
+- `ByteFramerHandlers.onBytes` is **required**, not optional, and a missing
+  channel-level byte handler is routed through the existing violation path
+  (`unownedBytesReason`), so D4 needs no second mechanism per channel.
+- `Secured.violate` now also drops the queued frames (F5 "nothing delivered after
+  it"); before, a post-violation `setOnMessage` could flush pre-violation frames.
+- `WsEnd`'s `ws` is typed `{ send(data: string | Uint8Array) }` so the one generic
+  class serves the text route and the device carrier without a cast.
+- The D8 literal sweep (~35 test files) was done mechanically (forwarding both
+  methods explicitly, target = the literal's own inner channel) and then verified
+  by per-package `tsc -p`, not by a shared helper.
+
+**NOT done — PARTIAL, with the next agent's starting points** (token budget, not a
+design blocker):
+- **T3 (Noise bytes)** not written. `noise-channel.test.ts`'s `connected()` (≈l.183)
+  and `listen()` (≈l.173) only collect text: add a `bytes: Uint8Array[]` +
+  `setOnBytes`, then pin bytes/text interleaved both ways (262 160 B = 5 Noise
+  messages at `MAX_CHUNK` 65 518; 65 519 B = 2), a kind switch mid-message →
+  `bad-frame`, and D4 (`Secured.flush` violates with "a byte frame with no bytes
+  handler"). The existing 40+ Noise tests already pass unchanged over the new
+  `Secured`.
+- **T1 for k8s / docker / `WebSocketChannel`** not written. k8s: `encodeStdinBytes`
+  exact bytes + one `ws.sent` entry (its `FakeWS` needs no pod bridge); docker: the
+  `fake-duplex.ts` hijack fake feeds stdout and asserts one `written` entry;
+  `WebSocketChannel`'s only real-server test is `client/test/remote.test.ts:1366`
+  and its server-side owner (`Connection`) never sets `setOnBytes`, so a loopback
+  byte test must assert **close** (D4) or use a raw `Bun.serve` echo.
+- **T6 (wrappers)** not written: `heldChannel`'s suite is in
+  `packages/cli/test/a2a-card-hosts.test.ts:227` (not `worker*.test.ts`), and
+  `makePeer`'s wrapper only exists when `channelFactory` is set (`gen` starts at 0
+  so `current()` passes).
+- `bun run check` (full typecheck + lint + test) was **not** run here by design
+  (the orchestrator runs the gate). Verified per package with `tsc -p`: transport,
+  protocol, k8s, docker, daemon, cli and client are free of BF3 errors (only
+  pre-existing per-package noise, e.g. `a2a-map` URL shape, tui module paths,
+  `SharedAutoAccept.current`, mobile's expo resolution).
+- Changelog fragment: **none**, per this doc's own header — BF3 has no caller and
+  no user-visible effect; `feat/blob-upload` writes that fragment.
+
 ## Review

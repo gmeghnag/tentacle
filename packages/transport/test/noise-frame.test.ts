@@ -7,12 +7,16 @@
 import { describe, expect, test } from "bun:test";
 import {
   MAX_CHUNK,
+  type ReassembledFrame,
   Reassembler,
+  TYPE_BYTES_CONTINUATION,
+  TYPE_BYTES_FINAL,
   TYPE_CONFIRM,
   TYPE_CONTINUATION,
   TYPE_FINAL,
   binaryFrame,
   chunk,
+  chunkBytes,
   decodeBase64,
   encodeBase64,
   readVersioned,
@@ -129,14 +133,16 @@ describe("binary frames (E2E v2)", () => {
 });
 
 describe("chunking and reassembly", () => {
+  const textOf = (frame: ReassembledFrame | null): string =>
+    frame?.kind === "text" ? frame.data : "<not text>";
   const roundTrip = (data: string, max = 1 << 30): string | null => {
     const r = new Reassembler(max);
-    let out: string | null = null;
+    let out: ReassembledFrame | null = null;
     for (const p of chunk(data)) {
       expect(out).toBeNull(); // nothing is delivered before the final chunk
       out = r.push(p);
     }
-    return out;
+    return out === null ? null : textOf(out);
   };
 
   test("chunk boundaries: 0, 1, 65 517, 65 518, 65 519 and 200 000 bytes", () => {
@@ -183,12 +189,55 @@ describe("chunking and reassembly", () => {
   test("a reassembler yields one message per final, then starts afresh", () => {
     const r = new Reassembler(100);
     expect(r.push(Uint8Array.of(TYPE_CONTINUATION, 0x61))).toBeNull();
-    expect(r.push(Uint8Array.of(TYPE_FINAL, 0x62))).toBe("ab");
-    expect(r.push(Uint8Array.of(TYPE_FINAL, 0x63))).toBe("c");
+    expect(r.push(Uint8Array.of(TYPE_FINAL, 0x62))).toEqual({ kind: "text", data: "ab" });
+    expect(r.push(Uint8Array.of(TYPE_FINAL, 0x63))).toEqual({ kind: "text", data: "c" });
+  });
+
+  test("a byte frame round-trips through chunkBytes at every size, interleaved with text", () => {
+    expect(chunkBytes(new Uint8Array(0)).map((p) => p[0])).toEqual([TYPE_BYTES_FINAL]);
+    for (const size of [1, MAX_CHUNK - 1, MAX_CHUNK, MAX_CHUNK + 1, 200_000]) {
+      const data = Uint8Array.from({ length: size }, (_, i) => i % 251);
+      const parts = chunkBytes(data);
+      expect(parts.length).toBe(Math.max(1, Math.ceil(size / MAX_CHUNK)));
+      parts.forEach((p, i) => {
+        expect(p[0]).toBe(i === parts.length - 1 ? TYPE_BYTES_FINAL : TYPE_BYTES_CONTINUATION);
+        expect(p.length).toBeLessThanOrEqual(MAX_CHUNK + 1);
+      });
+      const r = new Reassembler(1 << 20);
+      // Text before and after the byte frame keeps its own kind, in order.
+      expect(r.push(chunk("before")[0] ?? new Uint8Array())).toEqual({
+        kind: "text",
+        data: "before",
+      });
+      let seen: ReassembledFrame | null = null;
+      for (const p of parts) seen = r.push(p);
+      if (size > 0) expect(seen?.kind).toBe("bytes");
+      expect(seen).toEqual({ kind: "bytes", data });
+      expect(r.push(chunk("after")[0] ?? new Uint8Array())).toEqual({
+        kind: "text",
+        data: "after",
+      });
+    }
+  });
+
+  test("the kind cannot change mid-frame, and a byte frame is capped separately", () => {
+    const mixed = new Reassembler(1 << 20);
+    expect(mixed.push(Uint8Array.of(TYPE_BYTES_CONTINUATION, 0x61))).toBeNull();
+    expect(badFrame(() => mixed.push(Uint8Array.of(TYPE_FINAL, 0x62))).message).toContain("kind");
+    const otherWay = new Reassembler(1 << 20);
+    expect(otherWay.push(Uint8Array.of(TYPE_CONTINUATION, 0x61))).toBeNull();
+    expect(badFrame(() => otherWay.push(Uint8Array.of(TYPE_BYTES_FINAL, 0x62))).message).toContain(
+      "kind",
+    );
+    // A 5-byte byte frame over a 4-byte byte cap is refused; text keeps its own cap.
+    const bytes = new Reassembler(4, 4);
+    expect(
+      badFrame(() => bytes.push(Uint8Array.of(TYPE_BYTES_FINAL, 1, 2, 3, 4, 5))).message,
+    ).toContain("exceeds");
   });
 
   test("unknown type, a confirm in transport, and an empty plaintext are violations", () => {
-    badFrame(() => new Reassembler(100).push(Uint8Array.of(3, 0x61)));
+    badFrame(() => new Reassembler(100).push(Uint8Array.of(5, 0x61)));
     badFrame(() => new Reassembler(100).push(Uint8Array.of(0xff)));
     badFrame(() => new Reassembler(100).push(Uint8Array.of(TYPE_CONFIRM)));
     badFrame(() => new Reassembler(100).push(new Uint8Array(0)));
@@ -197,7 +246,10 @@ describe("chunking and reassembly", () => {
   test("the cap: exactly max passes, max + 1 is refused", () => {
     const ok = new Reassembler(10);
     expect(ok.push(Uint8Array.of(TYPE_CONTINUATION, ...ascii("12345")))).toBeNull();
-    expect(ok.push(Uint8Array.of(TYPE_FINAL, ...ascii("67890")))).toBe("1234567890");
+    expect(ok.push(Uint8Array.of(TYPE_FINAL, ...ascii("67890")))).toEqual({
+      kind: "text",
+      data: "1234567890",
+    });
     const over = new Reassembler(10);
     expect(over.push(Uint8Array.of(TYPE_CONTINUATION, ...ascii("12345")))).toBeNull();
     expect(

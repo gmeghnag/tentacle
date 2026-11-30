@@ -103,6 +103,8 @@ function daemon(shared: boolean, extra: { readonly openResult?: (r: object) => o
       },
       close: () => c.close(),
       setOnMessage: (handler) => c.setOnMessage(handler),
+      sendBytes: (d) => c.sendBytes(d),
+      setOnBytes: (h) => c.setOnBytes(h),
       setOnClose: (handler) => c.setOnClose(handler),
     };
     return onClient;

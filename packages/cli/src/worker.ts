@@ -257,23 +257,66 @@ export function workerSessionHost(
   });
 }
 
+/** A frame held before its handler existed: text or bytes, in arrival order. */
+type HeldFrame =
+  | { readonly kind: "text"; readonly data: string }
+  | { readonly kind: "bytes"; readonly data: Uint8Array };
+
 /**
  * A channel that HOLDS the frames that arrive before its handler is set, then
  * hands them over in order: the worker awaits the `a2a` cards (owner decision
  * (c), ≤ 2 s) before its `Connection` exists, and the main thread's
  * `initialize` must not be dropped meanwhile. Delivered on a microtask, so
  * the `Connection` constructor has finished before its first frame.
+ *
+ * Both kinds share one queue, so their order survives (BF3); each kind waits
+ * for its own handler, and the microtask runs once both are set.
  */
 export function heldChannel(channel: DuplexChannel): DuplexChannel {
-  const early: string[] = [];
-  let deliver: ((data: string) => void) | undefined;
+  const early: HeldFrame[] = [];
+  let deliverText: ((data: string) => void) | undefined;
+  let deliverBytes: ((data: Uint8Array) => void) | undefined;
   let onClose: (() => void) | undefined;
   let closedEarly = false;
+  let flushScheduled = false;
+
+  /** Deliver the queue head, or stop: a frame waits for its kind's handler. */
+  const drain = (): void => {
+    while (early.length > 0) {
+      const frame = early[0];
+      if (frame === undefined) return;
+      if (frame.kind === "text") {
+        if (!deliverText) return;
+        early.shift();
+        deliverText(frame.data);
+      } else {
+        if (!deliverBytes) return;
+        early.shift();
+        deliverBytes(frame.data);
+      }
+    }
+  };
+  const scheduleFlush = (): void => {
+    if (flushScheduled) return;
+    flushScheduled = true;
+    queueMicrotask(() => {
+      flushScheduled = false;
+      drain();
+    });
+  };
+
   channel.setOnMessage((data) => {
-    if (deliver) {
-      deliver(data);
+    if (deliverText) {
+      deliverText(data);
     } else {
-      early.push(data);
+      early.push({ kind: "text", data });
+    }
+  });
+  channel.setOnBytes((data) => {
+    if (deliverBytes) {
+      deliverBytes(data);
+    } else {
+      early.push({ kind: "bytes", data });
     }
   });
   channel.setOnClose(() => {
@@ -285,11 +328,18 @@ export function heldChannel(channel: DuplexChannel): DuplexChannel {
   });
   return {
     send: (data) => channel.send(data),
+    sendBytes: (data) => channel.sendBytes(data),
     close: () => channel.close(),
     setOnMessage(handler) {
       queueMicrotask(() => {
-        for (const data of early.splice(0)) handler(data);
-        deliver = handler;
+        deliverText = handler;
+        drain();
+      });
+    },
+    setOnBytes(handler) {
+      queueMicrotask(() => {
+        deliverBytes = handler;
+        drain();
       });
     },
     setOnClose(handler) {

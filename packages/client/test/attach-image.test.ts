@@ -81,7 +81,9 @@ async function link(
       c.send(data);
     },
     close: () => c.close(),
-    setOnMessage: (handler: (d: string) => void) => c.setOnMessage(handler),
+    setOnMessage: (handler) => c.setOnMessage(handler),
+    sendBytes: (d) => c.sendBytes(d),
+    setOnBytes: (h) => c.setOnBytes(h),
     setOnClose: (handler: () => void) => c.setOnClose(handler),
   };
   const laptop = new RemoteClient(
@@ -291,6 +293,8 @@ describe("a keyed re-send keeps the refs", () => {
         },
         close: () => c.close(),
         setOnMessage: (handler) => c.setOnMessage(handler),
+        sendBytes: (d) => c.sendBytes(d),
+        setOnBytes: (h) => c.setOnBytes(h),
         setOnClose: (handler) => c.setOnClose(handler),
       };
       return tapped;

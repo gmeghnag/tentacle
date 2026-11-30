@@ -296,6 +296,7 @@ export function createHub(options: HubOptions): Hub {
           if (typeof id !== "number" || !op.success) return socket.destroy();
           onOp(conn, id, op.data);
         },
+        onBytes: () => socket.destroy(),
         onViolation: () => socket.destroy(),
       },
       HUB_MAX_LINE_BYTES,

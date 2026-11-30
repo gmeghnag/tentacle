@@ -52,6 +52,8 @@ function recordingClient(channel: DuplexChannel, frames: Frame[]): DuplexChannel
     },
     close: () => channel.close(),
     setOnMessage: (h) => channel.setOnMessage(h),
+    sendBytes: (d) => channel.sendBytes(d),
+    setOnBytes: (h) => channel.setOnBytes(h),
     setOnClose: (h) => channel.setOnClose(h),
   };
 }
