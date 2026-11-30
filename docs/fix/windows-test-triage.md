@@ -188,7 +188,33 @@ record it, do not edit the test.
 
 ## Execution
 
-*(executor)*
+*— claude-sonnet-5-5, 2026-12-01*
+
+**STOPPED at step 0: no native run. No test, pin or source file was edited.**
+
+- **Load-bearing check (static only): holds.** `desktop-cmd.test.ts:9` pins
+  `HELPER` as a POSIX literal, `:41` matches it exactly, `:42` injects
+  `platform: "darwin"`; `src/desktop-cmd.ts:172` reads the injected value;
+  `src/desktop-link.ts:97-100` builds the candidates with `resolve`. That this
+  is the cause of the 11 native fails is still **H**.
+- **Step 0:** `ssh -i ~/.ssh/win-pc-key -o BatchMode=yes giuli@192.168.1.2 …`
+  (read-only: hostname, versions, free disk) returned
+  `This command requires approval`; this session cannot grant it. The PC itself
+  was therefore not probed. Per *Order* 0 and *Failure modes*: STOP, no edits,
+  V rows included.
+- Not run: steps 1–4, mutations, any `bun test`. No changelog fragment
+  (header: `none`).
+
+**To resume** (one of):
+
+1. Start the executor with `ssh` / `scp` to `giuli@192.168.1.2` allowed.
+2. Someone with access does step 0: `git bundle` of this branch (it differs
+   from main c1fd25d5 only by this doc), clone on the PC with
+   `core.autocrlf=false`, `bun install --frozen-lockfile` (O6), run
+   `.tentacle/tmp/windows-signals/run-suite.ps1 -Repo <clone> -Out <out>`, and
+   copy `SUMMARY.txt` + every failing file's `.err` to
+   `.tentacle/tmp/windows-test-triage/before/`. The final native run (step 4)
+   needs the same access.
 
 ## Review
 
