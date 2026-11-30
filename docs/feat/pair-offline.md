@@ -507,3 +507,31 @@ any `Connection` (`device-accept.ts:196-206`); the store lock is taken before
 identity creation on both paths; no secret in output; no protocol change.
 Executor behaviour: careful, plan-faithful, drift documented honestly; the gap is
 a test boundary drawn at a fake exactly where the real teardown ordering lives.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-11-30*
+
+**Verdict: PASS.** Reviewed `git diff HEAD~1` (c13eb080).
+
+- **Round-1 HIGH fixed.** `PairHandler.pair` counts an answer as pending until
+  one macrotask after `decide` returns, which is when the frame is on the wire
+  (`pairing-handler.ts:161-178`). `answered()` waits for that, and
+  `startPairingResponder.stop()` awaits every admitted handler's `answered()`
+  before it closes the authority and the link, bounded by
+  `PAIRING_ANSWER_GRACE_MS` = 2 s (`pairing-responder.ts:114-121`, `:131-146`).
+  My round-1 repro (`.tentacle/tmp/pair-offline/race.test.ts`, with
+  `pairCommand`'s exact `closePairing` → `stop()` order) now gets
+  `{"deviceId":"cfa570c6…","project":{"key":"proj-pair-offline",…}}` and passes
+  (it failed with `connection closed` in round 1).
+- **Non-vacuity by mutation:** with `answered()` resolving at once, both new
+  regressions fail (`pairing-responder.test.ts` "an accepted answer is on the
+  wire before stop() closes the leg" and `pair-offline.test.ts` "the REAL
+  responder … the phone gets its result"). Reverted, and `git status` is clean.
+- **Regressions:** the daemon never sets `onPairingHandler`, so the only change
+  on the live path is a 0 ms timer per `device/pair`. `answered()` blocks no
+  request handler, so the RPC peer is not serialized (§7). The grace bounds a
+  wedged leg, and a claim is always in flight when `stop()` runs after a `y`
+  (the handler's claim is what `pair` waited on).
+- **Gate:** 9 pairing/accept/relay test files pass, 145 / 0 fail.
+  `bun run lint` and `bun run typecheck` are clean.
