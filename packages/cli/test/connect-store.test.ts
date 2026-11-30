@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { encodeBase64Url } from "@tentacle/protocol";
+import { expectPosixMode } from "../../../scripts/test/support/posix-only.ts";
 import {
   type ComputerRecord,
   computersDir,
@@ -48,9 +49,9 @@ describe("records", () => {
     const configDir = tempDir();
     const record = createRecord(configDir, fields(), "app");
     expect(record.name).toBe("app");
-    expect(mode(computersDir(configDir))).toBe(0o700);
-    expect(mode(join(configDir, "connect"))).toBe(0o700);
-    expect(mode(recordPath(configDir, "app"))).toBe(0o600);
+    expectPosixMode(mode(computersDir(configDir)), 0o700);
+    expectPosixMode(mode(join(configDir, "connect")), 0o700);
+    expectPosixMode(mode(recordPath(configDir, "app")), 0o600);
     expect(readRecord(configDir, "app")).toEqual({ ok: true, record });
     expect(listRecordNames(configDir)).toEqual(["app"]);
   });
@@ -131,7 +132,7 @@ describe("records", () => {
     expect(content).not.toContain("SECRET");
     expect(content).not.toContain("privateKey");
     expect(JSON.parse(content).lastAddress).toBe("ws://127.0.0.1:1/e2e");
-    expect(mode(recordPath(configDir, "app"))).toBe(0o600);
+    expectPosixMode(mode(recordPath(configDir, "app")), 0o600);
   });
 
   test("a refresh never resurrects a forgotten record or overwrites a new pairing", () => {

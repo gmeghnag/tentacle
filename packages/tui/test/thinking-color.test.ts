@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
+import { fileURLToPath } from "node:url";
 
 // The escape codes are the property; they are read from a child started with
 // colour on (see notice-palette.test.ts for why).
@@ -7,7 +8,7 @@ const ACCENT = "\u001b[38;2;6;182;212m"; // dark accent #06b6d4
 let frame = "";
 beforeAll(async () => {
   const child = Bun.spawn(
-    ["bun", new URL("./thinking-color-probe.tsx", import.meta.url).pathname],
+    ["bun", fileURLToPath(new URL("./thinking-color-probe.tsx", import.meta.url))],
     {
       env: { ...process.env, FORCE_COLOR: "3" },
       stdout: "pipe",

@@ -17,6 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decodeBase64Url } from "@tentacle/protocol";
+import { expectPosixMode, posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { loadOrCreateAppsKey, readAppsKey } from "../src/apps-key.ts";
 
 const dirs: string[] = [];
@@ -51,8 +52,8 @@ describe("the publisher key", () => {
     const made = await loadOrCreateAppsKey(dir);
     expect(made.ok).toBe(true);
     if (!made.ok) return;
-    expect(mode(join(dir, "apps"))).toBe(0o700);
-    expect(mode(join(dir, "apps", "publisher.json"))).toBe(0o600);
+    expectPosixMode(mode(join(dir, "apps")), 0o700);
+    expectPosixMode(mode(join(dir, "apps", "publisher.json")), 0o600);
     expect(readdirSync(join(dir, "apps"))).toEqual(["publisher.json"]);
     expect(made.key.publicKey).toHaveLength(43);
     const message = new TextEncoder().encode("tentacle-apps/1");
@@ -61,7 +62,7 @@ describe("the publisher key", () => {
     expect(again.ok && again.key.publicKey).toBe(made.key.publicKey);
   });
 
-  test("a loose file is tightened to 0600", async () => {
+  posixOnly("mode")("a loose file is tightened to 0600", async () => {
     const dir = fresh();
     await loadOrCreateAppsKey(dir);
     chmodSync(join(dir, "apps", "publisher.json"), 0o644);

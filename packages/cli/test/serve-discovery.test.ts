@@ -27,6 +27,7 @@ import {
 import { Connection, SessionHost } from "@tentacle/daemon";
 import type { DaemonDiscovery } from "@tentacle/protocol";
 import { createChannelPair } from "@tentacle/transport";
+import { sleeperArgv } from "../../../scripts/test/support/child-argv.ts";
 import { type ServeOptions, startDaemon } from "../src/serve.ts";
 const dirs: string[] = [];
 const handles: { stop(): Promise<void> }[] = [];
@@ -92,7 +93,7 @@ const rig = () => {
  * gone (F1), which is the case a stop produces.
  */
 function sibling(root: string, configDir: string, cwd: string, addresses: readonly string[]) {
-  const child = Bun.spawn({ cmd: ["sleep", "60"], stdout: "ignore", stderr: "ignore" });
+  const child = Bun.spawn({ cmd: sleeperArgv(60), stdout: "ignore", stderr: "ignore" });
   writeDaemonRecord(configDir, {
     pid: child.pid,
     host: "127.0.0.1",

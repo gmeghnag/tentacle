@@ -22,6 +22,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectPosixMode } from "../../../scripts/test/support/posix-only.ts";
 import {
   LIVE_RECORD_VERSION,
   clearLiveRegistrations,
@@ -62,7 +63,7 @@ describe("the record on disk", () => {
     expect(written.path).toBe(livePathOf(configDir, DEVICE));
     expect(written.path).toContain(join("devices", "live"));
     // 0600: the token is a credential, and the file is the only place it rests.
-    expect(statSync(written.path).mode & 0o777).toBe(0o600);
+    expectPosixMode(statSync(written.path).mode, 0o600);
 
     const read = readLiveRegistration(configDir, DEVICE);
     expect(read.ok).toBe(true);

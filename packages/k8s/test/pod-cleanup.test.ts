@@ -109,8 +109,14 @@ describe("spawnPodDelete", () => {
     expect(call.env.TENTACLE_POD_DELETE_TOKEN).toBeUndefined();
     expect(call.env.TENTACLE_POD_TLS_CA).toBeUndefined();
     expect(call.env.TENTACLE_POD_TLS_INSECURE).toBeUndefined();
-    // The parent's PATH is carried over (the child needs to find `bun`).
-    expect(call.env.PATH).toBeDefined();
+    // The parent's PATH is carried over (the child needs to find `bun`). Native
+    // Windows inherits it under a different casing (`Path`), so the key is
+    // matched case-insensitively — child env keys are case-insensitive there.
+    const pathKey = Object.keys(call.env).find((key) => key.toUpperCase() === "PATH");
+    if (!pathKey) {
+      throw new Error("no PATH key in the child env");
+    }
+    expect(call.env[pathKey]).toBe(process.env[pathKey]);
   });
 
   test("a spawn failure is swallowed (best-effort, must not break the exit)", () => {

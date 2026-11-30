@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
+import { fileURLToPath } from "node:url";
 
 /**
  * The shimmer as the TERMINAL sees it (docs/feat/tui-thinking-shimmer.md).
@@ -16,7 +17,7 @@ const PEAK = "\u001b[38;2;103;232;249m"; // dark shimmer.peak #67e8f9
 let frames: string[] = [];
 beforeAll(async () => {
   const child = Bun.spawn(
-    ["bun", new URL("./thinking-shimmer-probe.tsx", import.meta.url).pathname],
+    ["bun", fileURLToPath(new URL("./thinking-shimmer-probe.tsx", import.meta.url))],
     { env: { ...process.env, FORCE_COLOR: "3" }, stdout: "pipe", stderr: "pipe" },
   );
   const out = await new Response(child.stdout).text();

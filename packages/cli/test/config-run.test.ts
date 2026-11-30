@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectPosixMode, posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import type { ConfigOp } from "../src/config-args.ts";
 import { type ConfigFs, nodeConfigFs, runConfig } from "../src/config-run.ts";
 
@@ -139,8 +140,8 @@ describe("a set writes the file, atomically, with the right mode", () => {
     expect(out).toContain("subagents.maxParallel");
     expect(configPath.length).toBeGreaterThan(0);
     expect(readFileSync(configPath, "utf8")).toContain('"maxParallel": 3');
-    expect(statSync(configDir).mode & 0o777).toBe(0o700);
-    expect(statSync(configPath).mode & 0o777).toBe(0o600);
+    expectPosixMode(statSync(configDir).mode, 0o700);
+    expectPosixMode(statSync(configPath).mode, 0o600);
   });
 
   test("an existing file keeps its mode and its comments", async () => {
@@ -153,7 +154,7 @@ describe("a set writes the file, atomically, with the right mode", () => {
     const text = readFileSync(configPath, "utf8");
     expect(text).toContain("// keep me");
     expect(text).toContain('"autoWake": false');
-    expect(statSync(configPath).mode & 0o777).toBe(0o640);
+    expectPosixMode(statSync(configPath).mode, 0o640);
   });
 
   test("the temp is in the same directory and is gone afterwards", async () => {
@@ -619,28 +620,31 @@ describe("MEDIUM-3: an error never carries the value that failed", () => {
 });
 
 describe("LOW-8: an lstat error other than ENOENT is reported as itself", () => {
-  test("the real fs: EACCES throws out of `kind` instead of reading as 'other'", () => {
-    // A real, unreadable directory: the lstat fails with EACCES, which means
-    // "cannot tell", not "not a regular file" — so it must not become `"other"`.
-    const locked = join(dir, "locked");
-    mkdirSync(locked, { recursive: true });
-    writeFileSync(join(locked, "config.jsonc"), "{}\n");
-    chmodSync(locked, 0o000);
-    try {
-      let thrown: unknown;
+  posixOnly("mode")(
+    "the real fs: EACCES throws out of `kind` instead of reading as 'other'",
+    () => {
+      // A real, unreadable directory: the lstat fails with EACCES, which means
+      // "cannot tell", not "not a regular file" — so it must not become `"other"`.
+      const locked = join(dir, "locked");
+      mkdirSync(locked, { recursive: true });
+      writeFileSync(join(locked, "config.jsonc"), "{}\n");
+      chmodSync(locked, 0o000);
       try {
-        nodeConfigFs.kind(join(locked, "config.jsonc"));
-      } catch (error) {
-        thrown = error;
+        let thrown: unknown;
+        try {
+          nodeConfigFs.kind(join(locked, "config.jsonc"));
+        } catch (error) {
+          thrown = error;
+        }
+        expect(thrown instanceof Error).toBe(true);
+        expect((thrown as NodeJS.ErrnoException).code).toBe("EACCES");
+        // The harmless case still means "missing" (the ENOENT branch, unchanged).
+        expect(nodeConfigFs.kind(join(dir, "nope", "config.jsonc"))).toBe("missing");
+      } finally {
+        chmodSync(locked, 0o700);
       }
-      expect(thrown instanceof Error).toBe(true);
-      expect((thrown as NodeJS.ErrnoException).code).toBe("EACCES");
-      // The harmless case still means "missing" (the ENOENT branch, unchanged).
-      expect(nodeConfigFs.kind(join(dir, "nope", "config.jsonc"))).toBe("missing");
-    } finally {
-      chmodSync(locked, 0o700);
-    }
-  });
+    },
+  );
 
   test("a `kind` that throws reaches the user as that error, with the path", async () => {
     // The same failure through the command: readSnapshot must report it, not call

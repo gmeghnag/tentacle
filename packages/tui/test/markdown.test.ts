@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { fileURLToPath } from "node:url";
 import chalk from "chalk";
 import { renderMarkdown } from "../src/markdown.ts";
 import { stripAnsi } from "../src/render-lines.ts";
@@ -46,7 +47,7 @@ describe("Markdown links", () => {
   test("no OSC 8, even where the terminal supports hyperlinks", async () => {
     // `supports-hyperlinks` reads the env once at module load: only a child
     // process can have it on.
-    const module = new URL("../src/markdown.ts", import.meta.url).pathname;
+    const module = fileURLToPath(new URL("../src/markdown.ts", import.meta.url));
     const md = "A [docs](https://e.com/d) [x](file:///etc/passwd) https://e.com/y";
     const child = Bun.spawn(
       [

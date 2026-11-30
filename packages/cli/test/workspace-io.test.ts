@@ -3,6 +3,7 @@ import { existsSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { laptopWorkspaceInput } from "../src/engine-select.ts";
 import { HIDE_FILE_MAX_BYTES, hideList, planWorkspace } from "../src/workspace-mount.ts";
 
@@ -63,35 +64,43 @@ describe("laptopWorkspaceInput", () => {
     ]);
   });
 
-  test("a hide entry that cannot be stat'ed (EACCES) refuses, naming path and error; ENOENT is skipped", async () => {
-    const locked = join(home, "locked");
-    await mkdir(locked);
-    await writeFile(join(locked, "key"), "sk");
-    await chmod(locked, 0o000);
-    try {
-      for (const always of [true, false]) {
-        const r = laptopWorkspaceInput({
-          kind: "docker",
-          endpoint,
-          noMount: false,
-          cwd: join(home, "repo"),
-          configDir: config,
-          binDir: "/usr/local/bin",
-          homeDir: home,
-          hide: [
-            { label: "the API key file", path: join(locked, "key"), ...(always ? { always } : {}) },
-          ],
-        });
-        expect(r.hideProblem).toContain(join(locked, "key"));
-        expect(r.hideProblem).toContain("EACCES");
-        expect(planWorkspace({ ...r, caseAliased: [] }).kind).toBe("refuse");
+  // NTFS has no POSIX bits: `chmod 000` denies nothing there, so the stat succeeds.
+  posixOnly("mode")(
+    "a hide entry that cannot be stat'ed (EACCES) refuses, naming path and error; ENOENT is skipped",
+    async () => {
+      const locked = join(home, "locked");
+      await mkdir(locked);
+      await writeFile(join(locked, "key"), "sk");
+      await chmod(locked, 0o000);
+      try {
+        for (const always of [true, false]) {
+          const r = laptopWorkspaceInput({
+            kind: "docker",
+            endpoint,
+            noMount: false,
+            cwd: join(home, "repo"),
+            configDir: config,
+            binDir: "/usr/local/bin",
+            homeDir: home,
+            hide: [
+              {
+                label: "the API key file",
+                path: join(locked, "key"),
+                ...(always ? { always } : {}),
+              },
+            ],
+          });
+          expect(r.hideProblem).toContain(join(locked, "key"));
+          expect(r.hideProblem).toContain("EACCES");
+          expect(planWorkspace({ ...r, caseAliased: [] }).kind).toBe("refuse");
+        }
+      } finally {
+        await chmod(locked, 0o700);
       }
-    } finally {
-      await chmod(locked, 0o700);
-    }
-    const missing = input(home, { hide: ["~/nope-absent"] });
-    expect(missing.hideProblem).toBeUndefined();
-  });
+      const missing = input(home, { hide: ["~/nope-absent"] });
+      expect(missing.hideProblem).toBeUndefined();
+    },
+  );
 
   test("hide: [] drops the defaults but never the key file or the config dir", () => {
     const p = planWorkspace({
@@ -195,15 +204,19 @@ describe("laptopWorkspaceInput", () => {
       expect(planWorkspace(r).kind).toBe("refuse");
     });
 
-    test("a FIFO as .tentacle/hide refuses at once (never opened, never blocks)", async () => {
-      const r = await withHide("", async () => {
-        const path = join(proj, ".tentacle", "hide");
-        await rm(path);
-        expect(Bun.spawnSync(["mkfifo", path]).exitCode).toBe(0);
-      });
-      expect(r.hideProblem).toContain("not a regular file");
-      expect(planWorkspace(r).kind).toBe("refuse");
-    });
+    // `mkfifo` is the fixture: a POSIX tool by design.
+    posixOnly("bin")(
+      "a FIFO as .tentacle/hide refuses at once (never opened, never blocks)",
+      async () => {
+        const r = await withHide("", async () => {
+          const path = join(proj, ".tentacle", "hide");
+          await rm(path);
+          expect(Bun.spawnSync(["mkfifo", path]).exitCode).toBe(0);
+        });
+        expect(r.hideProblem).toContain("not a regular file");
+        expect(planWorkspace(r).kind).toBe("refuse");
+      },
+    );
 
     test("an oversized .tentacle/hide refuses; a link out of the folder refuses", async () => {
       const big = await withHide(`${"#".repeat(HIDE_FILE_MAX_BYTES)}\n`);

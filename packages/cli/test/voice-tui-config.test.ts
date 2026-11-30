@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { VOICE_DEFAULTS } from "@tentacle/tui";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { main } from "../src/index.ts";
 
 /**
@@ -142,21 +143,26 @@ describe("tui-voice-off-despite-config: the local TUI gets the file's `voice` bl
  * because `voice-cmd.test.ts` injects the config and cannot see it.
  */
 describe("tui-voice-off-despite-config: `voice status` agrees with the file", () => {
-  test("a file with `enabled: true` reports enabled, not 'set it in the config'", async () => {
-    // Mutation: drop the `voice` projection in `loadConfig` → the line becomes
-    // `voice: disabled — set "voice": { "enabled": true } …` → red.
-    await withConfig('{ "voice": { "enabled": true } }', async () => {
-      const out: string[] = [];
-      await main(["bun", "cli", "voice", "status"], {
-        out: (t) => out.push(t),
-        err: () => {},
-        terminal: { stdin: false, stdout: false },
+  // `voice` is a macOS feature (cli/src/voice-cmd.ts gates on darwin): off-darwin
+  // the command says so on stderr and writes nothing to stdout.
+  posixOnly("os")(
+    "a file with `enabled: true` reports enabled, not 'set it in the config'",
+    async () => {
+      // Mutation: drop the `voice` projection in `loadConfig` → the line becomes
+      // `voice: disabled — set "voice": { "enabled": true } …` → red.
+      await withConfig('{ "voice": { "enabled": true } }', async () => {
+        const out: string[] = [];
+        await main(["bun", "cli", "voice", "status"], {
+          out: (t) => out.push(t),
+          err: () => {},
+          terminal: { stdin: false, stdout: false },
+        });
+        const said = out.join("");
+        expect(said).toContain("voice: enabled");
+        // The helper binary is absent in a test: that error is expected and is not
+        // what this asserts.
+        expect(said).not.toContain("voice: disabled");
       });
-      const said = out.join("");
-      expect(said).toContain("voice: enabled");
-      // The helper binary is absent in a test: that error is expected and is not
-      // what this asserts.
-      expect(said).not.toContain("voice: disabled");
-    });
-  });
+    },
+  );
 });

@@ -20,6 +20,7 @@ import { Connection, LogSessionStore, SessionHost } from "@tentacle/daemon";
 import { ToolRegistry, shellTool } from "@tentacle/tools";
 import { createChannelPair } from "@tentacle/transport";
 import { type HopSpec, parseHopCommand } from "@tentacle/tui";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { stripped } from "../../daemon/test/support/model-prompt.ts";
 import { createHopRuntime } from "../src/hop-runtime.ts";
 import { type LocalRuntime, createLocalRuntime } from "../src/local-runtime.ts";
@@ -1305,120 +1306,126 @@ async function blockedStore() {
 }
 
 describe("fix1 HIGH: an absent file is not 'nothing to move' when a runtime holds the uid", () => {
-  test("a turn whose save failed is still the hop's history (absent file, held copy)", async () => {
-    // Mutation: take `absent` as "nothing persisted" from the file alone (the
-    // fix-1 code before this round) → the freeze never runs, the target opens
-    // unseeded and the turn is gone from the live session AND the disk, while
-    // the hop says "moved".
-    const rigged = await blockedStore();
-    rigged.block();
-    // Every write fails: nothing ever reaches the file (still absent afterwards).
-    await drain(rigged.ctl.send("precious first turn"));
-    await rigged.ctl.flushed();
-    await rigged.shared.saver.drain();
-    await rigged.store.drain();
-    rigged.unblock();
-    expect(rigged.a.holdsSession(rigged.uid)).toBe(true);
-    expect((await rigged.store.load(rigged.uid)).status).toBe("absent");
+  posixOnly("mode")(
+    "a turn whose save failed is still the hop's history (absent file, held copy)",
+    async () => {
+      // Mutation: take `absent` as "nothing persisted" from the file alone (the
+      // fix-1 code before this round) → the freeze never runs, the target opens
+      // unseeded and the turn is gone from the live session AND the disk, while
+      // the hop says "moved".
+      const rigged = await blockedStore();
+      rigged.block();
+      // Every write fails: nothing ever reaches the file (still absent afterwards).
+      await drain(rigged.ctl.send("precious first turn"));
+      await rigged.ctl.flushed();
+      await rigged.shared.saver.drain();
+      await rigged.store.drain();
+      rigged.unblock();
+      expect(rigged.a.holdsSession(rigged.uid)).toBe(true);
+      expect((await rigged.store.load(rigged.uid)).status).toBe("absent");
 
-    const targetModel = new Reply("reply-B");
-    const loads: string[] = [];
-    const outcome = await hopSession(
-      rigged.a,
-      { spec: CONTAINER, sessionId: rigged.uid },
-      {
-        build: async (_spec, id) => ({
-          kind: "built",
-          built: {
-            runtime: await runtimeOn(rig(targetModel), rigged.shared, null, id),
-            place: { kind: "workload", engine: "docker", name: "box" },
-            folder: "not shared",
-            daemonInPod: true,
-            preexisting: false,
-            rollback: async () => {},
+      const targetModel = new Reply("reply-B");
+      const loads: string[] = [];
+      const outcome = await hopSession(
+        rigged.a,
+        { spec: CONTAINER, sessionId: rigged.uid },
+        {
+          build: async (_spec, id) => ({
+            kind: "built",
+            built: {
+              runtime: await runtimeOn(rig(targetModel), rigged.shared, null, id),
+              place: { kind: "workload", engine: "docker", name: "box" },
+              folder: "not shared",
+              daemonInPod: true,
+              preexisting: false,
+              rollback: async () => {},
+            },
+          }),
+          load: async (id) => {
+            const result = await rigged.store.load(id);
+            loads.push(result.status);
+            return result;
           },
-        }),
-        load: async (id) => {
-          const result = await rigged.store.load(id);
-          loads.push(result.status);
-          return result;
         },
-      },
-    );
-    expect(outcome.kind).toBe("moved");
-    if (outcome.kind !== "moved") return;
-    // The freeze put it on disk, and only the AFTER read is the seed.
-    expect(loads).toEqual(["absent", "ok"]);
-    const next = handedOver(outcome);
-    expect(next.sessionId).toBe(rigged.uid);
-    await drain(next.send("from the target"));
-    await next.flushed();
-    await rigged.shared.saver.drain();
-    await rigged.store.drain();
-    expect(targetModel.seen.at(-1)).toEqual([
-      "system:sys",
-      "user:precious first turn",
-      "assistant:reply-A",
-      "user:from the target",
-    ]);
-    expect(await messagesOf(rigged.store, rigged.uid)).toContain("precious first turn");
-  });
+      );
+      expect(outcome.kind).toBe("moved");
+      if (outcome.kind !== "moved") return;
+      // The freeze put it on disk, and only the AFTER read is the seed.
+      expect(loads).toEqual(["absent", "ok"]);
+      const next = handedOver(outcome);
+      expect(next.sessionId).toBe(rigged.uid);
+      await drain(next.send("from the target"));
+      await next.flushed();
+      await rigged.shared.saver.drain();
+      await rigged.store.drain();
+      expect(targetModel.seen.at(-1)).toEqual([
+        "system:sys",
+        "user:precious first turn",
+        "assistant:reply-A",
+        "user:from the target",
+      ]);
+      expect(await messagesOf(rigged.store, rigged.uid)).toContain("precious first turn");
+    },
+  );
 
-  test("a STALE file (an earlier save landed, a later one failed) is healed, not seeded", async () => {
-    // The same branch, one step further on: here the file exists but is
-    // behind, so a seed read BEFORE the freeze loses the newest turn. The
-    // re-read after it is what carries it.
-    const rigged = await blockedStore();
-    await drain(rigged.ctl.send("the saved turn"));
-    await rigged.ctl.flushed();
-    await rigged.shared.saver.drain();
-    await rigged.store.drain();
-    expect(await messagesOf(rigged.store, rigged.uid)).toContain("the saved turn");
-    rigged.block();
-    await drain(rigged.ctl.send("the unsaved turn"));
-    await rigged.ctl.flushed();
-    await rigged.shared.saver.drain();
-    await rigged.store.drain();
-    rigged.unblock();
-    // The file is there but STALE: the hop must not seed the target with it.
-    expect(await messagesOf(rigged.store, rigged.uid)).not.toContain("the unsaved turn");
+  posixOnly("mode")(
+    "a STALE file (an earlier save landed, a later one failed) is healed, not seeded",
+    async () => {
+      // The same branch, one step further on: here the file exists but is
+      // behind, so a seed read BEFORE the freeze loses the newest turn. The
+      // re-read after it is what carries it.
+      const rigged = await blockedStore();
+      await drain(rigged.ctl.send("the saved turn"));
+      await rigged.ctl.flushed();
+      await rigged.shared.saver.drain();
+      await rigged.store.drain();
+      expect(await messagesOf(rigged.store, rigged.uid)).toContain("the saved turn");
+      rigged.block();
+      await drain(rigged.ctl.send("the unsaved turn"));
+      await rigged.ctl.flushed();
+      await rigged.shared.saver.drain();
+      await rigged.store.drain();
+      rigged.unblock();
+      // The file is there but STALE: the hop must not seed the target with it.
+      expect(await messagesOf(rigged.store, rigged.uid)).not.toContain("the unsaved turn");
 
-    const targetModel = new Reply("reply-B");
-    const outcome = await hopSession(
-      rigged.a,
-      { spec: CONTAINER, sessionId: rigged.uid },
-      {
-        build: async (_spec, id) => ({
-          kind: "built",
-          built: {
-            runtime: await runtimeOn(rig(targetModel), rigged.shared, null, id),
-            place: { kind: "workload", engine: "docker", name: "box" },
-            folder: "not shared",
-            daemonInPod: true,
-            preexisting: false,
-            rollback: async () => {},
-          },
-        }),
-        load: (id) => rigged.store.load(id),
-      },
-    );
-    expect(outcome.kind).toBe("moved");
-    if (outcome.kind !== "moved") return;
-    const next = handedOver(outcome);
-    await drain(next.send("from the target"));
-    await next.flushed();
-    await rigged.shared.saver.drain();
-    await rigged.store.drain();
-    // The target's model saw BOTH local turns: the seed was read after the freeze.
-    expect(targetModel.seen.at(-1)).toEqual([
-      "system:sys",
-      "user:the saved turn",
-      "assistant:reply-A",
-      "user:the unsaved turn",
-      "assistant:reply-A",
-      "user:from the target",
-    ]);
-  });
+      const targetModel = new Reply("reply-B");
+      const outcome = await hopSession(
+        rigged.a,
+        { spec: CONTAINER, sessionId: rigged.uid },
+        {
+          build: async (_spec, id) => ({
+            kind: "built",
+            built: {
+              runtime: await runtimeOn(rig(targetModel), rigged.shared, null, id),
+              place: { kind: "workload", engine: "docker", name: "box" },
+              folder: "not shared",
+              daemonInPod: true,
+              preexisting: false,
+              rollback: async () => {},
+            },
+          }),
+          load: (id) => rigged.store.load(id),
+        },
+      );
+      expect(outcome.kind).toBe("moved");
+      if (outcome.kind !== "moved") return;
+      const next = handedOver(outcome);
+      await drain(next.send("from the target"));
+      await next.flushed();
+      await rigged.shared.saver.drain();
+      await rigged.store.drain();
+      // The target's model saw BOTH local turns: the seed was read after the freeze.
+      expect(targetModel.seen.at(-1)).toEqual([
+        "system:sys",
+        "user:the saved turn",
+        "assistant:reply-A",
+        "user:the unsaved turn",
+        "assistant:reply-A",
+        "user:from the target",
+      ]);
+    },
+  );
 
   test("a runtime that holds NOTHING of the uid never freezes (the old path)", async () => {
     // The other side of the same guard: `holdsSession` must not turn a

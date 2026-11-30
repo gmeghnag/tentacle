@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { isSensitiveEnvKey } from "@tentacle/core";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import {
   DEFAULT_SPAWNER,
   HarnessFailure,
@@ -507,7 +508,7 @@ describe("process transport: probe", () => {
 });
 
 describe("default spawner (a real `sleep`, no CLI)", () => {
-  test("the child leads its own process group", async () => {
+  posixOnly("bin")("the child leads its own process group", async () => {
     const proc = DEFAULT_SPAWNER(["sleep", "5"], {});
     try {
       const out = Bun.spawnSync(["ps", "-o", "pgid=", "-p", String(proc.pid)]).stdout.toString();

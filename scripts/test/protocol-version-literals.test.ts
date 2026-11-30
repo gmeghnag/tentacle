@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { PROTOCOL_VERSION } from "../../packages/protocol/src/index.ts";
 
 /**
@@ -68,13 +68,13 @@ function findVersionLiterals(text: string, version: number): VersionLiteral[] {
     }));
 }
 
-/** Every test file the scan covers, repo-relative and sorted. */
+/** Every test file the scan covers, repo-relative with `/` separators, and sorted. */
 function testFiles(root: string): string[] {
   const glob = new Bun.Glob("{packages,apps}/*/test/**/*.{ts,tsx}");
   const scripts = new Bun.Glob("scripts/test/**/*.ts");
-  const all = [...glob.scanSync({ cwd: root }), ...scripts.scanSync({ cwd: root })].filter(
-    (path) => !path.includes("node_modules/"),
-  );
+  const all = [...glob.scanSync({ cwd: root }), ...scripts.scanSync({ cwd: root })]
+    .map((path) => path.split(sep).join("/"))
+    .filter((path) => !path.includes("node_modules/"));
   return all.sort();
 }
 

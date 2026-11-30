@@ -17,6 +17,7 @@ import {
 } from "@tentacle/daemon";
 import { PROTOCOL_VERSION } from "@tentacle/protocol";
 import { type CarrierFrame, carrierFrameOf } from "@tentacle/transport";
+import { exitingArgv } from "../../../scripts/test/support/child-argv.ts";
 import { startDaemon } from "../src/serve.ts";
 
 const dirs: string[] = [];
@@ -146,7 +147,7 @@ describe("serve's own daemon record (owner Q6)", () => {
 
   test("every start sweeps a dead pid's record, and `stop` drops the exit net", async () => {
     // docs/fix/daemon-records-stale.md. A REALLY dead pid: nothing is injected.
-    const gone = Bun.spawn(["true"]);
+    const gone = Bun.spawn(exitingArgv());
     await gone.exited;
     const dir = mkdtempSync(join(tmpdir(), "serve-devices-sweep-"));
     dirs.push(dir);

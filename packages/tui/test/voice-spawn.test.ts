@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { resolve } from "node:path";
 import { defaultSpawner as hookDefaultSpawner } from "../src/useVoice.ts";
 import { VOICE_DEFAULTS } from "../src/voice-session.ts";
 import {
@@ -109,24 +110,27 @@ describe("T7: the line splitter reassembles a stream", () => {
 });
 
 describe("F3: where the helper is looked for", () => {
+  const execPath = "/Users/me/bin/tentacle";
+  const configDir = "/Users/me/.config/tentacle";
+
   test("config, then the binary's sibling, then the config dir", () => {
     const paths = helperPathCandidates({
-      execPath: "/Users/me/bin/tentacle",
-      configDir: "/Users/me/.config/tentacle",
+      execPath,
+      configDir,
       config: { ...VOICE_DEFAULTS, helperPath: "/custom/tentacle-voice" },
     });
     expect(paths[0]).toBe("/custom/tentacle-voice");
-    expect(paths).toContain("/Users/me/bin/tentacle-voice");
-    expect(paths).toContain("/Users/me/.config/tentacle/voice/bin/tentacle-voice");
+    expect(paths).toContain(resolve(execPath, "..", "tentacle-voice"));
+    expect(paths).toContain(resolve(configDir, "voice", "bin", "tentacle-voice"));
   });
 
   test("with no override the sibling comes first", () => {
     const paths = helperPathCandidates({
-      execPath: "/Users/me/bin/tentacle",
+      execPath,
       configDir: "/c",
       config: { ...VOICE_DEFAULTS },
     });
-    expect(paths[0]).toBe("/Users/me/bin/tentacle-voice");
+    expect(paths[0]).toBe(resolve(execPath, "..", "tentacle-voice"));
   });
 });
 

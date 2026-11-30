@@ -9,6 +9,7 @@
  * and what the transcript says. `FileProbe` is a fake — no real disk here.
  */
 import { describe, expect, test } from "bun:test";
+import { resolve as resolvePath } from "node:path";
 import type { AttachmentRef } from "@tentacle/core";
 import { render } from "ink-testing-library";
 import { App, type SessionController } from "../src/App.tsx";
@@ -474,8 +475,9 @@ describe("T8k: another client's image prompt shows its row", () => {
 
 describe("T8l: /attach resolves a relative path against the laptop's cwd", () => {
   test("`/attach rel.png` reads <localCwd>/rel.png", async () => {
+    const localCwd = "/work";
     const session = fakeSession({});
-    const probe = probeOf({ "/work/rel.png": PNG });
+    const probe = probeOf({ [resolvePath(localCwd, "rel.png")]: PNG });
     const app = render(
       <App
         createSession={() => session}
@@ -484,7 +486,7 @@ describe("T8l: /attach resolves a relative path against the laptop's cwd", () =>
         columns={100}
         fileProbe={probe}
         home="/home/u"
-        localCwd="/work"
+        localCwd={localCwd}
       />,
     );
     await delay(30);
@@ -492,7 +494,7 @@ describe("T8l: /attach resolves a relative path against the laptop's cwd", () =>
     await delay(20);
     app.stdin.write(ENTER);
     await delay(120);
-    expect(probe.reads).toEqual(["/work/rel.png"]);
+    expect(probe.reads).toEqual([resolvePath(localCwd, "rel.png")]);
     expect(strip(app.lastFrame() ?? "")).toContain("rel.png");
     app.unmount();
   });

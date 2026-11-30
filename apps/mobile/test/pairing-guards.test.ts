@@ -9,7 +9,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 
 const APP = join(import.meta.dir, "..");
 
@@ -84,7 +84,16 @@ describe("no build-time computer, no build-time token (F-H4)", () => {
     // `theme-settings-store.ts` decides; and the Beta `Compact shell rows` switch
     // (docs/feat/shell-intent-line.md §7) an eleventh, the same way:
     // `shell-rows-store.ts` decides and stays pure.
-    expect(importers.map((path) => path.slice(APP.length + 1)).sort()).toEqual([
+    expect(
+      importers
+        .map((path) =>
+          path
+            .slice(APP.length + 1)
+            .split(sep)
+            .join("/"),
+        )
+        .sort(),
+    ).toEqual([
       "src/activity-settings-expo.ts",
       "src/artifact-seen-expo.ts",
       "src/chart-settings-expo.ts",
@@ -151,7 +160,14 @@ describe("the camera stays behind ONE seam, and the scheme is registered (11b.2)
     const importers = shippedSources().filter((path) =>
       /from "expo-camera"/.test(readFileSync(path, "utf8")),
     );
-    expect(importers.map((path) => path.slice(APP.length + 1))).toEqual(["src/scanner.tsx"]);
+    expect(
+      importers.map((path) =>
+        path
+          .slice(APP.length + 1)
+          .split(sep)
+          .join("/"),
+      ),
+    ).toEqual(["src/scanner.tsx"]);
   });
 
   test("the 11b.2 DECISION modules import no native module (they stay pure)", () => {

@@ -13,7 +13,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 
 const SRC = join(import.meta.dir, "..", "src");
 const read = (path: string) => readFileSync(join(SRC, path), "utf8");
@@ -24,7 +24,7 @@ function sources(dir: string): string[] {
     e.isDirectory()
       ? sources(join(dir, e.name))
       : /\.tsx?$/.test(e.name)
-        ? [relative(SRC, join(dir, e.name))]
+        ? [relative(SRC, join(dir, e.name)).split(sep).join("/")]
         : [],
   );
 }

@@ -25,6 +25,7 @@ import { Connection, LogSessionStore, ProxyModelProvider, SessionHost } from "@t
 import { ToolRegistry, shellTool } from "@tentacle/tools";
 import { createChannelPair } from "@tentacle/transport";
 import { autoApproves, ownRequest } from "@tentacle/tui";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { planAttach } from "../src/attach-plan.ts";
 import { type JoinDeps, joinRun } from "../src/attach-run.ts";
 import type { TentacleConfig } from "../src/config.ts";
@@ -1020,7 +1021,7 @@ describe("rm=true: the relay removes the workload (docs/feat/detached-relay-life
     expect(r.calls).toEqual(["describe:box", "remove:box"]);
   });
 
-  test("R6 a failed laptop save: the net's check says no", async () => {
+  posixOnly("mode")("R6 a failed laptop save: the net's check says no", async () => {
     const pod = resident(new Scripted([DONE]));
     const r = removing();
     const sessions = join(r.configDir, "sessions", projectKey("/work"));
@@ -1036,7 +1037,7 @@ describe("rm=true: the relay removes the workload (docs/feat/detached-relay-life
     expect(r.net.saved?.() ?? true).toBe(false);
   });
 
-  test("R5 a failed laptop save at idle: NOT removed; the note says so", async () => {
+  posixOnly("mode")("R5 a failed laptop save at idle: NOT removed; the note says so", async () => {
     // Mutation: ignore the drain's lines → removed with no copy on the laptop.
     const pod = resident(new Scripted([DONE]));
     const r = removing();

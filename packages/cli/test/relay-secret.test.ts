@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RELAY_SECRET_BYTES, decodeBase64Url, encodeBase64Url } from "@tentacle/protocol";
 import { relayIdOf } from "@tentacle/transport/relay-id";
+import { expectPosixMode } from "../../../scripts/test/support/posix-only.ts";
 import {
   RELAY_SECRET_FILE,
   RELAY_SECRET_MODE,
@@ -62,7 +63,7 @@ describe("relay.json: created once, reused afterwards", () => {
     // `RELAY_SECRET_MODE`: asserting against the constant under test proved
     // nothing — `RELAY_SECRET_MODE = 0o644` left this file fully green
     // (R5 review, finding 2).
-    expect(statSync(read.path).mode & 0o777).toBe(0o600);
+    expectPosixMode(statSync(read.path).mode, 0o600);
     // And the constant itself is pinned, so a failure cannot be "fixed" by
     // moving the constant to match a world-readable file.
     expect(RELAY_SECRET_MODE).toBe(0o600);
@@ -183,7 +184,7 @@ describe("relay.json: a bad file is refused, never repaired", () => {
 
   test("the file's name is `relay.json` inside the store dir (one id per project)", () => {
     expect(RELAY_SECRET_FILE).toBe("relay.json");
-    expect(relaySecretPath("/x/daemon/proj")).toBe("/x/daemon/proj/relay.json");
+    expect(relaySecretPath("/x/daemon/proj")).toBe(join("/x", "daemon", "proj", "relay.json"));
   });
 
   test("the secret round-trips through the file's own encoding", () => {

@@ -1333,7 +1333,7 @@ describe("cli main: --engine", () => {
         // Mutation: always the fallback dir → the kept run's path is wrong.
         await withEnv(unreachable, async () => {
           const kept = await interactive([...base]);
-          expect(kept.seen.logPath).toMatch(/\/kept\/runs\/[^/]+\/daemon\.log$/);
+          expect(kept.seen.logPath).toMatch(/[\\/]kept[\\/]runs[\\/][^\\/]+[\\/]daemon\.log$/);
           // A setup that fails before the index record leaves no run dir behind.
           // Mutation: use the run dir before the record → this fails.
           expect(kept.seen.earlyLogPath).toBe(join(dir, "config", "logs", "box", "daemon.log"));

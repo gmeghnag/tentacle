@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import {
   type CaseFs,
   DEFAULT_HIDE,
@@ -550,7 +551,8 @@ describe("post-start probe (M5b)", () => {
     expect(cmd[2]).not.toContain("/Users/me");
   });
 
-  test("the probe script checks a file mask is an EMPTY non-directory", async () => {
+  // The probe itself is a POSIX shell script (it runs inside the container).
+  posixOnly("bin")("the probe script checks a file mask is an EMPTY non-directory", async () => {
     const dir = await mkdtemp(join(tmpdir(), "ws-probe-"));
     try {
       await mkdir(join(dir, "d"));

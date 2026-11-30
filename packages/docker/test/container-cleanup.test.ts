@@ -61,7 +61,13 @@ describe("spawnContainerDelete (the exit net)", () => {
     expect(s.env[CONTAINER_DELETE_ID_ENV]).toBe("tentacle-ab12");
     expect(JSON.parse(s.env[DOCKER_ENDPOINT_ENV] ?? "")).toEqual(tlsEndpoint);
     // The parent env is carried (PATH for the child, SSH_AUTH_SOCK for ssh).
-    expect(s.env.PATH).toBe(process.env.PATH as string);
+    // Native Windows inherits it under a different casing (`Path`), so the key
+    // is matched case-insensitively — child env keys are case-insensitive there.
+    const pathKey = Object.keys(s.env).find((key) => key.toUpperCase() === "PATH");
+    if (!pathKey) {
+      throw new Error("no PATH key in the child env");
+    }
+    expect(s.env[pathKey]).toBe(process.env[pathKey]);
     const argv = s.cmd.join(" ");
     expect(argv).not.toContain("SECRETKEYMATERIAL");
     expect(argv).not.toContain("CERT-PEM");

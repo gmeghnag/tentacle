@@ -37,7 +37,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { hostname, networkInterfaces, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { projectKey } from "@tentacle/agent";
 import {
   addDevice,
@@ -210,7 +210,7 @@ describe("nothing reachable", () => {
     const run = await runPair({ configDir });
     expect(run.code).toBe(1);
     expect(run.err.join("")).toContain(
-      `No \`tentacle daemon\` is running in ${PROJECT_DIR} — start it there first`,
+      `No \`tentacle daemon\` is running in ${resolve(PROJECT_DIR)} — start it there first`,
     );
     // A window left behind would be one a daemon could still find.
     expect(pairingFiles(configDir)).toEqual([]);

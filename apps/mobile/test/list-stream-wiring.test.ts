@@ -6,7 +6,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 
 const SRC = join(import.meta.dir, "..", "src");
 /** The source with its comment lines removed: prose may name what the code must not do. */
@@ -59,6 +59,8 @@ describe("the live row and the Thinking tail are read from `tail`, never by the 
     const followers = (readdirSync(SRC, { recursive: true }) as string[])
       .filter((file) => /\.tsx?$/.test(file))
       .filter((file) => code(file).includes('useSlice(store, "tail")'))
+      // A scanned path is relative, so it is reported with `/` on every platform.
+      .map((file) => file.split(sep).join("/"))
       .sort();
     expect(followers).toEqual([
       "screens/session/TailPane.tsx",

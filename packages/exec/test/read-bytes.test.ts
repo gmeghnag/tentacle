@@ -8,6 +8,7 @@ import { appendFileSync, mkdirSync, renameSync, symlinkSync, writeFileSync } fro
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { HostExecution, type HostExecutionConfig, WorkspaceReadError } from "../src/index.ts";
 
 let base: string;
@@ -178,7 +179,7 @@ describe("T2.3/T2.4 — size, file type, growth", () => {
     expect(await reasonOf(env.readConfinedBytes("log.txt", { maxBytes: 100 }))).toBe("changed");
   });
 
-  test("a FIFO and a directory are refused (never blocks on the FIFO)", async () => {
+  posixOnly("bin")("a FIFO and a directory are refused (never blocks on the FIFO)", async () => {
     mkdirSync(join(root, "dir"));
     const env = envWith();
     expect(await reasonOf(env.readConfinedBytes("dir", { maxBytes: 10 }))).toBe("not_file");

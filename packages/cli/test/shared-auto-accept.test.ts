@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectPosixMode } from "../../../scripts/test/support/posix-only.ts";
 import { type AutoAcceptFs, openSharedAutoAccept } from "../src/shared-auto-accept.ts";
 
 // docs/fix/detach-live.md B3: a detached run's auto-accept, per session,
@@ -219,8 +220,8 @@ describe("D20 the shared auto-accept file", () => {
     feed.set(false);
     const file = join(dir, "auto-accept", S);
     expect(readFileSync(file, "utf8")).toBe("off");
-    expect(statSync(file).mode & 0o777).toBe(0o600);
-    expect(statSync(join(dir, "auto-accept")).mode & 0o777).toBe(0o700);
+    expectPosixMode(statSync(file).mode, 0o600);
+    expectPosixMode(statSync(join(dir, "auto-accept")).mode, 0o700);
     const again = await openSharedAutoAccept({ dir, sessionId: S, fallback: true, every: c.every });
     expect(again.current()).toBe(false);
   });

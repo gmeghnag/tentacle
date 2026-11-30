@@ -12,7 +12,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 
 const APP = join(import.meta.dir, "..");
 const DIR = join(APP, "src", "screens", "artifacts");
@@ -154,7 +154,13 @@ describe("react-native-webview: pinned and contained", () => {
     const src = join(APP, "src");
     const importers = sources(src)
       .filter((f) => read(f).includes('from "react-native-webview"'))
-      .map((f) => f.slice(src.length + 1))
+      // A scanned path is relative, so it is reported with `/` on every platform.
+      .map((f) =>
+        f
+          .slice(src.length + 1)
+          .split(sep)
+          .join("/"),
+      )
       .sort();
     expect(importers).toEqual([
       "screens/artifacts/HtmlViewer.tsx",

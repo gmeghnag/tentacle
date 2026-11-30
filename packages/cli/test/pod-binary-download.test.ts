@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectPosixMode } from "../../../scripts/test/support/posix-only.ts";
 import {
   type FetchLike,
   HttpStatusError,
@@ -86,7 +87,7 @@ describe("downloadVerifiedAsset", () => {
     const { fetch } = fakeFetch({ [url]: () => new Response(BODY) });
     const temp = await download(fetch);
     expect(temp.startsWith(join(destDir, "."))).toBe(true);
-    expect(statSync(temp).mode & 0o777).toBe(0o755);
+    expectPosixMode(statSync(temp).mode, 0o755);
     expect(readFileSync(temp, "utf8")).toBe(new TextDecoder().decode(BODY));
     const final = join(destDir, ASSET);
     await commitDownload(temp, final);

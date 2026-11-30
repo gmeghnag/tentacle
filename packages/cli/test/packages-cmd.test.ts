@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { ARGS, cliMode, extractSessionFlags, parseArgs } from "../src/flags.ts";
 import {
   type GitRunner,
@@ -122,7 +122,7 @@ function harness(git: GitRunner = fakeGit(undefined)) {
 
 describe("parsePackageSource", () => {
   test("a directory is a path source; a URL with #ref is git", () => {
-    expect(parsePackageSource("/x", true)).toEqual({ type: "path", path: "/x" });
+    expect(parsePackageSource("/x", true)).toEqual({ type: "path", path: resolve("/x") });
     expect(parsePackageSource("https://h/r.git#v1.2", false)).toEqual({
       type: "git",
       url: "https://h/r.git",

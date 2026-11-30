@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, sep } from "node:path";
 import { expectPosixMode } from "../../../scripts/test/support/posix-only.ts";
 import { createToolOutputStore, resolveToolOutputRoot } from "../src/tool-output.ts";
 
@@ -93,7 +93,7 @@ describe("F3: only absolute cache bases", () => {
       tmp,
       uid: process.getuid?.() ?? 0,
     });
-    expect(root === null || root.startsWith("/")).toBe(true);
+    expect(root === null || isAbsolute(root)).toBe(true);
     expect(root).toBe(join(tmp, `tentacle-${process.getuid?.() ?? 0}`, "tool-output"));
   });
 });
@@ -144,7 +144,7 @@ describe("F5: one directory name for a session id, on both sides", () => {
     const keep = await sink.write("keep", "t", "1", "x");
     for (const id of ["..", "../x", "a/b", ".", "/etc"]) {
       const p = await sink.write(id, "t", "1", "x");
-      expect(p?.startsWith(`${root}/`)).toBe(true);
+      expect(p?.startsWith(`${root}${sep}`)).toBe(true);
       await store.removeSession(id);
       expect(existsSync(p ?? "")).toBe(false);
     }
@@ -154,7 +154,7 @@ describe("F5: one directory name for a session id, on both sides", () => {
   test("an ordinary id keeps its plain directory name (readable on disk)", async () => {
     const root = temp();
     const p = await createToolOutputStore(root).forProject(temp()).write("sess-1", "t", "1", "x");
-    expect(p?.includes("/sess-1/")).toBe(true);
+    expect(p?.includes(`${sep}sess-1${sep}`)).toBe(true);
     expect(readdirSync(root).length).toBe(1);
   });
 });
@@ -167,7 +167,7 @@ describe("Q1: a root inside the session's cwd is not used for that project", () 
     const alt = join(temp(), "alt");
     const store = createToolOutputStore(root, () => alt);
     const p = await store.forProject(project).write("s", "t", "1", "x");
-    expect(p?.startsWith(`${alt}/`)).toBe(true);
+    expect(p?.startsWith(`${alt}${sep}`)).toBe(true);
     expect(existsSync(join(root, "s"))).toBe(false);
     expect(readdirSync(root)).toEqual([]);
     // and it is still found, hinted, swept and removed with the session
@@ -182,7 +182,7 @@ describe("Q1: a root inside the session's cwd is not used for that project", () 
     const p = await createToolOutputStore(root, () => alt)
       .forProject(temp())
       .write("s", "t", "1", "x");
-    expect(p?.startsWith(`${root}/`)).toBe(true);
+    expect(p?.startsWith(`${root}${sep}`)).toBe(true);
     expect(existsSync(alt)).toBe(false);
   });
 

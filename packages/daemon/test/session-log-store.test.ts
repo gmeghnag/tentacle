@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { SessionRecord } from "@tentacle/agent";
 import type { ChatMessage } from "@tentacle/core";
+import { sleeperArgv } from "../../../scripts/test/support/child-argv.ts";
 import { SessionBlobs } from "../src/session-blobs.ts";
 import { forkWrite } from "../src/session-fork.ts";
 import { currentSegment, headerLine, parseLogFile } from "../src/session-log-file.ts";
@@ -322,7 +323,7 @@ describe("W4 several writers of one session (Q8)", () => {
     const reader = new FakeReader("s");
     const lock = join(where, ".s.lock");
     // A live holder (a real process), fresh stamp.
-    const holder = Bun.spawn(["sleep", "5"]);
+    const holder = Bun.spawn(sleeperArgv(5));
     await writeFile(lock, `${holder.pid} other ${Date.now()}`);
     const started = Date.now();
     await expect(store.write(reader.read(log.base([user("a")]), "cold"))).rejects.toThrow(
@@ -927,7 +928,7 @@ describe("fork (docs/feat/clear-fork-history.md): a NEW session holding the chat
     const where = fresh();
     await mkdir(where, { recursive: true });
     const store = new LogSessionStore(where, { lockWaitMs: 40, lockStaleMs: 30_000 });
-    const holder = Bun.spawn(["sleep", "5"]);
+    const holder = Bun.spawn(sleeperArgv(5));
     try {
       await writeFile(join(where, ".f1.lock"), `${holder.pid} other ${Date.now()}`);
       await expect(store.fork("s", forkOf("f1"))).rejects.toBeInstanceOf(ForkWriteError);

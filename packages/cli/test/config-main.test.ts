@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectPosixMode } from "../../../scripts/test/support/posix-only.ts";
 import { USAGE, cliMode } from "../src/flags.ts";
 import { main } from "../src/index.ts";
 
@@ -247,7 +248,7 @@ describe("T9: a secret never reaches argv, and never reaches the output", () => 
     expect(again).toBe(0);
     expect(warn.join("")).toContain("readable by other users");
     // The write kept the file's own mode (it never chmods behind the user's back).
-    expect(statSync(configPath).mode & 0o777).toBe(0o644);
+    expectPosixMode(statSync(configPath).mode, 0o644);
   });
 
   test("an apiKeyCommand IS accepted from argv (the documented safe form)", async () => {

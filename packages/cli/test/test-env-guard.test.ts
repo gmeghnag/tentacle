@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { NONEXISTENT, applyTestEnvGuard } from "../../../scripts/test-env-guard.ts";
 
 const SHELL = {
@@ -11,6 +12,8 @@ const SHELL = {
   DOCKER_CONTEXT: "prod",
   CONTAINER_HOST: "ssh://real",
   HOME: "/Users/real",
+  // win32: `os.homedir()` reads USERPROFILE, not HOME (TRIAGE §2).
+  USERPROFILE: "C:\\Users\\real",
 };
 
 describe("applyTestEnvGuard", () => {
@@ -26,6 +29,7 @@ describe("applyTestEnvGuard", () => {
     expect(env.DOCKER_HOST).toContain(NONEXISTENT);
     expect(env.CONTAINER_HOST).toContain(NONEXISTENT);
     expect(env.HOME).toBe("/scratch");
+    expect(env.USERPROFILE).toBe("/scratch");
   });
 
   test("live-k8s opt-in keeps its server/token, never the image or engine", () => {
@@ -50,6 +54,7 @@ describe("applyTestEnvGuard", () => {
     expect(env.TENTACLE_DOCKER_IMAGE).toBe("busybox");
     expect(env.DOCKER_HOST).toBe("tcp://real:2375");
     expect(env.HOME).toBe("/Users/real");
+    expect(env.USERPROFILE).toBe("C:\\Users\\real");
     expect(env.TENTACLE_POD_IMAGE).toBeUndefined();
   });
 
@@ -67,5 +72,17 @@ describe("the preload is active in this process", () => {
     expect(process.env.TENTACLE_ENGINE).toBeUndefined();
     expect(process.env.KUBECONFIG).toStartWith(NONEXISTENT);
     expect(process.env.HOME).toContain("tentacle-test-home-");
+    // `os.homedir()` itself is snapshotted by bun at process start, so the
+    // guard cannot move it in-process; it protects the profile a CHILD reads,
+    // which is what the assertions below pin on every host.
+    expect(process.env.USERPROFILE).toContain("tentacle-test-home-");
+  });
+
+  test("a child process reads the scratch profile, never the real one", () => {
+    if (process.env.TENTACLE_DOCKER_TESTS === "1" || process.env.TENTACLE_K8S_SERVER) return;
+    const child = spawnSync(process.execPath, ["-e", "console.log(require('os').homedir())"], {
+      encoding: "utf8",
+    });
+    expect(child.stdout).toContain("tentacle-test-home-");
   });
 });

@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 
 const APP = join(import.meta.dir, "..");
 const MOD = join(APP, "modules", "tentacle-speech");
@@ -86,7 +86,14 @@ describe("one native seam", () => {
     const hits = sources(join(APP, "src")).filter((p) =>
       code(read(p)).includes('"TentacleSpeech"'),
     );
-    expect(hits.map((p) => p.slice(APP.length + 1))).toEqual(["src/speech-native-expo.ts"]);
+    expect(
+      hits.map((p) =>
+        p
+          .slice(APP.length + 1)
+          .split(sep)
+          .join("/"),
+      ),
+    ).toEqual(["src/speech-native-expo.ts"]);
   });
 
   test("the Swift module, its config and the JS name agree", () => {

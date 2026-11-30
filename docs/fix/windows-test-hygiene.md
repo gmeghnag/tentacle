@@ -230,10 +230,17 @@ The owner delegated the details. The recommended option is taken for each; none 
 - **Env guard (red here):** in `test-env-guard.test.ts`, add `USERPROFILE:
   "C:\\Users\\real"` to `SHELL` (`:4-14`). Assert `env.USERPROFILE` is
   `"/scratch"` in `:17-29` (red now: the repro shows it unchanged) and stays
-  `"C:\\Users\\real"` under live-docker (`:43-54`). In `:63-70` assert
-  `homedir()` contains `tentacle-test-home-`. That is green on macOS before and
-  after; it is the native proof of the exact property, "tests never see the real
-  profile".
+  `"C:\\Users\\real"` under live-docker (`:43-54`).
+  **Corrected at Execution (the code contradicted this line):** asserting
+  `homedir()` contains `tentacle-test-home-` is impossible in-process — bun
+  snapshots `os.homedir()` at process start, so mutating `HOME` in the preload
+  never moves it in the running process (probe: `HOME=/scratch bun -e
+  'homedir()'` follows the env, setting `process.env.HOME` afterwards does
+  not). The preload test therefore asserts `process.env.USERPROFILE` contains
+  the scratch prefix, plus a **spawned child**'s `homedir()` — the property the
+  guard can actually deliver, and the one homedir-based code depends on (a
+  child inherits the env). In-process `homedir()` remains the developer's real
+  profile under bun: a tracking note for W2, not a test fix.
 - **Pins (red here):** add the markers first and run `bun test
   scripts/test/posix-only.test.ts`: red. Paste that output. Then update the pins:
   green. A `posixOnly("os")` before the regex change must be red as
@@ -251,5 +258,147 @@ The owner delegated the details. The recommended option is taken for each; none 
 - Gate: `bun run check` green (lint baseline 0/0).
 
 ## Execution
+
+*— claude-code 2.1.332 (executor sub-agent), 2026-11-30*
+
+### Load-bearing check (re-run first)
+
+The plan's Repro, on `fix/windows-test-hygiene` at `137ab8f9`, before any edit:
+
+```
+$ bun .tentacle/tmp/windows-test-hygiene/repro-guard.ts
+{"HOME":"/scratch","USERPROFILE":"C:\\Users\\real"}
+```
+
+Reproduces: `USERPROFILE` untouched. After the fix (`scripts/test-env-guard.ts:62`):
+
+```
+{"HOME":"/scratch","USERPROFILE":"/scratch"}
+```
+
+### As-built, in order
+
+1. **Env guard.** `scripts/test-env-guard.ts`: `env.USERPROFILE = scratch` beside
+   `env.HOME` in the same `!liveDocker` branch; header comment states why.
+   Red first in `packages/cli/test/test-env-guard.test.ts`: the two new
+   assertions failed on the property (`Expected "/scratch" / Received
+   "C:\Users\real"`, and `USERPROFILE` `undefined` in-process), green after.
+   One **drift** (the plan's Tests bullet corrected above): the in-process
+   `homedir()` assertion cannot hold — bun snapshots `os.homedir()` at process
+   start (`process.env.HOME = "/scratch-hd"` leaves `homedir()` unchanged; a
+   `-e` child follows its env). Replaced with `process.env.USERPROFILE`
+   contains the scratch prefix, plus a new test that a **spawned child**'s
+   `homedir()` is the scratch dir — the property the guard delivers.
+2. **`os` reason.** `scripts/test/support/posix-only.ts`: `PosixOnlyReason =
+   "bin" | "mode" | "os"` + runtime guard + header. Then the first two
+   `posixOnly("os")` uses in `packages/docker/test/byte-duplex.test.ts`, with
+   the pin test still on the old regexes — **red, as the plan predicted**:
+   `every marker use is countable` → `"packages/docker/test/byte-duplex.test.ts:
+   a marker in a form this scan cannot count"`. Then
+   `scripts/test/posix-only.test.ts` (`Reason`, `INLINE_MARKER`,
+   `ALIAS_DECL`, the pin loop, `PINS.os`) → green 7/7.
+3. **`scripts/test/support/child-argv.ts`** (new): `sleeperArgv(seconds)`,
+   `exitingArgv()`, plus **`spawnSleeper(seconds)`** (drift: the plan named two
+   functions; four sites use `spawn("sleep", ["30"], { stdio: "ignore" })`,
+   whose argv form would repeat `sleeperArgv` twice and unpack a
+   possibly-undefined `[0]`).
+4. **Class 1 — platform-correct API** (path literals, `.pathname` → `fileURLToPath`,
+   stale `~` → `tildePath`, `PATH` key case, fixture `core.autocrlf`,
+   separator-class regexes, scanned paths normalised with `.split(sep).join("/")`).
+5. **Class 2 — `expectPosixMode`** on assertion sites where the mode is one
+   property among several; **class 3 — `posixOnly(...)`** where the tool, the
+   mode or the kernel behaviour IS the point; **class 4 — left red** where the
+   cause is the environment or a product difference (list below).
+6. **Pins updated from the marker set** (`PINS` bin 15 files / mode 10 / os 3,
+   `PINNED_MODE_ASSERTS` 16 files) — the counts were read back from the pin
+   test's own diff, not hand-guessed.
+7. **Changelog.** The plan says "none"; the orchestrator instructed one
+   fragment, so `changelog.d/windows-test-hygiene.changed.md` was added
+   (drift, deliberate: the instruction was explicit).
+
+### Evidence
+
+- All 66 touched test files green on macOS: `1652 pass, 0 fail, 6380 expect()`,
+  86.9 s.
+- `bunx biome check` over the 69 changed `.ts`/`.tsx` files: clean (11
+  formatting/import-order fixes applied, 0 errors, 0 warnings).
+- **Mutation checks (§9)** — each applied, run, then reverted by hand (never
+  `git restore`):
+  - `relay-secret` [112]: `join("/x","daemon","projx","relay.json")` → **red**
+    (`relay.json: a bad file is refused … the file's name is relay.json inside
+    the store dir`), reverted → green.
+  - `tool-output-round2` [33]: `` `${root}x${sep}` `` → **red** (`F5: … hostile
+    ids still never leave the root`), reverted → green.
+  - `engine-runtime` [65]: substituting the raw `logPath` for
+    `tildePath(logPath)` is a **no-op on macOS** (tmpdir is outside the home,
+    so `tildePath` is the identity) — the fix is only observable natively.
+    Non-vacuity shown directly instead: `tildePath("$HOME/AppData/Local/Temp/tentacle/kept/runs/x/daemon.log")`
+    = `"~/AppData/Local/Temp/tentacle/kept/runs/x/daemon.log"`, i.e. the
+    win32 temp path is under the profile and the old expectation was wrong.
+- Pin evidence: the `os` marker red-then-green and the count diff are above;
+  `bun test scripts/test/posix-only.test.ts` green 7/7.
+
+### Drift from Implementation (and why)
+
+- **homedir() in-process** — impossible under bun (see 1). Plan corrected.
+- **The native counts per file were under-stated.** The `.err` logs show more
+  fails than the table's indices for several files; each was classified on its
+  own error (never on the table's say-so):
+  - `docker/byte-duplex` 4, not 2: the two buffering tests → `os`; the mTLS
+    error text (`TLSV1_ALERT_CERTIFICATE_REQUIRED` instead of the actionable
+    message) and "a path that is not a socket" (`nothing is listening` on
+    win32) are **product** differences → left red.
+  - `agent/tool-output` + `-round2`: two `privateTmpParent` tests fail because
+    `agent/src/tool-output.ts:107` requires mode `0700`, impossible on NTFS →
+    left red (product/env).
+  - `cli/workspace-io` 11, not 1: 2 marked (`mode` EACCES entry, `bin` mkfifo),
+    **9 left red** — `planWorkspace` requires `startsWith("/")`
+    (`workspace-mount.ts:678`) and `isInside` builds `${parent}/` (`:598`), so
+    every real `.tentacle/hide` is refused "links outside the mounted folder".
+    The plan's reading ("all mode") was wrong; this is the product's POSIX path
+    model (W2/W8), not a test.
+  - `cli/update` 3, not 1: 1 `bin`; the sudo/chown one is src
+    (`relative(first, binDir).split("/")` + a `\\?\` mkdir path — the plan
+    blamed the test) and the dev-build fixture's cause is still unknown →
+    both left red with `reported.err` now surfaced.
+  - `cli/serve-resident` 4, not 2: the two "real processes" tests fail because
+    the child's state dir comes from `tmpdir()` and `getuid` (win32 ignores
+    `TMPDIR`) → left red (env), not a `bin` marker.
+  - `cli/run-state` 6, not 4: 4 `expectPosixMode`; 2 are `ps`/pid-liveness
+    (W7 product) → left red.
+  - `daemon/device-store` had a 5th fail the plan omitted (a `ps -o etime`
+    test) → `posixOnly("bin")`.
+  - `exec/confinement` 12, not 11: the extra one is "a case variant is allowed
+    only where the filesystem says it IS the writable dir" — the product
+    refuses the variant on NTFS → left red (product), not marked.
+- **`test.skipIf(isRoot)` + a marker** cannot be combined: `posixOnly` returns
+  a `test.skipIf(...)` value and the pin only recognises the inline call form.
+  For the six confinement tests that need both, the helper now wraps the test
+  and the root guard is a body-level `if (isRoot) return;` (POSIX coverage
+  unchanged — under root those assertions were already skipped).
+- **`cli/voice-tui-config`** is `posixOnly("os")`, not the HOME/USERPROFILE fix:
+  its native error is the darwin-only gate in `cli/src/voice-cmd.ts:85`.
+- **`apps/apps-host/test/server`** [0] is not a `chmod` test (no chmod: it reads
+  a directory as a file); its key was also built with a `/`-split — fixed with
+  `resolve`, and the test is `posixOnly("mode")`.
+- `apps/mobile/e2e-remote`'s home is the injected parameter, not `homedir()`.
+
+### Left red on native Windows (environment or product; nothing marked)
+
+Symlink privilege / missing symlinks: `apps/mobile/{app-config, clock-wiring}`,
+`tools/heic-convert` [262], `cli/serve-persistence` [138]. OS locale:
+`tui/app-panels-structure` [302]. Product (listed for later slices/W-items):
+`agent/tool-output.ts:107` 0700 rule; `tool-output-round3`'s `forProject("/")`
+(W6); `docker/byte-duplex` mTLS text + not-a-socket classification;
+`cli/workspace-io`'s 9 POSIX-path-model refusals; `cli/update`'s
+`split("/")`; `run-state`/`serve-resident` `ps`/`tmpdir` liveness (W7);
+`exec/confinement`'s case-variant; `k8s/pod-cleanup`'s `bun.exe` argv[0];
+`app-panels` locale seam.
+
+### Gate
+
+Not run here (the orchestrator's script runs `bun run check` after this branch);
+the narrow equivalent is green: changed-file lint clean, the 66 touched test
+files green. No `protocol.d/` note: no wire change.
 
 ## Review

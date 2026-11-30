@@ -5,7 +5,7 @@
  * failure, so the set of them is a decision, not a convenience. This file pins
  * what actually SKIPS, not how often the helper is named:
  *
- * - `posixOnly("bin"|"mode")` must be used inline, or bound ONCE to a name and
+ * - `posixOnly("bin"|"mode"|"os")` must be used inline, or bound ONCE to a name and
  *   used only by CALLING that name — every call is one skipped test, so the
  *   count follows a new test written with an alias (`onSh(…)` ×13 in
  *   `install.test.ts`, not ×1 for the binding). Any other shape (a template, an
@@ -58,7 +58,7 @@ function code(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
 }
 
-type Reason = "bin" | "mode";
+type Reason = "bin" | "mode" | "os";
 
 /** What one test file contributes to the pins. */
 interface Contribution {
@@ -69,13 +69,13 @@ interface Contribution {
 }
 
 /** A marker used as the test itself: `posixOnly("bin")("name", fn)`. */
-const INLINE_MARKER = /posixOnly\("(bin|mode)"\)\(\s*/g;
+const INLINE_MARKER = /posixOnly\("(bin|mode|os)"\)\(\s*/g;
 /** A marker bound once to a name, then called: `const onSh = posixOnly("bin");`. */
-const ALIAS_DECL = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*posixOnly\("(bin|mode)"\);/g;
+const ALIAS_DECL = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*posixOnly\("(bin|mode|os)"\);/g;
 
 function contributionOf(file: string, source: string): Contribution {
   const src = code(source);
-  const skips: Record<Reason, number> = { bin: 0, mode: 0 };
+  const skips: Record<Reason, number> = { bin: 0, mode: 0, os: 0 };
   const uncountable: string[] = [];
   let accounted = 0;
 
@@ -156,23 +156,64 @@ function entries(counts: Readonly<Record<string, number>>): readonly [string, nu
  * The pinned counts. A change here is a decision, taken with the Windows
  * baseline that caused it (D7): `bin` = the test spawns a POSIX tool as its own
  * fixture, or runs a script that is POSIX by design; `mode` = it asserts POSIX
- * permission bits (W6 brings an ACL check and takes these down).
+ * permission bits (W6 brings an ACL check and takes these down); `os` = it
+ * pins behaviour only the POSIX kernel or a darwin-only feature provides.
  */
 const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
   bin: [
+    ["apps/mobile/test/e2e-remote.test.ts", 13],
+    ["packages/agent/test/harness-process.test.ts", 1],
     ["packages/cli/test/kept-cmd.test.ts", 6],
     ["packages/cli/test/pod-install-dir.test.ts", 6],
+    ["packages/cli/test/serve-resident.test.ts", 1],
+    ["packages/cli/test/update.test.ts", 1],
+    ["packages/cli/test/workspace-io.test.ts", 1],
+    ["packages/cli/test/workspace-mount.test.ts", 1],
+    ["packages/daemon/test/device-store.test.ts", 1],
+    ["packages/docker/test/ssh-dialer.test.ts", 1],
+    ["packages/exec/test/confinement.test.ts", 1],
+    ["packages/exec/test/read-bytes.test.ts", 1],
+    ["packages/tui/test/attach-files.test.ts", 1],
     ["packages/tui/test/clipboard.test.ts", 1],
     ["scripts/test/install.test.ts", 15],
   ],
-  mode: [["packages/cli/test/kept-cmd.test.ts", 3]],
+  mode: [
+    ["apps/apps-host/test/server.test.ts", 1],
+    ["packages/cli/test/attach-plain-resume.test.ts", 1],
+    ["packages/cli/test/config-run.test.ts", 1],
+    ["packages/cli/test/kept-cmd.test.ts", 3],
+    ["packages/cli/test/relay.test.ts", 2],
+    ["packages/cli/test/session-hop.test.ts", 2],
+    ["packages/cli/test/workspace-io.test.ts", 1],
+    ["packages/daemon/test/apps-key.test.ts", 1],
+    ["packages/daemon/test/device-store.test.ts", 1],
+    ["packages/exec/test/confinement.test.ts", 9],
+  ],
+  os: [
+    ["packages/cli/test/voice-tui-config.test.ts", 1],
+    ["packages/docker/test/byte-duplex.test.ts", 2],
+    ["packages/docker/test/ssh-dialer.test.ts", 1],
+  ],
 };
 
 /** `expectPosixMode` sites: a win32 skip of an assertion, inside a running test. */
 const PINNED_MODE_ASSERTS: readonly [string, number][] = [
   ["packages/agent/test/tool-output-round2.test.ts", 1],
-  ["packages/agent/test/tool-output.test.ts", 1],
+  ["packages/agent/test/tool-output.test.ts", 4],
+  ["packages/cli/test/config-main.test.ts", 1],
+  ["packages/cli/test/config-run.test.ts", 3],
+  ["packages/cli/test/connect-keys.test.ts", 2],
+  ["packages/cli/test/connect-store.test.ts", 4],
+  ["packages/cli/test/hooks-trust.test.ts", 1],
+  ["packages/cli/test/pod-binary-download.test.ts", 1],
   ["packages/cli/test/pod-stderr-log.test.ts", 2],
+  ["packages/cli/test/relay-secret.test.ts", 1],
+  ["packages/cli/test/run-state.test.ts", 4],
+  ["packages/cli/test/shared-auto-accept.test.ts", 2],
+  ["packages/daemon/test/apps-key.test.ts", 2],
+  ["packages/daemon/test/device-store.test.ts", 4],
+  ["packages/daemon/test/live-store.test.ts", 1],
+  ["packages/daemon/test/push-store.test.ts", 1],
 ];
 
 /**
@@ -188,7 +229,7 @@ const PINNED_GATES: readonly [string, number][] = [
 ];
 
 describe("the posixOnly markers are pinned (D7)", () => {
-  for (const reason of ["bin", "mode"] as const) {
+  for (const reason of ["bin", "mode", "os"] as const) {
     test(`every test skipped on win32 for "${reason}" is a pinned one`, () => {
       const actual = entries(
         Object.fromEntries(CONTRIBUTIONS.map((one) => [one.file, one.skips[reason]])),
@@ -220,7 +261,7 @@ describe("the posixOnly markers are pinned (D7)", () => {
     expect(helper).toContain("test.skipIf(onWindows())");
   });
 
-  test("the helper is the only definition of the two markers", () => {
+  test("the helper is the only definition of the markers", () => {
     const definitions = FILES.filter((file) =>
       /function posixOnly|function expectPosixMode/.test(readFileSync(join(ROOT, file), "utf8")),
     );

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionRecord } from "@tentacle/agent";
+import { sleeperArgv } from "../../../scripts/test/support/child-argv.ts";
 import { type JoinDeps, type Joined, joinRun } from "../src/attach-run.ts";
 import type { ControlConn, ControlReply, ControlRequest } from "../src/control-socket.ts";
 import type { EngineHost } from "../src/engine-host.ts";
@@ -1265,7 +1266,7 @@ describe("H37 the last quit and a lock holder", () => {
       },
     });
     o.path = writePresence(r.dir, process.ppid, laptopProc, UID);
-    const b = Bun.spawn(["sleep", "30"]);
+    const b = Bun.spawn(sleeperArgv(30));
     writePresence(r.dir, b.pid, laptopProc, "FRESH-1");
     const relay = acquireResidentLock(r.dir, laptopProc);
     joined.runQuit.closeForAll();
