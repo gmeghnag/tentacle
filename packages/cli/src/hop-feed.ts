@@ -64,6 +64,11 @@ export interface HopFeedDeps {
    * the model wrote it (a host with no k8s at all, or a test).
    */
   readonly pinNamespace?: (spec: HopSpec) => HopNamespacePin;
+  /**
+   * RA5 (OD7): the paired-phone count the `/remote-control` outcome states, read
+   * at call time (the registry changes while the TUI runs). `null` = unreadable.
+   */
+  readonly pairedPhones?: () => number | null;
 }
 
 export interface HopFeedView {
@@ -103,6 +108,9 @@ export function createHopFeed(deps: HopFeedDeps): HopFeedView {
   let taken: HopWakeFact | null = null;
   const hop: HopFeed = {
     label: (spec) => hopLabel(spec),
+    // RA5 (OD7): the paired-phone count is the laptop's own read, asked when the
+    // `/remote-control` outcome line is built (never cached: it changes).
+    ...(deps.pairedPhones === undefined ? {} : { pairedPhones: deps.pairedPhones }),
     // --- H5: the model's proposal, and the ONE prompt it becomes -----------
     turn: (event: SessionEvent, own: boolean) => {
       turnWatch = hopTurnStep(turnWatch, event, own);

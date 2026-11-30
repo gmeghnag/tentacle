@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import stringWidth from "string-width";
 import { headCells } from "../src/cells.ts";
 import { cellWidth } from "../src/cells.ts";
+import { setGlyphHost } from "../src/glyphs.ts";
 import {
   contextMeterView,
   inputRuleText,
@@ -607,5 +608,49 @@ describe("the pill's column range on the last line (the click's hit test)", () =
     const l = statusLayout({ ...rowBase, columns: 190, hint: " ⏵⏵ auto-accept on " });
     expect(l.pill).toBeNull();
     expect(pillHit(l, 189)).toBe(false);
+  });
+});
+
+describe("RA5: the daemon's badge in the bar — whole, or dropped, never cut", () => {
+  const REMOTE = { remote: true } as const;
+  const row = (columns: number) =>
+    statusLayout({
+      columns,
+      linkText: null,
+      target: REMOTE,
+      cwd: "/w",
+      home: undefined,
+      tokens: null,
+      meter: contextMeterView(9000, true, 128000),
+      hint: " ⏵⏵ auto-accept off (shift+tab) ",
+      suffix: "",
+    });
+
+  test("wide enough: `⇄ remote`, then its separator, then the rest of the bar", () => {
+    // Mutation: `badgePrefix` for the remote badge → `undefined:` here.
+    const l = row(80);
+    expect(l.badge).toBe("⇄ remote");
+    expect(l.badgePrefix).toBe("⇄ ");
+    expect(l.plain.startsWith("⇄ remote · ")).toBe(true);
+    expect(l.plain).toContain("~9k/128k)");
+  });
+
+  test("one cell under the badge's whole width: it is DROPPED, with no partial form", () => {
+    // Mutation: letting `targetParts` cut it → `⇄ re…` on the row.
+    for (let columns = 12; columns < 22; columns += 1) {
+      const l = row(columns);
+      expect(l.badge).toBeNull();
+      expect(l.plain).not.toContain("⇄");
+    }
+    expect(row(21).badge).toBeNull();
+  });
+
+  test("a legacy console: `<> remote`", () => {
+    setGlyphHost({ platform: "win32", env: {} });
+    try {
+      expect(row(80).badge).toBe("<> remote");
+    } finally {
+      setGlyphHost(null);
+    }
   });
 });

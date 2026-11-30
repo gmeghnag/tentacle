@@ -23,6 +23,7 @@ import type { SlashSkill } from "../commands.ts";
 import type { SwitchedModel } from "../model-switch.ts";
 import type { OpenPanel } from "../panel.ts";
 import type { ScheduleDockRow } from "../schedule-view.ts";
+import type { HopCommandKind } from "../remote-control-view.ts";
 import type { SkillsSync } from "../skills-sync.ts";
 import type { DisplayState } from "../state.ts";
 import type { CatalogueView } from "../workflow-view.ts";
@@ -104,7 +105,13 @@ export interface CommandContext {
   /** `/clear`'s machinery: an App-level driver (it owns the clear refs, plan M5). */
   readonly requestClear: () => void;
   /** `/move`'s machinery: an App-level driver (it owns the hop's turn-boundary refs). */
-  readonly requestHop: (raw: string) => void;
+  readonly requestHop: (raw: string, kind?: HopCommandKind) => void;
+  /**
+   * The `› /cmd` echo (docs/feat/remote-access-ra5.md OD2/OD3): every command the
+   * person runs leaves one prompt-like row, BEFORE its outcome. Display only —
+   * never a `user` item, so `/retry` and the turn scope never see it.
+   */
+  readonly echoCommand: (raw: string) => void;
   /** Resolve `raw` once more, after the skill list was asked again. */
   readonly reResolve: (raw: string) => void;
   /** Quit the TUI (Ink's `useApp().exit`). */

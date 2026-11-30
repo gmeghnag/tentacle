@@ -21,11 +21,16 @@ export interface GlyphSet {
   readonly autoAccept: string;
   /** The selected row's marker / the input box's prompt (`❯ `). */
   readonly pointer: string;
+  /**
+   * The status bar's badge for the project's daemon (`⇄ remote`, RA5): the
+   * legacy console has no `⇄`, and a tofu box would name nothing.
+   */
+  readonly remote: string;
 }
 
-export const UNICODE_GLYPHS: GlyphSet = { autoAccept: "⏵⏵", pointer: "❯" };
+export const UNICODE_GLYPHS: GlyphSet = { autoAccept: "⏵⏵", pointer: "❯", remote: "⇄" };
 
-export const ASCII_GLYPHS: GlyphSet = { autoAccept: ">>", pointer: ">" };
+export const ASCII_GLYPHS: GlyphSet = { autoAccept: ">>", pointer: ">", remote: "<>" };
 
 /** What the choice depends on: a platform and an environment (never a global). */
 export interface GlyphHost {

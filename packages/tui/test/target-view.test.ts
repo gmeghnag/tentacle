@@ -7,6 +7,7 @@ import {
   targetParts,
   targetText,
 } from "../src/target-view.ts";
+import { setGlyphHost } from "../src/glyphs.ts";
 
 describe("final pass (6): the `<engine>:<name>` format — no space, the prefix and the name apart", () => {
   test("prefixes: `kubernetes:` whole, `k8s:` short; docker/podman are short already", () => {
@@ -145,6 +146,42 @@ describe("owner rule: the prefix whole; cut the name, then name/container togeth
           }
         }
       }
+    }
+  });
+});
+
+describe("RA5: the daemon's badge — `⇄ remote`, whole or dropped, never cut", () => {
+  const REMOTE = { remote: true } as const;
+
+  test("the two paints: the glyph (grey) and the name (accent), one space apart", () => {
+    // Mutation: `badgePrefix` returning `${target.engine}:` for the remote badge → fails.
+    expect(badgePrefix(REMOTE)).toBe("⇄ ");
+    expect(targetParts(REMOTE)).toEqual({ prefix: "⇄ ", name: "remote" });
+    expect(targetText(REMOTE)).toBe("⇄ remote");
+  });
+
+  test("a limit that cannot hold it still returns the WHOLE badge: no partial form exists", () => {
+    // Mutation: cutting the remote name in the middle → `⇄ re…` here.
+    for (const limit of [0, 1, 4, 7]) {
+      expect(targetParts(REMOTE, limit)).toEqual({ prefix: "⇄ ", name: "remote" });
+      expect(targetText(REMOTE, limit)).toBe("⇄ remote");
+    }
+    expect(shortBadgePrefix(REMOTE)).toBe("⇄ ");
+  });
+
+  test("its minimum IS its whole width, so `statusLayout` drops it under that", () => {
+    expect(minBadgeCells(REMOTE)).toBe(stringWidth("⇄ remote"));
+    expect(minBadgeCells(REMOTE)).toBe(8);
+  });
+
+  test("a legacy console paints `<> remote` (the ASCII set)", () => {
+    // Mutation: dropping `remote` from `ASCII_GLYPHS` → `⇄` on conhost (tofu).
+    setGlyphHost({ platform: "win32", env: {} });
+    try {
+      expect(targetText(REMOTE)).toBe("<> remote");
+      expect(minBadgeCells(REMOTE)).toBe(9);
+    } finally {
+      setGlyphHost(null);
     }
   });
 });

@@ -26,6 +26,7 @@ import {
   jobLabel,
 } from "@tentacle/core";
 import { imageRowText } from "./attach-draft.ts";
+import { oneLine } from "./commands.ts";
 import { stripInlineMarkdown } from "./harness-text.ts";
 import { HOP_WAKE_ROW } from "./hop-wake.ts";
 import type { PaletteName } from "./mascot.ts";
@@ -105,6 +106,14 @@ export interface NoticeItem {
   readonly body?: string;
   /** Which `ChatMessage.note.kind` this notice came from (display only). */
   readonly noteKind?: string;
+  /**
+   * The `○` ring (docs/feat/remote-access-ra5.md OD5): a NOTICE MARK, not a
+   * level — `/remote-control`'s outcomes are the machine's own statements, said
+   * quietly behind the grey ring of «Thought». It picks the head glyph the way
+   * `level` does, and it is its own grouping key, so a ring line opens its own
+   * block instead of hanging under a `◇`.
+   */
+  readonly mark?: "ring";
 }
 
 /** Live progress of a sub-agent spawned by an `agent_task` tool call. */
@@ -186,7 +195,21 @@ export interface HeaderItem {
   readonly palette: PaletteName;
 }
 
-export type DisplayItem = UserItem | AssistantItem | ToolItem | NoticeItem | HeaderItem;
+export type DisplayItem = UserItem | AssistantItem | ToolItem | NoticeItem | HeaderItem | CommandItem;
+
+/**
+ * A slash command the person typed, echoed into the transcript as `› /cmd`
+ * (docs/feat/remote-access-ra5.md OD2/OD3). A kind of its OWN, never a
+ * `UserItem`: an echo is not a prompt. `lastUserText` (`/retry`) and the
+ * "this turn" scopes (`turnNotices`, `turnHasAnswerText`) read the last `user`
+ * item, and `/save` exports the conversation — all three must skip it, which
+ * they do by construction.
+ */
+export interface CommandItem {
+  readonly kind: "command";
+  /** The typed line, exactly as recalled (`oneLine`d): `› /remote-control off`. */
+  readonly text: string;
+}
 
 export interface TokenTotals {
   readonly prompt: number;
@@ -264,6 +287,8 @@ export function appendNotice(
     readonly host?: true;
     readonly hint?: string;
     readonly level?: "warn";
+    /** The `○` ring mark (docs/feat/remote-access-ra5.md OD5): a quiet machine line. */
+    readonly mark?: "ring";
     /**
      * Drawn as a full-width grey rule instead of a harness line: the context
      * reset's separator and a compaction's (docs/feat/harness-notices.md S3).
@@ -279,6 +304,7 @@ export function appendNotice(
     ...(opts.hint ? { hint: opts.hint } : {}),
     ...(opts.host ? { host: true as const } : {}),
     ...(opts.level ? { level: opts.level } : {}),
+    ...(opts.mark ? { mark: opts.mark } : {}),
     ...(opts.separator ? { separator: true as const } : {}),
     ...(opts.body === undefined || opts.body === "" ? {} : { body: opts.body }),
   };
@@ -555,12 +581,34 @@ export function harnessNoticeOf(text: string): string | null {
 }
 
 /** Append a command's reply (see `AssistantItem.notice`). */
-export function pushNoticeItem(state: DisplayState, text: string, level?: "warn"): DisplayState {
+export function pushNoticeItem(
+  state: DisplayState,
+  text: string,
+  level?: "warn" | "ring",
+): DisplayState {
+  if (level === "ring") {
+    // A ring line is the machine's own words, drawn literally (never `_…_`, so
+    // no markdown stripping): `○ remote control on · live on your phone`.
+    return appendNotice(state, text, { mark: "ring" });
+  }
   const harness = harnessNoticeOf(text);
   if (harness !== null) {
     return appendNotice(state, harness, level === "warn" ? { level: "warn" } : {});
   }
   return { ...state, items: append(state.items, { kind: "assistant", text, notice: true }) };
+}
+
+/**
+ * The `› /cmd` echo (docs/feat/remote-access-ra5.md OD2/OD3): one row above the
+ * command's outcome, for EVERY command the person runs. `raw` is the typed line,
+ * made one row; an empty line has nothing to echo.
+ */
+export function appendCommandEcho(state: DisplayState, raw: string): DisplayState {
+  const text = oneLine(raw.trim());
+  if (text === "") {
+    return state;
+  }
+  return { ...state, items: append(state.items, { kind: "command", text }) };
 }
 
 /** Fold one agent event into the display state. */

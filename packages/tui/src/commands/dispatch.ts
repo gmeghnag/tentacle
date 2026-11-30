@@ -48,6 +48,13 @@ export function dispatchCommand(ctx: Ctx, raw: string, again = false): void {
     void ctx.run(resolved.text, { skill: resolved.name });
     return;
   }
+  // EVERY command the person runs leaves its `› /cmd` echo first, then its
+  // outcome (docs/feat/remote-access-ra5.md OD3): a built-in, an unknown word, a
+  // refused one. The re-resolve pass is the SAME typed line (`again`), so it
+  // never echoes twice; a skill activation above is a prompt, not a command.
+  if (!again) {
+    ctx.echoCommand(raw);
+  }
   const cmd = raw.split(/\s+/)[0];
   const refused = cmd
     ? switchingRefusal(ctx.switchingRef.current, { kind: "command", name: cmd })

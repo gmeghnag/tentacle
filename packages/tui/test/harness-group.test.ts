@@ -18,6 +18,8 @@ import type { DisplayItem } from "../src/state.ts";
 const info = (text: string): DisplayItem => ({ kind: "notice", text });
 const warn = (text: string): DisplayItem => ({ kind: "notice", text, level: "warn" });
 const rule = (text: string): DisplayItem => ({ kind: "notice", text, separator: true });
+/** The `○` ring mark of a `/remote-control` outcome (RA5, OD5). */
+const ring = (text: string): DisplayItem => ({ kind: "notice", text, mark: "ring" });
 const reply = (text: string): DisplayItem => ({ kind: "assistant", text });
 
 /** What the plan's table pins: a glyph or a two-space hang, per item. */
@@ -60,5 +62,21 @@ describe("showsGlyph: a glyph at the head, and only where the level changes", ()
   test("the first harness item after anything still shows its glyph", () => {
     expect(glyphs([reply("r"), info("a")])).toEqual(["n/a", "glyph"]);
     expect(glyphs([info("a")])).toEqual(["glyph"]);
+  });
+});
+
+describe("RA5 (OD5): the ring is a MARK, and it groups like a key of its own", () => {
+  test("a ring line opens its own ○; an info line after it re-opens its ◇", () => {
+    // Mutation: `harnessKey` ignoring `mark` → the ring hangs under the ◇ and
+    // `[info, ring, info]` reads ["glyph", "-", "-"].
+    expect(glyphs([info("a"), ring("b"), info("c")])).toEqual(["glyph", "glyph", "glyph"]);
+  });
+
+  test("two ring lines in a row keep ONE ○", () => {
+    expect(glyphs([ring("a"), ring("b")])).toEqual(["glyph", "-"]);
+  });
+
+  test("a ring line right after a warn opens its own mark too", () => {
+    expect(glyphs([warn("a"), ring("b")])).toEqual(["glyph", "glyph"]);
   });
 });

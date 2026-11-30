@@ -46,8 +46,10 @@ describe("the set a host gets", () => {
   test("the two sets differ in every field, and are one cell apart for nothing", () => {
     expect(ASCII_GLYPHS.autoAccept).toBe(">>");
     expect(ASCII_GLYPHS.pointer).toBe(">");
+    expect(ASCII_GLYPHS.remote).toBe("<>");
     expect(UNICODE_GLYPHS.autoAccept).toBe("\u23f5\u23f5");
     expect(UNICODE_GLYPHS.pointer).toBe("\u276f");
+    expect(UNICODE_GLYPHS.remote).toBe("\u21c4");
   });
 
   test("glyphs() reads the override, and `null` restores the process's", () => {
@@ -103,7 +105,7 @@ describe("the consumers paint the host's set", () => {
 
 /**
  * The class guard: neither glyph may be written outside `glyphs.ts`. Comments are
- * stripped first — the only other occurrences are prose explaining the rule.
+ * Comments are stripped first — the only other occurrences are prose explaining the rule.
  */
 describe("one source for each glyph", () => {
   const SRC = join(import.meta.dir, "..", "src");
@@ -119,10 +121,12 @@ describe("one source for each glyph", () => {
   const withoutComments = (text: string): string =>
     text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
 
-  test("no `❯` or `⏵` literal outside glyphs.ts", () => {
+  test("no `❯`, `⏵` or `⇄` literal outside glyphs.ts", () => {
     const offenders = sources().filter((path) => {
       const code = withoutComments(readFileSync(path, "utf8"));
-      return code.includes("\u276f") || code.includes("\u23f5");
+      return (
+        code.includes("\u276f") || code.includes("\u23f5") || code.includes("\u21c4")
+      );
     });
     expect(offenders).toEqual([]);
   });
@@ -138,5 +142,6 @@ describe("one source for each glyph", () => {
     const own = withoutComments(readFileSync(join(SRC, "glyphs.ts"), "utf8"));
     expect(own).toContain("\u276f");
     expect(own).toContain("\u23f5");
+    expect(own).toContain("\u21c4");
   });
 });

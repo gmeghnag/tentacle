@@ -91,6 +91,7 @@ describe("S0 command smoke: every built-in command answers", () => {
       "/close",
       "/model",
       "/move",
+      "/remote-control",
       "/retry",
       "/attach",
       "/copy",

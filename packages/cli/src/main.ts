@@ -19,10 +19,17 @@ import { createInterface } from "node:readline";
  * NOTE: F1 auto-approves tool calls; the interactive permission engine arrives
  * in F4. Until then, point the CLI at a trusted model and workspace.
  */
-import { BUILTIN_AGENT_TYPES, Session, mergeAgentTypes, recordFromSnapshot } from "@tentacle/agent";
+import {
+  BUILTIN_AGENT_TYPES,
+  Session,
+  mergeAgentTypes,
+  projectKey,
+  recordFromSnapshot,
+} from "@tentacle/agent";
 import { type ConnectOptions, type TlsOptions, webSocketChannelFactory } from "@tentacle/client";
 import { type ChatMessage, PermissionBroker, isFullSessionId } from "@tentacle/core";
 import { DELETE_CONTAINER_SUBCOMMAND, deleteContainerFromEnv } from "@tentacle/docker";
+import { readAdoptions, readRegistry } from "@tentacle/daemon";
 import { DELETE_POD_SUBCOMMAND, deletePodFromEnv, readKubeconfig } from "@tentacle/k8s";
 import { McpStatusTracker, connectMcpServers } from "@tentacle/mcp";
 import type { DuplexChannel } from "@tentacle/transport";
@@ -62,7 +69,7 @@ import { browserHostMain } from "./browser-host.ts";
 import { browserCommand } from "./browser-install.ts";
 import { type ProbeReport, desktopCommand, probeWithHelper } from "./desktop-cmd.ts";
 import { detachedRunOf } from "./detached-run-of.ts";
-import { devicesCommand, resetCommand, revokeCommand } from "./devices-cmd.ts";
+import { devicesCommand, phonesForProject, resetCommand, revokeCommand } from "./devices-cmd.ts";
 import { type EngineHost, type EngineKind, WorkloadNotFoundError } from "./engine-host.ts";
 import {
   armSharedExitNet,
@@ -2507,6 +2514,20 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       // written into the spec the owner is shown (and the build dials), with
       // its provenance — so the prompt answers "why that namespace" itself.
       pinNamespace,
+      // RA5 (OD7): the paired-phone count is read HERE, on the laptop, at the
+      // moment the outcome line is built. An unreadable registry is `null`: the
+      // line then claims neither "live on your phone" nor "no phone yet".
+      pairedPhones: () => {
+        const registry = readRegistry(config.configDir);
+        if (!registry.ok) {
+          return null;
+        }
+        return phonesForProject(
+          registry.registry.devices,
+          readAdoptions(config.configDir),
+          projectKey(config.cwd),
+        );
+      },
       promptFacts: (spec) =>
         hopPromptFacts({ config, host: (engine) => hopEngineHost(engine) }, spec, place.current),
     });

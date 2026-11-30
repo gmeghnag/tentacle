@@ -32,9 +32,20 @@ export function isHarness(
   return item !== undefined && item.kind === "notice" && item.separator !== true;
 }
 
-/** One harness line's level, `info` unless a warning. */
-export function harnessLevel(item: DisplayItem | undefined): "info" | "warn" {
-  return isHarness(item) && item.level === "warn" ? "warn" : "info";
+/**
+ * One harness line's grouping key: `warn` for a warning, `ring` for the grey `○`
+ * mark (`/remote-control`'s outcomes, docs/feat/remote-access-ra5.md OD5), `info`
+ * otherwise. The mark is not a LEVEL: it re-opens the glyph exactly as a level
+ * change does, so a ring line never hides under a neighbouring `◇`.
+ */
+export function harnessKey(item: DisplayItem | undefined): "info" | "warn" | "ring" {
+  if (!isHarness(item)) {
+    return "info";
+  }
+  if (item.mark === "ring") {
+    return "ring";
+  }
+  return item.level === "warn" ? "warn" : "info";
 }
 
 /**
@@ -48,12 +59,13 @@ export function joinsPrevious(prev: DisplayItem | undefined, item: DisplayItem):
 /**
  * Whether `item` opens with its glyph, or hangs under the one above: the glyph
  * drops for a harness line whose predecessor is a harness line of the SAME
- * level. (Comparing with the immediate predecessor, not the block's first level,
- * is what makes `◇ ◇ ▲ ◇` show two `◇`: each level change re-opens the glyph.)
+ * key (`harnessKey`: `warn` / `ring` / `info`). (Comparing with the immediate
+ * predecessor, not the block's first key, is what makes `◇ ◇ ▲ ◇` show two `◇`:
+ * each key change re-opens the glyph.)
  */
 export function showsGlyph(prev: DisplayItem | undefined, item: DisplayItem): boolean {
   if (!isHarness(item)) {
     return false;
   }
-  return !joinsPrevious(prev, item) || harnessLevel(prev) !== harnessLevel(item);
+  return !joinsPrevious(prev, item) || harnessKey(prev) !== harnessKey(item);
 }

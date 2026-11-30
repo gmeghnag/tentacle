@@ -28,7 +28,7 @@ import { truncateCells } from "./cells.ts";
 import { type ChartGlyphs, chartToolBody } from "./chart-lines.ts";
 import { diagramToolBody } from "./diagram-lines.ts";
 import { formatDurationMs } from "./format.ts";
-import { harnessLevel, isHarness, joinsPrevious, showsGlyph } from "./harness-group.ts";
+import { harnessKey, isHarness, joinsPrevious, showsGlyph } from "./harness-group.ts";
 import { expandTabs } from "./input-view.ts";
 import { type LinkSpan, carriesCodes, linkRows, linkableUrls, underlineRow } from "./links.ts";
 import { renderMarkdown } from "./markdown.ts";
@@ -1350,8 +1350,11 @@ function separatorLines(text: string, width: number, body?: string, expanded = f
     : [`${rule}${theme.subtle(hint)}`];
 }
 
-/** The harness glyphs: info `◇`, warn `▲` (docs/feat/harness-notices.md S2). */
-export const HARNESS_GLYPHS = { info: "◇", warn: "▲" } as const;
+/**
+ * The harness glyphs: info `◇`, warn `▲`, and the quiet ring `○` of a
+ * `/remote-control` outcome (docs/feat/remote-access-ra5.md OD5).
+ */
+export const HARNESS_GLYPHS = { info: "◇", warn: "▲", ring: "○" } as const;
 
 /**
  * One harness line's rows (`NoticeItem`, docs/feat/harness-notices.md S2).
@@ -1369,11 +1372,11 @@ function noticeLines(
   expanded: boolean,
   hint?: string,
   body?: string,
-  level: "info" | "warn" = "info",
+  mark: "info" | "warn" | "ring" = "info",
   glyph = true,
 ): string[] {
   const [first = "", ...rest] = text.split("\n");
-  const head = glyph ? `${headGlyph(level)} ` : "  ";
+  const head = glyph ? `${headGlyph(mark)} ` : "  ";
   const lines = [`${head}${theme.harness(first)}`, ...rest.map((l) => `  ${theme.harness(l)}`)];
   if (hint) {
     // The hint ends the last line, grey: a separate field, never cut out of the text.
@@ -1391,10 +1394,10 @@ function noticeLines(
   return lines;
 }
 
-/** A harness line's glyph cell: the grey `◇`, or a warn's amber `▲`. */
-function headGlyph(level: "info" | "warn"): string {
-  const glyph = HARNESS_GLYPHS[level];
-  return level === "warn" ? theme.warn(glyph) : theme.harness(glyph);
+/** A harness line's glyph cell: the grey `◇`/`○`, or a warn's amber `▲`. */
+function headGlyph(mark: "info" | "warn" | "ring"): string {
+  const glyph = HARNESS_GLYPHS[mark];
+  return mark === "warn" ? theme.warn(glyph) : theme.harness(glyph);
 }
 
 /** Logical (pre-wrap) lines for a single display item. */
@@ -1459,9 +1462,13 @@ export function itemLinesAt(item: DisplayItem, opts: RenderOptions, glyph: boole
             opts.expandAll === true,
             item.hint,
             item.body,
-            item.level === "warn" ? "warn" : "info",
+            item.mark === "ring" ? "ring" : item.level === "warn" ? "warn" : "info",
             glyph,
           );
+    case "command":
+      // The `› /cmd` echo (docs/feat/remote-access-ra5.md OD2): a prompt row,
+      // painted by the same `userLines`, and scrolled like one.
+      return userLines(item.text, Math.floor(opts.width ?? DEFAULT_WIDTH));
   }
 }
 
@@ -1828,7 +1835,7 @@ export function layoutTranscript(
   for (const item of items) {
     const own = itemRows(item, opts);
     const rows =
-      showsGlyph(prev, item) || !isHarness(item) ? own : hangRows(own, harnessLevel(item));
+      showsGlyph(prev, item) || !isHarness(item) ? own : hangRows(own, harnessKey(item));
     if (rows.length === 0) {
       continue;
     }

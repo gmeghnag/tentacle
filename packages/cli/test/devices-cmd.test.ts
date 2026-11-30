@@ -36,6 +36,7 @@ import {
   type DevicesDeps,
   devicesCommand,
   formatSeen,
+  phonesForProject,
   renderDevices,
   resetCommand,
   resolveDevice,
@@ -627,5 +628,52 @@ describe("the LIVE column and live registrations", () => {
     // Mutation: drop `clearLiveRegistrations` from `reset` -> one survives, and a
     // reset machine keeps a start token for a key it no longer holds.
     expect(readLiveRegistrations(configDir).registrations.size).toBe(0);
+  });
+});
+
+describe("RA5: `phonesForProject` — the one fact `/remote-control on` states (OD7)", () => {
+  const project = (key: string) => ({ key, cwd: `/w/${key}` });
+  const device = (id: string, bound?: string) => ({
+    id,
+    name: id,
+    publicKey: key(1),
+    pairedAt: 0,
+    ...(bound === undefined ? {} : { project: project(bound) }),
+  });
+  const adopt = (
+    pairs: readonly (readonly [string, "none" | "bound" | "unreadable"])[],
+  ): ReadonlyMap<string, { kind: "none" } | { kind: "bound"; project: { key: string; cwd: string }; at: number } | { kind: "unreadable" }> =>
+    new Map(
+      pairs.map(([id, kind]) => [
+        id,
+        kind === "bound"
+          ? { kind, project: project("here"), at: 1 }
+          : { kind },
+      ]),
+    );
+
+  test("the table: bound here counts, elsewhere does not, a legacy entry does, unreadable never", () => {
+    // Mutation: counting every entry, or ignoring `unbound` → 3 or 1 in the mixed row.
+    expect(phonesForProject([device("a", "here")], new Map(), "here")).toBe(1);
+    expect(phonesForProject([device("a", "other")], new Map(), "here")).toBe(0);
+    // A legacy entry no project adopted binds to the first it connects to → ours.
+    expect(phonesForProject([device("a")], adopt([["a", "none"]]), "here")).toBe(1);
+    // A legacy entry a project adopted: it follows THAT project.
+    expect(phonesForProject([device("a")], adopt([["a", "bound"]]), "here")).toBe(1);
+    expect(phonesForProject([device("a")], adopt([["a", "bound"]]), "other")).toBe(0);
+    // An unreadable adoption is denied everywhere, so it is no phone of ours.
+    expect(phonesForProject([device("a")], adopt([["a", "unreadable"]]), "here")).toBe(0);
+    expect(
+      phonesForProject(
+        [device("a", "here"), device("b", "other"), device("c"), device("d")],
+        adopt([
+          ["c", "none"],
+          ["d", "unreadable"],
+        ]),
+        "here",
+      ),
+    ).toBe(2);
+    // No registry at all: zero phones, never a guess.
+    expect(phonesForProject([], new Map(), "here")).toBe(0);
   });
 });

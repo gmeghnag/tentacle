@@ -46,6 +46,14 @@ export {
   workloadText,
 } from "./hop-command.ts";
 export { hopStatusRow } from "./hop-status.ts";
+export {
+  NO_PHONE_YET,
+  type HopCommandKind,
+  type RemoteLine,
+  remoteLine,
+  remoteSide,
+  remoteStepText,
+} from "./remote-control-view.ts";
 /** The one place the hop line joins a prompt (review M7): exported so a test pins it. */
 export { hopWithLine } from "./useTurnDriver.ts";
 export { App, type AutoAcceptFeed } from "./App.tsx";
