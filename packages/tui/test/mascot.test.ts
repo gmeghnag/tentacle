@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 /**
- * Polpetto, the startup header's mascot (docs/feat/tui-mascot.md): the bitmap,
+ * tentacle, the startup header's mascot (docs/feat/tui-mascot.md): the bitmap,
  * the nine palettes, the half-block projection and the whole show/hide
  * decision. Pure — no Ink, no React (AGENTS §7 "logic in pure modules").
  */

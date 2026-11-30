@@ -1,5 +1,5 @@
 /**
- * The wiring of Polpetto's scene layer into the empty session
+ * The wiring of tentacle's scene layer into the empty session
  * (docs/feat/mobile-mascot-scenes.md). `SessionScreen.tsx` and `MascotScene.tsx`
  * are `.tsx` files Bun cannot import — React Native's sources are Flow — so the
  * wiring is pinned from the SOURCE, like `icon-glass-wiring.test.ts` and

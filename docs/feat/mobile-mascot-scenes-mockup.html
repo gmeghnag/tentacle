@@ -1,4 +1,4 @@
-<title>Entrate di Polpetto</title>
+<title>Entrate di tentacle</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600&display=swap">
 <style>
@@ -28,8 +28,8 @@ canvas { width: 260px; height: 467px; border-radius: 28px; display: block; backg
 </style>
 <main>
   <div>
-    <h1>Entrate e uscite di Polpetto (iPhone, sessione vuota)</h1>
-    <p class="lead">Variante A (scelta): Polpetto sopra il campo di scrittura. Qui al posto del solo saltello ci sono le nove scenette scelte, tutte «nuovo». Ogni scenetta gira in loop solo nel mockup; nell'app partirebbe una volta. A ogni giro cambia tavolozza.</p>
+    <h1>Entrate e uscite di tentacle (iPhone, sessione vuota)</h1>
+    <p class="lead">Variante A (scelta): tentacle sopra il campo di scrittura. Qui al posto del solo saltello ci sono le nove scenette scelte, tutte «nuovo». Ogni scenetta gira in loop solo nel mockup; nell'app partirebbe una volta. A ogni giro cambia tavolozza.</p>
   </div>
   <div class="bar">
     <button id="all">Rigioca tutte</button>
@@ -43,12 +43,12 @@ canvas { width: 260px; height: 467px; border-radius: 28px; display: block; backg
       <li>Dopo l'uscita lo schermo resta vuoto fino alla prossima sessione vuota.</li>
       <li>A ogni sessione vuota parte una scenetta a caso, mai la stessa due volte di fila.</li>
       <li>Con «Riduci movimento» resta fermo al centro, senza entrata né uscita.</li>
-      <li>Il primo messaggio interrompe la scenetta: Polpetto sparisce subito, come oggi.</li>
+      <li>Il primo messaggio interrompe la scenetta: tentacle sparisce subito, come oggi.</li>
     </ul>
   </div>
 </main>
 <script>
-// Scene in iPhone points (390 wide); Polpetto pixel = 6 pt (grid unit).
+// Scene in iPhone points (390 wide); tentacle pixel = 6 pt (grid unit).
 const W = 390, H = 700, U = 6, COMPOSER_Y = 610, HOME = { x: 28, y: 80 };
 const TONES = {
   soft: { K: "#7B3FC0", E: "#3E1A5E", F: "#B387EA", S: "#A274DE", B: "#DDBFF8" },
@@ -234,7 +234,7 @@ const SCENES = [
   },
   {
     k: "ufo", name: "UFO",
-    story: "Polpetto è al suo posto. In alto arriva un UFO che si ferma sopra di lui: Polpetto si accorge, il raggio di luce lo smaterializza riga per riga e l'UFO se ne va con il bottino.",
+    story: "tentacle è al suo posto. In alto arriva un UFO che si ferma sopra di lui: tentacle si accorge, il raggio di luce lo smaterializza riga per riga e l'UFO se ne va con il bottino.",
     dur: 6.2,
     frame(t) {
       const ops = [], cx = HOME.x + 4, UY = 22;
@@ -250,7 +250,7 @@ const SCENES = [
       else if (t >= 2.8 && t < 3.7) b1 = bottom;
       else if (t >= 3.7 && t < 4.1) { b1 = bottom; b0 = Math.round(lerp(top, bottom, seg(t, 3.7, 4.1))); }
       for (let r = b0; r < b1; r++) { const w = Math.min(13, 5 + Math.floor((r - top) / 5)); ops.push({ rect: [cx - Math.floor(w / 2), r, w, 1], color: "Q", alpha: .24 }); }
-      // Polpetto: there from the start; notices at 1.6; dematerialises feet first 2.9–3.8
+      // tentacle: there from the start; notices at 1.6; dematerialises feet first 2.9–3.8
       if (t < 3.8) {
         const eyes = blinkAt(t, .8) ? "closed" : t > 1.4 && t < 2.2 ? "left" : "open";
         const gone = t < 2.9 ? 0 : Math.floor((t - 2.9) / .1);
@@ -299,7 +299,7 @@ const SCENES = [
       return ops;
     },
   },
-  heliScene("heliB", "Elicottero", "Dall'alto scende un elicottero (cabina a bolla, porta con oblò) con Polpetto al vetro. Atterra alzando polvere, lui salta giù, l'elicottero riparte verso l'alto e lui se ne va camminando.", HELI_B, HELI_B_IN),
+  heliScene("heliB", "Elicottero", "Dall'alto scende un elicottero (cabina a bolla, porta con oblò) con tentacle al vetro. Atterra alzando polvere, lui salta giù, l'elicottero riparte verso l'alto e lui se ne va camminando.", HELI_B, HELI_B_IN),
 ];
 
 function drawHeader(ctx) {

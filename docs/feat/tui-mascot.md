@@ -1,4 +1,4 @@
-# feat/tui-mascot — Polpetto, a pixel mascot in the TUI startup header
+# feat/tui-mascot — tentacle, a pixel mascot in the TUI startup header
 
 > **Status:** implementation — the sprite is currently HIDDEN in shipped builds
 > (`MASCOT_ENABLED = false`, `fix/tui-mascot-hidden`): half blocks render offset
@@ -11,7 +11,7 @@
 
 *— claude-opus-5-5, 2026-11-21*
 
-The owner wants a small mascot, **Polpetto**, drawn from their own 9×9 pixel
+The owner wants a small mascot, **tentacle**, drawn from their own 9×9 pixel
 drawing, shown **only** in the TUI startup header, to the left of the header's
 lines (tentacle + version, model · cwd, the `/help` hint). Nowhere else — not at
 turn end, not on idle. Decoration only: colour carries no meaning. Decisions are
@@ -270,7 +270,7 @@ follow-up if wanted.
    The harness runs colour-off, so those frames show the 3 text lines, no
    mascot.
 10. `changelog.d/tui-mascot.added.md` — one bullet, e.g.
-    `- **Polpetto in the startup header.** The TUI now opens with a header — tentacle and its version, the model and folder, the /help hint — and, beside it, a small pixel mascot in one of nine colours picked at random each start. It is hidden when colours are off (NO_COLOR, not a terminal, 16-colour terminals) or the window is too narrow.`
+    `- **tentacle in the startup header.** The TUI now opens with a header — tentacle and its version, the model and folder, the /help hint — and, beside it, a small pixel mascot in one of nine colours picked at random each start. It is hidden when colours are off (NO_COLOR, not a terminal, 16-colour terminals) or the window is too narrow.`
 
 ### Failure modes
 

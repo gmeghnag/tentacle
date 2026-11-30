@@ -3,7 +3,7 @@
 > **Status:** implementation (APPROVED — orchestrator, delegated by the owner)
 > **Branch:** `feat/mobile-ui-fluidity-s7`
 > **Size:** M (TODO said S: three components + one hook + one pure helper + pins; still one package) · **Blast:** contained · **Suited:** Opus plan + fresh Opus review (owner night rule), Sonnet exec (simulator for the edge spike and gate 0)
-> **Changelog:** `changelog.d/mobile-ui-fluidity-s7.fixed.md` — `- **Smoother Activity sheet, workflow runs and empty-session scene.** On the iPhone the Activity sheet's running times no longer re-render the whole session screen every second, a live workflow run's flowing edge animates off the JavaScript thread, and Polpetto's entrance redraws only when its picture changes.` (drop the workflow clause if the edge falls back, Design 3)
+> **Changelog:** `changelog.d/mobile-ui-fluidity-s7.fixed.md` — `- **Smoother Activity sheet, workflow runs and empty-session scene.** On the iPhone the Activity sheet's running times no longer re-render the whole session screen every second, a live workflow run's flowing edge animates off the JavaScript thread, and tentacle's entrance redraws only when its picture changes.` (drop the workflow clause if the edge falls back, Design 3)
 
 ## Context
 

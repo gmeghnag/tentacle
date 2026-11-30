@@ -114,7 +114,7 @@ function hl(line, lang) {
   }
   return out;
 }
-const READ = ['<title>Entrate di Polpetto</title>', '<meta name="claude:viewport-fit-sides" content="cover">', '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree">', '<style>', '/* Layout: a wrap of phone cards */', ':root {', '  --bg: #eceef0; --fg: #1c2125;', '  --muted: #5c646c; --line: #d2d7db;', '}', '</style>', '<main>', '  <h1>Entrate e uscite di Polpetto</h1>'];
+const READ = ['<title>Entrate di tentacle</title>', '<meta name="claude:viewport-fit-sides" content="cover">', '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree">', '<style>', '/* Layout: a wrap of phone cards */', ':root {', '  --bg: #eceef0; --fg: #1c2125;', '  --muted: #5c646c; --line: #d2d7db;', '}', '</style>', '<main>', '  <h1>Entrate e uscite di tentacle</h1>'];
 const EDIT = [[" ", 'export const SCENES = ['], ["-", '  { k: "heli", dur: 9.6, tag: "proposta" },'], ["+", '  { k: "heli", dur: 9.6 }, // approvato 22/11'], ["+", '  { k: "camo", dur: 5.4 },'], ["+", '  { k: "balloon", dur: 6.6 },'], [" ", '];']];
 const WRITE = ['{', '  "scene": "palloncino",', '  "approvata": true,', '  "durata": 6.6,', '  "pixel": [9, 11]', '}'];
 function code(lines, lang, start, diff) {
@@ -126,11 +126,11 @@ function code(lines, lang, start, diff) {
   }).join("")}</div>`;
 }
 function phone(today) {
-  const readHd = today ? `<div class="hd"><span>⎿ [polpetto-entrate-uscite.html lines 1–12 of 521]</span></div>` : `<div class="hd"><span class="fn">polpetto-entrate-uscite.html</span><span>righe 1–12 di 521 · HTML</span></div>`;
+  const readHd = today ? `<div class="hd"><span>⎿ [mascot-entrate-uscite.html lines 1–12 of 521]</span></div>` : `<div class="hd"><span class="fn">mascot-entrate-uscite.html</span><span>righe 1–12 di 521 · HTML</span></div>`;
   return `<div class="top">(new)<small>~/assistant · Qwen3.8-27B</small></div>
   <p class="p">Leggo il mockup, aggiorno le scenette e salvo la scheda del palloncino:</p>
   <div class="steps rail">
-    <div class="st"><i class="nd"></i><span class="tt"><b>Read</b> <span class="path">polpetto-entrate-uscite.html</span> · 1–12</span><span class="du"></span></div>
+    <div class="st"><i class="nd"></i><span class="tt"><b>Read</b> <span class="path">mascot-entrate-uscite.html</span> · 1–12</span><span class="du"></span></div>
     <div class="body">${readHd}${code(READ, "html", 1, false)}<div class="more">… altre 509 righe</div></div>
     <div class="st"><i class="nd th"></i><span class="tt">Thought · 2 s</span><span></span></div>
     <div class="st"><i class="nd"></i><span class="tt"><b>Edit</b> <span class="path">scenes.ts</span></span><span class="du"><span class="add">+3</span> <span class="del">−1</span></span></div>
@@ -154,11 +154,11 @@ function meCode(withNums) {
 function mePhone(kind) {
   if (kind === "today") {
     return `<div class="top">(new)<small>~/assistant · Qwen3.8-27B</small></div><div class="steps rail">
-      <div class="st"><i class="nd"></i><span class="tt"><b>MultiEdit</b> <span class="path">polpetto-entrate-uscite.html</span> ·…</span><span class="du">+78 -30</span></div>
-      <div class="body"><div class="hd"><span class="fn">polpetto-entrate-uscite.html · 2 edits</span></div><div class="hd"><span>⎿ edited polpetto-entrate-uscite.html with 2 edits (+78 -30)</span></div><div class="hd"><span class="fn">▢ polpetto-entrate-uscite.html</span><span>+78 −30 ⌄</span></div><div class="hd"><span>@@ -87,20 +87,48 @@</span></div>${meCode(true)}</div></div>`;
+      <div class="st"><i class="nd"></i><span class="tt"><b>MultiEdit</b> <span class="path">mascot-entrate-uscite.html</span> ·…</span><span class="du">+78 -30</span></div>
+      <div class="body"><div class="hd"><span class="fn">mascot-entrate-uscite.html · 2 edits</span></div><div class="hd"><span>⎿ edited mascot-entrate-uscite.html with 2 edits (+78 -30)</span></div><div class="hd"><span class="fn">▢ mascot-entrate-uscite.html</span><span>+78 −30 ⌄</span></div><div class="hd"><span>@@ -87,20 +87,48 @@</span></div>${meCode(true)}</div></div>`;
   }
   return `<div class="top">(new)<small>~/assistant · Qwen3.8-27B</small></div><div class="steps rail">
-    <div class="st"><i class="nd"></i><span class="tt"><b>MultiEdit</b> <span class="path">polpetto-entrate-uscite.html</span> · 2 modifiche</span><span class="du"><span class="add">+78</span> <span class="del">−30</span></span></div>
+    <div class="st"><i class="nd"></i><span class="tt"><b>MultiEdit</b> <span class="path">mascot-entrate-uscite.html</span> · 2 modifiche</span><span class="du"><span class="add">+78</span> <span class="del">−30</span></span></div>
     <div class="body"><div class="hd"><span>righe 87–135</span><span>JavaScript in HTML</span></div>${meCode(kind === "b")}<div class="more">… altre 96 righe · tocca per vedere tutto</div></div>
     <div class="st"><i class="nd run"></i><span class="tt">Controllo che il mockup si apra</span><span class="du">2 s</span></div></div>`;
 }

@@ -199,10 +199,10 @@ describe("an edit's header, one number column and its signs", () => {
 describe("a MultiEdit says its path ONCE (never four times)", () => {
   const row = {
     name: "fs_multi_edit",
-    args: JSON.stringify({ path: "polpetto.html", edits: [{}, {}] }),
+    args: JSON.stringify({ path: "mascot.html", edits: [{}, {}] }),
     status: "ok" as const,
-    output: "edited polpetto.html with 2 edits (+78 -30)",
-    diff: detail("polpetto.html", EDIT_PATCH),
+    output: "edited mascot.html with 2 edits (+78 -30)",
+    diff: detail("mascot.html", EDIT_PATCH),
   };
 
   test("no repeated path and no repeated counts in the body", () => {
@@ -212,7 +212,7 @@ describe("a MultiEdit says its path ONCE (never four times)", () => {
       ...(view?.lines ?? []).map((line) => line.spans.map((s) => s.text).join("")),
     ];
     const text = all.join("\n");
-    expect(text).not.toContain("polpetto.html");
+    expect(text).not.toContain("mascot.html");
     expect(text).not.toContain("with 2 edits");
     expect(text).not.toContain("+78 -30");
   });

@@ -101,7 +101,7 @@ interface ChartTokens {
 }
 
 /**
- * The startup header's mascot, Polpetto (docs/feat/tui-mascot.md)
+ * The startup header's mascot, tentacle (docs/feat/tui-mascot.md)
  * (`mascot.ts` is the pure half: bitmap, projection, show/hide).
  *
  * Five tones per palette, keyed by the owner's drawing letters — `K` outline,
@@ -179,7 +179,7 @@ export interface Tokens {
 }
 
 /**
- * Polpetto's nine palettes, in the order `mascot.ts` draws them — the task doc's
+ * tentacle's nine palettes, in the order `mascot.ts` draws them — the task doc's
  * table, verbatim (a typo in a hex is the likeliest bug, so `test/mascot.test.ts`
  * pins every value). Mode-independent: see `Tokens.mascot`.
  */

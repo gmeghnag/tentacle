@@ -547,8 +547,8 @@ function stream(
           ctx.fileView.turns += 1;
           ctx.fileView.path =
             ctx.fileView.turns === 1
-              ? "project/polpetto.html"
-              : `project/polpetto-${ctx.fileView.turns}.html`;
+              ? "project/mascot.html"
+              : `project/mascot-${ctx.fileView.turns}.html`;
         }
         const path = ctx.fileView.path;
         const call =

@@ -1,5 +1,5 @@
 /**
- * Polpetto's nine entrances for the EMPTY session (docs/feat/mobile-mascot-scenes.md,
+ * tentacle's nine entrances for the EMPTY session (docs/feat/mobile-mascot-scenes.md,
  * owner decisions 22/11). Pure and framework-free (AGENTS §7 "logic lives in pure
  * modules"): the owner's 9×9 drawing, the nine palettes, the nine scenes as
  * `frameAt(scene, tMs, run) → Op[]` in GRID UNITS, the grid → points projection,
@@ -90,7 +90,7 @@ export const EXTRA_TONES: Readonly<Record<string, string>> = {
   R: "#E5677A",
 };
 
-/** One pixel of Polpetto, in points (owner decision 1: 6 pt, so the sprite is 54 pt). */
+/** One pixel of tentacle, in points (owner decision 1: 6 pt, so the sprite is 54 pt). */
 export const PIXEL_PT = 6;
 
 /** The sprite's side in pixels, and in points. */
@@ -182,7 +182,7 @@ const blinkAt = (t: number, ...at: readonly number[]): boolean =>
 
 /*
  * ---------------------------------------------------------------------------
- * Polpetto's frames
+ * tentacle's frames
  * ---------------------------------------------------------------------------
  */
 
@@ -256,7 +256,7 @@ const ROCKET = [
   "KK...KKK...KK",
 ];
 
-/** The rocket with Polpetto's face at the window (rows 6–9). */
+/** The rocket with tentacle's face at the window (rows 6–9). */
 const ROCKET_IN: readonly string[] = ROCKET.map(
   (row, i) =>
     ({
@@ -336,7 +336,7 @@ const HELI_B = padRows([
   "..LLLLLLLLLLLLLL",
 ]);
 
-/** The same, with Polpetto's face in the windscreen (rows 5–6, columns 2–9). */
+/** The same, with tentacle's face in the windscreen (rows 5–6, columns 2–9). */
 const HELI_B_IN: readonly string[] = HELI_B.map((row, i) =>
   i === 5 ? "..KFEFEFK".concat(row.slice(9)) : i === 6 ? "..KFFFFFK".concat(row.slice(9)) : row,
 );
@@ -644,7 +644,7 @@ const ufo: MascotScene = {
   key: "ufo",
   name: "UFO",
   story:
-    "Polpetto è al suo posto. In alto arriva un UFO che si ferma sopra di lui: Polpetto si accorge, il raggio di luce lo smaterializza riga per riga e l'UFO se ne va con il bottino.",
+    "tentacle è al suo posto. In alto arriva un UFO che si ferma sopra di lui: tentacle si accorge, il raggio di luce lo smaterializza riga per riga e l'UFO se ne va con il bottino.",
   durationMs: 6_200,
   behind: false,
   frame: (t) => {
@@ -681,7 +681,7 @@ const ufo: MascotScene = {
       const width = Math.min(13, 5 + Math.floor((row - top) / 5));
       ops.push(rect([cx - Math.floor(width / 2), row, width, 1], "Q", 0.24));
     }
-    // Polpetto: there from the start; notices at 1.6; dematerialises 2.9–3.8.
+    // tentacle: there from the start; notices at 1.6; dematerialises 2.9–3.8.
     if (t < 3.8) {
       const eyes: MascotEyes = blinkAt(t, 0.8) ? "closed" : t > 1.4 && t < 2.2 ? "left" : "open";
       const gone = t < 2.9 ? 0 : Math.floor((t - 2.9) / 0.1);
@@ -788,7 +788,7 @@ const heli: MascotScene = {
   key: "heli",
   name: "Elicottero",
   story:
-    "Dall'alto scende un elicottero (cabina a bolla, porta con oblò) con Polpetto al vetro. Atterra alzando polvere, lui salta giù, l'elicottero riparte verso l'alto e lui se ne va camminando.",
+    "Dall'alto scende un elicottero (cabina a bolla, porta con oblò) con tentacle al vetro. Atterra alzando polvere, lui salta giù, l'elicottero riparte verso l'alto e lui se ne va camminando.",
   durationMs: 9_600,
   behind: false,
   frame: (t) => {
@@ -935,7 +935,7 @@ function sameMap(a: SpriteOp["map"], b: SpriteOp["map"]): boolean {
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
 }
 
-/** Reduce Motion (owner decision 6): Polpetto stands still at home, eyes open. */
+/** Reduce Motion (owner decision 6): tentacle stands still at home, eyes open. */
 export function stillFrame(): readonly Op[] {
   return [sprite(body({ eyes: "open" }), HOME_GRID.x, HOME_GRID.y)];
 }

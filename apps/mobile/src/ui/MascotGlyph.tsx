@@ -1,14 +1,14 @@
 /**
- * Polpetto's silhouette as a 9x9 grid of cells, one ink (docs/fix/mobile-ask-surfaces.md
- * D4). The mask is `polpetto-glyph.ts`'s; this only draws it. Render only.
+ * tentacle's silhouette as a 9x9 grid of cells, one ink (docs/fix/mobile-ask-surfaces.md
+ * D4). The mask is `mascot-glyph.ts`'s; this only draws it. Render only.
  */
 import type { JSX } from "react";
 import { View } from "react-native";
-import { polpettoMask } from "../polpetto-glyph.ts";
+import { mascotMask } from "../mascot-glyph.ts";
 
-const MASK = polpettoMask();
+const MASK = mascotMask();
 
-export function PolpettoGlyph({
+export function MascotGlyph({
   color,
   size = 18,
 }: {

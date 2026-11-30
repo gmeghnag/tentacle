@@ -1,5 +1,5 @@
 /**
- * Polpetto's nine scenes (docs/feat/mobile-mascot-scenes.md Tests): the selection
+ * tentacle's nine scenes (docs/feat/mobile-mascot-scenes.md Tests): the selection
  * rule (never the same scene twice in a row), the clock (`frameAt` at the start,
  * the middle and the end of each scene — arrivals land at home, exits leave the
  * screen, and the end draws NOTHING, owner decision 4), Reduce Motion's still
@@ -52,7 +52,7 @@ function seeded(seed: number): () => number {
 }
 
 /**
- * Polpetto's own sprite in a frame: the only 9-row op (the canopy has 8, the
+ * tentacle's own sprite in a frame: the only 9-row op (the canopy has 8, the
  * rocket 20, the helicopter 12, the balloon 11, the UFO 7, bubbles and flames
  * fewer than 6). `squash` keeps 9 rows, so a landing frame is still found.
  */
@@ -65,7 +65,7 @@ function bodyOp(ops: readonly Op[]): { x: number; y: number; rows: readonly stri
   return null;
 }
 
-/** Every sprite op that is not Polpetto (the props: canopy, rocket, UFO, …). */
+/** Every sprite op that is not tentacle (the props: canopy, rocket, UFO, …). */
 function propOps(ops: readonly Op[]): { x: number; y: number; rows: readonly string[] }[] {
   return ops.flatMap((op) =>
     op.kind === "sprite" && op.rows.length !== 9 ? [{ x: op.x, y: op.y, rows: op.rows }] : [],
@@ -394,7 +394,7 @@ describe("Razzo", () => {
     expect(standing).toEqual([expect.objectContaining({ x: 40, y: 69 })]);
     expect(standing[0]?.rows.length).toBe(20);
     expect(standing[0]?.rows[7]).toBe("...CQQQQQC...");
-    // Inside: his face shows at the window, and Polpetto is no longer drawn beside it.
+    // Inside: his face shows at the window, and tentacle is no longer drawn beside it.
     const inside = frameAt(s, 4000);
     expect(bodyOp(inside)).toBeNull();
     expect(propOps(inside)[0]?.rows[7]).toBe("...CFEFEFC...");
@@ -415,7 +415,7 @@ describe("Razzo", () => {
 describe("UFO", () => {
   const s = scene("ufo");
 
-  test("Polpetto is at home from the start and notices at 1.6 s", () => {
+  test("tentacle is at home from the start and notices at 1.6 s", () => {
     const start = bodyOp(frameAt(s, 0));
     expect({ x: start?.x, y: start?.y }).toEqual({ x: 28, y: 80 });
     expect(bodyOp(frameAt(s, 1800))?.rows[3]).toBe("KEFFFEFFK");
@@ -554,7 +554,7 @@ describe("Elicottero (style B)", () => {
   });
 });
 
-describe("showsScene: the first row removes Polpetto at once (owner decisions 4 and 5)", () => {
+describe("showsScene: the first row removes tentacle at once (owner decisions 4 and 5)", () => {
   test("only an OPEN session with no rows shows a scene", () => {
     expect(showsScene({ phase: "open", rowCount: 0 })).toBe(true);
   });
@@ -564,7 +564,7 @@ describe("showsScene: the first row removes Polpetto at once (owner decisions 4 
     expect(showsScene({ phase: "open", rowCount: 40 })).toBe(false);
   });
 
-  test("`opening` shows the loading state's own words, never Polpetto", () => {
+  test("`opening` shows the loading state's own words, never tentacle", () => {
     expect(showsScene({ phase: "opening", rowCount: 0 })).toBe(false);
   });
 
@@ -658,12 +658,12 @@ describe("pixels: the one grid → points projection", () => {
 
   test("the op that overlaps an earlier one keeps its own row", () => {
     // A named case of the above, so a regression says which scene broke: the
-    // helicopter at 3.0 s draws Polpetto's face over the windscreen.
+    // helicopter at 3.0 s draws tentacle's face over the windscreen.
     const floor = (gx: number, gy: number): string =>
       `${168 + (gx - 28) * PIXEL_PT},${480 + (gy - 80) * PIXEL_PT}`;
     const cells = paint(pixels(frameAt(scene("heli"), 3000), BAND, colorsFor("soft")));
-    expect(cells.get(floor(39, 82))).toBe("#A274DE@1"); // Polpetto's body
-    expect(cells.get(floor(39, 80))).toBe("#7B3FC0@1"); // Polpetto's crown
+    expect(cells.get(floor(39, 82))).toBe("#A274DE@1"); // tentacle's body
+    expect(cells.get(floor(39, 80))).toBe("#7B3FC0@1"); // tentacle's crown
   });
 
   test("a translucent op stacked on itself stays stacked (the rocket's smoke)", () => {

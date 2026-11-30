@@ -1,4 +1,4 @@
-# feat/mobile-mascot-scenes — Polpetto enters and leaves the empty iPhone session
+# feat/mobile-mascot-scenes — tentacle enters and leaves the empty iPhone session
 
 > Type: feat · Size: M · Blast: contained · Suited: DeepSeek executes, Opus review (one round)
 > **Branch:** `feat/mobile-mascot-scenes` · **Changelog:** `changelog.d/mobile-mascot-scenes.added.md`
@@ -9,11 +9,11 @@
 
 Today an empty, open session on the iPhone shows `EmptyState` with the `bubble.left` icon,
 "Nothing here yet" / "Say something below." (`apps/mobile/src/screens/SessionScreen.tsx:1500-1508`).
-The owner wants Polpetto (the owner's 9×9 drawing, `packages/tui/src/mascot.ts:18-28`
+The owner wants tentacle (the owner's 9×9 drawing, `packages/tui/src/mascot.ts:18-28`
 `MASCOT_BITMAP`; 9 palettes `packages/tui/src/theme.ts:186-197`) there instead, animated.
 
 **Owner decisions (22/11), all final:**
-1. **Variant A** of the empty-session mockup: Polpetto alone, square crisp pixels, **6 pt per
+1. **Variant A** of the empty-session mockup: tentacle alone, square crisp pixels, **6 pt per
    pixel** (54 pt wide), home position **centred horizontally, just above the composer**. No
    "Nothing here yet" text. One palette at random among the 9 each time.
 2. **Nine scenes**, the motion reference is the mockup
@@ -28,21 +28,21 @@ The owner wants Polpetto (the owner's 9×9 drawing, `packages/tui/src/mascot.ts:
      blinks, waves a tentacle, sinks back.
    - **Nuota:** swims in from bottom-left in tentacle pulses with fading bubbles, hovers at home
      bobbing 1 px, blinks, swims out to the top-right. Starts behind the composer.
-   - **Razzo:** a 13×20 rocket stands right of home; Polpetto walks in from the left, looks
+   - **Razzo:** a 13×20 rocket stands right of home; tentacle walks in from the left, looks
      at it, hops into it (hidden behind it); his tiny face shows in the window; the rocket
      shakes with a small flame, then launches up off-screen with a flickering flame, leaving
      fading smoke puffs. No helmet.
-   - **UFO:** Polpetto is at home; a UFO flies in near the top from the left (lights
-     alternate), Polpetto looks at it and a «!» shows above him; the UFO parks above him, a
-     widening light beam extends down, Polpetto dematerialises feet first with sparkles rising
+   - **UFO:** tentacle is at home; a UFO flies in near the top from the left (lights
+     alternate), tentacle looks at it and a «!» shows above him; the UFO parks above him, a
+     widening light beam extends down, tentacle dematerialises feet first with sparkles rising
      up the beam, the beam retracts, the UFO leaves to the top-right.
    - **Mimetismo:** at home, blinks; switches palette faster and faster (8 switches over 2 s),
      then fades to transparent; only the eyes stay (light), blink once and vanish.
    - **Palloncino:** walks in from the left holding a 9×11 balloon on a string tied to a
      tentacle; stops, looks up, the balloon lifts him off the top, swaying, legs dangling.
    - **Elicottero:** a ~30×12 utility helicopter (bubble cabin, door with porthole; style B in
-     the mockup) descends from the top with Polpetto's face in the windscreen, lands with
-     dust puffs, Polpetto hops out to the left, the helicopter takes off up-right, Polpetto
+     the mockup) descends from the top with tentacle's face in the windscreen, lands with
+     dust puffs, tentacle hops out to the left, the helicopter takes off up-right, tentacle
      looks up, blinks and walks off to the left. Rotor alternates two frames.
    (Rejected by the owner, not in scope: angel-flight zipline, teleport, ink cloud, fishing
    hook, dive, soap bubble.)
@@ -50,8 +50,8 @@ The owner wants Polpetto (the owner's 9×9 drawing, `packages/tui/src/mascot.ts:
    (remember the last one app-wide, in memory is enough).
 4. **It plays once.** After the scene ends the screen stays empty until the next empty
    session. It never comes back by itself.
-5. **The first message (or any transcript item) removes Polpetto at once**, mid-scene.
-6. **Reduce Motion:** no scene; Polpetto stands still at home, eyes open.
+5. **The first message (or any transcript item) removes tentacle at once**, mid-scene.
+6. **Reduce Motion:** no scene; tentacle stands still at home, eyes open.
 7. Never meaning by hue alone (owner colour-blind): nothing here carries meaning; fine.
 8. The `loading` "Opening the session…" state is unchanged.
 
@@ -70,7 +70,7 @@ own home, not a change to it.
 
 **Preconditions (verified).**
 
-1. `apps/mobile` has no mascot code at all (`rg 'mascot|Polpetto' apps/mobile/src` → no hits),
+1. `apps/mobile` has no mascot code at all (`rg 'mascot' apps/mobile/src` → no hits before this feature),
    and does not depend on `@tentacle/tui` (`apps/mobile/package.json`), which it must not: a
    runtime import reaches `packages/tui/src/theme.ts:23` `import chalk from "chalk"`, and
    `packages/tui/node_modules/chalk` is not in the app's bundle (proved:
@@ -125,7 +125,7 @@ own home, not a change to it.
 - **D5 — "never the same scene twice in a row", app-wide, in memory**: `SceneMemory`
   (`{ last, plays }`) with one module-level instance, passed in (testable, like
   `activity-memory.ts`). `pickScene(last, rand)` is the pure rule.
-- **D6 — Reduce Motion**: no scene and no loop — `stillFrame()` (Polpetto at home, eyes open),
+- **D6 — Reduce Motion**: no scene and no loop — `stillFrame()` (tentacle at home, eyes open),
   read live from `useAccessibilityFlags`, so toggling it mid-scene converges (owner 6).
 - **D7 — wiring**: the layer renders only on an empty, open session
   (`state.view.rows.length === 0 && state.status.phase === "open"`), so the first message (or
@@ -207,7 +207,7 @@ Hints, as written by the orchestrator (kept for traceability):
 ## Validation (mandatory, report in Execution)
 
 Simulator screenshots in light AND dark theme, mid-scene for each of the 9 scenes, plus the
-Reduce Motion still and the state right after sending the first message (Polpetto gone).
+Reduce Motion still and the state right after sending the first message (tentacle gone).
 Save them under `docs/feat/mobile-mascot-scenes/`. End your report with
 `SCREENSHOTS: <paths>` and `READY` or `NOT READY: <why>`.
 
@@ -221,7 +221,7 @@ and the sprite's bottom at home is `480+54 = 534`, i.e. `610−534 = 76` pt abov
 So "centred horizontally, just above the composer" (owner decision 1) is the mockup's own
 home, and `HOME_INSET_PT = 76` is its derivation, not a new taste. Recorded, with the rest of
 the preconditions, in `.tentacle/tmp/mobile-mascot-scenes/repro.txt` (capability absent:
-`rg 'mascot|Polpetto' apps/mobile/src` → no hits).
+`rg 'mascot' apps/mobile/src` → no hits before this feature).
 
 **As built, in the Implementation's order.**
 
@@ -357,7 +357,7 @@ pure module under `tsc --strict --noUncheckedIndexedAccess` → clean.
 **Verdict: REQUEST-CHANGES** (2 MEDIUM, no HIGH).
 
 1. **MEDIUM — Paracadute never alternates.** `apps/mobile/src/ui/MascotScene.tsx:108` always
-   calls `frameAt(scene, elapsedMs, 0, …)`, so `run` is 0 every time and Polpetto always walks
+   calls `frameAt(scene, elapsedMs, 0, …)`, so `run` is 0 every time and tentacle always walks
    off the same side, against owner decision 2 ("alternating left/right per run"). The module
    supports it (`mascot-scenes.ts:395`, and a mutation there is caught by `mascot-scenes.test.ts`),
    but at the integration point that test proves nothing. Camo's palette order (`:729`) is frozen
@@ -366,7 +366,7 @@ pure module under `tsc --strict --noUncheckedIndexedAccess` → clean.
    `x|w|color|alpha` and emits them in first-seen key order, so a later op no longer paints over
    an earlier one. Repro (`.tentacle/tmp/mobile-mascot-scenes/order.ts`, `detail.ts`: painter over
    `pixels(ops)` vs. over each `pixels([op])` in op order): heli 3 frames wrong from t=3.0 s
-   (6 cells, e.g. `234,482` expected `#A274DE` got `#B387EA` — Polpetto's face in the windscreen),
+   (6 cells, e.g. `234,482` expected `#A274DE` got `#B387EA` — tentacle's face in the windscreen),
    rocket 2 frames from t=4.8 s (alpha stacking of smoke). No test checks that occlusion survives
    the merge. Fix: merge only vertically adjacent rects with nothing drawn between them in op
    order (or merge per op), plus a test of that property across all scenes.
