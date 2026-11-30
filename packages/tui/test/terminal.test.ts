@@ -48,11 +48,48 @@ describe("installTerminalRestore", () => {
     ] as const) {
       const { proc, emit, exitCodes } = fakeProc();
       let restores = 0;
-      installTerminalRestore(proc, () => restores++);
+      installTerminalRestore(proc, () => restores++, "linux");
       emit(signal);
       expect(restores).toBe(1);
       expect(exitCodes).toEqual([code]);
     }
+  });
+
+  test("a terminal hang-up (SIGHUP) also restores and exits 129 — on POSIX too", () => {
+    // §7 promises a `--rm` TUI deletes after a hang-up (attach-run.ts:462), and
+    // the delete is an `exit` handler: without this listener the net never runs.
+    // Mutation: drop SIGHUP from the POSIX row → 0 restores, no exit call.
+    for (const platform of ["linux", "darwin", "win32"]) {
+      const { proc, emit, exitCodes } = fakeProc();
+      let restores = 0;
+      installTerminalRestore(proc, () => restores++, platform);
+      emit("SIGHUP");
+      expect({ platform, restores, exitCodes }).toEqual({
+        platform,
+        restores: 1,
+        exitCodes: [129],
+      });
+    }
+  });
+
+  test("win32: Ctrl+Break (SIGBREAK) restores and exits 149; no SIGTERM listener", () => {
+    // SIGTERM is listenable but never raised on win32 (dead code), and SIGBREAK
+    // is what a Ctrl+Break raises — unhandled, the process dies without running
+    // any `exit` net at all.
+    const { proc, emit, exitCodes, count } = fakeProc();
+    let restores = 0;
+    installTerminalRestore(proc, () => restores++, "win32");
+    expect(count("SIGTERM")).toBe(0);
+    emit("SIGBREAK");
+    expect(restores).toBe(1);
+    expect(exitCodes).toEqual([149]);
+  });
+
+  test("POSIX never listens to SIGBREAK (no such signal)", () => {
+    const { proc, count } = fakeProc();
+    installTerminalRestore(proc, () => {}, "linux");
+    expect(count("SIGBREAK")).toBe(0);
+    expect(count("SIGHUP")).toBe(1);
   });
 
   test("restores at most once across multiple teardown events", () => {
@@ -66,11 +103,22 @@ describe("installTerminalRestore", () => {
   });
 
   test("the teardown removes every listener it installed", () => {
-    const { proc, count } = fakeProc();
-    const uninstall = installTerminalRestore(proc, () => {});
-    expect(count("exit") + count("SIGINT") + count("SIGTERM")).toBe(3);
-    uninstall();
-    expect(count("exit") + count("SIGINT") + count("SIGTERM")).toBe(0);
+    for (const [platform, breaking] of [
+      ["linux", 0],
+      ["win32", 1],
+    ] as const) {
+      const { proc, count } = fakeProc();
+      const uninstall = installTerminalRestore(proc, () => {}, platform);
+      // `exit` + that platform's three stop signals, and nothing else.
+      expect(count("exit") + count("SIGINT") + count("SIGTERM") + count("SIGHUP")).toBe(
+        4 - breaking,
+      );
+      expect(count("SIGBREAK")).toBe(breaking);
+      uninstall();
+      for (const event of ["exit", "SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) {
+        expect({ platform, event, left: count(event) }).toEqual({ platform, event, left: 0 });
+      }
+    }
   });
 });
 

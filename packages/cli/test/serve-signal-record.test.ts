@@ -7,6 +7,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { untilAsync } from "../../client/test/support/fakes.ts";
 
 const SRC = join(import.meta.dir, "..", "src");
@@ -39,35 +40,43 @@ function names(dir: string): string[] {
 }
 
 describe("a signalled serve removes its record", () => {
+  // POSIX only (docs/feat/windows-signals.md O5): on win32 another process has no
+  // way to DELIVER SIGHUP/SIGTERM/SIGINT — Bun's `kill` gives `ENOSYS` or a hard
+  // terminate — so the three delivery cases below prove nothing there (the
+  // graceful stop itself is covered natively; Execution step 4).
   for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"] as const) {
-    test(`${signal}: a graceful stop, exit 0, no record left`, async () => {
-      const { project, env, daemons } = scratch();
-      const child = Bun.spawn(
-        [process.execPath, join(SRC, "main.ts"), "daemon", "--port", "0", "--no-relay"],
-        { cwd: project, env, stdout: "pipe", stderr: "pipe" },
-      );
-      children.push(child);
-      let log = "";
-      const decoder = new TextDecoder();
-      const drained = child.stderr.pipeTo(
-        new WritableStream({
-          write(chunk: Uint8Array) {
-            log += decoder.decode(chunk);
-          },
-        }),
-      );
-      // The signal handlers are installed before the listening line is printed.
-      await untilAsync(async () => log.includes("daemon listening on"), 20_000);
-      expect(names(daemons)).toEqual([`${child.pid}.json`]);
-      child.kill(signal);
-      const code = await child.exited;
-      await drained;
-      expect({ code, signal: child.signalCode, left: names(daemons) }).toEqual({
-        code: 0,
-        signal: null,
-        left: [],
-      });
-    }, 30_000);
+    posixOnly("os")(
+      `${signal}: a graceful stop, exit 0, no record left`,
+      async () => {
+        const { project, env, daemons } = scratch();
+        const child = Bun.spawn(
+          [process.execPath, join(SRC, "main.ts"), "daemon", "--port", "0", "--no-relay"],
+          { cwd: project, env, stdout: "pipe", stderr: "pipe" },
+        );
+        children.push(child);
+        let log = "";
+        const decoder = new TextDecoder();
+        const drained = child.stderr.pipeTo(
+          new WritableStream({
+            write(chunk: Uint8Array) {
+              log += decoder.decode(chunk);
+            },
+          }),
+        );
+        // The signal handlers are installed before the listening line is printed.
+        await untilAsync(async () => log.includes("daemon listening on"), 20_000);
+        expect(names(daemons)).toEqual([`${child.pid}.json`]);
+        child.kill(signal);
+        const code = await child.exited;
+        await drained;
+        expect({ code, signal: child.signalCode, left: names(daemons) }).toEqual({
+          code: 0,
+          signal: null,
+          left: [],
+        });
+      },
+      30_000,
+    );
   }
 
   test("an uncaught error: the exit listener removes the record", async () => {

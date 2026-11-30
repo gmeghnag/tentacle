@@ -1,0 +1,1 @@
+- **Windows signals and exit nets.** Closing the window, a hang-up or Ctrl+Break now restores the terminal and runs the `--rm` delete-on-exit net (which also works from source runs), and `serve` stops gracefully on Ctrl+Break.

@@ -92,6 +92,30 @@ describe("spawnContainerDelete (the exit net)", () => {
     expect(containerDeleteCommand("bun")[2]).toContain("container-cleanup.ts");
   });
 
+  test("from `bun.exe` (a native Windows source run) → `bun -e <import>`, not a script path", () => {
+    // `container.exe __delete-container` is a script path to bun: nothing is
+    // deleted and the container leaks (docs/feat/windows-signals.md defect 1).
+    // Mutation: drop the `.exe` strip → `[execPath, "__delete-container"]`.
+    for (const bunExe of ["C:\\Users\\u\\.bun\\bin\\bun.exe", "BUN.EXE"]) {
+      const cmd = containerDeleteCommand(bunExe, "/repo/x/container-cleanup.ts");
+      expect(cmd.slice(0, 2)).toEqual(["bun", "-e"]);
+      expect(cmd[2]).toContain('await import("/repo/x/container-cleanup.ts")');
+    }
+  });
+
+  test("a compiled Windows binary re-execs ITSELF; no secret in the argv of the bun.exe case", () => {
+    expect(containerDeleteCommand("C:\\tools\\tentacle.exe", "/repo/x.ts")).toEqual([
+      "C:\\tools\\tentacle.exe",
+      "__delete-container",
+    ]);
+    const { spawned, spawn } = spySpawner();
+    spawnContainerDelete(tlsEndpoint, "c1", spawn, "C:\\Users\\u\\.bun\\bin\\bun.exe");
+    const argv = spawned[0]?.cmd.join(" ") ?? "";
+    expect(argv.startsWith("bun -e ")).toBe(true);
+    expect(argv).not.toContain("SECRETKEYMATERIAL");
+    expect(argv).not.toContain("CERT-PEM");
+  });
+
   test("a spawn failure is swallowed (the net must never break the exit)", () => {
     expect(() =>
       spawnContainerDelete(tlsEndpoint, "c", () => {
