@@ -14,7 +14,7 @@ subsystems:
 2. **Model/provider layer** — provider-agnostic: a `ModelProvider` contract with two native wire formats (OpenAI-compatible `/v1/chat/completions`, Anthropic Messages `/v1/messages`).
 3. **Tool system** — extensible registry with schemas, permissions; MCP for third-party tools.
 4. **Context engineering** — token budget, compaction/summarization, caching, file-state tracking.
-5. **Execution environment** — where tools run (host now; container later), behind one interface.
+5. **Execution environment** — where tools run (the host, a container, a k8s pod), behind one interface.
 6. **Permission & safety** — approval gates, allow/deny policy for destructive actions.
 7. **Session/state** — persistence, resume, checkpoints, transcripts.
 8. **Reasoning scaffolding** — plan mode, sub-agents, test-feedback loops.
