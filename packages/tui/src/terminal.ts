@@ -4,14 +4,25 @@
  * can end.
  *
  * `process.once("exit")` fires on a normal/`process.exit()` teardown but NOT on
- * a delivered SIGINT/SIGTERM, so a `kill` (or an editor/CI stopping the process)
- * would otherwise leave the terminal stuck on the alt-screen with `?1000h/?1006h`
- * mouse reporting and `?2004h` paste mode still on — a wrecked shell. We restore
- * on the signals too, then re-exit with the conventional `128 + signum` code.
+ * a delivered SIGINT/SIGTERM/SIGHUP, so a `kill`, an editor/CI stopping the
+ * process or a closed terminal window would otherwise leave the terminal stuck
+ * on the alt-screen with `?1000h/?1006h` mouse reporting and `?2004h` paste mode
+ * still on — a wrecked shell. We restore on the signals too, then re-exit with
+ * the conventional `128 + signum` code.
+ *
+ * WHICH signals is the platform's answer (`stopSignals`/`SIGNAL_EXIT_CODE` in
+ * `@tentacle/core`, docs/feat/windows-signals.md D1/D2): POSIX INT/TERM/HUP,
+ * win32 INT/HUP/BREAK. The listeners matter beyond the terminal — a signal with
+ * NO listener ends the process without running `exit` handlers, and every
+ * workload net (§7's `--rm` delete-on-exit child) is one. A win32 console close
+ * raises SIGHUP and Ctrl+Break raises SIGBREAK; both used to skip the net
+ * entirely, so closing the window leaked the workload.
  *
  * Pure of Ink/React and driven through an injected `ProcessLike`, so it unit-tests
  * without a real TTY or real signals.
  */
+
+import { SIGNAL_EXIT_CODE, stopSignals } from "@tentacle/core";
 
 // Enter: alternate screen + SGR mouse reporting + bracketed paste. 1000 = button
 // events (incl. the wheel), 1002 = also report motion while a button is down
@@ -27,8 +38,6 @@ export interface ProcessLike {
   off(event: string, listener: (...args: unknown[]) => void): unknown;
   exit(code?: number): void;
 }
-
-const SIGNAL_EXIT: Readonly<Record<string, number>> = { SIGINT: 130, SIGTERM: 143 };
 
 /**
  * Put the terminal back the way a TUI found it (docs/feat/tui-light-theme.md,
@@ -65,11 +74,17 @@ export function restoreTerminalOnExit(
 }
 
 /**
- * Wire `restore` to normal exit and to SIGINT/SIGTERM. `restore` runs at most
- * once however the process ends. On a signal it runs, then the process exits
- * `128 + signum`. Returns a teardown that removes every listener this installed.
+ * Wire `restore` to normal exit and to `platform`'s stop signals
+ * (`stopSignals`: POSIX INT/TERM/HUP, win32 INT/HUP/BREAK). `restore` runs at
+ * most once however the process ends. On a signal it runs, then the process
+ * exits `128 + signum` — which is what makes the `exit` nets run. Returns a
+ * teardown that removes every listener this installed.
  */
-export function installTerminalRestore(proc: ProcessLike, restore: () => void): () => void {
+export function installTerminalRestore(
+  proc: ProcessLike,
+  restore: () => void,
+  platform: string = process.platform,
+): () => void {
   let restored = false;
   const runOnce = (): void => {
     if (!restored) {
@@ -84,8 +99,8 @@ export function installTerminalRestore(proc: ProcessLike, restore: () => void): 
       runOnce();
       proc.exit(code);
     };
-  const signalHandlers = Object.entries(SIGNAL_EXIT).map(
-    ([signal, code]) => [signal, makeSignalHandler(code)] as const,
+  const signalHandlers = stopSignals(platform).map(
+    (signal) => [signal, makeSignalHandler(SIGNAL_EXIT_CODE[signal])] as const,
   );
 
   proc.on("exit", onExit);

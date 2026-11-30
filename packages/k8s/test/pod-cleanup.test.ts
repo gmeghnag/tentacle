@@ -150,6 +150,37 @@ describe("podDeleteCommand", () => {
     // Crucially the deleter is the binary itself — not a hardcoded `bun`.
     expect(podDeleteCommand(exe)[0]).not.toBe("bun");
   });
+
+  test("from `bun.exe` (a native Windows source run) → `bun -e <script>`, not a script path", () => {
+    // The whole exit net on Windows: `bun.exe __delete-pod` is read by bun as a
+    // SCRIPT PATH and deletes nothing, so the pod leaks (docs/feat/windows-signals.md
+    // defect 1). Mutation: drop the `.exe` strip → back to `[execPath, "__delete-pod"]`.
+    for (const bunExe of [
+      "C:\\Users\\u\\.bun\\bin\\bun.exe",
+      "bun.exe",
+      // Case-insensitively: NTFS hands back whatever case the path was written in.
+      "C:\\Users\\u\\.bun\\bin\\BUN.EXE",
+    ]) {
+      const cmd = podDeleteCommand(bunExe);
+      expect(cmd).toEqual(["bun", "-e", buildPodDeleteScript()]);
+      expect(cmd[0]).toBe("bun");
+    }
+  });
+
+  test("a compiled Windows binary still re-execs ITSELF, path untouched", () => {
+    // Only a `bun.exe` basename is rewritten: the distributed `tentacle.exe`
+    // must keep its own (absolute, backslashed) path — no PATH lookup.
+    const exe = "C:\\tools\\tentacle.exe";
+    expect(podDeleteCommand(exe)).toEqual([exe, "__delete-pod"]);
+  });
+
+  test("no secret ever reaches the argv of the deleter (T4)", () => {
+    const text = podDeleteCommand("C:\\Users\\u\\.bun\\bin\\bun.exe").join(" ");
+    // The source-run script is static; the token/TLS material is env-only.
+    expect(text).not.toContain("secret-token");
+    expect(text).not.toContain("KEY-PEM");
+    expect(text).not.toContain("https://api.cluster");
+  });
 });
 
 describe("deletePodFromEnv", () => {

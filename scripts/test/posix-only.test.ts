@@ -191,12 +191,17 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     ["packages/exec/test/confinement.test.ts", 9],
   ],
   os: [
+    // The three delivery cases (SIGTERM/SIGHUP/SIGINT) are one inline marker in a
+    // loop over the signal list — win32 has no way to deliver any of them.
+    ["packages/cli/test/serve-signal-record.test.ts", 1],
     ["packages/cli/test/voice-tui-config.test.ts", 1],
     ["packages/docker/test/byte-duplex.test.ts", 2],
     ["packages/docker/test/ssh-dialer.test.ts", 1],
     // SIGHUP/SIGTERM delivery + POSIX exit codes (W4 owns win32 signals);
     // the rest of the file runs natively since docs/feat/windows-shell.md.
     ["packages/exec/test/process-tree.test.ts", 2],
+    // SIGHUP delivery to a real process (docs/feat/windows-signals.md T5).
+    ["packages/tui/test/terminal-exit-net.test.ts", 1],
   ],
 };
 

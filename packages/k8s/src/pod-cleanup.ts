@@ -148,7 +148,13 @@ export const DELETE_POD_SUBCOMMAND = "__delete-pod";
  * required. From source (`execPath` is `bun`) → `bun -e <script>`.
  */
 export function podDeleteCommand(execPath: string): string[] {
-  const base = execPath.replace(/\\/g, "/").split("/").pop() ?? "";
+  // On native Windows the bun basename is `bun.exe`, and `bun.exe __delete-pod`
+  // is a SCRIPT PATH to bun — it deletes nothing (docs/feat/windows-signals.md D4).
+  // (`BUN.EXE` is legal: NTFS is case-insensitive, so one trailing `.exe` is
+  // stripped case-insensitively and the rest compared folded.)
+  const base = (execPath.replace(/\\/g, "/").split("/").pop() ?? "")
+    .replace(/\.exe$/i, "")
+    .toLowerCase();
   const isBun = base === "bun" || base.startsWith("bun-");
   return isBun ? ["bun", "-e", buildPodDeleteScript()] : [execPath, DELETE_POD_SUBCOMMAND];
 }

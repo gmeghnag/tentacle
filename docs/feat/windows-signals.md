@@ -142,8 +142,11 @@ the same as a second signal today (the record's stale-sweep covers it) — state
 not designed around.
 
 **D4 — deleter command (`pod-cleanup.ts`, `container-cleanup.ts`).** The bun
-test strips one trailing `.exe` case-insensitively before comparing:
-`const base = …pop()?.replace(/\.exe$/i, "")`. Source run keeps `"bun"` (PATH)
+test strips one trailing `.exe` **and folds case** before comparing:
+`const base = …pop()?.replace(/\.exe$/i, "").toLowerCase()` — the fold is not
+cosmetic: NTFS is case-insensitive, so a `…\BUN.EXE` path is legal, and T4 below
+names it (corrected during Execution, where the strip alone left `BUN` ≠ `bun`).
+Source run keeps `"bun"` (PATH)
 as argv[0] — unchanged on POSIX. Duplicated 2-line rule in both (k8s has no core
 dependency; adding one for 2 lines is not worth it) — pinned by a test in each.
 
@@ -262,7 +265,194 @@ Red on main first (each on its property assertion), then green; mutation-check T
 
 ## Execution
 
-*— (executor), (date)*
+*— claude-code 2.1.332 (the CLI child's exact model id is not exposed to it), 2026-11-30*
+
+Native box: Windows 11 PC, `ssh -i ~/.ssh/win-pc-key giuli@192.168.1.2`
+(PowerShell 5.1, **Bun 1.4.5**), scratch clone `%USERPROFILE%\tentacle-w2` at
+`main` 954a1e6c, probe scratch `%USERPROFILE%\probe-ws`. macOS side: Bun 1.4.3.
+Nothing was edited before step 0.
+
+### Step 0.1 — repro on main (also red on macOS)
+
+`probe-argv.ts` (pure, OS-independent):
+
+```
+"C:\\Users\\u\\.bun\\bin\\bun.exe" -> "C:\\Users\\u\\.bun\\bin\\bun.exe" | container: same
+"BUN.EXE"                          -> "BUN.EXE"                          | container: same
+"/usr/local/bin/bun"               -> "bun"                              | container: "bun"
+```
+
+⇒ defect 1 reproduced: a native source run's deleter argv is
+`[bun.exe, "__delete-pod"]`.
+
+Native, per file on main (`& bun test ./<file>`):
+
+| file | result |
+| --- | --- |
+| `packages/k8s/test/pod-cleanup.test.ts` | 9 pass **1 fail** — `spawnPodDelete > spawns a detached bun -e child with the pod URL in env` (defect 1) |
+| `packages/docker/test/container-cleanup.test.ts` | 8 pass 0 fail (its test uses literal paths, never `process.execPath` — defect 1 is k8s-only there) |
+| `packages/cli/test/serve-signal-record.test.ts` | 1 pass **3 fail** — SIGTERM/SIGHUP/SIGINT (O5, as assumed) |
+| `packages/cli/test/serve-signals.test.ts` | 13 pass 0 fail (as assumed) |
+| `packages/tui/test/terminal.test.ts` | 8 pass 0 fail (as assumed) |
+| `packages/exec/test/process-group.test.ts` | 2 pass **7 fail** |
+
+**The 7 `process-group` failures are NOT W4** (D5 keeps the file unchanged):
+the first is `process-group.test.ts:45` `Expected to contain: 82925 / Received
+[ 1 ]` — the tracked group's **ref** is an opaque win32 id, not a pgid (the W3
+`windows-shell` address shape), and the rest are that same registry/forwarding
+class (`trackGroup returns the ref…`, `applyGroupMessage …`, the Worker
+forwarding). None asserts signal delivery or an exit net; all 7 are the same
+count on main and on the branch.
+
+### Step 0.2 — the probe (the load-bearing check)
+
+`probe-parent.ts` + `probe.ps1` (pasted below): the parent registers
+SIGHUP/SIGINT/SIGBREAK → `process.exit(128+signum)` and `process.once("exit")`
+spawns `Bun.spawn([bun,"-e","<sleep 8 s, write a marker>"],
+{detached:true, stdio:["ignore","ignore","ignore"]}).unref()`; the runner starts
+it with `Start-Process -PassThru` (its own console) and delivers the event.
+
+| case | delivered by | result |
+| --- | --- | --- |
+| (i) console close | `PostMessage(parent's GetConsoleWindow, WM_CLOSE)` (hwnd read from the parent's own `bun:ffi` `GetConsoleWindow`, written to a file) | **PASS**: `handled-SIGHUP`, `exit-code=129`, `EXIT-RAN yes`, `DELETER yes` (marker after its 8 s sleep) |
+| (ii) Ctrl+Break | `GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0)` from a helper after `AttachConsole(pid)` | **PASS**: `handled-SIGBREAK`, `exit-code=149`, `EXIT-RAN yes`, `DELETER yes` |
+| (iii) Ctrl+C | same helper, `CTRL_C_EVENT` | **not observed**: first attempt `AttachConsole` failed, second delivered (`GenerateConsoleCtrlEvent` returned true) but the parent never ran its SIGINT handler. Windows only delivers `CTRL_C_EVENT` to a sender's own process group; the TUI does not depend on it (`exitOnCtrlC: false`, Ctrl+C arrives as the `0x03` **byte**, documented above), so no code rests on it. |
+
+Timing: signal handler → `exit` handler **1 ms** in both (i) and (ii) — far
+inside the 5 s console-close budget — and the detached child was still alive to
+write its marker 8 s later. **Both halves of the load-bearing assumption hold
+on win32**: the spawn completes before the dying process goes, and the child
+survives the console close/`Ctrl+Break`.
+
+### Step 0.3 — green on the branch (same native box, my files overlaid on main)
+
+| file | before | after |
+| --- | --- | --- |
+| `packages/core/test/platform-signals.test.ts` | — | 6 pass |
+| `packages/k8s/test/pod-cleanup.test.ts` | 9/1 | **13 pass 0 fail** |
+| `packages/docker/test/container-cleanup.test.ts` | 8/0 | 10 pass 0 fail |
+| `packages/cli/test/serve-signals.test.ts` | 13/0 | 18 pass 0 fail |
+| `packages/cli/test/serve-signal-record.test.ts` | 1/3 | **1 pass 3 skip 0 fail** |
+| `packages/tui/test/terminal.test.ts` | 8/0 | 11 pass 0 fail |
+| `packages/tui/test/terminal-exit-net.test.ts` | — | 1 skip (posixOnly) |
+| `scripts/test/posix-only.test.ts` | — | 7 pass 0 fail (new pins correct on win32) |
+| `packages/exec/test/process-group.test.ts` | 2/7 | 2/7 (unchanged, not W4) |
+
+Two native defects in **my own work** were found only by running there, both
+fixed before the gate:
+1. `serve-signals.test.ts` **hung for >240 s on win32**: the existing
+   `awaitServeShutdown(host, …)` cases rely on the default platform, which is
+   now `win32` → no `SIGTERM` listener → `await shutdown.done` never resolves.
+   Fixed by pinning `POSIX = "linux"` explicitly in every case of that
+   `describe` (they assert the POSIX row). Anything else that asserts a
+   platform's row must do the same.
+2. `BUN.EXE` (uppercase, legal on case-insensitive NTFS) failed even after the
+   plan's `.exe` strip: `"BUN" !== "bun"` ⇒ D4 gained `.toLowerCase()` (the doc's
+   Implementation is corrected).
+
+Full serial runner on the branch (`%USERPROFILE%\run-suite.ps1`, one
+`bun test <file>` per file): **`files=1187 pass=16384 fail=112 skip=95
+timeouts=0 secs=1311`**. The two W4 targets are gone from the failed-file list
+(`pod-cleanup` 1→0, `serve-signal-record` 3→3 skips, +3 skip); `process-group`
+still 7 (not W4); the remaining fails sit in other packages (`cli/main` 24,
+`desktop-cmd` 11, `workspace-io` 9 …) — the class the W4 eval already carried,
+and no per-file count moved because of this change. Caveat: `run-suite.ps1`
+enumerates `git ls-files`, so the two **new** test files
+(`core/test/platform-signals.test.ts`, `tui/test/terminal-exit-net.test.ts`)
+ran separately (6 pass / 1 skip) rather than in that total.
+
+### 0.4 — manual end-to-end
+Not run: this PC has no reachable container engine (Docker Desktop/k8s endpoint)
+and the exit net needs one to delete. The child's own path is covered by the
+probe above (the argv it builds is pinned by T4, and its body by
+`deletePodFromEnv`/`deleteContainerFromEnv` tests); the unverified part is
+exactly "a real engine deletes on a window close" — `tentacle run --rm` on a PC
+with Docker Desktop, close the window, `docker ps -a` after ≤ 15 s.
+
+### Appendix — the probe (scratch is gitignored, so it is pasted here)
+
+`probe-parent.ts` (run as `bun.exe probe-parent.ts <dir>`):
+
+```ts
+import { writeFileSync } from "node:fs";
+import { dlopen, FFIType } from "bun:ffi";
+const kernel32 = dlopen("kernel32.dll", { GetConsoleWindow: { args: [], returns: FFIType.ptr } });
+const dir = process.argv[2] ?? ".";
+const stamp = (name: string, text?: string) => writeFileSync(`${dir}\\${name}`, text ?? String(Date.now()));
+const CODES: Record<string, number> = { SIGHUP: 129, SIGINT: 130, SIGBREAK: 149 };
+for (const signal of ["SIGHUP", "SIGINT", "SIGBREAK"]) {
+  process.on(signal as never, () => { stamp(`handled-${signal}`); process.exit(CODES[signal]); });
+}
+process.once("exit", (code) => {
+  stamp("exit-ran");
+  const script = `await Bun.sleep(8000); require("node:fs").writeFileSync(${JSON.stringify(dir + "\\deleter-marker")}, "D");`;
+  Bun.spawn([process.execPath, "-e", script], { detached: true, stdio: ["ignore", "ignore", "ignore"] }).unref();
+  writeFileSync(`${dir}\\exit-code`, String(code));
+});
+stamp("hwnd", String(kernel32.symbols.GetConsoleWindow()));
+stamp("ready");
+setInterval(() => {}, 1000);
+```
+
+`probe.ps1 -Mode close|break|send -Pid2 <parent pid>`: `Add-Type` P/Invoke
+(`AttachConsole`, `FreeConsole`, `GenerateConsoleCtrlEvent`, `PostMessage`);
+starts the parent with `Start-Process -PassThru` (its own console), waits for
+`ready`, then either posts `WM_CLOSE` (0x0010) to the hwnd the parent wrote, or
+runs a hidden helper that `AttachConsole(parent)`s and sends
+`GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT|CTRL_C_EVENT, 0)`; finally waits for
+the parent (12 s) plus 9 s for the child's marker and prints the file set.
+
+
+### As-built, in order
+
+1. `packages/core/src/platform/signals.ts` (new) — `StopSignal`,
+   `SIGNAL_EXIT_CODE` (HUP 129 / INT 130 / TERM 143 / BREAK 149),
+   `stopSignals(platform)` (POSIX INT/TERM/HUP; win32 INT/HUP/BREAK; anything
+   else POSIX), `CONSOLE_CLOSE_BUDGET_MS = 5_000`; exported from
+   `packages/core/src/index.ts`. Test `packages/core/test/platform-signals.test.ts`
+   (new module: red by mutation, M1–M3 below).
+2. `packages/k8s/src/pod-cleanup.ts:153-157` and
+   `packages/docker/src/container-cleanup.ts:70-74` (the `isBun` rule) — D4.
+   T4 written first and shown **red** (`podDeleteCommand`/`spawnContainerDelete`
+   with `bun.exe` → `[exe, __delete-pod]`, expected `["bun","-e",…]`).
+3. `packages/tui/src/terminal.ts:83` — `installTerminalRestore(proc, restore,
+   platform = process.platform)` over `stopSignals(platform)` +
+   `SIGNAL_EXIT_CODE`; the local `SIGNAL_EXIT` table deleted; header comment
+   now says why the listeners matter beyond the terminal (an unheard signal
+   runs no `exit` handler, i.e. no workload net). `packages/tui/src/run.tsx`
+   comment updated. T2 red first (4 fails: SIGHUP/SIGBREAK/teardown counts).
+4. `packages/cli/src/serve-signals.ts:21,47` — `serveStopSignals(platform)`;
+   `awaitServeShutdown(host, stop, platform = process.platform)`; `SIGBREAK`
+   added to the exit-code path via `SIGNAL_EXIT_CODE`. `SERVE_STOP_SIGNALS` is
+   **deleted** (D3's arrow; its only remaining consumer was the test, which now
+   asks `serveStopSignals("linux")`). T3 red first, by building
+   `serveStopSignals` on the old table: 2 fails (win32 row + first-SIGBREAK).
+   `cli/src/main.ts:1393` unchanged (defaults to the host platform).
+5. `packages/tui/test/terminal-exit-net.test.ts` (new, `posixOnly("os")`) — T5:
+   a real child, a real `SIGHUP`, `exit` handler must run, code 129.
+6. `packages/cli/test/serve-signal-record.test.ts` — the 3 signal cases are
+   `posixOnly("os")`; `scripts/test/posix-only.test.ts` pins `os` +1 site (the
+   one `posixOnly("os")` in the loop covers all 3 signals — the pin counts call
+   **sites**, so the loop is one) and +1 for T5's file.
+7. `changelog.d/windows-signals.fixed.md`.
+
+**Mutation checks** (each applied to the source, run, then reverted):
+
+| mutation | result |
+| --- | --- |
+| M1 `SIGNAL_EXIT_CODE.SIGHUP` 129 → 130 | 2 fail (T1 `SIGNAL_EXIT_CODE`, T2 SIGHUP exit code) |
+| M2 drop `"SIGHUP"` from the POSIX row | 6 fail — including **T5** (`a signalled TUI runs its exit nets > SIGHUP …`) and T2's teardown count |
+| M3 win32 row `SIGBREAK` → `SIGTERM` | 3 fail (T1 win32 row, T3 `serveStopSignals`, T3 SIGBREAK shutdown) |
+| M4 (shown pre-fix) deleter `.exe` strip | 3 fail (T4 k8s + 2 docker) — and the strip **alone** left `BUN.EXE` red, which is how the `.toLowerCase()` drift was found |
+
+**Drift from the Implementation** (all recorded above): D4 gained a case fold
+(doc corrected); `SERVE_STOP_SIGNALS` removed rather than re-typed (the design's
+own arrow); the probe's `GetConsoleWindow` had to come from the **parent**
+(a `MainWindowHandle` lookup from the runner is 0 for a console child under an
+ssh session, so the first close attempt delivered nothing); Ctrl+C delivery
+unproven as noted; `packages/cli/src/attach-run.ts:462`'s comment left untouched
+(its wording already says SIGTERM/SIGHUP, and is now true on POSIX too).
+
 
 ## Review
 

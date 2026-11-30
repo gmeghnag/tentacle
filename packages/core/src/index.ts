@@ -41,6 +41,7 @@ export * from "./hooks.ts";
 export * from "./image-sniff.ts";
 export * from "./secret-path.ts";
 export * from "./platform/paths.ts";
+export * from "./platform/signals.ts";
 export * from "./artifact-kind.ts";
 export * from "./artifact-card.ts";
 export * from "./artifact-csp.ts";

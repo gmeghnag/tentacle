@@ -143,9 +143,12 @@ export async function startTui(agent: Agent | null, options: TuiOptions): Promis
   if (fullscreen) {
     process.stdout.write(ENTER_FULLSCREEN);
   }
-  // Safety net: restore the terminal on normal exit AND on SIGINT/SIGTERM (a
-  // signal kill never fires "exit", which would otherwise leave the alt-screen
-  // and mouse reporting on). Removed in the `finally` below.
+  // Safety net: restore the terminal on normal exit AND on the platform's stop
+  // signals (`installTerminalRestore`: POSIX INT/TERM/HUP, win32 INT/HUP/BREAK).
+  // A signal with no listener never fires "exit", which would otherwise leave
+  // the alt-screen and mouse reporting on — and skip every workload net (§7's
+  // `--rm` delete-on-exit child is an `exit` handler). A win32 console close
+  // raises SIGHUP, Ctrl+Break raises SIGBREAK. Removed in the `finally` below.
   const uninstallRestore = installTerminalRestore(process as unknown as ProcessLike, restore);
   // A timed-out probe left the tty raw and a reply may still arrive: guard Ink's
   // input, or the reply is parsed as keystrokes. Otherwise Ink gets the real stdin.
