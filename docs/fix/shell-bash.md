@@ -366,3 +366,44 @@ this host is bash 3.2.57, where those two never executed the hidden command.
 Verify with the repro in a `debian` container.
 
 ## Review
+
+*— claude-opus-5-5, 2026-11-30* · **Verdict: REQUEST-CHANGES** (fresh context, adversarial)
+
+**Gate (re-run):** `bun run test` 22267 pass · 5 skip · 0 fail (the diff adds no
+skip); `bun run lint` clean; `bun run typecheck` clean; the 5 touched test files
+95 pass. Tree byte-identical after mutations (`git status` empty).
+
+**Holds:** D1–D4 match the code. `modelShell` is set only by the foreground shell
+tool (`builtins.ts:660`), the workflow step (`wiring.ts:1402`) and forced in
+`spawnBackground` (`host-execution.ts:396`); hooks/search/apiKeyCommand stay on
+`POSIX_SH`. Inherited `BASH_ENV` is dropped only for bash, explicit overlay wins
+(`host-execution.ts:475-480`). No §7 invariant touched (broker, pod gating, wire,
+persistence unchanged); `tools → exec/shell` adds no FFI load.
+
+**Mutation (§9):** RED on removing — the `BASH_ENV` delete, the wiring flag, the
+tool flag, the background flag, `RISKY_EXPANSION_RE`, `evaluatesArguments`, the
+`-v` check. **Survived (GREEN):** D5 step 2's `bare` scan
+(`SUBSTITUTION_RE.test(bare)`, `shell-prefix.ts:133`) and the backslash-newline
+join (`:129`) — every test case is also caught by `$'` or by the newline split, so
+no test pins either; the plan required "mutate away each of steps 2–4 → red".
+
+**Findings**
+
+1. **MEDIUM — matcher misses `read` (and other variable-NAME builtins); the
+   residual is mis-stated.** `shell-prefix.ts:62-66` refuses only
+   `[[`/`let`/`declare`/`typeset`/`printf -v`/`test -v`. With the ONE prefix
+   `read` approved, `read a b <<< '$ ('; read "z[$a$b id)]" <<< hi` is
+   `commandCoveredByPrefixes → true` (no `$(` in the text: it is assembled from
+   two plain `$a$b`), and bash runs `id` — verified on this host's bash 3.2
+   (`PWNED-read`; `local` inside a function likewise). Under dash (Linux before
+   this fix) `read` rejects the name, so this is newly auto-approved on Debian.
+   It contradicts the Failure-modes residual ("needs two approved prefixes plus
+   attacker-shaped data"): one prefix, no external data. Same class, unverified
+   here (bash ≥ 4/5): `unset`, `mapfile`/`readarray`, `getopts`, `wait -p`,
+   `local`. Fix: add them to `EVALUATING_PROGRAMS` (or refuse any argument token
+   containing `[` for variable-name builtins) + a test; correct the residual.
+2. **MEDIUM — test gap (§9):** no test is red without the `bare` scan or the
+   join (above). Add a case only they catch, or drop step 2 as dead and say so.
+
+**Executor behaviour:** faithful to the plan, honest "Unverified" note; the
+residual analysis was too optimistic.
