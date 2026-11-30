@@ -174,6 +174,23 @@ describe("decideDesktopAction", () => {
     expect(capture.verdict === "ask" && capture.reason).toBe("the whole screen");
   });
 
+  // Rule 6b (O10). Mutation: let a live lease run a `hard` action → ⌘V reads the
+  // clipboard and ⌥⌘W closes every window of the app, unasked → red.
+  test("a chord outside the lease's allowlist asks even inside a live lease, and grants nothing", () => {
+    const decision = decideDesktopAction(
+      leaseOn(notes),
+      action("keys", { window: notes, hard: true }),
+      ctx(),
+    );
+    expect(decision.verdict).toBe("ask");
+    expect(decision.verdict === "ask" && decision.hard).toBe(true);
+    expect(decision.verdict === "ask" && decision.grants).toBe(false);
+    // The same op WITHOUT the flag is what a lease covers.
+    expect(decideDesktopAction(leaseOn(notes), action("keys", { window: notes }), ctx())).toEqual({
+      verdict: "run",
+    });
+  });
+
   // Rule 4. Mutation: guess a target → an action runs on an unnamed window → red.
   test("a window-scoped op with no window is refused, never guessed", () => {
     for (const op of ["observe", "type", "keys", "mouse", "focus"] as const) {
@@ -445,5 +462,50 @@ describe("list_windows (D1)", () => {
       ctx({ neverCapture: ["1Password"] }),
     );
     expect(decision.verdict).toBe("ask");
+  });
+});
+
+describe("rule 5b: a terminal or an IDE is never leased (D3 O6)", () => {
+  const iterm: DesktopWindow = {
+    app: "iTerm2",
+    id: "w-term",
+    title: "zsh — tentacle",
+    terminal: true,
+  };
+
+  // Mutation: drop the rule (or move it after rule 7) → a lease on a terminal
+  // runs unasked, so the model can type "y" to tentacle's own hard ask → red.
+  test("inside a live lease on that very window, typing still asks and grants nothing", () => {
+    expect(decideDesktopAction(leaseOn(iterm), action("type", { window: iterm }), ctx())).toEqual({
+      verdict: "ask",
+      hard: true,
+      reason: "a terminal or an editor can answer tentacle's own prompts",
+      grants: false,
+    });
+  });
+
+  // The ask it raises never promises ten minutes — the title is what a person reads.
+  test("its ask is a once-only one, and says why", () => {
+    const act = action("keys", { window: iterm });
+    const decision = decideDesktopAction(null, act, ctx());
+    const req = desktopAskRequest(decision as never, act);
+    expect(req.title).toBe(
+      "Press keys in “zsh — tentacle” — asked every time: a terminal or an editor can answer tentacle's own prompts",
+    );
+    expect(req.title).not.toContain("10 minutes");
+  });
+
+  // Rule 5 stays first: a browser window keeps its own reason even if it were
+  // also reported as a terminal (a browser-based IDE), so the message names the
+  // browser tools.
+  test("a browser window keeps rule 5's reason", () => {
+    const ide: DesktopWindow = { ...chrome, terminal: true };
+    expect(decideDesktopAction(null, action("type", { window: ide }), ctx()).verdict).toBe("ask");
+    expect(decideDesktopAction(null, action("type", { window: ide }), ctx())).toEqual({
+      verdict: "ask",
+      hard: true,
+      reason: "use the browser tools",
+      grants: false,
+    });
   });
 });

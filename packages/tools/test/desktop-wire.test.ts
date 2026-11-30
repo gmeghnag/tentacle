@@ -13,11 +13,14 @@ import {
   DesktopTreeResult,
   DesktopWindowInfo,
   DesktopWindowsResult,
+  controlsReady,
   desktopFailureReason,
   encodeDesktopRequest,
   helperFailureOf,
   isBrowserApp,
+  isTerminalApp,
   offerVerdict,
+  parseDesktopEvent,
   parseDesktopReply,
 } from "../src/desktop-wire.ts";
 
@@ -85,7 +88,7 @@ describe("replies", () => {
       '{"id":4,"op":"shot","window":"w","maxEdge":768}\n',
     );
     expect(encodeDesktopRequest({ id: 5, op: "probe", protocol: DESKTOP_HELPER_PROTOCOL })).toBe(
-      `{"id":5,"op":"probe","protocol":1}\n`,
+      `{"id":5,"op":"probe","protocol":${DESKTOP_HELPER_PROTOCOL}}\n`,
     );
   });
 });
@@ -125,13 +128,13 @@ describe("offerVerdict", () => {
   // Mutation: accept any protocol number → a helper built for another wire is
   // spoken to as if it were ours → red.
   test("a different protocol number names both numbers", () => {
-    expect(offerVerdict({ kind: "probe", probe: probe({ protocol: 2 }) })).toEqual({
+    expect(offerVerdict({ kind: "probe", probe: probe({ protocol: 3 }) })).toEqual({
       offered: false,
-      reason: "helper protocol 2, tentacle speaks 1",
+      reason: `helper protocol 3, tentacle speaks ${DESKTOP_HELPER_PROTOCOL}`,
     });
     // The version is checked BEFORE the state: the numbers are the real problem.
     expect(offerVerdict({ kind: "probe", probe: probe({ protocol: 9, state: "locked" }) })).toEqual(
-      { offered: false, reason: "helper protocol 9, tentacle speaks 1" },
+      { offered: false, reason: `helper protocol 9, tentacle speaks ${DESKTOP_HELPER_PROTOCOL}` },
     );
   });
 
@@ -168,7 +171,7 @@ describe("probe grants (D2 decision 3)", () => {
   // reply is refused / `status` loses its two lines → red.
   test("grants survive the strip schema when sent, absent when not, and do not change the offer", () => {
     const probe = parseProbe({
-      protocol: 1,
+      protocol: DESKTOP_HELPER_PROTOCOL,
       os: "darwin",
       state: "ok",
       grants: { screenRecording: true, accessibility: true },
@@ -177,7 +180,7 @@ describe("probe grants (D2 decision 3)", () => {
     expect(offerVerdict({ kind: "probe", probe })).toEqual({ offered: true });
 
     const older = parseProbe({
-      protocol: 1,
+      protocol: DESKTOP_HELPER_PROTOCOL,
       os: "darwin",
       state: "no_permission",
       detail: "Accessibility",
@@ -231,6 +234,117 @@ describe("failure clauses", () => {
     }
     for (const app of ["Notes", "Finder", "Terminal", "Code", "Safari Technology Preview 2", ""]) {
       expect(isBrowserApp(app)).toBe(false);
+    }
+  });
+});
+
+describe("events (D3)", () => {
+  // Mutation: parse events with the reply parser (the link's old order) → the
+  // helper's own news is "a line that is not a reply", so the child is killed
+  // the first time the person presses ⌃⌥⎋ → red.
+  test("an event is never a reply, and a reply is never an event", () => {
+    const stopped = '{"event":"stopped","token":"t-1","reason":"hotkey"}';
+    expect(parseDesktopEvent(stopped)).toEqual({
+      event: "stopped",
+      token: "t-1",
+      reason: "hotkey",
+    });
+    expect(parseDesktopReply(stopped)).toBeNull();
+    const reply = '{"id":3,"ok":true,"result":{}}';
+    expect(parseDesktopEvent(reply)).toBeNull();
+    expect(parseDesktopReply(reply)).not.toBeNull();
+  });
+
+  // Mutation: default a missing token (or accept any `event` name) → one person's
+  // stop would end an unrelated session's lease, or a typo would pass as news.
+  test("an event with no token, an unknown name, or not JSON is not an event", () => {
+    expect(parseDesktopEvent('{"event":"extend"}')).toBeNull();
+    expect(parseDesktopEvent('{"event":"extend","token":""}')).toBeNull();
+    expect(parseDesktopEvent('{"event":"armed","token":"t-1"}')).toBeNull();
+    expect(parseDesktopEvent('{"token":"t-1"}')).toBeNull();
+    expect(parseDesktopEvent("not json")).toBeNull();
+    expect(parseDesktopEvent('{"event":"extend","token":"t-1"}')).toEqual({
+      event: "extend",
+      token: "t-1",
+    });
+  });
+});
+
+describe("controls (D3, O4)", () => {
+  const probe = (result: Record<string, unknown>): DesktopProbeResult =>
+    DesktopProbeResult.parse({ protocol: DESKTOP_HELPER_PROTOCOL, os: "darwin", ...result });
+
+  // Mutation: treat a missing `controls` as ready (or `?? true`) → the acting
+  // tools are offered with no kill switch: fail OPEN → red.
+  test("both controls or nothing: absent, one of them, and both", () => {
+    expect(controlsReady(probe({ state: "ok" }))).toBe(false);
+    expect(controlsReady(probe({ state: "ok", controls: { hotkey: true } }))).toBe(false);
+    expect(controlsReady(probe({ state: "ok", controls: { inputTap: true } }))).toBe(false);
+    expect(controlsReady(probe({ state: "ok", controls: { hotkey: false, inputTap: true } }))).toBe(
+      false,
+    );
+    expect(controlsReady(probe({ state: "ok", controls: { hotkey: true, inputTap: true } }))).toBe(
+      true,
+    );
+  });
+});
+
+describe("action failure reasons (D3)", () => {
+  // Mutation: let the new codes fall through to "helper error" → the model cannot
+  // tell "take a new screenshot" (recoverable) from a crash → red.
+  test("the seven new codes say what happened and what to do", () => {
+    expect(desktopFailureReason("not_armed")).toContain("nothing armed");
+    expect(desktopFailureReason("stopped")).toBe("stopped by the user");
+    expect(desktopFailureReason("stopped", "window-closed")).toBe(
+      "stopped by the user (window-closed)",
+    );
+    expect(desktopFailureReason("moved")).toContain("take a new one");
+    expect(desktopFailureReason("covered")).toContain("take a new screenshot");
+    expect(desktopFailureReason("secure_input")).toContain("secure keyboard entry");
+    expect(desktopFailureReason("password_field")).toContain("password field");
+    expect(desktopFailureReason("busy")).toContain("another session");
+  });
+});
+
+describe("isTerminalApp (D3, O6)", () => {
+  // Mutation: drop a terminal from the table (or match case-sensitively) → a
+  // lease on a TUI's window, where a keystroke answers tentacle's own ask → red.
+  test("terminals and IDEs are never leased", () => {
+    for (const app of [
+      "Terminal",
+      "terminal",
+      "iTerm2",
+      "iTerm",
+      "Ghostty",
+      "WezTerm",
+      "kitty",
+      "Alacritty",
+      "Warp",
+      "Hyper",
+      "Tabby",
+      "Visual Studio Code",
+      "Code",
+      "code.exe",
+      "Cursor",
+      "Windsurf",
+      "Zed",
+      "IntelliJ IDEA",
+      "PyCharm",
+      "WebStorm",
+      "GoLand",
+      "CLion",
+      "RubyMine",
+      "PhpStorm",
+      "Rider",
+      "DataGrip",
+      "Android Studio",
+      "Fleet",
+      "  Warp  ",
+    ]) {
+      expect(isTerminalApp(app)).toBe(true);
+    }
+    for (const app of ["Notes", "Finder", "Safari", "Slack", "", "Coden"]) {
+      expect(isTerminalApp(app)).toBe(false);
     }
   });
 });

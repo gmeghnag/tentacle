@@ -7,6 +7,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import {
+  type DesktopAsk,
   type DesktopLease,
   LEASE_MAX_MS,
   type PermissionRequest,
@@ -18,6 +19,7 @@ import {
   autoApproves,
   isDefaultOffTool,
 } from "@tentacle/core";
+import { type DesktopArm, DesktopLeases } from "../src/desktop-leases.ts";
 import type { DesktopHelperOp } from "../src/desktop-wire.ts";
 import { DESKTOP_TOOL_NAMES, createDesktopToolset } from "../src/desktop.ts";
 
@@ -114,14 +116,14 @@ function build(over: {
   tree?: unknown;
   neverCapture?: readonly string[];
   ask?: PermissionRequester;
-  lease?: (sessionId: string) => { lease: DesktopLease; turnId: string } | null;
+  leases?: DesktopLeases;
   images?: ToolImageStore;
 }) {
   const fake = fakeBackend(over);
   const set = createDesktopToolset({
     backend: fake.backend,
     neverCapture: over.neverCapture ?? [],
-    ...(over.lease ? { lease: over.lease } : {}),
+    ...(over.leases ? { leases: over.leases } : {}),
     now: () => 0,
     textNet: (t) => t.replace("PLANTED", "[redacted]"),
   });
@@ -148,12 +150,51 @@ const leaseOn = (over: Partial<DesktopLease> = {}): DesktopLease => ({
   ...over,
 });
 
+/** A lease store on a fake clock and a fake helper: every arm/disarm is recorded. */
+function leaseFake(over: { now?: () => number } = {}) {
+  const arms: DesktopArm[] = [];
+  const disarms: string[] = [];
+  const now = over.now ?? (() => 0);
+  const leases = new DesktopLeases({
+    now,
+    arm: async (arm) => {
+      arms.push(arm);
+      return {};
+    },
+    disarm: (token) => {
+      disarms.push(token);
+    },
+    token: () => `tok-${arms.length + 1}`,
+    schedule: () => 1,
+    unschedule: () => {},
+  });
+  return { leases, arms, disarms, now };
+}
+
+/** A store already holding a live lease on Notes (as an approved grant leaves it). */
+async function seededLease(over: { now?: () => number } = {}) {
+  const fake = leaseFake(over);
+  const decision: DesktopAsk = {
+    verdict: "ask",
+    hard: false,
+    reason: "no control lease on this window",
+    grants: true,
+  };
+  await fake.leases.open(
+    decision,
+    { op: "observe", window: { app: "Notes", id: "w-notes", title: "Notes — scratch" } },
+    { sessionId: "session-1", turnId: "t1", now: fake.now(), neverCapture: [] },
+  );
+  return fake;
+}
+
 describe("the group", () => {
   // Mutation: forget a name in DESKTOP_TOOL_NAMES → the sub-agent filter and the
   // `/tools` group disagree with what is registered → red.
-  test("three tools, all of them default-off", () => {
+  test("three read-only tools by default, and every name is default-off", () => {
     const { tools } = build({});
-    expect(tools.map((t) => t.name)).toEqual([...DESKTOP_TOOL_NAMES]);
+    expect(tools.map((t) => t.name)).toEqual(["desktop_windows", "desktop_shot", "desktop_tree"]);
+    expect(DESKTOP_TOOL_NAMES.length).toBe(10);
     for (const name of DESKTOP_TOOL_NAMES) expect(isDefaultOffTool(name)).toBe(true);
   });
 });
@@ -356,14 +397,18 @@ describe("desktop_shot", () => {
   test("D3: a live lease on the target window runs with NO ask", async () => {
     const { ask, asked } = asker();
     const { store } = fakeStore();
+    const { leases } = await seededLease();
     const { by, calls } = build({
       windows: [windowOf()],
       shot: shotOf(),
       ask,
       images: store,
-      lease: () => ({ lease: leaseOn(), turnId: "t1" }),
+      leases,
     });
-    const r = await by("desktop_shot").execute({ window: "w-notes" } as never, ctx(store));
+    const r = await by("desktop_shot").execute(
+      { window: "w-notes" } as never,
+      ctx(store, { turnId: "t1" }),
+    );
     expect(r?.isError).toBeUndefined();
     expect(asked).toEqual([]);
     expect(calls.filter((c) => c.op === "shot").length).toBe(1);
@@ -372,14 +417,15 @@ describe("desktop_shot", () => {
   test("D3: another window inside a live lease asks hard and never grants", async () => {
     const { ask, asked } = asker();
     const { store } = fakeStore();
+    const { leases } = await seededLease();
     const { by } = build({
       windows: [windowOf({ id: "w-finder", app: "Finder", title: "Finder" })],
       shot: shotOf({ window: "w-finder", app: "Finder" }),
       ask,
       images: store,
-      lease: () => ({ lease: leaseOn(), turnId: "t1" }),
+      leases,
     });
-    await by("desktop_shot").execute({ window: "w-finder" } as never, ctx(store));
+    await by("desktop_shot").execute({ window: "w-finder" } as never, ctx(store, { turnId: "t1" }));
     expect(asked.length).toBe(1);
     const req = asked[0] as PermissionRequest;
     expect(req.title).toContain("another window");

@@ -18,7 +18,7 @@ import {
   type ToolImageStore,
   autoApproves,
 } from "@tentacle/core";
-import { DESKTOP_TOOL_NAMES } from "@tentacle/tools";
+import { DESKTOP_ACTION_TOOL_NAMES, DESKTOP_TOOL_NAMES } from "@tentacle/tools";
 import { desktopToolsetOf } from "../src/desktop-link.ts";
 import { createServeAgent, type podSessionHost } from "../src/serve.ts";
 import { createSkillScan } from "../src/wiring.ts";
@@ -110,12 +110,20 @@ const ctx = (images: ToolImageStore): ToolContext =>
     images,
   }) as unknown as ToolContext;
 
+const READ_ONLY = DESKTOP_TOOL_NAMES.filter((n) => !DESKTOP_ACTION_TOOL_NAMES.includes(n));
+
 describe("desktop tools: where they are offered, and off by default", () => {
   test("worker with the toolset: all three registered, all three switched off", async () => {
     const agent = built(workerAgentFactory(await configIn(), {}, { desktop: offered }).agent);
-    for (const name of DESKTOP_TOOL_NAMES) {
+    expect(READ_ONLY).toEqual(["desktop_windows", "desktop_shot", "desktop_tree"]);
+    for (const name of READ_ONLY) {
       expect(agent.config.tools.get(name)).toBeDefined();
       expect(agent.capabilities().disabledTools).toContain(name);
+    }
+    // O4: the seven that ACT stay unregistered until the helper reports a working
+    // kill switch + input tap (S3 sets `options.actions` from `controlsReady`).
+    for (const name of DESKTOP_ACTION_TOOL_NAMES) {
+      expect(agent.config.tools.get(name)).toBeUndefined();
     }
   });
 
@@ -155,10 +163,11 @@ describe("desktop tools: where they are offered, and off by default", () => {
         { desktop: offered },
       ).agent,
     );
-    expect(agent.capabilities().disabledTools.filter((t) => t.startsWith("desktop_"))).toEqual([
-      "desktop_shot",
-      "desktop_tree",
-    ]);
+    expect(
+      agent
+        .capabilities()
+        .disabledTools.filter((t) => READ_ONLY.includes(t) && t !== "desktop_windows"),
+    ).toEqual(["desktop_shot", "desktop_tree"]);
   });
 
   test("no toolset (a pod, a one-shot, no helper installed): not registered, switches untouched", async () => {

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { SkillInfo } from "@tentacle/config";
 /**
  * The agent loop.
@@ -701,6 +702,13 @@ export interface AgentConfig {
   readonly requestPermission?: PermissionRequester;
   /** User hooks (docs/feat/hooks-core.md): `tool_call` in the gate, `tool_result` in the pipeline. */
   readonly hooks?: HookRunner;
+  /**
+   * A turn ended — normally, by an error, or by a cancel (called from a
+   * `finally`, exactly once per `runMessages`). `turnId` is the one the turn's
+   * `ToolContext.turnId` carried, so a holder of per-turn state (the desktop
+   * control lease, docs/feat/desktop-control-d3.md O1) can drop it.
+   */
+  readonly onTurnFinished?: (sessionId: string, turnId: string) => void;
   /**
    * Where this side reads an image ref's bytes from (docs/feat/attachments-core.md).
    * Carried on every request the loop builds — the run, the step-limit final
@@ -1462,6 +1470,26 @@ export class Agent {
     drainSteering?: () => readonly string[],
     opts: RunOptions = {},
   ): AsyncGenerator<AgentEvent> {
+    // One id per turn, minted here and nowhere else: the desktop control lease
+    // compares it (docs/feat/desktop-control-d3.md O1), so a missed turn-end can
+    // never leave a lease alive — the next turn's id differs.
+    const turnId = randomUUID();
+    try {
+      yield* this.runTurn(messages, sessionId, signal, drainSteering, opts, turnId);
+    } finally {
+      this.config.onTurnFinished?.(sessionId, turnId);
+    }
+  }
+
+  /** `runMessages`' body: one turn, under the `turnId` the wrapper minted. */
+  private async *runTurn(
+    messages: ChatMessage[],
+    sessionId: string,
+    signal: AbortSignal | undefined,
+    drainSteering: (() => readonly string[]) | undefined,
+    opts: RunOptions,
+    turnId: string,
+  ): AsyncGenerator<AgentEvent> {
     // Checked before anything runs or is yielded: a wrong resume point is a
     // caller bug, never a reason to re-run a call.
     const resumed =
@@ -1507,6 +1535,7 @@ export class Agent {
     let hookContinues = 0;
     const toolContext: ToolContext = {
       sessionId,
+      turnId,
       signal: signal ?? new AbortController().signal,
       env: this.config.env,
       ...(this.config.jobs ? { jobs: this.config.jobs } : {}),

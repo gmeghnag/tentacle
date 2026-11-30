@@ -204,6 +204,13 @@ export interface ToolContext {
    */
   readonly toolCallId?: string;
   /**
+   * The turn this call belongs to (one id per `Agent.runMessages`, docs/feat/
+   * desktop-control-d3.md O1). The desktop control lease is live only inside the
+   * turn that granted it. Absent outside the agent loop — and then no lease can
+   * ever be live, so every desktop action asks.
+   */
+  readonly turnId?: string;
+  /**
    * The loop's result transforms for THIS call (redaction, hooks, spill),
    * callable after the call returned: a background sub-agent's report is
    * shaped by them when it finishes, as a foreground one is when it returns.

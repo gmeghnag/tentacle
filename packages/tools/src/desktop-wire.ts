@@ -17,8 +17,20 @@
  */
 import { z } from "zod";
 
-/** What this build speaks. A helper answering anything else is not offered. */
+/**
+ * What this build speaks. A helper answering anything else is not offered.
+ *
+ * Stays 1 through D3's TS slice: the acting ops (`arm` … `clipboard_write`), the
+ * unsolicited EVENT lines and `probe.controls` are ADDITIVE and self-announcing
+ * — an older helper simply omits `controls`, so `tools()` keeps offering only the
+ * read-only three and no acting op is ever sent to it. The number moves to 2 in
+ * S4, in the SAME change that ships the Swift helper speaking it (a bumped number
+ * with a helper still at 1 refuses every real helper: the owner's tools vanish).
+ */
 export const DESKTOP_HELPER_PROTOCOL = 1;
+
+/** The most text ONE `desktop_type` may type (the ask shows it, capped). */
+export const DESKTOP_TYPE_MAX_CHARS = 2000;
 
 /**
  * The line cap (32 MiB): a shot of a high-density display is a few MB of
@@ -26,8 +38,32 @@ export const DESKTOP_HELPER_PROTOCOL = 1;
  */
 export const DESKTOP_MAX_LINE_BYTES = 32 * 1024 * 1024;
 
+/** The read-only ops (D1): a link MAY retry these after a helper crash. */
+export const DESKTOP_READ_OPS = ["probe", "windows", "shot", "tree"] as const;
+
+/**
+ * The ops that POST something at the OS (D3). Each carries an armed `token`
+ * (O3): the helper refuses an op whose token it has not armed (`not_armed`), and
+ * a link never RETRIES one (a retried `type` would type twice). `arm`/`disarm`
+ * carry the token in their own field, the rest in `token`.
+ */
+export type DesktopActorOp =
+  | "arm"
+  | "disarm"
+  | "input"
+  | "focus"
+  | "launch"
+  | "close"
+  | "clipboard_read"
+  | "clipboard_write";
+
 /** The ops this build sends. `list_windows` (the ASK) is a D0 op, not a helper op. */
-export type DesktopHelperOp = "probe" | "windows" | "shot" | "tree";
+export type DesktopHelperOp = (typeof DESKTOP_READ_OPS)[number] | DesktopActorOp;
+
+/** May a link retry this op after the helper crashed? Only the read-only ones. */
+export function isReadOnlyDesktopOp(op: DesktopHelperOp): boolean {
+  return (DESKTOP_READ_OPS as readonly string[]).includes(op);
+}
 
 /** Every `probe` state that is not `ok`, plus the per-op failures. */
 export const DESKTOP_STATE_CODES = [
@@ -38,8 +74,23 @@ export const DESKTOP_STATE_CODES = [
 ] as const;
 export type DesktopStateCode = (typeof DESKTOP_STATE_CODES)[number];
 
-/** The other failures a helper may report. */
-export const DESKTOP_FAILURE_CODES = ["no_such_window", "bad_request", "internal"] as const;
+/**
+ * The other failures a helper may report. The last six are D3's: the latch
+ * (`not_armed`, `stopped`), the re-checks before anything is posted (`moved`,
+ * `covered`, `secure_input`, `password_field`) and the one-session rule (`busy`).
+ */
+export const DESKTOP_FAILURE_CODES = [
+  "no_such_window",
+  "bad_request",
+  "internal",
+  "not_armed",
+  "stopped",
+  "moved",
+  "covered",
+  "secure_input",
+  "password_field",
+  "busy",
+] as const;
 
 /** A rectangle in the desktop's global, scaled coordinate space. */
 export const DesktopBounds = z.object({
@@ -89,6 +140,18 @@ export const DesktopGrants = z.object({
 });
 export type DesktopGrants = z.infer<typeof DesktopGrants>;
 
+/**
+ * The two OS controls the ACTING tools need (D3, O4): the global hotkey (the
+ * kill switch) and the session event tap ("any input of yours stops it"). A
+ * strip schema turns an absent answer into `false`, so a D2 helper offers no
+ * acting tools at all (fail closed).
+ */
+export const DesktopControls = z.object({
+  hotkey: z.boolean().default(false),
+  inputTap: z.boolean().default(false),
+});
+export type DesktopControls = z.infer<typeof DesktopControls>;
+
 export const DesktopProbeResult = z.object({
   protocol: z.number().int(),
   os: z.enum(["darwin", "win32", "linux"]),
@@ -101,6 +164,8 @@ export const DesktopProbeResult = z.object({
    * offer is still decided by `state` alone (decision 3).
    */
   grants: DesktopGrants.optional(),
+  /** D3 (additive, no protocol bump): the kill switch and the input tap. Absent → neither exists. */
+  controls: DesktopControls.optional(),
 });
 export type DesktopProbeResult = z.infer<typeof DesktopProbeResult>;
 
@@ -136,6 +201,10 @@ export const DesktopTreeResult = z.object({
 });
 export type DesktopTreeResult = z.infer<typeof DesktopTreeResult>;
 
+/** `clipboard_read`: the pasteboard's text (untrusted: an app put it there). */
+export const DesktopClipboardResult = z.object({ text: z.string().default("") });
+export type DesktopClipboardResult = z.infer<typeof DesktopClipboardResult>;
+
 // ---- requests ----------------------------------------------------------------
 
 const REQUEST_ID = z.number().int().nonnegative();
@@ -159,11 +228,120 @@ export const DesktopTreeRequest = z.object({
   maxNodes: z.number().int().positive(),
 });
 
+// ---- D3: the acting requests -------------------------------------------------
+
+/**
+ * What one `input` op posts. `chords` are canonical and already classified by TS
+ * (`core/src/desktop-keys.ts`): the helper posts exactly these, it decides
+ * nothing; mouse coordinates are GLOBAL and computed by the tool from the last
+ * shot of that window.
+ */
+export const DesktopTypeArgs = z.object({
+  kind: z.literal("type"),
+  text: z.string().min(1).max(DESKTOP_TYPE_MAX_CHARS),
+});
+export const DesktopKeysArgs = z.object({
+  kind: z.literal("keys"),
+  chords: z.array(z.string().min(1)).min(1),
+});
+export const DesktopMouseArgs = z.object({
+  kind: z.literal("mouse"),
+  action: z.enum(["move", "click", "double", "right", "drag", "scroll"]),
+  /** Where the pointer goes first (a drag's start). */
+  x: z.number(),
+  y: z.number(),
+  /** `drag`'s end. */
+  toX: z.number().optional(),
+  toY: z.number().optional(),
+  /** `scroll`'s amount, in lines (positive = up). */
+  deltaX: z.number().optional(),
+  deltaY: z.number().optional(),
+});
+export const DesktopInputArgs = z.discriminatedUnion("kind", [
+  DesktopTypeArgs,
+  DesktopKeysArgs,
+  DesktopMouseArgs,
+]);
+export type DesktopInputArgs = z.infer<typeof DesktopInputArgs>;
+
+/**
+ * Arm ONE token on the helper (O3): the window it may act on, whose session it
+ * is (the indicator's label, and `busy`), and when the helper drops it by
+ * itself. The helper never re-arms or extends on its own — only TS decides.
+ */
+export const DesktopArmRequest = z.object({
+  id: REQUEST_ID,
+  op: z.literal("arm"),
+  token: z.string().min(1),
+  /** Absent for `launch`/clipboard: the token is not scoped to a window. */
+  window: z.string().optional(),
+  app: z.string().default(""),
+  title: z.string().default(""),
+  /** Whose token this is: the indicator names it, `busy` compares it. */
+  session: z.string().default(""),
+  kind: z.enum(["lease", "once"]),
+  expiresInMs: z.number().int().positive(),
+});
+export const DesktopDisarmRequest = z.object({
+  id: REQUEST_ID,
+  op: z.literal("disarm"),
+  token: z.string().min(1),
+});
+export const DesktopInputRequest = z.object({
+  id: REQUEST_ID,
+  op: z.literal("input"),
+  token: z.string().min(1),
+  window: z.string().min(1),
+  /** The frame the caller's coordinates came from: the helper refuses `moved`. */
+  expect: DesktopBounds.optional(),
+  input: DesktopInputArgs,
+});
+export const DesktopFocusRequest = z.object({
+  id: REQUEST_ID,
+  op: z.literal("focus"),
+  token: z.string().min(1),
+  window: z.string().min(1),
+  expect: DesktopBounds.optional(),
+});
+export const DesktopCloseRequest = z.object({
+  id: REQUEST_ID,
+  op: z.literal("close"),
+  token: z.string().min(1),
+  window: z.string().min(1),
+});
+export const DesktopLaunchRequest = z.object({
+  id: REQUEST_ID,
+  op: z.literal("launch"),
+  token: z.string().min(1),
+  app: z.string().min(1),
+  /** An argv array, never a shell string. */
+  args: z.array(z.string()).default([]),
+});
+export const DesktopClipboardReadRequest = z.object({
+  id: REQUEST_ID,
+  op: z.literal("clipboard_read"),
+  token: z.string().min(1),
+});
+export const DesktopClipboardWriteRequest = z.object({
+  id: REQUEST_ID,
+  op: z.literal("clipboard_write"),
+  token: z.string().min(1),
+  text: z.string(),
+});
+
 export type DesktopRequest =
   | z.infer<typeof DesktopProbeRequest>
   | z.infer<typeof DesktopWindowsRequest>
   | z.infer<typeof DesktopShotRequest>
-  | z.infer<typeof DesktopTreeRequest>;
+  | z.infer<typeof DesktopTreeRequest>
+  | z.infer<typeof DesktopArmRequest>
+  | z.infer<typeof DesktopDisarmRequest>
+  | z.infer<typeof DesktopInputRequest>
+  | z.infer<typeof DesktopFocusRequest>
+  | z.infer<typeof DesktopCloseRequest>
+  | z.infer<typeof DesktopLaunchRequest>
+  | z.infer<typeof DesktopClipboardReadRequest>
+  | z.infer<typeof DesktopClipboardWriteRequest>;
 
 /** One request as the wire takes it: a single line, newline-terminated. */
 export function encodeDesktopRequest(request: DesktopRequest): string {
@@ -211,6 +389,45 @@ export function parseDesktopReply(line: string): DesktopReply | null {
   return null;
 }
 
+// ---- unsolicited events (D3) -------------------------------------------------
+
+/**
+ * The helper's own news, with no `id` so it can never be mistaken for a reply:
+ * - `stopped`: the armed token is gone — the kill switch, the person's own input,
+ *   focus lost, the window closed, or the helper's expiry backstop. `reason` is
+ *   `hotkey|menu|user-input|focus-lost|window-closed|expired`;
+ * - `extend`: a person pressed "+10 min" on the indicator (ONE person's click;
+ *   no tool reaches this). TS validates the token and re-arms; the helper never
+ *   extends by itself.
+ */
+export const DesktopHelperEvent = z.object({
+  event: z.enum(["stopped", "extend"]),
+  token: z.string().min(1),
+  reason: z.string().optional(),
+});
+export type DesktopHelperEvent = z.infer<typeof DesktopHelperEvent>;
+
+/**
+ * One stdout line → an event, or `null` when it is not one. PURE and disjoint
+ * from `parseDesktopReply` (an event carries no `id`): the link tries THIS first,
+ * because a line that is not a reply kills the child.
+ */
+export function parseDesktopEvent(line: string): DesktopHelperEvent | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  const parsed = DesktopHelperEvent.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+/** The one event line the helper writes. */
+export function encodeDesktopEvent(event: DesktopHelperEvent): string {
+  return `${JSON.stringify(event)}\n`;
+}
+
 /** A failure the helper reported, carried as an Error by the link (its `code` intact). */
 export class DesktopHelperError extends Error {
   readonly code: string;
@@ -245,6 +462,29 @@ export function desktopFailureReason(code: string, detail?: string): string {
   }
   if (code === "no_such_window") {
     return "no such window — list them with desktop_windows";
+  }
+  // D3: the latch, the re-checks and the one-session rule, in the model's words.
+  if (code === "stopped") {
+    const why = detail?.trim() ?? "";
+    return why === "" ? "stopped by the user" : `stopped by the user (${why})`;
+  }
+  if (code === "not_armed") {
+    return "the helper had nothing armed for that action — nothing was done";
+  }
+  if (code === "moved") {
+    return "the window moved or resized since its screenshot — take a new one";
+  }
+  if (code === "covered") {
+    return "another window covers that spot — take a new screenshot";
+  }
+  if (code === "secure_input") {
+    return "secure keyboard entry is on, so typing into that window is refused";
+  }
+  if (code === "password_field") {
+    return "that is a password field — tentacle never types into one";
+  }
+  if (code === "busy") {
+    return "another session is controlling the desktop";
   }
   return detail !== undefined && detail.trim() !== "" ? `helper error: ${detail}` : "helper error";
 }
@@ -304,6 +544,11 @@ export function offerVerdict(outcome: DesktopProbeOutcome): DesktopOffer {
   }
 }
 
+/** O4: may this host offer the ACTING tools? Both controls, or none of them. */
+export function controlsReady(probe: DesktopProbeResult): boolean {
+  return probe.controls?.hotkey === true && probe.controls?.inputTap === true;
+}
+
 // ---- classification ----------------------------------------------------------
 
 /**
@@ -358,4 +603,49 @@ export function isBrowserApp(app: string): boolean {
     return true;
   }
   return BROWSER_APP_NAMES.some((name) => desktopAppKey(name) === key);
+}
+
+/**
+ * The apps whose window can ANSWER tentacle's own permission prompt: a terminal
+ * emulator (a TUI's "y") and an IDE (its own dialog). A window of one is never
+ * leased (D0 rule 5b) — a lease on it would let the model approve its own hard
+ * ask. Same matching as `isBrowserApp`: the app name, case-insensitively, a
+ * Windows `.exe` stem accepted.
+ */
+export const TERMINAL_APP_NAMES: readonly string[] = [
+  // Terminal emulators.
+  "Terminal",
+  "iTerm",
+  "iTerm2",
+  "Ghostty",
+  "WezTerm",
+  "kitty",
+  "Alacritty",
+  "Warp",
+  "Hyper",
+  "Tabby",
+  // IDEs and editors that host a terminal or answer a dialog of their own.
+  "Visual Studio Code",
+  "Code",
+  "Cursor",
+  "Windsurf",
+  "Zed",
+  "IntelliJ IDEA",
+  "IntelliJ IDEA Ultimate",
+  "PyCharm",
+  "WebStorm",
+  "GoLand",
+  "CLion",
+  "RubyMine",
+  "PhpStorm",
+  "Rider",
+  "DataGrip",
+  "Android Studio",
+  "Fleet",
+];
+
+/** Is this app's window one that can answer tentacle's own prompts? */
+export function isTerminalApp(app: string): boolean {
+  const key = desktopAppKey(app);
+  return TERMINAL_APP_NAMES.some((name) => desktopAppKey(name) === key);
 }

@@ -27,12 +27,17 @@ export const LEASE_MAX_MS = 10 * 60_000;
 /** How much one person's "extend" adds. */
 export const LEASE_EXTEND_MS = 10 * 60_000;
 
-/** A window the desktop helper reports. `browser`: a browser window (never leased). */
+/**
+ * A window the desktop helper reports. `browser`: a browser window (never
+ * leased); `terminal`: a terminal emulator or an IDE (D3, never leased: one can
+ * answer tentacle's own permission prompt).
+ */
 export interface DesktopWindow {
   readonly app: string;
   readonly id: string;
   readonly title: string;
   readonly browser?: true;
+  readonly terminal?: true;
 }
 
 /**
@@ -59,6 +64,12 @@ export interface DesktopAction {
   readonly op: DesktopOp;
   readonly window?: DesktopWindow;
   readonly passwordField?: true;
+  /**
+   * D3 O10: this very action is never lease-covered (a key chord outside the
+   * allowlist), whatever the op. It is asked every time and its approval opens
+   * no lease — the op itself stays lease-covered for ordinary keystrokes.
+   */
+  readonly hard?: true;
 }
 
 /** Why a lease is over. The first reason recorded wins. */
@@ -185,9 +196,25 @@ export function decideDesktopAction(
   if (window.browser === true) {
     return { verdict: "ask", hard: true, reason: "use the browser tools", grants: false };
   }
+  // 5b. A terminal or an IDE can answer tentacle's own prompt, so a lease there
+  //     would let the model type "y" to its own ask (D3 O6): always hard.
+  if (window.terminal === true) {
+    return {
+      verdict: "ask",
+      hard: true,
+      reason: "a terminal or an editor can answer tentacle's own prompts",
+      grants: false,
+    };
+  }
   // 6. Typing into a password field is asked every time, lease or not.
   if (action.op === "type" && action.passwordField === true) {
     return { verdict: "ask", hard: true, reason: "a password field", grants: false };
+  }
+  // 6b. D3 O10: a chord outside the lease's allowlist acts beyond the window
+  //     (paste/copy touch the clipboard, ⌥⌘W closes every window of the app), so
+  //     it is asked EVERY time and its approval grants no lease.
+  if (action.hard === true) {
+    return { verdict: "ask", hard: true, reason: "that key chord", grants: false };
   }
   const status = lease === null ? null : leaseStatus(lease, ctx);
   // 7. The lease's own window, an op it covers: run unasked.
@@ -280,9 +307,15 @@ export function extendLease(
  * The ask D3 raises on the one broker: `desktop_action` (once-only, owner-only),
  * naming the op and the window, and — for a grant ask — the scope an approval
  * hands over. A hard ask says it is asked every time, so nobody thinks one
- * approval covered the rest of the turn.
+ * approval covered the rest of the turn. `payload` is WHAT will be sent for an
+ * input op (the text, capped and redacted by the caller, or the chords): a
+ * person approving "type into Notes" must see the text (O6).
  */
-export function desktopAskRequest(decision: DesktopAsk, action: DesktopAction): PermissionRequest {
+export function desktopAskRequest(
+  decision: DesktopAsk,
+  action: DesktopAction,
+  payload?: string,
+): PermissionRequest {
   const base =
     action.window !== undefined
       ? `${OP_LABEL[action.op]} “${action.window.title}”`
@@ -290,12 +323,16 @@ export function desktopAskRequest(decision: DesktopAsk, action: DesktopAction): 
   const title = decision.grants
     ? `${base} — control this window for up to 10 minutes, this turn only`
     : `${base} — asked every time: ${decision.reason}`;
+  const detail = [
+    action.window !== undefined ? `${action.window.app} · ${action.window.id}` : "",
+    payload?.trim() ?? "",
+  ].filter((part) => part !== "");
   return {
     kind: "desktop_action",
     tool: DESKTOP_ACTION_TOOL,
     level: "ask",
     title,
-    detail: action.window !== undefined ? `${action.window.app} · ${action.window.id}` : undefined,
+    detail: detail.length > 0 ? detail.join(" · ") : undefined,
     input: action,
   };
 }
