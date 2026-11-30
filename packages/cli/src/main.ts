@@ -173,6 +173,7 @@ import {
   parseMcpAsks,
 } from "./serve-mcp-server.ts";
 import { serveModelNotice } from "./serve-model-notice.ts";
+import { relaySectionOf } from "./serve-relay.ts";
 import { awaitServeShutdown } from "./serve-signals.ts";
 import { ensureDaemon } from "./serve-start.ts";
 import { startDaemon, startStdioDaemon } from "./serve.ts";
@@ -231,6 +232,10 @@ async function runDeviceCommands(
       ...(projectDir !== undefined ? { projectDir } : {}),
       ...(addresses !== undefined ? { extraAddresses: addresses } : {}),
       ...(name !== undefined ? { name } : {}),
+      // The relay section, read best effort: this runs BEFORE `loadConfig` (a
+      // broken config.jsonc must not stop a pairing). It only feeds
+      // `relayChoice`, which decides — see `relaySectionOf`.
+      relay: relaySectionOf(io.configDir),
       // A QR needs a terminal to be read at all; a pipe gets the pasteable
       // line, which is printed beside the code in either case.
       qr: io.terminal.stdout,

@@ -17,6 +17,9 @@
  * daemon (`--no-relay`, `relay.enabled: false`) never validates — and never
  * refuses — the URL beside it.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { CONFIG_FILENAME, parseConfigText } from "@tentacle/config";
 import { DEFAULT_RELAY_URL, isRelayUrl } from "@tentacle/protocol";
 
 /** What `serve` was told about the relay, from every source. */
@@ -71,4 +74,46 @@ export function relayChoice(options: RelayOptions): RelayChoice {
   return isRelayUrl(configuredUrl)
     ? { kind: "on", url: configuredUrl }
     : { kind: "refused", reason: `relay.url "${configuredUrl}" ${URL_REASON}` };
+}
+
+/**
+ * The config file's `relay` section, read BEST EFFORT (docs/feat/pair-offline.md
+ * Files 6): `pair` runs before `loadConfig` on purpose — pairing must work on a
+ * `config.jsonc` a human has half-edited (main's own rule) — so it cannot take a
+ * loaded config. This reads the one section it needs and never decides anything
+ * itself: `relayChoice` still does.
+ *
+ * A missing, unreadable or invalid file, or a section with nothing usable in it,
+ * is `undefined` = "no config section": the built-in default (relay on), which is
+ * exactly what a broken file means for a `serve` too (it refuses to start, so it
+ * is not reading a relay at all). Fields of the wrong type are dropped, never
+ * coerced: a string `enabled` is not a boolean.
+ */
+export function relaySectionOf(configDir: string): RelayOptions["config"] {
+  let text: string;
+  try {
+    text = readFileSync(join(configDir, CONFIG_FILENAME), "utf8");
+  } catch {
+    return undefined;
+  }
+  const parsed = parseConfigText(text);
+  if (!parsed.ok) {
+    return undefined;
+  }
+  const value = parsed.value;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  const relay = (value as { relay?: unknown }).relay;
+  if (typeof relay !== "object" || relay === null || Array.isArray(relay)) {
+    return undefined;
+  }
+  const { enabled, url } = relay as { enabled?: unknown; url?: unknown };
+  if (typeof enabled !== "boolean" && typeof url !== "string") {
+    return undefined;
+  }
+  return {
+    ...(typeof enabled === "boolean" ? { enabled } : {}),
+    ...(typeof url === "string" ? { url } : {}),
+  };
 }

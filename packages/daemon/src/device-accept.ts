@@ -63,6 +63,15 @@ export interface AcceptDeviceDeps {
   /** How often a pairing-only connection re-checks its window (`PAIRING_CHECK_MS`). */
   readonly pairingCheckMs?: number;
   /**
+   * This responder exists ONLY to pair (docs/feat/pair-offline.md OD1): a phone
+   * that already holds a device entry is closed before any `Connection` exists,
+   * so a `pair` with no daemon running can never serve a session. The `pairing`
+   * principal's own method gate already refuses everything but
+   * `device/pair` — this is the other half, for devices that never become
+   * `pairing` at all.
+   */
+  readonly pairingOnly?: boolean;
+  /**
    * Called EXACTLY once, when the handshake reached a terminal outcome — no
    * identity, resolved, or rejected — whether or not it was before or after the
    * channel closed. The caller's own bookkeeping (the `serve` route's pending
@@ -181,6 +190,17 @@ export function acceptDevice(channel: ByteCarrier, deps: AcceptDeviceDeps): Devi
       const verdict = admitted;
       if (verdict === undefined) {
         // Resolved with no allow recorded: only a bug here could do that.
+        channel.close();
+        return;
+      }
+      // A pairing-only responder (docs/feat/pair-offline.md OD1) hosts no
+      // sessions at all: a phone whose key the registry ALREADY holds — an
+      // ordinary paired device, or one paired in an earlier window — is closed
+      // here, before a `Connection` exists, so not one frame of its reaches the
+      // session host. Mutation: drop this branch and `pair` (holding the store
+      // lock, off the daemon's own path) answers a live device.
+      if (verdict.kind === "device" && deps.pairingOnly === true) {
+        deps.onAudit?.(`device-refused-pairing-only ${verdict.id.slice(0, 8)}`);
         channel.close();
         return;
       }

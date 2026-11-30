@@ -44,7 +44,7 @@ import { publicKeyOf, systemRandom } from "@tentacle/transport/noise";
 import { relayIdOf } from "@tentacle/transport/relay-id";
 import { startRelay } from "../../../apps/relay/src/server.ts";
 import { relaySecretPath } from "../src/relay-secret.ts";
-import { relayChoice } from "../src/serve-relay.ts";
+import { relayChoice, relaySectionOf } from "../src/serve-relay.ts";
 import { type ServeOptions, daemonStoreDir, startDaemon } from "../src/serve.ts";
 
 const dirs: string[] = [];
@@ -587,5 +587,45 @@ describe("serve: a relay.json this build cannot use turns the relay OFF, loudly"
     // No address was published either: nothing was dialled.
     expect(recordOf(where.configDir)?.addresses ?? []).toEqual([]);
     expect(relay.registeredCount()).toBe(0);
+  });
+});
+
+describe("relaySectionOf — the config section `pair` reads without loadConfig", () => {
+  test("reads `relay.enabled` and `relay.url` from the file", () => {
+    const configDir = mkdtempSync(join(tmpdir(), "relay-section-"));
+    dirs.push(configDir);
+    writeFileSync(
+      join(configDir, "config.jsonc"),
+      `{ "relay": { "enabled": false, "url": "wss://relay.example" } }\n`,
+      "utf8",
+    );
+    expect(relaySectionOf(configDir)).toEqual({ enabled: false, url: "wss://relay.example" });
+  });
+
+  test("a missing file, a broken one, or a section of the wrong shape is NO section", () => {
+    const configDir = mkdtempSync(join(tmpdir(), "relay-section-"));
+    dirs.push(configDir);
+    // Nothing on disk: the built-in default (relay on) is `relayChoice`'s job.
+    expect(relaySectionOf(configDir)).toBeUndefined();
+    writeFileSync(join(configDir, "config.jsonc"), "{ nope", "utf8");
+    expect(relaySectionOf(configDir)).toBeUndefined();
+    writeFileSync(join(configDir, "config.jsonc"), `{ "relay": { "enabled": "no" } }`, "utf8");
+    expect(relaySectionOf(configDir)).toBeUndefined();
+    // The rule `relayChoice` then applies: the default URL, relay on.
+    expect(relayChoice({ config: relaySectionOf(configDir) })).toEqual({
+      kind: "on",
+      url: DEFAULT_RELAY_URL,
+    });
+  });
+
+  test("a URL the relay may not travel over still reaches `relayChoice`, which refuses it", () => {
+    const configDir = mkdtempSync(join(tmpdir(), "relay-section-"));
+    dirs.push(configDir);
+    writeFileSync(
+      join(configDir, "config.jsonc"),
+      `{ "relay": { "url": "ws://relay.example" } }`,
+      "utf8",
+    );
+    expect(relayChoice({ config: relaySectionOf(configDir) }).kind).toBe("refused");
   });
 });

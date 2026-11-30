@@ -120,6 +120,10 @@ async function runPair(input: {
   readonly lateAnswerMs?: number;
   readonly phone?: (payload: string) => void;
   readonly signalled?: (cleanup: () => void) => (() => void) | undefined;
+  /** The config file's `relay` section (the offline path's switch). */
+  readonly relay?: { readonly enabled?: boolean; readonly url?: string };
+  /** This project's daemon store (the offline path's `relay.json` + lock). */
+  readonly storeDir?: string;
 }): Promise<PairRun> {
   const out: string[] = [];
   const err: string[] = [];
@@ -128,6 +132,11 @@ async function runPair(input: {
     projectDir: PROJECT_DIR,
     configDir: input.configDir,
     interfaces: LAN,
+    // Never from the machine's own env: these tests must behave the same in a
+    // container (where `pair` refuses by design) as on a laptop.
+    workload: false,
+    ...(input.relay !== undefined ? { relay: input.relay } : {}),
+    ...(input.storeDir !== undefined ? { storeDir: input.storeDir } : {}),
     ...(input.extraAddresses !== undefined ? { extraAddresses: input.extraAddresses } : {}),
     ...(input.ttlMs !== undefined ? { ttlMs: input.ttlMs } : {}),
     ...(input.name !== undefined ? { name: input.name } : {}),
@@ -205,9 +214,9 @@ describe("the prompt", () => {
 });
 
 describe("nothing reachable", () => {
-  test("no live serve in the target folder: exit 1 with the start hint, NO window (Owner Q6)", async () => {
+  test("no live serve in the target folder and the relay off: exit 1 with the start hint, NO window (Owner Q6)", async () => {
     const configDir = newDir();
-    const run = await runPair({ configDir });
+    const run = await runPair({ configDir, relay: { enabled: false } });
     expect(run.code).toBe(1);
     expect(run.err.join("")).toContain(
       `No \`tentacle daemon\` is running in ${resolve(PROJECT_DIR)} — start it there first`,
@@ -227,7 +236,7 @@ describe("nothing reachable", () => {
       cwd: "/u/assistant",
       startedAt: 1,
     });
-    const run = await runPair({ configDir });
+    const run = await runPair({ configDir, relay: { enabled: false } });
     expect(run.code).toBe(1);
     expect(run.err.join("")).toContain("No `tentacle daemon` is running");
     expect(pairingFiles(configDir)).toEqual([]);
@@ -238,7 +247,7 @@ describe("nothing reachable", () => {
     recordServing(configDir);
     const old = new Date(Date.now() - 10 * 60_000);
     utimesSync(join(configDir, "daemons", `${process.pid}.json`), old, old);
-    const run = await runPair({ configDir });
+    const run = await runPair({ configDir, relay: { enabled: false } });
     expect(run.code).toBe(1);
     expect(run.err.join("")).toContain("No `tentacle daemon` is running");
   });

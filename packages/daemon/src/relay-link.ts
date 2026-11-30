@@ -127,6 +127,13 @@ export interface RelayLinkOptions {
   readonly pushHoldMs?: number;
   /** How long one push waits for its `push-result` (a lost answer must not leak a pending entry). */
   readonly pushTimeoutMs?: number;
+  /**
+   * This link exists only to PAIR (docs/feat/pair-offline.md OD1): every accept
+   * leg is `pairingOnly`, so a device that already holds a registry entry is
+   * closed before any `Connection` (see `AcceptDeviceDeps.pairingOnly`). Never
+   * set by `serve` — a daemon's link is a full one.
+   */
+  readonly pairingOnly?: boolean;
 }
 
 /** The timers the link needs, injectable so a test never waits on a real 60 s cap. */
@@ -780,6 +787,7 @@ export function startRelayLink(options: RelayLinkOptions): RunningRelayLink {
         ...(options.onAudit ? { onAudit: options.onAudit } : {}),
         ...(options.onError ? { onError: options.onError } : {}),
         ...(options.maxFrameBytes !== undefined ? { maxFrameBytes: options.maxFrameBytes } : {}),
+        ...(options.pairingOnly === true ? { pairingOnly: true } : {}),
         onSettled: endSlot,
       });
       release = accepted.release;

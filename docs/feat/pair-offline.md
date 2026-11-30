@@ -264,7 +264,141 @@ the Noise initiator used by `device-accept` tests, `until` from
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+*— deepseek-v4.1-flash (executor), 2026-11-30*
+
+### Load-bearing check, re-run first (both halves hold)
+
+`.tentacle/tmp/pair-offline/check.ts` (worktree-local, gitignored), on the base
+commit `e65d66d7` before any edit:
+
+```
+identity true
+addDevice true
+authorize {"kind":"device","id":"1751484b46ef1ad2","allow":true,"maxMessageBytes":33554432}
+secret ok true created true created2 false same id true
+ERR [error] No `tentacle daemon` is running in …/pair-offline — start it there first, then run `tentacle pair` again.
+exit 1
+```
+
+So: (1) a registry entry written with NO daemon is admitted as `device` by a
+`DeviceAuthority` built afterwards, and (2) `readRelaySecret` mints the id once
+and re-reads the same bytes (`created2 false`) — the two halves the plan stands
+on. The last two lines are the **Repro** (RED): exit 1 + `noServeHint`, none of
+the offline capability exists.
+
+### As built, in the plan's order
+
+1. **`packages/cli/src/workload.ts` (new, pure)** — `insideWorkload(env, exists)`
+   (`KUBERNETES_SERVICE_HOST` non-empty, `/.dockerenv`, `/run/.containerenv`) +
+   `INSIDE_WORKLOAD_REFUSAL`. `packages/cli/test/workload.test.ts`: 7 cases
+   (each signal, empty env var, both marker files, neither).
+2. **`packages/daemon/src/device-accept.ts`** — `AcceptDeviceDeps.pairingOnly`,
+   and on a `device` verdict with it set: audit `device-refused-pairing-only
+   <id8>` + `channel.close()` BEFORE the adopt block and before any
+   `Connection`.
+3. **`packages/daemon/src/relay-link.ts`** — `RelayLinkOptions.pairingOnly`
+   threaded into `acceptDevice` at the accept leg (never set by `serve`).
+4. **`packages/daemon/src/pairing-responder.ts` (new)** +
+   `packages/daemon/src/index.ts` export — `startPairingResponder({configDir,
+   project, relayUrl, secret, dial, limiter?, onAudit?, onError?})` →
+   `{id, address, isConnected(), stop(): Promise<void>}`: a real `DeviceAuthority`,
+   a real `SessionHost` whose `createAgent` throws (`PAIRING_ONLY_NO_SESSIONS`),
+   and `startRelayLink({pairingOnly: true})`. `stop()` closes the authority
+   first, then the link, and is idempotent so `pair` can await it before it
+   releases the store lock.
+5. **`packages/cli/src/pair.ts`** — `WORKLOAD_REFUSAL` and the refusal itself
+   FIRST in `pairCommand` (before the identity, both paths); new
+   `openOfflinePairing(...)` (relay decision → project store lock → `relay.json`
+   → addresses → `{project, addresses, relayUrl, storeDir, start, stop}`), used
+   only when `pairTargetOf` answers `no_serve`; `pairCommand` opens the window,
+   THEN starts the responder, and in `finally` closes the window → awaits `stop`
+   → detaches the exit hooks (also on the `openPairing` refusal, where the lock
+   must not leak). New options `relay`, `storeDir`, `responder`, `workload`,
+   `onAudit`. Live path byte-for-byte unchanged (including `noServeHint`).
+6. **`packages/cli/src/serve-relay.ts`** — `relaySectionOf(configDir)`;
+   **`packages/cli/src/main.ts`** — the `pair` dispatch passes
+   `relay: relaySectionOf(io.configDir)`.
+7. `changelog.d/pair-offline.added.md`; `docs/guide/relay.md` "Pair a device"
+   gained the no-daemon paragraph.
+
+### Test evidence (per plan item)
+
+- **1 offline happy path** + **2 later daemon accepts** + **4 lock** + **5 relay
+  off** + **6 workload (both paths + the default detector)** + **7 `relay.json`
+  unknown `v`** + **8 no secret leak** + **9 teardown (decline, expiry, thrown
+  terminal)** — `packages/cli/test/pair-offline.test.ts`, 12 tests. Red before
+  green: the property was absent on the base commit (`Repro` above), and the
+  mutation "offline path always refuses" turns 8 of them red (below).
+- **3 responder end-to-end** — `packages/daemon/test/pairing-responder.test.ts`,
+  6 tests against R2's REAL relay on `127.0.0.1:0`, a real Noise initiator and
+  `RpcPeer`: a stranger's `device/pair` resolves once the test writes registry +
+  decision; a registry-known key is closed with the audit line and never
+  `device-open`; `session/list` on a pairing principal is `Unauthorized`;
+  `stop()` unregisters (`relay.core.registeredCount` → 0); a closed window
+  answers no handshake.
+- **10 live path** — `packages/cli/test/pair.test.ts` (30) and
+  `pair-e2e.test.ts` unchanged in intent, green.
+
+### Mutations (each reverted; grep-verified back)
+
+| Mutation | Result |
+|---|---|
+| `deps.pairingOnly === true` → `false` in `device-accept.ts` | `(fail) … a phone the registry ALREADY holds is closed before any Connection` — `error: timed out waiting for the pairing-only refusal` (5 s) |
+| offline branch short-circuited to `noServeHint` | 8/12 red: the two happy-path cases, both lock cases, both relay refusals, the secret-leak and teardown cases |
+| `lock = acquireStoreLock(storeDir)` → a no-op lock | both lock cases red (the "live holder" one hangs until the window's TTL; the in-window one asserts) |
+| `options.workload ?? insideWorkload(...)` → `?? false` | `(fail) the DEFAULT detector is wired: a pod's env refuses with no injection` (it takes the offline path and times out instead of refusing) |
+
+### Drift from the Implementation, and why
+
+1. **`main.ts` passes `relaySectionOf(configDir)`, not `config.relay`.** Plan
+   Files 6 assumed a loaded config at the `pair` dispatch, but `pair` runs BEFORE
+   `loadConfig` on purpose (`main.ts:1024-1028`: pairing must work on a broken
+   `config.jsonc`), and `loadConfig` also scaffolds and throws. So a small
+   best-effort reader (`serve-relay.ts`, 3 cases in `serve-relay.test.ts`) reads
+   only `relay.enabled`/`relay.url`: a missing, broken or wrong-typed file is
+   `undefined` → the built-in default (relay on), and `relayChoice` still makes
+   every decision. Profiles are not folded (documented in the helper).
+2. **`storeDir`'s default is computed in `pair.ts`** via `serve.ts`'s
+   `daemonStoreDir({configDir, cwd: <target>})` (plan Files 5 already said so);
+   `main` therefore passes only the relay section, not the store dir.
+3. **The relay-off refusal reuses `noServeHint`** rather than plan step 2's new
+   wording: with the relay off the honest instruction is exactly the live path's
+   ("start it first"), and one message beats two near-identical ones. The
+   `refused` case (an unusable `relay.url`) prints its own reason. Plan Files 5's
+   "`noServeHint` stays for relay-off" is what is built.
+4. **The two offline notices go to `err`, not appended to `out`'s payload line**
+   (`out` is data only, `pair.ts:15-24`): `[pair] no daemon is running in … the
+   phone reaches this project through the relay <url> once one runs there.` and,
+   on success, `[pair] start the daemon here (… ) and the phone connects; until
+   then it shows the project offline.` The relay URL printed is the plan's
+   "pair prints the relay URL it used".
+5. **`pair.test.ts`**: the three "nothing reachable" cases now pass
+   `relay: {enabled: false}` — they encode the pre-change refusal, which is now
+   only the relay-off case — and the harness injects `workload: false` so the
+   suite does not depend on the HOST not being a container (a Docker CI has
+   `/.dockerenv`). `pair-dispatch.test.ts`'s "no serve in the folder refuses
+   with the hint" got the same treatment: it writes
+   `{"relay":{"enabled":false}}` into the config dir, which keeps its intent
+   (the refusal and no prompt) AND now proves the section is read from the file
+   at the `pair` dispatch, before `loadConfig`.
+
+### Not covered / honest gaps
+
+- "Daemon starts mid-window" is covered by its mechanism only: the live-holder
+  lock case (a refusal naming the pid) + `acquireStoreLock`'s own takeover
+  tests. No test starts a real `startDaemon` against a held lock here.
+- The responder's `stop()` unregistering is proven against the real relay; a
+  SIGKILL of `pair` is left to the lock/pid rules that already exist
+  (`session-persister.ts` takeover, `device-authority.ts` window pid check).
+- No mobile e2e run: the phone's payload and paths are unchanged (OD6), and the
+  harness's `createPairingHooks` still drives the live path.
+- Whole-repo `bun run check` is the orchestrator's; here: 103 tests in the seven
+  files this change touches or covers (`pair-offline`, `pair`, `pair-dispatch`,
+  `pair-e2e`, `serve-relay`, `workload`, `pairing-responder`) plus 59 in the
+  daemon neighbours (`device-accept`, `relay-link`, `ws-device-route`,
+  `pairing-responder`) — all green; `bunx biome check` clean on every touched
+  file; `tsc -p packages/{cli,daemon}` shows no error in a touched file (the
+  pre-existing unrelated errors of those package-alone runs remain).
 
 ## Review
 
