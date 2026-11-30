@@ -233,7 +233,81 @@ and the `ensureDaemon` seam unused, plus the lock hook WITHOUT the guard.
 
 ## Execution
 
-*— <model-id>, <date>*
+*— deepseek-v4.1-flash, 2026-11-30*
+
+**Load-bearing check re-run first (passes, so the plan stands):**
+`acquireStoreLock` takes `<dir>/.lock` with `openSync(path, "wx")`, a second taker
+gets `EEXIST`, reads the holder and throws «another tentacle daemon (pid N) owns
+…» when it is alive, and took over a dead holder with `rmSync` + `take()` (the
+unguarded hole); `startDaemon` takes it before listening (`serve.ts:643`, well
+before `err("daemon listening…")`), and the throw exits 1 (`main.ts:1404-1407`).
+On `main` the two Context tests pass (58 pass, 0 fail), i.e. the refusal is
+current.
+
+Slices, in dependency order; each test was shown RED on the stub/unguarded code
+first, then green.
+
+1. **Lock guard** (`packages/daemon/src/session-persister.ts`): a stale take-over
+   now takes `<dir>/.lock.takeover` with `wx` first, re-reads `.lock` inside it
+   (a live holder there → the existing throw), `rmSync` + `take()`; guard
+   `EEXIST` → «another tentacle daemon is starting for <dir>; retry, or remove
+   <guard> if none is»; `take()` `EEXIST` after the `rmSync` → re-classify ONCE
+   (an older build's daemon that takes no guard) and throw, never a second
+   take-over. Guard removed in `finally`. Extracted `lockHolder`/`ownsError` so
+   the wording is one place. New `packages/daemon/test/store-lock.test.ts`
+   (3 rows).
+2. **`packages/cli/src/serve-start.ts`** (new): `AUTO_START_TIMEOUT_MS`,
+   `spawnDaemonProcess`, `ensureDaemon` (OD2 token pre-check → spawn → poll
+   `pickDaemon` on fresh records → `found`/`refused`/child-exited-vs-lock/timeout
+   with `kill` only on our own unreaped child). Log tail through `untrustedText`,
+   one line each. New `packages/cli/test/serve-start.test.ts` (10 rows, incl. one
+   REAL `bun -e` stand-in spawn).
+3. **`hop-targets.ts`**: optional `ensureDaemon` seam and the `none` arm (status
+   line → `ensureDaemon` → `failed` = its notice, `started` = one notify line +
+   dial the pick unchanged). **`hop-proposal.ts`**: the daemon detail line gains
+   «(started if none runs for this folder; it keeps running)».
+4. **`main.ts`**: wires `ensureDaemon: (input) => ensureDaemon(input)` into
+   `hopBuilder` (grep-guarded by a new test, the H6 pattern).
+
+**Mutations run (each restored immediately, green afterwards):** drop `--port 0`
+→ (a) red; ignore the other daemon's `.lock` (FM 3) → (c) red; drop the OD2
+pre-check → (e) red; kill at the deadline though the child already exited → (b′)
+red; `.lock.takeover` opened `"w"` instead of `"wx"` → 2 of 3 lock rows red; the
+`none` arm skipping `ensureDaemon` → both new hop-targets rows + the end-to-end
+RA4 row red; RA1's prompt line restored → the new `hopPromptDetail` row red.
+
+**Drift from the Implementation (and why):**
+
+- **The lock seam is `hooks.insideTakeover`, not `afterStaleRead`, and it fires
+  INSIDE the guarded window.** Placed immediately after the stale read, the hook
+  let the second starter take the guard FIRST — my first version of the test
+  failed green-code (both took over), proving the seam sat in the wrong window,
+  not that the guard was wrong. The guard's own placement matches the plan
+  (before `rmSync`, re-read inside it).
+- **`HopTargetDeps.ensureDaemon` absent ⇒ D11's refusal is kept** (the plan says
+  `none` → start unconditionally). Every pre-RA4 rig injects only `daemonRecords`
+  and would otherwise spawn a REAL daemon in the test suite; the seam is wired in
+  production instead, and a grep-guard pins that. `main.ts` is therefore in the
+  diff although the plan's Files list omits it (the plan's «production
+  `ensureDaemon`» cannot happen without that one line).
+- **`started.pid` is the RECORD's pid**, not our spawned child's (they differ
+  after a race, FM 3/OD3): the notify line must not name a pid that is not
+  serving.
+- **The lock tests are a new file** — the plan's «`packages/daemon/test/…store-lock`»
+  does not exist (`rg acquireStoreLock` finds only
+  `packages/cli/test/serve-persistence.test.ts`, whose A12 covers the lock
+  end-to-end; both that file and the new one pass).
+- **A changelog fragment was added** (`changelog.d/remote-access-ra4.added.md`)
+  although this doc's metadata says `none`: a model-proposed `move_session` to
+  the daemon is a reachable path today, so the start IS user-visible. No
+  `protocol.d/` note: no wire change (no new method, field or update kind).
+
+**Gate status:** not run here (the orchestrator's script runs it). Pre-gate runs
+below, each `| tail`, all green: `session-hop`, `hop-prompt`, `hop-prompt-facts`,
+`session-hop-targets`, `remote-control-hop`, `serve-start`, `serve-pick`,
+`store-lock` = 125 pass / 0 fail; `hop-prompt` = 16 pass; `session-hop-e2e` +
+`hop-feed-turn` = 24 pass; `serve-persistence` = 22 pass; `bunx biome check` on
+the 10 touched files = clean, no fixes.
 
 ## Review
 

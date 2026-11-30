@@ -174,6 +174,7 @@ import {
 } from "./serve-mcp-server.ts";
 import { serveModelNotice } from "./serve-model-notice.ts";
 import { awaitServeShutdown } from "./serve-signals.ts";
+import { ensureDaemon } from "./serve-start.ts";
 import { startDaemon, startStdioDaemon } from "./serve.ts";
 import { autoAcceptOf, routingAutoAccept, seedAutoAcceptOf } from "./session-auto-accept.ts";
 import { seedCapabilitiesOf } from "./session-capabilities.ts";
@@ -2473,6 +2474,11 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         defaultImage: () => process.env.TENTACLE_POD_IMAGE,
         // D7(a): a workload a laptop detached run owns is not a hop's to join.
         detachedRun: (workload) => hopDetachedRun(workload),
+        // RA4: a hop to the daemon starts one when none runs for this folder
+        // (owner Q2: detached, it keeps running). The approval is already given:
+        // a typed `/remote-control` IS the consent, and a model-proposed hop asked
+        // on the single broker with the same fact in its detail.
+        ensureDaemon: (input) => ensureDaemon(input),
       }),
       load: (uid) => sessions.store.load(uid),
       // RA3′ design 4: the ONE ownership seam, over the laptop view of the

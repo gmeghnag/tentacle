@@ -794,16 +794,51 @@ function processAlive(pid: number): boolean {
   }
 }
 
+/** The pid a lock file names: `undefined` when it is gone, empty or unreadable. */
+function lockHolder(path: string): number | undefined {
+  try {
+    const pid = Number(readFileSync(path, "utf8").trim());
+    return Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The refusal a lock this process may not take answers with (one wording, three uses). */
+function ownsError(holder: number | undefined, dir: string, path: string): Error {
+  const who =
+    holder === undefined ? "another tentacle daemon" : `another tentacle daemon (pid ${holder})`;
+  return new Error(`${who} owns ${dir}; stop it, or remove ${path} if it is not running`);
+}
+
 /**
  * Take `<dir>/.lock` (created exclusively, holding our pid), so two daemons
  * never write one store. Held by a live process (this one included) → throws,
  * naming the pid and the file. Held by a dead one → taken over, once. A pid
  * reused since (after a reboot) reads as live: the message names the file to
  * remove (documented limit).
+ *
+ * The take-over of a DEAD holder is guarded (`docs/feat/remote-access-ra4.md`
+ * design 5, OD6): two starters that both read the same dead pid would each
+ * `rmSync` the other's fresh lock and both "win" — two daemons on one store.
+ * So `<dir>/.lock.takeover` is taken first, exclusively; the `.lock` is
+ * re-read inside it, and a starter that finds the guard held refuses (its
+ * laptop keeps waiting for the winner's record). The guard lives for
+ * microseconds; one left by a crash inside that window is named in the throw,
+ * the same documented limit as the reused-pid case above.
+ *
+ * `hooks.insideTakeover` is a TEST seam (production omits it): it runs once
+ * the guard is held and the `.lock` has been re-read as stale — the window a
+ * second starter arrives in. (A seam placed BEFORE the `openSync` would let the
+ * second starter win the guard instead, which is the race, not the test.)
  */
-export function acquireStoreLock(dir: string): StoreLock {
+export function acquireStoreLock(
+  dir: string,
+  hooks: { readonly insideTakeover?: () => void } = {},
+): StoreLock {
   mkdirSync(dir, { recursive: true });
   const path = join(dir, ".lock");
+  const guardPath = join(dir, ".lock.takeover");
   const take = (): void => {
     const fd = openSync(path, "wx", 0o600);
     try {
@@ -818,19 +853,50 @@ export function acquireStoreLock(dir: string): StoreLock {
     if ((error as { code?: unknown }).code !== "EEXIST") {
       throw error;
     }
-    let holder = Number.NaN;
-    try {
-      holder = Number(readFileSync(path, "utf8").trim());
-    } catch {
-      // Vanished or unreadable: treated as stale below.
+    const holder = lockHolder(path);
+    if (holder !== undefined && processAlive(holder)) {
+      throw ownsError(holder, dir, path);
     }
-    if (Number.isSafeInteger(holder) && holder > 0 && processAlive(holder)) {
+    let guard: number;
+    try {
+      guard = openSync(guardPath, "wx", 0o600);
+    } catch (error) {
+      if ((error as { code?: unknown }).code !== "EEXIST") {
+        throw error;
+      }
       throw new Error(
-        `another tentacle daemon (pid ${holder}) owns ${dir}; stop it, or remove ${path} if it is not running`,
+        `another tentacle daemon is starting for ${dir}; retry, or remove ${guardPath} if none is`,
       );
     }
-    rmSync(path, { force: true });
-    take();
+    try {
+      writeSync(guard, String(process.pid));
+      // INSIDE the guard: the holder may have changed since the read above (a
+      // hand-started daemon took the dead holder's place).
+      const current = lockHolder(path);
+      if (current !== undefined && processAlive(current)) {
+        throw ownsError(current, dir, path);
+      }
+      hooks.insideTakeover?.();
+      rmSync(path, { force: true });
+      try {
+        take();
+      } catch (error) {
+        if ((error as { code?: unknown }).code !== "EEXIST") {
+          throw error;
+        }
+        // A writer that predates the guard (an older build's daemon, which
+        // takes no `.lock.takeover`) slipped in between the `rmSync` and the
+        // `take`: re-classify ONCE as that live holder — never a second
+        // take-over loop (two daemons on one store is the bug, not the fix).
+        throw ownsError(lockHolder(path), dir, path);
+      }
+    } finally {
+      try {
+        closeSync(guard);
+      } finally {
+        rmSync(guardPath, { force: true });
+      }
+    }
   }
   let held = true;
   return {

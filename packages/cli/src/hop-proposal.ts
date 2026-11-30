@@ -261,7 +261,12 @@ export function hopPromptDetail(spec: HopSpec, facts: HopPromptFacts = {}): stri
   } else if (spec.target === "daemon") {
     // RA1: what `/remote-control` changes, in the owner's words. Nothing of the
     // session is destroyed — the daemon hosts the same conversation on this host.
-    lines.push("the daemon — paired devices can follow and drive this session");
+    // RA4: a Yes also starts it when none runs, so the prompt says so — the
+    // start is covered by this one approval (OD1/OD2), and nothing new is gated
+    // daemon-side.
+    lines.push(
+      "the daemon — paired devices can follow and drive this session (started if none runs for this folder; it keeps running)",
+    );
   } else {
     lines.push(`attach to ${workloadName(spec.workload)} — tentacle is injected into it`);
     if (spec.workload.engine === "kubernetes") {

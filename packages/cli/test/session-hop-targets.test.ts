@@ -1529,3 +1529,108 @@ describe("RA1 a daemon spec never reaches the container fall-through", () => {
     expect(statuses).toEqual(["moving to the daemon — finding it"]);
   });
 });
+
+// docs/feat/remote-access-ra4.md (owner Q2, OD1/OD3). RA1's `none` arm used to be
+// one refusal; RA4 starts the project's daemon and dials it. The seam is optional
+// so a rig can never spawn a real daemon by accident — which is why the refusal
+// above still holds for every rig that does not inject it.
+describe("RA4 a hop with no daemon for the folder starts one, then dials it", () => {
+  const record = (cwd: string) => ({
+    pid: 4100,
+    host: "127.0.0.1",
+    port: 4100,
+    tls: false,
+    cwd,
+    startedAt: 1_000,
+  });
+
+  test("started → the dial seam gets the pick's URL, and one line says it stays up", async () => {
+    // Mutation: make the `none` arm skip `ensureDaemon` → the hop refuses and the
+    // dial is never called.
+    const statuses: string[] = [];
+    const notices: string[] = [];
+    const dialled: string[] = [];
+    const seen: TentacleConfig[] = [];
+    const build = createHopTargets({
+      config: config(dir),
+      shared: sharedPair(),
+      status: statuses.push.bind(statuses),
+      notify: (text) => notices.push(text),
+      host: () => {
+        throw new Error("no engine in this rig");
+      },
+      daemonRecords: async () => [],
+      ensureDaemon: async (input) => {
+        seen.push(input.config);
+        return {
+          kind: "started",
+          pick: { kind: "found", record: record(dir), url: "ws://127.0.0.1:4100" },
+          pid: 4100,
+          logPath: "/cfg/daemon/project/daemon.log",
+        };
+      },
+      dialDaemon: (url) => {
+        dialled.push(url);
+        return async () => {
+          throw new Error("gone");
+        };
+      },
+    });
+    const built = await build({ target: "daemon", keep: true }, "uid-1");
+    // It STARTED one for THIS folder, and dialled exactly what it was handed.
+    expect(seen.map((c) => c.cwd)).toEqual([dir]);
+    expect(dialled).toEqual(["ws://127.0.0.1:4100"]);
+    expect(statuses).toEqual([
+      "moving to the daemon — finding it",
+      "moving to the daemon — starting it",
+      "moving to the daemon — dialling it",
+    ]);
+    expect(notices).toEqual([
+      "started the daemon (pid 4100, port 4100 · log /cfg/daemon/project/daemon.log) — it keeps running after you quit",
+    ]);
+    // The fake never answers the dial, so the hop is still one honest refusal.
+    expect(built.kind).toBe("failed");
+  });
+
+  test("failed → exactly that notice, and the dial is never called", async () => {
+    // Mutation: swallow `failed` and dial anyway → a hop against no daemon.
+    const notices: string[] = [];
+    const dialled: string[] = [];
+    const build = createHopTargets({
+      config: config(dir),
+      shared: sharedPair(),
+      status: () => {},
+      notify: (text) => notices.push(text),
+      host: () => {
+        throw new Error("no engine in this rig");
+      },
+      daemonRecords: async () => [],
+      ensureDaemon: async () => ({
+        kind: "failed",
+        notice: "not moved: the daemon did not start (log: /cfg/daemon/project/daemon.log)",
+      }),
+      dialDaemon: (url) => {
+        dialled.push(url);
+        return async () => {
+          throw new Error("gone");
+        };
+      },
+    });
+    const built = await build({ target: "daemon", keep: true }, "uid-1");
+    expect(built.kind === "failed" ? built.notice : "").toBe(
+      "not moved: the daemon did not start (log: /cfg/daemon/project/daemon.log)",
+    );
+    expect(dialled).toEqual([]);
+    expect(notices).toEqual([]);
+  });
+
+  test("grep-guard: `main` wires the production `ensureDaemon`, from `serve-start.ts`", async () => {
+    // A seam nobody passes is dead code, and `HopTargetDeps` is optional on
+    // purpose: TypeScript cannot see the omission (the H6 pattern).
+    const main = await Bun.file(`${import.meta.dir}/../src/main.ts`).text();
+    expect(main).toContain('import { ensureDaemon } from "./serve-start.ts";');
+    expect(main).toContain("ensureDaemon: (input) => ensureDaemon(input),");
+    // Non-vacuity: the facade the seam is passed to is still built here.
+    expect(main).toContain("build: hopBuilder({");
+  });
+});
