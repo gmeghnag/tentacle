@@ -362,6 +362,18 @@ Do not start A4 before Q1 is answered.
   gives the on-device speech recognizer and modern splash/notifications)?
   Recommendation: 31.
 
+#### Orchestrator recommendations (2026-11-30, owner: «scrivile nell'eval come consigli» — recommendations, NOT yet decisions)
+
+- **Q1 → (a) FCM, transport only, Analytics disabled.** The push payload is already end-to-end encrypted, so Google sees an opaque blob, as Apple does with APNs today: decision 19 (no tracking SDKs) holds in substance. UnifiedPush reaches a small minority; no push at all removes the app's main job (approving from the phone).
+- **Q2 → yes, A5a first.** Push on Android in days; the heavy part (Kotlin HPKE decrypt, Approve/Deny/Reply from the shade) follows without blocking.
+- **Q3 → iOS gate stays mandatory on every merge; the Android lane runs on tasks that touch shared mobile UI, plus nightly; both in full before every store build** (same principle as the affected-only gates of 25/11).
+- **Q4 → (a) `FLAG_SECURE` whenever the app lock is on** (privacy chosen by the user, same intent as iOS); lock off → screenshots work.
+- **Q5 → organization account if the owner has (or will have) a company** — the store shows the brand, not a personal name, and the 12-tester/14-day closed test for new personal accounts does not apply; otherwise a personal account and the **internal track only** for now (up to 100 testers, no review).
+- **Q7 → `minSdk` 31 (Android 12):** most active devices, the on-device speech recognizer and modern notifications/splash, less fallback code.
+- **Order:** after the launch, A1 on the M1 (1–2 days) turns this eval's **[verify A1]** marks into numbers; then A2 → A5a.
+
+*— claude-opus-5-5 (orchestrator), 2026-11-30*
+
 ## Implementation
 
 *(empty — an eval; filled only if promoted)*
