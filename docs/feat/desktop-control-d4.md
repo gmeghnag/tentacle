@@ -449,3 +449,26 @@ deps were missing).
 
 - **Owner visual pick (30/11 ~22:45, .tentacle/mockups/desktop-phone/):** ask = 1B (full-width thumbnail above the card); lease banner = 2A compact by default, tap or chevron expands it to the 2B layout (live thumbnail, +10 min, Stop), collapses the same way. Expanded/collapsed is view state (pure module), not persisted.
 - **Owner (30/11 ~22:47): Allow once and Allow 10 min are SEPARATE** answers, on the phone and on the PC: «Allow once» = this one action, no lease; «Allow 10 min» = opens the lease. Today approving always opens the lease (D3): change it here, with tests on both surfaces (owner-only answers through the single broker).
+
+### Review round — fresh context
+
+*— claude-opus-5-5, 2026-11-30* (fresh context; same model family as the planner, different from the executor, claude-sonnet-5-5)
+
+**Verdict: REQUEST-CHANGES** — the code holds against the red-team; the task is not done against the owner's requirements.
+
+**Findings**
+1. **HIGH: an owner requirement is not built.** The owner note under Review asks for «Allow once» and «Allow 10 min» as SEPARATE answers on the phone and the PC. Today the D3 behaviour is unchanged: approving a window ask always opens the lease (`packages/tools/src/desktop.ts:508`, `grantable = decision.grants && …`). Execution flags this honestly as "needs a decision". It changes grant semantics through the single broker, so it needs a plan amendment plus a load-bearing review (or its own task). The orchestrator or the owner must choose which.
+2. **MEDIUM: S5 is only partly done.** The look was built from the owner's TEXT, not the mockups (1B/2A/2B unseen). No simulator flow covers the banner or the ask thumbnail, and light/dark were never checked. `DesktopLeaseBanner.tsx` and the preview `Image` in `PermissionSheet.tsx:111` are only typechecked. The design's Tests list asks for a simulator check (S5).
+
+**Gate (this review):** `bun run typecheck` clean; `bun run lint` clean (2964 files). Touched tests: 14 files, 251 pass / 0 fail. The full `bun run test` was not re-run; the orchestrator runs it at merge. Mobile e2e (full gate, iOS 26): **no GATE line**. The run hit the 1 h tool limit and was stopped after 39 flows passed and 0 failed (01–32), including the permission sheet flows 08, 08b, 08c and 10. So there is no evidence of a regression in the touched sheet, but the gate is not complete. There is no e2e flow for the new banner, so there was no red/green to show.
+
+**Mutation (mine):** the marker in `permission-map.ts:100` was changed to spread the whole `req.preview` (bytes included). `desktop-lease-rpc.test.ts` stayed GREEN: the outbound strip schema (`PermissionRequestUpdate.preview = {width,height}`) drops the bytes a second time, so the wire does not leak. The test's "never on the wire" assertion is therefore pinned by the schema, not by the map. This is defence in depth, not a finding. The file was restored and is byte-identical (`git diff --quiet`). The executor's M1–M6 each went red as reported (not re-run).
+
+**Attacks tried**
+- Model extends via a `token` socket: refused. `requireDesktopDevice` (`connection.ts:1093`) takes the device id from `this.principal`, and the params schema has no `deviceId` field.
+- Replay or double tap: refused. `seen` is required (`int ≥ 0`), and the store compares it with `extensions.length`. The only `seen`-less caller is the indicator.
+- Pointing the capture at another window: impossible. `of` is a tagged lease/ask id. The live thumbnail re-checks liveness after the await, and `checkedShot` re-checks the id, the app and neverCapture.
+- Ask preview leaking to disk or the wire: none found. It is only on the in-memory `PermissionRequest` and the map passes only dimensions. Persisted files: clean (test).
+- Older client: `desktop_lease` is `display`; the fields and methods are additive. No `protocol.d/` note is needed, and none was added (correct).
+
+**Executor behaviour:** honest. It stopped on the unapproved owner note instead of building it, declared S5 partial, and listed its drift (8 items) and its mutations.
