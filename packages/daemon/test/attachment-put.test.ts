@@ -82,8 +82,8 @@ async function connect(
       c.send(data);
     },
     close: () => c.close(),
-    sendBytes: (d) => c.sendBytes(d),
-    setOnBytes: (h) => c.setOnBytes(h),
+    sendBytes: (d: Uint8Array) => c.sendBytes(d),
+    setOnBytes: (h: (data: Uint8Array) => void) => c.setOnBytes(h),
     setOnMessage: (handler: (d: string) => void) => c.setOnMessage(handler),
     setOnClose: (handler: () => void) => c.setOnClose(handler),
   };
