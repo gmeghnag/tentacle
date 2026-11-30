@@ -18,6 +18,11 @@
  *
  * Versioned on its own (`DAEMON_STATE_VERSION`), apart from the log's header
  * and the wire: an unknown version is refused and the files are left as they are.
+ *
+ * A version-6 file is not the daemon's state at all: it is an OWNERSHIP MARKER
+ * (`OwnerMarker`, docs/feat/remote-access-u0a.md) naming which writer owns the
+ * session — no history, no turn, no switches. The daemon's own saves stay v1–v5
+ * and mean "the daemon's"; `session-owner.ts` reads the ownership from that.
  */
 import type { RecordTitle } from "@tentacle/agent";
 import { RECORD_TITLE_MAX } from "@tentacle/agent";
@@ -90,6 +95,13 @@ export const DAEMON_STATE_VERSION_WORKFLOW_SCHEDULES = 4;
  * Stamped 5, that build refuses the one session loudly instead.
  */
 export const DAEMON_STATE_VERSION_APPS = 5;
+/**
+ * 6: an OWNERSHIP MARKER (docs/feat/remote-access-u0a.md): the file names
+ * which writer owns the session and carries no daemon state at all. Written
+ * beside a log by the hand-over, never by the daemon's own save (its units stay
+ * 1-5, which mean "the daemon's").
+ */
+export const DAEMON_STATE_VERSION_OWNER = 6;
 /** The versions this build READS (a tail without refs is equally valid as either). */
 export const DAEMON_STATE_VERSIONS: readonly number[] = [
   DAEMON_STATE_VERSION_NO_MEDIA,
@@ -97,7 +109,26 @@ export const DAEMON_STATE_VERSIONS: readonly number[] = [
   DAEMON_STATE_VERSION_SCHEDULES,
   DAEMON_STATE_VERSION_WORKFLOW_SCHEDULES,
   DAEMON_STATE_VERSION_APPS,
+  DAEMON_STATE_VERSION_OWNER,
 ];
+
+/** Which writer class owns a session on disk. */
+export type SessionOwner = "daemon" | "laptop";
+
+/** A v6 state file: ownership only, no conversation state (U0a). */
+export interface OwnerMarker {
+  readonly format: typeof DAEMON_STATE_FORMAT;
+  readonly schemaVersion: typeof DAEMON_STATE_VERSION_OWNER;
+  readonly id: string;
+  readonly host: SessionOwner;
+  readonly logHead: LogCursor;
+  readonly title?: string | RecordTitle;
+}
+
+/** What a state file is: the daemon's own state, or an ownership marker. */
+export type StateFile =
+  | { readonly kind: "unit"; readonly sidecar: DaemonSidecar }
+  | { readonly kind: "marker"; readonly marker: OwnerMarker };
 
 /** Whether a table holds v4 content (a workflow target or a `daily` job). */
 export function hasWorkflowSchedules(table: readonly ScheduledJob[] | undefined): boolean {
@@ -326,7 +357,26 @@ function returnedRows(value: unknown): ReturnedEntry[] | null {
  * know (another format, an unknown `schemaVersion`, a malformed field) — the
  * caller then leaves both files as they are and never writes them.
  */
-export function parseSidecar(text: string, id: string): Result<DaemonSidecar> {
+/** The text of an ownership marker for `marker` (compact JSON plus a newline, like `encodeSidecar`). */
+export function encodeOwnerMarker(marker: Omit<OwnerMarker, "format" | "schemaVersion">): string {
+  return `${JSON.stringify({
+    format: DAEMON_STATE_FORMAT,
+    schemaVersion: DAEMON_STATE_VERSION_OWNER,
+    id: marker.id,
+    host: marker.host,
+    logHead: { seq: marker.logHead.seq, id: marker.logHead.id },
+    ...(marker.title !== undefined ? { title: marker.title } : {}),
+  })}\n`;
+}
+
+/**
+ * Parse a state file's text for session `id`, whatever it is (see `StateFile`):
+ * the daemon's own state (v1–v5) or an ownership marker (v6). Loud on anything
+ * it does not know (another format, an unknown `schemaVersion`, a key the
+ * version does not carry, a malformed field) — the caller then leaves both
+ * files as they are and never writes them.
+ */
+export function parseStateFile(text: string, id: string): Result<StateFile> {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -355,6 +405,21 @@ export function parseSidecar(text: string, id: string): Result<DaemonSidecar> {
     head.id === ""
   ) {
     return { ok: false, reason: '"logHead" is malformed' };
+  }
+  // v6 is an OWNERSHIP MARKER, not the daemon's state (docs/feat/remote-access-u0a.md):
+  // it carries no conversation state at all, so it is parsed on its own branch
+  // and a key beyond its schema refuses the file (nothing may be dropped).
+  if (version === DAEMON_STATE_VERSION_OWNER) {
+    return parseOwnerMarker(value, id, { seq: head.seq as number, id: head.id });
+  }
+  // Every earlier version is the DAEMON's own state, which never carries a
+  // host: one there would be silently dropped and the file would load as the
+  // daemon's — refused loudly instead (AGENTS §7, never half-load).
+  if (value.host !== undefined) {
+    return {
+      ok: false,
+      reason: `a schemaVersion ${version} state file carries "host" (it must be ${DAEMON_STATE_VERSION_OWNER})`,
+    };
   }
   if (!isWireStamp(value.k)) {
     return { ok: false, reason: '"k" is not a non-negative integer' };
@@ -462,35 +527,99 @@ export function parseSidecar(text: string, id: string): Result<DaemonSidecar> {
     }
     apps = parsed;
   }
+  const sidecar: DaemonSidecar = {
+    format: DAEMON_STATE_FORMAT,
+    schemaVersion: version,
+    id,
+    logHead: { seq: head.seq as number, id: head.id },
+    k: value.k,
+    tail,
+    lastActiveAt: value.lastActiveAt,
+    updatedAt: value.updatedAt,
+    title: value.title as string | RecordTitle,
+    turns: value.turns as PersistedTurnKey[],
+    enqueueIds: value.enqueueIds,
+    returned,
+    ...(value.turn !== undefined ? { turn: value.turn as unknown as PersistedTurn } : {}),
+    ...(value.archivedAt !== undefined ? { archivedAt: value.archivedAt } : {}),
+    ...(value.head !== undefined ? { head: value.head as number } : {}),
+    // Exactly `true` is on; anything else is off (a damaged file never turns
+    // auto-accept ON). Never a refusal: the conversation is intact, and the
+    // value is one switch nobody depends on to be preserved.
+    ...(value.autoAccept === true ? { autoAccept: true } : {}),
+    // A stamp is a pin; anything else is none (dropped, like `autoAccept`:
+    // the conversation is intact and a lost pin is harmless).
+    ...(isWireStamp(value.pinnedAt) ? { pinnedAt: value.pinnedAt } : {}),
+    ...(schedules !== undefined && schedules.length > 0 ? { schedules } : {}),
+    ...(apps !== undefined && apps.length > 0 ? { apps } : {}),
+  };
+  return { ok: true, value: { kind: "unit", sidecar } };
+}
+
+/** The marker's keys, and nothing else: a v6 file that carries state is not ours. */
+const MARKER_KEYS = new Set(["format", "schemaVersion", "id", "host", "logHead", "title"]);
+
+/** A v6 state file: `host` decides the owner, and any other key refuses it. */
+function parseOwnerMarker(
+  value: Record<string, unknown>,
+  id: string,
+  logHead: LogCursor,
+): Result<StateFile> {
+  if (value.host !== "daemon" && value.host !== "laptop") {
+    return {
+      ok: false,
+      reason:
+        value.host === undefined
+          ? `a schemaVersion ${DAEMON_STATE_VERSION_OWNER} state file has no "host"`
+          : `a schemaVersion ${DAEMON_STATE_VERSION_OWNER} state file has "host" ${JSON.stringify(value.host)}, not "daemon" or "laptop"`,
+    };
+  }
+  const extra = Object.keys(value).find((key) => !MARKER_KEYS.has(key));
+  if (extra !== undefined) {
+    return {
+      ok: false,
+      reason: `a schemaVersion ${DAEMON_STATE_VERSION_OWNER} state file carries unknown key "${extra}"`,
+    };
+  }
+  if (value.title !== undefined) {
+    const issue = titleProblem(value.title);
+    if (issue !== null) {
+      return { ok: false, reason: issue };
+    }
+  }
   return {
     ok: true,
     value: {
-      format: DAEMON_STATE_FORMAT,
-      schemaVersion: version,
-      id,
-      logHead: { seq: head.seq as number, id: head.id },
-      k: value.k,
-      tail,
-      lastActiveAt: value.lastActiveAt,
-      updatedAt: value.updatedAt,
-      title: value.title as string | RecordTitle,
-      turns: value.turns as PersistedTurnKey[],
-      enqueueIds: value.enqueueIds,
-      returned,
-      ...(value.turn !== undefined ? { turn: value.turn as unknown as PersistedTurn } : {}),
-      ...(value.archivedAt !== undefined ? { archivedAt: value.archivedAt } : {}),
-      ...(value.head !== undefined ? { head: value.head as number } : {}),
-      // Exactly `true` is on; anything else is off (a damaged file never turns
-      // auto-accept ON). Never a refusal: the conversation is intact, and the
-      // value is one switch nobody depends on to be preserved.
-      ...(value.autoAccept === true ? { autoAccept: true } : {}),
-      // A stamp is a pin; anything else is none (dropped, like `autoAccept`:
-      // the conversation is intact and a lost pin is harmless).
-      ...(isWireStamp(value.pinnedAt) ? { pinnedAt: value.pinnedAt } : {}),
-      ...(schedules !== undefined && schedules.length > 0 ? { schedules } : {}),
-      ...(apps !== undefined && apps.length > 0 ? { apps } : {}),
+      kind: "marker",
+      marker: {
+        format: DAEMON_STATE_FORMAT,
+        schemaVersion: DAEMON_STATE_VERSION_OWNER,
+        id,
+        host: value.host,
+        logHead: { seq: logHead.seq, id: logHead.id },
+        ...(value.title !== undefined ? { title: value.title as string | RecordTitle } : {}),
+      },
     },
   };
+}
+
+/**
+ * Parse a state file's DAEMON STATE for session `id` (`parseStateFile`'s v1–v5
+ * branch). An ownership marker is not a daemon state: refused, never loaded as
+ * one — a marker's history is U0c's.
+ */
+export function parseSidecar(text: string, id: string): Result<DaemonSidecar> {
+  const parsed = parseStateFile(text, id);
+  if (!parsed.ok) {
+    return parsed;
+  }
+  if (parsed.value.kind === "marker") {
+    return {
+      ok: false,
+      reason: `the state file is an ownership marker (host ${JSON.stringify(parsed.value.marker.host)}), not a daemon session state`,
+    };
+  }
+  return { ok: true, value: parsed.value.sidecar };
 }
 
 /** `index` is an integer naming a user message of `messages`. */
