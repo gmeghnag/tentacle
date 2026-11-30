@@ -401,6 +401,33 @@ Not run here (the orchestrator's script runs `bun run check` after this branch);
 the narrow equivalent is green: changed-file lint clean, the 66 touched test
 files green. No `protocol.d/` note: no wire change.
 
+### Fix round 1
+
+*— claude-opus-5-5 (claude-code 2.1.332), 2026-11-30* (not a fresh context: same
+model as the reviewer, so the round is a fix, not a re-review)
+
+- **Review finding 1 (MEDIUM) — FIXED.** `changelog.d/windows-test-hygiene.changed.md`
+  is deleted, so the doc's metadata (`Changelog: none`, tests + the test env
+  guard only) is true again and `bun run release` cannot ship the false
+  "runs on native Windows" headline (this doc's own *Left red* list has ≥20
+  native reds). Point 7 of *As-built* above is history: the fragment was added
+  on an orchestrator instruction that contradicted AGENTS §10, and the
+  instruction is withdrawn by the review.
+- **Red before green** (the property: this test-only task leaves no fragment):
+  `ls changelog.d/ | rg windows-test-hygiene` → `windows-test-hygiene.changed.md`
+  (red) → after the delete → no match (green).
+- **Mutation (non-vacuity):** the fragment was copied back into `changelog.d/`
+  (from this task's scratch dir, never `git restore`) — the check goes red again
+  — then deleted; `git status --porcelain` shows only
+  ` D changelog.d/windows-test-hygiene.changed.md`.
+- **Tests:** the fragment machinery is unaffected — `bun test
+  scripts/test/changelog-guard.test.ts scripts/test/changelog.test.ts` → 21
+  pass, 0 fail. No source file changed, so no other suite bears on the diff.
+- **Left open:** the review's one-off full-suite fail is still unattributed
+  (not a finding; it did not reproduce). Not re-run here — the orchestrator's
+  gate owns the full suite and will name it if it recurs.
+- Gate: not run here (the orchestrator runs `bun run check` after this branch).
+
 ## Review
 
 *— claude-opus-5-5, 2026-11-30* (fresh context; same model as the planner, not as the executor)
