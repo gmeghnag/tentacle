@@ -170,6 +170,24 @@ The file header says what it proves, how to run it, and what it does not cover (
 
 ## Review
 
+**Verdict: APPROVE** (PASS). No HIGH or MEDIUM finding in `git diff main...HEAD`.
+
+- **Gate (touched files):** gate off, with the two changelog tests: 21 pass, 1 skip, 0 fail. Gate on: 1 pass; `--rerun-each 5`: 5 pass; 1 pass again after the reverts. `bun run typecheck` and `bun run lint` clean (2967 files). Full `bun run check` **not** run (outside this review's brief), so the five-skip baseline is unverified here.
+- **Mutations** (each reverted; `git status` clean before this section):
+
+| mutation | red at |
+|---|---|
+| `hop-runtime.ts:251-254` daemon `release()` branch removed | stage 4, "not archived" |
+| `session-host.ts` release also marks the id `deleted` | stage 7 (the repro), second hop refused |
+| `session-hop.ts` laptop reopen seeded with `messages: []` | stage 6, history at turn 5 |
+| test: failing expect at stage 2 (session on the daemon) | fails in 1.8 s, no hang |
+
+- **Premises:** TRUE for `serve-start.ts` `spawn`/`command`/`ensureDaemon`, `pod-resident.ts:84`, `hop-targets.ts:225`, `hop-runtime.ts:100`, `resume-hosted.ts:50`, `connect.ts:239,259`, `session-hop.ts:181`, `test-env-guard.ts:54`.
+- **Attacks, nothing found:** history check satisfied by a title request (it carries only the first exchange); `.aside` filter vacuous (the store names asides `.aside`, `session-log-store.ts:1164`; not mutated); relay left on (`relayChoice` honours `enabled: false`); leftovers (no daemon process, 0 `tentacle-rc-live-*` roots in `tmpdir`); changelog claims on queueing, refusal of `off` and the picker label match the code. No §7 invariant touched: no product file changed.
+- **Executor:** followed the plan and stated its drift. The commit says `exec (deepseek)` while Execution is signed `claude-sonnet-5-5`: the orchestrator may want to check that signature.
+
+*— claude-opus-5-5, 2026-12-01*
+
 ## Appendix — history
 
 ### Spike script
