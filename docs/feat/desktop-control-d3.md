@@ -376,6 +376,15 @@ ignore the `stopped` event → "a stop ends the lease" fails; cache the pre-stor
 dims → "maps onto the window" fails; drop lease rule 5b → 2 lease tests fail;
 blank `ToolContext.turnId` → 2 turn-id tests fail.
 
+**Gate round 1 (test-only fix, `packages/agent/test/subagent.test.ts`):** the
+`turnId` wrapper (`Agent.runMessages` delegating to `runTurn`) added one
+microtask tick to the turn's unwinding, which pushed T9d's late push out of the
+close window (`closeIfEmpty` saw an empty inbox → one pass, not two). The seam
+is now deterministic instead of a fixed tick count (`8` was inside a 5-tick
+window, `9..13`): a test `AgentInbox` subclasses `closeIfEmpty` and pushes the
+late text there, before the decision — the real `push`/`closeIfEmpty` still run.
+T8 keeps the tick seam (green; same fragility, left as is).
+
 ## Review
 
 *— (fresh-context reviewer), date*

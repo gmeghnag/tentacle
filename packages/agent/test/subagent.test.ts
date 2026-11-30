@@ -887,7 +887,6 @@ describe("T9c: a text consumed at max_iterations is reported as unread (H1)", ()
 describe("T9d: a text drained by a turn_start stop in a continuation pass is reported (H1)", () => {
   test("the second pass's turn_start hook stops it; the carried text is counted unread", async () => {
     const seen: ChatRequest[] = [];
-    const inbox = new AgentInbox();
     const hookCalls: string[] = [];
     const env: ExecutionEnvironment = {
       id: "h1",
@@ -903,27 +902,29 @@ describe("T9d: a text drained by a turn_start stop in a continuation pass is rep
       },
       async writeFile() {},
     };
-    // The seam T8 uses: a push far enough down the microtask chain to land
-    // after the last drain of the first pass, so `closeIfEmpty` hands it back
-    // for one more — hook-stopped — pass.
-    let armed = false;
-    const pushLate = (): void => {
-      if (armed) {
-        return;
-      }
-      armed = true;
-      void (async () => {
-        for (let i = 0; i < 8; i++) {
-          await null;
+    // The text that slips in between the first pass's last drain and the
+    // runner's decision is injected exactly THERE — a `push` inside
+    // `closeIfEmpty`, before it decides — instead of racing the runtime's
+    // microtask chain: a fixed tick count is a synchronisation point that any
+    // new `await` in the loop shifts, and one `yield*` wrapper was enough to
+    // push the text out of the window (the test then silently stopped covering
+    // the seam it names). `push` and `closeIfEmpty` themselves stay the real
+    // ones, so the item and its accounting are real.
+    class SlipInInbox extends AgentInbox {
+      private slipped = false;
+      override closeIfEmpty(): string[] {
+        if (!this.slipped) {
+          this.slipped = true;
+          this.push("[message from the parent agent] late text");
         }
-        inbox.push("[message from the parent agent] late text");
-      })();
-    };
+        return super.closeIfEmpty();
+      }
+    }
+    const inbox = new SlipInInbox();
     const model: ModelProvider = {
       id: "gated-hook",
       async *stream(request) {
         seen.push(request);
-        pushLate();
         yield { type: "text", delta: `r${seen.length}` };
         yield { type: "done" };
       },
