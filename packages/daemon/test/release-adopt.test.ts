@@ -303,7 +303,9 @@ describe("T4 adopt over the daemon (design 4)", () => {
     expect(create.code).toBe(JsonRpcErrorCode.InvalidParams);
     expect(create.message).toContain("only a hand-over may take it");
     // A seeded open is the same create (a `/clear` fork sent to a handed-over uid).
-    const seeded = await errorOf(host.prepareOpen({ sessionId: ID, messages: [user("over")] }));
+    const seeded = await errorOf(
+      host.prepareOpen({ sessionId: ID, messages: [{ role: "user", content: "over" }] }),
+    );
     expect(seeded.code).toBe(JsonRpcErrorCode.InvalidParams);
     // Nothing was created, nothing was written: the handed-over files are byte-identical.
     expect(host.list({}).sessions).toEqual([]);
