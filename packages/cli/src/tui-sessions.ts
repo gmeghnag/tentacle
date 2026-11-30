@@ -27,7 +27,16 @@ export interface TuiSessions {
    * writer stays the saver: nothing else opens it for writing.
    */
   readonly store: LogSessionStore;
+  /**
+   * A session the DAEMON holds (`docs/feat/remote-access-ra6.md` D1): start the
+   * TUI ATTACHED to it, never on a copy here. `resume` stays null — the history
+   * is the daemon's, and this laptop neither loads nor seeds one.
+   */
+  readonly hosted?: string;
 }
+
+/** How a run treats a session the daemon holds: attach to it, or refuse (`run`/`attach`, D5). */
+export type HostedSessions = "attach" | "refuse";
 
 /** The `startTui` options this plumbing owns — spread into every call. */
 export interface TuiSessionOptions {
@@ -78,6 +87,8 @@ export async function openTuiSessions(
   write: (line: string) => void,
   pick?: SessionPick,
   startup: readonly string[] = [],
+  /** RA6′ D1/D5. Default `refuse`: only the plain TUI attaches to a daemon session. */
+  opts: { readonly hosted?: HostedSessions } = {},
 ): Promise<TuiSessions | { readonly exit: number }> {
   // One directory per project (docs/fix/session-store-per-project.md): the
   // resume AND the saver use it, so this folder's sessions are the only ones
@@ -155,6 +166,17 @@ export async function openTuiSessions(
     return { exit: 0 };
   }
   if (resolved.fatal) {
+    return { exit: 1 };
+  }
+  if (resolved.hosted !== undefined) {
+    // RA6′: the file is the daemon's. The plain TUI ATTACHES to it (D1); a pod
+    // run never is seeded from one (D5), said as one line naming the way in.
+    if ((opts.hosted ?? "refuse") === "attach") {
+      return { notices, saver, resume: null, store, hosted: resolved.hosted };
+    }
+    write(
+      `[resume] session ${resolved.hosted} is hosted by tentacle daemon — resume it with: tentacle --resume ${resolved.hosted}\n`,
+    );
     return { exit: 1 };
   }
   for (const text of resolved.notices) {

@@ -1,0 +1,1 @@
+- **`tentacle --resume` reaches sessions handed to the daemon.** A session moved there with `/remote-control` resumes on the daemon (starting it if needed) instead of being refused; the picker lists it as `on the daemon`, and quitting there prints how to come back.

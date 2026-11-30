@@ -23,12 +23,18 @@ export interface SessionChoice {
   readonly attached?: number;
   /** A daemon's entry: ended and kept (choosing it reopens it). */
   readonly archived?: boolean;
+  /**
+   * The session exists but is the DAEMON's (docs/feat/remote-access-ra6.md D3):
+   * choosing it attaches to the daemon instead of resuming a copy here.
+   */
+  readonly hosted?: true;
 }
 
 /** "N msgs" for the local store; for a daemon's entry what it reports: "running · on N devices", "archived", else "idle". */
 export function choiceMeta(c: SessionChoice): string {
+  const hosted = c.hosted === true ? ["on the daemon"] : [];
   if (c.messageCount !== undefined) {
-    return `${c.messageCount} ${c.messageCount === 1 ? "msg" : "msgs"}`;
+    return [`${c.messageCount} ${c.messageCount === 1 ? "msg" : "msgs"}`, ...hosted].join(" · ");
   }
   const marks = [
     ...(c.running === true ? ["running"] : []),
@@ -36,6 +42,7 @@ export function choiceMeta(c: SessionChoice): string {
       ? [`on ${c.attached} ${c.attached === 1 ? "device" : "devices"}`]
       : []),
     ...(c.archived === true ? ["archived"] : []),
+    ...hosted,
   ];
   return marks.length > 0 ? marks.join(" · ") : "idle";
 }

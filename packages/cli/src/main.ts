@@ -124,10 +124,11 @@ import { createHopFeed } from "./hop-feed.ts";
 import { createHopLeave } from "./hop-leave.ts";
 import type { HopPlace } from "./hop-plan.ts";
 import type { HopNamespacePin } from "./hop-proposal.ts";
-import { createHopRuntime } from "./hop-runtime.ts";
+import { type HopTargetView, createHopRuntime } from "./hop-runtime.ts";
 import {
   type HopEngineHost,
   type HopHostWhere,
+  type HopTargetDeps,
   hopBuilder,
   hopHostNamespace,
   hopPromptFacts,
@@ -159,6 +160,7 @@ import { selfCommand } from "./pod-resident.ts";
 import { failedLine, notListedLine } from "./pod-stderr-log.ts";
 import { launchRelay, relayMain, type spawnRelayProcess } from "./relay.ts";
 import { AnswerSplit } from "./render.ts";
+import { openHosted } from "./resume-hosted.ts";
 import { runModelPlan } from "./run-model.ts";
 import {
   RELAY_SUBCOMMAND,
@@ -1557,7 +1559,14 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   const hopDetachedRun = (workload: HopWorkload): boolean =>
     detachedRun(workload.name, workload.engine) !== null;
 
-  const openSessions = (flags: Map<string, string>, bools: Set<string>, implicit = false) =>
+  const openSessions = (
+    flags: Map<string, string>,
+    bools: Set<string>,
+    implicit = false,
+    // RA6′: a session the daemon holds. The TUI attaches to it (`--resume`), a
+    // pod refuses to be seeded from it (D5) — a pod is never that session's home.
+    hosted: "attach" | "refuse" = "refuse",
+  ) =>
     openTuiSessions(
       {
         root: join(config.configDir, "sessions"),
@@ -1578,6 +1587,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       // This laptop's config decides titles in every TUI runtime (worker, pod
       // `run`/`attach`): a `titleModel` that does nothing is said once, in the TUI.
       [titleConfigNotice(config)].filter((text): text is string => text !== null),
+      { hosted },
     );
   // `run` and `attach` both end in the same local TUI over the pod runtime. The
   // `permissions` broker MUST be the SAME instance handed to the runtime AND the
@@ -2421,77 +2431,107 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // Rich interactive TUI. `--resume [uid]` also enters it (resuming a session).
   const { flags: topFlags, bools: topBools } = parsed;
   if (mode === "tui" || (mode === "empty" && terminal.stdin)) {
-    const sessions = await openSessions(topFlags, topBools);
+    // RA6′ D1: a session the daemon holds is ATTACHED to here (starts the
+    // daemon if needed), never refused as `run`/`attach` do (D5).
+    const sessions = await openSessions(topFlags, topBools, false, "attach");
     if ("exit" in sessions) {
       return sessions.exit;
     }
     const { saver, resume: resumeRecord } = sessions;
 
+    // RPC path: hold a daemon's request until the TUI's prompt is mounted.
+    const permissions = new PermissionBroker(undefined, { holdUntilSet: true });
+    // `/move` (docs/feat/session-hop.md H4): the worker TUI is the ONE
+    // hop-capable origin in v1 (D8). The facade's `status` sink is fixed at
+    // build time; the feed's per-run listener set is not. One mutable
+    // indirection, set right below. The factory's deps are hoisted above the
+    // runtime start because a hosted `--resume` (RA6′) builds its daemon
+    // runtime through the SAME factory, BEFORE any facade exists.
+    let hopStatus: (line: string | null) => void = () => {};
+    const hopDeps: Omit<HopTargetDeps, "shared"> = {
+      config,
+      // D6: the engine's lines go to the hop's sinks — never a raw write
+      // while Ink owns the terminal (AGENTS §7, P8).
+      status: (line) => hopStatus(line),
+      notify: (text) => sessions.notices.notify(text),
+      // OD1/OD2: the namespace the build dials is the one the owner SAW — a
+      // typed `/move`'s build resolves it once here, a proposal's at its
+      // turn's end (`pinNamespace`) — never a fresh read at build time.
+      host: (engine, where) => hopEngineHost(engine, where),
+      defaultImage: () => process.env.TENTACLE_POD_IMAGE,
+      // D7(a): a workload a laptop detached run owns is not a hop's to join.
+      detachedRun: (workload) => hopDetachedRun(workload),
+      // RA4: a hop to the daemon starts one when none runs for this folder
+      // (owner Q2: detached, it keeps running). The approval is already given:
+      // a typed `/remote-control` IS the consent, and a model-proposed hop asked
+      // on the single broker with the same fact in its detail.
+      ensureDaemon: (input) => ensureDaemon(input),
+    };
     // The agent runs in a worker thread, off the render thread, so tool
     // execution never janks the UI (MCP tools and live background-job exits work
     // over the RPC boundary too). There is no in-process path and no fallback
     // (AGENTS §7 "TUI always over RPC — one session path"): a worker that cannot
     // start is an error said here, pre-mount, and an exit 1.
-    // RPC path: hold a daemon's request until the TUI's prompt is mounted.
-    const permissions = new PermissionBroker(undefined, { holdUntilSet: true });
     let runtime: LocalRuntime;
-    try {
-      runtime = await (io.startWorkerRuntime ?? startWorkerRuntime)(
-        config,
-        {
-          permissions,
-          saver,
-          resume: resumeRecord,
-          // D11: the worker keeps nothing, so a resumed session's artifacts come
-          // back from the copy THIS main thread keeps beside its log. Only this
-          // runtime reads it: a pod's artifacts are pod-supplied.
-          artifactsDir: sessions.store.directory,
+    let startup: HopTargetView;
+    if (sessions.hosted !== undefined) {
+      // RA6′ D1: the session is the DAEMON's. Start where it lives — the same
+      // target factory a `/remote-control` build uses, attached to the uid —
+      // so the TUI runs the one RPC session path, with the `⇄ remote` badge.
+      const opened = await openHosted({
+        build: hopBuilder(hopDeps),
+        shared: { permissions, saver },
+        uid: sessions.hosted,
+        // Pre-mount: Ink does not own the terminal yet, so a phase line is a
+        // plain one (the `[resume]` lines are written the same way).
+        status: (line) => {
+          if (line !== null) {
+            err(`[remote] ${untrustedText(line)}\n`);
+          }
         },
-        err,
-      );
-    } catch (error) {
-      // Pre-mount (P2), so stderr is still ours. Nothing was written: the
-      // session lock is taken per write, and `openSessions` only loads (P1).
-      err(`${workerStartFailureText(error, logDaemonError(config.configDir, error))}\n`);
-      await saver.drain({ onSlow: (ids) => err(`[session] still saving ${ids.join(", ")}…\n`) });
-      return 1;
+      });
+      if (opened.kind === "failed") {
+        err(opened.line);
+        await saver.drain({ onSlow: (ids) => err(`[session] still saving ${ids.join(", ")}…\n`) });
+        return 1;
+      }
+      runtime = opened.runtime;
+      startup = opened.startup;
+    } else {
+      try {
+        runtime = await (io.startWorkerRuntime ?? startWorkerRuntime)(
+          config,
+          {
+            permissions,
+            saver,
+            resume: resumeRecord,
+            // D11: the worker keeps nothing, so a resumed session's artifacts come
+            // back from the copy THIS main thread keeps beside its log. Only this
+            // runtime reads it: a pod's artifacts are pod-supplied.
+            artifactsDir: sessions.store.directory,
+          },
+          err,
+        );
+      } catch (error) {
+        // Pre-mount (P2), so stderr is still ours. Nothing was written: the
+        // session lock is taken per write, and `openSessions` only loads (P1).
+        err(`${workerStartFailureText(error, logDaemonError(config.configDir, error))}\n`);
+        await saver.drain({ onSlow: (ids) => err(`[session] still saving ${ids.join(", ")}…\n`) });
+        return 1;
+      }
+      startup = { place: { kind: "local" }, daemonInPod: false };
     }
-    // `/move` (docs/feat/session-hop.md H4): the worker TUI is the ONE
-    // hop-capable origin in v1 (D8). The facade keeps ONE stable identity for
-    // every member `startTui` asks for, and the SAME broker and saver go to
-    // every runtime a hop builds (AGENTS §7, P2); `hop-feed.ts` bridges it to
-    // the TUI's two props (D3).
-    const place: { current: HopPlace } = { current: { kind: "local" } };
-    // The facade's `status` sink is fixed at build time; the feed's per-run
-    // listener set is not. One mutable indirection, set right below.
-    let hopStatus: (line: string | null) => void = () => {};
+    // Where the TUI starts: this laptop, or — a hosted resume — the daemon.
+    const place: { current: HopPlace } = { current: startup.place };
     const facade = createHopRuntime({
       initial: runtime,
-      startup: { place: { kind: "local" }, daemonInPod: false },
+      startup,
       shared: { permissions, saver },
       // `hopBuilder` (not a lambda): it is the ONE place the facade's
       // `opts` — the owner's approval already answered the mount gate —
       // reaches the factory. Dropping it is invisible to the compiler (H5
       // review round 2, finding 1), and true here before that fix.
-      build: hopBuilder({
-        config,
-        // D6: the engine's lines go to the hop's sinks — never a raw write
-        // while Ink owns the terminal (AGENTS §7, P8).
-        status: (line) => hopStatus(line),
-        notify: (text) => sessions.notices.notify(text),
-        // OD1/OD2: the namespace the build dials is the one the owner SAW — a
-        // typed `/move`'s build resolves it once here, a proposal's at its
-        // turn's end (`pinNamespace`) — never a fresh read at build time.
-        host: (engine, where) => hopEngineHost(engine, where),
-        defaultImage: () => process.env.TENTACLE_POD_IMAGE,
-        // D7(a): a workload a laptop detached run owns is not a hop's to join.
-        detachedRun: (workload) => hopDetachedRun(workload),
-        // RA4: a hop to the daemon starts one when none runs for this folder
-        // (owner Q2: detached, it keeps running). The approval is already given:
-        // a typed `/remote-control` IS the consent, and a model-proposed hop asked
-        // on the single broker with the same fact in its detail.
-        ensureDaemon: (input) => ensureDaemon(input),
-      }),
+      build: hopBuilder(hopDeps),
       load: (uid) => sessions.store.load(uid),
       // RA3′ design 4: the ONE ownership seam, over the laptop view of the
       // store — the flips `session/open{adopt}` and `session/release` pair with,
@@ -2548,7 +2588,10 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     const autoAcceptFeed = routingAutoAccept();
     const created = facade.createSession;
     /** The controller the TUI is on now: what a `/clear` seeds the next session from. */
-    let lastController: ReturnType<typeof created> | null = null;
+    // A BOX, not a `let`: the controller is only ever set from inside
+    // `createSession` (a closure), and TypeScript keeps a `let` narrowed to its
+    // initial `null` outside that closure — the D7 line below reads it here.
+    const last: { controller: ReturnType<typeof created> | null } = { controller: null };
     await runSessionTui(sessions, {
       start: (sessionOptions) =>
         (io.startTui ?? startTui)(null, {
@@ -2574,15 +2617,15 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             // A session this call CREATES (a `/clear` fork, a hop target)
             // starts with the switch the person has now: the open carries it
             // as `OpenParams.autoAccept` (D5), read by the SAME client.
-            seedAutoAcceptOf(lastController, autoAcceptFeed.current());
+            seedAutoAcceptOf(last.controller, autoAcceptFeed.current());
             // …and with its MCP/skill switches (docs/feat/session-capabilities.md, owner Q5).
-            seedCapabilitiesOf(lastController);
+            seedCapabilitiesOf(last.controller);
             const controller = created();
             // The session this TUI is on now: the feed adopts its value and
             // listens for another device's flips. A controller with no shared
             // link (a pod target) leaves the feed on this laptop's value.
             autoAcceptFeed.use(autoAcceptOf(controller));
-            lastController = controller;
+            last.controller = controller;
             return controller;
           },
           link: facade.link,
@@ -2597,6 +2640,15 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       },
       write: err,
     });
+    // RA6′ D7: quitting at the daemon place only DETACHES (the facade's dispose
+    // releases), so say how to come back — with the full uid, which is what
+    // `--resume` wants. After Ink unmounts, so a plain line is safe.
+    const staying = last.controller?.sessionId;
+    if (place.current.kind === "daemon" && staying !== undefined && staying !== null) {
+      err(
+        `[remote] session ${staying} stays on the daemon — resume: tentacle --resume ${staying}\n`,
+      );
+    }
     return 0;
   }
 

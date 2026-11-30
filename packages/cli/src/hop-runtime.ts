@@ -217,11 +217,8 @@ export function createHopRuntime(deps: HopRuntimeDeps): HopRuntime {
             current = built.runtime;
             relink();
             rejobs();
-            const badge = badgeOf(built.place);
             announce({
-              place: built.place,
-              ...(badge ? { badge } : {}),
-              daemonInPod: built.daemonInPod,
+              ...placeView(built.place, built.daemonInPod),
               // D4: the session's own cwd on the target (absent → the laptop's).
               ...(facts.cwd === undefined ? {} : { cwd: facts.cwd }),
             });
@@ -258,6 +255,17 @@ export function createHopRuntime(deps: HopRuntimeDeps): HopRuntime {
       await current.dispose();
     },
   };
+}
+
+/**
+ * The view a place paints: its badge (`badgeOf`'s ONE rule) and whether the
+ * daemon runs in a pod. Used by the facade's own commits AND by a runtime
+ * STARTED on a place (`tentacle --resume <daemon session>`, RA6′ D1) — never
+ * copied, so a started-there TUI paints what a hopped-to one paints.
+ */
+export function placeView(place: HopPlace, daemonInPod: boolean): HopTargetView {
+  const badge = badgeOf(place);
+  return { place, ...(badge ? { badge } : {}), daemonInPod };
 }
 
 /** The badge a place paints (D3: `local` has none, as today). */
