@@ -308,3 +308,27 @@ the echo touches before handing over.
 - Single dispatch choke point and `again` double-echo: holds.
 - Persistence: echo and ring lines live only in `DisplayState`. Holds.
 - Mobile grouping parity: broken at compile time only (finding 1).
+
+### Round 2
+
+*— claude-opus-5-5, 2026-11-30* (fresh context; reviewing `git diff HEAD~1` = 96f8fb3a)
+
+**Verdict: APPROVE-WITH-NITS.** All three round-1 HIGH findings are fixed. The gate is green.
+
+**Gate:**
+- `bun run typecheck`: clean.
+- `bun run lint`: 0 errors.
+- `bun run test`: 22886 pass, 0 fail, 14 skip. The skip count is unchanged from round 1.
+
+**Mutation:** I disabled `ctx.echoCommand(raw)` in `dispatch.ts:55`. 11 tests went red:
+- the 4 `/settings` tests and the 2 `same entry` tests in `app.test.tsx`;
+- the 3 `S0` frames;
+- RA5 cases a, c, e and g.
+
+I reverted the mutation and the tree is clean. The `echoCommand` deps fix is pinned by biome's `useExhaustiveDependencies` rule, which was red in round 1.
+
+**Regressions on the diff:**
+- The parity test now feeds the TUI's `harnessKey` against mobile's `harnessLevel`. This still catches divergence, because the fixtures never produce a ring notice, and ring notices are TUI-only.
+- The updated `/settings` frames and the `/mcp` frame follow from OD3. The plan's failure-mode table accepts that a streamed reply is split by a mid-turn echo.
+
+**Nit:** the `/mcp` test's new assertion at `app.test.tsx:1938` is vacuous. If the echo is missing, `indexOf("› /mcp")` is −1, so the check passes anyway, and the mutation left this test green. The test should also assert that `› /mcp` is present.
