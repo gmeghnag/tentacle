@@ -53,6 +53,8 @@ import {
   entriesThrough,
   foldThrough,
   lastCapabilities,
+  tipEntry,
+  titleOf,
 } from "./session-log-file.ts";
 
 /** The state file's `format` tag. */
@@ -735,4 +737,76 @@ export function rebuild(
       units,
     },
   };
+}
+
+/**
+ * A session the LAPTOP handed over (`host: "daemon"` marker, docs/feat/
+ * remote-access-u0c.md design 2): rebuild it as the daemon's own, from the log
+ * alone. The marker carries no state — the laptop wrote it under the session's
+ * lock, at the log's tip, at an idle boundary — so the projection is the
+ * log's, exactly as `rebuild` derives it for a unit, with an empty overlay.
+ *
+ * Refused, with the reason, unless ALL of these hold (nothing is written, and
+ * the id stays the laptop's, so it can take the session back):
+ *   - the marker is a `host: "daemon"` one (only the laptop writes it);
+ *   - its `logHead` is the LAST entry of the log's current segment, so the
+ *     history the marker vouches for is all there is;
+ *   - that head is foldable (`foldThrough`, i.e. the segment holds it);
+ *   - the segment has no open turn: a hand-over happens at an idle boundary
+ *     (docs/feat/session-hop.md D4), so a half-written turn is never adopted.
+ */
+export function rebuildFromMarker(
+  parsed: ParsedLogFile,
+  marker: OwnerMarker,
+  sameProject: (cwd: string) => boolean,
+  now: number,
+): Result<DaemonSessionRecord> {
+  if (marker.host !== "daemon") {
+    return {
+      ok: false,
+      reason: `it is a laptop session (host ${JSON.stringify(marker.host)})`,
+    };
+  }
+  if (!sameProject(parsed.header.cwd)) {
+    return { ok: false, reason: `belongs to another project (${parsed.header.cwd})` };
+  }
+  const segment = currentSegment(parsed);
+  const tip = tipEntry(parsed);
+  if (tip === undefined) {
+    return { ok: false, reason: "the log holds no entry to hand over" };
+  }
+  if (tip.id !== marker.logHead.id || tip.seq !== marker.logHead.seq) {
+    return {
+      ok: false,
+      reason: `the marker's logHead (${marker.logHead.seq}) is not the log's tip (${tip.seq})`,
+    };
+  }
+  const through = foldThrough(parsed, marker.logHead);
+  if (through === null) {
+    return { ok: false, reason: `the log does not hold entry ${marker.logHead.seq}` };
+  }
+  if (segment.openTurns.length > 0) {
+    return {
+      ok: false,
+      reason: `a turn is still open in the log (${segment.openTurns.join(", ")})`,
+    };
+  }
+  // The MINIMAL unit: no overlay, no turn, no key, no returned entry. Everything
+  // else a reload needs is derived from the log by `rebuild` (the switches
+  // included), and `title` is the laptop's own rule over the same messages.
+  const sidecar: DaemonSidecar = {
+    format: DAEMON_STATE_FORMAT,
+    schemaVersion: DAEMON_STATE_VERSION_NO_MEDIA,
+    id: marker.id,
+    logHead: { seq: marker.logHead.seq, id: marker.logHead.id },
+    k: through.length,
+    tail: [],
+    lastActiveAt: now,
+    updatedAt: Math.round(now),
+    title: titleOf(segment.title, through),
+    turns: [],
+    enqueueIds: [],
+    returned: [],
+  };
+  return rebuild(parsed, sidecar, sameProject);
 }

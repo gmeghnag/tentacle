@@ -960,6 +960,14 @@ interface SessionEntry {
    * id another device owns (docs/feat/tui-foreign-turns.md B7).
    */
   attach: { readonly reopen: boolean } | undefined;
+  /**
+   * Opened by `adoptSession`: a hand-over of an id the laptop gave this daemon.
+   * Until it is live once, a recovery re-sends the adopt — never a `create`,
+   * which the daemon would have to refuse (a `host: "daemon"` marker) or, worse,
+   * accept as an EMPTY session over the handed-over uid
+   * (docs/feat/remote-access-u0c.md R1).
+   */
+  adopt: true | undefined;
 }
 
 /**
@@ -2294,6 +2302,84 @@ export class RemoteClient {
       throw error;
     }
     return sessionId;
+  }
+
+  /**
+   * Take over `sessionId`, which the LAPTOP handed to this daemon
+   * (docs/feat/remote-access-u0c.md design 6): the SAME file changes owner, so
+   * no history crosses the wire — the request carries only the id and `adopt`
+   * (no `create`, no `messages`, no title, no switches: the log is the truth).
+   * A live one attaches (a retried adopt is idempotent); an id the laptop
+   * never handed over is refused, and the entry is dropped. A reconnect
+   * re-opens it as a plain attach — `adopt` is not sticky, and after a daemon
+   * restart the claim is a unit the reload already made live. Until it is live
+   * ONCE, a recovery re-sends the adopt itself: never a `create`, which would
+   * build an empty session over the uid the laptop handed over (R1).
+   */
+  async adoptSession(sessionId: string, listener?: SessionStreamListener): Promise<string> {
+    const entry = this.register(sessionId, [], listener, undefined, undefined);
+    if (!entry.everLive) {
+      entry.adopt = true;
+    }
+    try {
+      await this.openOn(entry, this.gen, { sessionId, adopt: true });
+      await this.whenLive(entry);
+    } catch (error) {
+      if (!entry.everLive && this.sessions.get(sessionId) === entry) {
+        this.sessions.delete(sessionId);
+      }
+      throw error;
+    }
+    return sessionId;
+  }
+
+  /**
+   * Hand `sessionId` back to the laptop (`session/release`): the daemon writes
+   * its last entry and flips the file's owner, then answers. Unlike
+   * `closeSession` it REJECTS: a `ReleaseRefused` (its `data.reason` says what
+   * is still running) means the session is still the daemon's and nothing
+   * changed; a link error means the answer was lost, so the caller re-reads
+   * the sidecar to find out who owns it now. The daemon's `session_closed`
+   * precedes the answer (a release closes what this client had open), and the
+   * entry is gone once it landed.
+   */
+  async releaseSession(sessionId: string): Promise<void> {
+    const entry = this.sessions.get(sessionId);
+    if (entry) {
+      entry.closing = true;
+      this.kick();
+    }
+    if (!this.up && this.channelFactory) {
+      if (entry && this.sessions.get(sessionId) === entry) {
+        this.sessions.delete(sessionId);
+        this.kick();
+      }
+      throw new Error("the link is down: the session was not handed back");
+    }
+    // This client's own close of it: its `session_closed` is no news.
+    this.ownCloses.set(sessionId, (this.ownCloses.get(sessionId) ?? 0) + 1);
+    try {
+      await this.call(this.peer, Method.Release, { sessionId });
+    } catch (error) {
+      // Refused: nothing changed daemon-side, so this client goes on following it.
+      const refused =
+        error instanceof RpcError &&
+        (error.code === DomainErrorCode.ReleaseRefused ||
+          error.code === DomainErrorCode.UnknownSession ||
+          error.code === JsonRpcErrorCode.InvalidParams);
+      if (refused && entry && this.sessions.get(sessionId) === entry) {
+        entry.closing = false;
+      }
+      throw error;
+    } finally {
+      const left = (this.ownCloses.get(sessionId) ?? 1) - 1;
+      if (left > 0) this.ownCloses.set(sessionId, left);
+      else this.ownCloses.delete(sessionId);
+    }
+    if (entry && this.sessions.get(sessionId) === entry) {
+      this.sessions.delete(sessionId);
+      this.kick();
+    }
   }
 
   /**
@@ -3933,6 +4019,7 @@ export class RemoteClient {
       attachMark: 0,
       attachProgressAt: 0,
       attach: undefined,
+      adopt: undefined,
     };
     this.sessions.set(id, entry);
     return entry;
@@ -4066,17 +4153,21 @@ export class RemoteClient {
           : entry.attach
             ? // An attach never live: attach again, never create.
               { sessionId: entry.id, ...(entry.attach.reopen ? { reopen: true } : {}) }
-            : // Never live: its first open may not have reached the daemon.
-              {
-                sessionId: entry.id,
-                create: true,
-                ...(entry.history.length > 0 ? { messages: entry.history } : {}),
-                ...this.logBaseOf(entry),
-                ...(entry.title ? { title: entry.title } : {}),
-                ...this.carried,
-                ...this.takeSeedAutoAccept(),
-                ...(entry.capabilities ? { capabilities: entry.capabilities } : {}),
-              },
+            : entry.adopt === true
+              ? // A hand-over never live: send the adopt again, never a `create`
+                // (it would rebuild an empty session over the handed-over uid).
+                { sessionId: entry.id, adopt: true }
+              : // Never live: its first open may not have reached the daemon.
+                {
+                  sessionId: entry.id,
+                  create: true,
+                  ...(entry.history.length > 0 ? { messages: entry.history } : {}),
+                  ...this.logBaseOf(entry),
+                  ...(entry.title ? { title: entry.title } : {}),
+                  ...this.carried,
+                  ...this.takeSeedAutoAccept(),
+                  ...(entry.capabilities ? { capabilities: entry.capabilities } : {}),
+                },
       );
     } catch (error) {
       this.failSession(entry, gen, error);
@@ -4095,6 +4186,7 @@ export class RemoteClient {
       cwd?: string;
       title?: SeedTitle;
       reopen?: boolean;
+      adopt?: boolean;
       settings?: SessionSettings;
     },
   ): Promise<void> {
@@ -4115,8 +4207,13 @@ export class RemoteClient {
         // recreate from this copy (R7): `failSession` ends it for the frontend.
         throw new VanishedError();
       }
-      // An attach that was never live has nothing to recreate: the id is gone.
-      if (unknown && params.create !== true && (entry.attach === undefined || entry.everLive)) {
+      // An attach or an adopt that was never live has nothing to recreate: the
+      // id is gone (or still the laptop's).
+      if (
+        unknown &&
+        params.create !== true &&
+        ((entry.attach === undefined && entry.adopt !== true) || entry.everLive)
+      ) {
         await this.recreate(entry, gen);
         return;
       }

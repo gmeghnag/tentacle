@@ -95,6 +95,15 @@ export const DomainErrorCode = {
    * says why, and a later connect may work.
    */
   PreviewUnavailable: -32022,
+  /**
+   * A `session/release` the daemon refused, because releasing would destroy
+   * something live (docs/feat/remote-access-u0c.md D6): `data.reason` is a
+   * `ReleaseRefusedReason` (`turn` | `queued` | `attached` | `children` |
+   * `jobs` | `schedules`). Nothing changed on disk: the session stays live, so
+   * the caller shows one line per reason and may retry once it is idle. An
+   * unknown reason reads as a generic refusal, so adding one is additive.
+   */
+  ReleaseRefused: -32023,
 } as const;
 
 /**

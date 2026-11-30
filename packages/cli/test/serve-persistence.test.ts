@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { basename, join, sep } from "node:path";
 import { type SessionRecord, projectKey } from "@tentacle/agent";
-import { encodeOwnerMarker } from "@tentacle/daemon";
+import { encodeOwnerMarker, parseStateFile } from "@tentacle/daemon";
 import {
   DomainErrorCode,
   JsonRpcErrorCode,
@@ -826,9 +826,10 @@ describe("serve persistence (end to end, real disk)", () => {
     expect(await readdir(storeDir())).not.toContain("laptop-2.state.json");
   });
 
-  test("T6 the reload's three classes: a laptop marker ignored, a daemon marker blocked (D7), a unit restored", async () => {
+  test("T6 the reload's three classes: a laptop marker ignored, a daemon marker ADOPTED (U0c), a unit restored", async () => {
     // Mutation: make `reloadDecision` load everything → the laptop's marker session
-    // is loaded as the daemon's (and its log rewritten).
+    // is loaded as the daemon's (and its log rewritten). U0c replaces the U0b D7
+    // refusal: a `host: "daemon"` marker is a hand-over, so the reload CLAIMS it.
     const first = await serve();
     const a = await client(first.url);
     for (const id of ["class-laptop", "class-daemon", "class-unit"]) {
@@ -838,7 +839,13 @@ describe("serve persistence (end to end, real disk)", () => {
     await first.stop();
     const head = (await stateOf("class-laptop")).logHead as { id: string; seq: number };
     const laptopMarker = encodeOwnerMarker({ id: "class-laptop", host: "laptop", logHead: head });
-    const daemonMarker = encodeOwnerMarker({ id: "class-daemon", host: "daemon", logHead: head });
+    // A hand-over is made at the log's tip (design 3): its OWN last entry.
+    const daemonHead = (await stateOf("class-daemon")).logHead as { id: string; seq: number };
+    const daemonMarker = encodeOwnerMarker({
+      id: "class-daemon",
+      host: "daemon",
+      logHead: daemonHead,
+    });
     await writeFile(statePath("class-laptop"), laptopMarker);
     await writeFile(statePath("class-daemon"), daemonMarker);
     const bytes = {
@@ -848,26 +855,43 @@ describe("serve persistence (end to end, real disk)", () => {
     const notices: string[] = [];
     const second = await serve(config, notices);
     try {
-      expect(notices.some((l) => l.startsWith("restored 1 session from"))).toBe(true);
+      // The unit AND the adopted hand-over are live: one count, no skip notice.
+      expect(notices.some((l) => l.startsWith("restored 2 sessions from"))).toBe(true);
       // A `host: "laptop"` marker: nobody's notice, nothing touched, not listed.
       expect(notices.filter((l) => l.includes("class-laptop"))).toEqual([]);
-      const skipped = notices.filter((l) => l.startsWith("skipped ") && l.includes("class-daemon"));
-      expect(skipped).toHaveLength(1);
-      expect(skipped[0]).toMatch(/handed to the daemon by a newer step \(U0c\)/);
-      expect(skipped[0]).toMatch(/\(left as is\)$/);
+      expect(notices.filter((l) => l.startsWith("skipped ") && l.includes("class-daemon"))).toEqual(
+        [],
+      );
       const c = await client(second.url);
       const listed = SessionListResultSchema.parse(
         (await c.request("session/list", {}))?.result,
       ).sessions.map((s) => s.sessionId);
-      expect(listed).toEqual(["class-unit"]);
+      expect([...listed].sort()).toEqual(["class-daemon", "class-unit"]);
+      // The claim landed: the hand-over is the daemon's own UNIT now (D3), and
+      // the log CONTINUES the laptop's lineage (a restore's `reload` base whose
+      // `prev` is the marker's head), never a fresh, unlinked one.
+      const claimed = parseStateFile(
+        await readFile(statePath("class-daemon"), "utf8"),
+        "class-daemon",
+      );
+      expect(claimed.ok && claimed.value.kind).toBe("unit");
+      const bases = (await readFile(logPath("class-daemon"), "utf8"))
+        .split("\n")
+        .filter((line) => line.includes('"type":"base"'))
+        .map((line) => JSON.parse(line) as { reason: string; seq: number; prev?: string });
+      expect(bases.at(-1)).toMatchObject({
+        reason: "reload",
+        seq: daemonHead.seq + 1,
+        prev: daemonHead.id,
+      });
       c.ws.close();
     } finally {
       await second.stop();
     }
-    for (const [id, [log, state]] of Object.entries(bytes)) {
-      expect(await readFile(logPath(id), "utf8")).toBe(log);
-      expect(await readFile(statePath(id), "utf8")).toBe(state);
-    }
+    // The laptop's marker session: byte-identical, both files.
+    const [laptopLog, laptopState] = bytes["class-laptop"];
+    expect(await readFile(logPath("class-laptop"), "utf8")).toBe(laptopLog);
+    expect(await readFile(statePath("class-laptop"), "utf8")).toBe(laptopState);
   });
 });
 

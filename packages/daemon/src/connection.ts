@@ -50,6 +50,7 @@ import {
   type InitializeResult,
   type JobKillParams,
   type JobOutputParams,
+  JsonRpcErrorCode,
   type LogParams,
   type McpStatusResult,
   Method,
@@ -76,6 +77,8 @@ import {
   type PromptResult,
   type ReclaimParams,
   type ReclaimResult,
+  type ReleaseParams,
+  type ReleaseResult,
   type RenameParams,
   type RenameResult,
   type ResolvePermissionParams,
@@ -427,6 +430,8 @@ export class Connection {
         return this.detachSession(params as DetachParams);
       case Method.SessionDelete:
         return this.deleteSession(params as DeleteParams);
+      case Method.Release:
+        return this.releaseSession(params as ReleaseParams);
       case Method.Prompt:
         return this.prompt(params as PromptParams, context?.signal);
       case Method.Compact:
@@ -1290,6 +1295,32 @@ export class Connection {
     this.attached.delete(params.sessionId);
     this.host.delete(params.sessionId);
     return {};
+  }
+
+  // `session/release` (docs/feat/remote-access-u0c.md design 5): the session
+  // must be live AND attached here — a release asks on behalf of a person
+  // looking at it, and its own attachment is what `others` excludes (D7c). The
+  // host awaits the flip's write; the peer dispatches other requests meanwhile
+  // (AGENTS §7). A refusal changes nothing, so the attachment STAYS; a release
+  // closed this connection's attachment (success, or the restored-live failure)
+  // and the map is dropped with it.
+  private async releaseSession(params: ReleaseParams): Promise<ReleaseResult> {
+    this.lookup(params.sessionId);
+    try {
+      const released = await this.host.release(params.sessionId, 1);
+      this.attached.delete(params.sessionId);
+      return released;
+    } catch (error) {
+      const refusedUntouched =
+        error instanceof RpcError &&
+        (error.code === DomainErrorCode.ReleaseRefused ||
+          error.code === DomainErrorCode.UnknownSession ||
+          error.code === JsonRpcErrorCode.InvalidParams);
+      if (!refusedUntouched) {
+        this.attached.delete(params.sessionId);
+      }
+      throw error;
+    }
   }
 
   // Acks at once: the turn runs daemon-side and ends with `turn_end` in the

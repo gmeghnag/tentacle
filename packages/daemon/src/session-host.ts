@@ -47,6 +47,7 @@ import {
   type ModelsResult,
   type OpenParams,
   type PushRegisterStatus,
+  type ReleaseResult,
   type SessionContextResult,
   type SessionListParams,
   type SessionListResult,
@@ -72,6 +73,7 @@ import {
 } from "./artifact-store.ts";
 import { AttachmentStore, DAEMON_UPLOAD_BYTES, UploadBudget } from "./attachment-store.ts";
 import type { ModelLink } from "./connection.ts";
+import { parseStateFile } from "./daemon-state-file.ts";
 import {
   type Attachment,
   type BrowserHostPort,
@@ -102,10 +104,11 @@ import type { DocumentPolicy } from "./prompt-documents.ts";
 import { forgetPushRegistration, writePushRegistration } from "./push-store.ts";
 import type { AppsService } from "./session-apps.ts";
 import { type SessionSummary, toSessionList } from "./session-list.ts";
-import { laptopOwned } from "./session-owner.ts";
+import { daemonMarker, laptopOwned } from "./session-owner.ts";
 import type { ArchivedMeta, SessionPersister } from "./session-persister.ts";
 import type { ShareStarter } from "./session-previews.ts";
 import { type Expired, type ReapPolicy, selectEvictable, selectExpired } from "./session-reaper.ts";
+import { releaseRefusal, releaseRefusedText } from "./session-release.ts";
 import { type TitleState, renameText, seedState } from "./session-title.ts";
 import type { DaemonIdentity } from "./version-mismatch.ts";
 
@@ -646,6 +649,15 @@ function withPin<T extends { readonly pinnedAt?: number }>(
 const switchingUnavailable = (): RpcError =>
   new RpcError(JsonRpcErrorCode.InvalidRequest, "model switching is not available in this session");
 
+/**
+ * Whether `text` is the `host: "laptop"` ownership marker of `id` — a release
+ * whose flip landed even though the write reported a failure (design 5).
+ */
+function isLaptopMarker(text: string, id: string): boolean {
+  const state = parseStateFile(text, id);
+  return state.ok && state.value.kind === "marker" && state.value.marker.host === "laptop";
+}
+
 export class SessionHost {
   private readonly opts: SessionHostOptions;
   /**
@@ -704,6 +716,12 @@ export class SessionHost {
   private readonly loads = new Map<string, Promise<DaemonSessionRecord | undefined>>();
   /** Tombstones: ids removed by `delete` (with a persister, also on disk). Never live, never archived. */
   private readonly deleted = new Set<string>();
+  /**
+   * Ids a `release` handed back whose write has not settled yet: out of the
+   * registry, still the daemon's on disk. No open that would CREATE or ADOPT one
+   * may land in that window, or the two owners would write the same file (R6).
+   */
+  private readonly releasing = new Set<string>();
 
   /** Who this daemon is (`SessionHostOptions.identity`). */
   readonly identity: DaemonIdentity | undefined;
@@ -1145,7 +1163,10 @@ export class SessionHost {
    * An open that would CREATE the id checks the disk first and refuses with
    * `InvalidParams` when a session file is already there (a laptop session,
    * docs/feat/remote-access-u0b.md design 5): the daemon never writes a laptop
-   * session's files, and a device cannot claim one by its uid.
+   * session's files, and a device cannot claim one by its uid. Likewise a
+   * `host: "daemon"` marker — an id the laptop HANDED OVER: only `adopt` may
+   * take it, so a create (or a seeded open) is refused instead of rebuilding an
+   * empty session over the handed-over log (docs/feat/remote-access-u0c.md R1).
    */
   prepareOpen(params: OpenParams): Promise<DaemonSessionRecord | undefined> {
     const id = params.sessionId;
@@ -1153,8 +1174,46 @@ export class SessionHost {
     if (id === undefined || !persister || this.deleted.has(id) || this.sessions.has(id)) {
       return Promise.resolve(undefined);
     }
+    if (this.releasing.has(id)) {
+      // Mid-hand-back (R6): the file is no longer the daemon's live session, but
+      // its write has not settled. Neither a create nor an adopt may take the id
+      // meanwhile — the release's requester is the one who moves it, to the laptop.
+      throw new RpcError(
+        JsonRpcErrorCode.InvalidParams,
+        `session ${id} is being handed back to the laptop`,
+      );
+    }
     const entry = this.archived.get(id);
     if (!entry) {
+      if (params.adopt === true) {
+        // A hand-over (docs/feat/remote-access-u0c.md design 4): the FILE is the
+        // truth, so nothing in the params is read here. `admitLive` FIRST: a
+        // refusal happens before the claim, so the marker is still the
+        // laptop's and a `takeBack` stays possible. Concurrent adopts of one id
+        // share this load + claim (`this.loads`), and a failure blocks NOTHING:
+        // the id may be the laptop's (files untouched, never written here).
+        this.admitLive();
+        const pending = this.loads.get(id);
+        if (pending) {
+          return pending;
+        }
+        const adopting = (async (): Promise<DaemonSessionRecord> => {
+          try {
+            const adopted = await persister.adopt(id);
+            if (!adopted.ok) {
+              throw new RpcError(
+                JsonRpcErrorCode.InvalidParams,
+                `session ${id} was not handed to the daemon: ${adopted.reason}`,
+              );
+            }
+            return adopted.record;
+          } finally {
+            this.loads.delete(id);
+          }
+        })();
+        this.loads.set(id, adopting);
+        return adopting;
+      }
       // A create would give this daemon a session under that uid: it must not
       // be one a LAPTOP session already holds (docs/feat/remote-access-u0b.md
       // design 5, and the Q-U1 guard: a paired device cannot take a local
@@ -1173,6 +1232,15 @@ export class SessionHost {
             throw new RpcError(
               JsonRpcErrorCode.InvalidParams,
               `session ${id} exists on this computer but is not hosted by the daemon`,
+            );
+          }
+          // Handed over, and not the daemon's in memory (a live or archived id
+          // never gets here): the file is the truth, so only the hand-over's
+          // `adopt` may take it. A create would rewrite the log to an empty base.
+          if (daemonMarker(read, id)) {
+            throw new RpcError(
+              JsonRpcErrorCode.InvalidParams,
+              `session ${id} was handed to the daemon: only a hand-over may take it`,
             );
           }
           return undefined;
@@ -1264,6 +1332,21 @@ export class SessionHost {
       return { hosted, created: false, resync, epoch };
     }
     const seeded = params.messages !== undefined && params.messages.length > 0;
+    if (params.adopt === true) {
+      // The hand-over claim already ran (design 4): this record is the session,
+      // and it is the daemon's now. `restore` continues the file's lineage.
+      const record = prepared?.id === params.sessionId ? prepared : undefined;
+      if (!record || params.sessionId === undefined) {
+        // Only a caller that skipped `prepareOpen` (and no persister: a pod or
+        // the in-process worker has nothing to adopt).
+        throw new RpcError(DomainErrorCode.UnknownSession, `unknown session: ${params.sessionId}`);
+      }
+      // Out of the archive it was never in; the record carries `paired: true`,
+      // so the log keeps its lineage, and D8: no auto-accept comes back on.
+      const hosted = this.restore(record);
+      const { resync, epoch } = hosted.attach(attachment, params.since);
+      return { hosted, created: false, resync, epoch };
+    }
     if (params.sessionId !== undefined && params.create !== true && !seeded) {
       throw new RpcError(DomainErrorCode.UnknownSession, `unknown session: ${params.sessionId}`);
     }
@@ -1305,6 +1388,76 @@ export class SessionHost {
    */
   close(id: string): boolean {
     return this.archive(id).closed;
+  }
+
+  /**
+   * `session/release` (docs/feat/remote-access-u0c.md design 5): hand a LIVE
+   * session back to the laptop. One uid, one file, no history over the wire:
+   * the store writes the log's tail and then the `host: "laptop"` ownership
+   * marker as ONE unit, so the marker is the commit (D4). `own` = how many of
+   * the attached clients are the requester's own (D7c: they do not count).
+   *
+   * Refused with `ReleaseRefused{reason}` when the close would destroy
+   * something (`releaseRefusal`, D7), with `UnknownSession` when the id is not
+   * live here, and with `InvalidParams` when this daemon keeps no file for it
+   * (a pod, the in-process worker, an unwritable id): nothing changed.
+   *
+   * On success the session leaves the registry AT ONCE (not archived, not
+   * reaped, not listed) and its write lands later; while it is `releasing`
+   * (R6) no open may create or adopt that id. A write that did not land
+   * leaves the old unit, i.e. the session still the daemon's: the sidecar is
+   * re-read first (a flip that landed anyway counts as success), and otherwise
+   * the record is restored live and DETACHED and the answer is an
+   * `InternalError` — never two owners, never a session that is neither's.
+   */
+  async release(id: string, own: number): Promise<ReleaseResult> {
+    if (this.deleted.has(id)) {
+      throw new RpcError(DomainErrorCode.SessionDeleted, `session ${id} was deleted`);
+    }
+    const hosted = this.sessions.get(id);
+    if (!hosted) {
+      throw new RpcError(DomainErrorCode.UnknownSession, `unknown session: ${id}`);
+    }
+    const persister = this.opts.persister;
+    if (!persister || !persister.writable(id)) {
+      throw new RpcError(
+        JsonRpcErrorCode.InvalidParams,
+        `session ${id} is not kept by this daemon: there is no file to hand back`,
+      );
+    }
+    const reason = releaseRefusal(hosted.releaseFacts(own));
+    if (reason !== null) {
+      throw new RpcError(DomainErrorCode.ReleaseRefused, releaseRefusedText(reason), { reason });
+    }
+    this.sessions.delete(id);
+    // Out of the registry at once, still the daemon's on disk: until its write
+    // settles no opener may take the id (R6), and a release that did not land
+    // gets its record back.
+    this.releasing.add(id);
+    try {
+      // `hosted.archive` closes it first: `session_closed` reaches every attached
+      // client (the requester included) synchronously, BEFORE this answer.
+      const { record, written } = persister.release(id, (after) => hosted.archive(after));
+      if (record && (await written)) {
+        // Its segment is the laptop's now: the store's writer state goes with it.
+        persister.forget(id);
+        return {};
+      }
+      // The failure was reported (the daemon's log); only the OUTCOME matters here.
+      const after = await persister.readSidecar(id);
+      if (after.status === "text" && isLaptopMarker(after.text, id)) {
+        return {};
+      }
+      if (record) {
+        this.restore(record);
+      }
+      throw new RpcError(
+        JsonRpcErrorCode.InternalError,
+        "release failed: its file could not be written — the session stays on the daemon",
+      );
+    } finally {
+      this.releasing.delete(id);
+    }
   }
 
   /**

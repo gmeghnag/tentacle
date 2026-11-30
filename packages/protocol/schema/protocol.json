@@ -3741,6 +3741,9 @@
     "OpenParams": {
       "additionalProperties": true,
       "properties": {
+        "adopt": {
+          "type": "boolean"
+        },
         "autoAccept": {
           "type": "boolean"
         },
@@ -5313,6 +5316,21 @@
           "$ref": "#/$defs/RelayPushResultFrame"
         }
       ]
+    },
+    "ReleaseParams": {
+      "additionalProperties": true,
+      "properties": {
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": ["sessionId"],
+      "type": "object"
+    },
+    "ReleaseResult": {
+      "additionalProperties": true,
+      "properties": {},
+      "type": "object"
     },
     "RenameParams": {
       "additionalProperties": true,
@@ -8809,6 +8827,7 @@
     "PreviewGone": -32021,
     "PreviewUnavailable": -32022,
     "PushStoreFailed": -32019,
+    "ReleaseRefused": -32023,
     "SessionArchived": -32014,
     "SessionDeleted": -32015,
     "StaleCursor": -32011,
@@ -9140,6 +9159,14 @@
         "$ref": "#/$defs/ReclaimResult"
       }
     },
+    "session/release": {
+      "params": {
+        "$ref": "#/$defs/ReleaseParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ReleaseResult"
+      }
+    },
     "session/rename": {
       "params": {
         "$ref": "#/$defs/RenameParams"
@@ -9384,5 +9411,5 @@
     }
   },
   "title": "tentacle wire protocol",
-  "x-protocol-version": 30
+  "x-protocol-version": 31
 }

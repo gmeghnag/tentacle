@@ -34,9 +34,12 @@ import type { LogCursor } from "@tentacle/protocol";
 import type { AttachmentDisk } from "./attachment-store.ts";
 import {
   type DaemonSidecar,
+  encodeOwnerMarker,
   encodeSidecar,
   parseSidecar,
+  parseStateFile,
   rebuild,
+  rebuildFromMarker,
   sidecarOf,
 } from "./daemon-state-file.ts";
 import type {
@@ -47,7 +50,12 @@ import type {
 } from "./persisted-session.ts";
 import { forkWrite } from "./session-fork.ts";
 import { type LogFileHeader, parseHeaderLine, parseLogFile } from "./session-log-file.ts";
-import type { LogWrite, RawSessionFiles, RawSessionState } from "./session-log-store.ts";
+import {
+  type LogWrite,
+  OwnerRefusedError,
+  type RawSessionFiles,
+  type RawSessionState,
+} from "./session-log-store.ts";
 import type { SidecarRead } from "./session-owner.ts";
 import type { TombstoneStore } from "./session-tombstones.ts";
 
@@ -59,6 +67,14 @@ export interface DaemonStore {
   fork(sourceId: string, unit: LogWrite): Promise<void>;
   /** The state file only (an archived rename / reclaim). */
   writeState(id: string, data: string): Promise<void>;
+  /**
+   * A hand-over claimed (`LogSessionStore.claim`): the `host: "daemon"` marker
+   * whose `logHead` is `expect` becomes the daemon's own state file, and the
+   * log is untouched. Refuses (`OwnerRefusedError`) when the sidecar is no
+   * longer that marker: the laptop took the session back, or the daemon
+   * already claimed it.
+   */
+  claim(id: string, expect: LogCursor, sidecar: string): Promise<void>;
   remove(id: string): Promise<void>;
   /** Drop the store's in-memory writer state for `id` (an archived session's landed segment). */
   forget(id: string): Promise<void>;
@@ -101,10 +117,24 @@ export interface PersisterOptions {
   readonly tombstones?: TombstoneStore;
 }
 
-/** A session read back by `load`: the rebuilt record, or why it cannot be used. */
+/**
+ * A session read back by `load`: the rebuilt record, or why it cannot be used.
+ * `marker` is present when the state file was an ownership marker (a session
+ * the laptop handed over): its `logHead`, which `adopt`'s claim compares against.
+ */
 export type LoadedRecord =
-  | { readonly ok: true; readonly record: DaemonSessionRecord }
+  | { readonly ok: true; readonly record: DaemonSessionRecord; readonly marker?: LogCursor }
   | { readonly ok: false; readonly reason: string; readonly missingState?: true };
+
+/**
+ * A session taken over from the laptop (docs/feat/remote-access-u0c.md design
+ * 4): the record now the daemon's, or why not. `takenBack` means the claim lost
+ * the compare-and-swap — the laptop flipped the marker back, so the session is
+ * ITS now and nothing was written.
+ */
+export type AdoptedRecord =
+  | { readonly ok: true; readonly record: DaemonSessionRecord }
+  | { readonly ok: false; readonly reason: string; readonly takenBack?: true };
 
 /** What an archived session is indexed by (`loadState`): the header and the state file, no history. */
 export interface ArchivedMeta {
@@ -236,6 +266,41 @@ export class SessionPersister {
   }
 
   /**
+   * Hand `id` back to the laptop (docs/feat/remote-access-u0c.md design 5):
+   * `archive`'s sibling with NO `archivedAt`, whose state file is the
+   * `host: "laptop"` ownership marker instead of a unit — so the log tail and
+   * the flip are ONE store write, and the marker is its commit (D4). Returns
+   * the record and whether the write landed (a failure is reported, never
+   * thrown): a failed write leaves the old unit, i.e. the session still the
+   * daemon's.
+   */
+  release(
+    id: string,
+    build: StateBuild,
+  ): { readonly record: DaemonSessionRecord | null; readonly written: Promise<boolean> } {
+    if (!this.persistable(id)) {
+      // Still taken: the session must close whatever happens to its files.
+      build(this.cursors.get(id));
+      return { record: null, written: Promise.resolve(false) };
+    }
+    const captured = this.capture(id, build, undefined);
+    if (!captured) {
+      return { record: null, written: Promise.resolve(false) };
+    }
+    const { record, log, from } = captured;
+    const marker = encodeOwnerMarker({
+      id,
+      host: "laptop",
+      logHead: record.logHead,
+      ...(record.title !== undefined ? { title: record.title } : {}),
+    });
+    return {
+      record,
+      written: this.stopped ? Promise.resolve(false) : this.unit(record, log, from, true, marker),
+    };
+  }
+
+  /**
    * Write `capture` (the chat `/clear` is dropping) as a NEW ARCHIVED session,
    * handed to the store NOW (synchronously), so it precedes the source's next
    * unit, which reaches the store on a microtask. Returns the record and
@@ -359,6 +424,7 @@ export class SessionPersister {
     log: DaemonLogCapture | undefined,
     from: LogCursor | undefined,
     report = true,
+    sidecarText?: string,
   ): Promise<boolean> {
     const id = record.id;
     const outcome =
@@ -374,7 +440,7 @@ export class SessionPersister {
             entries: log ? log.entries() : [],
             messages: record.logged,
             read: { ...(from ? { from } : {}), head: record.logHead, outcome },
-            sidecar: encodeSidecar(sidecarOf(record)),
+            sidecar: sidecarText ?? encodeSidecar(sidecarOf(record)),
             keepEmpty: true,
           }),
         });
@@ -442,7 +508,7 @@ export class SessionPersister {
     if (raw.state === null) {
       return { ok: false, reason: NO_STATE, missingState: true };
     }
-    const sidecar = parseSidecar(raw.state, id);
+    const sidecar = parseStateFile(raw.state, id);
     if (!sidecar.ok) {
       return { ok: false, reason: sidecar.reason };
     }
@@ -450,8 +516,46 @@ export class SessionPersister {
     if (!parsed.ok) {
       return { ok: false, reason: parsed.reason };
     }
-    const rebuilt = rebuild(parsed, sidecar.value, this.sameProject());
+    const state = sidecar.value;
+    if (state.kind === "marker") {
+      // A hand-over (docs/feat/remote-access-u0c.md design 2): rebuilt from the
+      // log alone. A `host: "laptop"` marker is not ours — the laptop's.
+      const rebuilt = rebuildFromMarker(parsed, state.marker, this.sameProject(), Date.now());
+      if (!rebuilt.ok) {
+        return { ok: false, reason: rebuilt.reason };
+      }
+      return { ok: true, record: rebuilt.value, marker: state.marker.logHead };
+    }
+    const rebuilt = rebuild(parsed, state.sidecar, this.sameProject());
     return rebuilt.ok ? { ok: true, record: rebuilt.value } : { ok: false, reason: rebuilt.reason };
+  }
+
+  /**
+   * Take `id` over from the laptop (designs 3–4): `load` it through its
+   * `host: "daemon"` marker, then claim that marker as the daemon's own state
+   * file — a compare-and-swap on `logHead`, under the session's lock, so a
+   * laptop `takeBack` and this claim cannot both win (D2/D3). Nothing is
+   * written when the load refuses, and the id stays the laptop's: it may take
+   * the session back. Never throws; the store's own `claim` refusal is the
+   * only `takenBack`.
+   */
+  async adopt(id: string): Promise<AdoptedRecord> {
+    const loaded = await this.load(id);
+    if (!loaded.ok) {
+      return { ok: false, reason: loaded.reason };
+    }
+    if (loaded.marker === undefined) {
+      return { ok: false, reason: "its state file is not a hand-over from the laptop" };
+    }
+    try {
+      await this.opts.store.claim(id, loaded.marker, encodeSidecar(sidecarOf(loaded.record)));
+    } catch (error) {
+      if (error instanceof OwnerRefusedError) {
+        return { ok: false, reason: "taken back by the laptop", takenBack: true };
+      }
+      return { ok: false, reason: asError(error).message };
+    }
+    return { ok: true, record: loaded.record };
   }
 
   /**

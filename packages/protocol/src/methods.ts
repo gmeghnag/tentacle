@@ -100,6 +100,8 @@ import {
   PromptResultSchema,
   ReclaimParamsSchema,
   ReclaimResultSchema,
+  ReleaseParamsSchema,
+  ReleaseResultSchema,
   RenameParamsSchema,
   RenameResultSchema,
   ScheduleCreateParamsSchema,
@@ -159,6 +161,13 @@ export const Method = {
   Close: "session/close",
   Detach: "session/detach",
   SessionDelete: "session/delete",
+  /**
+   * Hand a session back to the laptop that opened it
+   * (docs/feat/remote-access-u0c.md): the daemon writes its last log entries
+   * and flips the ownership marker, so the session's file and uid stay put.
+   * Refused with `ReleaseRefused` while anything is live on it.
+   */
+  Release: "session/release",
   Prompt: "session/prompt",
   Compact: "session/compact",
   /** Reset the conversation in place; background work stays (docs/feat/clear-keeps-jobs.md). */
@@ -377,6 +386,7 @@ export const RequestSchemas: Readonly<Record<MethodName, RequestSchema>> = {
   [Method.Close]: { params: CloseParamsSchema, result: CloseResultSchema },
   [Method.Detach]: { params: DetachParamsSchema, result: DetachResultSchema },
   [Method.SessionDelete]: { params: DeleteParamsSchema, result: DeleteResultSchema },
+  [Method.Release]: { params: ReleaseParamsSchema, result: ReleaseResultSchema },
   [Method.Prompt]: { params: PromptParamsSchema, result: PromptResultSchema },
   [Method.Compact]: { params: CompactParamsSchema, result: CompactResultSchema },
   [Method.Clear]: { params: ClearParamsSchema, result: ClearResultSchema },

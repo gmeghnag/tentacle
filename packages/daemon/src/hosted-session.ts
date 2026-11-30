@@ -253,6 +253,7 @@ import {
   type ShareStarter,
 } from "./session-previews.ts";
 import type { SessionLiveness } from "./session-reaper.ts";
+import type { ReleaseFacts } from "./session-release.ts";
 import {
   TITLE_TIMEOUT_MS,
   type TitleState,
@@ -2553,6 +2554,23 @@ export class HostedSession {
         (this.scheduling !== undefined && this.scheduleTable.length > 0),
       lastActiveAt: this.lastActiveAt,
       lastDetachAt: this.lastDetachAt,
+    };
+  }
+
+  /**
+   * What a `session/release` would destroy (docs/feat/remote-access-u0c.md
+   * D7), read-only: the six facts `releaseRefusal` decides on. `own` = how many
+   * of the attached clients are the REQUESTER's own — they do not count as
+   * "another client" (D7c): the person handing the session back is not one.
+   */
+  releaseFacts(own = 0): ReleaseFacts {
+    return {
+      running: this.running,
+      queued: this.queueState().entries.length > 0,
+      others: Math.max(0, this.attachments.size - own),
+      children: this.agentRuntime?.list().length ?? 0,
+      jobs: this.jobs?.list().filter((job) => job.status === "running").length ?? 0,
+      schedules: this.scheduling !== undefined ? this.scheduleTable.length : 0,
     };
   }
 
