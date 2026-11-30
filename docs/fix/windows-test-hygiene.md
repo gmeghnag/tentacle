@@ -402,3 +402,49 @@ the narrow equivalent is green: changed-file lint clean, the 66 touched test
 files green. No `protocol.d/` note: no wire change.
 
 ## Review
+
+*— claude-opus-5-5, 2026-11-30* (fresh context; same model as the planner, not as the executor)
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM, a one-file fix).
+
+**Findings**
+1. **MEDIUM — `changelog.d/windows-test-hygiene.changed.md:1`.** The metadata says
+   `Changelog: none (tests + the test env guard only; nothing user-visible)`, and
+   AGENTS §10 says test-only work adds no fragment. The branch adds one anyway.
+   Its headline, "The test suite runs on native Windows", is false by this doc's
+   own *Left red* list (≥20 native reds remain). `bun run release` would ship
+   that claim into `CHANGELOG.md`. Fix: delete the fragment.
+
+**Gate (macOS):** `bun run lint` 0/0; `bun run typecheck` clean. 66 touched files:
+1652 pass / 0 fail. Full `bun run test`, run 3×: 22242 pass / 5 skip / 0 fail
+twice, and once 22241 / 5 / **1 fail**, which did not reproduce. That flake is
+unattributed. To check it is not a new `child-argv` timing race, re-run the
+suite and get the name of the failing test. The 5 skips are the 3 opt-ins plus
+environment skips outside this diff (e.g. `mockup-kit-png`, no Chrome).
+No mobile e2e was run: no app code changed.
+
+**Mutation (non-vacuity, reverted, `git status` clean):**
+- Dropping `env.USERPROFILE = scratch` turns 2 tests red in `test-env-guard`.
+  The spawned-child `homedir()` test stays green on macOS, as expected (darwin
+  reads `HOME`). It bites only on win32.
+- Making `sleeperArgv` exit at once turns 5 tests red: `attach-run` H16,
+  `serve-resident` recycled pid, `session-log-store` W10/T7 and `session-hop`
+  R3. So the bun child really is the live pid those tests need.
+
+**Attacks tried**
+- (a) The pin bypass: the `os` reason is in the helper type, the runtime guard,
+  `Reason`, both regexes and `PINS`. Holds.
+- (b) POSIX weakening: `join`/`sep`/`resolve`/`tildePath` are identities on
+  POSIX for the literals used. The only loosening is D7 `EACCES|EPERM`, which
+  was approved. Holds.
+- (c) The confinement root guards changed from `skipIf(isRoot)` to
+  `if (isRoot) return`. Under root this turns a visible skip into a vacuous
+  pass. This is documented drift, and the POSIX coverage for non-root runs is
+  unchanged. Nit, not blocking.
+- (d) No `src/` change, so no §7 invariant is touched. Confirmed with
+  `git diff --stat`.
+
+**Executor behaviour:** the executor reported drift honestly and in detail
+(per-file recounts, product reds left unmarked rather than hidden). It skipped
+the full gate, and it added a changelog fragment that contradicts its own
+metadata.
