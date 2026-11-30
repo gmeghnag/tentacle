@@ -2,6 +2,7 @@ import type { PermissionRequest } from "@tentacle/core";
 import { Box, Text } from "ink";
 import type { ReactElement } from "react";
 import { type ApprovalScroll, NO_APPROVAL_SCROLL } from "../approval-scroll.ts";
+import { glyphs } from "../glyphs.ts";
 import { MENU_FOOTER, MENU_FOOTER_REPLY, type ReplyView } from "../permission-reply.ts";
 import { permissionCwdLine, permissionShowsCwd, permissionView } from "../permission-ui.ts";
 import { dimProps, palette } from "../theme.ts";
@@ -94,7 +95,7 @@ export function PermissionPrompt({
             const active = i === selected;
             return (
               <Text key={label} color={active ? accent : undefined} bold={active}>
-                {active ? "❯ " : "  "}
+                {active ? `${glyphs().pointer} ` : "  "}
                 {label}
               </Text>
             );

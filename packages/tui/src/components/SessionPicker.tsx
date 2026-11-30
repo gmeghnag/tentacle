@@ -5,6 +5,7 @@
  */
 import { Box, Text, useApp, useInput } from "ink";
 import { type ReactElement, useEffect, useRef, useState } from "react";
+import { glyphs } from "../glyphs.ts";
 import {
   type PickerView,
   type SessionChoice,
@@ -40,7 +41,7 @@ export function SessionPicker({
       {view.rows.map((row, i) => (
         <Box key={row.id}>
           <Text color={row.selected ? accent : undefined} {...(row.selected ? {} : dim)}>
-            {row.selected ? "❯ " : "  "}
+            {row.selected ? `${glyphs().pointer} ` : "  "}
           </Text>
           <Box width={titleWidth} flexShrink={0}>
             <Text

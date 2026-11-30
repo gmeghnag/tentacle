@@ -60,6 +60,7 @@ export const permissionLayer: KeyLayer = {
       // input as the dialog appeared must not approve the call. Real time, read
       // here (the router has no clock seam): the stamp is a live ref.
       armed: isArmed(snap.permission.shownAt(), Date.now()),
+      platform: snap.platform,
     });
     const effects: KeyEffect[] = [];
     // A `workflow_approve` list taller than the dialog is SCROLLED here, before

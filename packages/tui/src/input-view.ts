@@ -1,4 +1,5 @@
 import stringWidth from "string-width";
+import { glyphs } from "./glyphs.ts";
 
 /**
  * Project a (possibly multi-line, possibly soft-wrapped) prompt buffer into the
@@ -297,7 +298,7 @@ export function inputRender(
         : view.moreBelow && lastVisible
           ? "↓ "
           : !view.moreAbove && r === 0
-            ? "❯ "
+            ? `${glyphs().pointer} `
             : "  ";
 
     // `selected` covers a whole unit (a tab: all its cells); `cursorCell` marks

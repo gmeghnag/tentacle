@@ -753,6 +753,13 @@ export interface AppProps {
     readonly env: Readonly<Record<string, string | undefined>>;
   };
   /**
+   * TEST ONLY: the platform the key routing reads (`process.platform` by
+   * default), so a Windows console's byte meanings are provable from any host
+   * (fix/windows-tui-keys). Independent of `voiceHost`: that one is the voice
+   * helper's, and reusing it would tie two seams together.
+   */
+  readonly hostPlatform?: string;
+  /**
    * Auto-wake: when a background job exits while idle, start a continuation turn
    * so the agent reacts to it without a user prompt. Default: true.
    */

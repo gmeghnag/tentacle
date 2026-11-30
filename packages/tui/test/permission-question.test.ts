@@ -52,6 +52,7 @@ const ctx = (req: PermissionRequest, selected = 0): DialogContext => ({
   selected,
   maxChars: 4000,
   armed: true,
+  platform: "darwin",
 });
 const step = (state: ReplyMode, char: string, k: Partial<Key>, c: DialogContext) =>
   stepPermissionKey(state, char, key(k), c);

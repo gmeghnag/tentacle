@@ -81,6 +81,7 @@ function snap(over: Partial<KeySnapshot> = {}, char = "", key: Partial<Key> = {}
     compacting: () => false,
     pasteBuffer: () => null,
     replyMaxChars: 0,
+    platform: "darwin",
     dockIds: () => [],
     othersOnSession: () => 0,
     sessionId: () => "s1",

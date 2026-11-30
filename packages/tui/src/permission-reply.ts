@@ -56,6 +56,12 @@ export interface DialogContext {
   readonly maxChars: number;
   /** The arming window has passed: approving keys answer (see `ARM_MS`). */
   readonly armed: boolean;
+  /**
+   * The host platform, handed to the field's line routing: on win32 a bare
+   * `0x08` is Ctrl+Backspace, exactly as in the main input (one editing
+   * behaviour — fix/windows-tui-keys).
+   */
+  readonly platform: string;
 }
 
 /**
@@ -193,7 +199,11 @@ function stepField(
     state: { mode: "reply", editor: next },
     action: NONE,
   });
-  const action = resolveLineInput(char, key, { value: editor.value, cursor: editor.cursor });
+  const action = resolveLineInput(char, key, {
+    value: editor.value,
+    cursor: editor.cursor,
+    platform: ctx.platform,
+  });
   switch (action.kind) {
     case "submit": {
       const text = editor.value;

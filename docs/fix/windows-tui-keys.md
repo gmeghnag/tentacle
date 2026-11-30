@@ -309,7 +309,123 @@ rendering is **unverified**. If step 5 finds tofu, add them to `GlyphSet`.
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-code_2-1-332_agent (the id the harness reports; the plan's author was claude-sonnet-5-5), 2026-11-30*
+
+**Load-bearing check, re-run first** (Mac, `.tentacle/tmp/windows-tui-keys/repro.ts`
+in the worktree — same script as Context, `bun repro.ts`). It reproduces exactly:
+
+```
+7f "" keys=delete -> {"kind":"deleteBack"}
+08 "" keys=backspace -> {"kind":"deleteBack"}
+1b7f "" keys=delete,meta -> {"kind":"deleteWord","dir":-1}
+1b08 "" keys=backspace,meta -> {"kind":"deleteWord","dir":-1}
+17 "w" keys=ctrl -> {"kind":"deleteWord","dir":-1}
+width ⏵⏵=2 >>=2 ❯ =2 > =2
+```
+
+So: the defect is live (a bare `0x08` = one char today), Ink's own parser hands
+`0x08` in as `key.backspace` and never as `key.delete`, and both glyph pairs are
+the same width. The Windows half of the assumption stays as the doc states it —
+documented + recorded probe, `0x08` **inferred** — and is unverifiable here.
+
+### Slice A — Ctrl+Backspace (DONE)
+
+As planned, in the plan's order:
+
+1. `packages/tui/src/input-actions.ts:29-37` — `InputContext.platform` (required),
+   the `ctrlBackspace = ctx.platform === "win32" && key.backspace` branch
+   (`:136-138`) folded into the existing `key.meta &&` one, and the comment
+   rewritten (win32: a bare `0x08` is Ctrl+Backspace; elsewhere it deletes one char).
+2. `keys/line-layer.ts:31-36,86` — `LineSnapshot.platform`, passed on.
+3. `permission-reply.ts:57-65,205` — `DialogContext.platform`, passed to the
+   field's `resolveLineInput`.
+4. `keys/snapshot.ts:44,108-113` — `KeySnapshot.platform` + its row in the header
+   table; `keys/layer-dialog.ts:63` — `platform: snap.platform` handed over.
+5. `app-types.ts:755-761` — `hostPlatform?: string` (test-only, its own seam; not
+   `voiceHost`); `App.tsx:278` — `const platform = hostPlatform ?? process.platform`,
+   passed at `App.tsx:2509` (the `routeKey` literal) and `App.tsx:2559` (the
+   `resolveLineEffects` one). One `useInput` untouched
+   (`app-line-keys-structure.test.ts` green).
+6. Test fixtures got `platform: "darwin"`: `test/key-snapshot.ts`,
+   `keys-line-layer.test.ts`, `keys-layers.test.ts` (extra: its own builder, not
+   in the plan's list), `input-actions.test.ts`, `permission-reply.test.ts`,
+   `permission-question.test.ts`, `artifacts-panel.test.ts`,
+   `panels-registry.test.ts`. No existing expectation changed.
+
+### Slice B — ASCII glyphs (DONE)
+
+`packages/tui/src/glyphs.ts` (new) is the only place either glyph is written:
+`UNICODE_GLYPHS` / `ASCII_GLYPHS`, `glyphSet(host)` = ASCII iff
+`platform === "win32" && !env.WT_SESSION`, `setGlyphHost` (test override, `null`
+restores), `glyphs()` reading `override ?? process.platform/process.env` at CALL
+time. All 8 sites call `glyphs()` inside their render/view function:
+`input-view.ts:301`, `schedule-view.ts:127`, `tree-panel.ts:204`,
+`sessions-panel.ts:194`, `components/{StatusBar.tsx:125-126, CommandPalette.tsx:35,
+SessionPicker.tsx:44, PermissionPrompt.tsx:98}`. `⏵/❯` now appear only inside
+`glyphs.ts` and in comments (`test/glyphs.test.tsx` proves it, comments stripped).
+
+`changelog.d/windows-tui-keys.fixed.md` written (one bullet, as the plan says).
+
+### Tests, red before green
+
+- `test/win-keys.test.tsx` (18): the byte table through the REAL Ink parser
+  (`useInput` probe + `resolveLineInput`, `platform` as data) for 5 byte sequences
+  × `win32|darwin|linux`, then two App-wiring cases (`hostPlatform="win32"`:
+  `7f`→`one tw`, `08`→`one`; `"darwin"`: `08`→`one t`) and the reply field in an
+  open permission ask (`08` deletes the word there too).
+- `test/glyphs.test.tsx` (13): the selection table (`win32` with
+  `WT_SESSION` absent/`""`/set, `darwin`, `linux`, and Linux-inside-WT), the
+  consumer frames (`StatusBar` `>> auto-accept off|on`, `inputRender`'s first
+  prefix `> ` vs `❯ `) and the source scan.
+
+Red evidence: the byte table and both App cases were run **against the pre-fix
+rule** (first mutation below) and failed; the glyph consumer + source-scan tests
+failed **before** the 8 sites were converted (assertions, not import errors:
+`test/glyphs.test.tsx` was written against the still-literal components).
+
+Mutations run, each restored immediately after:
+
+| Mutation | Result |
+|---|---|
+| `input-actions.ts`: drop the `platform === "win32" &&` gate (pre-fix rule) | 3 fail: the `08`/win32 table row + both App win32 cases |
+| gate on `key.delete` instead of `key.backspace` | 4 fail: the `7f` win32 row + `08` row + both App cases |
+| `App.tsx` `platform: process.platform` in the `routeKey` literal | 1 fail: **only** the reply-field case |
+| `App.tsx` `platform: process.platform` in the `resolveLineEffects` literal | 1 fail: **only** the main-input case |
+| `glyphs.ts`: `glyphSet` always `UNICODE_GLYPHS` | 5 fail: both win32 rows, the override test, status bar, input prefix |
+| `glyphs.ts`: drop `!host.env.WT_SESSION` | 2 fail: the `WT_SESSION` set row + the WT consumer |
+| `input-view.ts`: hoist `const POINTER = glyphs().pointer` to module scope | 1 fail: the input prefix (the "frozen at import" failure mode) |
+
+### Drift from the Implementation (and why)
+
+- **What `deleteWord` actually leaves.** From `one tw`, word-delete-left yields
+  `one ` (the gap goes with the word, `editor.ts:138-148`), not `one`. The tests
+  assert the row `endsWith("one")` / `endsWith("one t")` instead of string
+  equality, so the property proven is "a word, not a char".
+- **Mount settle in the App cases.** After `permissions.request` the dialog's
+  first frame can be up while Ink has not yet re-subscribed its `useInput`
+  (`ink/build/hooks/use-input.js:89`), so a key written in that same tick is
+  dropped. The test waits once (the `await delay(...)` pattern of every existing
+  App test) and polls every condition it asserts afterwards. This is a harness
+  detail, not a product behaviour: it needs a key inside the same tick as a
+  render.
+- **Typecheck.** Per the executor budget the whole-repo `tsc` was not run; a
+  scratch project (`.tentacle/tmp/windows-tui-keys/tsconfig.json`, extending the
+  root's `paths`) checked `packages/tui/{src,test}`: **0 errors**, only the
+  pre-existing `packages/agent/src/harness/a2a-map.ts:520` `URL` error. The
+  orchestrator's gate is the authority on the full pass.
+- **Also ran** (green): every `packages/tui/test/*` file that asserts either
+  glyph or mounts the App (31 files, 480 tests), `app.test.tsx`,
+  `foreign-turns`, `keys-app-seam`, `mockup-kit-calibration` (154 tests), and the
+  `keys-*`/`input-actions`/`permission-*` unit files (224 tests). One file,
+  `scripts/test/mockup-kit-png.test.ts`, cannot resolve `@tentacle/core` from
+  `apps/mobile` **in this worktree** — `apps/mobile/node_modules` is absent
+  (installed with the CI filter, AGENTS §6). Unrelated to this diff; the gate
+  will confirm it is not mine.
+- **Nothing else changed**: no protocol, persistence, broker or terminal-write
+  path; `packages/protocol/schema/protocol.json` not regenerated (no schema
+  change).
+
+Lint: `bunx biome check` clean on all 26 changed files.
 
 ## Review
 

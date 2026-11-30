@@ -7,6 +7,7 @@
 import { Box, Text } from "ink";
 import type { ReactElement } from "react";
 import type { SlashCommand } from "../commands.ts";
+import { glyphs } from "../glyphs.ts";
 import { dimProps, palette } from "../theme.ts";
 
 export function CommandPalette({
@@ -31,7 +32,7 @@ export function CommandPalette({
             {...(isSelected ? {} : dimProps())}
             wrap="truncate"
           >
-            {isSelected ? "❯ " : "  "}
+            {isSelected ? `${glyphs().pointer} ` : "  "}
             {cmd.name.padEnd(nameWidth)}
             {"  "}
             {cmd.description}
