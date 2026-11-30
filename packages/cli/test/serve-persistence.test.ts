@@ -836,7 +836,7 @@ describe("serve persistence (end to end, real disk)", () => {
     }
     a.ws.close();
     await first.stop();
-    const head = (await stateOf("class-laptop")).logHead;
+    const head = (await stateOf("class-laptop")).logHead as { id: string; seq: number };
     const laptopMarker = encodeOwnerMarker({ id: "class-laptop", host: "laptop", logHead: head });
     const daemonMarker = encodeOwnerMarker({ id: "class-daemon", host: "daemon", logHead: head });
     await writeFile(statePath("class-laptop"), laptopMarker);
