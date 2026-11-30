@@ -618,3 +618,27 @@ mutations the tree is byte-identical.
 Regressions on the diff: none found. A `[` that reaches a command from an earlier
 command needs a second approved prefix (`cd`, `[`) or files already on disk. That
 is the documented residual.
+
+### Round 4
+
+*— claude-opus-5-5, 2026-11-30* · **Verdict: PASS**
+
+Reviewed `8508dbbb` (scope: the round-3 finding only).
+
+- **Closed.** `mapfile` and `readarray` are now in `EVALUATING_PROGRAMS`
+  (`shell-prefix.ts:63`), so they are refused with any arguments. A repro in
+  `.tentacle/tmp/shell-bash-r4/` checked these spellings. With the matching
+  prefix approved, every one is refused: `sudo mapfile`, `X=1 readarray`,
+  `'mapfile'`, `"readarray"`, `ma""pfile`, `\mapfile`, `echo a; mapfile …`,
+  `mapfile -tC '…' -c1 x`.
+- **Mutation.** Removing the two names from the set makes 1 test fail ("the
+  evaluating builtins are refused even without any substitution"). Restoring
+  them gives 23/23 pass, and the tree is clean.
+- `bun run lint` (0 issues) and `bun run typecheck` are clean.
+- **Residual (LOW, not caused by this fix).** `builtin mapfile -C …` and
+  `command mapfile -C …` are approved, but only when the user has approved the
+  bare `builtin` / `command` prefix. Such a prefix is a full bypass anyway:
+  `command rm -rf x` is approved the same way. One change does newly expose
+  something on Debian: `builtin <x>` fails in dash but runs in bash. Possible
+  follow-up: treat wrapper programs (`builtin`, `command`) as transparent, or
+  refuse them, in `programTokens`.
