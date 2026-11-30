@@ -404,3 +404,18 @@ file nor gain a fourth acting file. In-test mutation (a planted `CGEventPost` in
 `Probe.swift` is reported and not exempt) keeps it non-vacuous. Red evidence: the
 old wording failed on the three files above; green after (3 pass). No production
 code changed.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-11-30* — fresh context. Scope: `0b3c86f1..HEAD` (12d592c0 = the round-1 fixes; b285a7c7 = the read-only source pin).
+
+**Verdict: PASS** for code review. Merge is still gated on the owner's device checks (S0, the opt-in contract, the checklist).
+
+- **#1 covered: FIXED.** `windowFrames` now keeps every layer, the helper's own windows included. `requireUncovered` requires `windowAt == leased` at every point the op touches (`mouseReach`: start, plus the end of a drag). Mutation: putting the layer-0 filter back failed `testWindowAtPicksTheFrontmostWindowWhateverItsLayer`.
+- **#2 O13 checked at arm time: FIXED.** `armOutcome` → `refreshFacts()` reads `CGEvent.tapIsEnabled` on each arm and after a re-enable. Mutation: arming against `control.facts` failed `testArmReadsTheControlsLiveNotTheStartupSnapshot`.
+- **#3 down/up pairing: FIXED.** The latch is checked once per pair (text chunk, chord, click) and before a drag's down; a down that went out is always followed by its up. Mutation: checking again before each up failed all 3 mid-gesture tests (chord, typing, drag).
+- **Script pin** (`scripts/test/desktop-helper-readonly.test.ts`): the forbidden input APIs are now allowed in only `Actions/Control/Input.swift`. It is test-only and sound.
+
+**Regressions:** none found. One LOW, not checked on a device: a full-screen transparent overlay on screen would make every click `covered`. That fails closed (the click is refused), so it costs availability, not safety.
+
+**Gate:** `swift test` 49/0. Touched TS tests 71 pass / 0 fail. `bun run typecheck` clean; `bun run lint` clean. After every mutation was reverted, `git status` was clean.
