@@ -821,3 +821,25 @@ The chain's agents had no `ssh`/`scp` permission (the chain's tool allowlist), w
 **Reading (orchestrator):** the private modes ConPTY forwarded are `?1049h/l` (alt-screen), `?2004h/l` (paste), `?2026`, `?25`, `?1004` and its own `?9001h/l` (win32-input-mode); the mouse enables `?1000/1002/1006` are CONSUMED by ConPTY, which then generates SGR mouse input itself — B5 and A3 wheel/click prove the mouse works end to end. B2's "byte -1" is the same swallowed OSC 11 as A1. So both are ConPTY transport artefacts, not app bugs: row **Q** applies (accept the 200 ms timeout; the light-theme auto-detect will not work through ConPTY — the checklist confirms the theme on a light Windows Terminal profile), and row **VT** does not fire. Strictly, B1/B6 "bytes altered" is a STOP row of the plan's table; the orchestrator judges it a probe-assertion gap (the probe expects the outer terminal to see the exact blob, which ConPTY by design never forwards), not an unexplained result. Remaining: the owner checklist (row CB: Ctrl+Backspace; glyph width; colours; light profile).
 
 Marks (B, win): first frame +2.8 s; typed echo +0.1 s after send; reply +0.4 s after Enter; exit +0.2 s after /quit.
+
+### Owner checklist — results (2026-11-30)
+
+Run on the owner's Windows 11 PC, Windows Terminal + PowerShell 5.1, Cascadia, `tui-harness.ts` on main b1b29259. Steps 1–10 were driven by the orchestrator through a scheduled task in the interactive session (SendInput with scan codes, KEYEVENTF_UNICODE text, wheel; DPI-aware window captures; screenshots in `.tentacle/tmp/windows-terminal-tui/shots3/`, gitignored), and the two Backspace cases were then repeated BY HAND by the owner.
+
+| # | Step | Result |
+|---|---|---|
+| 1 | Start | OK — header `tentacle dev`, `mock-model`, path, `/help`; no `]11;rgb:` / `[?61;…c` |
+| 2 | Light theme (One Half Light) | OK — dark text on light background |
+| 3 | Wide glyphs `ciao 你好 🐙 è` | OK — cursor right after `è`, input box edge and status line aligned |
+| 4 | Submit | OK — `Hello from the mock model.` streams, spinner stops |
+| 5 | Mouse wheel over SHOWCASE | OK — scrolls both ways, tables aligned, no `[<64;…M` |
+| 6 | Word delete | Alt+Backspace OK, Ctrl+W OK; **Ctrl+Backspace deletes ONE char** (row CB, as predicted) |
+| 7 | ↑ / Ctrl+← / Ctrl+→ | OK |
+| 8 | Shift+Enter / `a\`+Enter | OK — submits / newline |
+| 9 | Paste 3 lines (Ctrl+V) | OK — one paste, nothing submitted early |
+| 10 | Esc, `/quit`, echo, click | OK — clean PowerShell prompt, typing echoes, no `[<0;…` (Esc vs the mock's fast stream not distinguishable) |
+| — | Backspace held on a recalled prompt / after `a\` newline | OK by hand (the driver's 30-key burst did not clear them: a driver artefact) |
+
+**Found outside the checklist:** the legacy console (conhost, "Windows PowerShell" window, Consolas) renders `⏵⏵` (status bar, `StatusBar.tsx:123`) and the prompt glyph as tofu boxes → needs an ASCII fallback when not in Windows Terminal (`WT_SESSION` unset). Follow-up task: Ctrl+Backspace word delete (row CB) + conhost glyph fallback.
+
+*— claude-opus-5-5 (orchestrator), 2026-11-30*
