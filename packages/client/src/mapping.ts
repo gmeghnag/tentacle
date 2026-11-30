@@ -406,6 +406,9 @@ export function updateToEvent(
     // `previews` (container previews, full state): the viewer is the phone's
     // (docs/feat/container-apps-devices.md S2); no stream event here.
     case "previews":
+    // `desktop_lease` (full state) by `onSessionDesktopLease`; the viewer is
+    // the phone's banner (docs/feat/desktop-control-d4.md O9).
+    case "desktop_lease":
     case "subagent_notify":
     case "subagent_message":
     case "session_settings":

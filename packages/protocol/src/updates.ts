@@ -10,6 +10,7 @@ import { z } from "zod";
 import { ArtifactMetaSchema } from "./artifact.ts";
 import { AttachmentRefSchema, MAX_ATTACHMENTS_PER_MESSAGE } from "./attachment.ts";
 import { ContentBlockSchema } from "./content.ts";
+import { DesktopLeaseViewSchema } from "./desktop.ts";
 import { PermissionReplyTextSchema } from "./permission-reply.ts";
 import { PermissionRequestUpdateSchema, PermissionResolvedUpdateSchema } from "./permission.ts";
 import { PreviewRowSchema } from "./preview.ts";
@@ -475,6 +476,19 @@ export const PreviewsUpdateSchema = z.object({
 });
 
 /**
+ * The session's desktop control lease changed (opened, extended, ended): the
+ * FULL state (docs/feat/desktop-control-d4.md). Session-level like `previews`.
+ * Display only: nothing waits on it.
+ */
+export const DesktopLeaseUpdateSchema = z.object({
+  type: z.literal("desktop_lease"),
+  /** The live lease; absent = none. */
+  lease: DesktopLeaseViewSchema.optional(),
+  /** Why the last one ended (see `DesktopLeaseStateSchema`). */
+  ended: z.string().optional(),
+});
+
+/**
  * A RUNNING background sub-agent sent its parent agent a message
  * (`agent_notify`, docs/feat/agent-message-two-way.md): the text reached the
  * parent's conversation. `wake` says whether the note asks for a continuation
@@ -556,6 +570,7 @@ export const SessionUpdateSchema = z.discriminatedUnion("type", [
   SchedulesUpdateSchema,
   AppsUpdateSchema,
   PreviewsUpdateSchema,
+  DesktopLeaseUpdateSchema,
   SubagentNotifySchema,
   SubagentMessageUpdateSchema,
   SessionSettingsUpdateSchema,
@@ -628,6 +643,8 @@ export const UPDATE_CLASS: Readonly<Record<SessionUpdate["type"], UpdateClass>> 
   apps: "display",
   // Full state, also in the snapshot's first page; nothing waits on a row.
   previews: "display",
+  // Full state, also in the snapshot's first page; nothing waits on it.
+  desktop_lease: "display",
   // A notice; the note itself rides the conversation (nothing hangs).
   subagent_notify: "display",
   // The user's own notice (every client shows it); the parent's note lands at its turn.

@@ -10,9 +10,11 @@
  *
  * Who ends a lease: its turn ending (O1), its expiry, the helper's `stopped`
  * event (the kill switch, the person's own input, focus lost, the window
- * closed), the helper exiting, or a detach. Who EXTENDS it: one person's click
- * on the indicator, which arrives as an `extend` event — no tool path reaches
- * extending code, which is what makes "never by the model" structural.
+ * closed), the helper exiting, a paired device's Stop, or a detach. Who EXTENDS
+ * it: one person — a click on the indicator (the helper's `extend` event) or a
+ * tap on a paired device (D4's RPC, which names the device from the socket). No
+ * tool path reaches extending code, which is what makes "never by the model"
+ * structural.
  */
 import { randomUUID } from "node:crypto";
 import {
@@ -44,9 +46,15 @@ export interface DesktopArm {
 
 /** One session's live lease and its armed token. */
 export interface DesktopLeaseRecord {
+  /** Minted per lease: what a client names. Never the helper token. */
+  readonly id: string;
   readonly lease: DesktopLease;
   readonly token: string;
 }
+
+export type DesktopExtendResult =
+  | { readonly ok: true; readonly record: DesktopLeaseRecord }
+  | { readonly ok: false; readonly reason: "no-lease" | "stale" | "not-live" | "not-a-person" };
 
 export interface DesktopLeaseStoreOptions {
   /** The clock the lease compares (injected: tests own time). */
@@ -61,9 +69,11 @@ export interface DesktopLeaseStoreOptions {
   readonly token?: () => string;
   readonly schedule?: (run: () => void, ms: number) => unknown;
   readonly unschedule?: (handle: unknown) => void;
+  /** After every open, extension and end (D4's banner). Its throw is swallowed. */
+  readonly onChange?: (sessionId: string) => void;
 }
 
-/** The ONLY person that can extend a lease in D3: a click on the indicator. */
+/** The helper's `extend` event: a click on the indicator, on the computer. */
 const INDICATOR: PersonOrigin = { kind: "indicator" };
 
 /** A helper stop reason → why the lease ended (the first reason recorded wins). */
@@ -79,10 +89,17 @@ const STOP_REASONS: Readonly<Record<string, LeaseEndReason>> = {
 };
 
 interface Held {
+  readonly id: string;
   lease: DesktopLease;
   readonly token: string;
   timer?: unknown;
 }
+
+const recordOf = (row: Held): DesktopLeaseRecord => ({
+  id: row.id,
+  lease: row.lease,
+  token: row.token,
+});
 
 export class DesktopLeases {
   private readonly options: DesktopLeaseStoreOptions;
@@ -114,7 +131,55 @@ export class DesktopLeases {
 
   /** Every live lease (the indicator's view; D4's phone banner reads it too). */
   active(): readonly DesktopLeaseRecord[] {
-    return [...this.held.values()].map((h) => ({ lease: h.lease, token: h.token }));
+    return [...this.held.values()].map(recordOf);
+  }
+
+  /** The session's held lease with its id (`null`: none). */
+  record(sessionId: string): DesktopLeaseRecord | null {
+    const row = this.held.get(sessionId);
+    return row === undefined ? null : recordOf(row);
+  }
+
+  /** The label the indicator shows for this session. */
+  holderOf(sessionId: string): string {
+    return this.labelOf(sessionId);
+  }
+
+  /**
+   * +10 min by ONE person (`by` is validated at runtime by `extendLease`), on
+   * the lease named `leaseId`. `seen` is the extension count that person was
+   * looking at: a replay, a double tap or a second phone is `stale`, so one tap
+   * is one +10 (D4 O4). Re-arms the helper with the new expiry.
+   */
+  extend(sessionId: string, leaseId: string, by: PersonOrigin, seen?: number): DesktopExtendResult {
+    const row = this.held.get(sessionId);
+    if (row === undefined || row.id !== leaseId) return { ok: false, reason: "no-lease" };
+    if (seen !== undefined && seen !== row.lease.extensions.length) {
+      return { ok: false, reason: "stale" };
+    }
+    const extended = extendLease(row.lease, by, this.contextOf(row.lease));
+    if (!extended.ok) {
+      // Over (expired or already ended): nothing extends it. A caller that is
+      // not a person ends nothing.
+      if (extended.reason === "not-live") this.close(sessionId, "expiry");
+      return { ok: false, reason: extended.reason };
+    }
+    row.lease = extended.lease;
+    const remaining = Math.max(1, extended.lease.expiresAt - this.now());
+    void this.options.arm(this.armOf(extended.lease, row.token, "lease")).catch(() => {
+      if (this.held.get(sessionId) === row) this.close(sessionId, "stop");
+    });
+    this.clearTimer(row);
+    this.scheduleExpiry(row, remaining);
+    this.changed(sessionId);
+    return { ok: true, record: recordOf(row) };
+  }
+
+  /** A person's Stop, naming the lease they saw. `false`: not that lease. */
+  stop(sessionId: string, leaseId: string): boolean {
+    if (this.held.get(sessionId)?.id !== leaseId) return false;
+    this.close(sessionId, "stop");
+    return true;
   }
 
   /**
@@ -145,10 +210,11 @@ export class DesktopLeases {
       // A dead lease an earlier turn left behind (its turn-end was missed).
       this.close(lease.sessionId, "turn-end");
     }
-    const row: Held = { lease, token };
+    const row: Held = { id: randomUUID(), lease, token };
     this.held.set(lease.sessionId, row);
     this.scheduleExpiry(row);
-    return { lease, token };
+    this.changed(lease.sessionId);
+    return recordOf(row);
   }
 
   /**
@@ -189,6 +255,7 @@ export class DesktopLeases {
     this.held.delete(sessionId);
     this.recordEnd(row.lease, reason);
     this.release(row);
+    this.changed(sessionId);
   }
 
   /**
@@ -221,22 +288,19 @@ export class DesktopLeases {
       this.close(row.lease.sessionId, reason);
       return;
     }
-    const extended = extendLease(row.lease, INDICATOR, this.contextOf(row.lease));
-    if (!extended.ok) {
-      // Stale: the lease is over (expired or already ended). Nothing extends it.
-      this.close(row.lease.sessionId, "expiry");
-      return;
-    }
-    row.lease = extended.lease;
-    const remaining = Math.max(1, extended.lease.expiresAt - this.now());
-    void this.options
-      .arm(this.armOf(extended.lease, row.token, "lease"))
-      .catch(() => this.close(row.lease.sessionId, "stop"));
-    this.clearTimer(row);
-    this.scheduleExpiry(row, remaining);
+    this.extend(row.lease.sessionId, row.id, INDICATOR);
   }
 
   // ---- private ---------------------------------------------------------------
+
+  /** A listener's failure is never the lease's: a stop must still stop. */
+  private changed(sessionId: string): void {
+    try {
+      this.options.onChange?.(sessionId);
+    } catch {
+      // The banner misses one frame; the snapshot repairs it.
+    }
+  }
 
   private now(): number {
     return this.options.now();

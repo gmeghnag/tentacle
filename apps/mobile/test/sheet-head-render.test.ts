@@ -70,6 +70,7 @@ beforeAll(async () => {
   delete require.cache[Bun.resolveSync("react-native", import.meta.dir)];
   mock.module("react-native", () => ({
     ActivityIndicator: "ActivityIndicator",
+    Image: "Image",
     Keyboard: { addListener: () => ({ remove: () => {} }) },
     Pressable: "Pressable",
     ScrollView: "ScrollView",

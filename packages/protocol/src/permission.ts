@@ -123,6 +123,13 @@ export const PermissionRequestUpdateSchema = z.object({
    * it shows. Absent (an older daemon, or no attachment named a host) → nothing.
    */
   askedOn: z.array(z.string()).optional(),
+  /**
+   * A thumbnail of the window this ask is about can be pulled with
+   * `session/desktop_thumbnail {of: {kind: "ask", id: requestId}}`
+   * (docs/feat/desktop-control-d4.md O6). A marker only: never the bytes. No
+   * bounds, as `agent`: this update is blocking.
+   */
+  preview: z.object({ width: z.number(), height: z.number() }).optional(),
 });
 export type PermissionRequestUpdate = z.infer<typeof PermissionRequestUpdateSchema>;
 

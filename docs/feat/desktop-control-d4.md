@@ -360,8 +360,92 @@ daemon + cli + client (4–6) → **S4** app logic (pure modules + wiring, 7) �
 
 ## Execution
 
-*— <model-id>, <date>*
+*— claude-sonnet-5-5, 2026-11-30*
+
+**Checks before code.** The load-bearing assumption holds: `extendLease`
+validates the origin at runtime (`desktop-lease.ts:283`), its only caller passed
+`INDICATOR`, and a device principal comes only from the handshake. **S0 passes:**
+the helper runs each op in its own `Task.detached` (`main.swift:132`; only
+`probe` is inline, `LineWriter` only serialises reply lines) and the TS link
+matches replies by id, so a `shot` does not queue behind an `input`. Read from
+the source; not timed on a real Mac. Repro: not re-run; the new tests were red
+on the missing API (S2: 17 fail / 7 pass before the code). The desktop row's
+note was red on the assertion (`Received: null`). S1, S3 client and daemon, and
+`desktop-lease-view` have no assertion-level red (new API / new module): the
+mutations below are their proof.
+
+**As built:** S1 → S4 in the plan's order.
+
+**Drift from Implementation (the plan above is amended by these):**
+1. `session/desktop_thumbnail`'s `of` is a tagged union
+   `{kind: "lease" | "ask", id}`: the schema generator refuses an untagged union
+   of objects.
+2. `desktop_lease` and `DesktopLeaseState` carry `lease?` (absent = none), not
+   `lease: View | null` ("optional fields are omitted, never null").
+3. `DesktopPort`'s reader is `leaseView`, so the toolset IS the port (`serve.ts`
+   passes it). The store takes `onChange`; `desktopToolsetOf` fans it out
+   through the toolset's `watch`.
+4. No separate preview store: `HostedSession`'s pending ask already holds the
+   `PermissionRequest`, so the preview dies when the ask settles.
+5. The snapshot's `desktopLease` is measured at send, not at the cut, and
+   `attach` re-emits a live lease last: a replayed frame carries a stale
+   `expiresInMs`.
+6. The ask marker also needed `PermissionRequestOptions.preview`
+   (`core/permission.ts`, `permission-router.ts`, forwarded by `remote-client.ts`
+   only under `daemonWakes`). The phone's pull waits for the attach.
+7. Existing tests changed, as O6 requires: a window ask now takes one ≤ 320 px
+   `shot` BEFORE the broker, so "no `shot` before approval" became "only the
+   preview; nothing stored, nothing to the model" (`desktop.test.ts`,
+   `desktop-actions.test.ts`, `desktop-tools-wiring.test.ts`). The in-process
+   worker takes it too, though its TUI never shows it.
+8. Look: the owner's pick recorded under Review (1B ask; 2A compact → 2B
+   expanded), built from that TEXT: `.tentacle/mockups/` was outside this
+   agent's allowed directories. Compact = app, time left, title, chevron (no
+   buttons). The poll plan's "banner visible" is "expanded": compact captures
+   nothing.
+
+**Not done — needs a decision.** The second owner note under Review («Allow
+once» and «Allow 10 min» separate, phone and PC) is NOT in the approved
+Implementation. It changes D3's grant semantics through the single broker, so it
+was not built. It needs a plan amendment (or its own task) and a load-bearing
+review.
+
+**S5 PARTIAL:** no simulator run (no e2e flow with a fake desktop lease
+exists), light/dark unchecked, mockups unseen. The components are only
+typechecked. `serve.ts` passing the port has no test of its own.
+
+**Mutations (each red, then restored):**
+
+| Mutation | Result |
+|---|---|
+| M1 drop `isNeverCaptured` in `checkedShot` | 1 fail (neverCapture leak test) |
+| M2 build the device id from params | 1 fail (forged-id) |
+| M3 drop the device check | 2 fail (token refused; forged-id) |
+| M4 drop the `seen` check | 1 fail (replay → stale) |
+| M5 drop the re-emit at attach | 1 fail (fresh frame last) |
+| M6 the app retries a refused extend | 4 fail (no retry) |
+
+M2 note: the strip schema already drops a forged `deviceId`, so the mutant reads
+`"undefined"`; the id is protected twice.
+
+**Narrow runs:** client + daemon + protocol + desktop tools/cli/core
+(`--parallel`): 4021 pass, 1 fail (the daemon's per-type mapping sample, then
+added). Rerun of protocol + mobile + D4 + desktop tools + mapping: 7030 pass,
+0 fail. `biome check packages apps/mobile`: clean. `tsc -p apps/mobile`: clean.
+One root `tsc --noEmit` was run by mistake mid-task (against the brief); the
+errors it showed in this change were fixed. The full gate is the orchestrator's.
+
+**Seen, not touched:** `remote-client.ts` never forwards the router's `askedOn`
+into the request options, so "also asked on …" cannot reach a surface that way.
+
+**Debt:** O8 (detach ends the lease) stays the `desktop-control-d4b` follow-up;
+base64 until BF5 (O1); a banner behind a pushed screen still counts as visible
+while expanded. `bun install --frozen-lockfile` was run in the worktree (mobile
+deps were missing).
 
 ## Review
 
 *— <model-id>, <date>*
+
+- **Owner visual pick (30/11 ~22:45, .tentacle/mockups/desktop-phone/):** ask = 1B (full-width thumbnail above the card); lease banner = 2A compact by default, tap or chevron expands it to the 2B layout (live thumbnail, +10 min, Stop), collapses the same way. Expanded/collapsed is view state (pure module), not persisted.
+- **Owner (30/11 ~22:47): Allow once and Allow 10 min are SEPARATE** answers, on the phone and on the PC: «Allow once» = this one action, no lease; «Allow 10 min» = opens the lease. Today approving always opens the lease (D3): change it here, with tests on both surfaces (owner-only answers through the single broker).

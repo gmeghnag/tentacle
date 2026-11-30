@@ -358,7 +358,31 @@ describe("the acting seven and the turn hook (d3b)", () => {
     expect(asked.length).toBe(1);
     expect(asked[0]?.kind).toBe("desktop_action");
     expect(autoApproves(asked[0] as PermissionRequest)).toBe(false);
-    // The window was listed (that is what the ask is about); nothing was armed.
-    expect(ops).toEqual(["windows"]);
+    // The window was listed (that is what the ask is about) and its preview taken
+    // (D4 O6); nothing was armed.
+    expect(ops).toEqual(["windows", "shot"]);
+  });
+
+  // D4: the daemon's banner watches the SAME store the tools lease from.
+  // Mutation: drop `onChange` in `desktopToolsetOf` → no change is announced → red.
+  test("a lease the tools open is announced to a watcher, until it unsubscribes", async () => {
+    const set = desktopToolsetOf(
+      quietLink(async (op) => (op === "windows" ? windows : {})),
+      [],
+      { actions: true, cwd: "/work/notes" },
+    );
+    const changed: string[] = [];
+    const off = set.watch((sessionId) => changed.push(sessionId));
+    const type = set
+      .tools({ maxEdge: 1568, maxImageBytes: 1_000_000, ask: async () => ({ allowed: true }) })
+      .find((t) => t.name === "desktop_type") as Tool<unknown>;
+    const input = { window: "w-notes", text: "hi" } as never;
+    await type.execute(input, { ...ctx(fakeStore().store), sessionId: "s-9", turnId: "t1" });
+    expect(changed).toEqual(["s-9"]);
+    expect(set.leaseView("s-9").lease).toMatchObject({ app: "Notes", holder: "notes · s-9" });
+    off();
+    set.turnFinished("s-9", "t1");
+    expect(changed).toEqual(["s-9"]);
+    expect(set.leaseView("s-9")).toEqual({ ended: "turn-end" });
   });
 });

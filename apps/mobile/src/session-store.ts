@@ -51,6 +51,7 @@ export const SLICE_FACTS = {
   notice: ["composer"],
   sheet: ["header", "sheets"],
   askQueued: ["header", "sheets"],
+  desktop: ["header"],
   askAutoAccepted: ["sheets"],
   thumbnails: ["rows"],
   compose: ["composer", "sheets", "tail"],

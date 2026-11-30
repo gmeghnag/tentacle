@@ -69,6 +69,13 @@ import {
   restoreAfterFailure,
   returnKeyAction,
 } from "./composer.ts";
+import {
+  type DesktopBanner,
+  type DesktopBannerSession,
+  type DesktopBannerView,
+  createDesktopBanner,
+  pictureOf,
+} from "./desktop-lease-view.ts";
 import type { OutboxDriver } from "./outbox-driver.ts";
 import { untilAccepted } from "./outbox-session.ts";
 import type { OutboxStore } from "./outbox-store.ts";
@@ -195,8 +202,19 @@ export interface JobAction {
 /** What a handle without the S9 members (an older client or daemon) says: a typed refusal (F15). */
 export const ACTIVITY_UNSUPPORTED = "This computer's tentacle cannot do this.";
 
+/**
+ * Desktop control (docs/feat/desktop-control-d4.md): the lease banner and its
+ * actions. Optional: a fake handle or an older client shows no banner.
+ */
+export type DesktopHandle = Partial<
+  Pick<
+    RemoteSession,
+    "onDesktopLease" | "desktopLeaseStop" | "desktopLeaseExtend" | "desktopThumbnail"
+  >
+>;
+
 /** A handle this screen can also prompt (what the composer's Send needs). */
-export interface SendableHandle extends SessionHandle, ActivityHandle, WakeHandle {
+export interface SendableHandle extends SessionHandle, ActivityHandle, WakeHandle, DesktopHandle {
   send(
     prompt: string,
     signal?: AbortSignal,
@@ -287,6 +305,8 @@ export interface SessionScreenState {
   readonly askQueued: number;
   /** The permission sheet's "auto-accepted · <tool>" note, or null. */
   readonly askAutoAccepted: string | null;
+  /** The desktop control banner (desktop-control-d4), or null. */
+  readonly desktop: DesktopBannerView | null;
   readonly thumbnails: ThumbnailState;
   /** The compose half (13d): the queue, the chips, the outbox. */
   readonly compose: ComposeBarView;
@@ -516,6 +536,8 @@ export interface SessionScreenController {
    * lands at the end without being seen scrolling — exactly what a pull does.
    */
   appState(state: AppStateName): boolean;
+  /** The desktop banner's chevron and buttons (+10 min is a tap's alone). */
+  readonly desktop: Pick<DesktopBanner, "toggle" | "stop" | "extend">;
   /** Session info opened: start every pull (F1–F5 live in the controller). */
   openInfo(): Promise<void>;
   /** The sheet closed: drop in-flight answers and stop following the link (F5). */
@@ -719,6 +741,14 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
   let notice: string | null = null;
   let thumbnails: ThumbnailState = initialThumbnails;
   let handle: SendableHandle | null = null;
+  /** Preview pulls waiting for the attach: an ask can be replayed during it. */
+  const onAttached = new Set<(session: SendableHandle) => void>();
+  const desktopBanner = createDesktopBanner({ now: deps.now, onChange: () => emit() });
+  const pullPreview = async (requestId: string): Promise<string | null> => {
+    const session = handle ?? (await new Promise<SendableHandle>((r) => onAttached.add(r)));
+    const result = await session.desktopThumbnail?.({ kind: "ask", id: requestId });
+    return result === undefined ? null : (pictureOf(result)?.uri ?? null);
+  };
   let foreign: ForeignTurn | null = null;
   /** The session's title as the screen shows it: the route's, then the daemon's (`session_title`/rename). */
   let shownTitle = deps.title;
@@ -833,6 +863,7 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       ? createPermissionSheet({
           now: deps.now,
           onChange: () => emit(),
+          pullPreview,
           // The session's shared auto-accept (docs/feat/session-auto-accept.md
           // D6): read through a function, because the handle (and its link) only
           // exists after the attach — the sheet is built first.
@@ -1270,6 +1301,7 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       sheet: sheet.view(),
       askQueued: sheet.queued,
       askAutoAccepted: sheet.autoAccepted,
+      desktop: desktopBanner.view(),
       thumbnails,
       compose: composeView().bar,
       info: info === null ? null : info.state(),
@@ -1335,7 +1367,13 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       };
       emit();
     });
+    const offDesktop = session.onDesktopLease?.((notice) => {
+      // A handle that reports a lease is a `RemoteSession`: it has the actions.
+      desktopBanner.feed(session as SendableHandle & DesktopBannerSession, notice);
+    });
     return () => {
+      offDesktop?.();
+      desktopBanner.clear();
       offAgents?.();
       offJobs?.();
       offSent?.();
@@ -1628,6 +1666,8 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
     }
     queuedReopen = false;
     handle = result.session;
+    for (const attached of onAttached) attached(result.session);
+    onAttached.clear();
     deps.trace?.({ kind: "attach", state: "ok", reopen });
     status = { phase: "open" };
     // The daemon's title can move while this screen is open (another device's
@@ -1955,7 +1995,10 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
         void holder.current?.resync(true);
       }
     },
+    desktop: desktopBanner,
     appState(name) {
+      // No thumbnail is captured while nobody is looking.
+      desktopBanner.setActive(name === "active");
       // The app's foreground gate (item 2). The FIRST `active` is the mount, not
       // a return: nothing to recover, and the open's own attach is the read. A
       // return runs the SAME `resync()` the pull does — silently (no pull
@@ -2427,6 +2470,8 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
     },
     dispose() {
       disposed = true;
+      desktopBanner.dispose();
+      onAttached.clear();
       store.dispose();
       dropCompacted();
       listeners.clear();

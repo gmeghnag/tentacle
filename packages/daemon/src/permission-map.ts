@@ -95,6 +95,9 @@ export function toPermissionRequestUpdate(
     ...workflowOrigin(workflow),
     // This daemon carries a reply with a refusal to the model (docs/feat/permission-reply.md).
     reply: { maxChars: MAX_PERMISSION_REPLY_CHARS },
+    // The marker only (desktop-control-d4 O6): the bytes stay here, pulled by
+    // `session/desktop_thumbnail` while the ask is pending.
+    ...(req.preview ? { preview: { width: req.preview.width, height: req.preview.height } } : {}),
   };
 }
 

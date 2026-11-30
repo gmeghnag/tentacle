@@ -188,8 +188,9 @@ describe("the lease (O1, O3)", () => {
       kind: "lease",
       expiresInMs: LEASE_MAX_MS,
     });
-    // Listed, armed once, typed twice: the token stayed armed for the lease.
-    expect(h.ops()).toEqual(["windows", "arm", "input", "windows", "input"]);
+    // Listed, armed once, typed twice: the token stayed armed for the lease. The
+    // one `shot` is the ask's preview (D4 O6); the covered call takes none.
+    expect(h.ops()).toEqual(["windows", "shot", "arm", "input", "windows", "input"]);
     expect(h.op("input")[0]?.token).toBe("tok-1");
     expect(h.op("input")[1]?.token).toBe("tok-1");
   });
@@ -202,7 +203,8 @@ describe("the lease (O1, O3)", () => {
       .execute({ window: "w-notes", text: "hello" } as never, h.ctx("t1"));
     expect(r?.isError).toBe(true);
     expect(r?.content).toContain("the user declined");
-    expect(h.ops()).toEqual(["windows"]);
+    // Only the ask's own preview (D4 O6): nothing armed, nothing posted.
+    expect(h.ops()).toEqual(["windows", "shot"]);
   });
 
   // Mutation: keep the lease across turns (compare the lease's own turnId) → the

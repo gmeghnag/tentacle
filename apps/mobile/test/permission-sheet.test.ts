@@ -568,3 +568,69 @@ describe("`reviewed`: the person brought the ask up from a banner (mobile-workfl
     expect(sheet.view().kind).toBe("returned");
   });
 });
+
+describe("a desktop ask's window picture (desktop-control-d4 O6)", () => {
+  const desktop = () => ask({ kind: "desktop_action", tool: "desktop_action", title: "Click" });
+  const rig = (reply: () => Promise<string | null> = async () => "data:image/png;base64,QUJD") => {
+    const pulls: string[] = [];
+    const sheet = createPermissionSheet({
+      now: () => 1000,
+      armMs: 0,
+      pullPreview: (id) => {
+        pulls.push(id);
+        return reply();
+      },
+    });
+    const raise = (options: { requestId: string; preview?: { width: number; height: number } }) =>
+      sheet.requester(desktop(), { signal: new AbortController().signal, ...options });
+    const preview = () => {
+      const state = sheet.view();
+      return state.kind === "asking" ? state.preview : "not asking";
+    };
+    return { sheet, pulls, raise, preview };
+  };
+  const flush = () => new Promise<void>((r) => setTimeout(r, 0));
+
+  test("the marker pulls it once, by the ask's id", async () => {
+    const r = rig();
+    void r.raise({ requestId: "r1", preview: { width: 320, height: 200 } });
+    await flush();
+    r.sheet.park();
+    r.sheet.unpark();
+    await flush();
+    expect(r.pulls).toEqual(["r1"]);
+    expect(r.preview()).toEqual({ width: 320, height: 200, uri: "data:image/png;base64,QUJD" });
+  });
+
+  test("no marker → no pull, and the options stay once-only", async () => {
+    const r = rig();
+    void r.raise({ requestId: "r1" });
+    await flush();
+    expect(r.pulls).toEqual([]);
+    expect(r.preview()).toBeUndefined();
+    const state = r.sheet.view();
+    if (state.kind !== "asking") throw new Error("not asking");
+    expect(state.options).toEqual(sheetOptions(desktop()));
+    expect(JSON.stringify(state.options)).not.toContain("allow_always");
+  });
+
+  test("a failed pull leaves the ask answerable; a late one never lands elsewhere", async () => {
+    const failed = rig(() => Promise.reject(new Error("closed")));
+    const answer = failed.raise({ requestId: "r1", preview: { width: 1, height: 1 } });
+    await flush();
+    expect(failed.preview()).toEqual({ width: 1, height: 1, uri: null });
+    expect(failed.sheet.answer("allow_once")).toBe("sent");
+    expect((await answer).allowed).toBe(true);
+
+    const gate = Promise.withResolvers<string | null>();
+    const late = rig(() => gate.promise);
+    void late.raise({ requestId: "r1", preview: { width: 1, height: 1 } });
+    await flush();
+    late.sheet.answer("reject_once");
+    void late.raise({ requestId: "r2" });
+    await flush();
+    gate.resolve("data:image/png;base64,QUJD");
+    await flush();
+    expect(late.preview()).toBeUndefined();
+  });
+});

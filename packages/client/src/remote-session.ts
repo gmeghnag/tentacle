@@ -17,6 +17,10 @@ import {
   type ArtifactMeta,
   type BrowserStatusResult,
   type CompactResult,
+  type DesktopLeaseExtendResult,
+  type DesktopLeaseStopResult,
+  type DesktopThumbnailParams,
+  type DesktopThumbnailResult,
   type DocumentContent,
   DomainErrorCode,
   type JobOutputResult,
@@ -84,6 +88,7 @@ import {
   type PreviewLinkOutcome,
   type ReadBack,
   type RemoteClient,
+  type SessionDesktopLeaseNotice,
   type SessionStreamListener,
   type SessionTitleNotice,
   type UnqueueOutcome,
@@ -1165,6 +1170,54 @@ export class RemoteSession implements SessionStreamListener {
       listener(now);
     }
     return unsubscribe;
+  }
+
+  /** The desktop control lease as last reported; undefined if never (or untrusted). */
+  get desktopLease(): SessionDesktopLeaseNotice | undefined {
+    return this.id ? this.client.desktopLeaseOf(this.id) : undefined;
+  }
+
+  /** Subscribe to this session's lease banner; replays the current state. */
+  onDesktopLease(listener: (notice: SessionDesktopLeaseNotice) => void): () => void {
+    const unsubscribe = this.client.onSessionDesktopLease((notice) => {
+      if (notice.sessionId === this.id) {
+        listener(notice);
+      }
+    });
+    const now = this.desktopLease;
+    if (now) {
+      listener(now);
+    }
+    return unsubscribe;
+  }
+
+  desktopLeaseStop(leaseId: string): Promise<DesktopLeaseStopResult> {
+    return this.desktopCall((id) => this.client.desktopLeaseStop(id, leaseId));
+  }
+
+  /** One tap, one call: `seen` is the extension count the person was shown. */
+  desktopLeaseExtend(leaseId: string, seen: number): Promise<DesktopLeaseExtendResult> {
+    return this.desktopCall((id) => this.client.desktopLeaseExtend(id, leaseId, seen));
+  }
+
+  desktopThumbnail(
+    of: DesktopThumbnailParams["of"],
+    have?: string,
+  ): Promise<DesktopThumbnailResult> {
+    return this.desktopCall((id) => this.client.desktopThumbnail(id, of, have));
+  }
+
+  /** Not open yet, or a daemon this client does not trust: refused here (AGENTS §7). */
+  private desktopCall<T extends { readonly ok: boolean; readonly reason?: string }>(
+    call: (sessionId: string) => Promise<T>,
+  ): Promise<T | { ok: false; reason: string }> {
+    if (!this.id) {
+      return Promise.resolve({ ok: false, reason: "this session is not open yet" });
+    }
+    if (!this.daemonWakes) {
+      return Promise.resolve({ ok: false, reason: "this computer does not control a desktop" });
+    }
+    return call(this.id);
   }
 
   /**
@@ -2801,6 +2854,7 @@ export class RemoteSession implements SessionStreamListener {
       case "schedules":
       case "apps":
       case "previews":
+      case "desktop_lease":
       case "subagent_notify":
       case "subagent_message":
         return;
@@ -2914,6 +2968,7 @@ export class RemoteSession implements SessionStreamListener {
       update.type === "schedules" ||
       update.type === "apps" ||
       update.type === "previews" ||
+      update.type === "desktop_lease" ||
       update.type === "subagent_notify" ||
       update.type === "subagent_message"
     ) {

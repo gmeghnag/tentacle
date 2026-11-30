@@ -16,6 +16,7 @@
  */
 import { type ComponentRef, type JSX, useEffect, useRef } from "react";
 import {
+  Image,
   Keyboard,
   Pressable,
   ScrollView,
@@ -107,6 +108,17 @@ export function PermissionSheetView({
           <View style={[styles.hairline, { backgroundColor: palette.sepSheet }]} />
         </>
       ) : null}
+      {asking?.preview === undefined ? null : asking.preview.uri === null ? null : (
+        // The window a desktop ask acts on, full width above the card
+        // (docs/feat/desktop-control-d4.md, owner pick 1B).
+        <Image
+          testID="perm-preview"
+          accessibilityLabel="The window this ask is about"
+          source={{ uri: asking.preview.uri }}
+          resizeMode="contain"
+          style={[styles.preview, { aspectRatio: asking.preview.width / asking.preview.height }]}
+        />
+      )}
       {view !== null && view.kind === "asking" && asking !== null ? (
         <AskCard
           palette={palette}
@@ -210,6 +222,7 @@ export function PermissionSheetView({
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  preview: { width: "100%", maxHeight: 220 },
   // 0–56: 12 pt under the grabber, then the 44 pt header row.
   band: { height: 56, paddingTop: 12, paddingHorizontal: 20, justifyContent: "center" },
   hairline: { height: StyleSheet.hairlineWidth },

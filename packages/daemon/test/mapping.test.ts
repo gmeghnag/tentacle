@@ -356,6 +356,7 @@ describe("toUpdateParams (the session/update frame)", () => {
     { type: "apps", apps: [] },
     // docs/feat/container-apps-devices.md: the session's container previews.
     { type: "previews", previews: [] },
+    { type: "desktop_lease" },
   ];
 
   test("covers every known type (keeps the samples honest)", () => {

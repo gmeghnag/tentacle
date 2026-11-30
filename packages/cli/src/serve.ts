@@ -890,6 +890,9 @@ async function reloadedHost(
   const sessionHost = new SessionHost({
     defaultCwd: config.cwd,
     ...(apps ? { apps } : {}),
+    // Desktop control's banner, Stop / +10 and thumbnails (docs/feat/
+    // desktop-control-d4.md): `serve` alone, over the toolset that holds the leases.
+    ...(desktopTools ? { desktop: desktopTools.toolset } : {}),
     // Container previews, for the paired devices only: `serve` alone, and only
     // with `previews.enabled` (docs/feat/container-apps-devices.md OD8).
     ...(config.previews.enabled ? { previews: enginePreviewResolver() } : {}),

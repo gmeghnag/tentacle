@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 /**
  * The desktop tools (docs/feat/desktop-control.md §3, slices D1 and D3):
  * `desktop_windows`, `desktop_shot`, `desktop_tree` — the model SEES the
@@ -36,7 +37,9 @@ import {
   type DesktopLease,
   type DesktopOp,
   type DesktopWindow,
+  type PermissionRequest,
   type PermissionRequester,
+  type PersonOrigin,
   type ResourceKey,
   TOOL_IMAGE_LOW_EDGE,
   type Tool,
@@ -46,10 +49,11 @@ import {
   decideDesktopKeys,
   desktopAskRequest,
   inspectImageFile,
+  leaseStatus,
   spellChord,
 } from "@tentacle/core";
 import { z } from "zod";
-import type { DesktopLeases } from "./desktop-leases.ts";
+import type { DesktopLeaseRecord, DesktopLeases } from "./desktop-leases.ts";
 import {
   DESKTOP_ABORTED_MESSAGE,
   DESKTOP_STOPPED_MESSAGE,
@@ -147,9 +151,65 @@ export interface DesktopToolsetOptions {
   readonly actions?: boolean;
   /** A monotonic clock, injected (the lease compares it). */
   readonly now?: () => number;
+  /** How long an ask preview or a live thumbnail may take (D4 O6/O7). */
+  readonly captureTimeoutMs?: number;
+  /** Subscribe to the lease store's changes (the host fans out `onChange`). */
+  readonly watch?: (listener: (sessionId: string) => void) => () => void;
 }
 
+/** How long a banner/ask capture may take before it is given up on. */
+export const DESKTOP_CAPTURE_TIMEOUT_MS = 1_500;
+/** A thumbnail's longest edge and decoded size (D4 O1/O7). */
+export const DESKTOP_THUMB_EDGE = 320;
+export const DESKTOP_THUMB_MAX_BYTES = 256 * 1024;
+/** The live thumbnail is captured at most this often per lease (O7). */
+export const DESKTOP_THUMB_INTERVAL_MS = 3_000;
+
+/** A live lease as a client's banner shows it (the protocol's `DesktopLeaseView`). */
+export interface DesktopBannerLease {
+  readonly leaseId: string;
+  readonly holder: string;
+  readonly app: string;
+  readonly title: string;
+  readonly windowId: string;
+  readonly expiresInMs: number;
+  readonly extensions: number;
+}
+
+export interface DesktopBannerState {
+  readonly lease?: DesktopBannerLease;
+  readonly ended?: string;
+}
+
+export type DesktopThumbnail =
+  | {
+      readonly ok: true;
+      readonly mimeType: string;
+      /** Base64. */
+      readonly data: string;
+      readonly width: number;
+      readonly height: number;
+      readonly hash: string;
+      readonly capturedAt: number;
+    }
+  | { readonly ok: true; readonly unchanged: true }
+  | { readonly ok: false; readonly reason: string };
+
+export type DesktopDeviceExtend =
+  | { readonly ok: true; readonly lease?: DesktopBannerLease }
+  | { readonly ok: false; readonly reason: string; readonly lease?: DesktopBannerLease };
+
 export interface DesktopToolset {
+  /** The banner's state for this session (D4). */
+  leaseView(sessionId: string): DesktopBannerState;
+  /** A person's Stop on the lease they saw. `false`: not that lease. */
+  stop(sessionId: string, leaseId: string): boolean;
+  /** +10 min by a person (`by` is validated at runtime), once per `seen`. */
+  extend(sessionId: string, leaseId: string, by: PersonOrigin, seen: number): DesktopDeviceExtend;
+  /** The live lease's window, small. Never any other window (O7). */
+  thumbnail(sessionId: string, leaseId: string, have?: string): Promise<DesktopThumbnail>;
+  /** Lease changes, for the banner. Returns the unsubscribe. */
+  watch(listener: (sessionId: string) => void): () => void;
   /** The read-only tools, and (with `actions`) the seven that act. */
   tools(limits: DesktopImageLimits): Tool[];
   /** O1: the turn is over — end this session's lease and disarm its token. */
@@ -249,6 +309,188 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   };
 
   /**
+   * THE one capture of a window (D4 O7): `desktop_shot`, the ask's preview and
+   * the live thumbnail all come through here. `undefined` = the bytes are not of
+   * the window asked for (an id reused by another app, or a never-capture one):
+   * they are dropped, never stored or served.
+   */
+  async function checkedShot(
+    window: { readonly id: string; readonly app: string },
+    maxEdge: number,
+    signal: AbortSignal | undefined,
+  ): Promise<DesktopShotResult | undefined> {
+    const parsed = DesktopShotResult.safeParse(
+      await backend.call("shot", { window: window.id, maxEdge }, signal),
+    );
+    if (!parsed.success) throw new Error("the desktop helper sent a malformed reply");
+    const shot = parsed.data;
+    if (
+      shot.window !== window.id ||
+      desktopAppKey(shot.app) !== desktopAppKey(window.app) ||
+      isNeverCaptured(shot.app)
+    ) {
+      return undefined;
+    }
+    return shot;
+  }
+
+  interface Frame {
+    readonly mimeType: string;
+    readonly bytes: Uint8Array;
+    readonly width: number;
+    readonly height: number;
+    readonly capturedAt: number;
+    readonly hash: string;
+  }
+
+  type Captured =
+    | { readonly ok: true; readonly frame: Frame }
+    | { readonly ok: false; readonly reason: "window changed" | "too large" | "busy" };
+
+  /**
+   * A small, bounded, never-throwing `checkedShot`: a helper that is slow or
+   * fails answers `busy`, so nothing ever waits on a thumbnail.
+   */
+  async function smallShot(
+    window: { readonly id: string; readonly app: string },
+    signal: AbortSignal | undefined,
+  ): Promise<Captured> {
+    const stop = new AbortController();
+    const cancel = (): void => stop.abort();
+    if (signal?.aborted === true) cancel();
+    signal?.addEventListener("abort", cancel, { once: true });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<Captured>((resolve) => {
+      timer = setTimeout(() => {
+        stop.abort();
+        resolve({ ok: false, reason: "busy" });
+      }, options.captureTimeoutMs ?? DESKTOP_CAPTURE_TIMEOUT_MS);
+    });
+    const taken = (async (): Promise<Captured> => {
+      const shot = await checkedShot(window, DESKTOP_THUMB_EDGE, stop.signal);
+      if (shot === undefined) return { ok: false, reason: "window changed" };
+      const bytes = Uint8Array.from(Buffer.from(shot.data, "base64"));
+      if (bytes.length > DESKTOP_THUMB_MAX_BYTES) return { ok: false, reason: "too large" };
+      const checked = inspectImageFile(bytes, { maxEdge: DESKTOP_THUMB_EDGE });
+      if (!checked.ok) return { ok: false, reason: "busy" };
+      return {
+        ok: true,
+        frame: {
+          mimeType: checked.mimeType,
+          bytes,
+          width: checked.width,
+          height: checked.height,
+          capturedAt: now(),
+          hash: createHash("sha256").update(bytes).digest("hex").slice(0, 32),
+        },
+      };
+    })().catch((): Captured => ({ ok: false, reason: "busy" }));
+    try {
+      return await Promise.race([taken, deadline]);
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
+    }
+  }
+
+  /** O6: a window ask carries that window's picture — or goes out without one. */
+  async function withPreview(
+    request: PermissionRequest,
+    action: DesktopAction,
+    signal: AbortSignal | undefined,
+  ): Promise<PermissionRequest> {
+    if (action.window === undefined || action.op === "display_capture") return request;
+    const captured = await smallShot(action.window, signal);
+    if (!captured.ok) return request;
+    const { mimeType, bytes, width, height, capturedAt } = captured.frame;
+    return { ...request, preview: { mimeType, data: bytes, width, height, capturedAt } };
+  }
+
+  // ---- the banner and its thumbnail (D4) --------------------------------------
+
+  /** The session's lease while it is live by TIME (its turn end closes it). */
+  const liveRecord = (sessionId: string): DesktopLeaseRecord | undefined => {
+    const record = options.leases?.record(sessionId);
+    if (record === undefined || record === null) return undefined;
+    const { lease } = record;
+    const status = leaseStatus(lease, {
+      sessionId,
+      turnId: lease.turnId,
+      now: now(),
+      neverCapture: [],
+    });
+    return status.live ? record : undefined;
+  };
+
+  const bannerOf = (sessionId: string, record: DesktopLeaseRecord): DesktopBannerLease => ({
+    leaseId: record.id,
+    holder: options.leases?.holderOf(sessionId) ?? sessionId,
+    app: record.lease.window.app,
+    title: record.lease.window.title,
+    windowId: record.lease.window.id,
+    expiresInMs: Math.max(0, Math.floor(record.lease.expiresAt - now())),
+    extensions: record.lease.extensions.length,
+  });
+
+  interface ThumbState {
+    readonly leaseId: string;
+    attemptAt: number;
+    pending?: Promise<void>;
+    frame?: Frame;
+    failure?: string;
+  }
+  const thumbs = new Map<string, ThumbState>();
+  // A frame dies with its lease: nothing of an ended window stays in memory.
+  options.watch?.((sessionId) => {
+    if (thumbs.get(sessionId)?.leaseId !== liveRecord(sessionId)?.id) thumbs.delete(sessionId);
+  });
+
+  async function thumbnail(
+    sessionId: string,
+    leaseId: string,
+    have?: string,
+  ): Promise<DesktopThumbnail> {
+    const gone: DesktopThumbnail = { ok: false, reason: "gone" };
+    const record = liveRecord(sessionId);
+    if (record === undefined || record.id !== leaseId) return gone;
+    let state = thumbs.get(sessionId);
+    if (state === undefined || state.leaseId !== leaseId) {
+      state = { leaseId, attemptAt: Number.NEGATIVE_INFINITY };
+      thumbs.set(sessionId, state);
+    }
+    const entry = state;
+    if (entry.pending === undefined && now() - entry.attemptAt >= DESKTOP_THUMB_INTERVAL_MS) {
+      entry.attemptAt = now();
+      // The LEASED window, and no other: no caller names one.
+      entry.pending = smallShot(record.lease.window, undefined).then((captured) => {
+        entry.pending = undefined;
+        if (captured.ok) {
+          entry.frame = captured.frame;
+          entry.failure = undefined;
+        } else if (captured.reason !== "busy") {
+          entry.frame = undefined;
+          entry.failure = captured.reason;
+        }
+      });
+    }
+    await entry.pending;
+    // It may have been stopped while the helper worked.
+    if (liveRecord(sessionId)?.id !== leaseId) return gone;
+    const { frame } = entry;
+    if (frame === undefined) return { ok: false, reason: entry.failure ?? "busy" };
+    if (have === frame.hash) return { ok: true, unchanged: true };
+    return {
+      ok: true,
+      mimeType: frame.mimeType,
+      data: Buffer.from(frame.bytes).toString("base64"),
+      width: frame.width,
+      height: frame.height,
+      hash: frame.hash,
+      capturedAt: frame.capturedAt,
+    };
+  }
+
+  /**
    * Ask through the session's ONE broker (`kind: "desktop_action"`, once-only,
    * owner-only). `undefined` = go ahead; otherwise the refusal to return and
    * NOTHING was done (the ask always precedes the helper call).
@@ -265,10 +507,11 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   ): Promise<ToolResult | undefined> {
     const grantable = decision.grants && (ctx.turnId ?? "") !== "" && options.leases !== undefined;
     const askable: DesktopAsk = grantable ? decision : { ...decision, grants: false };
-    const request = desktopAskRequest(askable, action, payload);
+    const plain = desktopAskRequest(askable, action, payload);
     if (ask === undefined) {
-      return fail(`not done: ${request.title} needs the user's OK, and no one can be asked here`);
+      return fail(`not done: ${plain.title} needs the user's OK, and no one can be asked here`);
     }
+    const request = await withPreview(plain, action, ctx.signal);
     const answer = await ask(request, {
       ...(ctx.toolCallId !== undefined ? { toolCallId: ctx.toolCallId } : {}),
       origin: "call",
@@ -535,18 +778,10 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             input.detail === "high"
               ? limits.maxEdge
               : Math.min(TOOL_IMAGE_LOW_EDGE, limits.maxEdge);
-          const parsed = DesktopShotResult.safeParse(
-            await backend.call("shot", { window: info.id, maxEdge: edge }, ctx.signal),
-          );
-          if (!parsed.success) throw new Error("the desktop helper sent a malformed reply");
-          const shot = parsed.data;
           // Step (4): the bytes are of the window that was ASKED FOR — otherwise
           // they are dropped, never stored (an id reused by another app).
-          if (
-            shot.window !== info.id ||
-            desktopAppKey(shot.app) !== desktopAppKey(info.app) ||
-            isNeverCaptured(shot.app)
-          ) {
+          const shot = await checkedShot(info, edge, ctx.signal);
+          if (shot === undefined) {
             return fail(
               "the window changed while it was captured — nothing was saved; list the windows again",
             );
@@ -1019,6 +1254,31 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
         createCloseTool(limits),
         createClipboardTool(limits),
       ];
+    },
+    leaseView(sessionId) {
+      const record = liveRecord(sessionId);
+      if (record !== undefined) return { lease: bannerOf(sessionId, record) };
+      // Held but past its time: the timer has not run yet.
+      const held = options.leases?.record(sessionId);
+      const ended =
+        held !== undefined && held !== null ? "expiry" : options.leases?.lastEnd(sessionId)?.reason;
+      return ended === undefined ? {} : { ended };
+    },
+    stop(sessionId, leaseId) {
+      return options.leases?.stop(sessionId, leaseId) ?? false;
+    },
+    extend(sessionId, leaseId, by, seen) {
+      const result = options.leases?.extend(sessionId, leaseId, by, seen) ?? {
+        ok: false as const,
+        reason: "no-lease" as const,
+      };
+      const record = liveRecord(sessionId);
+      const lease = record === undefined ? {} : { lease: bannerOf(sessionId, record) };
+      return result.ok ? { ok: true, ...lease } : { ok: false, reason: result.reason, ...lease };
+    },
+    thumbnail,
+    watch(listener) {
+      return options.watch?.(listener) ?? (() => {});
     },
     turnFinished(sessionId, turnId) {
       options.leases?.turnFinished(sessionId, turnId);

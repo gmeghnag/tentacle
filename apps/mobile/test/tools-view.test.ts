@@ -391,3 +391,43 @@ describe("the hub's own figures", () => {
     expect(rim(0, 0, false)).toBeNull();
   });
 });
+
+describe("the desktop row (desktop-control-d4)", () => {
+  const entry = (name: string, group: string) => ({
+    name,
+    group,
+    description: "",
+    tokens: 100,
+    schema: {},
+  });
+  const view = () =>
+    toolsView(
+      facts({
+        builtins: {
+          state: "ready",
+          value: {
+            tools: [
+              entry("desktop_windows", "desktop"),
+              entry("desktop_type", "desktop"),
+              entry("fs_read", "fs"),
+            ],
+          },
+        },
+        capabilities: {
+          phase: "on",
+          state: { ...CAPS, disabledTools: ["desktop_windows", "desktop_type"] },
+          changedBy: {},
+          error: null,
+        },
+      }),
+      ui({ segment: "tool" }),
+    );
+
+  test("one band, the generic tool switch, and what it is in a note", () => {
+    const rows = view().bands.filter((row) => row.key.endsWith("desktop"));
+    expect(rows.length).toBe(1);
+    expect(rows[0]?.switch).toMatchObject({ kind: "tool", name: "desktop", on: false });
+    expect(rows[0]?.detail).toBe("Your computer's windows · every action asks you");
+    expect(view().bands.find((row) => row.title === "fs")?.detail).toBeNull();
+  });
+});

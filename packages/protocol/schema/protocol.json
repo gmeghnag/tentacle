@@ -1347,6 +1347,223 @@
       "properties": {},
       "type": "object"
     },
+    "DesktopLeaseExtendParams": {
+      "additionalProperties": true,
+      "properties": {
+        "leaseId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "seen": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["leaseId", "seen", "sessionId"],
+      "type": "object"
+    },
+    "DesktopLeaseExtendResult": {
+      "additionalProperties": true,
+      "properties": {
+        "lease": {
+          "$ref": "#/$defs/DesktopLeaseView"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": ["ok"],
+      "type": "object"
+    },
+    "DesktopLeaseState": {
+      "additionalProperties": true,
+      "properties": {
+        "ended": {
+          "type": "string"
+        },
+        "lease": {
+          "$ref": "#/$defs/DesktopLeaseView"
+        }
+      },
+      "type": "object"
+    },
+    "DesktopLeaseStopParams": {
+      "additionalProperties": true,
+      "properties": {
+        "leaseId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["leaseId", "sessionId"],
+      "type": "object"
+    },
+    "DesktopLeaseStopResult": {
+      "additionalProperties": true,
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": ["ok"],
+      "type": "object"
+    },
+    "DesktopLeaseUpdate": {
+      "additionalProperties": true,
+      "properties": {
+        "ended": {
+          "type": "string"
+        },
+        "lease": {
+          "$ref": "#/$defs/DesktopLeaseView"
+        },
+        "type": {
+          "const": "desktop_lease",
+          "type": "string"
+        }
+      },
+      "required": ["type"],
+      "type": "object",
+      "x-event-class": "display"
+    },
+    "DesktopLeaseView": {
+      "additionalProperties": true,
+      "properties": {
+        "app": {
+          "type": "string"
+        },
+        "expiresInMs": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "extensions": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "holder": {
+          "type": "string"
+        },
+        "leaseId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "windowId": {
+          "type": "string"
+        }
+      },
+      "required": ["app", "expiresInMs", "extensions", "holder", "leaseId", "title", "windowId"],
+      "type": "object"
+    },
+    "DesktopThumbnailParams": {
+      "additionalProperties": true,
+      "properties": {
+        "have": {
+          "maxLength": 128,
+          "type": "string"
+        },
+        "of": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "id": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "lease",
+                  "type": "string"
+                }
+              },
+              "required": ["id", "kind"],
+              "type": "object"
+            },
+            {
+              "additionalProperties": true,
+              "properties": {
+                "id": {
+                  "maxLength": 256,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "ask",
+                  "type": "string"
+                }
+              },
+              "required": ["id", "kind"],
+              "type": "object"
+            }
+          ]
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["of", "sessionId"],
+      "type": "object"
+    },
+    "DesktopThumbnailResult": {
+      "additionalProperties": true,
+      "properties": {
+        "capturedAt": {
+          "type": "integer"
+        },
+        "data": {
+          "maxLength": 349528,
+          "type": "string"
+        },
+        "hash": {
+          "maxLength": 128,
+          "type": "string"
+        },
+        "height": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "mimeType": {
+          "maxLength": 64,
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "unchanged": {
+          "type": "boolean"
+        },
+        "width": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": ["ok"],
+      "type": "object"
+    },
     "DetachParams": {
       "additionalProperties": true,
       "properties": {
@@ -4007,6 +4224,19 @@
           "minItems": 1,
           "type": "array"
         },
+        "preview": {
+          "additionalProperties": true,
+          "properties": {
+            "height": {
+              "type": "number"
+            },
+            "width": {
+              "type": "number"
+            }
+          },
+          "required": ["height", "width"],
+          "type": "object"
+        },
         "reply": {
           "additionalProperties": true,
           "properties": {
@@ -6347,6 +6577,7 @@
           "background_exit": "#/$defs/BackgroundExit",
           "capabilities": "#/$defs/CapabilitiesUpdate",
           "context_note": "#/$defs/ContextNote",
+          "desktop_lease": "#/$defs/DesktopLeaseUpdate",
           "dsml_leak": "#/$defs/DsmlLeakUpdate",
           "empty_turn": "#/$defs/EmptyTurn",
           "history_repaired": "#/$defs/HistoryRepaired",
@@ -6464,6 +6695,9 @@
         },
         {
           "$ref": "#/$defs/PreviewsUpdate"
+        },
+        {
+          "$ref": "#/$defs/DesktopLeaseUpdate"
         },
         {
           "$ref": "#/$defs/SubagentNotify"
@@ -6707,6 +6941,9 @@
         "cursor": {
           "minLength": 1,
           "type": "string"
+        },
+        "desktopLease": {
+          "$ref": "#/$defs/DesktopLeaseState"
         },
         "jobs": {
           "items": {
@@ -9093,6 +9330,30 @@
       },
       "result": {
         "$ref": "#/$defs/DeleteResult"
+      }
+    },
+    "session/desktop_lease_extend": {
+      "params": {
+        "$ref": "#/$defs/DesktopLeaseExtendParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DesktopLeaseExtendResult"
+      }
+    },
+    "session/desktop_lease_stop": {
+      "params": {
+        "$ref": "#/$defs/DesktopLeaseStopParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DesktopLeaseStopResult"
+      }
+    },
+    "session/desktop_thumbnail": {
+      "params": {
+        "$ref": "#/$defs/DesktopThumbnailParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DesktopThumbnailResult"
       }
     },
     "session/detach": {

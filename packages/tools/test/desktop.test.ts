@@ -290,14 +290,19 @@ describe("desktop_shot", () => {
     expect(r?.content).not.toContain(PNG);
   });
 
-  // Mutation: shoot before the ask → a declined shot still captured the screen → red.
-  test("a decline captures nothing (no `shot` op reaches the helper)", async () => {
+  // Mutation: take the tool's own shot before the ask → a declined shot still
+  // captured the screen at full size → red. (The ask's own small preview, D4 O6,
+  // is the person's picture: never stored, never the model's.)
+  test("a decline keeps nothing: only the ask's own preview was captured", async () => {
     const { ask } = asker(() => ({ allowed: false }));
     const { store, puts } = fakeStore();
     const { by, calls } = build({ windows: [windowOf()], shot: shotOf(), ask, images: store });
     const r = await by("desktop_shot").execute({ window: "w-notes" } as never, ctx(store));
     expect(r?.isError).toBe(true);
-    expect(calls.filter((c) => c.op === "shot")).toEqual([]);
+    expect(calls.filter((c) => c.op === "shot").map((c) => c.args)).toEqual([
+      { window: "w-notes", maxEdge: 320 },
+    ]);
+    expect(r?.image).toBeUndefined();
     expect(puts).toEqual([]);
   });
 
@@ -447,16 +452,18 @@ describe("desktop_shot", () => {
     const req = asked[0] as PermissionRequest;
     expect(req.title).toContain("use the browser tools");
     expect(req.title).not.toContain("10 minutes");
-    // The ask comes first: the one `shot` op followed the approval, never preceded it.
-    expect(calls.filter((c) => c.op === "shot").length).toBe(1);
+    // The ask's preview (D4 O6, ≤ 320 px), then the tool's own shot after the OK.
+    const edges = calls.filter((c) => c.op === "shot").map((c) => c.args.maxEdge);
+    expect(edges.length).toBe(2);
+    expect(edges[0]).toBe(320);
     expect(r?.isError).toBeUndefined();
   });
 
-  // Mutation: capture before the ask → a DECLINED browser-window shot still
-  // grabbed the screen → red.
-  test("a declined browser-window ask captures nothing", async () => {
+  // Mutation: take the tool's own shot before the ask → a DECLINED browser-window
+  // shot still grabbed it at full size → red.
+  test("a declined browser-window ask keeps nothing", async () => {
     const { ask } = asker(() => ({ allowed: false }));
-    const { store } = fakeStore();
+    const { store, puts } = fakeStore();
     const { by, calls } = build({
       windows: [windowOf({ id: "w-chrome", app: "Google Chrome", title: "example.com" })],
       shot: shotOf({ window: "w-chrome", app: "Google Chrome" }),
@@ -465,7 +472,8 @@ describe("desktop_shot", () => {
     });
     const r = await by("desktop_shot").execute({ window: "w-chrome" } as never, ctx(store));
     expect(r?.isError).toBe(true);
-    expect(calls.filter((c) => c.op === "shot")).toEqual([]);
+    expect(calls.filter((c) => c.op === "shot").map((c) => c.args.maxEdge)).toEqual([320]);
+    expect(puts).toEqual([]);
   });
 });
 

@@ -71,8 +71,25 @@ export function desktopToolsetOf(
     //Fire-and-forget: a lease also ends from a timer or the helper's own event.
     disarm: (token) => void link.call("disarm", { token }).catch(() => {}),
     labelOf: (sessionId) => `${basename(input.cwd)} · ${sessionId.slice(0, 8)}`,
+    onChange: (sessionId) => {
+      for (const listener of watchers) {
+        try {
+          listener(sessionId);
+        } catch {
+          // One session's banner never starves another's.
+        }
+      }
+    },
   });
+  // D4: each hosted session (and the toolset's thumbnail cache) watches here.
+  const watchers = new Set<(sessionId: string) => void>();
   const toolset = createDesktopToolset({
+    watch: (listener) => {
+      watchers.add(listener);
+      return () => {
+        watchers.delete(listener);
+      };
+    },
     backend: { call: (op, args, signal) => link.call(op, args, signal) },
     neverCapture,
     textNet: (text) => redactText(text),
