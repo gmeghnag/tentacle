@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import path from "node:path";
 import {
   expandHomeTilde,
   isRootPath,
   isStrictlyInside,
   isWithinDir,
+  pathBaseName,
   pathFold,
   tildeForm,
 } from "../src/platform/paths.ts";
@@ -93,6 +95,53 @@ describe("tildeForm — today's `~` shortening, extended to win32 separators", (
     expect(tildeForm("C:\\Users\\u2\\x", WINHOME, "win32")).toBe("C:\\Users\\u2\\x");
     expect(tildeForm("D:\\x", "", "win32")).toBe("D:\\x");
     expect(tildeForm("C:\\Users\\u\\proj", "C:\\Users\\u\\", "win32")).toBe("~\\proj");
+  });
+});
+
+describe("pathBaseName — the last segment, as the platform's own `basename` gives it", () => {
+  const ROWS = [
+    "C:\\",
+    "C:x.png",
+    "\\\\srv\\share\\",
+    "a\\b",
+    "C:/a/b.png",
+    "C:/a\\b.png",
+    "a/b/",
+    "/",
+    "",
+    ".",
+    "a/..",
+    "//",
+    "\\\\?\\C:\\a\\b.txt",
+    "big.png",
+    "a\\b.png",
+  ];
+
+  test("win32: agrees with path.win32.basename on every row", () => {
+    const rows = [
+      ...ROWS,
+      path.win32.join("C:\\ws", "big.png"),
+      path.win32.join("C:", "a", "b.png"),
+      path.win32.join("\\\\srv\\share", "proj"),
+      path.win32.join("a", "b/"),
+    ];
+    for (const p of rows) {
+      expect(pathBaseName(p, "win32")).toBe(path.win32.basename(p));
+    }
+  });
+
+  test("POSIX: agrees with path.posix.basename — a `\\` is a legal name character", () => {
+    const rows = [...ROWS, path.posix.join("/ws", "big.png"), path.posix.join("a", "b/")];
+    for (const p of rows) {
+      expect(pathBaseName(p, "linux")).toBe(path.posix.basename(p));
+      expect(pathBaseName(p, "darwin")).toBe(path.posix.basename(p));
+    }
+  });
+
+  test("a root or an empty path has no name", () => {
+    expect(pathBaseName("/", "linux")).toBe("");
+    expect(pathBaseName("C:\\", "win32")).toBe("");
+    expect(pathBaseName("", "win32")).toBe("");
   });
 });
 

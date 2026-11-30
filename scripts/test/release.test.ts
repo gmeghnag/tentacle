@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix, win32 } from "node:path";
 import {
   ReleaseError,
   bumpBunLock,
@@ -253,6 +253,42 @@ describe("runRelease", () => {
     );
     expect(git(repo, "show", "HEAD:README.md")).toContain("BADGES");
   });
+
+  // docs/fix/windows-paths-2: `Bun.Glob` answers in the host's own flavour, so a
+  // Windows host's matches are `packages\\cli\\package.json` — which the repo
+  // lookups (`packages/cli/package.json`, the git pathspecs, `join(root, f)`)
+  // do not find. The injected glob reproduces that shape on any host.
+  for (const [label, flavour] of [
+    ["posix", posix],
+    ["win32", win32],
+  ] as const) {
+    test(`${label} glue: a glob's own separators find the packages`, async () => {
+      const matches: Record<string, string[][]> = {
+        "packages/*/package.json": [
+          ["packages", "a", "package.json"],
+          ["packages", "cli", "package.json"],
+        ],
+        "apps/*/package.json": [
+          ["apps", "r", "package.json"],
+          ["apps", "m", "package.json"],
+        ],
+      };
+      const glob = {
+        sep: flavour.sep,
+        scan: (pattern: string) => (matches[pattern] ?? []).map((parts) => flavour.join(...parts)),
+      };
+      expect(await runRelease(["0.1.0"], deps({ glob }))).toBe(0);
+      expect(read("packages/a/package.json")).toBe(PKG("@x/a", "0.1.0"));
+      expect(read("packages/cli/package.json")).toBe(PKG("@x/cli", "0.1.0"));
+      expect(read("apps/r/package.json")).toBe(PKG("@x/r", "0.1.0"));
+      expect(read("apps/m/package.json")).toBe(APP_NO_VERSION);
+      expect(read("bun.lock")).toBe(LOCK("0.1.0"));
+      expect(git(repo, "status", "--porcelain")).toBe("");
+      // What the release reports is in the repo's own form, whatever the glob said.
+      expect(out.join("")).toContain("packages/cli/package.json: 0.1.0-beta.1 → 0.1.0");
+      expect(out.join("")).not.toContain("packages\\cli");
+    });
+  }
 
   test("a failed badge measurement refuses the release and writes nothing", async () => {
     const before = snapshot();

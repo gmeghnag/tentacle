@@ -28,6 +28,7 @@ import {
   imageFooter,
   isPdf,
   looksLikeTextBytes,
+  pathBaseName,
   pathLocksFor,
   pdfVerdict,
   stripImageMarkers,
@@ -109,11 +110,10 @@ const fsReadInput = z.object({
     .describe("PDF only: pages to read, e.g. `1-5`, `3`, `2,7-9` (default: the first 100)."),
 });
 
-/** The last path segment, as a name for a message (`path.basename`, kept local so
- * this module imports no `node:` built-in above its own docblock). */
+/** The last path segment, as a name for a message (`pathBaseName`: Windows
+ * separators split on win32, a `\` stays part of a POSIX name). */
 function displayName(path: string): string {
-  const segments = path.split("/").filter((part) => part !== "");
-  return segments[segments.length - 1] ?? path;
+  return pathBaseName(path, process.platform) || path;
 }
 
 /** Parse a trailing `:start` / `:start:end` line range off a path (unix paths

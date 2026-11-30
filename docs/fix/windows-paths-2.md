@@ -224,7 +224,80 @@ confinement and should be checked in W3, from code reading only so far:
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+*— deepseek-v4.1-flash, 2026-11-30*
+
+**Load-bearing check first.** The Context repro, re-run on this branch before any
+edit (`.tentacle/tmp/windows-paths-2/repro.ts`), printed exactly the plan's
+output — `release lookup: undefined · pathResource: path:src\a.ts | path:a.ts ·
+hookName: C:\hooks\guard.cmd · language: undefined | dockerfile`. After the
+change: `pathResource: path:a.ts | path:a.ts`, `language: dockerfile |
+dockerfile`; `hookName` still shows the whole word because the repro passes no
+`platform` and POSIX keeps a `\` in a name (by design, D1).
+
+**As built, in dependency order** (each slice red on an assertion first, then
+green — the RED body was the pre-fix behaviour, not an import error):
+
+1. `core/src/platform/paths.ts` — `pathBaseName(path, platform)` as designed
+   (docblock added; exported through the existing `export *` at
+   `core/src/index.ts:42`). Red: body was today's `/`-only split → 2 fails
+   (`C:\` received instead of `""`). Green: 15 pass. Test
+   `core/test/platform-paths.test.ts` is a table asserted against
+   `path.win32.basename` / `path.posix.basename` over the Precondition rows plus
+   `C:/a\b.png`, `//`, `\\?\C:\a\b.txt` and `join` products; I verified the
+   helper agrees with node on every row before writing it.
+2. `core/src/path-locks.ts` — `pathResource` splits on `[\\/]` on every
+   platform; docblock says why. Red: `path:src\a.ts` (2 fails). Green: 9 pass.
+   A root keeps no basename (`/` → `path:`, `C:\` → `path:c:`).
+3. `agent/src/hooks.ts` — `hookName(spec, platform = process.platform)`, the
+   local split replaced by `pathBaseName` (value import added; the file had only
+   type imports from core). Red: `C:\hooks\guard.cmd` (1 fail). Green: 24 pass.
+4. `tools/src/image-file.ts` and `tools/src/builtins.ts` — `displayName` is
+   `pathBaseName(path, process.platform) || path`, docblocks reworded as
+   designed. Red carried by the new tests with `process.platform` stubbed to
+   `win32` (restored in `finally`) and a fake `readBytes`: image marker
+   `[image C:\ws\shot.png…` and the HEIC refusal naming the full path. Green:
+   22 pass; PDF marker `[pdf C:\ws\report.pdf: 2 pages…` → green 27 pass. The
+   plan's fallback for a disturbed PDF worker was **not** needed: the real
+   extraction runs fine under the stub.
+5. `cli/src/connect-device.ts` — flavour from the cwd's shape (drive or UNC
+   prefix) then `pathBaseName`. Red was sharper than the plan predicted: the old
+   code adopted the WHOLE `C:\w\proj` as the pairing label (`isPairingName`
+   accepts it), so a Windows record got a nonsense label, not merely no label.
+   Green: 14 pass; `/` still adopts none.
+6. `tui/src/read-highlight.ts` — `.split(/[\\/]/)`. Red: `undefined` for
+   `C:\w\Dockerfile`. Green: 28 pass.
+7. `scripts/release.ts` — `ReleaseDeps.glob { sep, scan }`, default `sep` from
+   `node:path` + `Bun.Glob(...).scanSync({cwd: root})`, and
+   `scan = (pattern) => [...glob.scan(pattern)].map((f) => f.split(glob.sep).join("/")).sort()`.
+   Red (seam wired but no map, as the plan prescribes) → win32 row exits 1;
+   green with the map → 40 pass; the release summary also reads
+   `packages/cli/package.json` (no `\`) and `apps/m` stays untouched.
+8. `changelog.d/windows-paths-2.fixed.md`, the plan's bullet verbatim.
+
+**Mutations (non-vacuity), each reverted immediately; all mutated lines are
+back, `rg 'MUTATION|RED step'` finds none of mine:**
+
+| Mutation | Result |
+|---|---|
+| `pathBaseName` = `/`-only split | `core/test/platform-paths.test.ts` 2 fail |
+| `pathResource` = old `lastIndexOf("/")` | `core/test/path-locks.test.ts` 2 fail |
+| `hookName` ignoring `platform` | `agent/test/hooks.test.ts` 1 fail |
+| `image-file.displayName` → `return path` | `tools/test/fs-read-image.test.ts` 9 fail |
+| `builtins.displayName` → `return path` | `tools/test/fs-read-pdf.test.ts` 3 fail |
+| `foldDiscovery` old `split("/")` | `cli/test/connect-device.test.ts` 1 fail |
+| `languageForPath` old `.split("/")` | `tui/test/read-highlight.test.ts` 1 fail |
+| release seam without the `/`-map | `scripts/test/release.test.ts` win32 row: exit 1 |
+
+**Drift from the Implementation:** none in behaviour. Two cosmetic choices: the
+`pathBaseName` docblock wording, and the `ReleaseDeps.glob` docblock (it names
+the Windows shape the seam exists for). No schema change, so
+`packages/protocol/schema/protocol.json` needs no regeneration and
+`PROTOCOL_VERSION` is untouched. `TODO.md` untouched, as instructed. **Not
+verified here:** anything native to Windows — the gate ran on macOS (see
+Review/after-merge note); the win32 rows are exercised through the platform
+parameter, a stubbed `process.platform` and an injected glob, which is what the
+plan's Tests table specifies.
+
 
 ## Review
 

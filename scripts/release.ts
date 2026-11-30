@@ -14,7 +14,7 @@
  * refused before the writes leaves the repo exactly as it was.
  */
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import {
   FRAGMENT_DIR,
   type Fragment,
@@ -46,6 +46,16 @@ export interface ReleaseDeps {
    * Injected in tests.
    */
   readonly badges: () => Promise<{ readonly block: string; readonly summary: string }>;
+  /**
+   * The workspace `package.json` scan, and the separator its own matches carry:
+   * `Bun.Glob` answers in the host's flavour (`packages\\cli\\package.json` on
+   * Windows). Injected in tests, so a Windows-shaped result is testable
+   * anywhere. The default is this platform's glob.
+   */
+  readonly glob?: {
+    readonly sep: string;
+    readonly scan: (pattern: string) => Iterable<string>;
+  };
   readonly write: (text: string) => void;
 }
 
@@ -98,7 +108,15 @@ export async function runRelease(argv: readonly string[], deps: ReleaseDeps): Pr
     // An app (apps/*) is released with the rest only when it carries a version
     // (apps/relay does; apps/mobile, versioned by Expo, does not): bun.lock lists
     // a workspace version for exactly those.
-    const scan = (glob: string) => [...new Bun.Glob(glob).scanSync({ cwd: root })].sort();
+    const glob = deps.glob ?? {
+      sep,
+      scan: (pattern: string) => new Bun.Glob(pattern).scanSync({ cwd: root }),
+    };
+    // Every scanned path in the repo's own `/` form: the lookups below
+    // (`packages/cli/package.json`), the git pathspecs and `join(root, f)` all
+    // take `/`, and on POSIX this map is the identity.
+    const scan = (pattern: string) =>
+      [...glob.scan(pattern)].map((f) => f.split(glob.sep).join("/")).sort();
     const apps = scan("apps/*/package.json").filter(
       (f) => versionOf(readFileSync(join(root, f), "utf8")) !== undefined,
     );

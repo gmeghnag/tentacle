@@ -16,6 +16,7 @@ import {
 } from "@tentacle/client";
 import { PAIRING_OPEN_DEADLINE_MS, PairingRefused, pairDevice } from "@tentacle/client/pairing";
 import { secureChannelFactory } from "@tentacle/client/secure-channel";
+import { pathBaseName } from "@tentacle/core";
 import {
   type DaemonDiscovery,
   PAIRING_COMPUTER_NAME_MAX,
@@ -211,7 +212,10 @@ export function foldDiscovery(
     addresses.length > 0 &&
     (addresses.length !== record.addresses.length ||
       addresses.some((address, i) => address !== record.addresses[i]));
-  const label = self.cwd.split("/").filter(Boolean).pop() ?? "";
+  // `self.cwd` is the DAEMON's path, on the daemon's host: this machine's
+  // platform says nothing about its separators, so the path's own shape does.
+  const flavour = /^([A-Za-z]:|\\\\)/.test(self.cwd) ? "win32" : "linux";
+  const label = pathBaseName(self.cwd, flavour);
   const adopted =
     record.project === undefined && isPairingName(label) ? { cwd: self.cwd, label } : undefined;
   if (!changed && adopted === undefined) {

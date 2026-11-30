@@ -31,6 +31,23 @@ describe("hookName", () => {
     expect(hookName(spec({ name: "guard", source: "kube" }))).toBe("kube:guard");
     expect(hookName(spec({ command: "./notify.sh", source: "kube" }))).toBe("kube:notify.sh");
   });
+
+  test("win32: the basename of a Windows command, prefix kept", () => {
+    const win = (command: string) => hookName(spec({ command }), "win32");
+    expect(win("C:\\hooks\\guard.cmd")).toBe("guard.cmd");
+    expect(win("C:\\hooks\\guard.cmd --strict")).toBe("guard.cmd");
+    expect(win("C:/hooks\\guard.cmd")).toBe("guard.cmd");
+    expect(hookName(spec({ command: "C:\\hooks\\guard.cmd", source: "kube" }), "win32")).toBe(
+      "kube:guard.cmd",
+    );
+  });
+
+  test("POSIX keeps a backslash in the name (a `\\` is a legal file name there)", () => {
+    expect(hookName(spec({ command: "C:\\hooks\\guard.cmd" }), "linux")).toBe(
+      "C:\\hooks\\guard.cmd",
+    );
+    expect(hookName(spec({ command: "./notify.sh" }), "darwin")).toBe("notify.sh");
+  });
 });
 
 describe("hookMatches", () => {

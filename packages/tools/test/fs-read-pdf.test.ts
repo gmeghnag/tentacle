@@ -371,3 +371,35 @@ describe("fs_read on a PDF with images", () => {
     await expect(read({ path })).rejects.toThrow(/looks scanned/);
   });
 });
+
+/**
+ * docs/fix/windows-paths-2: the `[pdf <name>:` marker names the FILE on a
+ * native Windows host, not the whole path.
+ */
+describe("fs_read of a PDF at a Windows path (win32)", () => {
+  /** An env whose bytes are `value`, whatever path is asked for. */
+  const bytesEnv = (value: Uint8Array): ExecutionEnvironment => ({
+    id: "fake",
+    readBytes: async () => value,
+    async readFile() {
+      return "";
+    },
+    async writeFile() {},
+    async exec() {
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+  });
+
+  test("the marker carries the file name", async () => {
+    const original = process.platform;
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    try {
+      const result = await read({ path: "C:\\ws\\report.pdf" }, bytesEnv(hello()));
+      expect(result.content).toContain("[pdf report.pdf: 2 pages, pages 1-2 shown]");
+      expect(result.content).toContain("Hello PDF world");
+      expect(result.content).not.toContain("C:\\ws");
+    } finally {
+      Object.defineProperty(process, "platform", { value: original, configurable: true });
+    }
+  });
+});
