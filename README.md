@@ -58,6 +58,8 @@ tentacle "summarise src/"                  # one-shot
 tentacle run --engine docker --image <ref> # the same agent, in a container
 ```
 
+In a local session, `/remote-control` lets a paired phone or `tentacle connect` follow and drive it; `/remote-control off` brings it back ([remote guide](docs/guide/remote.md)).
+
 ## Documentation
 
 | Topic | Where |
