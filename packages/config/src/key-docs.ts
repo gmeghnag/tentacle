@@ -34,6 +34,7 @@ import {
   DEFAULT_MAX_INLINE_OUTPUT_CHARS,
   DEFAULT_MAX_ITERATIONS,
   DEFAULT_MODEL,
+  DEFAULT_NEVER_CAPTURE,
   DEFAULT_PREVIEWS_ENABLED,
   DEFAULT_PREVIEWS_LINKS,
   DEFAULT_PROVIDER,
@@ -1057,6 +1058,28 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     kind: "section",
     scope: "both",
     carried: "no",
+  },
+  desktop: {
+    summary: "Your desktop, read only: the agent lists windows, screenshots one, reads its tree.",
+    kind: "section",
+    scope: "both",
+    carried: "no",
+  },
+  "desktop.neverCapture": {
+    summary: "Apps the agent never lists or screenshots; ADDS to the password-manager defaults.",
+    kind: "leaf",
+    type: "array",
+    scope: "both",
+    carried: "no",
+    // The full list is 13 names (too long for one printed line): the table says
+    // "the password-manager defaults", the details name them.
+    default: () => [...DEFAULT_NEVER_CAPTURE],
+    defaultText: "the password-manager defaults (see details)",
+    resolved: (c) => c.desktop.neverCapture,
+    sourceKey: "desktopNeverCapture",
+    details:
+      "The read-only desktop tools (`desktop_windows`, `desktop_shot`, `desktop_tree`, docs/feat/desktop-control.md) never list or capture these apps, case-insensitively. A starting list of password managers and credential prompts is ALWAYS in force: your entries are added to it and can never remove one, and `[]` keeps them. Read by THIS host (the local worker, `daemon`); never carried to a pod.",
+    example: '["Signal", "Messages"]',
   },
   "apps.enabled": {
     summary: "Offer the agent `app_publish` / `app_unpublish`.",

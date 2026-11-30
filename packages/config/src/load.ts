@@ -170,6 +170,8 @@ export interface TentacleConfig {
   readonly workloadShell: ResolvedConfig["workloadShell"];
   /** Whether `serve` offers container previews (docs/feat/container-apps-devices.md). */
   readonly previews: ResolvedConfig["previews"];
+  /** The apps the read-only desktop tools never capture (docs/feat/desktop-control-d1.md). */
+  readonly desktop: ResolvedConfig["desktop"];
   /** Whether the agent may publish session apps, and where (docs/feat/session-apps-publish.md). */
   readonly apps: ResolvedConfig["apps"];
   /** This host's limits on the agent's scheduled wakes (docs/feat/cron-tool.md D3). */
@@ -944,6 +946,7 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
     sessionHop: resolved.sessionHop,
     workloadShell: resolved.workloadShell,
     previews: resolved.previews,
+    desktop: resolved.desktop,
     apps: resolved.apps,
     schedules: resolved.schedules,
     ...(resolved.maxTokens !== undefined ? { maxTokens: resolved.maxTokens } : {}),

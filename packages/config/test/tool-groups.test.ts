@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { desktopDefaultOff, isDefaultOffTool } from "@tentacle/core";
 import {
   BUILTIN_TOOL_NAMES,
   TOOL_GROUPS,
@@ -118,5 +119,38 @@ describe("toolToggleNotices", () => {
         { ...ALL_ON, subagents: false, workloadShell: false },
       ),
     ).toEqual(["tools.enabled: agent_task has no effect — subagents.enabled is off"]);
+  });
+});
+
+// The `desktop` group (docs/feat/desktop-control-d1.md D1): three read-only
+// tools, OFF per session unless `tools.enabled` names them — the browser
+// group's shape (`browserDefaultOff`).
+describe("desktop group (D1)", () => {
+  test("the group is the three read-only tools, each expandable on its own", () => {
+    expect(TOOL_GROUPS.desktop).toEqual(["desktop_windows", "desktop_shot", "desktop_tree"]);
+    expect(expandToolName("desktop")).toEqual(["desktop_windows", "desktop_shot", "desktop_tree"]);
+    expect(expandToolName("desktop_shot")).toEqual(["desktop_shot"]);
+    expect(groupOfTool("desktop_tree")).toBe("desktop");
+    for (const name of TOOL_GROUPS.desktop ?? []) expect(BUILTIN_TOOL_NAMES).toContain(name);
+  });
+
+  // Mutation: `desktopDefaultOff` returning [] → the group starts ON → red.
+  test("all three are off by default", () => {
+    expect(desktopDefaultOff({})).toEqual(["desktop_windows", "desktop_shot", "desktop_tree"]);
+  });
+
+  // Mutation: ignore the single-tool key → naming one tool un-hides nothing → red.
+  test("the group key turns them all on; a single tool un-hides only itself", () => {
+    expect(desktopDefaultOff({ desktop: true })).toEqual([]);
+    expect(desktopDefaultOff({ desktop_shot: true })).toEqual(["desktop_windows", "desktop_tree"]);
+  });
+
+  // Mutation: `isDefaultOffTool` reading only the browser group → a `serve`
+  // reload would come back with `desktop_*` ON → red (desktop d1, failure modes).
+  test("a default-off tool is one of either group", () => {
+    expect(isDefaultOffTool("desktop_shot")).toBe(true);
+    expect(isDefaultOffTool("desktop_windows")).toBe(true);
+    expect(isDefaultOffTool("browser_shot")).toBe(true);
+    expect(isDefaultOffTool("fs_read")).toBe(false);
   });
 });

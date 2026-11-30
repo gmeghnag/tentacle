@@ -38,6 +38,11 @@ export const TOOL_GROUPS: Readonly<Record<string, readonly string[]>> = {
     "browser_type",
     "browser_close",
   ],
+  // The person's own desktop, READ ONLY (docs/feat/desktop-control.md §3, slice
+  // D1): OFF per session unless `tools.enabled.desktop` says otherwise
+  // (`desktopDefaultOff`). Only the worker and `serve` register them, and only
+  // when the native helper answered `probe` with `ok`.
+  desktop: ["desktop_windows", "desktop_shot", "desktop_tree"],
 };
 
 /**
@@ -53,13 +58,26 @@ export function browserDefaultOff(enabled: Readonly<Record<string, boolean>>): s
 }
 
 /**
- * A tool that is OFF unless the host's config turns it on (the browser group).
+ * The desktop tools a session starts with switched OFF (D1 «off by default»):
+ * the same shape as `browserDefaultOff`, and the same rule — the `desktop`
+ * group key turns every member on, a single tool only itself.
+ */
+export function desktopDefaultOff(enabled: Readonly<Record<string, boolean>>): string[] {
+  if (Object.hasOwn(enabled, "desktop")) {
+    return [];
+  }
+  return (TOOL_GROUPS.desktop ?? []).filter((tool) => !Object.hasOwn(enabled, tool));
+}
+
+/**
+ * A tool that is OFF unless the host's config turns it on (the browser and
+ * desktop groups).
  * A `serve` reload keeps such a tool off when its host built it off: a record
  * cannot tell "the person turned it on" from "written before it existed"
  * (all-on logs nothing), and the safe reading of either is off.
  */
 export function isDefaultOffTool(name: string): boolean {
-  return (TOOL_GROUPS.browser ?? []).includes(name);
+  return [...(TOOL_GROUPS.browser ?? []), ...(TOOL_GROUPS.desktop ?? [])].includes(name);
 }
 
 /** Built-ins in no group. */

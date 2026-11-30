@@ -38,7 +38,8 @@ export interface DesktopWindow {
 /**
  * What the model may ask to do. The first five are window-scoped and a lease can
  * cover them; the rest are never covered, whatever the lease
- * (docs/feat/desktop-control.md §3).
+ * (docs/feat/desktop-control.md §3). `list_windows` (D1) is not window-scoped at
+ * all: it discloses every title on the screen, so it is a hard ask (`HARD_REASONS`).
  */
 export type DesktopOp =
   | "observe"
@@ -46,6 +47,7 @@ export type DesktopOp =
   | "keys"
   | "mouse"
   | "focus"
+  | "list_windows"
   | "launch"
   | "close"
   | "clipboard_read"
@@ -112,6 +114,9 @@ const HARD_REASONS: Partial<Record<DesktopOp, string>> = {
   close: "closing a window",
   clipboard_read: "reading the clipboard",
   clipboard_write: "writing the clipboard",
+  // D1: titles disclose (mail subjects, document names) and a one-window lease
+  // never covers a whole-desktop listing.
+  list_windows: "listing every open window",
 };
 
 /** Human labels for the ask's title. */
@@ -121,6 +126,7 @@ const OP_LABEL: Record<DesktopOp, string> = {
   keys: "Press keys in",
   mouse: "Click in",
   focus: "Focus",
+  list_windows: "List the open windows",
   launch: "Launch an app",
   close: "Close",
   clipboard_read: "Read the clipboard",

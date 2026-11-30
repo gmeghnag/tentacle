@@ -30,6 +30,7 @@ import {
   DEFAULT_MAX_INLINE_OUTPUT_CHARS,
   DEFAULT_MAX_ITERATIONS,
   DEFAULT_MODEL,
+  DEFAULT_NEVER_CAPTURE,
   DEFAULT_PREVIEWS_ENABLED,
   DEFAULT_PREVIEWS_LINKS,
   DEFAULT_PROVIDER,
@@ -124,6 +125,15 @@ export interface PreviewsConfig {
 }
 
 /**
+ * `desktop`, resolved (docs/feat/desktop-control-d1.md E): the apps the
+ * read-only desktop tools never list or capture. File-only, never carried.
+ */
+export interface DesktopConfig {
+  /** `DEFAULT_NEVER_CAPTURE` ∪ the person's entries — never a replace (Q4). */
+  readonly neverCapture: readonly string[];
+}
+
+/**
  * `apps`, resolved: whether the agent is offered `app_publish` and the domain it
  * publishes to (docs/feat/session-apps-publish.md D11). File-only, never carried:
  * the host that publishes decides, and a pod never does (AGENTS §7).
@@ -172,6 +182,8 @@ export interface ResolvedConfig {
   readonly workloadShell: WorkloadShellConfig;
   /** Container previews on `serve` (docs/feat/container-apps-devices.md). */
   readonly previews: PreviewsConfig;
+  /** The person's own desktop, read only (docs/feat/desktop-control-d1.md). */
+  readonly desktop: DesktopConfig;
   /** The agent's session apps (docs/feat/session-apps-publish.md). */
   readonly apps: AppsConfig;
   /** The host's limits on the agent's scheduled wakes (docs/feat/cron-tool.md D3). */
@@ -371,6 +383,7 @@ export interface ResolvedConfig {
     readonly workloadShellTool: Source;
     readonly previewsEnabled: Source;
     readonly previewsLinks: Source;
+    readonly desktopNeverCapture: Source;
     readonly appsEnabled: Source;
     readonly appsDomain: Source;
     readonly schedulesMaxJobs: Source;
@@ -432,6 +445,24 @@ export interface ResolveContext {
 
 /** Header the auto-loaded AGENTS.md is appended under, after the identity prompt. */
 const AGENTS_PROMPT_HEADER = "# Project rules (AGENTS.md)";
+
+/**
+ * `desktop.neverCapture`, resolved: the password-manager defaults FIRST, then
+ * the person's own entries (trimmed, empty dropped), case-insensitively
+ * de-duplicated — a name already in the defaults is not repeated (D1 E).
+ */
+function mergeNeverCapture(extra: readonly string[] | undefined): string[] {
+  const out = [...DEFAULT_NEVER_CAPTURE];
+  const seen = new Set(out.map((name) => name.trim().toLowerCase()));
+  for (const raw of extra ?? []) {
+    const name = raw.trim();
+    const key = name.toLowerCase();
+    if (name === "" || seen.has(key)) continue;
+    seen.add(key);
+    out.push(name);
+  }
+  return out;
+}
 
 function pick<T>(
   envValue: T | undefined,
@@ -784,6 +815,13 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
   // File-only: the host that would show a container decides.
   const previewsEnabled = pick(undefined, fileConfig.previews?.enabled, DEFAULT_PREVIEWS_ENABLED);
   const previewsLinks = pick(undefined, fileConfig.previews?.links, DEFAULT_PREVIEWS_LINKS);
+  // File-only, and the person's list EXTENDS the defaults (D1 decision 4): a
+  // replace would let `[]` silently drop the password-manager protection.
+  const desktopNeverCaptureFile = fileConfig.desktop?.neverCapture;
+  const desktopNeverCapture: { value: string[]; source: Source } = {
+    value: mergeNeverCapture(desktopNeverCaptureFile),
+    source: desktopNeverCaptureFile !== undefined ? "file" : "default",
+  };
   // File-only: the host that would publish decides.
   const appsEnabled = pick(undefined, fileConfig.apps?.enabled, DEFAULT_APPS_ENABLED);
   const appsDomain = pick(undefined, fileConfig.apps?.domain, DEFAULT_APPS_DOMAIN);
@@ -927,6 +965,7 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
     sessionHop: { tool: sessionHopTool.value },
     workloadShell: { tool: workloadShellTool.value },
     previews: { enabled: previewsEnabled.value, links: previewsLinks.value },
+    desktop: { neverCapture: desktopNeverCapture.value },
     apps: { enabled: appsEnabled.value, domain: appsDomain.value },
     schedules: {
       maxJobs: schedulesMaxJobs.value,
@@ -1022,6 +1061,7 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
       workloadShellTool: workloadShellTool.source,
       previewsEnabled: previewsEnabled.source,
       previewsLinks: previewsLinks.source,
+      desktopNeverCapture: desktopNeverCapture.source,
       appsEnabled: appsEnabled.source,
       appsDomain: appsDomain.source,
       schedulesMaxJobs: schedulesMaxJobs.source,

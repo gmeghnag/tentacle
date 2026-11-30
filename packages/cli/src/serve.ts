@@ -78,6 +78,7 @@ import { relayIdOf } from "@tentacle/transport/relay-id";
 import { browserToolsetOf, createBrowserLink } from "./browser-link.ts";
 import { createBrowserHostPort, defaultBrowserLinkProbes } from "./browser-status.ts";
 import { applyCarried } from "./carried-settings.ts";
+import { createDesktopLink, desktopToolsetOf } from "./desktop-link.ts";
 import { DEFAULT_STALE_AFTER_MS, type DiscoveryDriver, startDiscovery } from "./discovery.ts";
 import type { ServeLimits } from "./flags.ts";
 import { daemonDocumentPolicy, daemonImagePolicy } from "./image-policy.ts";
@@ -93,6 +94,7 @@ import { sessionStoreDir } from "./session-dirs.ts";
 import { APP_VERSION } from "./version.ts";
 import {
   type A2ACards,
+  type DesktopToolsetOption,
   type SkillScan,
   type WiredAgent,
   appsServiceOf,
@@ -282,6 +284,8 @@ export function createServeAgent(
   browser?: BrowserToolset,
   /** The `a2a` cards' snapshot this build freezes (docs/feat/a2a-client.md C5, owner decision (c)). */
   a2aCards?: A2ACards,
+  /** The daemon's read-only desktop toolset (desktop-control D1), when the helper probed `ok`. */
+  desktop?: DesktopToolsetOption,
 ): WiredAgent {
   const wired = buildAgent(
     { ...config, cwd: ctx.cwd },
@@ -321,6 +325,9 @@ export function createServeAgent(
       // The user's Chrome (browser-inspect B4, D5: every session of this Mac,
       // phone sessions included). `tunnelledAgent` (a pod) never passes this.
       ...(browser !== undefined ? { browser } : {}),
+      // The user's own desktop (desktop-control D1), only when a helper is
+      // installed AND its probe said `ok`. `tunnelledAgent` (a pod) never passes it.
+      ...(desktop !== undefined ? { desktop } : {}),
     },
   );
   // The MCP tools join THIS registry too — now, or at settle through the hub's
@@ -660,6 +667,20 @@ export async function startDaemon(
   // the Chrome host's hub only on a call (the B4 tools); disposed with the daemon.
   const browserLink = createBrowserLink({ configDir: config.configDir, daemonId: randomUUID() });
   const browserTools = browserToolsetOf(browserLink);
+  // The read-only desktop tools (docs/feat/desktop-control-d1.md F): ONE link
+  // per daemon, probed ONCE and bounded before the host is built. No helper
+  // installed — every user in D1 — costs one `existsSync` and no spawn.
+  const desktopLink = createDesktopLink({
+    configDir: config.configDir,
+    execPath: process.execPath,
+  });
+  const desktopOffer = await desktopLink.ready();
+  const desktopTools = desktopOffer.offered
+    ? {
+        toolset: desktopToolsetOf(desktopLink, config.desktop.neverCapture),
+        offered: true as const,
+      }
+    : undefined;
   // Its host port (B5b), over the SAME link and toolset (one lease holder).
   const browserPort = createBrowserHostPort({
     link: browserLink,
@@ -714,6 +735,7 @@ export async function startDaemon(
       liveActivity?.hostOptions,
       browserTools,
       browserPort,
+      desktopTools,
     );
     return listen(
       sessionHost,
@@ -724,6 +746,7 @@ export async function startDaemon(
         // server process this process is about to lose (S2, T7).
         mcpHub.dispose();
         browserLink.dispose();
+        desktopLink.dispose();
         process.off("exit", exitDispose);
         push?.notifier.stop();
         liveActivity?.stop();
@@ -825,6 +848,8 @@ async function reloadedHost(
   browserTools?: BrowserToolset,
   /** Its host port (B5b): the switches, `browser/status`, the group titles. */
   browserPort?: BrowserHostPort,
+  /** The daemon's read-only desktop toolset (desktop-control D1), when the probe said `ok`. */
+  desktopTools?: DesktopToolsetOption,
 ): Promise<SessionHost> {
   // One skill scan for every session and for a session not created yet
   // (docs/feat/skills-hot-reload.md).
@@ -893,6 +918,7 @@ async function reloadedHost(
         mcpHub,
         browserTools,
         a2aCards.cards(),
+        desktopTools,
       );
       // The NEXT build sees a card that changed (C5 «between sessions», one build late).
       void a2aCards.refresh();

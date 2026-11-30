@@ -78,6 +78,7 @@ export function applyProfile(file: FileConfig, name: string | undefined): Profil
     workloadShell,
     apps,
     previews,
+    desktop,
     schedules,
     mcpServers,
     mount,
@@ -154,6 +155,9 @@ export function applyProfile(file: FileConfig, name: string | undefined): Profil
   }
   if (previews) {
     config.previews = { ...base.previews, ...previews };
+  }
+  if (desktop) {
+    config.desktop = { ...base.desktop, ...desktop };
   }
   if (schedules) {
     config.schedules = { ...base.schedules, ...schedules };

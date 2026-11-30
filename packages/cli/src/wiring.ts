@@ -92,6 +92,7 @@ import {
   type ToolImageStore,
   browserDefaultOff,
   builtinDefaultOff,
+  desktopDefaultOff,
 } from "@tentacle/core";
 import { AppsService } from "@tentacle/daemon";
 import { BackgroundJobs, HostExecution, killGroup, trackGroup, untrackGroup } from "@tentacle/exec";
@@ -804,6 +805,21 @@ export interface BuildAgentOptions {
    * unless `tools.enabled` names it (`browserDefaultOff`).
    */
   readonly browser?: import("@tentacle/tools").BrowserToolset | undefined;
+  /**
+   * Offer the read-only `desktop_*` tools (docs/feat/desktop-control-d1.md F):
+   * the daemon's ONE toolset over its helper link, passed ONLY when the helper's
+   * start-up probe answered `ok`. Set only where the daemon runs on the person's
+   * own machine — the worker and `serve` — never a pod daemon (AGENTS §7 "a pod
+   * is not trusted") and never a child agent (`subagent.ts`'s filter). The group
+   * starts OFF unless `tools.enabled` names it (`desktopDefaultOff`).
+   */
+  readonly desktop?: DesktopToolsetOption | undefined;
+}
+
+/** `offered: true` is the probe's verdict: without it the tools are not registered at all. */
+export interface DesktopToolsetOption {
+  readonly toolset: import("@tentacle/tools").DesktopToolset;
+  readonly offered: true;
 }
 
 /**
@@ -1529,14 +1545,28 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
       tools.register(tool);
     }
   }
+  // The read-only desktop tools (docs/feat/desktop-control-d1.md F): the same
+  // image limits as a browser shot (a desktop shot is stored the same way), the
+  // person's never-capture list, and the session's ONE broker for every ask.
+  if (options.desktop !== undefined) {
+    for (const tool of options.desktop.toolset.tools({
+      maxEdge: imageFileMaxEdge(config.provider),
+      maxImageBytes: imageLimitValues.maxBytes,
+      ask: (req, opts) => permissions.request(req, opts),
+    })) {
+      tools.register(tool);
+    }
+  }
+  // A default-off group the host registered stays OFF until `tools.enabled`
+  // names it: either toolset triggers the merge (the worker and `serve` pass
+  // both, a pod daemon and a one-shot neither).
+  const defaultOff = [
+    ...(options.browser !== undefined ? browserDefaultOff(config.toolsEnabled ?? {}) : []),
+    ...(options.desktop !== undefined ? desktopDefaultOff(config.toolsEnabled ?? {}) : []),
+  ];
   const disabledTools =
-    options.browser !== undefined
-      ? [
-          ...new Set([
-            ...(config.disabledTools ?? []),
-            ...browserDefaultOff(config.toolsEnabled ?? {}),
-          ]),
-        ].sort()
+    defaultOff.length > 0
+      ? [...new Set([...(config.disabledTools ?? []), ...defaultOff])].sort()
       : (config.disabledTools ?? []);
   // Scheduled wakes (docs/feat/cron-tool.md D1/D2): only with the host's link —
   // `serve` and the worker. Never a pod daemon (no link), never a child agent

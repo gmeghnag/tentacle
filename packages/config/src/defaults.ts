@@ -112,6 +112,28 @@ export const DEFAULT_PREVIEWS_ENABLED = false;
  */
 export const DEFAULT_PREVIEWS_LINKS = false;
 /**
+ * `desktop.neverCapture`: the apps the read-only desktop tools never list or
+ * capture, whatever the person adds (docs/feat/desktop-control-d1.md E, owner
+ * Q4). **Always in force**: the person's own list EXTENDS this one and can never
+ * remove an entry (or `[]` would silently drop the password-manager protection).
+ * Case-insensitive; D2/D5 verify the names their helper reports.
+ */
+export const DEFAULT_NEVER_CAPTURE: readonly string[] = [
+  "1Password",
+  "Bitwarden",
+  "Dashlane",
+  "Enpass",
+  "KeePass",
+  "KeePassXC",
+  "Keeper Password Manager",
+  "LastPass",
+  "Proton Pass",
+  "Keychain Access",
+  "Passwords",
+  "Credential Manager",
+  "CredentialUIBroker",
+];
+/**
  * `apps.enabled`: offer the agent `app_publish` — publish a presented HTML page
  * as a PUBLIC web page, asked every time (docs/feat/session-apps-publish.md
  * D11). **Default: off** until the apps host is deployed.
@@ -312,6 +334,12 @@ export const DEFAULT_CONFIG_JSONC = `{
   // \`links\` (needs \`enabled\`): may it also put one on the INTERNET, through
   // \`apps.domain\` (\`container_share\`: secret link or public, asked every time)?
   // "previews": { "enabled": ${DEFAULT_PREVIEWS_ENABLED}, "links": ${DEFAULT_PREVIEWS_LINKS} },
+
+  // Your desktop, READ ONLY (docs/feat/desktop-control.md, slice D1): apps the
+  // agent may never list or screenshot. The password-manager defaults always
+  // apply; this list ADDS to them and can never remove one. Read by THIS host
+  // (the local worker, \`serve\`); never carried to a pod.
+  // "desktop": { "neverCapture": ["Signal", "Messages"] },
 
   // Scheduled wakes: limits on the agent's \`schedule_create\` (it asks you
   // first). Read by THIS host (the local worker, \`serve\`); never carried to a pod.
