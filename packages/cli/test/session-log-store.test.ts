@@ -273,8 +273,9 @@ describe("W1 — the laptop file mirrors the daemon's log", () => {
     const mismatches: string[] = [];
     let prefixLength = 0;
     const midTurn = async (label: string): Promise<void> => {
-      // Let the round's save land (it was triggered by the last tool_result).
-      await new Promise((r) => setTimeout(r, 30));
+      // Wait for the save this point is owed (a round's, or a `context_reset`'s
+      // new segment): the read-back in flight is the condition, never a sleep.
+      await s.runtime.flushed?.();
       await s.sessions.saver.drain({ timeoutMs: 2000 });
       const daemon = daemonSegment(s.hosted());
       const disk = await fileEntries(s.file());

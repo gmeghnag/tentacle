@@ -506,3 +506,24 @@ changed between two runs, so they are flaky.
 decisions stay in core; there is no RPC protocol change.
 
 **Executor:** good design notes and honest drift. It reported a green gate that is red.
+
+### Gate, round 2 — W1 (`session-log-store`), unrelated to this task's code
+
+*— deepseek, 2026-11-30* — the orchestrator's gate failed on
+`packages/cli/test/session-log-store.test.ts` ("W1 … mid-turn it is a prefix"),
+deterministically at its `turn 4 after the reset` probe (4/4 runs). Evidence,
+before any code was read: the file's last segment was the pre-reset one
+(`base#41 … call_started#51`) while the daemon's current segment was
+`base#52 … call_started#60`, and `runtime.flushed()` mid-turn did not move it.
+Root cause: a mid-turn `context_reset` starts a NEW daemon segment
+(`hosted-session.ts:4434-4439`, written before the event is emitted) but was not
+a client save point — `saved()` (`local-runtime.ts:774-798`) flushed only on
+`tool_result`, so the laptop's file stayed on the superseded segment until the
+next round's save. A crash in that window left the file on the old segment.
+
+Fix: `local-runtime.ts:789-797` — `context_reset` flushes like a compaction's
+(the store's read is what moves its writer onto the new segment). Test: the
+probe now waits on `flushed()` (the read-back in flight) instead of a 30 ms
+sleep. Non-vacuity: with that `if` disabled the test goes red; with it, green
+3/3. Neighbours re-run green: `local-runtime` (81), `local-runtime-persist`,
+`clear-fork-controller`, `context-reset-e2e`, `session-saver`.

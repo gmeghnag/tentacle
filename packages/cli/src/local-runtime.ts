@@ -785,6 +785,15 @@ export function persistingController(
         if (event.type === "tool_result") {
           flush();
         }
+        // A history replaced IN PLACE mid-turn (`context_reset`, the agent's
+        // own context renewal) starts a NEW segment daemon-side, written before
+        // the event is emitted (docs/feat/session-log-laptop-store.md P1/P3).
+        // Save it like a compaction's, now: the next round's save would leave
+        // the laptop's file on the superseded segment until then, and the
+        // store's read is what moves its writer onto the new one.
+        if (event.type === "context_reset") {
+          flush();
+        }
         yield event;
       }
       changed = true;
