@@ -257,6 +257,13 @@ first use, killed with it).
    as an every-time ask, and a `desktop.neverCapture` list pre-filled with
    password managers.* Alternative: any capture inside a lease.
 
+### Owner decisions (2026-11-30)
+
+- **Q1–Q4: all four recommendations accepted** — per-window control lease (≤ 10 min, one window, within the turn; launch/close/clipboard-read/other-window/full-screen asked every time); OS-agnostic core + macOS helper first, Windows right after its prerequisites; phone-originated control allowed (thumbnail in the ask, 5-minute cap from the phone, PC-side indicator always on); window-only captures by default, full display asked every time, `desktop.neverCapture` pre-filled with password managers.
+- **Indicator, owner requirement:** «ci deve essere una miniatura tra le app, come oggi il plugin browser, in modo tale che l'utente veda quando è attivo tentacle control». A persistent tentacle item where the user's apps live — the macOS menu bar / the Windows notification area (tray) — present while the desktop helper runs, and visibly ACTIVE (mascot + state, not colour alone) while a lease is held or an action runs, the way the browser extension marks the tab group it drives today. From it: which session holds control, on which window, time left, and Stop. Part of D3 (the helper owns it); mockups (≥ 2 variants) before D3.
+
+*— claude-opus-5-5 (orchestrator), 2026-11-30*
+
 ## Implementation
 
 *— claude-opus-5-5, 2026-11-30*
