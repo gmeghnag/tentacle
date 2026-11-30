@@ -65,6 +65,9 @@ let view: typeof import("../src/tools-view.ts");
 
 beforeAll(async () => {
   const { mock } = await import("bun:test");
+  // Serially (bare `bun test`) the registry is shared, and a linked module keeps
+  // the export names of the first mock: evict it, so `Keyboard` can exist.
+  delete require.cache[Bun.resolveSync("react-native", import.meta.dir)];
   mock.module("react-native", () => ({
     ActivityIndicator: "ActivityIndicator",
     Keyboard: { addListener: () => ({ remove: () => {} }) },
