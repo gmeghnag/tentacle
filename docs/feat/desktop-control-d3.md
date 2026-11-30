@@ -326,7 +326,55 @@ tools (6–7) → **S3** link + wiring + fake (8–11) → **S4** Swift input/co
 
 ## Execution
 
-*— (executor), date*
+*— deepseek (executor), 2026-11-30* — S1 and S2 done; S3–S6 open.
+
+**S0 (device spike): BLOCKED, unverified.** This process holds no TCC grants
+(`AXIsProcessTrusted=false`, `postEventAccess=false`,
+`listenEventAccess=false`), so `RegisterEventHotKey`, the event tap, the marker
+round-trip and `NSStatusItem` from a non-bundled CLI cannot be checked here.
+Needs the owner (`tentacle desktop setup`); the opt-in
+`TENTACLE_DESKTOP_HELPER` contract test is the gate's skip for it.
+
+**S1 (core) — done.** `ToolContext.turnId?`; `DesktopWindow.terminal?` + rule
+5b; `core/src/desktop-keys.ts` (`decideDesktopKeys`, `spellChord`); the 10-name
+`TOOL_GROUPS.desktop`; `Agent.runMessages` mints `turnId` and reports it through
+`onTurnFinished` in a `finally`. Tests: `core/test/desktop-keys.test.ts` (new),
+lease rule 5b, `agent/test/turn-id.test.ts` (new), the group table.
+
+**S2 (wire + store + tools) — done.** Helper protocol **2**; ops
+`arm|disarm|input|focus|launch|close|clipboard_read|clipboard_write`; event lines
+`{"event":"stopped"|"extend","token":…}` with `parseDesktopEvent` disjoint from
+replies; `probe.controls` + `controlsReady` (O4); the seven new failure codes
+with their clauses; `TERMINAL_APP_NAMES`/`isTerminalApp`; the seven tools, the
+shot/tree caches and `DesktopLeases`. Tests: `tools/test/desktop-actions.test.ts`
+(new, 24 cases) plus additions to `desktop-wire.test.ts`; 91 pass in the four
+touched files.
+
+**Drift from the plan (and why):**
+- **One `input` op with a `kind` discriminator** (`type|keys|mouse`) instead of
+  three op names: one latch check, one token, one schema union (O2's own list).
+- **The helper holds a SET of armed tokens, not one.** A hard op inside a live
+  lease must not disarm the lease's token; `busy` therefore means *another
+  session's* arm, as O2's failure-mode row says.
+- **D1's `lease` seam is gone**, replaced by `leases?: DesktopLeases`. The old
+  seam returned `{lease, turnId}` and the toolset compared the lease's own
+  `turnId` with itself — a vacuous check. O1 needs `ctx.turnId`; the two D1
+  lease tests now seed a real store and pass `ctx.turnId` (a stronger pin).
+- **`desktopAskRequest` takes an optional `payload`** (O6: a hard input ask
+  shows the text, capped at 200 chars and netted, or the chords).
+- **The shot cache records the DELIVERED image's dims** (`put.high.width/height`,
+  not the pre-store encode): that is the space `desktop_mouse`'s `at` is read in.
+- **`desktop_mouse` gained `to` (a drag's end) and `delta` (a scroll's amount)** —
+  `at` alone cannot express either. Both in the last screenshot's pixels.
+- **`tools()` returns 3 or 10** (`options.actions`, set from `controlsReady` by
+  S3's wiring), so O4 is one flag, not a filter at the call site.
+
+**Mutations run (each red, then reverted):** never open a lease → "one OK lends"
+fails; drop the `turnId` guard in `armFor` → "outside a turn" fails (it caught
+this for real); force `grants:false` in `gate` (D1's rule) → the same test fails;
+ignore the `stopped` event → "a stop ends the lease" fails; cache the pre-store
+dims → "maps onto the window" fails; drop lease rule 5b → 2 lease tests fail;
+blank `ToolContext.turnId` → 2 turn-id tests fail.
 
 ## Review
 

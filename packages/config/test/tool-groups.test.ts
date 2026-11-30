@@ -122,27 +122,44 @@ describe("toolToggleNotices", () => {
   });
 });
 
-// The `desktop` group (docs/feat/desktop-control-d1.md D1): three read-only
-// tools, OFF per session unless `tools.enabled` names them — the browser
-// group's shape (`browserDefaultOff`).
-describe("desktop group (D1)", () => {
-  test("the group is the three read-only tools, each expandable on its own", () => {
-    expect(TOOL_GROUPS.desktop).toEqual(["desktop_windows", "desktop_shot", "desktop_tree"]);
-    expect(expandToolName("desktop")).toEqual(["desktop_windows", "desktop_shot", "desktop_tree"]);
+// The `desktop` group (docs/feat/desktop-control-d1.md D1, D3): three read-only
+// tools plus the seven D3 acting ones, OFF per session unless `tools.enabled`
+// names them — the browser group's shape (`browserDefaultOff`).
+const DESKTOP_TOOLS = [
+  "desktop_windows",
+  "desktop_shot",
+  "desktop_tree",
+  "desktop_type",
+  "desktop_keys",
+  "desktop_mouse",
+  "desktop_focus",
+  "desktop_launch",
+  "desktop_close",
+  "desktop_clipboard",
+];
+
+describe("desktop group (D1 + D3)", () => {
+  test("the group is the read-only tools then the acting ones, each expandable on its own", () => {
+    expect(TOOL_GROUPS.desktop).toEqual(DESKTOP_TOOLS);
+    expect(expandToolName("desktop")).toEqual(DESKTOP_TOOLS);
     expect(expandToolName("desktop_shot")).toEqual(["desktop_shot"]);
+    expect(expandToolName("desktop_type")).toEqual(["desktop_type"]);
     expect(groupOfTool("desktop_tree")).toBe("desktop");
+    expect(groupOfTool("desktop_clipboard")).toBe("desktop");
     for (const name of TOOL_GROUPS.desktop ?? []) expect(BUILTIN_TOOL_NAMES).toContain(name);
   });
 
   // Mutation: `desktopDefaultOff` returning [] → the group starts ON → red.
-  test("all three are off by default", () => {
-    expect(desktopDefaultOff({})).toEqual(["desktop_windows", "desktop_shot", "desktop_tree"]);
+  test("all ten are off by default", () => {
+    expect(desktopDefaultOff({})).toEqual(DESKTOP_TOOLS);
   });
 
   // Mutation: ignore the single-tool key → naming one tool un-hides nothing → red.
   test("the group key turns them all on; a single tool un-hides only itself", () => {
     expect(desktopDefaultOff({ desktop: true })).toEqual([]);
-    expect(desktopDefaultOff({ desktop_shot: true })).toEqual(["desktop_windows", "desktop_tree"]);
+    expect(desktopDefaultOff({ desktop_shot: true })).toEqual(
+      DESKTOP_TOOLS.filter((name) => name !== "desktop_shot"),
+    );
   });
 
   // Mutation: `isDefaultOffTool` reading only the browser group → a `serve`
@@ -150,6 +167,7 @@ describe("desktop group (D1)", () => {
   test("a default-off tool is one of either group", () => {
     expect(isDefaultOffTool("desktop_shot")).toBe(true);
     expect(isDefaultOffTool("desktop_windows")).toBe(true);
+    expect(isDefaultOffTool("desktop_type")).toBe(true);
     expect(isDefaultOffTool("browser_shot")).toBe(true);
     expect(isDefaultOffTool("fs_read")).toBe(false);
   });

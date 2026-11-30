@@ -42,7 +42,20 @@ export const TOOL_GROUPS: Readonly<Record<string, readonly string[]>> = {
   // D1): OFF per session unless `tools.enabled.desktop` says otherwise
   // (`desktopDefaultOff`). Only the worker and `serve` register them, and only
   // when the native helper answered `probe` with `ok`.
-  desktop: ["desktop_windows", "desktop_shot", "desktop_tree"],
+  // D3 adds acting on that desktop: each action asks the person itself, and a
+  // lease on ONE window covers the rest of the turn (≤ 10 min).
+  desktop: [
+    "desktop_windows",
+    "desktop_shot",
+    "desktop_tree",
+    "desktop_type",
+    "desktop_keys",
+    "desktop_mouse",
+    "desktop_focus",
+    "desktop_launch",
+    "desktop_close",
+    "desktop_clipboard",
+  ],
 };
 
 /**
