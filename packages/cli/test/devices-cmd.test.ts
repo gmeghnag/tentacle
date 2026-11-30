@@ -642,13 +642,16 @@ describe("RA5: `phonesForProject` — the one fact `/remote-control on` states (
   });
   const adopt = (
     pairs: readonly (readonly [string, "none" | "bound" | "unreadable"])[],
-  ): ReadonlyMap<string, { kind: "none" } | { kind: "bound"; project: { key: string; cwd: string }; at: number } | { kind: "unreadable" }> =>
+  ): ReadonlyMap<
+    string,
+    | { kind: "none" }
+    | { kind: "bound"; project: { key: string; cwd: string }; at: number }
+    | { kind: "unreadable" }
+  > =>
     new Map(
       pairs.map(([id, kind]) => [
         id,
-        kind === "bound"
-          ? { kind, project: project("here"), at: 1 }
-          : { kind },
+        kind === "bound" ? { kind, project: project("here"), at: 1 } : { kind },
       ]),
     );
 

@@ -228,6 +228,55 @@ The gate stopped at `tsc`, so nothing else was checked; five type errors and one
   Non-vacuity re-checked by mutation: with `ctx.echoCommand(raw)` disabled, 4 cases in that
   file go red (reverted).
 
+### Fix round 1 — the review's findings
+
+*— claude-code-2.1.332, 2026-11-30* (the agent version from env; no model id is exported to me)
+
+All three HIGH findings fixed. Red evidence first, per finding:
+
+1. **Mobile parity import.** `transcript-parity.test.ts` now imports the TUI's `harnessKey`
+   (the rename) and, for the APP side, the app's OWN `harnessLevel`
+   (`apps/mobile/src/notice-group.ts:42`) instead of the TUI's — so the level table is
+   genuinely compared, not both sides through one function. `Look.level` widens to
+   `"info" | "warn" | "ring"`; the phone never shows a ring, so a shared fixture that
+   produced one fails instead of being mapped away.
+   Red: `SyntaxError: Export named 'harnessLevel' not found in module
+   packages/tui/src/harness-group.ts` → 10 pass, 0 fail; `bunx tsc -p apps/mobile` clean.
+   Mutation: app `harnessLevel` → `return "info"` ⇒ 2 parity cases red (reverted; before
+   this change that mutation could not fail the parity test — both sides called the TUI's
+   function).
+2. **Lint (8 errors).** `biome check --write` for organizeImports (`cli/src/main.ts`,
+   `commands/context.ts`, `target-view.test.ts`) and format (`state.ts`,
+   `devices-cmd.test.ts`, `remote-control-view.test.ts`, `glyphs.test.tsx`); hand-fix:
+   `echoCommand` added to `handleCommand`'s deps (`App.tsx:2065`, after `cwd` — it is a
+   `useCallback([flushNow])`, so the identity is already stable).
+   Red: 8 errors in 8 files → 0 in the 12 changed TS/JSON files.
+3. **The 11 failing tests, all consequences of the echo (OD3)** — the frames are updated
+   to the new truth, not loosened:
+   - `app.test.tsx` `/settings`: the `› /settings sync` echo sits between the pending line
+     and the outcome, and is not a harness line, so it CLOSES the block: `  Session
+     settings synced.` → `◇ Session settings synced.` (same for `  Already syncing…`).
+   - `app.test.tsx` item 3 (×2): one `◇` → two — the outcome's, and the `/settings`
+     block's below it; `SHOWN MEANWHILE` now opens that second glyph
+     (`◇ SHOWN MEANWHILE`) instead of hanging under the outcome's.
+   - `/mcp panel mid-turn`: `HEADTAIL` → the echo lands between the deltas, so the text
+     continues in a new entry: `HEAD`, `› /mcp`, `TAIL` (asserted by index, not adjacency).
+   - `app-frames.test.tsx` S0 ×3 (empty sessions / mcp / skills panels): `bun test -u`,
+     and the diff is exactly the three previously blank rows → `› /sessions`,
+     `› /mcp`, `› /skills`.
+   - Generated artifacts: `bun run skills:gen` (the `/remote-control` line in
+     `packages/config/builtin-skills/tentacle/SKILL.md`) and `bun run mockup-kit` (the
+     `ring: "○"` glyph in `tools/mockup-kit/generated/kit-data.json`). Both were red
+     before (`SKILL.md is stale`, `kit-data.json:86 committed ≠ source`).
+   Mutation: `ctx.echoCommand(raw)` disabled ⇒ 4 red in `app.test.tsx` (the four updated
+   assertions) + 3 red in `app-frames.test.tsx` (reverted).
+   Note: the `/mcp` case would not go red under that mutation — its subject is the turn
+   reaching its end, not the echo, so it asserts order, not the echo's presence.
+
+Memory note for the next round: this file was 11 fails / 8 lint errors and NOBODY ran
+`tsc`/`bun test` past `tsc` in the first fix round; run the narrow files of every frame
+the echo touches before handing over.
+
 ## Review
 
 *— pending (cross-module: standard Review; a fresh-context pass is recommended because the dispatch change touches every command)*

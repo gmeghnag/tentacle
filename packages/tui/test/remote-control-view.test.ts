@@ -4,7 +4,12 @@
  * decisions, OD1/OD6). No React, no terminal: the strings ARE the contract.
  */
 import { describe, expect, test } from "bun:test";
-import { NO_PHONE_YET, remoteLine, remoteSide, remoteStepText } from "../src/remote-control-view.ts";
+import {
+  NO_PHONE_YET,
+  remoteLine,
+  remoteSide,
+  remoteStepText,
+} from "../src/remote-control-view.ts";
 
 describe("RA5 `remoteSide`: what a settled spec changed", () => {
   test("the daemon is `on`; a local hop carrying `remoteOff` is `off`", () => {
@@ -64,9 +69,7 @@ describe("RA5 `remoteLine`: the owner's four lines, without the glyph", () => {
 describe("RA5 `remoteStepText`: the refusals name THIS command", () => {
   test("the four turn-boundary lines, in remote-control's words", () => {
     // Mutation: passing the `/move` wording through → "a move is already running".
-    expect(remoteStepText("not available here")).toBe(
-      "remote control isn't available here",
-    );
+    expect(remoteStepText("not available here")).toBe("remote control isn't available here");
     expect(remoteStepText("a move is already running")).toBe(
       "a remote control change is already running",
     );

@@ -592,9 +592,10 @@ describe("App", () => {
     stdin.write("\r");
     await delay(60);
     expect(synced).toBe(1);
-    // The outcome joins the block above it (two harness lines group: no blank
-    // row, no second glyph — docs/feat/harness-notices.md S2.5).
-    expect(stripAnsi(lastFrame() ?? "")).toContain("  Session settings synced.");
+    // The `› /settings sync` echo sits between the two harness lines, so it is
+    // not one block any more: the outcome opens its own glyph (RA5 OD3, the echo
+    // is a `command` row, docs/feat/harness-notices.md S2.5).
+    expect(stripAnsi(lastFrame() ?? "")).toContain("◇ Session settings synced.");
     unmount();
   });
 
@@ -629,7 +630,9 @@ describe("App", () => {
     stdin.write("\r");
     await delay(60);
     expect(synced).toBe(1);
-    expect(stripAnsi(lastFrame() ?? "")).toContain("  Already syncing this terminal's settings…");
+    // The second `› /settings sync` echo closes the `Syncing…` block, so the
+    // refusal re-opens a glyph (RA5 OD3).
+    expect(stripAnsi(lastFrame() ?? "")).toContain("◇ Already syncing this terminal's settings…");
     finish([{ text: "Session settings synced." }]);
     await delay(60);
     // Replaced IN ITS OWN ENTRY (round 3), so this item still opens the block.
@@ -723,12 +726,14 @@ describe("App", () => {
       await delay(60);
       const frame = stripAnsi(lastFrame() ?? "");
       expect(frame).not.toContain("Syncing this terminal's settings…");
-      // ONE glyph for the run: the outcome opens the block and `SHOWN MEANWHILE`
-      // hangs under it — two consecutive harness lines group
-      // (docs/feat/harness-notices.md S2.5). The ready line is the model's `●`.
-      expect(frame.match(/◇/g)).toHaveLength(1);
+      // TWO glyphs: the outcome's, and the `/settings` block's below it — the
+      // `› /settings` echo between them is not a harness line, so it closes the
+      // block (RA5 OD3, docs/feat/harness-notices.md S2.5). Without the echo the
+      // two blocks grouped under one `◇`. `SHOWN MEANWHILE` opens the second
+      // block's glyph and sits after the outcome.
+      expect(frame.match(/◇/g)).toHaveLength(2);
       expect(frame.indexOf(`◇ ${outcome}`)).toBeGreaterThan(-1);
-      expect(frame.indexOf("  SHOWN MEANWHILE")).toBeGreaterThan(frame.indexOf(`◇ ${outcome}`));
+      expect(frame.indexOf("◇ SHOWN MEANWHILE")).toBeGreaterThan(frame.indexOf(`◇ ${outcome}`));
       unmount();
     });
   }
@@ -1926,7 +1931,11 @@ describe("/mcp panel (docs/feat/mcp-tools-panel.md)", () => {
     await delay(500);
     frame = lastFrame() ?? "";
     expect(frame).not.toContain("MCP servers");
-    expect(frame).toContain("HEADTAIL"); // the turn ran to the end
+    // The turn ran to the end. The `/mcp` echo (RA5 OD3) lands between the two
+    // deltas, so the streamed text continues in a new entry below it: `HEAD`
+    // then `› /mcp` then `TAIL`, not `HEADTAIL`.
+    expect(frame).toContain("HEAD");
+    expect(frame.indexOf("TAIL")).toBeGreaterThan(frame.indexOf("› /mcp"));
     unmount();
   });
 

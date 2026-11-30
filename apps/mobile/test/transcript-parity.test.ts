@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { DomainErrorCode } from "@tentacle/protocol";
 import { RpcError } from "@tentacle/transport";
 import {
-  harnessLevel,
+  harnessKey,
   isHarness,
   joinsPrevious,
   showsGlyph,
@@ -27,7 +27,7 @@ import {
   initialState as tuiInitial,
 } from "../../../packages/tui/src/state.ts";
 import { COMPACT_FAILED_PREFIX, compactOutcome } from "../src/compact-slot.ts";
-import { noticeLooks } from "../src/notice-group.ts";
+import { harnessLevel, noticeLooks } from "../src/notice-group.ts";
 import { type State, apply, imageRowText, initialState } from "../src/transcript.ts";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "transcript");
@@ -259,7 +259,8 @@ describe("harness looks: the phone groups exactly as the TUI does (S1)", () => {
    */
   interface Look {
     readonly text: string;
-    readonly level: "info" | "warn";
+    /** The TUI's key has a third value, `ring`, which the phone never shows. */
+    readonly level: "info" | "warn" | "ring";
     readonly glyph: boolean;
     readonly joined: boolean;
   }
@@ -290,7 +291,7 @@ describe("harness looks: the phone groups exactly as the TUI does (S1)", () => {
       if (isHarness(item)) {
         out.push({
           text: item.text,
-          level: harnessLevel(item),
+          level: harnessKey(item),
           glyph: showsGlyph(prev, item),
           joined: joinsPrevious(prev, item),
         });

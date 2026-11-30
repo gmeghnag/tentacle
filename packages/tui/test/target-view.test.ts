@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import stringWidth from "string-width";
+import { setGlyphHost } from "../src/glyphs.ts";
 import {
   badgePrefix,
   minBadgeCells,
@@ -7,7 +8,6 @@ import {
   targetParts,
   targetText,
 } from "../src/target-view.ts";
-import { setGlyphHost } from "../src/glyphs.ts";
 
 describe("final pass (6): the `<engine>:<name>` format — no space, the prefix and the name apart", () => {
   test("prefixes: `kubernetes:` whole, `k8s:` short; docker/podman are short already", () => {

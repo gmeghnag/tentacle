@@ -124,9 +124,7 @@ describe("one source for each glyph", () => {
   test("no `❯`, `⏵` or `⇄` literal outside glyphs.ts", () => {
     const offenders = sources().filter((path) => {
       const code = withoutComments(readFileSync(path, "utf8"));
-      return (
-        code.includes("\u276f") || code.includes("\u23f5") || code.includes("\u21c4")
-      );
+      return code.includes("\u276f") || code.includes("\u23f5") || code.includes("\u21c4");
     });
     expect(offenders).toEqual([]);
   });

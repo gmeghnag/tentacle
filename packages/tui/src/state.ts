@@ -195,7 +195,13 @@ export interface HeaderItem {
   readonly palette: PaletteName;
 }
 
-export type DisplayItem = UserItem | AssistantItem | ToolItem | NoticeItem | HeaderItem | CommandItem;
+export type DisplayItem =
+  | UserItem
+  | AssistantItem
+  | ToolItem
+  | NoticeItem
+  | HeaderItem
+  | CommandItem;
 
 /**
  * A slash command the person typed, echoed into the transcript as `› /cmd`

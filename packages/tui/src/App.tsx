@@ -2062,6 +2062,7 @@ export function App({
       clipboard,
       contextTokens,
       cwd,
+      echoCommand,
       exit,
       flushNow,
       mcpStatus,

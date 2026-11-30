@@ -269,7 +269,7 @@ describe("S0 frame set", () => {
       m · /tmp/work
       /help for commands
 
-
+      › /sessions
 
 
 
@@ -300,7 +300,7 @@ describe("S0 frame set", () => {
       m · /tmp/work
       /help for commands
 
-
+      › /mcp
 
 
 
@@ -331,7 +331,7 @@ describe("S0 frame set", () => {
       m · /tmp/work
       /help for commands
 
-
+      › /skills
 
 
 
