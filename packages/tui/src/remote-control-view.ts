@@ -24,7 +24,7 @@ export function remoteSide(spec: HopSpec): "on" | "off" | null {
   if (spec.target === "daemon") {
     return "on";
   }
-  return spec.remoteOff === true ? "off" : null;
+  return spec.target === "local" && spec.remoteOff === true ? "off" : null;
 }
 
 /**

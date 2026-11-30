@@ -85,7 +85,7 @@ export { helperPathCandidates } from "./voice-spawn.ts";
 export type { ThemeSetting } from "./theme.ts";
 /** A chart's plot glyphs (`tui.chartGlyphs`, docs/feat/model-charts.md D5). */
 export type { ChartGlyphs } from "./chart-lines.ts";
-export type { TargetBadge } from "./target-view.ts";
+export type { TargetBadge, WorkloadBadge } from "./target-view.ts";
 export type { ContextOpen } from "./status-view.ts";
 export type { SessionChoice, SessionPick } from "./session-picker.ts";
 export { pickSession, type PickSessionOptions } from "./session-picker-run.tsx";

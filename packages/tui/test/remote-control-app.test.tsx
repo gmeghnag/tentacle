@@ -309,12 +309,17 @@ describe("RA5 the App: `› /cmd` for EVERY command", () => {
     // Mutation: echo only built-ins → the unknown row loses its `›`.
     const r = rig({ hold: true });
     await delay(40);
-    await type(r.app.stdin, "/help", 40);
-    const help = rows(r.app.lastFrame());
-    const helpEcho = help.findIndex((row) => row.includes("› /help"));
-    expect(helpEcho).toBeGreaterThanOrEqual(0);
-    // `/help`'s own list follows the echo, below it.
-    expect(help.findIndex((row) => row.includes("/sessions"))).toBeGreaterThan(helpEcho);
+    // A built-in whose outcome is SHORT: `/help`'s own list is taller than the
+    // 24-row frame, so the viewport scrolls its echo off the top (only the tail
+    // is on screen) and it cannot be asserted here.
+    await type(r.app.stdin, "/artifacts", 40);
+    const builtin = rows(r.app.lastFrame());
+    const builtinEcho = builtin.findIndex((row) => row.includes("› /artifacts"));
+    expect(builtinEcho).toBeGreaterThanOrEqual(0);
+    // The built-in's own outcome follows the echo, below it.
+    expect(builtin.findIndex((row) => row.includes("Artifacts aren't available"))).toBeGreaterThan(
+      builtinEcho,
+    );
 
     await type(r.app.stdin, "/nope", 40);
     let lines = rows(r.app.lastFrame());

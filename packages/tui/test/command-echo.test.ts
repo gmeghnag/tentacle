@@ -56,7 +56,9 @@ describe("appendCommandEcho: one `command` row, and nothing for an empty line", 
     // Mutation: `case "command"` missing → the row is a tool row (or a crash).
     const item = appendCommandEcho(initialState, "/help").items[0];
     if (item === undefined) throw new Error("no echo item");
-    expect(itemLines(item, { width: 80 }).map((l) => stripAnsi(l).trimEnd())).toEqual(["› /help"]);
+    expect(
+      itemLines(item, { width: 80, expandAll: false }).map((l) => stripAnsi(l).trimEnd()),
+    ).toEqual(["› /help"]);
   });
 });
 
@@ -99,7 +101,7 @@ describe("the echo is never conversation", () => {
 });
 
 describe("the ring mark (OD5)", () => {
-  test("`pushNoticeItem(…, \"ring\")` appends the text LITERALLY, marked `ring`", () => {
+  test('`pushNoticeItem(…, "ring")` appends the text LITERALLY, marked `ring`', () => {
     // Mutation: route the ring through `harnessNoticeOf` → the text is not a
     // `_…_` harness notice, so it becomes an assistant notice instead.
     const s = pushNoticeItem(initialState, "remote control on · live on your phone", "ring");
@@ -112,7 +114,9 @@ describe("the ring mark (OD5)", () => {
     let state = pushNoticeItem(initialState, "_a harness line_");
     state = pushNoticeItem(state, "remote control on", "ring");
     state = pushNoticeItem(state, "_another harness line_");
-    const rows = state.items.flatMap((item) => itemLines(item, { width: 80 })).map((l) => stripAnsi(l).trimEnd());
+    const rows = state.items
+      .flatMap((item) => itemLines(item, { width: 80, expandAll: false }))
+      .map((l) => stripAnsi(l).trimEnd());
     expect(rows[0]?.startsWith("◇ ")).toBe(true);
     expect(rows[1]?.startsWith("○ ")).toBe(true);
     expect(rows[2]?.startsWith("◇ ")).toBe(true);

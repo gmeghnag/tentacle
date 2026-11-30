@@ -202,6 +202,32 @@ All tests are red on today's code, on the property's assertion (not on an import
 
 *— pending*
 
+### Fix round 1 (the post-exec gate)
+
+The gate stopped at `tsc`, so nothing else was checked; five type errors and one red
+`remote-control-app.test.tsx` case remained.
+
+- `render-lines.ts` — `hangRows` still took `"info" | "warn"` while its one caller passes
+  `harnessKey`, which RA5 widened to include `"ring"`: the parameter is now the same union
+  (the value was already being passed; behaviour is unchanged, the ring glyph rides through
+  `headGlyph`, which already knew it).
+- `remote-control-view.ts` — `remoteSide` read `spec.remoteOff` off the whole `HopSpec`
+  union; `remoteOff` exists only on the `local` arm, so the check now narrows to
+  `spec.target === "local"` first.
+- Badge typing (no behaviour change): `engineTarget` and `EngineRuntime.target` can only
+  ever be a WORKLOAD badge, so they now say `WorkloadBadge` (exported from `@tentacle/tui`
+  beside `TargetBadge`). Fixes the four pre-existing `engine-target.test.ts` /
+  `engine-runtime.test.ts` accesses (`.engine`, `.container`, `.name`) without casting in
+  the tests.
+- `command-echo.test.ts` — the two `itemLines` calls passed `{ width: 80 }`; `RenderOptions`
+  requires `expandAll`.
+- `remote-control-app.test.tsx` case e — asserted `› /help` inside the frame. Measured: the
+  frame is 23 rows and `/help`'s own list is taller, so the viewport scrolls the echo off
+  the top (only the tail is on screen) — the assertion could never hold. The built-in case
+  is now `/artifacts`, whose one-line outcome follows the echo (`› /artifacts` at row 4).
+  Non-vacuity re-checked by mutation: with `ctx.echoCommand(raw)` disabled, 4 cases in that
+  file go red (reverted).
+
 ## Review
 
 *— pending (cross-module: standard Review; a fresh-context pass is recommended because the dispatch change touches every command)*

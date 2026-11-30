@@ -1697,7 +1697,7 @@ function offPhaseRows(rows: readonly string[]): readonly string[] {
 const hangCache = new WeakMap<readonly string[], readonly string[]>();
 
 /** The same rows with the head glyph cell concealed (two spaces, same width). */
-function hangRows(rows: readonly string[], level: "info" | "warn"): readonly string[] {
+function hangRows(rows: readonly string[], mark: "info" | "warn" | "ring"): readonly string[] {
   const hit = hangCache.get(rows);
   if (hit) {
     return hit;
@@ -1706,7 +1706,7 @@ function hangRows(rows: readonly string[], level: "info" | "warn"): readonly str
   // The glyph is single-width and so is the cell it sits in (AGENTS §6: `◇` and
   // `▲` measure 1), so this cannot re-flow a row: only the first cell's bytes
   // change, and the swap is made after the wrap.
-  const swapped = [first.replace(`${headGlyph(level)} `, "  "), ...rest];
+  const swapped = [first.replace(`${headGlyph(mark)} `, "  "), ...rest];
   inheritLinks(rows, swapped);
   hangCache.set(rows, swapped);
   return swapped;
@@ -1834,8 +1834,7 @@ export function layoutTranscript(
   let prev: DisplayItem | undefined;
   for (const item of items) {
     const own = itemRows(item, opts);
-    const rows =
-      showsGlyph(prev, item) || !isHarness(item) ? own : hangRows(own, harnessKey(item));
+    const rows = showsGlyph(prev, item) || !isHarness(item) ? own : hangRows(own, harnessKey(item));
     if (rows.length === 0) {
       continue;
     }
