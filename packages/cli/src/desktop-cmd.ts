@@ -22,6 +22,7 @@ import {
   offerVerdict,
   parseDesktopReply,
 } from "@tentacle/tools";
+import type { Subprocess } from "bun";
 import { DESKTOP_HELPER_BINARY, desktopHelperCandidates } from "./desktop-link.ts";
 
 /** The usage line, so `main`, `flags.ts` and the tests agree on one string. */
@@ -184,15 +185,15 @@ export async function desktopCommand(
  * how the helper is asked to leave, the same rule the daemon uses.
  */
 export async function probeWithHelper(path: string, timeoutMs = 2000): Promise<ProbeReport> {
-  let proc: ReturnType<typeof Bun.spawn>;
+  let proc: Subprocess<"pipe", "pipe", "pipe">;
   try {
     proc = Bun.spawn([path], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   } catch (error) {
     return { kind: "error", code: "internal", message: `cannot start the helper: ${error}` };
   }
   try {
+    // `stdin: "pipe"` always yields a sink (the type says so); no null branch is needed.
     const stdin = proc.stdin;
-    if (stdin === null) return { kind: "error", code: "internal", message: "no stdin" };
     stdin.write(encodeDesktopRequest({ id: 1, op: "probe", protocol: DESKTOP_HELPER_PROTOCOL }));
     stdin.flush();
     const line = await firstLine(proc.stdout, timeoutMs);
