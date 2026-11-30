@@ -429,4 +429,33 @@ Lint: `bunx biome check` clean on all 26 changed files.
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-opus-5-5, 2026-11-30* (fresh context; a different model family from
+the executor, the same vendor as the planner)
+
+**Verdict: APPROVE.** No HIGH/MEDIUM findings.
+
+- **Gate (partial, as briefed):** touched tests (9 files) 187 pass / 0 fail;
+  `bun run lint` clean (2907 files); `bun run typecheck` clean, all four `tsc`
+  projects. The full `bun run test` was not run here; the orchestrator's merge
+  gate runs it.
+- **Mutations (each reverted; `git status` clean afterwards):** drop
+  `platform === "win32"` → win-keys 3 fail; `process.platform` in the
+  KeySnapshot literal → the reply-field App case fails; `process.platform` in the
+  LineSnapshot literal → the main-input App case fails; `glyphs()` hard-wired to
+  Unicode → glyphs 3 fail. Every new test is non-vacuous.
+- **Attacks tried:** (1) another `resolveLineInput` caller missing `platform`:
+  there are only two (`line-layer.ts:86`, `permission-reply.ts:202`), and a
+  required field means `tsc` would catch a missed one. Holds. (2) A `❯`/`⏵`
+  literal left in source: the remaining hits are comments only
+  (`input-view.ts:33,195`, `StatusBar.tsx:204`, `theme.ts:438`,
+  `status-line.ts:361`, `SessionPicker.tsx:3,30`), and nothing outside
+  `packages/tui` uses them. Holds. (3) A layout width that depends on the glyph:
+  every pair is the same width (`INPUT_PREFIX_WIDTH = 2`, `width - 2` in
+  sessions). Holds. (4) Other `key.backspace` consumers: only
+  `mouse-stream.ts:94`, a guard that does not delete. Holds. (5) §7: no
+  protocol, persistence, broker or terminal-write path is touched. Holds.
+- **Unverified (by design):** the bytes from physical keys on Windows. Post-merge
+  steps 1–4 test them.
+- **Executor:** stayed within the plan; reported its drift honestly
+  (`endsWith`, mount settle, partial typecheck), and the full typecheck now
+  confirms it.
