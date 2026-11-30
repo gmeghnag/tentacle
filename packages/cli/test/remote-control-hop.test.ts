@@ -304,6 +304,8 @@ const record = () => ({
 async function setup(
   opts: {
     readonly records?: () => Promise<unknown[]>;
+    /** RA4: the auto-start seam (production `serve-start.ts`'s `ensureDaemon`). */
+    readonly ensure?: unknown;
     /**
      * Wraps the real daemon dial (a fault between us and the daemon): given the
      * real one, answer the dial this hop's target runtime uses.
@@ -382,6 +384,9 @@ async function setup(
       throw new Error("no engine in this rig");
     },
     daemonRecords: (opts.records ?? (async () => [record()])) as never,
+    // RA4: only a rig that asks for it can start a daemon; the refusal above
+    // stays the default (no seam) for every other row here.
+    ...(opts.ensure !== undefined ? { ensureDaemon: opts.ensure as never } : {}),
     dialDaemon: (() => dialToDaemon) as never,
   });
 
@@ -518,6 +523,28 @@ describe("T4(a) local → daemon refusals: nothing is touched", () => {
       `not moved: ${DAEMON_TOKEN_REFUSAL}`,
     );
     expect(await sidecarOf(uid)).toMatchObject({ ok: false });
+    await rig.facade.dispose();
+  });
+
+  test("RA4: no daemon → one is STARTED and the hop moves onto it", async () => {
+    // Mutation: the `none` arm keeping RA1's refusal (`not moved: no tentacle
+    // daemon runs…`) → the hop never moves, and the record's sidecar is never
+    // claimed by the target.
+    const rig = await setup({
+      records: async () => [],
+      ensure: async () => ({
+        kind: "started",
+        pick: { kind: "found", record: record(), url: `ws://127.0.0.1:${record().port}` },
+        pid: record().pid,
+        logPath: join(dir, "config", "daemon", "project", "daemon.log"),
+      }),
+    });
+    const { uid } = await landed(rig);
+    const outcome = await rig.facade.hop(DAEMON, uid);
+    if (outcome.kind !== "moved") throw new Error(`not moved: ${outcome.notice}`);
+    // The daemon the seam answered is the one the session now lives on.
+    expect(rig.target.host.list({}).sessions.map((s) => s.sessionId)).toContain(uid);
+    expect(await rig.store.ownerOf(uid)).toBe("daemon");
     await rig.facade.dispose();
   });
 });

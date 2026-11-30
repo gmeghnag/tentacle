@@ -54,6 +54,7 @@ import {
   startWorkerRuntime,
 } from "./local-runtime.ts";
 import { DAEMON_TOKEN_REFUSAL, type DaemonPick, pickDaemon } from "./serve-pick.ts";
+import type { EnsureDaemonResult } from "./serve-start.ts";
 import { type HopBuild, type HopBuilt, errorText } from "./session-hop.ts";
 import { untrustedText } from "./untrusted-text.ts";
 import { mountGate, planWorkspace } from "./workspace-mount.ts";
@@ -140,6 +141,17 @@ export interface HopTargetDeps {
    * with after a drop (`channelFactory`). A test seam.
    */
   readonly dialDaemon?: (url: string) => () => Promise<DuplexChannel>;
+  /**
+   * RA4: the project's daemon, started when none runs (owner Q2: detached, and it
+   * keeps running after the TUI quits). Production is `serve-start.ts`'s
+   * `ensureDaemon` (wired in `main.ts`). ABSENT = no auto-start is possible, and a
+   * missing daemon stays D11's one refusal naming the command — the shape every
+   * rig that injects only records builds, so no test can spawn a real daemon by
+   * accident.
+   */
+  readonly ensureDaemon?: (input: {
+    readonly config: TentacleConfig;
+  }) => Promise<EnsureDaemonResult>;
 }
 
 /** What a build NAMES about the place it dials, so the host is built WHERE it was shown (OD1). */
@@ -298,12 +310,32 @@ async function daemonTarget(deps: HopTargetDeps, _sessionId: string): Promise<Ho
     };
   }
   if (pick.kind === "none") {
-    // D11: RA4 replaces this with the auto-start; here a missing daemon is one
-    // honest refusal that names the command.
-    return {
-      kind: "failed",
-      notice: "not moved: no tentacle daemon runs for this folder — start one: tentacle daemon",
-    };
+    const ensure = deps.ensureDaemon;
+    if (ensure === undefined) {
+      // D11: no seam to start one, so a missing daemon is one honest refusal
+      // that names the command (RA4's whole point is the arm below).
+      return {
+        kind: "failed",
+        notice: "not moved: no tentacle daemon runs for this folder — start one: tentacle daemon",
+      };
+    }
+    // OD1: no second question — a typed `/remote-control` IS the consent, and a
+    // model-proposed hop already asked on the broker with this same fact in its
+    // detail (design 3).
+    deps.status("moving to the daemon — starting it");
+    // TOTAL by contract: every failure is one `failed` notice, never a throw.
+    const started = await ensure({ config });
+    if (started.kind === "failed") {
+      return { kind: "failed", notice: started.notice };
+    }
+    if (started.kind === "started") {
+      // One line (owner Q2). The pid is the RECORD's — the daemon that actually
+      // serves, which after a race (FM 3) need not be the child we spawned.
+      deps.notify(
+        `started the daemon (pid ${started.pid}, port ${started.pick.record.port} · log ${untrustedText(started.logPath)}) — it keeps running after you quit`,
+      );
+    }
+    pick = started.pick;
   }
   if (pick.kind === "refused") {
     return { kind: "failed", notice: `not moved: ${pick.text}` };

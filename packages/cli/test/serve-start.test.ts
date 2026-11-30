@@ -1,0 +1,358 @@
+/**
+ * RA4 docs/feat/remote-access-ra4.md — `ensureDaemon`: a hop that finds no
+ * `tentacle daemon` for this folder starts one (detached, on the daemon-only
+ * state dir's log), waits for its RECORD (the readiness signal: it is written
+ * after the server listens, `serve.ts:1278-1290`), and hands the hop a
+ * `DaemonPick` to dial — or one honest refusal. Nothing here is real except in
+ * (g), which spawns a stand-in through the real `spawnDaemonProcess`.
+ *
+ * Every test names the mutation that must turn it red (AGENTS §9).
+ */
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { DAEMONS_DIR, type DaemonRecord } from "@tentacle/daemon";
+import type { TentacleConfig } from "../src/config.ts";
+import { DAEMON_TLS_REFUSAL } from "../src/serve-pick.ts";
+import {
+  AUTO_START_TIMEOUT_MS,
+  type DaemonChild,
+  type EnsureDaemonDeps,
+  type SpawnDaemonInput,
+  ensureDaemon,
+  spawnDaemonProcess,
+} from "../src/serve-start.ts";
+
+let root: string;
+let config: TentacleConfig;
+const cwd = "/work/project";
+
+function configOf(over: Partial<TentacleConfig> = {}): TentacleConfig {
+  return {
+    cwd,
+    configDir: join(root, "config"),
+    model: "qwen3",
+    ...over,
+  } as unknown as TentacleConfig;
+}
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "serve-start-"));
+  config = configOf();
+});
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+const RECORD: DaemonRecord = {
+  pid: 7777,
+  host: "127.0.0.1",
+  port: 4100,
+  tls: false,
+  cwd,
+  startedAt: 1_000,
+};
+
+/** A fake clock + `sleep`: the wait loop's product sleep is never taken here. */
+function clock(): { deps: Pick<EnsureDaemonDeps, "now" | "sleep">; sleeps: () => number } {
+  let t = 0;
+  let sleeps = 0;
+  return {
+    deps: {
+      now: () => t,
+      sleep: async (ms: number) => {
+        sleeps += 1;
+        t += ms;
+      },
+    },
+    sleeps: () => sleeps,
+  };
+}
+
+function childOf(pid: number, over: Partial<DaemonChild> = {}): DaemonChild {
+  return { pid, exited: () => false, kill: () => {}, ...over };
+}
+
+/** The spawn seam: records what it was asked, returns `child`. */
+function spawner(child: DaemonChild): {
+  spawn: (input: SpawnDaemonInput) => DaemonChild;
+  seen: SpawnDaemonInput[];
+  kills: () => number;
+} {
+  const seen: SpawnDaemonInput[] = [];
+  let killed = 0;
+  const counting: DaemonChild = {
+    ...child,
+    kill: () => {
+      killed += 1;
+      child.kill();
+    },
+  };
+  return {
+    spawn: (input) => {
+      seen.push(input);
+      return counting;
+    },
+    seen,
+    kills: () => killed,
+  };
+}
+
+/** A records seam answering `answers` in order, then repeating the last one. */
+function recordsOf(
+  ...answers: (readonly DaemonRecord[])[]
+): () => Promise<readonly DaemonRecord[]> {
+  let i = 0;
+  return async () => {
+    const answer = answers[Math.min(i, answers.length - 1)] ?? [];
+    i += 1;
+    return answer;
+  };
+}
+
+describe("RA4 auto-start finds or starts the project's daemon", () => {
+  test("(a) no record twice, then one → started; the argv, the env, and no secret in argv", async () => {
+    // Mutation: drop `--port 0` (or pass the token through argv) → the assertions.
+    const c = clock();
+    const s = spawner(childOf(4242));
+    config = configOf({ profile: "work" });
+    const result = await ensureDaemon(
+      { config },
+      {
+        ...c.deps,
+        records: recordsOf([], [], [RECORD]),
+        spawn: s.spawn,
+        command: () => ["/opt/tentacle/bin/tentacle"],
+        env: { TENTACLE_API_KEY: "sk-a-secret-value" },
+        alive: () => true,
+      },
+    );
+    expect(result.kind).toBe("started");
+    expect(result.kind === "started" ? result.pid : 0).toBe(RECORD.pid);
+    expect(result.kind === "started" ? result.pick.url : "").toBe("ws://127.0.0.1:4100");
+    // Exactly ONE spawn, with the daemon's own argv: loopback, an ephemeral
+    // port, and the profile/model this laptop runs — never a secret (§7).
+    expect(s.seen.length).toBe(1);
+    const argv = s.seen[0]?.argv ?? [];
+    expect(argv).toEqual([
+      "/opt/tentacle/bin/tentacle",
+      "daemon",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "0",
+      "--profile",
+      "work",
+      "--model",
+      "qwen3",
+    ]);
+    expect(argv.some((arg) => arg.includes("sk-a-secret"))).toBe(false);
+    // The record must land where THIS laptop reads it (the config dir it knows).
+    expect(s.seen[0]?.env.TENTACLE_CONFIG_DIR).toBe(config.configDir);
+    // The log lives in the DAEMON-ONLY state dir (OD5), never the session store.
+    const logPath = s.seen[0]?.logPath ?? "";
+    expect(logPath.startsWith(join(config.configDir, "daemon"))).toBe(true);
+    expect(logPath.endsWith("daemon.log")).toBe(true);
+    expect(c.sleeps()).toBe(2);
+    expect(s.kills()).toBe(0);
+  }, 20_000);
+
+  test("(b) never ready → our own child is stopped, once, with the log's tail", async () => {
+    // Mutation: no kill at the deadline (or a kill counted twice) → this fails.
+    const c = clock();
+    const s = spawner(childOf(4242));
+    // The tail is read from the log OUR spawn was given: written here, so the
+    // test needs no knowledge of the state dir's layout.
+    const spawn = (input: SpawnDaemonInput): DaemonChild => {
+      mkdirSync(dirname(input.logPath), { recursive: true });
+      writeFileSync(input.logPath, "loading config\nbinding 127.0.0.1:0\n");
+      return s.spawn(input);
+    };
+    const result = await ensureDaemon(
+      { config },
+      {
+        ...c.deps,
+        records: recordsOf([]),
+        spawn,
+        command: () => ["/opt/tentacle"],
+        timeoutMs: 1_000,
+        pollMs: 100,
+      },
+    );
+    expect(s.kills()).toBe(1);
+    expect(result.kind).toBe("failed");
+    const notice = result.kind === "failed" ? result.notice : "";
+    expect(notice).toContain("did not become ready in 1 s — stopped it");
+    expect(notice).toContain("log:");
+    // The tail is the reason a person can act on, through `untrustedText`.
+    expect(notice).toContain("binding 127.0.0.1:0");
+  });
+
+  test("(b′) a child that already exited at the deadline is NOT stopped", async () => {
+    // Mutation: kill unconditionally at the deadline → a pid we do not own dies.
+    const c = clock();
+    const s = spawner(childOf(4242, { exited: () => true }));
+    const result = await ensureDaemon(
+      { config },
+      {
+        ...c.deps,
+        records: recordsOf([]),
+        spawn: s.spawn,
+        command: () => ["/opt/tentacle"],
+        // Another live daemon is starting, so we keep waiting to the deadline.
+        lockHolder: () => 9999,
+        alive: () => true,
+        timeoutMs: 200,
+        pollMs: 100,
+      },
+    );
+    expect(s.kills()).toBe(0);
+    expect(result.kind === "failed" ? result.notice : "").toContain("did not start");
+  });
+
+  test("(c) another TUI's daemon won: we wait for ITS record and never kill", async () => {
+    // Mutation: accept only OUR child's pid (FM 3) → this row times out and fails.
+    const c = clock();
+    const s = spawner(childOf(4242, { exited: () => true }));
+    const winner = { ...RECORD, pid: 9999, port: 4101 };
+    const result = await ensureDaemon(
+      { config },
+      {
+        ...c.deps,
+        // Ours is gone from round one; the winner's record arrives on round three.
+        records: recordsOf([], [], [winner]),
+        spawn: s.spawn,
+        command: () => ["/opt/tentacle"],
+        lockHolder: () => 9999,
+        alive: () => true,
+      },
+    );
+    expect(result.kind).toBe("started");
+    expect(result.kind === "started" ? result.pid : 0).toBe(9999);
+    expect(result.kind === "started" ? result.pick.url : "").toBe("ws://127.0.0.1:4101");
+    expect(s.kills()).toBe(0);
+  });
+
+  test("(d) our child exited and nobody holds the lock → failed at once, no sleep", async () => {
+    // Mutation: keep polling a dead child (the 10 s wait a person cannot explain).
+    const c = clock();
+    const s = spawner(childOf(4242, { exited: () => true }));
+    const result = await ensureDaemon(
+      { config },
+      {
+        ...c.deps,
+        records: recordsOf([]),
+        spawn: s.spawn,
+        command: () => ["/opt/tentacle"],
+        lockHolder: () => undefined,
+      },
+    );
+    expect(result.kind).toBe("failed");
+    expect(c.sleeps()).toBe(0);
+    expect(s.kills()).toBe(0);
+  });
+
+  test("(e) TENTACLE_REMOTE_TOKEN set → refused before spawning (OD2)", async () => {
+    // Mutation: strip the token instead of refusing → a daemon weaker than the
+    // environment asks for (OD2), and this row spawns.
+    const c = clock();
+    const s = spawner(childOf(4242));
+    const result = await ensureDaemon(
+      { config },
+      {
+        ...c.deps,
+        records: recordsOf([]),
+        spawn: s.spawn,
+        env: { TENTACLE_REMOTE_TOKEN: "t0ken" },
+      },
+    );
+    expect(result.kind).toBe("failed");
+    expect(result.kind === "failed" ? result.notice : "").toContain("TENTACLE_REMOTE_TOKEN is set");
+    expect(s.seen.length).toBe(0);
+  });
+
+  test("(f) a live daemon this hop must not dial → refused, and ours is not killed", async () => {
+    // Mutation: dial it anyway (or start a second daemon beside it) → a trust
+    // decision the owner did not make (D8).
+    const c = clock();
+    const s = spawner(childOf(4242));
+    const result = await ensureDaemon(
+      { config },
+      {
+        ...c.deps,
+        records: recordsOf([{ ...RECORD, tls: true }]),
+        spawn: s.spawn,
+        command: () => ["/opt/tentacle"],
+        alive: () => true,
+      },
+    );
+    expect(result.kind).toBe("failed");
+    expect(result.kind === "failed" ? result.notice : "").toBe(`not moved: ${DAEMON_TLS_REFUSAL}`);
+    // Ours lost the store lock and exits on its own: stopping it is not our call.
+    expect(s.kills()).toBe(0);
+  });
+
+  test("the timeout constant is the 10 s the notice says", () => {
+    expect(AUTO_START_TIMEOUT_MS).toBe(10_000);
+  });
+});
+
+describe("RA4 the real spawn: detached, the log gets the daemon's stderr, the record is found", () => {
+  test("(g) a `bun -e` stand-in daemon, through `spawnDaemonProcess`", async () => {
+    // Mutation: stdio `inherit`, or a relative log path, or a missing mkdir →
+    // nothing lands in the log and no record is ever found (Ink's screen would
+    // be corrupted, AGENTS §7).
+    const dir = join(root, "config");
+    const script = `
+      const { mkdirSync, writeFileSync } = require("node:fs");
+      const { join } = require("node:path");
+      process.stderr.write("stand-in daemon ready\\n");
+      const dir = ${JSON.stringify(join(dir, DAEMONS_DIR))};
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      writeFileSync(join(dir, process.pid + ".json"), JSON.stringify({
+        v: 1, pid: process.pid, host: "127.0.0.1", port: 4107, tls: false,
+        cwd: ${JSON.stringify(root)}, startedAt: Date.now(),
+      }));
+      // Self-destruct, so a leaked stand-in cannot outlive the suite.
+      setTimeout(() => process.exit(0), 20_000);
+      setInterval(() => {}, 1_000);
+    `;
+    const real = configOf({ cwd: root, configDir: dir, model: "", profile: undefined });
+    const result = await ensureDaemon(
+      { config: real },
+      {
+        command: () => [process.execPath, "-e", script],
+        timeoutMs: 8_000,
+        pollMs: 50,
+      },
+    );
+    const pid = result.kind === "started" ? result.pid : 0;
+    try {
+      expect(result.kind).toBe("started");
+      expect(pid).toBeGreaterThan(0);
+      const logPath = result.kind === "started" ? result.logPath : "";
+      expect(existsSync(logPath)).toBe(true);
+      expect(readFileSync(logPath, "utf8")).toContain("stand-in daemon ready");
+    } finally {
+      if (pid > 0) {
+        process.kill(pid, "SIGKILL");
+      }
+    }
+  }, 20_000);
+
+  test("a log that cannot be opened is one honest refusal, and nothing spawns", () => {
+    // Mutation: spawn with `stdio: inherit` when the fd fails → the daemon's
+    // stderr lands on Ink's screen (AGENTS §7).
+    // A FILE where the log's directory should be: `mkdirSync` cannot win.
+    writeFileSync(join(root, "not-a-dir"), "x");
+    expect(() =>
+      spawnDaemonProcess({
+        argv: ["/opt/tentacle", "daemon"],
+        cwd,
+        env: {},
+        logPath: join(root, "not-a-dir", "daemon.log"),
+      }),
+    ).toThrow(/cannot open .*daemon\.log/);
+  });
+});

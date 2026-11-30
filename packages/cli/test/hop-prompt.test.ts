@@ -52,6 +52,16 @@ describe("H5/M6: the `session_hop` prompt's detail is the laptop's own text", ()
     expect(text).toContain("the default image");
   });
 
+  test("RA4: a daemon move says it is started when none runs, and that it keeps running", () => {
+    // Mutation: keep RA1's line → the owner approves a START they were never
+    // told about (OD1: this prompt IS the consent, so it must carry the fact).
+    const text = detail({ target: "daemon", keep: true });
+    expect(text).toContain("paired devices can follow and drive this session");
+    const line = text.split("\n").find((l) => l.includes("the daemon —")) ?? "";
+    expect(line).toContain("started if none runs");
+    expect(line).toContain("it keeps running");
+  });
+
   test("a hop BACK to local says the agent will run commands on this machine", () => {
     const text = detail({ target: "local", keep: true });
     expect(text).toContain("this machine");
