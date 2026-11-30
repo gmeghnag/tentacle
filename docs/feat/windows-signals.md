@@ -456,7 +456,18 @@ unproven as noted; `packages/cli/src/attach-run.ts:462`'s comment left untouched
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-12-01* (fresh context; same model family as the planner, different from the DeepSeek executor)
+
+**Verdict: APPROVE-WITH-NITS** — no HIGH/MEDIUM.
+
+- **Gate (macOS, this worktree):** touched files 80 pass / 0 fail (9 files: core/platform-signals, tui/terminal, tui/terminal-exit-net, tui/terminal-background-probe, cli/serve-signals, cli/serve-signal-record, k8s/pod-cleanup, docker/container-cleanup, scripts/posix-only); `bun run typecheck` clean; `bun run lint` clean (2967 files). Full parallel `bun run test` not re-run here.
+- **Mutation (reverted, `git status` empty after):** POSIX row without SIGHUP → 7 fails incl. T5 on a real process (exit by signal, no marker); pod-cleanup without `.toLowerCase()` → `BUN.EXE` case fails; container-cleanup without the `.exe` strip → both bun.exe tests fail. Non-vacuous.
+- **Premises:** `attach-run.ts:462` (R6 hang-up promise), `engine-runtime.ts:395` (`armExitNet`), `pod-cleanup.ts:200` (detached spawn) — TRUE. Load-bearing assumption (a)+(b) rests on Execution's native probe (console close 129, Ctrl+Break 149, deleter alive 8 s later); not re-run by me (no PC access).
+- **Attacks tried:** (1) §7 lifecycle: a non-`--rm` TUI on hang-up arms no net (`attach-run.ts:465`) → only detaches; detached `--rm` keeps the `saved()/others` gate → holds. (2) Second listener (`process-group.ts:179`) racing the TUI's SIGHUP: either order reaches `process.exit` → `exit` → `runOnce` → holds. (3) Secrets in argv for `bun.exe`/`tentacle.exe` → none (tests pin it). (4) Other signal sites (`cli/terminal.ts:30`, `main.ts:2628`, `relay.ts:119`) — non-TUI or W5, out of scope.
+- **LOW 1 (pre-existing, not this diff):** a window close / Ctrl+Break between pod/container creation and `startTui` mounting (`run.tsx:152`) has no listener, so the `--rm` net is skipped in that window; the changelog line reads as unconditional. Same on POSIX for SIGTERM/SIGHUP today.
+- **LOW 2:** `terminal-exit-net.test.ts:722` hand-rolls a `Bun.sleep(20)` poll instead of `untilAsync` (§9 style; it does poll the condition).
+- **Unverified:** a real pty hang-up (`stdout.write(LEAVE_FULLSCREEN)` onto a dead tty inside the SIGHUP handler) — the sandbox refused the pty harness. If the write throws synchronously, `proc.exit(129)` is skipped and the exit becomes an uncaught-exception exit (nets still run via `exit`, code 1). Verify: `script -q /dev/null bun <child>` + `kill -9` the `script`.
+- **Executor behaviour:** ran the native red/green and probe as planned, caught two of its own win32 defects (hung test, `BUN.EXE`) and corrected the plan doc; honest about the missing engine end-to-end (0.4).
 
 **Notes/debt (planner):** `pair`'s signal re-raise (`cli/main.ts:258-279`) is
 POSIX-only (win32 `kill(self)` ⇒ ENOSYS/hard kill; its `exit` hook still runs
