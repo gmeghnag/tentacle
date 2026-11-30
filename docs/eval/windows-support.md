@@ -585,3 +585,7 @@ Same serial native runner, now excluding `apps/mobile` (the earlier filter was a
 **Addendum 30/11 16:30 — native recount after `windows-paths-2` (main 2eaa7a90).** Same runner (mobile excluded): **1162 files · 15,844 pass · 291 fail · 70 skip · 0 timeouts** (1332 s). The rise from 220 is a test artifact: 96 fails are in `packages/tui`, where since `windows-tui-keys` the glyphs are ASCII on win32 outside Windows Terminal while the tests assert Unicode; re-run with `WT_SESSION` set, the TUI files give 3368 pass / 5 fail. Net of that, ≈ 200 fails vs 220: `scripts/release` (19) and `tools/fs-read-image` (7) are gone. By package: cli 90 · tui 96 (→ 5) · tools 43 · exec 33 · config 7 · scripts 5 · daemon/client/agent 4 each · docker 3 · k8s/core 1. Follow-up: `fix/windows-tui-test-glyphs` (TODO).
 
 *— claude-opus-5-5, 2026-11-30*
+
+**Addendum 30/11 22:45 — native recount after W3 `windows-shell` (main 954a1e6c, with the TUI glyph fix).** Same runner: **1187 files · 16,369 pass · 117 fail · 92 skip · 0 timeouts** (1320 s), down from ≈ 200 net (291 raw) before W3: tools 43 → 4, exec 33 → 8, tui 96 → 2. Left by package: cli 82 (main 24, desktop-cmd 11 — macOS-only desktop helper tests not gated on win32, workspace-io 9, run-state 3, serve-hooks-trust 3, desktop-link 3, …), exec 8 (process-group 7), scripts 5, tools/daemon/client/agent 4 each, tui 2. Next: W4 `windows-signals` (queued after RA5); the desktop tests need a win32 gate (D5 is the Windows helper).
+
+*— claude-opus-5-5, 2026-11-30*
