@@ -56,6 +56,16 @@ export function ownerOf(file: StateFile | null): SessionOwner {
   return file.kind === "unit" ? "daemon" : file.marker.host;
 }
 
+/**
+ * Whether `read` is a session OF THE LAPTOP's: no sidecar, or a `host: "laptop"`
+ * marker (docs/feat/remote-access-u0b.md design 5). The daemon must not CREATE a
+ * session under such a uid: a paired device could otherwise take a local
+ * session's file by guessing its id.
+ */
+export function laptopOwned(read: SidecarRead, id: string): boolean {
+  return classify(read, id).owner === "laptop";
+}
+
 /** What a reload of `id` may do with what it found: the laptop's files are not the daemon's to load. */
 export function reloadDecision(
   read: SidecarRead,

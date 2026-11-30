@@ -48,6 +48,7 @@ import type {
 import { forkWrite } from "./session-fork.ts";
 import { type LogFileHeader, parseHeaderLine, parseLogFile } from "./session-log-file.ts";
 import type { LogWrite, RawSessionFiles, RawSessionState } from "./session-log-store.ts";
+import type { SidecarRead } from "./session-owner.ts";
 import type { TombstoneStore } from "./session-tombstones.ts";
 
 /** The slice of `LogSessionStore` the persister uses (tests pass a spy holding the files' text). */
@@ -154,6 +155,35 @@ export class SessionPersister {
    */
   block(id: string): void {
     this.blocked.add(id);
+  }
+
+  /**
+   * Whether `id` exists on disk at all — a log or a state file (the daemon
+   * must never create a session under a uid a laptop session already holds,
+   * docs/feat/remote-access-u0b.md design 5). Never throws.
+   */
+  async onDisk(id: string): Promise<boolean> {
+    try {
+      return (await this.opts.store.readState(id)).status !== "absent";
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * What `<uid>.state.json` holds, in the shape the ownership classifier reads
+   * (`session-owner.ts`): a failed read is never "absent". Never throws.
+   */
+  async readSidecar(id: string): Promise<SidecarRead> {
+    let raw: RawSessionState;
+    try {
+      raw = await this.opts.store.readState(id);
+    } catch (error) {
+      return { status: "unreadable", reason: asError(error).message };
+    }
+    if (raw.status === "unreadable") return { status: "unreadable", reason: raw.reason };
+    if (raw.status === "absent") return { status: "absent" };
+    return raw.state === null ? { status: "absent" } : { status: "text", text: raw.state };
   }
 
   /** Write `build()` for `id`, captured NOW. Synchronous; never awaited, never throws. */

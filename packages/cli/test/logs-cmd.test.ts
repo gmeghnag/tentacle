@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { projectKey } from "@tentacle/agent";
-import { entryLines, headerLine } from "@tentacle/daemon";
+import { encodeOwnerMarker, entryLines, headerLine } from "@tentacle/daemon";
 import type { KnownLogEntry } from "@tentacle/protocol";
 import { main } from "../src/index.ts";
 import { keptDir, recordKept } from "../src/kept-index.ts";
@@ -446,6 +446,29 @@ describe("logsCommand: a serve copy is cut at the sidecar's head", () => {
       "call_started",
     ]);
     expect(run.out).not.toContain("turn end t1");
+  });
+
+  test("T8 (remote-access-u0b design 6): a laptop marker shows the whole current segment, no notice", async () => {
+    // Mutation: read the state file with `parseSidecar` → "[logs] … ownership
+    // marker …" on stderr; or cut at the marker's `logHead` → "after head" is lost.
+    const id = "88888888-9999-4aaa-8bbb-cccccccccccc";
+    const second = chain("r");
+    const base = second({ type: "base", critical: true, inc: "r", reason: "compact", count: 0 });
+    const file = await writeLaptop(id, [
+      ...sampleLog("o"),
+      base,
+      second({ type: "message", critical: true, message: { role: "user", content: "after head" } }),
+    ]);
+    await writeFile(
+      file.replace(/\.jsonl$/, ".state.json"),
+      encodeOwnerMarker({ id, host: "laptop", logHead: { seq: base.seq, id: base.id } }),
+    );
+    const run = await logs([id, "--tail", "50"]);
+    expect(run.code).toBe(0);
+    expect(run.out).toContain("after head");
+    expect(run.out).not.toContain("write a file");
+    expect(run.err).not.toContain("marker");
+    expect(run.err).not.toContain("showing the log's current segment");
   });
 });
 

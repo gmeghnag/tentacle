@@ -268,7 +268,55 @@ Red before green on the property's assertion (AGENTS §9). Iterate with `bun tes
 
 ## Execution
 
-*(empty — to be written by the executor)*
+*— deepseek (first pass, stopped by the watchdog) + claude-opus-5-5 (resume, finish), 2026-11-30*
+
+**Load-bearing check, re-run:** holds. `lockFile` is `join(this.dir, ".<uid>.lock")` (`session-log-store.ts:371-372`); `run()` takes `this.lock(id)` (`:633`) BEFORE the laptop refusal; `writeFork` takes the fork id's lock (`:717`) before its own refusal. Laptop and daemon now build their store on the same directory, so it is the same lock file.
+
+**As built, in order:**
+1. `session-log-store.ts`: `laptop` option; private `readSidecar` (over `readStateText`) and `refuseUnwritable`; the refusal under the lock in `run()` (every op but `forget`) and `writeFork`; `OwnerRefusedError` (exported, re-thrown as is in `run()` and `writeFork`); the `load` and `scan` filters; module comment.
+2. `session-persister.ts`: `onDisk(id)` and `readSidecar(id)` over `DaemonStore.readState`.
+3. `session-owner.ts`: `laptopOwned(read, id)` (shares `classify`).
+4. `session-host.ts` `prepareOpen`: the create check (design 5).
+5. `cli/src/session-dirs.ts` (new): `sessionsRoot`, `sessionStoreDir`, `laptopSessionStore`.
+6. `serve.ts`: store on `sessionStoreDir`; blob sweep only for tombstoned ids; the log loop via `reloadDecision` (ignore / refuse / daemon marker blocked with the D7 notice / unit as before); the `setAside` branch removed; the D2 old-store notice (`olderSessionFiles`, names only); "restored" names `store.directory`; `daemonStoreDir` comment.
+7. `tui-sessions.ts`, `session-projects.ts`: the factory. `logs-cmd.ts`: `parseStateFile`, marker → whole current segment.
+8. Tests: T1, T2, T2b, T5, T6, T7 + D6 sweep (`serve-persistence`); T3, T3b, T4 (`daemon/session-log-store`); `--continue`/`--resume` cases (`tui-sessions`); T8 (`logs-cmd`). Path churn: `serve-a2a-e2e`, `serve-mcp`, `serve-push`, `voice-turn-f10`, `serve-limits` (also clears `sessions/`), `tui/attach-connect.e2e` (reads logs from `sessionStoreDir`).
+9. Docs: AGENTS.md §7 (design 7), `AGENTS-core.md` pointer, `remote-access.md` ("Where", owner field per U0a decision 1, "Old files" per D2), `changelog.d/remote-access-u0b.changed.md`.
+
+**Drift from Implementation (and why):**
+- **Design 5:** refuses only when the id is on disk AND `laptopOwned` (no sidecar or a laptop marker), not on any `onDisk`. An id the reload BLOCKED (unreadable sidecar, daemon marker) keeps today's path: an in-memory session whose writes the persister refuses. `prepareOpen` also returns early for a live or tombstoned id. Both sides still never write a laptop session's files.
+- `NO_STATE`/`missingState` are KEPT: `daemon/test/serve-log-store.test.ts:926,1024-1031` and `fixtures/serve-crash-child.ts:77` still use them (the plan said drop only if no caller is left).
+- `persister.readSidecar` maps an absent LOG to `absent`. The reload only asks it about ids that have a log, so this does not matter there.
+- `session-owner.ts` gained `laptopOwned`, which the Files list did not name.
+- The first pass had switched `serve-relay.test.ts`'s `store` to `sessionStoreDir`. Every use there is `relay.json`, which stays in `daemonStoreDir` (D1), so 3 tests were red. That churn is reverted, and the file is unchanged from `main`.
+
+**Repro on this branch** (`.tentacle/tmp/remote-access-u0b/repro-branch.ts`: the Context repro, with the laptop log written into `sessionStoreDir` and imports from the worktree):
+```
+before sessions/: [ "627f1699-7b58-4855-8179-192eb65374df.jsonl" ]
+after sessions/:  [ "627f1699-7b58-4855-8179-192eb65374df.jsonl" ]
+after daemon/:    [ "relay.json" ]
+notices: []
+```
+
+**Red / mutations** (each was reverted after the run; the src diff stats match the pre-mutation ones):
+- T8 on `main`'s `logs-cmd.ts` (from `git show main:`): `(fail) … T8 …`, 26 pass / 1 fail.
+- `run()` refusal off: T3 red.
+- `writeFork` refusal off: T3 red (fork-into-L).
+- `scan` daemon-owned skip off: T4 and `--continue` red.
+- `load` filter off: T4 and `--resume` red.
+- `laptopSessionStore` → `laptop: false`: both tui-sessions cases red.
+- `openTuiSessions` built with `new LogSessionStore`: both tui-sessions cases red.
+- `prepareOpen` check off: T5 red.
+- reload `ignore` → `setAside`: T2, T2b, T5, T6 red.
+- blob sweep for every id: the D6 sweep test and T2 red.
+- D2 notice off: T7 red.
+- Not separately shown red on `main`: T1–T7. They were written by the first pass, and the mutations above stand in for red.
+
+**Verification run (narrow):**
+- `bun test --parallel packages/daemon/test` plus client `reattach`/`foreign-turns`: 2117 pass, 1 skip (opt-in), 0 fail.
+- The serve-* / tui-sessions / logs-cmd / relay / devices / attach-connect e2e / changelog files listed above: all pass.
+- `bunx biome check` on `packages/{cli,daemon}/{src,test}` and the e2e file: clean.
+- Not run here: the whole-repo typecheck and the full suite (the gate runs them). `tsc -p packages/cli` alone does not resolve the workspace.
 
 ## Review
 

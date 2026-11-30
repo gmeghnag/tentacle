@@ -8,9 +8,10 @@
 import { join } from "node:path";
 import { type SessionRecord, projectKey } from "@tentacle/agent";
 import type { ChatMessage } from "@tentacle/core";
-import { LogSessionStore } from "@tentacle/daemon";
+import type { LogSessionStore } from "@tentacle/daemon";
 import type { NoticeFeed, SessionPick } from "@tentacle/tui";
 import { NoticeHub } from "./notice-hub.ts";
+import { laptopSessionStore } from "./session-dirs.ts";
 import { findInOtherProjects, findRefInOtherProjects } from "./session-projects.ts";
 import { resolveResume } from "./session-resume.ts";
 import { type DrainOptions, SessionSaver } from "./session-saver.ts";
@@ -87,7 +88,7 @@ export async function openTuiSessions(
   // A replace never drops content its own copy does not contain: that content
   // goes aside first, said in the TUI (a notice, never a raw write while Ink
   // owns the terminal).
-  const store = new LogSessionStore(join(where.root, key), {
+  const store = laptopSessionStore(join(where.root, key), {
     keepSuperseded: where.keepSuperseded === true,
     onAside: (aside) =>
       notices.notify(
@@ -171,7 +172,7 @@ export async function readSessionRecord(
   where: { readonly root: string; readonly cwd: string },
   uid: string,
 ): Promise<SessionRecord | null> {
-  const loaded = await new LogSessionStore(join(where.root, projectKey(where.cwd))).load(uid);
+  const loaded = await laptopSessionStore(join(where.root, projectKey(where.cwd))).load(uid);
   if (loaded.status === "unreadable") {
     throw new Error(`could not read ${loaded.file}: ${loaded.reason}`);
   }

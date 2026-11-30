@@ -1,15 +1,23 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, utimesSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, sep } from "node:path";
-import { projectKey } from "@tentacle/agent";
-import { DomainErrorCode, PROTOCOL_VERSION, SessionListResultSchema } from "@tentacle/protocol";
+import { type SessionRecord, projectKey } from "@tentacle/agent";
+import { encodeOwnerMarker } from "@tentacle/daemon";
+import {
+  DomainErrorCode,
+  JsonRpcErrorCode,
+  PROTOCOL_VERSION,
+  SessionListResultSchema,
+} from "@tentacle/protocol";
 import { exitingArgv } from "../../../scripts/test/support/child-argv.ts";
 import { decodeFiles, filesOf } from "../../daemon/test/support/daemon-store-spy.ts";
 import { type TentacleConfig, loadConfig } from "../src/config.ts";
 import { daemonStoreDir, startDaemon } from "../src/serve.ts";
+import { laptopSessionStore, sessionStoreDir } from "../src/session-dirs.ts";
 import { toolOutputStore } from "../src/wiring.ts";
+import { saveFixture } from "./session-fixture.ts";
 
 // `serve` persists its sessions on its own host and reloads them on start
 // (docs/feat/daemon-side-persistence.md; the files: docs/feat/session-log-serve-store.md),
@@ -30,6 +38,7 @@ describe("serve persistence (end to end, real disk)", () => {
 
   afterEach(async () => {
     await rm(join(dir, "config", "daemon"), { recursive: true, force: true });
+    await rm(join(dir, "config", "sessions"), { recursive: true, force: true });
   });
 
   afterAll(async () => {
@@ -84,9 +93,31 @@ describe("serve persistence (end to end, real disk)", () => {
     startDaemon(cfg, { host: "127.0.0.1", port: 0, onNotice: (l) => notices.push(l) });
 
   // A session on disk: its log `<id>.jsonl` and its state file `<id>.state.json`
-  // (docs/feat/session-log-serve-store.md).
-  const logPath = (id: string) => join(daemonStoreDir(config), `${id}.jsonl`);
-  const statePath = (id: string) => join(daemonStoreDir(config), `${id}.state.json`);
+  // (docs/feat/session-log-serve-store.md), in the directory the laptop shares
+  // (docs/feat/remote-access-u0b.md D1). `daemonStoreDir` keeps only the
+  // daemon-only state: `.lock`, `relay.json`, `deleted-sessions`.
+  const storeDir = (cfg: TentacleConfig = config) => sessionStoreDir(cfg.configDir, cfg.cwd);
+  /**
+   * A session as the LAPTOP writes one (docs/feat/remote-access-u0b.md): its log
+   * in the shared directory and NO sidecar — that absence is what makes it the
+   * laptop's, and what the daemon must leave alone.
+   */
+  async function laptopWrites(id: string): Promise<void> {
+    const record: SessionRecord = {
+      id,
+      cwd: config.cwd,
+      model: config.model,
+      createdAt: 1,
+      updatedAt: 1000,
+      title: { text: `title ${id}`, source: "user" },
+      messages: [{ role: "user", content: `laptop ${id}` }],
+    };
+    const store = laptopSessionStore(storeDir());
+    await saveFixture(store, record);
+    await store.drain();
+  }
+  const logPath = (id: string) => join(storeDir(), `${id}.jsonl`);
+  const statePath = (id: string) => join(storeDir(), `${id}.state.json`);
   const stateOf = async (id: string) =>
     JSON.parse(await readFile(statePath(id), "utf8")) as Record<string, unknown>;
   /** The session as a restart loads it (the real decoders over the two files). */
@@ -104,7 +135,7 @@ describe("serve persistence (end to end, real disk)", () => {
     expect(opened?.result).toMatchObject({ sessionId: "s-e2e", created: true });
     a.ws.close();
     await first.stop();
-    expect(await readdir(daemonStoreDir(config))).toEqual(
+    expect(await readdir(storeDir())).toEqual(
       expect.arrayContaining(["s-e2e.jsonl", "s-e2e.state.json"]),
     );
 
@@ -137,7 +168,7 @@ describe("serve persistence (end to end, real disk)", () => {
     } finally {
       await third.stop();
     }
-    const left = await readdir(daemonStoreDir(config));
+    const left = await readdir(storeDir());
     expect(left).not.toContain("s-e2e.jsonl");
     expect(left).not.toContain("s-e2e.state.json");
   });
@@ -204,8 +235,8 @@ describe("serve persistence (end to end, real disk)", () => {
       returned: [],
       messages: seed,
     };
-    await mkdir(daemonStoreDir(config), { recursive: true });
-    const file = join(daemonStoreDir(config), "s-v8.json");
+    await mkdir(storeDir(), { recursive: true });
+    const file = join(storeDir(), "s-v8.json");
     const text = JSON.stringify(record);
     await writeFile(file, text);
     const notices: string[] = [];
@@ -223,46 +254,55 @@ describe("serve persistence (end to end, real disk)", () => {
     expect(await readFile(file, "utf8")).toBe(text);
   });
 
-  test("FM 5 / FM 25: a log with no state file is set aside (id free); a state file with no log is removed", async () => {
-    // Mutations: block the no-state log instead (`skipped`, id taken) → red; skip the
-    // orphan sweep → the state file stays.
+  test("T2 a daemon start beside a laptop session leaves it byte-identical (no aside, no state file, not listed)", async () => {
+    // RED before the reload filter: the laptop's log was set aside (no state file =
+    // "a session cut before its first save landed", the U0b repro). Mutation:
+    // restore the `setAside` branch → red.
+    const laptop = laptopSessionStore(storeDir());
+    await laptopWrites("laptop-1");
+    const before = await readFile(logPath("laptop-1"), "utf8");
+    // An upload that landed before its first log write (D6): kept, never swept.
+    const blobs = join(storeDir(), "laptop-blobs.attachments");
+    await mkdir(blobs, { recursive: true });
+    await writeFile(join(blobs, "a".repeat(64)), "png");
+
+    const notices: string[] = [];
+    const daemon = await serve(config, notices);
+    try {
+      const c = await client(daemon.url);
+      const listed = SessionListResultSchema.parse(
+        (await c.request("session/list", {}))?.result,
+      ).sessions;
+      expect(listed).toEqual([]);
+      c.ws.close();
+    } finally {
+      await daemon.stop();
+    }
+    const names = await readdir(storeDir());
+    expect(await readFile(logPath("laptop-1"), "utf8")).toBe(before);
+    expect(names.some((n) => n.startsWith("laptop-1.stale-"))).toBe(false);
+    expect(names).not.toContain("laptop-1.state.json");
+    expect(await readdir(blobs)).toEqual(["a".repeat(64)]);
+    expect(notices.filter((l) => l.includes("laptop-1"))).toEqual([]);
+  });
+
+  test("FM 25: a state file with no log (a remove cut between the two files) is removed", async () => {
+    // Mutation: skip the orphan sweep → the state file stays.
     const first = await serve();
     const a = await client(first.url);
-    await a.request("session/open", { sessionId: "cut", messages: seed });
     await a.request("session/open", { sessionId: "orphan", messages: seed });
     a.ws.close();
     await first.stop();
-    const cutLog = await readFile(logPath("cut"), "utf8");
-    await rm(statePath("cut")); // its first unit's state file never landed
-    await rm(logPath("orphan")); // a removal cut short between the two files
-    const notices: string[] = [];
-    const second = await serve(config, notices);
-    try {
-      const names = await readdir(daemonStoreDir(config));
-      expect(names).not.toContain("cut.jsonl");
-      expect(names).not.toContain("orphan.state.json");
-      const aside = names.find((n) => n.startsWith("cut.stale-") && n.endsWith(".aside"));
-      expect(aside).toBeDefined();
-      expect(await readFile(join(daemonStoreDir(config), aside ?? ""), "utf8")).toBe(cutLog);
-      expect(notices.some((l) => l.includes("aside") && l.includes("no state file"))).toBe(true);
-      expect(notices.filter((l) => l.startsWith("skipped"))).toEqual([]);
-      // The id is free again: as today, the session cut before its first save does not exist.
-      const b = await client(second.url);
-      expect((await b.request("session/open", { sessionId: "cut" }))?.error?.code).toBe(
-        DomainErrorCode.UnknownSession,
-      );
-      expect(
-        (await b.request("session/open", { sessionId: "cut", create: true }))?.result,
-      ).toMatchObject({ created: true });
-      b.ws.close();
-    } finally {
-      await second.stop();
-    }
+    await rm(logPath("orphan"));
+    const second = await serve();
+    await second.stop();
+    expect(await readdir(storeDir())).not.toContain("orphan.state.json");
   });
 
-  test("attachments-durable D3/T5: a start removes image blob dirs with no log (tombstoned or never logged), keeps one with a log", async () => {
-    // Mutations: skip the blob sweep → `ghost`/`gone` dirs stay; sweep dirs that HAVE
-    // a log → `kept.attachments` is removed.
+  test("attachments-durable D3/T5 + U0b D6: a start sweeps a TOMBSTONED id's blob dir, keeps one with a log, keeps a laptop's upload", async () => {
+    // Mutations: skip the blob sweep → `gone.attachments` stays; sweep dirs that
+    // HAVE a log → `kept.attachments` is removed; sweep every blob orphan → `ghost`
+    // (a laptop session's upload, or one that never wrote its log) is deleted.
     const first = await serve();
     const a = await client(first.url);
     await a.request("session/open", { sessionId: "kept", messages: seed });
@@ -272,25 +312,27 @@ describe("serve persistence (end to end, real disk)", () => {
     await first.stop();
     const blobId = "a".repeat(64);
     for (const id of ["kept", "ghost", "gone"]) {
-      await mkdir(join(daemonStoreDir(config), `${id}.attachments`), { recursive: true });
-      await writeFile(join(daemonStoreDir(config), `${id}.attachments`, blobId), "png");
+      await mkdir(join(storeDir(), `${id}.attachments`), { recursive: true });
+      await writeFile(join(storeDir(), `${id}.attachments`, blobId), "png");
     }
     const second = await serve();
     try {
-      const names = await readdir(daemonStoreDir(config));
+      const names = await readdir(storeDir());
       expect(names).toContain("kept.jsonl");
       expect(names).toContain("kept.attachments");
-      expect(names).not.toContain("ghost.attachments");
+      // No log, nobody's tombstone: kept, so no byte of a laptop upload is lost.
+      expect(names).toContain("ghost.attachments");
       expect(names).not.toContain("gone.attachments");
-      expect(await readdir(join(daemonStoreDir(config), "kept.attachments"))).toEqual([blobId]);
+      expect(await readdir(join(storeDir(), "kept.attachments"))).toEqual([blobId]);
     } finally {
       await second.stop();
     }
   });
 
-  test("FM 5 / M2: only a readable log header of THIS version with no state file is set aside; a newer or corrupt one is skipped, untouched", async () => {
-    // Mutation: the missing-state check before the header parse in `loadState` → the
-    // newer and corrupt logs are moved to `.aside` (review M2).
+  test("T2b a log of ANY header (newer, corrupt, current) with no state file is nobody's: ignored, untouched, no notice", async () => {
+    // U0b supersedes FM 5's set-aside: without a sidecar the file is a LAPTOP
+    // session, and the daemon does not read, block, sweep or move it. Mutation:
+    // restore the `setAside` (or `block`) branch for a sidecar-less log → red.
     const first = await serve();
     const a = await client(first.url);
     await a.request("session/open", { sessionId: "cut", messages: seed });
@@ -311,21 +353,15 @@ describe("serve persistence (end to end, real disk)", () => {
     const notices: string[] = [];
     const second = await serve(config, notices);
     await second.stop();
-    const names = await readdir(daemonStoreDir(config));
-    for (const id of ["newer-nostate", "corrupt-nostate"]) {
-      expect(await readFile(logPath(id), "utf8")).toBe(logs[id] ?? "");
+    const names = await readdir(storeDir());
+    for (const [id, text] of Object.entries(logs)) {
+      expect(await readFile(logPath(id), "utf8")).toBe(text);
       expect(names.some((n) => n.startsWith(`${id}.stale-`))).toBe(false);
+      expect(names).not.toContain(`${id}.state.json`);
       expect(
-        notices.find((l) => l.startsWith("skipped") && l.includes(`${sep}${id}.jsonl`)),
-      ).toMatch(/\(left as is\)$/);
+        notices.filter((l) => l.startsWith("skipped") && l.includes(`${sep}${id}.jsonl`)),
+      ).toEqual([]);
     }
-    // The readable current-version header: FM 5, set aside with its bytes.
-    expect(names).not.toContain("current-nostate.jsonl");
-    const aside = names.find((n) => n.startsWith("current-nostate.stale-"));
-    expect(aside).toBeDefined();
-    expect(await readFile(join(daemonStoreDir(config), aside ?? ""), "utf8")).toBe(
-      logs["current-nostate"] ?? "",
-    );
   });
 
   test("B7 a turn suspended at a restart is asked again over the wire; cancel converges on disk", async () => {
@@ -357,7 +393,7 @@ describe("serve persistence (end to end, real disk)", () => {
         pending: [{ toolCallId: "c1", tool: "shell", resumable: true, requestedAt: 2 }],
       },
     };
-    await mkdir(daemonStoreDir(config), { recursive: true });
+    await mkdir(storeDir(), { recursive: true });
     const files = filesOf(record as unknown as Parameters<typeof filesOf>[0]);
     await writeFile(logPath("s-resume"), files.log ?? "");
     await writeFile(statePath("s-resume"), files.state ?? "");
@@ -429,18 +465,6 @@ describe("serve persistence (end to end, real disk)", () => {
       // image-refs version, 3 the scheduled-wakes one (docs/feat/cron-tool.md D6),
       // 4 workflow schedules, 5 session apps, 6 the ownership marker.
       newer: { log: logFor("newer"), state: stateFor("newer", { schemaVersion: 7 }) },
-      // A laptop's own marker (docs/feat/remote-access-u0a.md): the daemon reads
-      // ownership here, so it must never load this session as its own.
-      "laptop-marker": {
-        log: logFor("laptop-marker"),
-        state: JSON.stringify({
-          format: goodState.format,
-          schemaVersion: 6,
-          id: "laptop-marker",
-          host: "laptop",
-          logHead: goodState.logHead,
-        }),
-      },
       "newer-log": { log: logFor("newer-log", { schemaVersion: 2 }), state: stateFor("newer-log") },
       foreign: { log: logFor("foreign", { cwd: "/another/project" }), state: stateFor("foreign") },
       "corrupt-log": {
@@ -457,13 +481,12 @@ describe("serve persistence (end to end, real disk)", () => {
     const second = await serve(config, notices);
     try {
       const skipped = notices.filter((l) => l.startsWith("skipped "));
-      expect(skipped).toHaveLength(7);
+      // 6, not 7: a `host: "laptop"` marker is the laptop's session, ignored with no
+      // notice since U0b (T6 below) — it is no longer an unusable record.
+      expect(skipped).toHaveLength(6);
       const about = (id: string) => skipped.find((l) => l.includes(`${sep}${id}.jsonl`));
       expect(about("newer")).toMatch(
         /state file schemaVersion 7 is not 1 or 2 or 3 or 4 or 5 or 6/,
-      );
-      expect(about("laptop-marker")).toMatch(
-        /the state file is an ownership marker \(host "laptop"\)/,
       );
       expect(about("newer-log")).toMatch(/session log schemaVersion 2 is not 1/);
       expect(about("foreign")).toMatch(/another project/);
@@ -634,7 +657,7 @@ describe("serve persistence (end to end, real disk)", () => {
     expect((await a.request("session/delete", { sessionId: "s-del-arch" }))?.result).toEqual({});
     a.ws.close();
     await first.stop();
-    const files = await readdir(daemonStoreDir(config));
+    const files = await readdir(storeDir());
     for (const id of ["s-del", "s-del-arch"]) {
       expect(files).not.toContain(`${id}.jsonl`);
       expect(files).not.toContain(`${id}.state.json`);
@@ -668,7 +691,7 @@ describe("serve persistence (end to end, real disk)", () => {
     } finally {
       await second.stop();
     }
-    expect(await readdir(daemonStoreDir(config))).not.toContain("s-del.jsonl");
+    expect(await readdir(storeDir())).not.toContain("s-del.jsonl");
   });
 
   test("R2-3 a garbled tombstone line is skipped WITH a start notice; the valid ones still hold", async () => {
@@ -739,9 +762,112 @@ describe("serve persistence (end to end, real disk)", () => {
       await third.stop();
     }
     // The interrupted removal is finished: both files.
-    const left = await readdir(daemonStoreDir(config));
+    const left = await readdir(storeDir());
     expect(left).not.toContain("s-half.jsonl");
     expect(left).not.toContain("s-half.state.json");
+  });
+
+  test("T1 a session's files land in the shared directory; the daemon-only state stays in its own", async () => {
+    // RED on main: the log and its state file were in `daemon/<key>/`. Mutation:
+    // build the store on `daemonStoreDir` again → red.
+    const relay = `{ "v": 1, "secret": "${"A".repeat(43)}" }\n`;
+    await mkdir(daemonStoreDir(config), { recursive: true });
+    await writeFile(join(daemonStoreDir(config), "relay.json"), relay);
+    const first = await serve();
+    const a = await client(first.url);
+    await a.request("session/open", { sessionId: "s-dirs", messages: seed });
+    await a.request("session/open", { sessionId: "s-gone", messages: seed });
+    await a.request("session/delete", { sessionId: "s-gone" });
+    a.ws.close();
+    // The one-daemon-per-project lock and the tombstone are daemon-only state.
+    expect(await readdir(daemonStoreDir(config))).toContain(".lock");
+    expect(await readdir(storeDir())).not.toContain(".lock");
+    await first.stop();
+    expect(await readdir(storeDir())).toEqual(
+      expect.arrayContaining(["s-dirs.jsonl", "s-dirs.state.json"]),
+    );
+    const own = await readdir(daemonStoreDir(config));
+    expect(own).toContain("deleted-sessions");
+    expect(own).toContain("relay.json");
+    expect(own).not.toContain("s-dirs.jsonl");
+    expect(own).not.toContain("s-dirs.state.json");
+    // The phone's address survives a restart where it always lived (same id).
+    expect(await readFile(join(daemonStoreDir(config), "relay.json"), "utf8")).toBe(relay);
+    const again = await serve();
+    await again.stop();
+    expect(await readFile(join(daemonStoreDir(config), "relay.json"), "utf8")).toBe(relay);
+    expect(await readdir(storeDir())).not.toContain("relay.json");
+  });
+
+  test("T5 a daemon open of a LAPTOP uid is refused; an absent uid still creates, the laptop's bytes are kept", async () => {
+    // Mutation: drop the create check in `prepareOpen` (or make `laptopOwned`
+    // always false) → the daemon writes its own log over the laptop's session.
+    await laptopWrites("laptop-2");
+    const before = await readFile(logPath("laptop-2"), "utf8");
+    const daemon = await serve();
+    try {
+      const c = await client(daemon.url);
+      for (const params of [
+        { sessionId: "laptop-2", create: true },
+        { sessionId: "laptop-2", messages: seed },
+      ]) {
+        expect((await c.request("session/open", params))?.error?.code).toBe(
+          JsonRpcErrorCode.InvalidParams,
+        );
+      }
+      expect(
+        (await c.request("session/open", { sessionId: "free-1", create: true }))?.result,
+      ).toMatchObject({ created: true });
+      c.ws.close();
+    } finally {
+      await daemon.stop();
+    }
+    expect(await readFile(logPath("laptop-2"), "utf8")).toBe(before);
+    expect(await readdir(storeDir())).not.toContain("laptop-2.state.json");
+  });
+
+  test("T6 the reload's three classes: a laptop marker ignored, a daemon marker blocked (D7), a unit restored", async () => {
+    // Mutation: make `reloadDecision` load everything → the laptop's marker session
+    // is loaded as the daemon's (and its log rewritten).
+    const first = await serve();
+    const a = await client(first.url);
+    for (const id of ["class-laptop", "class-daemon", "class-unit"]) {
+      await a.request("session/open", { sessionId: id, messages: seed });
+    }
+    a.ws.close();
+    await first.stop();
+    const head = (await stateOf("class-laptop")).logHead;
+    const laptopMarker = encodeOwnerMarker({ id: "class-laptop", host: "laptop", logHead: head });
+    const daemonMarker = encodeOwnerMarker({ id: "class-daemon", host: "daemon", logHead: head });
+    await writeFile(statePath("class-laptop"), laptopMarker);
+    await writeFile(statePath("class-daemon"), daemonMarker);
+    const bytes = {
+      "class-laptop": [await readFile(logPath("class-laptop"), "utf8"), laptopMarker] as const,
+      "class-daemon": [await readFile(logPath("class-daemon"), "utf8"), daemonMarker] as const,
+    };
+    const notices: string[] = [];
+    const second = await serve(config, notices);
+    try {
+      expect(notices.some((l) => l.startsWith("restored 1 session from"))).toBe(true);
+      // A `host: "laptop"` marker: nobody's notice, nothing touched, not listed.
+      expect(notices.filter((l) => l.includes("class-laptop"))).toEqual([]);
+      const skipped = notices.filter((l) => l.startsWith("skipped ") && l.includes("class-daemon"));
+      expect(skipped).toHaveLength(1);
+      expect(skipped[0]).toMatch(/handed to the daemon by a newer step \(U0c\)/);
+      expect(skipped[0]).toMatch(/\(left as is\)$/);
+      const c = await client(second.url);
+      const listed = SessionListResultSchema.parse(
+        (await c.request("session/list", {}))?.result,
+      ).sessions.map((s) => s.sessionId);
+      expect(listed).toEqual(["class-unit"]);
+      c.ws.close();
+    } finally {
+      await second.stop();
+    }
+    for (const [id, [log, state]] of Object.entries(bytes)) {
+      expect(await readFile(logPath(id), "utf8")).toBe(log);
+      expect(await readFile(statePath(id), "utf8")).toBe(state);
+    }
   });
 });
 
@@ -774,14 +900,59 @@ describe("the store an old `tentacle serve` wrote (docs/feat/serve-to-daemon.md 
     return { [`${id}.jsonl`]: log, [`${id}.state.json`]: state };
   };
 
-  test("the renamed daemon loads it unchanged: both listed, the archived one stays archived", async () => {
+  /** The runbook's move (docs/feat/remote-access-u0b.md): session files only, `relay.json` stays. */
+  async function runbookMove(from: string, to: string): Promise<void> {
+    await mkdir(to, { recursive: true });
+    for (const name of await readdir(from)) {
+      if (/^(relay\.json|deleted-sessions|\.lock)$/.test(name)) continue;
+      await rename(join(from, name), join(to, name));
+    }
+  }
+
+  const listed = async (url: string) => {
+    const ws = new WebSocket(url);
+    const replies: Array<{ id?: number; result?: unknown }> = [];
+    ws.onmessage = (event) => {
+      replies.push(JSON.parse(String(event.data)));
+    };
+    await new Promise<void>((resolve) => {
+      ws.onopen = () => resolve();
+    });
+    let n = 0;
+    const request = async (method: string, params: unknown) => {
+      const id = ++n;
+      ws.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+      const deadline = Date.now() + 3000;
+      while (!replies.some((r) => r.id === id)) {
+        if (Date.now() > deadline) throw new Error(`no reply to ${method}`);
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      return replies.find((r) => r.id === id)?.result;
+    };
+    await request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      clientCapabilities: { streaming: true },
+    });
+    const result = SessionListResultSchema.parse(await request("session/list", {}));
+    ws.close();
+    return result.sessions.map((s) => ({
+      id: s.sessionId,
+      title: s.title,
+      archived: s.archived === true,
+    }));
+  };
+
+  test("T7 an older daemon's folder is NOT read: counted in one start notice, every byte kept; the runbook's move restores it", async () => {
+    // RED on main: the old folder was the live store (both sessions restored in
+    // place). Mutation: point the store back at `daemonStoreDir` → red.
     const dir = await mkdtemp(join(tmpdir(), "serve-golden-"));
     const savedDir = process.env.TENTACLE_CONFIG_DIR;
     process.env.TENTACLE_CONFIG_DIR = join(dir, "config");
     try {
       const config = await loadConfig({ cwd: dir });
-      // The literal path, not `daemonStoreDir`: where the old daemon wrote.
+      // The literal path, not `daemonStoreDir`: where the OLD daemon wrote.
       const store = join(config.configDir, "daemon", projectKey(config.cwd));
+      const sessions = sessionStoreDir(config.configDir, config.cwd);
       await mkdir(store, { recursive: true });
       const written = {
         ...session(
@@ -802,50 +973,62 @@ describe("the store an old `tentacle serve` wrote (docs/feat/serve-to-daemon.md 
       for (const [name, bytes] of Object.entries(written)) {
         await writeFile(join(store, name), bytes);
       }
-      const server = await startDaemon(config, { host: "127.0.0.1", port: 0 });
+      const relay = `{ "v": 1, "secret": "${"A".repeat(43)}" }\n`;
+      await writeFile(join(store, "relay.json"), relay);
+
+      // 1. Nothing of it is loaded, opened, moved or written: one notice, counting it.
+      const notices: string[] = [];
+      const server = await startDaemon(config, {
+        host: "127.0.0.1",
+        port: 0,
+        onNotice: (l) => notices.push(l),
+      });
       try {
-        const ws = new WebSocket(server.url);
-        const replies: Array<{ id?: number; result?: unknown }> = [];
-        ws.onmessage = (event) => {
-          replies.push(JSON.parse(String(event.data)));
-        };
-        await new Promise<void>((resolve) => {
-          ws.onopen = () => resolve();
-        });
-        const request = async (id: number, method: string, params: unknown) => {
-          ws.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
-          const deadline = Date.now() + 3000;
-          while (!replies.some((r) => r.id === id)) {
-            if (Date.now() > deadline) throw new Error(`no reply to ${method}`);
-            await new Promise((r) => setTimeout(r, 10));
-          }
-          return replies.find((r) => r.id === id)?.result;
-        };
-        await request(1, "initialize", {
-          protocolVersion: PROTOCOL_VERSION,
-          clientCapabilities: { streaming: true },
-        });
-        const listed = SessionListResultSchema.parse(await request(2, "session/list", {}));
-        ws.close();
-        expect(
-          listed.sessions
-            .map((s) => ({ id: s.sessionId, title: s.title, archived: s.archived === true }))
-            .sort((a, b) => a.id.localeCompare(b.id)),
-        ).toEqual([
+        expect(await listed(server.url)).toEqual([]);
+      } finally {
+        await server.stop();
+      }
+      const counted = notices.find((l) => l.includes("of an older tentacle daemon in"));
+      expect(counted).toContain(join(store, ""));
+      expect(counted).toMatch(/^2 sessions /);
+      expect(counted).toContain(sessions);
+      for (const [name, bytes] of Object.entries(written)) {
+        expect(await readFile(join(store, name), "utf8")).toBe(bytes);
+        expect(await readdir(store)).not.toContain(`${name}.aside`);
+      }
+      expect(await readdir(store)).toEqual(
+        expect.arrayContaining(["relay.json", "golden-live.jsonl"]),
+      );
+      expect(await readdir(sessions).catch(() => [])).not.toContain("golden-live.jsonl");
+      expect(await readFile(join(store, "relay.json"), "utf8")).toBe(relay);
+
+      // 2. The runbook's move, then the same sessions are the daemon's again: same
+      // uids, the archived one stays archived, the relay file is still in place.
+      await runbookMove(store, sessions);
+      expect(await readFile(join(store, "relay.json"), "utf8")).toBe(relay);
+      const after: string[] = [];
+      const moved = await startDaemon(config, {
+        host: "127.0.0.1",
+        port: 0,
+        onNotice: (l) => after.push(l),
+      });
+      try {
+        expect((await listed(moved.url)).sort((a, b) => a.id.localeCompare(b.id))).toEqual([
           { id: "golden-archived", title: "the archived one", archived: true },
           { id: "golden-live", title: "the live one", archived: false },
         ]);
       } finally {
-        await server.stop();
+        await moved.stop();
       }
+      expect(after.some((l) => l.includes("of an older tentacle daemon in"))).toBe(false);
       // A load rewrites a LIVE log's segment (a `reload` base; same header, same
       // messages); an archived session's files are not touched at all.
       for (const [name, bytes] of Object.entries(written)) {
         if (name.startsWith("golden-archived")) {
-          expect(await readFile(join(store, name), "utf8")).toBe(bytes);
+          expect(await readFile(join(sessions, name), "utf8")).toBe(bytes);
         }
       }
-      const live = (await readFile(join(store, "golden-live.jsonl"), "utf8")).split("\n");
+      const live = (await readFile(join(sessions, "golden-live.jsonl"), "utf8")).split("\n");
       expect(live[0]).toBe(written["golden-live.jsonl"]?.split("\n")[0] ?? "");
       expect(live.join("\n")).toContain('{"role":"user","content":"the live one"}');
     } finally {

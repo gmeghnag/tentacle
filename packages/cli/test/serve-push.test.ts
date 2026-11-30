@@ -34,7 +34,8 @@ import { openPush } from "@tentacle/transport/push";
 import { type ApnsClient, createApnsClient } from "../../../apps/relay/src/apns-client.ts";
 import type { ApnsJwtSource } from "../../../apps/relay/src/apns.ts";
 import { startRelay } from "../../../apps/relay/src/server.ts";
-import { type ServeOptions, daemonStoreDir, startDaemon } from "../src/serve.ts";
+import { type ServeOptions, startDaemon } from "../src/serve.ts";
+import { sessionStoreDir } from "../src/session-dirs.ts";
 
 const dirs: string[] = [];
 const handles: { stop(): Promise<void> }[] = [];
@@ -164,7 +165,13 @@ async function serve(
     ...(over.pushGraceSeconds !== undefined ? { pushGraceSeconds: over.pushGraceSeconds } : {}),
   });
   handles.push(handle);
-  return { config, handle, audit, notices, store: daemonStoreDir(config) };
+  return {
+    config,
+    handle,
+    audit,
+    notices,
+    store: sessionStoreDir(config.configDir, config.cwd),
+  };
 }
 
 /** A paired phone in the store (its Noise key is `k2`). */

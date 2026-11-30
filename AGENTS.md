@@ -208,16 +208,29 @@ daemon`; pod daemons keep the internal `serve --stdio` word.
   (turn/call markers, title, checkpoints, sub-agent lifecycle markers with a
   finished sub-agent's report) — never rendering-only events (e.g.
   `steer`). A
-  `serve` daemon additionally writes each live session to
-  `<configDir>/daemon/<projectKey(cwd)>/` in the same log format (`<uid>.jsonl`,
-  its OWN entries: the daemon is trusted) plus a small whole-file state sidecar
-  `<uid>.state.json` (turn, pending asks, keys, title, archive stamp, and the
-  log entry it pairs with), written AFTER the log; a write lands when its
-  sidecar does, and a reload reads the log only up to the entry the sidecar
-  names (a crash during a rewrite, which leaves no such entry, loads the log's
-  last segment instead and starts a new lineage). It reloads them on start (one
-  daemon per store: a lock), continuing each session's log lineage; on
-  re-attach the daemon's copy wins. Pod daemons (`serve --stdio`, `run`/`attach`) and the in-process
+  `serve` daemon additionally writes each session it hosts into the SAME
+  per-project directory as the laptop, `<configDir>/sessions/<projectKey(cwd)>/`,
+  in the same log format (`<uid>.jsonl`, its OWN entries: the daemon is
+  trusted), plus a small whole-file state sidecar `<uid>.state.json` (turn,
+  pending asks, keys, title, archive stamp, and the log entry it pairs with),
+  written AFTER the log. A write lands when its sidecar does, and a reload
+  reads the log only up to the entry the sidecar names (a crash during a
+  rewrite, which leaves no such entry, loads the log's last segment instead and
+  starts a new lineage). **One writer class per session, named by its sidecar**
+  (`daemon/src/session-owner.ts`): no sidecar, or a `host: "laptop"` marker → a
+  laptop session: laptop main threads write it; the daemon never loads,
+  writes, sweeps or sets it aside, and refuses to create a session under its
+  id, so pod-supplied history never reaches the trusted daemon by itself; a
+  daemon state file → the daemon's: every laptop write and remove re-reads the
+  sidecar under `.<uid>.lock` and refuses, and the laptop neither lists nor
+  resumes it; an unreadable or unknown sidecar → nobody writes it. The daemon
+  reloads its own sessions on start, continuing each session's log lineage.
+  There is one daemon per project: the `.lock` in
+  `<configDir>/daemon/<projectKey>/`, which also keeps the relay identity and
+  the tombstones (daemon-only state, never session files). Session files an
+  older build left in `<configDir>/daemon/<projectKey>/` are never loaded,
+  moved or written; a start-up notice counts them. On re-attach the daemon's
+  copy wins. Pod daemons (`serve --stdio`, `run`/`attach`) and the in-process
   worker never persist — only `startDaemon` gives `SessionHost` a persister. A
   daemon write inside a turn is `SessionPersister.schedule` (synchronous
   capture, never awaited) — the steering window. On reload a turn suspended

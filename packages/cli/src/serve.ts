@@ -4,6 +4,7 @@
  * Binding is loopback-safe by default (a non-loopback bind requires a token).
  */
 import { randomUUID } from "node:crypto";
+import { readdir } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { EMPTY_SKILL_LISTING, projectKey } from "@tentacle/agent";
@@ -60,6 +61,7 @@ import {
   readLiveRegistrations,
   readPushRegistration,
   readPushRegistrations,
+  reloadDecision,
   removeDaemonRecord,
   startReaper,
   startRelayLink,
@@ -87,6 +89,7 @@ import { type ServeA2AOptions, buildA2A } from "./serve-a2a.ts";
 import { serveHooksTrustPrecheck } from "./serve-hooks-trust.ts";
 import { type ServeMcpOptions, buildMcp } from "./serve-mcp-server.ts";
 import { type RelayOptions, relayChoice } from "./serve-relay.ts";
+import { sessionStoreDir } from "./session-dirs.ts";
 import { APP_VERSION } from "./version.ts";
 import {
   type A2ACards,
@@ -217,11 +220,35 @@ export interface ServeHandle {
 }
 
 /**
- * Where a `serve` daemon keeps its sessions: one directory per project, apart
- * from the client's `<configDir>/sessions` (the client writes the same uids).
+ * Where a `serve` daemon keeps its DAEMON-ONLY per-project state (docs/feat/
+ * remote-access-u0b.md design 1): the store lock (one daemon per project), the
+ * relay identity `relay.json` and the tombstones `deleted-sessions`. Its
+ * SESSION files live beside the laptop's, in `sessionStoreDir` — one writer
+ * class per session, named by its sidecar (`daemon/src/session-owner.ts`).
  */
 export function daemonStoreDir(config: Pick<TentacleConfig, "configDir" | "cwd">): string {
   return join(config.configDir, "daemon", projectKey(config.cwd));
+}
+
+/**
+ * How many SESSIONS an older daemon left in its own folder — counted from the
+ * names only, so nothing there is read, opened or moved (docs/feat/
+ * remote-access-u0b.md D2: the start-up notice that says how to keep them).
+ */
+async function olderSessionFiles(dir: string): Promise<number> {
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch {
+    return 0;
+  }
+  const ids = new Set<string>();
+  for (const name of names) {
+    if (name.startsWith(".")) continue;
+    if (name.endsWith(".jsonl")) ids.add(name.slice(0, -".jsonl".length));
+    else if (name.endsWith(".state.json")) ids.add(name.slice(0, -".state.json".length));
+  }
+  return ids.size;
 }
 
 /**
@@ -585,7 +612,11 @@ export async function startDaemon(
   config: TentacleConfig,
   options: ServeOptions,
 ): Promise<ServeHandle> {
+  // The daemon-only state: the store lock (one daemon per project), the
+  // tombstones and the relay identity (docs/feat/remote-access-u0b.md D1).
   const dir = daemonStoreDir(config);
+  // The SESSION files, in the same per-project directory as the laptop's.
+  const storeDir = sessionStoreDir(config.configDir, config.cwd);
   // The computer's identity comes FIRST: without one no device can be
   // authenticated, and a non-loopback bind with the device route on must never
   // start by accident on a store a human has to fix (F26, docs/feat/device-pairing.md).
@@ -643,7 +674,7 @@ export async function startDaemon(
   try {
     // The laptop's log format (docs/feat/session-log-serve-store.md): `<uid>.jsonl`
     // + the daemon's state file. `keepSuperseded` from THIS host's config.
-    const store = new LogSessionStore(dir, {
+    const store = new LogSessionStore(storeDir, {
       keepSuperseded: config.sessions?.keepSuperseded === true,
       onAside: (info) => options.onNotice?.(`set ${info.file} aside: ${info.reason}`),
     });
@@ -988,8 +1019,12 @@ async function reloadedHost(
   // An image blob dir with no log (docs/feat/attachments-durable.md D3): a
   // delete cut short after its log (tombstoned), an older build's delete, or a
   // session that uploaded but never wrote a log. Nothing is live before the
-  // host serves, and no history can name those bytes: removed.
+  // host serves, and no history can name those bytes: removed — but only for a
+  // TOMBSTONED id: this directory is the laptop's too, and a blob dir with no
+  // log may be a laptop session's upload that landed before its first log write
+  // (docs/feat/remote-access-u0b.md D6: bytes kept, never lost).
   for (const id of await store.blobOrphans()) {
+    if (!sessionHost.isDeleted(id)) continue;
     await store.removeBlobs(id).catch((error) => options.onError?.(error as Error));
   }
   for (const id of logs) {
@@ -999,15 +1034,27 @@ async function reloadedHost(
       continue;
     }
     const files = `${store.file(id)} / ${store.stateFile(id)}`;
-    const state = await persister.loadState(id);
-    if (!state.ok && state.missingState) {
-      // A new session cut before its first write landed (FM 5): as today it
-      // does not exist after the restart; its bytes are kept, the id is free.
-      await store
-        .setAside(id, "a log with no state file (a session cut before its first save landed)")
-        .catch((error) => options.onError?.(error as Error));
+    // Whose session it is (docs/feat/remote-access-u0b.md design 3): the laptop
+    // shares this directory now, and its sessions are NOT the daemon's to load,
+    // write, sweep or set aside. No sidecar, or a `host: "laptop"` marker →
+    // nothing at all (no notice, no byte touched).
+    const decision = reloadDecision(await persister.readSidecar(id), id);
+    if (decision.action === "ignore") continue;
+    if (decision.action === "refuse") {
+      persister.block(id);
+      notice(`skipped ${files}: ${decision.reason} (left as is)`);
       continue;
     }
+    if (decision.file.kind === "marker") {
+      // `host: "daemon"` is written only by the hand-over a later step adds
+      // (U0c): this build cannot adopt it, so it is blocked and said (D7).
+      persister.block(id);
+      notice(
+        `skipped ${files}: it was handed to the daemon by a newer step (U0c) this build cannot load (left as is)`,
+      );
+      continue;
+    }
+    const state = await persister.loadState(id);
     if (!state.ok) {
       persister.block(id);
       notice(`skipped ${files}: ${state.reason} (left as is)`);
@@ -1035,6 +1082,17 @@ async function reloadedHost(
     }
     restored++;
   }
+  // Session files an OLDER build left in the daemon-only folder are not this
+  // daemon's to load, move or delete (docs/feat/remote-access-u0b.md D2, Q-U3):
+  // one notice counts them and says how to keep hosting them. Nothing there is
+  // opened, moved, set aside or deleted — `tentacle logs <id>` still reads it.
+  const older = await olderSessionFiles(daemonStoreDir(config));
+  if (older > 0) {
+    const one = older === 1;
+    notice(
+      `${older} session${one ? "" : "s"} of an older tentacle daemon in ${daemonStoreDir(config)} ${one ? "is" : "are"} not loaded (${one ? "it is" : "they are"} left untouched; tentacle logs <id> still reads ${one ? "it" : "them"}) — to host ${one ? "it" : "them"} again, stop the daemon and move ${one ? "its" : "their"} files to ${store.directory} (see CHANGELOG)`,
+    );
+  }
   if (restored > 0 || archived > 0) {
     const waiting =
       resumed > 0
@@ -1042,7 +1100,7 @@ async function reloadedHost(
         : "";
     const kept = archived > 0 ? `, ${archived} archived,` : "";
     notice(
-      `restored ${restored} session${restored === 1 ? "" : "s"}${kept} from ${daemonStoreDir(config)}${waiting}`,
+      `restored ${restored} session${restored === 1 ? "" : "s"}${kept} from ${store.directory}${waiting}`,
     );
   }
   return sessionHost;

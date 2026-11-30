@@ -11,7 +11,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { daemonStoreDir } from "../../cli/src/serve.ts";
+import { sessionStoreDir } from "../../cli/src/session-dirs.ts";
 import {
   type Mounted,
   type WireRequest,
@@ -93,7 +93,7 @@ test("T9: a pasted PNG path under `connect` reaches the model, and the log keeps
   expect(urls[0]).toBe(`data:image/png;base64,${Buffer.from(PNG).toString("base64")}`);
 
   // The history kept the REF, never the bytes (`media_message`).
-  const dir = daemonStoreDir({ configDir: join(temp.root, "config"), cwd: stack.cwd });
+  const dir = sessionStoreDir(join(temp.root, "config"), stack.cwd);
   const names = await readdir(dir);
   const logs = names.filter((n) => n.endsWith(".jsonl"));
   expect(logs.length).toBeGreaterThan(0);

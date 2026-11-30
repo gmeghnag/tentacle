@@ -106,7 +106,9 @@ describe("startDaemon bounds sessions (end to end over a real socket)", () => {
 
   // `serve` persists its sessions now: each test starts from an empty store.
   afterEach(async () => {
+    // Session files in `sessions/`, the daemon-only state in `daemon/` (remote-access-u0b D1).
     await rm(join(dir, "config", "daemon"), { recursive: true, force: true });
+    await rm(join(dir, "config", "sessions"), { recursive: true, force: true });
   });
 
   afterAll(async () => {

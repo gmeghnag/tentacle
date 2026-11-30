@@ -13,7 +13,8 @@ import { RemoteClient, connectWebSocket } from "@tentacle/client";
 import type { ChatRequest, ModelProvider, StreamEvent } from "@tentacle/core";
 import { PermissionBroker } from "@tentacle/core";
 import { type TentacleConfig, loadConfig } from "../src/config.ts";
-import { type ServeHandle, type ServeOptions, daemonStoreDir, startDaemon } from "../src/serve.ts";
+import { type ServeHandle, type ServeOptions, startDaemon } from "../src/serve.ts";
+import { sessionStoreDir } from "../src/session-dirs.ts";
 
 const fixture = join(import.meta.dir, "fixtures", "mcp-stdio-server.ts");
 /** A session's seed title: the wire's shape, not a bare string. */
@@ -283,7 +284,7 @@ describe("serve sessions get the host's MCP servers", () => {
     expect(id).not.toBeNull();
     if (id === null) return;
     await first.handle.stop();
-    const storeDir = daemonStoreDir(first.config);
+    const storeDir = sessionStoreDir(first.config.configDir, first.config.cwd);
     await until(() => existsSync(join(storeDir, `${id}.jsonl`)));
 
     // Second run: the record is RESTORED while the server is still handshaking

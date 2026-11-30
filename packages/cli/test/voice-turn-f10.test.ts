@@ -25,7 +25,8 @@ import type { ChatRequest, ModelProvider, StreamEvent } from "@tentacle/core";
 import { VOICE_SPOKEN_LINE } from "@tentacle/core";
 import { PROTOCOL_VERSION } from "@tentacle/protocol";
 import { RpcPeer } from "@tentacle/transport";
-import { daemonStoreDir, startDaemon } from "../src/serve.ts";
+import { startDaemon } from "../src/serve.ts";
+import { sessionStoreDir } from "../src/session-dirs.ts";
 
 const dirs: string[] = [];
 const handles: { stop(): Promise<void> }[] = [];
@@ -126,7 +127,7 @@ describe("F10 the transient voice line is never persisted", () => {
     ).toBe(true);
 
     // ...and the store on disk does not.
-    const store = daemonStoreDir(config);
+    const store = sessionStoreDir(config.configDir, config.cwd);
     await until(() => readdirSync(store).some((f) => f.endsWith(".jsonl")));
     const files = readdirSync(store).filter((f) => f.endsWith(".jsonl"));
     expect(files.length).toBeGreaterThan(0);
