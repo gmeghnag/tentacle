@@ -67,7 +67,11 @@ describe("spawnContainerDelete (the exit net)", () => {
     if (!pathKey) {
       throw new Error("no PATH key in the child env");
     }
-    expect(s.env[pathKey]).toBe(process.env[pathKey]);
+    const parentPath = process.env[pathKey];
+    if (parentPath === undefined) {
+      throw new Error("no PATH in the parent env");
+    }
+    expect(s.env[pathKey]).toBe(parentPath);
     const argv = s.cmd.join(" ");
     expect(argv).not.toContain("SECRETKEYMATERIAL");
     expect(argv).not.toContain("CERT-PEM");

@@ -116,7 +116,11 @@ describe("spawnPodDelete", () => {
     if (!pathKey) {
       throw new Error("no PATH key in the child env");
     }
-    expect(call.env[pathKey]).toBe(process.env[pathKey]);
+    const parentPath = process.env[pathKey];
+    if (parentPath === undefined) {
+      throw new Error("no PATH in the parent env");
+    }
+    expect(call.env[pathKey]).toBe(parentPath);
   });
 
   test("a spawn failure is swallowed (best-effort, must not break the exit)", () => {
