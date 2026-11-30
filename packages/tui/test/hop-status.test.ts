@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { hopMovedNotice, hopShownCwd, noticeText } from "../src/hop-status.ts";
+import { hopMovedNotice, hopPlaceText, hopShownCwd, noticeText } from "../src/hop-status.ts";
 import { renderMarkdown } from "../src/markdown.ts";
 
 // docs/fix/session-hop-live.md D2: the hop's lines are markdown (`_…_`), and
@@ -21,6 +21,16 @@ describe("noticeText", () => {
     // biome-ignore lint/suspicious/noControlCharactersInRegex: SGR stripping
     const shown = renderMarkdown(`_${noticeText(raw)}_`).replace(/\x1b\[[0-9;]*m/g, "");
     expect(shown).toContain(raw);
+  });
+});
+
+describe("hopPlaceText (RA1)", () => {
+  test("the daemon prints the user-facing word, and the others are unchanged", () => {
+    // docs/feat/remote-access.md RA1: `HopPlaceView` gained `daemon`, which has
+    // no engine and no workload name to print.
+    expect(hopPlaceText({ kind: "daemon" })).toBe("daemon");
+    expect(hopPlaceText({ kind: "local" })).toBe("local");
+    expect(hopPlaceText({ kind: "workload", engine: "docker", name: "box" })).toBe("docker:box");
   });
 });
 

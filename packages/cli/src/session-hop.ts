@@ -316,6 +316,10 @@ function targetText(spec: HopSpec): string {
   if (spec.target === "attach") {
     return placeText({ kind: "workload", ...spec.workload });
   }
+  // RA1: `/remote-control`'s own target, in the user-facing word.
+  if (spec.target === "daemon") {
+    return "the daemon";
+  }
   return spec.image === undefined ? "a container" : `a container (${spec.image})`;
 }
 

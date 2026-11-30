@@ -160,6 +160,15 @@ export function hopTurnEnd(state: HopTurnWatch): HopTurnWatch {
 }
 
 /**
+ * Where a session is that a PROPOSAL (or its auto-accept answer) can come from:
+ * the laptop, a workload, or the project's daemon (docs/feat/remote-access.md RA1).
+ */
+export type HopOrigin =
+  | { readonly kind: "local" }
+  | { readonly kind: "workload" }
+  | { readonly kind: "daemon" };
+
+/**
  * The ONE thing to ask at a turn's end, or `none`. `ask` is injected, never
  * imported: this module must not touch a broker itself, and a test's spy is the
  * single-broker proof (AGENTS §9). A proposal whose result never arrived is not a
@@ -175,7 +184,7 @@ export async function hopAskAtTurnEnd(
    * (`hopAutoAcceptable`) — and nothing about the request's text. Absent: the
    * prompt is asked for as a human's (`hopAuto` unset).
    */
-  origin?: { readonly kind: "local" } | { readonly kind: "workload" },
+  origin?: HopOrigin,
 ): Promise<HopProposalOutcome> {
   const proposed = state.proposal;
   if (!state.ended || proposed === undefined) {
@@ -225,11 +234,14 @@ export type HopFolderFate = "shared" | "not shared" | "local";
  * `place()` (the origin). It is the ONLY producer of `hopAuto` — a test's mutation
  * (`return true`) makes the workload→local row fail.
  */
-export function hopAutoAcceptable(
-  spec: HopSpec,
-  origin: { readonly kind: "local" } | { readonly kind: "workload" },
-): boolean {
-  return !(spec.target === "local" && origin.kind === "workload");
+export function hopAutoAcceptable(spec: HopSpec, origin: HopOrigin): boolean {
+  // RA1 (D11): a hop ONTO the daemon is never auto-answered, and `local` is
+  // auto-answerable only FROM the laptop itself — a workload's or the daemon's
+  // session asking to run commands on this machine is a human's question.
+  if (spec.target === "daemon") {
+    return false;
+  }
+  return !(spec.target === "local" && origin.kind !== "local");
 }
 
 /**

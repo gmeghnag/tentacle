@@ -55,7 +55,9 @@ export function hopLeaveEntry(
   place: HopPlace,
   locators: KeptLocation | undefined,
 ): KeptFile | undefined {
-  if (place.kind === "local" || locators === undefined) {
+  // RA1: only a WORKLOAD has an index entry (local and the daemon have nothing
+  // this laptop keeps track of, so there is nothing to tidy either).
+  if (place.kind !== "workload" || locators === undefined) {
     return undefined;
   }
   const key = locationKey({ engine: place.engine, ...locators });
@@ -69,7 +71,7 @@ export function hopLeaveEntry(
 
 /** The one line a removal leaves: it stayed (and how to remove it), or its fate. */
 function leaveNotice(place: HopPlace, removal: KeptRemoval): string {
-  if (place.kind === "local") {
+  if (place.kind !== "workload") {
     return "";
   }
   const engine = place.engine;
@@ -90,7 +92,7 @@ export function createHopLeave(deps: HopLeaveDeps): HopLeaver {
   const remove = deps.remove ?? removeVerifiedKept;
   const read = deps.read ?? readKept;
   return async (place, keep) => {
-    if (place.kind === "local") {
+    if (place.kind !== "workload") {
       return null;
     }
     const found = hopLeaveEntry(read(deps.dir).entries, place, locatorsOf(deps, place.engine));

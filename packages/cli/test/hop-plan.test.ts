@@ -7,6 +7,7 @@ import {
   hopCancelPlan,
   hopDelete,
   hopPlan,
+  placeText,
 } from "../src/hop-plan.ts";
 
 // docs/feat/session-hop.md slice H1: D1 step 1 (may this hop run), D7 (join a
@@ -27,6 +28,7 @@ const base: HopPlanInput = {
   jobs: 0,
   running: false,
   queued: 0,
+  attachedOthers: 0,
 };
 const plan = (over: Partial<HopPlanInput>) => hopPlan({ ...base, ...over });
 
@@ -293,6 +295,125 @@ describe("hopDelete: D5", () => {
     expect(hopDelete({ workload, keep: false, createdByHop: false })).toEqual({
       kind: "keep",
       notice: "box is not ours: left alone",
+    });
+  });
+});
+// docs/feat/remote-access.md RA1: the daemon rows. `/remote-control` reuses this
+// plan unchanged, so a refusal of a hop ONTO the daemon, and of the hop back, is
+// one row here — early UX: the daemon is still the authority (session-release).
+describe("hopPlan: the daemon place (RA1)", () => {
+  const daemon: HopPlace = { kind: "daemon" };
+  const pod: HopPlace = { kind: "workload", engine: "docker", name: "box" };
+  const onDaemon = { target: "daemon", keep: true } as const;
+  const off = { target: "local", keep: true, remoteOff: true } as const;
+  const moveLocal = { target: "local", keep: true } as const;
+
+  test("local -> daemon at an idle hop starts; a running turn or a queue defers it", () => {
+    expect(plan({ spec: onDaemon })).toEqual({ kind: "hop" });
+    expect(plan({ spec: onDaemon, running: true })).toEqual({ kind: "queue" });
+    expect(plan({ spec: onDaemon, queued: 1 })).toEqual({ kind: "queue" });
+  });
+
+  test("`off` from local (or from a pod) says remote control is not on — D2", () => {
+    // D2: `off` never moves a pod session; it is not a second spelling of
+    // `/move local`. Mutation: fall through to the hop → both rows become `hop`.
+    expect(plan({ spec: off })).toEqual({ kind: "notice", text: "remote control is not on" });
+    expect(plan({ spec: off, current: pod })).toEqual({
+      kind: "notice",
+      text: "remote control is not on",
+    });
+  });
+
+  test("the hop back from the daemon: `off` and `/move local` are the same hop (D3)", () => {
+    expect(plan({ spec: off, current: daemon })).toEqual({ kind: "hop" });
+    expect(plan({ spec: moveLocal, current: daemon })).toEqual({ kind: "hop" });
+  });
+
+  test("already on the daemon says so, and `off` is NOT that notice", () => {
+    // Row 2 must precede row 4, or `off` from local would read `already local`.
+    expect(plan({ spec: onDaemon, current: daemon })).toEqual({
+      kind: "notice",
+      text: "remote control is already on",
+    });
+  });
+
+  test("a hop onto the daemon from a workload is refused, with the fix", () => {
+    expect(plan({ spec: onDaemon, current: pod })).toEqual({
+      kind: "notice",
+      text: "can't use remote control from docker:box: /move local first",
+    });
+  });
+
+  test("from the daemon, a container or attach hop is refused (D4)", () => {
+    // D4: /remote-control off first — never a release and a move in one step.
+    expect(plan({ spec: { target: "container", keep: true }, current: daemon })).toEqual({
+      kind: "notice",
+      text: "can't move from the daemon: /remote-control off first",
+    });
+    expect(
+      plan({
+        spec: { target: "attach", workload: { engine: "docker", name: "box" }, keep: true },
+        current: daemon,
+      }),
+    ).toEqual({ kind: "notice", text: "can't move from the daemon: /remote-control off first" });
+  });
+
+  test("the hop back refuses when another client may be attached (D10)", () => {
+    // Mutation: treat `null` as 0 → the first row hops and ends another client's
+    // session (the doubt is a refusal, as `ownUidVerdict`).
+    expect(plan({ spec: off, current: daemon, attachedOthers: null })).toEqual({
+      kind: "notice",
+      text: "can't tell whether another client is attached — staying on the daemon",
+    });
+    expect(plan({ spec: off, current: daemon, attachedOthers: 1 })).toEqual({
+      kind: "notice",
+      text: "another client is attached — close it, or quit (the session stays on the daemon)",
+    });
+    expect(plan({ spec: off, current: daemon, attachedOthers: 0 })).toEqual({ kind: "hop" });
+  });
+
+  test("the attached-client rows win over the queue (they are facts, not timing)", () => {
+    expect(plan({ spec: off, current: daemon, attachedOthers: null, running: true })).toEqual({
+      kind: "notice",
+      text: "can't tell whether another client is attached — staying on the daemon",
+    });
+    expect(plan({ spec: off, current: daemon, attachedOthers: 2, queued: 1 })).toEqual({
+      kind: "notice",
+      text: "another client is attached — close it, or quit (the session stays on the daemon)",
+    });
+  });
+
+  test("background work refuses the daemon hop both ways (Q2)", () => {
+    expect(plan({ spec: onDaemon, jobs: 1 })).toEqual({
+      kind: "notice",
+      text: "can't move: a background job is still running",
+    });
+    expect(plan({ spec: onDaemon, subagents: 1 })).toEqual({
+      kind: "notice",
+      text: "can't move: a background sub-agent is still running",
+    });
+    expect(plan({ spec: off, current: daemon, jobs: 1 })).toEqual({
+      kind: "notice",
+      text: "can't move: a background job is still running",
+    });
+  });
+
+  test("a down link still wins over every daemon row", () => {
+    expect(plan({ spec: onDaemon, linkUp: false })).toEqual({
+      kind: "notice",
+      text: "can't move: the link is down",
+    });
+    expect(plan({ spec: off, current: daemon, linkUp: false })).toEqual({
+      kind: "notice",
+      text: "can't move: the link is down",
+    });
+  });
+
+  test("the place and the daemon spec are one line each", () => {
+    expect(placeText(daemon)).toBe("daemon");
+    expect(placeText(local)).toBe("local");
+    expect(plan({ spec: off, current: daemon, attachedOthers: null })).toMatchObject({
+      kind: "notice",
     });
   });
 });

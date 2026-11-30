@@ -556,7 +556,8 @@ export interface HopTargetView {
 
 /**
  * A place, structurally the cli's `HopPlace` (the TUI does not depend on the
- * cli): `local`, or an engine + workload name (+ the k8s container).
+ * cli): `local`, an engine + workload name (+ the k8s container), or the
+ * project's `tentacle daemon` (`/remote-control`).
  */
 export type HopPlaceView =
   | { readonly kind: "local" }
@@ -567,7 +568,13 @@ export type HopPlaceView =
       readonly container?: string;
       /** k8s only (OD1): the namespace, printed as `kubernetes:<ns>/<pod>[/<c>]`. */
       readonly namespace?: string;
-    };
+    }
+  /**
+   * The project's daemon (docs/feat/remote-access.md RA1): no fields — the
+   * daemon RECORD and its URL belong to the target (`cli/src/serve-pick.ts`), and
+   * the badge that names it is RA5's.
+   */
+  | { readonly kind: "daemon" };
 
 /** The place the session is at NOW, and every later move (`AppProps.targetFeed`). */
 export interface TargetFeed {

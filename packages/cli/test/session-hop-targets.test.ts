@@ -1490,3 +1490,35 @@ describe("H6 the D7(a) seam is wired in production, not only in this rig", () =>
     expect(main).toContain("createHopRuntime({");
   });
 });
+
+// docs/feat/remote-access.md RA1. The factory sends every spec that is neither
+// `local` nor `attach` to the CONTAINER branch, so a daemon spec used to become a
+// container nobody asked for — a silent fall-through TypeScript cannot see.
+describe("RA1 a daemon spec never reaches the container fall-through", () => {
+  test("it fails with one line, and no engine host is built or called", async () => {
+    const log: FakeHostLog = { calls: [] };
+    const hosts: string[] = [];
+    const statuses: string[] = [];
+    const build = createHopTargets({
+      config: config(dir),
+      shared: sharedPair(),
+      status: statuses.push.bind(statuses),
+      notify: () => {},
+      host: (engine) => {
+        hosts.push(engine);
+        return { host: fakeHost(log), locators: {} };
+      },
+    });
+    // Mutation: delete the `daemon` branch → this row builds a container (and
+    // `log.calls` records `create`), or fails for the wrong reason.
+    const built = await build({ target: "daemon", keep: true }, "uid-1");
+    expect(built.kind).toBe("failed");
+    expect(built.kind === "failed" ? built.notice : "").toBe(
+      "not moved: remote control is not available yet",
+    );
+    expect(log.calls).toEqual([]);
+    expect(hosts).toEqual([]);
+    // Nothing claims to be moving: the refusal is one line, not a phase.
+    expect(statuses).toEqual([]);
+  });
+});

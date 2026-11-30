@@ -43,10 +43,15 @@ export function hopShownCwd(view: HopTargetView | null, laptopCwd: string): stri
   return view?.cwd ?? laptopCwd;
 }
 
-/** The place as one line (`local`, `docker:box`, `kubernetes:<ns>/web-0/app`). */
+/** The place as one line (`local`, `daemon`, `docker:box`, `kubernetes:<ns>/web-0/app`). */
 export function hopPlaceText(place: HopPlaceView): string {
   if (place.kind === "local") {
     return "local";
+  }
+  // docs/feat/remote-access.md RA1: the daemon is a place with no engine and no
+  // workload name — it prints the user-facing word and nothing else.
+  if (place.kind === "daemon") {
+    return "daemon";
   }
   // ONE label (OD1): the badge, the notices and the prompt cannot disagree, and a
   // k8s pod is never printed as `kubernetes:<pod>/<container>` (which now reads as

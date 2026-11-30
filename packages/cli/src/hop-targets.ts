@@ -206,6 +206,12 @@ export function createHopTargets(deps: HopTargetDeps) {
     if (spec.target === "attach") {
       return attachTarget(deps, spec.workload, sessionId, opts);
     }
+    // RA1: a daemon spec MUST NOT reach the container fall-through below — that
+    // would build a container nobody asked for. The target itself is RA3′'s; until
+    // then a daemon hop is one honest refusal.
+    if (spec.target === "daemon") {
+      return { kind: "failed", notice: "not moved: remote control is not available yet" };
+    }
     return containerTarget(deps, spec.image, sessionId, opts);
   };
 }
@@ -771,7 +777,9 @@ function builtOf(
  * (`containerTarget`), because only the build knows whether it mounted.
  */
 function folderFate(place: HopBuilt["place"]): HopFolderFate {
-  return place.kind === "local" ? "local" : "not shared";
+  // RA1: the daemon is the same host and the same folder, so from the place
+  // alone it is `local` (a container hop overrides this from its own plan).
+  return place.kind === "workload" ? "not shared" : "local";
 }
 
 /** `docker:box` / `kubernetes:<ns>/web-0/app` — the ONE label (OD1, `workloadText`). */

@@ -247,7 +247,9 @@ export function createHopRuntime(deps: HopRuntimeDeps): HopRuntime {
 
 /** The badge a place paints (D3: `local` has none, as today). */
 function badgeOf(place: HopPlace): TargetBadge | null {
-  return place.kind === "local"
+  // RA1: only a WORKLOAD has a badge. `local` has none, and the daemon's own
+  // (`⇄ remote`) is RA5's — an inert `null` until then.
+  return place.kind !== "workload"
     ? null
     : {
         engine: place.engine,

@@ -186,11 +186,13 @@ export function proposalNotice(spec: HopSpec, reason?: string): string {
   const where =
     spec.target === "attach"
       ? workloadText(spec.workload)
-      : spec.target === "container"
-        ? spec.image === undefined
-          ? "a container (the default image)"
-          : `a container running ${untrustedText(spec.image)}`
-        : "local";
+      : spec.target === "daemon"
+        ? "the daemon"
+        : spec.target === "container"
+          ? spec.image === undefined
+            ? "a container (the default image)"
+            : `a container running ${untrustedText(spec.image)}`
+          : "local";
   const why = reason === undefined || reason === "" ? "" : ` — ${untrustedText(reason)}`;
   const remove = spec.keep ? "" : " (and remove the workload this hop created)";
   return `_the model proposes moving this session to ${where}${remove}${why}_`;
@@ -256,6 +258,10 @@ export function hopPromptDetail(spec: HopSpec, facts: HopPromptFacts = {}): stri
       // Read-write, and the HOST path: what becomes reachable from the image.
       lines.push(`mount: ${untrustedText(facts.mount)} (read-write)`);
     }
+  } else if (spec.target === "daemon") {
+    // RA1: what `/remote-control` changes, in the owner's words. Nothing of the
+    // session is destroyed — the daemon hosts the same conversation on this host.
+    lines.push("the daemon — paired devices can follow and drive this session");
   } else {
     lines.push(`attach to ${workloadName(spec.workload)} — tentacle is injected into it`);
     if (spec.workload.engine === "kubernetes") {
