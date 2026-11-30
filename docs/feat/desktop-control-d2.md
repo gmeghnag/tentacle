@@ -520,4 +520,52 @@ touched file clean. The full `bun run check` gate is the orchestrator's
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-opus-5-5, 2026-11-30* (fresh context; same model as the planner, different from the DeepSeek executor)
+
+**Verdict: REQUEST-CHANGES** (one gate blocker, one unimplemented failure-mode row).
+
+1. **HIGH — `bun run lint` is red.** `package.json:7-10`: the branch reflowed
+   `"workspaces": ["packages/*", "apps/*"]` to multi-line; Biome reports
+   `./package.json format … Found 1 error`. Fix: `biome check --write package.json`.
+   The Execution claim "biome on every touched file clean" is false for this file.
+2. **MEDIUM — the "helper rebuilt → status says toggle it off/on" row is not
+   built.** `packages/cli/src/desktop-cmd.ts:110-124` prints only `NOT granted`
+   + "run `tentacle desktop setup`". `install.sh:133-172` replaces the helper on
+   every CLI release (version compare), so the ad-hoc cdhash changes and the
+   grants are lost on EVERY upgrade while System Settings still shows
+   `tentacle-desktop` ON; `setup` may then not re-prompt. Plan B (helper
+   `--version`, neverCapture count, ad-hoc hint) and the Failure-modes table
+   promised it; Execution D does not record the drop. Add the hint (e.g. on
+   `no_permission`: "if it already shows ON, toggle it off and on / remove and
+   re-add") + a table row in `desktop-cmd.test.ts`.
+
+Non-blocking: `install.sh:177` `detect_target() {  os=…` (newline eaten; valid
+sh, ugly); `Tree.swift` `walk` sets `truncated` at exactly `maxNodes` even with
+no unseen child; the disclaim skip trusts env `TENTACLE_DESKTOP_ISOLATED=1`
+(`main.swift:31`) — a daemon env carrying it runs terminal-attributed; no
+escalation over the terminal itself, but `responsibility_get_pid_responsible_for_pid`
+would make "never terminal-attributed" true by construction.
+
+**Gate (touched files):** 8 TS files 97 pass / 9 skip / 0 fail; `desktop:test`
+11 XCTest pass; `typecheck` clean; `lint` 1 error (finding 1). Full `bun run
+test` not run (orchestrator's).
+
+**Mutations (all reverted, `git status` clean):** real `CGEvent…post` line in
+`Shot.swift` → read-only pin red (a commented line is correctly ignored);
+`statusReport` ok on `no_permission` → `desktop-cmd` red; install keep-branch
+without `return` → "same version is kept, file untouched" red.
+
+**Attacks tried:** (a) e2e: real debug helper via `probeWithHelper` +
+`statusReport` → `no_permission`, both grants false, correct next step;
+raw session garbage → `bad_request` id 0, unknown op → `bad_request` id 2,
+`shot "0"` → `no_permission` (gated before lookup), probe still answers, EOF →
+exit 0 in 2 ms. (b) Fail-closed: every op (`windows/shot/tree`) and `--setup`
+refuse when unisolated — holds. (c) id 0 garbage reply cannot hit a pending
+request (link ids start at 1, `desktop-link.ts:152`) — holds. (d) Orphan:
+wrapper SIGKILL → child `NOTE_EXIT`, or stdin EOF when the daemon drops the
+pipe — converges. (e) §7: no new session path, no protocol change
+(`grants` optional on a strip schema), no output under Ink — hold.
+
+**Executor:** solid helper and honest S0 drift on byte-identity; but claimed
+lint-clean without running it on `package.json`, and silently dropped part of
+the planned `status` surface.
