@@ -696,3 +696,46 @@ is fixed.
   `bun run typecheck` is clean. I did not run the full `bun run test`.
 - **Executor:** honest. It says outright that nothing ran on Windows, and it
   flags the Execution pointer to the probe scripts as stale.
+
+### Round 3
+
+*— claude-opus-5-5, 2026-11-30* (same fresh-context reviewer as rounds 1–2)
+
+**Verdict: PASS.**
+
+- **Finding 1 (HIGH): CLOSED on the recorded evidence.** Fix round 2 records
+  a Windows run on the PC:
+  - red on `main`: 37 / 15 / 7 fails;
+  - green on the branch: shell 24/0, process-tree 13 pass / 4 skip (the pinned
+    `posixOnly` ones) / 0 fail, host-execution 26/0, win-job 5/0, search 99/0;
+  - the `ActiveProcesses` offset measured, assign = 1, and D3/D4 (kill-on-close
+    without `/T`, a detached sibling surviving) passing;
+  - 5 Windows mutations, each red.
+
+  The record is specific and also reports its misses: one mutation stayed
+  green in the final form, and the 13 failures were found and fixed. **I did
+  not re-run it** (my ssh still needs an approval this session lacks), so this
+  rests on Execution's record.
+- **New `WinJobRegistry.kill` rule** (`win-job.ts:225-235`: a job the query
+  confirms empty → `false`; `-1` still kills). It is correct. A tracked live
+  leader can't read 0, so nothing live is skipped, and `terminate` → `false`
+  leaves the real exit code. Mutations, each reverted with a clean
+  `git status`:
+  - unconditional `terminate` → 1 fail;
+  - `<= 0` → 1 fail (pins the `-1` direction).
+- **Test-only changes:**
+  - `out-link` is now a real outside target (`ROOT/outside`). Mutated to point
+    inside → **2 fails on macOS**, so both rows, including the rg one, really
+    run here; nothing became a silent skip.
+  - The rg guard via `shRun` keeps `rg` found on macOS.
+  - `graceMs` / `emptyKillAnswersFalse` leave the POSIX assertions exactly as
+    before.
+  - `writeFileSync` fixes a real race the old unawaited `Bun.write` had.
+- **Gate (macOS):** `exec/test` + tools search/builtins + posix-only → **313
+  pass, 0 fail, 0 skip**. `bun run lint` is clean and `bun run typecheck` is
+  clean. The full `bun run test` is the orchestrator's merge gate.
+- **Nits left (not blocking):** `pwshPath` has no drive-path check; a stop in
+  the ~1 ms after the leader exits may still answer `true` on Windows (stated
+  in the doc).
+- **Executor:** thorough and honest. It recorded the native red/green, the
+  mutation that stayed green, and the plan drift.
