@@ -1,0 +1,273 @@
+# fix/shell-bash — the shell tool runs bash when present
+
+> **Status:** context · **implementation (APPROVED)** · execution · review · done
+> **Branch:** `fix/shell-bash`
+> **Type:** fix · **Size:** S · **Blast:** cross-module · **Suited:** DeepSeek executes; Review red-teams the prefix matcher (D5)
+> **Changelog:** `changelog.d/shell-bash.fixed.md`
+
+## Context
+
+*— claude-sonnet-5-5, 2026-11-30*
+
+The shell tool runs `/bin/sh -c` hard-coded (`packages/exec/src/host-execution.ts:405`),
+and the model is told so (`packages/tools/src/builtins.ts:579`). On Debian `/bin/sh`
+is dash. Qwen writes bash (arrays, `[[ ]]`, `set -o pipefail`, brace expansion) and
+loses about 20 turns per bench campaign on dash-only errors (TODO.md item
+**fix/shell-bash**, option O4; must be in the binary of the next Qwen bench). That
+count comes from the TODO item and was not re-measured here.
+
+Constraints: leave a seam for windows-support W3
+(`docs/eval/windows-support.md:119-126`, `:359`), do not implement it; images
+without bash must keep working.
+
+**Second finding (must be fixed with it).** The session "always allow" matcher
+refuses only `` $( ``, backticks and `<( >(` (`packages/agent/src/shell-prefix.ts:49`).
+Bash evaluates more than that, so an approved `echo`, `[[` or `let` prefix
+auto-runs a hidden command. dash does not run it: switching Linux to bash without
+fixing the matcher would open this on Linux.
+
+**Repro** (`.tentacle/tmp/shell-bash/repro.ts`, run with `bun`, macOS, 2026-11-30):
+
+```ts
+import { commandCoveredByPrefixes } from "../../worktrees/shell-bash/packages/agent/src/shell-prefix.ts";
+import { HostExecution } from "../../worktrees/shell-bash/packages/exec/src/host-execution.ts";
+
+// 1. the missing capability
+const env = new HostExecution();
+console.log("exec:", await env.exec('echo "$0"; [[ -o posix ]] && echo posix || echo bash-mode'));
+const bashism = "set -o pipefail; a=(x y); [[ ${a[1]} == y ]] && echo {1..3}";
+for (const sh of ["/bin/dash", "/bin/bash"]) {
+  const p = Bun.spawnSync([sh, "-c", bashism]);
+  console.log(sh, p.exitCode, JSON.stringify(p.stdout.toString()), p.stderr.toString().trim());
+}
+console.log("PATH bash:", Bun.which("bash"));
+console.log(Bun.spawnSync(["/bin/bash", "-c", "echo $BASH_VERSION"]).stdout.toString().trim());
+
+// 2. does an approved prefix cover a command that runs a hidden `echo HIDDEN`?
+// (no `&` in the hidden command: the matcher splits on it)
+const H = "echo HIDDEN >/dev/stderr";
+const cases: [string, string][] = [
+  ["echo", `echo \${x:=$'a[\\x24(${H})0]'} \${PWD:x}`],
+  ["echo", `echo \${x:=$'\\x24(${H})'} \${x@P}`],
+  ["[[", `[[ 'a[$'"(${H})0]" -eq 0 ]]`],
+  ["let", `let 'a[$'"(${H})0]"`],
+  ["printf", `printf -v 'a[$'"(${H})0]" x`],
+  ["test", `test -v 'a[$'"(${H})0]"`],
+  ["echo", `echo $['a[$'"(${H})0]"]`],
+];
+for (const [prefix, cmd] of cases) {
+  console.log(`\nprefix=${prefix}  cmd: ${cmd}`);
+  console.log(`  covered=${commandCoveredByPrefixes(cmd, [prefix])}`);
+  for (const sh of ["/bin/dash", "/bin/bash"]) {
+    const err = Bun.spawnSync([sh, "-c", cmd]).stderr.toString();
+    console.log(`  ${sh} ran-hidden=${/^HIDDEN$/m.test(err)}`);
+  }
+}
+```
+
+Output:
+
+```
+exec: { stdout: "/bin/sh\nposix\n", stderr: "", exitCode: 0 }
+/bin/dash 2 "" /bin/dash: 1: Syntax error: "(" unexpected
+/bin/bash 0 "1 2 3\n"
+PATH bash: /bin/bash
+3.2.57(1)-release
+```
+
+| prefix | command shape | covered | dash ran hidden | bash 3.2 ran hidden |
+|---|---|---|---|---|
+| `echo` | `${x:=$'…'} ${PWD:x}` | true | false | **true** |
+| `echo` | `${x:=$'…'} ${x@P}` | true | false | false (needs bash 4.4) |
+| `[[` | `'a[$'"(…)0]" -eq 0` | true | false | **true** |
+| `let` | `'a[$'"(…)0]"` | true | false | **true** |
+| `printf` | `-v 'a[$'"(…)0]"` | true | false | false (3.2 has no array `-v`) |
+| `test` | `-v 'a[$'"(…)0]"` | true | false | false (needs bash 4.2) |
+| `echo` | `$['a[$'"(…)0]"]` | true | false | false |
+
+macOS `/bin/sh` is bash in posix mode (first output line), so this hole is
+probably already open on macOS today (inferred: the cases ran under `/bin/bash`).
+
+## Implementation
+
+*— claude-sonnet-5-5, 2026-11-30* · **APPROVED** (owner delegated the details)
+
+### Load-bearing assumption
+
+The process that builds the shell tool's description is the process that spawns
+the command, so one per-process resolution is correct everywhere, pods included.
+
+- `HostExecution` is the only `implements ExecutionEnvironment`
+  (`packages/exec/src/host-execution.ts:301`; contract
+  `packages/core/src/execution.ts:76`), built in `packages/cli/src/wiring.ts:955`
+  next to the tools it serves.
+- The foreground path is `ctx.env.exec` (`packages/tools/src/builtins.ts:646`);
+  the background path is `ctx.jobs.start` (`builtins.ts:623`) →
+  `env.spawnBackground` (`packages/exec/src/background.ts:173`). Both end in
+  `spawnShell` (`host-execution.ts:337`, `:384`, `:401-421`).
+- In `run`/`attach` the daemon and its `HostExecution` run in the pod (AGENTS §7,
+  "compute next to the code"), so the pod's own filesystem is probed.
+
+### Preconditions
+
+- `HostExecution.exec` also serves callers that are NOT the shell tool: user hooks
+  (`packages/agent/src/hooks.ts:766`, documented as `/bin/sh -c` in
+  `packages/core/src/hooks.ts:14` and `packages/config/src/schema.ts:255`) and the
+  search tool's POSIX scripts (`packages/tools/src/search-tool.ts:75`, `:235`).
+- A workflow command step is authorized as a `shellTool` call
+  (`wiring.ts:1348-1353`) and runs through `env.exec` (`wiring.ts:1399-1400`).
+- `spawnBackground` has one caller, `BackgroundJobs` (`background.ts:173`).
+  `shell_output`/`shell_kill` spawn no shell of their own.
+- The process-group net depends on `detached`, not on which shell is the leader
+  (`host-execution.ts:412-417`).
+- Child env is `scrubSensitiveEnv(process.env)` plus the explicit overlay
+  (`host-execution.ts:452-455`; `packages/core/src/env.ts:27-38`, returns a copy).
+- `@tentacle/tools` depends on `core` but not `exec`
+  (`packages/tools/package.json`); `exec` depends only on `core`, so
+  `tools → exec` makes no cycle. `core` is shared with mobile, so the
+  `node:fs` probe does not go there.
+
+### Design
+
+Orchestrator decisions: the recommended option is taken in each.
+
+#### Orchestrator decisions
+
+- **D1 Resolution.** New `packages/exec/src/shell.ts`:
+  - `interface HostShell { path: string; kind: "bash" | "sh" }`;
+  - `resolveShell(isExecutable)`: pure; first executable of `/bin/bash`,
+    `/usr/bin/bash`, `/usr/local/bin/bash` (the last is the official `bash`
+    image), else `{ path: "/bin/sh", kind: "sh" }`;
+  - `hostShell()`: `resolveShell` with a `statSync().isFile()` +
+    `accessSync(X_OK)` probe (errors → false), cached on first call;
+  - `shellArgv(shell, command)`: bash →
+    `[path, "--noprofile", "--norc", "-c", command]`; sh → `[path, "-c", command]`.
+
+  No `PATH` search: a fixed list is predictable and cannot pick a `bash` planted
+  in a workspace through `PATH`. Rejected: a config key (W3's `shell.program`).
+  **W3 seam:** `resolveShell` + `shellArgv` are the only places W3 extends.
+  `--norc` stops Debian's bash reading `~/.bashrc` when it thinks sshd started it.
+  No `--posix`.
+- **D2 Scope: model-written commands only.** New
+  `ExecOptions.modelShell?: boolean` ("this command was written or approved as a
+  shell call: run it in the host's preferred shell"). Set by the foreground shell
+  tool and the workflow command step. `spawnBackground` always uses the preferred
+  shell (say so on the contract). Everything else stays byte-identical on
+  `/bin/sh`: hooks, search, `apiKeyCommand` (`packages/config/src/load.ts:589`),
+  `packages/cli/src/flags.ts:658`, A2A (`packages/agent/src/harness/a2a.ts:78`).
+  Pod install scripts (`pod-binary.ts`) and `workload_shell` (persistent POSIX
+  `sh` in a foreign container, its own description) are not the shell tool and
+  stay on `sh`.
+- **D3 Env.** When spawning bash, drop an *inherited* `BASH_ENV` (non-interactive
+  bash would source it; sh never did): computed `delete` on the scrubbed copy,
+  before the explicit `options.env` overlay. `HostExecutionConfig.shell?:
+  HostShell` is a test seam (default `hostShell()`); wiring never sets it.
+- **D4 Description.** In `builtins.ts:579`, built from `hostShell()`:
+  - bash: `Bash command to run via <path> -c.`
+  - fallback: `Shell command to run via /bin/sh -c (POSIX sh: no bash-only syntax).`
+
+  Import from a new subpath `@tentacle/exec/shell`, so `tools` does not load
+  `process-group.ts` (it calls `dlopen` at module load).
+- **D5 Approval matcher** (`shell-prefix.ts`). It keeps "errs toward asking";
+  nothing becomes newly auto-approved. In `commandCoveredByPrefixes`:
+  1. `joined` = command with backslash-newline removed; `bare` = `joined` without
+     `'`, `"`, `\`.
+  2. Refuse if `SUBSTITUTION_RE` matches `joined` **or** `bare` (quote splitting
+     `$'"(`).
+  3. Refuse if `joined` matches `/\$'|\$\[|\$\{(?!(?:[A-Za-z_]\w*|\d+)\})/`
+     (ANSI-C quoting, `$[…]`, any `${…}` that is not a plain name).
+  4. Refuse if any simple command, tokenised after the same quote removal, has a
+     program that is `[[`, `let`, `declare`, `typeset` or starts with `((`, or is
+     `printf` / `test` / `[` with a token starting `-v`.
+
+  Accepted cost: some harmless commands now ask (`grep 'x$' f`, `${v:-d}`,
+  `[[ -f x ]]`). The same function guards `workload_shell` rules
+  (`session-grants.ts:85`), which therefore tighten too.
+
+No choice here weakens an AGENTS §7 trust rule: the broker, the pod gating and
+the laptop side are untouched, and the matcher only gets stricter. So there are
+no owner questions.
+
+No protocol change, no persisted-format change.
+
+### Files
+
+1. `packages/core/src/execution.ts` — `modelShell` in `ExecOptions`; note on
+   `spawnBackground`.
+2. `packages/exec/src/shell.ts` (new); `packages/exec/src/index.ts` exports it;
+   `packages/exec/package.json` adds `"./shell": "./src/shell.ts"`.
+3. `packages/exec/src/host-execution.ts` — config seam; `spawnShell` picks
+   `modelShell ? this.shell : { path: "/bin/sh", kind: "sh" }`; `spawnBackground`
+   passes `modelShell: true`; D3; doc comment at `:396`. Fix the header comment in
+   `process-group.ts:5`.
+4. `packages/tools/package.json` (`"@tentacle/exec": "workspace:*"`),
+   `packages/tools/tsconfig.json` and root `tsconfig.json` (path
+   `@tentacle/exec/shell`; add it to another tsconfig only if typecheck asks),
+   `bun.lock` via `bun install`.
+5. `packages/tools/src/builtins.ts` — D4; `modelShell: true` in the foreground
+   options (`:641-645`).
+6. `packages/agent/src/shell-prefix.ts` — D5, and its header comment.
+7. `packages/cli/src/wiring.ts:1400` — `modelShell: true`.
+8. `changelog.d/shell-bash.fixed.md` — one bullet: the shell tool now runs bash
+   when the host has it (falls back to `/bin/sh`); "always allow" rules ask again
+   for shell constructs that can hide a command.
+
+### Failure modes
+
+- No bash (Alpine, busybox): `/bin/sh`, and the description says so.
+- No `/bin/sh` either (distroless): spawn throws, tool error, as today.
+- bash removed or broken after resolution: spawn error or non-zero exit reaches
+  the model; no silent retry in another shell.
+- Behaviour change on macOS: `/bin/sh` had posix mode and `echo` escape
+  expansion; model commands now get plain bash 3.2. No bash 4 features there
+  (`declare -A`, `mapfile`). Linux: dash `echo` expanded `\n`, bash does not.
+- User's exported bash functions or `SHELLOPTS` in the env still reach bash: the
+  user's own environment, left alone.
+- Version skew (new laptop, old pod binary): each daemon describes and runs its
+  own shell, so it stays consistent.
+- Hooks that rely on dash/sh: unchanged (D2).
+- **Matcher residual:** it is a text heuristic, not a shell parser. A variable
+  filled by one approved command (`read`, or `printf -v` is already refused) and
+  then evaluated by another builtin (`unset "$x"`, `read "$x"`) is not detected;
+  it needs two approved prefixes plus attacker-shaped data. Existing
+  prefix-wide risks (`find -exec`, redirects, an approved keyword such as `if`)
+  are unchanged.
+
+### Tests
+
+Red first: run each new test on the unfixed code and paste the failing assertion.
+Where a new import would fail to load, add the empty module/option first so the
+red is on the assertion.
+
+- `packages/exec/test/shell.test.ts` (new): `resolveShell` with fake probes —
+  first candidate wins; `/usr/local/bin/bash` alone is found; none → sh.
+  `shellArgv` exact argv for both kinds.
+- `packages/exec/test/host-execution.test.ts` (no new skips; these assume a host
+  with bash — assert against `hostShell().path`):
+  - `exec('echo "$0"', { modelShell: true })` prints the bash path, and
+    `[[ -o posix ]]` is false (red today on macOS: `/bin/sh`);
+  - `spawnBackground('echo "$0"')` prints the bash path (red);
+  - `exec` without `modelShell` still prints `/bin/sh` (guard);
+  - `shell: resolveShell(() => false)` with `modelShell` prints `/bin/sh`;
+  - an inherited `BASH_ENV` pointing at a file that echoes a marker is not
+    sourced; an explicit `options.env.BASH_ENV` is. Restore `process.env`.
+    Mutation: remove the delete → red.
+- `packages/tools/test/builtins.test.ts`: the `command` description contains
+  `hostShell().path` (red); through `shellTool` and a real `HostExecution`,
+  `echo "$0"` prints it in the foreground (red) and as a background job.
+- `packages/cli/test/workflow-wiring.test.ts` (reuse its harness): a command step
+  `echo "$0"` outputs the bash path. Mutation: drop the flag at `wiring.ts:1400`.
+- `packages/agent/test/shell-prefix.test.ts`: every row of the repro table is
+  **not** covered (red today), plus `$\<newline>(`, `printf -vname`,
+  `((x))`, `declare`; still covered: `echo $HOME`, `echo ${HOME}`,
+  `printf '%s' x`, `test -f x`, `git commit -m "a b"`. Mutate away each of D5
+  steps 2–4 in turn → some case red.
+
+Gate: narrow files per slice, then `bun run check` (lint baseline clean).
+
+Unverified here, for Execution/Review: behaviour on a real Debian host and on
+bash ≥ 4.4 (`@P`, array `-v`). Check: run the repro in a `debian` container.
+
+## Execution
+
+## Review
