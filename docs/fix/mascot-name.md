@@ -17,8 +17,8 @@ Owner rule (30/11, binding): the mascot's old name must not appear anywhere publ
 
 Rename map (done by the orchestrator, uncommitted before this pass):
 
-- Files: `apps/mobile/src/polpetto-glyph.ts` → `mascot-glyph.ts`, `ui/PolpettoGlyph.tsx` → `ui/MascotGlyph.tsx`, `test/polpetto-glyph.test.ts` → `mascot-glyph.test.ts`, `art/polpetto.svg` → `art/mascot.svg`, `docs/feat/app-icon-polpetto.md` → `app-icon-mascot.md`.
-- Identifiers: `K.polpetto` → `K.mascot`, `polpettoMask` → `mascotMask`, `PolpettoGlyph` → `MascotGlyph`, glyph kind `"polpetto"` → `"mascot"`.
+- Files: the glyph module, its component and test, the README icon SVG and the app-icon task doc → `apps/mobile/src/mascot-glyph.ts`, `apps/mobile/src/ui/MascotGlyph.tsx`, `apps/mobile/test/mascot-glyph.test.ts`, `art/mascot.svg`, `docs/feat/app-icon-mascot.md` (old names in git history only).
+- Identifiers: the kit's mascot function → `K.mascot`, the mask → `mascotMask`, the component → `MascotGlyph`, the ask glyph kind → `"mascot"`.
 - Prose: the old name → "tentacle"; Italian owner quotes → "la mascotte".
 - `tools/mockup-kit/generated` regenerated with `bun run mockup-kit`.
 
@@ -35,4 +35,4 @@ Rename map (done by the orchestrator, uncommitted before this pass):
 
 *— claude-sonnet-5-5, 2026-11-30*
 
-Proof: `git grep -i -E 'polpett|polip'` → 0 hits. Gate: see the commit message and the report (`bun run check`).
+Proof: a case-insensitive `git grep` for the old nickname and its variant spelling → 0 hits. Gate: see the commit message and the report (`bun run check`).
