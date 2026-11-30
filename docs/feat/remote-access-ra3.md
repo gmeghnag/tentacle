@@ -362,6 +362,21 @@ docker, `relay-state`, `hop-plan`, `local-runtime`, `remote-control-hop`,
 every call site I found with `rg`; a missed site would fail there, not in the
 tests.
 
+**Gate repair (post-exec).** The orchestrator's gate found exactly the part
+listed as unverified: 7 type errors, all in the exec's new code and its tests —
+missing or renamed fields, no logic revision. Fixed: `sidecarOwner` returns
+`SessionOwner | "unknown"` (`session-owner.ts`, matching `store.ownerOf`'s
+declared type, design 4); `AttachVerdictInput.own` carries `schedules?` and
+`ownUidVerdict` counts an armed wake as use (D9 — a `close-own` would drop it;
+red-first case added to `hop-plan.test.ts`, shown failing with the clause
+removed); `daemonRecordsOf` is `async` (`readDaemonRecords` is sync, so the
+seam's `() => Promise<…>` holds); the daemon-target failure notice goes through
+`errorText` (a `catch` binding is `unknown`, not `.message`); the new tests pass
+`keep` on every `HopSpec` and narrow `sidecarOf(uid)` before reading `.value`.
+`bunx biome check` clean on all six files; the covering files re-run green
+(`hop-plan`, `session-hop`, `remote-control-hop`, `session-hop-targets`,
+`owner-of`: 117 pass, 0 fail).
+
 ## Review
 
 *(empty until reviewed — mandatory fresh-context Opus, red-teaming the §7 persistence invariant at every row of the two Failure-modes tables)*

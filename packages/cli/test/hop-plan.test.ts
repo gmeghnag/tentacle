@@ -243,6 +243,11 @@ describe("attachVerdict: D7", () => {
     };
     expect(verdict({ own: { running: false, jobs: 0, attached: 1 } })).toEqual(refuse);
     expect(verdict({ own: { running: true, jobs: 0, attached: 3 } })).toEqual(refuse);
+    // D9: an armed schedule lives only on the daemon (the laptop log has no
+    // carrier), so a copy holding one is in use — closing it would drop it.
+    expect(verdict({ own: { running: false, jobs: 0, attached: 0, schedules: 2 } })).toEqual(
+      refuse,
+    );
     // Non-vacuity: the SAME idle copy with nobody attached is still closed.
     expect(verdict({ own: { running: false, jobs: 0, attached: 0 } })).toEqual({
       kind: "close-own",

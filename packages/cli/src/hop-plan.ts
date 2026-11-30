@@ -239,7 +239,12 @@ export function ownUidVerdict(own: OwnUse | null): OwnUidVerdict {
   if (own.own === null) {
     return { kind: "absent" };
   }
-  return own.own.running || own.own.jobs > 0 || own.own.attached > 0
+  return own.own.running ||
+    own.own.jobs > 0 ||
+    own.own.attached > 0 ||
+    // A scheduled wake has no carrier in the laptop log (D9): closing this copy
+    // would drop it, so an armed one counts as in use.
+    own.own.schedules > 0
     ? { kind: "busy" }
     : { kind: "close" };
 }
@@ -259,6 +264,11 @@ export interface AttachVerdictInput {
     readonly running: boolean;
     readonly jobs: number;
     readonly attached: number;
+    /**
+     * Armed scheduled wakes (`OwnUse.own.schedules`, D9): the daemon keeps them,
+     * so a copy holding any is in use. Absent reads as none.
+     */
+    readonly schedules?: number;
   } | null;
   /** `residentUse` after the handshake, BEFORE any open; `null`: not the whole truth. */
   readonly use: ResidentUse | null;
@@ -288,7 +298,9 @@ export function attachVerdict(input: AttachVerdictInput): AttachVerdict {
   // and attaching it would silently keep the daemon's stale copy instead of the
   // laptop's — so an idle one is closed and the session seeded again.
   const own = ownUidVerdict(
-    input.own === null ? { own: null, others: 0 } : { own: input.own, others: 0 },
+    input.own === null
+      ? { own: null, others: 0 }
+      : { own: { ...input.own, schedules: input.own.schedules ?? 0 }, others: 0 },
   );
   if (own.kind === "busy") {
     // A copy nobody runs AND nobody sits in can be closed and reseeded; one that

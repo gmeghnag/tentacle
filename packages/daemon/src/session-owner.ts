@@ -54,7 +54,7 @@ function classify(read: SidecarRead, id: string): Found {
  * read-only question cannot answer differently from the write predicates. A
  * failed read is `unknown`, never the laptop's.
  */
-export function sidecarOwner(read: SidecarRead, id: string): SessionOwner {
+export function sidecarOwner(read: SidecarRead, id: string): SessionOwner | "unknown" {
   return classify(read, id).owner;
 }
 

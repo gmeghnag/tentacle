@@ -357,7 +357,7 @@ async function daemonTarget(deps: HopTargetDeps, _sessionId: string): Promise<Ho
     const skew = explainVersionMismatch(error, "serve");
     return {
       kind: "failed",
-      notice: `not moved: ${untrustedText((skew ?? error).message)}`,
+      notice: `not moved: ${untrustedText(errorText(skew ?? error, "the daemon link failed"))}`,
     };
   }
   return {
@@ -381,7 +381,7 @@ async function daemonTarget(deps: HopTargetDeps, _sessionId: string): Promise<Ho
 }
 
 /** The daemon records a hop reads (RA1's `pairTargetOf` freshness, one constant). */
-function daemonRecordsOf(config: TentacleConfig): Promise<readonly DaemonRecord[]> {
+async function daemonRecordsOf(config: TentacleConfig): Promise<readonly DaemonRecord[]> {
   return readDaemonRecords(config.configDir, {
     alive: processAlive,
     freshWithinMs: DEFAULT_STALE_AFTER_MS,

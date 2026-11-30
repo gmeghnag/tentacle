@@ -53,10 +53,12 @@ describe("hopMode (RA3′ design 1, T1)", () => {
   const workload: HopPlace = { kind: "workload", engine: "docker", name: "box" };
 
   test("one row per line of the table — and the words are hopPlan's, not copies", () => {
-    expect(hopMode(local, { target: "daemon" })).toEqual({ kind: "toDaemon" });
-    expect(hopMode(daemon, { target: "local" })).toEqual({ kind: "fromDaemon" });
-    expect(hopMode(daemon, { target: "local", remoteOff: true })).toEqual({ kind: "fromDaemon" });
-    expect(hopMode(daemon, { target: "container" })).toEqual({
+    expect(hopMode(local, { target: "daemon", keep: true })).toEqual({ kind: "toDaemon" });
+    expect(hopMode(daemon, { target: "local", keep: true })).toEqual({ kind: "fromDaemon" });
+    expect(hopMode(daemon, { target: "local", keep: true, remoteOff: true })).toEqual({
+      kind: "fromDaemon",
+    });
+    expect(hopMode(daemon, { target: "container", keep: true })).toEqual({
       kind: "refuse",
       text: REMOTE_LEAVE_DAEMON_FIRST,
     });
@@ -64,29 +66,29 @@ describe("hopMode (RA3′ design 1, T1)", () => {
       kind: "refuse",
       text: REMOTE_LEAVE_DAEMON_FIRST,
     });
-    expect(hopMode(daemon, { target: "daemon" })).toEqual({
+    expect(hopMode(daemon, { target: "daemon", keep: true })).toEqual({
       kind: "refuse",
       text: REMOTE_ALREADY_ON,
     });
-    expect(hopMode(workload, { target: "daemon" })).toEqual({
+    expect(hopMode(workload, { target: "daemon", keep: true })).toEqual({
       kind: "refuse",
       text: remoteFromWorkloadText(workload),
     });
     expect(remoteFromWorkloadText(workload)).toBe(
       "can't use remote control from docker:box: /move local first",
     );
-    expect(hopMode(local, { target: "local", remoteOff: true })).toEqual({
+    expect(hopMode(local, { target: "local", keep: true, remoteOff: true })).toEqual({
       kind: "refuse",
       text: REMOTE_NOT_ON,
     });
-    expect(hopMode(workload, { target: "local", remoteOff: true })).toEqual({
+    expect(hopMode(workload, { target: "local", keep: true, remoteOff: true })).toEqual({
       kind: "refuse",
       text: REMOTE_NOT_ON,
     });
     // Everything else is today's seed path, unchanged.
-    expect(hopMode(local, { target: "container" })).toEqual({ kind: "seed" });
+    expect(hopMode(local, { target: "container", keep: true })).toEqual({ kind: "seed" });
     expect(hopMode(local, { target: "attach", workload, keep: true })).toEqual({ kind: "seed" });
-    expect(hopMode(workload, { target: "local" })).toEqual({ kind: "seed" });
+    expect(hopMode(workload, { target: "local", keep: true })).toEqual({ kind: "seed" });
   });
 });
 

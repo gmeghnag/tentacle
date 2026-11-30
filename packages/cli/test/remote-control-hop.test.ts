@@ -144,8 +144,8 @@ const flushed = async (ctl: SessionController): Promise<void> => {
   await (ctl as { flushed?: () => Promise<void> }).flushed?.();
 };
 
-const DAEMON: HopSpec = { target: "daemon" };
-const LOCAL: HopSpec = { target: "local" };
+const DAEMON: HopSpec = { target: "daemon", keep: true };
+const LOCAL: HopSpec = { target: "local", keep: true };
 
 /** The project's daemon record, as `readDaemonRecords` would leave one here. */
 const record = () => ({
@@ -356,7 +356,9 @@ describe("T6 daemon → local: the release decides", () => {
     expect(outcome.kind === "failed" ? outcome.notice : "").toBe(
       "not moved: another client is attached",
     );
-    expect((await sidecarOf(uid)).ok && (await sidecarOf(uid)).value.kind).toBe("unit");
+    const sidecar = await sidecarOf(uid);
+    if (!sidecar.ok) throw new Error(`no sidecar: ${sidecar.reason}`);
+    expect(sidecar.value.kind).toBe("unit");
     expect(await readFile(join(sessionsDir(), `${uid}.jsonl`), "utf8")).toBe(before);
     expect(rig.facade.target().place).toEqual({ kind: "daemon" });
     await other.dispose();
