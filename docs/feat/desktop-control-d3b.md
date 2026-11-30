@@ -1,0 +1,246 @@
+# feat/desktop-control-d3b — desktop actions go live: helper link, Swift input + kill switch, menu-bar indicator (macOS)
+
+> **Status:** implementation (APPROVED — S5's LOOK waits on the owner's mockup pick, D3 O7; its behaviour is built now)
+> **Branch:** `feat/desktop-control-d3b`
+> **Size:** M (slices S3–S6 of `docs/feat/desktop-control-d3.md`; S0–S2 merged in 236a1a19) · **Blast:** load-bearing (OS input on the owner's machine; the single broker; the agent loop's turn hook) · **Suited:** Opus executes S4–S5 (Swift + device); DeepSeek may execute S3 (TS + fake) under this plan; **mandatory fresh-context Opus Review** red-teaming AGENTS §7
+> **Changelog:** `changelog.d/desktop-control-d3b.added.md` — `- **Desktop control can act (macOS).** With the \`desktop\` tools on, tentacle can type, press keys, click, focus, launch and close apps and use the clipboard on your Mac, each asked first; one OK lends ONE window for up to 10 minutes of this turn. A tentacle item in the menu bar shows when it is in control, with Stop and +10 min; ⌃⌥⎋ or any key, click or scroll of yours stops it at once.` (D3 wrote no fragment: S0–S2 were not user-visible.)
+
+## Context
+
+*— claude-opus-5-5, 2026-11-30*
+
+**Why.** `feat/desktop-control-d3` merged only S0–S2 (236a1a19, review r2
+APPROVE, `docs/feat/desktop-control-d3.md:533-584`): the pure core (turn id,
+rule 5b, chord allowlist O10), the helper wire schemas and the lease store +
+the seven acting tools in `@tentacle/tools`. Nothing reaches the OS yet: no
+daemon builds a lease store, the link still kills the child on an event line
+and retries every op, both ends still speak helper protocol 1, the Swift helper
+has no input, latch, hotkey, tap or status item. This task ships the remaining
+slices **S3–S6 exactly as D3's APPROVED Implementation says**
+(`desktop-control-d3.md:42-332`, decisions O1–O10), plus the deltas below that
+re-reading the merged code made necessary. No re-plan: D3's Design, Failure
+modes and Tests stay the source of truth; this doc pins what changed since.
+
+**Repro (the capability is missing), 2026-11-30, this worktree at 236a1a19:**
+```
+$ rg -n 'NSStatusItem|CGEvent|RegisterEventHotKey|HELPER_PROTOCOL_VERSION = |DESKTOP_HELPER_PROTOCOL = |new DesktopLeases|onTurnFinished:|parseDesktopEvent\(' packages/*/src native -g '*.ts' -g '*.swift'
+native/desktop-mac/Sources/TentacleDesktop/Protocol.swift:15:let HELPER_PROTOCOL_VERSION = 1
+packages/tools/src/desktop-wire.ts:30:export const DESKTOP_HELPER_PROTOCOL = 1;
+packages/tools/src/desktop-wire.ts:415:export function parseDesktopEvent(line: string): DesktopHelperEvent | null {
+```
+`parseDesktopEvent` exists but no caller; no `DesktopLeases` is ever built; no
+host passes `onTurnFinished`; no event tap, hotkey or status item exists.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-11-30* — **APPROVED** (owner delegated the details;
+every decision below is the recommended option and none weakens a §7 trust
+rule — O11–O14 only tighten or sequence).
+
+### Load-bearing assumption
+
+Unchanged from D3 (`desktop-control-d3.md:47-69`): **every desktop action
+reaches the OS only after the session's ONE broker approved it — directly, or
+through a live lease that approval opened in the SAME turn — and nothing else
+can answer that ask.** Re-verified on the merged code:
+- the acting tools ask through `targetOf` → `gate` (`packages/tools/src/desktop.ts:316-335`)
+  and arm only after it (`armFor`, `:347-376`); the host wires `ask` to the
+  session broker (`packages/cli/src/wiring.ts:1551-1557`, single broker pinned
+  by `packages/cli/test/desktop-tools-wiring.test.ts:221-243`);
+- the lease compares the AGENT's turn id (`desktop.ts:227-232`), minted once per
+  turn in `Agent.runMessages` (`packages/agent/src/agent.ts:1476-1481`); a child
+  agent never receives `onTurnFinished` nor the desktop tools
+  (`packages/agent/src/subagent.ts:565,614-641` builds its own config);
+- only `onHelperEvent(extend)` lengthens a lease (`packages/tools/src/desktop-leases.ts:214-235`)
+  and it is reachable only from the link's event stream — wired in S3.
+
+What d3b must newly make true: **the helper side of that chain** — a token is
+armed only by TS, the helper refuses every action op without it, and only a
+person (hotkey, unmarked click on its own menu) can produce `stopped{menu}` or
+`extend`. Proven by the fake-helper tests (S3) and Swift unit tests + the
+opt-in device contract (S4–S5).
+
+### Preconditions (verified on 236a1a19)
+
+- **Wire already v2-shaped, numbered 1.** Ops `arm|disarm|input|focus|launch|close|clipboard_*`
+  (`packages/tools/src/desktop-wire.ts:50-58,272-330`), events with no `id`
+  (`:403-424`), `probe.controls` optional (`:149-168`), `controlsReady`
+  (`:548-550`), `isReadOnlyDesktopOp` (`:64-66`); the number is 1 on purpose
+  until the Swift helper reports controls (`:24-30`; D3 Fix round 1 #2).
+- **The offer drops the probe.** `DesktopOffer` is `{offered:true}` only
+  (`desktop-wire.ts:514-516`), so today the daemon cannot know `controls`.
+- **The link kills on an event line and retries every op.** `onLine` →
+  `parseDesktopReply` → kill on null (`packages/cli/src/desktop-link.ts:191-198`);
+  `call` retries once on `STOPPED` for any op (`:422-441`); abort/timeout only
+  forget the call locally (`:394-413`); a respawn re-probes and overwrites the
+  verdict (`ensureChild`, `:361-380`) — a respawned helper holds NO token.
+- **The toolset is daemon-wide and takes the store + the actions flag at
+  creation** (`desktop.ts:134-157`, `tools()` returns 3 unless `actions`,
+  `:1018`); `desktopToolsetOf` passes neither (`desktop-link.ts:68-77`). worker
+  (`packages/cli/src/worker.ts:454-477`) and serve (`packages/cli/src/serve.ts:673-683`)
+  build ONE link + toolset each — the store must be one per link (one helper).
+- **Store API ready:** `open` awaits `arm` and stores nothing on a refusal
+  (`desktop-leases.ts:125-150`); `armOnce`/`disarm` (`:157-178`);
+  `turnFinished`, `helperExited`, `onHelperEvent` (`:197-235`); an `extend`
+  RE-ARMS THE SAME TOKEN with a new expiry (`:230-232`) — the helper must treat
+  `arm` of a token it already holds for the same session as an update.
+- **The agent config is built in one place** (`wiring.ts:1613-1670`); no host
+  passes `onTurnFinished` today (repro).
+- **The helper serves ops concurrently** (`Task.detached` per op,
+  `native/desktop-mac/Sources/TentacleDesktop/main.swift:106-117`) on a blocking
+  main-thread reader (`:65-79`): the latch must be thread-safe, and the reader
+  must move off the main thread for AppKit (D3 precondition).
+- **The fake helper answers protocol 1 and its `mismatch` mode sends 2**
+  (`packages/cli/test/fixtures/fake-desktop-helper.ts:72-96`).
+- **`desktop status` prints the offer verdict only** (`packages/cli/src/desktop-cmd.ts:121-124`).
+- **No RPC change** (D3 O9): no schema, update kind or `protocol.d/` note.
+- **The lease allowlist covers every non-⌘ chord except ⌃⌥ combos**
+  (`packages/core/src/desktop-keys.ts:175-183`) — including F-keys (D3 r2 "Low").
+
+#### Orchestrator decisions (delegated; each the recommended option)
+
+- **O11 — Bump the helper protocol to 2 on BOTH ends in ONE commit, in S3.**
+  `DESKTOP_HELPER_PROTOCOL = 2`, Swift `HELPER_PROTOCOL_VERSION = 2` with the
+  probe reporting `controls: {hotkey:false, inputTap:false}` until S4 lands, the
+  fake at 2 and its `mismatch` at `DESKTOP_HELPER_PROTOCOL + 1`. Every cut point
+  of the branch is then consistent: a v2 helper without controls keeps the
+  read-only three (O4), so S3 is mergeable alone if S4 stalls (D3 r1 #2 never
+  recurs). Recommended over "bump in S4" because it removes the only
+  inter-slice coupling.
+- **O12 — F-keys leave the lease (strengthening, D3 r2 Low).** `isLeaseCoveredChord`
+  returns false for `f1…f20` with any modifiers (F11 = Show Desktop, ⌃F7 =
+  keyboard navigation): a hard ask, never lease-covered. Allowlist stays an
+  allowlist; table test.
+- **O13 — The helper enforces O4 too (fail-closed, red-team result).** `arm` is
+  refused `not_armed` ("kill switch unavailable") unless the hotkey AND the tap
+  are live NOW; a tap disabled by the OS (`tapDisabledByTimeout`/`ByUserInput`)
+  clears every token at once (`stopped{reason:"controls-lost"}` → store maps to
+  `stop`) before re-enabling. Reason: a respawn (`desktop-link.ts:361-380`)
+  can bring back a helper whose controls failed while the acting tools stay
+  registered.
+- **O14 — A failed lease op ends the lease in TS.** An action on a lease token
+  that fails `not_armed`/`stopped`, times out, or is aborted → the toolset
+  calls `leases.close(sessionId, "stop")`, and the link sends `disarm{token}`
+  on abort/timeout. Without it a respawned helper (no token) leaves TS holding a
+  `run` lease that fails every action until turn end. Next action asks again.
+- **Session label** (store `labelOf`, `desktop-leases.ts:59`): `<basename(cwd)> · <first 8 of sessionId>`;
+  the title arrives with D4's banner. Not a trust choice.
+- **Merge gate for S4–S5 (device):** the agent process holds no TCC grants (D3
+  Execution S0, `desktop-control-d3.md:338-343`), so the executor builds against
+  pure Swift tests + the fake; the D3 S0 spike + opt-in contract
+  (`TENTACLE_DESKTOP_HELPER`) + the ≤ 5-min owner checklist
+  (`desktop-control-d3.md:324`) are run by the owner on the built helper BEFORE
+  merge. If any S0 fact fails (hotkey, active tap with Accessibility only,
+  marker read-back, `NSStatusItem` from the disclaimed CLI): **STOP and revise**,
+  merge S3 alone (O11 makes that safe).
+
+### Design
+
+D3 Design (`desktop-control-d3.md:194-259`) as written, with these concrete seams:
+
+**S3 — link + wiring + fake (TS).**
+- `desktop-wire.ts`: protocol 2 (O11); `DesktopOffer` offered branch gains
+  `actions: boolean` + `actionsReason?: string` from `controlsReady`
+  (`offerVerdict`, `:523-545`); a `STOP_REASONS`-compatible `controls-lost`.
+- `desktop-link.ts`: `onLine` tries `parseDesktopEvent` first and fans out to
+  `onEvent` listeners (never kills); `onExit(listener)` fired from `onExit` and
+  `killChild` (every armed token died with the child); `call` retries ONLY
+  `isReadOnlyDesktopOp(op)`; for an actor op other than `arm`/`disarm`, abort
+  and timeout send `disarm{token: args.token}` (fire-and-forget) before
+  rejecting; actor-op timeout `DESKTOP_ACTION_TIMEOUT_MS = 30_000`.
+- `desktopToolsetOf(link, neverCapture, {actions, cwd})`: builds ONE
+  `DesktopLeases` (`now: Date.now`, `arm: a => link.call("arm", a)`,
+  `disarm: t => void link.call("disarm",{token:t}).catch(()=>{})`, `labelOf`),
+  subscribes `link.onEvent → toolset.onHelperEvent`, `link.onExit →
+  toolset.helperExited`; passes `leases` and `actions`.
+- `desktop.ts`: O14 (catch around each lease-token backend call); O12 lives in core.
+- `worker.ts` / `serve.ts`: pass `actions: offer.actions`.
+- `wiring.ts` `agentConfig`: `onTurnFinished: (s, t) => options.desktop?.toolset.turnFinished(s, t)`
+  only when `options.desktop` is set (a pod/one-shot host passes nothing).
+- `desktop-cmd.ts`: a second line `desktop actions: ready` or
+  `desktop actions: off — kill switch unavailable (hotkey|event tap)`.
+- fake helper: protocol 2; `controls` true unless `FAKE_DESKTOP=no-controls`;
+  a token SET with session owner (`busy` for another session's arm, re-arm of an
+  owned token = update); every actor op checks the token (`not_armed`); an op
+  log on stderr-as-file or a `FAKE_DESKTOP_LOG` path so tests assert "no
+  `input` sent"; modes `stop-after-arm` (emits `stopped{hotkey}`), `extend-after-arm`,
+  `crash-on-input`, `hang-input`.
+- Swift: only `HELPER_PROTOCOL_VERSION = 2` + `controls:{false,false}` in
+  `Probe.swift:32` (O11).
+
+**S4 — Swift input + control.** D3's `Control.swift` / `Input.swift` /
+`Actions.swift`, plus: the latch is a lock-guarded class (ops run on detached
+Tasks); `arm` refused unless controls live (O13), `busy` across sessions,
+same-session re-arm = expiry update; monotonic backstop per token →
+`stopped{expired}`; the reader thread + `NSApplication.shared.run()` with
+`.accessory` on main; EOF → `exit(0)` unchanged; `extend`/`Stop` emitted only
+from the menu handlers and only when `NSApp.currentEvent` is NOT marked (a
+marked event → close the menu + `stopped{menu}`); every action handler
+validates `token`, frontmost/focused window, hit-test (`covered`), `expect`
+(`moved`), Secure Event Input / `AXSecureTextField` (`secure_input`/`password_field`)
+before posting, and re-checks the latch before EVERY posted event. Pure parts
+(latch, human-vs-marked, keycode table incl. O12's F-keys, hit-test/moved
+predicates, status view-model) in testable files.
+
+**S5 — status item.** Behaviour now with a plain text title: idle `tentacle`;
+active `▶ tentacle · <app> · m:ss` (text + glyph, never hue — owner
+colour-blind); menu: session label, window title, time left, **Stop**,
+**+10 min** (lease tokens only). The view-model (`StatusModel`: tokens → title +
+items) is a pure Swift struct, unit-tested; `StatusItem.swift` only renders it.
+The chosen mockup's look is swapped in before Review if the pick exists; else
+Review proceeds on the text look and the swap is a follow-up S (no logic).
+
+**S6.** Gate, changelog fragment, the D3 doc's Status line pointing here, TODO
+status mark.
+
+### Files (dependency order)
+
+1. `packages/core/src/desktop-keys.ts` — O12 (F-keys not lease-covered).
+2. `packages/tools/src/desktop-wire.ts` — protocol 2, offer `actions`, action timeout const.
+3. `packages/tools/src/desktop.ts` — O14.
+4. `packages/cli/src/desktop-link.ts` — events, `onExit`, read-only retry, disarm on abort/timeout, `desktopToolsetOf` builds the store.
+5. `packages/cli/src/worker.ts`, `packages/cli/src/serve.ts` — pass `actions`.
+6. `packages/cli/src/wiring.ts` — `onTurnFinished` in `agentConfig`.
+7. `packages/cli/src/desktop-cmd.ts` — actions line.
+8. `packages/cli/test/fixtures/fake-desktop-helper.ts` — v2 behaviour + modes.
+9. `native/desktop-mac/Sources/TentacleDesktop/{Protocol,Probe,main}.swift` + new `Control.swift`, `Input.swift`, `Actions.swift`, `StatusModel.swift`, `StatusItem.swift`; `Tests/TentacleDesktopTests/*`.
+10. `changelog.d/desktop-control-d3b.added.md`; this doc; `docs/feat/desktop-control-d3.md` Status line (S6 only).
+
+### Failure modes
+
+D3's table (`desktop-control-d3.md:291-310`) holds; d3b adds:
+
+| Case | Converges to |
+|---|---|
+| Helper crashes mid-`type` and the next call respawns it | no retry of the `input`; `onExit` → `helperExited` → every lease ended; the new helper has no token → next action asks (O14 if raced) |
+| Respawned helper's tap/hotkey fail | its `arm` refused (O13) → action fails "kill switch unavailable"; nothing posted |
+| OS disables the event tap (timeout) | helper clears all tokens, `stopped{controls-lost}` → leases ended `stop` |
+| Model clicks the status item / its menu | hit-test `covered` (not the leased window) refuses; a marked event in the menu closes it + `stopped{menu}`, never `extend` |
+| `extend` arrives for a one-shot or unknown token | `rowOfToken` miss → ignored (`desktop-leases.ts:215-216`) |
+| Same-session `extend` re-arm races a `stopped` | store closes on `stopped`; the re-arm's `.catch` closes again (idempotent, first reason wins, `:184-190`) |
+| Action times out (30 s) or the turn is aborted | link sends `disarm{token}`; O14 closes the lease; abort also hits `turnFinished` |
+| Event line with an unknown `event` kind | not an event, not a reply → child killed (exact-match protocol, as today) |
+| D2 (v1) helper with this build, or v3 fake | not offered, `helper protocol 1, tentacle speaks 2` |
+| v2 helper before S4 (controls false) | read-only three only; `desktop status` says why |
+| Worker exits / daemon dies | helper stdin EOF → exit, indicator gone (`main.swift:70`) |
+
+### Tests (red before green; mutation-check each)
+
+- `core/test/desktop-keys.test.ts`: `f11`, `ctrl+f7`, `shift+f1` → `hard`; arrows/plain text still covered (red on `desktop-keys.ts:175-183`).
+- `tools/test/desktop-wire.test.ts`: offer `actions` true only with both controls; `mismatch` at `DESKTOP_HELPER_PROTOCOL + 1`.
+- `tools/test/desktop-actions.test.ts`: O14 — a lease action failing `not_armed` → `lookup` null, next action asks (asks = 2); timeout/abort likewise.
+- `cli/test/desktop-link.test.ts`: an event line is delivered and the child lives; **an `input` is NOT retried after `crash-on-input`** (red on `:431-440`); a `windows` still is; abort and timeout of `input` write `disarm{token}` (op log); `onExit` fires on crash and on kill.
+- `cli/test/desktop-tools-wiring.test.ts`: with `controls` → ten tools registered OFF on worker/serve; `no-controls` → three; pod host → none; a `desktop_type` ask reaches the SESSION's broker (separate spy, as `:221`), declined → no `arm`/`input` in the op log; `onTurnFinished` set only with a toolset.
+- `cli/test/desktop-actions-e2e.test.ts` (new, fake helper through the real link + store + toolset): grant → second `type` unasked, one `arm`; `stop-after-arm` → lease ended, next asks; `extend-after-arm` → `expiresAt + 10 min` and one re-`arm` of the SAME token; turn end → `disarm`; another session → `busy`, nothing stored.
+- `cli/test/desktop-cmd.test.ts`: the actions line for both fake modes.
+- Swift `swift test` (run by the executor in `native/desktop-mac`): v2 decode of every op; latch (arm refused without controls, busy, same-session update, disarm, backstop, `controls-lost` clears all); human-vs-marked; keycode table incl. F-keys; `covered`/`moved` predicates; `StatusModel` (idle/active title has text not only colour, +10 min only for lease tokens, Stop always).
+- Mutations: retry action ops again → no-retry test red; drop the fake's token check → latch e2e red; drop O13 in the Swift latch → its unit test red; `onEvent` not subscribed → stop/extend e2e red; O14 catch removed → its test red.
+- Device: D3 S0 + `desktop-helper-contract.test.ts` with `TENTACLE_DESKTOP_HELPER` + the owner checklist (merge gate above).
+
+## Execution
+
+*— <executor model-id>, <date>* — «Continuation (d3b)»: as-built per slice, drift, gate.
+
+## Review
+
+*— <reviewer model-id>, <date>* — fresh context, red-team §7 (single broker, pod not trusted, no raw terminal writes, peer not serialized) and O5/O11–O14.
