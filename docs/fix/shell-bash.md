@@ -505,3 +505,33 @@ no test pins either; the plan required "mutate away each of steps 2–4 → red"
 
 **Executor behaviour:** faithful to the plan, honest "Unverified" note; the
 residual analysis was too optimistic.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-11-30* · **Verdict: REQUEST-CHANGES**
+
+Reviewed `140a1575` (round-1 fix) and `6848163f` (pdf test gate fix: test-only,
+`pdf-extract.test.ts` green). `bun run lint` and `bun run typecheck` clean;
+`shell-prefix.test.ts` + `pdf-extract.test.ts` 50 pass. Tree byte-identical
+after the mutations.
+
+**Mutation:** RED: the `bare` scan (now pinned by `echo "a[$"(id)0]"`), the
+backslash-newline join, the `SUBSCRIPT_ARG_PROGRAMS` `[` check. Round-1 finding 2
+is **closed**.
+
+**Findings**
+
+1. **HIGH — round-1 finding 1 is only partly fixed: `[` can come from an
+   env-assignment token.** `evaluatesArguments` checks `programTokens(…)`
+   (`shell-prefix.ts:80-81`), which DROPS every `NAME=…` token, so a `[` placed
+   in a prefix assignment is invisible. With only `read` approved,
+   `X=[ read a <<< "$X"; read b c <<< '$ ('; read "z$a$b$c touch PWNED2)]" <<< hi`
+   → `commandCoveredByPrefixes → true`, and `/bin/bash` creates `PWNED2`
+   (verified here). One prefix, no outside data: the same class round 1
+   reported. Fix: run the `[` check on the raw simple command (quotes removed),
+   not on `programTokens`, for `SUBSCRIPT_ARG_PROGRAMS`; add this case.
+2. **MEDIUM — test non-vacuity (§9):** in the new subscript test every case but
+   the first uses `BOMB`, which contains `$"(` and is refused by the `bare` scan
+   whatever the program. Removing `"wait"` or `"getopts"` from
+   `SUBSCRIPT_ARG_PROGRAMS` stays GREEN. Use a `$`-free subscript (`"z[$a$b]"`)
+   per program so each set member is pinned.
