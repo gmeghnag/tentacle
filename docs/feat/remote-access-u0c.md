@@ -374,4 +374,19 @@ suite.** The orchestrator's gate runs them.
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-11-30* (fresh context; same model as the planner, different from the executor — DeepSeek)
+
+**Verdict: REQUEST-CHANGES**
+
+**Gate:** `bun run test` 22348 pass / 5 skip / 0 fail (no skip in this diff's files); `bun run typecheck` clean; `bun run lint` clean (2898 files). Touched files: 82 pass / 0 fail.
+
+**Findings**
+
+1. **HIGH — a dropped `adoptSession` recreates an EMPTY session over the handed-over uid.** `remote-client.ts:2310` registers the adopt entry with `attach: undefined`; if the link drops before the daemon answers (`openOn` `:4181` returns silently), `recover` (`:4137-4152`) re-sends the never-live entry as `{sessionId, create: true}` (no `adopt`, empty seed). The daemon accepts it: `session-host.ts:1211-1218` refuses a create only when `laptopOwned`, and a `host: "daemon"` marker classifies as daemon-owned. Repro (`.tentacle/tmp/remote-access-u0c/hijack.test.ts`, real stores, laptop log `hi/ok` → `handToDaemon` → `open{create}`): `CREATE ACCEPTED, created=true`; the log is rewritten to an empty `base{create}` + `title "(empty)"`, the laptop history goes to `s1.stale-….aside`, the sidecar becomes a daemon unit, and `takeBack` is refused. The person ends up with an empty session under their uid. The same applies to any paired device that sends `open{create}` for that uid between the flip and the adopt (a hole in the Q-U1 guard's window). Fix both ends: (a) the daemon refuses a create, or a seeded open, on a uid that carries a `host: "daemon"` marker (only `adopt` may take it); (b) the adopt entry recovers with `{sessionId, adopt: true}` and never with `create` (mark it like `attach`). Test: drop the link before the first answer → no `create` on the wire, and a daemon-side create on a marker uid → `InvalidParams`, files byte-identical.
+2. **MEDIUM (plausible, not reproduced) — the release window.** `session-host.ts:458` removes the session before `await written`. During that window an `open{create}` of the id passes the `laptopOwned` check, because the old unit is still on disk. If the release then lands, a daemon session writes over the laptop marker (the daemon-view store has no owner check). If it fails, `restore(record)` (`:473`) throws "already known". Consider blocking the id (or keeping a "releasing" tombstone) until the write settles.
+
+**Mutations** (all reverted, `git status` clean): `claimLocked` CAS disabled → S4 and S5 red; `others > 0` → `> 99` → R2 plus 2 unit cases red. Non-vacuous.
+
+**Attacks tried:** a watcher-only connection releasing (`lookup` requires attachment, holds); concurrent adopts (`this.loads` shared, the second opener finds it live, holds); the CAS race takeBack vs claim (holds, S5); a create on a marker uid (**fails**, F1); a never-live adopt reconnect (**fails**, F1).
+
+**Executor behaviour:** clean, plan-faithful code, with tests named after their mutations. It missed the recovery path of the client it added (T7 covers only an ever-live reconnect).
