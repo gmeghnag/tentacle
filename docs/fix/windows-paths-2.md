@@ -301,4 +301,35 @@ plan's Tests table specifies.
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-opus-5-5, 2026-11-30 (fresh context; different model from the executor, DeepSeek, and from the planner, Sonnet)*
+
+**Verdict: APPROVE.** No HIGH or MEDIUM findings.
+
+- **Gate:** 8 touched files 179 pass / 0 fail; `bun run lint` clean; `bun run
+  typecheck` clean. Full `bun run test`: 22400 pass / 5 skip / 0 fail. A first
+  run had 2 fails that did not happen again on the re-run. They were not in the
+  touched files, and the diff adds no skip/`skipIf`.
+- **Mutation (8/8 caught, tree byte-identical after, `git status` clean):** the
+  `displayName` revert in builtins.ts made the pdf test fail (1 fail). The same
+  revert in image-file.ts made the image tests fail (2). Dropping the release
+  `.map` sep fold failed 1; the `/`-only split in `pathResource` failed 2;
+  `connect-device` hardcoded to linux failed 1; `hookName` ignoring `platform`
+  failed 1; the `/`-only split in `languageForPath` failed 1; dropping the drive
+  strip in `pathBaseName` failed 2.
+- **Premises checked:** `core/index.ts:42` re-exports `platform/paths.ts`; every
+  `hookName` call passes one argument (`hooks.ts:541,569,618,657,675,725`), so no
+  `.map(hookName)` can slip an index in as `platform`; `displayName` is used only
+  for names; `release.ts` has a single `Bun.Glob` site.
+- **Attacks tried:** (1) a POSIX name containing `\`: tools/hooks are unchanged,
+  and `pathResource` can only serialise more (safe direction). (2) A Windows
+  `Bun.Glob` that answers with `/`: splitting on `\` is then the identity, so it
+  is harmless. (3) A remote cwd of `/` or `C:\` gives `""`, `isPairingName` is
+  false, and no label is adopted. (4) The stubbed `process.platform` is restored
+  in `finally` and each file gets a fresh global under the parallel gate.
+  None of these found a defect.
+- **§7:** no protocol, persistence or trust-path change. The connect label is
+  display-only, and it is adopted only when `record.project === undefined`.
+- **Unverified:** native Windows behaviour. That needs the post-merge recount on
+  the Windows PC.
+- **Executor:** stayed inside the plan's file list, and the tests match the
+  plan's table.
