@@ -481,3 +481,27 @@ is chosen by the daemon and `UploadWindow` does not require it to be in flight
 (its checks are unchanged, as planned); sends stay bounded by `sentCap`.
 
 ## Review
+
+### Review round 1 — Verdict: APPROVE
+
+*— claude-opus-5-5, 2026-11-30* (fresh context; same family as the planner, a different model from the executor — Sonnet)
+
+**Gate:** `bun run typecheck` clean · `bun run lint` clean (2943 files) · `bun run test` 22739 pass, 14 skip, 0 fail (no skip added by the diff). Simulator `18-photos` (iOS 26, app built from this branch): `GATE PASS — 1 passed, 0 failed (of 1; 79 s)`. No red leg on `main`: app code is comment-only, so this run is a non-regression check of the phone's byte-frame path.
+
+**Mutations (each reverted, tree clean afterwards):**
+| Mutation | Result |
+|---|---|
+| client `onClose` without `streams.fail` | 8 fail (drop/resume, dead link, T7 worker resume, T4 daemon byte frame) |
+| `BlobIntake.closeSession` does nothing | 2 fail (`session/detach` ends its streams; intake unit test) |
+| `UploadWindow.ack` never returns `"resync"` | T3 "holds LESS" + T5 fail |
+
+**Attacks tried:**
+1. *Serialization (§7):* `accept` is synchronous; the durable ack is a `.then` that nothing awaits; `peer.ts` is untouched → holds.
+2. *Retry classification:* `streams.fail` runs before `onLinkClosed`, but the rejection settles in a microtask, so `this.up` is already false when `upload`'s catch reads it → a drop retries; a refusal (`gen === this.gen && up`) rejects → holds.
+3. *Trust (pod/daemon not trusted):* a daemon byte frame to the laptop still closes the link (T4); `blob/have.error` is bounded by the schema; resync loops are bounded because every re-open sends at least one chunk counted against `sentCap` → holds.
+4. *Two writers / store eviction mid-stream:* store rule 3 answers `have: 0` → resync → re-open reserves again → bounded by 3×size → holds.
+5. *Release ordering:* `close()` runs `closeAll` before `release`, so `closeSession` notifies nobody on a link that is going away → holds.
+
+**Findings:** none at HIGH or MEDIUM. Low, and present before this change: a hostile daemon can ack `have=size, complete:false` for a non-final chunk, and the upload then resolves "done". The old `put` path had the same gap; the cost is only that the ref fails later on the daemon (Execution flagged it).
+
+**Executor:** the drifts are honest and justified; drift 3 (the plan's T6 mutation could not catch the bug) was a correct finding against the plan.
