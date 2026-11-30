@@ -392,4 +392,19 @@ Gate before done: `bun run check` (typecheck, lint baseline clean, full parallel
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-opus-5-5, 2026-11-30* (fresh context; same model as the planner — shared blind spots possible; executor was DeepSeek)
+
+**Verdict: REQUEST-CHANGES** — the design holds, the gate does not (commit 263ae893 "script gate failures" left all three red).
+
+Findings (all HIGH: gate):
+1. `bun run typecheck` fails: `packages/cli/test/fixtures/fake-desktop-helper.ts:114` TS2504 (`for await` over `Bun.stdin.stream()`; the `ReadableStream` type has no `Symbol.asyncIterator`). Use `stream().getReader()`.
+2. `bun run lint` fails (baseline is clean): organizeImports in `packages/agent/src/subagent.ts`, `packages/config/src/resolve.ts`, `packages/config/src/key-docs.ts`, `packages/tools/test/desktop.test.ts`; format in `packages/cli/test/desktop-link.test.ts`, `packages/cli/test/fixtures/fake-desktop-helper.ts`, `packages/config/test/desktop-config.test.ts`, `packages/core/test/desktop-lease.test.ts`, `packages/tools/test/desktop-wire.test.ts`, `packages/tools/test/desktop.test.ts`. Fix: `biome check --write` on those files.
+3. `bun run test`: 22533 pass · 5 skip · **1 fail** — `packages/cli/test/builtin-skills.test.ts` T8 "every generated block is current": `packages/config/builtin-skills/tentacle/SKILL.md` config-section list (~line 106) lacks the new `desktop` section from `key-docs.ts`. Fix: `bun run skills:gen` and commit the diff.
+
+**Touched tests:** 8 files, 102 pass / 0 fail.
+
+**Mutations (each caught, tree byte-identical after revert — `git status` clean):** shot reply re-check → `false` (desktop.test red); `isDefaultOffTool` browser-only (tool-groups.test red); wiring drops `desktopDefaultOff` (3 wiring tests red); sub-agent filter line dropped (subagent-desktop.test red).
+
+**Attacks tried:** (a) pod reach — `createServeAgent` has one call site (`serve.ts:913`, `reloadedHost`), `podSessionHost` untouched: holds. (b) single broker — tools ask only via `limits.ask` bound to `permissions.request` (`wiring.ts:1555`): holds. (c) terminal — helper stderr is a log fd, no `inherit`: holds. (d) neverCapture normalisation: core rule 1 (`desktop-lease.ts` `isNeverCaptured`: trim+lowercase) ≠ tool's `desktopAppKey` (also strips `.exe`, collapses spaces) — a `KeePass.exe` window is asked instead of refused and captured helper-side, then dropped by the reply re-check; no leak, nit for D5 (one normaliser). (e) probe answered `ok:false` (`desktop-link.ts:305-314`) keeps the child alive and a later `ensureChild` skips the re-probe — nit, unreachable while start-up gates the group. (f) planned daemon-reload test absent; covered at unit level by `isDefaultOffTool` (mutation d) — acceptable.
+
+**Executor behaviour:** design faithful to Implementation; the follow-up commit claimed to fix gate failures but the gate was not re-run green.
