@@ -13,7 +13,8 @@ import { loadConfig } from "@tentacle/config";
 import type { ChatRequest, ModelProvider, StreamEvent } from "@tentacle/core";
 import { ARGS, parseArgs, resolveA2AToken } from "../src/flags.ts";
 import { parseA2AAsks } from "../src/serve-a2a.ts";
-import { type ServeOptions, daemonStoreDir, startDaemon } from "../src/serve.ts";
+import { type ServeOptions, startDaemon } from "../src/serve.ts";
+import { sessionStoreDir } from "../src/session-dirs.ts";
 
 const TOKEN = "a2a-secret";
 const dirs: string[] = [];
@@ -79,7 +80,7 @@ async function serve(where: Rig, model: PongModel, over: Partial<ServeOptions> =
   });
   handles.push(handle);
   const base = new URL(handle.url.replace(/^ws/, "http")).origin;
-  return { handle, base, audit, store: daemonStoreDir(config) };
+  return { handle, base, audit, store: sessionStoreDir(config.configDir, config.cwd) };
 }
 
 interface Rpc {

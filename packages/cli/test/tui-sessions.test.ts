@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type SessionRecord, projectKey } from "@tentacle/agent";
-import { LogSessionStore } from "@tentacle/daemon";
+import { LogSessionStore, encodeOwnerMarker } from "@tentacle/daemon";
 import { NoticeHub } from "../src/notice-hub.ts";
 import { SessionSaver } from "../src/session-saver.ts";
 import {
@@ -441,5 +441,57 @@ describe("readSessionRecord (docs/fix/detach-live.md R8)", () => {
     expect((await readSessionRecord(where, uid))?.updatedAt).toBe(5);
     await writeFile(join(root, projectKey("/w"), `${uid}.jsonl`), "{ not json\n");
     await expect(readSessionRecord(where, uid)).rejects.toThrow(/could not read/);
+  });
+});
+
+// docs/feat/remote-access-u0b.md design 2: the dir the daemon writes in is the
+// laptop's own, so the laptop VIEW is what keeps a daemon session out of
+// `--continue`, the picker and `--resume`.
+describe("the laptop view of the shared store (docs/feat/remote-access-u0b.md)", () => {
+  const hosted = "99999999-9999-4999-8999-999999999999";
+
+  /** One laptop session ("mine", older) beside a DAEMON-owned one (newer: only ownership keeps it out). */
+  async function shared(name: string): Promise<string> {
+    const d = join(dir, name);
+    const store = new LogSessionStore(join(d, projectKey("/w")));
+    await saveFixture(store, rec("mine", 1000));
+    await saveFixture(store, rec(hosted, 9000));
+    await writeFile(
+      join(d, projectKey("/w"), `${hosted}.state.json`),
+      encodeOwnerMarker({ id: hosted, host: "daemon", logHead: { seq: 1, id: "inc/1" } }),
+    );
+    await store.drain();
+    return d;
+  }
+
+  test("--continue takes the laptop's session, never the daemon's newer one", async () => {
+    // Mutation: build the store WITHOUT the factory (`new LogSessionStore(dir)`)
+    // → the daemon's session is resumed (`owned` proves the filter, not the order).
+    const d = await shared("shared-continue");
+    const out: string[] = [];
+    const sessions = await openTuiSessions(
+      { root: d, cwd: "/w" },
+      { wanted: true, latest: true },
+      (l) => out.push(l),
+    );
+    expect(opened(sessions).resume?.id).toBe("mine");
+    expect(out).toEqual(["[resume] mine — title mine\n"]);
+  });
+
+  test("--resume on a daemon-owned uid: not started, and the reason names the way in", async () => {
+    // Mutation: drop the `load` filter → the daemon's session is opened here and
+    // written over by this terminal's saver.
+    const d = await shared("shared-resume");
+    const out: string[] = [];
+    const result = await openTuiSessions(
+      { root: d, cwd: "/w" },
+      { wanted: true, uid: hosted },
+      (l) => out.push(l),
+    );
+    expect(result).toEqual({ exit: 1 });
+    expect(out.join("")).toContain("tentacle connect");
+    await expect(readSessionRecord({ root: d, cwd: "/w" }, hosted)).rejects.toThrow(
+      /hosted by tentacle daemon/,
+    );
   });
 });

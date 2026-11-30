@@ -17,6 +17,7 @@ import { basename, join } from "node:path";
 import type { SessionRecord } from "@tentacle/agent";
 import type { ChatMessage } from "@tentacle/core";
 import { sleeperArgv } from "../../../scripts/test/support/child-argv.ts";
+import { encodeOwnerMarker } from "../src/daemon-state-file.ts";
 import { SessionBlobs } from "../src/session-blobs.ts";
 import { forkWrite } from "../src/session-fork.ts";
 import { currentSegment, headerLine, parseLogFile } from "../src/session-log-file.ts";
@@ -26,6 +27,7 @@ import {
   LogSessionStore,
   type LogStoreIo,
   type LogWrite,
+  OwnerRefusedError,
 } from "../src/session-log-store.ts";
 import { FakeLog, FakeReader, META, asst, tool, user } from "./support/log-fixture.ts";
 
@@ -1132,5 +1134,94 @@ describe("the reasoning record on the laptop log", () => {
     const history = [user("go"), asst("", ["c1"]), tool("c1"), asst("done")];
     await store.write(reader.read(log.base(history), "cold"));
     expect(await load(store, "s")).toEqual(history);
+  });
+});
+
+// docs/feat/remote-access-u0b.md: the laptop TUI and `tentacle daemon` share ONE
+// session directory, so who may write a uid is read from its sidecar, under the
+// same `.<uid>.lock` every op takes. The laptop view is an option on this store
+// (default OFF, so every daemon-side construction keeps its meaning).
+describe("the laptop view: owner = the sidecar (docs/feat/remote-access-u0b.md)", () => {
+  const marker = (host: "laptop" | "daemon", id: string): string =>
+    encodeOwnerMarker({ id, host, logHead: { seq: 1, id: "inc/1" } });
+
+  /** A laptop writer's session: its `<uid>.jsonl` only (the laptop writes no sidecar). */
+  async function laptopWrites(
+    store: LogSessionStore,
+    id: string,
+    text: string,
+  ): Promise<{ readonly log: FakeLog; readonly reader: FakeReader }> {
+    const log = new FakeLog("D1");
+    const reader = new FakeReader(id);
+    await store.write(reader.read(log.base([user(text)]), "cold"));
+    return { log, reader };
+  }
+
+  test("T3 a sealed laptop writer refuses after the flip — write, remove, blob and fork, zero bytes", async () => {
+    // Mutation: drop the re-checks under the lock in `run()`/`writeFork` → the
+    // write lands over the daemon's session (a double writer).
+    const where = fresh();
+    const laptop = new LogSessionStore(where, { laptop: true });
+    await laptopWrites(laptop, "l1", "the laptop's");
+    await laptopWrites(laptop, "s2", "a source for the fork");
+    const before = await readFile(laptop.file("l1"), "utf8");
+    await writeFile(laptop.stateFile("l1"), marker("daemon", "l1"), { mode: 0o600 });
+
+    const log = new FakeLog("D2");
+    await expect(
+      laptop.write(new FakeReader("l1").read([log.msg(user("mine now"))])),
+    ).rejects.toBeInstanceOf(OwnerRefusedError);
+    await expect(laptop.remove("l1")).rejects.toBeInstanceOf(OwnerRefusedError);
+    await expect(
+      laptop.putBlob("l1", "a".repeat(64), new Uint8Array([1, 2, 3])),
+    ).rejects.toBeInstanceOf(OwnerRefusedError);
+    const fork = forkWrite({
+      id: "l1",
+      meta: META,
+      messages: [user("the cleared chat")],
+      title: { source: "auto", text: "" },
+      ts: 5,
+    });
+    await expect(laptop.fork("s2", fork)).rejects.toBeInstanceOf(OwnerRefusedError);
+
+    expect(await readFile(laptop.file("l1"), "utf8")).toBe(before);
+    expect(await readdir(where)).not.toContain("l1.attachments");
+  });
+
+  test('T3b a `host: "laptop"` marker (a hand-back) leaves the laptop free to write', async () => {
+    const where = fresh();
+    const laptop = new LogSessionStore(where, { laptop: true });
+    const { log, reader } = await laptopWrites(laptop, "l2", "mine");
+    await writeFile(laptop.stateFile("l2"), marker("laptop", "l2"), { mode: 0o600 });
+    await laptop.write(reader.read([log.msg(asst("again"))]));
+    expect(await load(laptop, "l2")).toEqual([user("mine"), asst("again")]);
+  });
+
+  test("T4 the laptop view skips a daemon-owned id and skips an unreadable sidecar with its reason", async () => {
+    // Mutation: drop the filter in `scan()` → "owned" is listed (a record, or a skip).
+    const where = fresh();
+    const laptop = new LogSessionStore(where, { laptop: true });
+    await laptopWrites(laptop, "mine", "mine");
+    await laptopWrites(laptop, "owned", "the daemon's");
+    await writeFile(laptop.stateFile("owned"), marker("daemon", "owned"), { mode: 0o600 });
+    await laptopWrites(laptop, "broken", "nobody's");
+    await writeFile(laptop.stateFile("broken"), "{ not json");
+
+    const { records, skipped } = await laptop.list();
+    expect(records.map((r) => r.id)).toEqual(["mine"]);
+    expect(skipped.map((s) => s.id)).toEqual(["broken"]);
+    // Not offered is not hidden: the reason is the sidecar's own.
+    expect(skipped[0]?.reason).toMatch(/not JSON/);
+
+    // `--resume <uid>` and `readSessionRecord` reach this: refused WITH a pointer,
+    // never silently attached to a session this terminal does not own.
+    const refused = await laptop.load("owned");
+    expect(refused.status).toBe("unreadable");
+    expect(refused.status === "unreadable" ? refused.reason : "").toMatch(/tentacle connect/);
+    expect(await laptop.load("mine")).toMatchObject({ status: "ok" });
+
+    // The DEFAULT (the daemon's own store) sees all three: the view is the option.
+    const plain = await new LogSessionStore(where).list();
+    expect(plain.records.map((r) => r.id).sort()).toEqual(["broken", "mine", "owned"]);
   });
 });

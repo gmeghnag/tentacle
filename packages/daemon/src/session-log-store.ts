@@ -23,6 +23,15 @@
  *
  * Only `<uid>.jsonl` is read: a legacy `<uid>.json` in the folder is ignored
  * (owner, 2026-11-07: no conversion, no backward compatibility).
+ *
+ * One folder, two owners (docs/feat/remote-access-u0b.md): the `serve` daemon
+ * writes its sessions into the same per-project directory as the laptop. With
+ * `laptop: true` this store is a LAPTOP view (`session-owner.ts` decides): every
+ * write and remove re-reads `<uid>.state.json` under the session's lock and
+ * refuses a daemon-owned or unreadable one (`OwnerRefusedError`, no byte
+ * written), `load` answers `unreadable` with a pointer instead of a daemon
+ * session, and `scan`/`list` leave a daemon-owned id out entirely. The default
+ * is off: the daemon itself writes both files and is the owner it means.
  */
 import { randomUUID } from "node:crypto";
 import { mkdir, open, readFile, readdir, rename, rm, stat, truncate } from "node:fs/promises";
@@ -57,6 +66,7 @@ import {
   parseLogFile,
   segmentFromMessages,
 } from "./session-log-file.ts";
+import { type SidecarRead, laptopWriteRefusal } from "./session-owner.ts";
 
 /** The facts the header holds (immutable for a session). */
 export interface LogMeta {
@@ -170,6 +180,13 @@ export interface LogSessionStoreOptions {
   readonly lockWaitMs?: number;
   /** A lock whose stamp is older than this is stale (taken over). Default 30 s. */
   readonly lockStaleMs?: number;
+  /**
+   * This store is a LAPTOP writer/reader of a folder the daemon also writes
+   * (docs/feat/remote-access-u0b.md): a daemon-owned or unreadable sidecar
+   * refuses the write, hides the session from `scan`/`list` and makes `load`
+   * answer `unreadable`. Default `false` (the daemon, and every pod-side reader).
+   */
+  readonly laptop?: boolean;
 }
 
 /** What one writer (this store, this uid) remembers between saves. */
@@ -321,6 +338,7 @@ export class LogSessionStore {
   private swept = false;
   private readonly blobs: SessionBlobs;
   private readonly artifactStore: SessionArtifacts;
+  private readonly laptop: boolean;
 
   constructor(
     private readonly dir: string,
@@ -332,6 +350,7 @@ export class LogSessionStore {
     this.keepSuperseded = options.keepSuperseded === true;
     this.lockWaitMs = options.lockWaitMs ?? 2000;
     this.lockStaleMs = options.lockStaleMs ?? 30_000;
+    this.laptop = options.laptop === true;
   }
 
   /** The directory every session file of this store lives in (`<configDir>/sessions/<projectKey>`). */
@@ -613,6 +632,10 @@ export class LogSessionStore {
       }
       const release = await this.lock(id);
       try {
+        // A LAPTOP view re-reads the sidecar UNDER the lock (docs/feat/
+        // remote-access-u0b.md): the owner a flip made is the one this write
+        // sees, and a daemon session's bytes are never written from here.
+        if (this.laptop && op.kind !== "forget") await this.refuseUnwritable(id);
         if (op.kind === "write") {
           // A fork still pending (it failed before) goes first: it fails this save too.
           const pending = this.writers.get(id);
@@ -639,6 +662,7 @@ export class LogSessionStore {
     } catch (error) {
       if (
         error instanceof LockBusyError ||
+        error instanceof OwnerRefusedError ||
         error instanceof StateWriteError ||
         error instanceof ForkWriteError
       ) {
@@ -692,6 +716,9 @@ export class LogSessionStore {
     try {
       const release = await this.lock(id);
       try {
+        // Its NEW id's sidecar, under its lock: a laptop view never forks a
+        // chat into a session the daemon owns (docs/feat/remote-access-u0b.md).
+        if (this.laptop) await this.refuseUnwritable(id);
         if (await this.landed(update)) {
           await this.linkForkBlobs(sourceId, update);
           if (update.sidecar === undefined) this.writers.delete(id);
@@ -707,6 +734,7 @@ export class LogSessionStore {
       }
       if (update.sidecar === undefined) this.writers.delete(id);
     } catch (error) {
+      if (error instanceof OwnerRefusedError) throw error;
       throw new ForkWriteError(
         `the chat before /clear could not be kept in ${this.file(id)}: ${describeFsError(error)}`,
         { cause: error },
@@ -1190,6 +1218,19 @@ export class LogSessionStore {
     if (!parsed.ok) {
       return { status: "unreadable", file, reason: parsed.reason };
     }
+    if (this.laptop) {
+      const refusal = laptopWriteRefusal(await this.readSidecar(id), id);
+      if (refusal !== null) {
+        return refusal.cause === "daemon-owned"
+          ? {
+              status: "unreadable",
+              file,
+              reason:
+                "it is hosted by tentacle daemon — open it with `tentacle connect` (RA6′ will attach)",
+            }
+          : { status: "unreadable", file: this.stateFile(id), reason: refusal.reason };
+      }
+    }
     const segment = currentSegment(parsed);
     const closed = closeAtLoad(segment);
     // The sub-agent notes: the current segment's markers minus the ids its
@@ -1282,6 +1323,33 @@ export class LogSessionStore {
   }
 
   /**
+   * `<uid>.state.json` as the ownership classifier wants it (`session-owner.ts`):
+   * a failed read is never "absent".
+   */
+  private async readSidecar(id: string): Promise<SidecarRead> {
+    const read = await this.readStateText(id);
+    if (!read.ok) {
+      return { status: "unreadable", reason: read.unreadable.reason };
+    }
+    return read.text === null ? { status: "absent" } : { status: "text", text: read.text };
+  }
+
+  /**
+   * LAPTOP view only, under the session's lock: throw `OwnerRefusedError` when
+   * `id` is not this terminal's to write (the daemon hosts it, or its sidecar
+   * is unreadable). No byte is written, and nothing is healed or set aside.
+   */
+  private async refuseUnwritable(id: string): Promise<void> {
+    const refusal = laptopWriteRefusal(await this.readSidecar(id), id);
+    if (refusal === null) return;
+    throw new OwnerRefusedError(
+      refusal.cause === "daemon-owned"
+        ? `session ${id.slice(0, 8)} is hosted by tentacle daemon — this terminal no longer saves it`
+        : `${this.stateFile(id)}: ${refusal.reason} — not written`,
+    );
+  }
+
+  /**
    * `serve`'s start-up listing: the ids with a log (`<uid>.jsonl`), and the
    * ids with a state file but no log (a remove cut short). A legacy
    * `<uid>.json` is not listed.
@@ -1347,6 +1415,17 @@ export class LogSessionStore {
     readonly result: Awaited<ReturnType<LogSessionStore["summarize"]>>;
   }> {
     for (const id of await this.ids()) {
+      if (this.laptop) {
+        const refusal = laptopWriteRefusal(await this.readSidecar(id), id);
+        if (refusal?.cause === "daemon-owned") continue;
+        if (refusal) {
+          yield {
+            id,
+            result: { status: "unreadable", file: this.stateFile(id), reason: refusal.reason },
+          };
+          continue;
+        }
+      }
       yield { id, result: await this.summarize(id) };
     }
   }
@@ -1408,6 +1487,12 @@ export class LockBusyError extends Error {}
 
 /** A fork (the chat `/clear` drops, kept as its own session) could not be written: the old chat stays where it is. */
 export class ForkWriteError extends Error {}
+
+/**
+ * A LAPTOP view refused to write or remove `id`: the daemon hosts it, or its
+ * sidecar is unreadable (docs/feat/remote-access-u0b.md). No byte was written.
+ */
+export class OwnerRefusedError extends Error {}
 
 /** The log op landed but the state file did not (`serve`: the unit failed; the next one heals). */
 export class StateWriteError extends Error {}

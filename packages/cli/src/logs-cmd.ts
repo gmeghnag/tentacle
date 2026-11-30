@@ -35,6 +35,7 @@ import {
   entriesThrough,
   parseLogFile,
   parseSidecar,
+  parseStateFile,
 } from "@tentacle/daemon";
 import {
   type KnownLogEntry,
@@ -197,15 +198,21 @@ function readableEntries(
   if (state === null) {
     return whole;
   }
-  const sidecar = parseSidecar(state, uid);
+  const sidecar = parseStateFile(state, uid);
   if (!sidecar.ok) {
     // Loud, and still read-only: the state file is another version's or torn,
     // so the log is shown as it is rather than refused (it parsed strictly).
     err(`[logs] ${file}: ${untrustedText(sidecar.reason)}; showing the log's current segment\n`);
     return whole;
   }
-  const through = entriesThrough(parsed, sidecar.value.logHead);
-  const at = segmentIndexOf(parsed, sidecar.value.logHead);
+  if (sidecar.value.kind === "marker") {
+    // An ownership marker (docs/feat/remote-access-u0b.md design 6): a laptop's
+    // `logHead` is stale as soon as the laptop appends, and a daemon marker
+    // carries no captured state at all — the current segment, no notice.
+    return whole;
+  }
+  const through = entriesThrough(parsed, sidecar.value.sidecar.logHead);
+  const at = segmentIndexOf(parsed, sidecar.value.sidecar.logHead);
   if (through === null || at < 0) {
     // A crash mid-rewrite leaves no such entry: the last segment is the lineage.
     return whole;

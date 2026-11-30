@@ -11,7 +11,8 @@ import { join } from "node:path";
 import { type LoadResult, type SessionRecord, projectKey, recordTitleText } from "@tentacle/agent";
 import type { SessionRefRow } from "@tentacle/core";
 import { ambiguousSessionText, matchSessionRef } from "@tentacle/core";
-import { LogSessionStore } from "@tentacle/daemon";
+import type { LogSessionStore } from "@tentacle/daemon";
+import { laptopSessionStore } from "./session-dirs.ts";
 import { untrustedText } from "./untrusted-text.ts";
 
 /**
@@ -27,7 +28,7 @@ export async function findInOtherProjects(
   let best: SessionRecord | undefined;
   let unreadable: LoadResult | undefined;
   for (const dir of await otherProjectDirs(root, key)) {
-    const result = await new LogSessionStore(dir).load(uid);
+    const result = await laptopSessionStore(dir).load(uid);
     if (result.status === "ok") {
       if (!best || result.record.updatedAt > best.updatedAt) {
         best = result.record;
@@ -82,7 +83,7 @@ export async function findRefInOtherProjects(
 ): Promise<SessionRefRow[]> {
   const owner = new Map<string, LogSessionStore>();
   for (const dir of await otherProjectDirs(root, key)) {
-    const store = new LogSessionStore(dir);
+    const store = laptopSessionStore(dir);
     for (const id of await store.ids()) {
       if (!owner.has(id)) owner.set(id, store);
     }
@@ -177,7 +178,7 @@ export async function expandRefInProject(
   ref: string,
   also: readonly string[] = [],
 ): Promise<RefInStore> {
-  return expandRefInStore(new LogSessionStore(join(root, projectKey(cwd))), ref, also);
+  return expandRefInStore(laptopSessionStore(join(root, projectKey(cwd))), ref, also);
 }
 
 /** Every project directory under `root` except `key` (a missing root: none). */

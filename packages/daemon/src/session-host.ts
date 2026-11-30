@@ -102,6 +102,7 @@ import type { DocumentPolicy } from "./prompt-documents.ts";
 import { forgetPushRegistration, writePushRegistration } from "./push-store.ts";
 import type { AppsService } from "./session-apps.ts";
 import { type SessionSummary, toSessionList } from "./session-list.ts";
+import { laptopOwned } from "./session-owner.ts";
 import type { ArchivedMeta, SessionPersister } from "./session-persister.ts";
 import type { ShareStarter } from "./session-previews.ts";
 import { type Expired, type ReapPolicy, selectEvictable, selectExpired } from "./session-reaper.ts";
@@ -1140,12 +1141,45 @@ export class SessionHost {
    * another project) → the entry is dropped (hidden, like at start), its id
    * blocked (the file is never touched) and the failure reported; the open
    * then answers `UnknownSession`.
+   *
+   * An open that would CREATE the id checks the disk first and refuses with
+   * `InvalidParams` when a session file is already there (a laptop session,
+   * docs/feat/remote-access-u0b.md design 5): the daemon never writes a laptop
+   * session's files, and a device cannot claim one by its uid.
    */
   prepareOpen(params: OpenParams): Promise<DaemonSessionRecord | undefined> {
     const id = params.sessionId;
     const persister = this.opts.persister;
-    const entry = id !== undefined ? this.archived.get(id) : undefined;
-    if (id === undefined || !entry || !persister || params.reopen !== true) {
+    if (id === undefined || !persister || this.deleted.has(id) || this.sessions.has(id)) {
+      return Promise.resolve(undefined);
+    }
+    const entry = this.archived.get(id);
+    if (!entry) {
+      // A create would give this daemon a session under that uid: it must not
+      // be one a LAPTOP session already holds (docs/feat/remote-access-u0b.md
+      // design 5, and the Q-U1 guard: a paired device cannot take a local
+      // session's uid by guessing it). Nothing is read but the disk check.
+      const seeded = params.messages !== undefined && params.messages.length > 0;
+      if (params.create !== true && !seeded) {
+        return Promise.resolve(undefined);
+      }
+      // A LAPTOP session's uid is not a create this daemon may take: it would
+      // write its own log over a local one (docs/feat/remote-access-u0b.md
+      // design 5). A record the reload BLOCKED (unusable, or daemon-owned) keeps
+      // today's path: an in-memory session whose writes the persister refuses.
+      return Promise.all([persister.onDisk(id), persister.readSidecar(id)]).then(
+        ([taken, read]) => {
+          if (taken && laptopOwned(read, id)) {
+            throw new RpcError(
+              JsonRpcErrorCode.InvalidParams,
+              `session ${id} exists on this computer but is not hosted by the daemon`,
+            );
+          }
+          return undefined;
+        },
+      );
+    }
+    if (params.reopen !== true) {
       return Promise.resolve(undefined);
     }
     if (entry.record) {

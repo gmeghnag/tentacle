@@ -497,9 +497,9 @@ Both stores use ONE class, `LogSessionStore`, and ONE log format (`session-log-f
 
 ### Decision: one store per project, ownership in the sidecar
 
-**Where.** ONE directory per project, `<configDir>/store/<projectKey(cwd)>/`. Every writer uses it: the laptop TUI (local and pod sessions) and `serve`.
+**Where** (Q-U3, as built in U0b, `remote-access-u0b.md` D1). ONE directory per project for session files, the laptop's existing `<configDir>/sessions/<projectKey(cwd)>/`. Every writer uses it: the laptop TUI (local and pod sessions) and `serve`. The daemon-only per-project state stays in `<configDir>/daemon/<projectKey(cwd)>/`: `.lock` (one daemon per project), `relay.json` (the phones' relay id) and `deleted-sessions` (tombstones).
 - **Why per project and not global:** a `serve` hosts exactly one project (`serve.ts:607-609`). Devices pair to a project (`serve.ts:768-775`). `--resume` is already scoped per folder.
-- **Why a new name:** the owner wants old files left untouched and not loaded. Reusing `sessions/<key>/` would load the old laptop logs, and reusing `daemon/<key>/` would reload old `serve` sessions.
+- **Why reuse `sessions/<key>/`:** a log with no state file is a laptop session, which is every file there today, so local history keeps working with no migration. **Why the daemon-only files stay:** recreating `relay.json` elsewhere would give every paired phone a new relay id, and one `.lock` keeps an old-build and a new-build daemon of one project exclusive.
 
 **The ownership rule** (one writer class per session at a time, §7). The sidecar becomes the ownership marker:
 - **No `<uid>.state.json` → a laptop session.**
@@ -511,7 +511,7 @@ Both stores use ONE class, `LogSessionStore`, and ONE log format (`session-log-f
 - **A sidecar with `host: "laptop"` → a session that `serve` handed back.**
   - It is written by laptop writers.
   - `serve` keeps only the stamp (title, archive) and never loads it.
-- **A new sidecar field:** `host: "daemon" | "laptop"`. `DAEMON_STATE_VERSION` is bumped; the new directory means no reader of the old version exists there. When `host` is `laptop`, the minimal sidecar is `{version, host, logHead, title?}`. The turn, asks, keys and schedules are absent: a hand-back happens only at an idle boundary (`session-hop.md` D4), so there is no turn state to carry.
+- **The owner, as built (U0a decision 1, `remote-access-u0a.md`):** the daemon's own state file stays a v1–v5 unit and means `daemon`; a v6 ownership marker `{host: "daemon" | "laptop", logHead}` is written only by a hand-over (U0c). When `host` is `laptop` the turn, asks, keys and schedules are absent: a hand-back happens only at an idle boundary (`session-hop.md` D4), so there is no turn state to carry. The classifier is `daemon/src/session-owner.ts`.
 - **Every laptop write checks ownership.** Under `.<uid>.lock`, it re-reads the sidecar's `host` and refuses if it says `daemon` (a sealed writer: one notice, no write). A stale TUI can never double-write a session that `serve` now owns.
 
 **`serve`'s reload, in the shared directory:**
@@ -548,7 +548,7 @@ Both stores use ONE class, `LogSessionStore`, and ONE log format (`session-log-f
 - So pod-supplied history never reaches the trusted daemon by itself, and "a pod is not trusted" is not weakened.
 - **Pre-existing and unchanged:** a session that went `/move local` from a pod already carries pod-originated history into the worker, and that move is always confirmed.
 
-**Old files:** `<configDir>/sessions/<key>/` and `<configDir>/daemon/<key>/` are left exactly as they are: never loaded, moved, set aside or deleted by the new build. To open an old session by hand, run the last pre-unification build from that folder (e.g. `git checkout <tag> && bun packages/cli/src/main.ts --resume <uid>`). It reads the old directories, which the new build never touches.
+**Old files** (U0b D2): the laptop's `<configDir>/sessions/<key>/` IS the shared store, so its logs keep working as laptop sessions. The session files an older `serve` left in `<configDir>/daemon/<key>/` are never loaded, moved, set aside or deleted by the new build; one start-up notice counts them and says how to keep hosting them (stop the daemon, move their `*.jsonl`, `*.state.json`, `*.aside`, `*.attachments`, `*.artifacts` into `sessions/<key>/`, leave `relay.json` and `deleted-sessions`). `tentacle logs <id>` still reads them in place.
 
 **What it removes from Design A:**
 - **RA2 is deleted.** No archived `serve` copy exists to re-seed: `off` is a release that turns the session back into a laptop session, not a close.
