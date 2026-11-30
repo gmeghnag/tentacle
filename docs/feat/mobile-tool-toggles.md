@@ -165,4 +165,18 @@ Flow 50 also switches `visuals` off and on through the daemon (footnote: 12 tool
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-11-30* (fresh context; same model as the planner, different from the executor deepseek)
+
+**Verdict: APPROVE** — no HIGH/MEDIUM findings.
+
+- **Gate:** 9 touched test files 270 pass / 0 fail; `bun run lint` clean (2924 files); `bun run typecheck` clean (root + mobile + relay + apps-host). Full `bun run test` not re-run (scope: touched files).
+- **E2E:** `scripts/e2e-gate.sh 0B43D716-… --only 50-tool-toggles-shots` → `GATE PASS — 1 passed, 0 failed` (run 1796059586479). The flow does a real round trip: it taps `tools-tool:visuals-switch` against a live `serve`, waits for the echo-driven footnote `… tools off`, then turns it back on. Red on main was NOT run (that needs a checkout, which this brief forbids); the flow's testIDs (`tools-segment-tool`, `tools-skill:*-detail`) do not exist on main. Shots read: built-in-off (light), permission (dark). Both match OD2/OD9.
+- **Mutations (all reverted, `git status` clean):** partial→`on: !allOff` → F8 red; Sheet band `palette.sheet`→`bg` → 3 OD8 render tests red; hub dim without `builtins === 0` → F11 red.
+- **Premises checked:** `CapabilityKind` includes `"tool"` (`session-info.ts:115`); `disabledTools` is optional (`protocol/src/session.ts:1842`); `RemoteSession.tools()` exists (`client/src/remote-session.ts:1870`), and App's wrapper forwards it (a test pins this); `setCapability` is echo-only (`session-info-controller.ts:833-858`). All TRUE.
+- **Attacks tried:**
+  - Locked `skill` group: off=[], ghost ON, non-interactive. Holds.
+  - Phantom disabled name: ignored. Holds.
+  - Reopen race: generation `paint`. Holds.
+  - No `disabledTools` while attached: read-only rows plus `cantTurnOff`. Holds.
+- **Nit (LOW):** while `session/tools` is still loading (or fails), `builtins = 0`. A session with no MCP and no skills therefore shows the hub's Tools item dimmed until the pull lands (`hub-session.ts:128`). It is transient, and the open-time pull fixes it.
+- **Executor:** followed the plan's slices and ODs. Tests pin the planned properties and are non-vacuous.
