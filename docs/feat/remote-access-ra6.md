@@ -279,3 +279,37 @@ gate is the orchestrator's, per the executor brief.
 a real daemon process; RA7's live check covers it.
 
 ## Review
+
+*— claude-opus-5-5, 2026-11-30* (fresh context; same model family as the planner, different from the DeepSeek executor)
+
+**Verdict: APPROVE-WITH-NITS** (no HIGH/MEDIUM).
+
+**Gate:** touched files (`resume-hosted`, `session-resume`, `tui-sessions`, `session-hop-targets`, `session-picker`): 97 pass / 0 fail. `bun run lint` clean, `bun run typecheck` clean. Full `bun run test`, 3 runs: 22952 pass / 14 skip / 0 fail, then 1 fail and 2 fails. The one fail I could name was `connectMcpServers … era probe (real processes)`. It is a real-process MCP flake in a package this diff does not touch. The diff adds no skip.
+
+**Mutations** (each one red, then reverted; `git status` clean afterwards):
+- drop `reopen` → T5b red;
+- drop the adopt fallback → T5c red;
+- rollback → `dispose` → T5e red;
+- drop the `ownerOf` routing → T1 plus 2 `tui-sessions` tests red.
+
+**Premises:** all TRUE.
+- The facade `dispose` releases at the daemon (`hop-runtime.ts`, dispose).
+- `attachTo` returns false only on `UnknownSession` (`local-runtime.ts:1621`).
+- `session-host.ts:1186-1250`: `reopen` only for an archived session; the adopt is the CAS; a plain open of an unclaimed marker answers `undefined` → `UnknownSession`.
+- The same `permissions` reaches `openHosted`'s `shared` and `startTui` (single broker holds).
+
+**Attacks tried:**
+1. An unclaimed marker → adopt. The first attach with `reopen` creates nothing, so it is harmless.
+2. A corrupt sidecar → `unknown` → still fatal, nothing written (T2).
+3. A laptop write after the hand-over: none. The attach seeds nothing and `persist: false`.
+4. The D7 line after `/remote-control off`: `place.current` follows `onTarget`, so no stale line.
+5. A raw write while Ink owns the terminal: none. The `[remote]` lines come pre-mount, the D7 line after unmount.
+
+**Nits (LOW):**
+- `session-resume.ts:163`: with 0 laptop sessions and 1 hosted, `--resume` says "no saved sessions … starting fresh" (wrong). The picker needs ≥2 choices.
+- `main.ts:2450` (`hopStatus` is a no-op pre-mount): the factory's "starting it / dialling" phase lines are swallowed during a hosted open, so only "opening the session on the daemon" shows while a daemon auto-starts.
+- The `run`/`attach` picker lists hosted choices it then refuses (D5).
+- Hosted rows are not merged with the laptop rows by time.
+- An archived hosted row has no `archived` mark, but choosing it reopens it (D2).
+
+**Executor:** stayed in scope, put the logic in a pure module (`resume-hosted.ts`), and every planned test exists and holds under mutation. `main.ts` wiring is covered only by a grep-guard plus RA7's live check, as planned.
