@@ -617,3 +617,23 @@ pipe — converges. (e) §7: no new session path, no protocol change
 **Executor:** solid helper and honest S0 drift on byte-identity; but claimed
 lint-clean without running it on `package.json`, and silently dropped part of
 the planned `status` surface.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-11-30* (fresh context; diff `cc549744` + `6b50317f`)
+
+**Verdict: PASS.**
+
+- **F1 fixed:** `package.json` workspaces back on one line; `bun run lint` →
+  2929 files, no errors. `install.sh:177` `detect_target()` newline restored.
+- **F2 fixed:** `desktop-cmd.ts:62-71,132` `STALE_GRANT_HINT` printed on
+  `no_permission` only. Mutation (drop the push) → the new
+  `desktop-cmd.test.ts` case goes red (13 pass / 1 fail); reverted, `git status`
+  clean. The test also pins that `locked` and `ready` do NOT get the hint.
+- **Regressions:** `posix-only.test.ts` pin 15→24 matches the 24 tests in
+  `install.test.ts`; SKILL.md gains the `desktop` usage line, matching
+  `flags.ts` `USAGE.desktop`. `desktop-cmd` + `install` + `posix-only` +
+  `packages/config` → 593 pass / 0 fail; `typecheck` clean.
+- Still left (not blocking, same as round 1): the `--version` line and the
+  neverCapture count in `status`, `walk`'s `truncated` at exactly `maxNodes`,
+  and the env-trusted disclaim skip.
