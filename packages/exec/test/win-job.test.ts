@@ -93,6 +93,27 @@ describe("WinJobRegistry — one kill unit per tracked command", () => {
     expect(kernel.taskkilled).toEqual([9]);
   });
 
+  test("a job the query confirms EMPTY signals nothing: kill is false, no terminate", () => {
+    const kernel = fakeKernel();
+    const registry = new WinJobRegistry(kernel.ops);
+    const ref = registry.track(51);
+    const unit = kernel.created[0];
+    if (unit === undefined) {
+      throw new Error("expected an armed job unit");
+    }
+    // Measured natively (Review round 2): win32's job accounting can still list
+    // a just-exited leader, so `releaseGroup` may keep a genuinely empty unit
+    // "lingering" — a kill must then report that it signalled NOTHING, as POSIX
+    // `ESRCH` does, not a successful no-op (`TerminateJobObject` on an empty job
+    // succeeds, which made `BackgroundJobs.kill` answer true).
+    unit.active = 0;
+    expect(registry.kill(ref)).toBe(false);
+    expect(unit.terminated).toBe(false);
+    // "Cannot tell" (-1) still attempts the kill: the conservative direction.
+    unit.active = -1;
+    expect(registry.kill(ref)).toBe(true);
+  });
+
   test("an unanswerable job query counts as ALIVE, so a release never closes a live tree", () => {
     const kernel = fakeKernel();
     const registry = new WinJobRegistry(kernel.ops);

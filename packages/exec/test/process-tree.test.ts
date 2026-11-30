@@ -34,6 +34,20 @@ interface TreeProbe {
   readonly killTentacle: (pid: number) => void;
   /** A CIM query costs a PowerShell start, so the win32 poll is coarser. */
   readonly pollMs: number;
+  /**
+   * The kill's grace window: POSIX sends TERM then escalates to KILL after it,
+   * win32's job kill is hard and immediate so there is no window at all (D6).
+   */
+  readonly graceMs: number;
+  /**
+   * Whether a stop of an ALREADY-EXITED, empty kill unit answers "nothing was
+   * signalled". POSIX: `kill(-pgid)` → `ESRCH`, atomic with the exit. win32: a
+   * Job Object can still LIST the leader it just reaped for about a millisecond
+   * (measured natively, docs/feat/windows-shell.md Review round 2), so the same
+   * stop may answer `true` — the only answer the OS has, and harmless: nothing
+   * LIVE is in that job any more.
+   */
+  readonly emptyKillAnswersFalse: boolean;
 }
 
 function sigkill(pid: number): void {
@@ -63,6 +77,8 @@ const POSIX_PROBE: TreeProbe = {
   killPid: sigkill,
   killTentacle: (pid) => process.kill(pid, "SIGTERM"),
   pollMs: 50,
+  graceMs: 300,
+  emptyKillAnswersFalse: true,
 };
 
 /** MSYS `sleep.exe` and the leader `bash.exe` both carry the marker, as `sh` does on POSIX. */
@@ -82,6 +98,8 @@ const WIN32_PROBE: TreeProbe = {
   killPid: taskkill,
   killTentacle: taskkill,
   pollMs: 250,
+  graceMs: 0,
+  emptyKillAnswersFalse: false,
 };
 
 const HOST = process.platform === "win32" ? WIN32_PROBE : POSIX_PROBE;
@@ -195,14 +213,17 @@ describe("process-tree kill", () => {
 
   test("a tree that ignores SIGTERM is SIGKILLed after the grace period", async () => {
     const m = marker();
-    const jobs = new BackgroundJobs(new HostExecution({ killGraceMs: 300 }));
+    const jobs = new BackgroundJobs(new HostExecution({ killGraceMs: HOST.graceMs }));
     const job = jobs.start(`trap '' TERM; sleep ${m}; true`);
     await started(m);
     jobs.kill(job.id);
-    // Still alive inside the grace window: TERM alone did not do it...
-    await Bun.sleep(150);
-    expect(alive(m).length).toBeGreaterThan(0);
-    // ...the escalation did.
+    if (HOST.graceMs > 0) {
+      // Still alive inside the grace window: TERM alone did not do it...
+      await Bun.sleep(HOST.graceMs / 2);
+      expect(alive(m).length).toBeGreaterThan(0);
+    }
+    // ...the escalation did (win32: the job kill is hard and immediate, D6, so
+    // there is no window to be alive in — the tree dies just the same).
     expect(await gone(m)).toEqual([]);
   });
 });
@@ -244,7 +265,27 @@ describe("groups that outlive their leader (`cmd &`)", () => {
     const exited = new Promise<void>((resolve) => jobs.onExit(() => resolve()));
     const job = jobs.start("true");
     await exited;
-    expect(jobs.kill(job.id)).toBe(false);
+    if (HOST.emptyKillAnswersFalse) {
+      expect(jobs.kill(job.id)).toBe(false);
+      return;
+    }
+    // win32: the first stop may still see the reaped leader, so poll the SAME
+    // answer until the job's accounting settles — it must, well inside the
+    // timeout, say that it signalled nothing (`TerminateJobObject` on an empty
+    // job succeeds, which is the lie `WinJobRegistry.kill` now refuses). The
+    // deadline stays far below `LINGER_PROBE_MS` (5 s), so a `false` can only
+    // come from the job's own accounting, never from the linger timer
+    // untracking the unit. This branch pins the ANSWER, not the registry rule
+    // in isolation: it depends on when win32 settles its accounting, so the
+    // deterministic pin of that rule is `win-job.test.ts` ("a job the query
+    // confirms EMPTY signals nothing").
+    let answer = jobs.kill(job.id);
+    const deadline = Date.now() + 1000;
+    while (answer && Date.now() < deadline) {
+      await Bun.sleep(HOST.pollMs);
+      answer = jobs.kill(job.id);
+    }
+    expect(answer).toBe(false);
   });
 });
 

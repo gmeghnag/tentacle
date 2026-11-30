@@ -488,6 +488,111 @@ touched (`harness/a2a-map.ts`, `harness-a2a-registry.test.ts` keep their
 pre-existing lib errors). `biome check` on the 10 changed files: clean. The
 full gate is the orchestrator's.
 
+### Fix round 2
+
+*— claude-code_2-1-332_agent (AI_AGENT env; the exact model id is not surfaced to the executor), 2026-11-30*
+
+Responds to Review round 2. **Finding 1 (HIGH) CLOSED** — the PC was reachable
+this time: the key the task scope names (`ssh -i ~/.ssh/win-pc-key
+giuli@192.168.1.2`, PowerShell 5.1, bun 1.4.5) works, and the clone
+`%USERPROFILE%\tentacle-w2` (at `e6270f95`, the paths-2 + TUI-glyph main) was
+given the branch from a local `git bundle`. **The native green was NOT green**:
+13 real win32 failures. All are fixed below.
+
+**Native red on `main` (e6270f95, first run):** `tools/test/search` **62 pass /
+37 fail** · `exec/test/process-tree` **0 / 15** · `exec/test/host-execution`
+**8 / 15** (the plan's recorded 37/15/10, ± the drift of main since `b1b29259`).
+
+**Native green on the branch BEFORE this round (`6b0e67f4`):** shell 24/0 ·
+process-tree 11 pass · 4 skip · **2 fail** · host-execution 26/0 · win-job 4/0 ·
+search 88 pass / **11 fail**.
+
+The 13, and what each one was:
+
+1. **8 × `T-S2` hostile PATTERNS** (`search.test.ts`): the row wrote its
+   `hit.txt` with an UNAWAITED `Bun.write`, so `find`+`grep` ran against a file
+   that Windows had not written yet — `engine=grep`, "no matches". This was a
+   latent race that only win32 loses. Fix: `writeFileSync` (already imported).
+2. **2 × `T-S9` (rg rows)**: the availability guard was `Bun.which("rg")`, which
+   on the PC resolves an `rg` the resolved Git Bash cannot execute, so the guard
+   never fired and the row failed with `rg: command not found` instead of
+   skipping. Fix: ask the POSIX role (`shRun("command -v rg").exitCode === 0`) —
+   the same shell the row then runs in.
+3. **1 × `T-S2` symlink OUT of the workspace (fallback)**: the row relied on the
+   fixture's `etc-link`, which is `/etc` only on POSIX; on win32 the fixture
+   points it INSIDE (at `src`), so there was nothing to refuse and `isError`
+   was false. Fix: the row builds its own genuine outside target — a SIBLING of
+   the fixture root (`ROOT/outside`, outside the workspace on every platform)
+   linked as `fx/out-link`. The rg-engine row uses it too, so that one now
+   passes on a host without rg (the shell's confinement pre-check answers before
+   rg is reached) *and* on one with it.
+4. **1 × process-tree "a tree that ignores SIGTERM is SIGKILLed after the grace
+   period"**: it asserted a POSIX fact — the tree is still alive INSIDE the
+   grace window — and win32's kill is hard and immediate (D6), the tree was
+   already gone. Fix: the window is now a `TreeProbe` capability (`graceMs`: 300
+   POSIX / 0 win32), so the win32 run asserts the same `trap '' TERM` tree dies
+   at once. **No new skip** — and no new `posixOnly`.
+5. **1 × process-tree "kill on an exited job whose group is empty … returns
+   false"**: measured natively (`probe4.ts`, `jobActiveProcesses` around a
+   `bash -c true`): a Job Object can still LIST the leader it just reaped — one
+   run read `active=1` at exit and `0` one tick later, the next read `0` at once
+   — so `TerminateJobObject` on an already-empty job succeeded and
+   `BackgroundJobs.kill` answered `true`. Fix in `win-job.ts`:
+   `WinJobRegistry.kill` refuses to signal a job the query CONFIRMS empty (`0` →
+   `false`, as POSIX `ESRCH`); `-1` ("cannot tell") still attempts the kill. The
+   test's win32 branch polls the same answer, bounded at 1 s — far under
+   `LINGER_PROBE_MS` (5 s), so the `false` can only come from the job's own
+   accounting, never from the linger timer untracking the unit.
+
+**Native green AFTER this round (final, run twice for the process-tree file):**
+shell **24/0** · process-tree **13 pass · 4 skip · 0 fail** · host-execution
+**26/0** · win-job **5/0** · search **99/0**. The 4 skips are the pinned
+`posixOnly("os")` signal tests (W4 owns win32 signals), so `pin` unchanged:
+`scripts/test/posix-only.test.ts` 7 pass, 0 fail. The FFI struct offsets are now
+also confirmed by measurement, not only by reading: the accounting dump showed
+`ActiveProcesses` at offset 40 going 0 → 1 → 2 as two children joined one job,
+and `AssignProcessToJobObject` returned 1 for a `Bun.spawn`ed Git Bash — and
+`process-tree`'s D3/D4 tests (kill-on-close via `taskkill /F` with no `/T`, and
+a `detached` sibling surviving) pass natively.
+
+**Mutations (§9), each reverted (pristine copy restored; `git status` shows only
+the four round-2 files):**
+- **native** `WinJobRegistry.kill` → unconditional `terminate`:
+  `win-job.test.ts` **1 fail** ("a job the query confirms EMPTY signals
+  nothing"); process-tree's win32 branch went red in its earlier form (1 fail)
+  but **not** in the final form — that branch's answer depends on WHEN win32
+  settles its accounting, so the deterministic pin of the rule is the unit test,
+  and the test says so in a comment. Recorded, not hidden.
+- **native** `writeFileSync` → unawaited `Bun.write`: **8 fail** (the
+  hostile-pattern rows).
+- **native** rg guard → `Bun.which("rg")` only: **1 fail** (the ripgreprc row).
+- **native** `out-link` retargeted INSIDE (`fx/src`): **2 fail** (both
+  symlink-out rows).
+- **native** win32 `graceMs` 0 → 300: **1 fail** (`ignores SIGTERM`).
+- **macOS** before the fix: the new `win-job.test.ts` case was red on the
+  assertion (`Expected: false / Received: true`), then green.
+- macOS re-run after every edit: process-tree + win-job + search **121 pass, 0
+  fail, 0 skip**; `exec/test/{shell,host-execution}` 55 pass; `biome check` on
+  the 4 changed files clean. Full gate is the orchestrator's.
+
+**Drift from the Implementation:** (i) the plan's Tests said `search.test.ts`
+needed only its own `/bin/sh` spawns moved to `shellArgv`; the native run showed
+three more test-side issues (1–3 above) — test-only. (ii) `TreeProbe` gained
+`graceMs` and `emptyKillAnswersFalse`. (iii) One production change beyond the
+plan: `win-job.ts` `kill`'s "confirmed empty → no signal" rule, inside D6's
+existing "the win32 kill is the job's" contract (no wire, no persistence, no
+`/bin/sh`).
+
+**Left open / caveats:** the ~1 ms win32 window in which a stop of an
+already-exited leader may still answer `true` (harmless: nothing live is in that
+job) — the OS has no atomic answer there; `pwshPath` still lacks the drive-path
+check (round 1's nit); `rg` is not installed on the PC, so the rg-engine rows run
+where rg exists (now correctly guarded). The PC clone sits on
+`feat/windows-shell` @ `6b0e67f4` + these four files uncommitted; the earlier
+session's dirty tree there was saved to `%USERPROFILE%\w2-dirty.bak.patch` (and
+`win-job.bak.ts`) before it was reset for the red run, and the probe leftovers
+were removed.
+
 ## Review
 
 *— claude-opus-5-5, 2026-11-30* (fresh context; same model as the plan

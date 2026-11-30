@@ -40,6 +40,32 @@ import { makeSearchFixture, scrubbedPath } from "./search-fixture.ts";
 const ROOT = mkdtempSync(join(tmpdir(), "search-pure-"));
 const FX = join(ROOT, "fx");
 const BIN = scrubbedPath(join(ROOT, "bin"));
+/**
+ * A genuine OUT-OF-WORKSPACE target for the symlink rows: a SIBLING of the
+ * fixture root, so it is outside the workspace on every platform — the fixture's
+ * `etc-link` can be `/etc` only where `/etc` exists (docs/feat/windows-shell.md,
+ * Review round 2) — and is still removed by `afterAll`.
+ */
+const OUTSIDE = join(ROOT, "outside");
+mkdirSync(OUTSIDE, { recursive: true });
+writeFileSync(join(OUTSIDE, "creds.txt"), "root:x:0:0\n");
+
+/**
+ * Link `fx/out-link` to that outside dir; `false` where the filesystem refuses
+ * symlinks (the fixture documents this) — the rows using it then skip themselves.
+ */
+function outsideLink(): boolean {
+  const link = join(FX, "out-link");
+  if (existsSync(link)) {
+    return true;
+  }
+  try {
+    symlinkSync(OUTSIDE, link);
+    return true;
+  } catch {
+    return false;
+  }
+}
 makeSearchFixture(FX, { expressibleGitignoreOnly: true, withoutBinary: true });
 
 afterAll(() => {
@@ -242,7 +268,7 @@ describe("T-S2: hostile PATTERNS never reach the shell", () => {
       const name = `hp-${Math.random().toString(36).slice(2, 8)}`;
       const dir = join(FX, name);
       mkdirSync(dir, { recursive: true });
-      Bun.write(join(dir, "hit.txt"), `${pattern}\n`);
+      writeFileSync(join(dir, "hit.txt"), `${pattern}\n`);
       const result = searchGrep({ pattern, path: name, fixed_strings: true });
       if ("refused" in result) {
         throw new Error(`refused: ${result.refused}`);
@@ -353,14 +379,13 @@ describe("T-S2: hostile PATHS are confined, prefixed and escaped", () => {
   });
 
   test("a symlink out of the workspace is REFUSED on the fallback (H1, Q6 a)", () => {
-    // The fixture's `etc-link -> /etc` is the ready-made outside target
-    // (search-fixture.ts:57): `find -H` follows an ARGUMENT symlink on purpose,
-    // so the lexical rule alone reads `/etc` prompt-free.
-    if (!existsSync(join(FX, "etc-link"))) {
-      // A filesystem that refuses symlinks (the fixture documents this).
+    // `find -H` follows an ARGUMENT symlink on purpose, so the lexical rule alone
+    // reads the outside tree prompt-free. The target is a sibling of the fixture
+    // root: OUTSIDE the workspace on every platform.
+    if (!outsideLink()) {
       return;
     }
-    const result = searchGrep({ pattern: "root", path: "etc-link" });
+    const result = searchGrep({ pattern: "root", path: "out-link" });
     if ("refused" in result) {
       throw new Error("refused");
     }
@@ -368,7 +393,7 @@ describe("T-S2: hostile PATHS are confined, prefixed and escaped", () => {
     expect(result.content).toContain("resolves outside the workspace");
     expect(result.content).toContain("Q6 a");
     expect(result.content).not.toContain("no matches");
-    expect(result.content).not.toMatch(/etc-link\/\S+:\d+:/);
+    expect(result.content).not.toMatch(/out-link\/\S+:\d+:/);
   });
 
   test("a symlink INSIDE the workspace is still searched (the rule is not over-broad)", () => {
@@ -817,7 +842,14 @@ describe("the plan's shape", () => {
  * environment rg INHERITS; O2 — a content line that reads like the binary
  * notice; O3/O4 — `glob`, the second pattern dialect the model supplies.
  */
-const RG = Bun.which("rg");
+/**
+ * Whether the REAL rg can be run here. Ask the POSIX role, not `Bun.which`: on
+ * win32 `Bun.which` resolves something the resolved Git Bash cannot execute
+ * (measured natively, docs/feat/windows-shell.md Review round 2), which made the
+ * two rows below fail on a host where rg is simply absent.
+ */
+const RG =
+  Bun.which("rg") !== undefined && shRun("command -v rg").exitCode === 0 ? "rg" : undefined;
 
 /** A plan run for real with an EXTRA environment (O1 needs `RIPGREP_CONFIG_PATH`). */
 function searchReal(
@@ -919,17 +951,17 @@ describe("T-S9 (O1): rg ignores the user's ripgrep config and follows nothing", 
   });
 
   test("a symlink OUT of the workspace is refused on the rg engine too (H1's missing half)", () => {
-    if (RG === undefined || !existsSync(join(FX, "etc-link"))) {
+    if (RG === undefined || !outsideLink()) {
       return;
     }
-    const result = searchReal("rg", { pattern: "root", path: "etc-link" }, FX);
+    const result = searchReal("rg", { pattern: "root", path: "out-link" }, FX);
     if ("refused" in result) {
       throw new Error("refused");
     }
     expect(result.isError).toBe(true);
     expect(result.content).toContain("resolves outside the workspace");
     expect(result.content).not.toContain("no matches");
-    expect(result.content).not.toMatch(/etc-link\/\S+:\d+:/);
+    expect(result.content).not.toMatch(/out-link\/\S+:\d+:/);
   });
 });
 

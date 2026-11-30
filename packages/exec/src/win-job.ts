@@ -222,7 +222,17 @@ export class WinJobRegistry {
     if (unit === undefined) {
       return false;
     }
-    return unit.job === null ? this.ops.taskkill(unit.pid) : this.ops.terminate(unit.job);
+    if (unit.job === null) {
+      return this.ops.taskkill(unit.pid);
+    }
+    // A job the query CONFIRMS empty has nothing left to kill, and
+    // `TerminateJobObject` would still succeed on it — reporting a kill that
+    // never happened. Answer as POSIX `ESRCH` does ("signalled nothing"), which
+    // is what makes a stop of an already-finished command honest: win32's
+    // accounting can list a just-exited leader for a moment, so the unit may be
+    // kept "lingering" with nothing behind it (measured natively, Review round 2).
+    // "Cannot tell" (`-1`) is not empty: it attempts the kill, the conservative way.
+    return this.ops.activeProcesses(unit.job) === 0 ? false : this.ops.terminate(unit.job);
   }
 
   /**
