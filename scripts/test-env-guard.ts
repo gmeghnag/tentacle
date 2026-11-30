@@ -23,7 +23,9 @@ import { join } from "node:path";
  * Explicit opt-ins keep their own variables (the live tests read them at load):
  * `TENTACLE_K8S_SERVER` (+ `_TOKEN`, `_NAMESPACE`) for live-k8s,
  * `TENTACLE_DOCKER_TESTS=1` (+ every `TENTACLE_DOCKER_*`, the docker client
- * env and `HOME`/`USERPROFILE`) for live-docker, `TENTACLE_SLOW_TESTS=1`.
+ * env and `HOME`/`USERPROFILE`) for live-docker, `TENTACLE_SLOW_TESTS=1`, and
+ * `TENTACLE_DESKTOP_HELPER` (the path of a REAL `tentacle-desktop`, which turns
+ * `desktop-helper-contract.test.ts` from the fake onto that helper).
  * `TENTACLE_POD_IMAGE` / `TENTACLE_ENGINE` are never kept.
  */
 type Env = Record<string, string | undefined>;
@@ -50,6 +52,9 @@ export function applyTestEnvGuard(
       keep.add(key);
   }
   if (env.TENTACLE_SLOW_TESTS === "1") keep.add("TENTACLE_SLOW_TESTS");
+  // The desktop helper contract is opt-in on a Mac that holds both TCC grants:
+  // the variable is BOTH the switch and the path (D2 decision 8).
+  if (env.TENTACLE_DESKTOP_HELPER) keep.add("TENTACLE_DESKTOP_HELPER");
   const liveDocker = env.TENTACLE_DOCKER_TESTS === "1";
   if (liveDocker) {
     for (const key of Object.keys(env)) {

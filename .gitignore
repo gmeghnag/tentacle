@@ -3,8 +3,9 @@ node_modules
 
 # Build output
 dist/
-# SwiftPM's build products (the voice helper; `bun run voice:build`).
+# SwiftPM's build products (the voice and desktop helpers; `bun run <x>:build`).
 native/voice-mac/.build/
+native/desktop-mac/.build/
 *.tsbuildinfo
 
 # Test / coverage

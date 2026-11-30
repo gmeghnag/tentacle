@@ -74,6 +74,23 @@ describe("applyTestEnvGuard", () => {
     applyTestEnvGuard(env, "/scratch");
     expect(env.TENTACLE_SLOW_TESTS).toBe("1");
   });
+
+  // Mutation: drop the keep → the contract test silently runs against the fake
+  // on a Mac that asked for the real helper (a green run that proves nothing).
+  test("the desktop-helper opt-in keeps its path, and nothing else desktop-ish", () => {
+    const env: Record<string, string | undefined> = {
+      ...SHELL,
+      TENTACLE_DESKTOP_HELPER: "/opt/bin/tentacle-desktop",
+      TENTACLE_DESKTOP_OTHER: "x",
+    };
+    applyTestEnvGuard(env, "/scratch");
+    expect(env.TENTACLE_DESKTOP_HELPER).toBe("/opt/bin/tentacle-desktop");
+    expect(env.TENTACLE_DESKTOP_OTHER).toBeUndefined();
+    // Unset stays unset: the contract test reads it as "not opted in".
+    const none: Record<string, string | undefined> = { ...SHELL };
+    applyTestEnvGuard(none, "/scratch");
+    expect(none.TENTACLE_DESKTOP_HELPER).toBeUndefined();
+  });
 });
 
 describe("the preload is active in this process", () => {

@@ -1,0 +1,300 @@
+/**
+ * The desktop helper's WIRE CONTRACT (docs/feat/desktop-control-d2.md Tests):
+ * ONE table of assertions run against TWO targets over a real child process and
+ * the real protocol — the D1 fake (`fixtures/fake-desktop-helper.ts`, always)
+ * and the real macOS helper (opt-in: `TENTACLE_DESKTOP_HELPER=<path>`, on a Mac
+ * with both TCC grants; decision 8 makes the variable the switch AND the path).
+ *
+ * It deliberately does NOT go through `desktop-link.ts`: the contract is between
+ * the two helpers and the wire, and a link bug must not be able to hide a helper
+ * bug (or vice versa). Everything here is a fact about stdout/stdin/exit code.
+ *
+ * Every case names the mutation that makes it red (AGENTS §9).
+ */
+import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { DEFAULT_NEVER_CAPTURE } from "@tentacle/config";
+import {
+  DESKTOP_HELPER_PROTOCOL,
+  DesktopProbeResult,
+  DesktopShotResult,
+  DesktopTreeResult,
+  DesktopWindowsResult,
+} from "@tentacle/tools";
+
+const FIXTURE = join(import.meta.dir, "fixtures", "fake-desktop-helper.ts");
+const REAL = process.env.TENTACLE_DESKTOP_HELPER;
+
+const MAX_EDGE = 512;
+const CALL_MS = 15_000;
+
+interface Helper {
+  reply(atMs?: number): Promise<Record<string, unknown>>;
+  send(line: string): void;
+  closeInput(): void;
+  readonly exited: Promise<number>;
+  kill(): void;
+}
+
+/** A helper as a child process: JSON lines in, JSON lines out, nothing else. */
+function spawnHelper(cmd: readonly string[], env?: Record<string, string>): Helper {
+  const proc = Bun.spawn(cmd as string[], {
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "ignore",
+    env: { ...process.env, ...env },
+  });
+  const reader = proc.stdout.getReader();
+  const decoder = new TextDecoder();
+  const queue: string[] = [];
+  let closed = false;
+  void (async () => {
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        let text = decoder.decode(value, { stream: true });
+        for (;;) {
+          const at = text.indexOf("\n");
+          if (at < 0) break;
+          const line = text.slice(0, at);
+          text = text.slice(at + 1);
+          if (line.trim() !== "") queue.push(line);
+        }
+        // A trailing partial line is a broken helper: the wire is line-based.
+      }
+    } catch {
+      // the child died; `closed` below is the signal
+    } finally {
+      closed = true;
+    }
+  })();
+  const send = (line: string): void => {
+    proc.stdin.write(line.endsWith("\n") ? line : `${line}\n`);
+    proc.stdin.flush?.();
+  };
+  return {
+    async reply(atMs = CALL_MS) {
+      // Poll the condition the assertion reads, throwing on the deadline: never
+      // a fixed sleep (AGENTS §9).
+      const deadline = Date.now() + atMs;
+      while (Date.now() < deadline) {
+        const line = queue.shift();
+        if (line !== undefined) {
+          try {
+            return JSON.parse(line) as Record<string, unknown>;
+          } catch {
+            throw new Error(`the helper wrote a non-JSON line: ${line.slice(0, 120)}`);
+          }
+        }
+        if (closed) throw new Error("the helper closed its stdout with no reply pending");
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      throw new Error(`no reply within ${atMs} ms`);
+    },
+    send,
+    closeInput: () => void proc.stdin.end(),
+    exited: proc.exited,
+    kill: () => proc.kill(),
+  };
+}
+
+const request = (id: number, body: Record<string, unknown>): string =>
+  JSON.stringify({ id, ...body });
+
+const errorOf = (reply: Record<string, unknown>): { code: string } => {
+  if (reply.ok !== false) throw new Error(`expected a failure, got ${JSON.stringify(reply)}`);
+  const error = reply.error as { code?: unknown } | undefined;
+  return { code: String(error?.code) };
+};
+
+const resultOf = (reply: Record<string, unknown>): unknown => {
+  if (reply.ok !== true) throw new Error(`expected an ok reply, got ${JSON.stringify(reply)}`);
+  return reply.result;
+};
+
+interface Target {
+  readonly name: string;
+  readonly cmd?: readonly string[];
+  readonly env?: Record<string, string>;
+  /** The real helper needs both grants; the fake answers `ok` by construction. */
+  readonly why?: string;
+}
+
+const TARGETS: readonly Target[] = [
+  {
+    name: "the fake helper (always)",
+    cmd: [process.execPath, FIXTURE],
+    env: { FAKE_DESKTOP: "ok" },
+  },
+  REAL === undefined
+    ? { name: "the real helper (TENTACLE_DESKTOP_HELPER not set)" }
+    : { name: `the real helper at ${REAL}`, cmd: [REAL] },
+];
+
+for (const target of TARGETS) {
+  const t = target.cmd === undefined ? test.skip : test;
+  const start = (): Helper => {
+    if (target.cmd === undefined) throw new Error("skipped target");
+    return spawnHelper(target.cmd, target.env);
+  };
+
+  describe(`wire contract — ${target.name}`, () => {
+    // Mutation: make `grants` required on the TS side → this table cannot serve
+    // both helpers; make `ok` accept one grant → a half-broken group → red.
+    t("probe: protocol 1, darwin, ok, both grants", async () => {
+      const helper = start();
+      try {
+        helper.send(request(1, { op: "probe", protocol: DESKTOP_HELPER_PROTOCOL }));
+        const probe = DesktopProbeResult.parse(resultOf(await helper.reply()));
+        expect(probe.protocol).toBe(DESKTOP_HELPER_PROTOCOL);
+        expect(probe.os).toBe("darwin");
+        expect(probe.state).toBe("ok");
+        expect(probe.grants).toEqual({ screenRecording: true, accessibility: true });
+      } finally {
+        helper.kill();
+      }
+    });
+
+    // Mutation: report one window per app, or a repeated id → the tool's id
+    // re-check cannot tell two windows apart → red.
+    t("windows: parses, ids non-empty and unique", async () => {
+      const helper = start();
+      try {
+        helper.send(request(2, { op: "windows" }));
+        const windows = DesktopWindowsResult.parse(resultOf(await helper.reply()));
+        expect(windows.windows.length).toBeGreaterThan(0);
+        const ids = windows.windows.map((w) => w.id);
+        for (const id of ids) expect(id.trim()).not.toBe("");
+        expect(new Set(ids).size).toBe(ids.length);
+      } finally {
+        helper.kill();
+      }
+    });
+
+    // Mutation: echo the id we did not ask for (or a stale app) → the tool's
+    // re-check is what protects `neverCapture`, so this must hold → red.
+    t("shot: echoes the window and app, real image magic, long edge capped", async () => {
+      const helper = start();
+      try {
+        helper.send(request(3, { op: "windows" }));
+        const windows = DesktopWindowsResult.parse(resultOf(await helper.reply()));
+        const never = new Set(DEFAULT_NEVER_CAPTURE.map((n) => n.trim().toLowerCase()));
+        // The LAST eligible window, not the first: the fake's first window is the
+        // one a hard-coded reply would echo, so asking for a different one is
+        // what makes the echo assertion bite (AGENTS §9 non-vacuity).
+        const window = windows.windows.findLast((w) => !never.has(w.app.trim().toLowerCase()));
+        if (window === undefined) throw new Error("every reported window is never-capture");
+        helper.send(request(4, { op: "shot", window: window.id, maxEdge: MAX_EDGE }));
+        const shot = DesktopShotResult.parse(resultOf(await helper.reply()));
+        expect(shot.window).toBe(window.id);
+        expect(shot.app).toBe(window.app);
+        const head = Buffer.from(shot.data, "base64").subarray(0, 8);
+        const png = head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47;
+        const jpeg = head[0] === 0xff && head[1] === 0xd8;
+        expect(png || jpeg).toBe(true);
+        expect(Math.max(shot.width, shot.height)).toBeLessThanOrEqual(MAX_EDGE);
+      } finally {
+        helper.kill();
+      }
+    });
+
+    // Mutation: send `value` for a password field → the model reads a secret
+    // straight off the tree (D1's drop is defence in depth, not the only one) → red.
+    t("tree: parses and a password node never carries a value", async () => {
+      const helper = start();
+      try {
+        helper.send(request(5, { op: "windows" }));
+        const windows = DesktopWindowsResult.parse(resultOf(await helper.reply()));
+        const first = windows.windows[0];
+        if (first === undefined) throw new Error("no window to walk");
+        helper.send(request(6, { op: "tree", window: first.id, maxNodes: 200 }));
+        const tree = DesktopTreeResult.parse(resultOf(await helper.reply()));
+        expect(tree.window).toBe(first.id);
+        for (const node of tree.nodes) {
+          if (node.password === true) expect(node.value).toBeUndefined();
+        }
+      } finally {
+        helper.kill();
+      }
+    });
+
+    // Mutation: answer a closed or unknown window with an empty tree/shot → the
+    // model is told a window exists that does not → red.
+    t("a window that does not exist is no_such_window, for both ops", async () => {
+      const helper = start();
+      try {
+        helper.send(request(7, { op: "shot", window: "0", maxEdge: MAX_EDGE }));
+        expect(errorOf(await helper.reply())).toEqual({ code: "no_such_window" });
+        helper.send(request(8, { op: "tree", window: "0", maxNodes: 50 }));
+        expect(errorOf(await helper.reply())).toEqual({ code: "no_such_window" });
+      } finally {
+        helper.kill();
+      }
+    });
+
+    // Mutation: exit on an unknown op → one bad frame kills the daemon's helper → red.
+    t("an unknown op is bad_request and the helper keeps serving", async () => {
+      const helper = start();
+      try {
+        helper.send(request(9, { op: "click", window: "1" }));
+        expect(errorOf(await helper.reply())).toEqual({ code: "bad_request" });
+        helper.send(request(10, { op: "probe", protocol: DESKTOP_HELPER_PROTOCOL }));
+        expect(DesktopProbeResult.parse(resultOf(await helper.reply())).state).toBe("ok");
+      } finally {
+        helper.kill();
+      }
+    });
+
+    // Mutation: die on an unparseable line → red (same reason as above).
+    t("a garbage line is bad_request and the helper keeps serving", async () => {
+      const helper = start();
+      try {
+        helper.send('{"id": 11, "op": "probe"');
+        expect(errorOf(await helper.reply())).toEqual({ code: "bad_request" });
+        helper.send(request(12, { op: "probe", protocol: DESKTOP_HELPER_PROTOCOL }));
+        expect(DesktopProbeResult.parse(resultOf(await helper.reply())).state).toBe("ok");
+      } finally {
+        helper.kill();
+      }
+    });
+
+    // Mutation: answer from one shared buffer without the request id → two
+    // concurrent ops swap their results → red.
+    t("two requests in flight are both answered, each with its own id", async () => {
+      const helper = start();
+      try {
+        helper.send(request(13, { op: "probe", protocol: DESKTOP_HELPER_PROTOCOL }));
+        helper.send(request(14, { op: "windows" }));
+        const first = await helper.reply();
+        const second = await helper.reply();
+        expect(new Set([first.id, second.id])).toEqual(new Set([13, 14]));
+        // Both are well-formed for their op, whichever order they arrive in.
+        const probe = [first, second].find((r) => r.id === 13);
+        const windows = [first, second].find((r) => r.id === 14);
+        expect(DesktopProbeResult.parse(resultOf(probe ?? {})).protocol).toBe(1);
+        expect(DesktopWindowsResult.parse(resultOf(windows ?? {})).windows.length).toBeGreaterThan(
+          0,
+        );
+      } finally {
+        helper.kill();
+      }
+    });
+
+    // Mutation: leave a stdin reader that never sees EOF → the wrapper outlives
+    // its daemon (the `dispose` path relies on this) → red.
+    t("stdin EOF exits 0, promptly", async () => {
+      const helper = start();
+      helper.send(request(15, { op: "probe", protocol: DESKTOP_HELPER_PROTOCOL }));
+      await helper.reply();
+      const started = Date.now();
+      helper.closeInput();
+      const code = await Promise.race([
+        helper.exited,
+        new Promise<number>((r) => setTimeout(() => r(-1), 2000)),
+      ]);
+      expect(code).toBe(0);
+      expect(Date.now() - started).toBeLessThan(2000);
+    });
+  });
+}

@@ -283,7 +283,7 @@ describe("scripts/install.sh — the voice helper", () => {
       // The release job refuses to publish without it, and it lands in SHA256SUMS
       // through the `tentacle-*` download pattern + `sha256sum tentacle-*`.
       expect(yml).toMatch(new RegExp(`for f in [^;]*\\b${VOICE}\\b[^;]*; do`));
-      expect(yml).toContain("needs: [build, voice]");
+      expect(yml).toContain("needs: [build, voice, desktop]");
     },
   );
 
@@ -295,5 +295,144 @@ describe("scripts/install.sh — the voice helper", () => {
     expect(hits).not.toContain(VOICE);
     expect(existsSync(helper())).toBe(false);
     expect(r.out).not.toContain("voice helper");
+  });
+});
+
+// The macOS desktop-control helper (docs/feat/desktop-control-d2.md C). Same
+// shape as the voice helper, plus the one rule of its own: a rebuild LOSES the
+// person's two TCC grants (an ad-hoc signature is keyed to the binary's hash), so
+// an installed helper that already reports this CLI's version is KEPT untouched.
+describe("scripts/install.sh — the desktop helper", () => {
+  const onSh = posixOnly("bin");
+  const DESKTOP = "tentacle-desktop-darwin";
+  const desktopStub = (version: string) =>
+    `#!/bin/sh\n[ "$1" = --version ] && echo "tentacle-desktop ${version} protocol 1"\n`;
+
+  function fakeUname(os: string, arch: string): string {
+    const bin = join(dir, "fakebin-desktop");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(
+      join(bin, "uname"),
+      `#!/bin/sh\ncase "$1" in -s) echo ${os} ;; -m) echo ${arch} ;; esac\n`,
+    );
+    chmodSync(join(bin, "uname"), 0o755);
+    return `${bin}:${process.env.PATH ?? ""}`;
+  }
+
+  /** A release for `target`, optionally with the desktop helper. */
+  function publishDesktop(
+    target: string,
+    helper: { body?: string; badSum?: boolean; listedOnly?: boolean } | null,
+    cliVersion = "0.1.0",
+  ): void {
+    const cli = stub(cliVersion, join(dir, "update.log"));
+    const name = `tentacle-${target}`;
+    assets[name] = cli;
+    let sums = `${sha(cli)}  ${name}\n`;
+    if (helper) {
+      const body = helper.body ?? desktopStub("0.1.0");
+      if (!helper.listedOnly) assets[DESKTOP] = body;
+      sums += `${helper.badSum ? sha("other") : sha(body)}  ${DESKTOP}\n`;
+    }
+    assets.SHA256SUMS = sums;
+  }
+
+  const helperPath = () => join(dir, "bin", "tentacle-desktop");
+  const mac = () => ({ PATH: fakeUname("Darwin", "arm64"), TENTACLE_NO_POD_BINARIES: "1" });
+
+  onSh("on macOS it is installed next to tentacle, executable", async () => {
+    publishDesktop("bun-darwin-arm64", {});
+    const r = await install(mac());
+    expect(r.code).toBe(0);
+    expect(readFileSync(helperPath(), "utf8")).toBe(desktopStub("0.1.0"));
+    expect(statSync(helperPath()).mode & 0o111).not.toBe(0);
+    expect(r.out).toContain(`✓ ${helperPath()}`);
+    expect(leftovers()).toEqual([]);
+  });
+
+  // Mutation: drop the kept-if-current branch → every reinstall replaces the
+  // helper, an ad-hoc rebuild changes its hash and BOTH grants are lost → red.
+  onSh("an installed helper of this same version is kept, file untouched", async () => {
+    publishDesktop("bun-darwin-arm64", {});
+    mkdirSync(join(dir, "bin"), { recursive: true });
+    writeFileSync(helperPath(), desktopStub("0.1.0"));
+    chmodSync(helperPath(), 0o755);
+    const before = statSync(helperPath());
+    const r = await install(mac());
+    expect(r.code).toBe(0);
+    const after = statSync(helperPath());
+    expect(after.ino).toBe(before.ino);
+    expect(after.mtimeMs).toBe(before.mtimeMs);
+    expect(r.out).toContain("kept");
+  });
+
+  // The other half: a helper of a different CLI version must be replaced, or the
+  // CLI would refuse it as a version mismatch forever.
+  onSh("a helper of another version is replaced", async () => {
+    publishDesktop("bun-darwin-arm64", {});
+    mkdirSync(join(dir, "bin"), { recursive: true });
+    writeFileSync(helperPath(), desktopStub("0.0.9"));
+    chmodSync(helperPath(), 0o755);
+    const r = await install(mac());
+    expect(r.code).toBe(0);
+    expect(readFileSync(helperPath(), "utf8")).toBe(desktopStub("0.1.0"));
+  });
+
+  onSh("not in this release → one line, no file, the install succeeds", async () => {
+    publishDesktop("bun-darwin-arm64", null);
+    const r = await install(mac());
+    expect(r.code).toBe(0);
+    expect(existsSync(installed())).toBe(true);
+    expect(existsSync(helperPath())).toBe(false);
+    expect(hits).not.toContain(DESKTOP);
+    expect(r.out.split("\n").filter((l) => l.includes("desktop helper"))).toHaveLength(1);
+  });
+
+  onSh("a checksum mismatch keeps the old helper and installs the CLI", async () => {
+    publishDesktop("bun-darwin-arm64", { badSum: true });
+    mkdirSync(join(dir, "bin"), { recursive: true });
+    writeFileSync(helperPath(), desktopStub("0.0.1"));
+    const r = await install(mac());
+    expect(r.code).toBe(0);
+    expect(readFileSync(helperPath(), "utf8")).toBe(desktopStub("0.0.1"));
+    expect(r.out).toContain(`checksum mismatch for ${DESKTOP}`);
+    expect(leftovers()).toEqual([]);
+  });
+
+  onSh("a helper that does not run here (macOS older than 14) is not installed", async () => {
+    publishDesktop("bun-darwin-arm64", { body: "#!/bin/sh\nexit 1\n" });
+    const r = await install(mac());
+    expect(r.code).toBe(0);
+    expect(existsSync(installed())).toBe(true);
+    expect(existsSync(helperPath())).toBe(false);
+    expect(r.out).toContain("macOS 14");
+    expect(leftovers()).toEqual([]);
+  });
+
+  onSh("a helper of another tentacle version is skipped, not installed", async () => {
+    publishDesktop("bun-darwin-arm64", { body: desktopStub("9.9.9") });
+    const r = await install(mac());
+    expect(r.code).toBe(0);
+    expect(existsSync(helperPath())).toBe(false);
+    expect(r.out).toContain("9.9.9");
+    expect(leftovers()).toEqual([]);
+  });
+
+  onSh("on Linux nothing is fetched", async () => {
+    publishDesktop("bun-linux-x64", {});
+    const r = await install({ PATH: fakeUname("Linux", "x86_64"), TENTACLE_NO_POD_BINARIES: "1" });
+    expect(r.code).toBe(0);
+    expect(hits).not.toContain(DESKTOP);
+    expect(existsSync(helperPath())).toBe(false);
+    expect(r.out).not.toContain("desktop helper");
+  });
+
+  onSh("the asset name is one truth: CI builds the name install.sh fetches", () => {
+    const yml = readFileSync(resolve(import.meta.dir, "../../.github/workflows/build.yml"), "utf8");
+    const sh = readFileSync(SCRIPT, "utf8");
+    expect(sh).toContain(`asset=${DESKTOP}`);
+    expect(yml).toContain(`mv dist/tentacle-desktop dist/${DESKTOP}`);
+    expect(yml).toMatch(new RegExp(`upload-artifact@v4\\s+with:\\s+name: ${DESKTOP}\\b`));
+    expect(yml).toMatch(new RegExp(`for f in [^;]*\\b${DESKTOP}\\b[^;]*; do`));
   });
 });

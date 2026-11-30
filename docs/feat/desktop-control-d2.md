@@ -343,7 +343,180 @@ run on the owner's Mac pasted into Execution.
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+### S0 — the load-bearing check (run first, on the owner's Mac)
+
+*— glm-5.3, 2026-11-30*
+
+Repro re-run on branch head `609e4625` (plan commit, code == main @ 0b9fb5c8):
+`ls native` → `voice-mac` only; `rg -n '"desktop"' packages/cli/src/flags.ts` → no
+match; `rg -n 'tentacle-desktop' .github/workflows/build.yml scripts/install.sh`
+→ no match. Capability missing, as the Context says. Toolchain: Swift 6.4,
+macOS 27.2.1, arm64.
+
+Probe: `.tentacle/tmp/desktop-control-d2/s0-probe2.swift` (compiled `swiftc -O`),
+which prints for the outer process, a **control** child spawned without the
+attribute and a **disclaimed** child (`responsibility_spawnattrs_setdisclaim`,
+resolved with `dlsym`) its own grants *and* the TCC identity that decides them,
+`responsibility_get_pid_responsible_for_pid(pid)`:
+
+```
+direct: pid=13890 ppid=13880 responsible=4791 (inherited) screenRecording=false accessibility=false
+inner: pid=13906 ppid=13890 responsible=4791 (inherited) screenRecording=false accessibility=false
+inner: pid=13907 ppid=13890 responsible=13907 (self)    screenRecording=false accessibility=false
+```
+
+- **The mechanism holds (proven).** Same binary, same parent, only the spawn
+  attribute differs: without it the child reports the ancestor's (`4791`)
+  responsible process — it inherits the terminal and every grant that app holds;
+  with it the child's responsible process is *itself*, which is the identity TCC
+  evaluates. That is exactly the property the design stands on.
+- **The grant-flip half of the pass criterion is not observable on this
+  machine**: the terminal chain holds neither Screen Recording nor Accessibility
+  (both preflight false), so `(a)` is false and both children read false — the
+  probe cannot distinguish inheritance by grant. It needs one person to toggle
+  two panes, which is precisely what `tentacle desktop setup` will guide; the
+  exact completion (`.tentacle/tmp/desktop-control-d2/s0-probe2 --request`, grant
+  the probe in both panes, re-run) is left with the owner in Review. Nothing in
+  the design depends on observing it: the helper fails closed (decision 1), so a
+  wrong assumption surfaces as `no_permission`, never as terminal attribution.
+- **Decision 2 measured: rebuilds are NOT byte-identical.** Two `swiftc -O`
+  builds of the same source differ (`15b8f797…` vs `3a5bb6b2…`; ld emits a random
+  `LC_UUID`), while ad-hoc `codesign --force --sign -` of the same file is
+  deterministic (`55632e87…` twice). So the installer must **not** lean on
+  byte identity as its keep-rule — it takes decision 2's fallback: keep the
+  installed helper when its `--version` reports this CLI's version and protocol
+  1 (drift from D below, in *Execution* → D).
+
+### A — the wire (slice 1)
+
+*— glm-5.3, 2026-11-30*
+
+`packages/tools/src/desktop-wire.ts:38-55`: `DesktopGrants = {screenRecording,
+accessibility}` (both required inside the object) and `grants` optional on
+`DesktopProbeResult`; `offerVerdict` untouched (the both-grants rule is the
+helper's `state`, decision 3). Red first: the new case in
+`desktop-wire.test.ts` failed on `probe.grants` → `undefined`, green after.
+`bun test packages/tools/test/desktop-wire.test.ts` 11 pass.
+
+### B — the contract and the fake (slice 2)
+
+`packages/cli/test/desktop-helper-contract.test.ts` (new, 293 lines): a real
+child over its real stdio (`Bun.spawn` + an own line reader), ONE table of nine
+assertions run for the fake (always) and, with `TENTACLE_DESKTOP_HELPER`, for a
+real helper (`test.skip` otherwise: 9 opt-in skips in the gate).
+`fixtures/fake-desktop-helper.ts` extended: `grants` on the probe, a
+`no-grant-ax` mode, `shot`/`tree` echo the REQUESTED window (`no_such_window`
+for an unknown id), a password node with no value, `bad_request` for an
+unparseable line. Red before green: grant + `no_such_window` + garbage-line
+cases failed against the unchanged fake (output in the RED run above the fix).
+After: `bun test desktop-helper-contract desktop-link desktop-wire` 33 pass, 9
+skip. Drift: the shot case asks the LAST window not in `DEFAULT_NEVER_CAPTURE`
+(not the first) — the fake's first window is the one it used to hard-code, so
+"first" made the echo assertion vacuous for the fake.
+
+### C — the helper (slice 3)
+
+`native/desktop-mac/` — `Package.swift` (macOS 14, no dependency),
+`Sources/TentacleDesktop/{main,Protocol,Disclaim,Probe,Windows,Shot,Tree,Setup,BuildVersion}.swift`,
+`Tests/TentacleDesktopTests/ProtocolTests.swift` (11 tests, `bun run desktop:test`).
+`main` answers `--version` without any TCC/spawn, then (decision 1) either
+re-spawns itself through `responsibility_spawnattrs_setdisclaim` and forwards
+signals, or serves when that SPI is missing — in which case the probe reports
+`no_permission` and every op refuses, never terminal-attributed. One serial
+writer, one Task per op, stdin EOF or the parent's `NOTE_EXIT` → exit.
+`scripts/desktop-build.ts` (+`desktop:build`/`desktop:test`): regenerates
+`BuildVersion.swift` from `packages/cli/package.json`, universal or native build,
+ad-hoc sign, `--signed NAME` refuses a non-Developer-ID identity. Measured on
+this Mac (`swiftc`/`swift build` 6.4, macOS 27.2.1):
+`bun run desktop:build` → `dist/tentacle-desktop` 0.2 MB,
+`--version` → `tentacle-desktop 0.10.0 protocol 1`.
+
+**Drift, measured, not guessed:** the CG session dictionary's keys are the C
+constant NAMES (`kCGSSessionOnConsoleKey`, `CGSSessionScreenIsLocked` absent when
+unlocked), not their values — a probe of the real dictionary corrected the
+initial literals; the table test pins the real keys now. Drift 2: the helper
+prints the CLI version because decision 2's fallback needs it (see D).
+
+Empirical checks: `printf '{"id":1,"op":"probe",…}\n{"id":2,"op":"click"}\nOOG\n…'
+| dist/tentacle-desktop` → probe `state:"no_permission"`, `grants` both false,
+`bad_request` for the unknown op and for the garbage line, `bad_request` with
+`id:0`, exit 0 on EOF. `--setup` was NOT run here on purpose: it would register
+the ad-hoc debug build in the owner's TCC panes and prompt on their screen.
+
+### D — the CLI (slice 5)
+
+`packages/cli/src/desktop-cmd.ts` (new): `desktopCommand(["setup"|"status"], deps)`,
+`probeWithHelper(path)` (one request, 2 s bound, kill), the pure
+`statusReport({helperPath, report})` table (path, both grant lines, the verdict
+from D1's `offerVerdict`, and ONE next step per failure), `helperMissingNotice`.
+`flags.ts` (`ARGS.desktop`, `CliMode`, `cliMode`, `USES_MODEL`, `USAGE`),
+`main.ts` (dispatch + help). `posixOnly`-free: the command is platform-gated by
+`deps.platform`. Tests `packages/cli/test/desktop-cmd.test.ts` (13). Smoke on
+this Mac: `status` against the real helper prints both `NOT granted`, the D1
+verdict line and the `setup` step, exit 1; `bun packages/cli/src/main.ts desktop
+status` prints the two searched paths + the installer line.
+
+**Drift (AGENTS §8 "fix the plan") — decision 2's fallback is the rule, not the
+exception.** S0 measured rebuilds as not byte-identical, so "keep when the bytes
+are equal" would replace the helper on every reinstall and drop the grants. As
+the plan allows, `scripts/install.sh`'s `install_desktop` keeps an installed
+helper whose `--version` is `tentacle-desktop <this CLI version> protocol 1`
+(the compare is the version, never a checksum), replaces one of another version,
+and skips one that does not run (macOS < 14) or reports a foreign version — each
+with one line, never failing the install. Drift 2: the flags assertion lives in
+`desktop-cmd.test.ts` (the plan said "existing flags test file"); Drift 3: the
+voice helper's own installer test asserted `needs: [build, voice]` — now
+`[build, voice, desktop]`, one line, the release genuinely needs both.
+
+### E — CI, docs (slices 6-9)
+
+`.github/workflows/build.yml`: a `desktop` job (macos-26, universal, lipo +
+`--version` + codesign verify, uploads `tentacle-desktop-darwin`), `release`
+needs it, the checksum loop demands it. `scripts/test-env-guard.ts` keeps
+`TENTACLE_DESKTOP_HELPER`. `scripts/test/desktop-helper-readonly.test.ts` (new):
+eleven input-API patterns over `native/desktop-mac/Sources` after stripping
+comments, plus a self-test that a planted line is caught. `AGENTS.md` §6 +
+`docs/AGENTS-core.md` §6: the fourth opt-in skip. `docs/guide/configuration.md`:
+a "Desktop control (macOS)" section (the key table is generated; D2 adds no key,
+decision 5). `changelog.d/desktop-control-d2.added.md`. Drift: `.gitignore` gains
+`native/desktop-mac/.build/` (SwiftPM's products, the `voice-mac` line's twin —
+without it the build dir is committable).
+
+### F — mutations (AGENTS §9, non-vacuity) and gate
+
+Nine mutations, each applied, the narrow test run, the file restored with `cp`
+(never `git`); all nine RED:
+
+| # | Mutation | Red on |
+|---|---|---|
+| M1 | `probeState` requires only Screen Recording | Swift state table |
+| M2 | a password node encodes its `value` | `ProtocolTests` |
+| M3 | `disclaimPlan` never respawns | `ProtocolTests` |
+| M4 | `setup` drops `--setup` | `desktop-cmd` setup |
+| M5 | `desktop` not a `cliMode` | flags case |
+| M6 | installer never keeps a current helper | install "kept, untouched" |
+| M7 | release loop drops the asset | `ci-workflow` |
+| M8 | a `CGEventPost` line planted in `Shot.swift` | read-only pin |
+| M9 | env guard drops the contract opt-in | env guard |
+
+Red-before-green is recorded per slice above for every TS test; the Swift tests
+cannot be red first (a stub does not compile), so M1-M3 are their evidence.
+Narrow runs at the end (foreground, `tail`): `desktop-wire` 11 pass ·
+`desktop-helper-contract` + `desktop-link` 33 pass/9 skip · `desktop-cmd` 13 pass ·
+`install` 24 pass · `ci-workflow` + `desktop-helper-readonly` 19 pass ·
+`test-env-guard` 17 pass/9 skip · `swift test` 11 pass · `biome check` on every
+touched file clean. The full `bun run check` gate is the orchestrator's
+(per the owner's token budget), so this task does not claim it green.
+
+### Known, unverified
+
+- The grant-flip half of S0 needs one person to toggle two panes (S0 above); the
+  helper fails closed, so a wrong assumption shows as `no_permission`.
+- The real-helper contract table (9 cases) is unrun here: no TCC grants on this
+  Mac. Run it with both granted: `TENTACLE_DESKTOP_HELPER=<path> bun test
+  packages/cli/test/desktop-helper-contract.test.ts`.
+- Real app names vs `DEFAULT_NEVER_CAPTURE`: the Execution could not list them
+  without Screen Recording; the contract's `shot` case re-checks at run time.
 
 ## Review
 
