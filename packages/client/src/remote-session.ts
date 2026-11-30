@@ -283,7 +283,7 @@ export class RemoteSession implements SessionStreamListener {
   private readonly returnedListeners = new Set<(rows: readonly ReturnedRow[]) => void>();
   private unsubscribeQueue: (() => void) | null = null;
   /** Built to attach to an existing session (`open`), never to create one. */
-  private readonly attach: { readonly reopen?: boolean } | undefined;
+  private readonly attach: { readonly reopen?: boolean; readonly adopt?: boolean } | undefined;
   /**
    * The daemon is a trusted `serve` host that starts its own wake turns: their
    * asks count as this session's for auto-accept (`autoAcceptsTurn`). From
@@ -407,7 +407,7 @@ export class RemoteSession implements SessionStreamListener {
     seedMessages?: readonly ChatMessage[],
     desiredId?: string,
     seedTitle?: SeedTitle,
-    attach?: { readonly reopen?: boolean },
+    attach?: { readonly reopen?: boolean; readonly adopt?: boolean },
     closeIfLast = false,
     daemonWakes = false,
     seedCapabilities?: SessionCapabilitiesWire,
@@ -836,6 +836,10 @@ export class RemoteSession implements SessionStreamListener {
    * on an archived (without `reopen`), deleted or unknown id — nothing is
    * created; a later call tries again. A no-op for a fresh session: it stays
    * lazy (opened by the first `send`).
+   *
+   * With `attach.adopt` it is `client.adoptSession` instead — the same eager
+   * open, but the daemon CLAIMS the uid the laptop handed over (a live id
+   * attaches, so a retry is idempotent; docs/feat/remote-access-u0c.md).
    */
   open(): Promise<void> {
     const id = this.desiredId;
@@ -843,9 +847,15 @@ export class RemoteSession implements SessionStreamListener {
       return Promise.resolve();
     }
     if (!this.attaching) {
-      const opening = this.client.attachSession(id, this, {
-        ...(this.attach.reopen === true ? { reopen: true } : {}),
-      });
+      // `attach.adopt` (docs/feat/remote-access-ra3.md design 3): the laptop
+      // flipped this uid to the daemon, so the open is `session/open{adopt}` —
+      // the claim — never a plain attach, which an unclaimed marker refuses.
+      const opening =
+        this.attach.adopt === true
+          ? this.client.adoptSession(id, this)
+          : this.client.attachSession(id, this, {
+              ...(this.attach.reopen === true ? { reopen: true } : {}),
+            });
       this.opening = opening;
       this.attaching = opening.then(
         (sessionId) => {

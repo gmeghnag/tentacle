@@ -284,7 +284,7 @@ describe(`live session hop (opt-in: TENTACLE_DOCKER_TESTS=1) — image ${IMAGE}`
 
       const out = await hopSession(
         origin,
-        { spec: { target: "container", keep: true }, sessionId: uid },
+        { from: { kind: "local" }, spec: { target: "container", keep: true }, sessionId: uid },
         { build: (spec, id) => build(spec, id), load: (id) => store.load(id) },
       );
       if (out.kind !== "moved") {
@@ -316,7 +316,7 @@ describe(`live session hop (opt-in: TENTACLE_DOCKER_TESTS=1) — image ${IMAGE}`
       // ---- hop 2: container → local, deleting what the hop created --------
       const back = await hopSession(
         out.built.runtime,
-        { spec: { target: "local", keep: false }, sessionId: uid },
+        { from: { kind: "local" }, spec: { target: "local", keep: false }, sessionId: uid },
         {
           // `local` in a TEST process: `startWorkerRuntime` spawns a real Worker,
           // which a test runner does not have — so the row builds the same

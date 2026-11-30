@@ -16,11 +16,27 @@
  * record of the SAME uid.
  */
 import type { LoadResult, SessionRecord } from "@tentacle/agent";
+import { releaseRefusedText } from "@tentacle/daemon";
+import {
+  DomainErrorCode,
+  JsonRpcErrorCode,
+  type LogCursor,
+  isReleaseRefusedReason,
+} from "@tentacle/protocol";
 import type { HopSpec } from "@tentacle/tui";
 import type { KubeNamespace } from "./engine-select.ts";
-import { type HopPlace, ownUidVerdict, placeText } from "./hop-plan.ts";
+import {
+  type HopPlace,
+  REMOTE_ALREADY_ON,
+  REMOTE_LEAVE_DAEMON_FIRST,
+  REMOTE_NOT_ON,
+  ownUidVerdict,
+  placeText,
+  remoteFromWorkloadText,
+} from "./hop-plan.ts";
 import type { HopFolderFate } from "./hop-turn.ts";
 import type { LocalRuntime, PersistingController } from "./local-runtime.ts";
+import type { OwnUse } from "./relay-state.ts";
 
 /** How long the commit lets the old runtime close before it gives up (D1 step 5). */
 export const HOP_DISPOSE_TIMEOUT_MS = 3_000;
@@ -79,6 +95,13 @@ export interface HopRequest {
    */
   readonly sessionId: string | null;
   /**
+   * Where the session is NOW (the facade's `view.place`): what `hopMode`
+   * decides the kind of transition from. The facade always fills it; a caller
+   * that does not is on the laptop (`local`), which is the only origin the
+   * pre-RA3′ surface had.
+   */
+  readonly from: HopPlace;
+  /**
    * The owner's approval already carried the mount gate's warning (a PROPOSED
    * move's prompt merged it, D9/M6): the build must not ask a second time
    * (H5 review finding 2). A typed `/move` never sets it.
@@ -91,6 +114,22 @@ export interface HopRequest {
    * answers `explicit`, which hid the real source (fix round 2, finding 1).
    */
   readonly namespace?: KubeNamespace;
+}
+
+/**
+ * The laptop store's ownership facts (docs/feat/remote-access-ra3.md design):
+ * the two flips and the sidecar re-read, injected so this module still touches
+ * no file. Exactly one of `handToDaemon`+`claim` (the daemon's adopt) and
+ * `takeBack` can win — both are CASes under the session's lock (AGENTS §7,
+ * `session-log-store.ts`), which is what makes the adopt the commit point.
+ */
+export interface HopOwner {
+  /** Write the `host: "daemon"` marker under the lock; resolves the head the daemon's claim compares. */
+  handToDaemon(uid: string): Promise<LogCursor>;
+  /** Put the `host: "laptop"` marker back, only while the daemon's marker is still pinned at `head`. */
+  takeBack(uid: string, head: LogCursor): Promise<void>;
+  /** Re-read `<uid>.state.json`: the U0c answer to a lost one (`ownerOf`). */
+  ownerOf(uid: string): Promise<"laptop" | "daemon" | "unknown">;
 }
 
 export interface HopDeps {
@@ -123,6 +162,12 @@ export interface HopDeps {
    * could not be verified).
    */
   readonly afterLeave?: (spec: HopSpec) => Promise<string | null>;
+  /**
+   * The store's hand-over flips (docs/feat/remote-access-ra3.md design 4).
+   * REQUIRED for a hop that changes the writer class and absent elsewhere: a
+   * daemon transition without it is refused, never attempted half-way.
+   */
+  readonly owner?: HopOwner;
 }
 
 export type HopOutcome =
@@ -156,6 +201,49 @@ export const notMoved = (why: string): HopOutcome => ({
 type OwnVerdict = "ok" | "busy" | "unknown";
 
 /**
+ * The KIND of hop a `from`+`spec` pair asks for (docs/feat/remote-access-ra3.md
+ * design 1): the daemon transitions are their own ordered sequence, a refusal is
+ * this orchestrator's own guard (so a daemon transition is safe even though
+ * `hopPlan` has no production caller yet), and everything else is the seed path.
+ */
+export type HopMode =
+  /** laptop → the project's daemon: freeze, flip, adopt. */
+  | { readonly kind: "toDaemon" }
+  /** the daemon → the laptop: release, then open the seed here. */
+  | { readonly kind: "fromDaemon" }
+  /** today's path, unchanged. */
+  | { readonly kind: "seed" }
+  | { readonly kind: "refuse"; readonly text: string };
+
+/**
+ * `hopMode`: the one decision of what a hop IS. The texts are `hopPlan`'s, from
+ * one constant each — a guard that reworded them would answer the same question
+ * two ways.
+ */
+export function hopMode(from: HopPlace, spec: HopSpec): HopMode {
+  if (spec.target === "daemon") {
+    if (from.kind === "daemon") {
+      return { kind: "refuse", text: REMOTE_ALREADY_ON };
+    }
+    if (from.kind === "workload") {
+      return { kind: "refuse", text: remoteFromWorkloadText(from) };
+    }
+    return { kind: "toDaemon" };
+  }
+  if (from.kind === "daemon") {
+    // `off` (a `local` spec with `remoteOff`), or a plain `/move local`: both are
+    // the release. Any other target first leaves the daemon (row 6).
+    return spec.target === "local"
+      ? { kind: "fromDaemon" }
+      : { kind: "refuse", text: REMOTE_LEAVE_DAEMON_FIRST };
+  }
+  if (spec.target === "local" && spec.remoteOff === true) {
+    return { kind: "refuse", text: REMOTE_NOT_ON };
+  }
+  return { kind: "seed" };
+}
+
+/**
  * D1: move `old`'s session to the target the factory builds. The caller has
  * already decided the hop may run (`hopPlan`) and measured the facts; this
  * function is the ordered sequence, and every step's failure mode is one of
@@ -166,6 +254,24 @@ export async function hopSession(
   request: HopRequest,
   deps: HopDeps,
 ): Promise<HopOutcome> {
+  const { spec, sessionId } = request;
+  if (sessionId === null) {
+    return notMoved("this session has no id yet");
+  }
+  const mode = hopMode(request.from, spec);
+  if (mode.kind === "refuse") {
+    return notMoved(mode.text);
+  }
+  if (mode.kind === "toDaemon") {
+    return toDaemon(old, sessionId, spec, deps);
+  }
+  if (mode.kind === "fromDaemon") {
+    return fromDaemon(old, sessionId, spec, deps);
+  }
+  return seedHop(old, request, deps);
+}
+
+async function seedHop(old: LocalRuntime, request: HopRequest, deps: HopDeps): Promise<HopOutcome> {
   const { spec, sessionId } = request;
   if (sessionId === null) {
     return notMoved("this session has no id yet");
@@ -308,6 +414,315 @@ export async function hopSession(
   return { kind: "moved", built: target, controller, notice, ...(note === "" ? {} : { note }) };
 }
 
+/**
+ * docs/feat/remote-access-ra3.md design 5: laptop → the project's daemon —
+ * freeze, flip, ADOPT. From the moment the adopt resolves nothing rolls back
+ * (the load-bearing assumption): the daemon claimed the file under its lock, so
+ * its claim IS the save and it is the only writer.
+ */
+async function toDaemon(
+  old: LocalRuntime,
+  uid: string,
+  spec: HopSpec,
+  deps: HopDeps,
+): Promise<HopOutcome> {
+  const owner = deps.owner;
+  if (owner === undefined) {
+    // Fail CLOSED: without the flips there is no hand-over, and an attempt
+    // would leave a `daemon` marker nobody claims.
+    return notMoved("this terminal cannot hand a session to the daemon");
+  }
+  // ---- step 2: is there anything to expose, and a daemon to expose it to ----
+  const stored = await deps.load(uid);
+  if (stored.status === "unreadable") {
+    return notMoved(`the laptop copy of this session could not be read (${stored.reason})`);
+  }
+  if (stored.status === "absent" && !old.holdsSession(uid)) {
+    // `handToDaemon` refuses a log with no entry: say it before a target exists.
+    return notMoved("nothing to expose yet — send a message first");
+  }
+  deps.status?.(`moving to ${targetText(spec)} — preparing the target`);
+  const built = await deps.build(spec, uid, {});
+  if (built.kind === "failed") {
+    return { kind: "failed", notice: built.notice };
+  }
+  const target = built.built;
+  const failed = async (why: string): Promise<HopOutcome> => {
+    await target.rollback();
+    return notMoved(why);
+  };
+  // ---- step 3: freeze — the daemon's adopt reads the FILE, not the worker ---
+  deps.status?.(`moving to ${targetText(spec)} — saving the session`);
+  if (!(await old.freeze(uid))) {
+    return failed("the session could not be saved");
+  }
+  // ---- step 3b: what the local agent is still doing (D8) -------------------
+  // ONE `session/list` read, AFTER the freeze: the daemon inherits none of this
+  // work, its armed schedules least of all (no carrier in the laptop log, D9).
+  let use: OwnUse | null;
+  try {
+    use = await old.ownUse(uid);
+  } catch {
+    use = null;
+  }
+  if (use === null) {
+    // A doubt is a refusal (as `ownUidVerdict`): a busy session must never be
+    // flipped out from under its own turn.
+    return failed("can't tell what the local agent is still doing");
+  }
+  const busy = use.own;
+  if (busy !== null) {
+    if (busy.running) {
+      return failed("a turn is still running in the local agent");
+    }
+    if (busy.jobs > 0) {
+      return failed("a background job or sub-agent is still running");
+    }
+    if (busy.schedules > 0) {
+      return failed("a scheduled wake is armed — the daemon would not get it");
+    }
+  }
+  // ---- step 4(a): the flip — the laptop's LAST write of this uid -----------
+  let head: LogCursor;
+  try {
+    head = await owner.handToDaemon(uid);
+  } catch (error) {
+    // Its text is the store's own (`OwnerRefusedError`): an open turn, a pending
+    // fork, an empty log. Nothing was written.
+    return failed(errorText(error, "the session could not be handed over"));
+  }
+  // ---- step 4(b): the daemon claims it — the commit point -----------------
+  deps.status?.(`moving to ${targetText(spec)} — opening the session`);
+  let controller: PersistingController;
+  try {
+    controller = await target.runtime.adopt(uid);
+  } catch (error) {
+    return adoptFailed(old, target, owner, uid, head, error, spec, deps);
+  }
+  return commitHop(old, target, controller, "dispose", deps);
+}
+
+/**
+ * D5: the adopt did not (provably) happen. Exactly one of `takeBack` and the
+ * daemon's `claim` can win — both are CASes under the session's lock — so the
+ * take-back is what decides. A take-back that did not win is TWO cases, and
+ * only the sidecar tells them apart (review round 2, MEDIUM): a CAS refusal
+ * (the daemon claimed the file) and an I/O fault (`tookBack` reports both as
+ * `false`). Reading the marker decides; a guessed "the daemon has it" could
+ * seal a worker in front of a session nobody holds.
+ */
+async function adoptFailed(
+  old: LocalRuntime,
+  target: HopBuilt,
+  owner: HopOwner,
+  uid: string,
+  head: LogCursor,
+  error: unknown,
+  spec: HopSpec,
+  deps: HopDeps,
+): Promise<HopOutcome> {
+  const reason = errorText(error, "no answer");
+  const staysHere = async (): Promise<HopOutcome> => {
+    await target.rollback();
+    return notMoved(`the daemon did not take the session (${reason}) — it stays here`);
+  };
+  if (await tookBack(owner, uid, head)) {
+    return staysHere();
+  }
+  // The take-back did not win. `ownerOf` is the re-read U0c's client doc asks
+  // for: `laptop` means the file is OURS (the take-back landed and its answer
+  // was lost, or the flip never took), so the worker's saves still land and a
+  // retried adopt would hand a live session away.
+  const who = await ownerOfQuietly(owner, uid);
+  if (who === "laptop") {
+    return staysHere();
+  }
+  deps.status?.(`moving to ${targetText(spec)} — the daemon has it`);
+  try {
+    const controller = await target.runtime.adopt(uid);
+    return await commitHop(old, target, controller, "dispose", deps);
+  } catch (retry) {
+    // The retried adopt was REFUSED by code, so the daemon answered and never
+    // claimed: the earlier take-back failed on I/O alone, and its CAS still
+    // holds — take it back now that we know nobody holds the file.
+    if (answeredWithCode(retry) && (await tookBack(owner, uid, head))) {
+      return staysHere();
+    }
+    // The file is the daemon's (or nobody can say) and complete; the worker's
+    // further saves are refused by the store with its one notice. Never a
+    // second hand-over.
+    old.sealSessions();
+    await target.rollback();
+    const why = errorText(retry, "no answer");
+    return notMoved(
+      who === "daemon"
+        ? `the daemon holds this session but it could not be opened here — reopen it with tentacle connect (${why})`
+        : `the hand-over was never confirmed and neither copy says who owns this session — reopen it with tentacle connect (${why})`,
+    );
+  }
+}
+
+/**
+ * docs/feat/remote-access-ra3.md design 7: the daemon → the laptop — RELEASE,
+ * then open the seed here. A release that landed has already written
+ * `host: "laptop"`, so the session is a complete laptop session on disk.
+ */
+async function fromDaemon(
+  old: LocalRuntime,
+  uid: string,
+  spec: HopSpec,
+  deps: HopDeps,
+): Promise<HopOutcome> {
+  deps.status?.(`moving to ${targetText(spec)} — preparing the target`);
+  const built = await deps.build(spec, uid, {});
+  if (built.kind === "failed") {
+    return { kind: "failed", notice: built.notice };
+  }
+  const target = built.built;
+  const failed = async (why: string): Promise<HopOutcome> => {
+    await target.rollback();
+    return notMoved(why);
+  };
+  // ---- step 3: the release — the daemon's LAST write of this uid -----------
+  deps.status?.(`moving to ${targetText(spec)} — taking the session back`);
+  try {
+    await old.releaseOwn(uid);
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (code === DomainErrorCode.ReleaseRefused) {
+      const data = (error as { data?: { reason?: unknown } } | null)?.data;
+      return failed(
+        isReleaseRefusedReason(data?.reason)
+          ? releaseRefusedText(data.reason)
+          : "the daemon could not let go of this session",
+      );
+    }
+    if (code === DomainErrorCode.UnknownSession || code === JsonRpcErrorCode.InvalidParams) {
+      // A refused release changed nothing: the daemon does not hold this uid.
+      return failed("the daemon does not hold this session");
+    }
+    // A LINK error: the answer was lost, never the request. Only the sidecar
+    // says whether it landed (D6) — a retried release would read as failure.
+    const owner = deps.owner;
+    if (owner === undefined) {
+      return failed("the daemon did not answer — the session stays there; retry");
+    }
+    let who: "laptop" | "daemon" | "unknown";
+    try {
+      who = await owner.ownerOf(uid);
+    } catch {
+      who = "unknown";
+    }
+    if (who === "laptop") {
+      // It landed: the file is the laptop's, and the rest of the hop goes on.
+    } else if (who === "daemon") {
+      return failed("the daemon did not answer — the session stays there; retry");
+    } else {
+      return failed("the daemon did not answer, and neither copy can say who owns it");
+    }
+  }
+  // ---- step 4: open the laptop's copy of the SAME file ---------------------
+  deps.status?.(`moving to ${targetText(spec)} — opening the session`);
+  const stored = await deps.load(uid);
+  if (stored.status !== "ok") {
+    return backOnDisk(
+      old,
+      target,
+      uid,
+      stored.status === "unreadable"
+        ? `the laptop copy could not be read (${stored.reason})`
+        : "the session is not on this laptop's disk",
+    );
+  }
+  let controller: PersistingController;
+  try {
+    controller = await target.runtime.openSeeded(stored.record, { claim: true });
+  } catch (error) {
+    return backOnDisk(old, target, uid, errorText(error, "the session could not be opened here"));
+  }
+  if (!target.runtime.saveConfirmedFor(uid)) {
+    return backOnDisk(old, target, uid, "the session could not be saved here");
+  }
+  return commitHop(old, target, controller, "release", deps);
+}
+
+/**
+ * D7: the release landed but the laptop could not open it. The session is
+ * complete on disk and is NOT re-exposed (a second hand-over inside a failure
+ * path doubles the states; the disk that failed would fail it too).
+ */
+async function backOnDisk(
+  old: LocalRuntime,
+  target: HopBuilt,
+  uid: string,
+  reason: string,
+): Promise<HopOutcome> {
+  old.sealSessions();
+  await target.rollback();
+  return notMoved(
+    `the session is back on this laptop's disk but could not be opened here (${reason}) — reopen it: tentacle --resume ${uid.slice(0, 8)}`,
+  );
+}
+
+/**
+ * D1 step 5 for a daemon transition: seal, swap, then leave the old runtime
+ * inside a bound. `leave` is `release` when the old place is the DAEMON —
+ * detaching, never closing, which would archive a session the person still has
+ * (D3).
+ */
+async function commitHop(
+  old: LocalRuntime,
+  target: HopBuilt,
+  controller: PersistingController,
+  leave: "dispose" | "release",
+  deps: HopDeps,
+): Promise<HopOutcome> {
+  const notes: string[] = [];
+  try {
+    old.sealSessions();
+    await deps.onCommit?.(target, {});
+  } catch (error) {
+    notes.push(errorText(error, "the view could not be switched"));
+  }
+  const settled = await settlesWithin(
+    () => (leave === "release" ? old.release() : old.dispose()),
+    HOP_DISPOSE_TIMEOUT_MS,
+  );
+  if (!settled) {
+    notes.push("the old session did not close");
+  }
+  const notice = [`moved to ${placeText(target.place)}`, ...notes].join(" — ");
+  const note = notes.join(" — ");
+  return { kind: "moved", built: target, controller, notice, ...(note === "" ? {} : { note }) };
+}
+
+/** Did the take-back win? (A second CAS, so the answer is the flock's, never a guess.) */
+async function tookBack(owner: HopOwner, uid: string, head: LogCursor): Promise<boolean> {
+  try {
+    await owner.takeBack(uid, head);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The sidecar's answer, or `unknown` when it cannot be read (never a guess). */
+async function ownerOfQuietly(
+  owner: HopOwner,
+  uid: string,
+): Promise<"laptop" | "daemon" | "unknown"> {
+  try {
+    return await owner.ownerOf(uid);
+  } catch {
+    return "unknown";
+  }
+}
+
+/** The daemon ANSWERED — a coded refusal changed nothing, a link error changed nothing either (`code` absent). */
+function answeredWithCode(error: unknown): boolean {
+  return typeof (error as { code?: unknown } | null)?.code === "number";
+}
+
 /** The target as the status row and the refusals say it (D3's badge wording, in words). */
 function targetText(spec: HopSpec): string {
   if (spec.target === "local") {
@@ -342,12 +757,17 @@ async function closeOrRefuseOwn(target: HopBuilt, sessionId: string): Promise<Ow
 
 /** `old.dispose()` inside a bound: `true` when it settled, `false` on a throw or a timeout. */
 async function closesWithin(old: LocalRuntime, ms: number): Promise<boolean> {
+  return settlesWithin(() => old.dispose(), ms);
+}
+
+/** Any teardown inside a bound (a dispose, a release): `false` on a throw or a timeout. */
+async function settlesWithin(run: () => Promise<void>, ms: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<false>((resolve) => {
     timer = setTimeout(() => resolve(false), ms);
   });
   try {
-    const closed = old.dispose().then(
+    const closed = run().then(
       () => true,
       () => false,
     );

@@ -1,3 +1,4 @@
+import { ChannelError, explainVersionMismatch, webSocketChannelFactory } from "@tentacle/client";
 /**
  * The factories a hop builds its target with (docs/feat/session-hop.md D1 step
  * 2, D5, D6, slice H4). NOT a copy of `run`/`attach`: each one calls the EXISTING
@@ -19,10 +20,13 @@
  * 2): dispose what was built, and remove the workload this hop created.
  */
 import type { PermissionBroker } from "@tentacle/core";
+import { type DaemonRecord, processAlive, readDaemonRecords } from "@tentacle/daemon";
 import type { EngineEndpoint } from "@tentacle/docker";
+import type { DuplexChannel } from "@tentacle/transport";
 import type { HopSpec, HopWorkload } from "@tentacle/tui";
 import { workloadText } from "@tentacle/tui";
 import { type TentacleConfig, networkValueProblem } from "./config.ts";
+import { DEFAULT_STALE_AFTER_MS } from "./discovery.ts";
 import { WorkloadNotFoundError } from "./engine-host.ts";
 import type { EngineHost, EngineKind } from "./engine-host.ts";
 import { attachEngineRuntime, startEngineRuntime } from "./engine-runtime.ts";
@@ -43,7 +47,13 @@ import type { HopFolderFate } from "./hop-turn.ts";
 import { removeVerifiedKept } from "./kept-cmd.ts";
 import { forgetKept, keptDir, recordKept } from "./kept-index.ts";
 import { KEPT_SCHEMA_VERSION, type KeptEntry, keptMetadata } from "./kept.ts";
-import { type LocalRuntime, WorkerStartError, startWorkerRuntime } from "./local-runtime.ts";
+import {
+  type LocalRuntime,
+  WorkerStartError,
+  createLocalRuntime,
+  startWorkerRuntime,
+} from "./local-runtime.ts";
+import { DAEMON_TOKEN_REFUSAL, type DaemonPick, pickDaemon } from "./serve-pick.ts";
 import { type HopBuild, type HopBuilt, errorText } from "./session-hop.ts";
 import { untrustedText } from "./untrusted-text.ts";
 import { mountGate, planWorkspace } from "./workspace-mount.ts";
@@ -118,6 +128,18 @@ export interface HopTargetDeps {
    * untestable without a broken worker.
    */
   readonly spawnWorker?: () => Worker;
+  /**
+   * The daemon RECORDS on this laptop (RA3′ design 6): production
+   * `readDaemonRecords(configDir, {alive: processAlive, freshWithinMs:
+   * DEFAULT_STALE_AFTER_MS})`, as `pairTargetOf` reads them. A test seam.
+   */
+  readonly daemonRecords?: () => Promise<readonly DaemonRecord[]>;
+  /**
+   * The ONE dial of a daemon URL (RA3′ design 6): production
+   * `webSocketChannelFactory(url)`. Returns the factory the runtime redials
+   * with after a drop (`channelFactory`). A test seam.
+   */
+  readonly dialDaemon?: (url: string) => () => Promise<DuplexChannel>;
 }
 
 /** What a build NAMES about the place it dials, so the host is built WHERE it was shown (OD1). */
@@ -206,11 +228,9 @@ export function createHopTargets(deps: HopTargetDeps) {
     if (spec.target === "attach") {
       return attachTarget(deps, spec.workload, sessionId, opts);
     }
-    // RA1: a daemon spec MUST NOT reach the container fall-through below — that
-    // would build a container nobody asked for. The target itself is RA3′'s; until
-    // then a daemon hop is one honest refusal.
+    // RA3′: the daemon target — the SAME host, the file's owner elsewhere.
     if (spec.target === "daemon") {
-      return { kind: "failed", notice: "not moved: remote control is not available yet" };
+      return daemonTarget(deps, sessionId);
     }
     return containerTarget(deps, spec.image, sessionId, opts);
   };
@@ -248,6 +268,124 @@ async function workerTarget(deps: HopTargetDeps, _sessionId: string): Promise<Ho
           : `not moved: the local agent could not start (${reason})`,
     };
   }
+}
+
+/**
+ * RA3′ design 6: the project's `serve` daemon, dialled as one of its own clients.
+ * NOT a pod: that daemon runs on THIS host with ITS config (so no
+ * `modelProvider`), reads THIS host's hooks-trust file (asked, never stored) and
+ * never offers `move_session` (no `hop`). Two trust bits, exactly as `connect`
+ * gives a host daemon (AGENTS §7): `daemonWakes`, `sharedAutoAccept`. Nothing is
+ * saved by this runtime (`persist: false`, design 2) — the daemon owns the file.
+ *
+ * Its rollback DETACHES, never closes (D3): after an adopt a close would
+ * ARCHIVE the person's session.
+ */
+async function daemonTarget(deps: HopTargetDeps, _sessionId: string): Promise<HopBuild> {
+  const { config, shared } = deps;
+  deps.status("moving to the daemon — finding it");
+  let pick: DaemonPick;
+  try {
+    pick = pickDaemon({
+      records: await (deps.daemonRecords ?? (() => daemonRecordsOf(config)))(),
+      cwd: config.cwd,
+      alive: processAlive,
+    });
+  } catch (error) {
+    return {
+      kind: "failed",
+      notice: `not moved: the daemon records could not be read (${errorText(error, "unreadable")})`,
+    };
+  }
+  if (pick.kind === "none") {
+    // D11: RA4 replaces this with the auto-start; here a missing daemon is one
+    // honest refusal that names the command.
+    return {
+      kind: "failed",
+      notice: "not moved: no tentacle daemon runs for this folder — start one: tentacle daemon",
+    };
+  }
+  if (pick.kind === "refused") {
+    return { kind: "failed", notice: `not moved: ${pick.text}` };
+  }
+  deps.status("moving to the daemon — dialling it");
+  const dial = deps.dialDaemon ?? webSocketChannelFactory;
+  const open = dial(pick.url);
+  let channel: DuplexChannel;
+  try {
+    channel = await open();
+  } catch (error) {
+    // A 401 means a token this hop does not carry (D7): the ONE wording, twice used.
+    if (error instanceof ChannelError && error.kind === "unauthorized") {
+      return { kind: "failed", notice: `not moved: ${DAEMON_TOKEN_REFUSAL}` };
+    }
+    return {
+      kind: "failed",
+      notice: `not moved: the daemon did not answer (${untrustedText(errorText(error, "no answer"))})`,
+    };
+  }
+  // The redial after a drop is the SAME factory (`channelFactory`), as
+  // `connect` does: a `serve` daemon outlives the link.
+  let current = channel;
+  let runtime: LocalRuntime;
+  try {
+    runtime = await createLocalRuntime({
+      channel,
+      channelFactory: async () => {
+        current = await open();
+        return current;
+      },
+      disposeTransport: () => current.close(),
+      permissions: shared.permissions,
+      saver: shared.saver,
+      // design 2/D4: the shared saver, gated — the daemon writes this uid.
+      persist: false,
+      cwd: config.cwd,
+      model: config.model,
+      resume: null,
+      daemonKind: "serve",
+      sharedAutoAccept: true,
+      daemonWakes: true,
+      modelScope: "daemon",
+      notify: (text) => deps.notify(untrustedText(text)),
+      onPeerError: (error) =>
+        deps.notify(untrustedText(errorText(error, "the daemon link failed"))),
+    });
+  } catch (error) {
+    current.close();
+    // A protocol skew fails at `initialize` (U0c bumped it): this build's line.
+    const skew = explainVersionMismatch(error, "serve");
+    return {
+      kind: "failed",
+      notice: `not moved: ${untrustedText(errorText(skew ?? error, "the daemon link failed"))}`,
+    };
+  }
+  return {
+    kind: "built",
+    built: {
+      runtime,
+      place: { kind: "daemon" },
+      // RA1: the daemon is the same host and the same folder as the laptop.
+      folder: "local",
+      daemonInPod: false,
+      // D2: NO 4(a) `closeOrRefuseOwn` — a `close` there would ARCHIVE a daemon
+      // session, and the CAS (not a `session/list` read) decides our uid.
+      preexisting: false,
+      // D3: DETACH. A `dispose` here would close (and so archive) a session the
+      // daemon may already have claimed.
+      rollback: async () => {
+        await bounded(runtime.release(), HOP_ROLLBACK_TIMEOUT_MS);
+      },
+    },
+  };
+}
+
+/** The daemon records a hop reads (RA1's `pairTargetOf` freshness, one constant). */
+async function daemonRecordsOf(config: TentacleConfig): Promise<readonly DaemonRecord[]> {
+  return readDaemonRecords(config.configDir, {
+    alive: processAlive,
+    freshWithinMs: DEFAULT_STALE_AFTER_MS,
+  });
 }
 
 /**

@@ -22,10 +22,75 @@ import { createChannelPair } from "@tentacle/transport";
 import { type HopSpec, parseHopCommand } from "@tentacle/tui";
 import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { stripped } from "../../daemon/test/support/model-prompt.ts";
+import {
+  type HopPlace,
+  REMOTE_ALREADY_ON,
+  REMOTE_LEAVE_DAEMON_FIRST,
+  REMOTE_NOT_ON,
+  remoteFromWorkloadText,
+} from "../src/hop-plan.ts";
 import { createHopRuntime } from "../src/hop-runtime.ts";
 import { type LocalRuntime, createLocalRuntime } from "../src/local-runtime.ts";
-import { type HopBuild, type HopBuilt, type HopOutcome, hopSession } from "../src/session-hop.ts";
+import {
+  type HopBuild,
+  type HopBuilt,
+  type HopOutcome,
+  hopMode,
+  hopSession,
+} from "../src/session-hop.ts";
 import { SessionSaver } from "../src/session-saver.ts";
+
+// docs/feat/remote-access-ra3.md T1: the mode of a hop — the orchestrator's OWN
+// guard, so a daemon transition is safe even while `hopPlan` has no production
+// caller (RA1's Notes/debt).
+//
+// Mutation: `hopMode` answering `seed` for a daemon spec → the first row goes
+// red (and a `/remote-control` hop would take today's path, building nothing to
+// adopt).
+describe("hopMode (RA3′ design 1, T1)", () => {
+  const local: HopPlace = { kind: "local" };
+  const daemon: HopPlace = { kind: "daemon" };
+  const workload: HopPlace = { kind: "workload", engine: "docker", name: "box" };
+
+  test("one row per line of the table — and the words are hopPlan's, not copies", () => {
+    expect(hopMode(local, { target: "daemon", keep: true })).toEqual({ kind: "toDaemon" });
+    expect(hopMode(daemon, { target: "local", keep: true })).toEqual({ kind: "fromDaemon" });
+    expect(hopMode(daemon, { target: "local", keep: true, remoteOff: true })).toEqual({
+      kind: "fromDaemon",
+    });
+    expect(hopMode(daemon, { target: "container", keep: true })).toEqual({
+      kind: "refuse",
+      text: REMOTE_LEAVE_DAEMON_FIRST,
+    });
+    expect(hopMode(daemon, { target: "attach", workload, keep: true })).toEqual({
+      kind: "refuse",
+      text: REMOTE_LEAVE_DAEMON_FIRST,
+    });
+    expect(hopMode(daemon, { target: "daemon", keep: true })).toEqual({
+      kind: "refuse",
+      text: REMOTE_ALREADY_ON,
+    });
+    expect(hopMode(workload, { target: "daemon", keep: true })).toEqual({
+      kind: "refuse",
+      text: remoteFromWorkloadText(workload),
+    });
+    expect(remoteFromWorkloadText(workload)).toBe(
+      "can't use remote control from docker:box: /move local first",
+    );
+    expect(hopMode(local, { target: "local", keep: true, remoteOff: true })).toEqual({
+      kind: "refuse",
+      text: REMOTE_NOT_ON,
+    });
+    expect(hopMode(workload, { target: "local", keep: true, remoteOff: true })).toEqual({
+      kind: "refuse",
+      text: REMOTE_NOT_ON,
+    });
+    // Everything else is today's seed path, unchanged.
+    expect(hopMode(local, { target: "container", keep: true })).toEqual({ kind: "seed" });
+    expect(hopMode(local, { target: "attach", workload, keep: true })).toEqual({ kind: "seed" });
+    expect(hopMode(workload, { target: "local", keep: true })).toEqual({ kind: "seed" });
+  });
+});
 
 // docs/feat/session-hop.md slice H2: the orchestrator (D1) and the facade (D2),
 // on in-memory daemons — the rig the plan's load-bearing repro used
@@ -212,7 +277,7 @@ describe("D1: a hop moves the SAME session (the load-bearing repro as a test)", 
     const loaded = await store.load(uid);
     const outcome = await hopSession(
       a,
-      { spec: CONTAINER, sessionId: uid },
+      { from: { kind: "local" }, spec: CONTAINER, sessionId: uid },
       {
         build: async (_spec, id) => ({
           kind: "built",
@@ -275,7 +340,7 @@ describe("session-hop-live T3: the outcome carries the seeded controller (F2)", 
     const early: Array<string | null> = [];
     const outcome = await hopSession(
       a,
-      { spec: CONTAINER, sessionId: uid },
+      { from: { kind: "local" }, spec: CONTAINER, sessionId: uid },
       {
         build: async (_spec, id) => ({
           kind: "built",
@@ -358,7 +423,7 @@ describe("D1: a failure at steps 2, 3 or 4 leaves the old runtime live (never se
     let rolledBack = 0;
     const outcome = await hopSession(
       a,
-      { spec: CONTAINER, sessionId: uid },
+      { from: { kind: "local" }, spec: CONTAINER, sessionId: uid },
       {
         build: async () => ({ kind: "failed", notice: "not moved: the container could not start" }),
         load: (id) => store.load(id),
@@ -397,7 +462,7 @@ describe("D1: a failure at steps 2, 3 or 4 leaves the old runtime live (never se
     let disposed = 0;
     const outcome = await hopSession(
       a,
-      { spec: CONTAINER, sessionId: uid },
+      { from: { kind: "local" }, spec: CONTAINER, sessionId: uid },
       {
         build: async () => ({
           kind: "built",
@@ -453,7 +518,7 @@ describe("D1: a failure at steps 2, 3 or 4 leaves the old runtime live (never se
     };
     const outcome = await hopSession(
       a,
-      { spec: CONTAINER, sessionId: uid },
+      { from: { kind: "local" }, spec: CONTAINER, sessionId: uid },
       {
         build: async () => ({
           kind: "built",
@@ -635,7 +700,7 @@ describe("D1 step 3/4(b): cleanFor(id) — one uid's failure decides only its ow
     let disposed = 0;
     const outcome = await hopSession(
       a,
-      { spec: CONTAINER, sessionId: uid },
+      { from: { kind: "local" }, spec: CONTAINER, sessionId: uid },
       {
         build: async () => {
           refuse = true; // the target's open is what fails to save
@@ -703,7 +768,7 @@ describe("D1 step 3/4(b): cleanFor(id) — one uid's failure decides only its ow
     const targetDaemon = rig(new Reply("reply-B"));
     const outcome = await hopSession(
       a,
-      { spec: CONTAINER, sessionId: uid },
+      { from: { kind: "local" }, spec: CONTAINER, sessionId: uid },
       {
         build: async () => ({
           kind: "built",
@@ -748,7 +813,7 @@ describe("D1 step 3: nothing persisted yet — the target opens unseeded, with n
     const seenUids: string[] = [];
     const outcome = await hopSession(
       a,
-      { spec: CONTAINER, sessionId: uid },
+      { from: { kind: "local" }, spec: CONTAINER, sessionId: uid },
       {
         build: async (_spec, id) => {
           seenUids.push(id);
@@ -826,6 +891,7 @@ describe("D1 step 4(a): our own uid live on an existing target is closed, then s
     const outcome = await hopSession(
       a,
       {
+        from: { kind: "local" },
         spec: { target: "attach", workload: { engine: "docker", name: "box" }, keep: true },
         sessionId: uid,
       },
@@ -875,13 +941,17 @@ describe("D1 step 4(a): our own uid live on an existing target is closed, then s
     // A target that HOLDS our uid live but whose close never confirms.
     const stubborn: LocalRuntime = {
       ...real,
-      ownUse: async () => ({ own: { running: false, jobs: 0, attached: 0 }, others: 0 }),
+      ownUse: async () => ({
+        own: { running: false, jobs: 0, attached: 0, schedules: 0 },
+        others: 0,
+      }),
       closeOwn: async () => false,
     };
     let disposed = 0;
     const outcome = await hopSession(
       a,
       {
+        from: { kind: "local" },
         spec: { target: "attach", workload: { engine: "docker", name: "box" }, keep: true },
         sessionId: uid,
       },
@@ -937,7 +1007,7 @@ describe("D1 step 5: the commit never rolls back — a dispose that throws or ha
     let committed = 0;
     const outcome = await hopSession(
       dying,
-      { spec: CONTAINER, sessionId: uid },
+      { from: { kind: "local" }, spec: CONTAINER, sessionId: uid },
       {
         build: async () => ({
           kind: "built",
@@ -1223,7 +1293,7 @@ describe("D1: an unreadable laptop copy refuses the hop BEFORE anything is built
     };
     const outcome = await hopSession(
       counting,
-      { spec: CONTAINER, sessionId: uid },
+      { from: { kind: "local" }, spec: CONTAINER, sessionId: uid },
       {
         build: async () => {
           built += 1;
@@ -1245,7 +1315,7 @@ describe("D1: an unreadable laptop copy refuses the hop BEFORE anything is built
     let built = 0;
     const outcome = await hopSession(
       a,
-      { spec: CONTAINER, sessionId: null },
+      { from: { kind: "local" }, spec: CONTAINER, sessionId: null },
       {
         build: async () => {
           built += 1;
@@ -1328,7 +1398,7 @@ describe("fix1 HIGH: an absent file is not 'nothing to move' when a runtime hold
       const loads: string[] = [];
       const outcome = await hopSession(
         rigged.a,
-        { spec: CONTAINER, sessionId: rigged.uid },
+        { from: { kind: "local" }, spec: CONTAINER, sessionId: rigged.uid },
         {
           build: async (_spec, id) => ({
             kind: "built",
@@ -1392,7 +1462,7 @@ describe("fix1 HIGH: an absent file is not 'nothing to move' when a runtime hold
       const targetModel = new Reply("reply-B");
       const outcome = await hopSession(
         rigged.a,
-        { spec: CONTAINER, sessionId: rigged.uid },
+        { from: { kind: "local" }, spec: CONTAINER, sessionId: rigged.uid },
         {
           build: async (_spec, id) => ({
             kind: "built",
@@ -1446,7 +1516,7 @@ describe("fix1 HIGH: an absent file is not 'nothing to move' when a runtime hold
     };
     const outcome = await hopSession(
       counted,
-      { spec: CONTAINER, sessionId: uid },
+      { from: { kind: "local" }, spec: CONTAINER, sessionId: uid },
       {
         build: async (_spec, id) => ({
           kind: "built",
@@ -1486,13 +1556,17 @@ describe("fix1 MEDIUM: a throw before the commit still rolls the target back", (
     const real = await runtimeOn(rig(new Reply("reply-B")), shared, null, uid);
     const thrower: LocalRuntime = {
       ...real,
-      ownUse: async () => ({ own: { running: false, jobs: 0, attached: 0 }, others: 0 }),
+      ownUse: async () => ({
+        own: { running: false, jobs: 0, attached: 0, schedules: 0 },
+        others: 0,
+      }),
       closeOwn: () => Promise.reject(new Error("link dropped")),
     };
     let rolledBack = 0;
     const outcome = await hopSession(
       a,
       {
+        from: { kind: "local" },
         spec: { target: "attach", workload: { engine: "docker", name: "box" }, keep: true },
         sessionId: uid,
       },
@@ -1800,7 +1874,7 @@ describe("fix1 MEDIUM: the commit-time seal really seals (step 5)", () => {
     );
     const outcome = await hopSession(
       old,
-      { spec: CONTAINER, sessionId: uid },
+      { from: { kind: "local" }, spec: CONTAINER, sessionId: uid },
       {
         build: async () => ({
           kind: "built",
@@ -1871,6 +1945,7 @@ describe("fix1 MEDIUM: 4(a)'s guard is in the ORCHESTRATOR, not closeOwn", () =>
     const outcome = await hopSession(
       a,
       {
+        from: { kind: "local" },
         spec: { target: "attach", workload: { engine: "docker", name: "box" }, keep: true },
         sessionId: uid,
       },
