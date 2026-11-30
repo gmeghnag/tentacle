@@ -300,4 +300,29 @@ on the built helper before merge.
 
 ## Review
 
-*— <reviewer model-id>, <date>* — fresh context, red-team §7 (single broker, pod not trusted, no raw terminal writes, peer not serialized) and O5/O11–O14.
+*— claude-opus-5-5, 2026-11-30* — fresh context. Same model family as the plan's author (not as the executor, DeepSeek). Scope: `git diff main...HEAD`.
+
+**Verdict: REQUEST-CHANGES** (3 MEDIUM, all in the Swift helper; the TS half holds).
+
+1. **MEDIUM — `covered` ignores everything above layer 0.** `windowFacts` keeps only `layer == 0` and drops the helper's own pid (`Actions.swift:37-40`), and `windowFrames` feeds the hit test with those windows only (`:58-59`, `main.swift` `inputResult`). As a result a notification banner, another app's floating panel, the Dock, or the indicator's own open menu over the leased window never reads as `covered`, and the click lands on it. The plan's failure-mode row "model clicks the status item / its menu → hit-test `covered`" is not met: only the marked-click menu guard remains, and that guard covers only the helper's own menu. Fix: hit-test against every on-screen layer, own windows included, with `top == fact.id` required. The drag's `to` point is not hit-tested either.
+2. **MEDIUM — O13 "controls live NOW" is a start-time snapshot.** `facts` is set once in `start()` (`Control.swift:316-321`) and never updated. The tap re-enable result is not checked (`:459`), and `armResult` arms against that snapshot. So a tap the OS revoked or failed to re-enable still says `inputTap:true`, and `arm` succeeds with "any input of yours stops it" dead. Fix: check `CGEvent.tapIsEnabled` at arm time and after a re-enable, and update `facts`.
+3. **MEDIUM — a stop mid-gesture leaves a synthetic key or button held down.** `requireArmed` runs between down and up (`Input.swift:236-249`, `:279-293`). So a hotkey or person stop after a posted `leftMouseDown` (click or drag) or a `keyDown` never posts the matching up. The OS keeps the button down, and the person's next mouse move becomes a drag in the leased window. Fix: once a down is posted, always post its up, without the latch check.
+
+**Gate:** I did not run the full `bun run check`. Touched files: 8 TS test files, 123 pass / 9 skip (all 9 are the opt-in `TENTACLE_DESKTOP_HELPER` contract) / 0 fail. `bun run typecheck` clean; `bun run lint` clean (2951 files). `swift test`: 44 XCTest, 0 failures.
+
+**Mutation:** every mutation turned its tests red, and every one was reverted (`git status` clean after each):
+- read-only retry check removed → the no-retry test failed;
+- the O14 `leases.close` in `act` removed → 3 tests failed;
+- `link.onEvent` not subscribed → the stop and extend e2e tests failed;
+- Swift O13 guard disabled → `testArmIsRefusedWithoutLiveControls` failed.
+
+**Attacks tried, with results:**
+- Single broker: `onTurnFinished` is only added in `wiring.ts`, and the ask path is unchanged. Holds.
+- Pod: `options.desktop` absent → no `onTurnFinished`, no tools. Holds.
+- Peer not serialized: the link adds no lock; events fan out synchronously. Holds.
+- Abort or timeout of an action → `disarm{token}` plus the store closes. Holds.
+- `arm` failing → the store disarms (`desktop-leases.ts:135-141`). Holds.
+- Model-driven `extend`: the marked-click guard plus the `lookup` check hold.
+- Out-of-window point: TS bounds every point to the shot (`desktop.ts:453-462`), so only overlays matter, which is finding 1.
+
+**Unverified:** two workers mean two helpers, each with its own latch and hotkey registration, so the one-session rule does not hold across helpers. The second hotkey registration probably fails closed, but I have not checked. The S0 device facts are still the owner's merge gate.
