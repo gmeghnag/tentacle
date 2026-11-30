@@ -142,7 +142,7 @@ for (const target of TARGETS) {
   describe(`wire contract — ${target.name}`, () => {
     // Mutation: make `grants` required on the TS side → this table cannot serve
     // both helpers; make `ok` accept one grant → a half-broken group → red.
-    t("probe: protocol 1, darwin, ok, both grants", async () => {
+    t("probe: this protocol, darwin, ok, both grants", async () => {
       const helper = start();
       try {
         helper.send(request(1, { op: "probe", protocol: DESKTOP_HELPER_PROTOCOL }));
@@ -272,7 +272,9 @@ for (const target of TARGETS) {
         // Both are well-formed for their op, whichever order they arrive in.
         const probe = [first, second].find((r) => r.id === 13);
         const windows = [first, second].find((r) => r.id === 14);
-        expect(DesktopProbeResult.parse(resultOf(probe ?? {})).protocol).toBe(1);
+        expect(DesktopProbeResult.parse(resultOf(probe ?? {})).protocol).toBe(
+          DESKTOP_HELPER_PROTOCOL,
+        );
         expect(DesktopWindowsResult.parse(resultOf(windows ?? {})).windows.length).toBeGreaterThan(
           0,
         );

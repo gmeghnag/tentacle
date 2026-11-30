@@ -171,8 +171,12 @@ const NAVIGATION_KEYS: ReadonlySet<string> = new Set([
  * close/hide/minimise, print, …) and every ⌃⌥ combo is a hard ask, so a lease can
  * never read or write the clipboard through ⌘V/⌘C and never closes every window
  * through ⌥⌘W. A chord that would be REFUSED anyway never reaches this.
+ *
+ * O12 (d3b): an F-key is never covered either, with any modifiers — F11 is Show
+ * Desktop, ⌃F7 turns on keyboard navigation: an OS action, not typing.
  */
 export function isLeaseCoveredChord(chord: DesktopChord): boolean {
+  if (isFunctionKey(chord.key)) return false;
   const modifiers = new Set(chord.modifiers);
   if (modifiers.has("cmd")) {
     if (NAVIGATION_KEYS.has(chord.key)) return true;
@@ -180,6 +184,14 @@ export function isLeaseCoveredChord(chord: DesktopChord): boolean {
   }
   if (modifiers.has("ctrl") && modifiers.has("alt")) return false;
   return true;
+}
+
+/** `f1`…`f20`: the machine's keys, never a window's (O12). */
+function isFunctionKey(key: string): boolean {
+  const match = /^f(\d{1,2})$/.exec(key);
+  if (match === null) return false;
+  const number = Number(match[1]);
+  return number >= 1 && number <= 20;
 }
 
 /** One chord's text, canonical (`cmd+shift+s`): what the ask and the helper show. */

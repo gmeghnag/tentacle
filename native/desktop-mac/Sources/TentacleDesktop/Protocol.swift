@@ -12,14 +12,29 @@ import Foundation
 
 /// What the TS side speaks (`DESKTOP_HELPER_PROTOCOL`). A different number is a
 /// clean `version_mismatch` refusal on their side, never negotiated here.
-let HELPER_PROTOCOL_VERSION = 1
+///
+/// 2 since d3b (O11): the acting wire landed on BOTH ends in one change — the
+/// ops below, the unsolicited EVENT lines and `probe.controls`.
+let HELPER_PROTOCOL_VERSION = 2
 
 /// The ops this helper answers. `list_windows` (the ASK) is a TS-side op.
+///
+/// The first four are read-only (a link may retry them); every op after them
+/// POSTS something at the OS and carries an armed `token` (D3 O3): the latch
+/// refuses one it never armed (`not_armed`).
 enum HelperOp: String, CaseIterable {
     case probe
     case windows
     case shot
     case tree
+    case arm
+    case disarm
+    case input
+    case focus
+    case launch
+    case close
+    case clipboardRead = "clipboard_read"
+    case clipboardWrite = "clipboard_write"
 }
 
 /// One decoded request line. Unknown members are dropped, a missing one is `nil`.
@@ -32,6 +47,19 @@ struct HelperRequest: Equatable {
     var window: String?
     var maxEdge: Int?
     var maxNodes: Int?
+    // ---- d3b: the acting ops' fields (absent on the four read-only ones) ----
+    var token: String?
+    var app: String?
+    var title: String?
+    var session: String?
+    var kind: String?
+    var expiresInMs: Int?
+    /// The frame the caller's coordinates came from: a mismatch is `moved`.
+    var expect: CGRect?
+    /// What an `input` posts (decoded once, here, so `perform` holds no JSON).
+    var input: InputPayload?
+    var args: [String]?
+    var text: String?
 
     var known: HelperOp? { HelperOp(rawValue: op) }
 }
@@ -61,7 +89,17 @@ func decodeRequest(_ line: String) -> DecodedLine {
             protocolNumber: (object["protocol"] as? NSNumber)?.intValue,
             window: object["window"] as? String,
             maxEdge: (object["maxEdge"] as? NSNumber)?.intValue,
-            maxNodes: (object["maxNodes"] as? NSNumber)?.intValue
+            maxNodes: (object["maxNodes"] as? NSNumber)?.intValue,
+            token: object["token"] as? String,
+            app: object["app"] as? String,
+            title: object["title"] as? String,
+            session: object["session"] as? String,
+            kind: object["kind"] as? String,
+            expiresInMs: (object["expiresInMs"] as? NSNumber)?.intValue,
+            expect: rectFromBounds(object["expect"] as? [String: Any]),
+            input: inputPayload(object["input"] as? [String: Any]),
+            args: object["args"] as? [String],
+            text: object["text"] as? String
         )
     )
 }
@@ -135,6 +173,42 @@ enum FailureCode {
     static let locked = "locked"
     static let noDesktop = "no_desktop"
     static let secureDesktop = "secure_desktop"
+    // d3b: the latch (D3 O3), the re-checks before anything is posted, and the
+    // one-session rule.
+    static let notArmed = "not_armed"
+    static let stopped = "stopped"
+    static let moved = "moved"
+    static let covered = "covered"
+    static let secureInput = "secure_input"
+    static let passwordField = "password_field"
+    static let busy = "busy"
+}
+
+// MARK: - unsolicited events (D3)
+
+/// One line out that is NOT a reply: it carries no `id`, so the TS side can
+/// tell the two apart by shape alone (`parseDesktopEvent` then
+/// `parseDesktopReply`).
+struct DesktopEvent: Equatable {
+    /// `stopped` (the token is gone) or `extend` (a person pressed +10 min).
+    static let stopped = "stopped"
+    static let extend = "extend"
+
+    var event: String
+    var token: String
+    var reason: String?
+
+    var json: [String: Any] {
+        var object: [String: Any] = ["event": event, "token": token]
+        if let reason { object["reason"] = reason }
+        return object
+    }
+}
+
+/// One event as ONE line, keys sorted like a reply (a test compares the bytes).
+func encodeEvent(_ event: DesktopEvent) throws -> String {
+    let data = try JSONSerialization.data(withJSONObject: event.json, options: [.sortedKeys])
+    return String(decoding: data, as: UTF8.self)
 }
 
 /// The ONE serial writer: every reply line goes through it, so two requests in
@@ -156,6 +230,12 @@ final class LineWriter: @unchecked Sendable {
 
     func write(_ reply: Reply) {
         guard let line = try? encodeReply(reply) else { return }
+        write(line)
+    }
+
+    /// An unsolicited event. Same lock as a reply: two lines never interleave.
+    func write(_ event: DesktopEvent) {
+        guard let line = try? encodeEvent(event) else { return }
         write(line)
     }
 }

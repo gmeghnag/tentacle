@@ -474,7 +474,10 @@ async function startWorker(
     ...(desktopOffer.offered
       ? {
           desktop: {
-            toolset: desktopToolsetOf(desktopLink, config.desktop.neverCapture),
+            toolset: desktopToolsetOf(desktopLink, config.desktop.neverCapture, {
+              actions: desktopOffer.actions,
+              cwd: config.cwd,
+            }),
             offered: true as const,
           },
         }

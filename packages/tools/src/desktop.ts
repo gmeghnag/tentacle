@@ -51,9 +51,13 @@ import {
 import { z } from "zod";
 import type { DesktopLeases } from "./desktop-leases.ts";
 import {
+  DESKTOP_ABORTED_MESSAGE,
+  DESKTOP_STOPPED_MESSAGE,
+  DESKTOP_TIMEOUT_MESSAGE,
   DESKTOP_TYPE_MAX_CHARS,
   type DesktopBounds,
   DesktopClipboardResult,
+  DesktopHelperError,
   type DesktopHelperEvent,
   type DesktopHelperOp,
   DesktopShotResult,
@@ -385,6 +389,48 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   };
 
   /**
+   * Does this failure say the TOKEN is dead (so the lease it belongs to is
+   * over)? `not_armed` — a respawned helper holds no token at all — and
+   * `stopped` — the person stopped it — plus the link's own `stopped` and its
+   * deadline/abort. `moved`/`covered`/`busy` say nothing about the token: the
+   * person's OK still stands.
+   */
+  const endsLease = (error: unknown): boolean => {
+    if (error instanceof DesktopHelperError) {
+      return error.code === "not_armed" || error.code === "stopped";
+    }
+    const message = error instanceof Error ? error.message : "";
+    return (
+      message === DESKTOP_STOPPED_MESSAGE ||
+      message === DESKTOP_TIMEOUT_MESSAGE ||
+      message === DESKTOP_ABORTED_MESSAGE
+    );
+  };
+
+  /**
+   * One op on an ARMED token (O14, d3b): a dead token, a stop, a deadline or the
+   * turn's abort ends the LEASE there and then. Without it a respawned helper
+   * leaves this side holding a lease that fails every action, unasked, until the
+   * turn ends. A failure that keeps the lease keeps the one-shot's disarm rule
+   * exactly as `done` has it.
+   */
+  const act = async (
+    ctx: ToolContext,
+    armed: { readonly token: string; readonly oneShot: boolean },
+    op: DesktopHelperOp,
+    args: Record<string, unknown>,
+  ): Promise<unknown> => {
+    try {
+      return await backend.call(op, args, ctx.signal);
+    } catch (error) {
+      if (!armed.oneShot && endsLease(error)) options.leases?.close(ctx.sessionId, "stop");
+      throw error;
+    } finally {
+      done(armed);
+    }
+  };
+
+  /**
    * The `expect` an op rides: the frame whose coordinates it carries — the last
    * SHOT's for a point in its pixels, the last TREE's for a node index (its
    * bounds are absolute screen points from that tree, so a screenshot taken
@@ -640,20 +686,12 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           if ("error" in targeted) return targeted.error;
           const armed = await armedFor(ctx, targeted);
           if ("error" in armed) return armed.error;
-          try {
-            await backend.call(
-              "input",
-              {
-                token: armed.token,
-                window: targeted.info.id,
-                input: { kind: "type", text: input.text },
-                ...expectOf(ctx, targeted.info.id),
-              },
-              ctx.signal,
-            );
-          } finally {
-            done(armed);
-          }
+          await act(ctx, armed, "input", {
+            token: armed.token,
+            window: targeted.info.id,
+            input: { kind: "type", text: input.text },
+            ...expectOf(ctx, targeted.info.id),
+          });
           return {
             content: `typed ${input.text.length} character${input.text.length === 1 ? "" : "s"} into ${net(targeted.info.app)} (window ${targeted.info.id})`,
           };
@@ -695,27 +733,15 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           if ("error" in targeted) return targeted.error;
           const armed = await armedFor(ctx, targeted);
           if ("error" in armed) return armed.error;
-          try {
-            if (closing) {
-              await backend.call(
-                "close",
-                { token: armed.token, window: targeted.info.id },
-                ctx.signal,
-              );
-            } else if (parsed.verdict === "keys") {
-              await backend.call(
-                "input",
-                {
-                  token: armed.token,
-                  window: targeted.info.id,
-                  input: { kind: "keys", chords: parsed.chords.map(spellChord) },
-                  ...expectOf(ctx, targeted.info.id),
-                },
-                ctx.signal,
-              );
-            }
-          } finally {
-            done(armed);
+          if (closing) {
+            await act(ctx, armed, "close", { token: armed.token, window: targeted.info.id });
+          } else if (parsed.verdict === "keys") {
+            await act(ctx, armed, "input", {
+              token: armed.token,
+              window: targeted.info.id,
+              input: { kind: "keys", chords: parsed.chords.map(spellChord) },
+              ...expectOf(ctx, targeted.info.id),
+            });
           }
           return {
             content: closing
@@ -814,27 +840,19 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           const delta = input.action === "scroll" ? (input.delta ?? { x: 0, y: -3 }) : undefined;
           // A node's point is in the TREE's frame; an `at`/`to` in the shot's.
           const from = input.node !== undefined ? "tree" : "shot";
-          try {
-            await backend.call(
-              "input",
-              {
-                token: armed.token,
-                window: targeted.info.id,
-                ...expectOf(ctx, targeted.info.id, from),
-                input: {
-                  kind: "mouse",
-                  action: input.action,
-                  x: start.point.x,
-                  y: start.point.y,
-                  ...(end !== undefined ? { toX: end.x, toY: end.y } : {}),
-                  ...(delta !== undefined ? { deltaX: delta.x, deltaY: delta.y } : {}),
-                },
-              },
-              ctx.signal,
-            );
-          } finally {
-            done(armed);
-          }
+          await act(ctx, armed, "input", {
+            token: armed.token,
+            window: targeted.info.id,
+            ...expectOf(ctx, targeted.info.id, from),
+            input: {
+              kind: "mouse",
+              action: input.action,
+              x: start.point.x,
+              y: start.point.y,
+              ...(end !== undefined ? { toX: end.x, toY: end.y } : {}),
+              ...(delta !== undefined ? { deltaX: delta.x, deltaY: delta.y } : {}),
+            },
+          });
           return {
             content: `${input.action} at ${start.point.x},${start.point.y} in ${net(
               targeted.info.app,
@@ -861,19 +879,11 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           if ("error" in targeted) return targeted.error;
           const armed = await armedFor(ctx, targeted);
           if ("error" in armed) return armed.error;
-          try {
-            await backend.call(
-              "focus",
-              {
-                token: armed.token,
-                window: targeted.info.id,
-                ...expectOf(ctx, targeted.info.id),
-              },
-              ctx.signal,
-            );
-          } finally {
-            done(armed);
-          }
+          await act(ctx, armed, "focus", {
+            token: armed.token,
+            window: targeted.info.id,
+            ...expectOf(ctx, targeted.info.id),
+          });
           return {
             content: `focused ${net(targeted.info.app)} (window ${targeted.info.id})`,
           };
@@ -911,15 +921,11 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           }
           const armed = await armFor(ctx, action, decision, decided, undefined);
           if ("error" in armed) return armed.error;
-          try {
-            await backend.call(
-              "launch",
-              { token: armed.token, app: input.app, args: input.args ?? [] },
-              ctx.signal,
-            );
-          } finally {
-            done(armed);
-          }
+          await act(ctx, armed, "launch", {
+            token: armed.token,
+            app: input.app,
+            args: input.args ?? [],
+          });
           return { content: `launched ${net(input.app)}` };
         }),
     };
@@ -940,15 +946,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           if ("error" in targeted) return targeted.error;
           const armed = await armedFor(ctx, targeted);
           if ("error" in armed) return armed.error;
-          try {
-            await backend.call(
-              "close",
-              { token: armed.token, window: targeted.info.id },
-              ctx.signal,
-            );
-          } finally {
-            done(armed);
-          }
+          await act(ctx, armed, "close", { token: armed.token, window: targeted.info.id });
           return { content: `closed ${net(targeted.info.app)} (window ${targeted.info.id})` };
         }),
     };
@@ -989,25 +987,20 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           }
           const armed = await armFor(ctx, action, decision, decided, undefined);
           if ("error" in armed) return armed.error;
-          try {
-            if (input.action === "read") {
-              const parsed = DesktopClipboardResult.safeParse(
-                await backend.call("clipboard_read", { token: armed.token }, ctx.signal),
-              );
-              if (!parsed.success) throw new Error("the desktop helper sent a malformed reply");
-              return {
-                content: `${untrustedDesktopFrame("the clipboard")}\n${cap(net(parsed.data.text))}`,
-              };
-            }
-            await backend.call(
-              "clipboard_write",
-              { token: armed.token, text: input.text ?? "" },
-              ctx.signal,
+          if (input.action === "read") {
+            const parsed = DesktopClipboardResult.safeParse(
+              await act(ctx, armed, "clipboard_read", { token: armed.token }),
             );
-            return { content: `copied ${(input.text ?? "").length} characters to the clipboard` };
-          } finally {
-            done(armed);
+            if (!parsed.success) throw new Error("the desktop helper sent a malformed reply");
+            return {
+              content: `${untrustedDesktopFrame("the clipboard")}\n${cap(net(parsed.data.text))}`,
+            };
           }
+          await act(ctx, armed, "clipboard_write", {
+            token: armed.token,
+            text: input.text ?? "",
+          });
+          return { content: `copied ${(input.text ?? "").length} characters to the clipboard` };
         }),
     };
   }

@@ -1,0 +1,259 @@
+import Foundation
+import XCTest
+
+@testable import tentacle_desktop
+
+/// The keycode table, the input decode and the status view model (d3b S4/S5).
+/// PURE: a wrong table here posts the wrong key on a person's Mac, so the table
+/// is pinned by name, and O12's F-keys are in it like every other key.
+final class InputTests: XCTestCase {
+    // MARK: - the keycode table
+
+    // Mutation: shift a code by one row (`f1` → 120) → every F-key presses its
+    // neighbour → red.
+    func testEveryFunctionKeyHasItsOwnCode() {
+        let expected: [String: CGKeyCode] = [
+            "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97,
+            "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111,
+            "f13": 105, "f14": 107, "f15": 113, "f16": 106, "f17": 64, "f18": 79,
+            "f19": 80, "f20": 90,
+        ]
+        for (name, code) in expected {
+            XCTAssertEqual(keyCode(name)?.code, code, name)
+        }
+        // O12 (d3b): F-keys reach the helper as ordinary chords (TS already
+        // refuses to lease them, but F11 must not be refused here).
+        XCTAssertEqual(chordKeys("f11")?.keyCode, 103)
+        XCTAssertEqual(chordKeys("shift+f1")?.keyCode, 122)
+        XCTAssertTrue(chordKeys("shift+f1")?.flags.contains(.maskShift) ?? false)
+    }
+
+    // Mutation: drop a named key from the table → its chord is `bad_request` (an
+    // unreachable key) → red.
+    func testTheNamedKeysAreAllThere() {
+        let expected: [String: CGKeyCode] = [
+            "enter": 36, "tab": 48, "esc": 53, "space": 49, "backspace": 51,
+            "forwarddelete": 117, "up": 126, "down": 125, "left": 123, "right": 124,
+            "home": 115, "end": 119, "pageup": 116, "pagedown": 121,
+        ]
+        for (name, code) in expected {
+            XCTAssertEqual(keyCode(name)?.code, code, name)
+        }
+        // Every canonical name in this table round-trips as a chord.
+        for name in expected.keys {
+            XCTAssertNotNil(chordKeys(name), name)
+        }
+    }
+
+    // Mutation: forget that `!` is Shift+1 → a typed `!` posts `1` → red.
+    func testShiftedPunctuationCarriesShift() {
+        XCTAssertEqual(chordKeys("1"), ChordKeys(keyCode: 18, flags: []))
+        XCTAssertEqual(chordKeys("!"), ChordKeys(keyCode: 18, flags: [.maskShift]))
+        XCTAssertEqual(chordKeys("="), ChordKeys(keyCode: 24, flags: []))
+        XCTAssertEqual(chordKeys("?"), ChordKeys(keyCode: 44, flags: [.maskShift]))
+        XCTAssertEqual(chordKeys("_"), ChordKeys(keyCode: 27, flags: [.maskShift]))
+        // `+` is not a key name on the wire: TS refuses it before any helper call
+        // (`parseChord` cannot spell it), so the table must not invent one either.
+        XCTAssertNil(chordKeys("+"))
+        XCTAssertNil(chordKeys("cmd++"))
+    }
+
+    // Mutation: lower-case/upper-case assumption flipped → `a` posts `A`.
+    func testPlainLettersAndTheAllowlistedChords() {
+        XCTAssertEqual(chordKeys("a"), ChordKeys(keyCode: 0, flags: []))
+        XCTAssertEqual(chordKeys("z"), ChordKeys(keyCode: 6, flags: []))
+        XCTAssertEqual(
+            chordKeys("cmd+shift+z"),
+            ChordKeys(keyCode: 6, flags: [.maskCommand, .maskShift])
+        )
+        XCTAssertEqual(
+            chordKeys("cmd+s"),
+            ChordKeys(keyCode: 1, flags: [.maskCommand])
+        )
+        XCTAssertEqual(
+            chordKeys("ctrl+alt+esc"),
+            ChordKeys(keyCode: 53, flags: [.maskControl, .maskAlternate])
+        )
+        XCTAssertEqual(
+            chordKeys("alt+right"),
+            ChordKeys(keyCode: 124, flags: [.maskAlternate])
+        )
+    }
+
+    // Mutation: guess an unknown name into some key → red (a guess types
+    // something the person never approved).
+    func testUnknownNamesAndModifiersAreRefused() {
+        XCTAssertNil(chordKeys(""))
+        XCTAssertNil(chordKeys("cmd+"))
+        XCTAssertNil(chordKeys("hyper+a"))
+        XCTAssertNil(chordKeys("cmd+menu"))
+        XCTAssertNil(chordKeys("notakey"))
+    }
+
+    // MARK: - the input decode
+
+    func testDecodesTheThreeInputShapes() {
+        XCTAssertEqual(inputPayload(["kind": "type", "text": "hello"]), .type("hello"))
+        XCTAssertEqual(
+            inputPayload(["kind": "keys", "chords": ["cmd+s", "down"]]),
+            .keys(["cmd+s", "down"])
+        )
+        XCTAssertEqual(
+            inputPayload([
+                "kind": "mouse",
+                "action": "drag",
+                "x": 10.0,
+                "y": 20.0,
+                "toX": 30.0,
+                "toY": 40.0,
+            ]),
+            .mouse(MouseAction(action: "drag", x: 10, y: 20, toX: 30, toY: 40))
+        )
+        XCTAssertEqual(
+            inputPayload(["kind": "mouse", "action": "scroll", "x": 1.0, "y": 2.0, "deltaY": -3.0]),
+            .mouse(MouseAction(action: "scroll", x: 1, y: 2, deltaY: -3))
+        )
+    }
+
+    // Mutation: default a malformed body to something postable → an empty
+    // `desktop_type` would post a stray key → red.
+    func testMalformedInputBodiesAreRefused() {
+        XCTAssertNil(inputPayload(nil))
+        XCTAssertNil(inputPayload(["kind": "type"]))
+        XCTAssertNil(inputPayload(["kind": "type", "text": ""]))
+        XCTAssertNil(inputPayload(["kind": "keys", "chords": []]))
+        XCTAssertNil(inputPayload(["kind": "mouse", "action": "click"]))
+        XCTAssertNil(inputPayload(["kind": "nope"]))
+    }
+
+    func testOnlyTextualPayloadsNeedTheSecureInputChecks() {
+        XCTAssertTrue(InputPayload.type("x").isTextual)
+        XCTAssertTrue(InputPayload.keys(["cmd+a"]).isTextual)
+        XCTAssertFalse(InputPayload.mouse(MouseAction(action: "move", x: 0, y: 0)).isTextual)
+    }
+
+    func testBoundsDecode() {
+        XCTAssertEqual(
+            rectFromBounds(["x": 1.0, "y": 2.0, "w": 3.0, "h": 4.0]),
+            CGRect(x: 1, y: 2, width: 3, height: 4)
+        )
+        XCTAssertNil(rectFromBounds(nil))
+        XCTAssertNil(rectFromBounds(["x": 1.0]))
+    }
+
+    // MARK: - the status view model (S5)
+
+    private func token(
+        _ name: String = "a",
+        app: String = "TextEdit",
+        title: String = "Untitled",
+        window: String? = "42",
+        kind: String = "lease",
+        expiresIn: TimeInterval
+    ) -> ArmedToken {
+        ArmedToken(
+            token: name,
+            window: window,
+            app: app,
+            title: title,
+            session: "tentacle-desktop · 1a2b3c4d",
+            kind: kind,
+            expiresAt: expiresIn
+        )
+    }
+
+    func testTimeLeftIsAClock() {
+        XCTAssertEqual(timeLeftText(until: 60, now: 0), "1:00")
+        XCTAssertEqual(timeLeftText(until: 65, now: 0), "1:05")
+        XCTAssertEqual(timeLeftText(until: 600, now: 0), "10:00")
+        XCTAssertEqual(timeLeftText(until: 3600, now: 0), "1:00:00")
+        // A deadline in the past reads 0:00, never a negative timer.
+        XCTAssertEqual(timeLeftText(until: 0, now: 10), "0:00")
+        // Rounded up: a lease is never shown as expired a tick early.
+        XCTAssertEqual(timeLeftText(until: 10.2, now: 10), "0:01")
+    }
+
+    // Mutation: show the colour only (or an empty title) → the owner (colour-blind)
+    // cannot tell whether anything is controlling the Mac → red.
+    func testIdleTitleSaysTentacle() {
+        let view = statusView([], now: 0)
+        XCTAssertFalse(view.isActive)
+        XCTAssertEqual(view.title, "tentacle")
+        XCTAssertNil(view.token)
+        XCTAssertFalse(view.canExtend)
+        let menu = statusMenu(view)
+        XCTAssertTrue(menu.contains(.stop), "Stop is always reachable")
+        XCTAssertFalse(menu.contains(.extend))
+    }
+
+    func testActiveTitleNamesTheAppAndTheClock() {
+        let view = statusView([token(expiresIn: 298)], now: 0)
+        XCTAssertTrue(view.isActive)
+        XCTAssertEqual(view.title, "▶ tentacle · TextEdit · 4:58")
+        XCTAssertEqual(view.timeLeft, "4:58")
+        XCTAssertEqual(view.sessionLabel, "tentacle-desktop · 1a2b3c4d")
+        XCTAssertEqual(view.windowTitle, "Untitled")
+        XCTAssertEqual(view.token, "a")
+    }
+
+    // Mutation: offer +10 min for a one-shot token → a single click would lengthen
+    // an op that is already over → red.
+    func testExtendOnlyForALeaseToken() {
+        let once = statusView([token(window: nil, kind: "once", expiresIn: 60)], now: 0)
+        XCTAssertFalse(once.canExtend)
+        XCTAssertTrue(statusMenu(once).contains(.stop))
+        XCTAssertFalse(statusMenu(once).contains(.extend))
+        // A token with no window is not scoped to one, so the menu says nothing.
+        XCTAssertEqual(once.windowTitle, "")
+
+        let lease = statusView([token(expiresIn: 600)], now: 0)
+        XCTAssertTrue(lease.canExtend)
+        XCTAssertTrue(statusMenu(lease).contains(.extend))
+    }
+
+    func testTheSoonestExpiryIsTheOneShown() {
+        let view = statusView(
+            [
+                token("a", app: "Notes", expiresIn: 500),
+                token("b", app: "TextEdit", expiresIn: 100),
+            ],
+            now: 0
+        )
+        XCTAssertEqual(view.token, "b")
+        XCTAssertEqual(view.title, "▶ tentacle · TextEdit · 1:40")
+    }
+
+    func testTheMenuRowsReadTopDown() {
+        let view = statusView([token(expiresIn: 600)], now: 0)
+        XCTAssertEqual(
+            statusMenu(view),
+            [
+                .info("session tentacle-desktop · 1a2b3c4d"),
+                .window("Untitled"),
+                .timeLeft("10:00 left"),
+                .separator,
+                .stop,
+                .extend,
+            ]
+        )
+        // A one-shot with no window title still names its session and time.
+        let once = statusView([token(window: nil, kind: "once", expiresIn: 30)], now: 0)
+        XCTAssertEqual(
+            statusMenu(once),
+            [
+                .info("session tentacle-desktop · 1a2b3c4d"),
+                .timeLeft("0:30 left"),
+                .separator,
+                .stop,
+            ]
+        )
+    }
+
+    // Mutation: keep showing an expired token → the indicator claims control after
+    // the lease died → red.
+    func testAnExpiredTokenLeavesTheItemIdle() {
+        let view = statusView([token(expiresIn: 100)], now: 200)
+        XCTAssertFalse(view.isActive)
+        XCTAssertEqual(view.title, "tentacle")
+    }
+}

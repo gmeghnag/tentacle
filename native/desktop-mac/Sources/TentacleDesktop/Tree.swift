@@ -60,7 +60,14 @@ func treeResult(window: String, maxNodes: Int, unisolated: Bool) async throws ->
 
     let application = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(application, AX_MESSAGING_TIMEOUT_SECONDS)
-    guard let windowElement = findWindowElement(application, id: wanted, fallback: target) else {
+    guard
+        let windowElement = findWindowElement(
+            application,
+            id: wanted,
+            fallbackTitle: target.title ?? "",
+            fallbackFrame: target.frame
+        )
+    else {
         throw HelperError(code: FailureCode.noSuchWindow, message: "window \(window) has no AX window")
     }
 
@@ -76,11 +83,12 @@ func treeResult(window: String, maxNodes: Int, unisolated: Bool) async throws ->
 }
 
 /// The AX window of this app whose `CGWindowID` is `id`, or (no SPI) the one
-/// whose frame and title match the SCK fact we already hold.
+/// whose frame and title match the CGWindow fact we already hold.
 func findWindowElement(
     _ application: AXUIElement,
     id: CGWindowID,
-    fallback: SCWindow
+    fallbackTitle: String,
+    fallbackFrame: CGRect
 ) -> AXUIElement? {
     var value: CFTypeRef?
     guard
@@ -96,12 +104,10 @@ func findWindowElement(
         }
         return nil
     }
-    let wantedFrame = fallback.frame
-    let wantedTitle = fallback.title ?? ""
     return windows.first { window in
         let frame = frameOf(window)
         let title = stringAttribute(window, kAXTitleAttribute) ?? ""
-        return title == wantedTitle && closeEnough(frame, wantedFrame)
+        return title == fallbackTitle && closeEnough(frame, fallbackFrame)
     }
 }
 

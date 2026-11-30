@@ -104,7 +104,13 @@ describe("offerVerdict", () => {
   // Mutation: offer on any probe answer → a locked machine or a missing
   // permission would capture nothing and report "helper error" forever → red.
   test("only an ok probe at this protocol is offered", () => {
-    expect(offerVerdict({ kind: "probe", probe: probe() })).toEqual({ offered: true });
+    // A helper that does not report `controls` (a D2 build, or v2 before S4) is
+    // offered READ-ONLY: the reason `desktop status` prints comes with it (O4).
+    expect(offerVerdict({ kind: "probe", probe: probe() })).toEqual({
+      offered: true,
+      actions: false,
+      actionsReason: "kill switch unavailable (hotkey, event tap)",
+    });
     expect(offerVerdict({ kind: "probe", probe: probe({ state: "locked" }) })).toEqual({
       offered: false,
       reason: "screen locked",
@@ -177,7 +183,7 @@ describe("probe grants (D2 decision 3)", () => {
       grants: { screenRecording: true, accessibility: true },
     });
     expect(probe.grants).toEqual({ screenRecording: true, accessibility: true });
-    expect(offerVerdict({ kind: "probe", probe })).toEqual({ offered: true });
+    expect(offerVerdict({ kind: "probe", probe })).toMatchObject({ offered: true });
 
     const older = parseProbe({
       protocol: DESKTOP_HELPER_PROTOCOL,
@@ -286,6 +292,42 @@ describe("controls (D3, O4)", () => {
     expect(controlsReady(probe({ state: "ok", controls: { hotkey: true, inputTap: true } }))).toBe(
       true,
     );
+  });
+});
+
+describe("the offer says whether it can ACT (O4, d3b)", () => {
+  const offered = (controls?: Record<string, boolean>) =>
+    offerVerdict({
+      kind: "probe",
+      probe: DesktopProbeResult.parse({
+        protocol: DESKTOP_HELPER_PROTOCOL,
+        os: "darwin",
+        state: "ok",
+        ...(controls === undefined ? {} : { controls }),
+      }),
+    });
+
+  // Mutation: report `actions: true` whenever the helper is offered → the seven
+  // acting tools are registered on a helper with no kill switch → red.
+  test("actions only with BOTH controls, and off names which one is missing", () => {
+    expect(offered({ hotkey: true, inputTap: true })).toEqual({ offered: true, actions: true });
+    // Absent `controls` (a D2 helper, or a v2 one from before S4) is the same as
+    // both false: the read-only three, never silence about why.
+    expect(offered()).toEqual({
+      offered: true,
+      actions: false,
+      actionsReason: "kill switch unavailable (hotkey, event tap)",
+    });
+    expect(offered({ hotkey: true, inputTap: false })).toEqual({
+      offered: true,
+      actions: false,
+      actionsReason: "kill switch unavailable (event tap)",
+    });
+    expect(offered({ hotkey: false, inputTap: true })).toEqual({
+      offered: true,
+      actions: false,
+      actionsReason: "kill switch unavailable (hotkey)",
+    });
   });
 });
 

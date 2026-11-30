@@ -1,0 +1,234 @@
+import AppKit
+import ApplicationServices
+import CoreGraphics
+import Foundation
+
+/// The acting ops' OS side (d3b S4): focus, close, launch, clipboard — and the
+/// two facts every op re-checks first (the window's frame, the focused field).
+///
+/// Each function is one op's body. The token, the `moved` rule, the hit test and
+/// the latch belong to the caller (`main.swift`), which is where the ORDER of
+/// the checks is decided and can be read in one place.
+
+// MARK: - window facts
+
+/// One window as the acting ops need it: its owner, frame and title, all read
+/// from `CGWindowListCopyWindowInfo` (no ScreenCaptureKit round trip, so an
+/// action does not wait on a capture).
+struct WindowFact {
+    var id: String
+    var pid: pid_t
+    var app: String
+    var title: String
+    var frame: CGRect
+}
+
+/// The on-screen windows, front to back, layer 0 (ordinary app windows) only and
+/// never the helper's own.
+func windowFacts() -> [WindowFact] {
+    let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+    guard let raw = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]
+    else { return [] }
+    let own = getpid()
+    return raw.compactMap { row -> WindowFact? in
+        guard
+            let number = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+            let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+            pid != own,
+            let bounds = row[kCGWindowBounds as String] as? [String: Any],
+            let layer = (row[kCGWindowLayer as String] as? NSNumber)?.intValue,
+            layer == 0,
+            let frame = rectFromBounds(bounds)
+        else { return nil }
+        return WindowFact(
+            id: String(number),
+            pid: pid_t(pid),
+            app: row[kCGWindowOwnerName as String] as? String ?? "",
+            title: row[kCGWindowName as String] as? String ?? "",
+            frame: frame
+        )
+    }
+}
+
+func windowFact(_ id: String) -> WindowFact? {
+    windowFacts().first { $0.id == id }
+}
+
+/// Just what the hit test needs, in the same front-to-back order.
+func windowFrames() -> [WindowFrame] {
+    windowFacts().map { WindowFrame(id: $0.id, frame: $0.frame, layer: 0) }
+}
+
+/// Is the app's focused field a password field? (The second refusal; Secure
+/// Event Input is checked on its own.)
+func focusedFieldIsPassword(_ pid: pid_t) -> Bool {
+    let application = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(application, AX_MESSAGING_TIMEOUT_SECONDS)
+    var value: CFTypeRef?
+    guard
+        AXUIElementCopyAttributeValue(
+            application,
+            kAXFocusedUIElementAttribute as CFString,
+            &value
+        ) == .success,
+        let element = asAXElement(value)
+    else { return false }
+    let role = stringAttribute(element, kAXRoleAttribute) ?? ""
+    let subrole = stringAttribute(element, kAXSubroleAttribute) ?? ""
+    return role == "AXSecureTextField" || subrole == "AXSecureTextField"
+}
+
+// MARK: - focus
+
+/// Bring the window to the front and give it the keyboard, the way clicking its
+/// title bar does: `AXRaise` on the window, then activate its app.
+func focusResult(window: String, expect: CGRect?) throws -> [String: Any] {
+    guard let fact = windowFact(window) else {
+        throw HelperError(code: FailureCode.noSuchWindow, message: "window \(window) is gone")
+    }
+    if frameMoved(expect: expect, actual: fact.frame) {
+        throw HelperError(
+            code: FailureCode.moved,
+            message: "the window moved or resized since its screenshot"
+        )
+    }
+    let application = AXUIElementCreateApplication(fact.pid)
+    AXUIElementSetMessagingTimeout(application, AX_MESSAGING_TIMEOUT_SECONDS)
+    guard let number = CGWindowID(fact.id) else {
+        throw HelperError(code: FailureCode.noSuchWindow, message: "not a window id: \(window)")
+    }
+    guard
+        let element = findWindowElement(
+            application,
+            id: number,
+            fallbackTitle: fact.title,
+            fallbackFrame: fact.frame
+        )
+    else {
+        throw HelperError(code: FailureCode.noSuchWindow, message: "window \(window) has no AX window")
+    }
+    AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+    AXUIElementSetAttributeValue(
+        element,
+        kAXMainAttribute as CFString,
+        kCFBooleanTrue
+    )
+    NSRunningApplication(processIdentifier: fact.pid)?.activate()
+    return ["window": fact.id, "app": fact.app]
+}
+
+// MARK: - close
+
+/// Press the window's own close button (so the app may ask to save) — never a
+/// ⌘W chord, which would close whatever happens to be frontmost.
+func closeResult(window: String) throws -> [String: Any] {
+    guard let fact = windowFact(window) else {
+        throw HelperError(code: FailureCode.noSuchWindow, message: "window \(window) is gone")
+    }
+    let application = AXUIElementCreateApplication(fact.pid)
+    AXUIElementSetMessagingTimeout(application, AX_MESSAGING_TIMEOUT_SECONDS)
+    guard let number = CGWindowID(fact.id) else {
+        throw HelperError(code: FailureCode.noSuchWindow, message: "not a window id: \(window)")
+    }
+    guard
+        let element = findWindowElement(
+            application,
+            id: number,
+            fallbackTitle: fact.title,
+            fallbackFrame: fact.frame
+        )
+    else {
+        throw HelperError(code: FailureCode.noSuchWindow, message: "window \(window) has no AX window")
+    }
+    var button: CFTypeRef?
+    guard
+        AXUIElementCopyAttributeValue(element, kAXCloseButtonAttribute as CFString, &button)
+            == .success,
+        let closeButton = asAXElement(button)
+    else {
+        throw HelperError(
+            code: FailureCode.badRequest,
+            message: "window \(window) has no close button"
+        )
+    }
+    AXUIElementPerformAction(closeButton, kAXPressAction as CFString)
+    return ["window": fact.id, "app": fact.app]
+}
+
+// MARK: - launch
+
+/// An app by bundle id or name, as a URL. Only `/Applications`,
+/// `/System/Applications` and `~/Applications`, never a path the model typed.
+func applicationURL(_ app: String) -> URL? {
+    let workspace = NSWorkspace.shared
+    if app.contains("."), !app.contains("/"),
+       let byId = workspace.urlForApplication(withBundleIdentifier: app)
+    {
+        return byId
+    }
+    let name = app.hasSuffix(".app") ? app : "\(app).app"
+    let directories: [URL] = [
+        URL(fileURLWithPath: "/Applications"),
+        URL(fileURLWithPath: "/System/Applications"),
+        URL(fileURLWithPath: "/System/Applications/Utilities"),
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications"),
+    ]
+    for directory in directories {
+        let candidate = directory.appendingPathComponent(name)
+        if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+    }
+    // A nested app (`/Applications/Utilities/Terminal.app`) a person would call
+    // by name: one level down, by hand, keeps the search bounded.
+    for directory in directories {
+        let entries = (try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: nil
+        )) ?? []
+        for entry in entries {
+            let candidate = entry.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+        }
+    }
+    return nil
+}
+
+/// Launch an app, argv as an ARRAY (never a shell string), and report its pid.
+func launchResult(app: String, args: [String]) async throws -> [String: Any] {
+    guard let url = applicationURL(app) else {
+        throw HelperError(code: FailureCode.badRequest, message: "no app named \(app)")
+    }
+    let configuration = NSWorkspace.OpenConfiguration()
+    configuration.arguments = args
+    do {
+        let running = try await NSWorkspace.shared.openApplication(
+            at: url,
+            configuration: configuration
+        )
+        return ["app": app, "pid": Int(running.processIdentifier)]
+    } catch {
+        throw HelperError(code: FailureCode.internalError, message: "launch failed: \(error)")
+    }
+}
+
+// MARK: - clipboard
+
+/// The pasteboard's text. Untrusted by definition (any app put it there): the TS
+/// side frames it as such.
+func clipboardReadResult() async -> [String: Any] {
+    let text = await MainActor.run {
+        NSPasteboard.general.string(forType: .string) ?? ""
+    }
+    return ["text": text]
+}
+
+func clipboardWriteResult(text: String) async throws -> [String: Any] {
+    let written = await MainActor.run { () -> Bool in
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        return pasteboard.setString(text, forType: .string)
+    }
+    guard written else {
+        throw HelperError(code: FailureCode.internalError, message: "the pasteboard refused it")
+    }
+    return ["text": text]
+}

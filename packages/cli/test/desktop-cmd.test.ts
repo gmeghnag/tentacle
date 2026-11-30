@@ -11,10 +11,12 @@ const HELPER = "/opt/bin/tentacle-desktop";
 const probe = (over: Record<string, unknown> = {}): ProbeReport => ({
   kind: "probe",
   probe: {
-    protocol: 1,
+    protocol: 2,
     os: "darwin",
     state: "ok",
     grants: { screenRecording: true, accessibility: true },
+    // d3b (O4): a live kill switch by default, so the acting line reads ready.
+    controls: { hotkey: true, inputTap: true },
     ...over,
   } as never,
 });
@@ -86,6 +88,31 @@ describe("status", () => {
     expect(text).toContain("Screen Recording: granted");
     expect(text).toContain("Accessibility: granted");
     expect(text).toContain("desktop control: ready");
+    expect(text).toContain("desktop actions: ready");
+  });
+
+  // d3b (O4): the acting seven are a SECOND question. A helper nothing can stop
+  // is still offered, read-only — and this line is the only place that says why.
+  // Mutation: print `actions: ready` whenever the helper is offered → the person
+  // turns on `desktop_type` and every call fails → red.
+  test("the actions line names each missing control, and the control is still ready", async () => {
+    const both = deps({}, probe({ controls: { hotkey: false, inputTap: false } }));
+    expect(await desktopCommand(["status"], both.deps)).toBe(0);
+    expect(both.out.join("")).toContain(
+      "desktop actions: off — kill switch unavailable (hotkey, event tap)",
+    );
+    expect(both.out.join("")).toContain("desktop control: ready");
+
+    const tap = deps({}, probe({ controls: { hotkey: true, inputTap: false } }));
+    expect(await desktopCommand(["status"], tap.deps)).toBe(0);
+    expect(tap.out.join("")).toContain(
+      "desktop actions: off — kill switch unavailable (event tap)",
+    );
+
+    // A helper from before S4 reports no `controls` at all: same read-only three.
+    const older = deps({}, probe({ controls: undefined }));
+    expect(await desktopCommand(["status"], older.deps)).toBe(0);
+    expect(older.out.join("")).toContain("desktop actions: off — kill switch unavailable");
   });
 
   // Mutation: treat one grant as enough (decision 3) → the group is offered and
@@ -136,10 +163,10 @@ describe("status", () => {
   // Mutation: print only one protocol number → the person cannot tell which side
   // is old → red.
   test("a protocol mismatch names both numbers and says reinstall", async () => {
-    const { deps: d, out } = deps({}, probe({ protocol: 2 }));
+    const { deps: d, out } = deps({}, probe({ protocol: 3 }));
     expect(await desktopCommand(["status"], d)).toBe(1);
     const text = out.join("");
-    expect(text).toContain("helper protocol 2, tentacle speaks 1");
+    expect(text).toContain("helper protocol 3, tentacle speaks 2");
     expect(text).toContain("reinstall it with: curl -fsSL tentacle.so/install | sh");
     expect(text).not.toContain("desktop control: ready");
   });
@@ -172,7 +199,7 @@ describe("status", () => {
       {},
       {
         kind: "probe",
-        probe: { protocol: 1, os: "darwin", state: "ok" } as never,
+        probe: { protocol: 2, os: "darwin", state: "ok" } as never,
       },
     );
     expect(await desktopCommand(["status"], d)).toBe(0);

@@ -239,7 +239,64 @@ D3's table (`desktop-control-d3.md:291-310`) holds; d3b adds:
 
 ## Execution
 
-*— <executor model-id>, <date>* — «Continuation (d3b)»: as-built per slice, drift, gate.
+*— deepseek (S3–S5 bulk, stopped by the watchdog at 254 tool calls) + claude-opus-5-5 (verification, missing O14 test, mutations, S6), 2026-11-30*
+
+**Load-bearing check (re-run).** The ask → `gate` → `armFor` chain and the
+single-broker pin hold: `desktop-tools-wiring.test.ts` (separate daemon-side
+spy) passes; a `desktop_type` declined → no `arm`/`input` in the fake's op log.
+Repro of the missing capability is the Context's (236a1a19).
+
+**As-built, per slice.**
+- **S3 — DONE.** `desktop-keys.ts` O12 (`f1…f20` never lease-covered);
+  `desktop-wire.ts:29` protocol 2, `:39` `DESKTOP_ACTION_TIMEOUT_MS`, offer
+  `actions`/`actionsReason` (`:539,572`), `controls-lost`; `desktop.ts` `act` +
+  `endsLease` (O14, `:398-430`); `desktop-link.ts` events → listeners (never
+  kill), `onExit`, read-only-only retry (`:524-529`), `disarm{token}` on
+  abort/timeout of an actor op (`:458-465`), `desktopToolsetOf` builds ONE
+  `DesktopLeases` and subscribes `onEvent`/`onExit` (`:63-84`); worker/serve
+  pass `actions`; `wiring.ts:1665` `onTurnFinished` only with a toolset;
+  `desktop-cmd.ts:127` the actions line; fake helper v2 (token set, `busy`,
+  re-arm = update, op log, modes). New `desktop-actions-e2e.test.ts`.
+- **S4 — DONE (unit level).** `Control.swift` (lock-guarded `ActionLatch`, O13
+  refusal, `busy`, same-session update, monotonic backstop → `stopped{expired}`,
+  tap-disabled → `clearAll` + `stopped{controls-lost}`, hotkey, human-vs-marked),
+  `Input.swift` (keycodes incl. F-keys, marked events), `Actions.swift`
+  (`moved`/`covered`/secure-input checks), reader `Thread` +
+  `NSApplication.run()` `.accessory` (`main.swift:72-79`).
+- **S5 — DONE (text look).** `StatusModel.swift` pure view-model (tests: idle,
+  active title with glyph + app + clock, +10 min only for lease tokens, Stop
+  always), `StatusItem.swift` renders; menu actions go through
+  `menuActed(currentEvent:)` (marked → close + `stopped{menu}`). Mockup look not
+  swapped (no pick yet) → follow-up S.
+- **S6 — DONE.** Fragment `changelog.d/desktop-control-d3b.added.md`; D3 doc
+  Status points here. `TODO.md` untouched (orchestrator's).
+
+**Drift.** One gap closed by Opus: the plan's O14 test "timeout/abort likewise"
+was missing — added (`desktop-actions.test.ts`, loop over
+`DESKTOP_TIMEOUT_MESSAGE`/`DESKTOP_ABORTED_MESSAGE`), red when `endsLease`
+drops them (2 fail), green after. No other deviation found; no RPC/schema
+change, no `protocol.d/` note (D3 O9).
+
+**Mutations (each reverted, suite green after).**
+| Mutation | Result |
+|---|---|
+| link retries actor ops (`!isReadOnlyDesktopOp` → `false`) | red: `an input is NEVER retried after a crash` |
+| O14 close removed in `act` | red: `a lease action the helper no longer holds ends the lease` |
+| O14 timeout/abort dropped from `endsLease` | red: both new timeout/abort tests |
+| `link.onEvent` not subscribed | red: `+10 minutes re-arms the SAME token` (the stop e2e stays green: the fake also drops the token, so O14 ends the lease anyway — defence in depth, noted) |
+| fake's token check dropped | red: `stop ends the lease`, `refuses an action with no token` |
+| Swift O13 removed from `ActionLatch.arm` | red: `testArmIsRefusedWithoutLiveControls` |
+
+**Verification run by the executor.** 8 desktop TS test files: all pass
+(123 incl. the 2 new); `swift test` in `native/desktop-mac`: 44 pass; `biome
+check` on the 19 changed TS files: clean. Full gate (typecheck/lint/test) left
+to the orchestrator's script.
+
+**Unverified (device, merge gate):** the D3 S0 facts (hotkey, active tap with
+Accessibility only, marker read-back, `NSStatusItem` from the disclaimed CLI)
+and `desktop-helper-contract.test.ts` with `TENTACLE_DESKTOP_HELPER` + the
+owner checklist — the agent process holds no TCC grants; the owner runs them
+on the built helper before merge.
 
 ## Review
 

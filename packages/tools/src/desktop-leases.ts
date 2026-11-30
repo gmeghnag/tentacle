@@ -70,6 +70,8 @@ const INDICATOR: PersonOrigin = { kind: "indicator" };
 const STOP_REASONS: Readonly<Record<string, LeaseEndReason>> = {
   hotkey: "stop",
   menu: "stop",
+  // O13 (d3b): the OS disabled the event tap, so the helper cleared every token.
+  "controls-lost": "stop",
   "user-input": "user-input",
   "focus-lost": "focus-lost",
   "window-closed": "window-closed",

@@ -1656,6 +1656,17 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
       disabledTools,
       disabledSkills: builtinDefaultOff(config.skills, config.builtinSkillsEnabled ?? {}),
     },
+    // d3b (O1): a desktop lease is bound to the AGENT's turn id, minted once per
+    // turn in `Agent.runMessages` — so a turn that ends any way at all (error,
+    // abort, a missed event) ends its lease. Only a host that BUILT a desktop
+    // toolset passes one (a pod or one-shot host passes nothing).
+    ...(options.desktop !== undefined
+      ? {
+          onTurnFinished: (sessionId: string, turnId: string) => {
+            options.desktop?.toolset.turnFinished(sessionId, turnId);
+          },
+        }
+      : {}),
   };
   // The id this provider was built for, when THIS process knows it: a pod's
   // main model is a tunnel to the laptop's (AGENTS §7), so a tunnelled agent

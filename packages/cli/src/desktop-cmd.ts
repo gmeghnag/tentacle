@@ -119,7 +119,16 @@ export function statusReport(input: {
   }
 
   const verdict = offerVerdict({ kind: "probe", probe });
-  if (verdict.offered) return { ok: true, lines: [...lines, "desktop control: ready"] };
+  if (verdict.offered) {
+    // d3b (O4): the acting seven are a SECOND question — a helper nothing can
+    // stop is offered, read-only, and this line says which control is missing.
+    lines.push(
+      verdict.actions
+        ? "desktop actions: ready"
+        : `desktop actions: off — ${verdict.actionsReason ?? "kill switch unavailable"}`,
+    );
+    return { ok: true, lines: [...lines, "desktop control: ready"] };
+  }
 
   lines.push(`desktop control: NOT available — ${verdict.reason}`);
   // The one next step per reason: a mismatch is fixed by reinstalling, a grant by

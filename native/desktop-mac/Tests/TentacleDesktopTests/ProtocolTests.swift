@@ -52,14 +52,121 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(decodeRequest(#"{"id":"5","op":"probe"}"#), .unparseable)
     }
 
-    // Mutation: accept any `op` as known → an input op would be attempted (D3's
-    // job) instead of refused with bad_request → red.
+    // Mutation: accept any `op` as known → an unlisted op would be attempted
+    // instead of refused with bad_request → red.
     func testAnUnknownOpIsCarriedButNotKnown() {
         let decoded = decodeRequest(#"{"id":9,"op":"click","window":"1"}"#)
         guard case let .request(request) = decoded else { return XCTFail("expected a request") }
         XCTAssertEqual(request.op, "click")
         XCTAssertNil(request.known)
-        XCTAssertEqual(HelperOp.allCases.map(\.rawValue), ["probe", "windows", "shot", "tree"])
+        // The whole op surface, in wire order (d3b: the acting eight landed).
+        XCTAssertEqual(
+            HelperOp.allCases.map(\.rawValue),
+            [
+                "probe", "windows", "shot", "tree",
+                "arm", "disarm", "input", "focus", "launch", "close",
+                "clipboard_read", "clipboard_write",
+            ]
+        )
+    }
+
+    // Mutation: leave the number at 1 (or the probe without `controls`) → TS sees
+    // a v1 helper, offers the read-only three and the owner's tools vanish → red.
+    func testTheHelperSpeaksProtocolTwo() {
+        XCTAssertEqual(HELPER_PROTOCOL_VERSION, 2)
+        let outcome = ProbeOutcome(
+            state: .ok,
+            detail: nil,
+            screenRecording: true,
+            accessibility: true,
+            controls: ControlFacts(hotkey: true, inputTap: false)
+        )
+        let json = outcome.json
+        XCTAssertEqual(json["protocol"] as? Int, 2)
+        XCTAssertEqual(json["controls"] as? [String: Bool], ["hotkey": true, "inputTap": false])
+        // A probe with no controls at all is still a well-formed line (fail closed).
+        let bare = ProbeOutcome(state: .ok, detail: nil, screenRecording: true, accessibility: true)
+        XCTAssertEqual(bare.json["controls"] as? [String: Bool], ["hotkey": false, "inputTap": false])
+    }
+
+    // Mutation: drop `expect`, `input` or `expiresInMs` from the decode → an acting
+    // op loses its target check or its deadline → red.
+    func testDecodesTheActingOpsTheTSSideSends() {
+        let arm = decodeRequest(
+            #"{"id":10,"op":"arm","token":"t1","window":"42","app":"TextEdit","title":"Untitled","session":"proj · 1a2b3c4d","kind":"lease","expiresInMs":600000}"#
+        )
+        XCTAssertEqual(
+            arm,
+            .request(
+                HelperRequest(
+                    id: 10,
+                    op: "arm",
+                    window: "42",
+                    token: "t1",
+                    app: "TextEdit",
+                    title: "Untitled",
+                    session: "proj · 1a2b3c4d",
+                    kind: "lease",
+                    expiresInMs: 600000
+                )
+            )
+        )
+        // `arm` with no window is legal: a `launch`/clipboard token has none.
+        let launchArm = decodeRequest(
+            #"{"id":11,"op":"arm","token":"t2","kind":"once","expiresInMs":30000}"#
+        )
+        guard case let .request(launched) = launchArm else { return XCTFail("expected a request") }
+        XCTAssertNil(launched.window)
+        XCTAssertEqual(launched.known, .arm)
+
+        let input = decodeRequest(
+            #"{"id":12,"op":"input","token":"t1","window":"42","expect":{"x":0,"y":0,"w":800,"h":600},"input":{"kind":"keys","chords":["cmd+s"]}}"#
+        )
+        XCTAssertEqual(
+            input,
+            .request(
+                HelperRequest(
+                    id: 12,
+                    op: "input",
+                    window: "42",
+                    token: "t1",
+                    expect: CGRect(x: 0, y: 0, width: 800, height: 600),
+                    input: .keys(["cmd+s"])
+                )
+            )
+        )
+
+        let clipboard = decodeRequest(
+            #"{"id":13,"op":"clipboard_write","token":"t2","text":"hello"}"#
+        )
+        XCTAssertEqual(
+            clipboard,
+            .request(HelperRequest(id: 13, op: "clipboard_write", token: "t2", text: "hello"))
+        )
+        let close = decodeRequest(#"{"id":14,"op":"close","token":"t1","window":"42"}"#)
+        XCTAssertEqual(close, .request(HelperRequest(id: 14, op: "close", window: "42", token: "t1")))
+        let focus = decodeRequest(#"{"id":15,"op":"focus","token":"t1","window":"42"}"#)
+        XCTAssertEqual(focus, .request(HelperRequest(id: 15, op: "focus", window: "42", token: "t1")))
+        let launch = decodeRequest(
+            #"{"id":16,"op":"launch","token":"t2","app":"TextEdit","args":["-n"]}"#
+        )
+        XCTAssertEqual(
+            launch,
+            .request(HelperRequest(id: 16, op: "launch", token: "t2", app: "TextEdit", args: ["-n"]))
+        )
+    }
+
+    // Mutation: give the event an `id` → the TS side reads it as a malformed reply
+    // and kills the child (losing every lease the wrong way) → red.
+    func testEncodesEventsWithNoId() throws {
+        XCTAssertEqual(
+            try encodeEvent(DesktopEvent(event: "stopped", token: "t1", reason: "hotkey")),
+            #"{"event":"stopped","reason":"hotkey","token":"t1"}"#
+        )
+        XCTAssertEqual(
+            try encodeEvent(DesktopEvent(event: "extend", token: "t1", reason: nil)),
+            #"{"event":"extend","token":"t1"}"#
+        )
     }
 
     // MARK: - reply encoding

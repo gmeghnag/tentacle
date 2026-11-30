@@ -1,22 +1,5 @@
-/**
- * The desktop helper, faked for `packages/cli/test/desktop-link.test.ts`
- * (docs/feat/desktop-control-d1.md B/Tests) and the wire contract
- * (`desktop-helper-contract.test.ts`, D2): a real child process speaking the
- * real wire protocol, its behaviour picked by `FAKE_DESKTOP`. Run by `bun`;
- * never installed anywhere (D1 ships no native helper).
- *
- * Modes: ok (default), locked, no-grant-ax, mismatch, hang, garbage, oversize,
- * crash-after-1, crash-after-2, shot-error. Everything it prints is one JSON
- * line on stdout; the marker it prints on stderr is how the link test proves the
- * log file received it.
- *
- * It answers FACTS the way the real helper does, not the way the link finds
- * convenient: `shot`/`tree` echo the window that was ASKED for (an id it does
- * not have is `no_such_window`), and a tree carries a password node with no
- * `value` — otherwise the contract table would pass on a fibbing fake.
- */
-// A module, so a top-level `await` is legal (and nothing here is a script).
-export {};
+import { appendFileSync } from "node:fs";
+import { DESKTOP_HELPER_PROTOCOL } from "@tentacle/tools";
 
 const PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
@@ -35,6 +18,30 @@ const write = (value: unknown): void => {
 /** The probe's own grant report (D2 decision 3): both true unless a mode says otherwise. */
 const grants = mode === "no-grant-ax" ? { screenRecording: true, accessibility: false } : null;
 
+/** d3b (O4): the two controls a live kill switch needs; `no-controls` has neither. */
+const controls = (): { hotkey: boolean; inputTap: boolean } =>
+  mode === "no-controls" ? { hotkey: false, inputTap: false } : { hotkey: true, inputTap: true };
+
+/**
+ * The token set the real helper keeps (d3b): token → the session it belongs to.
+ * A token is armed only by TS, for one session at a time.
+ */
+const tokens = new Map<string, string>();
+
+/** A person's indicator act owed to the next request (see the arm case). */
+let pendingEvent = "";
+
+/** One line per request this fake ACCEPTED, so a test can prove one was never sent. */
+const opLog = (op: string, extra = ""): void => {
+  const path = process.env.FAKE_DESKTOP_LOG;
+  if (path === undefined || path === "") return;
+  try {
+    appendFileSync(path, `${op}${extra === "" ? "" : ` ${extra}`}\n`);
+  } catch {
+    // a log that cannot be written is not a protocol failure
+  }
+};
+
 /** A crash mode must not eat its own last line: flush before exiting. */
 const exitAfterFlush = (): void => {
   const out = process.stdout as unknown as { flush?: () => void };
@@ -47,9 +54,16 @@ process.stderr.write(`fake-desktop-helper: ${mode}\n`);
 let answered = 0;
 
 function handle(line: string): boolean {
-  let request: { id?: unknown; op?: unknown; window?: unknown };
+  let request: {
+    id?: unknown;
+    op?: unknown;
+    window?: unknown;
+    token?: unknown;
+    session?: unknown;
+    input?: unknown;
+  };
   try {
-    request = JSON.parse(line) as { id?: unknown; op?: unknown; window?: unknown };
+    request = JSON.parse(line) as typeof request;
   } catch {
     // An unparseable line has no id: answer id 0 and keep serving (the real
     // helper does the same — one bad frame must not kill the daemon's child).
@@ -70,21 +84,53 @@ function handle(line: string): boolean {
     return true;
   }
   if (mode === "mismatch") {
-    write({ id, ok: true, result: { protocol: 2, os: "darwin", state: "ok" } });
+    // A NEWER helper (d3b: one protocol past ours), so a mixed pair fails cleanly.
+    write({
+      id,
+      ok: true,
+      result: { protocol: DESKTOP_HELPER_PROTOCOL + 1, os: "darwin", state: "ok" },
+    });
     return true;
   }
   if (mode === "locked") {
-    write({ id, ok: true, result: { protocol: 1, os: "darwin", state: "locked" } });
+    write({
+      id,
+      ok: true,
+      result: { protocol: DESKTOP_HELPER_PROTOCOL, os: "darwin", state: "locked" },
+    });
     return true;
   }
   const ok = (result: unknown): void => write({ id, ok: true, result });
+  const refuse = (code: string, message: string): void =>
+    write({ id, ok: false, error: { code, message } });
+  const token = typeof request.token === "string" ? request.token : "";
+  const session = typeof request.session === "string" ? request.session : "";
+  /** The token set's rule for every ACTING op (d3b): no token, no action. */
+  const held = (): boolean => {
+    if (token !== "" && tokens.has(token)) return true;
+    refuse("not_armed", "kill switch unavailable");
+    return false;
+  };
   const asked = typeof request.window === "string" ? request.window : "";
   const askedApp = WINDOWS[asked];
+  // A stop or a +10 min is a PERSON's act on the indicator, which exists only
+  // once a token is armed: the first request after the arm delivers it (a real
+  // helper's event tap fires on its own thread, later than the arm's reply).
+  if (pendingEvent !== "" && request.op !== "arm") {
+    const heldToken = [...tokens.keys()][0] ?? token;
+    if (pendingEvent === "stop-after-arm") {
+      tokens.clear();
+      write({ event: "stopped", token: heldToken, reason: "hotkey" });
+    } else {
+      write({ event: "extend", token: heldToken });
+    }
+    pendingEvent = "";
+  }
   switch (request.op) {
     case "probe":
       if (grants !== null) {
         ok({
-          protocol: 1,
+          protocol: DESKTOP_HELPER_PROTOCOL,
           os: "darwin",
           state: "no_permission",
           detail: "Accessibility",
@@ -93,12 +139,42 @@ function handle(line: string): boolean {
         break;
       }
       ok({
-        protocol: 1,
+        protocol: DESKTOP_HELPER_PROTOCOL,
         os: "darwin",
         state: "ok",
         grants: { screenRecording: true, accessibility: true },
+        controls: controls(),
         extra: "dropped by the strip schema",
       });
+      break;
+    case "arm": {
+      // O13 (d3b): nothing is armed on a helper nothing can stop.
+      if (!controls().hotkey || !controls().inputTap) {
+        refuse("not_armed", "kill switch unavailable");
+        break;
+      }
+      const owner = tokens.get(token);
+      if (owner !== undefined && owner !== session) {
+        refuse("busy", "armed for another session");
+        break;
+      }
+      // ONE session at a time, whatever the token: a second session's arm is
+      // `busy` until the first is disarmed or the person stops it.
+      if ([...tokens.values()].some((held) => held !== session)) {
+        refuse("busy", "armed for another session");
+        break;
+      }
+      // A re-arm of a token this session already holds is an UPDATE (a new expiry).
+      tokens.set(token, session);
+      opLog("arm", `${token} ${session}`);
+      ok({ token });
+      if (mode === "stop-after-arm" || mode === "extend-after-arm") pendingEvent = mode;
+      break;
+    }
+    case "disarm":
+      tokens.delete(token);
+      opLog("disarm", token);
+      ok({});
       break;
     case "windows":
       ok({
@@ -149,6 +225,45 @@ function handle(line: string): boolean {
         ],
         truncated: false,
       });
+      break;
+    // ---- the ACTING ops (d3b): every one needs a token this helper holds ----
+    case "input":
+      if (!held()) break;
+      // The ATTEMPT is logged before anything else: a retried `input` logs twice,
+      // which is exactly what d3b's no-retry test reads.
+      opLog("input", `${token} ${asked}`);
+      if (mode === "hang-input") break; // never answer: the link's deadline fires
+      if (mode === "crash-on-input") return false; // the child dies mid-op
+      if (askedApp === undefined) {
+        refuse("no_such_window", `${asked} is gone`);
+        break;
+      }
+      ok({ window: asked, app: askedApp });
+      break;
+    case "focus":
+      if (!held()) break;
+      opLog("focus", `${token} ${asked}`);
+      ok({ window: asked, app: askedApp ?? "" });
+      break;
+    case "close":
+      if (!held()) break;
+      opLog("close", `${token} ${asked}`);
+      ok({ window: asked });
+      break;
+    case "launch":
+      if (!held()) break;
+      opLog("launch", token);
+      ok({});
+      break;
+    case "clipboard_read":
+      if (!held()) break;
+      opLog("clipboard_read", token);
+      ok({ text: "CLIPBOARD-PLANTED" });
+      break;
+    case "clipboard_write":
+      if (!held()) break;
+      opLog("clipboard_write", token);
+      ok({});
       break;
     default:
       write({

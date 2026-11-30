@@ -79,9 +79,9 @@ describe("where the helper is found, and the cost of not finding it", () => {
 describe("the probe", () => {
   test("ok → offered once, and the ops speak the protocol", async () => {
     const link = linkFor("ok");
-    expect(await link.ready()).toEqual({ offered: true });
+    expect(await link.ready()).toEqual({ offered: true, actions: true });
     // Idempotent: one probe per daemon, whatever calls `ready`.
-    expect(await link.ready()).toEqual({ offered: true });
+    expect(await link.ready()).toEqual({ offered: true, actions: true });
     const windows = (await link.call("windows", {})) as { windows: readonly { id: string }[] };
     expect(windows.windows.map((w) => w.id)).toEqual(["w-notes", "w-chrome"]);
     const tree = (await link.call("tree", { window: "w-notes", maxNodes: 800 })) as {
@@ -104,7 +104,7 @@ describe("the probe", () => {
   test("another protocol → not offered, both numbers named", async () => {
     expect(await linkFor("mismatch").ready()).toEqual({
       offered: false,
-      reason: "helper protocol 2, tentacle speaks 1",
+      reason: "helper protocol 3, tentacle speaks 2",
     });
   });
 
@@ -153,7 +153,7 @@ describe("a helper that dies", () => {
   // Mutation: fail a pending call forever when the child exits → the turn hangs → red.
   test("crash mid-call → the pending call fails, and the next one respawns", async () => {
     const link = linkFor("crash-after-2");
-    expect(await link.ready()).toEqual({ offered: true });
+    expect(await link.ready()).toEqual({ offered: true, actions: true });
     // Answer #2, then the child exits: this call succeeds.
     const first = (await link.call("windows", {})) as { windows: unknown[] };
     expect(first.windows.length).toBe(2);
@@ -165,8 +165,146 @@ describe("a helper that dies", () => {
   // Mutation: reuse a dead child's stdin silently → every call times out → red.
   test("a dead child fails what waited on it, never hangs", async () => {
     const link = linkFor("crash-after-1");
-    expect(await link.ready()).toEqual({ offered: true });
+    expect(await link.ready()).toEqual({ offered: true, actions: true });
     await expect(link.call("windows", {})).rejects.toThrow(/stopped|did not answer/);
+  });
+});
+
+describe("the helper's own news and its death (d3b)", () => {
+  const logOf = (mode: string): string => join(dir, `${mode}-ops.log`);
+  const ops = async (path: string): Promise<readonly string[]> =>
+    (await readFile(path, "utf8").catch(() => ""))
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== "");
+
+  /** arm the one token these tests act with. */
+  const arm = (link: DesktopLink, token = "tok-1", session = "s1"): Promise<unknown> =>
+    link.call("arm", {
+      token,
+      window: "w-notes",
+      app: "Notes",
+      title: "Notes — scratch",
+      session,
+      kind: "lease",
+      expiresInMs: 600_000,
+    });
+
+  // Mutation: keep the reply-only reader → a `stopped` line does not parse as a
+  // reply, so the child is KILLED and the indicator dies when it matters → red.
+  test("an event line reaches a listener and the child lives on", async () => {
+    const link = linkFor("stop-after-arm");
+    await link.ready();
+    const events: unknown[] = [];
+    link.onEvent((event) => events.push(event));
+    await arm(link);
+    // The person's act lands on the request that follows the arm (the fake
+    // delivers it there: the indicator only exists once a token is armed).
+    const windows = (await link.call("windows", {})) as { windows: unknown[] };
+    expect(events).toEqual([{ event: "stopped", token: "tok-1", reason: "hotkey" }]);
+    // The child answered both and is still serving.
+    expect(windows.windows.length).toBe(2);
+    // And the same path carries a person's +10 minutes.
+    const extended: unknown[] = [];
+    const other = linkFor("extend-after-arm");
+    await other.ready();
+    other.onEvent((event) => extended.push(event));
+    await arm(other);
+    await other.call("windows", {});
+    expect(extended).toEqual([{ event: "extend", token: "tok-1" }]);
+  });
+
+  // Mutation: retry an acting op like a read-only one (the d1 behaviour) → a
+  // second `input` types into whatever is in front by then → red.
+  test("an `input` is NEVER retried after a crash — a `windows` still is", async () => {
+    const path = logOf("crash-on-input");
+    const link = linkFor("crash-on-input", {
+      env: { FAKE_DESKTOP: "crash-on-input", FAKE_DESKTOP_LOG: path },
+    });
+    await link.ready();
+    await arm(link);
+    await expect(
+      link.call("input", {
+        token: "tok-1",
+        window: "w-notes",
+        input: { kind: "type", text: "hi" },
+      }),
+    ).rejects.toThrow(/stopped|did not answer/);
+    // One attempt, never two: the fixture logged each one it ACCEPTED.
+    const inputs = (await ops(path)).filter((line) => line.startsWith("input"));
+    expect(inputs.length).toBe(1);
+    // The read-only path still respawns and retries (its d1 behaviour).
+    const windows = (await link.call("windows", {})) as { windows: unknown[] };
+    expect(windows.windows.length).toBe(2);
+  });
+
+  // Mutation: drop `disownToken` → a token stays armed on the helper after the
+  // turn moved on, and nothing in TS knows it exists → red.
+  test("an aborted or timed-out `input` disarms its token on the helper", async () => {
+    const aborting = logOf("abort");
+    const link = linkFor("hang-input", {
+      env: { FAKE_DESKTOP: "hang-input", FAKE_DESKTOP_LOG: aborting },
+    });
+    await link.ready();
+    await arm(link);
+    const controller = new AbortController();
+    const inflight = link.call(
+      "input",
+      { token: "tok-1", window: "w-notes", input: { kind: "type", text: "hi" } },
+      controller.signal,
+    );
+    // The op must be ON THE WIRE before the abort, else there is nothing to
+    // revoke (the store closes a token that was never armed).
+    await until(
+      async () => (await ops(aborting)).some((line) => line.startsWith("input")),
+      "the input on the wire",
+    );
+    controller.abort();
+    await expect(inflight).rejects.toThrow(/aborted/);
+    await until(
+      async () => (await ops(aborting)).includes("disarm tok-1"),
+      "the abort's disarm on the helper",
+    );
+
+    const deadline = logOf("timeout");
+    const slow = linkFor("hang-input", {
+      env: { FAKE_DESKTOP: "hang-input", FAKE_DESKTOP_LOG: deadline },
+      actionTimeoutMs: 200,
+    });
+    await slow.ready();
+    await arm(slow);
+    await expect(
+      slow.call("input", {
+        token: "tok-1",
+        window: "w-notes",
+        input: { kind: "type", text: "hi" },
+      }),
+    ).rejects.toThrow(/did not answer in time/);
+    await until(
+      async () => (await ops(deadline)).includes("disarm tok-1"),
+      "the deadline's disarm on the helper",
+    );
+  });
+
+  // Mutation: announce the death only on the next call → a lease outlives its
+  // helper and every action fails unasked → red.
+  test("onExit fires on a crash and on a kill", async () => {
+    let crashed = 0;
+    const dying = linkFor("crash-after-1");
+    dying.onExit(() => {
+      crashed += 1;
+    });
+    await dying.ready();
+    await until(async () => crashed > 0, "the crash's exit");
+
+    let killed = 0;
+    const killedLink = linkFor("ok");
+    killedLink.onExit(() => {
+      killed += 1;
+    });
+    await killedLink.ready();
+    killedLink.dispose();
+    expect(killed).toBe(1);
   });
 });
 

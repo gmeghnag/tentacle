@@ -30,6 +30,9 @@ export * from "./browser.ts";
 // The read-only desktop tools and their native helper's wire (docs/feat/desktop-control.md, D1).
 export * from "./desktop-wire.ts";
 export * from "./desktop.ts";
+// The lease store (d3b): the daemon's link owns ONE per helper, and the tools
+// take it — it is not a tool, so it is exported beside them.
+export * from "./desktop-leases.ts";
 export * from "./a2a-add-agent.ts";
 export * from "./app-publish.ts";
 export * from "./container-preview.ts";
