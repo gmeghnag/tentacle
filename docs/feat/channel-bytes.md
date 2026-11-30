@@ -475,3 +475,19 @@ design blocker):
   no user-visible effect; `feat/blob-upload` writes that fragment.
 
 ## Review
+
+*— claude-opus-5-5, 2026-11-30* (fresh context; same model family as the planner, different from the DeepSeek executor)
+
+**Verdict: REQUEST-CHANGES.**
+
+Gate: `bun run lint` clean. `bun run test`: 22639 pass, 5 skip, 0 fail (1553 files). **`bun run typecheck` is RED**: 7 × TS2739 in `apps/mobile/test`. Those test literals lack `sendBytes`/`setOnBytes`, so `bun run check` stops before the tests run.
+
+Findings:
+1. **HIGH — typecheck red.** `apps/mobile/test/foreground-gate.test.ts:14`, `outbox-link.test.ts:173,184`, `session-link.test.ts:150,161`, `session-open-empty.test.ts:54`, `session-resync-link.test.ts:81`. Files step 7 and D8 name `apps/mobile/test`, but the branch touches no file under `apps/`. Execution says "verified per package with `tsc -p`", which skipped `tsc -p apps/mobile`.
+2. **MEDIUM — `heldChannel` breaks D4 and the order guarantee** (`packages/cli/src/worker.ts:284-321`). It always sets the inner `setOnBytes` itself, so an unowned byte frame never closes the channel. Instead the frame sits at the head of `early` and blocks every text frame queued behind it, while later text frames skip the queue (`deliverText` is set). Repro in `.tentacle/tmp/channel-bytes/held.ts` sends `one`, bytes, `two`, and after `setOnMessage` sends `three`. The owner sets only `setOnMessage`, like `Connection` today. Output: `delivered text: one,three | closed: false`. `two` is lost silently, the channel stays open and the bytes are held with no bound. The fix: hand the inner byte frame over, or close, when its handler is still unset at the drain.
+3. **MEDIUM — T1/T3/T6 coverage is much smaller than the plan.** The contract (`channel-bytes.test.ts`) runs only for the pair, the port and `PassThrough`. No test sends a byte frame through Noise `Secured` (`noise-channel.test.ts` is unchanged, so its D4 flush and mixed queue are untested), `WebSocketChannel`, `WsEnd.deliverBytes`, k8s `execChannel` or docker `execChannel`. Several planned mutations ("stringify WS binary again", "bytes to onMessage in `Secured`") cannot fail any test. Separately, `WsEnd.sendBytes` (`daemon/src/ws-server.ts:268`) skips `checkBytesFrame`, which breaks the D5 contract on the plain route.
+
+Mutation: I disabled the framer's `length > maxFrameBytes` check, and 2 T2 tests failed. Reverted; tree clean.
+Attacks with no finding: a NUL byte that is not at a line start; a keepalive inside a frame; the k8s and docker pre-open queue order; the Noise kind switch and the byte cap; the `RemoteClient` wrapper with no byte owner (it closes).
+E2E: not run. The diff touches nothing under `apps/mobile/src` and nothing sends bytes yet.
+The executor reported T6 as not written and the gate as not run. That was honest, but the narrow `tsc -p` hid the mobile break.
