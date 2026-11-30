@@ -1,1 +1,0 @@
-- **Short session ids.** Sessions are listed with a 6-character id, and `--resume`, `connect --resume`, `attach --resume`, `logs` and `/sessions <id>` accept any unique prefix of 4 or more characters.

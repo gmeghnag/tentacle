@@ -1,1 +1,0 @@
-- **A notification tap opens its session.** Tapping a notification — also with the app closed or locked — now opens the session it is about instead of the Computers list, and a notification the phone cannot read says so.

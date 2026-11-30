@@ -1,1 +1,0 @@
-- **The mobile e2e gate can also run on a second Mac.** With `E2E_REMOTE_HOST` and `E2E_REMOTE_SIM_UDID` set, `scripts/e2e-gate.sh` splits the flows between local and remote simulators over ssh, with one merged summary and the same exit codes; without them it behaves as before.
