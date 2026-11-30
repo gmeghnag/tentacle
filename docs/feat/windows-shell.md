@@ -1,0 +1,317 @@
+# feat/windows-shell — the shell tool on native Windows (W3)
+
+> **Status:** implementation (APPROVED — orchestrator, owner-delegated)
+> **Branch:** `feat/windows-shell`
+> **Type:** feat · **Size:** M · **Blast:** load-bearing · **Suited:** Opus plan + fresh-context Opus review (mandatory, red-teams AGENTS §7 pod/container lifecycle + "secrets via env"), DeepSeek exec; native red/green on the Windows PC is part of Execution
+> **Changelog:** `changelog.d/windows-shell.added.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-11-30*
+
+W3 of `docs/eval/windows-support.md` (row W3, line 359). On native Windows
+every host-side shell spawn is hard-wired to `/bin/sh`, which does not exist,
+and every kill tree is a POSIX process group, which does not exist either:
+
+- the shell tool, hooks and the search tool go through
+  `HostExecution.spawnShell` → `shellArgv(shell, …)` with `POSIX_SH =
+  {path: "/bin/sh"}` (`packages/exec/src/shell.ts:36`,
+  `packages/exec/src/host-execution.ts:421-422`); bash is probed only at
+  `/bin/bash`, `/usr/bin/bash`, `/usr/local/bin/bash` (`shell.ts:33`);
+- three more sites spawn `["/bin/sh", "-c", command]` directly:
+  `apiKeyCommand` (`packages/config/src/load.ts:591`), the A2A harness
+  (`packages/agent/src/harness/a2a.ts:78`), the token command
+  (`packages/cli/src/flags.ts:658`); hooks run through `env.exec`
+  (`packages/agent/src/hooks.ts:765`), contract `core/src/hooks.ts:14`;
+- kill = `process.kill(-pgid, sig)` (`packages/exec/src/process-group.ts:101`),
+  liveness = `process.kill(-pgid, 0)` (`:159`), exit net = SIGKILL each live
+  pgid from `process.on("exit")` (`:108-121`), children spawned
+  `detached: true` to get pgid = pid (`host-execution.ts:430`).
+
+**Evidence (native, recorded):** the serial one-file-per-process run on the
+owner's Windows PC (main b1b29259, eval addendum "after windows-test-hygiene",
+`docs/eval/windows-support.md:583`) has `tools/search` **37**,
+`exec/process-tree` **15**, `exec/host-execution` **10** fails, classified as
+`/bin/sh` ENOENT (triage addendum, `:571`: W3 owns 108 = `/bin/sh` ENOENT 107 +
+confinement 1). After windows-paths-2 (2eaa7a90) the exec/tools rows are
+unchanged (`:587`: tools 43 · exec 33).
+
+**Decisions it serves.** Owner Q2 (dd920e05, `windows-support.md:306-308`):
+**Git Bash when found, else `pwsh`, else `powershell.exe`; the tool
+description names the actual shell; config override `shell.program`; ONE
+`shell` tool.** Owner W11 (d251b1c8): `install.ps1` offers `winget install
+Git.Git`, so most users have Git Bash. Builds on W2 (14706d52) and
+windows-paths-2 (2eaa7a90). W4 (signals, the win32 delete-on-exit child) and
+W5 (pipes) are NOT in scope.
+
+**Repro (for the executor, run on current `main` before any edit).** The
+planner could not reach the PC this session (ssh needs an approval this
+session did not have), so the red above is the recorded one; the executor
+re-records it:
+
+```powershell
+# on the Windows PC, clone %USERPROFILE%\tentacle-w2 updated from a bundle of main
+cd $env:USERPROFILE\tentacle-w2
+foreach ($f in "packages/tools/test/search.test.ts","packages/exec/test/process-tree.test.ts","packages/exec/test/host-execution.test.ts") {
+  & "$env:USERPROFILE\.bun\bin\bun.exe" test $f 2>&1 | Select-String -Pattern "^\s*\d+ (pass|fail|skip)"
+}
+```
+
+Expected on main: 37 / 15 / 10 fail (± the slow-box timeouts the runner logs).
+
+## Implementation
+
+*— claude-opus-5-5, 2026-11-30* — **APPROVED** (orchestrator decisions below; none weakens an AGENTS §7 trust rule)
+
+### Load-bearing assumption
+
+**A Job Object created by tentacle with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`,
+holding ONLY the shell children (never tentacle's own process), kills each
+command's whole tree on kill and on any death of tentacle — and touches
+nothing else tentacle spawns.** What is proven: `bun:ffi` opens
+`kernel32.dll` on the PC (`windows-support.md`, first-run addendum: "bun:ffi →
+kernel32.dll GetCurrentProcessId PASS"), and a `detached` grandchild survives
+its parent there. What is NOT yet proven and is the executor's **first
+native step** (a probe in `.tentacle/tmp/windows-shell/`, before any source
+edit): `OpenProcess(PROCESS_SET_QUOTA|PROCESS_TERMINATE, pid)` +
+`AssignProcessToJobObject` on a `Bun.spawn`ed Git Bash child succeeds;
+`TerminateJobObject` kills a `sleep` grandchild; hard-killing the owning bun
+(`taskkill /F /PID`, no `/T`) kills it via kill-on-close; a `detached` child
+spawned by the same bun is NOT killed. If the assign fails (e.g. a job
+forbidding nesting), STOP and report: the taskkill fallback below would be
+the only net, and that is a plan change.
+
+### Preconditions
+
+- `shell.ts` is the one seam and must stay FFI-free: `@tentacle/tools`
+  imports it via `@tentacle/exec/shell` (`shell.ts:20-22`,
+  `packages/exec/package.json` `"./shell"`).
+- The candidate list is FIXED, never a `PATH` search, so a workspace-planted
+  `bash` is never picked (`shell.ts:9-10`). Resolution is once per process,
+  in the process that spawns (`shell.ts:11-14`, `:51-57`).
+- Model commands use `hostShell()`; everything else uses `POSIX_SH`
+  (`host-execution.ts:421`); the search tool's probe and commands are
+  non-model `env.exec` (`packages/tools/src/search-tool.ts:75`, `:235`);
+  the shell tool sets `modelShell: true` (`packages/tools/src/builtins.ts:660`).
+- The tool description is built at **module load** from `hostShell()`
+  (`builtins.ts:585-592`) — before any config is loaded.
+- Kill contract: a signal-killed command reports `exitCode` null → `exec`
+  maps to 124, a background job preserves null (`host-execution.ts:376-377`,
+  `:400-401`). A released, empty group is never signalled (pid may be
+  recycled); a lingering one is (`host-execution.ts:452-458`,
+  `process-group.ts:171-184`).
+- The exit net lives on the main thread; a Worker forwards pgids
+  (`process-group.ts:9-20`, `:136-139`; `cli/src/worker.ts:33`,
+  `cli/src/local-runtime.ts:45`).
+- The child env is `scrubSensitiveEnv(process.env)` minus an inherited
+  `BASH_ENV` for bash (`host-execution.ts:474-481`).
+- Other users of the group API: ssh dialer (`docker/src/ssh-dialer.ts:214,310`)
+  and the CLI harness (`agent/src/harness/process.ts:93-100`, injected from
+  `cli/src/wiring.ts:98`). They keep `detached: true`; they gain the win32
+  job via `trackGroup` with no change of theirs.
+- `config` and `agent` do not depend on `@tentacle/exec` today
+  (`packages/config/package.json`, `packages/agent/package.json`); `exec`
+  depends only on `core` → adding `@tentacle/exec` to both makes no cycle.
+- Test markers: a `posixOnly` marker is never for a failure whose cause is
+  the SOURCE spawning `/bin/sh` (`scripts/test/support/posix-only.ts:9-11`);
+  the macOS/Linux gate allows only the 3 opt-in skips (AGENTS §6).
+
+#### Orchestrator decisions
+
+- **D1 — two shell roles.** `hostShell()` (model role: the shell tool + its
+  background jobs) and `posixShell()` (POSIX role: tentacle- or user-written
+  `sh` commands — search probe/commands, hooks, `apiKeyCommand`, A2A, token
+  command). POSIX: unchanged (`bash` candidates / `/bin/sh`). win32 model
+  role: **Git Bash → `pwsh` → `powershell.exe`** (owner Q2). win32 POSIX
+  role: **Git Bash only**; none → a typed `NoPosixShellError` ("needs Git
+  Bash: install Git for Windows — `winget install Git.Git`") thrown at spawn,
+  in place of today's ENOENT. *Why:* those commands are POSIX by contract
+  (`core/hooks.ts:14`, the search tool's sh scripts); running them in
+  PowerShell would silently mean something else (the eval's top shell risk).
+- **D2 — Git Bash = `<GitRoot>\usr\bin\bash.exe`, spawned directly**, roots
+  from a fixed list: `%ProgramW6432%\Git`, `%ProgramFiles%\Git`,
+  `%LOCALAPPDATA%\Programs\Git` (winget user scope), each required to be an
+  absolute drive path. Never `bin\bash.exe` (a launcher that forks the real
+  bash at once — that grandchild could start before the job assignment and
+  escape it), never `%SystemRoot%\System32\bash.exe` (WSL), never `PATH`.
+  Since `--noprofile` skips `/etc/profile`, the child env prepends
+  `<GitRoot>\usr\bin;<GitRoot>\mingw64\bin` to PATH (so `find`/`grep`/`sed`
+  are Git's, not `System32\find.exe`). `pwsh`: `%ProgramFiles%\PowerShell\7\pwsh.exe`;
+  `powershell.exe`: `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`.
+  `HostShell.kind` gains `"pwsh"` (argv `-NoLogo -NoProfile -NonInteractive
+  -Command <cmd>`); Git Bash is `kind: "bash"` (same argv as today).
+- **D3 — win32 kill tree = one Job Object per command** (non-inheritable
+  handle, `KILL_ON_JOB_CLOSE`), assigned right after `Bun.spawn`. Kill =
+  `TerminateJobObject`; liveness ("group alive") = `ActiveProcesses > 0`
+  from `QueryInformationJobObject(JobObjectBasicAccountingInformation)`;
+  release of an empty job = `CloseHandle`. This keeps the lingering-group
+  semantics (`cmd &` after `bash` exited) that a parent-pid walk
+  (`taskkill /T`) cannot: an orphan's parent is gone. Same public API
+  (`trackGroup`/`killGroup`/`releaseGroup`/`isLingering`), keyed by pid.
+- **D4 — never put tentacle's own process in a job.** A process-wide job
+  would also kill everything tentacle spawns to OUTLIVE it: the
+  delete-on-exit child of `run --rm` (AGENTS §7 lifecycle; win32 is W4's),
+  the daemon, a `run --detach` relay. Only `trackGroup`ed pids are assigned.
+- **D5 — fallback when the job cannot be made** (dlopen/create/assign fails):
+  `%SystemRoot%\System32\taskkill.exe /T /F /PID <pid>` (absolute path, argv
+  = the pid only, env = `{SystemRoot}` only — no inherited secrets reach a
+  third binary), only while the leader is NOT released (after that the pid
+  may be recycled → treated as empty; the orphan gap is stated, not hidden).
+  Its exit net = a synchronous `spawnSync(taskkill)` per live pid from
+  `process.on("exit")`. No raw terminal write (AGENTS §7 Ink rule): surfacing
+  the fallback to the user is debt for a follow-up; if it triggers on the PC,
+  Execution records it.
+- **D6 — no grace on win32.** A console-less child has no SIGTERM to catch;
+  kill is immediate and hard. `HostExecution` records the procs it killed and
+  reports them as killed (`exec` → 124, background → null), since
+  `TerminateJobObject` yields a plain exit code.
+- **D7 — win32 spawn of a shell child: `detached: false`, `windowsHide: true`**
+  (`detached` on win32 is `DETACHED_PROCESS`: each console grandchild would
+  open a window). The other `detached` spawns (ssh dialer, harness) are W4's.
+- **D8 — Worker threads on win32:** `trackGroup` makes the job in the calling
+  thread (handles are process-wide; kill-on-close IS the net), no forward.
+- **D9 — `shell.program` is split out** to a follow-up
+  `feat/windows-shell-program` (add to TODO.md at merge). *Why:* the
+  description is fixed at module load (`builtins.ts:585-592`) before config
+  exists, so an override needs a new seam (lazy description + passing the
+  shell into `HostExecution`, whose `shell` option is test-only today,
+  `host-execution.ts:93-98`). Config is only `<configDir>/config.jsonc`
+  (`config/src/load.ts:74`), user-owned, so the override carries no
+  project-trust question — the split is scope, not a trust choice.
+
+### Design
+
+1. **`shell.ts` (pure, FFI-free).** `resolveShell(isExecutable, host)` and a
+   new `resolvePosixShell(isExecutable, host)` where `host = {platform, env}`
+   is injected (default `process`), so every win32 branch is unit-tested on
+   macOS. `hostShell()` / `posixShell()` cache once per process.
+   `posixShell()` returns `HostShell | undefined` (undefined only on win32).
+   `shellArgv` adds the `pwsh` case. New `shellEnv(shell, base)`: drops an
+   inherited `BASH_ENV` for bash (moved from `host-execution.ts:476-479`)
+   and, for Git Bash, prepends the two Git dirs to the PATH key **found
+   case-insensitively** (`Path` on Windows; a second `PATH` key would make
+   the winner undefined). `HostShell` gains an optional `gitRoot`.
+   `POSIX_SH` stays exported for POSIX callers/tests.
+2. **`win-job.ts` (new, the only win32 FFI).** Lazy `dlopen("kernel32.dll")`
+   on first use, never at module load on POSIX: `CreateJobObjectW(null,
+   null)`, `SetInformationJobObject(job, 9, info, 144)` with `LimitFlags` at
+   offset 16 = `0x2000`, `OpenProcess(0x0101, 0, pid)` +
+   `AssignProcessToJobObject` + `CloseHandle(proc)`, `TerminateJobObject`,
+   `QueryInformationJobObject(job, 1, buf, 48)` (`ActiveProcesses` at offset
+   40), `CloseHandle(job)`. Every call returns a boolean; failure never throws.
+   (Struct sizes/offsets are x64 = arm64; the native probe pins them.)
+3. **`process-group.ts`.** A `win32` branch behind the same exports:
+   `trackGroup(pid)` → job create+assign (D3) else fallback registry (D5);
+   `killGroup(pid, _sig)` → `TerminateJobObject` / taskkill; `groupAlive` →
+   `ActiveProcesses > 0`; `untrackGroup` → `CloseHandle`. The `sigaction`
+   probe and the SIGHUP/SIGTERM listeners stay POSIX-only (the probe already
+   degrades, `:66-68`; W4 owns win32 signals). POSIX code path unchanged.
+4. **`host-execution.ts`.** `spawnShell`: role pick (model → `this.shell`,
+   else `posixShell()`; undefined → throw `NoPosixShellError`); win32 spawn
+   options per D7; env via `shellEnv`. `terminate`: on win32 kill once, no
+   SIGKILL timer, mark killed (D6). `exec`/`spawnBackground` map killed → 124
+   / null.
+5. **Direct sites** (`config/load.ts:591`, `agent/harness/a2a.ts:78`,
+   `cli/flags.ts:658`): `Bun.spawn(shellArgv(posixShell() ?? throw…, cmd),
+   {env: shellEnv(…, process.env)})` — the env is the inherited one as today
+   (these are the user's own commands; scrubbing is not this task), plus the
+   Git PATH. `apiKeyCommand`'s injected runner seam is unchanged.
+6. **Description** (`builtins.ts:585-590`): bash → `Bash command to run via
+   <path> -c.` plus, for Git Bash, `(Git Bash on Windows: write paths as
+   C:/x or /c/x)`; pwsh → `PowerShell command to run via <path> -Command (not
+   bash: use PowerShell syntax).`; sh unchanged.
+
+### Files
+
+In dependency order:
+
+1. `packages/exec/src/shell.ts` — roles, win32 candidates, `pwsh` argv, `shellEnv`.
+2. `packages/exec/src/win-job.ts` — new, kernel32 FFI.
+3. `packages/exec/src/process-group.ts` — win32 branch.
+4. `packages/exec/src/host-execution.ts` — role pick, spawn options, killed mapping, `NoPosixShellError`.
+5. `packages/exec/src/index.ts` — export `NoPosixShellError`, `posixShell`.
+6. `packages/config/src/load.ts` (+ `packages/config/package.json` dep `@tentacle/exec`).
+7. `packages/agent/src/harness/a2a.ts` (+ `packages/agent/package.json` dep `@tentacle/exec`), `bun.lock`.
+8. `packages/cli/src/flags.ts`.
+9. `packages/tools/src/builtins.ts` — description.
+10. `packages/core/src/hooks.ts:14` — comment: "POSIX shell (`/bin/sh`; Git Bash on Windows)".
+11. Tests (below); `changelog.d/windows-shell.added.md`.
+
+No protocol, persistence, or wire change → no `protocol.d/` note.
+
+### Failure modes
+
+- **No Git, no pwsh** → model role falls back to `powershell.exe` (always
+  present); POSIX role → `NoPosixShellError` with the install hint: the
+  search tool/hook/`apiKeyCommand` fail loudly with a readable cause, as they
+  fail today with ENOENT. Never a silent run in the wrong shell.
+- **Job create/assign fails** → D5 fallback; leader-alive kill still works;
+  lingering orphans after the leader exits are not killed (stated gap).
+- **Assign races a fast grandchild** → mitigated by D2 (no launcher; MSYS
+  bash initialises before it forks the command); the native test spawns
+  `sleep N &` trees and asserts none survive (below).
+- **Pid recycled between spawn and `OpenProcess`** → a command that exits in
+  microseconds; the worst case is assigning a stranger to a job we then
+  close when empty (no kill: `untrackGroup` on an empty job only closes it;
+  `killGroup` after release is refused, `host-execution.ts:452-454`).
+- **Hard death of tentacle** (TerminateProcess, crash) → OS closes job
+  handles → trees die. Stronger than POSIX (where SIGKILL bypasses the net).
+- **Detached children that must outlive tentacle** (D4) — not in any job:
+  pinned by a test.
+- **Handle inheritance** — job handles are created non-inheritable, so no
+  child keeps a job alive past tentacle.
+- **Env key case** — `Path` vs `PATH` handled case-insensitively (D2/Design 1).
+- **Worker termination** — jobs stay until process exit, then die (same as
+  POSIX, where the main-thread net acts at exit).
+- **Secrets** — taskkill argv carries only a pid, env only `SystemRoot`; no
+  new argv anywhere carries a secret (the `sh -c <command>` argv is today's).
+- **Version skew** — none: host-only, no wire/on-disk change.
+
+### Tests
+
+Red = the named files on **main** (natively: search 37, process-tree 15,
+host-execution 10; on macOS: the new pure tests fail on the old signatures —
+on an assertion, not an import error: add the new exports as stubs first if
+needed). Green = after, on macOS AND natively. No new skip on macOS/Linux
+(baseline: 3 opt-in only), no new `posixOnly` for a source-`/bin/sh` cause.
+
+- `packages/exec/test/shell.test.ts` (pure, injected `{platform, env}` +
+  `isExecutable`): Git in `ProgramW6432` / `ProgramFiles` / `LOCALAPPDATA`;
+  `bin\bash.exe` and `System32\bash.exe` never picked even if executable;
+  a relative/empty root env ignored; no Git → `pwsh` → `powershell.exe`;
+  `resolvePosixShell` undefined on win32 without Git and `/bin/sh` on POSIX;
+  `shellArgv` for `pwsh`; `shellEnv` prepends to an existing `Path` key
+  without adding `PATH`, drops inherited `BASH_ENV`, keeps an explicit one.
+- `packages/exec/test/process-tree.test.ts` — made cross-platform: `alive(m)`
+  = `pgrep -f` on POSIX, a PowerShell CIM query by command-line marker on
+  win32 (excluding itself; poll 250 ms there); cleanup likewise. Existing
+  cases become the win32 green. Add: (a) a `sleep N &` lingering tree is
+  killed after `bash` exited; (b) via the existing `fixtures/exit-net.ts`,
+  hard-kill the fixture process (POSIX: SIGKILL is out of the net's reach —
+  so on POSIX this case asserts the *normal-exit* net as today; win32:
+  `taskkill /F /PID` without `/T`) → its shell tree is gone; (c) a
+  `detached` non-shell child spawned by the fixture is STILL alive after (D4).
+- `packages/exec/test/host-execution.test.ts` — the `/bin/sh` expectations
+  (`:138-173`) read the role's resolved path; killed `exec` → 124 and
+  background → null on both platforms; `NoPosixShellError` via an injected
+  no-Git host.
+- `packages/tools/test/search.test.ts` — the test's own `/bin/sh` spawns
+  (`:49`, `:203`, `:246`, `:820`, `:887`) go through `shellArgv(posixShell())`
+  + `shellEnv`, so the test PATH still finds Git's tools on win32.
+- `packages/tools/test/` builtins description: Git Bash / pwsh wording.
+- **Mutation (§9), each must turn a test red, then revert:** assign
+  tentacle's own pid instead of the child's → (c) fails; skip the assign →
+  (b) fails; return `"PATH"` unconditionally in `shellEnv` → the env test
+  fails; pick `bin\bash.exe` → the candidate test fails.
+- **Native gate:** the three named files + `exec/*` + `config/load` +
+  `cli/flags*` + `agent/harness*` via `run-suite.ps1` on the PC (light
+  load, never reboot), before/after counts pasted into Execution; full
+  `bun run check` on macOS.
+
+## Execution
+
+*— pending*
+
+## Review
+
+*— pending (mandatory fresh-context, load-bearing)*
