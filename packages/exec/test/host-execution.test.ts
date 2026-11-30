@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { FileTooLargeError } from "@tentacle/core";
 import { HostExecution } from "../src/index.ts";
+import { hostShell, resolveShell } from "../src/shell.ts";
 
 let dir: string;
 let env: HostExecution;
@@ -127,6 +128,73 @@ describe("readBytes", () => {
 
   test("a directory is not a regular file", async () => {
     await expect(env.readBytes(dir)).rejects.toThrow(/not a regular file/);
+  });
+});
+
+describe("which shell a command runs in (docs/fix/shell-bash.md)", () => {
+  /** The host's own answer — the same one the shell tool's description carries. */
+  const shell = hostShell();
+
+  test("a model shell call runs in the host's preferred shell, not /bin/sh", async () => {
+    // A real bashism: `a=(x y)` is a syntax error in dash (and in bash's POSIX
+    // mode), so this proves WHICH shell ran, not just what `$0` says.
+    const r = await env.exec('echo "$0"; a=(x y); echo "${a[1]}"', { modelShell: true });
+    expect(r.stdout.split("\n")[0]?.trim()).toBe(shell.path);
+    if (shell.kind === "bash") {
+      expect(r.exitCode).toBe(0);
+      expect(r.stdout.split("\n")[1]?.trim()).toBe("y");
+    }
+  });
+
+  test("that shell is plain bash, not POSIX mode", async () => {
+    if (shell.kind !== "bash") {
+      return; // no bash on this host: the fallback IS /bin/sh
+    }
+    // bash answers 1 (not in POSIX mode); bash-as-sh answers 0.
+    const r = await env.exec("[[ -o posix ]]", { modelShell: true });
+    expect(r.exitCode).toBe(1);
+  });
+
+  test("a background job runs in the preferred shell too", async () => {
+    const handle = env.spawnBackground('echo "$0"');
+    const text = await new Response(handle.stdout).text();
+    await handle.exited;
+    expect(text.trim()).toBe(shell.path);
+  });
+
+  test("a command that is not a model shell call stays on /bin/sh", async () => {
+    const r = await env.exec('echo "$0"');
+    expect(r.stdout.trim()).toBe("/bin/sh");
+  });
+
+  test("the shell is a seam: configured without bash, a model call falls back to /bin/sh", async () => {
+    const noBash = new HostExecution({ cwd: dir, shell: resolveShell(() => false) });
+    const r = await noBash.exec('echo "$0"', { modelShell: true });
+    expect(r.stdout.trim()).toBe("/bin/sh");
+  });
+
+  test("an inherited BASH_ENV is dropped for a model shell; an explicit one is honoured", async () => {
+    const marker = join(dir, "bash-env-marker.sh");
+    await writeFile(marker, 'echo "sourced-marker"\n');
+    const saved = process.env.BASH_ENV;
+    process.env.BASH_ENV = marker;
+    try {
+      // Non-interactive bash sources BASH_ENV; sh never did. Leaving it in place
+      // would run code the approved command never named.
+      const inherited = await env.exec("true", { modelShell: true });
+      expect(inherited.stdout).not.toContain("sourced-marker");
+      // An explicit value is a caller opt-in (same policy as `options.env`).
+      if (shell.kind === "bash") {
+        const explicit = await env.exec("true", { modelShell: true, env: { BASH_ENV: marker } });
+        expect(explicit.stdout).toContain("sourced-marker");
+      }
+    } finally {
+      if (saved === undefined) {
+        Reflect.deleteProperty(process.env, "BASH_ENV");
+      } else {
+        process.env.BASH_ENV = saved;
+      }
+    }
   });
 });
 

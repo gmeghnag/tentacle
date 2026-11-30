@@ -19,6 +19,15 @@ export interface ExecOptions {
   readonly signal?: AbortSignal;
   /** Written to the child's stdin, then closed. Absent → stdin is ignored. `spawnBackground` ignores it. */
   readonly stdin?: string;
+  /**
+   * "This command was written or approved as a shell call": run it in the HOST's
+   * preferred shell (`bash` when the host has it, else `/bin/sh`) instead of
+   * plain `/bin/sh` (docs/fix/shell-bash.md D2). Set by the `shell` tool and a
+   * workflow's `run` step; absent → `/bin/sh -c`, byte-identical to before.
+   * `spawnBackground` always uses the preferred shell (it serves only the shell
+   * tool) and ignores this flag.
+   */
+  readonly modelShell?: boolean;
 }
 
 /**

@@ -14,6 +14,7 @@
       "@tentacle/core": ["packages/core/src/index.ts"],
       "@tentacle/providers": ["packages/providers/src/index.ts"],
       "@tentacle/exec": ["packages/exec/src/index.ts"],
+      "@tentacle/exec/shell": ["packages/exec/src/shell.ts"],
       "@tentacle/tools": ["packages/tools/src/index.ts"],
       "@tentacle/mcp": ["packages/mcp/src/index.ts"],
       "@tentacle/agent": ["packages/agent/src/index.ts"],

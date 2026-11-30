@@ -303,10 +303,18 @@ describe("extractPdf — the kill switch and the slots", () => {
 
   test("a decompression bomb is killed at the memory budget, with process RSS bounded", async () => {
     const MiB = 1024 * 1024;
-    const bomb = makeFlateBombPdf(512 * MiB); // a 0.5 MiB file
+    const bomb = await makeFlateBombPdf(512 * MiB); // a 0.5 MiB file
     Bun.gc(true);
     const budget = 64 * MiB;
-    const extract = createPdfExtractor({ spawn: realWorker, memoryBudgetBytes: budget });
+    // 1 ms of polling: this assertion is about the overshoot past the budget,
+    // so it asks for the tightest interval (docs/feat/pdf-read.md D2). The
+    // default 10 ms is what a loaded process tick can stretch; that is the
+    // production tradeoff, not what this test measures.
+    const extract = createPdfExtractor({
+      spawn: realWorker,
+      memoryBudgetBytes: budget,
+      memoryPollMs: 1,
+    });
     const base = process.memoryUsage.rss();
     let peak = base;
     const sample = setInterval(() => {
@@ -315,7 +323,8 @@ describe("extractPdf — the kill switch and the slots", () => {
     const r = await extract(bomb, { timeoutMs: 15_000 });
     clearInterval(sample);
     expect(!r.ok && r.reason).toBe("too-much-memory");
-    // Unbounded, this file grows the RSS by ≈ +650 MiB; capped, ≈ +100 MiB.
+    // Unbounded, this file grows the RSS by ≈ +650 MiB (pdf.js inflating the
+    // stream); capped, by roughly the budget plus pdf.js's own module load.
     expect(peak - base).toBeLessThan(budget + 128 * MiB);
   }, 30_000);
 

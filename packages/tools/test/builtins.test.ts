@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type {
   BackgroundJob,
+  ExecOptions,
   ExecResult,
   ExecutionEnvironment,
   JobController,
@@ -9,6 +10,8 @@ import type {
   ToolContext,
 } from "@tentacle/core";
 import { toolLabel } from "@tentacle/core";
+import { BackgroundJobs, HostExecution } from "@tentacle/exec";
+import { hostShell } from "@tentacle/exec/shell";
 import {
   ToolRegistry,
   builtinTools,
@@ -438,6 +441,60 @@ describe("built-in tools", () => {
     expect(jobs.kills).toEqual(["bg-1"]);
     expect(result.isError).toBe(false);
     expect(result.content).toContain("killed background job bg-1");
+  });
+});
+
+describe("the shell tool and the host's shell (docs/fix/shell-bash.md)", () => {
+  /** This host's answer — the same one the environment will spawn. */
+  const shell = hostShell();
+
+  test("tells the model which shell will run its command", () => {
+    const [def] = new ToolRegistry().register(shellTool).definitions();
+    const params = def?.parameters as { properties?: Record<string, { description?: string }> };
+    const described = params.properties?.command?.description ?? "";
+    if (shell.kind === "bash") {
+      expect(described).toContain(shell.path);
+      expect(described).not.toContain("/bin/sh");
+    } else {
+      expect(described).toContain("/bin/sh");
+      expect(described).toContain("no bash-only syntax");
+    }
+  });
+
+  test("asks the environment for the model shell on the foreground path", async () => {
+    let seen: ExecOptions | undefined;
+    const base = fakeEnv();
+    const env: ExecutionEnvironment = {
+      ...base,
+      async exec(command, options) {
+        seen = options;
+        return base.exec(command);
+      },
+    };
+    await shellTool.execute({ command: "ls" }, ctx(env));
+    expect(seen?.modelShell).toBe(true);
+  });
+
+  test("really runs the command in that shell (a real HostExecution)", async () => {
+    const result = await shellTool.execute({ command: 'echo "$0"' }, ctx(new HostExecution()));
+    expect(result.content).toContain(shell.path);
+  });
+
+  test("a background job really runs there too (real HostExecution + BackgroundJobs)", async () => {
+    const real = new HostExecution();
+    const jobs = new BackgroundJobs(real);
+    try {
+      const started = await shellTool.execute(
+        { command: 'echo "$0"', run_in_background: true },
+        ctx(real, jobs),
+      );
+      const id = /started background job (\S+?)[\s(:]/.exec(started.content)?.[1];
+      expect(id).toBeDefined();
+      const out = await shellOutputTool.execute({ job_id: id ?? "", wait_s: 5 }, ctx(real, jobs));
+      expect(out.content).toContain(shell.path);
+    } finally {
+      jobs.dispose();
+    }
   });
 });
 

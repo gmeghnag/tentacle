@@ -4,7 +4,9 @@
   "compilerOptions": {
     "baseUrl": ".",
     "paths": {
-      "@tentacle/core": ["../core/src/index.ts"]
+      "@tentacle/core": ["../core/src/index.ts"],
+      "@tentacle/exec": ["../exec/src/index.ts"],
+      "@tentacle/exec/shell": ["../exec/src/shell.ts"]
     }
   },
   "include": ["src/**/*.ts", "test/**/*.ts"]
