@@ -238,4 +238,20 @@ v1 + host=laptop : ok, host=undefined
 
 ## Review
 
-*— pending —*
+*— claude-opus-5-5, 2026-11-30* (fresh context; a different model family from the executor, DeepSeek)
+
+**Verdict: APPROVE-WITH-NITS.** No HIGH or MEDIUM findings.
+
+- **Gate (narrow):** 7 touched or neighbouring test files (session-owner, persistence, schedules, serve-persistence, attachments-store, apps-session, schedule-workflow): 216 pass, 0 fail. `bun run lint`: clean. `bun run typecheck`: clean. The full `bun run test` was not re-run by this review.
+- **Mutations** (each reverted; `git status` clean afterwards):
+  - (a) unreadable treated as absent → 2 rows fail.
+  - (b) the v1–v5 `host` refusal dropped → the v1 and v5 host rows fail.
+  - (c) unknown classified as laptop → 14 rows fail.
+  - (d) the v6 key check dropped → the turn, schedules and archive rows fail.
+- **Attacks tried:**
+  - Does any writer derive its version from `DAEMON_STATE_VERSIONS` and so now write 6? No: `sidecarOf` still picks 1–5 by content (`daemon-state-file.ts:198-207`).
+  - Can a laptop marker in today's daemon store load as the daemon's? No: `parseSidecar` refuses it, pinned end to end by the `serve-persistence` row.
+  - Is there a v6 file with extra state that both sides could write? No: the exact key set is enforced.
+  - Can the two predicates disagree? No: they share one classifier.
+- **Nit:** `daemon-state-file.ts:355-359`: the old JSDoc of `parseSidecar` is orphaned above `encodeOwnerMarker`, so that function now has two doc comments. Delete the stale one.
+- **Executor:** stayed inside the planned files. The Implementation's premises hold where this review checked them.
