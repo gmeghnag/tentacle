@@ -178,7 +178,10 @@ Orchestrator decisions: the recommended option is taken in each.
      (ANSI-C quoting, `$[…]`, any `${…}` that is not a plain name).
   4. Refuse if any simple command, tokenised after the same quote removal, has a
      program that is `[[`, `let`, `declare`, `typeset` or starts with `((`, or is
-     `printf` / `test` / `[` with a token starting `-v`.
+     `printf` / `test` / `[` with a token starting `-v`, or is `read`, `unset`,
+     `local`, `mapfile`, `readarray`, `getopts` or `wait` with a token containing
+     `[` (an array subscript is evaluated arithmetically, and it can be assembled
+     from plain expansions — fix round 1).
 
   Accepted cost: some harmless commands now ask (`grep 'x$' f`, `${v:-d}`,
   `[[ -f x ]]`). The same function guards `workload_shell` rules
@@ -226,12 +229,13 @@ No protocol change, no persisted-format change.
 - Version skew (new laptop, old pod binary): each daemon describes and runs its
   own shell, so it stays consistent.
 - Hooks that rely on dash/sh: unchanged (D2).
-- **Matcher residual:** it is a text heuristic, not a shell parser. A variable
-  filled by one approved command (`read`, or `printf -v` is already refused) and
-  then evaluated by another builtin (`unset "$x"`, `read "$x"`) is not detected;
-  it needs two approved prefixes plus attacker-shaped data. Existing
-  prefix-wide risks (`find -exec`, redirects, an approved keyword such as `if`)
-  are unchanged.
+- **Matcher residual:** it is a text heuristic, not a shell parser. A LITERAL
+  subscript inside an approved command is refused (any `[` argument of a
+  naming builtin). What still slips through: a variable NAME assembled entirely
+  from expansions (`read "$p$a$b$q"`), i.e. a value written by one approved
+  command and used as a name by another — two approved prefixes plus
+  attacker-shaped data. Existing prefix-wide risks (`find -exec`, redirects, an
+  approved keyword such as `if`, an approved `eval`) are unchanged.
 
 ### Tests
 
@@ -364,6 +368,69 @@ orchestrator's; no protocol change, so `protocol.json` is untouched.
 **Unverified:** a real Debian host and bash ≥ 4.4 (`${x@P}`, array `printf -v`) —
 this host is bash 3.2.57, where those two never executed the hidden command.
 Verify with the repro in a `debian` container.
+
+### Fix round 1
+
+*— claude-sonnet-5-5 (per `PLAN_MODEL`; Claude Code agent), 2026-11-30*
+
+**Finding 1 (matcher misses `read` & co.) — FIXED.** Repro first
+(`.tentacle/tmp/shell-bash/readbomb.sh`, bash 3.2.57): `read a b <<< '$ (touch
+PWNED-read)'; read "z[$a$b]" <<< hi` created `PWNED-read` (also `id` executed and
+printed into the error text), and `commandCoveredByPrefixes(cmd, ["read"])` was
+`true` — one prefix, no external data, exactly as Review said. `.…/probe1.ts`
+showed the same `covered=true` for `read` (both forms), `unset`, `local`,
+`mapfile`, `readarray`, `getopts`, `wait -p`.
+
+Fix: `packages/agent/src/shell-prefix.ts` — new `SUBSCRIPT_ARG_PROGRAMS`
+(`read`, `unset`, `local`, `mapfile`, `readarray`, `getopts`, `wait`); any
+argument token containing `[` makes `evaluatesArguments` true. Subscript-scoped,
+not whole-builtin: `read -r line`, `unset x`, `local x`, `wait` stay covered.
+After: all 8 probe rows `covered=false`; the 4 "ordinary command" additions and
+every pre-existing case still green. Failure-modes residual corrected (the
+literal subscript is refused; only an entirely expansion-assembled NAME remains,
+which does need two prefixes).
+
+Verified on this host that ONLY `read` was live-exploitable: `unset`, `local`,
+`export`, `readonly` accepted `z[$a$b]` without evaluating it and `mapfile` does
+not exist on bash 3.2 (stderr, no marker file). The other five are refused on
+principle (bash ≥ 4/5 unverified, as Review said), consistent with D5's
+"nothing becomes newly auto-approved".
+
+**Finding 2 (no test pins D5 step 2) — FIXED (both halves, no code dropped).**
+Two new tests in `packages/agent/test/shell-prefix.test.ts`:
+
+- the quote-stripped `bare` scan: `echo "a[$"(id)0]"` with prefix `echo` — the
+  `$` outside the quotes, the `(` inside, so no raw-text rule sees it and no
+  evaluating builtin is involved. It is a conservative refusal (bash keeps the
+  word literal); the test says so.
+- the backslash-newline join: `echo $\<newline>(x)` with prefixes `["echo",
+  "(x)"]` — the raw split yields `echo $\` + `(x)`, and a subshell prefix
+  (`(x)` is what `suggestShellPrefix("(x)")` returns) covers the tail; only the
+  join makes `joined` contain `$(x)`. No contrivance in the code, only in the
+  witness: the hole is real, the prefix is the cheapest one that reaches it.
+
+**Mutations (§9, each applied alone to `shell-prefix.ts`, restored after —
+`git diff` = the fix only):**
+
+| mutated away | result |
+|---|---|
+| the new `SUBSCRIPT_ARG_PROGRAMS` return | **1 fail** — "a subscript variable NAME in a naming builtin is refused" |
+| `\|\| SUBSTITUTION_RE.test(bare)` | **1 fail** — "a $() hidden by quote splitting is refused even where bash would not run it" |
+| the `replace(/\\\n/g, "")` join | **1 fail** — "a line continuation is joined before the split…" |
+
+Before the two new tests, the same three mutations were **green** on the file
+(the join one was green until the `["echo","(x)"]` witness was added), which is
+how the gap was confirmed rather than argued.
+
+**Gate (narrow, per the executor brief):** `bun test packages/agent/test/shell-prefix.test.ts`
+22 pass; `…/session-grants.test.ts packages/tui/test/permission-workload-shell.test.ts`
+43 pass; `…/permission.test.ts …/harness-permissions.test.ts` 38 pass;
+`bunx biome check --write` on the two changed files → clean. Full `bun run check`
+is the orchestrator's.
+
+**Files:** `packages/agent/src/shell-prefix.ts`,
+`packages/agent/test/shell-prefix.test.ts`, this doc (D5 step 4 + residual).
+No drift elsewhere; no protocol, wire, or persisted-format change.
 
 ## Review
 

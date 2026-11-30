@@ -116,6 +116,13 @@ describe("commandCoveredByPrefixes refuses what bash evaluates (D5)", () => {
     expect(commandCoveredByPrefixes(`echo $\\\n(${HIDDEN})`, ["echo"])).toBe(false);
   });
 
+  test("a line continuation is joined before the split, so its tail cannot be covered", () => {
+    // `$` + `\<newline>` + `(` is one `$(` to the shell. Splitting the raw text
+    // first would make two simple commands, and a subshell prefix (`(x)`) would
+    // cover the tail — each part matching on its own.
+    expect(commandCoveredByPrefixes("echo $\\\n(x)", ["echo", "(x)"])).toBe(false);
+  });
+
   test("the evaluating builtins are refused even without any substitution", () => {
     for (const command of [
       "[[ -f x ]]",
@@ -133,6 +140,33 @@ describe("commandCoveredByPrefixes refuses what bash evaluates (D5)", () => {
     }
   });
 
+  test("a subscript variable NAME in a naming builtin is refused", () => {
+    // A `[…]` subscript is evaluated arithmetically, so the name runs a command —
+    // and it can be assembled from plain expansions, with no `$(` in the text:
+    // `read a b <<< '$ (touch PWNED)'; read "z[$a$b]" <<< hi` runs it on bash.
+    const cases: [string, string][] = [
+      [`read a b <<< '$ (touch PWNED)'; read "z[$a$b]" <<< hi`, "read"],
+      [`read ${BOMB} <<< hi`, "read"],
+      [`unset ${BOMB}`, "unset"],
+      [`local ${BOMB}`, "local"],
+      [`mapfile -t ${BOMB}`, "mapfile"],
+      [`readarray ${BOMB}`, "readarray"],
+      [`getopts a ${BOMB}`, "getopts"],
+      [`wait -p ${BOMB}`, "wait"],
+    ];
+    for (const [command, prefix] of cases) {
+      const rules = [prefix];
+      expect(commandCoveredByPrefixes(command, rules)).toBe(false);
+    }
+  });
+
+  test("a $() hidden by quote splitting is refused even where bash would not run it", () => {
+    // No other rule sees this one: the `$` sits outside the quotes and the `(`
+    // inside, so the raw text has no `$(`, no `${` and no `$'`. bash keeps the
+    // word literal — but the matcher never auto-approves quote-split substitution.
+    expect(commandCoveredByPrefixes(`echo "a[$"(id)0]"`, ["echo"])).toBe(false);
+  });
+
   test("expansions that are not a plain name are refused", () => {
     for (const command of ["echo ${v:-d}", "echo ${x@P}", "echo $'\\x41'", "echo $[1+1]"]) {
       expect(commandCoveredByPrefixes(command, ["echo"])).toBe(false);
@@ -147,5 +181,9 @@ describe("commandCoveredByPrefixes refuses what bash evaluates (D5)", () => {
     expect(commandCoveredByPrefixes("test -f x", ["test"])).toBe(true);
     expect(commandCoveredByPrefixes('git commit -m "a b"', ["git commit"])).toBe(true);
     expect(commandCoveredByPrefixes("ls -la", ["ls"])).toBe(true);
+    expect(commandCoveredByPrefixes("read -r line", ["read"])).toBe(true);
+    expect(commandCoveredByPrefixes("unset x", ["unset"])).toBe(true);
+    expect(commandCoveredByPrefixes("local x", ["local"])).toBe(true);
+    expect(commandCoveredByPrefixes("wait", ["wait"])).toBe(true);
   });
 });

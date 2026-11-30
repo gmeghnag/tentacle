@@ -65,6 +65,20 @@ const EVALUATING_PROGRAMS = new Set(["[[", "let", "declare", "typeset"]);
 // subscript in it is evaluated the same way.
 const VARIABLE_ARG_PROGRAMS = new Set(["printf", "test", "["]);
 
+// Builtins whose arguments are variable NAMES: a `[…]` subscript in one is
+// evaluated arithmetically (`${a[…]}` runs a command). It can be assembled from
+// plain expansions with no `$(` in the text — `read a b <<< '$ (id)'; read
+// "z[$a$b]" <<< hi` — so a raw-text scan never sees it. Any subscript asks.
+const SUBSCRIPT_ARG_PROGRAMS = new Set([
+  "read",
+  "unset",
+  "local",
+  "mapfile",
+  "readarray",
+  "getopts",
+  "wait",
+]);
+
 /** Split a command line into its simple commands on shell operators. The single
  * `&` (background / command separator) is included — `&&` is alternated first so
  * it is not mis-split — so a command cannot ride behind an approved prefix via
@@ -156,7 +170,13 @@ function evaluatesArguments(simpleCommand: string): boolean {
   if (EVALUATING_PROGRAMS.has(program) || program.startsWith("((")) {
     return true;
   }
+  if (
+    VARIABLE_ARG_PROGRAMS.has(program) &&
+    tokens.slice(1).some((token) => token.startsWith("-v"))
+  ) {
+    return true;
+  }
   return (
-    VARIABLE_ARG_PROGRAMS.has(program) && tokens.slice(1).some((token) => token.startsWith("-v"))
+    SUBSCRIPT_ARG_PROGRAMS.has(program) && tokens.slice(1).some((token) => token.includes("["))
   );
 }
