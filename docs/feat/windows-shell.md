@@ -310,7 +310,80 @@ needed). Green = after, on macOS AND natively. No new skip on macOS/Linux
 
 ## Execution
 
-*— pending*
+*— claude-opus-5-5, 2026-11-30* (resuming DeepSeek's partial tree after the watchdog stop)
+
+**Load-bearing check: NOT RE-RUN — open.** This session could not reach the
+PC: every `ssh … giuli@192.168.1.2` needed an approval the session did not
+have. DeepSeek's probe scripts are in `.tentacle/tmp/windows-shell/`
+(`probe0-3.ts`, `probe3.ps1`, `dbg.ts`; `probe1.ts` = create job → spawn Git
+Bash `sleep & sleep` → assign → `TerminateJobObject` → CIM count), but their
+OUTPUT was recorded nowhere I could find, so the assumption stays **unproven**.
+DeepSeek had written "measured natively: 700 ms later left the grandchild out,
+at once caught all four pids" into `win-job.ts`; I could not verify it, so I
+replaced it with the documented fact (members' FUTURE children only). The
+native red (37/15/10) and the native green are likewise **not recorded**. Next
+step: on the PC, `probe1.ts` (assign at once, no 700 ms sleep) + the native gate
+listed under Tests.
+
+**As built (macOS), in plan order** — DeepSeek's edits kept, except where noted:
+
+1. `exec/src/shell.ts` — roles (`resolveShell`/`resolvePosixShell` with an
+   injected `{platform, env}`, `hostShell`/`posixShell` cached, and
+   `requirePosixShell`), `NoPosixShellError`, Git roots from
+   `ProgramW6432`/`ProgramFiles`/`LOCALAPPDATA\Programs` (drive paths only),
+   `usr\bin\bash.exe` only, `pwsh` → `powershell.exe`, `shellArgv` `pwsh`,
+   `shellEnv` (finds the PATH key case-insensitively, drops `BASH_ENV` for bash).
+   My fix: `winPath` was a strict-mode type error (`first` possibly undefined).
+2. `exec/src/win-job.ts` — new, as designed (lazy `dlopen`, booleans, never throws).
+   `taskkillTree`: absolute path, argv = flags + pid, env = `{SystemRoot}`.
+3. `exec/src/process-group.ts` — win32 branch as designed. **My fix (a D5
+   bug):** with no job, `groupAlive` asked `process.kill(pid, 0)` of the leader,
+   but `groupAlive` only runs AFTER the leader exited, so a recycled pid would
+   have kept the group lingering and a later kill would have taskkilled a
+   stranger's tree. It now answers "empty" (the stated orphan gap).
+4. `exec/src/host-execution.ts` — role pick, win32 `windowsHide` (no `detached`),
+   `shellEnv`, kill once with no SIGKILL timer on win32, `killed` → 124 / `null`.
+   **Drift:** a test-only seam `posixShell?: HostShell | null` (beside the
+   existing test-only `shell`), because the plan's "NoPosixShellError via an
+   injected no-Git host" had no seam in `HostExecution` — DeepSeek's version of
+   that test returned early on every host with Git Bash, so it proved nothing.
+5. `exec/src/index.ts` — no edit needed (`export * from "./shell.ts"`).
+6–8. `config/load.ts`, `agent/harness/a2a.ts`, `cli/flags.ts` → `requirePosixShell()`
+   + `shellArgv` + `shellEnv(…, process.env)`; deps + tsconfig paths, `bun.lock`.
+9. `tools/builtins.ts` description (pwsh; Git Bash path hint). 10. `core/hooks.ts` comment.
+11. Tests + `changelog.d/windows-shell.added.md`.
+
+**Test drift (mine):**
+- `process-tree.test.ts`: DeepSeek's hard-kill test was `test.skipIf(!IS_WINDOWS)`
+  → a new non-opt-in skip on macOS (forbidden). It is now one cross-platform test
+  (win32: `taskkill /F` without `/T`; POSIX: SIGTERM = the normal-exit net, as the
+  plan says). The platform branches became one `TreeProbe` chosen once
+  (`alive`/`killPid`/`killTentacle`/`pollMs`), so no per-test win32 `if`
+  remains. Fixture path is `join(import.meta.dir, …)` (`URL.pathname` is `/C:/…`
+  on win32).
+- Two signal tests are `posixOnly("os")` (SIGHUP/SIGTERM delivery + POSIX exit
+  codes; W4 owns win32 signals) → pinned in `scripts/test/posix-only.test.ts`
+  (`process-tree.test.ts: 2`), with the reason in a comment.
+- `host-execution.test.ts` / `shell.test.ts`: win32 `if` gates rewritten to
+  branch on the resolved shell instead; the vacuous "keeps an explicit
+  BASH_ENV" pure test (it only tested an object spread) replaced by "no PATH
+  key → one is added" (the explicit-overlay case is pinned by the existing
+  HostExecution test).
+
+**Mutations (§9), macOS, each reverted after:**
+- `shellEnv` key forced to `"PATH"` → `(fail) shellEnv > Git Bash prepends its two dirs to the EXISTING Path key, adding no PATH key` (23 pass / 1 fail).
+- Git Bash path `bin\bash.exe` → 4 fail (`Git Bash is <root>\usr\bin\bash.exe…`, `winget's USER scope…`, `bin\bash.exe and System32\bash.exe… never picked`, `resolvePosixShell > win32: Git Bash only`).
+- `posixShell: null` ignored → `(fail) … refuses with NoPosixShellError, not ENOENT (D1)`.
+- background `killed` → `null` mapping dropped → `(fail) … a background job killed while running keeps a null exit code`.
+- **Not run (win32-only):** assign tentacle's own pid → (c); skip the assign → (b).
+
+**Results (macOS):** `scripts/test/posix-only.test.ts` + `packages/exec/test/` +
+`tools/test/{search,builtins}` + `config/test` → **1072 pass, 0 fail, 0 skip**;
+`agent/test/harness-*` → **217 pass, 0 fail**; `cli/test/{connect,a2a-wiring}` +
+`config/test/config-keys` (the token command / `resolveTls`) → **68 pass, 0 fail**.
+`tsc -p packages/exec` clean. In the other packages' `tsc -p`, every error is
+in a file this task did not touch. `biome check` on the 20 changed files clean.
+The full gate is left to the orchestrator's script.
 
 ## Review
 

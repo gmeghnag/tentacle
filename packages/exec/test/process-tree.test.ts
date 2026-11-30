@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { BackgroundJobs } from "../src/background.ts";
 import { HostExecution } from "../src/host-execution.ts";
 
@@ -6,6 +8,83 @@ import { HostExecution } from "../src/host-execution.ts";
 // command's tree is alive — not merely "kill returned true". `sh -c "sleep N;
 // true"` keeps `sh` waiting on a `sleep` grandchild, which is exactly what a
 // leader-only kill orphans. Each test uses a unique `sleep` marker.
+//
+// Cross-platform since docs/feat/windows-shell.md: the kill unit is a process
+// group on POSIX and a Job Object on win32, so the probe is `pgrep` there and a
+// CIM query here (`sleep.exe" <marker>` is how an MSYS sleep shows up, and the
+// leader bash carries the marker on its own command line, exactly as `sh` does).
+
+const SYSTEM_ROOT = process.env.SystemRoot ?? "C:\\Windows";
+
+/**
+ * How this host lists a command's tree and kills one process — chosen ONCE,
+ * so every test below runs unchanged on both platforms (none is skipped).
+ */
+interface TreeProbe {
+  /** Pids of every live process of the tree marked `m` (its shell and its sleeps). */
+  readonly alive: (m: string) => number[];
+  /** Kill one pid hard (the cleanup of a stray process). */
+  readonly killPid: (pid: number) => void;
+  /**
+   * Kill the tentacle process itself. win32: `taskkill /F` WITHOUT `/T`, a hard
+   * kill no handler sees, so only the job's KILL_ON_JOB_CLOSE can take its tree
+   * (D3). POSIX: a SIGKILL is out of any net's reach, so this is SIGTERM — the
+   * normal-exit net, as the signal tests pin it.
+   */
+  readonly killTentacle: (pid: number) => void;
+  /** A CIM query costs a PowerShell start, so the win32 poll is coarser. */
+  readonly pollMs: number;
+}
+
+function sigkill(pid: number): void {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    // already gone
+  }
+}
+
+/** `%SystemRoot%\System32\taskkill.exe /F /PID <pid>` — never `/T`. */
+function taskkill(pid: number): void {
+  Bun.spawnSync([`${SYSTEM_ROOT}\\System32\\taskkill.exe`, "/F", "/PID", String(pid)], {
+    stdout: "ignore",
+    stderr: "ignore",
+    windowsHide: true,
+  });
+}
+
+const POSIX_PROBE: TreeProbe = {
+  alive: (m) => {
+    const out = Bun.spawnSync(["pgrep", "-f", `sleep ${m}`])
+      .stdout.toString()
+      .trim();
+    return out === "" ? [] : out.split("\n").map(Number);
+  },
+  killPid: sigkill,
+  killTentacle: (pid) => process.kill(pid, "SIGTERM"),
+  pollMs: 50,
+};
+
+/** MSYS `sleep.exe` and the leader `bash.exe` both carry the marker, as `sh` does on POSIX. */
+const WIN32_PROBE: TreeProbe = {
+  alive: (m) => {
+    const query = `(@(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ($_.Name -like 'sleep*' -or $_.Name -like 'bash*') -and $_.CommandLine -like '*${m}*' } | ForEach-Object { $_.ProcessId }) -join ' ')`;
+    const powershell = `${SYSTEM_ROOT}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+    const out = Bun.spawnSync([powershell, "-NoProfile", "-NonInteractive", "-Command", query], {
+      stdout: "pipe",
+      stderr: "ignore",
+      windowsHide: true,
+    })
+      .stdout.toString()
+      .trim();
+    return out === "" ? [] : out.split(/\s+/).map(Number);
+  },
+  killPid: taskkill,
+  killTentacle: taskkill,
+  pollMs: 250,
+};
+
+const HOST = process.platform === "win32" ? WIN32_PROBE : POSIX_PROBE;
 
 const markers: string[] = [];
 
@@ -15,12 +94,16 @@ function marker(): string {
   return m;
 }
 
-/** Pids of every live process whose command line contains `sleep <m>`. */
-function alive(m: string): number[] {
-  const out = Bun.spawnSync(["pgrep", "-f", `sleep ${m}`])
-    .stdout.toString()
-    .trim();
-  return out === "" ? [] : out.split("\n").map(Number);
+const alive = HOST.alive;
+
+/** Whether one pid is alive (a detached child's own liveness, not a tree's). */
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as { code?: unknown }).code !== "ESRCH";
+  }
 }
 
 /** Poll until the tree is gone (or `ms` elapses); returns what is still alive. */
@@ -28,24 +111,26 @@ async function gone(m: string, ms = 2000): Promise<number[]> {
   const deadline = Date.now() + ms;
   let left = alive(m);
   while (left.length > 0 && Date.now() < deadline) {
-    await Bun.sleep(50);
+    await Bun.sleep(HOST.pollMs);
     left = alive(m);
   }
   return left;
 }
 
-/** Wait until the job's tree is actually running (sh AND its sleep). */
+/** Wait until the job's tree is actually running (its shell AND its sleep). */
 async function started(m: string): Promise<void> {
-  const deadline = Date.now() + 2000;
+  const deadline = Date.now() + 5000;
   while (alive(m).length < 2 && Date.now() < deadline) {
-    await Bun.sleep(20);
+    await Bun.sleep(HOST.pollMs);
   }
 }
 
 afterEach(() => {
   // A red run must not leak `sleep`s into the machine.
   for (const m of markers.splice(0)) {
-    Bun.spawnSync(["pkill", "-9", "-f", `sleep ${m}`]);
+    for (const pid of alive(m)) {
+      HOST.killPid(pid);
+    }
   }
 });
 
@@ -125,9 +210,9 @@ describe("process-tree kill", () => {
 describe("groups that outlive their leader (`cmd &`)", () => {
   /** Wait until `sh` is gone and only the backgrounded sleep remains. */
   async function lingering(m: string): Promise<void> {
-    const deadline = Date.now() + 2000;
+    const deadline = Date.now() + 5000;
     while (alive(m).length !== 1 && Date.now() < deadline) {
-      await Bun.sleep(20);
+      await Bun.sleep(HOST.pollMs);
     }
   }
 
@@ -164,7 +249,7 @@ describe("groups that outlive their leader (`cmd &`)", () => {
 });
 
 describe("process-exit net (main thread)", () => {
-  const fixture = new URL("./fixtures/exit-net.ts", import.meta.url).pathname;
+  const fixture = join(import.meta.dir, "fixtures", "exit-net.ts");
 
   test("tentacle's process.exit kills a running job's tree", async () => {
     const m = marker();
@@ -183,12 +268,14 @@ describe("process-exit net (main thread)", () => {
   }
 
   // `nohup` / `trap '' HUP; exec tentacle`: an inherited ignored signal must
-  // stay ignored — our listener would otherwise turn it into an exit.
+  // stay ignored — our listener would otherwise turn it into an exit. POSIX by
+  // nature: signal DELIVERY on win32 is a separate slice (W4), and this fixture
+  // is `/bin/sh` with `trap`.
   for (const [ignored, other, code] of [
     ["HUP", "SIGTERM", 143],
     ["TERM", "SIGHUP", 129],
   ] as const) {
-    test(`an inherited ignored SIG${ignored} stays ignored (nohup)`, async () => {
+    posixOnly("os")(`an inherited ignored SIG${ignored} stays ignored (nohup)`, async () => {
       const m = marker();
       const child = Bun.spawn(
         [
@@ -219,7 +306,8 @@ describe("process-exit net (main thread)", () => {
     ["SIGTERM", 143],
     ["SIGHUP", 129],
   ] as const) {
-    test(`${signal} to tentacle kills a running job's tree (exit ${code})`, async () => {
+    // The exit CODE is POSIX signal convention; win32 signal delivery is W4's.
+    posixOnly("os")(`${signal} to tentacle kills a running job's tree (exit ${code})`, async () => {
       const m = marker();
       const child = Bun.spawn([process.execPath, fixture, m, "wait"], { stdout: "pipe" });
       const reader = child.stdout.getReader();
@@ -230,4 +318,39 @@ describe("process-exit net (main thread)", () => {
       expect(await gone(m)).toEqual([]);
     });
   }
+});
+
+describe("the kill unit and what stays out of it (docs/feat/windows-shell.md D3/D4)", () => {
+  const fixture = join(import.meta.dir, "fixtures", "exit-net.ts");
+
+  test("a killed tentacle takes its shell tree with it (win32: taskkill /F, no /T)", async () => {
+    const m = marker();
+    const child = Bun.spawn([process.execPath, fixture, m, "wait"], { stdout: "pipe" });
+    const reader = child.stdout.getReader();
+    await reader.read(); // "ready" — the job has been started
+    reader.releaseLock();
+    await started(m);
+    expect(alive(m).length).toBeGreaterThan(0);
+    // win32: no /T, so no parent-pid walk — only the job's KILL_ON_JOB_CLOSE
+    // can take the tree. POSIX: the normal-exit net (see `killTentacle`).
+    HOST.killTentacle(child.pid);
+    await child.exited;
+    expect(await gone(m)).toEqual([]);
+  });
+
+  test("a detached child of tentacle is in no job and outlives its whole tree (D4)", async () => {
+    const m = marker();
+    const child = Bun.spawn([process.execPath, fixture, m, "exit", "job", "detached"], {
+      stdout: "pipe",
+    });
+    const text = await new Response(child.stdout).text();
+    expect(await child.exited).toBe(0);
+    const survivor = Number(/detached (\d+)/.exec(text)?.[1]);
+    expect(survivor).toBeGreaterThan(0);
+    // The tracked shell tree died with tentacle...
+    expect(await gone(m)).toEqual([]);
+    // ...and the child nothing tracked is still running.
+    expect(processAlive(survivor)).toBe(true);
+    HOST.killPid(survivor);
+  });
 });

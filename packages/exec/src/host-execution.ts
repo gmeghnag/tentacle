@@ -39,10 +39,24 @@ import type {
 import { FileTooLargeError } from "@tentacle/core";
 import type { Subprocess } from "bun";
 import { isLingering, killGroup, releaseGroup, trackGroup } from "./process-group.ts";
-import { type HostShell, POSIX_SH, hostShell, shellArgv } from "./shell.ts";
+import {
+  type HostShell,
+  NoPosixShellError,
+  POSIX_SH,
+  hostShell,
+  requirePosixShell,
+  shellArgv,
+  shellEnv,
+} from "./shell.ts";
 
 /** Grace between SIGTERM and SIGKILL when killing a command's process group. */
 export const KILL_GRACE_MS = 2000;
+
+/** The exit code a killed command reports (`exec`; a background job keeps `null`). */
+export const KILLED_EXIT_CODE = 124;
+
+/** POSIX spawns each command into its own process group; win32 uses a job object (D7). */
+const IS_WINDOWS = process.platform === "win32";
 
 export interface HostExecutionConfig {
   /** Default working directory for commands and relative file paths. */
@@ -96,6 +110,12 @@ export interface HostExecutionConfig {
    * a test does, to pin the no-bash fallback on a host that has bash.
    */
   readonly shell?: HostShell;
+  /**
+   * TEST SEAM ONLY: the POSIX role's shell (default `posixShell()`); `null` =
+   * this host has none (win32 without Git Bash), so a non-model command throws
+   * `NoPosixShellError`. Wiring never sets it.
+   */
+  readonly posixShell?: HostShell | null;
 }
 
 /** Thrown when a write would escape the workspace root. */
@@ -321,10 +341,18 @@ export class HostExecution implements ExecutionEnvironment {
   private readonly beforeRead: ((realPath: string) => void | Promise<void>) | undefined;
   /** How a resolved path's canonical form is asked for (the kernel, or a test's stand-in). */
   private readonly resolvePath: (path: string) => string;
-  /** The shell a model-written command runs in (docs/fix/shell-bash.md); `/bin/sh` for everything else. */
+  /** The shell a MODEL-written command runs in; the POSIX role for everything else. */
   private readonly shell: HostShell;
+  /** The POSIX role, when a test pinned it (`undefined` = `requirePosixShell()`). */
+  private readonly posixShellOverride: HostShell | null | undefined;
   /** Commands whose leader exited (their group was handed to `releaseGroup`). */
   private readonly released = new WeakSet<Subprocess>();
+  /**
+   * Commands THIS instance killed where the OS no longer reports it (win32: a
+   * `TerminateJobObject` yields a plain exit code, D6), so they are reported as
+   * killed — `exec` → 124, a background job → `null`.
+   */
+  private readonly killed = new WeakSet<Subprocess>();
 
   constructor(config?: HostExecutionConfig) {
     this.id = config?.id ?? "host";
@@ -336,6 +364,7 @@ export class HostExecution implements ExecutionEnvironment {
     this.beforeRead = config?.beforeRead;
     this.resolvePath = config?.realpath ?? safeRealpath;
     this.shell = config?.shell ?? hostShell();
+    this.posixShellOverride = config?.posixShell;
     this.defaultCwd = resolve(config?.cwd ?? process.cwd());
     this.root = realEntryPath(resolve(config?.root ?? this.defaultCwd), this.resolvePath);
     const writable = writableRootsOf(config?.writableDirs ?? [], this.resolvePath);
@@ -371,7 +400,9 @@ export class HostExecution implements ExecutionEnvironment {
       await proc.exited;
       // A process killed by a signal reports a null exit code; surface it as a
       // non-zero failure so callers can treat timeout/abort as an error.
-      const exitCode = proc.exitCode ?? 124;
+      const exitCode = this.killed.has(proc)
+        ? KILLED_EXIT_CODE
+        : (proc.exitCode ?? KILLED_EXIT_CODE);
       return { stdout, stderr, exitCode };
     } finally {
       if (timer !== undefined) {
@@ -399,26 +430,29 @@ export class HostExecution implements ExecutionEnvironment {
       stdout: proc.stdout,
       stderr: proc.stderr,
       // proc.exited resolves with the exit code; a signal-killed process reports
-      // a null exitCode, which we preserve to distinguish it from a clean exit.
-      exited: proc.exited.then(() => proc.exitCode),
+      // a null exitCode, which we preserve to distinguish it from a clean exit
+      // (on win32 a killed job reports a plain code instead, hence `killed`).
+      exited: proc.exited.then(() => (this.killed.has(proc) ? null : proc.exitCode)),
       kill: () => this.terminate(proc),
     };
   }
 
   /**
-   * `<shell> -c command` as the leader of its OWN process group (`detached`), so
-   * a kill can reach everything it starts. The group is registered with the
-   * process-exit net until it is empty (see `releaseGroup`).
+   * `<shell> -c command` as the leader of its OWN kill unit: on POSIX a process
+   * group (`detached`, so a kill reaches everything it starts); on win32 a Job
+   * Object assigned to it right after the spawn (`trackGroup`, D3). The unit is
+   * registered with the process-exit net until it is empty (see `releaseGroup`).
    *
-   * The shell is `/bin/sh` unless the caller says the command is a model shell
-   * call (`modelShell`), in which case it is the host's preferred shell — bash
-   * where the host has it (docs/fix/shell-bash.md D1/D2).
+   * The shell is the POSIX role (`posixShell()`; `/bin/sh` on POSIX, Git Bash on
+   * win32 — where its absence is a typed `NoPosixShellError`) unless the caller
+   * says the command is a model shell call (`modelShell`), in which case it is
+   * the host's preferred shell (docs/fix/shell-bash.md D1/D2).
    */
   private spawnShell(
     command: string,
     options?: ExecOptions,
   ): Subprocess<"ignore" | Uint8Array, "pipe", "pipe"> {
-    const shell = options?.modelShell === true ? this.shell : POSIX_SH;
+    const shell = options?.modelShell === true ? this.shell : this.posixRole();
     const proc = Bun.spawn(shellArgv(shell, command), {
       cwd: options?.cwd ?? this.defaultCwd,
       env: this.childEnv(options, shell),
@@ -426,8 +460,11 @@ export class HostExecution implements ExecutionEnvironment {
       stdin: options?.stdin !== undefined ? new TextEncoder().encode(options.stdin) : "ignore",
       stdout: "pipe",
       stderr: "pipe",
-      // Not in Bun's TS types, but honoured: the child gets pgid = its pid.
-      ...({ detached: true } as object),
+      // Both options are accepted but not in Bun's TS types. POSIX: `detached`
+      // gives the child pgid = its pid, the kill unit. win32: `detached` is
+      // `DETACHED_PROCESS`, which makes every console grandchild open a window —
+      // the job object replaces it, and the child stays hidden instead (D7).
+      ...(IS_WINDOWS ? ({ windowsHide: true } as object) : ({ detached: true } as object)),
     });
     trackGroup(proc.pid);
     void proc.exited.then(() => {
@@ -455,6 +492,13 @@ export class HostExecution implements ExecutionEnvironment {
     if (!killGroup(proc.pid, "SIGTERM")) {
       return false;
     }
+    if (IS_WINDOWS) {
+      // D6: no SIGTERM to catch on a console-less child — the job kill is hard
+      // and immediate, so there is no grace window and nothing to escalate to.
+      // `TerminateJobObject` still reports a plain exit code: record the kill.
+      this.killed.add(proc);
+      return true;
+    }
     setTimeout(() => killGroup(proc.pid, "SIGKILL"), this.killGraceMs).unref();
     return true;
   }
@@ -466,17 +510,24 @@ export class HostExecution implements ExecutionEnvironment {
    * unscrubbed — an explicit value is an opt-in, same policy as the MCP stdio
    * transport (`mcp/transport.ts`).
    *
-   * A bash child also drops an INHERITED `BASH_ENV`: a non-interactive bash
-   * sources that file before the command, which `/bin/sh` never did, so leaving
-   * it would run user code the approved command never named. An explicit
-   * `options.env.BASH_ENV` still wins (the overlay below is the opt-in).
+   * `shellEnv` then shapes it for the shell: an inherited `BASH_ENV` is dropped
+   * for bash (a non-interactive bash sources that file before the command, and
+   * `/bin/sh` never did), Git Bash gets Git's own bin dirs on PATH
+   * (docs/feat/windows-shell.md Design 1).
    */
-  private childEnv(options?: ExecOptions, shell: HostShell = POSIX_SH): Record<string, string> {
-    const base = scrubSensitiveEnv(process.env);
-    if (shell.kind === "bash") {
-      const inherited = "BASH_ENV";
-      delete base[inherited];
+  /** The POSIX role's shell, or `NoPosixShellError` where the host has none (D1). */
+  private posixRole(): HostShell {
+    if (this.posixShellOverride === undefined) {
+      return requirePosixShell();
     }
+    if (this.posixShellOverride === null) {
+      throw new NoPosixShellError();
+    }
+    return this.posixShellOverride;
+  }
+
+  private childEnv(options?: ExecOptions, shell: HostShell = POSIX_SH): Record<string, string> {
+    const base = shellEnv(shell, scrubSensitiveEnv(process.env));
     return options?.env ? { ...base, ...options.env } : base;
   }
 

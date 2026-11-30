@@ -193,6 +193,9 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     ["packages/cli/test/voice-tui-config.test.ts", 1],
     ["packages/docker/test/byte-duplex.test.ts", 2],
     ["packages/docker/test/ssh-dialer.test.ts", 1],
+    // SIGHUP/SIGTERM delivery + POSIX exit codes (W4 owns win32 signals);
+    // the rest of the file runs natively since docs/feat/windows-shell.md.
+    ["packages/exec/test/process-tree.test.ts", 2],
   ],
 };
 

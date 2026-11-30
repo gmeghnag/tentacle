@@ -26,8 +26,27 @@ import { FFIType, dlopen, ptr } from "bun:ffi";
  * (`releaseGroup`): an empty group is untracked, a non-empty one stays tracked
  * as "lingering" and is re-probed until it empties. A group with members keeps
  * its pgid, so a lingering pgid is never a recycled one.
+ *
+ * win32 has no process groups (docs/feat/windows-shell.md D3–D8): the same
+ * exports are backed by ONE Job Object per tracked pid (`win-job.ts`), assigned
+ * right after the spawn. "Group alive" is the job's `ActiveProcesses`, kill is
+ * `TerminateJobObject`, release of an empty job closes the handle — so the
+ * lingering semantics above hold unchanged. When no job can be made, the
+ * fallback is `taskkill /T /F` while the leader still runs (D5; a leader that
+ * already exited leaves its orphans, a stated gap). Handles are process-wide and
+ * kill-on-close IS the net, so a Worker arms the job itself instead of
+ * forwarding (D8); the SIGHUP/SIGTERM listeners stay POSIX-only (W4 owns win32
+ * signals). POSIX behaviour is untouched.
  */
 import { isMainThread } from "node:worker_threads";
+import {
+  type WinJob,
+  armJob,
+  closeJob,
+  jobActiveProcesses,
+  taskkillTree,
+  terminateJob,
+} from "./win-job.ts";
 
 export type GroupOp = "add" | "remove";
 /** Carries a worker's group add/remove to the main thread. */
@@ -68,8 +87,11 @@ function probeIgnored(signums: readonly number[]): boolean[] {
   }
 }
 
+const isWindows = process.platform === "win32";
+
 // SIGHUP = 1, SIGTERM = 15 on both macOS and Linux.
-const [hupIgnored, termIgnored] = isMainThread ? probeIgnored([1, 15]) : [false, false];
+const [hupIgnored, termIgnored] =
+  isMainThread && !isWindows ? probeIgnored([1, 15]) : [false, false];
 
 /** How often lingering groups are re-probed for emptiness. */
 export const LINGER_PROBE_MS = 5000;
@@ -79,6 +101,12 @@ let forwarder: GroupForwarder | null = null;
 let netInstalled = false;
 /** This thread's released-but-not-empty groups (whoever spawned them probes). */
 const lingering = new Set<number>();
+/**
+ * win32: the job arming each tracked pid; `null` = no job could be made, so the
+ * `taskkill` fallback applies. Process-wide handles, so a Worker's own entry is
+ * enough (D8).
+ */
+const winJobs = new Map<number, WinJob | null>();
 let probeTimer: ReturnType<typeof setInterval> | null = null;
 
 /**
@@ -96,6 +124,15 @@ function isSignalablePgid(pgid: unknown): pgid is number {
 export function killGroup(pgid: number, signal: NodeJS.Signals): boolean {
   if (!isSignalablePgid(pgid)) {
     return false;
+  }
+  if (isWindows) {
+    const job = winJobs.get(pgid);
+    if (job === undefined) {
+      return false; // never tracked by us
+    }
+    // No job: the pid is only trustworthy while its leader runs, and a released
+    // group is untracked (`groupAlive` answers from the leader) — D5's gap.
+    return job === null ? taskkillTree(pgid) : terminateJob(job);
   }
   try {
     process.kill(-pgid, signal);
@@ -119,6 +156,11 @@ function installNet(): void {
   // SIGKILL, not TERM: an exit handler is synchronous and cannot wait out a
   // grace period. Orderly shutdown is `BackgroundJobs.dispose()`'s job.
   process.on("exit", killAll);
+  if (isWindows) {
+    // No SIGHUP/SIGTERM delivery on win32 (W4 owns win32 signals): the job's
+    // kill-on-close and the exit handler above are the whole net.
+    return;
+  }
   // SIGINT is left alone: every mode already routes it to `process.exit`.
   if (!hupIgnored) {
     process.on("SIGHUP", () => process.exit(129));
@@ -131,6 +173,14 @@ function installNet(): void {
 /** Register a live group so tentacle's exit kills it. */
 export function trackGroup(pgid: number): void {
   if (!isSignalablePgid(pgid)) {
+    return;
+  }
+  if (isWindows) {
+    // Arm the job NOW: Windows adds only a job member's FUTURE children, so a
+    // delay lets the shell fork its tree out of reach (D3).
+    winJobs.set(pgid, armJob(pgid) ?? null);
+    live.add(pgid);
+    installNet();
     return;
   }
   if (!isMainThread) {
@@ -146,6 +196,16 @@ export function untrackGroup(pgid: number): void {
   if (!isSignalablePgid(pgid)) {
     return;
   }
+  if (isWindows) {
+    const job = winJobs.get(pgid);
+    winJobs.delete(pgid);
+    live.delete(pgid);
+    if (job != null) {
+      // Released AND empty: closing the handle kills nothing.
+      closeJob(job);
+    }
+    return;
+  }
   if (!isMainThread) {
     forwarder?.("remove", pgid);
     return;
@@ -155,6 +215,17 @@ export function untrackGroup(pgid: number): void {
 
 /** Whether the group still has members. `EPERM` counts as alive (conservative). */
 function groupAlive(pgid: number): boolean {
+  if (isWindows) {
+    const job = winJobs.get(pgid);
+    if (job === undefined) {
+      return false;
+    }
+    // A job answers for its whole tree, orphans included. Without one (D5) the
+    // only handle is the leader's pid, and `groupAlive` is asked only once the
+    // leader EXITED — its pid may already be recycled, so the group counts as
+    // empty (never kept, never taskkilled later: the stated orphan gap).
+    return job !== null && jobActiveProcesses(job) > 0;
+  }
   try {
     process.kill(-pgid, 0);
     return true;

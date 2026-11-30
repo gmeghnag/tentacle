@@ -584,9 +584,15 @@ const KILLED_EXIT_CODE = 124;
  */
 function shellCommandDescription(): string {
   const shell = hostShell();
-  return shell.kind === "bash"
-    ? `Bash command to run via ${shell.path} -c.`
-    : "Shell command to run via /bin/sh -c (POSIX sh: no bash-only syntax).";
+  if (shell.kind === "pwsh") {
+    return `PowerShell command to run via ${shell.path} -Command (not bash: use PowerShell syntax).`;
+  }
+  if (shell.kind === "bash") {
+    const gitBash =
+      shell.gitRoot === undefined ? "" : " (Git Bash on Windows: write paths as C:/x or /c/x)";
+    return `Bash command to run via ${shell.path} -c.${gitBash}`;
+  }
+  return "Shell command to run via /bin/sh -c (POSIX sh: no bash-only syntax).";
 }
 
 const shellInput = z.object({

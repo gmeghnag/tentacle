@@ -23,6 +23,7 @@ import {
   JsonRpcTransportFactory,
 } from "@a2a-js/sdk/client";
 import { anySignal } from "@tentacle/core";
+import { requirePosixShell, shellArgv, shellEnv } from "@tentacle/exec/shell";
 import { redactText } from "../redact.ts";
 import {
   type MapState,
@@ -75,7 +76,11 @@ const defaultLookup: A2ALookup = async (host) =>
 
 /** `sh -c` under the caller's signal; a failure carries the exit code only (never output). */
 const defaultRunner: A2ACommandRunner = async (command, signal) => {
-  const proc = Bun.spawn(["/bin/sh", "-c", command], {
+  // POSIX by contract (the caller's command is a shell script): Git Bash on
+  // win32, never PowerShell (docs/feat/windows-shell.md D1).
+  const shell = requirePosixShell();
+  const proc = Bun.spawn(shellArgv(shell, command), {
+    env: shellEnv(shell, process.env),
     stdout: "pipe",
     stderr: "ignore",
     ...(signal ? { signal } : {}),

@@ -8,6 +8,7 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import { expandHomeTilde } from "@tentacle/core";
+import { requirePosixShell, shellArgv, shellEnv } from "@tentacle/exec/shell";
 import { type ParseError, parse, printParseErrorCode } from "jsonc-parser";
 import {
   AGENTS_FILENAME,
@@ -588,7 +589,11 @@ class KeyCommandExit extends ConfigError {
 }
 
 async function defaultRunner(command: string, signal?: AbortSignal): Promise<string> {
-  const proc = Bun.spawn(["/bin/sh", "-c", command], {
+  // A `sh` command is POSIX by contract: Git Bash on win32, never PowerShell
+  // (docs/feat/windows-shell.md D1) — and a typed refusal where there is none.
+  const shell = requirePosixShell();
+  const proc = Bun.spawn(shellArgv(shell, command), {
+    env: shellEnv(shell, process.env),
     stdout: "pipe",
     stderr: "pipe",
     ...(signal ? { signal } : {}),

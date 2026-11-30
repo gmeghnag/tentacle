@@ -21,6 +21,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { requirePosixShell, shellArgv, shellEnv } from "@tentacle/exec/shell";
 import { classifyPattern } from "../src/search-dialect.ts";
 import {
   MAX_BYTES,
@@ -45,8 +46,24 @@ afterAll(() => {
   rmSync(ROOT, { recursive: true, force: true });
 });
 
+/**
+ * `sh -c` for the test's OWN fixtures — the same POSIX role the source uses
+ * (docs/feat/windows-shell.md D1): `/bin/sh` on POSIX, Git Bash on win32, whose
+ * PATH must also carry Git's `find`/`grep`/`sed`, not `System32\find.exe`.
+ */
+function shRun(
+  command: string,
+  options: { cwd?: string; env?: Record<string, string> } = {},
+): ReturnType<typeof Bun.spawnSync> {
+  const shell = requirePosixShell();
+  return Bun.spawnSync(shellArgv(shell, command), {
+    ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+    env: shellEnv(shell, options.env ?? process.env),
+  });
+}
+
 function runFallback(command: string, cwd = FX) {
-  const proc = Bun.spawnSync(["/bin/sh", "-c", command], { cwd, env: { PATH: BIN } });
+  const proc = shRun(command, { cwd, env: { PATH: BIN } });
   const decoder = new TextDecoder("utf-8", { fatal: false });
   return {
     stdout: decoder.decode(new Uint8Array(proc.stdout)),
@@ -200,7 +217,7 @@ describe("T-S1: the fallback and the recorded rg run render the same SHAPE", () 
   }
 
   test("vacuity guard: the scrubbed PATH really has no rg", () => {
-    const proc = Bun.spawnSync(["/bin/sh", "-c", "command -v rg"], { env: { PATH: BIN } });
+    const proc = shRun("command -v rg", { env: { PATH: BIN } });
     expect(proc.exitCode).not.toBe(0);
     expect(new TextDecoder().decode(new Uint8Array(proc.stdout)).trim()).toBe("");
   });
@@ -243,7 +260,7 @@ describe("T-S2: hostile PATTERNS never reach the shell", () => {
     Bun.write(join(dir, "a.txt"), "$HOME\n$(touch pwned)\n");
     searchGrep({ pattern: "$(touch pwned)", path: name, fixed_strings: true });
     searchGrep({ pattern: "$HOME", path: name, fixed_strings: true });
-    const created = Bun.spawnSync(["/bin/sh", "-c", `ls -a ${shq(dir)}`]);
+    const created = shRun(`ls -a ${shq(dir)}`);
     const listing = new TextDecoder().decode(new Uint8Array(created.stdout));
     expect(listing).not.toContain("pwned");
     expect(listing).toContain("a.txt");
@@ -817,7 +834,7 @@ function searchReal(
   if (!built.ok) {
     return { refused: built.refusal.message };
   }
-  const proc = Bun.spawnSync(["/bin/sh", "-c", built.plan.command], {
+  const proc = shRun(built.plan.command, {
     cwd,
     env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...env },
   });
@@ -884,7 +901,7 @@ describe("T-S9 (O1): rg ignores the user's ripgrep config and follows nothing", 
     const env = { RIPGREP_CONFIG_PATH: join(root, "rgrc") };
     // Vacuity guard: THIS rg really honours that config — without the fixed
     // flags the escape happens, so the assertion below is not vacuous.
-    const plain = Bun.spawnSync(["/bin/sh", "-c", "rg --no-heading --line-number -e AKIA -- ."], {
+    const plain = shRun("rg --no-heading --line-number -e AKIA -- .", {
       cwd: ws,
       env: { PATH: process.env.PATH ?? "", ...env },
     });

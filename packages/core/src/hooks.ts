@@ -11,7 +11,7 @@ export interface HookSpec {
   readonly name?: string;
   /** Tool events only: a name, `a|b` alternatives, or a JS regex (unanchored). Absent / "*" = all. */
   readonly matcher?: string;
-  /** Run with `/bin/sh -c` in the session's working folder; JSON input on stdin. */
+  /** Run with `/bin/sh -c` (Git Bash on Windows) in the session's working folder; JSON input on stdin. */
   readonly command: string;
   /** Seconds; default 600. */
   readonly timeout?: number;
