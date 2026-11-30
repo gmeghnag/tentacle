@@ -19,6 +19,7 @@
  * Plain stdout/stderr, never Ink (AGENTS §7: nothing writes raw to a terminal
  * Ink owns — there is no Ink here).
  */
+import { existsSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
 import { resolve } from "node:path";
 import { projectKey } from "@tentacle/agent";
@@ -27,13 +28,19 @@ import {
   type DaemonRecord,
   type DeviceProjectRef,
   type DeviceStoreFailure,
+  type PairingResponder,
+  type PairingResponderOptions,
+  type StoreLock,
+  acquireStoreLock,
   addDevice,
+  bunRelayDialer,
   closePairing,
   loadOrCreateIdentity,
   openPairing,
   projectLabel,
   readClaim,
   readDaemonRecords,
+  startPairingResponder,
   sweepDeadDaemonRecords,
   writePairingDecision,
 } from "@tentacle/daemon";
@@ -42,8 +49,10 @@ import {
   PAIRING_CODE_LENGTH,
   formatPairingPayload,
   normalizePairingCode,
+  relayAddress,
 } from "@tentacle/protocol";
 import { type Random, formatPairingSas, systemRandom } from "@tentacle/transport/noise";
+import { relayIdOf } from "@tentacle/transport/relay-id";
 import { renderUnicodeCompact } from "uqr";
 import { DEFAULT_STALE_AFTER_MS } from "./discovery.ts";
 import {
@@ -52,7 +61,11 @@ import {
   machineInterfaces,
   pairAddresses,
 } from "./pair-addresses.ts";
+import { readRelaySecret } from "./relay-secret.ts";
+import { type RelayOptions, relayChoice } from "./serve-relay.ts";
+import { daemonStoreDir } from "./serve.ts";
 import { untrustedText } from "./untrusted-text.ts";
+import { insideWorkload } from "./workload.ts";
 import { isYes } from "./workspace-mount.ts";
 
 /** How often the window is checked for a claim: fast enough to feel instant, cheap enough to leave running. */
@@ -64,7 +77,9 @@ export interface PairOptions {
   /**
    * The project to pair (docs/feat/mobile-projects.md §5, Owner Q6): `--project
    * <dir>`, else the folder `pair` runs in. The phone gets THAT folder's live
-   * `serve` only; with none running there, `pair` refuses.
+   * `serve`; with none running there it takes the OFFLINE path
+   * (docs/feat/pair-offline.md) — this process opens a pairing-only window over
+   * the project's relay, so the first daemon started there accepts the phone.
    */
   readonly projectDir?: string;
   /** `--address`, in the order given: appended after the daemon records' own. */
@@ -88,6 +103,33 @@ export interface PairOptions {
   readonly err: (text: string) => void;
   /** The `[y/N]`, when there is a terminal. Absent = nobody can confirm, so the claim is declined. */
   readonly ask?: (prompt: string) => Promise<string>;
+  /**
+   * The config file's `relay` section, for the OFFLINE path: `relayChoice` decides
+   * whether `pair` may carry the relay address, and refuses a URL it cannot use.
+   * Absent = no config section (on, `DEFAULT_RELAY_URL`).
+   */
+  readonly relay?: RelayOptions["config"];
+  /**
+   * This project's daemon store (`<configDir>/daemon/<projectKey>`, the SAME as a
+   * later daemon's `daemonStoreDir`): its `relay.json` is the address a future
+   * daemon answers on, and its `.lock` is taken for the window.
+   * Default: `daemonStoreDir({configDir, cwd: <the target folder>})`.
+   */
+  readonly storeDir?: string;
+  /**
+   * Start the pairing-only responder (default `startPairingResponder`). Injected
+   * because a test must pair without a relay on the network: the spy records that
+   * `pair` started it, and where.
+   */
+  readonly responder?: (options: PairingResponderOptions) => PairingResponder;
+  /**
+   * Is this a pod/container? (`insideWorkload`.) Injected so a test can prove the
+   * refusal on BOTH paths without being in one; default: the process's own env
+   * and filesystem.
+   */
+  readonly workload?: boolean;
+  /** The audit lines the responder reports (a refusal, a registered id). */
+  readonly onAudit?: (line: string) => void;
   /** Default: `setTimeout`. */
   readonly sleep?: (ms: number) => Promise<void>;
   /** Default: a cancellable `setTimeout`. Bounds the `[y/N]` by the window. */
@@ -261,6 +303,137 @@ export function noServeHint(dir: string): string {
 }
 
 /**
+ * Why `pair` refuses inside a pod or container (docs/feat/pair-offline.md OD5):
+ * it would mint a COMPUTER identity a phone then trusts, and a workload is not
+ * the user's computer (AGENTS §7: identity is with the user, a pod is not
+ * trusted).
+ */
+export const WORKLOAD_REFUSAL =
+  "pair refuses to run inside a container/pod: pair from your own computer";
+
+/** What a `pair` with NO daemon running needs to pair one phone. */
+export interface OfflinePairing {
+  readonly project: DeviceProjectRef;
+  /** The QR's addresses: `--address` ones, then the relay's (OD2 — no LAN guess). */
+  readonly addresses: readonly string[];
+  /** The relay URL the id came from (printed: a later daemon must use the same one). */
+  readonly relayUrl: string;
+  readonly storeDir: string;
+  /**
+   * Start the pairing-only responder — AFTER the window is open: the link dials
+   * only while the authority says something wants it reachable, and an open
+   * window of this project is exactly that.
+   */
+  readonly start: () => PairingResponder;
+  /** Stop the responder and release the project's store lock. Idempotent. */
+  readonly stop: () => Promise<void>;
+}
+
+export type OfflinePairingResult =
+  | { readonly ok: true; readonly pairing: OfflinePairing }
+  /** Refused BEFORE anything was written: the message `pair` prints. */
+  | { readonly ok: false; readonly message: string };
+
+/**
+ * The offline half of `pair` (docs/feat/pair-offline.md Design 2–5): the relay
+ * decision, the project's store lock, its `relay.json`, and the addresses — the
+ * SAME id and file a daemon started later reads, so the address in the QR is one
+ * that daemon will answer on.
+ *
+ * Every refusal here happens before anything is written, and releases the lock
+ * it may have taken. The window is NOT opened yet: this function only decides
+ * and prepares, so a refusal leaves no trace at all.
+ */
+export function openOfflinePairing(input: {
+  readonly configDir: string;
+  readonly dir: string;
+  readonly extraAddresses?: readonly string[];
+  readonly relay?: RelayOptions["config"];
+  readonly storeDir?: string;
+  readonly responder?: (options: PairingResponderOptions) => PairingResponder;
+  readonly onAudit?: (line: string) => void;
+}): OfflinePairingResult {
+  const choice = relayChoice(input.relay !== undefined ? { config: input.relay } : {});
+  if (choice.kind === "off") {
+    // Without a relay an offline `pair` has no address a future daemon answers
+    // on (OD2): the honest instruction is the live path's own.
+    return { ok: false, message: noServeHint(input.dir) };
+  }
+  if (choice.kind === "refused") {
+    return { ok: false, message: `no daemon here, and ${choice.reason}` };
+  }
+  const storeDir = input.storeDir ?? daemonStoreDir({ configDir: input.configDir, cwd: input.dir });
+  let lock: StoreLock;
+  try {
+    lock = acquireStoreLock(storeDir);
+  } catch (error) {
+    // A live holder (a daemon starting, or another `pair`): its own message
+    // already names the pid and the lock file.
+    return { ok: false, message: error instanceof Error ? error.message : String(error) };
+  }
+  const secret = readRelaySecret(storeDir);
+  if (!secret.ok) {
+    lock.release();
+    return {
+      ok: false,
+      message: `the relay identity cannot be used: ${secret.detail} (a daemon would refuse it too)`,
+    };
+  }
+  // The relay address and any `--address`, and NOTHING guessed: a future
+  // daemon's LAN port is its own choice (`serve-start.ts` binds `--port 0`).
+  const found = pairAddresses({
+    records: [],
+    interfaces: [],
+    extra: [...(input.extraAddresses ?? []), relayAddress(choice.url, relayIdOf(secret.secret))],
+  });
+  if (!found.ok) {
+    lock.release();
+    return {
+      ok: false,
+      message:
+        found.reason === "invalid"
+          ? `not an address a phone can dial (a ws(s) URL ending in /e2e): ${found.invalid
+              .map((a) => untrustedText(a))
+              .join(", ")}`
+          : `too many addresses for one QR code (${found.count}); keep at most 8`,
+    };
+  }
+  const project: DeviceProjectRef = { key: projectKey(input.dir), cwd: input.dir };
+  let responder: PairingResponder | undefined;
+  let stopped = false;
+  const stop = async (): Promise<void> => {
+    if (stopped) {
+      return;
+    }
+    stopped = true;
+    await responder?.stop();
+    lock.release();
+  };
+  return {
+    ok: true,
+    pairing: {
+      project,
+      addresses: found.addresses,
+      relayUrl: choice.url,
+      storeDir,
+      start: () => {
+        const started = (input.responder ?? startPairingResponder)({
+          configDir: input.configDir,
+          project,
+          relayUrl: choice.url,
+          secret: secret.secret,
+          dial: bunRelayDialer(),
+          ...(input.onAudit !== undefined ? { onAudit: input.onAudit } : {}),
+        });
+        responder = started;
+        return started;
+      },
+      stop,
+    },
+  };
+}
+
+/**
  * Run `pair`. Returns the exit code: 0 paired, 1 refused/expired/declined.
  * Every path closes the window it opened.
  */
@@ -273,6 +446,12 @@ export async function pairCommand(options: PairOptions): Promise<number> {
   const ttlMs = options.ttlMs;
 
   const computerName = options.name ?? options.hostname ?? osHostname();
+  // Before the identity exists (OD5): a pod would otherwise mint a computer key
+  // a phone then trusts, on BOTH paths.
+  if (options.workload ?? insideWorkload(process.env, existsSync)) {
+    err(`[error] ${WORKLOAD_REFUSAL}\n`);
+    return 1;
+  }
   const identity = loadOrCreateIdentity(configDir, { name: computerName, random, now });
   if (!identity.ok) {
     // F14: never overwritten, never guessed at — the file is named.
@@ -288,39 +467,60 @@ export async function pairCommand(options: PairOptions): Promise<number> {
     );
   }
 
-  // The target project FIRST (Owner Q6): with no live serve in that folder there
-  // is nothing a phone could pair with, and opening a window anyway would hand
-  // out a code no serve will ever honour.
+  // The target project FIRST (Owner Q6): with a live serve in that folder, the
+  // phone pairs with IT — today's path, unchanged. With none, the OFFLINE path
+  // (docs/feat/pair-offline.md): the relay address of the project's own
+  // `relay.json`, served by this process's pairing-only responder, so the entry
+  // written here is accepted by the first daemon that starts there.
   const target = pairTargetOf(configDir, {
     ...(options.projectDir !== undefined ? { projectDir: options.projectDir } : {}),
     ...(alive !== undefined ? { alive } : {}),
   });
-  if (!target.ok) {
-    err(`[error] ${noServeHint(target.dir)}\n`);
-    return 1;
-  }
-  const project = target.project;
-  const label = projectLabel(project);
-  const found = pairAddressesOf(target.record, {
-    ...(options.extraAddresses !== undefined ? { extraAddresses: options.extraAddresses } : {}),
-    ...(options.interfaces !== undefined ? { interfaces: options.interfaces } : {}),
-  });
-  if (!found.ok) {
-    if (found.reason === "invalid") {
-      err(
-        `[error] not an address a phone can dial (a ws(s) URL ending in /e2e): ${found.invalid
-          .map((a) => untrustedText(a))
-          .join(", ")}\n`,
-      );
-    } else {
-      err(`[error] too many addresses for one QR code (${found.count}); keep at most 8\n`);
+  let project: DeviceProjectRef;
+  let addresses: readonly string[];
+  let offline: OfflinePairing | undefined;
+  if (target.ok) {
+    project = target.project;
+    const found = pairAddressesOf(target.record, {
+      ...(options.extraAddresses !== undefined ? { extraAddresses: options.extraAddresses } : {}),
+      ...(options.interfaces !== undefined ? { interfaces: options.interfaces } : {}),
+    });
+    if (!found.ok) {
+      if (found.reason === "invalid") {
+        err(
+          `[error] not an address a phone can dial (a ws(s) URL ending in /e2e): ${found.invalid
+            .map((a) => untrustedText(a))
+            .join(", ")}\n`,
+        );
+      } else {
+        err(`[error] too many addresses for one QR code (${found.count}); keep at most 8\n`);
+      }
+      return 1;
     }
-    return 1;
+    if (found.addresses.length === 0) {
+      err(`[error] ${REACHABLE_HINT}\n`);
+      return 1;
+    }
+    addresses = found.addresses;
+  } else {
+    const prepared = openOfflinePairing({
+      configDir,
+      dir: target.dir,
+      ...(options.extraAddresses !== undefined ? { extraAddresses: options.extraAddresses } : {}),
+      ...(options.relay !== undefined ? { relay: options.relay } : {}),
+      ...(options.storeDir !== undefined ? { storeDir: options.storeDir } : {}),
+      ...(options.responder !== undefined ? { responder: options.responder } : {}),
+      ...(options.onAudit !== undefined ? { onAudit: options.onAudit } : {}),
+    });
+    if (!prepared.ok) {
+      err(`[error] ${prepared.message}\n`);
+      return 1;
+    }
+    offline = prepared.pairing;
+    project = offline.project;
+    addresses = offline.addresses;
   }
-  if (found.addresses.length === 0) {
-    err(`[error] ${REACHABLE_HINT}\n`);
-    return 1;
-  }
+  const label = projectLabel(project);
 
   const code = newPairingCode(random);
   const opened = openPairing(configDir, {
@@ -333,6 +533,8 @@ export async function pairCommand(options: PairOptions): Promise<number> {
   });
   if (!opened.ok) {
     err(`[error] cannot open a pairing window: ${opened.path}: ${opened.reason}\n`);
+    // The offline path holds the project's store lock: a refusal must not leak it.
+    await offline?.stop();
     return 1;
   }
   const session = opened.session;
@@ -346,12 +548,16 @@ export async function pairCommand(options: PairOptions): Promise<number> {
   let dispose: (() => void) | undefined;
   try {
     dispose = options.exitHooks?.(close);
+    // The responder starts with the WINDOW open: its authority dials the relay
+    // only while something wants this daemon reachable, and an open window of
+    // this project is exactly that (`wantsReachability`).
+    offline?.start();
     const payload = formatPairingPayload({
       v: 1,
       key: identity.identity.publicKey,
       computer: identity.identity.name,
       code,
-      addresses: found.addresses,
+      addresses,
       // `p=`: the phone shows it before the human answers, and refuses a
       // pairing whose result names another project (F17).
       project: label,
@@ -367,6 +573,13 @@ export async function pairCommand(options: PairOptions): Promise<number> {
         (session.expiresAt - now) / 60_000,
       )} minute(s).\n`,
     );
+    if (offline !== undefined) {
+      // Named, not hidden: a daemon later started with another `--relay` URL
+      // has a different address, and the phone would only find it by discovery.
+      err(
+        `[pair] no daemon is running in ${untrustedText(project.cwd)}: the phone reaches this project through the relay ${untrustedText(offline.relayUrl)} once one runs there.\n`,
+      );
+    }
 
     const verdict = await waitForClaim(session.sid, session.expiresAt, {
       configDir,
@@ -382,9 +595,18 @@ export async function pairCommand(options: PairOptions): Promise<number> {
       out,
       err,
     });
+    if (verdict === 0 && offline !== undefined) {
+      err(
+        "[pair] start the daemon here (`tentacle daemon`, or /remote-control) and the phone connects; until then it shows the project offline.\n",
+      );
+    }
     return verdict;
   } finally {
     close();
+    // Window first, then the responder (it must stop registering before the
+    // store lock is released: another `pair`/daemon takes it next), then the
+    // lock. Awaiting a Promise in a `finally` keeps `pair`'s exit code intact.
+    await offline?.stop();
     // The window is closed, so the hooks have nothing left to do: detach them
     // or a later SIGINT in this process would run a stale cleanup (and, in
     // main, re-raise the signal at a host that no longer expects it).

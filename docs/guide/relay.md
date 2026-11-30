@@ -27,6 +27,16 @@ phone or laptop ──TLS──► relay.tentacle.so ◄──TLS── tentacle
 
 Pairing is per project: run `tentacle pair` in the folder of a running `daemon`.
 
+No daemon needs to run for it: `tentacle pair` in a folder with none opens its own
+pairing window there, over the relay (so the relay must be on, and this `pair`
+holds the project's store lock while the window is open). It writes the same
+device entry a daemon would, and the same `relay.json` — so any daemon started
+there later accepts the phone with no extra step, and the phone lists the project
+(offline) until one runs. The QR carries the relay address only: a daemon's LAN
+address does not exist yet, and the phone refreshes its addresses
+(`daemon/discover`) once one does. `pair` refuses inside a container or pod: trust
+is the computer's, not a build sandbox's.
+
 **Phone:** scan the QR code `tentacle pair` shows (or paste its text in the app),
 compare the 6-digit code on both screens and confirm on the computer.
 

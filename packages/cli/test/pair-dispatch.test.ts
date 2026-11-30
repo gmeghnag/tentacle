@@ -14,7 +14,7 @@
  *   a broken `apiKeyCommand` stops a revoke).
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -118,7 +118,12 @@ describe("main dispatches them before any config load", () => {
       const out: string[] = [];
       const err: string[] = [];
       // A config dir with no daemon record: no serve runs in the folder
-      // (docs/feat/mobile-projects.md §5, Owner Q6).
+      // (docs/feat/mobile-projects.md §5, Owner Q6). With the relay OFF there is
+      // no address a future daemon answers on, so this is the refusal
+      // (docs/feat/pair-offline.md: with a serve, or with the relay on, `pair`
+      // opens a window instead). The section is read from the FILE, beside
+      // `loadConfig` and before it.
+      writeFileSync(join(dir, "config.jsonc"), `{ "relay": { "enabled": false } }`, "utf8");
       const code = await main(["bun", "cli", "pair", "--project", dir], {
         out: (text) => out.push(text),
         err: (text) => err.push(text),

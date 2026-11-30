@@ -99,6 +99,15 @@ export class PairHandler {
    * watcher tick closes the socket if nothing is left.
    */
   private waiting = false;
+  /**
+   * `device/pair` calls that have not finished putting their answer on the wire
+   * yet: one that is running, plus one whose frame is written in a macrotask
+   * continuation of it (see `pair`). The pairing-only responder reads it through
+   * `answered()` before its teardown closes the leg: offline, `pair` itself is
+   * the responder and stops it the instant the human's `y` is written.
+   */
+  private answersPending = 0;
+  private readonly answeredWaiters: (() => void)[] = [];
 
   constructor(options: PairHandlerOptions) {
     this.options = options;
@@ -122,6 +131,27 @@ export class PairHandler {
   }
 
   /**
+   * Resolves once this connection's answer is ON THE WIRE (or at once when it
+   * is not answering anything). A teardown that closes the leg before this told
+   * a phone that IS registered `connection closed` — offline there is no daemon
+   * outliving the exchange:
+   *   `pair` writes the registry and the decision, prints `Paired` and stops the
+   * `pairing-only` responder in its `finally`, while this handler may still be
+   * inside `waitForDecision`'s `PAIRING_POLL_MS` sleep. The phone builds its row
+   * only from the result, so a lost answer is a pairing THAT DID NOT HAPPEN on
+   * the app's side while the computer's registry holds it
+   * (docs/feat/pair-offline.md Review round 1, HIGH).
+   */
+  answered(): Promise<void> {
+    if (this.answersPending === 0) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      this.answeredWaiters.push(resolve);
+    });
+  }
+
+  /**
    * `device/pair`: `params` are peer-chosen (a code and a display name); the key
    * that will be registered is this connection's authenticated `remoteStatic`.
    * `signal` aborts the wait when the peer goes away (`RpcPeer` aborts an
@@ -129,6 +159,31 @@ export class PairHandler {
    * leave a poll loop behind.
    */
   async pair(params: DevicePairParams, signal?: AbortSignal): Promise<PairOutcome> {
+    this.answersPending += 1;
+    try {
+      return await this.decide(params, signal);
+    } finally {
+      // The answer is not on the wire when `decide` returns: `RpcPeer` writes the
+      // frame in a MICROTASK continuation of the promise this method returns
+      // (`handleRequest` awaits the handler, then `sendFrame`). One MACROTASK
+      // later it is, so `answered()` may resolve — and only then is closing the
+      // leg safe. Mutation: resolve here instead (or never wait) -> the offline
+      // teardown test in `pairing-responder.test.ts` goes red.
+      setTimeout(() => {
+        this.answersPending -= 1;
+        if (this.answersPending === 0) {
+          for (const wake of this.answeredWaiters.splice(0)) wake();
+        }
+      }, 0);
+    }
+  }
+
+  /**
+   * `device/pair` proper (see the class comment for the sequence). `pair` above
+   * is the same exchange plus the "is the answer out yet" bookkeeping the
+   * pairing-only responder's teardown needs.
+   */
+  private async decide(params: DevicePairParams, signal?: AbortSignal): Promise<PairOutcome> {
     const now = this.now();
     const remoteKey = this.options.remoteStatic;
     // The cap is checked BEFORE any lookup (F6/F16). `RpcPeer` dispatches

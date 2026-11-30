@@ -24,6 +24,7 @@ export * from "./device-accept.ts";
 export * from "./relay-link-policy.ts";
 export * from "./relay-link.ts";
 export * from "./pairing-handler.ts";
+export * from "./pairing-responder.ts";
 export * from "./permission-map.ts";
 export * from "./hosted-session.ts";
 export * from "./session-host.ts";
