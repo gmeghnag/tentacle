@@ -2,7 +2,7 @@
  * Test-only PDF generator (docs/feat/pdf-read.md §Tests): KB-sized PDFs built
  * in memory, so no binary fixture is committed. Grown from the R0 `make-pdf.ts`.
  */
-import { deflateSync } from "node:zlib";
+import { createDeflate } from "node:zlib";
 
 interface FixtureOptions {
   /** Extra trailer entries (e.g. an `/Encrypt` dictionary). */
@@ -231,9 +231,15 @@ export function makeHeavyPdf(ops: number): Uint8Array {
  * A decompression bomb: one page whose FlateDecode content stream inflates to
  * `inflatedBytes` of spaces (≈ 1/1000 of that on disk). Binary, so it is
  * assembled as bytes rather than through `makePdf`'s text path.
+ *
+ * Deflated in CHUNKS through a stream: a one-shot deflate would build (and then
+ * free) an `inflatedBytes` buffer, whose retained pages the worker's own output
+ * buffer then reuses — which hides the inflation from the process RSS that the
+ * memory watchdog reads (docs/feat/pdf-read.md D2). Chunked, the test process
+ * never holds that pool, so the worker's growth is real growth.
  */
-export function makeFlateBombPdf(inflatedBytes: number): Uint8Array {
-  const z = deflateSync(new Uint8Array(inflatedBytes).fill(0x20), { level: 9 });
+export async function makeFlateBombPdf(inflatedBytes: number): Promise<Uint8Array> {
+  const z = await deflate(inflatedBytes);
   const enc = new TextEncoder();
   const head = enc.encode(
     [
@@ -257,5 +263,32 @@ export function makeFlateBombPdf(inflatedBytes: number): Uint8Array {
   out.set(head, 0);
   out.set(z, head.length);
   out.set(end, head.length + z.length);
+  return out;
+}
+
+/** The deflated stream of `bytes` spaces, pushed through in 1 MiB chunks. */
+async function deflate(bytes: number): Promise<Uint8Array> {
+  const zlibStream = createDeflate({ level: 9 });
+  const chunks: Uint8Array[] = [];
+  const ended = new Promise<void>((resolve, reject) => {
+    zlibStream.on("end", () => resolve());
+    zlibStream.on("error", reject);
+  });
+  zlibStream.on("data", (chunk: Uint8Array) => chunks.push(chunk));
+  const chunk = new Uint8Array(Math.min(bytes, 1024 * 1024)).fill(0x20);
+  for (let pushed = 0; pushed < bytes; pushed += chunk.length) {
+    const piece = pushed + chunk.length <= bytes ? chunk : chunk.slice(0, bytes - pushed);
+    if (!zlibStream.write(piece)) {
+      await new Promise<void>((resolve) => zlibStream.once("drain", () => resolve()));
+    }
+  }
+  zlibStream.end();
+  await ended;
+  const out = new Uint8Array(chunks.reduce((total, c) => total + c.length, 0));
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.length;
+  }
   return out;
 }

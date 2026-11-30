@@ -432,6 +432,37 @@ is the orchestrator's.
 `packages/agent/test/shell-prefix.test.ts`, this doc (D5 step 4 + residual).
 No drift elsewhere; no protocol, wire, or persisted-format change.
 
+### Fix round 2 — the gate's `extractPdf` bomb failure
+
+The orchestrator's gate failed on `pdf-extract.test.ts` → "a decompression bomb is
+killed at the memory budget, with process RSS bounded"
+(`expect(peak - base).toBeLessThan(budget + 128 MiB)`). Unrelated to this task's
+diff; the test was environment-sensitive. Two measured causes, both in the
+fixture/test, no production change:
+
+- `makeFlateBombPdf` built the 512 MiB inflated input one-shot, i.e. it handed
+  the process a freed 512 MiB page pool *before* the measurement started. The
+  worker's own output buffer then **reused** those pages, so the RSS lift the
+  watchdog reads was masked (repro: 12 warm runs → 5 completed un-killed) — the
+  `too-much-memory` half of the assertion was itself flaky, and the un-masked
+  runs carried the whole lift, blowing the bound under load. Now deflated in
+  1 MiB chunks through a `node:zlib` stream (no input buffer at all).
+- The 5 ms sampler + the extractor's default 10 ms poll: the assertion is about
+  the *overshoot* past the budget, so the test now asks for `memoryPollMs: 1`
+  (the documented knob) — measured lift over 12 warm runs: 42–76 MiB at 1 ms
+  vs 1–120 MiB (5 un-killed) at 10 ms; bound unchanged at `budget + 128 MiB`.
+
+Non-vacuity (mutation): the same scenario with `memoryBudgetBytes: 512 MiB`
+(the switch effectively off) lifts the RSS by 500 MiB → the bound fails.
+
+**Gate (narrow):** `bun test packages/tools/test/pdf-extract.test.ts` 28 pass;
+`bun test --parallel=4 packages/tools/test` 773 pass (×3) and `--parallel=8`
+773 pass; `bunx biome check` on the two changed files clean;
+`tsc -p packages/tools/tsconfig.json` clean for them (its
+`@tentacle/protocol` path gap on `app-publish.test.ts` is pre-existing).
+
+*— deepseek, 2026-11-30*
+
 ## Review
 
 *— claude-opus-5-5, 2026-11-30* · **Verdict: REQUEST-CHANGES** (fresh context, adversarial)
