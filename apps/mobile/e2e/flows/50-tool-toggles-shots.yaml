@@ -1,0 +1,175 @@
+appId: so.tentacle.app
+---
+# 50-tool-toggles-shots (docs/feat/mobile-tool-toggles.md S3): the evidence set.
+# Settings' toggles; the Tools sheet on MCP, on Skills with the harness's skill
+# `e2e-demo` expanded, and on Built-in with one group expanded (a group switched
+# off and back on THROUGH the daemon: the footnote is the echo's own figure); the
+# permission sheet's header band. Its own session (`TOOLTOGGLES_ID`). Each
+# `_shot` name is two screenshots (light, dark).
+- runFlow: _pair.yaml
+- extendedWaitUntil:
+    visible:
+      id: "computers-list"
+    timeout: 30000
+# --- Settings: the one Toggle ------------------------------------------------
+- tapOn:
+    id: "open-settings"
+- scrollUntilVisible:
+    element:
+      id: "beta-read-aloud"
+    direction: DOWN
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "50-settings"
+- scrollUntilVisible:
+    element:
+      id: "settings-back"
+    direction: UP
+- tapOn:
+    id: "settings-back"
+- tapOn:
+    id: "computer-${output.computerId}"
+- assertVisible:
+    id: "sessions-list"
+- scrollUntilVisible:
+    element:
+      id: "session-${TOOLTOGGLES_ID}"
+    direction: DOWN
+- tapOn:
+    id: "session-${TOOLTOGGLES_ID}"
+- assertVisible:
+    id: "session-view"
+- extendedWaitUntil:
+    visible:
+      id: "floating-activity"
+    timeout: 30000
+# --- Tools, MCP ---------------------------------------------------------------
+- runFlow:
+    file: _hub-fan.yaml
+    env:
+      ITEM: "tools"
+- tapOn:
+    id: "hub-item-tools"
+- extendedWaitUntil:
+    visible:
+      id: "tools-sheet"
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: "tools-mcp:demo"
+    timeout: 15000
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "50-tools-mcp"
+# At L, so the lists below have room.
+- runFlow: _sheet-expand.yaml
+# --- Skills, one expanded -----------------------------------------------------
+- tapOn:
+    id: "tools-segment-skill"
+- scrollUntilVisible:
+    element:
+      id: "tools-skill:e2e-demo"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "tools-skill:e2e-demo"
+- extendedWaitUntil:
+    visible:
+      id: "tools-skill:e2e-demo-detail"
+    timeout: 5000
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "50-tools-skill-expanded"
+- tapOn:
+    id: "tools-skill:e2e-demo"
+- extendedWaitUntil:
+    notVisible:
+      id: "tools-skill:e2e-demo-detail"
+    timeout: 5000
+# --- Built-in -------------------------------------------------------------------
+- scrollUntilVisible:
+    element:
+      id: "tools-segment-tool"
+    direction: UP
+- tapOn:
+    id: "tools-segment-tool"
+- extendedWaitUntil:
+    visible:
+      id: "tools-bands"
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: "tools-tool:visuals-switch"
+    direction: DOWN
+    centerElement: true
+    timeout: 15000
+# Off, through the daemon: the switch only moves on the echo, and the footnote
+# then counts the group's three tools. (`visuals` = chart, diagram, present.)
+- tapOn:
+    id: "tools-tool:visuals-switch"
+- scrollUntilVisible:
+    element:
+      text: "[\\s\\S]*tokens offered · [3-9][0-9]* tools off[\\s\\S]*|[\\s\\S]*tokens offered · [1-9][0-9]+ tools off[\\s\\S]*"
+    direction: DOWN
+    timeout: 15000
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "50-tools-builtin-off"
+- scrollUntilVisible:
+    element:
+      id: "tools-tool:visuals-switch"
+    direction: UP
+    centerElement: true
+    timeout: 15000
+- tapOn:
+    id: "tools-tool:visuals-switch"
+# One group expanded (its read-only members).
+- scrollUntilVisible:
+    element:
+      id: "tools-tool:shell"
+    direction: UP
+    centerElement: true
+    timeout: 15000
+- tapOn:
+    id: "tools-tool:shell"
+- extendedWaitUntil:
+    visible:
+      id: "tools-tool:shell-tools"
+    timeout: 5000
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "50-tools-builtin"
+- tapOn:
+    id: "tools-close"
+- extendedWaitUntil:
+    notVisible:
+      id: "tools-sheet"
+    timeout: 10000
+# --- The permission sheet's header band -----------------------------------------
+- tapOn:
+    id: "composer-input"
+- inputText: "EDIT tt50.txt"
+- hideKeyboard
+- tapOn:
+    id: "composer-send"
+- extendedWaitUntil:
+    visible:
+      id: "perm-sheet"
+    timeout: 20000
+- assertVisible:
+    id: "perm-allow_once"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "50-permission"
+- tapOn:
+    id: "perm-allow_once"
+- extendedWaitUntil:
+    visible:
+      id: "turn-idle"
+    timeout: 20000

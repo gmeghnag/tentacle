@@ -20,7 +20,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   View,
   useWindowDimensions,
 } from "react-native";
@@ -28,9 +27,10 @@ import { askCard } from "../ask-card.ts";
 import { askSurface } from "../ask-park.ts";
 import { type PermissionSheet, type SheetState, replyCopy } from "../permission-sheet.ts";
 import { DENSE_FONT_SCALE, type Palette, radius, size, typography } from "../theme.ts";
-import { AskCard } from "../ui/AskCard.tsx";
+import { AskCard, AskOrigin } from "../ui/AskCard.tsx";
 import { AskSlim } from "../ui/AskSlim.tsx";
 import { Text, TextInput } from "../ui/Text.tsx";
+import { Toggle } from "../ui/Toggle.tsx";
 
 /** The command box's mono advance (14 pt monospace ≈ 0.6 em), so `cols` is arithmetic. */
 const MONO_ADVANCE = 0.6;
@@ -98,6 +98,16 @@ export function PermissionSheetView({
       keyboardShouldPersistTaps="handled"
     >
       {view !== null && view.kind === "asking" && asking !== null ? (
+        // The header band (docs/feat/mobile-tool-toggles.md OD9): the other
+        // ground, so it inverts here (`bg` on the `sheet` ground); no ×.
+        <>
+          <View testID="perm-band" style={[styles.band, { backgroundColor: palette.bg }]}>
+            <AskOrigin palette={palette} view={view} />
+          </View>
+          <View style={[styles.hairline, { backgroundColor: palette.sepSheet }]} />
+        </>
+      ) : null}
+      {view !== null && view.kind === "asking" && asking !== null ? (
         <AskCard
           palette={palette}
           view={view}
@@ -119,7 +129,8 @@ export function PermissionSheetView({
                   ? "Auto-accept · this session, on every device"
                   : "Auto-accept · not shared by this computer — update tentacle"}
               </Text>
-              <Switch
+              <Toggle
+                palette={palette}
                 testID="perm-auto-accept"
                 accessibilityLabel="Auto-accept for this session, on every device"
                 value={link.current()}
@@ -199,6 +210,9 @@ export function PermissionSheetView({
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  // 0–56: 12 pt under the grabber, then the 44 pt header row.
+  band: { height: 56, paddingTop: 12, paddingHorizontal: 20, justifyContent: "center" },
+  hairline: { height: StyleSheet.hairlineWidth },
   pad: { paddingHorizontal: 20 },
   slim: { paddingHorizontal: 12, paddingTop: 8 },
   autoRow: { flexDirection: "row", alignItems: "center", gap: 12 },

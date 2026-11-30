@@ -264,14 +264,14 @@ describe("S3 · the restyled `Sheet` (Design 4)", () => {
     expect(sheet).not.toMatch(/#[0-9A-Fa-f]{3,8}\b/);
   });
 
-  test("an 18 pt close glyph, labelled, drawn only when a close handler is given", () => {
+  test("the close glyph (17 in a header band, 18 else), labelled, only with a close handler", () => {
     const sheet = code(SHEET);
     // Invariant props would be invisible to a `toMatch(/accessibilityLabel/)`
     // (mutation 13), so the guard, the size and a NON-EMPTY label are pinned.
     expect(sheet).toMatch(/onClose === undefined \? null : \(/);
     expect(sheet).toMatch(/onClose\?:/);
     expect(sheet).toMatch(/name="xmark"/);
-    expect(sheet).toMatch(/size=\{18\}/);
+    expect(sheet).toMatch(/size=\{banded \? 17 : 18\}/);
     expect(sheet).toMatch(/accessibilityLabel="Close"/);
     expect(sheet).toMatch(/accessibilityRole="button"/);
   });

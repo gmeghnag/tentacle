@@ -1,6 +1,7 @@
 /**
- * THE ask card (docs/fix/mobile-ask-surfaces.md D4): origin row · title · command
- * box (4 rows, the footer link) · `…  Deny  Allow once`. Drawn from `ask-card.ts`'s
+ * THE ask card (docs/fix/mobile-ask-surfaces.md D4): title · command box (4 rows,
+ * the footer link) · `…  Deny  Allow once`, plus `AskOrigin`, the sheet's header
+ * row. Drawn from `ask-card.ts`'s
  * view-model; this file owns colours, glyph art and spacing only. The command
  * scrolls inside the card when expanded, the actions sit OUTSIDE the scroll so
  * they stay reachable at any detent. Deny is grey (`fill`/`label`), never red.
@@ -38,6 +39,29 @@ function OriginGlyph({
   );
 }
 
+/**
+ * Who is asking (glyph · lead · rest · age), centred. Not part of the card: the
+ * permission sheet draws it in its header band (docs/feat/mobile-tool-toggles.md
+ * OD9).
+ */
+export function AskOrigin({
+  palette,
+  view,
+}: { readonly palette: Palette; readonly view: Asking }): JSX.Element {
+  return (
+    <View style={styles.origin}>
+      <OriginGlyph view={view} color={palette.sec} />
+      <Text numberOfLines={1} style={[typography.footnote, styles.shrink, { color: palette.sec }]}>
+        <Text style={{ color: palette.label }}>{view.origin.lead}</Text>
+        {view.origin.rest === "" ? "" : ` · ${view.origin.rest}`}
+      </Text>
+      {view.origin.age === null ? null : (
+        <Text style={[typography.footnote, { color: palette.sec }]}>{view.origin.age}</Text>
+      )}
+    </View>
+  );
+}
+
 export function AskCard({ palette, view, onAnswer, onMenu, children }: AskCardProps): JSX.Element {
   const [expanded, setExpanded] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -45,16 +69,6 @@ export function AskCard({ palette, view, onAnswer, onMenu, children }: AskCardPr
   const rows = preview === null ? [] : expanded ? preview.expandedRows : preview.shown;
   return (
     <View style={styles.card}>
-      <View style={styles.origin}>
-        <OriginGlyph view={view} color={palette.sec} />
-        <Text numberOfLines={1} style={[typography.footnote, styles.flex, { color: palette.sec }]}>
-          <Text style={{ color: palette.label }}>{view.origin.lead}</Text>
-          {view.origin.rest === "" ? "" : ` · ${view.origin.rest}`}
-        </Text>
-        {view.origin.age === null ? null : (
-          <Text style={[typography.footnote, { color: palette.sec }]}>{view.origin.age}</Text>
-        )}
-      </View>
       <Text accessibilityRole="header" style={[typography.title3, { color: palette.label }]}>
         {view.title}
       </Text>
@@ -167,9 +181,10 @@ export function AskCard({ palette, view, onAnswer, onMenu, children }: AskCardPr
 }
 
 const styles = StyleSheet.create({
-  card: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 32, gap: 12 },
+  card: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 32, gap: 12 },
   flex: { flex: 1 },
-  origin: { flexDirection: "row", alignItems: "center", gap: 8 },
+  shrink: { flexShrink: 1 },
+  origin: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   box: { borderRadius: radius.tile, padding: 12, gap: 6 },
   boxScroll: { maxHeight: 280 },
   menu: { gap: 8 },

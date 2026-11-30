@@ -694,6 +694,9 @@ function infoWiring(
       return {
         skills: () => remote.skills(),
         context: () => remote.context(),
+        // The built-in tools (docs/feat/mobile-tool-toggles.md): without it the
+        // Tools sheet's Built-in segment reads as an older daemon.
+        tools: () => remote.tools(),
         ...(live.autoAccept === undefined ? {} : { autoAccept: live.autoAccept }),
         // The session's armed wakes (cron-tool S6, M7): the SAME handle's
         // `onSchedules`/`deleteSchedule`, so the phone follows the one client

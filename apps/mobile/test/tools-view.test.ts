@@ -49,6 +49,7 @@ function facts(over: Partial<ToolsFacts> = {}): ToolsFacts {
     phase: "open",
     link: "up",
     computerName: "MacBook Pro",
+    builtins: { state: "ready", value: { tools: [] } },
     mcp: { state: "ready", value: { servers: [server("fs")] } },
     skills: { state: "ready", value: { ...NOTHING, skills: [skill("deploy")] } },
     capabilities: { phase: "on", state: CAPS, changedBy: {}, error: null },
@@ -188,7 +189,7 @@ describe("the switches are Session info's own (one source, two projections)", ()
     expect(view.bands[0]?.switch?.interactive).toBe(false);
     expect(
       toolsSummary(facts({ skills: { state: "ready", value: { ...NOTHING, skills: [locked] } } })),
-    ).toEqual({ known: true, total: 1, on: 1 });
+    ).toEqual({ known: true, total: 1, on: 1, builtins: 0 });
   });
 
   test("a switch that cannot send is not interactive, with the reason underneath", () => {
@@ -352,7 +353,7 @@ describe("the hub's own figures", () => {
           skills: { state: "ready", value: NOTHING },
         }),
       ),
-    ).toEqual({ known: true, total: 0, on: 0 });
+    ).toEqual({ known: true, total: 0, on: 0, builtins: 0 });
   });
 
   test("total counts servers and toggleable skills; on counts what the model sees", () => {
@@ -376,15 +377,17 @@ describe("the hub's own figures", () => {
         error: null,
       },
     });
-    expect(toolsSummary(both)).toEqual({ known: true, total: 4, on: 2 });
+    expect(toolsSummary(both)).toEqual({ known: true, total: 4, on: 2, builtins: 0 });
   });
 
   test("the arc is the share switched OFF, and absent while everything is on", () => {
-    expect(toolsRim({ known: true, total: 4, on: 4 })).toBeNull();
-    expect(toolsRim({ known: true, total: 4, on: 3 })).toBe(0.25);
-    expect(toolsRim({ known: true, total: 4, on: 0 })).toBe(1);
+    const rim = (total: number, on: number, known = true) =>
+      toolsRim({ known, total, on, builtins: 0 });
+    expect(rim(4, 4)).toBeNull();
+    expect(rim(4, 3)).toBe(0.25);
+    expect(rim(4, 0)).toBe(1);
     // Nothing to switch is no arc either (that is the dimmed item's own news).
-    expect(toolsRim({ known: true, total: 0, on: 0 })).toBeNull();
-    expect(toolsRim({ known: false, total: 0, on: 0 })).toBeNull();
+    expect(rim(0, 0)).toBeNull();
+    expect(rim(0, 0, false)).toBeNull();
   });
 });

@@ -3,7 +3,7 @@
     "apps/mobile/src/chat-header.ts": "9e509a71b3801a4486a838b353c31c96270fedcb",
     "apps/mobile/src/motion.ts": "7bb35679f8db59f5feccbc4fe5621c9c6fe0c5d5",
     "apps/mobile/src/screens/ComputersScreen.tsx": "ac1fe5dee031bc713182ae3cee279af4ebed1daf",
-    "apps/mobile/src/screens/PermissionSheet.tsx": "565e96a19873db9ee89915d7666812b2d7278a1e",
+    "apps/mobile/src/screens/PermissionSheet.tsx": "60c252a25c282cbd19ecd8ea9cf350e33e096d96",
     "apps/mobile/src/screens/SessionsDrawer.tsx": "32084b81ebf112ae65e1d2c347ed4feeb04e0296",
     "apps/mobile/src/screens/transcript/Markdown.tsx": "4acc16969f29573f6f292b0c1fdcc6ce6fa61efa",
     "apps/mobile/src/screens/transcript/TranscriptRow.tsx": "e908e4b44a9f3a6b14b3c80924c32c7b1944e6bf",
@@ -12,7 +12,7 @@
     "apps/mobile/src/theme.ts": "61272af6520f7f5a3e01d1844fd434fe95ef4df8",
     "apps/mobile/src/thinking-motion.ts": "27506f08c10c3a33f2c94d49b67d1b4c26d8cc81",
     "apps/mobile/src/tool-steps.ts": "5c09e723b7cc00d597c7c26ac076e4b19e085fef",
-    "apps/mobile/src/ui/AskCard.tsx": "9e463c1d5a6ef83ecced814f7944a3c89ffa4fca",
+    "apps/mobile/src/ui/AskCard.tsx": "25087c1264df31d2758376a0d4ff1e83bed64b42",
     "apps/mobile/src/ui/AskSlim.tsx": "c0e6dcafb1866037f5afc597564affc6d628171a",
     "apps/mobile/src/ui/BandSection.tsx": "7b65870db2faa7a51663560d2641476973ed7b2a",
     "apps/mobile/src/ui/CodeBlock.tsx": "a67a398ac01da1192d82b650be380221c15806f0",
@@ -21,9 +21,9 @@
     "apps/mobile/src/ui/GlassButton.tsx": "a595e5654c4b6167edfd83387e3322c5b1dc611c",
     "apps/mobile/src/ui/HeaderDot.tsx": "1d49445123ec6a8eabd55ef377e30c8ff4bee94d",
     "apps/mobile/src/ui/HubFan.tsx": "a7c8aed561e23cb477b912d557860298a17a625a",
-    "apps/mobile/src/ui/Row.tsx": "2a7b3632a3627501f3149db48608559a27b053c3",
+    "apps/mobile/src/ui/Row.tsx": "898227d9fc18fac3a5fc4747749671c4e7066287",
     "apps/mobile/src/ui/ScreenHeader.tsx": "7b42b610beaf4124fe240a609a39c4480b3f203e",
-    "apps/mobile/src/ui/Sheet.tsx": "511816016f43feef1b11ce7d5d29def68fad8e22",
+    "apps/mobile/src/ui/Sheet.tsx": "cb822b435987a34cf830622390d25f7e09ccfbc5",
     "apps/mobile/src/ui/StepNode.tsx": "0b954afeecedfaa9598e86279abcb8ddf2ce8d9e",
     "packages/tui/src/blink.ts": "29c9f101f7942a0942e48c977a13e3759820c8e3",
     "packages/tui/src/components/Thinking.tsx": "c9f80123d32ad706b7c96d858b822d9336d15d2d",
@@ -1053,6 +1053,54 @@
         "centred": {
           "textAlign": "center"
         },
+        "headBanded": {
+          "gap": 8,
+          "paddingBottom": 8
+        },
+        "headBare": {
+          "paddingBottom": 0
+        },
+        "bandWrap": {
+          "marginTop": -8,
+          "marginHorizontal": -20
+        },
+        "band": {
+          "height": 56,
+          "paddingTop": 12
+        },
+        "bandRow": {
+          "height": 44,
+          "flexDirection": "row",
+          "alignItems": "center",
+          "paddingHorizontal": 8
+        },
+        "bandSide": {
+          "width": 44
+        },
+        "bandTitle": {
+          "flex": 1,
+          "textAlign": "center"
+        },
+        "bandGrabber": {
+          "position": "absolute",
+          "top": 5,
+          "alignSelf": "center",
+          "width": 36,
+          "height": 5,
+          "borderRadius": 2.5
+        },
+        "hairline": {
+          "height": 0.3333333333333333
+        },
+        "bandClose": {
+          "position": "absolute",
+          "top": 12,
+          "right": 8,
+          "width": 44,
+          "height": 44,
+          "alignItems": "center",
+          "justifyContent": "center"
+        },
         "close": {
           "position": "absolute",
           "top": 8,
@@ -1672,6 +1720,15 @@
         "flex": {
           "flex": 1
         },
+        "band": {
+          "height": 56,
+          "paddingTop": 12,
+          "paddingHorizontal": 20,
+          "justifyContent": "center"
+        },
+        "hairline": {
+          "height": 0.3333333333333333
+        },
         "pad": {
           "paddingHorizontal": 20
         },
@@ -1717,16 +1774,20 @@
       "styles": {
         "card": {
           "paddingHorizontal": 20,
-          "paddingTop": 12,
+          "paddingTop": 14,
           "paddingBottom": 32,
           "gap": 12
         },
         "flex": {
           "flex": 1
         },
+        "shrink": {
+          "flexShrink": 1
+        },
         "origin": {
           "flexDirection": "row",
           "alignItems": "center",
+          "justifyContent": "center",
           "gap": 8
         },
         "box": {

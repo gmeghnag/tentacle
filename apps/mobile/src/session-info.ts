@@ -24,6 +24,7 @@ import type {
   SessionContextResult,
   SessionListEntry,
   SessionSkillsResult,
+  SessionToolsResult,
   SkillListEntry,
 } from "@tentacle/protocol";
 import { unseenArtifacts } from "./artifact-gallery.ts";
@@ -159,9 +160,9 @@ export interface SchedulesFeed {
   readonly error: string | null;
 }
 
-/** The trailing switch of one MCP server or skill row. */
+/** The trailing switch of one MCP server, skill or built-in tool-group row. */
 export interface RowSwitch {
-  readonly kind: ListedKind;
+  readonly kind: ListedKind | "tool";
   /** The RAW name the daemon knows it by (the row's title is sanitized). */
   readonly name: string;
   /** Visible to the model in this session. */
@@ -189,7 +190,11 @@ export type SwitchFacts = Pick<
  * What the Tools sheet reads (docs/feat/mobile-hub-tools.md D1): the same facts
  * as Session info's switch sections, plus the screen's attach phase.
  */
-export type ToolsFacts = SwitchFacts & Pick<InfoFacts, "phase">;
+export type ToolsFacts = SwitchFacts &
+  Pick<InfoFacts, "phase"> & {
+    /** `session/tools`: the built-in tools of this session (the Built-in segment). */
+    readonly builtins: Pull<SessionToolsResult>;
+  };
 
 export interface ArtifactFacts {
   /** Every version `artifact/list` answered, oldest first. */
@@ -582,13 +587,18 @@ export function rowSwitch(
   };
 }
 
+/** The line of a daemon that has no switches for `what`. */
+export function cantTurnOff(computer: string, what: string): string {
+  return `The tentacle on ${sanitizeDisplay(computer)} can't turn ${what} off — update it.`;
+}
+
 /**
  * The note under a section's rows: a refused set wins; then why the switches
  * cannot be used; then (for the first section that has switches) what Off does.
  */
 export function switchNote(
   switches: CapabilitySwitches | undefined,
-  kind: ListedKind,
+  kind: ListedKind | "tool",
   computer: string,
   explain: boolean,
 ): string | undefined {
@@ -598,10 +608,10 @@ export function switchNote(
   if (switches.error !== null && switches.error.kind === kind) {
     return `Couldn't switch: ${sanitizeDisplay(switches.error.text)}`;
   }
-  const what = kind === "mcp" ? "servers" : "skills";
+  const what = kind === "mcp" ? "servers" : kind === "skill" ? "skills" : "tools";
   switch (switches.phase) {
     case "unsupported":
-      return `The tentacle on ${sanitizeDisplay(computer)} can't turn ${what} off — update it.`;
+      return cantTurnOff(computer, what);
     case "not-open":
       return `Open the session to turn ${what} on or off`;
     case "offline":

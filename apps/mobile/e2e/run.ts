@@ -1996,6 +1996,10 @@ export const FLOWS: readonly string[] = [
   // dark — each opens at M, and Tools is dragged M → L → S (its ONE scroller is
   // what a drag expands). Its own session.
   "42-native-sheets-shots",
+  // docs/feat/mobile-tool-toggles.md S3: the Tools sheet's Built-in segment (a
+  // group switched off and on through the daemon), a skill expanded, the banded
+  // sheet heads, the permission sheet and Settings' toggles, light + dark.
+  "50-tool-toggles-shots",
   "35-gallery-shots",
   // docs/feat/mobile-theme-beta.md: the Figtree try-out, OFF vs ON, light + dark.
   "36-theme-beta-shots",
@@ -2138,6 +2142,7 @@ const COMPOSE_SESSION_VARS: Readonly<Record<string, string>> = {
   // one session each, created just before the flow runs.
   "42-native-sheets-shots": "NATIVESHEETS_ID",
   "43-native-sheets-lock": "SHEETLOCK_ID",
+  "50-tool-toggles-shots": "TOOLTOGGLES_ID",
   // docs/feat/mobile-gallery-polish.md: the gallery's six chart kinds + a page.
   "35-gallery-shots": "GALLERY_ID",
   // docs/feat/mobile-theme-beta.md: the try-out's chat + gallery.
