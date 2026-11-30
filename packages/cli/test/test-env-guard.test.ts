@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { NONEXISTENT, applyTestEnvGuard } from "../../../scripts/test-env-guard.ts";
+import { UNICODE_GLYPHS, glyphSet } from "../../tui/src/glyphs.ts";
 
 const SHELL = {
   TENTACLE_POD_IMAGE: "img",
@@ -30,6 +31,16 @@ describe("applyTestEnvGuard", () => {
     expect(env.CONTAINER_HOST).toContain(NONEXISTENT);
     expect(env.HOME).toBe("/scratch");
     expect(env.USERPROFILE).toBe("/scratch");
+  });
+
+  test("pins WT_SESSION so the TUI glyphs are Unicode on any host", () => {
+    for (const before of [undefined, "", "real"]) {
+      const env: Record<string, string | undefined> = { ...SHELL, WT_SESSION: before };
+      applyTestEnvGuard(env, "/scratch");
+      expect(env.WT_SESSION).toBeTruthy();
+    }
+    // The process's own host (preloaded guard) renders the Unicode set even as win32.
+    expect(glyphSet({ platform: "win32", env: process.env })).toEqual(UNICODE_GLYPHS);
   });
 
   test("live-k8s opt-in keeps its server/token, never the image or engine", () => {
