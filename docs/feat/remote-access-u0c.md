@@ -4,7 +4,7 @@ Type: feat · Size: M · Blast: load-bearing · Suited: Opus plan + fresh-contex
 
 > **Status:** implementation (APPROVED — owner delegated the details, 2026-11-30)
 > **Branch:** `feat/remote-access-u0c`
-> **Changelog:** `none` — no user path calls the new method or field until RA3′ (`/remote-control`), which owns the user-visible fragment. The protocol break is recorded by `protocol.d/remote-access-u0c.md`.
+> **Changelog:** `changelog.d/remote-access-u0c.changed.md` (the version bump: upgrade laptop + daemon together; Execution D-d). The hand-over itself: no user path calls the new method or field until RA3′ (`/remote-control`), which owns the user-visible fragment. The protocol break is recorded by `protocol.d/remote-access-u0c.md`.
 
 ## Context
 
@@ -239,7 +239,138 @@ Gate before done: `bun run check` (typecheck, lint, test) green against the §6 
 
 ## Execution
 
-*— (executor), (date)*
+*— deepseek-v4-flash, 2026-11-30 (slices 1–3; stopped by the watchdog mid-slice 7)*
+
+Load-bearing check **holds** (re-run, not trusted): `session-log-store.ts:633`
+takes `this.lock(id)` before every op but `fork`; the lock is a per-uid file
+taken with an exclusive `open(path,"wx",0o600)` (`:1110-1117`); the state file
+lands through `writeWhole` (temp+fsync+rename). Repro reproduced verbatim on
+`ac2d757e`: `session/release method: false`, `open{adopt} parsed:
+{"sessionId":"s1"}`, `load` of a `host: "daemon"` marker refused.
+
+As-built so far (dependency order):
+
+1. **Protocol** — `OpenParams.adopt` (+ its comment case), `ReleaseParamsSchema`/
+   `ReleaseResultSchema`, `ReleaseRefusedReason` + `RELEASE_REFUSED_REASONS` +
+   `isReleaseRefusedReason` (`session.ts`), `DomainErrorCode.ReleaseRefused =
+   -32023` (`jsonrpc.ts`), `Method.Release` + its `RequestSchemas` row
+   (`methods.ts`), regenerated `schema/protocol.json`, `protocol.d/remote-access-u0c.md`.
+2. **Pure** — `session-log-file.ts` gained `titleOf` (moved out of the store, so
+   the store and the marker rebuild share ONE title rule) and `tipEntry`;
+   `daemon-state-file.ts` gained `rebuildFromMarker`.
+3. **Store** — `handToDaemon` / `takeBack` / `claim` as three new `Op` kinds in
+   `session-log-store.ts`, each run by `run()` under the lock. Only `takeBack`
+   is exempt from the generic `refuseUnwritable` gate (its own CAS *is* the
+   check: a daemon marker must not read as "daemon-owned, refuse"). `enqueue`
+   became generic so `handToDaemon` can resolve the head; every refusal is an
+   `OwnerRefusedError` (the one category `run()` rethrows un-wrapped, so a
+   refused flip never reads as `couldn't write <path>: …`).
+
+Tests so far, all green:
+- `packages/protocol/test/release.test.ts` (T8/R1–R4) — `json-schema.test.ts`
+  gained the two `session~1release` fixtures.
+- `packages/daemon/test/adopt-rebuild.test.ts` (T1/A1–A6).
+- `packages/daemon/test/adopt-store.test.ts` (T2/S1–S6), two store instances on
+  ONE temp dir, the S5 race 20×.
+
+Mutations (each reverted):
+- `rebuildFromMarker`: tip check + open-turn check disabled → A2, A3, A5 red.
+- `claimLocked`: marker check disabled → **S6** red (S5 stayed green: the file
+  lock orders `claim` ahead of `takeBack` in this rig, so the race has one
+  winner either way — see drift D-a below).
+- `takeBackLocked`: marker check disabled → **S3** red.
+- Protocol: `adopt` removed from `OpenParamsSchema` → R2 red.
+
+**Drift D-a (plan, Tests/S5):** the plan predicts "drop `claim`'s marker check →
+both fulfil → red". Not what happens: the two stores race for the same file
+lock and `claim` won it in all 20 rounds, so `takeBack` was still refused (by
+the unit it found) and exactly one op fulfilled. S5 is a lock-*serialization*
+check, not a check on either CAS. Non-vacuity of the two CAS checks is proven by
+S6 (claim) and S3 (takeBack), which are the mutations above. No code change
+implied.
+
+*— claude-opus-5-5, 2026-11-30 (resumed after DeepSeek was stopped by the watchdog; slices 4–7 completed)*
+
+DeepSeek's working tree already held slices 4–7 in code; I verified each against
+the Design, fixed one wrong test, added T7, ran the mutations and wrote the
+fragment. No production logic was changed beyond Biome formatting and one
+`noUnusedTemplateLiteral` fix (`session-host.ts`, the release `InternalError` text).
+
+4. **Persister** (`session-persister.ts`): `load` parses with `parseStateFile`
+   (unit → `rebuild`; `host: "daemon"` marker → `rebuildFromMarker`, returns
+   `marker: logHead`; a `host: "laptop"` marker is refused by
+   `rebuildFromMarker`'s host check); `adopt(id)` = `load` + `store.claim` CAS,
+   an `OwnerRefusedError` → `takenBack: true`; `release(id, build)` = `archive`'s
+   sibling, whose `unit()` gets the `host: "laptop"` marker as its sidecar text
+   (one store write, D4). `DaemonStore` gained `claim` (+ the spy).
+5. **Release** — `session-release.ts` (pure `releaseRefusal` + `releaseRefusedText`),
+   `HostedSession.releaseFacts(own)`, `SessionHost.release(id, own)` (refuse →
+   `ReleaseRefused{reason}`; no file → `InvalidParams`; failed write → re-read
+   the sidecar, a laptop marker = success, else `restore` + `InternalError`),
+   `Connection.releaseSession` (`own = 1`: the requester's attachment).
+6. **Adopt** — `SessionHost.prepareOpen{adopt}`: `admitLive()` first, then
+   `persister.adopt` shared through `this.loads`, a failure →
+   `InvalidParams("session <id> was not handed to the daemon: …")`, nothing
+   blocked; `open{adopt}` → `restore(prepared)` + attach, `created: false`; no
+   prepared record → `UnknownSession`. `serve.ts` reload: a daemon marker →
+   `persister.adopt` → `restore`; `takenBack` → silent `continue`; other failure
+   → `block` + "skipped … (left as is)".
+7. **Client** (`remote-client.ts`): `adoptSession` (opens with exactly
+   `{sessionId, adopt: true}`, drops a never-live entry on error);
+   `releaseSession` (rejects; a refusal/`UnknownSession`/`InvalidParams` keeps
+   the entry following, success forgets it; link down → rejects at once).
+
+Tests added since slice 3, all green:
+- `daemon/test/session-release.test.ts` (pure `releaseRefusal`, every reason).
+- `daemon/test/release-adopt.test.ts` — T4 A1–A5, T5 R1–R5, T6 round trip
+  (host-level rig over a real temp store, laptop + daemon views on one dir).
+- `cli/test/serve-persistence.test.ts` T6 (T3): the reload's three classes; the
+  daemon marker is now ADOPTED (unit on disk, listed, `restored 2 sessions`).
+- `client/test/adopt-release.test.ts` (T7, new): the adopt frame is exactly
+  `{sessionId, adopt: true}`; a reconnect re-opens without `adopt`; an id never
+  handed over rejects and leaves no entry; `releaseSession` rejects with
+  `ReleaseRefused{attached}` while another client is attached, then lands
+  (laptop marker on disk, not listed) and the entry is forgotten (a reconnect
+  re-opens nothing). Through the real `Connection`.
+
+Red: every property is new (no method, `adopt` stripped, marker refused — the
+Repro above). The T3 case was the U0b D7 "newer step (U0c)" skip notice on base.
+
+Mutations (each applied by hand, run, reverted; the files re-checked clean):
+| mutation | red |
+|---|---|
+| `persister.adopt` skips `store.claim` | T4 A1, A3, A4 |
+| `releaseRefusal` drops the `others` check | T5 R2, T7 release |
+| `serve.ts` reload never adopts | serve-persistence T6 |
+| `adoptSession` also sends `create: true` | T7 adopt frame |
+| `release` ignores the sidecar re-read | T5 R5 |
+| `prepareOpen{adopt}` skips `admitLive()` | T4 A5 |
+
+**Drift D-b (test bug, fixed):** DeepSeek's T3 edit marked `class-daemon` with
+`class-laptop`'s `logHead`. That isn't the tip of `class-daemon`'s log, so the adopt
+refused it, which is correct per design 2, and the test failed. The test now marks
+the session's OWN tip. It also asserted the log was byte-identical after the
+reload. That's wrong: `restore` of a paired record starts a `reload` base whose `prev`
+is the marker's head (`hosted-session.ts:1459-1463`, the same as every unit reload),
+so the test now asserts exactly that lineage (`seq = head.seq + 1`, `prev = head.id`).
+
+**Drift D-c (T4/T5 rig level):** T4/T5 run on the `SessionHost` (prepareOpen/
+open/release), not over a `Connection`. The `Connection` path (`releaseSession`,
+`open{adopt}` dispatch) is covered by T7, which goes through the real
+`Connection`. "A prompt writes a unit continuing the lineage" is A2.
+
+**Drift D-d (changelog):** the plan said `Changelog: none`. The owner's brief asks
+for one fragment, and the `PROTOCOL_VERSION` bump is user-visible (a laptop on this
+build refuses an older running daemon at `initialize`). So
+`changelog.d/remote-access-u0c.changed.md` says to upgrade both together. RA3′
+still owns the hand-over's own fragment.
+
+Verification: the narrow set (daemon persistence/store/log-file/owner + the new
+adopt/release files, `packages/protocol/test`, serve-persistence, client
+adopt-release + reattach, changelog tests) is 960 + 21 pass, 0 fail. `biome check`
+of the 23 changed files is clean. `json-schema.test.ts` shows no `protocol.json` drift.
+**Not run here (per the brief): the whole-repo `bun run typecheck` and the full
+suite.** The orchestrator's gate runs them.
 
 ## Review
 

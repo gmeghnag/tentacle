@@ -1046,12 +1046,22 @@ async function reloadedHost(
       continue;
     }
     if (decision.file.kind === "marker") {
-      // `host: "daemon"` is written only by the hand-over a later step adds
-      // (U0c): this build cannot adopt it, so it is blocked and said (D7).
-      persister.block(id);
-      notice(
-        `skipped ${files}: it was handed to the daemon by a newer step (U0c) this build cannot load (left as is)`,
-      );
+      // A hand-over (docs/feat/remote-access-u0c.md design 4): the LAPTOP
+      // flipped this file to `host: "daemon"` under the session's lock, at the
+      // log's tip and an idle boundary, and never writes it again. Claiming the
+      // marker for the daemon's own unit BEFORE it goes live (D3) is what makes
+      // a laptop `takeBack` fail from here on: one owner, always.
+      const adopted = await persister.adopt(id);
+      if (!adopted.ok) {
+        if (adopted.takenBack === true) continue;
+        persister.block(id);
+        notice(`skipped ${files}: ${adopted.reason} (left as is)`);
+        continue;
+      }
+      if (sessionHost.restore(adopted.record).running) {
+        resumed++;
+      }
+      restored++;
       continue;
     }
     const state = await persister.loadState(id);

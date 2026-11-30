@@ -14,16 +14,22 @@
  * torn last line, `mid`) and after the state file (`state`) — for crash tests.
  */
 import type { ChatMessage } from "@tentacle/core";
-import type { KnownLogEntry } from "@tentacle/protocol";
+import type { KnownLogEntry, LogCursor } from "@tentacle/protocol";
 import {
   type DaemonSidecar,
   encodeSidecar,
   parseSidecar,
+  parseStateFile,
   rebuild,
 } from "../../src/daemon-state-file.ts";
 import type { DaemonSessionRecord } from "../../src/persisted-session.ts";
 import { entryLines, headerLine, parseLogFile } from "../../src/session-log-file.ts";
-import type { LogWrite, RawSessionFiles, RawSessionState } from "../../src/session-log-store.ts";
+import {
+  type LogWrite,
+  OwnerRefusedError,
+  type RawSessionFiles,
+  type RawSessionState,
+} from "../../src/session-log-store.ts";
 import type { DaemonStore } from "../../src/session-persister.ts";
 
 export interface SessionFiles {
@@ -53,6 +59,12 @@ export function decodeFiles(id: string, files: SessionFiles): DaemonSessionRecor
   if (!record.ok) throw new Error(`${id}: ${record.reason}`);
   return record.value;
 }
+
+/** Whether a state file's text is an ownership marker rather than a unit. */
+const isMarker = (text: string, id: string): boolean => {
+  const state = parseStateFile(text, id);
+  return state.ok && state.value.kind === "marker";
+};
 
 const lastId = (text: string): string | undefined => {
   const lines = text.split("\n").filter((l) => l !== "");
@@ -164,6 +176,10 @@ export class SpyDaemonStore implements DaemonStore {
   readonly units: LogWrite[] = [];
   /** Every state-only write handed over (`writeState`). */
   readonly stateWrites: Array<{ id: string; data: string }> = [];
+  /** Every hand-over claimed (`claim`), in order. */
+  readonly claims: Array<{ id: string; expect: LogCursor; sidecar: string }> = [];
+  /** Every landed unit whose state file was a `host: "laptop"` marker (`release`). */
+  readonly flips: Array<{ id: string; text: string }> = [];
   readonly removed: string[] = [];
   readonly snapshots: Snapshot[] = [];
   /** Record `snapshots` (off by default: they copy the files at every unit). */
@@ -181,13 +197,42 @@ export class SpyDaemonStore implements DaemonStore {
     // A copy at hand-over, like bytes on a disk.
     const copy = JSON.parse(JSON.stringify(unit)) as LogWrite;
     this.units.push(copy);
-    this.saves.push(this.decodeUnit(copy));
+    // A unit whose state file is an OWNERSHIP MARKER is a release (a flip, not a
+    // save): the log still lands, but there is no unit to decode.
+    if (copy.sidecar !== undefined && isMarker(copy.sidecar, copy.id)) {
+      this.flips.push({ id: copy.id, text: copy.sidecar });
+    } else {
+      this.saves.push(this.decodeUnit(copy));
+    }
     return this.park(() => {
       this.advance(copy);
       if (this.fail) throw this.fail;
       if (this.failIf(copy)) throw new Error("disk full");
       this.apply(copy);
     });
+  }
+
+  /**
+   * The daemon's claim of a hand-over: the marker whose `logHead` is `expect`
+   * becomes the daemon's own state file; anything else is refused, like the
+   * real store's compare-and-swap (docs/feat/remote-access-u0c.md D2).
+   */
+  async claim(id: string, expect: LogCursor, sidecar: string): Promise<void> {
+    this.claims.push({ id, expect, sidecar });
+    const files = this.files.get(id) ?? {};
+    const state = files.state === undefined ? null : parseStateFile(files.state, id);
+    if (state === null || !state.ok || state.value.kind !== "marker") {
+      throw new OwnerRefusedError(`session ${id} is not handed over`);
+    }
+    const marker = state.value.marker;
+    if (
+      marker.host !== "daemon" ||
+      marker.logHead.id !== expect.id ||
+      marker.logHead.seq !== expect.seq
+    ) {
+      throw new OwnerRefusedError(`session ${id} is not handed over`);
+    }
+    this.files.set(id, { ...files, state: sidecar });
   }
 
   /** A fork is an ordinary unit for the spy (its source's queue is not modelled). */

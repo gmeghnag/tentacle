@@ -53,6 +53,7 @@ import {
   type SessionTitle,
   canonicalMessage,
 } from "@tentacle/protocol";
+import { type OwnerMarker, encodeOwnerMarker, parseStateFile } from "./daemon-state-file.ts";
 import { ARTIFACT_DIR_SUFFIX, SessionArtifacts } from "./session-artifacts.ts";
 import { BLOB_DIR_SUFFIX, SessionBlobs } from "./session-blobs.ts";
 import {
@@ -65,6 +66,8 @@ import {
   lastCapabilities,
   parseLogFile,
   segmentFromMessages,
+  tipEntry,
+  titleOf,
 } from "./session-log-file.ts";
 import { type SidecarRead, laptopWriteRefusal } from "./session-owner.ts";
 
@@ -212,6 +215,12 @@ type Op =
   | { readonly kind: "aside"; readonly reason: string }
   | { readonly kind: "dropState" }
   | { readonly kind: "forget" }
+  /** Hand the session to the daemon: write the `host: "daemon"` marker, drop the writer state. */
+  | { readonly kind: "handToDaemon" }
+  /** Take it back from a hand-over: the `host: "laptop"` marker, only while the daemon has not claimed. */
+  | { readonly kind: "takeBack"; readonly head: LogCursor }
+  /** The daemon's side of the hand-over: the marker becomes a unit, only if it is still the expected one. */
+  | { readonly kind: "claim"; readonly expect: LogCursor; readonly sidecar: string }
   | {
       readonly kind: "blob";
       readonly blobId: string;
@@ -225,7 +234,7 @@ type Op =
 
 interface Slot {
   /** Pending operations, in order (writes are never coalesced: each read's entries matter). */
-  queue: Array<{ op: Op; resolve: () => void; reject: (error: unknown) => void }>;
+  queue: Array<{ op: Op; resolve: (value: unknown) => void; reject: (error: unknown) => void }>;
   running: Promise<void> | null;
 }
 
@@ -285,14 +294,6 @@ function isPrefix(held: readonly ChatMessage[], next: readonly ChatMessage[]): b
     }
   }
   return true;
-}
-
-function titleOf(title: SessionTitle | undefined, messages: readonly ChatMessage[]) {
-  const state: TitleState =
-    title === undefined || title.source === "auto"
-      ? { source: "auto" }
-      : { source: title.source, text: title.text };
-  return encodeTitle(state, messages);
 }
 
 /** The image ids the entries' messages carry (`media_message` / `media_replace`). */
@@ -426,6 +427,63 @@ export class LogSessionStore {
       return Promise.reject(new Error(`invalid session id ${JSON.stringify(id)}`));
     }
     return this.enqueue(id, { kind: "remove" });
+  }
+
+  /**
+   * HAND OVER this LAPTOP session to the daemon (docs/feat/remote-access-u0c.md
+   * design 3): under the session's lock, write the `host: "daemon"` ownership
+   * marker pinned at the log's tip, and drop the writer state. Resolves with
+   * that head, which the caller sends with `session/open{adopt}` (and which the
+   * daemon's `claim` compares against, so a rollback can never resurrect a
+   * session it already holds).
+   *
+   * Refused, with nothing written (an `OwnerRefusedError`), when the session is
+   * not this laptop's to hand over: a daemon unit or marker already, an
+   * unreadable sidecar, a `/clear` fork still pending, a log that does not
+   * parse, holds no entry, or has a turn open (a hand-over happens at an idle
+   * boundary). The laptop keeps writing its own session until the daemon claims.
+   */
+  handToDaemon(id: string): Promise<LogCursor> {
+    if (!this.laptop) {
+      return Promise.reject(new Error("only a laptop view hands a session to the daemon"));
+    }
+    return this.enqueue(id, { kind: "handToDaemon" });
+  }
+
+  /**
+   * TAKE BACK a session this laptop handed to the daemon, when the adopt did not
+   * (provably) happen: write the `host: "laptop"` marker again, so this terminal
+   * may save the session.
+   *
+   * A COMPARE-AND-SWAP under the lock (D2): the sidecar must still be the
+   * `host: "daemon"` marker pinned at `head`, or it is refused with an
+   * `OwnerRefusedError` and nothing is written — because a unit means the
+   * daemon has already claimed it and is live, and two writers on one session
+   * silently lose history. Exactly one of `takeBack` and `claim` can win.
+   */
+  takeBack(id: string, head: LogCursor): Promise<void> {
+    if (!this.laptop) {
+      return Promise.reject(new Error("only a laptop view takes a session back"));
+    }
+    return this.enqueue(id, { kind: "takeBack", head });
+  }
+
+  /**
+   * CLAIM a session the laptop handed over (the DAEMON's view, `laptop: false`):
+   * its `host: "daemon"` marker, still pinned at `expect`, becomes `sidecar`
+   * (the unit the daemon's loader derived). The log is NOT touched: it already
+   * holds everything the marker vouched for.
+   *
+   * A COMPARE-AND-SWAP under the lock (D2): a marker that moved on — the laptop
+   * took the session back — is refused with an `OwnerRefusedError`, nothing
+   * written. Claiming BEFORE the session goes live is what makes a `takeBack`
+   * unable to flip a session the daemon already holds (D3).
+   */
+  claim(id: string, expect: LogCursor, sidecar: string): Promise<void> {
+    if (this.laptop) {
+      return Promise.reject(new Error("a laptop view never claims a session for the daemon"));
+    }
+    return this.enqueue(id, { kind: "claim", expect, sidecar });
   }
 
   /**
@@ -577,14 +635,14 @@ export class LogSessionStore {
     }
   }
 
-  private enqueue(id: string, op: Op): Promise<void> {
+  private enqueue<T>(id: string, op: Op): Promise<T> {
     let slot = this.slots.get(id);
     if (!slot) {
       slot = { queue: [], running: null };
       this.slots.set(id, slot);
     }
-    const { promise, resolve, reject } = Promise.withResolvers<void>();
-    slot.queue.push({ op, resolve, reject });
+    const { promise, resolve, reject } = Promise.withResolvers<T>();
+    slot.queue.push({ op, resolve: resolve as (value: unknown) => void, reject });
     if (!slot.running) {
       slot.running = this.pump(id, slot);
     }
@@ -596,8 +654,7 @@ export class LogSessionStore {
       const next = slot.queue.shift();
       if (!next) break;
       try {
-        await this.run(id, next.op);
-        next.resolve();
+        await this.run(id, next.op).then(next.resolve);
       } catch (error) {
         next.reject(error);
       }
@@ -606,7 +663,7 @@ export class LogSessionStore {
     this.slots.delete(id);
   }
 
-  private async run(id: string, op: Op): Promise<void> {
+  private async run(id: string, op: Op): Promise<unknown> {
     if (!isValidSessionId(id)) {
       throw new Error(`invalid session id ${JSON.stringify(id)}`);
     }
@@ -635,7 +692,9 @@ export class LogSessionStore {
         // A LAPTOP view re-reads the sidecar UNDER the lock (docs/feat/
         // remote-access-u0b.md): the owner a flip made is the one this write
         // sees, and a daemon session's bytes are never written from here.
-        if (this.laptop && op.kind !== "forget") await this.refuseUnwritable(id);
+        if (this.laptop && op.kind !== "forget" && op.kind !== "takeBack") {
+          await this.refuseUnwritable(id);
+        }
         if (op.kind === "write") {
           // A fork still pending (it failed before) goes first: it fails this save too.
           const pending = this.writers.get(id);
@@ -648,6 +707,9 @@ export class LogSessionStore {
         else if (op.kind === "aside") await this.asideLocked(id, op.reason);
         else if (op.kind === "dropState") await rm(this.stateFile(id), { force: true });
         else if (op.kind === "forget") this.writers.delete(id);
+        else if (op.kind === "handToDaemon") return await this.handOverLocked(id);
+        else if (op.kind === "takeBack") await this.takeBackLocked(id, op.head);
+        else if (op.kind === "claim") await this.claimLocked(id, op.expect, op.sidecar);
         else if (op.kind === "blob") {
           await this.blobs.write(id, op.blobId, op.bytes, op.tool === true ? { tool: true } : {});
         } else if (op.kind === "dropBlobs") await this.blobs.removeAll(id);
@@ -656,6 +718,7 @@ export class LogSessionStore {
         } else if (op.kind === "sweepArtifacts") {
           await this.artifactStore.sweep(id, await exists(this.file(id)));
         } else await this.removeLocked(id);
+        return undefined;
       } finally {
         await release();
       }
@@ -1347,6 +1410,97 @@ export class LogSessionStore {
         ? `session ${id.slice(0, 8)} is hosted by tentacle daemon — this terminal no longer saves it`
         : `${this.stateFile(id)}: ${refusal.reason} — not written`,
     );
+  }
+
+  /**
+   * The sidecar's ownership marker, or null (absent, unreadable, a unit): what
+   * the two hand-over flips compare and swap on, read UNDER the lock.
+   */
+  private async markerLocked(id: string): Promise<OwnerMarker | null> {
+    let text: string;
+    try {
+      text = await readFile(this.stateFile(id), "utf8");
+    } catch {
+      return null;
+    }
+    const parsed = parseStateFile(text, id);
+    return parsed.ok && parsed.value.kind === "marker" ? parsed.value.marker : null;
+  }
+
+  /**
+   * `handToDaemon`, under the lock (`refuseUnwritable` already ran): pin the
+   * ownership marker at the log's tip and drop the writer state. The refusals
+   * are `OwnerRefusedError`s — one category for "nothing was written, and here
+   * is why", so a caller never mistakes a refusal for a failed I/O write.
+   */
+  private async handOverLocked(id: string): Promise<LogCursor> {
+    const file = this.file(id);
+    const short = id.slice(0, 8);
+    const pending = this.writers.get(id)?.forks;
+    if (pending !== undefined && pending.length > 0) {
+      throw new OwnerRefusedError(
+        `session ${short} has a /clear fork that has not landed yet — not handed over`,
+      );
+    }
+    let text: string;
+    try {
+      text = await readFile(file, "utf8");
+    } catch (error) {
+      throw new OwnerRefusedError(`${file}: ${describeFsError(error)} — not handed over`);
+    }
+    const parsed = parseLogFile(text, id);
+    if (!parsed.ok) {
+      throw new OwnerRefusedError(`session ${short}: ${parsed.reason} — not handed over`);
+    }
+    const tip = tipEntry(parsed);
+    if (tip === undefined) {
+      throw new OwnerRefusedError(`session ${short} holds no entry to hand over`);
+    }
+    const open = currentSegment(parsed).openTurns;
+    if (open.length > 0) {
+      throw new OwnerRefusedError(
+        `session ${short} has a turn still open (${open.join(", ")}) — not handed over`,
+      );
+    }
+    const head: LogCursor = { seq: tip.seq, id: tip.id };
+    await this.writeStateLocked(id, encodeOwnerMarker({ id, host: "daemon", logHead: head }));
+    this.writers.delete(id);
+    return head;
+  }
+
+  /** `takeBack`, under the lock: the laptop marker again, only while the daemon's is still the one we pinned. */
+  private async takeBackLocked(id: string, head: LogCursor): Promise<void> {
+    const marker = await this.markerLocked(id);
+    if (
+      marker === null ||
+      marker.host !== "daemon" ||
+      marker.logHead.seq !== head.seq ||
+      marker.logHead.id !== head.id
+    ) {
+      throw new OwnerRefusedError(
+        `session ${id.slice(0, 8)} is no longer handed to the daemon — not taken back`,
+      );
+    }
+    await this.writeStateLocked(
+      id,
+      encodeOwnerMarker({ id, host: "laptop", logHead: { seq: head.seq, id: head.id } }),
+    );
+  }
+
+  /** `claim`, under the lock: the marker the loader read becomes the daemon's unit, only if it is still that marker. */
+  private async claimLocked(id: string, expect: LogCursor, sidecar: string): Promise<void> {
+    const marker = await this.markerLocked(id);
+    if (
+      marker === null ||
+      marker.host !== "daemon" ||
+      marker.logHead.seq !== expect.seq ||
+      marker.logHead.id !== expect.id
+    ) {
+      // The laptop took it back (or something else moved it): whoever wins this
+      // CAS owns the session, and it is not us. Nothing is written.
+      throw new OwnerRefusedError(`taken back by the laptop (session ${id.slice(0, 8)})`);
+    }
+    await this.writeStateLocked(id, sidecar);
   }
 
   /**

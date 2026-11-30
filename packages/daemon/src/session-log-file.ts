@@ -21,7 +21,8 @@
  * inside a segment, and an exact duplicate `id` (a lock lost to a stale
  * takeover) is skipped.
  */
-import type { SessionCapabilities } from "@tentacle/agent";
+import type { RecordTitle, SessionCapabilities, TitleState } from "@tentacle/agent";
+import { encodeTitle } from "@tentacle/agent";
 import type { ChatMessage } from "@tentacle/core";
 import {
   type KnownLogEntry,
@@ -511,6 +512,33 @@ export function lastCapabilities(
     }
   }
   return undefined;
+}
+
+/**
+ * The last KNOWN entry of the log's current segment: the tip of the history a
+ * hand-over marker pins (`logHead`, docs/feat/remote-access-u0c.md). One rule,
+ * shared by the writer that flips the marker and the loader that checks it — a
+ * second, slightly different notion of "the tip" would refuse every hand-over.
+ */
+export function tipEntry(parsed: ParsedLogFile): KnownLogEntry | undefined {
+  return currentSegment(parsed).entries.at(-1);
+}
+
+/**
+ * A segment's `title` (its last `title` entry) in a record's form, over the
+ * messages it projects: the rule the LAPTOP's reader applies, shared so a
+ * hand-over's rebuild (`daemon-state-file.ts` `rebuildFromMarker`) names the
+ * session exactly as the laptop's store does, never a copy of the rule.
+ */
+export function titleOf(
+  title: SessionTitle | undefined,
+  messages: readonly ChatMessage[],
+): string | RecordTitle {
+  const state: TitleState =
+    title === undefined || title.source === "auto"
+      ? { source: "auto" }
+      : { source: title.source, text: title.text };
+  return encodeTitle(state, messages);
 }
 
 /**

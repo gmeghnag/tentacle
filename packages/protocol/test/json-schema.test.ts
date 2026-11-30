@@ -285,6 +285,8 @@ const FIXTURES: Record<string, Json[]> = {
   ],
   "methods/session~1reclaim/params": [{ sessionId: "s", ids: ["a", "b"] }],
   "methods/session~1reclaim/result": [{}],
+  "methods/session~1release/params": [{ sessionId: "s" }],
+  "methods/session~1release/result": [{}],
   "methods/session~1unqueue/params": [{ sessionId: "s", ids: ["a"] }],
   "methods/session~1unqueue/result": [
     { removed: ["a"], delivered: [] },

@@ -1,0 +1,1 @@
+- **Update `tentacle` and `tentacle daemon` together.** The protocol version moved, so the laptop now refuses at connect, with a version-mismatch error, a `tentacle daemon` started by an older build. Restart the daemon after upgrading. This prepares handing a session between the laptop and the daemon without copying it: one file changes owner.

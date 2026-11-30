@@ -1695,6 +1695,17 @@ export type SnapshotResult = z.infer<typeof SnapshotResultSchema>;
 //     when given: the client's copy of a chosen title, so a recreate never
 //     regenerates over a rename), `created: true`. No `sessionId` → the
 //     daemon picks one. `title` is ignored in every other case.
+//   - not live, not archived (or no `sessionId`) and `adopt: true` → the daemon
+//     CLAIMS a session the laptop handed it (`docs/feat/remote-access-u0c.md`):
+//     the uid must carry a `host: "daemon"` ownership marker, whose `logHead`
+//     must be the log's tip, its current segment free of an open turn and in
+//     this daemon's project. It then reloads the file as its own (`created:
+//     false`, `resync: true` — a new epoch: snapshot). The marker is claimed
+//     (turned into a daemon state file) BEFORE the session goes live, so a
+//     laptop `takeBack` can no longer flip a session the daemon holds. Nothing
+//     matches → `InvalidParams` with the reason and NOTHING written: the id is
+//     not blocked, it may still be the laptop's. Everything else in the params
+//     is ignored (the file is the truth).
 //   - not live, not archived, neither → `UnknownSession`: the daemon does not
 //     have it (never existed, or a daemon that persists nothing lost
 //     it: a pod restart, a close); the client decides whether to recreate it
@@ -1888,6 +1899,22 @@ export const OpenParamsSchema = z.object({
    * a `/clear` fork and a hop target carry them. Absent → everything on.
    */
   capabilities: SessionCapabilitiesSchema.optional(),
+  /**
+   * Take over `sessionId`, which the LAPTOP handed to this daemon
+   * (docs/feat/remote-access-u0c.md): the laptop flipped the session's
+   * ownership marker to `host: "daemon"` and the file — history, uid, title —
+   * is now this daemon's to continue. With `adopt: true`:
+   *   - live → attach, exactly as today, so a retried adopt is idempotent;
+   *   - deleted → `SessionDeleted`; archived → `SessionArchived` (as without it);
+   *   - otherwise the daemon claims the marker and reloads the file, `created:
+   *     false`, and `create`/`messages`/`title`/`settings`/`logBase`/
+   *     `autoAccept`/`capabilities` are IGNORED: the file is the truth.
+   * A uid whose marker is not `host: "daemon"` is refused with `InvalidParams`
+   * and left byte-identical: an adopt never loads a laptop session by itself,
+   * which is why a paired device cannot reach the laptop's history through it.
+   * A daemon that persists nothing (a pod, the worker) answers `UnknownSession`.
+   */
+  adopt: z.boolean().optional(),
 });
 export type OpenParams = z.infer<typeof OpenParamsSchema>;
 
@@ -2167,6 +2194,63 @@ export type DeleteParams = z.infer<typeof DeleteParamsSchema>;
 
 export const DeleteResultSchema = z.object({});
 export type DeleteResult = z.infer<typeof DeleteResultSchema>;
+
+// --- session/release ----------------------------------------------------
+// Hand a session BACK to the laptop that opened it (docs/feat/remote-access.md
+// U0c): the `serve` daemon writes its last log entries and flips the session's
+// ownership marker to `host: "laptop"`, then forgets it. The session's file,
+// uid and history never move — only its owner does, so `messages` cross no
+// wire. The caller (`/remote-control`, RA3′) re-reads the sidecar afterwards.
+//
+// Only an IDLE session may be released: a refusal changes nothing on disk and
+// the session stays live on this daemon, so the caller may retry once it is
+// idle. Refusals are a typed reason (D6), never a text to branch on.
+
+export const ReleaseParamsSchema = z.object({
+  sessionId: SessionIdSchema,
+});
+export type ReleaseParams = z.infer<typeof ReleaseParamsSchema>;
+
+export const ReleaseResultSchema = z.object({});
+export type ReleaseResult = z.infer<typeof ReleaseResultSchema>;
+
+/**
+ * Why a `session/release` was refused (`ReleaseRefused`'s `data.reason`). Each
+ * one is something `close` would otherwise SILENTLY destroy
+ * (docs/feat/remote-access-u0c.md D7), so the daemon refuses instead. A client
+ * branches on the reason and never on text; an unknown one reads as a generic
+ * refusal, so adding one is additive on the wire.
+ */
+export type ReleaseRefusedReason =
+  /** A turn is running (the agent loop is mid-round). */
+  | "turn"
+  /** A prompt is queued behind the running turn. */
+  | "queued"
+  /** Another client is attached (docs/feat/session-hop.md D7c: the requester's own does not count). */
+  | "attached"
+  /** Background sub-agents are still running. */
+  | "children"
+  /** Shell jobs are still running. */
+  | "jobs"
+  /** Schedules are still armed. */
+  | "schedules";
+
+/** Every reason this build knows (a membership test, for forward compatibility). */
+export const RELEASE_REFUSED_REASONS: readonly ReleaseRefusedReason[] = [
+  "turn",
+  "queued",
+  "attached",
+  "children",
+  "jobs",
+  "schedules",
+];
+
+/** Narrow a `data.reason` off the wire (an unknown one is NOT a known reason). */
+export function isReleaseRefusedReason(value: unknown): value is ReleaseRefusedReason {
+  return (
+    typeof value === "string" && (RELEASE_REFUSED_REASONS as readonly string[]).includes(value)
+  );
+}
 
 // --- session/rename -----------------------------------------------------
 // Set a session's title by hand (`source: "user"`): it wins over any

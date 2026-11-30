@@ -2297,6 +2297,79 @@ export class RemoteClient {
   }
 
   /**
+   * Take over `sessionId`, which the LAPTOP handed to this daemon
+   * (docs/feat/remote-access-u0c.md design 6): the SAME file changes owner, so
+   * no history crosses the wire — the request carries only the id and `adopt`
+   * (no `create`, no `messages`, no title, no switches: the log is the truth).
+   * A live one attaches (a retried adopt is idempotent); an id the laptop
+   * never handed over is refused, and the entry is dropped. A reconnect
+   * re-opens it as a plain attach — `adopt` is not sticky, and after a daemon
+   * restart the claim is a unit the reload already made live.
+   */
+  async adoptSession(sessionId: string, listener?: SessionStreamListener): Promise<string> {
+    const entry = this.register(sessionId, [], listener, undefined, undefined);
+    try {
+      await this.openOn(entry, this.gen, { sessionId, adopt: true });
+      await this.whenLive(entry);
+    } catch (error) {
+      if (!entry.everLive && this.sessions.get(sessionId) === entry) {
+        this.sessions.delete(sessionId);
+      }
+      throw error;
+    }
+    return sessionId;
+  }
+
+  /**
+   * Hand `sessionId` back to the laptop (`session/release`): the daemon writes
+   * its last entry and flips the file's owner, then answers. Unlike
+   * `closeSession` it REJECTS: a `ReleaseRefused` (its `data.reason` says what
+   * is still running) means the session is still the daemon's and nothing
+   * changed; a link error means the answer was lost, so the caller re-reads
+   * the sidecar to find out who owns it now. The daemon's `session_closed`
+   * precedes the answer (a release closes what this client had open), and the
+   * entry is gone once it landed.
+   */
+  async releaseSession(sessionId: string): Promise<void> {
+    const entry = this.sessions.get(sessionId);
+    if (entry) {
+      entry.closing = true;
+      this.kick();
+    }
+    if (!this.up && this.channelFactory) {
+      if (entry && this.sessions.get(sessionId) === entry) {
+        this.sessions.delete(sessionId);
+        this.kick();
+      }
+      throw new Error("the link is down: the session was not handed back");
+    }
+    // This client's own close of it: its `session_closed` is no news.
+    this.ownCloses.set(sessionId, (this.ownCloses.get(sessionId) ?? 0) + 1);
+    try {
+      await this.call(this.peer, Method.Release, { sessionId });
+    } catch (error) {
+      // Refused: nothing changed daemon-side, so this client goes on following it.
+      const refused =
+        error instanceof RpcError &&
+        (error.code === DomainErrorCode.ReleaseRefused ||
+          error.code === DomainErrorCode.UnknownSession ||
+          error.code === JsonRpcErrorCode.InvalidParams);
+      if (refused && entry && this.sessions.get(sessionId) === entry) {
+        entry.closing = false;
+      }
+      throw error;
+    } finally {
+      const left = (this.ownCloses.get(sessionId) ?? 1) - 1;
+      if (left > 0) this.ownCloses.set(sessionId, left);
+      else this.ownCloses.delete(sessionId);
+    }
+    if (entry && this.sessions.get(sessionId) === entry) {
+      this.sessions.delete(sessionId);
+      this.kick();
+    }
+  }
+
+  /**
    * End a session daemon-side (its turn, its background jobs) — sessions
    * outlive connections, so a client that is done with one says so. A daemon
    * that persists (`serve`) keeps it ARCHIVED (listed, reopenable); elsewhere
@@ -4095,6 +4168,7 @@ export class RemoteClient {
       cwd?: string;
       title?: SeedTitle;
       reopen?: boolean;
+      adopt?: boolean;
       settings?: SessionSettings;
     },
   ): Promise<void> {
