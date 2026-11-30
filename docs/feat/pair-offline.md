@@ -402,4 +402,40 @@ the offline capability exists.
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-opus-5-5, 2026-11-30*
+
+**Verdict: REQUEST-CHANGES** (one HIGH).
+
+Gate (scoped): the 8 touched/neighbour test files 131 pass / 0 fail; `bun run
+lint` clean; `bun run typecheck` clean. No mobile e2e run (the harness drives
+the live path; the finding below is shown at the daemon seam instead).
+
+**HIGH — the offline `pair` tears the responder down before the phone gets its
+`device/pair` answer** (`packages/cli/src/pair.ts:408-419` with
+`answerClaim` returning at `pair.ts:724`). `answerClaim` writes registry +
+decision and returns 0 at once; `finally` then runs `close()` and
+`offline.stop()` → `authority.stop()` + `link.stop()`
+(`pairing-responder.ts:669-678`), closing the accept leg. The `PairHandler` on
+that leg is asleep in `waitForDecision`'s 100 ms poll
+(`pairing-handler.ts:250-278`), so its answer is never sent. On the live path
+the daemon outlives `pair`, so this never mattered; offline, the responder IS
+`pair`. Repro (`.tentacle/tmp/pair-offline/race.test.ts`: the
+`pairing-responder.test.ts` harness + `answerAsHuman` → `closePairing` →
+`await responder.stop()`, i.e. exactly `pairCommand`'s order):
+`RESULT {"e":"RpcError: connection closed"}` → fail. The phone builds its row
+only from the result (`apps/mobile/src/pairing-flow.ts:455-480`), so it saves
+nothing, while `pair` prints `Paired …` and the registry keeps an entry no phone
+holds. Not caught because `pair-offline.test.ts` injects a responder spy and
+`pairing-responder.test.ts` never stops the responder between the decision and
+the answer. Fix direction: after an accepted verdict on the offline path, keep
+the responder up until the handler has answered (e.g. the handler/accept leg
+reports "result sent", or poll the leg closed / a bounded grace ≥ the poll
+interval), and add the regression above (red now) to `pairing-responder.test.ts`
+plus a `pairCommand`-level case with the REAL responder.
+
+Holds: `pairingOnly` closes `device` verdicts (incl. legacy `adopt`) before
+any `Connection` (`device-accept.ts:196-206`); the store lock is taken before
+`relay.json` is touched and released on every refusal; workload refusal precedes
+identity creation on both paths; no secret in output; no protocol change.
+Executor behaviour: careful, plan-faithful, drift documented honestly; the gap is
+a test boundary drawn at a fake exactly where the real teardown ordering lives.
