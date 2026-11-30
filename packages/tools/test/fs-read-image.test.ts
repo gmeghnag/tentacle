@@ -450,6 +450,57 @@ describe("fs_read of a HEIC", () => {
 function sizeText(bytes: number): string {
   return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
 }
+
+/**
+ * docs/fix/windows-paths-2: on a native Windows host the path's basename — not
+ * the whole path — is what a marker or a refusal names.
+ */
+describe("fs_read of an image at a Windows path (win32)", () => {
+  /** Run `run` with `process.platform` reporting win32, restored whatever happens. */
+  async function onWin32<T>(run: () => Promise<T>): Promise<T> {
+    const original = process.platform;
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    try {
+      return await run();
+    } finally {
+      Object.defineProperty(process, "platform", { value: original, configurable: true });
+    }
+  }
+  /** An env whose bytes are `value`, whatever path is asked for. */
+  const bytesEnv = (value: Uint8Array): ExecutionEnvironment => ({
+    id: "fake",
+    readBytes: async () => value,
+    async readFile() {
+      return "";
+    },
+    async writeFile() {},
+    async exec() {
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+  });
+
+  test("the marker carries the file name", async () => {
+    const images = storeOf();
+    const result = await onWin32(async () =>
+      read({ path: "C:\\ws\\shot.png" }, ctxFor(bytesEnv(png(120, 90)), images)),
+    );
+    expect(result.isError).toBeUndefined();
+    expect(result.content.startsWith("[image shot.png · 120×90")).toBe(true);
+    expect(result.content).not.toContain("C:\\ws");
+    expect(images.puts[0]?.label).toBe("shot.png");
+  });
+
+  test("a HEIC refusal names the file", async () => {
+    const heic = new Uint8Array(64);
+    heic.set([...be32(24), ...ascii("ftypheic")]);
+    const result = await onWin32(async () =>
+      read({ path: "C:\\ws\\IMG_0002.HEIC" }, ctxFor(bytesEnv(heic), storeOf())),
+    );
+    expect(result.isError).toBe(true);
+    expect(result.content.startsWith("IMG_0002.HEIC: HEIC/HEIF")).toBe(true);
+    expect(result.content).not.toContain("C:\\ws");
+  });
+});
 function hintLine(): string {
   return "call image_view with this ref to see it; only high detail is available for image files";
 }

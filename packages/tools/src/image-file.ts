@@ -25,6 +25,7 @@ import {
   imageOverCapReason,
   inspectImageFile,
   looksLikeTextBytes,
+  pathBaseName,
   sanitizeAttachmentName,
   sniffImageType,
 } from "@tentacle/core";
@@ -50,8 +51,7 @@ const refused = (content: string): ToolResult => ({ content, isError: true });
 
 /** The last path segment — the name a marker and the store's label carry. */
 function displayName(path: string): string {
-  const segments = path.split("/").filter((part) => part !== "");
-  return segments[segments.length - 1] ?? path;
+  return pathBaseName(path, process.platform) || path;
 }
 
 /** True when the name says "an image" — a hint that sharpens ONE refusal only. */

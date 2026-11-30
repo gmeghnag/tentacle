@@ -48,6 +48,14 @@ describe("languageForPath", () => {
     expect(languageForPath(".gitignore")).toBeUndefined();
   });
 
+  test("a Windows path resolves like its `/` form: both separators split, a range still goes", () => {
+    expect(languageForPath("C:\\w\\Dockerfile")).toBe("dockerfile");
+    expect(languageForPath("src\\Makefile")).toBe("makefile");
+    expect(languageForPath("C:\\w\\Dockerfile:1:5")).toBe("dockerfile");
+    expect(languageForPath("C:\\w\\main.go")).toBe("go");
+    expect(languageForPath("C:\\w\\dockerfile")).toBe("dockerfile");
+  });
+
   test("pathOfArgs reads the path, tolerates junk", () => {
     expect(pathOfArgs('{"path":"a.go"}')).toBe("a.go");
     expect(pathOfArgs("not json")).toBeUndefined();

@@ -86,7 +86,9 @@ export function languageForPath(path: string): string | undefined {
   const base = (
     path
       .replace(/:\d+(?::\d+)?$/, "")
-      .split("/")
+      // Both separators on every platform: a read path can come from a remote
+      // host, and a wrong guess only picks another highlight language.
+      .split(/[\\/]/)
       .pop() ?? ""
   ).toLowerCase();
   const byName = BASENAME_LANG[base];

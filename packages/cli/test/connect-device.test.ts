@@ -19,7 +19,12 @@ import { type DaemonDiscovery, encodeBase64Url } from "@tentacle/protocol";
 import type { ByteCarrier } from "@tentacle/transport";
 import { generateStaticKeypair, systemRandom } from "@tentacle/transport/noise";
 import { startRelay } from "../../../apps/relay/src/server.ts";
-import { deviceConnectError, deviceDial, pairLaptop } from "../src/connect-device.ts";
+import {
+  deviceConnectError,
+  deviceDial,
+  foldDiscovery,
+  pairLaptop,
+} from "../src/connect-device.ts";
 import { defaultKeyStores, loadKey } from "../src/connect-keys.ts";
 import { type ComputerRecord, readRecord } from "../src/connect-store.ts";
 import { connectTui } from "../src/connect.ts";
@@ -328,4 +333,29 @@ describe("dial order (P7)", () => {
     channel.close();
     expect(won).toEqual([`${handle.url}/e2e`]);
   }, 20_000);
+});
+
+/**
+ * docs/fix/windows-paths-2: the label a record ADOPTS from an announcement is
+ * the daemon cwd's own basename — it is the daemon's path, on the daemon's host,
+ * so the path's shape picks the flavour, not this machine's platform.
+ */
+describe("foldDiscovery — the pairing label is the cwd's basename", () => {
+  const discoveryOf = (cwd: string): DaemonDiscovery => ({
+    rev: 1,
+    daemons: [{ cwd, addresses: ["ws://127.0.0.1:1/e2e"], startedAt: 0, self: true }],
+  });
+  const adoptedLabel = (cwd: string) =>
+    foldDiscovery(record({ project: undefined }), discoveryOf(cwd), 1_000)?.project?.label;
+
+  test("win32: a drive path and a UNC share adopt their last segment", () => {
+    expect(adoptedLabel("C:\\w\\proj")).toBe("proj");
+    expect(adoptedLabel("\\\\srv\\share\\proj")).toBe("proj");
+    expect(adoptedLabel("C:/w/proj")).toBe("proj");
+  });
+
+  test("POSIX: unchanged, and a root adopts no label", () => {
+    expect(adoptedLabel("/srv/app")).toBe("app");
+    expect(adoptedLabel("/")).toBeUndefined();
+  });
 });

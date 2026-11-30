@@ -131,3 +131,14 @@ export function expandHomeTilde(p: string, home: string, platform: string): stri
   }
   return p.startsWith("~/") || p.startsWith(`~${SEP}`) ? `${home}${SEP}${p.slice(2)}` : p;
 }
+
+/**
+ * The last segment of `path`, as `path.posix` / `path.win32` `basename` give it;
+ * `""` for a root (or an empty path), so a caller keeps its own fallback. win32
+ * splits on both separators (a mixed `C:/a\b.png` folds), POSIX only on `/` — a
+ * backslash is a legal POSIX name character.
+ */
+export function pathBaseName(path: string, platform: string): string {
+  const parts = isWin(platform) ? path.replace(/^[A-Za-z]:/, "").split(/[\\/]/) : path.split("/");
+  return parts.filter((part) => part !== "").at(-1) ?? "";
+}

@@ -42,11 +42,17 @@ export function lockKey(path: string): string {
  * Deliberately coarse — `a.ts`, `./x/../a.ts`, `/ws/a.ts` and `A.ts` all
  * agree (which `PathLocks` does not unify) at the cost of serialising two
  * different files that share a basename. A false conflict only serialises.
- * Paths through symlinks with different basenames stay undetected.
+ * Both separators split on EVERY platform: the path may come from a host other
+ * than this one, and a path that is not split is just another basename. Paths
+ * through symlinks with different basenames stay undetected.
  */
 export function pathResource(path: string): string {
   const key = lockKey(path);
-  const base = key.slice(key.lastIndexOf("/") + 1);
+  const base =
+    key
+      .split(/[\\/]/)
+      .filter((part) => part !== "")
+      .at(-1) ?? "";
   return `path:${base.toLowerCase()}`;
 }
 

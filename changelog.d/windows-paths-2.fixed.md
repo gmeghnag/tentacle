@@ -1,0 +1,1 @@
+- **Windows paths.** File reads, hook labels, pairing labels and syntax highlighting now show or use the file name of a Windows path instead of the whole path, parallel tool calls recognise the same file name behind a `\` separator, and `bun run release` finds its package files on Windows.

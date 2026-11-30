@@ -16,6 +16,7 @@ import type {
   HookSpec,
   ToolResult,
 } from "@tentacle/core";
+import { pathBaseName } from "@tentacle/core";
 import type { ResultTransform } from "./result-pipeline.ts";
 
 /** Hook stdout above this is a failure (a flooding hook must not fill memory/context). */
@@ -55,19 +56,17 @@ export type ResultVote =
 
 /**
  * A hook's display name: its `name`, else the basename of the first word of
- * `command` — prefixed `<package>:` for a package hook.
+ * `command` — prefixed `<package>:` for a package hook. `platform` picks the
+ * separator (`C:\hooks\guard.cmd` is `guard.cmd` on win32, the whole word on
+ * POSIX, where a `\` is a legal name character).
  */
-export function hookName(spec: HookSpec): string {
+export function hookName(spec: HookSpec, platform: string = process.platform): string {
   const prefix = spec.source !== undefined ? `${spec.source}:` : "";
   if (spec.name !== undefined) {
     return `${prefix}${spec.name}`;
   }
   const first = spec.command.trim().split(/\s+/)[0] ?? spec.command;
-  const base = first
-    .split("/")
-    .filter((p) => p.length > 0)
-    .pop();
-  return `${prefix}${base ?? first}`;
+  return `${prefix}${pathBaseName(first, platform) || first}`;
 }
 
 const PLAIN_MATCHER = /^[A-Za-z0-9_-]+(\|[A-Za-z0-9_-]+)*$/;

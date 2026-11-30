@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { PathLocks, pathLocksFor } from "../src/index.ts";
+import { PathLocks, pathLocksFor, pathResource } from "../src/index.ts";
 import type { ExecutionEnvironment } from "../src/index.ts";
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -95,5 +95,19 @@ describe("PathLocks", () => {
     const b = mk();
     expect(pathLocksFor(a)).toBe(pathLocksFor(a));
     expect(pathLocksFor(a)).not.toBe(pathLocksFor(b));
+  });
+
+  test("pathResource: a Windows spelling and a POSIX one name the same file", () => {
+    expect(pathResource("src\\a.ts")).toBe("path:a.ts");
+    expect(pathResource("a.ts")).toBe("path:a.ts");
+    expect(pathResource("C:\\ws\\A.ts")).toBe("path:a.ts");
+    expect(pathResource("/ws/sub/A.ts")).toBe("path:a.ts");
+    expect(pathResource("./x/../a.ts")).toBe("path:a.ts");
+    expect(pathResource("C:/ws/a.ts")).toBe("path:a.ts");
+  });
+
+  test("pathResource: a root has no basename left", () => {
+    expect(pathResource("/")).toBe("path:");
+    expect(pathResource("C:\\")).toBe("path:c:");
   });
 });
