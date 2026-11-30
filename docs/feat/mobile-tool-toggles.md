@@ -115,7 +115,53 @@ Red before green, each on the property's assertion (run narrow: `bun test apps/m
 
 ## Execution
 
-*— (executor), (date)*
+*— claude-sonnet-5-5, 2026-11-30*
+
+**Load-bearing check re-run: holds** (`expandToolName`, `disabledTools` on the wire, `setCapability` forwards `kind:"tool"`, `CapabilityKind` includes it). The worktree had no mobile dependencies: `bun install --frozen-lockfile` (no tracked change).
+
+**As built:** S1 `ui/Toggle.tsx` (14 sites), `Sheet.tsx` head band, `AskOrigin` + the permission band. S2 `session-info.ts` (`builtins` fact, `RowSwitch`/`switchNote` take `"tool"`, `cantTurnOff`), `tools-view.ts`, controller pull, hub dim rule, `Row.subtitleLines`, `ToolsSheet.tsx`. S3 flow `50-tool-toggles-shots` (+ two entries in `e2e/run.ts`), changelog fragment. No protocol/daemon/client/TUI file.
+
+**Drift from the plan:**
+- **The plan missed `apps/mobile/App.tsx`.** `infoWiring` wraps the handle in a new object, so without `tools: () => remote.tools()` Built-in would read `unsupported` on a device with every unit test green. Added, pinned by a source test.
+- New tests are in `tool-toggles.test.ts` (view-model, `switchNote`, hub, controller, wiring), `sheet-head-render.test.ts` (ToolsSheet, Sheet, permission sheet) and `toggle-wiring.test.ts`, not appended to the old files. The render test stubs React 19's hook dispatcher for one call.
+- `SessionInfoSheet.onSwitch`'s kind widened with `RowSwitch.kind`; `hub-session.ts`'s inline tools type is now `ToolsSummary` (found by `tsc`); `InfoSection` (pull names) gained `"tools"`.
+- `Row` sets only `numberOfLines` (tail is React Native's default; an existing pin counts `ellipsizeMode`).
+- Old pins updated: `band-wiring` (× is 17 in a band, else 18), `workflow-review-header` (one wrapped subtitle element, drawn by both variants), `tools-view`/`hub-actions` fixtures (`builtins`).
+
+**Red → green (unit):** `toggle-wiring` + `sheet-head-render` before S1: 10 fail, 1 pass (the unchanged floating/untitled head). Two of those reds were OD9 tests failing on a bad fixture, so OD9's evidence is the mutations below. `tool-toggles` before S2: 21 fail, 1 pass. ToolsSheet render before its change: 2 fail.
+
+**Mutations (each red, then reverted):**
+- partial → on (`on: !allOff`): 1 fail (F8).
+- band on the same ground (`Sheet` → `ground`, permission → `sheet`): 4 fail.
+- `AskCard` draws the origin again: the first version of the test **stayed green** (vacuous: it only counted glyphs inside the band). Tightened to count that glyph in the whole tree; the same mutation then gave 1 fail.
+
+**Checks:** `bun test --parallel apps/mobile/test/`: 6226 pass, 0 fail. `tsc -p apps/mobile`: clean. `biome check apps/mobile`: clean. Full gate not run (the orchestrator's).
+
+**Simulator** (`0B43D716-…`, under `sim.lock`, released after).
+
+Red, flow 50 on a build without the feature (`--app` the main checkout's cached build, `meta.json` run `1796048108047`, built 14:22Z today; its bundle has the old Tools sheet and none of the new words; its exact commit is not recorded). Settings and Tools/MCP pass, then `Assert that id: tools-skill:e2e-demo-detail is visible FAILED` (run `1796057835525`). The flow stops there, so the Built-in steps have no red of their own.
+
+```
+50-tool-toggles-shots  FAIL    88       1
+GATE FAIL — 0 passed, 1 failed, 0 known-bug, 0 quarantined (of 1; 88 s)
+```
+
+Green, this tree (run `1796057009201`):
+
+```
+50-tool-toggles-shots   PASS    125      1
+34-hub-tools            PASS    50       1
+42-native-sheets-shots  PASS    103      1
+43-native-sheets-lock   PASS    73       1
+GATE PASS — 4 passed, 0 failed, 0 known-bug, 0 quarantined (of 4; 352 s)
+```
+
+Flow 50 also switches `visuals` off and on through the daemon (footnote: 12 tools off = 9 browser, off by default, + 3 visuals). The skill expanded is the harness's `e2e-demo`. All 12 PNGs were read, light and dark: `50-{settings,tools-mcp,tools-skill-expanded,tools-builtin,tools-builtin-off,permission}-{light,dark}.png` under `.tentacle/tmp/e2e-mobile/1796057009201/ios26/50-tool-toggles-shots/2026-11-30_175036/50-tool-toggles-shots/takeScreenshot/`.
+
+**Seen on the simulator, matches the plan, worth the owner's eye:**
+- An expanded row drops its «›» (the MCP rule), so its switch shifts right.
+- One-line subtitles also cut a failed MCP server's error text in Tools.
+- The Settings shot shows off switches only; the accent on-track is seen in Tools.
 
 ## Review
 

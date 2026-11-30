@@ -6,7 +6,7 @@
  * daemon's value, never the tap's.
  */
 import type { JSX } from "react";
-import { Pressable, StyleSheet, Switch, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { BrowserPageRow, BrowserPageView } from "../browser-view.ts";
 import { type Palette, space, typography } from "../theme.ts";
@@ -15,6 +15,7 @@ import { Banner } from "../ui/Banner.tsx";
 import { Row } from "../ui/Row.tsx";
 import { Sheet } from "../ui/Sheet.tsx";
 import { Text } from "../ui/Text.tsx";
+import { Toggle } from "../ui/Toggle.tsx";
 
 export interface BrowserPageProps {
   readonly palette: Palette;
@@ -58,7 +59,8 @@ function PageRow({
         : {
             trailingKind: "control" as const,
             trailing: (
-              <Switch
+              <Toggle
+                palette={palette}
                 testID={`browser-page-${row.id}-switch`}
                 accessibilityLabel={toggle.accessibilityLabel}
                 value={toggle.on}

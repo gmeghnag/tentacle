@@ -18,12 +18,13 @@
  * one scroller, so H4a still lands on its section.
  */
 import type { ComponentRef, JSX, ReactNode } from "react";
-import { Pressable, type ScrollView, StyleSheet, Switch, View } from "react-native";
+import { Pressable, type ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { sectionNotes } from "../band-notes.ts";
 import {
   type InfoRow,
   type InfoSection,
+  type RowSwitch,
   type SectionId,
   type SessionInfoView,
   rowIdentity,
@@ -36,6 +37,7 @@ import { Row } from "../ui/Row.tsx";
 import { Sheet } from "../ui/Sheet.tsx";
 import { StatusDot } from "../ui/StatusDot.tsx";
 import { Text } from "../ui/Text.tsx";
+import { Toggle } from "../ui/Toggle.tsx";
 
 export interface SessionInfoSheetProps {
   readonly palette: Palette;
@@ -45,7 +47,7 @@ export interface SessionInfoSheetProps {
   readonly autoAcceptError: string | null;
   readonly onAutoAccept: (on: boolean) => void;
   /** A server's/skill's switch (session-capabilities S5): the row's own kind and raw name. */
-  readonly onSwitch: (kind: "mcp" | "skill", name: string, enabled: boolean) => void;
+  readonly onSwitch: (kind: RowSwitch["kind"], name: string, enabled: boolean) => void;
   /**
    * Delete one armed scheduled wake (cron-tool S6, M7): the row's RAW id. A
    * trailing control, not a swipe: the app carries no gesture library, and plan
@@ -282,7 +284,8 @@ function InfoRowView({
     ) : (
       <View style={styles.switchTrail}>
         {values}
-        <Switch
+        <Toggle
+          palette={palette}
           testID={`session-info-${sectionId}-${rowIdentity(row)}-switch`}
           accessibilityLabel={toggle.accessibilityLabel}
           value={toggle.on}
@@ -490,7 +493,8 @@ export function SessionInfoSheet({
                       minHeight={44}
                       testID="session-info-autoaccept"
                       trailing={
-                        <Switch
+                        <Toggle
+                          palette={palette}
                           testID="session-info-autoaccept-switch"
                           accessibilityLabel="Auto-accept for this session, on every device"
                           value={autoAcceptOn}

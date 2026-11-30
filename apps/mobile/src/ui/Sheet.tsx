@@ -1,7 +1,9 @@
 /**
  * A sheet's CONTENT (docs/feat/mobile-ui-polish.md Design 2, restyled by
- * docs/feat/mobile-chrome.md Design 4): an optional 22 pt title + subtitle, an
- * optional 18 pt close glyph, and the `scroll`/`floating` variants. The
+ * docs/feat/mobile-chrome.md Design 4 and docs/feat/mobile-tool-toggles.md OD8):
+ * an optional title + subtitle — a titled full sheet draws a 56 pt header band
+ * (centred headline, thin × in a 44×44 target, hairline, subtitle under it) — an
+ * optional close glyph, and the `scroll`/`floating` variants. The
  * presentation is native — since docs/feat/mobile-native-sheets.md a stack
  * `formSheet` route (`Sheet native`), or a `Modal`/overlay for the two surfaces
  * still drawn in JS — and it owns the slide and the swipe-to-dismiss; this only
@@ -30,7 +32,14 @@
 import type { ComponentRef, JSX, ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { type Palette, size as SIZE, radius, space, typography } from "../theme.ts";
+import {
+  DENSE_FONT_SCALE,
+  type Palette,
+  size as SIZE,
+  radius,
+  space,
+  typography,
+} from "../theme.ts";
 import { Icon } from "./Icon.tsx";
 import { Text } from "./Text.tsx";
 
@@ -96,6 +105,10 @@ export function Sheet({
   const align = centred ? styles.centred : null;
   // A full sheet is the banded ground; a floating card keeps its own surface.
   const ground = floating ? palette.sheet : palette.bg;
+  // A titled full sheet's head is a band on the OTHER ground (docs/feat/
+  // mobile-tool-toggles.md OD8); a floating card and an untitled sheet keep the
+  // plain head.
+  const banded = title !== undefined && !floating;
   // The close glyph, drawn in the corner. In the SCROLL variant it is hoisted out
   // of the scroller (the `head` below): a sheet long enough to scroll (Session
   // info) must never scroll its own way out of reach.
@@ -106,10 +119,10 @@ export function Sheet({
         accessibilityRole="button"
         accessibilityLabel="Close"
         onPress={onClose}
-        hitSlop={8}
-        style={styles.close}
+        {...(banded ? {} : { hitSlop: 8 })}
+        style={banded ? styles.bandClose : styles.close}
       >
-        <Icon name="xmark" color={palette.sec} size={18} />
+        <Icon name="xmark" color={palette.sec} size={banded ? 17 : 18} />
       </Pressable>
     );
   // UIKit draws the formSheet's grabber (`sheetGrabberVisible`): a second one,
@@ -117,6 +130,48 @@ export function Sheet({
   const grabber = native ? null : (
     <View style={[styles.grabber, { backgroundColor: palette.sepSheet }]} />
   );
+  const part = (name: string): { testID?: string } =>
+    testID === undefined ? {} : { testID: `${testID}-${name}` };
+  // The band spans the sheet (it cancels the head's own padding): 0–56, the
+  // title centred between two 44 pt columns (the × sits over the right one).
+  const titleBlock =
+    title === undefined ? null : banded ? (
+      <View style={styles.bandWrap}>
+        <View {...part("band")} style={[styles.band, { backgroundColor: palette.sheet }]}>
+          {native ? null : (
+            <View style={[styles.bandGrabber, { backgroundColor: palette.sepSheet }]} />
+          )}
+          <View style={styles.bandRow}>
+            <View style={styles.bandSide} />
+            <Text
+              accessibilityRole="header"
+              numberOfLines={1}
+              maxFontSizeMultiplier={DENSE_FONT_SCALE}
+              style={[typography.headline, styles.bandTitle, { color: palette.label }]}
+            >
+              {title}
+            </Text>
+            <View style={styles.bandSide} />
+          </View>
+        </View>
+        <View
+          {...part("hairline")}
+          style={[styles.hairline, { backgroundColor: palette.sepSheet }]}
+        />
+      </View>
+    ) : (
+      <Text accessibilityRole="header" style={[typography.title2, align, { color: palette.label }]}>
+        {title}
+      </Text>
+    );
+  const subtitleBlock =
+    subtitle === undefined ? null : (
+      <Text
+        style={[banded ? typography.footnote : typography.subhead, align, { color: palette.sec }]}
+      >
+        {subtitle}
+      </Text>
+    );
   const container = [
     styles.sheet,
     floating ? styles.floating : null,
@@ -138,20 +193,15 @@ export function Sheet({
         // F0: RNS only leaves the ScrollView alone when this head is a
         // non-collapsed direct child of the route root.
         {...(native ? { collapsable: false } : {})}
-        style={[styles.head, { backgroundColor: ground }]}
+        style={[
+          styles.head,
+          banded ? [styles.headBanded, subtitle === undefined ? styles.headBare : null] : null,
+          { backgroundColor: ground },
+        ]}
       >
-        {grabber}
-        {title === undefined ? null : (
-          <Text
-            accessibilityRole="header"
-            style={[typography.title2, align, { color: palette.label }]}
-          >
-            {title}
-          </Text>
-        )}
-        {subtitle === undefined ? null : (
-          <Text style={[typography.subhead, align, { color: palette.sec }]}>{subtitle}</Text>
-        )}
+        {banded ? null : grabber}
+        {title === undefined ? null : titleBlock}
+        {subtitle === undefined ? null : subtitleBlock}
         {/* LAST, so it is on top: without the drawn grabber (native) the title
             shares its row, and a title drawn after it took the touch. */}
         {closeGlyph}
@@ -186,18 +236,9 @@ export function Sheet({
   }
   return (
     <View testID={testID} style={container}>
-      {grabber}
-      {title === undefined ? null : (
-        <Text
-          accessibilityRole="header"
-          style={[typography.title2, align, { color: palette.label }]}
-        >
-          {title}
-        </Text>
-      )}
-      {subtitle === undefined ? null : (
-        <Text style={[typography.subhead, align, { color: palette.sec }]}>{subtitle}</Text>
-      )}
+      {banded ? null : grabber}
+      {title === undefined ? null : titleBlock}
+      {subtitle === undefined ? null : subtitleBlock}
       {/* Above the title (the same rule as the scroll variant's head). */}
       {closeGlyph}
       {children}
@@ -233,6 +274,33 @@ const styles = StyleSheet.create({
     borderRadius: radius.sheet,
   },
   centred: { textAlign: "center" },
+  // The banded head (OD8): the band cancels the head's padding, so it runs edge
+  // to edge from the sheet's top.
+  headBanded: { gap: 8, paddingBottom: 8 },
+  headBare: { paddingBottom: 0 },
+  bandWrap: { marginTop: -8, marginHorizontal: -(space.inset + 4) },
+  band: { height: 56, paddingTop: 12 },
+  bandRow: { height: 44, flexDirection: "row", alignItems: "center", paddingHorizontal: 8 },
+  bandSide: { width: 44 },
+  bandTitle: { flex: 1, textAlign: "center" },
+  bandGrabber: {
+    position: "absolute",
+    top: 5,
+    alignSelf: "center",
+    width: SIZE.grabberWidth,
+    height: SIZE.grabberHeight,
+    borderRadius: SIZE.grabberHeight / 2,
+  },
+  hairline: { height: StyleSheet.hairlineWidth },
+  bandClose: {
+    position: "absolute",
+    top: 12,
+    right: 8,
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   close: { position: "absolute", top: 8, right: space.inset + 4, padding: 4 },
   grabber: {
     alignSelf: "center",

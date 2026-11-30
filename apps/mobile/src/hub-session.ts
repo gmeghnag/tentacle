@@ -33,7 +33,7 @@ import {
   LONG_MS,
   reduce,
 } from "./hub-gesture.ts";
-import { toolsRim } from "./tools-view.ts";
+import { type ToolsSummary, toolsRim } from "./tools-view.ts";
 import type { TurnRow } from "./transcript-rows.ts";
 
 /**
@@ -85,11 +85,7 @@ export function hubContextOf(input: {
    * (`toolsSummary`, docs/feat/mobile-hub-tools.md D3). Absent: nothing is known
    * yet, which reads as unknown — never as empty (an unknown count must not dim).
    */
-  readonly tools?: {
-    readonly known: boolean;
-    readonly total: number;
-    readonly on: number;
-  };
+  readonly tools?: ToolsSummary;
   /** The session's wake feed and the clock to measure it against (H4a). */
   readonly schedules?: {
     readonly rows: readonly ScheduleRow[] | undefined;
@@ -128,7 +124,9 @@ export function hubContextOf(input: {
     artifactsEmpty: input.artifacts?.list !== undefined && input.artifacts.list.length === 0,
     // Unknown counts are NOT empty: a dimmed Tools item never opens the sheet
     // that would learn them, so its own tap is the one that can (D4).
-    toolsEmpty: input.tools?.known === true && input.tools.total === 0,
+    // Built-in groups are something to switch too (mobile-tool-toggles OD5).
+    toolsEmpty:
+      input.tools?.known === true && input.tools.total === 0 && input.tools.builtins === 0,
     toolsRim: input.tools === undefined ? null : toolsRim(input.tools),
     compacting: input.compacting === true,
     workflowsNeedYou: input.workflows?.needYou ?? 0,

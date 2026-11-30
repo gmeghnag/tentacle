@@ -33,7 +33,7 @@ import {
 } from "../src/hub-actions.ts";
 import { fanItemLook } from "../src/hub-fan.ts";
 import { commitPlan, hubA11yRoute, hubContextOf } from "../src/hub-session.ts";
-import { type SwitchFacts, toolsSummary } from "../src/tools-view.ts";
+import { type SwitchFacts, type ToolsFacts, toolsSummary } from "../src/tools-view.ts";
 import { WORKFLOWS_UPDATE_TENTACLE } from "../src/workflow-runs-controller.ts";
 
 const noop = (): void => undefined;
@@ -93,8 +93,9 @@ const LOADING_TOOLS = {
   computerName: "MacBook Pro",
   mcp: { state: "loading" },
   skills: { state: "loading" },
+  builtins: { state: "loading" },
   capabilities: undefined,
-} as const satisfies SwitchFacts;
+} as const satisfies SwitchFacts & Pick<ToolsFacts, "builtins">;
 
 const RUNNING: HubContext = { ...IDLE_CTX, turn: TURN };
 /** The snapshot a fan opened while `TURN` ran carries (H3 passes the `HubMenu` itself). */
@@ -646,7 +647,7 @@ describe("the Tools item (docs/feat/mobile-hub-tools.md D3)", () => {
       turn: null,
       ended: null,
       dictation: false,
-      tools: { known: true, total: 2, on: 2 },
+      tools: { known: true, total: 2, on: 2, builtins: 0 },
     });
     expect(some.toolsEmpty).toBe(false);
   });
@@ -657,7 +658,7 @@ describe("the Tools item (docs/feat/mobile-hub-tools.md D3)", () => {
       turn: null,
       ended: null,
       dictation: false,
-      tools: { known: true, total: 0, on: 0 },
+      tools: { known: true, total: 0, on: 0, builtins: 0 },
     });
     expect(empty.toolsEmpty).toBe(true);
     expect(dimmedIds(hubActions(empty, EVERY).all)).toEqual(["tools"]);
@@ -669,7 +670,7 @@ describe("the Tools item (docs/feat/mobile-hub-tools.md D3)", () => {
       turn: null,
       ended: null,
       dictation: false,
-      tools: { known: true, total: 4, on: 4 },
+      tools: { known: true, total: 4, on: 4, builtins: 0 },
     });
     expect(allOn.toolsRim).toBeNull();
     expect(hubActions(allOn, EVERY).all.find((i) => i.id === "tools")?.rim).toBeNull();
@@ -679,7 +680,7 @@ describe("the Tools item (docs/feat/mobile-hub-tools.md D3)", () => {
       turn: null,
       ended: null,
       dictation: false,
-      tools: { known: true, total: 4, on: 3 },
+      tools: { known: true, total: 4, on: 3, builtins: 0 },
     });
     expect(someOff.toolsRim).toBe(0.25);
     expect(hubActions(someOff, EVERY).all.find((i) => i.id === "tools")?.rim).toBe(0.25);
@@ -691,7 +692,7 @@ describe("the Tools item (docs/feat/mobile-hub-tools.md D3)", () => {
       turn: null,
       ended: null,
       dictation: false,
-      tools: { known: true, total: 4, on: 1 },
+      tools: { known: true, total: 4, on: 1, builtins: 0 },
     });
     const all = hubActions({ ...ctx, activityEmpty: true }, EVERY).all;
     expect(all.find((i) => i.id === "activity")?.rim).toBeUndefined();

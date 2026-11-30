@@ -23,6 +23,7 @@ import type {
   SessionContextResult,
   SessionListResult,
   SessionSkillsResult,
+  SessionToolsResult,
 } from "@tentacle/protocol";
 import { JsonRpcErrorCode } from "@tentacle/protocol";
 import { RpcError } from "@tentacle/transport";
@@ -68,6 +69,11 @@ export interface InfoSession {
    * browser. Absent: the link reads `unknown`.
    */
   browserStatus?(): Promise<BrowserStatusResult>;
+  /**
+   * `session/tools` of this session (docs/feat/mobile-tool-toggles.md OD11);
+   * absent: the handle cannot ask, which reads as `unsupported`.
+   */
+  tools?(): Promise<SessionToolsResult>;
 }
 
 /**
@@ -172,7 +178,14 @@ export interface InfoPort {
 }
 
 /** Which pull a failure came from. */
-export type InfoSection = "mcp" | "entry" | "skills" | "context" | "schedules" | "artifacts";
+export type InfoSection =
+  | "mcp"
+  | "entry"
+  | "skills"
+  | "tools"
+  | "context"
+  | "schedules"
+  | "artifacts";
 
 export interface SessionInfoState {
   readonly view: SessionInfoView;
@@ -310,6 +323,7 @@ async function pull<T>(
 export function createSessionInfo(port: InfoPort): SessionInfoController {
   let mcp: Pull<{ readonly servers: readonly McpServerStatus[] }> = { state: "loading" };
   let skills: Pull<SessionSkillsResult> = { state: "loading" };
+  let builtins: Pull<SessionToolsResult> = { state: "loading" };
   let context: Pull<SessionContextResult> = { state: "loading" };
   let entry: Pull<SessionListResult["sessions"][number] | null> = { state: "loading" };
   /**
@@ -540,6 +554,7 @@ export function createSessionInfo(port: InfoPort): SessionInfoController {
         mcp: gathered.mcp,
         skills: gathered.skills,
         capabilities: gathered.capabilities,
+        builtins,
       },
     };
   }
@@ -556,6 +571,17 @@ export function createSessionInfo(port: InfoPort): SessionInfoController {
     return { state: "error", kind: "not-open" };
   }
 
+  /** The built-in tools' pull: no handle → `not-open`; no `tools` on it → `unsupported`. */
+  function pullBuiltins(handle: InfoSession | null): Promise<Pull<SessionToolsResult>> {
+    if (handle === null) {
+      return Promise.resolve(notOpen<SessionToolsResult>());
+    }
+    if (handle.tools === undefined) {
+      return Promise.resolve({ state: "error", kind: "unsupported" });
+    }
+    return pull(async () => (await handle.tools?.()) as SessionToolsResult, reportFor("tools"));
+  }
+
   async function run(): Promise<void> {
     const mine = generation;
     const handle = port.phase() === "open" ? port.session() : null;
@@ -565,6 +591,7 @@ export function createSessionInfo(port: InfoPort): SessionInfoController {
     mcp = { state: "loading" };
     entry = { state: "loading" };
     skills = handle === null ? notOpen<SessionSkillsResult>() : { state: "loading" };
+    builtins = handle === null ? notOpen<SessionToolsResult>() : { state: "loading" };
     context = handle === null ? notOpen<SessionContextResult>() : { state: "loading" };
     artifactsPull =
       port.artifacts === undefined
@@ -611,6 +638,9 @@ export function createSessionInfo(port: InfoPort): SessionInfoController {
     const paintContext = paint<SessionContextResult>((value) => {
       context = value;
     });
+    const paintBuiltins = paint<SessionToolsResult>((value) => {
+      builtins = value;
+    });
     const paintArtifacts = paint<readonly ArtifactMeta[]>((value) => {
       artifactsPull = value;
     });
@@ -625,6 +655,7 @@ export function createSessionInfo(port: InfoPort): SessionInfoController {
         ? Promise.resolve(notOpen<SessionSkillsResult>())
         : pull(() => handle.skills(), reportFor("skills"))
       ).then(paintSkills),
+      pullBuiltins(handle).then(paintBuiltins),
       (handle === null
         ? Promise.resolve(notOpen<SessionContextResult>())
         : pull(() => handle.context(), reportFor("context"))
@@ -728,6 +759,7 @@ export function createSessionInfo(port: InfoPort): SessionInfoController {
       if (handle === null) {
         // Not attached: asking would describe a session that does not exist (F4).
         skills = notOpen<SessionSkillsResult>();
+        builtins = notOpen<SessionToolsResult>();
         emit();
       }
       /** Paint one pull, unless a newer open/close owns the state now (F5). */
@@ -746,7 +778,11 @@ export function createSessionInfo(port: InfoPort): SessionInfoController {
       const paintSkills = paint<SessionSkillsResult>((value) => {
         skills = value;
       });
+      const paintBuiltins = paint<SessionToolsResult>((value) => {
+        builtins = value;
+      });
       await Promise.all([
+        pullBuiltins(handle).then(paintBuiltins),
         pull(async () => ({ servers: await port.mcpStatus() }), reportFor("mcp")).then(paintMcp),
         (handle === null
           ? Promise.resolve(notOpen<SessionSkillsResult>())

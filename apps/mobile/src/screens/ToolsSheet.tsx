@@ -13,22 +13,23 @@
  * instead of expanding the sheet (F8), and the head stays pinned above it (F0).
  */
 import type { JSX } from "react";
-import { Pressable, StyleSheet, Switch, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { DENSE_FONT_SCALE, type Palette, radius, size, space, typography } from "../theme.ts";
-import type { ToolsBand, ToolsSegmentId, ToolsView } from "../tools-view.ts";
+import type { RowSwitch, ToolsBand, ToolsSegmentId, ToolsView } from "../tools-view.ts";
 import { BandSection } from "../ui/BandSection.tsx";
 import { EmptyState } from "../ui/EmptyState.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { Row } from "../ui/Row.tsx";
 import { Sheet } from "../ui/Sheet.tsx";
 import { Text, TextInput } from "../ui/Text.tsx";
+import { Toggle } from "../ui/Toggle.tsx";
 
 export interface ToolsSheetProps {
   readonly palette: Palette;
   readonly view: ToolsView;
   /** The "show or hide it from the model in this session" write (the one source's own). */
-  readonly onSwitch: (kind: "mcp" | "skill", name: string, enabled: boolean) => void;
+  readonly onSwitch: (kind: RowSwitch["kind"], name: string, enabled: boolean) => void;
   /** The segmented control's pick. */
   readonly onSegment: (segment: ToolsSegmentId) => void;
   /** The search field's text. */
@@ -61,22 +62,27 @@ function Band({
 }): JSX.Element {
   const toggle = band.switch;
   const tools = band.tools;
+  const detail = band.detail;
+  const expandable = tools !== null || detail !== null;
   return (
     <>
       <Row
         palette={palette}
         title={band.title}
         subtitle={band.subtitle}
+        subtitleLines={1}
+        {...(band.value === undefined ? {} : { value: band.value })}
         first={first}
         onSheet
         minHeight={44}
         dimmed={band.dim}
-        {...(tools === null
-          ? {}
-          : { onPress: () => onToggle(band.key, !band.expanded), chevron: !band.expanded })}
+        {...(expandable
+          ? { onPress: () => onToggle(band.key, !band.expanded), chevron: !band.expanded }
+          : {})}
         trailing={
           toggle === undefined ? null : (
-            <Switch
+            <Toggle
+              palette={palette}
               testID={`tools-${band.key}-switch`}
               accessibilityLabel={toggle.accessibilityLabel}
               value={toggle.on}
@@ -87,6 +93,14 @@ function Band({
         }
         testID={`tools-${band.key}`}
       />
+      {detail === null || !band.expanded ? null : (
+        <View
+          testID={`tools-${band.key}-detail`}
+          style={[styles.tools, { borderTopColor: palette.sepSheet }]}
+        >
+          <Text style={[typography.footnote, { color: palette.sec }]}>{detail}</Text>
+        </View>
+      )}
       {tools === null || !band.expanded ? null : (
         <View
           testID={`tools-${band.key}-tools`}

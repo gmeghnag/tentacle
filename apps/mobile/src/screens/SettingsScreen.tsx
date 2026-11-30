@@ -11,7 +11,7 @@
  * architecture shows XCUITest no text).
  */
 import type { JSX } from "react";
-import { ScrollView, StyleSheet, Switch, View } from "react-native";
+import { ScrollView, StyleSheet, View } from "react-native";
 import type { LockDelay, LockNotice } from "../app-lock.ts";
 import type { LabelMode } from "../chart-layout-kit.ts";
 import type { DiagramStyle } from "../diagram-settings-store.ts";
@@ -31,6 +31,7 @@ import { Icon } from "../ui/Icon.tsx";
 import { Row } from "../ui/Row.tsx";
 import { ScreenHeader } from "../ui/ScreenHeader.tsx";
 import { Text } from "../ui/Text.tsx";
+import { Toggle } from "../ui/Toggle.tsx";
 import { voiceRows } from "../voice-beta.ts";
 import { DEFAULT_VOICE_SETTINGS, type VoiceSettings } from "../voice-settings-store.ts";
 
@@ -367,12 +368,12 @@ export function SettingsScreen({
                   title="Send photos at original size"
                   dimmed={!photoWritable}
                   trailing={
-                    <Switch
+                    <Toggle
+                      palette={palette}
                       testID="photos-original-size"
                       accessibilityLabel="Send photos at original size"
                       value={photoSettings.sendOriginal}
                       disabled={!photoWritable}
-                      trackColor={{ false: palette.fill, true: palette.green }}
                       onValueChange={(sendOriginal) =>
                         onPhotoSettings({ ...photoSettings, sendOriginal })
                       }
@@ -413,12 +414,12 @@ export function SettingsScreen({
                 title="Notifications"
                 dimmed={notifications === undefined}
                 trailing={
-                  <Switch
+                  <Toggle
+                    palette={palette}
                     testID="notifications-toggle"
                     accessibilityLabel="Notifications"
                     value={notifications?.enabled === true}
                     disabled={notifications === undefined || !notifications.switchable}
-                    trackColor={{ false: palette.fill, true: palette.green }}
                     onValueChange={(enabled) => onToggleNotifications?.(enabled)}
                   />
                 }
@@ -478,12 +479,12 @@ export function SettingsScreen({
                     accessibilityLabel="Keep the chat's end above the button"
                     dimmed={!activityWritable}
                     trailing={
-                      <Switch
+                      <Toggle
+                        palette={palette}
                         testID="activity-list-end-toggle"
                         accessibilityLabel="Keep the chat's end above the button"
                         value={activityListEnd ?? true}
                         disabled={!activityWritable}
-                        trackColor={{ false: palette.fill, true: palette.green }}
                         onValueChange={(on) => onActivityListEnd(on)}
                       />
                     }
@@ -623,11 +624,11 @@ export function SettingsScreen({
                   minHeight={size.rowSetting}
                   title="Dictation"
                   trailing={
-                    <Switch
+                    <Toggle
+                      palette={palette}
                       testID="beta-dictation"
                       accessibilityLabel="Dictation"
                       value={voice.dictation}
-                      trackColor={{ false: palette.fill, true: palette.green }}
                       onValueChange={(dictation) => onVoice({ ...voice, dictation })}
                     />
                   }
@@ -637,11 +638,11 @@ export function SettingsScreen({
                   minHeight={size.rowSetting}
                   title="Read aloud"
                   trailing={
-                    <Switch
+                    <Toggle
+                      palette={palette}
                       testID="beta-read-aloud"
                       accessibilityLabel="Read aloud"
                       value={voice.readAloudButton}
-                      trackColor={{ false: palette.fill, true: palette.green }}
                       onValueChange={(readAloudButton) => onVoice({ ...voice, readAloudButton })}
                     />
                   }
@@ -652,11 +653,11 @@ export function SettingsScreen({
                     minHeight={size.rowSetting}
                     title="Figtree font"
                     trailing={
-                      <Switch
+                      <Toggle
+                        palette={palette}
                         testID="beta-theme-figtree"
                         accessibilityLabel="Figtree font"
                         value={themeBeta.figtree}
-                        trackColor={{ false: palette.fill, true: palette.green }}
                         onValueChange={(figtree) => onThemeBeta({ ...themeBeta, figtree })}
                       />
                     }
@@ -668,11 +669,11 @@ export function SettingsScreen({
                     minHeight={size.rowSetting}
                     title="Compact shell rows"
                     trailing={
-                      <Switch
+                      <Toggle
+                        palette={palette}
                         testID="beta-compact-shell"
                         accessibilityLabel="Compact shell rows"
                         value={shellRows.compactShell}
-                        trackColor={{ false: palette.fill, true: palette.green }}
                         onValueChange={(compactShell) => onShellRows({ compactShell })}
                       />
                     }
@@ -705,11 +706,11 @@ export function SettingsScreen({
                     minHeight={size.rowSetting}
                     title="Read replies aloud"
                     trailing={
-                      <Switch
+                      <Toggle
+                        palette={palette}
                         testID="voice-read-aloud"
                         accessibilityLabel="Read replies aloud"
                         value={voice.readAloud}
-                        trackColor={{ false: palette.fill, true: palette.green }}
                         onValueChange={(readAloud) => onVoice({ ...voice, readAloud })}
                       />
                     }

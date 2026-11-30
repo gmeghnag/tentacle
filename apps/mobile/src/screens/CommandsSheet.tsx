@@ -21,13 +21,14 @@
  *    closes the footer slot is the only state (C2 item 10).
  */
 import type { JSX } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Switch, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import { CLEARING, COMPACTING, type CommandRow, commandEdge } from "../session-commands.ts";
 import { DENSE_FONT_SCALE, type Palette, space, typography } from "../theme.ts";
 import { BandSection } from "../ui/BandSection.tsx";
 import { Row } from "../ui/Row.tsx";
 import { Sheet } from "../ui/Sheet.tsx";
 import { Text } from "../ui/Text.tsx";
+import { Toggle } from "../ui/Toggle.tsx";
 
 export interface CommandsSheetProps {
   readonly palette: Palette;
@@ -215,7 +216,8 @@ function edgeFor(row: CommandRow, props: CommandsSheetProps): JSX.Element | null
       return null;
     case "toggle":
       return (
-        <Switch
+        <Toggle
+          palette={palette}
           testID={`command-${row.id}-switch`}
           accessibilityLabel={row.label}
           value={state.on}

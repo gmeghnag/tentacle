@@ -54,6 +54,8 @@ export interface RowProps {
   readonly title: string;
   /** A description under the label (Design 4: "Auto-accept") — never truncated. */
   readonly subtitle?: string;
+  /** Cap the subtitle at this many lines, tail-ellipsised; absent: never cut. */
+  readonly subtitleLines?: number;
   /** The subtitle is a path/command (mono) rather than prose. */
   readonly subtitleMono?: boolean;
   /** The trailing value (a `sec` figure, a state word): right-aligned, ellipsised. */
@@ -104,6 +106,7 @@ export function Row({
   title,
   subtitle,
   subtitleMono = false,
+  subtitleLines,
   value,
   valueKind = "text",
   valueMono = false,
@@ -236,6 +239,8 @@ export function Row({
         {subtitle === undefined || subtitle === "" ? null : (
           <Text
             maxFontSizeMultiplier={DENSE_FONT_SCALE}
+            // Cut at the tail (React Native's default) when capped.
+            numberOfLines={subtitleLines}
             style={[
               subtitleMono ? typography.mono : typography.footnote,
               { color: palette.sec },

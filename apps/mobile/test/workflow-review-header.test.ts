@@ -171,7 +171,9 @@ describe("every header caption slot wraps a string in a Text", () => {
 
   test("Sheet: the same slot already wraps (why its two plain captions work)", () => {
     const source = read("ui", "Sheet.tsx");
-    expect(source.match(/\{subtitle === undefined \? null :/g)?.length).toBe(2);
-    expect(source.match(/\{subtitle\}/g)?.length).toBe(2);
+    // ONE wrapped element, drawn by both variants (scroll head and flat sheet).
+    expect(source.match(/\{subtitle\}/g)?.length).toBe(1);
+    expect(source).toMatch(/<Text[^<]*>\s*\{subtitle\}\s*<\/Text>/);
+    expect(source.match(/\{subtitle === undefined \? null : subtitleBlock\}/g)?.length).toBe(2);
   });
 });
