@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { closeSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Agent } from "@tentacle/agent";
 import type { ChatRequest, ExecutionEnvironment, ModelProvider, StreamEvent } from "@tentacle/core";
 import { ToolRegistry } from "@tentacle/tools";
@@ -363,7 +364,7 @@ describe("Fix 8 (MEDIUM 8): the helper is spawned from a path that exists, with 
     const dir = `${tmpdir()}/tentacle-voice-fix1-${String(Date.now())}`;
     const bin = `${dir}/voice/bin`;
     mkdirSync(bin, { recursive: true });
-    const path = `${bin}/tentacle-voice`;
+    const path = join(bin, "tentacle-voice");
     writeFileSync(path, "#!/bin/sh\n", { mode: 0o755 });
     try {
       const { stdin, unmount } = render(

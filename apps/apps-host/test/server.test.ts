@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppsErrorSchema, AppsLeaseResultSchema } from "@tentacle/protocol";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { appResponseHeaders } from "../src/pages.ts";
 import { controlRoute } from "../src/routes.ts";
 import { fileReader } from "../src/server.ts";
@@ -510,7 +511,9 @@ describe("operator controls", () => {
     expect(host.lines).toContain("kill off");
   });
 
-  test("an unreadable operator file is an error, not absent", () => {
+  // A directory in the file's place cannot be read with POSIX bits alone: the
+  // denial is the property here (NTFS has no such refusal — W6 brings an ACL check).
+  posixOnly("mode")("an unreadable operator file is an error, not absent", () => {
     const dir = tempDir();
     expect(fileReader(dir)("kill-switch")).toEqual({ kind: "absent" });
     // A directory in the file's place cannot be read.

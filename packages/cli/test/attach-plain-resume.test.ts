@@ -8,6 +8,7 @@ import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionRecord } from "@tentacle/agent";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { plainResumeUid } from "../src/attach-plan.ts";
 import {
   forgetKept,
@@ -167,20 +168,25 @@ describe("setKeptSession / trackKeptSession", () => {
     expect(errors).toEqual([]);
   });
 
-  test("track: a failing index write is ONE message, never thrown into the saver", () => {
-    const dir = fresh();
-    recordKept(dir, entry("a"));
-    const listeners: Array<(r: { readonly id: string }) => void> = [];
-    const errors: string[] = [];
-    trackKeptSession({ observe: (l) => listeners.push(l) }, dir, entry("a"), (m) => errors.push(m));
-    // The entry is readable but the dir is not writable: every write fails (EACCES).
-    chmodSync(dir, 0o500);
-    try {
-      expect(() => listeners[0]?.({ id: A })).not.toThrow();
-      expect(() => listeners[0]?.({ id: B })).not.toThrow();
-      expect(errors).toHaveLength(1);
-    } finally {
-      chmodSync(dir, 0o700);
-    }
-  });
+  posixOnly("mode")(
+    "track: a failing index write is ONE message, never thrown into the saver",
+    () => {
+      const dir = fresh();
+      recordKept(dir, entry("a"));
+      const listeners: Array<(r: { readonly id: string }) => void> = [];
+      const errors: string[] = [];
+      trackKeptSession({ observe: (l) => listeners.push(l) }, dir, entry("a"), (m) =>
+        errors.push(m),
+      );
+      // The entry is readable but the dir is not writable: every write fails (EACCES).
+      chmodSync(dir, 0o500);
+      try {
+        expect(() => listeners[0]?.({ id: A })).not.toThrow();
+        expect(() => listeners[0]?.({ id: B })).not.toThrow();
+        expect(errors).toHaveLength(1);
+      } finally {
+        chmodSync(dir, 0o700);
+      }
+    },
+  );
 });

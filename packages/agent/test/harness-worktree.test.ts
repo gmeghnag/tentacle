@@ -24,6 +24,9 @@ beforeEach(async () => {
   await g(["init", "-q"]);
   await g(["config", "user.email", "t@t"]);
   await g(["config", "user.name", "t"]);
+  // The fixture's own repo: a Windows checkout must not rewrite the LF bytes the
+  // assertions below compare (the POSIX default is already `false`).
+  await g(["config", "core.autocrlf", "false"]);
   await writeFile(join(repo, ".gitignore"), ".tentacle/\nignored.txt\n");
   await writeFile(join(repo, "a.txt"), "one\n");
   await writeFile(join(repo, "b.txt"), "two\n");

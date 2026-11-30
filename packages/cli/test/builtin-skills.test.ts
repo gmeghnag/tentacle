@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { redactText } from "@tentacle/agent";
 import {
   BUILTIN_SKILL_FILES,
@@ -76,7 +76,7 @@ describe("the seed: built-in skills start off", () => {
 });
 
 describe("T8: the shipped skills match the code", () => {
-  const files = skillMarkdownFiles();
+  const files = skillMarkdownFiles().map((file) => file.split(sep).join("/"));
   const manifests = files.filter((file) => file.endsWith("/SKILL.md"));
 
   test("every generated block is current (run `bun run skills:gen`)", () => {
@@ -120,11 +120,11 @@ describe("T8: the shipped skills match the code", () => {
   });
 
   test("every SKILL.md: no warnings, name = dir, ≤ 12 000 chars, a trigger description", () => {
-    expect(manifests.map((file) => relative(SKILLS_DIR, file).split("/")[0]).sort()).toEqual([
+    expect(manifests.map((file) => relative(SKILLS_DIR, file).split(sep)[0]).sort()).toEqual([
       ...BUILTIN_SKILL_NAMES,
     ]);
     for (const file of manifests) {
-      const name = relative(SKILLS_DIR, file).split("/")[0] ?? "";
+      const name = relative(SKILLS_DIR, file).split(sep)[0] ?? "";
       const text = readFileSync(file, "utf8");
       const parsed = parseSkillManifest(text, name);
       if (!parsed.ok) {
@@ -161,7 +161,8 @@ describe("T9: the build embeds every shipped file", () => {
   test("`BUILTIN_SKILL_FILES` is the folder, byte for byte", () => {
     const onDisk = readdirSync(SKILLS_DIR, { recursive: true, encoding: "utf8" })
       .filter((path) => statSync(join(SKILLS_DIR, path)).isFile())
-      .sort();
+      .sort()
+      .map((path) => path.split(sep).join("/"));
     expect(builtinSkillEntries().map(([path]) => path)).toEqual(onDisk);
     for (const [path, text] of builtinSkillEntries()) {
       expect(Buffer.from(text).toString("hex")).toBe(

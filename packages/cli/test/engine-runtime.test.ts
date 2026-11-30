@@ -48,7 +48,7 @@ import {
   startEngineRuntime,
 } from "../src/engine-runtime.ts";
 import { POD_BIN_PATH } from "../src/pod-binary.ts";
-import { failedLine, failureLogPath } from "../src/pod-stderr-log.ts";
+import { failedLine, failureLogPath, tildePath } from "../src/pod-stderr-log.ts";
 import { SessionSaver } from "../src/session-saver.ts";
 import { NOT_A_TERMINAL } from "../src/streams.ts";
 import { formatBuildMarker, formatVersionMarker } from "../src/version.ts";
@@ -894,7 +894,7 @@ describe("startPodRuntime", () => {
       expect(await until(() => statuses.at(-1)?.state === "stopped")).toBe(true);
       await runtime.dispose();
       expect(logs.filter((l) => l.includes("unexpectedly"))).toEqual([
-        quitLine("pod", "box", logPath),
+        quitLine("pod", "box", tildePath(logPath)),
       ]);
       expect(logs.join("")).not.toContain("boom from the daemon");
       expect(readFileSync(logPath, "utf8")).toContain("boom from the daemon");
@@ -908,7 +908,7 @@ describe("startPodRuntime", () => {
       const runtime = await start(host, logs, logPath);
       runtime.markFault?.();
       await runtime.dispose();
-      expect(logs).toContain(quitLine("pod", "box", logPath));
+      expect(logs).toContain(quitLine("pod", "box", tildePath(logPath)));
     });
 
     // `attach` follows the same rules.
@@ -1041,7 +1041,7 @@ describe("startPodRuntime", () => {
       kube.drop();
       expect(await until(() => statuses.at(-1)?.state === "stopped")).toBe(true);
       await runtime.dispose();
-      expect(logs).toContain(quitLine("pod", "mypod", logPath));
+      expect(logs).toContain(quitLine("pod", "mypod", tildePath(logPath)));
       expect(logs.join("")).not.toContain("attach boom");
     });
 

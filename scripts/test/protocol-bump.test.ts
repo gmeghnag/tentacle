@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import {
   NOTE_DIR,
   PIN_PATH,
@@ -361,7 +361,7 @@ describe("runProtocolBump (the orchestrator's one merge command)", () => {
         exportSchema: async () => true,
         write: () => {},
         writeFile: (path, text) => {
-          writes.push(path.slice(root.length + 1));
+          writes.push(relative(root, path).split(sep).join("/"));
           notePresentAtWrite = readNoteDir(root)
             .map((f) => f.path)
             .join(",");
@@ -398,7 +398,7 @@ describe("runProtocolBump (the orchestrator's one merge command)", () => {
       expect(readFileSync(join(root, VERSION_PATH), "utf8")).toBe(VERSION);
       expect(readNoteDir(root).map((f) => f.path)).toEqual([`${NOTE_DIR}/alpha.md`]);
       expect(exports).toBe(0);
-      expect(out.join("")).toContain(PIN_PATH);
+      expect(out.join("")).toContain(join(root, PIN_PATH));
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -413,7 +413,7 @@ describe("runProtocolBump (the orchestrator's one merge command)", () => {
         exportSchema: async () => true,
         write: () => {},
         writeFile: (path, text) => {
-          writes.push(path.slice(root.length + 1));
+          writes.push(relative(root, path).split(sep).join("/"));
           writeFileSync(path, text);
         },
       });

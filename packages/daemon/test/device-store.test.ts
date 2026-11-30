@@ -27,6 +27,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MAX_PAIRING_ADDRESSES } from "@tentacle/protocol";
+import { expectPosixMode, posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import {
   DEVICE_DIR,
   DEVICE_ID_HEX,
@@ -93,8 +94,8 @@ describe("identity", () => {
   test("is created at 0600 in a 0700 dir, and read back identically", () => {
     const configDir = scratch();
     const created = createIdentity(configDir);
-    expect(statSync(identityFile(configDir)).mode & 0o777).toBe(0o600);
-    expect(statSync(deviceDir(configDir)).mode & 0o777).toBe(0o700);
+    expectPosixMode(statSync(identityFile(configDir)).mode, 0o600);
+    expectPosixMode(statSync(deviceDir(configDir)).mode, 0o700);
     const read = readIdentity(configDir);
     if (!read.ok) throw new Error(read.reason);
     expect(read.identity.name).toBe("gabriel-mac");
@@ -137,7 +138,7 @@ describe("identity", () => {
     const read = readIdentity(configDir);
     if (!read.ok) throw new Error(read.reason);
     expect(JSON.stringify([...read.identity.publicKey])).toBe(keys[0] ?? "");
-    expect(statSync(identityFile(configDir)).mode & 0o777).toBe(0o600);
+    expectPosixMode(statSync(identityFile(configDir)).mode, 0o600);
   });
 
   test("an unknown version is refused and the file is untouched", () => {
@@ -172,19 +173,22 @@ describe("identity", () => {
     expect(readFileSync(identityFile(configDir), "utf8")).toBe("{not json");
   });
 
-  test("a loose mode left by another build is tightened when the identity is loaded", () => {
-    // The private key's only protection is its mode: a store written under a
-    // loose umask (or by an older build) must not stay world-readable.
-    const configDir = scratch();
-    const before = createIdentity(configDir);
-    chmodSync(identityFile(configDir), 0o644);
-    chmodSync(deviceDir(configDir), 0o755);
-    const loaded = loadOrCreateIdentity(configDir, { name: "ignored" });
-    if (!loaded.ok) throw new Error(loaded.reason);
-    expect([...loaded.identity.publicKey]).toEqual([...before.publicKey]);
-    expect(statSync(identityFile(configDir)).mode & 0o777).toBe(0o600);
-    expect(statSync(deviceDir(configDir)).mode & 0o777).toBe(0o700);
-  });
+  posixOnly("mode")(
+    "a loose mode left by another build is tightened when the identity is loaded",
+    () => {
+      // The private key's only protection is its mode: a store written under a
+      // loose umask (or by an older build) must not stay world-readable.
+      const configDir = scratch();
+      const before = createIdentity(configDir);
+      chmodSync(identityFile(configDir), 0o644);
+      chmodSync(deviceDir(configDir), 0o755);
+      const loaded = loadOrCreateIdentity(configDir, { name: "ignored" });
+      if (!loaded.ok) throw new Error(loaded.reason);
+      expect([...loaded.identity.publicKey]).toEqual([...before.publicKey]);
+      expect(statSync(identityFile(configDir)).mode & 0o777).toBe(0o600);
+      expect(statSync(deviceDir(configDir)).mode & 0o777).toBe(0o700);
+    },
+  );
 
   test("replaceIdentity rotates the key (devices reset)", () => {
     const configDir = scratch();
@@ -196,7 +200,7 @@ describe("identity", () => {
     });
     if (!after.ok) throw new Error(after.reason);
     expect([...after.identity.publicKey]).not.toEqual([...before.publicKey]);
-    expect(statSync(identityFile(configDir)).mode & 0o777).toBe(0o600);
+    expectPosixMode(statSync(identityFile(configDir)).mode, 0o600);
   });
 });
 
@@ -814,35 +818,38 @@ describe("process start time (`ps -o etime=`)", () => {
     }
   });
 
-  test("processStartedAt places our own start, and is unknown for a gone pid", async () => {
-    const now = Date.now();
-    const started = processStartedAt(process.pid, now);
-    // Ground truth is the OS's own elapsed time for our PID, never
-    // `process.uptime()`: under `bun test --parallel` the two disagree (the gate
-    // read 19 s apart — a worker's notion of "up"), and only `ps` answers for
-    // the process a pid names.
-    const elapsed = psEtimeSeconds(process.pid);
-    expect(elapsed).toBeDefined();
-    // Whole seconds from `ps`; nowhere near a timezone's offset.
-    expect(Math.abs((started ?? 0) - (now - (elapsed ?? 0) * 1000))).toBeLessThan(2_000);
-    // The answer is `now` MINUS an elapsed time, never a local-clock reading of
-    // `lstart` (measured an hour off under another timezone,
-    // docs/fix/daemon-records-stale.md): moving `now` an hour moves it an hour.
-    // Two `ps` reads can straddle a second boundary.
-    const later = processStartedAt(process.pid, now + 3_600_000);
-    expect(Math.abs((later ?? 0) - (started ?? 0) - 3_600_000)).toBeLessThan(2_000);
-    // A long-lived pid pins the UNIT: with a seconds-for-milliseconds mistake
-    // the answer for a machine up for days is off by days, not by our own
-    // process's few seconds.
-    const oldEtime = psEtimeSeconds(1);
-    expect(oldEtime).toBeDefined();
-    expect(Math.abs((processStartedAt(1, now) ?? 0) - (now - (oldEtime ?? 0) * 1000))).toBeLessThan(
-      2_000,
-    );
-    const gone = Bun.spawn(["true"]);
-    await gone.exited;
-    expect(processStartedAt(gone.pid)).toBeUndefined();
-  });
+  posixOnly("bin")(
+    "processStartedAt places our own start, and is unknown for a gone pid",
+    async () => {
+      const now = Date.now();
+      const started = processStartedAt(process.pid, now);
+      // Ground truth is the OS's own elapsed time for our PID, never
+      // `process.uptime()`: under `bun test --parallel` the two disagree (the gate
+      // read 19 s apart — a worker's notion of "up"), and only `ps` answers for
+      // the process a pid names.
+      const elapsed = psEtimeSeconds(process.pid);
+      expect(elapsed).toBeDefined();
+      // Whole seconds from `ps`; nowhere near a timezone's offset.
+      expect(Math.abs((started ?? 0) - (now - (elapsed ?? 0) * 1000))).toBeLessThan(2_000);
+      // The answer is `now` MINUS an elapsed time, never a local-clock reading of
+      // `lstart` (measured an hour off under another timezone,
+      // docs/fix/daemon-records-stale.md): moving `now` an hour moves it an hour.
+      // Two `ps` reads can straddle a second boundary.
+      const later = processStartedAt(process.pid, now + 3_600_000);
+      expect(Math.abs((later ?? 0) - (started ?? 0) - 3_600_000)).toBeLessThan(2_000);
+      // A long-lived pid pins the UNIT: with a seconds-for-milliseconds mistake
+      // the answer for a machine up for days is off by days, not by our own
+      // process's few seconds.
+      const oldEtime = psEtimeSeconds(1);
+      expect(oldEtime).toBeDefined();
+      expect(
+        Math.abs((processStartedAt(1, now) ?? 0) - (now - (oldEtime ?? 0) * 1000)),
+      ).toBeLessThan(2_000);
+      const gone = Bun.spawn(["true"]);
+      await gone.exited;
+      expect(processStartedAt(gone.pid)).toBeUndefined();
+    },
+  );
 });
 
 // Cleanup: a scratch dir per test keeps failures diagnosable; the suite removes them at the end.

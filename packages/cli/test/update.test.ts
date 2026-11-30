@@ -12,6 +12,7 @@ import {
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import type { FetchLike } from "../src/pod-binary-download.ts";
 import { EXIT_UPDATE_AVAILABLE, type UpdateDeps, runUpdate, spawnVersion } from "../src/update.ts";
 import { findVersionMarker } from "../src/version-marker.ts";
@@ -161,6 +162,9 @@ describe("tentacle update", () => {
     });
     const reported = JSON.parse(proc.stdout.toString().trim().split("\n").at(-1) ?? "{}");
     expect(reported.appVersion).toBe("0.3.0+1a2b3c4d5e6f");
+    // An up-to-date --check says nothing on stderr: assert it here so a native
+    // red names the reason instead of an empty `out`.
+    expect(reported.err).toBe("");
     expect(reported.out).toContain("tentacle 0.3.0 is up to date (v0.3.0)");
     expect(reported.downloads).toEqual([]); // no tag v0.3.0+<id>
     expect(reported.code).toBe(0); // --check: nothing to do (not EXIT_UPDATE_AVAILABLE)
@@ -533,24 +537,28 @@ describe("tentacle update — CLI wiring", () => {
 });
 
 describe("spawnVersion (the self-test)", () => {
-  test("a binary that ignores SIGTERM is SIGKILLed after the grace period", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "tentacle-spawnv-"));
-    const script = join(dir, "stubborn");
-    // timeoutMs leaves the shell time to install its trap first.
-    // A handler the script installs itself (Bun resets inherited "ignore"
-    // dispositions in children, so `trap '' TERM` would not survive).
-    writeFileSync(script, "#!/bin/sh\ntrap ':' TERM\nwhile :; do sleep 0.05; done\n");
-    chmodSync(script, 0o755);
-    try {
-      const started = Date.now();
-      await expect(spawnVersion(script, { timeoutMs: 500, graceMs: 100 })).rejects.toThrow(
-        /timed out/,
-      );
-      expect(Date.now() - started).toBeLessThan(5_000);
-    } finally {
-      // If SIGKILL regressed, the stub would outlive the test and block the runner.
-      Bun.spawnSync(["pkill", "-KILL", "-f", script]);
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
+  // The fixture is a `#!/bin/sh` stub that traps SIGTERM, killed with `pkill`.
+  posixOnly("bin")(
+    "a binary that ignores SIGTERM is SIGKILLed after the grace period",
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), "tentacle-spawnv-"));
+      const script = join(dir, "stubborn");
+      // timeoutMs leaves the shell time to install its trap first.
+      // A handler the script installs itself (Bun resets inherited "ignore"
+      // dispositions in children, so `trap '' TERM` would not survive).
+      writeFileSync(script, "#!/bin/sh\ntrap ':' TERM\nwhile :; do sleep 0.05; done\n");
+      chmodSync(script, 0o755);
+      try {
+        const started = Date.now();
+        await expect(spawnVersion(script, { timeoutMs: 500, graceMs: 100 })).rejects.toThrow(
+          /timed out/,
+        );
+        expect(Date.now() - started).toBeLessThan(5_000);
+      } finally {
+        // If SIGKILL regressed, the stub would outlive the test and block the runner.
+        Bun.spawnSync(["pkill", "-KILL", "-f", script]);
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });

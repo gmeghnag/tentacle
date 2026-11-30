@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   DISMISSED,
   type ModelProvider,
@@ -19,6 +19,7 @@ import {
 import { LogSessionStore } from "@tentacle/daemon";
 import { Method, PROTOCOL_VERSION } from "@tentacle/protocol";
 import { RpcPeer, createChannelPair } from "@tentacle/transport";
+import { expectPosixMode } from "../../../scripts/test/support/posix-only.ts";
 import { ARGS, cliMode, parseArgs } from "../src/flags.ts";
 import {
   type HooksTrustStore,
@@ -199,7 +200,7 @@ describe("fileTrustStore", () => {
     store.set("/repo", { hash: "h1", decision: "trusted" });
     store.set("/other", { hash: "h2", decision: "never" });
     expect(fileTrustStore(dir).get("/repo")).toEqual({ hash: "h1", decision: "trusted" });
-    expect(statSync(join(dir, "hooks-trust.json")).mode & 0o777).toBe(0o600);
+    expectPosixMode(statSync(join(dir, "hooks-trust.json")).mode, 0o600);
     expect(store.delete("/repo")).toBe(true);
     expect(store.delete("/repo")).toBe(false);
     expect(store.list()).toEqual([["/other", { hash: "h2", decision: "never" }]]);
@@ -317,18 +318,19 @@ describe("tentacle hooks trust (P3)", () => {
   });
 
   test("--list prints each decision; --revoke deletes one", () => {
-    const { store } = memoryStore({ "/repo": { hash: "abcdef0123456789", decision: "trusted" } });
+    const repo = resolve("/repo");
+    const { store } = memoryStore({ [repo]: { hash: "abcdef0123456789", decision: "trusted" } });
     const out: string[] = [];
     const err: string[] = [];
     const io = { out: (l: string) => void out.push(l), err: (l: string) => void err.push(l) };
     expect(hooksTrustCommand(store, { positional: ["trust"], list: true }, io)).toBe(0);
-    expect(out).toEqual(["trusted\tabcdef012345\t/repo\n"]);
+    expect(out).toEqual([`trusted\tabcdef012345\t${repo}\n`]);
     expect(
       hooksTrustCommand(store, { positional: ["trust"], list: false, revoke: "/repo" }, io),
     ).toBe(0);
-    expect(store.get("/repo")).toBeUndefined();
+    expect(store.get(repo)).toBeUndefined();
     // docs/fix/cli-output-streams.md D3: the result on stdout; notes and usage on stderr.
-    expect(out).toEqual(["trusted\tabcdef012345\t/repo\n", "revoked: /repo\n"]);
+    expect(out).toEqual([`trusted\tabcdef012345\t${repo}\n`, `revoked: ${repo}\n`]);
     expect(err).toEqual([]);
     expect(
       hooksTrustCommand(store, { positional: ["trust"], list: false, revoke: "/repo" }, io),
@@ -337,7 +339,7 @@ describe("tentacle hooks trust (P3)", () => {
     expect(hooksTrustCommand(store, { positional: ["trust"], list: true }, io)).toBe(0);
     expect(out).toHaveLength(2);
     expect(err).toEqual([
-      "no stored decision for /repo\n",
+      `no stored decision for ${repo}\n`,
       "usage: tentacle hooks trust --list | --revoke <folder>\n",
       "no stored project hooks decisions\n",
     ]);

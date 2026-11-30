@@ -8,6 +8,7 @@
  * `notice-palette-probe.ts`).
  */
 import { beforeAll, describe, expect, test } from "bun:test";
+import { fileURLToPath } from "node:url";
 import {
   type RenderOptions,
   layoutTranscript,
@@ -32,11 +33,14 @@ interface Probe {
 }
 let probe: Probe;
 beforeAll(async () => {
-  const child = Bun.spawn(["bun", new URL("./harness-lines-probe.ts", import.meta.url).pathname], {
-    env: { ...process.env, FORCE_COLOR: "3" },
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  const child = Bun.spawn(
+    ["bun", fileURLToPath(new URL("./harness-lines-probe.ts", import.meta.url))],
+    {
+      env: { ...process.env, FORCE_COLOR: "3" },
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
   const out = await new Response(child.stdout).text();
   await child.exited;
   probe = JSON.parse(out) as Probe;

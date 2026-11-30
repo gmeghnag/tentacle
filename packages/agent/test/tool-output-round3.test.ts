@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { createToolOutputStore } from "../src/tool-output.ts";
 
 const dirs: string[] = [];
@@ -24,13 +24,13 @@ describe("a cwd of `/` contains no root (a --no-mount pod, WORKDIR /)", () => {
     const p = await createToolOutputStore(root, () => join(temp(), "alt"))
       .forProject("/")
       .write("s", "t", "1", "x");
-    expect(p?.startsWith(`${root}/`)).toBe(true);
+    expect(p?.startsWith(`${root}${sep}`)).toBe(true);
   });
 
   test("with a null alternative too", async () => {
     const root = temp();
     const p = await createToolOutputStore(root).forProject("/").write("s", "t", "1", "x");
-    expect(p?.startsWith(`${root}/`)).toBe(true);
+    expect(p?.startsWith(`${root}${sep}`)).toBe(true);
   });
 });
 
@@ -59,7 +59,7 @@ describe("Q1 pins", () => {
     const sink = store.forProject(project);
     const old = await sink.write("s-old", "t", "1", "x");
     const young = await sink.write("s-young", "t", "1", "x");
-    expect(old?.startsWith(`${alt}/`)).toBe(true);
+    expect(old?.startsWith(`${alt}${sep}`)).toBe(true);
     const now = Date.now();
     const aged = new Date(now - 40 * 86_400_000);
     utimesSync(old ?? "", aged, aged);

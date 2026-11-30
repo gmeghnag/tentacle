@@ -13,6 +13,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Socket, TCPSocketListener, UnixSocketListener } from "bun";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { type ByteDuplex, type SocketEndpoint, socketDialer } from "../src/byte-duplex.ts";
 
 const fixture = (name: string): string =>
@@ -130,7 +131,7 @@ describe("socketDialer: half-close (stdin EOF while still reading)", () => {
     duplex.close();
   });
 
-  test("end() waits for queued bytes before the FIN (nothing lost)", async () => {
+  posixOnly("os")("end() waits for queued bytes before the FIN (nothing lost)", async () => {
     const log: ServerLog = { data: "", events: [] };
     const server = listenTcp(log);
     const duplex = await socketDialer(tcpEp(server.port))();
@@ -221,51 +222,54 @@ describe("socketDialer: TLS", () => {
 });
 
 describe("socketDialer: backpressure", () => {
-  test("a 32 MiB write arrives whole and in order; buffered rises then drains; onDrain fires", async () => {
-    let received = 0;
-    let inOrder = true;
-    const server = Bun.listen({
-      hostname: "127.0.0.1",
-      port: 0,
-      socket: {
-        data(_s, bytes) {
-          for (const b of bytes) {
-            if (b !== (received & 0xff)) {
-              inOrder = false;
+  posixOnly("os")(
+    "a 32 MiB write arrives whole and in order; buffered rises then drains; onDrain fires",
+    async () => {
+      let received = 0;
+      let inOrder = true;
+      const server = Bun.listen({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: {
+          data(_s, bytes) {
+            for (const b of bytes) {
+              if (b !== (received & 0xff)) {
+                inOrder = false;
+              }
+              received++;
             }
-            received++;
-          }
+          },
         },
-      },
-    });
-    listeners.push(server);
-    const duplex = await socketDialer(tcpEp(server.port))();
-    const size = 32 * 1024 * 1024;
-    const big = new Uint8Array(size);
-    for (let i = 0; i < size; i++) {
-      big[i] = i & 0xff;
-    }
-    let drains = 0;
-    const drained = new Promise<void>((resolve) =>
-      duplex.setOnDrain(() => {
-        drains++;
-        if (duplex.buffered === 0) {
-          resolve();
-        }
-      }),
-    );
-    duplex.write(big);
-    expect(duplex.buffered).toBeGreaterThan(0);
-    await drained;
-    expect(duplex.buffered).toBe(0);
-    expect(drains).toBeGreaterThan(0);
-    for (let i = 0; i < 200 && received < size; i++) {
-      await Bun.sleep(5);
-    }
-    expect(received).toBe(size);
-    expect(inOrder).toBe(true);
-    duplex.close();
-  });
+      });
+      listeners.push(server);
+      const duplex = await socketDialer(tcpEp(server.port))();
+      const size = 32 * 1024 * 1024;
+      const big = new Uint8Array(size);
+      for (let i = 0; i < size; i++) {
+        big[i] = i & 0xff;
+      }
+      let drains = 0;
+      const drained = new Promise<void>((resolve) =>
+        duplex.setOnDrain(() => {
+          drains++;
+          if (duplex.buffered === 0) {
+            resolve();
+          }
+        }),
+      );
+      duplex.write(big);
+      expect(duplex.buffered).toBeGreaterThan(0);
+      await drained;
+      expect(duplex.buffered).toBe(0);
+      expect(drains).toBeGreaterThan(0);
+      for (let i = 0; i < 200 && received < size; i++) {
+        await Bun.sleep(5);
+      }
+      expect(received).toBe(size);
+      expect(inOrder).toBe(true);
+      duplex.close();
+    },
+  );
 });
 
 describe("socketDialer: dial errors are actionable", () => {

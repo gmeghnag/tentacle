@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { resolve } from "node:path";
 import { VOICE_DEFAULTS } from "@tentacle/tui";
 import { ARGS, parseArgs } from "../src/flags.ts";
 import { VOICE_USAGE, voiceCommand } from "../src/voice-cmd.ts";
@@ -113,7 +114,9 @@ describe("T10 (F3): a missing helper says how to build it", () => {
   test("the search order is reported, so the user can see where to put it", async () => {
     const d = deps({ exists: () => false });
     await voiceCommand(["setup"], d.base);
-    expect(d.err.join("")).toContain("/Users/me/.config/tentacle/voice/bin/tentacle-voice");
+    expect(d.err.join("")).toContain(
+      resolve("/Users/me/.config/tentacle", "voice", "bin", "tentacle-voice"),
+    );
   });
 });
 

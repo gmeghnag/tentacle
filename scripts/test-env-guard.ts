@@ -10,13 +10,15 @@ import { join } from "node:path";
  * - every `TENTACLE_*` variable is deleted (tests set their own via `withEnv`);
  * - endpoint variables (`KUBECONFIG`, `DOCKER_HOST`, `CONTAINER_HOST`) point at
  *   paths that do not exist, so an accidental dial fails loudly;
- * - `HOME` / `XDG_*` point at an empty temp dir, so `~/.kube/config`,
- *   `~/.docker` and podman discovery find nothing.
+ * - `HOME` / `USERPROFILE` / `XDG_*` point at an empty temp dir, so
+ *   `~/.kube/config`, `~/.docker` and podman discovery find nothing (`USERPROFILE`
+ *   is what win32 reads for the profile, and what a spawned child's `homedir()`
+ *   takes).
  *
  * Explicit opt-ins keep their own variables (the live tests read them at load):
  * `TENTACLE_K8S_SERVER` (+ `_TOKEN`, `_NAMESPACE`) for live-k8s,
  * `TENTACLE_DOCKER_TESTS=1` (+ every `TENTACLE_DOCKER_*`, the docker client
- * env and `HOME`) for live-docker, `TENTACLE_SLOW_TESTS=1`.
+ * env and `HOME`/`USERPROFILE`) for live-docker, `TENTACLE_SLOW_TESTS=1`.
  * `TENTACLE_POD_IMAGE` / `TENTACLE_ENGINE` are never kept.
  */
 type Env = Record<string, string | undefined>;
@@ -59,6 +61,7 @@ export function applyTestEnvGuard(
     env.CONTAINER_HOST = `unix://${NONEXISTENT}/podman.sock`;
     env.DOCKER_CONFIG = join(scratch, "docker");
     env.HOME = scratch;
+    env.USERPROFILE = scratch;
   }
   env.XDG_CONFIG_HOME = join(scratch, "config");
   env.XDG_RUNTIME_DIR = join(scratch, "run");

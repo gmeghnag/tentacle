@@ -40,6 +40,7 @@ import {
   removeDevices,
   writePushRegistration,
 } from "@tentacle/daemon";
+import { expectPosixMode } from "../../../scripts/test/support/posix-only.ts";
 
 const dirs: string[] = [];
 const newDir = (): string => {
@@ -94,7 +95,7 @@ describe("writing and reading a registration", () => {
     expect(path).toBe(join(configDir, "devices", PUSH_DIR, `${DEVICE}.json`));
     expect(existsSync(path)).toBe(true);
     // 0600: a token is a bearer credential for a phone's lock screen.
-    expect(statMode(path)).toBe(0o600);
+    expectPosixMode(statMode(path), 0o600);
     const read = readPushRegistration(configDir, DEVICE);
     expect(read.ok).toBe(true);
     if (!read.ok) return;

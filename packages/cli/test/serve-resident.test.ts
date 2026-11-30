@@ -22,6 +22,8 @@ import {
   RpcPeer,
   streamChannel,
 } from "@tentacle/transport";
+import { spawnSleeper } from "../../../scripts/test/support/child-argv.ts";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import {
   type ProcOf,
   type ResidentHandle,
@@ -310,7 +312,7 @@ describe("the resident (`serve --resident`)", () => {
     // Mutation: `residentStop` checks the pid only → SIGTERMs an unrelated process.
     const dir = stateDir();
     mkdirSync(dir, { recursive: true });
-    const child = spawn("sleep", ["30"], { stdio: "ignore" });
+    const child = spawnSleeper(30);
     try {
       writeFileSync(join(dir, ".lock.1"), `${child.pid} 1`);
       expect(await residentStop(dir, 200, running("2"))).toBe(false);
@@ -335,29 +337,33 @@ describe("the resident (`serve --resident`)", () => {
     c.socket.destroy();
   });
 
-  test("finding 1: residentStop neither signals a zombie nor waits out the grace for one", async () => {
-    // Mutation: `alive` ignores the state → the 2 s grace is waited, then a useless SIGKILL.
-    const dir = stateDir();
-    mkdirSync(dir, { recursive: true });
-    const marker = join(dir, "term");
-    // Ignores the SIGTERM (bun would reap a real exit), and marks it: the fake then says zombie.
-    const child = spawn(
-      "sh",
-      ["-c", `trap 'touch ${marker}' TERM; echo ready; while :; do sleep 0.02; done`],
-      { stdio: ["ignore", "pipe", "ignore"] },
-    );
-    await new Promise((resolve) => child.stdout.once("data", resolve));
-    try {
-      writeFileSync(join(dir, ".lock.1"), `${child.pid} 1`);
-      const procOf: ProcOf = () => ({ state: existsSync(marker) ? "Z" : "S", start: "1" });
-      const started = Date.now();
-      expect(await residentStop(dir, 2000, procOf)).toBe(true);
-      expect(Date.now() - started).toBeLessThan(1000);
-      expect(child.signalCode).toBeNull();
-    } finally {
-      child.kill("SIGKILL");
-    }
-  });
+  // The fixture is a `sh` trap that ignores SIGTERM — a POSIX shell by design.
+  posixOnly("bin")(
+    "finding 1: residentStop neither signals a zombie nor waits out the grace for one",
+    async () => {
+      // Mutation: `alive` ignores the state → the 2 s grace is waited, then a useless SIGKILL.
+      const dir = stateDir();
+      mkdirSync(dir, { recursive: true });
+      const marker = join(dir, "term");
+      // Ignores the SIGTERM (bun would reap a real exit), and marks it: the fake then says zombie.
+      const child = spawn(
+        "sh",
+        ["-c", `trap 'touch ${marker}' TERM; echo ready; while :; do sleep 0.02; done`],
+        { stdio: ["ignore", "pipe", "ignore"] },
+      );
+      await new Promise((resolve) => child.stdout.once("data", resolve));
+      try {
+        writeFileSync(join(dir, ".lock.1"), `${child.pid} 1`);
+        const procOf: ProcOf = () => ({ state: existsSync(marker) ? "Z" : "S", start: "1" });
+        const started = Date.now();
+        expect(await residentStop(dir, 2000, procOf)).toBe(true);
+        expect(Date.now() - started).toBeLessThan(1000);
+        expect(child.signalCode).toBeNull();
+      } finally {
+        child.kill("SIGKILL");
+      }
+    },
+  );
 
   describe("finding 2 (Review S1 fix 1): exactly one taker", () => {
     // Two residents at one step of each other: the rival runs in `beforeStep`.

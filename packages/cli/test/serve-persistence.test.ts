@@ -2,9 +2,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { existsSync, utimesSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join, sep } from "node:path";
 import { projectKey } from "@tentacle/agent";
 import { DomainErrorCode, PROTOCOL_VERSION, SessionListResultSchema } from "@tentacle/protocol";
+import { exitingArgv } from "../../../scripts/test/support/child-argv.ts";
 import { decodeFiles, filesOf } from "../../daemon/test/support/daemon-store-spy.ts";
 import { type TentacleConfig, loadConfig } from "../src/config.ts";
 import { daemonStoreDir, startDaemon } from "../src/serve.ts";
@@ -314,9 +315,9 @@ describe("serve persistence (end to end, real disk)", () => {
     for (const id of ["newer-nostate", "corrupt-nostate"]) {
       expect(await readFile(logPath(id), "utf8")).toBe(logs[id] ?? "");
       expect(names.some((n) => n.startsWith(`${id}.stale-`))).toBe(false);
-      expect(notices.find((l) => l.startsWith("skipped") && l.includes(`/${id}.jsonl`))).toMatch(
-        /\(left as is\)$/,
-      );
+      expect(
+        notices.find((l) => l.startsWith("skipped") && l.includes(`${sep}${id}.jsonl`)),
+      ).toMatch(/\(left as is\)$/);
     }
     // The readable current-version header: FM 5, set aside with its bytes.
     expect(names).not.toContain("current-nostate.jsonl");
@@ -444,7 +445,7 @@ describe("serve persistence (end to end, real disk)", () => {
     try {
       const skipped = notices.filter((l) => l.startsWith("skipped "));
       expect(skipped).toHaveLength(6);
-      const about = (id: string) => skipped.find((l) => l.includes(`/${id}.jsonl`));
+      const about = (id: string) => skipped.find((l) => l.includes(`${sep}${id}.jsonl`));
       expect(about("newer")).toMatch(/state file schemaVersion 6 is not 1 or 2 or 3 or 4 or 5/);
       expect(about("newer-log")).toMatch(/session log schemaVersion 2 is not 1/);
       expect(about("foreign")).toMatch(/another project/);
@@ -518,7 +519,7 @@ describe("serve persistence (end to end, real disk)", () => {
     await a.request("session/open", { sessionId: "via-link", messages: seed });
     a.ws.close();
     await first.stop();
-    const link = join(dir, "..", `${dir.split("/").at(-1)}-link`);
+    const link = join(dir, "..", `${basename(dir)}-link`);
     await symlink(dir, link);
     try {
       const notices: string[] = [];
@@ -560,7 +561,7 @@ describe("serve persistence (end to end, real disk)", () => {
     const afterFailure = await serve(busy); // Mutation: no `lock.release()` in the catch → refused.
     await afterFailure.stop();
     // A lock left by a dead process is stale.
-    const child = Bun.spawn(["true"]);
+    const child = Bun.spawn(exitingArgv());
     await child.exited;
     const dead = child.pid;
     await writeFile(join(daemonStoreDir(config), ".lock"), String(dead));

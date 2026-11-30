@@ -12,10 +12,17 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 
 const REPO = join(import.meta.dir, "..", "..", "..");
 const APP = join(import.meta.dir, "..");
+
+/** A scanned path as the repo sees it: relative, with `/` on every platform. */
+const repoRelative = (path: string) =>
+  path
+    .slice(REPO.length + 1)
+    .split(sep)
+    .join("/");
 
 /** The workspace packages a phone BUNDLE actually contains (from `package.json`). */
 function bundledPackages(): string[] {
@@ -57,7 +64,8 @@ const ALLOWED: readonly { readonly suffix: string; readonly why: string }[] = [
 ];
 
 function allowed(path: string): boolean {
-  return ALLOWED.some((entry) => path.endsWith(entry.suffix));
+  const posix = path.split(sep).join("/");
+  return ALLOWED.some((entry) => posix.endsWith(entry.suffix));
 }
 
 describe("D7's phone half is actually wired (Review round 1, HIGH 2)", () => {
@@ -102,7 +110,7 @@ describe("no Node built-in in the phone's runtime bundle", () => {
         const text = readFileSync(file, "utf8");
         for (const [index, line] of text.split("\n").entries()) {
           if (NODE_IMPORT.test(line) && !/^\s*(\/?\*|\/\/)/.test(line)) {
-            hits.push(`${file.slice(REPO.length + 1)}:${index + 1}: ${line.trim()}`);
+            hits.push(`${repoRelative(file)}:${index + 1}: ${line.trim()}`);
           }
         }
       }
@@ -116,7 +124,7 @@ describe("no Node built-in in the phone's runtime bundle", () => {
       const text = readFileSync(file, "utf8");
       for (const [index, line] of text.split("\n").entries()) {
         if (NODE_IMPORT.test(line) && !/^\s*(\/?\*|\/\/)/.test(line)) {
-          hits.push(`${file.slice(REPO.length + 1)}:${index + 1}: ${line.trim()}`);
+          hits.push(`${repoRelative(file)}:${index + 1}: ${line.trim()}`);
         }
       }
     }

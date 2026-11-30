@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
+import { fileURLToPath } from "node:url";
 
 /**
  * The degradation half of docs/feat/tui-thinking-shimmer.md: with no colour —
@@ -18,7 +19,7 @@ beforeAll(async () => {
   const { FORCE_COLOR: _dropped, ...rest } = env;
   rest.NO_COLOR = "1";
   const child = Bun.spawn(
-    ["bun", new URL("./thinking-shimmer-nocolor-probe.tsx", import.meta.url).pathname],
+    ["bun", fileURLToPath(new URL("./thinking-shimmer-nocolor-probe.tsx", import.meta.url))],
     { env: rest as Record<string, string>, stdout: "pipe", stderr: "pipe" },
   );
   const out = await new Response(child.stdout).text();

@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectPosixMode } from "../../../scripts/test/support/posix-only.ts";
 import { keptDir, keptFileName, readKept, recordKept } from "../src/kept-index.ts";
 import type { KeptEntry } from "../src/kept.ts";
 import { type ProcOf, acquireResidentLock, lockHolder } from "../src/pod-resident.ts";
@@ -83,9 +84,9 @@ describe("run dir (docs/feat/detached-relay.md)", () => {
     recordKept(keptDir(config), e);
     const dir = ensureRunDir(runDirFor(config, e));
     expect(dir).toBe(join(keptDir(config), "runs", keptFileName(e).replace(/\.json$/, "")));
-    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    expectPosixMode(statSync(dir).mode, 0o700);
     writeOwner(dir, owner);
-    expect(statSync(ownerPath(dir)).mode & 0o777).toBe(0o600);
+    expectPosixMode(statSync(ownerPath(dir)).mode, 0o600);
     const index = readKept(keptDir(config));
     expect(index.entries).toHaveLength(1);
     expect(index.problems).toEqual([]);
@@ -345,7 +346,7 @@ describe("spec.json", () => {
   test("round trip, 0600; the relay's read is strict", () => {
     const dir = fresh();
     const path = writeSpec(dir, spec);
-    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expectPosixMode(statSync(path).mode, 0o600);
     expect(readSpec(path)).toEqual(spec);
   });
 
@@ -489,7 +490,7 @@ describe("relay.log (R14)", () => {
     const text = readFileSync(relayLogPath(dir), "utf8");
     expect(text).not.toContain("\u001b");
     expect(text.trim().split("\n")).toHaveLength(2);
-    expect(statSync(relayLogPath(dir)).mode & 0o777).toBe(0o600);
+    expectPosixMode(statSync(relayLogPath(dir)).mode, 0o600);
   });
 
   test("a log that cannot be written never throws: the relay's failure paths call it", () => {

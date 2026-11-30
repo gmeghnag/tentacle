@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnSleeper } from "../../../scripts/test/support/child-argv.ts";
 import type { EngineHost } from "../src/engine-host.ts";
 import { armExitNet, armSharedExitNet } from "../src/engine-runtime.ts";
 import { attachCommand, resolveRm } from "../src/engine-select.ts";
@@ -85,7 +86,7 @@ describe("H16 armSharedExitNet (docs/feat/detached-handover.md)", () => {
   test("fires only with no other TUI of the run alive (a real child as the other); disarm works", async () => {
     // Mutation: fire unconditionally → one TUI's crash deletes the workload under another.
     const dir = mkdtempSync(join(tmpdir(), "shared-net-"));
-    const child = spawn("sleep", ["30"], { stdio: "ignore" });
+    const child = spawnSleeper(30);
     const pid = child.pid ?? 0;
     // Its start time as `laptopProc` reads it, once `ps` sees it.
     while (laptopProc(pid) === undefined) await new Promise((r) => setTimeout(r, 5));

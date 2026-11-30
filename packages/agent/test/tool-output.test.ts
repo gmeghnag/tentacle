@@ -12,8 +12,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { expectPosixMode, posixOnly } from "../../../scripts/test/support/posix-only.ts";
+import { join, resolve, sep } from "node:path";
+import { expectPosixMode } from "../../../scripts/test/support/posix-only.ts";
 import { createToolOutputStore, resolveToolOutputRoot, segment } from "../src/tool-output.ts";
 
 const dirs: string[] = [];
@@ -42,10 +42,10 @@ describe("ToolOutputStore.write", () => {
       return;
     }
     expect(path.startsWith(root)).toBe(true);
-    expect(path.endsWith("/sess/fs_read-c1.txt")).toBe(true);
+    expect(path.endsWith(join("sess", "fs_read-c1.txt"))).toBe(true);
     expect(readFileSync(path, "utf8")).toBe("hello");
-    expect(mode(path)).toBe(0o600);
-    expect(mode(resolve(path, ".."))).toBe(0o700);
+    expectPosixMode(mode(path), 0o600);
+    expectPosixMode(mode(resolve(path, "..")), 0o700);
   });
 
   test("a repeated name is never overwritten (F1): the first file is untouched, the second is 0600", async () => {
@@ -59,7 +59,7 @@ describe("ToolOutputStore.write", () => {
     const second = await sink.write("s", "t", "1", "b");
     expect(second).not.toBe(first);
     expect(readFileSync(first, "utf8")).toBe("a");
-    expect(mode(second ?? "")).toBe(0o600);
+    expectPosixMode(mode(second ?? ""), 0o600);
   });
 
   test("a hostile session / tool / call id never leaves the root", async () => {
@@ -68,7 +68,7 @@ describe("ToolOutputStore.write", () => {
     for (const sid of ["..", "../x", "a/b", "", ".", "/etc"]) {
       const path = await sink.write(sid, "../t", "../../c", "x");
       expect(path).not.toBeNull();
-      expect(resolve(path ?? "/").startsWith(`${root}/`)).toBe(true);
+      expect(resolve(path ?? sep).startsWith(`${root}${sep}`)).toBe(true);
     }
   });
 

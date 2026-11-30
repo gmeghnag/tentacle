@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { encodeBase64Url } from "@tentacle/protocol";
+import { expectPosixMode } from "../../../scripts/test/support/posix-only.ts";
 import {
   type CommandRun,
   KEYCHAIN_SERVICE,
@@ -135,8 +136,8 @@ describe("file key store", () => {
     const store = fileKeyStore(configDir);
     await store.put(ID, KEY);
     const path = join(configDir, "connect", "keys", `${ID}.key`);
-    expect(statSync(path).mode & 0o777).toBe(0o600);
-    expect(statSync(join(configDir, "connect", "keys")).mode & 0o777).toBe(0o700);
+    expectPosixMode(statSync(path).mode, 0o600);
+    expectPosixMode(statSync(join(configDir, "connect", "keys")).mode, 0o700);
     expect(readFileSync(path, "utf8").trim()).toBe(SECRET);
     expect(await store.get(ID)).toEqual(KEY);
     await store.remove(ID);

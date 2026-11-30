@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_IMAGE_BYTES, checkAttachmentRefs } from "@tentacle/core";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import {
   type FileProbe,
   attachPaths,
@@ -882,23 +883,26 @@ describe("nodeFileProbe — the production seam (one real file, then deleted)", 
     }
   });
 
-  test("a FIFO is refused by the handle's kind, and the call returns (no hang)", async () => {
-    const { mkdtemp, rm } = await import("node:fs/promises");
-    const { tmpdir } = await import("node:os");
-    const { join } = await import("node:path");
-    const dir = await mkdtemp(join(tmpdir(), "tentacle-attach-"));
-    try {
-      const fifo = join(dir, "pipe.png");
-      expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
-      // The regression: a blocking open(2) on a fifo with no writer never returns.
-      const info = await nodeFileProbe().read(fifo, 4096);
-      expect(info).toEqual({ kind: "other", size: 0, bytes: new Uint8Array(0) });
-      const result = await inspectPath(nodeFileProbe(), fifo);
-      expect(result.ok === false && result.refusal.reason).toBe("not-file");
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
+  posixOnly("bin")(
+    "a FIFO is refused by the handle's kind, and the call returns (no hang)",
+    async () => {
+      const { mkdtemp, rm } = await import("node:fs/promises");
+      const { tmpdir } = await import("node:os");
+      const { join } = await import("node:path");
+      const dir = await mkdtemp(join(tmpdir(), "tentacle-attach-"));
+      try {
+        const fifo = join(dir, "pipe.png");
+        expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
+        // The regression: a blocking open(2) on a fifo with no writer never returns.
+        const info = await nodeFileProbe().read(fifo, 4096);
+        expect(info).toEqual({ kind: "other", size: 0, bytes: new Uint8Array(0) });
+        const result = await inspectPath(nodeFileProbe(), fifo);
+        expect(result.ok === false && result.refusal.reason).toBe("not-file");
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 /** `count` distinct PNG entries and their paths, from one seed letter. */

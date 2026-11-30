@@ -16,6 +16,7 @@ import { join } from "node:path";
  * (see `integration.live.test.ts`) and is skipped here.
  */
 import type { Subprocess } from "bun";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import type { ByteDuplex } from "../src/byte-duplex.ts";
 import { DockerClient } from "../src/client.ts";
 import { endpointLabel } from "../src/engine-endpoint.ts";
@@ -299,7 +300,7 @@ describe("sshDialer: process-group kill on close", () => {
     // grandchild) and only a GROUP kill reaches the grandchild.
     const { dial } = withFakeSsh(
       EP,
-      `Bun.spawn(["${process.execPath}", ${JSON.stringify(grandchild)}], { env: { PATH: process.env.PATH ?? "" }, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+      `Bun.spawn([${JSON.stringify(process.execPath)}, ${JSON.stringify(grandchild)}], { env: { PATH: process.env.PATH ?? "" }, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
 setInterval(() => {}, 1000);`,
     );
     const duplex = await dial();
@@ -505,49 +506,56 @@ describe("sshDialer: a broken pipe", () => {
 });
 
 describe("sshDialer: backpressure (the FileSink Promise is the drain signal)", () => {
-  test("an 8 MiB write to a slow reader is buffered, then drains, and every byte round-trips", async () => {
-    const { dial } = withFakeSsh(
-      EP,
-      `await Bun.sleep(400); process.stdin.on("data", (c) => process.stdout.write(c)); process.stdin.on("end", () => process.exit(0));`,
-    );
-    const duplex = await dial();
-    let got = 0;
-    duplex.setOnData((b) => {
-      got += b.length;
-    });
-    let drains = 0;
-    duplex.setOnDrain(() => {
-      drains++;
-    });
-    const total = 8 * 1024 * 1024;
-    duplex.write(new Uint8Array(total).fill(1));
-    expect(duplex.buffered).toBeGreaterThan(0); // the reader is asleep: the write is pending
-    const ended = new Promise<Error | undefined>((resolve) => duplex.setOnEnd(resolve));
-    for (let i = 0; i < 100 && drains === 0; i++) {
-      await Bun.sleep(50);
-    }
-    expect(drains).toBeGreaterThan(0);
-    expect(duplex.buffered).toBe(0);
-    duplex.end();
-    expect(await ended).toBeUndefined();
-    expect(got).toBe(total);
-  }, 20_000);
+  posixOnly("os")(
+    "an 8 MiB write to a slow reader is buffered, then drains, and every byte round-trips",
+    async () => {
+      const { dial } = withFakeSsh(
+        EP,
+        `await Bun.sleep(400); process.stdin.on("data", (c) => process.stdout.write(c)); process.stdin.on("end", () => process.exit(0));`,
+      );
+      const duplex = await dial();
+      let got = 0;
+      duplex.setOnData((b) => {
+        got += b.length;
+      });
+      let drains = 0;
+      duplex.setOnDrain(() => {
+        drains++;
+      });
+      const total = 8 * 1024 * 1024;
+      duplex.write(new Uint8Array(total).fill(1));
+      expect(duplex.buffered).toBeGreaterThan(0); // the reader is asleep: the write is pending
+      const ended = new Promise<Error | undefined>((resolve) => duplex.setOnEnd(resolve));
+      for (let i = 0; i < 100 && drains === 0; i++) {
+        await Bun.sleep(50);
+      }
+      expect(drains).toBeGreaterThan(0);
+      expect(duplex.buffered).toBe(0);
+      duplex.end();
+      expect(await ended).toBeUndefined();
+      expect(got).toBe(total);
+    },
+    20_000,
+  );
 });
 
 describe("sshDialer: the real spawner", () => {
-  test("DEFAULT_SSH_SPAWNER makes the child its own process-group leader (pgid = pid)", () => {
-    const proc = DEFAULT_SSH_SPAWNER(
-      ["sleep", "30"],
-      { PATH: process.env.PATH ?? "" },
-      { stdin: "pipe", stdout: "pipe", stderr: "pipe" },
-    );
-    try {
-      const ps = Bun.spawnSync(["ps", "-o", "pgid=", "-p", String(proc.pid)]);
-      expect(Number(ps.stdout.toString().trim())).toBe(proc.pid);
-    } finally {
-      proc.kill("SIGKILL");
-    }
-  });
+  posixOnly("bin")(
+    "DEFAULT_SSH_SPAWNER makes the child its own process-group leader (pgid = pid)",
+    () => {
+      const proc = DEFAULT_SSH_SPAWNER(
+        ["sleep", "30"],
+        { PATH: process.env.PATH ?? "" },
+        { stdin: "pipe", stdout: "pipe", stderr: "pipe" },
+      );
+      try {
+        const ps = Bun.spawnSync(["ps", "-o", "pgid=", "-p", String(proc.pid)]);
+        expect(Number(ps.stdout.toString().trim())).toBe(proc.pid);
+      } finally {
+        proc.kill("SIGKILL");
+      }
+    },
+  );
 });
 
 describe("sshDialer: half-close (end() = the child's stdin EOF; reading continues)", () => {

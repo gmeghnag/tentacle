@@ -17,6 +17,7 @@ import {
 import { link, mkdir, mkdtemp, open, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { HostExecution, type HostExecutionConfig, WorkspaceWriteError } from "../src/index.ts";
 
 let root: string;
@@ -378,13 +379,17 @@ describe("dangling links, hard links and races (fix round 1)", () => {
     }
   });
 
-  test("F2: a FIFO at the path is refused at once (no hang waiting for a reader)", async () => {
-    for (const { name, dir } of arenas) {
-      const fifo = join(dir, "fifo");
-      expect(Bun.spawnSync(["mkfifo", fifo]).exitCode, name).toBe(0);
-      expect(await refusal(mk().writeFile(fifo, "x")), name).toBeDefined();
-    }
-  }, 2000);
+  posixOnly("bin")(
+    "F2: a FIFO at the path is refused at once (no hang waiting for a reader)",
+    async () => {
+      for (const { name, dir } of arenas) {
+        const fifo = join(dir, "fifo");
+        expect(Bun.spawnSync(["mkfifo", fifo]).exitCode, name).toBe(0);
+        expect(await refusal(mk().writeFile(fifo, "x")), name).toBeDefined();
+      }
+    },
+    2000,
+  );
 });
 
 /** `FileHandle.prototype`, to inject an attacker's steps around `fstat` (review R2-1). */
@@ -526,7 +531,7 @@ describe("atomic replace and the directory rule (fix round 2)", () => {
     }
   });
 
-  test("an existing file's mode bits are kept by the replace", async () => {
+  posixOnly("mode")("an existing file's mode bits are kept by the replace", async () => {
     for (const { name, dir } of arenas) {
       for (const mode of [0o640, 0o755, 0o600]) {
         const f = join(dir, `m${mode.toString(8)}`);
@@ -588,55 +593,61 @@ describe("permission parity and temp hygiene (fix round 4)", () => {
   const mk = (over: Partial<HostExecutionConfig> = {}) =>
     new HostExecution({ cwd: root, writableDirs: [extra], ...over });
 
-  test("F1: the temp is 0600 while the content is written; fchmod to the final mode only after", async () => {
-    const proto = (await fileHandleProto()) as unknown as {
-      writeFile: (...a: unknown[]) => Promise<void>;
-      stat: () => Promise<{ mode: number }>;
-    };
-    const realWrite = proto.writeFile;
-    const seen: number[] = [];
-    proto.writeFile = async function (this: typeof proto, ...a: unknown[]) {
-      seen.push((await this.stat()).mode & 0o777);
-      return realWrite.apply(this, a);
-    };
-    try {
-      for (const { name, dir } of arenas) {
-        for (const mode of [0o600, 0o644]) {
-          const f = join(dir, `secret-${mode.toString(8)}.env`);
-          await writeFile(f, "old");
-          chmodSync(f, mode);
-          seen.length = 0;
-          let atRename = -1;
-          await mk({
-            beforeRename: () => {
-              const temp = leftovers(dir)[0];
-              atRename = temp === undefined ? -1 : statSync(join(dir, temp)).mode & 0o777;
-            },
-          }).writeFile(f, "TOP-SECRET");
-          expect(seen, `${name} ${mode.toString(8)}`).toEqual([0o600]);
-          expect(atRename, `${name} ${mode.toString(8)}`).toBe(mode);
-          expect(statSync(f).mode & 0o777, `${name} ${mode.toString(8)}`).toBe(mode);
-        }
-      }
-    } finally {
-      proto.writeFile = realWrite;
-    }
-  });
-
-  test("F1: a new file gets 0666 minus the umask (after the write), as before", async () => {
-    for (const umask of [0o022, 0o002]) {
-      const old = process.umask(umask);
+  posixOnly("mode")(
+    "F1: the temp is 0600 while the content is written; fchmod to the final mode only after",
+    async () => {
+      const proto = (await fileHandleProto()) as unknown as {
+        writeFile: (...a: unknown[]) => Promise<void>;
+        stat: () => Promise<{ mode: number }>;
+      };
+      const realWrite = proto.writeFile;
+      const seen: number[] = [];
+      proto.writeFile = async function (this: typeof proto, ...a: unknown[]) {
+        seen.push((await this.stat()).mode & 0o777);
+        return realWrite.apply(this, a);
+      };
       try {
         for (const { name, dir } of arenas) {
-          const f = join(dir, `new-${umask.toString(8)}.txt`);
-          await mk().writeFile(f, "n");
-          expect(statSync(f).mode & 0o777, `${name} ${umask.toString(8)}`).toBe(0o666 & ~umask);
+          for (const mode of [0o600, 0o644]) {
+            const f = join(dir, `secret-${mode.toString(8)}.env`);
+            await writeFile(f, "old");
+            chmodSync(f, mode);
+            seen.length = 0;
+            let atRename = -1;
+            await mk({
+              beforeRename: () => {
+                const temp = leftovers(dir)[0];
+                atRename = temp === undefined ? -1 : statSync(join(dir, temp)).mode & 0o777;
+              },
+            }).writeFile(f, "TOP-SECRET");
+            expect(seen, `${name} ${mode.toString(8)}`).toEqual([0o600]);
+            expect(atRename, `${name} ${mode.toString(8)}`).toBe(mode);
+            expect(statSync(f).mode & 0o777, `${name} ${mode.toString(8)}`).toBe(mode);
+          }
         }
       } finally {
-        process.umask(old);
+        proto.writeFile = realWrite;
       }
-    }
-  });
+    },
+  );
+
+  posixOnly("mode")(
+    "F1: a new file gets 0666 minus the umask (after the write), as before",
+    async () => {
+      for (const umask of [0o022, 0o002]) {
+        const old = process.umask(umask);
+        try {
+          for (const { name, dir } of arenas) {
+            const f = join(dir, `new-${umask.toString(8)}.txt`);
+            await mk().writeFile(f, "n");
+            expect(statSync(f).mode & 0o777, `${name} ${umask.toString(8)}`).toBe(0o666 & ~umask);
+          }
+        } finally {
+          process.umask(old);
+        }
+      }
+    },
+  );
 
   test.skipIf(isRoot)(
     "F2: a read-only (0444) file is refused with EACCES; its content is unchanged",
@@ -647,8 +658,10 @@ describe("permission parity and temp hygiene (fix round 4)", () => {
         chmodSync(f, 0o444);
         const err = await refusal(mk().writeFile(f, "new"));
         expect(err?.message, name).toContain("read-only");
-        expect(err?.message, name).toContain("EACCES");
-        expect((err as NodeJS.ErrnoException | undefined)?.code, name).toBe("EACCES");
+        // The refusal is the property; the errno it comes back as is the
+        // platform's (win32 reports the read-only attribute as EPERM).
+        expect(err?.message, name).toMatch(/EACCES|EPERM/);
+        expect((err as NodeJS.ErrnoException | undefined)?.code, name).toMatch(/EACCES|EPERM/);
         expect(readFileSync(f, "utf8"), name).toBe("orig");
         expect(leftovers(dir), name).toEqual([]);
         // The same file made writable is replaced.
@@ -659,9 +672,10 @@ describe("permission parity and temp hygiene (fix round 4)", () => {
     },
   );
 
-  test.skipIf(isRoot)(
+  posixOnly("mode")(
     "F2: a file owned by another user that we cannot write is refused (a real root-owned file)",
     async () => {
+      if (isRoot) return; // root can write it: the denial is not observable
       const hosts = realpathSync("/etc/hosts");
       const before = readFileSync(hosts, "utf8");
       const e = new HostExecution({ cwd: root, writableDirs: [dirname(hosts)] });
@@ -716,9 +730,10 @@ describe("permission parity and temp hygiene (fix round 4)", () => {
     }
   });
 
-  test.skipIf(isRoot)(
+  posixOnly("mode")(
     "F4: when the temp cannot be removed (parent made read-only), the error says where it was left",
     async () => {
+      if (isRoot) return; // root ignores the mode: no removal fails
       for (const { name, dir } of arenas) {
         const sub = join(dir, "lock");
         await mkdir(sub, { recursive: true });
@@ -775,9 +790,10 @@ describe("in-place fallback for a non-writable directory (fix round 5)", () => {
     }
   }
 
-  test.skipIf(isRoot)(
+  posixOnly("mode")(
     "a hard-linked target in a read-only dir is refused; both names keep their bytes",
     async () => {
+      if (isRoot) return; // root ignores the mode: no fallback is taken
       for (const { name, dir } of arenas) {
         await inReadOnlyDir(
           dir,
@@ -796,9 +812,10 @@ describe("in-place fallback for a non-writable directory (fix round 5)", () => {
     },
   );
 
-  test.skipIf(isRoot)(
+  posixOnly("mode")(
     "a symlink swapped in at the final path before the in-place open is refused by O_NOFOLLOW",
     async () => {
+      if (isRoot) return; // root ignores the mode: no fallback is taken
       await writeFile(join(outside, "victim5"), "orig");
       for (const { name, dir } of arenas) {
         await inReadOnlyDir(
@@ -826,9 +843,10 @@ describe("in-place fallback for a non-writable directory (fix round 5)", () => {
     },
   );
 
-  test.skipIf(isRoot)(
+  posixOnly("mode")(
     "a different file swapped in before the in-place open is refused (not the checked inode)",
     async () => {
+      if (isRoot) return; // root ignores the mode: no fallback is taken
       for (const { name, dir } of arenas) {
         await inReadOnlyDir(
           dir,
@@ -854,9 +872,10 @@ describe("in-place fallback for a non-writable directory (fix round 5)", () => {
     },
   );
 
-  test.skipIf(isRoot)(
+  posixOnly("mode")(
     "a NEW file in a read-only dir is still refused with the clear error (no fallback)",
     async () => {
+      if (isRoot) return; // root ignores the mode: no refusal happens
       for (const { name, dir } of arenas) {
         await inReadOnlyDir(
           dir,

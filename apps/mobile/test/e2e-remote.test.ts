@@ -7,6 +7,7 @@ import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import {
   INIT_SCRIPT,
   LOCK_SCRIPT,
@@ -118,7 +119,7 @@ describe("parseRemote", () => {
     expect(parseRemote(argv, env, "/home/u")).toEqual({
       host: "a@b",
       udids: ["C1", "D2"],
-      sshKey: "/home/u/.ssh/k",
+      sshKey: join("/home/u", ".ssh/k"),
       dir: "x/y",
       slowdown: 1.5,
     });
@@ -163,14 +164,14 @@ describe("parseRemote", () => {
 });
 
 describe("argv and paths", () => {
-  test("shellQuote round-trips through a real sh", () => {
+  posixOnly("bin")("shellQuote round-trips through a real sh", () => {
     for (const value of ["a b", "it's", '"q"', "$HOME `id`", "a;b|c&d", "", "-n", "x\ny"]) {
       const out = spawnSync("sh", ["-c", `printf %s ${shellQuote(value)}`]);
       expect(out.stdout.toString()).toBe(value);
     }
   });
 
-  test("remoteCommand hands the script and its args over intact", () => {
+  posixOnly("bin")("remoteCommand hands the script and its args over intact", () => {
     const command = remoteCommand('printf "[%s]" "$@"', ["a b", "$x;"]);
     expect(spawnSync("sh", ["-c", command]).stdout.toString()).toBe("[a b][$x;]");
   });
@@ -296,7 +297,7 @@ describe("argv and paths", () => {
 describe("the lock script (real sh, temp HOME)", () => {
   const owner = lockOwner({ hostname: "m4", pid: 42, runId: 7, at: new Date(0) });
 
-  test("one holder at a time; closing stdin releases it", async () => {
+  posixOnly("bin")("one holder at a time; closing stdin releases it", async () => {
     const home = temp();
     const lock = join(home, ".tentacle-e2e", "sim.lock");
     const first = sh(LOCK_SCRIPT, [owner], { HOME: home });
@@ -368,15 +369,18 @@ describe("the run wrapper (real sh, fake run.ts)", () => {
   }
   const env = () => ({ HOME: temp(), PATH: `${join(process.execPath, "..")}:/usr/bin:/bin` });
 
-  test("passes args and the exit code through, and ends while stdin is open", async () => {
-    const dir = fakeRepo("console.log(process.argv.slice(2).join('|')); process.exit(7);");
-    const run = wrapper([dir, "--udid", "a b"], env());
-    await until("the exit", () => run.state.code !== undefined);
-    expect(run.state.code).toBe(7);
-    expect(run.state.out).toContain("--udid|a b");
-  });
+  posixOnly("bin")(
+    "passes args and the exit code through, and ends while stdin is open",
+    async () => {
+      const dir = fakeRepo("console.log(process.argv.slice(2).join('|')); process.exit(7);");
+      const run = wrapper([dir, "--udid", "a b"], env());
+      await until("the exit", () => run.state.code !== undefined);
+      expect(run.state.code).toBe(7);
+      expect(run.state.out).toContain("--udid|a b");
+    },
+  );
 
-  test("closing stdin TERMs the run", async () => {
+  posixOnly("bin")("closing stdin TERMs the run", async () => {
     const dir = fakeRepo(
       [
         "import { writeFileSync } from 'node:fs';",
@@ -394,7 +398,7 @@ describe("the run wrapper (real sh, fake run.ts)", () => {
     expect(existsSync(join(dir, "termed"))).toBe(true);
   });
 
-  test("sources the host's env.sh", async () => {
+  posixOnly("bin")("sources the host's env.sh", async () => {
     const dir = fakeRepo("console.log(`v=${process.env.FROM_HOST}`);");
     const base = env();
     mkdirSync(join(base.HOME, ".tentacle-e2e"));
@@ -404,36 +408,46 @@ describe("the run wrapper (real sh, fake run.ts)", () => {
     expect(run.state.out).toContain("v=yes");
   });
 
-  test("closing stdin takes the run's children too, with no handler in the run", async () => {
-    const dir = repoWithChild("echo $$ > pid; exec sleep 30");
-    const run = wrapper([dir], env());
-    const pid = await childPid(dir);
-    run.proc.stdin?.end();
-    await until("the exit", () => run.state.code !== undefined);
-    expect(run.state.code).toBe(143);
-    await expectGone(pid);
-  });
+  posixOnly("bin")(
+    "closing stdin takes the run's children too, with no handler in the run",
+    async () => {
+      const dir = repoWithChild("echo $$ > pid; exec sleep 30");
+      const run = wrapper([dir], env());
+      const pid = await childPid(dir);
+      run.proc.stdin?.end();
+      await until("the exit", () => run.state.code !== undefined);
+      expect(run.state.code).toBe(143);
+      await expectGone(pid);
+    },
+  );
 
-  test("a child that ignores TERM is KILLed before the wrapper ends", async () => {
-    const dir = repoWithChild("trap '' TERM; echo $$ > pid; exec sleep 30");
-    const run = wrapper([dir], env());
-    const pid = await childPid(dir);
-    run.proc.stdin?.end();
-    await until("the exit", () => run.state.code !== undefined, 10_000);
-    await expectGone(pid);
-  }, 20_000);
+  posixOnly("bin")(
+    "a child that ignores TERM is KILLed before the wrapper ends",
+    async () => {
+      const dir = repoWithChild("trap '' TERM; echo $$ > pid; exec sleep 30");
+      const run = wrapper([dir], env());
+      const pid = await childPid(dir);
+      run.proc.stdin?.end();
+      await until("the exit", () => run.state.code !== undefined, 10_000);
+      await expectGone(pid);
+    },
+    20_000,
+  );
 
-  test("a run that dies by itself leaves no child behind; its code stands", async () => {
-    const dir = repoWithChild(
-      "echo $$ > pid; exec sleep 30",
-      "while (!(await Bun.file('pid').text().catch(() => '')).endsWith('\\n')) await Bun.sleep(10); process.exit(5);",
-    );
-    const run = wrapper([dir], env());
-    const pid = await childPid(dir);
-    await until("the exit", () => run.state.code !== undefined);
-    expect(run.state.code).toBe(5);
-    await expectGone(pid);
-  });
+  posixOnly("bin")(
+    "a run that dies by itself leaves no child behind; its code stands",
+    async () => {
+      const dir = repoWithChild(
+        "echo $$ > pid; exec sleep 30",
+        "while (!(await Bun.file('pid').text().catch(() => '')).endsWith('\\n')) await Bun.sleep(10); process.exit(5);",
+      );
+      const run = wrapper([dir], env());
+      const pid = await childPid(dir);
+      await until("the exit", () => run.state.code !== undefined);
+      expect(run.state.code).toBe(5);
+      await expectGone(pid);
+    },
+  );
 });
 
 describe("the init script (real sh, temp HOME)", () => {
@@ -442,17 +456,20 @@ describe("the init script (real sh, temp HOME)", () => {
       env: { HOME: home, PATH: process.env.PATH ?? "" } as unknown as NodeJS.ProcessEnv,
     });
 
-  test("creates a marked checkout, prints its absolute path, and accepts it again", () => {
-    const home = temp();
-    const first = init(home, "tentacle-e2e");
-    expect(first.status).toBe(0);
-    expect(first.stdout.toString().trim().endsWith("/tentacle-e2e")).toBe(true);
-    expect(first.stdout.toString().startsWith("/")).toBe(true);
-    expect(existsSync(join(home, "tentacle-e2e", ".git", "tentacle-e2e"))).toBe(true);
-    expect(init(home, "tentacle-e2e").status).toBe(0);
-  });
+  posixOnly("bin")(
+    "creates a marked checkout, prints its absolute path, and accepts it again",
+    () => {
+      const home = temp();
+      const first = init(home, "tentacle-e2e");
+      expect(first.status).toBe(0);
+      expect(first.stdout.toString().trim().endsWith("/tentacle-e2e")).toBe(true);
+      expect(first.stdout.toString().startsWith("/")).toBe(true);
+      expect(existsSync(join(home, "tentacle-e2e", ".git", "tentacle-e2e"))).toBe(true);
+      expect(init(home, "tentacle-e2e").status).toBe(0);
+    },
+  );
 
-  test("refuses an existing dir without the marker, untouched", () => {
+  posixOnly("bin")("refuses an existing dir without the marker, untouched", () => {
     const home = temp();
     mkdirSync(join(home, "tentacle"));
     writeFileSync(join(home, "tentacle", "mine"), "keep");
@@ -519,7 +536,7 @@ describe("fetchShard (fake ssh and rsync on PATH)", () => {
     }
   }
 
-  test("a child that ended normally: the remote dir is removed", async () => {
+  posixOnly("bin")("a child that ended normally: the remote dir is removed", async () => {
     for (const code of [0, 1, 2]) {
       const got = await sshCalls(code);
       expect(got.fetched).toBe(true);
@@ -528,12 +545,15 @@ describe("fetchShard (fake ssh and rsync on PATH)", () => {
     }
   });
 
-  test("a lost, killed or interrupted child: fetched, but the remote dir stays", async () => {
-    for (const code of [255, null, 143, 130]) {
-      const got = await sshCalls(code);
-      expect({ code, ...got }).toEqual({ code, fetched: true, ssh: "" });
-    }
-  });
+  posixOnly("bin")(
+    "a lost, killed or interrupted child: fetched, but the remote dir stays",
+    async () => {
+      for (const code of [255, null, 143, 130]) {
+        const got = await sshCalls(code);
+        expect({ code, ...got }).toEqual({ code, fetched: true, ssh: "" });
+      }
+    },
+  );
 
   test("a failed fetch keeps the remote dir", async () => {
     expect(await sshCalls(0, 23)).toEqual({ fetched: false, ssh: "" });
