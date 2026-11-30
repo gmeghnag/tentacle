@@ -379,4 +379,18 @@ seam's `() => Promise<…>` holds); the daemon-target failure notice goes throug
 
 ## Review
 
-*(empty until reviewed — mandatory fresh-context Opus, red-teaming the §7 persistence invariant at every row of the two Failure-modes tables)*
+*— claude-opus-5-5, 2026-11-30* (fresh context; same model as the planner, different from the executor)
+
+**Verdict: REQUEST-CHANGES.**
+
+Gate: touched files `remote-control-hop`, `session-hop`, `hop-plan`, `relay-state`, `session-hop-targets`, `owner-of`: 166 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Full `bun run test` not re-run (findings block first).
+
+Findings:
+1. **HIGH — the load-bearing half is unproven.** T2 (`persist: false`, 4 gates), T4(b/c/d), T5, T6 lost-release rows, T7, T9 are absent (Execution admits it). Mutation: removing the `keepFork` gate (`packages/cli/src/local-runtime.ts:1471-1473`) → `remote-control-hop` + `local-runtime` stay **green** (85/85 other tests). So a `/clear` on the daemon could write a laptop file for a daemon uid and nothing catches it; same for `saveAside`/`remove`. The D5 CAS path (`session-hop.ts` `adoptFailed`) and D6 `ownerOf` path (`fromDaemon`) have zero coverage — the exact §7 one-writer rows the plan said must be mutation-tested.
+2. **MEDIUM — drift from design 5.3** (`packages/cli/src/session-hop.ts`, `adoptFailed`): `tookBack` maps every `takeBack` throw (I/O included) to "the daemon has it", never consults `owner.ownerOf`. If `takeBack` fails on I/O and the retry adopt is refused definitively (e.g. `TooManySessions`), the uid stays an UNCLAIMED `host:"daemon"` marker: the worker is sealed, the laptop cannot list/resume it, a running daemon does not claim it without an `open{adopt}`, yet the notice says "the daemon holds this session … tentacle connect". Either consult `ownerOf` as designed or test and document the case.
+
+Mutation: T8 (`hop-runtime.ts` teardown always `dispose`) → RED as claimed (M1). Tree byte-identical after revert.
+
+Attacks tried: (a) daemon target trust bits/broker — `hop-targets.ts` passes `shared.permissions`, no model provider, no hooks store, no `hop`: holds; (b) rollback never closes — `rollback` = bounded `release()`: holds by reading, untested (T9); (c) facade teardown on daemon detaches: holds, tested; (d) release lost answer with `owner` undefined → "stays there" even if it landed: production always wires `owner` (`main.ts:2460`), nit.
+
+Executor (DeepSeek) behaviour: honest — listed every missing test and the unverified typecheck; gate repair was mechanical.
