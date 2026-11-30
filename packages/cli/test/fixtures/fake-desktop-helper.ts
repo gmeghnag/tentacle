@@ -8,7 +8,7 @@
  * crash-after-2, shot-error. Everything it prints is one JSON line on stdout; the marker it
  * prints on stderr is how the link test proves the log file received it.
  */
-// A module, so a top-level `for await` is legal (and nothing here is a script).
+// A module, so a top-level `await` is legal (and nothing here is a script).
 export {};
 
 const PNG =
@@ -45,7 +45,9 @@ function handle(line: string): boolean {
     return true;
   }
   if (mode === "oversize") {
-    process.stdout.write(`${JSON.stringify({ id, ok: true, result: { pad: "x".repeat(4 * 1024) } })}\n`);
+    process.stdout.write(
+      `${JSON.stringify({ id, ok: true, result: { pad: "x".repeat(4 * 1024) } })}\n`,
+    );
     return true;
   }
   if (mode === "mismatch") {
@@ -100,7 +102,11 @@ function handle(line: string): boolean {
       });
       break;
     default:
-      write({ id, ok: false, error: { code: "bad_request", message: `unknown op ${String(request.op)}` } });
+      write({
+        id,
+        ok: false,
+        error: { code: "bad_request", message: `unknown op ${String(request.op)}` },
+      });
   }
   if (mode === "crash-after-1" && answered >= 1) {
     return false;
@@ -111,15 +117,22 @@ function handle(line: string): boolean {
 
 const decoder = new TextDecoder();
 let buffer = "";
-for await (const chunk of Bun.stdin.stream()) {
-  buffer += decoder.decode(chunk, { stream: true });
+// `getReader()`, not `for await`: the async-iterator method on `ReadableStream`
+// is a lib/bun-types detail, while `read()` is plain WHATWG everywhere.
+let reading = true;
+const reader = Bun.stdin.stream().getReader();
+while (reading) {
+  const { done, value } = await reader.read();
+  if (done) break;
+  buffer += decoder.decode(value, { stream: true });
   const lines = buffer.split("\n");
   buffer = lines.pop() ?? "";
   for (const line of lines) {
     if (line.trim() === "") continue;
     if (!handle(line)) {
-      exitAfterFlush();
+      reading = false;
       break;
     }
   }
 }
+if (!reading) exitAfterFlush();

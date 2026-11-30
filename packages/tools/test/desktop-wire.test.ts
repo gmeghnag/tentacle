@@ -69,9 +69,9 @@ describe("replies", () => {
       id: 7,
       result: { a: 1 },
     });
-    expect(parseDesktopReply('{"id":8,"ok":false,"error":{"code":"locked","message":"m"}}')).toEqual(
-      { ok: false, id: 8, error: { code: "locked", message: "m" } },
-    );
+    expect(
+      parseDesktopReply('{"id":8,"ok":false,"error":{"code":"locked","message":"m"}}'),
+    ).toEqual({ ok: false, id: 8, error: { code: "locked", message: "m" } });
     expect(parseDesktopReply("not json at all")).toBeNull();
     expect(parseDesktopReply('{"ok":true,"result":1}')).toBeNull();
     expect(parseDesktopReply('{"id":"7","ok":true,"result":1}')).toBeNull();

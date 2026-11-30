@@ -30,8 +30,7 @@ describe("desktop.neverCapture", () => {
   });
 
   test("the person's entries are added to the defaults", () => {
-    const list = resolve({ desktop: { neverCapture: ["Signal", "Notes"] } }).desktop
-      .neverCapture;
+    const list = resolve({ desktop: { neverCapture: ["Signal", "Notes"] } }).desktop.neverCapture;
     expect(list).toContain("Signal");
     expect(list).toContain("Notes");
     for (const name of DEFAULT_NEVER_CAPTURE) expect(list).toContain(name);
@@ -58,7 +57,10 @@ describe("desktop.neverCapture", () => {
 
   test("a profile merges over the base (the resolved list still extends the defaults)", () => {
     const applied = applyProfile(
-      { desktop: { neverCapture: ["Signal"] }, profiles: { p: { desktop: { neverCapture: ["Slack"] } } } },
+      {
+        desktop: { neverCapture: ["Signal"] },
+        profiles: { p: { desktop: { neverCapture: ["Slack"] } } },
+      },
       "p",
     );
     expect(applied.ok).toBe(true);

@@ -72,10 +72,7 @@ describe("where the helper is found, and the cost of not finding it", () => {
     const { desktopHelperCandidates } = await import("../src/desktop-link.ts");
     expect(
       desktopHelperCandidates({ execPath: "/opt/bin/tentacle", configDir: "/home/u/.tentacle" }),
-    ).toEqual([
-      "/opt/bin/tentacle-desktop",
-      "/home/u/.tentacle/desktop/bin/tentacle-desktop",
-    ]);
+    ).toEqual(["/opt/bin/tentacle-desktop", "/home/u/.tentacle/desktop/bin/tentacle-desktop"]);
   });
 });
 
@@ -145,13 +142,10 @@ describe("the probe", () => {
     const link = linkFor("ok");
     await link.ready();
     const log = desktopHelperLogPath(join(dir, "ok"));
-    await until(
-      async () => {
-        const text = await readFile(log, "utf8").catch(() => "");
-        return text.includes("fake-desktop-helper: ok");
-      },
-      "the helper's stderr in its log file",
-    );
+    await until(async () => {
+      const text = await readFile(log, "utf8").catch(() => "");
+      return text.includes("fake-desktop-helper: ok");
+    }, "the helper's stderr in its log file");
   });
 });
 

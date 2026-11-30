@@ -105,6 +105,7 @@ shows the file. `--profile <name>` selects a named profile. The top-level keys:
 - `workloadShell`: The agent may open a stateful `sh` on another workload (`workload_shell`).
 - `previews`: Container previews: the agent shows a container's web port to your paired devices.
 - `apps`: Session apps: the agent publishes a presented page as a public web page.
+- `desktop`: Your desktop, read only: the agent lists windows, screenshots one, reads its tree.
 - `schedules`: This host's limits on the agent's scheduled wakes (`schedule_create`).
 - `autoWake`: Start a continuation turn when a background job exits while idle.
 - `engine`: Default engine of `run`/`attach`: kubernetes, docker or podman; `--engine` wins, unknown refused.

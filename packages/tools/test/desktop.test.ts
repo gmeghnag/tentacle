@@ -8,18 +8,18 @@
 import { describe, expect, test } from "bun:test";
 import {
   type DesktopLease,
+  LEASE_MAX_MS,
   type PermissionRequest,
   type PermissionRequester,
   type Tool,
   type ToolContext,
   type ToolImagePut,
   type ToolImageStore,
-  LEASE_MAX_MS,
   autoApproves,
   isDefaultOffTool,
 } from "@tentacle/core";
-import { DESKTOP_TOOL_NAMES, createDesktopToolset } from "../src/desktop.ts";
 import type { DesktopHelperOp } from "../src/desktop-wire.ts";
+import { DESKTOP_TOOL_NAMES, createDesktopToolset } from "../src/desktop.ts";
 
 const FRAME = "⟪untrusted on-screen content from";
 // 1×1 PNG.
@@ -85,9 +85,11 @@ const ctx = (images?: ToolImageStore, over: Partial<ToolContext> = {}): ToolCont
   }) as unknown as ToolContext;
 
 /** A broker recorder: `answer` decides, and every request is kept. */
-function asker(answer: (req: PermissionRequest) => { allowed: boolean; message?: string } = () => ({
-  allowed: true,
-})) {
+function asker(
+  answer: (req: PermissionRequest) => { allowed: boolean; message?: string } = () => ({
+    allowed: true,
+  }),
+) {
   const asked: PermissionRequest[] = [];
   const ask: PermissionRequester = async (req) => {
     asked.push(req);
@@ -300,7 +302,12 @@ describe("desktop_shot", () => {
   test("a malformed reply fails loudly", async () => {
     const { ask } = asker();
     const { store } = fakeStore();
-    const { by } = build({ windows: [windowOf()], shot: { window: "w-notes" }, ask, images: store });
+    const { by } = build({
+      windows: [windowOf()],
+      shot: { window: "w-notes" },
+      ask,
+      images: store,
+    });
     const r = await by("desktop_shot").execute({ window: "w-notes" } as never, ctx(store));
     expect(r?.isError).toBe(true);
     expect(r?.content).toContain("malformed reply");

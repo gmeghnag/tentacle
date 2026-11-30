@@ -439,7 +439,11 @@ describe("list_windows (D1)", () => {
   test("a never-capture window in the person's list does not turn it into a refusal", () => {
     // The listing itself is still asked (D1 decision 3 hides such a window from
     // the RESULT, in the tool); the person's list never blocks the ask.
-    const decision = decideDesktopAction(null, action("list_windows"), ctx({ neverCapture: ["1Password"] }));
+    const decision = decideDesktopAction(
+      null,
+      action("list_windows"),
+      ctx({ neverCapture: ["1Password"] }),
+    );
     expect(decision.verdict).toBe("ask");
   });
 });

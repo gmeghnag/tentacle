@@ -390,6 +390,48 @@ Gate before done: `bun run check` (typecheck, lint baseline clean, full parallel
 
 *— <model-id>, <YYYY-MM-DD>*
 
+### Fix round 1 (review findings 1–3)
+
+*— claude-opus-5-5 (executor; id from the harness `CLMODEL`), 2026-11-30*
+
+**Finding 1 (typecheck, fixture) — PARTIAL: fixed for portability, error not reproducible here.**
+The reported `TS2504` at `packages/cli/test/fixtures/fake-desktop-helper.ts:114` does **not**
+reproduce in this worktree: a narrow project (`extends` the root tsconfig, `include` = the
+fixture + `desktop-link.test.ts`, same `tsc` 5.7.2 / `bun-types` 1.1.37 as the gate) reports no
+error for the file, and a 4-line probe (`for await (const chunk of Bun.stdin.stream())`)
+typechecks clean. The reviewer's prescription is applied anyway, because it removes the whole
+lib dependency: `for await` → `Bun.stdin.stream().getReader()` + `read()`, a plain WHATWG
+method; the loop keeps its exact old control flow (a request the fake must crash on ends the
+read loop, then `exitAfterFlush()`), and the header note now says top-level `await`.
+Green: narrow `tsc --noEmit` on the fixture is error-free; `desktop-link.test.ts` 13 pass.
+
+**Finding 2 (lint) — FIXED.** Red: `biome check` on the 9 named files = `Found 10 errors`
+(organizeImports in `agent/src/subagent.ts`, `config/src/resolve.ts`, `config/src/key-docs.ts`,
+`tools/test/desktop.test.ts`; format in 6 more). `biome check --write` on exactly those 9
+files; the src files changed only import order (verified: the diff is 3 reordered specifiers,
+no semantic line), the rest is reflow. Green: `biome check` on all 10 changed files (9 + the
+generated `SKILL.md`) = `No fixes applied`.
+
+**Finding 3 (skills block stale) — FIXED.** Red: `bun test packages/cli/test/builtin-skills.test.ts`
+→ T8 `tentacle/SKILL.md is stale — run bun run skills:gen` (9 pass / 1 fail). `bun run
+skills:gen` added the one missing line (`- \`desktop\`: Your desktop, read only: …`) to
+`packages/config/builtin-skills/tentacle/SKILL.md`. Green: 10 pass / 0 fail.
+
+**Mutations (each caught; reverted, `git status` back to only the 10 intended files):**
+(a) drop `handle()`'s verdict (`handle(line);` for the `if (!handle(line))` block) →
+`desktop-link.test.ts` 12 pass / **1 fail** (`a helper that dies > a dead child fails what
+waited on it`); (b) delete the `desktop` bullet from `SKILL.md` → T8 fails; (c) append an
+unformatted line to `packages/config/test/desktop-config.test.ts` → `biome check` `Found 1
+error`.
+
+**Gate:** not run here (owner's budget rule: the script runs it after an executor). Narrow
+evidence instead: all 9 task-touched test files = **112 pass / 0 fail**; `biome check` clean on
+every changed file. One unrelated observation for the orchestrator, **not from this branch**:
+the narrow `tsc` runs also report `packages/agent/src/harness/a2a-map.ts:520` `TS2739` (Bun
+`URL` vs `lib.dom` `URL`); that file is untouched by the branch and errors when typechecked
+alone, so it is pre-existing/environmental — the full-project gate will show whether it appears
+there too.
+
 ## Review
 
 *— claude-opus-5-5, 2026-11-30* (fresh context; same model as the planner — shared blind spots possible; executor was DeepSeek)
