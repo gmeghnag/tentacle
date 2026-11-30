@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  A coding agent that runs next to your code and keeps your identity on your machine.
+  A coding agent that runs wherever your code lives, and keeps your identity on your machine.
 </p>
 
 <p align="center">
