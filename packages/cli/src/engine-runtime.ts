@@ -30,7 +30,7 @@ import { type TentacleConfig, publishedModelNames } from "@tentacle/config";
 import type { ModelProvider, PermissionBroker } from "@tentacle/core";
 import { createModelProvider, imageLimits } from "@tentacle/providers";
 import type { DuplexChannel } from "@tentacle/transport";
-import type { TargetBadge } from "@tentacle/tui";
+import type { WorkloadBadge } from "@tentacle/tui";
 import { carriedSettings } from "./carried-settings.ts";
 import {
   containerDecision,
@@ -164,7 +164,7 @@ export function laptopModels(
 /** A started runtime; `markFault` reports a failure only the caller sees (the TUI throwing). */
 export type EngineRuntime = LocalRuntime & {
   /** The status bar's badge: engine + workload (+ container), laptop-side facts. */
-  readonly target?: TargetBadge;
+  readonly target?: WorkloadBadge;
   readonly markFault?: () => void;
   /**
    * Say `<name> still running · tentacle attach <name>` (a kept run): the caller

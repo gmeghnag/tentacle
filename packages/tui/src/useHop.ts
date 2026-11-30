@@ -44,6 +44,7 @@ import {
   hopReady,
   hopStep,
   parseHopCommand,
+  parseRemoteControl,
 } from "./hop-command.ts";
 import { hopFailureText, hopMovedNotice, hopPlaceText, noticeText } from "./hop-status.ts";
 import {
@@ -56,6 +57,12 @@ import {
 import type { PermissionController } from "./permission-ui.ts";
 import type { DaemonQueue, QueuedRows } from "./queued.ts";
 import { shownRows } from "./queued.ts";
+import {
+  type HopCommandKind,
+  remoteLine,
+  remoteSide,
+  remoteStepText,
+} from "./remote-control-view.ts";
 import type { DisplayState } from "./state.ts";
 
 /** `swapSession`, as this hook needs it (`App`'s own signature, unchanged). */
@@ -108,8 +115,8 @@ export interface HopHost {
   readonly hop: HopFeed | undefined;
   readonly permission: PermissionController;
   readonly swapSession: HopSwap;
-  /** `level: "warn"` marks a harness line the person should notice (docs/feat/harness-notices.md S2). */
-  readonly pushNotice: (text: string, level?: "warn") => void;
+  /** `level: "warn"` marks a harness line the person should notice (docs/feat/harness-notices.md S2); `"ring"` is the quiet `○` (RA5 OD5). */
+  readonly pushNotice: (text: string, level?: "warn" | "ring") => void;
   readonly flushNow: () => void;
 }
 
@@ -125,7 +132,7 @@ export interface HopLayer {
   /** The queued driver, read by App's idle effect (a ref: no dependency cycle). */
   readonly hopIfQueuedRef: MutableRefObject<(() => void) | null>;
   /** `/move …`: the grammar, the boundary, then start it or leave it queued. */
-  readonly requestHop: (raw: string) => void;
+  readonly requestHop: (raw: string, kind?: HopCommandKind) => void;
   /**
    * OD6: the next hop starts from a MODEL's proposal (set by `hopTurnPort.approved`
    * just before it calls `startHopRef`). A ref, because `startHop`'s identity must
@@ -247,15 +254,29 @@ export function useHop(host: HopHost): HopLayer {
           wakeChainRef.current += 1;
         }
         if (where !== undefined) {
-          pushNotice(
-            hopMovedNotice(
-              hopPlaceText(where),
-              permission.autoApprove,
-              note,
-              continues,
-              autoAccepted,
-            ),
-          );
+          // RA5: a spec that puts the session on the daemon (or takes it off)
+          // says so in the owner's words, behind the `○` ring; a plain `/move`
+          // keeps `Moved to …` (nothing about it changes).
+          const side = remoteSide(spec);
+          if (side === null) {
+            pushNotice(
+              hopMovedNotice(
+                hopPlaceText(where),
+                permission.autoApprove,
+                note,
+                continues,
+                autoAccepted,
+              ),
+            );
+          } else {
+            pushNotice(
+              remoteLine(
+                note === undefined || note.trim() === "" ? { kind: side } : { kind: side, note },
+                hop?.pairedPhones?.(),
+              ),
+              "ring",
+            );
+          }
         }
         if (continues) {
           sendWake?.(HOP_WAKE_ROW);
@@ -318,29 +339,40 @@ export function useHop(host: HopHost): HopLayer {
    * and a hop that fails leaves everything as it was.
    */
   const requestHop = useCallback(
-    (raw: string): void => {
+    (raw: string, kind: HopCommandKind = "move"): void => {
+      // RA5: `/remote-control` rides the SAME machine — only the grammar and the
+      // words differ (the plan's load-bearing assumption).
+      const remote = kind === "remote-control";
       const step = hopStep({
-        parse: parseHopCommand(raw),
+        parse: remote ? parseRemoteControl(raw) : parseHopCommand(raw),
         available: hop !== undefined,
         hopping: hopRef.current !== null,
         hopQueued: hopQueuedRef.current !== null,
         ...boundary(stateRef, rowsRef, daemonQueueRef),
       });
       if (step.kind === "notice") {
-        pushNotice(`_${step.text}_`);
+        pushNotice(`_${remote ? remoteStepText(step.text) : step.text}_`);
         return;
       }
       if (step.kind === "cancel") {
         hopQueuedRef.current = null;
         setHopQueued(null);
         hop?.cancel?.();
-        pushNotice("_Move cancelled._");
+        if (remote) {
+          pushNotice(remoteLine({ kind: "cancelled" }), "ring");
+        } else {
+          pushNotice("_Move cancelled._");
+        }
         return;
       }
       if (step.kind === "queue") {
         hopQueuedRef.current = step.spec;
         setHopQueued(step.spec);
-        pushNotice(HOP_QUEUED_NOTICE);
+        if (remote) {
+          pushNotice(remoteLine({ kind: "queued" }), "ring");
+        } else {
+          pushNotice(HOP_QUEUED_NOTICE);
+        }
         return;
       }
       hopOriginRef.current = "idle";

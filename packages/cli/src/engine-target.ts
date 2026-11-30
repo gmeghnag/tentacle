@@ -5,7 +5,7 @@
  * Pure. Nothing here comes from the pod; the strings are sanitised anyway
  * (an `attach <name>` argument is user text, but cheap to make safe).
  */
-import type { TargetBadge } from "@tentacle/tui";
+import type { WorkloadBadge } from "@tentacle/tui";
 import type { EngineHost } from "./engine-host.ts";
 import { untrustedText } from "./untrusted-text.ts";
 
@@ -13,7 +13,7 @@ export function engineTarget(
   host: Pick<EngineHost, "kind">,
   name: string,
   container?: string,
-): TargetBadge {
+): WorkloadBadge {
   const shown = untrustedText(name);
   if (host.kind === "kubernetes" && container !== undefined) {
     return { engine: "kubernetes", name: shown, container: untrustedText(container) };

@@ -8,14 +8,39 @@
  * included) is painted grey, the name in the accent colour — `TargetParts`
  * keeps them apart. Every field is a LAPTOP fact (the engine host and the name
  * this laptop created or the user typed) — never text the pod supplied.
+ *
+ * A session on the project's daemon (`/remote-control`, RA5) has its own badge,
+ * `⇄ remote`, in the same left slot: grey glyph, accent name, and never cut — the
+ * bar keeps it whole or drops it, because a shortened `⇄ re…` names nothing.
  */
 import { cellWidth, middleCells } from "./cells.ts";
+import { glyphs } from "./glyphs.ts";
 
-export interface TargetBadge {
+/** The badge a WORKLOAD place paints: `<engine>:<name>[/<container>]`, today's shape. */
+export interface WorkloadBadge {
   readonly engine: "kubernetes" | "docker" | "podman";
   readonly name: string;
   /** k8s only: the container in use (always set there when it could be resolved). */
   readonly container?: string;
+}
+
+/**
+ * The project's daemon (docs/feat/remote-access-ra5.md OD5): `⇄ remote`, the
+ * status bar's left slot. The PLACE is the whole fact, so the badge carries no
+ * field for it — one flag, and no `name` to get wrong.
+ */
+export interface RemoteBadge {
+  readonly remote: true;
+}
+
+export type TargetBadge = WorkloadBadge | RemoteBadge;
+
+/** The daemon badge's name; its prefix is the glyph (`⇄ `). */
+const REMOTE_NAME = "remote";
+
+/** Which half of `TargetBadge` this is. */
+function isRemote(target: TargetBadge): target is RemoteBadge {
+  return "remote" in target;
 }
 
 /** The badge in two paints: `prefix` (grey, colon included) and `name` (accent). */
@@ -27,24 +52,40 @@ export interface TargetParts {
 /** The name keeps at least this many cells while the `/container` is kept whole. */
 const MIN_NAME_CELLS = 5;
 
-/** The prefix when the badge fits whole: `kubernetes:` / `docker:` / `podman:`. */
+/** The prefix when the badge fits whole: `⇄ ` / `kubernetes:` / `docker:` / `podman:`. */
 export function badgePrefix(target: TargetBadge): string {
-  return `${target.engine}:`;
+  return isRemote(target) ? `${glyphs().remote} ` : `${target.engine}:`;
 }
 
-/** The prefix when the whole badge would be cut: `k8s:` for Kubernetes; the others are short already. */
+/**
+ * The prefix when the whole badge would be cut: `k8s:` for Kubernetes; the others
+ * are short already (a remote badge is never cut: it is `⇄ remote` whole or gone).
+ */
 export function shortBadgePrefix(target: TargetBadge): string {
-  return target.engine === "kubernetes" ? "k8s:" : badgePrefix(target);
+  return isRemote(target)
+    ? badgePrefix(target)
+    : target.engine === "kubernetes"
+      ? "k8s:"
+      : badgePrefix(target);
 }
 
-/** `<name>` or `<name>/<container>`. */
+/** `<name>` or `<name>/<container>`; `remote` for the daemon's own badge. */
 function wholeName(target: TargetBadge): string {
+  if (isRemote(target)) {
+    return REMOTE_NAME;
+  }
   return target.container ? `${target.name}/${target.container}` : target.name;
 }
 
-/** The smallest badge: the (short) prefix and a `…` (`k8s:…`). Cells it takes. */
+/**
+ * The smallest badge: the (short) prefix and a `…` (`k8s:…`). Cells it takes. The
+ * daemon's badge has no smaller form — `⇄ remote` whole, or the bar drops it — so
+ * its minimum is its whole width (never `⇄ re…`).
+ */
 export function minBadgeCells(target: TargetBadge): number {
-  return cellWidth(`${shortBadgePrefix(target)}…`);
+  return isRemote(target)
+    ? cellWidth(`${badgePrefix(target)}${REMOTE_NAME}`)
+    : cellWidth(`${shortBadgePrefix(target)}…`);
 }
 
 /**
@@ -59,6 +100,11 @@ export function minBadgeCells(target: TargetBadge): number {
  * (`statusLayout`).
  */
 export function targetParts(target: TargetBadge, limit = Number.POSITIVE_INFINITY): TargetParts {
+  if (isRemote(target)) {
+    // Whole or dropped (`statusLayout` compares `minBadgeCells`, which here IS
+    // the whole width): a cut `⇄ re…` would name nothing.
+    return { prefix: badgePrefix(target), name: REMOTE_NAME };
+  }
   const whole = wholeName(target);
   const long = badgePrefix(target);
   if (cellWidth(long) + cellWidth(whole) <= limit) {

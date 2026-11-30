@@ -1026,3 +1026,28 @@ describe("T8 teardown: quitting on the daemon DETACHES", () => {
     expect(row?.attached).toBe(0);
   });
 });
+
+describe("RA5 the daemon place's badge: `⇄ remote`, and no badge back on local", () => {
+  test("the announced view carries `{ remote: true }`; a workload keeps its own badge", async () => {
+    // Mutation: `badgeOf` returning `null` for `place.kind === "daemon"` (RA1's
+    // inert badge) → the TUI's status bar never shows the daemon it is on.
+    const rig = await setup();
+    const { uid } = await landed(rig);
+    const seen: unknown[] = [];
+    const off = rig.facade.onTarget((view) => seen.push(view.badge));
+    const moved = await rig.facade.hop(DAEMON, uid);
+    if (moved.kind !== "moved") throw new Error(`not moved: ${moved.notice}`);
+    expect(rig.facade.target()).toMatchObject({
+      place: { kind: "daemon" },
+      badge: { remote: true },
+    });
+    expect(seen.at(-1)).toEqual({ remote: true });
+    const back = await rig.facade.hop(LOCAL, uid);
+    if (back.kind !== "moved") throw new Error(`not moved: ${back.notice}`);
+    // `local` has no badge at all (D3), not an empty one.
+    expect(rig.facade.target().badge).toBeUndefined();
+    expect(seen.at(-1)).toBeUndefined();
+    off();
+    await rig.facade.dispose();
+  });
+});

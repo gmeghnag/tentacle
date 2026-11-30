@@ -27,6 +27,8 @@ interface Recorded {
   readonly restored: readonly string[];
   readonly quit: readonly boolean[];
   readonly ran: readonly string[];
+  /** Every `› /cmd` echo, in order (docs/feat/remote-access-ra5.md OD3). */
+  readonly echoed: readonly string[];
 }
 
 /**
@@ -50,6 +52,7 @@ function fakeCtx(
   const restored: string[] = [];
   const quit: boolean[] = [];
   const ran: string[] = [];
+  const echoed: string[] = [];
   const state = {
     running: over.running ?? false,
     items: over.items ?? [],
@@ -59,6 +62,7 @@ function fakeCtx(
   const draftRef = live("");
   const ctx = {
     pushNotice: (text: string) => notices.push(text),
+    echoCommand: (raw: string) => void echoed.push(raw),
     restoreInput: (text: string) => restored.push(text),
     historyRef,
     histIndexRef,
@@ -94,7 +98,7 @@ function fakeCtx(
     setScrollOffset: () => {},
     askContext: () => {},
   } as unknown as CommandContext;
-  return { ctx, rec: { notices, prompts, reResolved, restored, quit, ran } };
+  return { ctx, rec: { notices, prompts, reResolved, restored, quit, ran, echoed } };
 }
 
 describe("S2 registry: the ONE list, and the vocabulary derived from it", () => {
@@ -133,6 +137,7 @@ describe("S2 registry: the ONE list, and the vocabulary derived from it", () => 
       "/close",
       "/model",
       "/move",
+      "/remote-control",
       "/retry",
       "/attach",
       "/copy",
@@ -292,5 +297,39 @@ describe("S2 dispatchCommand: the transcript helpers still answer", () => {
     ctx.pushNotice("hi");
     const after = appendNotice(before, "hi");
     expect(after.items.length).toBe(before.items.length + 1);
+  });
+});
+
+describe("RA5 (OD3): the `› /cmd` echo — every command, once, before its outcome", () => {
+  test("a built-in, an unknown word and a refused command each echo their OWN line", () => {
+    // Mutation: echo after the guards only → a refused command leaves no `›`.
+    expect(fakeCtx().rec.echoed).toEqual([]);
+    const help = fakeCtx();
+    dispatchCommand(help.ctx, "/help");
+    expect(help.rec.echoed).toEqual(["/help"]);
+
+    const unknown = fakeCtx();
+    dispatchCommand(unknown.ctx, "/nope --x");
+    expect(unknown.rec.echoed).toEqual(["/nope --x"]);
+    expect(unknown.rec.notices.at(-1)).toContain("Unknown command");
+
+    const refused = fakeCtx({ running: true });
+    dispatchCommand(refused.ctx, "/retry");
+    expect(refused.rec.echoed).toEqual(["/retry"]);
+    expect(refused.rec.notices.at(-1)).toContain("while a turn is running");
+  });
+
+  test("the re-resolve pass is the SAME typed line: it never echoes again", () => {
+    // Mutation: drop the `!again` guard → `/nope` echoes twice.
+    const again = fakeCtx();
+    dispatchCommand(again.ctx, "/nope", true);
+    expect(again.rec.echoed).toEqual([]);
+  });
+
+  test("a skill activation is a prompt, not a command: no echo at all", () => {
+    const skill = fakeCtx({ skills: [{ name: "deep-research", description: "d" }] });
+    dispatchCommand(skill.ctx, "/deep-research args");
+    expect(skill.rec.prompts).toHaveLength(1);
+    expect(skill.rec.echoed).toEqual([]);
   });
 });

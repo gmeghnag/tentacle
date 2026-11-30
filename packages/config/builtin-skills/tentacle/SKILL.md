@@ -56,6 +56,7 @@ that starts with one as `tentacle -- <prompt>`.
 - `/close`: end this session and quit
 - `/model`: show or switch the model (/model <name>, /model default)
 - `/move`: move this session to a container, or back to local
+- `/remote-control`: let your phones follow and drive this session (off · cancel)
 - `/retry`: re-send the last prompt
 - `/attach`: attach an image (or drag its file into the terminal)
 - `/copy`: copy the last assistant reply to the clipboard

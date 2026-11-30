@@ -95,6 +95,26 @@ export function entryProject(
     : { kind: "unreadable" };
 }
 
+/**
+ * How many paired phones follow ONE project (OD7, docs/feat/remote-access-ra5.md):
+ * the count `/remote-control`'s outcome line prints. An entry counts when it is
+ * bound to `key` or is a legacy `unbound` one (it binds to the first project it
+ * connects to — the adopted case included, which `entryProject` resolves to its
+ * project); an `unreadable` adoption counts for nobody. Pure: the line's cases
+ * (`1`, `0`) are one table, and the registry's own unreadability is the caller's
+ * `null` (it never claims a phone either way).
+ */
+export function phonesForProject(
+  devices: readonly PairedDevice[],
+  adoptions: ReadonlyMap<string, Adoption>,
+  key: string,
+): number {
+  return devices.filter((device) => {
+    const where = entryProject(device, adoptions);
+    return where.kind === "unbound" || (where.kind === "project" && where.key === key);
+  }).length;
+}
+
 /** One group `tentacle devices` prints: a header line, then its devices' table. */
 export interface DeviceGroup {
   readonly title: string;

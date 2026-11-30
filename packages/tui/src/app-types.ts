@@ -632,6 +632,13 @@ export interface HopFeed {
    */
   cancel?(): void;
   /**
+   * RA5 (OD7): how many paired phones follow THIS project, a LAPTOP read
+   * (`/remote-control`'s outcome says "live on your phone" only when it knows).
+   * `null` = the registry is unreadable, so the line claims neither. Absent (a
+   * host with no device store, a test) is read the same as `null`.
+   */
+  pairedPhones?(): number | null;
+  /**
    * One event of a turn, forwarded as it streams (docs/feat/session-hop.md D9,
    * slice H5). The host folds it (`cli/src/hop-turn.ts`, pure) to see a
    * `move_session` call finish; the App decides NOTHING here and keeps no state —

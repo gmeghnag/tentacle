@@ -46,6 +46,14 @@ export {
   workloadText,
 } from "./hop-command.ts";
 export { hopStatusRow } from "./hop-status.ts";
+export {
+  NO_PHONE_YET,
+  type HopCommandKind,
+  type RemoteLine,
+  remoteLine,
+  remoteSide,
+  remoteStepText,
+} from "./remote-control-view.ts";
 /** The one place the hop line joins a prompt (review M7): exported so a test pins it. */
 export { hopWithLine } from "./useTurnDriver.ts";
 export { App, type AutoAcceptFeed } from "./App.tsx";
@@ -77,7 +85,7 @@ export { helperPathCandidates } from "./voice-spawn.ts";
 export type { ThemeSetting } from "./theme.ts";
 /** A chart's plot glyphs (`tui.chartGlyphs`, docs/feat/model-charts.md D5). */
 export type { ChartGlyphs } from "./chart-lines.ts";
-export type { TargetBadge } from "./target-view.ts";
+export type { TargetBadge, WorkloadBadge } from "./target-view.ts";
 export type { ContextOpen } from "./status-view.ts";
 export type { SessionChoice, SessionPick } from "./session-picker.ts";
 export { pickSession, type PickSessionOptions } from "./session-picker-run.tsx";

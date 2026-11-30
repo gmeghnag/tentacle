@@ -83,7 +83,8 @@
     },
     "harness": {
       "info": "◇",
-      "warn": "▲"
+      "warn": "▲",
+      "ring": "○"
     },
     "notice": {
       "info": "◇",

@@ -64,6 +64,7 @@ import { openFailedNotice, stayingNotice, switchRefusedNotice } from "./sessions
 import type { SkillsSync } from "./skills-sync.ts";
 import {
   type DisplayState,
+  appendCommandEcho,
   appendHistory,
   appendNotice,
   forgetContextFill,
@@ -382,7 +383,14 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
           // the rows are warmed, so the screenshot-in-progress frame already has
           // them (S6a review finding 2). The commit's own tail joins again,
           // which is a no-op once the map is filled.
-          void commitHistory((s) => apply(s, activity.messages)).then(() => {
+          void commitHistory((s) => {
+            const next = apply(s, activity.messages);
+            // RA5 (OD4): this TUI's own `/clear` echo was wiped by the replace (it
+            // was pushed BEFORE the clear ran), so it is appended to the cleared
+            // history — once, and below the rows it belongs to. Another device's
+            // clear says nothing: no echo was ever typed here.
+            return ownClear && action === "replace" ? appendCommandEcho(next, "/clear") : next;
+          }).then(() => {
             setScrollOffset(0);
             if (cleared) {
               // After the replace: it would wipe a notice pushed before it. This

@@ -129,6 +129,7 @@ import {
   type DisplayState,
   type SessionEvent,
   appendBackgroundExit,
+  appendCommandEcho,
   appendNotice,
   backgroundExitNotice,
   initialState,
@@ -615,7 +616,7 @@ export function App({
   // `pushNotice` is declared BELOW this hook (it needs `flushNow`, and this
   // block's refs are needed by an effect declared above it): it travels as a ref,
   // the same late binding `routeAttachRef`/`runRef`/`warmErrorRef` already use.
-  const pushNoticeRef = useRef<(text: string, level?: "warn") => void>(() => {});
+  const pushNoticeRef = useRef<(text: string, level?: "warn" | "ring") => void>(() => {});
   const dockLayer = useDock({
     sessionRef,
     field,
@@ -1230,7 +1231,7 @@ export function App({
   }, [total, viewport, scrollOffset]);
 
   const pushNotice = useCallback(
-    (text: string, level?: "warn") => {
+    (text: string, level?: "warn" | "ring") => {
       stateRef.current = pushNoticeItem(stateRef.current, text, level);
       setScrollOffset(0);
       flushNow();
@@ -1238,6 +1239,20 @@ export function App({
     [flushNow],
   );
   pushNoticeRef.current = pushNotice;
+
+  /**
+   * The `› /cmd` echo (docs/feat/remote-access-ra5.md OD2/OD3): a prompt-like row
+   * at the transcript's end, for every command, BEFORE its outcome. Display only
+   * (a `command` item), so it is never persisted, retried or saved.
+   */
+  const echoCommand = useCallback(
+    (raw: string) => {
+      stateRef.current = appendCommandEcho(stateRef.current, raw);
+      setScrollOffset(0);
+      flushNow();
+    },
+    [flushNow],
+  );
 
   /**
    * The compaction's grey rule at the transcript's end (docs/feat/harness-notices.md
@@ -1986,6 +2001,7 @@ export function App({
       dispatchCommand(
         {
           pushNotice,
+          echoCommand,
           restoreInput,
           historyRef,
           histIndexRef,
@@ -2046,6 +2062,7 @@ export function App({
       clipboard,
       contextTokens,
       cwd,
+      echoCommand,
       exit,
       flushNow,
       mcpStatus,
