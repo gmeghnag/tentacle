@@ -9,7 +9,9 @@ import {
   type ExecutionEnvironment,
   type ModelProvider,
   PermissionBroker,
+  type PermissionRequest,
   type PermissionRequester,
+  type PermissionResponse,
   type StreamEvent,
 } from "@tentacle/core";
 import {
@@ -19,6 +21,7 @@ import {
   SessionPersister,
   parseStateFile,
 } from "@tentacle/daemon";
+import { DomainErrorCode } from "@tentacle/protocol";
 import { ToolRegistry, shellTool } from "@tentacle/tools";
 import { type DuplexChannel, createChannelPair } from "@tentacle/transport";
 import type { HopSpec, SessionController } from "@tentacle/tui";
@@ -100,8 +103,10 @@ function config(): TentacleConfig {
 
 /**
  * A `serve` daemon: one `SessionHost`, a NEW channel pair per dial (a redial is
- * a second connection to the same host). `persist: false` is the bare worker
- * stand-in — it keeps nothing, so the laptop's saver is the only writer.
+ * a second connection to the same host). Without a persister it is the bare
+ * worker stand-in — it keeps nothing, so the laptop's saver is the only writer.
+ * Its OWN broker is where a tool ask starts, and it forwards to the attached
+ * client (T7: the client's broker is the TUI's).
  */
 function serve(model: ModelProvider, persist: boolean, tools?: ToolRegistry, maxSessions?: number) {
   const persister = persist
@@ -116,10 +121,19 @@ function serve(model: ModelProvider, persist: boolean, tools?: ToolRegistry, max
     defaultCwd: dir,
     ...(persister === undefined ? {} : { persister }),
     ...(maxSessions === undefined ? {} : { maxSessions }),
-    createAgent: () => ({
-      agent: new Agent({ model, tools: tools ?? new ToolRegistry(), env, systemPrompt: "sys" }),
-      permissions: new PermissionBroker(),
-    }),
+    createAgent: () => {
+      const permissions = new PermissionBroker();
+      return {
+        agent: new Agent({
+          model,
+          tools: tools ?? new ToolRegistry(),
+          env,
+          systemPrompt: "sys",
+          requestPermission: (req, opts) => permissions.request(req, opts),
+        }),
+        permissions,
+      };
+    },
   } as ConstructorParameters<typeof SessionHost>[0]);
   const connections: Connection[] = [];
   const dial = async (): Promise<DuplexChannel> => {
@@ -147,6 +161,12 @@ const filesIn = async (): Promise<string[]> =>
     .map(String)
     .filter((f) => f.endsWith(".jsonl"))
     .map((f) => f.split("/").at(-1) ?? f);
+
+/** Every file a save SET ASIDE (a `.aside`, a log file too): a hop never makes one. */
+const asideFiles = async (): Promise<string[]> =>
+  (await readdir(sessionsDir(), { recursive: true }).catch(() => []))
+    .map(String)
+    .filter((f) => f.endsWith(".aside"));
 
 /** The TUI's controller type has no `flushed`; a persisting one does. */
 const flushed = async (ctl: SessionController): Promise<void> => {
@@ -229,6 +249,43 @@ function firstAdoptFails(built: HopBuilt): HopBuilt {
   };
 }
 
+/** A refusal BY CODE: the daemon ANSWERED, so it never claimed the file. */
+const refusedByCode = (): Error =>
+  Object.assign(new Error("too many sessions on this daemon (max 1)"), {
+    code: DomainErrorCode.TooManySessions,
+  });
+
+/** The daemon target with EVERY `adopt` refused by code (a capacity refusal, never a claim). */
+function adoptRefused(built: HopBuilt): HopBuilt {
+  return {
+    ...built,
+    runtime: {
+      ...built.runtime,
+      adopt: async () => {
+        throw refusedByCode();
+      },
+    },
+  };
+}
+
+/** A tool-using model: ONE `shell` call (the ask), then a reply. */
+class Tooling implements ModelProvider {
+  readonly id = "tooling";
+  private turn = 0;
+  async *stream(): AsyncIterable<StreamEvent> {
+    if (this.turn++ === 0) {
+      yield {
+        type: "tool_call",
+        toolCall: { id: "c1", name: "shell", arguments: '{"command":"ls"}' },
+      };
+      yield { type: "done" };
+      return;
+    }
+    yield { type: "text", delta: "listed" };
+    yield { type: "done" };
+  }
+}
+
 const DAEMON: HopSpec = { target: "daemon", keep: true };
 const LOCAL: HopSpec = { target: "local", keep: true };
 
@@ -259,6 +316,9 @@ async function setup(
     /** The target daemon's tools (T7's ask), and the broker's requester. */
     readonly targetTools?: ToolRegistry;
     readonly ask?: PermissionRequester;
+    /** The target daemon's model (T7 drives a tool call through it). */
+    readonly targetModel?: ModelProvider;
+    /** The rig's own scripted target model (`seen` records what the daemon sent it). */
     /** The target daemon's `maxSessions` (T4(c): its cap refuses the adopt). */
     readonly targetMax?: number;
   } = {},
@@ -271,9 +331,12 @@ async function setup(
     permissions.setRequester(opts.ask);
   }
   const oldDaemon = serve(new Reply("reply-A"), false);
-  const targetModel = new Reply("reply-B");
+  const targetModel = opts.targetModel ?? new Reply("reply-B");
+  // The scripted one, when no `targetModel` replaced it: T3 reads what it saw.
+  const scripted = targetModel instanceof Reply ? targetModel : null;
   const target = serve(targetModel, true, opts.targetTools, opts.targetMax);
-  const localDaemon = serve(new Reply("reply-C"), false);
+  const localModel = new Reply("reply-C");
+  const localDaemon = serve(localModel, false);
 
   const runtimeOn = async (
     dial: () => Promise<DuplexChannel>,
@@ -363,6 +426,8 @@ async function setup(
     facade,
     target,
     targetModel,
+    targetSeen: () => scripted?.seen ?? [],
+    localModel,
     permissions,
     initial: initialReal,
     /** The worker link down: a request on it is never answered. */
@@ -409,7 +474,7 @@ describe("T3 local → daemon: the SAME file changes owner", () => {
     // sees the pre-hop history (no `messages` crossed the wire: the daemon read them).
     await drain(outcome.controller.send("what is the keyword?"));
     await flushed(outcome.controller);
-    const last = rig.targetModel.seen.at(-1) ?? [];
+    const last = rig.targetSeen().at(-1) ?? [];
     expect(last.slice(0, 3)).toEqual(["system:sys", "user:KEYWORD=ANANAS-42", "assistant:reply-A"]);
     expect(last.at(-1)).toBe("user:what is the keyword?");
     expect(await filesIn()).toEqual([`${uid}.jsonl`]);
@@ -544,6 +609,112 @@ describe("T4(c) local → daemon: an adopt the daemon refuses is taken back", ()
   });
 });
 
+describe("T4(e) local → daemon: a take-back whose ANSWER was lost is read off the file", () => {
+  test("the marker is the laptop's again → it stays HERE, and the worker saves on", async () => {
+    // Review round 2, MEDIUM: `tookBack` reports a CAS refusal and an I/O fault
+    // the same way. Mutation: drop the `ownerOf` consult (a failed take-back is
+    // "the daemon has it") → the retried adopt runs over a LAPTOP marker, is
+    // refused, the worker is sealed and the row says the daemon holds it.
+    let attempts = 0;
+    const rig = await setup({
+      owner: (store) => ({
+        takeBack: async (uid: string, head: Parameters<HopOwner["takeBack"]>[1]) => {
+          attempts += 1;
+          await store.takeBack(uid, head); // it LANDS, under the lock …
+          throw new Error("the answer was lost"); // … and its answer with it
+        },
+      }),
+      wrapDaemon: firstAdoptFails,
+    });
+    const { tui, uid } = await landed(rig);
+    const outcome = await rig.facade.hop(DAEMON, uid);
+    const notice = outcome.kind === "failed" ? outcome.notice : "";
+    expect(notice).toBe(
+      "not moved: the daemon did not take the session (no answer) — it stays here",
+    );
+    expect(attempts).toBe(1);
+    expect(await rig.store.ownerOf(uid)).toBe("laptop");
+    expect(rig.facade.target().place).toEqual({ kind: "local" });
+    // The worker was NEVER sealed: its next turn lands in the SAME file.
+    await drain(tui.send("still the worker's"));
+    await flushed(tui);
+    await rig.saver.drain();
+    await rig.store.drain();
+    const stored = await rig.store.load(uid);
+    const texts =
+      stored.status === "ok" ? stored.record.messages.map((m) => String(m.content)) : [];
+    expect(texts).toContain("still the worker's");
+    expect(rig.notices).toEqual([]);
+    await rig.facade.dispose();
+  });
+});
+
+describe("T4(f) local → daemon: an I/O-failed take-back + a REFUSED retry is taken back", () => {
+  test("the daemon answered by code (it never claimed) → the second take-back wins", async () => {
+    // Review round 2, MEDIUM's exact case: the take-back's I/O fault plus a
+    // retry the daemon REFUSES by code means nobody holds the file, so the CAS
+    // still holds. Mutation: map every non-take-back to "the daemon has it"
+    // (drop `answeredWithCode` + the second take-back) → the worker is sealed in
+    // front of a file nobody holds and the notice claims the daemon has it.
+    let attempts = 0;
+    const rig = await setup({
+      owner: (store) => ({
+        takeBack: async (uid: string, head: Parameters<HopOwner["takeBack"]>[1]) => {
+          attempts += 1;
+          if (attempts === 1) {
+            throw new Error("EIO"); // the lock could not be taken: nothing landed
+          }
+          await store.takeBack(uid, head);
+        },
+      }),
+      wrapDaemon: adoptRefused,
+    });
+    const { tui, uid } = await landed(rig);
+    const outcome = await rig.facade.hop(DAEMON, uid);
+    const notice = outcome.kind === "failed" ? outcome.notice : "";
+    expect(notice).toBe(
+      "not moved: the daemon did not take the session (too many sessions on this daemon (max 1)) — it stays here",
+    );
+    expect(attempts).toBe(2);
+    expect(await rig.store.ownerOf(uid)).toBe("laptop");
+    await drain(tui.send("the worker still has it"));
+    await flushed(tui);
+    await rig.saver.drain();
+    await rig.store.drain();
+    const stored = await rig.store.load(uid);
+    const texts =
+      stored.status === "ok" ? stored.record.messages.map((m) => String(m.content)) : [];
+    expect(texts).toContain("the worker still has it");
+    expect(rig.notices).toEqual([]);
+    await rig.facade.dispose();
+  });
+});
+
+describe("T4(g) local → daemon: nobody can say who owns it", () => {
+  test("an unreadable marker + a refused retry says SO, never `the daemon holds it`", async () => {
+    // Review round 2, MEDIUM: the old text asserted the daemon had the session
+    // in a state where neither copy says so — a dead end worded as a fact.
+    // Mutation: word every sealed outcome as "the daemon holds this session" →
+    // this row goes red.
+    const rig = await setup({
+      owner: () => ({
+        takeBack: async () => {
+          throw new Error("EIO");
+        },
+        ownerOf: async () => "unknown" as const,
+      }),
+      wrapDaemon: adoptRefused,
+    });
+    const { uid } = await landed(rig);
+    const outcome = await rig.facade.hop(DAEMON, uid);
+    const notice = outcome.kind === "failed" ? outcome.notice : "";
+    expect(notice).toBe(
+      "not moved: the hand-over was never confirmed and neither copy says who owns this session — reopen it with tentacle connect (too many sessions on this daemon (max 1))",
+    );
+    await rig.facade.dispose();
+  });
+});
+
 describe("T4(d) local → daemon: a claimed adopt whose answer is LOST still moves it", () => {
   test("the answer is dropped, the client re-opens by adopt, one owner, one file", async () => {
     // Mutation: treat the lost answer as a refusal and roll back without a
@@ -639,6 +810,174 @@ describe("T6 daemon → local: the release decides", () => {
     expect(await readFile(join(sessionsDir(), `${uid}.jsonl`), "utf8")).toBe(before);
     expect(rig.facade.target().place).toEqual({ kind: "daemon" });
     await other.dispose();
+    await rig.facade.dispose();
+  });
+
+  test("the release LANDS and its answer is lost → `ownerOf` says laptop, the hop goes on", async () => {
+    // D6's first lost-answer row. Mutation: treat any release rejection as "the
+    // session stays there" (no `ownerOf` read) → the hop never moves the file
+    // back and this row goes red.
+    const rig = await setup({
+      wrapDaemon: (built) => ({
+        ...built,
+        runtime: {
+          ...built.runtime,
+          releaseOwn: async (id: string) => {
+            await built.runtime.releaseOwn(id); // it LANDS, under the daemon's lock …
+            throw new ChannelError("gone", "the answer was lost"); // … and its answer with it
+          },
+        },
+      }),
+    });
+    const { uid } = await landed(rig);
+    const moved = await rig.facade.hop(DAEMON, uid);
+    if (moved.kind !== "moved") throw new Error(`not moved: ${moved.notice}`);
+    const back = await rig.facade.hop(LOCAL, uid);
+    if (back.kind !== "moved") throw new Error(`not moved: ${back.notice}`);
+    expect(await rig.store.ownerOf(uid)).toBe("laptop");
+    await drain(back.controller.send("back on the laptop"));
+    await flushed(back.controller);
+    await rig.saver.drain();
+    await rig.store.drain();
+    const loaded = await rig.store.load(uid);
+    const texts =
+      loaded.status === "ok" ? loaded.record.messages.map((m) => String(m.content)) : [];
+    expect(texts.join(" | ")).toContain("back on the laptop");
+    expect(await filesIn()).toEqual([`${uid}.jsonl`]);
+    await rig.facade.dispose();
+  });
+
+  test("the link is down and it never landed → `ownerOf` says daemon → it stays there, retry", async () => {
+    // D6's other row: a lost answer on a release that did NOT land. Mutation:
+    // treat any release rejection as landed → a worker opens a daemon unit (two
+    // owners on one file) and this row goes red.
+    const rig = await setup({
+      wrapDaemon: (built) => ({
+        ...built,
+        runtime: {
+          ...built.runtime,
+          releaseOwn: async () => {
+            throw new ChannelError("gone", "the daemon stopped answering");
+          },
+        },
+      }),
+    });
+    const { uid } = await landed(rig);
+    const moved = await rig.facade.hop(DAEMON, uid);
+    if (moved.kind !== "moved") throw new Error(`not moved: ${moved.notice}`);
+    const before = await readFile(join(sessionsDir(), `${uid}.jsonl`), "utf8");
+    const outcome = await rig.facade.hop(LOCAL, uid);
+    expect(outcome.kind === "failed" ? outcome.notice : "").toBe(
+      "not moved: the daemon did not answer — the session stays there; retry",
+    );
+    expect(await rig.store.ownerOf(uid)).toBe("daemon");
+    expect(rig.facade.target().place).toEqual({ kind: "daemon" });
+    expect(await readFile(join(sessionsDir(), `${uid}.jsonl`), "utf8")).toBe(before);
+    await rig.facade.dispose();
+  });
+
+  test("the link is down and neither copy can say who owns it → said so", async () => {
+    // A sidecar nobody can read: never a guess in either direction.
+    // Mutation: `who === "laptop"` for an `unknown` read → a worker opens a file
+    // that may be the daemon's.
+    const rig = await setup({
+      owner: () => ({ ownerOf: async () => "unknown" as const }),
+      wrapDaemon: (built) => ({
+        ...built,
+        runtime: {
+          ...built.runtime,
+          releaseOwn: async () => {
+            throw new ChannelError("gone", "the daemon stopped answering");
+          },
+        },
+      }),
+    });
+    const { uid } = await landed(rig);
+    const moved = await rig.facade.hop(DAEMON, uid);
+    if (moved.kind !== "moved") throw new Error(`not moved: ${moved.notice}`);
+    const outcome = await rig.facade.hop(LOCAL, uid);
+    expect(outcome.kind === "failed" ? outcome.notice : "").toBe(
+      "not moved: the daemon did not answer, and neither copy can say who owns it",
+    );
+    expect(rig.facade.target().place).toEqual({ kind: "daemon" });
+    await rig.facade.dispose();
+  });
+});
+
+describe("T5 daemon → local: the file comes back WITH the daemon's turn", () => {
+  test("the release lands, the worker opens the SAME file, its next turn appends, no aside", async () => {
+    // The happy path of D6/D7. Mutation: a release treated as a refusal (or a
+    // seed instead of the released file) → the worker opens an EMPTY session or
+    // a second file, and the `on the daemon` row goes red.
+    const rig = await setup();
+    const { uid } = await landed(rig);
+    const moved = await rig.facade.hop(DAEMON, uid);
+    if (moved.kind !== "moved") throw new Error(`not moved: ${moved.notice}`);
+    await drain(moved.controller.send("on the daemon"));
+    await flushed(moved.controller);
+    // The daemon's OWN persister wrote that turn into the same file.
+    await untilAsync(async () =>
+      (await readFile(join(sessionsDir(), `${uid}.jsonl`), "utf8").catch(() => "")).includes(
+        "on the daemon",
+      ),
+    );
+
+    const back = await rig.facade.hop(LOCAL, uid);
+    if (back.kind !== "moved") throw new Error(`not moved: ${back.notice}`);
+    // The daemon wrote `host: "laptop"` as its LAST write: the file is ours.
+    expect(await rig.store.ownerOf(uid)).toBe("laptop");
+    // The worker's history is the original + the daemon's turn (nothing seeded
+    // over it, nothing lost).
+    const loaded = await rig.store.load(uid);
+    const texts =
+      loaded.status === "ok" ? loaded.record.messages.map((m) => String(m.content)) : [];
+    expect(texts.join(" | ")).toContain("KEYWORD=ANANAS-42");
+    expect(texts.join(" | ")).toContain("on the daemon");
+
+    // A worker turn lands in the SAME file — one uid, no `.aside`.
+    await drain(back.controller.send("back on the laptop"));
+    await flushed(back.controller);
+    // The worker's MODEL saw the daemon's turn and the pre-hop chat: the seed
+    // is the released record, not an empty session over the same uid.
+    // Mutation: `openSeeded(null)` (a seed-less open) → this row goes red.
+    const seen = (rig.localModel.seen.at(-1) ?? []).join(" | ");
+    expect(seen).toContain("KEYWORD=ANANAS-42");
+    expect(seen).toContain("on the daemon");
+    await rig.saver.drain();
+    await rig.store.drain();
+    const after = await rig.store.load(uid);
+    const later = after.status === "ok" ? after.record.messages.map((m) => String(m.content)) : [];
+    expect(later.join(" | ")).toContain("back on the laptop");
+    expect(await filesIn()).toEqual([`${uid}.jsonl`]);
+    expect(await asideFiles()).toEqual([]);
+    // The daemon kept it and archived nothing.
+    const row = rig.target.host.list({}).sessions.find((s) => s.sessionId === uid);
+    expect(row?.archived ?? false).toBe(false);
+    expect(rig.notices).toEqual([]);
+    await rig.facade.dispose();
+  });
+});
+
+describe("T7 single broker: the daemon's ask after the hop reaches the SAME broker", () => {
+  test("a `shell` call on the daemon is asked at the TUI's broker, never a daemon-side default", async () => {
+    // AGENTS §7: TWO instances decouple SILENTLY — the fresh one's `allowAll`
+    // answers, so the prompt is never reached. Mutation: `daemonTarget` builds
+    // its own `PermissionBroker` → `asked` stays empty and the row goes red.
+    const asked: string[] = [];
+    const rig = await setup({
+      targetTools: new ToolRegistry().register(shellTool),
+      targetModel: new Tooling(),
+      ask: async (req: PermissionRequest) => {
+        asked.push(req.tool);
+        return { allowed: false, scope: "once" } as PermissionResponse;
+      },
+    });
+    const { uid } = await landed(rig);
+    const moved = await rig.facade.hop(DAEMON, uid);
+    if (moved.kind !== "moved") throw new Error(`not moved: ${moved.notice}`);
+    await drain(moved.controller.send("list the files"));
+    await flushed(moved.controller);
+    expect(asked).toEqual(["shell"]);
     await rig.facade.dispose();
   });
 });

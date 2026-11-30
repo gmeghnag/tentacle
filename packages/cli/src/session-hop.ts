@@ -505,7 +505,11 @@ async function toDaemon(
 /**
  * D5: the adopt did not (provably) happen. Exactly one of `takeBack` and the
  * daemon's `claim` can win — both are CASes under the session's lock — so the
- * take-back is what decides, and a refused one means the daemon HAS the file.
+ * take-back is what decides. A take-back that did not win is TWO cases, and
+ * only the sidecar tells them apart (review round 2, MEDIUM): a CAS refusal
+ * (the daemon claimed the file) and an I/O fault (`tookBack` reports both as
+ * `false`). Reading the marker decides; a guessed "the daemon has it" could
+ * seal a worker in front of a session nobody holds.
  */
 async function adoptFailed(
   old: LocalRuntime,
@@ -518,24 +522,42 @@ async function adoptFailed(
   deps: HopDeps,
 ): Promise<HopOutcome> {
   const reason = errorText(error, "no answer");
-  // Not a doubt we resolve here: a refusal is a UNIT (the daemon claimed it), and
-  // an I/O failure is answered by the retried adopt below — which is the same
-  // disambiguation, and harmless on either marker (a live id attaches).
-  if (await tookBack(owner, uid, head)) {
+  const staysHere = async (): Promise<HopOutcome> => {
     await target.rollback();
     return notMoved(`the daemon did not take the session (${reason}) — it stays here`);
+  };
+  if (await tookBack(owner, uid, head)) {
+    return staysHere();
+  }
+  // The take-back did not win. `ownerOf` is the re-read U0c's client doc asks
+  // for: `laptop` means the file is OURS (the take-back landed and its answer
+  // was lost, or the flip never took), so the worker's saves still land and a
+  // retried adopt would hand a live session away.
+  const who = await ownerOfQuietly(owner, uid);
+  if (who === "laptop") {
+    return staysHere();
   }
   deps.status?.(`moving to ${targetText(spec)} — the daemon has it`);
   try {
     const controller = await target.runtime.adopt(uid);
     return await commitHop(old, target, controller, "dispose", deps);
   } catch (retry) {
-    // The file is the daemon's and complete; the worker's further saves are
-    // refused by the store with its one notice. Never a second hand-over.
+    // The retried adopt was REFUSED by code, so the daemon answered and never
+    // claimed: the earlier take-back failed on I/O alone, and its CAS still
+    // holds — take it back now that we know nobody holds the file.
+    if (answeredWithCode(retry) && (await tookBack(owner, uid, head))) {
+      return staysHere();
+    }
+    // The file is the daemon's (or nobody can say) and complete; the worker's
+    // further saves are refused by the store with its one notice. Never a
+    // second hand-over.
     old.sealSessions();
     await target.rollback();
+    const why = errorText(retry, "no answer");
     return notMoved(
-      `the daemon holds this session but it could not be opened here — reopen it with tentacle connect (${errorText(retry, "no answer")})`,
+      who === "daemon"
+        ? `the daemon holds this session but it could not be opened here — reopen it with tentacle connect (${why})`
+        : `the hand-over was never confirmed and neither copy says who owns this session — reopen it with tentacle connect (${why})`,
     );
   }
 }
@@ -682,6 +704,23 @@ async function tookBack(owner: HopOwner, uid: string, head: LogCursor): Promise<
   } catch {
     return false;
   }
+}
+
+/** The sidecar's answer, or `unknown` when it cannot be read (never a guess). */
+async function ownerOfQuietly(
+  owner: HopOwner,
+  uid: string,
+): Promise<"laptop" | "daemon" | "unknown"> {
+  try {
+    return await owner.ownerOf(uid);
+  } catch {
+    return "unknown";
+  }
+}
+
+/** The daemon ANSWERED — a coded refusal changed nothing, a link error changed nothing either (`code` absent). */
+function answeredWithCode(error: unknown): boolean {
+  return typeof (error as { code?: unknown } | null)?.code === "number";
 }
 
 /** The target as the status row and the refusals say it (D3's badge wording, in words). */

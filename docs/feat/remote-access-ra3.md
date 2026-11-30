@@ -377,6 +377,77 @@ seam's `() => Promise<…>` holds); the daemon-target failure notice goes throug
 (`hop-plan`, `session-hop`, `remote-control-hop`, `session-hop-targets`,
 `owner-of`: 117 pass, 0 fail).
 
+### Fix round 2
+
+*— deepseek-v4.1-flash (executor), 2026-11-30*
+
+**Finding 2 (MEDIUM) FIXED — `adoptFailed` now reads the sidecar instead of
+assuming the daemon won** (`packages/cli/src/session-hop.ts:511-600`): after a
+lost adopt, `ownerOf(uid)` is consulted (design 5 "adopt failed" 3, as
+planned). `laptop` ⇒ the take-back landed (its answer lost) or the flip never
+became the daemon's ⇒ roll back and say `it stays here` — the worker is live and
+its saves land. When the retried adopt is refused **by code** (the daemon
+ANSWERED, so it never claimed) the take-back is tried once more: that is the
+reviewer's exact sub-case (an I/O-failed take-back + a definite refusal used to
+leave an UNCLAIMED `host:"daemon"` marker while the notice claimed the daemon
+had it). Only a coded refusal recurring, or a link with no owner, ends sealed —
+and the `unknown` wording no longer asserts who holds the file.
+
+**Finding 1 (HIGH) FIXED — the unproven half is now covered:**
+- **T2** new file `packages/cli/test/local-runtime-persist.test.ts` (3 rows, a
+  spy `SaveTarget`, a `serve` daemon that owns the file, the laptop runtime on
+  `persist: false`): a turn, a `/clear` fork, and a `session/delete` seen at
+  open. Reads (`readBlob`/`blobIndex`) still pass through to the real store, so
+  the "same per-project dir" reads are proven to stay open.
+- **T5** daemon → local happy (in `remote-control-hop.test.ts`): the release
+  lands, the worker opens the SAME file, its history is original + the daemon's
+  turn (asserted on what the local model was SENT, not only on the file), its
+  next turn appends to it, ONE `<uid>.jsonl`, no `.aside`, and the daemon
+  archived nothing.
+- **T6 lost-release rows** (2 new): the release lands and its answer is lost ⇒
+  `ownerOf` laptop ⇒ the hop goes on and a worker turn lands; the link is down
+  and it never landed ⇒ `ownerOf` daemon ⇒ `failed`, the sidecar still a unit,
+  the file byte-identical; a third row with `ownerOf` unknown ⇒ the "neither
+  copy can say" text.
+- **T7 single broker**: the rig's `serve()` now wires the daemon-side agent's
+  `requestPermission` to its own broker (production-faithful), and a `shell`
+  call on the adopted session must reach **the facade's** `PermissionBroker`
+  (a `SpyBroker`-style requester).
+
+**Mutations (each applied, run, reverted; `git diff` clean after):**
+- `adoptFailed`: drop the `ownerOf` consult → T4(e) RED
+  (`it stays here` became `the hand-over was never confirmed…`);
+- `adoptFailed`: drop the coded-refusal re-take-back → T4(f) RED (the notice
+  claims `the daemon holds this session` where it must say `it stays here`);
+- `adoptFailed`: word every sealed outcome as "the daemon holds it" → T4(g) RED;
+- `daemonTarget`: `permissions: new PermissionBroker()` → T7 RED (`asked` is
+  empty: the default allowAll answers silently), 19 pass / 1 fail;
+- `fromDaemon`: any link error read as landed → T6 lost-release rows RED;
+- `fromDaemon`: `openSeeded(null, …)` instead of the record → T5 RED (the
+  worker cannot open a laptop-owned file);
+- `local-runtime.ts`: `let saving = true` → **all 3** T2 rows RED;
+- `local-runtime.ts`: `keepFork`'s gate dropped → the `/clear` row RED;
+- `local-runtime.ts`: `onSessionDeleted`'s gate dropped → the delete row RED.
+
+**Honest gap left (one, and it is structural):** the fourth T2 gate,
+`saveAside`. Dropping THAT gate keeps every row green — **proven**, and the
+reason is a fact about the path, not a missing test: `back.aside` requires a
+read that FORKS the copy this client held (`session-log-reader.ts:216-231`), and
+a `serve` daemon reseeds from ITS OWN projection, so its client's read comes
+back `reseed`/`rebased`, never `fork` (a second client's `/clear` was tried: it
+is `rebased`). The gate stays defence-in-depth, and the note is in the test
+file where the row would be. The flag itself is what the three rows pin.
+
+**Gate:** not run here (the orchestrator's script runs `bun run check`).
+Locally: `bunx biome check` clean on all three files (`session-hop.ts`,
+`remote-control-hop.test.ts`, `local-runtime-persist.test.ts`); `tsc --noEmit`
+on the cli project filtered to those files: no errors (the unfiltered project
+output is pre-existing noise — no root `types`); covering files green —
+`remote-control-hop` 20, `local-runtime-persist` 3, `session-hop` 48,
+`local-runtime` 66, `session-hop-targets` + `hop-plan` + `relay-state` 123:
+all 0 fail.
+
+
 ## Review
 
 *— claude-opus-5-5, 2026-11-30* (fresh context; same model as the planner, different from the executor)
