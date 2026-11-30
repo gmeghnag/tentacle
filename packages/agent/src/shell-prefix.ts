@@ -162,7 +162,8 @@ export function commandCoveredByPrefixes(command: string, prefixes: readonly str
 
 /** Whether a simple command's program evaluates its own arguments as shell syntax. */
 function evaluatesArguments(simpleCommand: string): boolean {
-  const tokens = programTokens(simpleCommand.replace(QUOTES_RE, ""));
+  const bare = simpleCommand.replace(QUOTES_RE, "");
+  const tokens = programTokens(bare);
   const program = tokens[0];
   if (program === undefined) {
     return false;
@@ -177,6 +178,12 @@ function evaluatesArguments(simpleCommand: string): boolean {
     return true;
   }
   return (
-    SUBSCRIPT_ARG_PROGRAMS.has(program) && tokens.slice(1).some((token) => token.includes("["))
+    SUBSCRIPT_ARG_PROGRAMS.has(program) &&
+    // The raw tokens, not the program arguments: `programTokens` drops every
+    // `NAME=…` token, so a subscript can ride in one (`X=[ read a …` puts the
+    // `[` into `$X`, which the following `read` then uses as a NAME).
+    bare
+      .split(/\s+/)
+      .some((token) => token.includes("["))
   );
 }

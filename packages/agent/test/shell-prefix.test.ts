@@ -144,17 +144,35 @@ describe("commandCoveredByPrefixes refuses what bash evaluates (D5)", () => {
     // A `[…]` subscript is evaluated arithmetically, so the name runs a command —
     // and it can be assembled from plain expansions, with no `$(` in the text:
     // `read a b <<< '$ (touch PWNED)'; read "z[$a$b]" <<< hi` runs it on bash.
+    // Per program the subscript is `$`-free (`z[$a$b]`), so only the subscript
+    // rule can refuse it — the `bare` scan sees no `$(`.
+    const NAME = '"z[$a$b]"';
     const cases: [string, string][] = [
       [`read a b <<< '$ (touch PWNED)'; read "z[$a$b]" <<< hi`, "read"],
-      [`read ${BOMB} <<< hi`, "read"],
-      [`unset ${BOMB}`, "unset"],
-      [`local ${BOMB}`, "local"],
-      [`mapfile -t ${BOMB}`, "mapfile"],
-      [`readarray ${BOMB}`, "readarray"],
-      [`getopts a ${BOMB}`, "getopts"],
-      [`wait -p ${BOMB}`, "wait"],
+      [`read ${NAME} <<< hi`, "read"],
+      [`unset ${NAME}`, "unset"],
+      [`local ${NAME}`, "local"],
+      [`mapfile -t ${NAME}`, "mapfile"],
+      [`readarray ${NAME}`, "readarray"],
+      [`getopts a ${NAME}`, "getopts"],
+      [`wait -p ${NAME}`, "wait"],
     ];
     for (const [command, prefix] of cases) {
+      const rules = [prefix];
+      expect(commandCoveredByPrefixes(command, rules)).toBe(false);
+    }
+  });
+
+  test("a subscript hidden in an env-assignment token is refused", () => {
+    // `programTokens` drops every `NAME=…` token, so this `[` never reached the
+    // program's arguments: with only `read` approved, bash created PWNED2 — the
+    // assignment puts `[` in `$X`, the next `read` uses `$a$b$c` to assemble the
+    // NAME `z[$ (touch PWNED2)]`, and the subscript runs it.
+    for (const [command, prefix] of [
+      [`X=[ read a <<< "$X"; read b c <<< '$ ('; read "z$a$b$c touch PWNED2)]" <<< hi`, "read"],
+      ["X=[ unset y", "unset"],
+      ["X=[ wait -p y", "wait"],
+    ] as [string, string][]) {
       const rules = [prefix];
       expect(commandCoveredByPrefixes(command, rules)).toBe(false);
     }

@@ -230,11 +230,14 @@ No protocol change, no persisted-format change.
   own shell, so it stays consistent.
 - Hooks that rely on dash/sh: unchanged (D2).
 - **Matcher residual:** it is a text heuristic, not a shell parser. A LITERAL
-  subscript inside an approved command is refused (any `[` argument of a
-  naming builtin). What still slips through: a variable NAME assembled entirely
+  subscript inside an approved command is refused (any `[` anywhere in a naming
+  builtin's raw simple command, its `NAME=…` env-assignment tokens included —
+  Review round 2). What still slips through: a variable NAME assembled entirely
   from expansions (`read "$p$a$b$q"`), i.e. a value written by one approved
   command and used as a name by another — two approved prefixes plus
-  attacker-shaped data. Existing prefix-wide risks (`find -exec`, redirects, an
+  attacker-shaped data. One builtin that both writes and consumes a name
+  (`read`) suffices when the shell's expansion forms the `[`, so that case needs
+  no second prefix, only attacker-shaped data. Existing prefix-wide risks (`find -exec`, redirects, an
   approved keyword such as `if`, an approved `eval`) are unchanged.
 
 ### Tests
@@ -462,6 +465,53 @@ Non-vacuity (mutation): the same scenario with `memoryBudgetBytes: 512 MiB`
 `@tentacle/protocol` path gap on `app-publish.test.ts` is pre-existing).
 
 *— deepseek, 2026-11-30*
+
+### Fix round 2 — Review round 2 (HIGH: env-assignment subscript, MEDIUM: test non-vacuity)
+
+*— claude-sonnet-5-5 (per `PLAN_MODEL`), 2026-11-30*
+
+**Finding 1 (HIGH: `[` invisible inside a `NAME=…` token) — FIXED.** Repro first
+(`.tentacle/tmp/shell-bash/probe-r2.ts`): `commandCoveredByPrefixes('X=[ read a
+<<< "$X"; read b c <<< \'$ (\'; read "z$a$b$c touch PWNED2)]" <<< hi', ["read"])`
+was **true**, and `/bin/bash -c` on the same line created `PWNED2` on this
+host — one prefix, no external data. Root cause: `evaluatesArguments` ran the
+`[` check over `programTokens`, which drops every `NAME=…` token, so the `[` in
+`X=[` never reached the scan.
+
+Fix (`packages/agent/src/shell-prefix.ts:165,180-187`): the quote-stripped simple
+command is now kept in `bare` and the `[` check runs over its RAW tokens, not the
+program arguments. After: the probe prints `false`; `read -r line` / `unset x` /
+`local x` / `wait` stay covered. Scope note: any `[` anywhere in a naming
+builtin's simple command now asks (also `read x <<< "a[b"`), a conservative
+tightening consistent with D5; no new auto-approval. Failure-modes residual
+corrected (it claimed the residual needs two prefixes; `read` both writes and
+consumes a name).
+
+**Finding 2 (MEDIUM: test non-vacuity) — FIXED.** The subscript test's
+per-program cases now use a `$`-free subscript (`"z[$a$b]"`) instead of `BOMB`
+(which contains `$"(` and was refused by the `bare` scan whatever the program),
+plus a second new test for the env-assignment form (`X=[ …` for `read`, `unset`,
+`wait`).
+
+**Mutations (§9, each applied alone to `shell-prefix.ts`, restored after —
+`diff` against a saved copy empty):**
+
+| mutated away | result |
+|---|---|
+| the raw-token `[` check (back to `tokens.slice(1)`) | **1 fail** — "a subscript hidden in an env-assignment token is refused" |
+| each `SUBSCRIPT_ARG_PROGRAMS` member, one at a time | `wait`/`unset`/`read` **2 fail**, `getopts`/`mapfile`/`readarray`/`local` **1 fail** — every member now pinned |
+
+Round-1's `bare`-scan and backslash-join mutations were re-confirmed closed by
+the round-1 tests the reviewer already exercised.
+
+**Gate (narrow, per the executor brief):** `bun test packages/agent/test/shell-prefix.test.ts`
+23 pass · `session-grants` + `permission-workload-shell` + `permission` +
+`harness-permissions` 59 pass · `bunx biome check --write` on the two changed
+files clean. Full `bun run check` is the orchestrator's.
+
+**Files:** `packages/agent/src/shell-prefix.ts`,
+`packages/agent/test/shell-prefix.test.ts`, this doc (Failure-modes residual +
+this entry). No drift; no protocol, wire or persisted-format change.
 
 ## Review
 
