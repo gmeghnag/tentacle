@@ -585,3 +585,36 @@ is **closed**.
    whatever the program. Removing `"wait"` or `"getopts"` from
    `SUBSCRIPT_ARG_PROGRAMS` stays GREEN. Use a `$`-free subscript (`"z[$a$b]"`)
    per program so each set member is pinned.
+
+### Round 3
+
+*— claude-opus-5-5, 2026-11-30* · **Verdict: REQUEST-CHANGES** (one MEDIUM, small fix)
+
+Reviewed `fe9c9e15`. `bun run lint` and `bun run typecheck` are clean.
+`shell-prefix.test.ts` and `session-grants.test.ts` pass (40). After the
+mutations the tree is byte-identical.
+
+**Round-2 findings: both closed.**
+- The `[` check now scans the whole simple command after quote removal
+  (`shell-prefix.ts:180-187`). The round-2 exploit is refused.
+- Mutation: going back to `tokens.slice(1)` makes a test fail.
+- Removing any one of `read`, `unset`, `local`, `mapfile`, `readarray`, `getopts`
+  or `wait` from `SUBSCRIPT_ARG_PROGRAMS` makes a test fail. Each one is now pinned.
+
+**Findings**
+
+1. **MEDIUM — `mapfile`/`readarray -C` runs a callback string, and the matcher
+   still approves it.** `mapfile -C 'touch PWNED3' -c 1 x <<< hi` is
+   `commandCoveredByPrefixes → true` when `mapfile` is approved, and the same
+   holds for `readarray`.
+   - Bash ≥ 4 evaluates the `-C` string as a command every `-c` lines (bash
+     manual, `mapfile`). It needs no `[`, no `$(` and no outside data.
+   - Dash has no `mapfile`, so on Debian this is newly auto-approved.
+   - Not executed here: this host has bash 3.2, which has no `mapfile`, and
+     running a `docker run bash:5` check was not approved.
+   - Fix: refuse `mapfile`/`readarray` when any token starts with `-C`, or move
+     them to `EVALUATING_PROGRAMS`. Add a test.
+
+Regressions on the diff: none found. A `[` that reaches a command from an earlier
+command needs a second approved prefix (`cd`, `[`) or files already on disk. That
+is the documented residual.
