@@ -12,7 +12,7 @@ import { type CommandPreview, commandPreview } from "./command-preview.ts";
 import type { SheetOptionId, SheetState } from "./permission-sheet.ts";
 
 export type AskGlyph =
-  | "polpetto"
+  | "mascot"
   | "arrow.triangle.branch"
   | "point.topleft.down.to.point.bottomright.curvepath";
 
@@ -63,7 +63,7 @@ export type AskCardView =
 export function glyphFor(origin: AskOrigin): AskGlyph {
   switch (origin.kind) {
     case "main":
-      return "polpetto";
+      return "mascot";
     case "subagent":
       return "arrow.triangle.branch";
     case "workflow":

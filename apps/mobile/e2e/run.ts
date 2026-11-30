@@ -1987,7 +1987,7 @@ export const FLOWS: readonly string[] = [
   // docs/feat/mobile-project-new-session.md: New session from a project's session
   // list. It needs no seeded session.
   "47-project-new-session",
-  // docs/feat/mobile-mascot-scenes.md: Polpetto's random scene on new empty sessions, light + dark (visual).
+  // docs/feat/mobile-mascot-scenes.md: tentacle's random scene on new empty sessions, light + dark (visual).
   "40-mascot-shots",
   // docs/feat/mobile-file-view.md: the coloured file bodies (Write, Read of an
   // html, Edit, MultiEdit), collapsed and open, light + dark (visual).

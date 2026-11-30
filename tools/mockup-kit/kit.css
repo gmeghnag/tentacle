@@ -669,7 +669,7 @@
   color: var(--c-label);
   flex: none;
 }
-/* Polpetto, a template in the row's ink: the mask as runs, the eyes its holes. */
+/* tentacle, a template in the row's ink: the mask as runs, the eyes its holes. */
 .k-ask-p {
   position: relative;
   flex: none;
@@ -1185,7 +1185,7 @@
   transform: scale(1.2);
 }
 
-/* ── Polpetto (MascotScene.tsx): centred in the band, `homeAt`'s inset ─────── */
+/* ── tentacle (MascotScene.tsx): centred in the band, `homeAt`'s inset ─────── */
 .k-mascot {
   position: absolute;
   left: 50%;

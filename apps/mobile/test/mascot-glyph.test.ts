@@ -1,13 +1,13 @@
 /**
- * Polpetto's silhouette mask (docs/fix/mobile-ask-surfaces.md D3, S4).
+ * tentacle's silhouette mask (docs/fix/mobile-ask-surfaces.md D3, S4).
  */
 import { describe, expect, test } from "bun:test";
+import { mascotMask } from "../src/mascot-glyph.ts";
 import { MASCOT_BITMAP } from "../src/mascot-scenes.ts";
-import { polpettoMask } from "../src/polpetto-glyph.ts";
 
-describe("polpettoMask", () => {
+describe("mascotMask", () => {
   test("9x9, parity with MASCOT_BITMAP: filled except `.` and the eyes", () => {
-    const mask = polpettoMask();
+    const mask = mascotMask();
     expect(mask).toHaveLength(9);
     for (const [y, row] of mask.entries()) {
       expect(row).toHaveLength(9);
@@ -19,7 +19,7 @@ describe("polpettoMask", () => {
   });
 
   test("the eyes are holes inside a filled face", () => {
-    const mask = polpettoMask();
+    const mask = mascotMask();
     expect(mask[3]?.[2]).toBe(false);
     expect(mask[4]?.[6]).toBe(false);
     expect(mask[3]?.[1]).toBe(true);

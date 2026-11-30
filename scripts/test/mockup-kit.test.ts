@@ -457,8 +457,8 @@ describe("the composer's faces: circles, not bare glyphs (owner 23/11)", () => {
   });
 });
 
-describe("Polpetto is the app's own frame, not a redrawing", () => {
-  type Polpetto = (p?: { frame?: string; inset?: number }) => { html: string };
+describe("tentacle is the app's own frame, not a redrawing", () => {
+  type MascotFn = (p?: { frame?: string; inset?: number }) => { html: string };
   const rectsIn = (html: string) =>
     [
       ...html.matchAll(
@@ -480,8 +480,8 @@ describe("Polpetto is the app's own frame, not a redrawing", () => {
     );
     const geometry = { width: SPRITE_PT, height: SPRITE_PT + HOME_INSET_PT };
     const app = pixels(stillFrame(), geometry, colorsFor("mint"));
-    const kit = rectsIn((K.polpetto as Polpetto)({ frame: "still" }).html);
-    // Same rects, same order, same colours: `K.polpetto` only shifts x by the
+    const kit = rectsIn((K.mascot as MascotFn)({ frame: "still" }).html);
+    // Same rects, same order, same colours: `K.mascot` only shifts x by the
     // frame's own left overhang (the geometry's home is (0, 0), so x0 is 0 here).
     expect(kit).toEqual(app.map((r) => ({ ...r })));
     expect(kit.length).toBe(34);
@@ -491,7 +491,7 @@ describe("Polpetto is the app's own frame, not a redrawing", () => {
     const { K } = await import("../../tools/mockup-kit/kit.js");
     const { HOME_INSET_PT, SPRITE_PT } = await import("../../apps/mobile/src/mascot-scenes.ts");
     for (const frame of ["still", "skate"]) {
-      const html = (K.polpetto as Polpetto)({ frame }).html;
+      const html = (K.mascot as MascotFn)({ frame }).html;
       const [, w, h] = /<svg width="([\d.]+)" height="([\d.]+)"/.exec(html) ?? [];
       const rects = rectsIn(html);
       expect(rects.length).toBeGreaterThan(0);
@@ -512,8 +512,8 @@ describe("Polpetto is the app's own frame, not a redrawing", () => {
 
   test("an unknown frame throws, naming the two that exist", async () => {
     const { K } = await import("../../tools/mockup-kit/kit.js");
-    expect(() => (K.polpetto as Polpetto)({ frame: "swim" })).toThrow(
-      'K.polpetto: no frame "swim" (still | skate)',
+    expect(() => (K.mascot as MascotFn)({ frame: "swim" })).toThrow(
+      'K.mascot: no frame "swim" (still | skate)',
     );
   });
 });

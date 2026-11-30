@@ -13,7 +13,7 @@ import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import type { AskAction, AskCardView, AskMenuItem } from "../ask-card.ts";
 import { DENSE_FONT_SCALE, type Palette, size as SIZE, radius, typography } from "../theme.ts";
 import { Icon } from "./Icon.tsx";
-import { PolpettoGlyph } from "./PolpettoGlyph.tsx";
+import { MascotGlyph } from "./MascotGlyph.tsx";
 import { Text } from "./Text.tsx";
 
 type Asking = Extract<AskCardView, { kind: "asking" }>;
@@ -31,8 +31,8 @@ function OriginGlyph({
   view,
   color,
 }: { readonly view: Asking; readonly color: string }): JSX.Element {
-  return view.origin.glyph === "polpetto" ? (
-    <PolpettoGlyph color={color} size={18} />
+  return view.origin.glyph === "mascot" ? (
+    <MascotGlyph color={color} size={18} />
   ) : (
     <Icon name={view.origin.glyph} color={color} size={17} />
   );

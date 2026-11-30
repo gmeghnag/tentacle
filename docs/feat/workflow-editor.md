@@ -615,7 +615,7 @@ kit edit (`K.bigButton is not a function`; `expect(received).toContain` on the p
   - `bigButton({text, tone, disabled})`: `data-tone` ∈ `accent|warn` (an unknown tone throws, per the
     kit's unknown-state convention), `data-disabled` + `aria-disabled`, and `a11y` says ", unavailable".
   - `if (tone !== "accent" && tone !== "warn") throw` — an unknown tone fails like the kit's other
-    unknown states (`stepNode`, `polpetto`, `tui.slot`), never a silent accent. The repo's
+    unknown states (`stepNode`, `mascot`, `tui.slot`), never a silent accent. The repo's
     `noAssignInExpressions` style is respected (`toast`'s `action` is a parameter, not an
     assignment-in-arrow).
   - the `K` export block gained `bigButton`.
@@ -646,7 +646,7 @@ kit edit (`K.bigButton is not a function`; `expect(received).toContain` on the p
 **Drift from the Implementation:** none in substance. Two decisions the plan left open, both inside
 D9's wording: (a) `band` was not edited — it already forwards `row`'s props, so a control reaches it
 (covered by a test rather than a code change); (b) `bigButton` **throws** on an unknown `tone`, matching
-the kit's existing "unknown state throws" rule (`stepNode`, `polpetto`, `tui.slot`) rather than falling
+the kit's existing "unknown state throws" rule (`stepNode`, `mascot`, `tui.slot`) rather than falling
 back to accent.
 
 **Not verified:** how the styles land visually on a device — no Chrome and no e2e run in this

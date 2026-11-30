@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 240" width="1280" height="240">
   <title>tentacle</title>
-  <!-- Generated from art/polpetto.svg (the animated mascot) and the wordmark of art/tentacle-lockup.svg;
-       README header, dark theme, no background. The wordmark's "t" fades to the colour Polpetto takes
+  <!-- Generated from art/mascot.svg (the animated mascot) and the wordmark of art/tentacle-lockup.svg;
+       README header, dark theme, no background. The wordmark's "t" fades to the colour tentacle takes
        at the top of each hop (same 4 s loop, same nine palettes). -->
   <style>
     .K { fill: #0E8AA8; animation: tone-K 36s infinite; }

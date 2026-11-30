@@ -1,5 +1,5 @@
 /**
- * Polpetto's scene layer over an EMPTY session (docs/feat/mobile-mascot-scenes.md,
+ * tentacle's scene layer over an EMPTY session (docs/feat/mobile-mascot-scenes.md,
  * owner decisions 22/11). A dumb renderer (AGENTS §7): `mascot-scenes.ts` owns
  * every decision — which scene, which frame, which pixels, which colours — and
  * this file owns only the clock and the `Svg` tree.
@@ -15,7 +15,7 @@
  * list is empty from then on, so the screen stays empty until the next empty
  * session. The scene and its palette are drawn ONCE, when the layer mounts, so a
  * re-render or a resize never restarts it. Reduce Motion (owner decision 6) starts
- * no clock at all — Polpetto stands still at home.
+ * no clock at all — tentacle stands still at home.
  */
 import { type JSX, useEffect, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";

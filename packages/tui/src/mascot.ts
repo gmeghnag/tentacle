@@ -1,5 +1,5 @@
 /**
- * Polpetto — the startup header's pixel mascot (docs/feat/tui-mascot.md).
+ * tentacle — the startup header's pixel mascot (docs/feat/tui-mascot.md).
  *
  * Pure and framework-free: the bitmap, the nine palettes, the half-block
  * projection and the whole show/hide decision, so the one behaviour worth
@@ -125,7 +125,7 @@ export const GUTTER = MASCOT_CELLS + 2;
 const MIN_PATH = 12;
 
 /**
- * The ONE switch that decides whether Polpetto may paint at all
+ * The ONE switch that decides whether tentacle may paint at all
  * (`fix/tui-mascot-hidden`). OFF: the header is exactly the text-only one
  * (three lines, no gutter) — the narrow / low-colour path that already exists.
  * In macOS Terminal.app the half-block glyphs `▀ ▄` are drawn offset, so the

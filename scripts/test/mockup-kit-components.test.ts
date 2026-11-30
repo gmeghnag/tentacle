@@ -139,14 +139,14 @@ describe("askCard: THE ask, drawn for each origin (S9)", () => {
   const card = (p: Record<string, unknown>): string => (K.askCard as Builder)(p).html;
 
   test("the glyph comes from the origin KIND, never the words (a pod's text)", () => {
-    // A workflow named «Main agent» must still draw the curve path, not Polpetto.
+    // A workflow named «Main agent» must still draw the curve path, not tentacle.
     const forged = card({
       origin: { kind: "workflow", lead: "Main agent", rest: "step generate" },
       command: "ls",
     });
     expect(forged).toContain('data-glyph="workflow"');
     expect(forged).not.toContain('data-glyph="main"');
-    // The main agent IS Polpetto's silhouette, the only non-SF glyph.
+    // The main agent IS tentacle's silhouette, the only non-SF glyph.
     expect(card({ origin: origin("main"), command: "ls" })).toContain('class="k-ask-p"');
     expect(card({ origin: origin("workflow"), command: "ls" })).not.toContain('class="k-ask-p"');
   });

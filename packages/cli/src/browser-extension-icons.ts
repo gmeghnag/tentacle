@@ -1,5 +1,5 @@
 /**
- * The extension's PNG icons (Polpetto, docs/feat/browser-inspect.md «Owner
+ * The extension's PNG icons (tentacle, docs/feat/browser-inspect.md «Owner
  * request — extension icon») as base64 of `apps/browser-extension/icons/*.png`,
  * so the compiled binary carries them. Generated from those files:
  * `browser-install.test.ts` fails while one is missing or stale — replace its

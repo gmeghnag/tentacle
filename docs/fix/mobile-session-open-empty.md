@@ -10,7 +10,7 @@
 *— claude-opus-5-5, 2026-11-26*
 
 Owner, 2026-11-26 ~21:10, iPhone: SOMETIMES opening a session shows it empty —
-Polpetto's empty-session scene — although it has messages; switching to another
+tentacle's empty-session scene — although it has messages; switching to another
 session and back shows them. Wanted in the next iOS build (after the 27/11 demo).
 
 **What "empty" is.** The scene is drawn when `showsScene({ phase, rowCount })`
@@ -24,7 +24,7 @@ about the scroll landing of a non-empty transcript and cannot produce `rowCount 
 delivered to the session's single watcher, and `createSessionController.open`
 hands an already-followed session to a second opener WITHOUT subscribing its
 `watch` — so a Session screen that opens a session some other holder already
-follows never gets the history (Polpetto), and the other holder's later `leave`
+follows never gets the history (tentacle), and the other holder's later `leave`
 detaches the session from under it.
 
 - `RemoteSession.raise` keeps activities raised with no watcher in `unwatched`
@@ -81,7 +81,7 @@ entry, the return attaches fresh. A plain list → session → back → same ses
 // + the app's own createSessionController (one per link, as RUNTIMES) +
 // createSessionScreen (the pure screen controller SessionScreen.tsx renders).
 // Each scenario is one app-level ordering of opens/leaves on ONE session with
-// history; "polpetto" is showsScene() — exactly what SessionScreen.tsx:2300 draws.
+// history; "mascot" is showsScene() — exactly what SessionScreen.tsx:2300 draws.
 const W = "/Users/gmeghnag/tentacle/.tentacle/worktrees/mobile-session-open-empty";
 const { Agent } = await import(`${W}/packages/agent/src/index.ts`);
 const { RemoteClient } = await import(`${W}/packages/client/src/index.ts`);
@@ -209,7 +209,7 @@ for (const kind of ["A", "B", "C", "D"] as Kind[]) {
     if (last.empty) empties++;
   }
   console.log(
-    `${kind}: empty ${empties}/${N} | last: rows=${last.rows} polpetto=${last.empty} rowsAfterLaptopTurn=${last.live} followed=${last.followed}${last.lowerAfter}`,
+    `${kind}: empty ${empties}/${N} | last: rows=${last.rows} mascot=${last.empty} rowsAfterLaptopTurn=${last.live} followed=${last.followed}${last.lowerAfter}`,
   );
 }
 laptop.close();
@@ -219,14 +219,14 @@ process.exit(0);
 Output on the branch base (`ff053c22`):
 
 ```
-A: empty 0/20 | last: rows=40 polpetto=false rowsAfterLaptopTurn=42 followed=true
-B: empty 5/5 | last: rows=0 polpetto=true rowsAfterLaptopTurn=0 followed=false
-C: empty 5/5 | last: rows=0 polpetto=true rowsAfterLaptopTurn=0 followed=true
-D: empty 5/5 | last: rows=0 polpetto=true rowsAfterLaptopTurn=0 followed=true | lower after back: rows 80→80 followed=false
+A: empty 0/20 | last: rows=40 mascot=false rowsAfterLaptopTurn=42 followed=true
+B: empty 5/5 | last: rows=0 mascot=true rowsAfterLaptopTurn=0 followed=false
+C: empty 5/5 | last: rows=0 mascot=true rowsAfterLaptopTurn=0 followed=true
+D: empty 5/5 | last: rows=0 mascot=true rowsAfterLaptopTurn=0 followed=true | lower after back: rows 80→80 followed=false
 ```
 
 (Rows grow across iterations because the seeded session gets a laptop turn per
-run; what matters is `rows=0 polpetto=true` and, in D, the lower screen frozen.)
+run; what matters is `rows=0 mascot=true` and, in D, the lower screen frozen.)
 
 Probe of the one-shot delivery (`probe.ts`, same dir: attach, wait 100 ms, then
 `watch`): `activity history 2` — one `history` activity, delivered at the first

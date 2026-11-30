@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -2 9 11" width="180" height="220" shape-rendering="crispEdges">
-  <title>Polpetto, the tentacle mascot</title>
+  <title>the tentacle mascot</title>
   <!-- Pixels from MASCOT_BITMAP (packages/tui/src/mascot.ts); the nine palettes of the
        tentacle.so mascot (packages/tui/src/theme.ts tones). A 4 s loop: a blink (the upper
        eye row shut, as the app draws "closed", 150 ms), a whole-pixel hop, a second blink;

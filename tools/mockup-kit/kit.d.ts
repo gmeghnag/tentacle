@@ -18,7 +18,7 @@ export interface SheetOption {
  * words), `lead`/`rest`/`age` are the one-line label.
  */
 export interface AskOriginProps {
-  /** `main` = Polpetto's silhouette, `subagent` = the branch, `workflow` = the curve path. */
+  /** `main` = tentacle's silhouette, `subagent` = the branch, `workflow` = the curve path. */
   readonly kind?: "main" | "subagent" | "workflow";
   readonly lead?: string;
   readonly rest?: string;

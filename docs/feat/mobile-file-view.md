@@ -387,8 +387,8 @@ taken light then dark (`_shot.yaml`). Run: `scripts/e2e-gate.sh 0FA4B51F-A0E3-42
 `41-edit-open` · `41-multiedit-open` · `41-multiedit-full`.
 
 **What I saw (vs the mockup, variant B):**
-- Holds: step line says the header once — `Write polpetto.html +70 −0`, `Read polpetto.html · 1–40`,
-  `Edit polpetto.html +3 −1`, `MultiEdit polpetto.html · 2 edits +10 −5`; no `⎿ edited … with N
+- Holds: step line says the header once — `Write mascot.html +70 −0`, `Read mascot.html · 1–40`,
+  `Edit mascot.html +3 −1`, `MultiEdit mascot.html · 2 edits +10 −5`; no `⎿ edited … with N
   edits` line, no duplicated file card or counts. Body opens with one light line (`HTML · new
   file`, `lines 1–40 of 71 · HTML`, `lines 26–37 · HTML`, `lines 34–78 · HTML`). One number
   column; a removed line keeps its old number. `+`/`−` sign column and add/del tints on every

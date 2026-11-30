@@ -77,7 +77,7 @@ describe("askCard", () => {
       const v = askCard(st, ctx({ origin }));
       return v?.kind === "asking" ? v.origin.glyph : null;
     };
-    expect(g(askOrigin({}))).toBe("polpetto");
+    expect(g(askOrigin({}))).toBe("mascot");
     expect(g(askOrigin({ agent: { type: "x", description: "d" } }))).toBe("arrow.triangle.branch");
     const wf = askCard(st, ctx({ origin: askOrigin({ workflow: { name: "Main agent" } }) }));
     expect(wf?.kind === "asking" && wf.origin.glyph).toBe(

@@ -2122,7 +2122,7 @@ export function SessionScreen({
             />
             <StickyHost ref={stickyHost} palette={palette} onCollapse={collapseSticky} />
           </View>
-          {/* Polpetto's entrance (docs/feat/mobile-mascot-scenes.md): one scene per
+          {/* tentacle's entrance (docs/feat/mobile-mascot-scenes.md): one scene per
               EMPTY session, drawn OVER the (transparent) empty transcript. The
               band's own edges clip it — behind the header above, behind the
               composer below — and it unmounts the moment a row arrives (owner

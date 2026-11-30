@@ -366,12 +366,12 @@ const ASK_GLYPH_PT = 17;
 const ASK_PREVIEW_ROWS = 4;
 
 /**
- * Polpetto's 9×9 silhouette, the app's own mask (`polpetto-glyph.ts`), as
+ * tentacle's 9×9 silhouette, the app's own mask (`mascot-glyph.ts`), as
  * horizontal runs per row: ~20 `<i>`s, not 81.
  */
-function polpettoGlyph(size) {
+function mascotGlyph(size) {
   const unit = size / 9;
-  const rows = vm.polpettoMask
+  const rows = vm.mascotMask
     .map((row, y) => {
       const runs = [];
       for (let x = 0; x < row.length; x += 1) {
@@ -389,9 +389,9 @@ function polpettoGlyph(size) {
   return `<span class="k-ask-p" style="width:${size}pt;height:${size}pt" aria-hidden="true">${rows}</span>`;
 }
 
-/** The origin's glyph, chosen by KIND (`main` = Polpetto, the only non-SF one). */
+/** The origin's glyph, chosen by KIND (`main` = tentacle, the only non-SF one). */
 function askGlyph(kind, size = ASK_GLYPH_PT) {
-  if (kind === "main") return polpettoGlyph(size);
+  if (kind === "main") return mascotGlyph(size);
   return icon(
     kind === "subagent"
       ? "arrow.triangle.branch"
@@ -550,14 +550,14 @@ export function hubFan({
 }
 
 /**
- * Polpetto at home (`MascotScene.tsx`): the rects `mascot-scenes.ts` `pixels`
+ * tentacle at home (`MascotScene.tsx`): the rects `mascot-scenes.ts` `pixels`
  * draws (`KIT.data.viewModels.mascot`, mint), `frame` ∈ still | skate. Placed
  * centred, `homeInset` above the band's bottom (`homeAt`); `inset` overrides it.
  */
-export function polpetto({ frame = "still", inset } = {}) {
+export function mascot({ frame = "still", inset } = {}) {
   const m = vm.mascot;
   const rects = m[frame];
-  if (!rects) throw new Error(`K.polpetto: no frame "${frame}" (still | skate)`);
+  if (!rects) throw new Error(`K.mascot: no frame "${frame}" (still | skate)`);
   const xs = rects.map((r) => r.x);
   const x0 = Math.min(0, ...xs);
   const w = Math.max(m.sprite, ...rects.map((r) => r.x + r.w)) - x0;
@@ -838,7 +838,7 @@ export const K = {
   banner,
   hubButton,
   hubFan,
-  polpetto,
+  mascot,
   icon,
   composerParts,
   emptyAction,

@@ -1,7 +1,7 @@
 appId: so.tentacle.app
 ---
 # 40-mascot-shots (orchestrator, owner review of docs/feat/mobile-mascot-scenes.md):
-# opens NEW empty sessions (the hub's More → New, as flow 34) and shoots Polpetto's
+# opens NEW empty sessions (the hub's More → New, as flow 34) and shoots tentacle's
 # random scene at a few moments, in light then dark. Visual only: no assertion on
 # which scene plays (it is random by design), only that the layer is there.
 - runFlow: _pair.yaml

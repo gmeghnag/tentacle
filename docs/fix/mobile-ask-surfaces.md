@@ -13,7 +13,7 @@ Owner 24/11, two iPhone screenshots (`.tentacle/tmp/mobile-ask-surfaces/owner-13
 
 ### Owner decisions (binding; mockup `.tentacle/mockups/mobile-ask-surfaces/index.inline.html`, variant **A** with changes)
 - **ONE standard ask component** in both places (session sheet + workflow run screen).
-- **Origin row top-left** with icon + words: main agent = **Polpetto 9×9 silhouette** (filled, eyes as holes, monochrome template from `apps/mobile/src/mascot-scenes.ts:31` rows; see `.tentacle/mockups/mobile-ask-surfaces/polpetto-icon.html`); sub-agent = SF `arrow.triangle.branch` + its name; workflow step = SF `point.topleft.down.to.point.bottomright.curvepath` + «<workflow> · step <id> · N of M».
+- **Origin row top-left** with icon + words: main agent = **tentacle 9×9 silhouette** (filled, eyes as holes, monochrome template from `apps/mobile/src/mascot-scenes.ts:31` rows; see `.tentacle/mockups/mobile-ask-surfaces/mascot-icon.html`); sub-agent = SF `arrow.triangle.branch` + its name; workflow step = SF `point.topleft.down.to.point.bottomright.curvepath` + «<workflow> · step <id> · N of M».
 - **Command truncated** to ~4 lines with an ellipsis + «+N lines · Show all» (expandable; buttons stay reachable when expanded).
 - **Deny · Allow once BELOW the command, smaller** (~34 pt capsules), Deny grey not red (colour-blind: words carry it); rare options in a `…` menu.
 - **A = native sheet** with detents (thin row / full ask / full screen); from the thin detent the screen behind stays usable (`sheetLargestUndimmedDetentIndex: 0`), swipe-to-dismiss on (`gestureEnabled: true`).
@@ -162,12 +162,12 @@ put aside **without answering or withdrawing it**, leaving the drawer and back r
   - → `{shown: string[], more: number, expandedRows: string[], expandedCut: number}`;
   - collapsed: 4 visual rows + `+N lines · Show all`. Expanded: at most `cap` rows, then
     `… N more lines not shown`, so a 5000-line command never builds 5000 `Text` nodes.
-- **`polpetto-glyph.ts`** — `polpettoMask()`: a 9×9 boolean mask from `MASCOT_BITMAP`
+- **`mascot-glyph.ts`** — `mascotMask()`: a 9×9 boolean mask from `MASCOT_BITMAP`
   (`mascot-scenes.ts:30-41`).
   - filled = any cell except `.` and `E` (the eyes are holes); the empty 10th row is dropped;
   - monochrome template, drawn in the origin row's ink.
 - **`ask-card.ts`** — `askCard(sheetState, ctx)` → the view-model of THE component:
-  - `origin`: `{glyph: "polpetto" | "arrow.triangle.branch" | "point.topleft.down.to.point.bottomright.curvepath", lead, rest, age}`;
+  - `origin`: `{glyph: "mascot" | "arrow.triangle.branch" | "point.topleft.down.to.point.bottomright.curvepath", lead, rest, age}`;
   - `title`; `preview`; `armed`;
   - `actions`: `[Deny(reject_once), Allow once(allow_once)]`;
   - `menu`, the rare options: Always allow `<prefix>` (only if offered) · Deny with a reply… (only
@@ -206,7 +206,7 @@ put aside **without answering or withdrawing it**, leaving the drawer and back r
     Allow on `accentFill`. The command scrolls inside the card when expanded; the actions are
     OUTSIDE the scroll, so they stay reachable at any detent.
   - `ui/AskSlim.tsx`: `hand.raised` · title · origin short · `Review ⌃` / `Open`.
-  - `ui/PolpettoGlyph.tsx`: a 9×9 grid of `View`s from the mask.
+  - `ui/MascotGlyph.tsx`: a 9×9 grid of `View`s from the mask.
 - **`PermissionSheet.tsx`** renders `AskSlim` or `AskCard` by `askSurface(detent)`. The detent
   index reaches the content through the existing `sheetDetentChange` listener → the screen's
   host. «Show all» does NOT change the detent (RNS cannot do that imperatively): it grows the
@@ -258,9 +258,9 @@ put aside **without answering or withdrawing it**, leaving the drawer and back r
 | S1b driver + daemon | `agent/src/workflow-driver.ts` (`stepRequester` `:1166-1214`, `requestApproval` `:724-727` only), `daemon/src/permission-map.ts`, `daemon/src/hosted-session.ts` (`:1367`, `:1532` only); tests `agent/test/workflow-driver.test.ts`, the daemon's permission-map/hosted ask test (nearest existing) |
 | S2 client origin | `client/src/ask-origin.ts` (new), `client/src/permission-router.ts` (`:368-390`), `client/src/index.ts`; `client/test/ask-origin.test.ts` (new), `client/test/permission-router.test.ts` |
 | S3 TUI parity (Q2) | `tui/src/permission-ui.ts` (`permissionAgentLine` → `permissionOriginLine`, `:117-123`, `:607`), `tui/src/components/PermissionPrompt.tsx`; `tui/test/` permission frames |
-| S4 phone pure | `apps/mobile/src/{command-preview,polpetto-glyph,ask-card}.ts` (new); `apps/mobile/test/{command-preview,polpetto-glyph,ask-card}.test.ts` (new) |
+| S4 phone pure | `apps/mobile/src/{command-preview,mascot-glyph,ask-card}.ts` (new); `apps/mobile/test/{command-preview,mascot-glyph,ask-card}.test.ts` (new) |
 | S5 phone park | `apps/mobile/src/ask-park.ts` (new), `permission-sheet.ts` (`park/unpark`), `sheet-plan.ts` (permission spec, `sheetGestureEnabled`, drop `SHEET_HOLDS`); tests `permission-sheet.test.ts`, `sheet-plan.test.ts`, `ask-park.test.ts` (new) |
-| S6 phone render | `apps/mobile/src/ui/{AskCard,AskSlim,PolpettoGlyph}.tsx` (new), `ui/Icon.tsx` (+`arrow.triangle.branch`; +curvepath if workflows-ux S2 is not on `main` yet), `screens/PermissionSheet.tsx` (rewrite), `screens/SessionScreen.tsx` (banner, park on swipe/drawer), `App.tsx` (Sheet route: drop `gestureCancel`, detent → host), `test/native-sheets-wiring.test.ts`, `e2e/flows/08-permission.yaml` (no `perm-later`/`perm-hold`), `e2e/flows/46-ask-park.yaml` (new), `changelog.d/mobile-ask-surfaces.fixed.md` |
+| S6 phone render | `apps/mobile/src/ui/{AskCard,AskSlim,MascotGlyph}.tsx` (new), `ui/Icon.tsx` (+`arrow.triangle.branch`; +curvepath if workflows-ux S2 is not on `main` yet), `screens/PermissionSheet.tsx` (rewrite), `screens/SessionScreen.tsx` (banner, park on swipe/drawer), `App.tsx` (Sheet route: drop `gestureCancel`, detent → host), `test/native-sheets-wiring.test.ts`, `e2e/flows/08-permission.yaml` (no `perm-later`/`perm-hold`), `e2e/flows/46-ask-park.yaml` (new), `changelog.d/mobile-ask-surfaces.fixed.md` |
 | S7a drawer wire | `protocol/src/session.ts` (`SessionListEntrySchema` `:1965-1987` only), `daemon/src/session-list.ts`, `daemon/src/hosted-session.ts` (`summary` `:2134-2152` only), schema export; `daemon/test/session-list.test.ts` |
 | S7b drawer phone | `apps/mobile/src/drawer-list.ts` (`rowMarks`), `screens/SessionsDrawer.tsx`; `apps/mobile/test/drawer-items.test.ts` |
 | S8 run screen | `apps/mobile/src/sheet-plan.ts` (`ownRunOnTop`, `askPresentable`), `screens/SessionScreen.tsx` (`inFront`), `screens/WorkflowRun.tsx` (AskBlock → AskSlim), `workflow-run-controller.ts` (pairing by origin); tests `sheet-plan.test.ts`, `workflow-run-controller.test.ts`, `workflow-screens-wiring.test.ts`, e2e `46-ask-park.yaml` (run leg) |
@@ -299,7 +299,7 @@ put aside **without answering or withdrawing it**, leaving the drawer and back r
 - **S4**:
   - `commandPreview`: 3 lines → no footer; 23 lines → 4 + `+19 lines`; one 50 KB line → wraps, 4
     rows; 5000 lines expanded → 400 + cut count; ANSI stripped;
-  - `polpettoMask`: 9×9, eyes empty, matches the bitmap (parity with `MASCOT_BITMAP`);
+  - `mascotMask`: 9×9, eyes empty, matches the bitmap (parity with `MASCOT_BITMAP`);
   - `askCard`: a `workflow_approve` has `menu: null`; Deny is never the primary look; the
     Always-allow item only with a suggestion/scope.
 - **S5**:
@@ -372,7 +372,7 @@ put aside **without answering or withdrawing it**, leaving the drawer and back r
 | S1b | Driver fills it, daemon forwards it | S · cross-module | S1a | after the editor merges |
 | S2 | `ask-origin` + router mapping (shared truth) | S · contained | S1a | now |
 | S3 | TUI origin line (Q2) | S · contained | S2 | now (real data once S1b lands) |
-| S4 | Phone pure: preview, Polpetto mask, card VM | M · contained | S2 | now |
+| S4 | Phone pure: preview, tentacle mask, card VM | M · contained | S2 | now |
 | S5 | Phone park state + sheet plan (detents, gesture) | M · contained (mobile) | S4 | now |
 | S6 | Phone render: AskCard/AskSlim, sheet, banner, e2e, changelog | M · cross-module (mobile UI) | S5 | now |
 | S7a | `session/list` `asks`/`workflows` | S · cross-module (additive wire) | — | after the editor merges |
@@ -527,9 +527,9 @@ frames A1–A7 before the iOS build.
 
 ### S4 — phone pure modules (executor claude-sonnet-5-5, 2026-11-24)
 
-- **Load-bearing check re-run:** `apps/mobile/src/{command-preview,polpetto-glyph,ask-card}.ts` did not exist; `askOrigin`/`originWords` are exported from `@tentacle/client` (`index.ts:31`) and the mobile app already imports that package — holds.
+- **Load-bearing check re-run:** `apps/mobile/src/{command-preview,mascot-glyph,ask-card}.ts` did not exist; `askOrigin`/`originWords` are exported from `@tentacle/client` (`index.ts:31`) and the mobile app already imports that package — holds.
 - **Red first:** the tests and modules were written in one step, so the red was the missing module (not an assertion). Non-vacuity is shown by the mutations below instead.
-- **Added:** `command-preview.ts` (wrap by `cols`, rows counted arithmetically, only `cap` rows built), `polpetto-glyph.ts` (`polpettoMask`), `ask-card.ts` (`askCard`, `askAge`, `glyphFor`); tests `command-preview`, `polpetto-glyph`, `ask-card` (16 pass / 0 fail). Biome clean on the 6 files; `tsc -p apps/mobile` clean.
+- **Added:** `command-preview.ts` (wrap by `cols`, rows counted arithmetically, only `cap` rows built), `mascot-glyph.ts` (`mascotMask`), `ask-card.ts` (`askCard`, `askAge`, `glyphFor`); tests `command-preview`, `mascot-glyph`, `ask-card` (16 pass / 0 fail). Biome clean on the 6 files; `tsc -p apps/mobile` clean.
 - **Drift (small, by design):** `askCard(state, ctx)` takes the `AskOrigin` in `ctx` (`{origin, cols, ageMs, hasAutoAccept}`), because `SheetState` carries only `agent`, not `workflow`. S5/S6 supply the origin. Menu items derive from the options the sheet offers (`allow_always` only when offered, so none for a `workflow_approve`), not from re-reading the suggestion. No existing file edited; no second changelog fragment (the S1a one covers it).
 - **Mutations (each reverted):** eyes filled (`ch !== "."`) → 2 fail; (the `more` off-by-one mutation was not run); `cap` removed from the row loop → 2 fail (1250 / 5000 rows built); `allow_always` item unconditional → the `workflow_approve` menu-null test fails.
 
@@ -545,7 +545,7 @@ frames A1–A7 before the iOS build.
 ### S6 — phone render (executor claude-sonnet-5-5, 2026-11-24) — PARTIAL
 
 - **Load-bearing check re-run:** S5's `park()`/`askSurface`/`askPresented` exist and the route's `gestureEnabled` is true — holds.
-- **Added:** `ui/{AskCard,AskSlim,PolpettoGlyph}.tsx`; `ask-park.ts` `ASK_DETENT` feed (detent → content); `permission-sheet.ts` `origin` on the asking state + `queued`; `Icon.tsx` (+`arrow.triangle.branch`, curvepath, `chevron.up`).
+- **Added:** `ui/{AskCard,AskSlim,MascotGlyph}.tsx`; `ask-park.ts` `ASK_DETENT` feed (detent → content); `permission-sheet.ts` `origin` on the asking state + `queued`; `Icon.tsx` (+`arrow.triangle.branch`, curvepath, `chevron.up`).
 - **Rewritten/wired:** `screens/PermissionSheet.tsx` (slim at peek, card above, no `perm-later`/`perm-hold`); `SessionScreen.tsx` (banner `ask-banner`, swipe → `park()` while asking / `dismiss()` while returned, drawer open parks, `askPresented` into `desiredStack`, `ASK_PARKS` forget on settle); `session-screen-controller.ts` (`wasParked`); `App.tsx` (`gestureCancel` removed, `sheetDetentChange` → `ASK_DETENT`); `sheet-plan.ts` (`SHEET_HOLDS`/`holdKey` deleted, as S5 deferred).
 - **Tests/flows:** `native-sheets-wiring` and `sheet-plan` rewritten, `e2e-flows` updated; flow 08 now drives swipe → `ask-banner` → tap → Allow once; 08c reaches the reply through `perm-menu`. 311 pass / 0 fail over 7 touched/covering files; `tsc -p apps/mobile` and biome clean on changed files.
 - **Mutations (reverted):** swipe → `dismiss()` instead of `park()` → wiring test red; `ASK_DETENT.set` removed from App.tsx → wiring test red.
@@ -754,7 +754,7 @@ left alone, since S7b owns that file.
   broken exactly as the plan says.
 - The mockup's `K.extend`s (`.tentacle/mockups/mobile-ask-surfaces/index.html:286-310`) are the
   promotion source: `askCard`, `askSlim`, `askSheet`, all three built on plain HTML there.
-- Polpetto's 9×9 mask exists in the app as a pure function (`apps/mobile/src/polpetto-glyph.ts`), so
+- tentacle's 9×9 mask exists in the app as a pure function (`apps/mobile/src/mascot-glyph.ts`), so
   the kit folds it rather than re-deriving it from the sprite rects — a second derivation would be a
   second truth for the owner's drawing.
 - One plan detail does NOT match the app: `PermissionSheet.tsx` keeps a plain `ScrollView`, not a
@@ -766,13 +766,13 @@ left alone, since S7b owns that file.
 - `tools/mockup-kit/kit.js` — `askCard` (`:412`, the origin row, title, the 4-row command with
   `+N lines · Show all` / `Show less`, the `… Deny Allow once` action row outside the scroll, the
   optional menu / also-asked / arming lines), `askSlim` (`:447`), `askSheet` (`:461`, throws on an
-  unknown detent), with the private `askOriginRow`/`askGlyph`/`polpettoGlyph`/`askCommand`
+  unknown detent), with the private `askOriginRow`/`askGlyph`/`mascotGlyph`/`askCommand`
   (`:350-410`). `permissionSheet` (`:476`) now draws `askCard` inside the sheet frame: `options`
   (validated, unchanged throw) become the card's own action capsules, `origin`/`title`/`detail`/
   `diff` are passed through, `tool` survives only as the frame's accessible name (the card has no
   tool row). The default origin is the main agent. The answer capsules are now `k-ask-b` (the card's
   own class), so `k-perm-pill`/`k-perm-head`/`k-perm-detail`/`k-perm-options` are gone.
-- `tools/mockup-kit/kit.css` — the `.k-ask*` block (`:605-830`): card, origin row (the Polpetto mask
+- `tools/mockup-kit/kit.css` — the `.k-ask*` block (`:605-830`): card, origin row (the tentacle mask
   as runs, the SF glyph otherwise), command box with a separate `.bd` scroller (so the actions are
   siblings, never inside the scroll), capsules, menu, the slim row, and the sheet frame (dim only
   above `peek`). Every metric is a `var()`. The `.k-perm-*` rules were deleted with their markup.
@@ -782,8 +782,8 @@ left alone, since S7b owns that file.
   every card/slim metric is EXTRACTED from `AskCard.tsx`/`AskSlim.tsx` (`--m-ask-card-*`,
   `--m-ask-slim-*`) instead of hand-copied: `generated/tokens.css` +28 lines of those, no
   `APPROXIMATIONS` entry needed.
-- `scripts/mockup-kit/sources.ts:32,251` — `viewModels.polpettoMask` folds the app's own
-  `polpettoMask()`; `generated/kit-data.json` +91 lines.
+- `scripts/mockup-kit/sources.ts:32,251` — `viewModels.mascotMask` folds the app's own
+  `mascotMask()`; `generated/kit-data.json` +91 lines.
 - `tools/mockup-kit/index.html` — two catalogue entries (`ask: the card, for each origin (D4)`,
   `ask: the sheet detents (peek never dims) + the slim row (D4)`) next to the realigned
   `permission sheet`; `tools/mockup-kit/README.md` — the builders' row names the three new ones.
@@ -802,7 +802,7 @@ left alone, since S7b owns that file.
   `permissionSheet` draws `askCard` inside the sheet frame" is implemented literally — the card goes
   inside the sheet it already had, and the `k-sheet[data-permission]` padding rule is no longer used
   by it (the card carries its own padding, as `AskCard.tsx` does).
-- **Polpetto is drawn as horizontal runs** (~15 `<i>`s, 17 pt) rather than 81 cells — same mask, one
+- **tentacle is drawn as horizontal runs** (~15 `<i>`s, 17 pt) rather than 81 cells — same mask, one
   HTML file that stays readable; the mask itself is folded from app source, so the shape cannot drift.
 
 **Tests (red first; the property each kills)** — `scripts/test/mockup-kit-components.test.ts`:

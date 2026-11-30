@@ -12,7 +12,7 @@
     "apps/mobile/src/theme.ts": "61272af6520f7f5a3e01d1844fd434fe95ef4df8",
     "apps/mobile/src/thinking-motion.ts": "27506f08c10c3a33f2c94d49b67d1b4c26d8cc81",
     "apps/mobile/src/tool-steps.ts": "5c09e723b7cc00d597c7c26ac076e4b19e085fef",
-    "apps/mobile/src/ui/AskCard.tsx": "89e2020ac34a9defa5a731616e4eab38e8baae7e",
+    "apps/mobile/src/ui/AskCard.tsx": "9e463c1d5a6ef83ecced814f7944a3c89ffa4fca",
     "apps/mobile/src/ui/AskSlim.tsx": "c0e6dcafb1866037f5afc597564affc6d628171a",
     "apps/mobile/src/ui/BandSection.tsx": "7b65870db2faa7a51663560d2641476973ed7b2a",
     "apps/mobile/src/ui/CodeBlock.tsx": "a67a398ac01da1192d82b650be380221c15806f0",
@@ -29,7 +29,7 @@
     "packages/tui/src/components/Thinking.tsx": "c9f80123d32ad706b7c96d858b822d9336d15d2d",
     "packages/tui/src/shimmer.ts": "96515bf4852e36f0cf9ca27a3f665d00e37f076c",
     "packages/tui/src/spinner.ts": "abdf05f86853566e55794918c7b51a4778308c7b",
-    "packages/tui/src/theme.ts": "340d6e6415d112c5857283728fb77c36c188ad03"
+    "packages/tui/src/theme.ts": "879c86bb13e3418e7e6888c27e435efdf89cc2d1"
   },
   "timings": {
     "ACTIVITY_CLOCK_TICK": 1000,
@@ -2691,7 +2691,7 @@
         }
       ]
     },
-    "polpettoMask": [
+    "mascotMask": [
       [false, false, true, true, true, true, true, false, false],
       [false, true, true, true, true, true, true, true, false],
       [true, true, true, true, true, true, true, true, true],
