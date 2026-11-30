@@ -1,0 +1,225 @@
+# feat/remote-access-ra3 — the daemon hop: freeze → flip → adopt, and release → seed
+
+Type: feat · Size: M · Blast: load-bearing · Suited: Opus plan + fresh-context Opus review, DeepSeek exec
+
+> **Status:** implementation (APPROVED — owner delegated the details, 2026-11-30)
+> **Branch:** `feat/remote-access-ra3`
+> **Size:** M · **Blast:** load-bearing (AGENTS §7 persistence: one writer class per session; single broker; one session path) · **Suited:** strong model executes or DeepSeek with Opus review; mandatory fresh-context Opus Review
+> **Changelog:** none — nothing here is reachable by a user: no command builds a `daemon` spec until RA5 registers `/remote-control`, and the facade's daemon teardown runs only on a daemon place. RA5/RA7 own `changelog.d/remote-control.added.md` (RA1 precedent, its Execution (f)).
+
+## Context
+
+*— claude-opus-5-5, 2026-11-30*
+
+Row **RA3′** of `docs/feat/remote-access.md` (Slices table `:582`), under the owner decisions there: the command is `tentacle daemon`, the sidecar marker is `host: "daemon"`, the store root is `<configDir>/sessions/<projectKey>/` (`:598`), Q-U1 = the phone lists only daemon-hosted sessions (`:600`), Q-U2 = resume of a daemon session starts the daemon (`:602`, RA6′'s), Q1 = quitting while exposed DETACHES (`:462`), Q4 = `off` = back to the laptop (`:465`).
+
+RA3′ wires the hand-over that U0c built (`docs/feat/remote-access-u0c.md`: `session/release`, `session/open{adopt}`, the store's `handToDaemon`/`takeBack`/`claim` CAS) into the hop orchestrator that RA1 prepared (`docs/feat/remote-access-ra1.md`: the `daemon` spec and place, `pickDaemon`, the plan rows). The table it implements is `remote-access.md:525-533`: the SAME file changes owner; `messages` never cross the wire; while exposed the laptop saves nothing for that uid.
+
+Out of scope: auto-starting the daemon (RA4 — here a missing daemon is a refusal), the TUI command, badge and lines (RA5), `--resume`/`/sessions` routing (RA6′). The factory is driven by tests.
+
+**Repro** (HEAD `b4fc0164`, 2026-11-30) — the capability is missing:
+
+```
+$ rg -n 'remote control is not available yet|adoptSession|releaseSession|handToDaemon|takeBack' packages/cli/src packages/tui/src
+packages/cli/src/hop-targets.ts:213:      return { kind: "failed", notice: "not moved: remote control is not available yet" };
+packages/cli/src/serve.ts:1079:      // a laptop `takeBack` fail from here on: one owner, always.
+```
+
+The daemon target is RA1's inert refusal, and no laptop code calls the U0c hand-over (`adoptSession`, `releaseSession`, `handToDaemon`, `takeBack`).
+
+## Implementation
+
+*— claude-opus-5-5, 2026-11-30* · **APPROVED** (owner delegated the details. No choice below weakens an AGENTS §7 trust rule: the daemon target gets exactly `connect`'s trust bits toward the user's own host daemon, the ONE broker, no model provider, no hooks-trust store; the daemon adopts only a uid the laptop flipped under the lock. No protocol change, no new session-log entry, so no `protocol.d/` note and no `critical: true` question.)
+
+### Load-bearing assumption
+
+**The adopt is the commit point, and before it the laptop's `takeBack` decides: once `open{adopt}` RESOLVES, the daemon has already claimed the file (marker → unit, under `.<uid>.lock`) and only it writes `<uid>.jsonl`; while the adopt is unresolved, exactly one of `takeBack` and `claim` can win. So the hop needs no rollback after a resolved adopt, and a `takeBack` that succeeds proves the daemon never took the session.**
+
+- The claim precedes the answer: `persister.adopt(id)` = `load` + `store.claim` CAS, then `restore`, then the attach answer (U0c Execution 4 and 6; U0c D3 "the adopt claims BEFORE `restore` and before the answer").
+- `claim` and `takeBack` are compare-and-swaps under the per-uid file lock (`packages/daemon/src/session-log-store.ts:464-485`, the lock taken by `run()` for every op, U0c load-bearing assumption at `:633`, `:1110-1117`); U0c tests S3/S5/S6 prove exactly one wins.
+- A laptop write of a daemon-owned uid is refused under the lock (`session-log-store.ts:695`, `laptopWriteRefusal`), and `load` of one returns `unreadable` with the daemon reason (`:1284-1294`).
+
+The other half of single-writer is RA3′'s own and is a mutation-tested gate (Tests T2): **the runtime over the daemon writes nothing to the laptop store.** Today `saving` gates only the read-back write and blobs/artifacts (`packages/cli/src/local-runtime.ts:1396`, `:1447`, `:1472`); `saveAside` (`:1417`), `keepFork` (`:1426`) and `remove` on a delete (`:1350-1351`) are NOT gated — design 2 gates them.
+
+### Preconditions
+
+- **The hop orchestrator** opens the target before sealing the old runtime and never rolls back after step 4 (`packages/cli/src/session-hop.ts:1-17`, `:164-309`). Today step 3 is `old.freeze` → `load` (`:206-225`), step 4(a) `closeOrRefuseOwn` for a `preexisting` target (`:228-246`, `:327-341`), step 4(b) `openSeeded` + `saveConfirmedFor` (`:263-273`), step 5 seal → `onCommit` → bounded `dispose` (`:281-291`).
+- **The facade** holds the one broker and saver and knows the origin place (`view.place`, `packages/cli/src/hop-runtime.ts:94-96`, `:184`); its teardown is `current.dispose()` (`:234-244`); `main.ts:2434-2459` wires it with `load: (uid) => sessions.store.load(uid)` (`:2456`), the laptop-view store from `laptopSessionStore` (`tui-sessions.ts:90`).
+- **`LocalRuntime`** has `freeze` (`local-runtime.ts:1622-1637`), `ownUse` (`:1653-1659`, one `session/list`), `sealSessions` (`:1648`), `dispose` = close (`:1524-1530`) and `release` = detach (`:1531-1541`). `createLocalRuntime` builds one `RemoteClient` with the passed broker (`:1275`).
+- **`session/list`** gives a session's `running`, `attached`, `jobs` (shell jobs AND sub-agents) and `schedules` (`packages/protocol/src/session.ts:2525-2534`); `ownUseOf` carries `running, jobs, attached` but not `schedules` (`packages/cli/src/relay-state.ts:279-309`).
+- **The client hand-over** (U0c): `adoptSession(id, listener)` sends exactly `{sessionId, adopt: true}` and recovers a never-live adopt as an adopt (`packages/client/src/remote-client.ts:2319-2334`); `releaseSession(id)` REJECTS — `ReleaseRefused` / `UnknownSession` / `InvalidParams` mean nothing changed, a link error means "re-read the sidecar" (`:2336-2383`). An attach-mode `RemoteSession` opens eagerly through `attachSession` (`packages/client/src/remote-session.ts:840-863`).
+- **The store's flip primitives** exist on the laptop view: `handToDaemon(id) → LogCursor` and `takeBack(id, head)` (`session-log-store.ts:446-469`); the owner classifier is `daemon/src/session-owner.ts` (`classify` `:31-49`, `ownerOf` `:52`). The store's sidecar read is private (`readSidecar`, `session-log-store.ts:1392`).
+- **The daemon refuses a release** on `turn | queued | attached | children | jobs | schedules` with typed data; its text is `releaseRefusedText` (`packages/daemon/src/session-release.ts:53`, not exported from `@tentacle/daemon`'s index).
+- **The pick and the dial:** `pickDaemon({records, cwd, alive})` (`packages/cli/src/serve-pick.ts:41`), fed by `readDaemonRecords(configDir, {alive, freshWithinMs})` (`packages/daemon/src/device-store.ts:1448`) with `processAlive` (`:518`) and `DEFAULT_STALE_AFTER_MS` (`cli/src/discovery.ts`, as `pair.ts:213`). `connect` dials with `webSocketChannelFactory(url, opts)` (`packages/client/src/ws-channel.ts:257`; `connect.ts:276-279`); a 401 is `ChannelError("unauthorized")` (`ws-channel.ts:212`); a version skew is `explainVersionMismatch(error, kind)` (`client/src/version-mismatch.ts:27`).
+- **`connect`'s trust bits toward a host daemon:** `daemonWakes: true`, `sharedAutoAccept: true` (`connect.ts:311`, `:316`); no model provider (`:300`); hooks trust asked, never stored.
+- **The TUI holds a switching latch for the whole hop**, so a typed prompt goes back to the input (`packages/tui/src/useHop.ts:83`): no new turn starts in the old runtime mid-hop.
+- **The hop back is the existing `/move local` seed path**: a seeded worker restates its segment of the SAME file (`docs/feat/session-hop.md:217-221`, proven `:45-80`), and after a release the laptop reads and writes the file again (U0c test R3, `packages/daemon/test/release-adopt.test.ts:347-384`).
+- **`hopPlan` is still unwired** (RA1 Notes/debt): no production caller. RA3′ therefore does not rely on it for safety (design 1).
+
+### Design
+
+**1. The mode of a hop — pure, `session-hop.ts`.** `hopMode(from: HopPlace, spec: HopSpec)`:
+
+| from | spec | mode |
+|---|---|---|
+| `local` | `daemon` | `toDaemon` |
+| `daemon` | `local` (incl. `remoteOff`) | `fromDaemon` |
+| `daemon` | `container` / `attach` | refuse `can't move from the daemon: /remote-control off first` |
+| `daemon` | `daemon` | refuse `remote control is already on` |
+| `workload` | `daemon` | refuse `can't use remote control from <place>: /move local first` |
+| `local`/`workload` | `local` + `remoteOff` | refuse `remote control is not on` |
+| otherwise | — | `seed` (today's path, unchanged) |
+
+The texts are `hopPlan`'s (RA1 rows 2, 3, 5, 6), shared from one constant each, not copied. `HopRequest` gains `from: HopPlace`; the facade fills it from `view.place`. This is the orchestrator's own guard, so a daemon transition is safe even while `hopPlan` has no caller.
+
+**2. A runtime that never persists — `local-runtime.ts`.** `LocalRuntimeDeps.persist?: false`: `saving` starts `false`, and the three writers it does not gate today are gated: `saveAside`, `keepFork`, and `onSessionDeleted`'s `saver.remove` (a phone's `session/delete` is the daemon's to carry out; the laptop must not remove a file the daemon owns or is deleting). Reads (`readBlob`, `blobIndex`) stay: the daemon session's blobs are in the same per-project dir. This is "no laptop saver for the exposed uid": the shared saver instance is passed (the type requires it, and reads use it) but writes nothing.
+
+**3. Adopt and release on `LocalRuntime`.**
+- `adopt(id): Promise<PersistingController>`: `build(id, null, "adopt")` → a controller over `client.newSession(undefined, id, undefined, {attach: {adopt: true}})`; `RemoteSession.open()` calls `client.adoptSession(id, this)` when `attach.adopt` (one branch at `remote-session.ts:846`). Claimed by the caller (never kept for the next `createSession`), like `openSeeded({claim: true})`. A rejection deletes the controller, as `attachTo` does (`:1546-1548`).
+- `releaseOwn(id): Promise<void>`: `client.releaseSession(id)`; rejects as it does.
+- `ownUse` carries `schedules` (`relay-state.ts` `OwnUse.own.schedules`, from the list entry's `schedules ?? 0`).
+
+**4. The ownership seam — `HopDeps.owner`.** `{ handToDaemon(uid): Promise<LogCursor>; takeBack(uid, head): Promise<void>; ownerOf(uid): Promise<"laptop" | "daemon" | "unknown"> }`, built in `main.ts` from `sessions.store`. `ownerOf` is a new read-only `LogSessionStore.ownerOf(id)` that runs the existing `classify` on `readSidecar` (export a `sidecarOwner(read, id)` from `session-owner.ts`; no new rule). It is the "re-read the sidecar" U0c's client doc asks for.
+
+**5. `toDaemon` — local → daemon** (in `hopSession`, beside today's path):
+
+| step | action | on failure |
+|---|---|---|
+| 2 | `load(uid)`: `unreadable` → refuse; `absent` and not held → refuse `nothing to expose yet — send a message first` (`handToDaemon` refuses an empty log). Build the daemon target (design 6). | `failed`, nothing touched |
+| 3 | `old.freeze(uid)` | `failed` + target rollback |
+| 3b | `old.ownUse(uid)` on the WORKER: `null` → refuse; `running` → refuse; `jobs > 0` → refuse (`a background job or sub-agent is still running`); `schedules > 0` → refuse (`a scheduled wake is armed — the daemon would not get it`) | `failed` + rollback; no flip |
+| 4a | `owner.handToDaemon(uid)` → `head` | its `OwnerRefusedError` text → `failed` + rollback, nothing written |
+| 4b | `target.runtime.adopt(uid)` | see "adopt failed" below |
+| 5 | commit: `old.sealSessions()` → `onCommit` → bounded `old.dispose()` (the worker: no persister, nothing on disk) | notices only (no rollback, §load-bearing) |
+
+No `saveConfirmedFor` after the adopt: the daemon's claim IS the save (it wrote the unit before answering). No step 4(a) `closeOrRefuseOwn`: the daemon target is `preexisting: false`, because a `close` there would ARCHIVE a daemon session, and the CAS (not a `session/list` read) is the authority on our uid.
+
+**Adopt failed** (any rejection, including a link drop):
+1. `owner.takeBack(uid, head)` succeeds → the daemon never took it: rollback the target, `failed` `the daemon did not take the session (<reason>) — it stays here`. The worker is live and its next save lands (the marker says `laptop`).
+2. `takeBack` refused (`OwnerRefusedError`: a unit, the daemon claimed) → retry `adopt` ONCE (a live id attaches, U0c design 1) → success continues at step 5.
+3. The retry fails, or `takeBack` failed on I/O and `ownerOf` says `daemon`/`unknown` → the session is the daemon's (or nobody can tell): `old.sealSessions()`, rollback the target (detach), `failed` `the daemon holds this session but it could not be opened here — reopen it with tentacle connect (<reason>)`. Nothing is lost: the file is the daemon's and complete; the worker's further saves are refused with the store's one notice.
+
+**6. The daemon target — `hop-targets.ts` `daemonTarget`** (replaces RA1's refusal):
+- `pickDaemon({ records: deps.daemonRecords(), cwd: config.cwd, alive })`; production `daemonRecords` = `readDaemonRecords(config.configDir, {alive: processAlive, freshWithinMs: DEFAULT_STALE_AFTER_MS})`.
+  - `none` → `failed` `not moved: no tentacle daemon runs for this folder — start one: tentacle daemon` (RA4 replaces this with the auto-start).
+  - `refused` → `failed` `not moved: <pick.text>`.
+- `found` → `dial = deps.dialDaemon(url)` (production `webSocketChannelFactory(url)`), `channel = await dial()`; `ChannelError("unauthorized")` → `DAEMON_TOKEN_REFUSAL`; any other → `not moved: the daemon did not answer (<reason>)`.
+- `createLocalRuntime({ channel, channelFactory: dial, disposeTransport, permissions: shared.permissions, saver: shared.saver, persist: false, cwd: config.cwd, model: config.model, resume: null, sharedAutoAccept: true, daemonWakes: true, modelScope: "daemon", notify, onPeerError })`. No `modelProvider` (the daemon runs its own config here), no `hooksTrustStore` (the daemon reads this host's file; a new one is asked, never stored), no `hop` (a host daemon never offers `move_session`), no `keepArtifacts`. A version skew at `initialize` → `explainVersionMismatch(error, "serve")`'s text.
+- `HopBuilt { place: {kind: "daemon"}, folder: "local", daemonInPod: false, preexisting: false, rollback: bounded(runtime.release()) }` — **a daemon target is rolled back by DETACHING, never by closing**: after a claim, a close would archive the person's session.
+- Test seams on `HopTargetDeps`: `daemonRecords?` and `dialDaemon?` (as `spawnWorker`, `:116-120`).
+
+**7. `fromDaemon` — daemon → local:**
+
+| step | action | on failure |
+|---|---|---|
+| 2 | build the worker target (today's `workerTarget`) | `failed`, the session stays on the daemon |
+| 3 | `old.releaseOwn(uid)` | `ReleaseRefused{reason}` → rollback, `failed` `not moved: <releaseRefusedText(reason)>`; `UnknownSession`/`InvalidParams` → rollback, `failed` `the daemon does not hold this session`; a link error → `owner.ownerOf(uid)`: `laptop` → go on (it landed), `daemon` → rollback, `failed` `the daemon did not answer — the session stays there; retry`, `unknown` → rollback, `failed` naming it |
+| 4 | `load(uid)` → must be `ok`; `target.runtime.openSeeded(record, {claim: true})`; `saveConfirmedFor(uid)` | see below |
+| 5 | commit: seal old → `onCommit` → bounded `old.release()` (DETACH: anything else still open on the daemon stays the daemon's, never archived by a hop) | notices only |
+
+**After the release, a failure in step 4** (an unreadable file, a worker that cannot open or save): the session is a complete laptop session on disk (`host: "laptop"` marker at the daemon's tip). It is NOT re-exposed (a second hand-over inside a failure path doubles the states; the disk that failed would fail it too). `old.sealSessions()`, rollback the worker, `failed` `the session is back on this laptop's disk but could not be opened here (<reason>) — reopen it: tentacle --resume <id8>`. Never lost; RA5 shows it.
+
+`releaseRefusedText` is exported from `@tentacle/daemon` (one line in its index) — one wording site.
+
+**8. Facade teardown (Q1 = detach).** `dispose()` → `view.place.kind === "daemon" ? current.release() : current.dispose()`. The session, a phone's running turn and its jobs go on (connect-sessions decision 4). The exit line is RA5's.
+
+**9. Auto-accept.** Off after both directions: the adopt opens with it off (U0c D8) and the hop's commit turns it off (D9, `hop-runtime.ts:61-64`). RA3′ does NOT carry the switch with `session/set_auto_accept`: a switch never comes back on silently, and on the daemon it would keep approving after the TUI leaves (`remote-access.md` Review risks).
+
+**10. AGENTS §7 persistence — one sentence** (U0c D9 deferred it here; a description of the shipped path, not a weakening — flagged for the orchestrator): after "an unreadable or unknown sidecar → nobody writes it." add: "A session changes writer class only by a hand-over at an idle boundary: the laptop writes the `host: "daemon"` marker under the lock and the daemon claims it (`session/open{adopt}`); back, the daemon writes the `host: "laptop"` marker as its last write (`session/release`). A TUI on the daemon (`/remote-control`) saves nothing for that uid."
+
+#### Orchestrator decisions
+
+| # | question | picked (recommended) | rejected |
+|---|---|---|---|
+| D1 | Where the hand-over sequence lives | inside `hopSession`, selected by `hopMode(from, spec)` — the ONE ordered sequence (§7 one session path) | a separate `remoteControlSession` function: a second hop path to keep in step |
+| D2 | `preexisting` for the daemon target | `false`: skip 4(a); the CAS decides | `true` (`remote-access.md:173`, pre-unified-store): `closeOwn` would archive a daemon session |
+| D3 | Rollback of a daemon runtime | detach (`release()`) | `dispose()`: closes = archives after a claim |
+| D4 | How "no saver" is expressed | `persist: false` on the shared saver, gating every write path | `stopSaving()` after build: leaves `saveAside`/`keepFork`/`remove` open; a null saver: breaks blob reads |
+| D5 | A lost adopt answer | `takeBack` CAS; refused → retry adopt once; still failing → seal + reopen hint | assume failure and `takeBack` blindly: is a CAS, so safe, but loses the "it IS there" message; assume success: unsafe |
+| D6 | A lost release answer | `ownerOf` re-read decides | retry `release`: `UnknownSession` after a landed release reads as failure |
+| D7 | Failure after a landed release | stop with a `--resume` hint; the file is complete | re-expose (second hand-over in a failure path) |
+| D8 | Worker busy facts before the flip | measured by the orchestrator from ONE `session/list` (running, jobs incl. sub-agents, schedules); a `null` is a refusal | rely on `hopPlan` (unwired), or carry schedules (the laptop log has none; U0c D7) |
+| D9 | Schedules across the hop (the eval's "unverified") | never cross: refused both ways (worker side D8, daemon side `ReleaseRefused{schedules}`) | migrate them: no carrier in the laptop log |
+| D10 | Auto-accept after the hop | off both ways | carry with `set_auto_accept` |
+| D11 | `none` daemon | one refusal naming `tentacle daemon` (RA4 adds the start) | start it here: RA4's scope |
+| D12 | Changelog | none (unreachable until RA5) | a fragment about unreachable code |
+| D13 | `hopPlan` wiring | RA5 calls it at the command (with `attachedOthers` from `ownUse`); RA3′'s `hopMode` + 3b + the daemon's release refusals are the safety | wire the feed here: RA5's command surface |
+
+### Files
+
+In dependency order:
+1. `packages/daemon/src/session-owner.ts`: export `sidecarOwner(read, id)` (the existing `classify`, owner only).
+2. `packages/daemon/src/session-log-store.ts`: `ownerOf(id)` (read-only, either view).
+3. `packages/daemon/src/index.ts`: export `releaseRefusedText`.
+4. `packages/client/src/remote-session.ts`: `attach.adopt` → `adoptSession`.
+5. `packages/client/src/remote-client.ts`: `newSession`'s `attach` option type gains `adopt?: boolean` (no logic).
+6. `packages/cli/src/relay-state.ts`: `OwnUse.own.schedules`.
+7. `packages/cli/src/local-runtime.ts`: `persist?: false` + the three gates; `adopt`, `releaseOwn` (interface + impl).
+8. `packages/cli/src/session-hop.ts`: `hopMode`; `HopRequest.from`; `HopDeps.owner`; the `toDaemon` and `fromDaemon` branches.
+9. `packages/cli/src/hop-targets.ts`: `daemonTarget` + the two seams.
+10. `packages/cli/src/hop-runtime.ts`: pass `from` and `owner` (new `HopRuntimeDeps.owner`); daemon-place teardown.
+11. `packages/cli/src/main.ts`: `owner` from `sessions.store` (`:2456` neighbourhood).
+12. `AGENTS.md` §7: the one sentence (design 10).
+13. Tests (below).
+
+Not touched: protocol (U0c shipped it), `client/mapping.ts`, the TUI, `hop-feed.ts`, `hop-plan.ts` (texts are imported from it, not changed).
+
+### Failure modes
+
+Local → daemon (who may write `<uid>.jsonl` at each point):
+
+| point / event | on disk | writer | converges to |
+|---|---|---|---|
+| no daemon / token / TLS / 401 / version | unchanged | laptop saver | refusal line; worker untouched |
+| freeze fails | unchanged | laptop saver | `failed`; worker live |
+| worker busy (turn, job, sub-agent, schedule) or list unreadable | unchanged | laptop saver | refusal before any flip |
+| `handToDaemon` refused (open turn, fork pending, empty) | unchanged | laptop saver | its reason; nothing written |
+| after the flip, before the adopt | `host: "daemon"` marker | **none** (laptop refused, daemon not claimed) | adopt or `takeBack` decides; crash here → next daemon start adopts (U0c), i.e. Q1's detached outcome |
+| adopt refused definitely (`TooManySessions`, `InvalidParams`) | marker | none | `takeBack` → laptop marker → worker saves again |
+| adopt claimed, answer lost | unit | daemon | `takeBack` refused → retry adopt attaches → moved |
+| retry fails | unit | daemon | seal old, `failed` + `tentacle connect` hint; the worker's saves refused with one notice |
+| commit: old dispose hangs | unit | daemon | `the old session did not close` notice (worker has no file) |
+| exposed: TUI `/clear` / a phone delete / an aside | unit | daemon only | `persist: false` gates `keepFork`, `remove`, `saveAside` (T2) |
+| exposed: daemon restarts | unit | daemon | the reload restores it; the client redials (`channelFactory`) and re-opens as a plain attach (U0c) |
+| exposed: TUI quits | unit | daemon | `release()` detaches (Q1); session live, detached |
+
+Daemon → local:
+
+| point / event | on disk | writer | converges to |
+|---|---|---|---|
+| worker cannot start | unit | daemon | `failed`, still exposed |
+| `ReleaseRefused{turn, queued, attached, children, jobs, schedules}` | unit | daemon | the reason's text; worker rolled back |
+| release answer lost, it landed | laptop marker | none | `ownerOf` → `laptop` → continue |
+| release answer lost, it did not land | unit | daemon | `ownerOf` → `daemon` → `failed`, retry |
+| after release, `load`/open/save fails | laptop marker | none / laptop | `failed` + `--resume` hint; complete on disk |
+| commit | laptop marker | laptop saver (worker) | the worker restates its segment of the same file |
+| a phone opens the uid after release | laptop marker | — | refused (`laptopOwned`, U0b) |
+
+Version skew: an older daemon fails at `initialize` (U0c bump) → the build's version line. Empty input: no `sessionId` → `this session has no id yet` (today's).
+
+### Tests
+
+Rig: copy `packages/cli/test/session-hop-e2e.test.ts` (real `SessionHost` + `Connection` over `createChannelPair`, `createLocalRuntime`, `createHopRuntime`) and add a daemon `SessionHost` WITH a persister on the SAME temp dir as a laptop-view `LogSessionStore` (pattern: `packages/daemon/test/release-adopt.test.ts` `rig(where)`/`laptopLog`). Inject `daemonRecords` and `dialDaemon` (a channel pair per dial; a fault-injecting channel that drops the next response for the lost-answer cases). `until`/`untilAsync` only, never a fixed sleep (§9). New file: `packages/cli/test/remote-control-hop.test.ts`; T1 in `session-hop.test.ts`; T2 in a new `local-runtime-persist.test.ts`.
+
+Red first, on assertions: add the types and stubs (`hopMode` returns `seed`, `adopt`/`releaseOwn` reject, `persist` ignored, `ownerOf` returns `unknown`, the factory keeps RA1's refusal), run, record the failures, then implement.
+
+- **T1 `hopMode`**: one row per table line; texts equal `hopPlan`'s.
+- **T2 `persist: false`**: a turn, a `/clear` fork, an aside-triggering fork, a `session_deleted` → a spy `SaveTarget` sees ZERO writes/forks/asides/removes; blob reads still work. **Mutation** per gate (drop each of the four) → red.
+- **T3 local → daemon happy**: after the hop the sidecar is a daemon unit; the laptop store received no write after `handToDaemon` (spy count); the adopted controller's history equals the laptop log's; a prompt on the daemon continues the SAME file (one `<uid>.jsonl`, no `.aside`); the daemon's `session/list` lists it; the TUI controller is the adopted one. Red: RA1's refusal.
+- **T4 local → daemon failures**: (a) `none`/`refused`/401/version → their lines, files byte-identical; (b) busy worker: running, a job, an armed schedule, list `null` → refused, no sidecar; (c) daemon at `maxSessions` → `takeBack`, laptop marker, a worker save lands; (d) adopt claimed, answer dropped → moved after the retry, one owner (unit). **Mutations:** skip `takeBack` → (c) red (the worker's save is refused); `takeBack` ignored and rollback taken on any adopt error → (d) red (session left claimed while the TUI stays on a worker whose saves are refused).
+- **T5 daemon → local happy**: from T3's state → laptop marker at the daemon's tip; the worker's history = original + the daemon's turn; a worker turn lands in the SAME file, no `.aside`; the daemon lists nothing and archives nothing.
+- **T6 daemon → local failures**: a second client attached → `ReleaseRefused{attached}` text, worker rolled back, still on the daemon, file unchanged; answer dropped after the release landed → `ownerOf` laptop → moved; answer dropped with the release NOT sent (link down) → `failed`, still the daemon's. **Mutation:** treat any release rejection as landed (no `ownerOf`) → the last case red (two owners / a worker over a daemon unit).
+- **T7 single broker**: a daemon-side ask after the hop reaches the SAME `SpyBroker` given to the facade. **Mutation:** `daemonTarget` builds its own `PermissionBroker` → red.
+- **T8 teardown**: on a daemon place `facade.dispose()` leaves the session live, `attached: 0`, NOT archived; on a local place it closes. **Mutation:** always `dispose()` → red.
+- **T9 rollback never closes**: a `toDaemon` hop failing after the build (freeze fails) leaves no archived session on the daemon; with (d)'s retry failing, the session stays live on the daemon. **Mutation:** daemon rollback = `dispose()` → red.
+- **T10 `ownerOf`** (`daemon/test/adopt-store.test.ts`): absent → laptop, laptop marker → laptop, daemon marker/unit → daemon, garbage → unknown.
+
+Gate before done: `bun run check` against the clean lint baseline (AGENTS §6).
+
+## Execution
+
+*(empty until executed)*
+
+## Review
+
+*(empty until reviewed — mandatory fresh-context Opus, red-teaming the §7 persistence invariant at every row of the two Failure-modes tables)*
