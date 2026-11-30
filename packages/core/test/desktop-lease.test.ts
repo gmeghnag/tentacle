@@ -1,0 +1,404 @@
+/**
+ * docs/feat/desktop-control.md, slice D0 (`docs/feat/desktop-control-d0.md`):
+ * the PURE desktop control-lease module. Every rule of `decideDesktopAction` is
+ * table-tested here, because each one is a safety property: a wrong verdict
+ * types into the machine the person is sitting at.
+ *
+ * Non-vacuity: this file cannot be red before the module exists (a missing
+ * module is an import error, not a behaviour), so each rule below names the
+ * mutation that makes it red (AGENTS §9); the executor ran them.
+ */
+import { describe, expect, test } from "bun:test";
+import {
+  type DesktopAction,
+  type DesktopContext,
+  type DesktopLease,
+  type DesktopWindow,
+  LEASE_EXTEND_MS,
+  LEASE_MAX_MS,
+  type LeaseEndReason,
+  decideDesktopAction,
+  desktopAskRequest,
+  endLease,
+  extendLease,
+  grantLease,
+  isPersonOrigin,
+  leaseStatus,
+} from "../src/desktop-lease.ts";
+import { DESKTOP_ACTION_TOOL } from "../src/permission.ts";
+
+const T0 = 1_000_000;
+const notes: DesktopWindow = { app: "Notes", id: "w-notes", title: "Notes — scratch" };
+const other: DesktopWindow = { app: "Finder", id: "w-finder", title: "Finder" };
+const chrome: DesktopWindow = {
+  app: "Chrome",
+  id: "w-chrome",
+  title: "example.com",
+  browser: true,
+};
+const budget: DesktopWindow = { app: "Numbers", id: "w-budget", title: "Budget" };
+
+const ctx = (over: Partial<DesktopContext> = {}): DesktopContext => ({
+  sessionId: "s1",
+  turnId: "t1",
+  now: T0,
+  neverCapture: [],
+  ...over,
+});
+
+const leaseOn = (window: DesktopWindow, over: Partial<DesktopLease> = {}): DesktopLease => ({
+  sessionId: "s1",
+  turnId: "t1",
+  window,
+  grantedAt: T0,
+  expiresAt: T0 + LEASE_MAX_MS,
+  extensions: [],
+  ...over,
+});
+
+const action = (
+  op: DesktopAction["op"],
+  over: Omit<Partial<DesktopAction>, "op"> = {},
+): DesktopAction => ({ op, ...over });
+
+describe("leaseStatus", () => {
+  // Mutation: `>` for `>=` → red at the boundary.
+  test("live up to, not at, expiresAt", () => {
+    const lease = leaseOn(notes);
+    expect(leaseStatus(lease, ctx({ now: T0 + 1 }))).toEqual({
+      live: true,
+      remainingMs: LEASE_MAX_MS - 1,
+    });
+    expect(leaseStatus(lease, ctx({ now: lease.expiresAt - 1 }))).toEqual({
+      live: true,
+      remainingMs: 1,
+    });
+    expect(leaseStatus(lease, ctx({ now: lease.expiresAt }))).toEqual({
+      live: false,
+      reason: "expiry",
+    });
+  });
+
+  // Mutation: drop the `now < grantedAt` test → a clock going back lengthens a lease → red.
+  test("a clock that goes backwards never lengthens it", () => {
+    expect(leaseStatus(leaseOn(notes), ctx({ now: T0 - 1 }))).toEqual({
+      live: false,
+      reason: "expiry",
+    });
+  });
+
+  // Mutation: drop the sessionId/turnId comparison → a missed turn-end never ends it → red.
+  test("another session or turn is not live (fail-closed even if the event was missed)", () => {
+    expect(leaseStatus(leaseOn(notes), ctx({ sessionId: "s2" }))).toEqual({
+      live: false,
+      reason: "turn-end",
+    });
+    expect(leaseStatus(leaseOn(notes), ctx({ turnId: "t2" }))).toEqual({
+      live: false,
+      reason: "turn-end",
+    });
+  });
+
+  // Mutation: read `ended` last → a stop reported as "turn-end" → red.
+  test("an ended lease reports its own reason, whatever the clock", () => {
+    for (const reason of [
+      "expiry",
+      "stop",
+      "user-input",
+      "window-closed",
+      "focus-lost",
+      "turn-end",
+      "detach",
+    ] satisfies LeaseEndReason[]) {
+      expect(leaseStatus(endLease(leaseOn(notes), reason, T0 + 5), ctx())).toEqual({
+        live: false,
+        reason,
+      });
+    }
+  });
+});
+
+describe("decideDesktopAction", () => {
+  // Rule 1. Mutation: drop it → a never-captured window is controlled → red.
+  // Rule 1 is WINDOW-scoped: a whole-display capture names no window, so it is
+  // rule 2's hard ask (what it may include is the OS helper's report, D2/D5).
+  test("a neverCapture window is refused, case-insensitively, whatever the op", () => {
+    const never = ctx({ neverCapture: ["Notes"] });
+    for (const act of [
+      action("observe", { window: notes }),
+      action("type", { window: notes }),
+      action("mouse", { window: notes }),
+      action("type", { window: notes, passwordField: true }),
+      action("close", { window: notes }),
+    ]) {
+      expect(decideDesktopAction(leaseOn(notes), act, never)).toEqual({
+        verdict: "refuse",
+        reason: "this window is never captured or controlled",
+      });
+    }
+    expect(decideDesktopAction(null, action("observe", { window: notes }), never).verdict).toBe(
+      "refuse",
+    );
+  });
+
+  // Rule order: rule 1 beats the browser and password rules. Mutation: reorder → red.
+  test("neverCapture beats browser / password field", () => {
+    const never = ctx({ neverCapture: ["chrome", "numbers"] });
+    expect(decideDesktopAction(null, action("type", { window: chrome }), never)).toEqual({
+      verdict: "refuse",
+      reason: "this window is never captured or controlled",
+    });
+    expect(
+      decideDesktopAction(
+        leaseOn(budget),
+        action("type", { window: budget, passwordField: true }),
+        ctx({ neverCapture: ["NUMBERS"] }),
+      ).verdict,
+    ).toBe("refuse");
+  });
+
+  // Rule 2/3. Mutation: make any of them `run`-able by a lease → red.
+  test("hard ops always ask, even inside a live lease on that very window", () => {
+    const lease = leaseOn(notes);
+    for (const op of ["launch", "close", "clipboard_read", "clipboard_write"] as const) {
+      const decision = decideDesktopAction(lease, action(op, { window: notes }), ctx());
+      expect(decision.verdict).toBe("ask");
+      if (decision.verdict === "ask") {
+        expect(decision.hard).toBe(true);
+        expect(decision.grants).toBe(false);
+      }
+    }
+    const capture = decideDesktopAction(lease, action("display_capture"), ctx());
+    expect(capture.verdict === "ask" && capture.hard).toBe(true);
+    expect(capture.verdict === "ask" && capture.grants).toBe(false);
+    expect(capture.verdict === "ask" && capture.reason).toBe("the whole screen");
+  });
+
+  // Rule 4. Mutation: guess a target → an action runs on an unnamed window → red.
+  test("a window-scoped op with no window is refused, never guessed", () => {
+    for (const op of ["observe", "type", "keys", "mouse", "focus"] as const) {
+      expect(decideDesktopAction(leaseOn(notes), action(op), ctx())).toEqual({
+        verdict: "refuse",
+        reason: "the action names no window",
+      });
+    }
+  });
+
+  // Rule 5. Mutation: let the lease cover a browser window → red.
+  test("a browser window is always asked, and points at the browser tools", () => {
+    const decision = decideDesktopAction(
+      leaseOn(chrome),
+      action("mouse", { window: chrome }),
+      ctx(),
+    );
+    expect(decision).toEqual({
+      verdict: "ask",
+      hard: true,
+      reason: "use the browser tools",
+      grants: false,
+    });
+  });
+
+  // Rule 6. Mutation: drop it → a lease types into a password field unasked → red.
+  test("typing into a password field is always asked", () => {
+    expect(
+      decideDesktopAction(
+        leaseOn(budget),
+        action("type", { window: budget, passwordField: true }),
+        ctx(),
+      ),
+    ).toEqual({ verdict: "ask", hard: true, reason: "a password field", grants: false });
+    // The same window without the field is lease-covered (rule 7).
+    expect(decideDesktopAction(leaseOn(budget), action("type", { window: budget }), ctx())).toEqual(
+      { verdict: "run" },
+    );
+  });
+
+  // Rule 7. Mutation: compare ids only (or apps only) → another window's action runs → red.
+  test("a live lease runs the ops it covers on its own window", () => {
+    for (const op of ["observe", "type", "keys", "mouse", "focus"] as const) {
+      expect(decideDesktopAction(leaseOn(notes), action(op, { window: notes }), ctx())).toEqual({
+        verdict: "run",
+      });
+    }
+    expect(
+      decideDesktopAction(
+        leaseOn(notes),
+        action("observe", { window: { ...notes, id: "w-notes-2" } }),
+        ctx(),
+      ).verdict,
+    ).toBe("ask");
+  });
+
+  // Rule 8. Mutation: run it, or move the lease → red.
+  test("another window inside a live lease always asks, and grants nothing", () => {
+    expect(decideDesktopAction(leaseOn(notes), action("type", { window: other }), ctx())).toEqual({
+      verdict: "ask",
+      hard: true,
+      reason: "another window",
+      grants: false,
+    });
+  });
+
+  // Rules 7/8 with a dead lease: back to rule 9. Mutation: ignore leaseStatus → red.
+  test("an expired lease decides nothing: the plain ask, which may grant", () => {
+    const spent = leaseOn(notes, { expiresAt: T0 });
+    expect(decideDesktopAction(spent, action("type", { window: notes }), ctx())).toEqual({
+      verdict: "ask",
+      hard: false,
+      reason: "no control lease on this window",
+      grants: true,
+    });
+  });
+
+  // Rule 9. Mutation: `grants: false` → D3 can never open a lease → red.
+  test("with no lease at all the first ask is the one that may grant", () => {
+    expect(decideDesktopAction(null, action("observe", { window: notes }), ctx())).toEqual({
+      verdict: "ask",
+      hard: false,
+      reason: "no control lease on this window",
+      grants: true,
+    });
+  });
+});
+
+describe("grantLease", () => {
+  // Mutation: grant off a hard ask → approving a launch hands over the launched window → red.
+  test("only a grants:true decision creates one, on the action's window, for 10 minutes", () => {
+    const act = action("type", { window: notes });
+    const decision = decideDesktopAction(null, act, ctx());
+    const lease = grantLease(decision, act, ctx());
+    expect(lease).toEqual({
+      sessionId: "s1",
+      turnId: "t1",
+      window: notes,
+      grantedAt: T0,
+      expiresAt: T0 + LEASE_MAX_MS,
+      extensions: [],
+    });
+    expect(
+      grantLease(decideDesktopAction(null, action("launch"), ctx()), action("launch"), ctx()),
+    ).toBeNull();
+    expect(
+      grantLease(
+        decideDesktopAction(leaseOn(notes), action("close", { window: notes }), ctx()),
+        action("close", { window: notes }),
+        ctx(),
+      ),
+    ).toBeNull();
+  });
+
+  // Mutation: drop the run/refuse check → a refusal yields a lease → red.
+  test("never off a run or a refusal", () => {
+    const act = action("observe", { window: notes });
+    expect(grantLease({ verdict: "run" }, act, ctx())).toBeNull();
+    expect(grantLease({ verdict: "refuse", reason: "no" }, act, ctx())).toBeNull();
+  });
+});
+
+describe("endLease", () => {
+  // Mutation: overwrite `ended` → a stop then a window-close reports the wrong reason → red.
+  test("the first reason wins, idempotently", () => {
+    const stopped = endLease(leaseOn(notes), "stop", T0 + 10);
+    expect(stopped.ended).toEqual({ reason: "stop", at: T0 + 10 });
+    const again = endLease(stopped, "window-closed", T0 + 20);
+    expect(again).toEqual(stopped);
+    expect(endLease(again, "stop", T0 + 30)).toEqual(stopped);
+  });
+});
+
+describe("extendLease", () => {
+  // Mutation: `now + LEASE_EXTEND_MS` instead of `expiresAt + …` → the label lies → red.
+  test("adds exactly 10 minutes to expiresAt, records the person, keeps the window", () => {
+    const lease = leaseOn(notes);
+    const by = { kind: "indicator" } as const;
+    const result = extendLease(lease, by, ctx({ now: T0 + 60_000 }));
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+    expect(result.lease.expiresAt).toBe(T0 + LEASE_MAX_MS + LEASE_EXTEND_MS);
+    expect(result.lease.extensions).toEqual([{ by, at: T0 + 60_000 }]);
+    expect(result.lease.window).toEqual(notes);
+    expect(result.lease.sessionId).toBe("s1");
+    expect(result.lease.turnId).toBe("t1");
+    // A second click adds ten more, still from the current expiry.
+    const twice = extendLease(result.lease, { kind: "device", deviceId: "phone-1" }, ctx());
+    expect(twice.ok && twice.lease.expiresAt).toBe(T0 + LEASE_MAX_MS + 2 * LEASE_EXTEND_MS);
+    expect(twice.ok && twice.lease.extensions.length).toBe(2);
+    // The input lease is untouched.
+    expect(lease.expiresAt).toBe(T0 + LEASE_MAX_MS);
+  });
+
+  // Mutation: accept any object → the model could extend its own lease → red.
+  test("refuses a model origin, an empty device id, or a wrong shape", () => {
+    const lease = leaseOn(notes);
+    for (const by of [
+      { kind: "model" },
+      { kind: "device", deviceId: "" },
+      { kind: "device" },
+      {},
+      { kind: "indicator", deviceId: "x" },
+    ]) {
+      expect(extendLease(lease, by as never, ctx())).toEqual({ ok: false, reason: "not-a-person" });
+    }
+    expect(isPersonOrigin({ kind: "indicator" })).toBe(true);
+    expect(isPersonOrigin({ kind: "device", deviceId: "phone-1" })).toBe(true);
+    expect(isPersonOrigin(null)).toBe(false);
+    expect(isPersonOrigin("indicator")).toBe(false);
+  });
+
+  // Mutation: skip the liveness test → a dead lease comes back to life → red.
+  test("refuses a lease that is over: ended, expired, or another turn", () => {
+    expect(extendLease(endLease(leaseOn(notes), "stop", T0), { kind: "indicator" }, ctx())).toEqual(
+      { ok: false, reason: "not-live" },
+    );
+    expect(extendLease(leaseOn(notes, { expiresAt: T0 }), { kind: "indicator" }, ctx())).toEqual({
+      ok: false,
+      reason: "not-live",
+    });
+    expect(extendLease(leaseOn(notes), { kind: "indicator" }, ctx({ turnId: "t2" }))).toEqual({
+      ok: false,
+      reason: "not-live",
+    });
+  });
+});
+
+describe("desktopAskRequest", () => {
+  // Mutation: drop the scope sentence from a grant ask → the person approves
+  // "a click" while granting ten minutes of control → red.
+  test("a grant ask names the op, the window and the scope it grants", () => {
+    const act = action("type", { window: notes });
+    const decision = decideDesktopAction(null, act, ctx());
+    if (decision.verdict !== "ask") {
+      throw new Error("expected an ask");
+    }
+    const req = desktopAskRequest(decision, act);
+    expect(req.kind).toBe("desktop_action");
+    expect(req.tool).toBe(DESKTOP_ACTION_TOOL);
+    expect(req.level).toBe("ask");
+    expect(req.input).toEqual(act);
+    expect(req.title).toContain("Type into");
+    expect(req.title).toContain(notes.title);
+    expect(req.title).toContain("control this window for up to 10 minutes, this turn only");
+    expect(req.title).not.toContain("asked every time");
+    // Once-only in core: the ask cannot become a lasting "always" (D0's kind).
+    expect(req.suggestion).toBeUndefined();
+  });
+
+  // Mutation: drop "asked every time" from a hard ask → the person thinks their
+  // approval covered the rest of the turn → red.
+  test("a hard ask says it is asked every time, and why", () => {
+    const act = action("display_capture");
+    const decision = decideDesktopAction(leaseOn(notes), act, ctx());
+    if (decision.verdict !== "ask") {
+      throw new Error("expected an ask");
+    }
+    const req = desktopAskRequest(decision, act);
+    expect(req.kind).toBe("desktop_action");
+    expect(req.title).toContain("Capture the whole screen");
+    expect(req.title).toContain("asked every time");
+    expect(req.title).toContain("the whole screen");
+    expect(req.title).not.toContain("10 minutes");
+  });
+});

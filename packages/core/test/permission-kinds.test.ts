@@ -9,6 +9,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import {
+  DESKTOP_ACTION_TOOL,
   EXTERNAL_ANSWER,
   type PermissionKind,
   type PermissionRequest,
@@ -30,6 +31,7 @@ describe("external answer table", () => {
       app_publish: "owner-only",
       container_preview: "owner-only",
       container_share: "owner-only",
+      desktop_action: "owner-only",
     });
     const kinds = Object.keys(EXTERNAL_ANSWER) as PermissionKind[];
     expect(kinds.filter((k) => externalMayAnswer(k))).toEqual(["tool"]);
@@ -81,6 +83,42 @@ describe("container_preview (container-apps-devices OD2)", () => {
 
   test("an external caller never answers it", () => {
     expect(externalMayAnswer("container_preview")).toBe(false);
+  });
+});
+
+// docs/feat/desktop-control-d0.md: a keystroke / click / capture on the owner's
+// own desktop. Mutations: drop it from `onceOnlyAsk`, let `autoApproves` accept
+// it, or mark it `once` in `EXTERNAL_ANSWER` → red.
+describe("desktop_action (desktop-control D0)", () => {
+  const desktop = DESKTOP_ACTION_TOOL as PermissionKind;
+
+  test("auto-accept never answers it, even on its own turn", () => {
+    expect(autoApproves(req(desktop), true)).toBe(false);
+    expect(autoApproves(req(desktop))).toBe(false);
+  });
+
+  test("once-only: no «always» rule can ever be made", () => {
+    expect(onceOnlyAsk(req(desktop))).toBe(true);
+  });
+
+  test("an external caller never answers it", () => {
+    expect(externalMayAnswer(desktop)).toBe(false);
+  });
+});
+
+// The fail-open guard (desktop-control-d0, Context "Correction to the eval's
+// premise"): `autoApproves` is a deny-list and `onceOnlyAsk` an allow-list, so a
+// NEW kind left out of them silently becomes auto-approvable. This makes the
+// next forgotten kind red instead.
+describe("every kind but `tool` and `session_hop` refuses auto-accept", () => {
+  test("no kind is auto-approvable by default", () => {
+    const kinds = Object.keys(EXTERNAL_ANSWER) as PermissionKind[];
+    for (const kind of kinds) {
+      if (kind === "tool" || kind === "session_hop") {
+        continue;
+      }
+      expect({ kind, auto: autoApproves(req(kind), true) }).toEqual({ kind, auto: false });
+    }
   });
 });
 

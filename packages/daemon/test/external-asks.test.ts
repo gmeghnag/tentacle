@@ -84,6 +84,16 @@ describe("external asks", () => {
     expect(callerMayAnswer(own, "owner")).toBe(false);
   });
 
+  // Mutation: drop the `desktop_action` branch of `askOf` (→ kind `tool`), or
+  // mark it `once` in core's table → an external caller types into the owner's
+  // desktop (docs/feat/desktop-control-d0.md) → red.
+  test("a desktop action ask is the owner's only, in every mode", () => {
+    const own = askOf(update({ tool: "desktop_action" }), true);
+    expect(own.kind).toBe("desktop_action");
+    expect(callerMayAnswer(own, "both")).toBe(false);
+    expect(callerMayAnswer(own, "owner")).toBe(false);
+  });
+
   // Mutation (the plan's): route by requestId without the kind check → the
   // owner-only and the unattributed asks resolve → red.
   test("resolve: only a caller-answerable pending ask, only its *_once option", () => {

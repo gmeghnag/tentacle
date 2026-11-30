@@ -1,0 +1,301 @@
+/**
+ * The desktop control lease (docs/feat/desktop-control.md §3, slice D0).
+ *
+ * The feature drives the person's OWN desktop, so every action is asked through
+ * the one broker (`kind: "desktop_action"`, once-only, owner-only) and the only
+ * convenience the owner approved is a LEASE: one ask grants ONE window for at
+ * most ten minutes, inside the current turn. This module is the whole decision
+ * — PURE: no I/O, no React, no clock of its own (`now` is injected by the
+ * caller, a monotonic ms clock at the D3 call site). The OS helper (D2/D5) only
+ * reports facts about windows; nothing here touches a desktop.
+ *
+ * Load-bearing properties, each table-tested in
+ * `packages/core/test/desktop-lease.test.ts`:
+ * - a window in `neverCapture` is refused, never merely asked;
+ * - hard ops (launch, close, clipboard, whole-display capture, another window, a
+ *   browser window, typing into a password field) ALWAYS ask, even inside a
+ *   live lease, and never grant one;
+ * - a lease cannot outlive its turn or its window, and a clock going backwards
+ *   never lengthens it;
+ * - only a PERSON extends it (`extendLease` validates the origin at runtime; no
+ *   tool path reaches it, which is what makes "never by the model" structural).
+ */
+import { DESKTOP_ACTION_TOOL, type PermissionRequest } from "./permission.ts";
+
+/** How long one grant lasts (the owner's "≤ 10 min"). */
+export const LEASE_MAX_MS = 10 * 60_000;
+/** How much one person's "extend" adds. */
+export const LEASE_EXTEND_MS = 10 * 60_000;
+
+/** A window the desktop helper reports. `browser`: a browser window (never leased). */
+export interface DesktopWindow {
+  readonly app: string;
+  readonly id: string;
+  readonly title: string;
+  readonly browser?: true;
+}
+
+/**
+ * What the model may ask to do. The first five are window-scoped and a lease can
+ * cover them; the rest are never covered, whatever the lease
+ * (docs/feat/desktop-control.md §3).
+ */
+export type DesktopOp =
+  | "observe"
+  | "type"
+  | "keys"
+  | "mouse"
+  | "focus"
+  | "launch"
+  | "close"
+  | "clipboard_read"
+  | "clipboard_write"
+  | "display_capture";
+
+/** One action the model proposed. `passwordField`: the helper says it is one. */
+export interface DesktopAction {
+  readonly op: DesktopOp;
+  readonly window?: DesktopWindow;
+  readonly passwordField?: true;
+}
+
+/** Why a lease is over. The first reason recorded wins. */
+export type LeaseEndReason =
+  | "expiry"
+  | "stop"
+  | "user-input"
+  | "window-closed"
+  | "focus-lost"
+  | "turn-end"
+  | "detach";
+
+/** Who extended a lease: a person at the machine, or one of their paired devices. */
+export type PersonOrigin =
+  | { readonly kind: "indicator" }
+  | { readonly kind: "device"; readonly deviceId: string };
+
+export interface DesktopLease {
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly window: DesktopWindow;
+  readonly grantedAt: number;
+  readonly expiresAt: number;
+  readonly extensions: readonly { readonly by: PersonOrigin; readonly at: number }[];
+  readonly ended?: { readonly reason: LeaseEndReason; readonly at: number };
+}
+
+/** What a decision is made in: the turn, the clock, and the person's never-capture list. */
+export interface DesktopContext {
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly now: number;
+  readonly neverCapture: readonly string[];
+}
+
+/** `ask`: the broker asks a person. `grants`: an approval opens a lease (D3). */
+export type DesktopDecision =
+  | { readonly verdict: "run" }
+  | {
+      readonly verdict: "ask";
+      readonly hard: boolean;
+      readonly reason: string;
+      readonly grants: boolean;
+    }
+  | { readonly verdict: "refuse"; readonly reason: string };
+
+/** The `ask` arm of `DesktopDecision` (what `desktopAskRequest` takes). */
+export type DesktopAsk = Extract<DesktopDecision, { readonly verdict: "ask" }>;
+
+/** The ops a lease NEVER covers: a side effect beyond the leased window. */
+const HARD_REASONS: Partial<Record<DesktopOp, string>> = {
+  launch: "launching an app",
+  close: "closing a window",
+  clipboard_read: "reading the clipboard",
+  clipboard_write: "writing the clipboard",
+};
+
+/** Human labels for the ask's title. */
+const OP_LABEL: Record<DesktopOp, string> = {
+  observe: "Look at",
+  type: "Type into",
+  keys: "Press keys in",
+  mouse: "Click in",
+  focus: "Focus",
+  launch: "Launch an app",
+  close: "Close",
+  clipboard_read: "Read the clipboard",
+  clipboard_write: "Write the clipboard",
+  display_capture: "Capture the whole screen",
+};
+
+/** Is `lease` still usable in `ctx`? Fail-closed: unknown is not live. */
+export function leaseStatus(
+  lease: DesktopLease,
+  ctx: DesktopContext,
+):
+  | { readonly live: true; readonly remainingMs: number }
+  | { readonly live: false; readonly reason: LeaseEndReason } {
+  if (lease.ended !== undefined) {
+    return { live: false, reason: lease.ended.reason };
+  }
+  // A missed turn-end event must not leave a lease alive: compare the turn itself.
+  if (lease.sessionId !== ctx.sessionId || lease.turnId !== ctx.turnId) {
+    return { live: false, reason: "turn-end" };
+  }
+  // `>=`: a lease is over AT its expiry. `now < grantedAt`: a clock that went
+  // backwards never lengthens one.
+  if (ctx.now >= lease.expiresAt || ctx.now < lease.grantedAt) {
+    return { live: false, reason: "expiry" };
+  }
+  return { live: true, remainingMs: lease.expiresAt - ctx.now };
+}
+
+/** The first matching rule wins — order is the safety property (rules 1–9, D0). */
+export function decideDesktopAction(
+  lease: DesktopLease | null,
+  action: DesktopAction,
+  ctx: DesktopContext,
+): DesktopDecision {
+  const window = action.window;
+  // 1. The person said this window is never captured or controlled.
+  if (window !== undefined && isNeverCaptured(window.app, ctx.neverCapture)) {
+    return { verdict: "refuse", reason: "this window is never captured or controlled" };
+  }
+  // 2. The whole display is never covered.
+  if (action.op === "display_capture") {
+    return { verdict: "ask", hard: true, reason: "the whole screen", grants: false };
+  }
+  // 3. Side effects beyond a window are never covered.
+  const hardReason = HARD_REASONS[action.op];
+  if (hardReason !== undefined) {
+    return { verdict: "ask", hard: true, reason: hardReason, grants: false };
+  }
+  // 4. A window-scoped op with no window is malformed: never guess a target
+  //    (rules 2–3 took every op that is not window-scoped).
+  if (window === undefined) {
+    return { verdict: "refuse", reason: "the action names no window" };
+  }
+  // 5. A browser window has its own tools, with their own rules.
+  if (window.browser === true) {
+    return { verdict: "ask", hard: true, reason: "use the browser tools", grants: false };
+  }
+  // 6. Typing into a password field is asked every time, lease or not.
+  if (action.op === "type" && action.passwordField === true) {
+    return { verdict: "ask", hard: true, reason: "a password field", grants: false };
+  }
+  const status = lease === null ? null : leaseStatus(lease, ctx);
+  // 7. The lease's own window, an op it covers: run unasked.
+  if (
+    status?.live === true &&
+    lease !== null &&
+    lease.window.app === window.app &&
+    lease.window.id === window.id
+  ) {
+    return { verdict: "run" };
+  }
+  // 8. Another window inside a live lease: asked every time; the lease stays put.
+  if (status?.live === true) {
+    return { verdict: "ask", hard: true, reason: "another window", grants: false };
+  }
+  // 9. The ordinary ask — an approval of this one opens the lease (D3).
+  return { verdict: "ask", hard: false, reason: "no control lease on this window", grants: true };
+}
+
+/** The lease a `grants: true` decision opens — D3 calls it only AFTER an approval. */
+export function grantLease(
+  decision: DesktopDecision,
+  action: DesktopAction,
+  ctx: DesktopContext,
+): DesktopLease | null {
+  if (decision.verdict !== "ask" || !decision.grants || action.window === undefined) {
+    return null;
+  }
+  return {
+    sessionId: ctx.sessionId,
+    turnId: ctx.turnId,
+    window: action.window,
+    grantedAt: ctx.now,
+    expiresAt: ctx.now + LEASE_MAX_MS,
+    extensions: [],
+  };
+}
+
+/** End a lease. Idempotent: the FIRST reason wins (a stop then a close reports "stop"). */
+export function endLease(lease: DesktopLease, reason: LeaseEndReason, now: number): DesktopLease {
+  return lease.ended !== undefined ? lease : { ...lease, ended: { reason, at: now } };
+}
+
+/** A runtime check, because D4 feeds `by` from the wire: validated, never trusted by type. */
+export function isPersonOrigin(by: unknown): by is PersonOrigin {
+  if (typeof by !== "object" || by === null) {
+    return false;
+  }
+  const kind = (by as { kind?: unknown }).kind;
+  if (kind === "indicator") {
+    return !("deviceId" in by);
+  }
+  if (kind !== "device") {
+    return false;
+  }
+  const deviceId = (by as { deviceId?: unknown }).deviceId;
+  return typeof deviceId === "string" && deviceId.length > 0;
+}
+
+/**
+ * Extend a live lease by one person's click: `expiresAt + LEASE_EXTEND_MS` (the
+ * literal "+10 min" the person chose — never reset to `now + 10`). Only a
+ * person's two channels reach this (D3's indicator, D4's device RPC); no tool
+ * path does, which is what makes "never by the model" structural.
+ */
+export function extendLease(
+  lease: DesktopLease,
+  by: PersonOrigin,
+  ctx: DesktopContext,
+):
+  | { readonly ok: true; readonly lease: DesktopLease }
+  | { readonly ok: false; readonly reason: "not-live" | "not-a-person" } {
+  if (!leaseStatus(lease, ctx).live) {
+    return { ok: false, reason: "not-live" };
+  }
+  if (!isPersonOrigin(by)) {
+    return { ok: false, reason: "not-a-person" };
+  }
+  return {
+    ok: true,
+    lease: {
+      ...lease,
+      expiresAt: lease.expiresAt + LEASE_EXTEND_MS,
+      extensions: [...lease.extensions, { by, at: ctx.now }],
+    },
+  };
+}
+
+/**
+ * The ask D3 raises on the one broker: `desktop_action` (once-only, owner-only),
+ * naming the op and the window, and — for a grant ask — the scope an approval
+ * hands over. A hard ask says it is asked every time, so nobody thinks one
+ * approval covered the rest of the turn.
+ */
+export function desktopAskRequest(decision: DesktopAsk, action: DesktopAction): PermissionRequest {
+  const base =
+    action.window !== undefined
+      ? `${OP_LABEL[action.op]} “${action.window.title}”`
+      : OP_LABEL[action.op];
+  const title = decision.grants
+    ? `${base} — control this window for up to 10 minutes, this turn only`
+    : `${base} — asked every time: ${decision.reason}`;
+  return {
+    kind: "desktop_action",
+    tool: DESKTOP_ACTION_TOOL,
+    level: "ask",
+    title,
+    detail: action.window !== undefined ? `${action.window.app} · ${action.window.id}` : undefined,
+    input: action,
+  };
+}
+
+/** Case-insensitive: the person typed an app name, the helper reports its own spelling. */
+function isNeverCaptured(app: string, neverCapture: readonly string[]): boolean {
+  const name = app.trim().toLowerCase();
+  return neverCapture.some((entry) => entry.trim().toLowerCase() === name);
+}
