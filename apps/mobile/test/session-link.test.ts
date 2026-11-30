@@ -149,8 +149,10 @@ async function dial(
     let connection: Connection | null = null;
     const serverEnd: DuplexChannel = {
       send: (data) => server.send(data),
+      sendBytes: (data) => server.sendBytes(data),
       close: () => server.close(),
       setOnMessage: (h) => server.setOnMessage(h),
+      setOnBytes: (h) => server.setOnBytes(h),
       setOnClose: (h) =>
         server.setOnClose(() => {
           h();
@@ -163,8 +165,10 @@ async function dial(
         frames.push(JSON.parse(data) as Frame);
         client.send(data);
       },
+      sendBytes: (data) => client.sendBytes(data),
       close: () => client.close(),
       setOnMessage: (h) => client.setOnMessage(h),
+      setOnBytes: (h) => client.setOnBytes(h),
       setOnClose: (h) => client.setOnClose(h),
     };
   };

@@ -270,7 +270,10 @@ type HeldFrame =
  * the `Connection` constructor has finished before its first frame.
  *
  * Both kinds share one queue, so their order survives (BF3); each kind waits
- * for its own handler, and the microtask runs once both are set.
+ * for its own handler, and the microtask runs once both are set. A byte frame
+ * the owner never registers a handler for CLOSES the channel (D4) instead of
+ * blocking the queue head forever — the text behind it must not overtake it
+ * either, so the same close drops what is still held.
  */
 export function heldChannel(channel: DuplexChannel): DuplexChannel {
   const early: HeldFrame[] = [];
@@ -278,9 +281,21 @@ export function heldChannel(channel: DuplexChannel): DuplexChannel {
   let deliverBytes: ((data: Uint8Array) => void) | undefined;
   let onClose: (() => void) | undefined;
   let closedEarly = false;
+  let closed = false;
+  /** The owner has begun registering: from here, a kind it skips never comes. */
+  let ownerStarted = false;
+  /** `setOnBytes` was called and its microtask has not run yet. */
+  let bytesPending = false;
   let flushScheduled = false;
 
-  /** Deliver the queue head, or stop: a frame waits for its kind's handler. */
+  /** D4: nobody will ever own this byte frame — close, and drop what is held. */
+  const closeUnowned = (): void => {
+    if (closed) return;
+    closed = true;
+    early.length = 0;
+    channel.close(); // our own close handler marks us closed and tells the owner
+  };
+
   const drain = (): void => {
     while (early.length > 0) {
       const frame = early[0];
@@ -290,7 +305,14 @@ export function heldChannel(channel: DuplexChannel): DuplexChannel {
         early.shift();
         deliverText(frame.data);
       } else {
-        if (!deliverBytes) return;
+        if (!deliverBytes) {
+          // Still to come (a handler registered later in this tick, or no
+          // owner yet) ⇒ keep holding. Otherwise nobody will ever own it: D4,
+          // close rather than sit on the queue head.
+          if (bytesPending || !ownerStarted) return;
+          closeUnowned();
+          return;
+        }
         early.shift();
         deliverBytes(frame.data);
       }
@@ -306,6 +328,7 @@ export function heldChannel(channel: DuplexChannel): DuplexChannel {
   };
 
   channel.setOnMessage((data) => {
+    if (closed) return;
     if (deliverText) {
       deliverText(data);
     } else {
@@ -313,13 +336,17 @@ export function heldChannel(channel: DuplexChannel): DuplexChannel {
     }
   });
   channel.setOnBytes((data) => {
+    if (closed) return;
     if (deliverBytes) {
       deliverBytes(data);
     } else {
       early.push({ kind: "bytes", data });
+      scheduleFlush(); // an owner that skipped bytes must close, not hoard
     }
   });
   channel.setOnClose(() => {
+    closed = true;
+    early.length = 0;
     if (onClose) {
       onClose();
     } else {
@@ -331,20 +358,27 @@ export function heldChannel(channel: DuplexChannel): DuplexChannel {
     sendBytes: (data) => channel.sendBytes(data),
     close: () => channel.close(),
     setOnMessage(handler) {
+      ownerStarted = true;
       queueMicrotask(() => {
         deliverText = handler;
         drain();
       });
     },
     setOnBytes(handler) {
+      ownerStarted = true;
+      bytesPending = true;
       queueMicrotask(() => {
         deliverBytes = handler;
+        bytesPending = false;
         drain();
       });
     },
     setOnClose(handler) {
       onClose = handler;
-      if (closedEarly) queueMicrotask(handler);
+      if (closedEarly) {
+        closedEarly = false;
+        queueMicrotask(handler);
+      }
     },
   };
 }

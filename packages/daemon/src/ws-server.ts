@@ -8,7 +8,12 @@
  * bridges Bun's socket callbacks to the channel interface and enforces exposure.
  */
 import { timingSafeEqual } from "node:crypto";
-import { type CarrierFrame, MAX_BYTES_FRAME, carrierFrameOf } from "@tentacle/transport";
+import {
+  type CarrierFrame,
+  MAX_BYTES_FRAME,
+  carrierFrameOf,
+  checkBytesFrame,
+} from "@tentacle/transport";
 import { Connection, type HooksTrustPrecheck } from "./connection.ts";
 import { DEFAULT_MAX_FRAME_BYTES, acceptDevice } from "./device-accept.ts";
 import type { DeviceAuthority } from "./device-authority.ts";
@@ -252,8 +257,9 @@ function extractToken(req: Request): string | null {
  * One Bun server WebSocket as a channel: `WsEnd<string, string>` is the plain
  * route's text `DuplexChannel`; `WsEnd<CarrierFrame, Uint8Array>` the device
  * route's `ByteCarrier` (E2E v2: binary frames, docs/feat/noise-binary-carrier.md).
+ * Exported so the plain route's byte frame (D4/D5) is testable off a socket.
  */
-class WsEnd<In, Out extends string | Uint8Array> {
+export class WsEnd<In, Out extends string | Uint8Array> {
   private onMessage?: (data: In) => void;
   private onBytes?: (data: Uint8Array) => void;
   private onClose?: () => void;
@@ -267,6 +273,7 @@ class WsEnd<In, Out extends string | Uint8Array> {
   }
   /** One byte frame out (BF3): Bun copies it into its own socket buffer. */
   sendBytes(data: Uint8Array): void {
+    checkBytesFrame(data); // D5: the same sender check on every channel
     if (!this.closed) {
       this.ws.send(data);
     }

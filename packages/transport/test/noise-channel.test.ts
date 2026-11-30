@@ -170,17 +170,21 @@ function relayed() {
   return { client, daemon, ctl, up, down, cut: () => relayC.close() };
 }
 
-function listen(ch: SecureChannel) {
+function listen(ch: SecureChannel, opts: { bytes?: boolean } = {}) {
   const got: string[] = [];
+  const gotBytes: Uint8Array[] = [];
   let closes = 0;
   ch.setOnMessage((m) => got.push(m));
+  // Both handlers in the same tick, as D4 requires. `bytes: false` leaves the
+  // byte side unowned on purpose (the D4 test).
+  if (opts.bytes !== false) ch.setOnBytes((b) => gotBytes.push(b.slice()));
   ch.setOnClose(() => {
     closes += 1;
   });
-  return { got, closes: () => closes };
+  return { got, gotBytes, closes: () => closes };
 }
 
-async function connected(opts: { daemonMax?: number; seed?: number } = {}) {
+async function connected(opts: { daemonMax?: number; seed?: number; bytes?: boolean } = {}) {
   const r = relayed();
   const cViol: NoiseError[] = [];
   const dViol: NoiseError[] = [];
@@ -200,7 +204,15 @@ async function connected(opts: { daemonMax?: number; seed?: number } = {}) {
       ...(opts.daemonMax !== undefined ? { maxMessageBytes: opts.daemonMax } : {}),
     }),
   ]);
-  return { r, c, d, cIn: listen(c), dIn: listen(d), cViol, dViol };
+  return {
+    r,
+    c,
+    d,
+    cIn: listen(c, { ...(opts.bytes !== undefined ? { bytes: opts.bytes } : {}) }),
+    dIn: listen(d, { ...(opts.bytes !== undefined ? { bytes: opts.bytes } : {}) }),
+    cViol,
+    dViol,
+  };
 }
 
 /** Rewrite one byte of a binary frame (a transport frame is the bare Noise message). */
@@ -1079,6 +1091,66 @@ describe("byte transparency", () => {
     c.send("﻿");
     await ticks();
     expect(dIn.got).toEqual(["﻿abc", "﻿"]);
+  });
+});
+
+describe("bytes over the secured channel (BF3 T3)", () => {
+  /** Deterministic payload of `n` bytes (never a shared buffer). */
+  const payload = (n: number): Uint8Array => Uint8Array.from({ length: n }, (_, i) => i % 251);
+
+  test("byte frames and text interleave, in order and byte-exact, both ways", async () => {
+    const { r, c, d, cIn, dIn, cViol, dViol } = await connected();
+    const max = payload(262_160); // MAX_BYTES_FRAME: 5 Noise messages at MAX_CHUNK
+    const split = payload(65_519); // one byte past the first chunk: 2 messages
+    const upBefore = r.up.length;
+    const downBefore = r.down.length;
+    c.send("one");
+    c.sendBytes(max);
+    c.sendBytes(split);
+    c.send("two");
+    d.sendBytes(Uint8Array.of(9));
+    await ticks(20);
+    expect(dIn.got).toEqual(["one", "two"]);
+    expect(dIn.gotBytes.length).toBe(2);
+    expect(same(dIn.gotBytes[0] ?? new Uint8Array(), max)).toBe(true);
+    expect(same(dIn.gotBytes[1] ?? new Uint8Array(), split)).toBe(true);
+    expect(cIn.got).toEqual([]);
+    expect(cIn.gotBytes.map((b) => [...b])).toEqual([[9]]);
+    // 1 + 5 + 2 + 1 messages up, 1 down — the split is the channel's, not a frame's.
+    expect(r.up.length - upBefore).toBe(9);
+    expect(r.down.length - downBefore).toBe(1);
+    expect(cViol).toEqual([]);
+    expect(dViol).toEqual([]);
+  });
+
+  test("bytes and text held before the handlers flush in arrival order", async () => {
+    const [a, b] = pair();
+    const [c, d] = await Promise.all([
+      noiseInitiator(a, { staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: rng() }),
+      noiseResponder(b, { staticKey: DAEMON, authorize: () => true, random: rng(60) }),
+    ]);
+    const order: string[] = [];
+    c.send("first");
+    c.sendBytes(Uint8Array.of(1));
+    c.send("third");
+    await ticks(); // queued in the decorator, no handler yet
+    d.setOnMessage((m) => order.push(`t:${m}`));
+    d.setOnBytes((bytes) => order.push(`b:${bytes[0]}`));
+    await ticks();
+    expect(order).toEqual(["t:first", "b:1", "t:third"]);
+  });
+
+  test("a byte frame with no bytes handler closes (D4), delivering nothing behind it", async () => {
+    const { c, dIn, dViol } = await connected({ bytes: false });
+    c.send("kept");
+    c.sendBytes(Uint8Array.of(1, 2, 3));
+    c.send("lost");
+    await ticks();
+    expect(dIn.got).toEqual(["kept"]);
+    expect(dIn.gotBytes).toEqual([]);
+    expect(dViol.length).toBe(1);
+    expect(dViol[0]?.message).toBe("a byte frame with no bytes handler");
+    expect(dIn.closes()).toBe(1);
   });
 });
 

@@ -2,10 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { connect } from "node:net";
 import { Agent } from "@tentacle/agent";
 import { type ChatRequest, PermissionBroker, type StreamEvent } from "@tentacle/core";
-import { PROTOCOL_VERSION } from "@tentacle/protocol";
+import { MAX_BYTES_FRAME, PROTOCOL_VERSION } from "@tentacle/protocol";
 import { ToolRegistry } from "@tentacle/tools";
 import { SessionHost } from "../src/session-host.ts";
 import {
+  WsEnd,
   isLoopbackHost,
   originAllowed,
   socketOptions,
@@ -376,4 +377,46 @@ describe("startWsServer keepalive (opt-in: set TENTACLE_SLOW_TESTS=1)", () => {
     },
     25_000,
   );
+});
+
+describe("the plain route's byte frame (BF3 D4/D5)", () => {
+  test("sendBytes runs the one sender check and sends one binary frame", () => {
+    const sent: (string | Uint8Array)[] = [];
+    const end = new WsEnd<string, string>({
+      send: (data) => {
+        sent.push(data);
+        return 0;
+      },
+      close: () => {},
+    });
+    expect(() => end.sendBytes(new Uint8Array(0))).toThrow(RangeError);
+    expect(() => end.sendBytes(new Uint8Array(MAX_BYTES_FRAME + 1))).toThrow(RangeError);
+    expect(sent).toHaveLength(0); // a refused frame never reaches the socket
+    end.sendBytes(Uint8Array.of(1, 2, 3));
+    expect(sent).toHaveLength(1);
+    expect([...(sent[0] as Uint8Array)]).toEqual([1, 2, 3]);
+  });
+
+  test("a binary frame from a client with no bytes owner closes the socket", async () => {
+    const server = startWsServer({ host: "127.0.0.1", port: 0, sessionHost: dummyHost });
+    const ws = new WebSocket(server.url);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        ws.onopen = () => resolve();
+        ws.onerror = () => reject(new Error("the socket never opened"));
+      });
+      const closed = new Promise<string>((resolve) => {
+        ws.onclose = () => resolve("closed");
+      });
+      ws.send(Uint8Array.of(1, 2, 3));
+      const outcome = await Promise.race([
+        closed,
+        new Promise<string>((r) => setTimeout(() => r("still open"), 2_000)),
+      ]);
+      expect(outcome).toBe("closed");
+    } finally {
+      ws.close();
+      server.stop();
+    }
+  });
 });

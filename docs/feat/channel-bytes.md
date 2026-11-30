@@ -474,6 +474,73 @@ design blocker):
 - Changelog fragment: **none**, per this doc's own header — BF3 has no caller and
   no user-visible effect; `feat/blob-upload` writes that fragment.
 
+### Fix round 1
+
+*— claude-sonnet-4-5-20250929, 2026-11-30 (executor)*
+
+Finding 1 (HIGH, typecheck) — **FIXED**. The 7 `DuplexChannel` literals under
+`apps/mobile/test` now forward both methods (D8, target = the literal's own inner
+channel): `foreground-gate.test.ts:16` (`sendBytes`/`setOnBytes` stubs),
+`outbox-link.test.ts:174,190`, `session-link.test.ts:151,167`,
+`session-open-empty.test.ts:61`, `session-resync-link.test.ts:82`.
+Red: `bunx tsc -p apps/mobile --noEmit` → 7 × `TS2741 Property 'sendBytes' is
+missing …` (TS2739 for `foreground-gate`). Green: same command, no output. The
+five files run: `37 pass, 0 fail`.
+
+Finding 2 (MEDIUM, `heldChannel`) — **FIXED** (`packages/cli/src/worker.ts:278-372`).
+The drain no longer parks on an unowned byte frame: it waits only while the frame
+may still find an owner (`bytesPending` — `setOnBytes` called, microtask not yet
+run — or no owner has registered at all), and otherwise **closes the channel and
+drops what it holds** (D4, `closeUnowned`). The inner byte handler now schedules a
+flush, so a byte frame that arrives *after* the owner registered text only also
+closes instead of being hoarded; a closed wrapper stops queueing. Order is intact
+because the close drops the text queued behind the frame (`two` never overtakes
+it), and because both handlers set in one tick (D4's rule) are both in place when
+the single flush runs.
+Tests: `packages/cli/test/a2a-card-hosts.test.ts:241` (early text+bytes keep
+arrival order) and `:258` (no byte handler → closes, delivers only `one`).
+**Mutations** (both reverted, re-greened): (1) restore the pre-fix `return` on an
+unowned byte head → `:258` **FAILS** (`until: timed out … waiting for
+() => closed`, 9 pass / 1 fail); (2) drop the bytes forwarding at the drain → `:241`
+**FAILS** (`timed out … () => got.length === 4`, 9 pass / 1 fail). After revert:
+10 pass / 0 fail.
+
+Finding 3 (MEDIUM, coverage + D5 on the plain route) — **FIXED, one part PARTIAL**.
+- `WsEnd.sendBytes` now runs `checkBytesFrame` (`daemon/src/ws-server.ts:276`), and
+  `WsEnd` is exported so the check is testable off a socket.
+  `daemon/test/ws-server.test.ts` gains D5 (`sendBytes(0)` / `(MAX+1)` →
+  `RangeError`, nothing sent; a legal frame reaches the socket) and a real-socket
+  D4 test (a client binary frame on the plain route closes it). 13 pass, 1
+  opt-in skip. **Mutation**: drop the `checkBytesFrame` line → the D5 test
+  **FAILS** (12 pass, 1 skip, 1 fail); reverted.
+- T3 (`transport/test/noise-channel.test.ts`): `listen()` now collects bytes
+  (copying, D3) with an opt-out for the D4 case, and three tests pin bytes+text
+  interleaved both ways (262 160 B → 5 Noise messages, 65 519 B → 2, exact
+  `r.up`/`r.down` counts and byte-exact payloads), held bytes+text flushed in
+  arrival order, and D4 (`a byte frame with no bytes handler`, closes, nothing
+  behind it). 64 pass. **Mutation**: deliver bytes to `onMessage` in `Secured` →
+  the interleave test **FAILS** (63 pass, 1 fail); reverted.
+- T1 for the rest: `k8s/test/exec-channel.test.ts` (3: `[0x00]‖header‖body` queued
+  while CONNECTING and copied; an inbound stdout byte frame torn across two
+  messages reaches `setOnBytes` between the text lines; D4 closes through the
+  violation path), `docker/test/exec-channel.test.ts` (3: same, over the hijack
+  fake — `afterRequest()` bytes, framed stdout, D4), new
+  `client/test/ws-channel.test.ts` (5: `binaryType`, a view delivered over its own
+  window in arrival order, `sendBytes` + D5 with the cap exact, D4 close, empty /
+  over-cap inbound close).
+  **Mutation**: `WebSocketChannel` stringifies binary again → 3 of the 5 **FAIL**;
+  reverted (5 pass).
+- Still **PARTIAL**: `makePeer`'s wrapper (`remote-client.ts:3644-3664`) — its
+  `setOnBytes` branch has no caller in BF3 (`RemoteClient` registers no byte
+  handler, and no code sends bytes), so the "a byte frame is a sign of life" half
+  of T6 is unreachable until `feat/blob-upload` owns bytes. The forwarding itself
+  is pinned by `tsc` (the literal forwards both) plus the ws-channel/pair D4 tests.
+
+Gate: **not run here** (the orchestrator runs `bun run check`). `bunx biome check`
+on every changed file: clean. `tsc -p` for transport, k8s, docker, daemon, client:
+clean; `cli` shows only its pre-existing noise (none in the touched files);
+`apps/mobile`: clean. Narrow suites: 133 pass, 1 opt-in skip, 0 fail.
+
 ## Review
 
 *— claude-opus-5-5, 2026-11-30* (fresh context; same model family as the planner, different from the DeepSeek executor)
