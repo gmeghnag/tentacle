@@ -218,4 +218,77 @@ record it, do not edit the test.
 
 ## Review
 
-*(reviewer)*
+### Round 1 — **REQUEST-CHANGES**
+
+*— claude-sonnet-5-5, 2026-12-01* (the brief asked for an `claude-opus-5-5`
+signature; this session runs Sonnet 5.5, the same model that signed plan and
+Execution: fresh context only, shared blind spots possible)
+
+"Old log" = `.tentacle/tmp/windows-recount/new/<file>.err` (main d251b1c8);
+`git log d251b1c8..main` is empty for `workspace-mount`, `update`,
+`heic-convert` sources.
+
+1. **HIGH — nothing delivered.** The diff is this doc only: no test, pin, native
+   run or before/after count. Stopping at step 0 was correct.
+2. **HIGH — `workspace-io` `:197`, `:232` are not (a).** Old log: `:197` gets
+   `.tentacle/hide links outside the mounted folder`; `:232` gets
+   `hideWarnings` undefined. Cause: `workspace-mount.ts:297-298` →
+   `isInside` `:598-599` (`${parent}/`). O4's `posixOnly("mode")` would hide the
+   W8 red of a security gate, against `posix-only.ts:9-12` and O5. Both are (b);
+   `:232`'s link to the same refusal is inferred (`:197`'s is printed).
+3. **MEDIUM — `update` sudo case is not (a).** Old log: chowned paths are
+   `\\?\C:\…\config` and `…\config\C:\…\config\bin`: `update.ts:311`
+   `relative(…).split("/")` on the `\\?\` path `mkdir` returned. Marked "V";
+   the saved error shows a source cause. Unreachable for users
+   (`defaultSudoOwner` `:81-90` needs `getuid`), but a marker hides it: (b), or
+   record why not.
+4. **MEDIUM — `heic-convert` `:201` is a source cause.** Old log: bytes returned
+   where "no output" was expected, so the symlinked output was believed;
+   `heic-convert.ts:180` relies on `O_NOFOLLOW`, absent on win32. HEIC is
+   darwin-only (`:237`), but the same flag guards `host-execution.ts:272-276`
+   and `engine-select.ts:498` (reach there **unverified**): propose a follow-up,
+   do not skip silently.
+   With 2–4: a = 38, b = 61 (W8 = 34), before any new log.
+5. **MEDIUM — O3 skips tentacle's own registry as `os`.** `win-job.ts:208-212`
+   always returns a ref, so `process-group.test.ts` `:42-57`, `:86-92` can
+   assert on `trackGroup`'s return (O1). `win-job.test.ts` /
+   `process-tree.test.ts` never import `process-group`'s registry by name, so the
+   cited precondition does not cover it. `:116-121` already passes vacuously on
+   win32 (`releaseGroup` `:249` refuses a non-ref).
+6. **MEDIUM — O3 misroutes Worker forwarding (`:151`).** Win32 does not forward
+   by design (D8: `process-group.ts:37-40`; `trackGroup` `:187-202` returns
+   before `forwarder`). "Portable or (b)" files a non-gap; state the win32
+   expectation or mark it.
+7. **MEDIUM — non-vacuity for T13c proves nothing.** "T13c must still pass" is
+   also the vacuous outcome (`serve-hooks-trust.test.ts:317`; same shape
+   `relay.test.ts:2149`). Require a native mutation: trust the folder / publish
+   the entry → red.
+
+**Gate:** `bun run lint` clean (2970 files); `bun run typecheck` clean;
+`posix-only.test.ts` 7 pass / 0 fail. Full `bun run test` not run (no code
+changed). No e2e (no mobile change). No native run.
+
+**Mutation:** no new tests. Premise probe on `desktop-cmd`: `exists` never
+matching → 5 pass / 10 fail on macOS; plus the path-text test (`:74-75`) = 11,
+consistent with the plan. Reverted; tree clean before this section.
+
+| Premise | |
+|---|---|
+| Symptom (117 fails on main) | `summary-w3.txt` TRUE; not re-run natively |
+| 42+57+4+10+4 = 117 | TRUE (sum) |
+| `desktop-cmd` / `desktop-link` literals, `resolve` | TRUE (static) |
+| `engine-select`, `connect-keys`, `pod-binary-build`, `explore-search`, hook `touch`, `.pathname`, locale lines | TRUE (lines match) |
+| `workspace-io` `:197`/`:232` = chmod | **FALSE** (2) |
+| `update` `:307` = test assumption | **FALSE** (3) |
+| `heic` `:201` = OS-only | **FALSE** (4) |
+| win32 kill units covered elsewhere | PARTLY (5) |
+| (b) sites `workspace-mount`, `tool-output.ts:107`, `engine-select.ts:420` | TRUE |
+
+**Attacks:** markers hiding source causes (2–4 found); vacuous passes (5, 7);
+count arithmetic (holds); pin deltas against `PINS` (consistent with the plan as
+written, must change with 2–4); scope (only this task).
+
+**Executor:** honest stop, no edits from hypotheses. Commit says
+`exec (deepseek)`, the section is signed Sonnet: fix the attribution.
+`before/RUN.txt` (00:35, main c1fd25d5) exists with no logs: step 0 may have
+been started elsewhere; check before re-running.
