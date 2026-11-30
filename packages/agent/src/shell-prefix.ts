@@ -58,8 +58,9 @@ const RISKY_EXPANSION_RE = /\$'|\$\[|\$\{(?!(?:[A-Za-z_]\w*|\d+)\})/;
 
 // Builtins that evaluate their arguments as shell syntax (`[[`/`((` parse it,
 // `let`/`declare`/`typeset` assign array subscripts, whose `${a[…]}` runs a
-// command), so a prefix naming them proves nothing about what will run.
-const EVALUATING_PROGRAMS = new Set(["[[", "let", "declare", "typeset"]);
+// command; `mapfile`/`readarray -C` runs its string as a command on bash 4+), so
+// a prefix naming them proves nothing about what will run.
+const EVALUATING_PROGRAMS = new Set(["[[", "let", "declare", "typeset", "mapfile", "readarray"]);
 
 // Programs whose `-v` argument is a VARIABLE NAME (`printf -v`, `test -v`) — a
 // subscript in it is evaluated the same way.

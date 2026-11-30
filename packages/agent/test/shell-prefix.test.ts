@@ -133,6 +133,9 @@ describe("commandCoveredByPrefixes refuses what bash evaluates (D5)", () => {
       "printf -vname x",
       "test -vname",
       "[ -v x ] && echo y",
+      // bash 4+ runs `-C`'s string as a command every `-c` lines (dash has none).
+      "mapfile -C 'touch PWNED3' -c 1 x <<< hi",
+      "readarray -C 'touch PWNED3' -c 1 x <<< hi",
     ]) {
       const program = command.split(" ")[0] ?? "";
       const rules = [program, "["];
