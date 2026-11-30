@@ -1,0 +1,333 @@
+# feat/desktop-control-d3 — desktop actions, the control lease, the menu-bar indicator and the kill switch (macOS)
+
+> **Status:** implementation (APPROVED, except slice S5's visuals, which wait on the owner's pick of a mockup, see decision O7)
+> **Branch:** `feat/desktop-control-d3`
+> **Size:** L (split into slices S0–S6 on one branch; if it overruns, cut at S3|S4 into d3a = TS + fake helper and d3b = the Swift helper) · **Blast:** load-bearing (OS input on the owner's machine; the single broker; the agent loop's tool context) · **Suited:** Opus executes S0 and S4–S5 (Swift + device), DeepSeek may execute S1–S3 (TS, fake helper) under an Opus plan; **mandatory fresh-context Opus Review** that red-teams §7
+> **Changelog:** `changelog.d/desktop-control-d3.added.md` — `- **Desktop control can act (macOS).** With the \`desktop\` tools on, tentacle can type, press keys, click, focus, launch and close apps and use the clipboard on your Mac, each asked first; one OK lends ONE window for up to 10 minutes of this turn. A tentacle item in the menu bar shows when it is in control, with Stop and +10 min; ⌃⌥⎋ or any key, click or scroll of yours stops it at once.`
+
+## Context
+
+*— claude-opus-5-5, 2026-11-30*
+
+**Why.** Row D3 of `docs/feat/desktop-control.md:280`: after D0 (88bb8c76: the
+`desktop_action` ask kind + the pure lease module), D1 (1d488a71: helper wire,
+fake helper, read-only `desktop_windows/shot/tree`, OFF by default, worker and
+`serve` only) and D2 (8991ad7e: the real Swift helper, `tentacle desktop
+setup/status`), tentacle can SEE the owner's desktop but not ACT on it. D3 adds
+the acting tools, the lease that makes them usable without 20 prompts per form,
+the menu-bar indicator, the kill switch and the OS refusals — macOS first;
+Windows is D5, the phone banner + live thumbnail are D4.
+
+**Owner decisions this task implements** (`docs/feat/desktop-control.md:260-267`):
+- Q1: the per-window control lease — one ask → ≤ 10 min on ONE window, within
+  the turn; launch / close / clipboard / other window / full screen asked every time.
+- Q2: OS-agnostic core + macOS helper first.
+- Q4: window-only captures, `desktop.neverCapture` refused.
+- Indicator: a persistent tentacle item in the menu bar while the helper runs,
+  visibly ACTIVE (mascot + state, never colour alone) while a lease is held or
+  an action runs, showing which session, which window, time left, **Stop** and
+  **+10 min** (same window and session; a local click is the person's answer;
+  the model can never extend). Mockups (≥ 2 variants) before D3.
+- Phone parity (banner, +10 min from the phone, live thumbnail) → **D4, not here.**
+
+**Repro (the capability is missing), 2026-11-30, this worktree at fd5f1d81:**
+```
+$ rg -n 'desktop_type|desktop_keys|desktop_mouse|NSStatusItem|CGEventTap|RegisterEventHotKey|HELPER_PROTOCOL_VERSION = |DESKTOP_HELPER_PROTOCOL = ' packages native -g '*.ts' -g '*.swift'
+native/desktop-mac/Sources/TentacleDesktop/Protocol.swift:15:let HELPER_PROTOCOL_VERSION = 1
+packages/tools/src/desktop-wire.ts:21:export const DESKTOP_HELPER_PROTOCOL = 1;
+```
+No action tool, no indicator, no event tap, no hotkey exist; both ends speak
+helper protocol 1 (read-only ops `probe|windows|shot|tree`, `desktop-wire.ts:30`).
+
+## Implementation
+
+*— claude-opus-5-5, 2026-11-30* — **APPROVED** (orchestrator decisions delegated
+by the owner, below; S5's look waits on the mockup pick, O7).
+
+### Load-bearing assumption
+
+**Every desktop action reaches the OS only after the session's ONE broker
+approved it — directly, or through a live lease that such an approval opened
+in the SAME turn — and nothing else can answer that ask.** Proven:
+- the toolset asks through `ask(request, …)` and acts only on `answer.allowed`
+  (`packages/tools/src/desktop.ts:172-195`); the host wires `ask` to the
+  session's broker `permissions.request` (`packages/cli/src/wiring.ts:1551-1557`),
+  the same broker the agent's gate uses (single broker, pinned by
+  `packages/cli/test/desktop-tools-wiring.test.ts:214`);
+- `desktop_action` is never answered by the session's auto-accept
+  (`packages/core/src/permission.ts:452-454`), never offers "always"
+  (`:484-492`, `onceOnlyAsk`), and is `owner-only` for external callers
+  (`:174`) — so no pod-, A2A-, MCP- or model-originated lasting rule answers it;
+- a lease is live only for its own session AND turn, and a clock going
+  backwards never lengthens it (`packages/core/src/desktop-lease.ts:148-156`);
+  only `extendLease` lengthens it and it validates a person origin at runtime
+  (`:235-277`); no tool path calls it (D0).
+
+What is NEW and must hold in D3: the turn identity the lease compares
+(`desktop.ts:148` passes `found?.turnId ?? ""` today — there is no turn id in
+`ToolContext`, `packages/core/src/tool.ts:170-221`), and the helper-side latch
+that stops input without a round-trip (designed below, proven by S0 + tests).
+
+### Preconditions (verified)
+
+- **One tool context per turn.** `Agent.runMessages` drives ONE turn
+  (`packages/agent/src/agent.ts:1447-1464`) and builds its `toolContext` once,
+  inside it (`:1508-1519`) — the place to mint a per-turn id.
+- **Worker and `serve` only, never a pod or a sub-agent.** The toolset is
+  created only by `worker.ts:370-397` and `serve.ts:673-683`; a pod daemon's
+  host offers none (`desktop-tools-wiring.test.ts:164,172`); sub-agents drop
+  every `DESKTOP_TOOL_NAMES` tool (`packages/agent/src/subagent.ts:565`). New
+  tools only need adding to `DESKTOP_TOOL_NAMES` (`desktop.ts:59-63`) and to
+  `TOOL_GROUPS.desktop` (`packages/core/src/tool-groups.ts:45`, default-off via
+  `desktopDefaultOff` `:65-70`; drift pinned by
+  `packages/config/test/tool-groups.test.ts`).
+- **The helper is long-lived and owned by the daemon.** Spawned by `ready()`
+  and kept only when offered (`packages/cli/src/desktop-link.ts:300-303`); its
+  stderr goes to a log file, never the terminal (`:58-61`, `:265-275`) — so an
+  indicator living in the helper never touches Ink's terminal (§7). It exits on
+  stdin EOF (`native/desktop-mac/Sources/TentacleDesktop/main.swift:70`) and
+  when its parent dies (`:57`).
+- **The helper's main thread is the blocking stdin loop today**
+  (`main.swift:65-79`), so an `NSStatusItem` (which needs the AppKit run loop on
+  the main thread) requires moving the reader to a thread.
+- **The link kills the child on any line that is not a reply**
+  (`desktop-link.ts:191-198`, `parseDesktopReply` `desktop-wire.ts:196-212`),
+  so unsolicited helper events need their own frame, parsed first.
+- **The link retries a call ONCE after a helper crash, "every op here is
+  read-only"** (`desktop-link.ts:426-439`). False for input: a retried `type`
+  could type twice. Must change.
+- **An aborted/timed-out call is only forgotten locally** (`desktop-link.ts:392-411`):
+  the helper keeps going. For input that must become an explicit `disarm`.
+- **Refusals already probed:** not on console (another user's session via
+  fast user switching, ssh) → `no_desktop`; locked → `locked`
+  (`Probe.swift:69-74`); `requireUsableDesktop` refuses an op on the same facts
+  (`Probe.swift:121-136`). The wire already names `secure_desktop`
+  (`desktop-wire.ts:33-38`, Swift `FailureCode.secureDesktop`
+  `Protocol.swift:137`); nothing checks macOS Secure Event Input yet.
+- **Helper ↔ tentacle protocol is exact-match, ship-together**
+  (`desktop-wire.ts:20-21`, `offerVerdict` `:293-298`): bumping it refuses a
+  D2 helper cleanly ("helper protocol 1, tentacle speaks 2").
+- **No RPC protocol change:** the ask kind and its wire mapping exist since D0
+  (`permission.ts:44-48`, `desktopAskRequest` `desktop-lease.ts:285-301`); D3
+  adds no update kind (the phone banner is D4). No `protocol.d/` note.
+
+### Orchestrator decisions (delegated; each the recommended option)
+
+- **O1 — Turn identity.** `Agent.runMessages` mints `turnId = randomUUID()`
+  and puts it in `ToolContext.turnId` (new optional field); in a `finally` it
+  calls the new optional `AgentConfig.onTurnFinished?.(sessionId, turnId)`.
+  The lease compares `ctx.turnId` (fail-closed: a missed callback still leaves
+  the next turn with another id → `turn-end`, `desktop-lease.ts:148`). Absent
+  `turnId` (outside the loop) → no lease is ever granted (every action asks).
+- **O2 — Helper protocol 2**, one shared number (TS + Swift + fake). New ops
+  `arm`, `disarm`, `input`, `focus`, `launch`, `close`, `clipboard_read`,
+  `clipboard_write`; new unsolicited **event** lines
+  `{"event":"stopped"|"extend","token":…,"reason"?:…}` (no `id` → never
+  confused with a reply). `probe` gains `controls: {hotkey, inputTap}`.
+- **O3 — The helper's latch: no input without an armed token.** TS `arm`s a
+  token (lease or one-shot) naming window, session label and expiry before any
+  action; every action op carries it; the helper refuses an op whose token is
+  not the armed one (`not_armed`). The kill switch, physical input, the menu's
+  Stop, focus loss, the window closing and the helper's own expiry backstop
+  clear the armed token **synchronously in the helper** (in-flight `type`/`keys`
+  loops check it before every posted event) and emit `stopped{token, reason}`.
+  TS ends the lease (`endLease`) on that event. This is what makes "stops at
+  once" true without a round-trip. The helper never extends or re-arms by
+  itself: TS decides (eval §5).
+- **O4 — The action tools are offered only with a working kill switch.** The
+  acting tools register only when `probe.controls.hotkey && .inputTap`; the
+  read-only three keep D1's rule. Otherwise `tentacle desktop status` says
+  "actions off: kill switch unavailable (…)". Fail closed.
+- **O5 — What counts as "physical input"**: every human key down, flags
+  change, mouse button down/up, drag and scroll — told from ours by a per-run
+  random marker the helper sets in `eventSourceUserData` on every event it
+  posts — EXCEPT (a) events on tentacle's own menu-bar item / its open menu and
+  (b) plain pointer moves. (b) is the one narrowing of "any physical input":
+  reaching the menu bar to press +10 min IS a pointer move, so counting moves
+  would make the owner's extend unreachable; a move changes nothing on screen,
+  and the first click, key or scroll still stops at once. **Flagged for the
+  owner in the Review** (one line to revert: count moves too, and drop +10 min
+  from the icon).
+- **O6 — Self-approval and escape guards (strengthening; red-team result):**
+  - **Terminals and IDEs are never leased** (`hard`, "a terminal can answer
+    tentacle's own prompts"): a lease on the window showing a TUI permission
+    prompt would let the model type `y` to its own hard ask. A TS list
+    `TERMINAL_APP_NAMES` beside `BROWSER_APP_NAMES` (`desktop-wire.ts:315`):
+    Terminal, iTerm2, Ghostty, WezTerm, kitty, Alacritty, Warp, Hyper, Tabby,
+    Visual Studio Code, Cursor, Windsurf, Zed, and JetBrains IDEs; D0 gets a
+    rule 5b (`terminal: true` → hard, never grants). Every hard input ask shows
+    its payload (the text, capped at 200 chars, or the chord) in `detail`.
+  - **All acting tools share one exclusive concurrency key** `desktop:input`
+    (vs D1's per-window read keys, `desktop.ts:123-128`), so a hard ask and a
+    lease-covered keystroke never run side by side in one session.
+  - **Key chords are classified in a pure module** (`core/src/desktop-keys.ts`):
+    `window` (sent), `close` (⌘Q/⌘W → op `close`, hard), `system` (⌘⇥, ⌘`,
+    ⌘Space, ⌃Space, ⌃F2/F3/F8, ⌃arrows, ⌘⌥Esc, ⌃⌘Q, ⇧⌘Q, ⌥⇧⌘Q, ⌘⌥D, fn/globe
+    → refused, never sent). Unknown key names are refused, not guessed.
+  - **The helper re-checks every event batch**: the leased window is frontmost
+    and focused (else `stopped{focus-lost}`), the click point's topmost window is
+    the leased one (else refuse `covered`), the window frame equals the bounds
+    the coordinates were computed from (else refuse `moved`: "take a new
+    screenshot"), no input while its own menu is open, and a menu opened by an
+    injected event (marker present) is closed at once and counts as `stopped`.
+  - **macOS typing into a password field is refused** (Secure Event Input on,
+    `IsSecureEventInputEnabled`, or the focused element is `AXSecureTextField`)
+    — stricter than D0 rule 6's hard ask; that rule stays for D5.
+- **O7 — Indicator visuals wait on the mockups.** No mockup exists
+  (`.tentacle/mockups/` has no desktop entry, 2026-11-30). The orchestrator
+  commissions ≥ 2 variants (`docs/MOCKUP-BRIEF.md`, menu-bar item idle/active
+  + its open menu, light/dark, not hue-only); the executor builds S0–S4 and S5's
+  behaviour with a plain text title and swaps in the chosen look before Review.
+- **O8 — "Detach of the granting device" ends a lease in D4**, which brings the
+  answering device's id. In D3 a worker's lease dies with its TUI (worker exit →
+  helper EOF, `main.swift:70`); a `serve` lease lives at most its turn and
+  10 min with the PC indicator showing Stop.
+- **O9 — Helper protocol, not `PROTOCOL_VERSION`.** D3 changes no RPC schema.
+
+### Design
+
+**Tools** (all in the `desktop` group, OFF by default, `permission: "none"`
+with their own ask as D1, untrusted frame on every text):
+
+| Tool | Input | D0 op | Lease-covered |
+|---|---|---|---|
+| `desktop_type` | `window`, `text` (≤ 2000 chars) | `type` | yes |
+| `desktop_keys` | `window`, `keys` (`"cmd+s"`, `"down down enter"`) | `keys` (or `close` for ⌘Q/⌘W) | yes / hard |
+| `desktop_mouse` | `window`, `action` (move/click/double/right/drag/scroll), `at` = `{x,y}` in the LAST `desktop_shot` pixels of that window, or `node` = an index of the LAST `desktop_tree` | `mouse` | yes |
+| `desktop_focus` | `window` | `focus` | yes |
+| `desktop_launch` | `app` (bundle id or name), `args?: string[]` | `launch` | never (hard) |
+| `desktop_close` | `window` | `close` | never (hard) |
+| `desktop_clipboard` | `read` \| `write` + `text` | `clipboard_read/write` | never (hard) |
+
+**Flow of one action** (`tools/src/desktop.ts`, reusing `targetOf`/`gate`,
+`desktop.ts:198-245`):
+1. list windows now; the target must be listed (stale id → refused);
+2. `decideDesktopAction(lease, action, ctx)` with `ctx.turnId` (O1) →
+   `refuse` / `run` / `ask`;
+3. `ask` → the ONE broker (`gate`, now passing `grants` through when
+   `ctx.turnId` is set — D1's forced `grants: false`, `desktop.ts:178`, is
+   removed); approved + `grants` → `grantLease` → store;
+4. `arm{token, window, app, title, session label, kind: lease|once,
+   expiresInMs}` → `input`/`focus`/… with the token → for a one-shot,
+   `disarm`; for a lease the token stays armed until the lease ends;
+5. mouse coordinates: `global = bounds.xy + at · bounds.wh / shot.wh` from the
+   cached `{bounds, width, height}` of the last shot of that window in this
+   session (no shot → refused "take a screenshot first"); `node` → centre of the
+   cached tree node's bounds; `expect: bounds` rides the op (helper `moved`).
+
+**Lease store** (`tools/src/desktop-leases.ts`, stateful, timers injected;
+every decision stays in the pure `desktop-lease.ts`): `sessionId → {lease,
+token}`; `lookup(sessionId)` for the toolset's existing seam
+(`desktop.ts:96-111`); `turnFinished(sessionId, turnId)` → `endLease(turn-end)`
++ `disarm`; `onHelperEvent(stopped)` → `endLease(reason)`; `onHelperEvent(extend)`
+→ `extendLease(lease, {kind:"indicator"}, ctx)` → on ok re-`arm` with the new
+expiry, else ignore (stale token); an expiry timer → `endLease(expiry)` +
+`disarm`; helper exit → every lease `endLease(stop)`. Reasons map
+`hotkey|menu → stop`, `user-input → user-input`, `focus-lost`, `window-closed`,
+`expired → expiry`. The model's tools have NO path into `extend` (only the
+link's event stream does).
+
+**Link** (`cli/src/desktop-link.ts`): an `onEvent(listener)` fed by
+`parseDesktopEvent` before `parseDesktopReply`; action ops are never retried
+(`retryable(op)` = read-only ops only); an aborted or timed-out action sends
+`disarm{token}` (the helper may still be typing); action timeout 30 s; helper
+exit → an `exited` event to the store.
+
+**Helper** (`native/desktop-mac`): `main.swift` runs `NSApplication` with
+`.accessory` policy on the main thread and the stdin reader on a thread (EOF →
+`exit(0)`, as today). `Control.swift`: the latch (pure state machine:
+`armed(token, window, until)` ⇄ `idle`, stop reasons), a session-level active
+`CGEventTap` (pass-through; Accessibility is already required by D2) that
+classifies human vs marked events, and the ⌃⌥⎋ hotkey via
+`RegisterEventHotKey` (needs no TCC grant). `Input.swift`: `CGEventSource
+(.privateState)` + marker; unicode text by `CGEventKeyboardSetUnicodeString`;
+chords by keycode table; mouse by `CGEventCreateMouseEvent`/scroll; per-event
+latch check; secure-input and password refusal. `Actions.swift`: `AXRaise` +
+`NSRunningApplication.activate` (focus), `NSWorkspace.openApplication` with an
+argv array (launch, never a shell string), `AXPress` on the close button,
+`NSPasteboard` (clipboard). `StatusItem.swift`: idle = mascot glyph; active =
+mascot + "Controlling <app> · m:ss" text (never colour alone); menu: session
+label, window title, time left, **Stop**, **+10 min** (lease only) → `stopped
+{menu}` / `extend`; Stop also on ⌃⌥⎋. The status item is excluded from captures
+(it is not a window `shot` targets; D1 shots are per window).
+
+### Files (dependency order)
+
+1. `packages/core/src/tool.ts` — `ToolContext.turnId?`.
+2. `packages/core/src/desktop-lease.ts` — `DesktopWindow.terminal?`, rule 5b.
+3. `packages/core/src/desktop-keys.ts` (new) + `index.ts` export — chord parse/classify.
+4. `packages/core/src/tool-groups.ts` — the seven new names.
+5. `packages/agent/src/agent.ts` — mint `turnId`, `AgentConfig.onTurnFinished`, `finally`.
+6. `packages/tools/src/desktop-wire.ts` — protocol 2, op/arg/event schemas,
+   `TERMINAL_APP_NAMES`/`isTerminalApp`, codes `not_armed|stopped|moved|covered|secure_input|password_field`
+   with `desktopFailureReason` clauses.
+7. `packages/tools/src/desktop-leases.ts` (new), `desktop.ts` — the seven tools,
+   shot/tree caches, `DESKTOP_TOOL_NAMES`, toolset gains `turnFinished`/`onHelperEvent`.
+8. `packages/cli/src/desktop-link.ts` — events, no action retry, disarm on
+   abort/timeout, `controls` in the offer; `desktopToolsetOf` subscribes the store.
+9. `packages/cli/src/wiring.ts` — register action tools when offered + controls
+   ok; pass `onTurnFinished` → `toolset.turnFinished`.
+10. `packages/cli/src/desktop-cmd.ts` — status line for `controls`.
+11. `packages/cli/test/fixtures/fake-desktop-helper.ts` — v2 ops, events,
+    modes; its `mismatch` mode moves to protocol 3.
+12. `native/desktop-mac/Sources/TentacleDesktop/{main,Protocol,Probe}.swift` +
+    new `Control.swift`, `Input.swift`, `Actions.swift`, `StatusItem.swift`;
+    `Tests/TentacleDesktopTests/*`.
+13. `changelog.d/desktop-control-d3.added.md`; this doc.
+
+Slices: **S0** device spike (below) → **S1** core (1–5) → **S2** wire + store +
+tools (6–7) → **S3** link + wiring + fake (8–11) → **S4** Swift input/control
+(12 minus StatusItem) → **S5** StatusItem (look after O7) → **S6** gate + doc.
+
+### Failure modes
+
+| Case | Converges to |
+|---|---|
+| Ask declined / no broker / external caller | nothing armed, no `input` sent (asserted on the fake's op log) |
+| Turn ends (normal, error, cancel) | `onTurnFinished` → lease ended + `disarm`; missed → next turn's id differs → asks again |
+| Hotkey / human click, key, scroll / menu Stop | helper clears the token before the next event, in-flight op fails `stopped` ("stopped by the user"), event → lease ended; next action asks |
+| Stale `extend` (old token) or extend of an ended lease | ignored by TS (`extendLease` → `not-live`), helper re-disarmed |
+| Model clicks/keys toward the menu bar (⌃F8, fullscreen top edge) | `system` chord refused in TS; helper: menu opened by a marked event → closed + `stopped`; no input while the menu is open |
+| Model types into a TUI's prompt | terminal/IDE windows never leased (hard, payload shown); exclusive `desktop:input` key |
+| Focus moves off the leased window (⌘H, a dialog) | helper refuses + `stopped{focus-lost}` → lease ended |
+| Window moved/resized since the shot; another window covers the point | `moved` / `covered` refused, nothing posted; "take a new screenshot" |
+| Window closed / id reused | listed-now check (`desktop.ts:224-232`); helper `stopped{window-closed}` |
+| Locked screen, other user's session, ssh | probe `locked`/`no_desktop` → refused before the OS (`Probe.swift:121`) |
+| Secure Event Input / password field | `secure_input` / `password_field` refused |
+| Helper crash mid-`type` | no retry for action ops; every lease ended; the indicator dies with it |
+| Abort or 30 s timeout while typing | `disarm{token}` → helper latch stops the loop |
+| Daemon / worker dies | helper stdin EOF → exit (`main.swift:70`, parent watch `:57`) → no input, indicator gone |
+| D2 helper with D3 tentacle (or the reverse) | protocol mismatch → not offered, reason in `desktop status` |
+| Tap or hotkey cannot be created | `controls` false → acting tools not offered (O4) |
+| Clock backwards | `desktop-lease.ts:153` expiry; helper backstop on its monotonic clock |
+| Two sessions, one helper | one armed token at a time: a second session's `arm` while another lease is live is refused `busy` ("another session controls the desktop") |
+
+### Tests (red before green; fakes, never real input outside the opt-in contract)
+
+- `core/test/desktop-lease.test.ts`: rule 5b table (terminal → hard, never grants, even inside a lease).
+- `core/test/desktop-keys.test.ts` (new): chord table window/close/system/unknown.
+- `agent/test/…`: two turns get different `ctx.turnId`; `onTurnFinished` fires once on normal end, thrown error and abort.
+- `tools/test/desktop-wire.test.ts`: event vs reply discrimination; protocol 1 helper → not offered; new failure reasons.
+- `tools/test/desktop-actions.test.ts` (new, scripted backend + a spy requester): grant → second action unasked (asks = 1, `arm` once); hard ops ask every time inside a lease; decline → no `input` call; new turn id → asks again; `stopped` mid-type → call fails "stopped by the user", next action asks; `extend` with live token → `expiresAt + 10 min`, stale token → unchanged; **no tool input can extend** (unknown field stripped, `extend` reachable only from the event stream); mouse mapping + `moved` → nothing sent; system chord refused before the backend; no shot cached → refused; `busy`.
+- `cli/test/desktop-link.test.ts`: events delivered and do not kill the child; **an action op is NOT retried after a crash** (red on current `desktop-link.ts:429-439`); abort/timeout of an action sends `disarm`.
+- `cli/test/desktop-tools-wiring.test.ts`: the seven tools registered OFF on worker/serve, none on a pod host, none when `controls` false; a `desktop_type` ask reaches the SESSION's broker (separate spy, as `:214`).
+- `agent/test/subagent-desktop.test.ts`: the new names are filtered.
+- Mutation checks (§9): drop the token check in the fake → the latch test fails; restore D1's forced `grants:false` → the lease test fails; re-enable the retry → the no-retry test fails.
+- Swift `swift test`: protocol v2 decode, latch state machine, human-vs-marked classification, chord→keycode table, hit-test/moved decisions (pure functions).
+- **S0 device spike + opt-in contract** (`desktop-helper-contract.test.ts`, `TENTACLE_DESKTOP_HELPER`): on the owner's Mac, from the disclaimed child: `RegisterEventHotKey` fires, an active `CGEventTap` is created with Accessibility only, a posted event's marker is read back by the tap, an `NSStatusItem` appears from a non-bundled CLI; then `input` without `arm` → `not_armed`; `arm` + `type` into a TextEdit document the test opens, read back via `tree`; `disarm` → `not_armed`. **If any S0 fact fails: STOP and revise this plan.** Plus a ≤ 5-min owner checklist: ⌃⌥⎋ stops, a click stops, +10 min from the menu, Stop from the menu, the indicator text is readable without colour.
+
+### Notes / debt
+
+- Phone banner, +10 min from the phone, live thumbnail, per-device detach: D4.
+- Windows (UIPI, secure desktop, `LLKHF_INJECTED`): D5; the wire is OS-neutral.
+- Between D3 and D4 a phone can grant a lease from the existing ask card
+  without a thumbnail; the PC indicator is always on. Accepted (owner Q3/parity).
+- O5 (pointer moves) is flagged for the owner.
+
+## Execution
+
+*— (executor), date*
+
+## Review
+
+*— (fresh-context reviewer), date*
