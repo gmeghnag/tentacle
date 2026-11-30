@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="art/banner-dark.svg">
-    <img src="art/banner-light.svg" alt="tentacle: Polpetto, the tentacle mascot, next to the wordmark" width="100%">
+    <img src="art/banner-light.svg" alt="tentacle: the tentacle mascot next to the wordmark" width="100%">
   </picture>
 </p>
 
