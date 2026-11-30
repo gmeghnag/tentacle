@@ -268,9 +268,14 @@ export function App({
   voiceConfigDir,
   voiceSpawner,
   voiceHost,
+  hostPlatform,
 }: AppProps): ReactElement {
   const { exit } = useApp();
   const { stdout } = useStdout();
+  // The host platform the key routing reads, resolved ONCE: a console's byte
+  // meanings are the host's, and a test supplies them as data
+  // (fix/windows-tui-keys). Never read inside the pure modules.
+  const platform = hostPlatform ?? process.platform;
   // The name the screen SHOWS for the model: the daemon's own, when `connect`
   // learned it at `initialize`; `model` otherwise. Never read by a decision —
   // `model === "remote"` still means "the daemon's model" (the error hint).
@@ -2501,6 +2506,7 @@ export function App({
           approvalScroll: () => permission.approvalScroll(),
         },
         columns,
+        platform,
         sessions,
         detachOnQuit,
         // Live reads: the phase can move between two chunks in one tick.
@@ -2550,6 +2556,7 @@ export function App({
         key,
         value: field.value,
         cursor: field.cursor,
+        platform,
         history: {
           items: historyRef.current,
           index: histIndexRef.current,

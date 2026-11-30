@@ -9,6 +9,7 @@
  * groups), so a long child list scrolls like any other.
  */
 import { paletteWindow } from "./commands.ts";
+import { glyphs } from "./glyphs.ts";
 
 /** A head row and the rows shown under it when expanded (display-safe text). */
 export interface TreeGroup {
@@ -200,7 +201,7 @@ export function treeView(
     title,
     rows: rows.slice(win.start, win.end).map((row, i) => {
       const selected = win.start + i === cursor;
-      const marker = selected ? "❯ " : "  ";
+      const marker = selected ? `${glyphs().pointer} ` : "  ";
       const g = groups[row.group];
       let text: string;
       if (row.child === null) {

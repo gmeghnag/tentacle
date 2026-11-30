@@ -31,6 +31,8 @@ export interface LineSnapshot {
   readonly key: Key;
   readonly value: string;
   readonly cursor: number;
+  /** The host platform: it decides what a bare `0x08` means (a render value). */
+  readonly platform: string;
   /** The history walk: `index === items.length` is the draft slot. */
   readonly history: {
     readonly items: readonly string[];
@@ -81,7 +83,7 @@ export function historyStep(
 /** The effects for one chunk that reached line editing, in execution order. */
 export function resolveLineEffects(snap: LineSnapshot): readonly KeyEffect[] {
   const { key, value, cursor } = snap;
-  const action = resolveLineInput(snap.char, key, { value, cursor });
+  const action = resolveLineInput(snap.char, key, { value, cursor, platform: snap.platform });
   // DOWN's fourth meaning (mockup 02's table): on the draft slot, with nothing
   // below to move to and no history walk left, it walks into the dock.
   if (

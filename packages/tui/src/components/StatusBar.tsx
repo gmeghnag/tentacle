@@ -1,6 +1,7 @@
 import { Box, Text } from "ink";
 import type { ReactElement } from "react";
 import type { BrowserSign } from "../browser-view.ts";
+import { glyphs } from "../glyphs.ts";
 import type { LinkIndicator } from "../link-status.ts";
 import type { TokenTotals } from "../state.ts";
 import { METER_WIDTH, contextMeterView, statusLayout } from "../status-line.ts";
@@ -120,7 +121,9 @@ export function StatusBar({
 }): ReactElement {
   const width = Math.max(10, columns);
   // The right slot is `auto-accept`'s, always: nothing displaces it (owner's rule).
-  const rightHint = autoApprove ? " ⏵⏵ auto-accept on " : " ⏵⏵ auto-accept off (shift+tab) ";
+  const rightHint = autoApprove
+    ? ` ${glyphs().autoAccept} auto-accept on `
+    : ` ${glyphs().autoAccept} auto-accept off (shift+tab) `;
   // The switches' marker leads the suffix: it says what the model cannot see,
   // and gives way with the suffix on a short line (`statusLayout`).
   const suffix = `${capsMarker === null ? "" : ` · ${capsMarker}`}${

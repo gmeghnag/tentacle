@@ -22,7 +22,9 @@ const key = (over: Partial<Key> = {}): Key => ({
 });
 
 const resolve = (char: string, k: Partial<Key>, value = "", cursor = 0): InputAction =>
-  resolveLineInput(char, key(k), { value, cursor });
+  // A non-Windows host: `0x08` keeps deleting one char here
+  // (fix/windows-tui-keys; test/win-keys.test.tsx drives the win32 rule).
+  resolveLineInput(char, key(k), { value, cursor, platform: "darwin" });
 
 describe("resolveLineInput", () => {
   describe("Up/Down: vertical move vs history at the edge", () => {

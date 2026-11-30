@@ -41,6 +41,7 @@ import type { PermissionRequest } from "@tentacle/core";
  * | `replyMaxChars` | render `replyMax` (3519) | value |
  * | `sessions` | render prop (3638) | value |
  * | `detachOnQuit` | prop closure (3565) | value |
+ * | `platform` | render `hostPlatform ?? process.platform` | value |
  */
 import type { Key } from "ink";
 import type { SessionDirectory } from "../app-types.ts";
@@ -105,6 +106,11 @@ export interface KeySnapshot {
   readonly replyMaxChars: number;
   /** The frame's column count, a render value (the dialog's wrap width). */
   readonly columns: number;
+  /**
+   * The host platform, a render value: what a bare `0x08` means is the
+   * console's rule, not this process's (fix/windows-tui-keys).
+   */
+  readonly platform: string;
   subagents(): readonly BackgroundAgentRow[];
   jobRows(): readonly DockJobRow[];
 

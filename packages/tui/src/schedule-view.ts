@@ -13,6 +13,7 @@ import { type ScheduledRef, firedWakeLine, firedWakeOf } from "@tentacle/core";
 import { cellWidth, truncateCells } from "./cells.ts";
 import { oneLine, paletteWindow } from "./commands.ts";
 import { formatDuration } from "./format.ts";
+import { glyphs } from "./glyphs.ts";
 import { type PanelKeyState, type PanelView, fit, noteView } from "./tree-panel.ts";
 
 /** The dock's title column, as a sub-agent row's (`background-list.ts`'s cap). */
@@ -123,7 +124,7 @@ function summaryRow(row: ScheduleDockRow, now: number, selected: boolean): strin
   // `sc-1  every 10m   next 14:30 (in 9m)   fired 4×   expires 22 Nov`
   const expires = row.expiresAt === undefined ? "" : `   expires ${dayMonth(row.expiresAt)}`;
   return [
-    selected ? "❯ " : "  ",
+    selected ? `${glyphs().pointer} ` : "  ",
     fit(oneLine(row.id), 10).padEnd(10),
     fit(oneLine(row.spec), 12).padEnd(12),
     `next ${clock(row.nextAt)} (${distance(row.nextAt, now)})`.padEnd(26),

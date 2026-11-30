@@ -38,6 +38,8 @@ function snap(
     char: "",
     value: "",
     cursor: 0,
+    // The non-Windows rule; test/win-keys.test.tsx drives the win32 one.
+    platform: "darwin",
     history: { items: [], index: 0, draft: "" },
     paletteOpen: false,
     dockVisible: false,

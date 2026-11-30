@@ -28,6 +28,12 @@ export type InputAction =
 export interface InputContext {
   readonly value: string;
   readonly cursor: number;
+  /**
+   * The host platform (`process.platform`, or a render value a test supplies):
+   * it decides what a bare `0x08` means (see the word-delete branch). This
+   * module never reads `process.platform` itself.
+   */
+  readonly platform: string;
 }
 
 /**
@@ -120,11 +126,15 @@ export function resolveLineInput(char: string, key: Key, ctx: InputContext): Inp
   }
   // Word delete. Ink reports \x7f (plain Backspace) as `delete` and \x08 as
   // `backspace`; ESC+either (Option/Alt+Backspace) adds `meta` and is
-  // unambiguous. A bare \x08 is Ctrl+H / Ctrl+Backspace, or plain Backspace on
-  // a terminal set to send ^H: it deletes ONE char (never more than intended),
-  // see below. Ctrl+W is readline's (and iTerm2's Option+Backspace preset).
+  // unambiguous. Ctrl+W is readline's (and iTerm2's Option+Backspace preset).
   // Alt/Option+D deletes the next word.
-  if (key.meta && (key.backspace || key.delete)) {
+  // A BARE \x08 is the platform-dependent one: on win32 the Windows console's
+  // VT input sends `0x7f` for plain Backspace and `0x08` for Ctrl+Backspace
+  // (fix/windows-tui-keys), so there it deletes the previous word. Everywhere
+  // else it stays what it was: Ctrl+H, or plain Backspace on a terminal set to
+  // send ^H — it deletes ONE char (never more than intended), see below.
+  const ctrlBackspace = ctx.platform === "win32" && key.backspace;
+  if (ctrlBackspace || (key.meta && (key.backspace || key.delete))) {
     return { kind: "deleteWord", dir: -1 };
   }
   if (key.ctrl && char === "w") {

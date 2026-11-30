@@ -17,6 +17,7 @@ import {
   shortSessionIds,
 } from "@tentacle/core";
 import { oneLine, paletteWindow } from "./commands.ts";
+import { glyphs } from "./glyphs.ts";
 import { pickerAge } from "./session-picker.ts";
 import { type PanelKeyState, type PanelView, fit, noteView } from "./tree-panel.ts";
 
@@ -190,10 +191,15 @@ export function sessionsView(
   const rows = order.slice(win.start, win.end).map((entry, i) => {
     const selected = win.start + i === cursor;
     const short = shorts.get(oneLine(entry.id));
-    const text = `${selected ? "❯ " : "  "}${sessionsRowText(entry, currentId, now, {
-      ...(short !== undefined ? { short } : {}),
-      width: Math.max(1, width - 2),
-    })}`;
+    const text = `${selected ? `${glyphs().pointer} ` : "  "}${sessionsRowText(
+      entry,
+      currentId,
+      now,
+      {
+        ...(short !== undefined ? { short } : {}),
+        width: Math.max(1, width - 2),
+      },
+    )}`;
     return { text: fit(text, width), kind: "head" as const, selected };
   });
   const footer = data.more

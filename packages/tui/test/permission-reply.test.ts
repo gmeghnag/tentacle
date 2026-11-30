@@ -61,6 +61,7 @@ const ctx = (
   selected,
   maxChars,
   armed,
+  platform: "darwin",
 });
 const step = (state: ReplyMode, char: string, k: Partial<Key>, c: DialogContext): DialogStep =>
   stepPermissionKey(state, char, key(k), c);

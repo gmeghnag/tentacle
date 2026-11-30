@@ -46,6 +46,9 @@ export function snap(
     pasteBuffer: () => null,
     replyMaxChars: 0,
     columns: 80,
+    // The routing's host platform, as data: these suites pin the non-Windows
+    // rule (fix/windows-tui-keys; the win32 rule is test/win-keys.test.tsx's).
+    platform: "darwin",
     dockIds: () => [],
     othersOnSession: () => 0,
     sessionId: () => "s1",
