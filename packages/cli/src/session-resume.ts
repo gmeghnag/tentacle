@@ -34,7 +34,7 @@ import { sessionRows } from "./session-projects.ts";
  * each log, docs/feat/session-log-laptop-store.md Q5), `load` the chosen one's
  * full, strictly checked history.
  */
-export type ResumeStore = Pick<LogSessionStore, "load" | "list" | "ids" | "summarize">;
+export type ResumeStore = Pick<LogSessionStore, "load" | "list" | "ids" | "summarize" | "ownerOf">;
 
 /**
  * The project the store belongs to (docs/fix/session-store-per-project.md):
@@ -65,6 +65,12 @@ export interface ResumeResolution {
   readonly fatal: boolean;
   /** Don't start: the user cancelled the picker (not an error). */
   readonly cancelled?: true;
+  /**
+   * The session exists and is the DAEMON's (`docs/feat/remote-access-ra6.md`
+   * D1): resume it by ATTACHING to the daemon, never by loading or seeding a
+   * copy here. Told with `record: null` — the history is the daemon's.
+   */
+  readonly hosted?: string;
 }
 
 export async function resolveResume(
@@ -85,6 +91,13 @@ export async function resolveResume(
         notices: [],
         fatal: true,
       };
+    }
+    // The file's owner decides the PATH (D1): a session this laptop handed to
+    // the daemon is a read the laptop view refuses by design (`load`), so ask
+    // who owns it first — `unknown` (an unreadable or absent sidecar) falls
+    // through to the fatal line below, which names the file and writes nothing.
+    if ((await store.ownerOf(id)) === "daemon") {
+      return hosted(id);
     }
     let result = await store.load(id);
     if (result.status === "absent" && scope) {
@@ -113,6 +126,10 @@ export async function resolveResume(
     }
   }
   const { records, skipped } = await store.list();
+  // D3: the pre-mount picker is the one "`/sessions`", and it lists the
+  // sessions the daemon holds too (read-only: a summary, never a load). Only
+  // when someone will be shown the list: `--continue` stays laptop-only (D4).
+  const onDaemon = pick ? await hostedChoices(store) : [];
   const warning =
     skipped.length > 0
       ? [
@@ -121,8 +138,9 @@ export async function resolveResume(
             .join(", ")}`,
         ]
       : [];
-  if (pick && records.length >= 2) {
-    const id = await pick(records.map(toChoice));
+  const choices = [...records.map(toChoice), ...onDaemon];
+  if (pick && choices.length >= 2) {
+    const id = await pick(choices);
     if (id === null) {
       return {
         record: null,
@@ -131,6 +149,9 @@ export async function resolveResume(
         fatal: false,
         cancelled: true,
       };
+    }
+    if (onDaemon.some((c) => c.id === id)) {
+      return hosted(id, warning);
     }
     const chosen = records.find((r) => r.id === id);
     if (!chosen) {
@@ -172,6 +193,33 @@ async function loadChosen(
         `[resume] session "${chosen.id}" is unreadable: ${result.reason} (${result.file}); not starting — fix or remove the file, or run without --resume\n`,
       );
   }
+}
+
+/**
+ * The sessions THIS folder's store holds but does not own (the laptop handed
+ * them to `serve`), newest save first: one `ownerOf` read each, then a
+ * `summarize` (a quick walk — never the strict `load` that would refuse).
+ */
+async function hostedChoices(store: ResumeStore): Promise<SessionChoice[]> {
+  const chosen: SessionChoice[] = [];
+  for (const id of await store.ids()) {
+    if ((await store.ownerOf(id)) !== "daemon") continue;
+    const summary = await store.summarize(id);
+    if (summary.status !== "ok") continue;
+    chosen.push({ ...toChoice(summary.summary), hosted: true });
+  }
+  return chosen.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+/** The daemon's session: attach to it, say nothing else (D1). */
+function hosted(id: string, warning: readonly string[] = []): ResumeResolution {
+  return {
+    record: null,
+    hosted: id,
+    lines: warning.map((w) => `[resume] ${w}\n`),
+    notices: warning,
+    fatal: false,
+  };
 }
 
 function toChoice(summary: SessionSummary): SessionChoice {

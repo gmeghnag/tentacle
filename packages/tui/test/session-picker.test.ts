@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   type SessionChoice,
+  choiceMeta,
   movePicker,
   pickerAge,
   pickerKey,
@@ -132,5 +133,19 @@ describe("pickerView short ids (docs/feat/session-short-id.md)", () => {
     ];
     const view = pickerView(choices, 0, 0, 2);
     expect(view.rows.map((r) => r.shortId)).toEqual(["abcdef01", "123456"]);
+  });
+});
+
+describe("choiceMeta", () => {
+  test("a hosted session says it is on the daemon (RA6′ D3)", () => {
+    // Mutation: drop the `hosted` mark → a daemon session looks like a local one.
+    expect(choiceMeta({ ...choice(2), hosted: true })).toBe("2 msgs · on the daemon");
+    expect(choiceMeta(choice(2))).toBe("2 msgs");
+  });
+
+  test("a daemon's own session/list entry says it too, after its own marks", () => {
+    expect(choiceMeta({ id: "s", title: "t", updatedAt: NOW, running: true, hosted: true })).toBe(
+      "running · on the daemon",
+    );
   });
 });

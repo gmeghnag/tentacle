@@ -678,7 +678,11 @@ describe("H5 review round 2, finding 1: the PRODUCTION build carries `gateAnswer
     // (a lambda with fewer parameters type-checks), so the wiring is pinned by
     // text — the same guard `workspace-mount.test.ts` keeps for `hideList`.
     const main = await Bun.file(`${import.meta.dir}/../src/main.ts`).text();
-    expect(main).toContain("build: hopBuilder({");
+    // RA6′ hoisted the factory's deps into `hopDeps` (a hosted `--resume` builds
+    // through the same factory before the facade exists): the SAME builder, still
+    // never a lambda.
+    expect(main).toContain("build: hopBuilder(hopDeps)");
+    expect(main).toContain('const hopDeps: Omit<HopTargetDeps, "shared"> = {');
     // Non-vacuity: the facade the lambda was passed to is still built here.
     expect(main).toContain("createHopRuntime({");
     expect(main).not.toMatch(/build:\s*\(spec, sharedPair, sessionId\)\s*=>/);
@@ -1631,6 +1635,7 @@ describe("RA4 a hop with no daemon for the folder starts one, then dials it", ()
     expect(main).toContain('import { ensureDaemon } from "./serve-start.ts";');
     expect(main).toContain("ensureDaemon: (input) => ensureDaemon(input),");
     // Non-vacuity: the facade the seam is passed to is still built here.
-    expect(main).toContain("build: hopBuilder({");
+    expect(main).toContain("build: hopBuilder(hopDeps)");
+    expect(main).toContain('const hopDeps: Omit<HopTargetDeps, "shared"> = {');
   });
 });

@@ -115,11 +115,16 @@ export interface LocalRuntime {
    * `adoptTurn`: the run's turn id (its relay minted it, owner.json carries it):
    * that controller owns it too, so auto-accept may answer its asks
    * (docs/fix/detach-live.md B2); no other session does.
+   * `reopen`: an ARCHIVED session on the daemon is revived (`session/open{reopen}`,
+   * docs/feat/remote-access-ra6.md D2) — a person's explicit `--resume` of it.
+   * `adopt`: an attach that CLAIMS the file (`session/open{adopt}`, D6) — the
+   * marker the daemon never took. Unlike `adopt()` the controller is kept for the
+   * next `createSession`, exactly as a plain attach is.
    */
   attachTo(
     id: string,
     record: SessionRecord | null,
-    opts?: { readonly adoptTurn?: string },
+    opts?: { readonly adoptTurn?: string; readonly reopen?: true; readonly adopt?: true },
   ): Promise<boolean>;
   /**
    * After `attachTo` resolved false: open the seeded session NOW
@@ -1414,6 +1419,7 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
     record: SessionRecord | null,
     attach: boolean | "adopt",
     adoptTurn?: string,
+    reopen?: true,
   ): PersistingController => {
     // The first save's stamp, kept by every later one (a fresh session has no
     // record: recordFromSnapshot stamps "now", and that value is then reused).
@@ -1426,23 +1432,27 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
     // laptop just handed over (`session/open{adopt}`): the daemon answers with
     // the log's history, so nothing is seeded here either.
     const session =
-      attach === "adopt"
-        ? client.newSession(undefined, uid, undefined, { attach: { adopt: true }, closeIfLast })
-        : attach
-          ? client.newSession(undefined, uid, undefined, { attach: {}, closeIfLast })
-          : client.newSession(
-              record?.messages,
-              uid,
-              title.source === "auto" ? undefined : { text: title.text, source: title.source },
-              // The record's switches seed the open that recreates it: `--resume`
-              // and a hop (its seed is this record) keep them (S3b, owner Q5).
-              {
-                closeIfLast,
-                ...(record?.capabilities
-                  ? { capabilities: wireCapabilities(record.capabilities) }
-                  : {}),
-              },
-            );
+      attach === false
+        ? client.newSession(
+            record?.messages,
+            uid,
+            title.source === "auto" ? undefined : { text: title.text, source: title.source },
+            // The record's switches seed the open that recreates it: `--resume`
+            // and a hop (its seed is this record) keep them (S3b, owner Q5).
+            {
+              closeIfLast,
+              ...(record?.capabilities
+                ? { capabilities: wireCapabilities(record.capabilities) }
+                : {}),
+            },
+          )
+        : client.newSession(undefined, uid, undefined, {
+            attach: {
+              ...(attach === "adopt" ? { adopt: true } : {}),
+              ...(reopen === true ? { reopen: true } : {}),
+            },
+            closeIfLast,
+          });
     const controller = persistingController(
       session,
       (_messages, _latest, back) => {
@@ -1599,7 +1609,13 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
       deps.disposeTransport();
     },
     attachTo: async (id, record, opts = {}) => {
-      const controller = build(id, record, true, opts.adoptTurn);
+      const controller = build(
+        id,
+        record,
+        opts.adopt === true ? "adopt" : true,
+        opts.adoptTurn,
+        opts.reopen,
+      );
       try {
         await controller.open();
       } catch (error) {

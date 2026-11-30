@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionRecord } from "@tentacle/agent";
@@ -196,5 +196,73 @@ describe("resolveResume with a picker", () => {
     expect(result.record?.id).toBe("s1");
     expect(result.notices).toHaveLength(1);
     expect(result.notices[0]).toContain("bad.jsonl");
+  });
+});
+
+// RA6′: a session the laptop handed to `serve` is resumed by ATTACHING to the
+// daemon (docs/feat/remote-access-ra6.md D1/D3), never loaded or seeded here.
+describe("resolveResume of a session handed to the daemon", () => {
+  const ID = "ab12cd34-0000-4000-8000-000000000001";
+
+  /** A LAPTOP-view store (the refusal that made this fatal lives there) with `id` handed over. */
+  async function handed(name: string, id = ID): Promise<{ store: LogSessionStore; d: string }> {
+    const d = join(dir, name);
+    const store = new LogSessionStore(d, { laptop: true });
+    await saveFixture(store, rec(id, 5));
+    await store.handToDaemon(id);
+    return { store, d };
+  }
+
+  test("a handed-over uid, by full id and by prefix, is hosted — not fatal, nothing written", async () => {
+    // Mutation: drop the `ownerOf` check → the fatal `unreadable` line (the repro).
+    const { store, d } = await handed("hosted");
+    const log = await readFile(join(d, `${ID}.jsonl`), "utf8");
+    const state = await readFile(join(d, `${ID}.state.json`), "utf8");
+    for (const ref of [ID, ID.slice(0, 6)]) {
+      const result = await resolveResume(store, ref);
+      expect(result.fatal).toBe(false);
+      expect(result.hosted).toBe(ID);
+      expect(result.record).toBeNull();
+      expect(result.lines).toEqual([]);
+    }
+    expect(await readFile(join(d, `${ID}.jsonl`), "utf8")).toBe(log);
+    expect(await readFile(join(d, `${ID}.state.json`), "utf8")).toBe(state);
+  });
+
+  test("an unreadable sidecar stays fatal, names it, and writes nothing", async () => {
+    // Mutation: treat "unknown" as the daemon's → this uid would attach to nothing.
+    const { store, d } = await handed("hosted-unknown");
+    await writeFile(join(d, `${ID}.state.json`), "{not json\n");
+    const log = await readFile(join(d, `${ID}.jsonl`), "utf8");
+    const result = await resolveResume(store, ID);
+    expect(result.fatal).toBe(true);
+    expect(result.record).toBeNull();
+    expect(result.hosted).toBeUndefined();
+    expect(result.lines[0]).toContain(`${ID}.state.json`);
+    expect(await readFile(join(d, `${ID}.jsonl`), "utf8")).toBe(log);
+    expect(await readFile(join(d, `${ID}.state.json`), "utf8")).toBe("{not json\n");
+  });
+
+  test("the picker offers a hosted session as such; --continue stays laptop-only", async () => {
+    // doc: D3 (the picker lists it, marked) and D4 (--continue stays local).
+    const { store } = await handed("hosted-pick");
+    await saveFixture(store, rec("laptop1", 9000));
+    const offered: SessionChoice[][] = [];
+    const chosen = await resolveResume(store, undefined, undefined, async (choices) => {
+      offered.push([...choices]);
+      return ID;
+    });
+    expect(offered.length).toBe(1);
+    expect((offered[0] ?? []).map((c) => [c.id, c.hosted === true])).toEqual([
+      ["laptop1", false],
+      [ID, true],
+    ]);
+    expect(chosen.hosted).toBe(ID);
+    expect(chosen.fatal).toBe(false);
+    expect(chosen.record).toBeNull();
+    // Mutation: let `--continue` see hosted sessions → it would be the newest by save.
+    const latest = await resolveResume(store, undefined);
+    expect(latest.hosted).toBeUndefined();
+    expect(latest.record?.id).toBe("laptop1");
   });
 });

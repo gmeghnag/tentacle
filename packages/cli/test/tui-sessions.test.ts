@@ -478,9 +478,9 @@ describe("the laptop view of the shared store (docs/feat/remote-access-u0b.md)",
     expect(out).toEqual(["[resume] mine — title mine\n"]);
   });
 
-  test("--resume on a daemon-owned uid: not started, and the reason names the way in", async () => {
-    // Mutation: drop the `load` filter → the daemon's session is opened here and
-    // written over by this terminal's saver.
+  test("--resume on a daemon-owned uid from `run`/`attach`: refused, naming the way in", async () => {
+    // RA6′ D5: a pod is never seeded from a daemon session. Mutation: drop the
+    // `hosted` refusal → the `load` filter's fatal line instead (or worse, an open).
     const d = await shared("shared-resume");
     const out: string[] = [];
     const result = await openTuiSessions(
@@ -489,9 +489,31 @@ describe("the laptop view of the shared store (docs/feat/remote-access-u0b.md)",
       (l) => out.push(l),
     );
     expect(result).toEqual({ exit: 1 });
-    expect(out.join("")).toContain("tentacle connect");
+    expect(out.join("")).toBe(
+      `[resume] session ${hosted} is hosted by tentacle daemon — resume it with: tentacle --resume ${hosted}\n`,
+    );
     await expect(readSessionRecord({ root: d, cwd: "/w" }, hosted)).rejects.toThrow(
       /hosted by tentacle daemon/,
     );
+  });
+
+  test("--resume on a daemon-owned uid from the TUI: carried out as `hosted`, nothing loaded or written", async () => {
+    // RA6′ D1: the TUI attaches to the daemon instead of starting a copy here.
+    // Mutation: return `resume: record` (or load it) → the laptop view refuses.
+    const d = await shared("shared-attach");
+    const out: string[] = [];
+    const sessions = opened(
+      await openTuiSessions(
+        { root: d, cwd: "/w" },
+        { wanted: true, uid: hosted },
+        (l) => out.push(l),
+        undefined,
+        [],
+        { hosted: "attach" },
+      ),
+    );
+    expect(sessions.hosted).toBe(hosted);
+    expect(sessions.resume).toBeNull();
+    expect(out).toEqual([]);
   });
 });

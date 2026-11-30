@@ -187,4 +187,95 @@ Red first. Each test must fail on today's code at its property assertion, not at
 
 ## Execution
 
+*— claude (Claude Code executor; the harness exposes no model id), 2026-11-30*
+
+**Load-bearing check — HOLDS.** `createHopRuntime` takes any `initial` and any
+`startup` and starts `view` from `deps.startup` (`hop-runtime.ts:104-110`);
+`dispose` releases and returns when `view.place.kind === "daemon"`
+(`hop-runtime.ts:239-254`); `daemonTarget` is the one daemon factory, with
+`persist: false` and a release-only `rollback` (`hop-targets.ts`); `attachTo`
+keeps its controller for the next `createSession` (`local-runtime.ts:1612-1640`).
+
+**Repro, re-run as-is** (`.tentacle/tmp/remote-access-ra6/repro.ts`): byte-for-byte
+the Context's output — `owner: daemon`, both the full id and the `ab12cd` prefix
+fatal with "hosted by tentacle daemon … (RA6′ will attach)", `list ids: []`.
+
+**Slices, in the Implementation's order** (each: RED on its own assertion first,
+then GREEN):
+
+1. `packages/cli/src/local-runtime.ts` — `attachTo` opts `reopen`/`adopt`
+   (`:115-127`, `build` `:1419-1459`, `attachTo` `:1612-1620`); the attach/seeded
+   ternary is now `attach === false ? seed : newSession{attach:{adopt?,reopen?}}`.
+2. `packages/cli/src/hop-runtime.ts` — exported `placeView(place, daemonInPod)`
+   (`:260-270`), used by `onCommit` (`:220`) and by `openHosted`: one badge rule,
+   not copied.
+3. `packages/cli/src/session-resume.ts` — `ResumeStore` gains `ownerOf`, a
+   `daemon` owner answers `hosted` (`:95-101`), `hostedChoices` (`:197-210`) adds
+   them to the picker only (`:129-133`), `hosted()` (`:213`) is the shared answer.
+   Tests T1/T2/T3 in `packages/cli/test/session-resume.test.ts:196-268`.
+4. `packages/cli/src/tui-sessions.ts` — `HostedSessions` + `TuiSessions.hosted`
+   (`:30-42`), 6th `opts` (default `refuse`) and the D5 line (`:171-183`).
+   T4 (rewritten from the pre-RA6 refusal test) `tui-sessions.test.ts:495-520`.
+5. `packages/cli/src/resume-hosted.ts` (new) — `openHosted`: build → attach
+   `{reopen}` → `{adopt}` → `built.rollback()` on any failure, `placeView` on
+   success. T5/T7 in `packages/cli/test/resume-hosted.test.ts` (6 tests: claimed,
+   archived, unclaimed-marker, no-daemon, failed-attach, facade-started-here) and
+   the `main` grep-guard.
+6. `packages/cli/src/main.ts` — `openSessions(…, hosted)` (`:1562-1590`), the tui
+   call passes `"attach"` (`:2434`), `hopDeps` hoisted above the runtime start,
+   the hosted branch (`:2440-2500`), `place.current` from `startup.place`, D7's
+   exit line (`:2635-2643`).
+7. `packages/tui/src/session-picker.ts` — `SessionChoice.hosted` + `on the
+   daemon` in `choiceMeta` (`:26-46`). T6 `session-picker.test.ts:137-152`.
+8. `AGENTS.md:227-229` — D8's sentence. 9. `changelog.d/remote-access-ra6.added.md`.
+
+**Mutations run (each reverted, `git diff` empty after):**
+
+| mutation | result |
+|---|---|
+| T1: drop the `ownerOf` check | RED — the pre-change run: `expect(fatal).toBe(false)` got `true` |
+| T5(b): `attachTo(…, {})` instead of `{reopen: true}` | RED — "…ended and is archived: reopen it to resume it" |
+| T5(c): drop the `{adopt}` fallback | RED — "the daemon does not know this session — retry" |
+| T5(e): `runtime.dispose()` instead of `built.rollback()` | RED — the daemon holds the session ARCHIVED |
+| T7: `startup` = `local` | RED — `dispose` called, not `release` |
+
+**Drift from the Implementation (and why):**
+
+- `openHosted` also takes `shared` (`{permissions, saver}`): the facade's `build`
+  is a 3-argument call without it, and the single-broker rule needs the same pair.
+- The plan's `build({target:"daemon"}, uid)` is `build(spec, shared, uid, {})` —
+  the real arity.
+- `placeView` was exported rather than `badgeOf` (the plan allowed either): it is
+  the whole view, which is what `openHosted` returns.
+- `lastController` became a one-field box: TypeScript keeps a closure-assigned
+  `let` narrowed to its initial `null` outside the closure, so D7's read did not
+  typecheck. Behaviour unchanged.
+- Two pre-existing grep-guards in `session-hop-targets.test.ts` pinned the literal
+  `build: hopBuilder({`; the hoist (step 5 of the plan) makes it
+  `build: hopBuilder(hopDeps)`. Their property is unchanged and now also pins the
+  hoisted deps object (non-vacuity).
+- One extra grep-guard (in `resume-hosted.test.ts`) pins the `main` wiring the
+  plan lists as untested: the `"attach"` routing, the hosted branch, the daemon
+  `startup` and D7's line.
+- T2 (corrupt sidecar) passes before AND after: it pins the guard RA6 leaves
+  alone, not new behaviour — stated so the row is not read as proof of a change.
+- The T5 rig needs `shared: true` on the claiming client and `host.close` to
+  archive a session; a plain `dispose` on a non-`shared` client leaves it live.
+
+**Gate (mine, narrow):** `bunx biome check` on the 12 touched files — clean.
+`bunx tsc --noEmit -p packages/cli/tsconfig.json` → only the pre-existing
+baseline error (`main.ts` `autoAcceptFeed.current()`, present before this diff);
+`-p packages/tui` → clean. Relevant files green: `bun test <22 files>`
+→ **432 pass, 0 fail** (session-resume, session-ref-resume, tui-sessions,
+resume-hosted,
+session-hop-targets, remote-control-hop, session-hop, hop-feed, hop-live-line,
+move-session-wiring, connect-sessions-view, session-flags, attach-plain-resume,
+connect-resume-main, wiring, workspace-mount, voice-cmd, desktop-cmd,
+session-hop-e2e, session-picker, session-picker-ui). The full `bun run check`
+gate is the orchestrator's, per the executor brief.
+
+**Unverified here:** the live end-to-end (`/remote-control`, quit, then
+`tentacle --resume <uid>` showing `⇄ remote` with the same transcript) — it needs
+a real daemon process; RA7's live check covers it.
+
 ## Review
