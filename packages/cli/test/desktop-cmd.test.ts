@@ -108,6 +108,31 @@ describe("status", () => {
     expect(text).not.toContain("desktop control: ready");
   });
 
+  // Mutation: drop the stale-grant line → every CLI upgrade rebuilds the ad-hoc
+  // helper, whose cdhash (and so its grants) changes while System Settings still
+  // shows the toggle ON, so `setup` never re-prompts and the person is stuck at
+  // "NOT granted" with the pane already on → red (decision 2, doc:186, :283).
+  test("no_permission also says to toggle an already-ON pane off and on", async () => {
+    const stale = deps(
+      {},
+      probe({
+        state: "no_permission",
+        detail: "Screen Recording",
+        grants: { screenRecording: false, accessibility: true },
+      }),
+    );
+    expect(await desktopCommand(["status"], stale.deps)).toBe(1);
+    expect(stale.out.join("")).toContain("toggle it off and on");
+    // Not on every failing state: a locked screen, a protocol mismatch or a
+    // working desktop must not send the person into System Settings.
+    const locked = deps({}, probe({ state: "locked" }));
+    await desktopCommand(["status"], locked.deps);
+    expect(locked.out.join("")).not.toContain("toggle it off and on");
+    const ready = deps();
+    await desktopCommand(["status"], ready.deps);
+    expect(ready.out.join("")).not.toContain("toggle it off and on");
+  });
+
   // Mutation: print only one protocol number → the person cannot tell which side
   // is old → red.
   test("a protocol mismatch names both numbers and says reinstall", async () => {

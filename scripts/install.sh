@@ -174,7 +174,8 @@ install_desktop() {
   esac
 }
 
-detect_target() {  os=$(uname -s)
+detect_target() {
+  os=$(uname -s)
   arch=$(uname -m)
   case "$arch" in
     x86_64 | amd64) arch=x64 ;;

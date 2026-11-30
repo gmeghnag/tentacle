@@ -59,6 +59,17 @@ export function desktopHelperMissingNotice(searched: readonly string[]): string 
 /** `curl … | sh` is the only installer that ships the helper (decision 6). */
 export const REINSTALL_HINT = "reinstall it with: curl -fsSL tentacle.so/install | sh";
 
+/**
+ * The stale-grant line, on `no_permission` only. The helper is ad-hoc signed, so
+ * every rebuild (every CLI release replaces it, `scripts/install.sh`) is a
+ * different cdhash — a DIFFERENT binary to macOS — while System Settings still
+ * shows the old entry ticked ON; `setup` then may not re-prompt. Toggling the
+ * pane off and on (or removing and re-adding `tentacle-desktop`) registers this
+ * binary (decision 2, and the failure-mode table's "helper rebuilt" row).
+ */
+export const STALE_GRANT_HINT =
+  "if System Settings already shows tentacle-desktop ON, toggle it off and on (a rebuilt helper is a new binary to macOS)";
+
 const grantLine = (label: string, granted: boolean): string =>
   `${label}: ${granted ? "granted" : "NOT granted"}`;
 
@@ -116,6 +127,9 @@ export function statusReport(input: {
   if (probe.protocol !== DESKTOP_HELPER_PROTOCOL) lines.push(REINSTALL_HINT);
   else if (probe.state === "no_permission") {
     lines.push("grant it with `tentacle desktop setup`, then restart `tentacle daemon`");
+    // A grant that System Settings already shows ON but the helper cannot see is
+    // the post-upgrade stale entry: `setup` alone will not fix it.
+    lines.push(STALE_GRANT_HINT);
   } else if (probe.state === "locked") {
     lines.push("unlock the screen and run this again");
   } else if (probe.state === "no_desktop") {

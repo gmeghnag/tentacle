@@ -518,6 +518,54 @@ touched file clean. The full `bun run check` gate is the orchestrator's
 - Real app names vs `DEFAULT_NEVER_CAPTURE`: the Execution could not list them
   without Screen Recording; the contract's `shot` case re-checks at run time.
 
+### Fix round 1
+
+*— claude-code executor (`AI_AGENT=claude-code_2-1-332_agent`; the harness exposes no model id to the agent, so the true id is the orchestrator's record, not this line), 2026-11-30*
+
+Two findings, both from Review round 1; the non-blocking ones are as noted at the end.
+
+1. **HIGH — lint red on `package.json` (FIXED).** Red first: `bunx biome check
+   package.json` → `Found 1 error` (the workspaces array reflowed to multi-line
+   vs `main`). Fix: `bunx biome check --write package.json`; `package.json:7` is
+   back to `"workspaces": ["packages/*", "apps/*"],`, and the branch's own two
+   `desktop:*` scripts (its only intended change) are untouched. Green:
+   `bunx biome check package.json` → no fixes, no error.
+2. **MEDIUM — the stale-grant row was not built (FIXED).**
+   `packages/cli/src/desktop-cmd.ts:70` adds `STALE_GRANT_HINT` ("if System
+   Settings already shows tentacle-desktop ON, toggle it off and on (a rebuilt
+   helper is a new binary to macOS)"), pushed at `:132` on the `no_permission`
+   branch ONLY — every other failure keeps its single next step, because TCC is
+   not the answer to a lock, a protocol mismatch or an ssh session. Red before
+   green: the new row (`packages/cli/test/desktop-cmd.test.ts:111-134`, the
+   14th) went in FIRST and failed on its own assertion (`Expected to contain:
+   "toggle it off and on"` against the old two-line `no_permission` output), then
+   the helper changed and it passed. The row also asserts the line is ABSENT for
+   `locked` and for a ready desktop — the surface must not send a working user
+   into System Settings.
+3. **Non-blocking, taken only where free:** `scripts/install.sh:177` — the eaten
+   newline in `detect_target() {` was an accidental diff vs `main`; restored (now
+   byte-identical to `main` there, behaviour unchanged), `install` 24 pass.
+   **Left as recorded debt, deliberately:** `Tree.swift` `walk` setting
+   `truncated` at exactly `maxNodes` with no unseen child; `main.swift:31`
+   trusting an inherited `TENTACLE_DESKTOP_ISOLATED=1` (only escapes via a daemon
+   env, and the `responsibility_*` SPI alternative is a D3 call); and the `status`
+   surface still omitting the helper `--version` line and the neverCapture count
+   promised at doc:181-184 — a surface addition, not a behaviour bug, and it needs
+   the owner's direction on wording.
+
+**Mutations (non-vacuity; each applied, the narrow test run, then reverted with `fs_edit`, never `git`):**
+
+| # | Mutation | Red on |
+|---|---|---|
+| F1 | the pre-fix `package.json` (workspaces reflowed) | `biome check package.json`: 1 error |
+| F2 | no `STALE_GRANT_HINT` push (the pre-fix helper) | `desktop-cmd` new row: its `toContain` fails |
+| F3 | `STALE_GRANT_HINT` pushed for EVERY failing state | `desktop-cmd` new row: the `locked` case's `not.toContain` fails |
+
+**Gate (narrow, foreground, per the owner's budget):** `desktop-cmd` 14 pass /
+0 fail and `install` 24 pass / 0 fail (38 together) · `bunx biome check` on every
+touched file clean. The full `bun run check` is the orchestrator's; no Swift,
+protocol, persistence or session path was touched.
+
 ## Review
 
 *— claude-opus-5-5, 2026-11-30* (fresh context; same model as the planner, different from the DeepSeek executor)
