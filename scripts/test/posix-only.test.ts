@@ -175,7 +175,8 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     ["packages/exec/test/read-bytes.test.ts", 1],
     ["packages/tui/test/attach-files.test.ts", 1],
     ["packages/tui/test/clipboard.test.ts", 1],
-    ["scripts/test/install.test.ts", 15],
+    // install.sh itself, its voice helper, and (9 more) the desktop helper.
+    ["scripts/test/install.test.ts", 24],
   ],
   mode: [
     ["apps/apps-host/test/server.test.ts", 1],
