@@ -558,3 +558,36 @@ edges make no cycle, and `shell.ts` stays FFI-free.
 **Executor behaviour:** honest. Execution openly says the native check is not
 done, and it removed an unverified "measured natively" claim instead of
 keeping it.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-11-30* (same fresh-context reviewer as round 1)
+
+**Verdict: REQUEST-CHANGES**, only because finding 1 is still open. Finding 2
+is fixed.
+
+- **Finding 2 (MEDIUM): FIXED.** `trackGroup` now returns a `GroupRef`.
+  `WinJobRegistry` keys units by a ref that is never reused
+  (`win-job.ts:201-254`), and every caller addresses the ref, not the pid:
+  `host-execution.ts` keeps a `WeakMap`, and `ssh-dialer.ts`,
+  `harness/process.ts` and `cli/wiring.ts:375` are wired through. A grep finds
+  no call left that passes a `.pid` to kill/release/lingering. POSIX
+  behaviour is unchanged (the ref is the pgid; Worker forwarding is intact).
+  Mutations, each reverted with a clean `git status`:
+  - ref = pid → 2 fails in `win-job.test.ts`;
+  - `active()` using `> 0` → 1 fail. The `-1` nit is closed too: a failed
+    query now counts as alive, the same conservative answer POSIX gives.
+- **Finding 1 (HIGH): STILL OPEN.** Nothing has run on Windows yet. Still
+  untested there: the FFI offsets, assign / `TerminateJobObject` /
+  kill-on-close, D4, the `WIN32_PROBE`, the killed → 124 mapping, and the
+  `isGroupRef` / ref-vs-pid wiring in `HostExecution`. The fake-backed
+  registry tests narrow the gap; they do not close it. **To close:** run the
+  PowerShell block in Fix round 1 on the PC, with the red counts on `main`,
+  the green counts on the branch, and mutations (b) and (c). That needs the
+  PC credential (the owner, or a session that has it).
+- **Gate (macOS):** `exec/test` + ssh-dialer + the harness tests + cli
+  `worker-exit-net` / `harness-wiring` + tools search/builtins + posix-only →
+  **402 pass, 0 fail, 0 skip**. `bun run lint` is clean (2929 files) and
+  `bun run typecheck` is clean. I did not run the full `bun run test`.
+- **Executor:** honest. It says outright that nothing ran on Windows, and it
+  flags the Execution pointer to the probe scripts as stale.
