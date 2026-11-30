@@ -1504,6 +1504,35 @@ export class LogSessionStore {
       id,
       encodeOwnerMarker({ id, host: "laptop", logHead: { seq: head.seq, id: head.id } }),
     );
+    // `handOverLocked` dropped this view's writer state. The session is the
+    // laptop's again and its client never restarted, so the next save is a
+    // LINEAR read with no base in its batch: without a segment to continue,
+    // `writeLocked` has nothing to append to ("no complete log segment to save
+    // yet") and this take-back's promise — "this terminal may save the
+    // session" — would be false (fix round 1, T4(c)).
+    await this.reseatWriter(id);
+  }
+
+  /**
+   * Re-seat this view's writer state from the file's current segment: the
+   * inverse of `handOverLocked`'s drop, for a writer whose next read is the
+   * continuation of what is already on disk.
+   */
+  private async reseatWriter(id: string): Promise<void> {
+    let text: string;
+    try {
+      text = await readFile(this.file(id), "utf8");
+    } catch {
+      this.writers.delete(id);
+      return;
+    }
+    const parsed = parseLogFile(text, id);
+    if (!parsed.ok) {
+      this.writers.delete(id);
+      return;
+    }
+    const segment = currentSegment(parsed);
+    this.writers.set(id, { segment: [segment.base, ...segment.entries] });
   }
 
   /** `claim`, under the lock: the marker the loader read becomes the daemon's unit, only if it is still that marker. */

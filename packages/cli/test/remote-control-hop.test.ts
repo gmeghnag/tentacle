@@ -9,6 +9,7 @@ import {
   type ExecutionEnvironment,
   type ModelProvider,
   PermissionBroker,
+  type PermissionRequester,
   type StreamEvent,
 } from "@tentacle/core";
 import {
@@ -18,14 +19,15 @@ import {
   SessionPersister,
   parseStateFile,
 } from "@tentacle/daemon";
-import { ToolRegistry } from "@tentacle/tools";
+import { ToolRegistry, shellTool } from "@tentacle/tools";
 import { type DuplexChannel, createChannelPair } from "@tentacle/transport";
 import type { HopSpec, SessionController } from "@tentacle/tui";
 import { stripped } from "../../daemon/test/support/model-prompt.ts";
 import type { TentacleConfig } from "../src/config.ts";
 import { createHopRuntime } from "../src/hop-runtime.ts";
 import { createHopTargets } from "../src/hop-targets.ts";
-import { createLocalRuntime } from "../src/local-runtime.ts";
+import { type LocalRuntime, createLocalRuntime } from "../src/local-runtime.ts";
+import type { HopBuilt, HopOwner } from "../src/session-hop.ts";
 import { DAEMON_TOKEN_REFUSAL } from "../src/serve-pick.ts";
 import { SessionSaver } from "../src/session-saver.ts";
 
@@ -101,7 +103,7 @@ function config(): TentacleConfig {
  * a second connection to the same host). `persist: false` is the bare worker
  * stand-in — it keeps nothing, so the laptop's saver is the only writer.
  */
-function serve(model: ModelProvider, persist: boolean) {
+function serve(model: ModelProvider, persist: boolean, tools?: ToolRegistry, maxSessions?: number) {
   const persister = persist
     ? new SessionPersister({
         store: new LogSessionStore(sessionsDir()),
@@ -113,8 +115,9 @@ function serve(model: ModelProvider, persist: boolean) {
   const host = new SessionHost({
     defaultCwd: dir,
     ...(persister === undefined ? {} : { persister }),
+    ...(maxSessions === undefined ? {} : { maxSessions }),
     createAgent: () => ({
-      agent: new Agent({ model, tools: new ToolRegistry(), env, systemPrompt: "sys" }),
+      agent: new Agent({ model, tools: tools ?? new ToolRegistry(), env, systemPrompt: "sys" }),
       permissions: new PermissionBroker(),
     }),
   } as ConstructorParameters<typeof SessionHost>[0]);
@@ -144,6 +147,82 @@ const flushed = async (ctl: SessionController): Promise<void> => {
   await (ctl as { flushed?: () => Promise<void> }).flushed?.();
 };
 
+/** Wait for an async condition; THROWS on a timeout (AGENTS §9: never a fixed sleep). */
+async function untilAsync(pred: () => Promise<boolean>, ms = 5000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!(await pred())) {
+    if (Date.now() > end) throw new Error(`untilAsync: timed out after ${ms} ms`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
+/**
+ * A dial's client end with ONE request's answer LOST: the frame the daemon
+ * sent back is dropped and the link goes down (a lost answer, never a lost
+ * request). Everything else crosses, and a redial is a fresh pair.
+ */
+function lossy(inner: DuplexChannel, method: string): DuplexChannel {
+  let handler: ((data: string) => void) | null = null;
+  let closeHandler: (() => void) | null = null;
+  let watching: string | null = null;
+  inner.setOnClose(() => closeHandler?.());
+  inner.setOnMessage((data) => {
+    let dropped = false;
+    try {
+      const frame = JSON.parse(data) as { id?: string | number; method?: string; result?: unknown };
+      if (watching !== null && String(frame.id) === watching && frame.method === undefined) {
+        watching = null;
+        dropped = true;
+      }
+    } catch {
+      // not JSON: pass it on, the peer says what it is
+    }
+    if (dropped) {
+      inner.close(); // the answer is gone; the link that would carry it too
+      return;
+    }
+    handler?.(data);
+  });
+  return {
+    send: (data) => {
+      try {
+        const frame = JSON.parse(data) as { id?: string | number; method?: string };
+        if (frame.method === method) {
+          watching = String(frame.id);
+        }
+      } catch {
+        // not JSON: nothing to watch
+      }
+      inner.send(data);
+    },
+    close: () => inner.close(),
+    setOnMessage: (next) => {
+      handler = next;
+    },
+    setOnClose: (next) => {
+      closeHandler = next;
+    },
+  };
+}
+
+/** The daemon target with its FIRST `adopt` failing (the claim's answer lost). */
+function firstAdoptFails(built: HopBuilt): HopBuilt {
+  let first = true;
+  return {
+    ...built,
+    runtime: {
+      ...built.runtime,
+      adopt: async (id: string) => {
+        if (first) {
+          first = false;
+          throw new Error("no answer");
+        }
+        return built.runtime.adopt(id);
+      },
+    },
+  };
+}
+
 const DAEMON: HopSpec = { target: "daemon", keep: true };
 const LOCAL: HopSpec = { target: "local", keep: true };
 
@@ -160,15 +239,35 @@ const record = () => ({
 async function setup(
   opts: {
     readonly records?: () => Promise<unknown[]>;
-    readonly dial?: () => Promise<DuplexChannel>;
+    /**
+     * Wraps the real daemon dial (a fault between us and the daemon): given the
+     * real one, answer the dial this hop's target runtime uses.
+     */
+    readonly dial?: (real: () => Promise<DuplexChannel>) => () => Promise<DuplexChannel>;
+    /** The laptop store's flips, overridden (a factory, so the store is reachable). */
+    readonly owner?: (store: LogSessionStore) => Partial<HopOwner>;
+    /** Wrap the built daemon target (a fault in its `adopt`). */
+    readonly wrapDaemon?: (built: HopBuilt) => HopBuilt;
+    /** Wrap the initial (worker) runtime (a forced `freeze`/`ownUse` answer). */
+    readonly wrapInitial?: (runtime: LocalRuntime) => LocalRuntime;
+    /** The target daemon's model and tools (T7's ask), and the broker's requester. */
+    readonly targetModel?: ModelProvider;
+    readonly targetTools?: ToolRegistry;
+    readonly ask?: PermissionRequester;
+    /** The target daemon's `maxSessions` (T4(c): its cap refuses the adopt). */
+    readonly targetMax?: number;
   } = {},
 ) {
   const store = new LogSessionStore(sessionsDir(), { laptop: true });
-  const saver = new SessionSaver(store, () => {});
+  const notices: string[] = [];
+  const saver = new SessionSaver(store, (text) => notices.push(text));
   const permissions = new PermissionBroker();
+  if (opts.ask) {
+    permissions.setRequester(opts.ask);
+  }
   const oldDaemon = serve(new Reply("reply-A"), false);
-  const targetModel = new Reply("reply-B");
-  const target = serve(targetModel, true);
+  const targetModel = opts.targetModel ?? new Reply("reply-B");
+  const target = serve(targetModel, true, opts.targetTools, opts.targetMax);
   const localDaemon = serve(new Reply("reply-C"), false);
 
   const runtimeOn = async (
@@ -185,8 +284,9 @@ async function setup(
       resume: null,
     });
 
-  const initial = await createLocalRuntime({
-    channel: await oldDaemon.dial(),
+  const initialChannel = await oldDaemon.dial();
+  const initialReal = await createLocalRuntime({
+    channel: initialChannel,
     disposeTransport: () => oldDaemon.close(),
     permissions,
     saver,
@@ -194,6 +294,12 @@ async function setup(
     model: "m",
     resume: null,
   });
+  const initial = opts.wrapInitial ? opts.wrapInitial(initialReal) : initialReal;
+
+  // The daemon target is the REAL factory; the LOCAL target is a stand-in that
+  // needs no worker process (the facade's contract is the same build/rollback).
+  const realDial = async (): Promise<DuplexChannel> => target.dial();
+  const dialToDaemon = opts.dial ? opts.dial(realDial) : realDial;
 
   // The daemon target is the REAL factory; the LOCAL target is a stand-in that
   // needs no worker process (the facade's contract is the same build/rollback).
@@ -206,22 +312,27 @@ async function setup(
       throw new Error("no engine in this rig");
     },
     daemonRecords: (opts.records ?? (async () => [record()])) as never,
-    dialDaemon: () => (opts.dial ?? target.dial) as never,
+    dialDaemon: (() => dialToDaemon) as never,
   });
 
+  const overrides = opts.owner?.(store) ?? {};
   const facade = createHopRuntime({
     initial,
     startup: { place: { kind: "local" }, daemonInPod: false },
     shared: { permissions, saver },
     load: (uid) => store.load(uid),
     owner: {
-      handToDaemon: (uid) => store.handToDaemon(uid),
-      takeBack: (uid, head) => store.takeBack(uid, head),
-      ownerOf: (uid) => store.ownerOf(uid),
+      handToDaemon: overrides.handToDaemon ?? ((uid) => store.handToDaemon(uid)),
+      takeBack: overrides.takeBack ?? ((uid, head) => store.takeBack(uid, head)),
+      ownerOf: overrides.ownerOf ?? ((uid) => store.ownerOf(uid)),
     },
     build: async (spec, shared, id, buildOpts) => {
       if (spec.target === "daemon" || spec.target === "attach" || spec.target === "container") {
-        return realTargets(spec, id, buildOpts);
+        const built = await realTargets(spec, id, buildOpts);
+        if (opts.wrapDaemon === undefined || built.kind !== "built") {
+          return built;
+        }
+        return { kind: "built", built: opts.wrapDaemon(built.built) };
       }
       const runtime = await runtimeOn(() => localDaemon.dial());
       return {
@@ -240,7 +351,18 @@ async function setup(
     },
     status: () => {},
   });
-  return { store, saver, facade, target, targetModel, permissions };
+  return {
+    store,
+    saver,
+    notices,
+    facade,
+    target,
+    targetModel,
+    permissions,
+    initial: initialReal,
+    /** The worker link down: a request on it is never answered. */
+    closeInitial: () => initialChannel.close(),
+  };
 }
 
 /** A live laptop session with one landed turn, and its uid. */
@@ -314,7 +436,7 @@ describe("T4(a) local → daemon refusals: nothing is touched", () => {
       records: async () => [
         { pid: process.pid, host: "::1", port: 1, startedAt: Date.now(), tls: false, cwd: dir },
       ],
-      dial: async () => {
+      dial: () => async () => {
         throw new ChannelError("unauthorized", "401");
       },
     });
@@ -325,6 +447,144 @@ describe("T4(a) local → daemon refusals: nothing is touched", () => {
     );
     expect(await sidecarOf(uid)).toMatchObject({ ok: false });
     await rig.facade.dispose();
+  });
+});
+
+describe("T4(b) local → daemon: a BUSY worker refuses before any flip (D8)", () => {
+  const busy = (own: { running?: boolean; jobs?: number; schedules?: number } | null) =>
+    async () => {
+      if (own === null) return null;
+      return {
+        own: { running: own.running ?? false, jobs: own.jobs ?? 0, attached: 1, schedules: own.schedules ?? 0 },
+        others: 0,
+      };
+    };
+
+  const rows: { name: string; own: { running?: boolean; jobs?: number; schedules?: number } | null; notice: string }[] = [
+    {
+      name: "a turn is running",
+      own: { running: true },
+      notice: "not moved: a turn is still running in the local agent",
+    },
+    {
+      name: "a background job or sub-agent",
+      own: { jobs: 2 },
+      notice: "not moved: a background job or sub-agent is still running",
+    },
+    {
+      name: "an armed scheduled wake",
+      own: { schedules: 1 },
+      notice: "not moved: a scheduled wake is armed — the daemon would not get it",
+    },
+    {
+      name: "an unreadable list",
+      own: null,
+      notice: "not moved: can't tell what the local agent is still doing",
+    },
+  ];
+
+  for (const row of rows) {
+    test(`${row.name} → refused, no marker, nothing on the daemon`, async () => {
+      // Mutation: drop each `busy.*` clause (or the `use === null` refusal) →
+      // the hop proceeds to `handToDaemon` and this row's notice/sidecar go red.
+      const rig = await setup({ wrapInitial: (rt) => ({ ...rt, ownUse: busy(row.own) }) });
+      const { uid } = await landed(rig);
+      const before = await readFile(join(sessionsDir(), `${uid}.jsonl`), "utf8");
+      const outcome = await rig.facade.hop(DAEMON, uid);
+      expect(outcome.kind === "failed" ? outcome.notice : "").toBe(row.notice);
+      expect(await readFile(join(sessionsDir(), `${uid}.jsonl`), "utf8")).toBe(before);
+      expect(await sidecarOf(uid)).toMatchObject({ ok: false });
+      expect(rig.target.host.list({}).sessions.map((s) => s.sessionId)).not.toContain(uid);
+      expect(rig.facade.target().place).toEqual({ kind: "local" });
+      await rig.facade.dispose();
+    });
+  }
+});
+
+describe("T4(c) local → daemon: an adopt the daemon refuses is taken back", () => {
+  test("the daemon is at capacity → `takeBack`, a laptop marker, and the worker saves again", async () => {
+    // Mutation: skip `takeBack` (assume the daemon has it) → the worker's next
+    // save is refused by the store and this row's file/marker go red.
+    const rig = await setup({ targetMax: 1 });
+    const { tui, uid } = await landed(rig);
+    // Somebody else's live session already fills the daemon.
+    rig.target.host.open({ sessionId: "another", create: true }, { send: () => {} });
+    const outcome = await rig.facade.hop(DAEMON, uid);
+    const notice = outcome.kind === "failed" ? outcome.notice : "";
+    expect(notice.startsWith("not moved: the daemon did not take the session (")).toBe(true);
+    expect(notice.endsWith(") — it stays here")).toBe(true);
+    // The CAS decided: the marker is the laptop's again, so the worker's save lands.
+    expect(await rig.store.ownerOf(uid)).toBe("laptop");
+    expect(rig.facade.target().place).toEqual({ kind: "local" });
+    await drain(tui.send("after the failed hop"));
+    await flushed(tui);
+    await rig.saver.drain();
+    await rig.store.drain();
+    const stored = await rig.store.load(uid);
+    const texts = stored.status === "ok" ? stored.record.messages.map((m) => String(m.content)) : [];
+    expect(texts).toContain("after the failed hop");
+    expect(rig.notices).toEqual([]);
+    expect(await filesIn()).toContain(`${uid}.jsonl`);
+    await rig.facade.dispose();
+  });
+});
+
+describe("T4(d) local → daemon: a claimed adopt whose answer is LOST still moves it", () => {
+  test("the answer is dropped, the client re-opens by adopt, one owner, one file", async () => {
+    // Mutation: treat the lost answer as a refusal and roll back without a
+    // retried adopt → the outcome says "stays here" while the daemon holds it.
+    const lossyDial = (real: () => Promise<DuplexChannel>) => {
+      let dials = 0;
+      return async () => {
+        const channel = await real();
+        return dials++ === 0 ? lossy(channel, "session/open") : channel;
+      };
+    };
+    const rig = await setup({ dial: lossyDial });
+    const { uid } = await landed(rig);
+    const outcome = await rig.facade.hop(DAEMON, uid);
+    if (outcome.kind !== "moved") throw new Error(`not moved: ${outcome.notice}`);
+    const state = await sidecarOf(uid);
+    expect(state.ok && state.value.kind).toBe("unit");
+    expect(await rig.store.ownerOf(uid)).toBe("daemon");
+    // ONE owner: the daemon lists it once, and the history continues in ONE file.
+    expect(rig.target.host.list({}).sessions.filter((s) => s.sessionId === uid)).toHaveLength(1);
+    await drain(outcome.controller.send("after the lost answer"));
+    await flushed(outcome.controller);
+    expect(await filesIn()).toEqual([`${uid}.jsonl`]);
+    await rig.facade.dispose();
+  });
+});
+
+describe("T9 rollback never closes (Q1: a daemon target is rolled back by DETACHING)", () => {
+  test("the retried adopt fails too: the session stays LIVE on the daemon, never archived", async () => {
+    // Mutation: `daemonTarget`'s rollback = `dispose()` → the `serve` daemon
+    // keeps the claimed session ARCHIVED and this row goes red.
+    const dials: DuplexChannel[] = [];
+    const rig = await setup({
+      // The daemon keeps the session it claimed, and its cap (1) refuses every
+      // later open — the retried adopt included.
+      targetMax: 1,
+      dial: (real) => {
+        let n = 0;
+        return async () => {
+          const channel = await real();
+          dials.push(channel);
+          return n++ === 0 ? lossy(channel, "session/open") : channel;
+        };
+      },
+    });
+    const { uid } = await landed(rig);
+    const outcome = await rig.facade.hop(DAEMON, uid);
+    expect(outcome.kind === "failed" ? outcome.notice : "").toStartWith(
+      "not moved: the daemon holds this session but it could not be opened here — reopen it with tentacle connect (",
+    );
+    // The daemon kept it: live, nobody attached, and NOT archived.
+    const row = rig.target.host.list({}).sessions.find((s) => s.sessionId === uid);
+    expect(row).toBeDefined();
+    expect(row?.archived).toBe(false);
+    expect(row?.attached).toBe(0);
+    expect(await filesIn()).toEqual([`${uid}.jsonl`]);
   });
 });
 
@@ -381,3 +641,4 @@ describe("T8 teardown: quitting on the daemon DETACHES", () => {
     expect(row?.attached).toBe(0);
   });
 });
+
