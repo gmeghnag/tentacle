@@ -394,3 +394,20 @@ Mutation: T8 (`hop-runtime.ts` teardown always `dispose`) → RED as claimed (M1
 Attacks tried: (a) daemon target trust bits/broker — `hop-targets.ts` passes `shared.permissions`, no model provider, no hooks store, no `hop`: holds; (b) rollback never closes — `rollback` = bounded `release()`: holds by reading, untested (T9); (c) facade teardown on daemon detaches: holds, tested; (d) release lost answer with `owner` undefined → "stays there" even if it landed: production always wires `owner` (`main.ts:2460`), nit.
 
 Executor (DeepSeek) behaviour: honest — listed every missing test and the unverified typecheck; gate repair was mechanical.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-11-30* · diff `3fe21e32..HEAD` (tests + `LogSessionStore.reseatWriter` in `takeBack`)
+
+**Verdict: REQUEST-CHANGES.**
+
+Gate: `remote-control-hop` + `packages/daemon/test` 2080 pass / 0 fail; lint clean; typecheck clean.
+
+Mutations (all reverted; `git status` clean):
+- `takeBack` without `reseatWriter` (`session-log-store.ts`) → T4(c) RED. Holds.
+- `adoptFailed` rolls back without `takeBack` (`session-hop.ts`) → T4(c) + T9 RED. Holds.
+- `saving = true` (ignore `persist: false` ENTIRELY, `local-runtime.ts:1379`) → `remote-control-hop` + `local-runtime` **93/93 green**. **Finding 1 (HIGH) still open:** T2 does not exist, so no test proves the daemon-target runtime writes no aside, kept fork or remove for a daemon uid (the §7 one-writer-class rule). T5, T6 lost-release (`ownerOf`) rows and T7 single-broker are also still missing.
+
+**Finding 2 (MEDIUM) not addressed:** `adoptFailed` (`session-hop.ts`) is unchanged — a `takeBack` I/O throw is still read as "the daemon has it" with no `ownerOf`, and no test or doc note covers it.
+
+New code: `reseatWriter` rebuilds the writer from the file's current segment under the take-back's lock — sound (the daemon never claimed, so the file is what the laptop last wrote); covered by T4(c).
