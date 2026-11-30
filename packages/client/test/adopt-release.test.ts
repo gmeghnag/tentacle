@@ -56,22 +56,25 @@ afterAll(async () => {
 });
 
 /** A laptop log handed to the daemon, a daemon over the same dir, a reconnecting client. */
-async function rig() {
+async function rig(opts: { dropFirstOpen?: boolean; persister?: boolean } = {}) {
   const where = join(dir, `d${++n}`);
   const laptop = new LogSessionStore(where, { laptop: true });
   await laptop.write(
     new FakeReader(ID).read(new FakeLog("L1").base([user("hi"), asst("ok")]), "cold"),
   );
   await laptop.handToDaemon(ID);
-  const persister = new SessionPersister({
-    store: new LogSessionStore(where),
-    cwd: META.cwd,
-    model: META.model,
-    onError: () => {},
-  });
+  const persister =
+    opts.persister === false
+      ? undefined
+      : new SessionPersister({
+          store: new LogSessionStore(where),
+          cwd: META.cwd,
+          model: META.model,
+          onError: () => {},
+        });
   const host = new SessionHost({
     defaultCwd: META.cwd,
-    persister,
+    ...(persister ? { persister } : {}),
     createAgent: () => ({
       agent: new Agent({ model: new Reply(), tools: new ToolRegistry(), env }),
       permissions: new PermissionBroker(),
@@ -84,9 +87,19 @@ async function rig() {
     new Connection(d, host);
     const log: Frame[] = [];
     generations.push(log);
+    // `dropFirstOpen`: the link goes before the daemon answers the FIRST open,
+    // so that entry is never live and has to recover (R1).
+    const losing = opts.dropFirstOpen === true && generations.length === 1;
+    let lost = false;
     last = {
       send: (data) => {
-        log.push(JSON.parse(data) as Frame);
+        const frame = JSON.parse(data) as Frame;
+        log.push(frame);
+        if (losing && !lost && frame.method === "session/open") {
+          lost = true;
+          c.close();
+          return;
+        }
         c.send(data);
       },
       close: () => c.close(),
@@ -133,6 +146,37 @@ describe("T7 client adopt / release", () => {
     r.drop();
     await until(() => (r.generations[1] ?? []).some((f) => f.method === "initialize"));
     expect(r.opens(1)).toEqual([]);
+    r.client.close();
+  });
+
+  test("a drop before the first answer recovers the ADOPT, never a create over the handed-over uid", async () => {
+    const r = await rig({ dropFirstOpen: true });
+    expect(await r.client.adoptSession(ID)).toBe(ID);
+    expect(r.opens(0).map((f) => f.params)).toEqual([{ sessionId: ID, adopt: true }]);
+    // The recovery re-sends the hand-over: a `create` here would rebuild an EMPTY
+    // session over the uid the laptop handed over and rewrite its log (R1).
+    expect(r.opens(1).map((f) => f.params)).toEqual([{ sessionId: ID, adopt: true }]);
+    const creates = [...r.opens(0), ...r.opens(1)].filter((f) => f.params?.create === true);
+    expect(creates).toEqual([]);
+    // The daemon hosts the handed-over session, not a fresh one.
+    expect(r.host.list({}).sessions.map((s) => s.sessionId)).toContain(ID);
+    r.client.close();
+  });
+
+  test("an adopt the daemon does not have fails, and never becomes a create over the uid", async () => {
+    // A daemon with no file of its own (a pod, the in-process worker): it has
+    // nothing to hand over, so the adopt is `UnknownSession`.
+    const r = await rig({ persister: false });
+    const error = await r.client.adoptSession(ID).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(RpcError);
+    expect((error as RpcError).code).toBe(DomainErrorCode.UnknownSession);
+    // A recreate here would be `{create: true}`: an EMPTY session built under
+    // the uid the laptop meant to hand over (R1).
+    expect(r.opens(0).filter((f) => f.params?.create === true)).toEqual([]);
+    expect(r.host.list({}).sessions).toEqual([]);
     r.client.close();
   });
 

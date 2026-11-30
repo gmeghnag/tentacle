@@ -390,3 +390,52 @@ suite.** The orchestrator's gate runs them.
 **Attacks tried:** a watcher-only connection releasing (`lookup` requires attachment, holds); concurrent adopts (`this.loads` shared, the second opener finds it live, holds); the CAS race takeBack vs claim (holds, S5); a create on a marker uid (**fails**, F1); a never-live adopt reconnect (**fails**, F1).
 
 **Executor behaviour:** clean, plan-faithful code, with tests named after their mutations. It missed the recovery path of the client it added (T7 covers only an ever-live reconnect).
+
+### Fix round 1
+
+*— claude-opus-5-5, 2026-11-30 (executing the Review's REQUEST-CHANGES; model id
+is the CLI's family name, no env exposes the exact version)*
+
+**Finding 1 (HIGH) — FIXED, both ends.**
+- (a) daemon: `daemonMarker(read, id)` (`session-owner.ts:76`) classifies a
+  `host: "daemon"` MARKER through the same `classify` as its two siblings (a
+  v1–v5 daemon UNIT is untouched, so the documented "blocked file keeps today's
+  path" is preserved). `prepareOpen`'s create-check (`session-host.ts:1240`)
+  throws `InvalidParams` "was handed to the daemon: only a hand-over may take
+  it" for a create OR a seeded open on such a uid.
+- (b) client: `SessionEntry.adopt` (`remote-client.ts:970`) is set by
+  `adoptSession` (`:2322`) while it is never live; `recover` (`:4156`) re-sends
+  `{sessionId, adopt:true}` instead of `create`, and `openOn` (`:4215`) no longer
+  recreates a never-live adopt on `UnknownSession` (the attach rule, extended).
+- Tests: `release-adopt.test.ts` **A6**; `adopt-release.test.ts` **2 new** ("a
+  drop before the first answer recovers the ADOPT…", "an adopt the daemon does
+  not have fails, and never becomes a create over the uid").
+
+**Finding 2 (MEDIUM, was "plausible") — REPRODUCED, FIXED.**
+`SessionHost.releasing` (`session-host.ts:724`) holds the id from
+`sessions.delete` (`:1436`) until the release's write settles — a `try/finally`
+around the whole outcome, so the failed-write `restore` path is covered too.
+`prepareOpen` (`:1177`) refuses BOTH a create and an adopt for it (`InvalidParams`
+"is being handed back to the laptop"). Test **R6** (`release-adopt.test.ts`, a
+`SlowStore` that gates the write) proves the window exists and is closed: before
+the fix the create in the window was ACCEPTED (a daemon unit means `laptopOwned`
+is false, and no marker exists yet to hit A6's guard).
+
+**Mutations (each applied, run, reverted by hand; `git status` shows only the
+intended edits):**
+
+| mutation | red |
+|---|---|
+| `if (daemonMarker(read, id) && false)` | A6 (`errorOf` got `null`: the create was accepted) |
+| client `recover`: adopt branch deleted | the drop test — and note *why*: with (a) in place that `create` frame is refused ("only a hand-over may take it"), so the entry FAILS loudly; on the pre-fix daemon the same frame created the empty session of the Review's repro. (b) is what makes it recover at all. |
+| client `openOn`: rule reverted to `(entry.attach === undefined \|\| entry.everLive)` | the no-persister adopt test (it recreated and RESOLVED instead of rejecting) |
+| daemon `releasing` guard disabled (`&& false`) | R6 at the create (accepted in the window, still a unit on disk) |
+
+Verification: the 7 covering files (daemon session-owner, session-release,
+adopt-rebuild, adopt-store, release-adopt; client adopt-release; cli
+serve-persistence) = **89 pass / 0 fail**; the client recovery set (reattach,
+reattach-resume, remote-session-attach, hand-back, attach-timeout, clear-attach,
+foreign-turns) = **118 pass / 0 fail**. `biome check` of the 5 changed files
+clean; `tsc -p packages/daemon` and `-p packages/client` show only the
+pre-existing `packages/agent/src/harness/a2a-map.ts(520,5)` URL error. The full
+`bun run check` gate is the orchestrator's (not run here, per the brief).

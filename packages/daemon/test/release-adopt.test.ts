@@ -132,6 +132,26 @@ class FlakyStore extends LogSessionStore {
   }
 }
 
+/** A store whose unit writes wait until the test lets them (the release window, R6). */
+class SlowStore extends LogSessionStore {
+  private gate: Promise<void> = Promise.resolve();
+  private openGate: (() => void) | null = null;
+  /** Every write from now on waits for `go`. */
+  hold(): void {
+    this.gate = new Promise<void>((resolve) => {
+      this.openGate = resolve;
+    });
+  }
+  go(): void {
+    this.openGate?.();
+    this.openGate = null;
+  }
+  override async write(update: LogWrite): Promise<void> {
+    await this.gate;
+    await super.write(update);
+  }
+}
+
 const stateText = async (where: string): Promise<string> =>
   await readFile(join(where, `${ID}.state.json`), "utf8");
 const stateOrNull = async (where: string): Promise<string | null> =>
@@ -269,6 +289,31 @@ describe("T4 adopt over the daemon (design 4)", () => {
     expect(e.code).toBe(DomainErrorCode.TooManySessions);
     expect(await stateText(where)).toBe(before);
   });
+
+  test("A6 a create (or a seeded open) on a handed-over uid is refused: only a hand-over may take it", async () => {
+    const where = fresh();
+    const laptop = await laptopLog(where);
+    await laptop.handToDaemon(ID);
+    const { host } = rig(where);
+    const log = await logText(where);
+    const state = await stateText(where);
+    const sync = (params: { sessionId: string; create?: boolean }) =>
+      errorOf(Promise.resolve().then(() => host.prepareOpen(params)));
+    const create = await sync({ sessionId: ID, create: true });
+    expect(create.code).toBe(JsonRpcErrorCode.InvalidParams);
+    expect(create.message).toContain("only a hand-over may take it");
+    // A seeded open is the same create (a `/clear` fork sent to a handed-over uid).
+    const seeded = await errorOf(host.prepareOpen({ sessionId: ID, messages: [user("over")] }));
+    expect(seeded.code).toBe(JsonRpcErrorCode.InvalidParams);
+    // Nothing was created, nothing was written: the handed-over files are byte-identical.
+    expect(host.list({}).sessions).toEqual([]);
+    expect(await logText(where)).toBe(log);
+    expect(await stateText(where)).toBe(state);
+    // The hand-over itself still works on the same daemon.
+    const prepared = await host.prepareOpen({ sessionId: ID, adopt: true });
+    expect(prepared?.id).toBe(ID);
+    expect(prepared?.messages.map((m) => m.content)).toEqual(["hi", "ok"]);
+  });
 });
 
 describe("T5 release (design 5)", () => {
@@ -366,6 +411,34 @@ describe("T5 release (design 5)", () => {
     await host.release(ID, 1);
     expect(markerOf(await stateText(where)).host).toBe("laptop");
     expect(host.list({}).sessions).toEqual([]);
+  });
+
+  test("R6 the release window: while its write has not settled, no open may create or adopt the id", async () => {
+    const where = fresh();
+    const store = new SlowStore(where);
+    const { opened, host } = await adopted(where, { store });
+    await opened.hosted.persisted();
+    store.hold();
+    const releasing = host.release(ID, 1);
+    // Out of the registry at once, still the daemon's on disk.
+    expect(host.list({}).sessions).toEqual([]);
+    const sync = (params: { sessionId: string; create?: boolean; adopt?: boolean }) =>
+      errorOf(Promise.resolve().then(() => host.prepareOpen(params)));
+    // A create would pass the `laptopOwned` check (the marker is the daemon's) and
+    // write an empty session over the handed-back file; an adopt would claim it
+    // while the release is moving it the other way.
+    const create = await sync({ sessionId: ID, create: true });
+    expect(create.code).toBe(JsonRpcErrorCode.InvalidParams);
+    expect(create.message).toContain("being handed back");
+    const adopt = await sync({ sessionId: ID, adopt: true });
+    expect(adopt.code).toBe(JsonRpcErrorCode.InvalidParams);
+    store.go();
+    await releasing;
+    // The window closed with the flip: the laptop marker is what a create meets now.
+    expect(markerOf(await stateText(where)).host).toBe("laptop");
+    const after = await sync({ sessionId: ID, create: true });
+    expect(after.code).toBe(JsonRpcErrorCode.InvalidParams);
+    expect(after.message).toContain("not hosted by the daemon");
   });
 });
 

@@ -104,7 +104,7 @@ import type { DocumentPolicy } from "./prompt-documents.ts";
 import { forgetPushRegistration, writePushRegistration } from "./push-store.ts";
 import type { AppsService } from "./session-apps.ts";
 import { type SessionSummary, toSessionList } from "./session-list.ts";
-import { laptopOwned } from "./session-owner.ts";
+import { daemonMarker, laptopOwned } from "./session-owner.ts";
 import type { ArchivedMeta, SessionPersister } from "./session-persister.ts";
 import type { ShareStarter } from "./session-previews.ts";
 import { type Expired, type ReapPolicy, selectEvictable, selectExpired } from "./session-reaper.ts";
@@ -716,6 +716,12 @@ export class SessionHost {
   private readonly loads = new Map<string, Promise<DaemonSessionRecord | undefined>>();
   /** Tombstones: ids removed by `delete` (with a persister, also on disk). Never live, never archived. */
   private readonly deleted = new Set<string>();
+  /**
+   * Ids a `release` handed back whose write has not settled yet: out of the
+   * registry, still the daemon's on disk. No open that would CREATE or ADOPT one
+   * may land in that window, or the two owners would write the same file (R6).
+   */
+  private readonly releasing = new Set<string>();
 
   /** Who this daemon is (`SessionHostOptions.identity`). */
   readonly identity: DaemonIdentity | undefined;
@@ -1157,13 +1163,25 @@ export class SessionHost {
    * An open that would CREATE the id checks the disk first and refuses with
    * `InvalidParams` when a session file is already there (a laptop session,
    * docs/feat/remote-access-u0b.md design 5): the daemon never writes a laptop
-   * session's files, and a device cannot claim one by its uid.
+   * session's files, and a device cannot claim one by its uid. Likewise a
+   * `host: "daemon"` marker — an id the laptop HANDED OVER: only `adopt` may
+   * take it, so a create (or a seeded open) is refused instead of rebuilding an
+   * empty session over the handed-over log (docs/feat/remote-access-u0c.md R1).
    */
   prepareOpen(params: OpenParams): Promise<DaemonSessionRecord | undefined> {
     const id = params.sessionId;
     const persister = this.opts.persister;
     if (id === undefined || !persister || this.deleted.has(id) || this.sessions.has(id)) {
       return Promise.resolve(undefined);
+    }
+    if (this.releasing.has(id)) {
+      // Mid-hand-back (R6): the file is no longer the daemon's live session, but
+      // its write has not settled. Neither a create nor an adopt may take the id
+      // meanwhile — the release's requester is the one who moves it, to the laptop.
+      throw new RpcError(
+        JsonRpcErrorCode.InvalidParams,
+        `session ${id} is being handed back to the laptop`,
+      );
     }
     const entry = this.archived.get(id);
     if (!entry) {
@@ -1214,6 +1232,15 @@ export class SessionHost {
             throw new RpcError(
               JsonRpcErrorCode.InvalidParams,
               `session ${id} exists on this computer but is not hosted by the daemon`,
+            );
+          }
+          // Handed over, and not the daemon's in memory (a live or archived id
+          // never gets here): the file is the truth, so only the hand-over's
+          // `adopt` may take it. A create would rewrite the log to an empty base.
+          if (daemonMarker(read, id)) {
+            throw new RpcError(
+              JsonRpcErrorCode.InvalidParams,
+              `session ${id} was handed to the daemon: only a hand-over may take it`,
             );
           }
           return undefined;
@@ -1376,7 +1403,8 @@ export class SessionHost {
    * (a pod, the in-process worker, an unwritable id): nothing changed.
    *
    * On success the session leaves the registry AT ONCE (not archived, not
-   * reaped, not listed) and its write lands later. A write that did not land
+   * reaped, not listed) and its write lands later; while it is `releasing`
+   * (R6) no open may create or adopt that id. A write that did not land
    * leaves the old unit, i.e. the session still the daemon's: the sidecar is
    * re-read first (a flip that landed anyway counts as success), and otherwise
    * the record is restored live and DETACHED and the answer is an
@@ -1402,26 +1430,34 @@ export class SessionHost {
       throw new RpcError(DomainErrorCode.ReleaseRefused, releaseRefusedText(reason), { reason });
     }
     this.sessions.delete(id);
-    // `hosted.archive` closes it first: `session_closed` reaches every attached
-    // client (the requester included) synchronously, BEFORE this answer.
-    const { record, written } = persister.release(id, (after) => hosted.archive(after));
-    if (record && (await written)) {
-      // Its segment is the laptop's now: the store's writer state goes with it.
-      persister.forget(id);
-      return {};
+    // Out of the registry at once, still the daemon's on disk: until its write
+    // settles no opener may take the id (R6), and a release that did not land
+    // gets its record back.
+    this.releasing.add(id);
+    try {
+      // `hosted.archive` closes it first: `session_closed` reaches every attached
+      // client (the requester included) synchronously, BEFORE this answer.
+      const { record, written } = persister.release(id, (after) => hosted.archive(after));
+      if (record && (await written)) {
+        // Its segment is the laptop's now: the store's writer state goes with it.
+        persister.forget(id);
+        return {};
+      }
+      // The failure was reported (the daemon's log); only the OUTCOME matters here.
+      const after = await persister.readSidecar(id);
+      if (after.status === "text" && isLaptopMarker(after.text, id)) {
+        return {};
+      }
+      if (record) {
+        this.restore(record);
+      }
+      throw new RpcError(
+        JsonRpcErrorCode.InternalError,
+        "release failed: its file could not be written — the session stays on the daemon",
+      );
+    } finally {
+      this.releasing.delete(id);
     }
-    // The failure was reported (the daemon's log); only the OUTCOME matters here.
-    const after = await persister.readSidecar(id);
-    if (after.status === "text" && isLaptopMarker(after.text, id)) {
-      return {};
-    }
-    if (record) {
-      this.restore(record);
-    }
-    throw new RpcError(
-      JsonRpcErrorCode.InternalError,
-      "release failed: its file could not be written — the session stays on the daemon",
-    );
   }
 
   /**

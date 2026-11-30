@@ -66,6 +66,18 @@ export function laptopOwned(read: SidecarRead, id: string): boolean {
   return classify(read, id).owner === "laptop";
 }
 
+/**
+ * Whether `read` is a `host: "daemon"` MARKER: the laptop handed that id over
+ * (docs/feat/remote-access-u0c.md), so the files are the daemon's and only a
+ * hand-over (`open{adopt}`) may take it. A create, or an open seeded with
+ * history, would rebuild an EMPTY session over the uid and rewrite its log —
+ * the very history the hand-over exists to keep.
+ */
+export function daemonMarker(read: SidecarRead, id: string): boolean {
+  const found = classify(read, id);
+  return found.owner === "daemon" && found.file.kind === "marker";
+}
+
 /** What a reload of `id` may do with what it found: the laptop's files are not the daemon's to load. */
 export function reloadDecision(
   read: SidecarRead,
