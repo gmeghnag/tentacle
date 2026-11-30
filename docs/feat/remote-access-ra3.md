@@ -482,3 +482,19 @@ Mutations (all reverted; `git status` clean):
 **Finding 2 (MEDIUM) not addressed:** `adoptFailed` (`session-hop.ts`) is unchanged — a `takeBack` I/O throw is still read as "the daemon has it" with no `ownerOf`, and no test or doc note covers it.
 
 New code: `reseatWriter` rebuilds the writer from the file's current segment under the take-back's lock — sound (the daemon never claimed, so the file is what the laptop last wrote); covered by T4(c).
+
+### Round 3
+
+*— claude-opus-5-5, 2026-11-30* · diff `HEAD~1` (`6d0c96f1`: `adoptFailed` + `ownerOf`, new `local-runtime-persist.test.ts`, T4(e/f/g), T5, T6 lost-release, T7)
+
+**Verdict: APPROVE.**
+
+Gate: `bun run check` → typecheck clean, lint clean (2923 files), **22564 pass / 5 skip / 0 fail**. The 5 skips are all pre-existing opt-in `skipIf` sites (docker ×2, k8s ×2, slow socket); this branch adds none.
+
+Mutations (each reverted; `git status` clean):
+- `saving = true` (ignore `persist: false`) → T2 log / kept-fork / remove gates + T4(e) + T5 **RED**. Round 2's HIGH is closed.
+- drop `ownerOf === "laptop"` branch in `adoptFailed` → T4(e) RED. Round 1's MEDIUM is closed.
+- drop the second take-back after a coded retry refusal → T4(f) RED.
+- drop only the `saveAside` gate → green. The executor documents this (`local-runtime-persist.test.ts:237-245`): the rig cannot reach a `fork` read, because a `serve` daemon reseeds from its own projection. The gate stays defence-in-depth. Accepted as a nit, not a finding.
+
+Regression check on the new `adoptFailed`: both new `staysHere` exits go through `takeBack` (a CAS, so they cannot steal a claimed unit) or through a sidecar that already reads `laptop`. A unit cannot be taken back, so the coded-refusal retry stays safe even if the daemon had claimed. The `unknown` path seals and says so honestly. No HIGH or MEDIUM findings remain.
