@@ -97,7 +97,11 @@ describe("WinJobRegistry — one kill unit per tracked command", () => {
     const kernel = fakeKernel();
     const registry = new WinJobRegistry(kernel.ops);
     const ref = registry.track(31);
-    kernel.created[0].active = -1; // QueryInformationJobObject failed
+    const unit = kernel.created[0];
+    if (unit === undefined) {
+      throw new Error("expected an armed job unit");
+    }
+    unit.active = -1; // QueryInformationJobObject failed
     // As POSIX `EPERM`: "cannot tell" must not be read as "empty" — closing the
     // handle of a job that still holds a tree kills it (kill-on-close).
     expect(registry.active(ref)).toBe(true);
