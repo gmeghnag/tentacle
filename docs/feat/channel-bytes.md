@@ -558,3 +558,19 @@ Mutation: I disabled the framer's `length > maxFrameBytes` check, and 2 T2 tests
 Attacks with no finding: a NUL byte that is not at a line start; a keepalive inside a frame; the k8s and docker pre-open queue order; the Noise kind switch and the byte cap; the `RemoteClient` wrapper with no byte owner (it closes).
 E2E: not run. The diff touches nothing under `apps/mobile/src` and nothing sends bytes yet.
 The executor reported T6 as not written and the gate as not run. That was honest, but the narrow `tsc -p` hid the mobile break.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-11-30* (fresh-context reviewer, same as round 1; executor DeepSeek; diff `8706adb4`)
+
+**Verdict: PASS.**
+
+Gate: `bun run typecheck` green (`apps/mobile` included); `bun run lint` clean (2934 files); `bun run test` 22657 pass, 5 skip, 0 fail (1554 files).
+
+| R1 finding | Fix | Mutation (reverted, tree clean) |
+|---|---|---|
+| 1 mobile typecheck | the 7 literals forward `sendBytes`/`setOnBytes` | typecheck green |
+| 2 `heldChannel` D4/order | `closeUnowned` once the owner has started and no byte handler is pending; bytes trigger `scheduleFlush`; close drops held frames | skipping `closeUnowned()` → `a2a-card-hosts` "a byte frame with no byte handler closes…" FAILS |
+| 3 coverage | new T1/T3 tests: Noise, `WebSocketChannel`, `WsEnd`, k8s, docker | Noise bytes→`onMessage` FAILS; WS client stringify FAILS; `WsEnd` without `checkBytesFrame` FAILS; k8s/docker without the D4 close FAIL |
+
+What remains: an owner that sets `setOnBytes` on a later tick than `setOnMessage` gets the channel closed. That is accepted under D4: owners register both handlers in the same tick. No HIGH or MEDIUM findings.
