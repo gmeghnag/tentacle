@@ -439,3 +439,15 @@ foreign-turns) = **118 pass / 0 fail**. `biome check` of the 5 changed files
 clean; `tsc -p packages/daemon` and `-p packages/client` show only the
 pre-existing `packages/agent/src/harness/a2a-map.ts(520,5)` URL error. The full
 `bun run check` gate is the orchestrator's (not run here, per the brief).
+
+### Round 2
+
+*— claude-opus-5-5, 2026-11-30* (fresh context; same model as the planner, not the executor)
+
+**Verdict: PASS**
+
+- **F1 (HIGH) fixed, on both ends.** The daemon refuses a create or a seeded open on a `host: "daemon"` marker (`session-owner.ts` `daemonMarker`, `session-host.ts` `prepareOpen`). A never-live adopt entry recovers with `{sessionId, adopt: true}` (`remote-client.ts` `recover`), and an `UnknownSession` no longer recreates it. The round-1 repro (`.tentacle/tmp/remote-access-u0c/hijack.test.ts`) now prints `create refused: … only a hand-over may take it`.
+- **F2 (MEDIUM) fixed.** A `releasing` set blocks create/adopt in `prepareOpen` until the release write settles, and is cleared in a `finally`.
+- **Mutations** (each reverted, `git status` clean): drop the `daemonMarker` check → A6 red; drop the `releasing` check → R6 red; drop the client adopt branch in `recover` → the T7 "drop before the first answer" case red.
+- **Regressions:** a blocked or failed marker now refuses a recreate loudly (`InvalidParams` → `failSession`), where before it built an in-memory session. That is the intended behaviour, not a regression. HEAD's own commit only changes the type of a test literal.
+- **Gate:** `bun run test` 22352 pass / 5 skip / 0 fail; `bun run typecheck` clean; `bun run lint` clean (2898 files).
