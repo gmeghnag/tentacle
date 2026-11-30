@@ -309,6 +309,42 @@ below, each `| tail`, all green: `session-hop`, `hop-prompt`, `hop-prompt-facts`
 `hop-feed-turn` = 24 pass; `serve-persistence` = 22 pass; `bunx biome check` on
 the 10 touched files = clean, no fixes.
 
+### Fix round 1
+
+*— claude-code 2.1.332 (the CLI did not expose an exact model id), 2026-11-30*
+
+Fixes Review finding 1 (MEDIUM, untested in-guard re-read) and its nit.
+
+- **A second test seam, `hooks.beforeGuard`** (`packages/daemon/src/session-persister.ts:842`,
+  fired at `:865` — between the stale read and the guard's `openSync`): inert in
+  production (optional, no caller passes it). It exists because the SEQUENTIAL
+  interleaving cannot be staged without one: the hook has to leave a live
+  `.lock` behind *as if* another starter had concluded its take-over in that
+  window — a nested `acquireStoreLock` there would win the still-free guard,
+  which is the race, not the test. The doc comment at `:830-839` now names both
+  seams and which interleaving each covers (the old text called any
+  pre-`openSync` seam wrong, which is true only for the nested one).
+- **The new test** (`packages/daemon/test/store-lock.test.ts:57-80`): stale
+  `.lock` with a dead pid; `beforeGuard` rewrites it to `process.ppid` (a live
+  pid, deliberately not ours); asserts the call throws `(pid <ppid>) owns` AND
+  that the file still names that pid afterwards (i.e. no `rmSync`) AND that the
+  guard was cleaned up.
+- **Nit fixed:** the nested race test now asserts the winner's `.lock` names
+  this process (`:51`), as its comment already claimed.
+
+**Mutations** (each reverted; `git diff` back to the two touched files only):
+- In-guard re-read replaced by `const current = undefined` → the new test fails
+  (`Expected pattern: /another tentacle daemon \(pid 97755\) owns/` — `Received
+  function did not throw`, it returned a lock) while the other three still pass,
+  which is exactly the gap the Review reported. Killed.
+- `take()` writing `"0"` instead of the pid → 2 fail (the new "file names that
+  pid" assertion and the live-holder test). Killed — the nit assertion holds.
+
+**Gate status:** not run here (the orchestrator's script runs it). Pre-gate:
+`store-lock` + `serve-persistence` = 26 pass / 0 fail; `bunx biome check` on the
+two touched files = clean, no fixes. No protocol/wire change, no new changelog
+fragment (test-only).
+
 ## Review
 
 *— claude-opus-5-5, 2026-11-30* (fresh context; the same model family as the plan's author, a different one from the executor's)

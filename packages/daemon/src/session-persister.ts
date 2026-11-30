@@ -827,14 +827,19 @@ function ownsError(holder: number | undefined, dir: string, path: string): Error
  * microseconds; one left by a crash inside that window is named in the throw,
  * the same documented limit as the reused-pid case above.
  *
- * `hooks.insideTakeover` is a TEST seam (production omits it): it runs once
- * the guard is held and the `.lock` has been re-read as stale — the window a
- * second starter arrives in. (A seam placed BEFORE the `openSync` would let the
- * second starter win the guard instead, which is the race, not the test.)
+ * Two TEST seams (production omits both), one per interleaving of the same
+ * race; the sequential one is the reason the re-read above exists:
+ * - `hooks.beforeGuard` runs between the stale read and the guard's
+ *   `openSync`, i.e. the window where ANOTHER starter concludes its take-over
+ *   first — the hook must leave a live `.lock` behind, not start a nested
+ *   take-over (that one would win the free guard, which is the race itself).
+ * - `hooks.insideTakeover` runs once the guard is held and the `.lock` has
+ *   been re-read as stale — the window a second starter arrives in while the
+ *   guard is held.
  */
 export function acquireStoreLock(
   dir: string,
-  hooks: { readonly insideTakeover?: () => void } = {},
+  hooks: { readonly beforeGuard?: () => void; readonly insideTakeover?: () => void } = {},
 ): StoreLock {
   mkdirSync(dir, { recursive: true });
   const path = join(dir, ".lock");
@@ -857,6 +862,7 @@ export function acquireStoreLock(
     if (holder !== undefined && processAlive(holder)) {
       throw ownsError(holder, dir, path);
     }
+    hooks.beforeGuard?.();
     let guard: number;
     try {
       guard = openSync(guardPath, "wx", 0o600);
