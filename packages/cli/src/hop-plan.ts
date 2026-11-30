@@ -66,6 +66,18 @@ export type HopPlan =
   | { readonly kind: "notice"; readonly text: string };
 
 /**
+ * RA1 rows 2/3/5/6's texts, ONE wording site: `hopPlan` answers them before a
+ * hop is built, `hopMode` (`session-hop.ts`) is the orchestrator's own guard and
+ * must not say the same thing in other words (docs/feat/remote-access-ra3.md 1).
+ */
+export const REMOTE_NOT_ON = "remote control is not on";
+export const REMOTE_ALREADY_ON = "remote control is already on";
+export const REMOTE_LEAVE_DAEMON_FIRST = "can't move from the daemon: /remote-control off first";
+/** Row 5: the daemon is reachable only from the laptop (a pod is not trusted, AGENTS §7). */
+export const remoteFromWorkloadText = (place: HopPlace): string =>
+  `can't use remote control from ${placeText(place)}: /move local first`;
+
+/**
  * `docker:box`, `kubernetes:<ns>/web-0/app` — the workload as the badge and every
  * notice say it. ONE label function (OD1, `workloadText`), whose names go through
  * `oneLine` because a proposed `move_session` supplies them (AGENTS §7).
@@ -131,12 +143,12 @@ export function hopPlan(input: HopPlanInput): HopPlan {
   // already-there row, or `off` from local would read `already local`.
   if (input.spec.target === "local" && input.spec.remoteOff === true) {
     if (input.current.kind !== "daemon") {
-      return notice("remote control is not on");
+      return notice(REMOTE_NOT_ON);
     }
   }
   // RA1 row 3: nothing to do, and nothing is built.
   if (input.spec.target === "daemon" && input.current.kind === "daemon") {
-    return notice("remote control is already on");
+    return notice(REMOTE_ALREADY_ON);
   }
   if (samePlace(input.spec, input.current)) {
     return notice(
@@ -146,14 +158,14 @@ export function hopPlan(input: HopPlanInput): HopPlan {
   // RA1 row 5: the daemon is a single place, reachable only from the laptop —
   // a pod's session goes home first (the pod is not trusted, AGENTS §7).
   if (input.spec.target === "daemon" && input.current.kind === "workload") {
-    return notice(`can't use remote control from ${placeText(input.current)}: /move local first`);
+    return notice(remoteFromWorkloadText(input.current));
   }
   // RA1 row 6 (D4): releasing the daemon and moving on are two steps, never one.
   if (
     input.current.kind === "daemon" &&
     (input.spec.target === "container" || input.spec.target === "attach")
   ) {
-    return notice("can't move from the daemon: /remote-control off first");
+    return notice(REMOTE_LEAVE_DAEMON_FIRST);
   }
   // RA1 rows 7/8 (D10): the hop back takes the session away from every client
   // attached to it, and the laptop cannot always see them. A doubt is a refusal.

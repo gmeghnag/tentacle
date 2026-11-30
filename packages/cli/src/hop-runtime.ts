@@ -17,7 +17,8 @@ import type { HopSpec, LinkStatusView, SessionController, TargetBadge } from "@t
 import type { KubeNamespace } from "./engine-select.ts";
 import { type HopPlace, placeText } from "./hop-plan.ts";
 import type { LocalRuntime } from "./local-runtime.ts";
-import { type HopBuild, type HopBuilt, type HopOutcome, hopSession } from "./session-hop.ts";
+import type { HopOutcome, HopOwner } from "./session-hop.ts";
+import { type HopBuild, type HopBuilt, hopSession } from "./session-hop.ts";
 import type { SessionSaver } from "./session-saver.ts";
 
 /** The two instances every runtime of this session is built on (never copies). */
@@ -57,6 +58,11 @@ export interface HopRuntimeDeps {
   readonly load: (uid: string) => Promise<LoadResult>;
   /** A phase line while a hop runs; `null` clears it (the TUI's status row). */
   readonly status?: (line: string | null) => void;
+  /**
+   * The laptop store's ownership seam (RA3′ design 4): the hand-over flips and
+   * the sidecar re-read. Absent → a daemon transition is refused (fail closed).
+   */
+  readonly owner?: HopOwner;
   /**
    * The TUI's half of the commit: swap to `built`'s controller with
    * `keepTranscript`, turn auto-accept off (D3, D9). Awaited, and its throw is
@@ -195,6 +201,7 @@ export function createHopRuntime(deps: HopRuntimeDeps): HopRuntime {
       const outcome = await hopSession(
         old,
         {
+          from: view.place,
           spec,
           sessionId,
           ...(opts?.gateAnswered ? { gateAnswered: true as const } : {}),
@@ -223,6 +230,7 @@ export function createHopRuntime(deps: HopRuntimeDeps): HopRuntime {
           // `afterLeave` is passed through as it is: `hopSession` is the ONE
           // place that turns its throw into a notice (step 5 never rejects).
           ...(deps.afterLeave ? { afterLeave: deps.afterLeave } : {}),
+          ...(deps.owner ? { owner: deps.owner } : {}),
         },
       );
       deps.status?.(null);
@@ -240,6 +248,13 @@ export function createHopRuntime(deps: HopRuntimeDeps): HopRuntime {
       listeners.clear();
       startListeners.clear();
       exitListeners.clear();
+      // Q1 (docs/feat/remote-access-ra3.md design 8): on the DAEMON, quitting
+      // DETACHES — the session, a phone's running turn and its jobs go on. A
+      // `dispose` here would CLOSE it, which a `serve` daemon keeps ARCHIVED.
+      if (view.place.kind === "daemon") {
+        await current.release();
+        return;
+      }
       await current.dispose();
     },
   };

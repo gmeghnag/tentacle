@@ -1550,7 +1550,12 @@ export class RemoteClient {
     sessionId?: string,
     seedTitle?: SeedTitle,
     opts: {
-      readonly attach?: { readonly reopen?: boolean };
+      /**
+       * `adopt`: the open CLAIMS a uid this laptop handed to the daemon
+       * (`session/open{adopt}`, docs/feat/remote-access-ra3.md design 3); a
+       * plain attach otherwise. A live id attaches either way.
+       */
+      readonly attach?: { readonly reopen?: boolean; readonly adopt?: boolean };
       readonly closeIfLast?: boolean;
       /** The resumed record's switches (S3b): seed the open that creates it; ignored on an attach. */
       readonly capabilities?: SessionCapabilitiesWire;

@@ -48,6 +48,16 @@ function classify(read: SidecarRead, id: string): Found {
   }
 }
 
+/**
+ * Who owns `id`, from what the caller read at `<uid>.state.json`
+ * (docs/feat/remote-access-ra3.md design 4): the ONE classifier's owner, so a
+ * read-only question cannot answer differently from the write predicates. A
+ * failed read is `unknown`, never the laptop's.
+ */
+export function sidecarOwner(read: SidecarRead, id: string): SessionOwner {
+  return classify(read, id).owner;
+}
+
 /** Who owns the session `file` describes: none is the laptop's, a unit the daemon's, a marker its host's. */
 export function ownerOf(file: StateFile | null): SessionOwner {
   if (file === null) {

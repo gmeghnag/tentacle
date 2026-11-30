@@ -1042,6 +1042,7 @@ describe("H6 D7(c): our OWN uid live on the target is CLOSED before the seeded o
     const outcome = await hopSession(
       old,
       {
+        from: { kind: "local" },
         spec: { target: "attach", workload: { engine: "docker", name: "mine" }, keep: true },
         sessionId: uid,
       },
@@ -1508,17 +1509,19 @@ describe("RA1 a daemon spec never reaches the container fall-through", () => {
         hosts.push(engine);
         return { host: fakeHost(log), locators: {} };
       },
+      // RA3′: no daemon record here → the "start one" refusal, no dial.
+      daemonRecords: async () => [],
     });
     // Mutation: delete the `daemon` branch → this row builds a container (and
     // `log.calls` records `create`), or fails for the wrong reason.
     const built = await build({ target: "daemon", keep: true }, "uid-1");
     expect(built.kind).toBe("failed");
     expect(built.kind === "failed" ? built.notice : "").toBe(
-      "not moved: remote control is not available yet",
+      "not moved: no tentacle daemon runs for this folder — start one: tentacle daemon",
     );
     expect(log.calls).toEqual([]);
     expect(hosts).toEqual([]);
-    // Nothing claims to be moving: the refusal is one line, not a phase.
-    expect(statuses).toEqual([]);
+    // Nothing claims to be moving something engine-side: the refusal is one line.
+    expect(statuses).toEqual(["moving to the daemon — finding it"]);
   });
 });

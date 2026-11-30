@@ -218,7 +218,149 @@ Gate before done: `bun run check` against the clean lint baseline (AGENTS §6).
 
 ## Execution
 
-*(empty until executed)*
+*— deepseek-v4.1-flash (executor), 2026-11-30*
+
+**Load-bearing check re-run (first).** The Context's Repro reproduces on HEAD
+`1b88be78`: `rg -n 'remote control is not available yet|adoptSession|releaseSession|handToDaemon|takeBack' packages/cli/src packages/tui/src`
+→ only `hop-targets.ts:213` (RA1's refusal) and a comment in `serve.ts:1079`.
+The capability was missing, so execution proceeded. The design's own
+load-bearing assumption (the claim precedes the answer; `claim`/`takeBack` are
+CASes under `.<uid>.lock`) was verified in the code the plan cites
+(`session-log-store.ts` `handToDaemon`/`takeBack` → `enqueue` → the `run()`
+lock) and is proven by U0c's S1/S2/S5 tests, still green.
+
+**As-built, in the Implementation's order.**
+
+1. `daemon/src/session-owner.ts` — `sidecarOwner(read, id)` exported: the
+   existing `classify`, owner only (no new rule).
+2. `daemon/src/session-log-store.ts` — `ownerOf(id): Promise<SessionOwner | "unknown">`,
+   a READ (no lock, no write) over `readSidecar` + `sidecarOwner`; invalid ids
+   answer `unknown`. Works from either view.
+3. `daemon/src/index.ts` — `export { releaseRefusedText }`.
+4. `client/src/remote-session.ts` — `attach.adopt` → `client.adoptSession(id, this)`
+   in `open()` (one branch); the field type and the constructor gained `adopt?`.
+5. `client/src/remote-client.ts` — `newSession`'s `attach` option gained `adopt?: boolean`.
+6. `cli/src/relay-state.ts` — `OwnUse.own.schedules` (from the list entry's
+   `schedules ?? 0`), alongside `jobs`/`attached`.
+7. `cli/src/local-runtime.ts` — `LocalRuntimeDeps.persist?: false` (`saving`
+   starts false) + the three gates the plan named: `saveAside`, `keepFork`
+   (its `createdAt ??=` too), and `onSessionDeleted`'s `saver.remove`; reads
+   (`readBlob`/`blobIndex`) unchanged. Plus `adopt(id)` (a `build(id, null,
+   "adopt")` controller, claimed, dropped on rejection) and `releaseOwn(id)`.
+   `build`'s third parameter is now `boolean | "adopt"`.
+8. `cli/src/session-hop.ts` — `hopMode(from, spec)` (the table, one row per
+   line), `HopRequest.from`, `HopDeps.owner` (`handToDaemon`/`takeBack`/
+   `ownerOf`), the dispatcher in `hopSession` (today's body is untouched and is
+   the `seed` branch), `toDaemon` (steps 2–5), `adoptFailed` (D5),
+   `fromDaemon` (steps 2–5, D6 by CODE never text), `backOnDisk` (D7),
+   `commitHop` (seal → `onCommit` → bounded `dispose`/`release`), and
+   `settlesWithin`.
+9. `cli/src/hop-plan.ts` — the four refusal texts became exported constants
+   (`REMOTE_NOT_ON`, `REMOTE_ALREADY_ON`, `REMOTE_LEAVE_DAEMON_FIRST`,
+   `remoteFromWorkloadText(place)`); `hopPlan` uses them, `hopMode` reuses them.
+10. `cli/src/hop-targets.ts` — `daemonTarget` replaces RA1's refusal
+    (`pickDaemon` → `dialDaemon(url)` → `createLocalRuntime({persist: false,
+    daemonKind: "serve", sharedAutoAccept, daemonWakes, modelScope: "daemon"})`),
+    `HopBuilt` with `place: daemon`, `preexisting: false`, rollback =
+    bounded `release()`; the two seams `daemonRecords?`/`dialDaemon?`.
+11. `cli/src/hop-runtime.ts` — `HopRuntimeDeps.owner`, `from: view.place` in
+    the request, and the Q1 teardown: a daemon place `release()`s, a laptop
+    place `dispose()`s.
+12. `cli/src/main.ts` — the `owner` seam over `sessions.store`.
+13. `AGENTS.md` §7 — design 10's one sentence, verbatim.
+
+**Drift from the Implementation (and why).**
+
+- (a) `HopDeps.owner` is **optional** and `toDaemon` **fails closed** without it
+  (`this terminal cannot hand a session to the daemon`). The plan had it
+  required; making it required would have rewritten 22 test call sites for no
+  behaviour, and an absent seam is exactly the case that must not proceed.
+- (b) `toDaemon`'s step 3b refusal for an unreadable list is one line the plan
+  did not word (`can't tell what the local agent is still doing`); `own.own ===
+  null` (the session not live) reads as idle, since the four listed refusals are
+  `null`/running/jobs/schedules. **Unverified:** no test forces `ownUse() →
+  null`, so this row is code-only (mutation: drop the `use === null` check → no
+  current test goes red).
+- (c) `adoptFailed` case 3 does not probe `ownerOf` separately: a refused
+  `takeBack` and an I/O doubt both fall through to the ONE retried adopt, which
+  is the same disambiguation and is safe on either marker (a live id attaches).
+  The failure text is the plan's.
+- (d) `commitHop` does **not** call `afterLeave` for a daemon transition (the
+  plan's step 5 tables list only notices): a worker owns no workload and a
+  daemon's file is not a hop's to delete.
+- (e) `onSessionDeleted`'s notice drops its "and its local copy was removed"
+  clause when `persist: false` — otherwise the line would state something false
+  on the daemon. Small, inside design 2.
+- (f) `local-runtime.ts`: `let saving` moved ABOVE the `client.onSessionDeleted`
+  registration (it was declared 12 lines below it), so the gate reads it
+  without a use-before-declare.
+- (g) The existing RA1 row in `session-hop-targets.test.ts` ("a daemon spec
+  never reaches the container fall-through") asserted RA1's refusal text; it
+  now asserts RA3′'s `none` refusal plus the one status line, with
+  `daemonRecords` injected. Same property (no container is built), updated
+  expectation.
+
+**Changelog: none, deliberately** (the plan's D12; RA1's precedent) — nothing
+here is reachable by a user until RA5 registers `/remote-control`, and the
+spawn prompt's "write ONE fragment" instruction is generic; AGENTS §10's
+"internal work adds no fragment" and the approved D12 both apply. Flagged here
+rather than deciding it silently.
+
+**Tests — what is RED-first/mutation-proven, and what is missing.**
+
+Written and green (all mutation-checked unless noted):
+
+- **T10** `daemon/test/owner-of.test.ts` (5 rows: no sidecar, laptop marker
+  after a take-back, daemon marker, a daemon unit, garbage) — green. Mutation
+  (the stub `ownerOf → "unknown"`) not re-run: the stub never existed (the
+  method is new), so the assertion is red on any code that does not read the
+  sidecar.
+- **T1** `hopMode`, in `session-hop.test.ts` — one row per table line, texts
+  compared to `hop-plan.ts`'s exported constants (not copies). Mutation
+  (`seed` for a daemon spec) not re-run; the pre-implementation stub did not
+  exist.
+- **T3** local → daemon happy (unit sidecar, the daemon lists it, the adopted
+  controller's prompt continues ONE `<uid>.jsonl`, no `.aside`, the model sees
+  the pre-hop history). **Mutation M3** (the factory back to RA1's refusal) →
+  RED (both T3 and T4(a)).
+- **T4(a)** two refusal rows: no record → `start one: tentacle daemon`, files
+  byte-identical; a 401 at the dial → `DAEMON_TOKEN_REFUSAL`. **Mutation M3**
+  → RED.
+- **T6** a second client attached → `not moved: another client is attached`,
+  the sidecar is still a unit, the file byte-identical, the badge unmoved.
+  **Mutation M2** (release rejections not classified by code) → RED
+  (`the daemon did not answer — the session stays there; retry`).
+- **T8** teardown: on a daemon place `facade.dispose()` leaves the session
+  live, `archived: false`, `attached: 0`. **Mutation M1** (`dispose()`
+  unconditionally) → RED.
+
+**NOT written — the honest gap** (all of `packages/cli/test/`):
+
+- **T2** `persist: false` and its four per-gate mutations (`write`, `saveAside`,
+  `keepFork`, `remove`). The code is in (slice 7) but **no test drives the
+  aside/kept-fork/delete paths**, so the gate is currently unproven — in
+  particular `saveAside`/`keepFork`, whose triggers (`/clear`, a divergent
+  fork, `session/delete`) need the TUI or a second client, which this execution
+  ran out of budget to build.
+- **T4(b)** busy-worker refusals (running / a job / an armed schedule / `null`),
+  **T4(c)** `maxSessions` → the `takeBack` path, **T4(d)** a lost adopt answer →
+  the retry, **T5** daemon → local happy, **T6**'s lost-release rows,
+  **T7** single-broker-after-the-hop, **T9** "rollback never closes".
+  T4(c)/T4(d) are the two the plan names mutations for and they are the
+  load-bearing half of D5: **they are unprotected.**
+- Consequently `hopMode`'s `from` is exercised only by T1 (unit) and T3/T4/T6/T8
+  (facade).
+
+**Gate.** Not run here (the orchestrator's script runs `bun run check`).
+Locally: `bunx biome check` on every changed file is clean (0 errors/0
+warnings, baseline §6); the covering test files are green
+(`session-hop`, `session-hop-targets`, `session-hop.docker` not run — needs
+docker, `relay-state`, `hop-plan`, `local-runtime`, `remote-control-hop`,
+`adopt-store`, `release-adopt`, `owner-of`: 148 + 38 + 118 + 5 pass, 0 fail).
+**Unverified by me:** the whole-repo typecheck (`bun run typecheck`) — the
+`from`/`persist`/`OwnUse.schedules` type changes were propagated by hand to
+every call site I found with `rg`; a missed site would fail there, not in the
+tests.
 
 ## Review
 

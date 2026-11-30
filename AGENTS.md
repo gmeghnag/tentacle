@@ -223,7 +223,7 @@ daemon`; pod daemons keep the internal `serve --stdio` word.
   id, so pod-supplied history never reaches the trusted daemon by itself; a
   daemon state file → the daemon's: every laptop write and remove re-reads the
   sidecar under `.<uid>.lock` and refuses, and the laptop neither lists nor
-  resumes it; an unreadable or unknown sidecar → nobody writes it. The daemon
+  resumes it; an unreadable or unknown sidecar → nobody writes it. A session changes writer class only by a hand-over at an idle boundary: the laptop writes the `host: "daemon"` marker under the lock and the daemon claims it (`session/open{adopt}`); back, the daemon writes the `host: "laptop"` marker as its last write (`session/release`). A TUI on the daemon (`/remote-control`) saves nothing for that uid. The daemon
   reloads its own sessions on start, continuing each session's log lineage.
   There is one daemon per project: the `.lock` in
   `<configDir>/daemon/<projectKey>/`, which also keeps the relay identity and

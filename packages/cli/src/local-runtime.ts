@@ -138,6 +138,23 @@ export interface LocalRuntime {
     opts?: { readonly claim?: boolean },
   ): Promise<PersistingController>;
   /**
+   * Open the session `id` this laptop HANDED to the daemon
+   * (`session/open{adopt}`, docs/feat/remote-access-ra3.md design 3): the daemon
+   * CLAIMS the uid under its lock and answers with the log's own history — no
+   * message crosses the wire. Claimed by the caller (never kept for the next
+   * `createSession`), as `openSeeded({claim})`. A rejection drops the controller
+   * and rejects: the file's owner is unchanged by it (the claim is a CAS).
+   */
+  adopt(id: string): Promise<PersistingController>;
+  /**
+   * Hand this session BACK to the laptop (`session/release`, design 7): the
+   * daemon writes its last entry, flips the file to `host: "laptop"`, then
+   * answers. Unlike `close` it REJECTS — a refused release (`ReleaseRefused`)
+   * changed nothing; a link error means the answer was lost, so the caller
+   * re-reads the sidecar.
+   */
+  releaseOwn(id: string): Promise<void>;
+  /**
    * The quit of a client of a shared session: one last read-back of every open
    * session (a foreign turn is saved only at its end), the pending saves, then
    * the saves are sealed (a read in flight or a turn's end after this reports
@@ -1166,6 +1183,15 @@ export interface LocalRuntimeDeps {
   readonly notify?: (text: string, hint?: string) => void;
   /** Where each turn's history goes; its failures are reported, never thrown. */
   readonly saver: SessionSaver;
+  /**
+   * This runtime SAVES NOTHING for its sessions (docs/feat/remote-access-ra3.md
+   * design 2): it is the client of a daemon that OWNS the files
+   * (`/remote-control`), so `saving` starts false and every write path is gated
+   * — the log write, the aside, the kept fork, blobs/artifacts, and a
+   * `session/delete`'s remove. Reads stay: the session's blobs are in the same
+   * per-project dir. Absent → this runtime saves (every other runtime).
+   */
+  readonly persist?: false;
   readonly cwd: string;
   readonly model: string;
   /** A session to resume (its uid + history are reused), or null for a fresh one. */
@@ -1345,12 +1371,25 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
       } (no longer in the model's context, and not saved).`,
     );
   });
+  /**
+   * Whether this runtime may write anything of its sessions. FALSE for the
+   * client of a daemon that owns the files (`persist: false`), and from
+   * `stopSaving` on (a hand-over). ONE flag, every write path (design 2, D4).
+   */
+  let saving = deps.persist !== false;
   // The daemon says (by code) the session was deleted elsewhere: it is not
   // recreated, so our copy goes too — through the saver, never a raw write.
   client.onSessionDeleted(({ sessionId }) => {
-    deps.saver.remove(sessionId);
+    // Not while this runtime saves nothing (design 2): a phone's delete is the
+    // DAEMON's to carry out, and this laptop must not remove a file it does not
+    // own — nor one the daemon is deleting underneath it.
+    if (saving) {
+      deps.saver.remove(sessionId);
+    }
     deps.notify?.(
-      "⚠ This session was deleted from another device: it was not restored, and its local copy was removed.",
+      saving
+        ? "⚠ This session was deleted from another device: it was not restored, and its local copy was removed."
+        : "⚠ This session was deleted from another device: it was not restored.",
     );
   });
 
@@ -1359,13 +1398,12 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
   /** The session `attachTo` opened: the next `createSession` hands it out. */
   let attached: PersistingController | null = null;
   const closeIfLast = deps.shared === true;
-  let saving = true;
   /** Ids whose eager attach timed out: they may be live, with values nobody here has read. */
   const attachTimedOut = new Set<string>();
   const build = (
     uid: string,
     record: SessionRecord | null,
-    attach: boolean,
+    attach: boolean | "adopt",
     adoptTurn?: string,
   ): PersistingController => {
     // The first save's stamp, kept by every later one (a fresh session has no
@@ -1375,21 +1413,27 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
     // worker: they keep nothing), so it is never regenerated over a rename.
     const title = record ? recordTitleState(record) : ({ source: "auto" } as const);
     // An attach seeds nothing: the session is live, its history the daemon's.
-    const session = attach
-      ? client.newSession(undefined, uid, undefined, { attach: {}, closeIfLast })
-      : client.newSession(
-          record?.messages,
-          uid,
-          title.source === "auto" ? undefined : { text: title.text, source: title.source },
-          // The record's switches seed the open that recreates it: `--resume`
-          // and a hop (its seed is this record) keep them (S3b, owner Q5).
-          {
-            closeIfLast,
-            ...(record?.capabilities
-              ? { capabilities: wireCapabilities(record.capabilities) }
-              : {}),
-          },
-        );
+    // An ADOPT (RA3′, design 3) is an attach whose open CLAIMS the file the
+    // laptop just handed over (`session/open{adopt}`): the daemon answers with
+    // the log's history, so nothing is seeded here either.
+    const session =
+      attach === "adopt"
+        ? client.newSession(undefined, uid, undefined, { attach: { adopt: true }, closeIfLast })
+        : attach
+          ? client.newSession(undefined, uid, undefined, { attach: {}, closeIfLast })
+          : client.newSession(
+              record?.messages,
+              uid,
+              title.source === "auto" ? undefined : { text: title.text, source: title.source },
+              // The record's switches seed the open that recreates it: `--resume`
+              // and a hop (its seed is this record) keep them (S3b, owner Q5).
+              {
+                closeIfLast,
+                ...(record?.capabilities
+                  ? { capabilities: wireCapabilities(record.capabilities) }
+                  : {}),
+              },
+            );
     const controller = persistingController(
       session,
       (_messages, _latest, back) => {
@@ -1413,6 +1457,9 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
       carried && attachTimedOut.has(uid) ? { ...carried, unconfirmed: true } : carried,
       // F1: the copy the daemon forked from goes aside (a log file too).
       (messages, latest) => {
+        if (!saving) {
+          return Promise.resolve(); // handed over: the daemon owns the file
+        }
         createdAt ??= Date.now();
         return deps.saver.saveAside(
           uid,
@@ -1422,6 +1469,9 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
         );
       },
       (messages, latest) => {
+        if (!saving) {
+          return; // handed over: a kept fork is a laptop file, and this is not the laptop's uid
+        }
         createdAt ??= Date.now();
         deps.saver.keepFork(
           uid,
@@ -1580,6 +1630,23 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
       await written();
       return controller;
     },
+    adopt: async (id) => {
+      // Claimed by the caller, like `openSeeded({claim})`: a hop holds this
+      // controller itself, and the next `createSession` must mint a new uid.
+      const controller = build(id, null, "adopt");
+      try {
+        await controller.open();
+      } catch (error) {
+        controllers.delete(controller);
+        controller.close?.();
+        // A rejection says the daemon did NOT claim it (the claim is a CAS, and
+        // it precedes the answer): the orchestrator's `takeBack` decides.
+        throw error;
+      }
+      await written();
+      return controller;
+    },
+    releaseOwn: (id) => client.releaseSession(id),
     quit: async (opts = {}) => {
       // A close that ends a running turn needs nothing more here: that turn has
       // no `turn_end` in the saved log, so it is closed when the file is loaded

@@ -281,6 +281,12 @@ export interface OwnUse {
     readonly running: boolean;
     readonly jobs: number;
     readonly attached: number;
+    /**
+     * Armed scheduled wakes (a COUNT, `session/list`): the daemon would keep
+     * them if the session stayed, so a hand-over refuses while any is armed
+     * (docs/feat/remote-access-ra3.md D8/D9 — the laptop log has no carrier).
+     */
+    readonly schedules: number;
   } | null;
   readonly others: number;
 }
@@ -303,7 +309,12 @@ export function ownUseOf(
     own:
       own === undefined
         ? null
-        : { running: own.running, jobs: own.jobs ?? 0, attached: own.attached },
+        : {
+            running: own.running,
+            jobs: own.jobs ?? 0,
+            attached: own.attached,
+            schedules: own.schedules ?? 0,
+          },
     others: use.others,
   };
 }

@@ -53,7 +53,12 @@ import {
   type SessionTitle,
   canonicalMessage,
 } from "@tentacle/protocol";
-import { type OwnerMarker, encodeOwnerMarker, parseStateFile } from "./daemon-state-file.ts";
+import {
+  type OwnerMarker,
+  type SessionOwner,
+  encodeOwnerMarker,
+  parseStateFile,
+} from "./daemon-state-file.ts";
 import { ARTIFACT_DIR_SUFFIX, SessionArtifacts } from "./session-artifacts.ts";
 import { BLOB_DIR_SUFFIX, SessionBlobs } from "./session-blobs.ts";
 import {
@@ -69,7 +74,7 @@ import {
   tipEntry,
   titleOf,
 } from "./session-log-file.ts";
-import { type SidecarRead, laptopWriteRefusal } from "./session-owner.ts";
+import { type SidecarRead, laptopWriteRefusal, sidecarOwner } from "./session-owner.ts";
 
 /** The facts the header holds (immutable for a session). */
 export interface LogMeta {
@@ -484,6 +489,20 @@ export class LogSessionStore {
       return Promise.reject(new Error("a laptop view never claims a session for the daemon"));
     }
     return this.enqueue(id, { kind: "claim", expect, sidecar });
+  }
+
+  /**
+   * Who owns `id` on disk right now (docs/feat/remote-access-ra3.md design 4):
+   * the sidecar through the ONE classifier both views share (`sidecarOwner`),
+   * so this READ can never disagree with a write's refusal. Needs no lock and
+   * writes nothing — it is the "re-read the sidecar" a client asks for after a
+   * lost answer (`session/release`), and either view may ask it.
+   */
+  async ownerOf(id: string): Promise<SessionOwner | "unknown"> {
+    if (!isValidSessionId(id)) {
+      return "unknown";
+    }
+    return sidecarOwner(await this.readSidecar(id), id);
   }
 
   /**
