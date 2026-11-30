@@ -387,4 +387,63 @@ T8 keeps the tick seam (green; same fragility, left as is).
 
 ## Review
 
-*— (fresh-context reviewer), date*
+*— claude-opus-5-5, 2026-11-30* (fresh context; different family from the DeepSeek executor; scope = S1+S2 as built)
+
+**Verdict: REQUEST-CHANGES.**
+
+Gate: typecheck clean, lint clean (2937 files), touched files 160/160. Full
+`bun run test`: **22661 pass / 24 fail / 14 skip / 2 errors**. 17 of the
+failures are deterministic and caused by this branch. The rest (ssh-dialer, W1)
+changed between two runs, so they are flaky.
+
+1. **HIGH: the gate is red.** `DESKTOP_HELPER_PROTOCOL = 2` (`packages/tools/src/desktop-wire.ts:27`).
+   The fake helper still answers `protocol: 1` (`packages/cli/test/fixtures/fake-desktop-helper.ts:77,87,96`),
+   and its `mismatch` mode now sends the MATCHING 2 (`:73`). `desktop-tools-wiring` expects 3 names,
+   but `DESKTOP_TOOL_NAMES` now has 10. As a result `desktop-link`, `desktop-cmd`, `desktop-tools-wiring`
+   and the fake block of `desktop-helper-contract` fail (17 tests).
+   Execution's "gate failures fixed" claim is false.
+2. **HIGH: merging now would break D2 in the field.** The Swift helper still speaks
+   `HELPER_PROTOCOL_VERSION = 1` (`native/desktop-mac/Sources/TentacleDesktop/Protocol.swift:15`).
+   With this branch merged at S2, every real helper is refused as
+   "helper protocol 1, tentacle speaks 2", and the owner's read-only desktop
+   tools vanish. Either do not merge before S4, or bump the protocol only in S4.
+3. **MEDIUM: a click by `node` has no `moved` guard.** `expectOf` reads only
+   `shotCache` (`packages/tools/src/desktop.ts:388-391`). The tree's frame is
+   cached (`:578-581`) but never sent with the op. With no shot, a node click
+   carries no `expect` at all. With a shot taken at another moment, `expect`
+   checks the wrong snapshot. Scenario: run `desktop_tree`, the user moves the
+   window, take `desktop_shot`, then `desktop_mouse{node}`. The click lands at
+   the stale global point of the old tree.
+4. **MEDIUM: the stale-extend test is vacuous.** Mutating `desktop-leases.ts:223`
+   (`!extended.ok` → never) leaves `desktop-actions.test.ts` at 24/24 green. The
+   "stale token" case (`desktop-actions.test.ts:303-306`) sends an already
+   unknown token, so the store returns before `extendLease` runs. The plan's
+   failure-mode row "Stale extend … ignored by TS" is not pinned. Needed: a
+   test where a held lease, past its expiry or cap, receives an `extend`.
+5. **MEDIUM (plan gap, owner decides): lease-covered keys reach hard ops.**
+   - `desktop_keys cmd+v` in a leased editor, then `desktop_tree` (rule 7 `run`),
+     reads the clipboard with no hard ask, although `clipboard_read` is "never
+     lease-covered".
+   - ⌥⌘W closes every window of the app, and ⌥⌘H hides other apps; both are sent
+     as plain `keys`. `isCloseChord` (`packages/core/src/desktop-keys.ts:205-211`)
+     matches only ⌘Q and ⌘W.
+   This follows O6's list as written, so it is a plan-level question.
+- Nit: in `armFor` the block `if (window === undefined)` is duplicated and the
+  second copy is dead (`desktop.ts:369-373`).
+
+**Mutations** (each reverted; the tree was confirmed clean afterwards):
+- `turnFinished` made a no-op: red.
+- the `onTurnFinished` call removed: 4 tests red.
+- `extend` validation removed: **green**, i.e. vacuous (finding 4).
+
+**Attacks tried:**
+- A missed or duplicated turn-end. Fails closed: the lease compares `ctx.turnId`, and a new turn mints a new id.
+- A model-supplied `extend` field. The strip schema drops it, and no tool path reaches `extendLease`.
+- An arm refused `busy`. Nothing is stored and nothing is sent.
+- A terminal or IDE window. Rule 5b makes it hard, and it never grants a lease.
+- The subagent T9d rewrite. It is now deterministic, not weakened.
+
+**What holds:** the single broker (every ask goes through `limits.ask`); pure
+decisions stay in core; there is no RPC protocol change.
+
+**Executor:** good design notes and honest drift. It reported a green gate that is red.
