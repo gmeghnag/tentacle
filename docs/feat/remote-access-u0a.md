@@ -2,7 +2,7 @@
 
 Type: feat · Size: S · Blast: contained · Suited: Sonnet plan, DeepSeek exec, Opus review (persisted format)
 
-> **Status:** implementation (APPROVED), ready for execution
+> **Status:** executed (U0a) — awaiting Review
 > **Branch:** `feat/remote-access-u0a`
 > **Changelog:** `none` (nothing writes the new file shape yet; no user-visible behaviour)
 
@@ -196,7 +196,45 @@ Iterate with `bun test packages/daemon/test/session-owner.test.ts`; finish with 
 
 ## Execution
 
-*— pending —*
+*— claude-opus-5-5, 2026-11-30*
+
+**Load-bearing check re-run first (it holds).** `rg -n "encodeSidecar\(|writeState\(|sidecar:" packages/*/src` → the only builders are `session-persister.ts:250`, `:313`, `:347` (the store writes what it is given, `session-log-store.ts:370`); no laptop writer. `sidecarOf` emits no `host`. The Context repro still prints the hazard:
+
+```
+v6 laptop marker : state file schemaVersion 6 is not 1 or 2 or 3 or 4 or 5 (written by another tentacle version): update tentacle
+v1 + host=laptop : ok, host=undefined
+```
+
+**As built, in plan order.**
+
+1. `daemon-state-file.ts`: `DAEMON_STATE_VERSION_OWNER = 6` (added to `DAEMON_STATE_VERSIONS`, so the unknown-version reason now reads `… 1 or 2 or 3 or 4 or 5 or 6`), `SessionOwner`, `OwnerMarker`, `StateFile`, `encodeOwnerMarker`, `parseStateFile`; `parseSidecar` is now the v1–v5 wrapper that refuses a marker (`the state file is an ownership marker (host "<host>"), not a daemon session state`). The old body moved into `parseStateFile` (shared JSON/format/version/id/`logHead` checks, then the v6 branch, then the v1–v5 `host` refusal, then the unchanged unit checks — whose result object became a `const sidecar` only to avoid re-indenting it). `sidecarOf`, `DaemonSidecar`, `rebuild` untouched; module comment extended.
+2. `session-owner.ts` (new, imports `daemon-state-file.ts` only): `SidecarRead`, `ownerOf`, `reloadDecision`, `laptopWriteRefusal`, both predicates over one private `classify` (`laptop` / `daemon` / `unknown`).
+3. `index.ts`: `export * from "./session-owner.ts";`.
+4. `test/session-owner.test.ts` (new): one 23-row table asserting reload + laptop write + reason per row, the invariant over all rows, the encoder round trip, `parseSidecar`'s marker refusal, and that a real `sidecarOf` unit carries no `host` and is `kind: "unit"` for v1–v5.
+5. Existing tests where 6 meant "unknown" moved to 7: `persistence.test.ts:1342-1345`, `schedules.test.ts:677-679`, `cli/test/serve-persistence.test.ts:427-468` (comment, `newer` → 7, count 6 → 7, plus a new `laptop-marker` row whose reason is the marker refusal). `persistence.test.ts:2720` left as is (a record fixture field the file builder ignores).
+
+**Red before green.** With the stubs in place (`ownerOf` → `"laptop"`, predicates ignore/allow, `parseStateFile` wrapping yesterday's `parseSidecar`): `bun test packages/daemon/test/session-owner.test.ts` → **3 pass, 26 fail, 81 expect calls**, every failure on an assertion (e.g. `Expected: "daemon" Received: "laptop"`), none on an import. After implementing: **29 pass, 0 fail**. The new `serve-persistence` row is red on the old code too (its `newer` fixture was 6, and a marker was unknown-version, not `ownership marker`).
+
+**Mutations (each red, then reverted).**
+
+| mutation | result |
+|---|---|
+| (a) `unreadable` classified as `absent` (laptop) | 2 fail — the unreadable row + the `unreadable is never absent` test |
+| (b) drop the v1–v5 `host` refusal | 2 fail — the v1 and v5 + `host` rows |
+| (c) an unparseable text classified as laptop | 14 fail — every `refuse` row |
+| (d) drop the v6 unknown-key check | 3 fail — `turn`, `schedules`, `archivedAt` rows |
+
+**Drift from Implementation.**
+
+- `encodeOwnerMarker`'s parameter is `Omit<OwnerMarker, "format" | "schemaVersion">` (the plan spelled `{ id, host, logHead, title? }`): same shape, one less type to keep in sync.
+- The plan did not fix the refusal strings for a v6 file's `host`/unknown keys; chosen and pinned by tests: `a schemaVersion 6 state file has no "host"` / `has "host" <json>, not "daemon" or "laptop"` / `carries unknown key "<key>"`.
+- `DAEMON_STATE_VERSION_OWNER` is declared above `DAEMON_STATE_VERSIONS` (it was first below, which is a `ReferenceError` at module init).
+- **No changelog fragment: the plan says `none` and nothing writes the new shape yet** — internal-only work (AGENTS §10; `docs/feat/changelog-fragments.md:223`). Likewise no `protocol.d/` note: no wire change, no schema.
+
+**Verified.** `bun test` per slice: `session-owner` 29 pass; `persistence`+`schedules`+`attachments-store`+`apps-session`+`schedule-workflow` 169 pass; `session-pin`+`send-now`+`workflow-load`+`serve-log-store`+`serve-subagent-reload`+`session-auto-accept-persist` 96 pass; `cli/test/serve-persistence` 18 pass. `bunx biome check` on the touched files: clean. `bunx tsc --noEmit -p packages/daemon/tsconfig.json`: only the pre-existing `packages/agent/src/harness/a2a-map.ts(520)` DOM-lib error (that package tsconfig lacks the root's `types`; it is not part of this change). The orchestrator's full `bun run check` is the gate.
+
+**Not done here (by design):** nothing calls the predicates; `daemon-state-file.ts`'s `parseSidecar` still means "the daemon's state", so `tentacle logs` reports a laptop marker as a marker (U0b's item). The U0b/U0c debts in Notes stand unchanged.
+
 
 ## Review
 

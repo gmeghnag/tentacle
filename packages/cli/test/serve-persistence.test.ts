@@ -425,9 +425,22 @@ describe("serve persistence (end to end, real disk)", () => {
         log: logFor("client-shaped"),
         state: stateFor("client-shaped", { format: "tentacle.daemon-session" }),
       },
-      // 4: past this build's DAEMON_STATE_VERSIONS {1, 2, 3} — 2 is the image-refs
-      // version, 3 the scheduled-wakes one (docs/feat/cron-tool.md D6).
-      newer: { log: logFor("newer"), state: stateFor("newer", { schemaVersion: 6 }) },
+      // 7: past this build's DAEMON_STATE_VERSIONS {1, 2, 3, 4, 5, 6} — 2 is the
+      // image-refs version, 3 the scheduled-wakes one (docs/feat/cron-tool.md D6),
+      // 4 workflow schedules, 5 session apps, 6 the ownership marker.
+      newer: { log: logFor("newer"), state: stateFor("newer", { schemaVersion: 7 }) },
+      // A laptop's own marker (docs/feat/remote-access-u0a.md): the daemon reads
+      // ownership here, so it must never load this session as its own.
+      "laptop-marker": {
+        log: logFor("laptop-marker"),
+        state: JSON.stringify({
+          format: goodState.format,
+          schemaVersion: 6,
+          id: "laptop-marker",
+          host: "laptop",
+          logHead: goodState.logHead,
+        }),
+      },
       "newer-log": { log: logFor("newer-log", { schemaVersion: 2 }), state: stateFor("newer-log") },
       foreign: { log: logFor("foreign", { cwd: "/another/project" }), state: stateFor("foreign") },
       "corrupt-log": {
@@ -444,9 +457,14 @@ describe("serve persistence (end to end, real disk)", () => {
     const second = await serve(config, notices);
     try {
       const skipped = notices.filter((l) => l.startsWith("skipped "));
-      expect(skipped).toHaveLength(6);
+      expect(skipped).toHaveLength(7);
       const about = (id: string) => skipped.find((l) => l.includes(`${sep}${id}.jsonl`));
-      expect(about("newer")).toMatch(/state file schemaVersion 6 is not 1 or 2 or 3 or 4 or 5/);
+      expect(about("newer")).toMatch(
+        /state file schemaVersion 7 is not 1 or 2 or 3 or 4 or 5 or 6/,
+      );
+      expect(about("laptop-marker")).toMatch(
+        /the state file is an ownership marker \(host "laptop"\)/,
+      );
       expect(about("newer-log")).toMatch(/session log schemaVersion 2 is not 1/);
       expect(about("foreign")).toMatch(/another project/);
       expect(about("client-shaped")).toMatch(/not a tentacle daemon state file/);
