@@ -320,4 +320,24 @@ notices: []
 
 ## Review
 
-*(empty — mandatory fresh-context Opus review: load-bearing)*
+*— claude-opus-5-5, 2026-11-30* · fresh context; **same model as the planner** (the executor was DeepSeek), so blind spots in the plan itself are shared.
+
+**Verdict: APPROVE.** No HIGH or MEDIUM findings.
+
+**Gate.** `bun run typecheck` clean. `bun run lint` clean (2889 files). `bun run test`: 22281 pass, 5 skip, 0 fail (1522 files). No skip was added by the diff. Touched files: 171 pass / 0 fail.
+
+**Mutation (each fails, then reverted; `git status` clean afterwards):**
+- `run()` re-check off → daemon T3 red.
+- `prepareOpen` refusal off → T5 red.
+- Blob sweep for every id → T2 and D6 red.
+- `scan` daemon-owned filter off → T4 and the cli `--continue` case red.
+- Reload `ignore` → `setAside` → T2, T2b, T6 red.
+
+**Attacks tried:**
+1. A laptop writer not built through the factory. Every `new LogSessionStore` in `src` is the daemon (`serve.ts:677`), a `logs` reader, or the `worker.ts:73` artifact reader. Holds.
+2. A device creates a session under a laptop uid. `prepareOpen` checks `onDisk` and `laptopOwned`. An unknown id with no `create`/seed still gets `UnknownSession` (`session-host.ts:1267`). Holds.
+3. The ownership flip races a laptop write. The re-check runs under `.<uid>.lock` before every op except `forget`, and in `writeFork`. `OwnerRefusedError` is re-thrown as is. Holds.
+4. The tombstone pass now runs in the shared dir. `persister.remove` of a tombstoned id ignores ownership. A laptop log can be hit only through a uid collision: laptop uids are random, `connect` never kept a copy, and `delete` only tombstones registry ids. Not a finding.
+5. The window between a daemon's first log and its sidecar. `--continue` may pick that session. The laptop's first save then refuses with one notice and writes nothing. This is the documented FM ("first unit"). Not a finding.
+
+**Executor:** the code follows design 1–7. Each new guard is pinned by a test that its mutation turns red.
