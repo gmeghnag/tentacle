@@ -1,0 +1,190 @@
+# feat/remote-access-ra6 — `--resume` and the picker attach to a daemon-hosted session
+
+> **Status:** implementation (APPROVED)
+> **Branch:** `feat/remote-access-ra6`
+> **Size:** M · **Blast:** cross-module · **Suited:** executor per owner; fresh-context Opus review (it edits the AGENTS §7 persistence text)
+> **Changelog:** `changelog.d/remote-access-ra6.added.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-11-30*
+
+This task is row RA6′ of `docs/feat/remote-access.md:583`: "`--resume` and `/sessions`: a `host: daemon` uid attaches to `serve` (starting it, per Q2)". It runs after RA5 (merged 52803cae). Q-U2 (owner, 2026-11-29, `remote-access.md:618`): resuming a daemon-hosted session while the daemon is down **starts the daemon and attaches**, and the session stays exposed.
+
+**What the code does today.** The laptop view of the store refuses a daemon-owned uid:
+- `load` answers `unreadable` with the reason "hosted by tentacle daemon … (RA6′ will attach)" (`packages/daemon/src/session-log-store.ts:1304-1313`).
+- `resolveResume` turns that answer into a fatal `[resume] … is unreadable … fix or remove the file` (`packages/cli/src/session-resume.ts:109-112`). That advice is wrong: the file is fine.
+- `scan`/`list` leave daemon-owned ids out (`session-log-store.ts:1621-1622`), so the picker never shows them.
+- `ids()` lists every `*.jsonl` (`:1640-1651`), so a prefix still expands to the hosted id and then reaches the same fatal path.
+
+Nothing is forked. The task brief's worry, "forks the stale laptop copy", is already ruled out by U0b's refusal. The gap is that the session cannot be reached from `tentacle` at all.
+
+**The task brief's premise that RA5 prints `resume: tentacle --resume <uid>` is false.** The only resume hints in the cli are connect's (`packages/cli/src/connect.ts:448`), the kept-run hints, and `session-hop.ts:663`. A TUI that quits at the daemon place (`hop-runtime.ts:251-257`, which detaches) prints nothing. RA6 adds that line (D7).
+
+**The local TUI has no in-TUI `/sessions`.** `commands/sessions.ts:33-35` answers "Sessions aren't available on this runtime" when `ctx.sessions` is absent. Only `connect` passes a `SessionDirectory` (`connect.ts:411-430`). The worker TUI in `main.ts` passes none. The umbrella's "local `/sessions` and `--resume` list every session" (`remote-access.md:538`) can therefore only mean the pre-mount `--resume` picker (D3).
+
+**Repro** (2026-11-30, `.tentacle/tmp/remote-access-ra6/repro.ts`, run with `bun repro.ts`):
+```ts
+import { mkdtemp } from "node:fs/promises";
+import { join } from "node:path";
+import { LogSessionStore } from "../../worktrees/remote-access-ra6/packages/daemon/src/session-log-store.ts";
+import { FakeLog, FakeReader, asst, user } from "../../worktrees/remote-access-ra6/packages/daemon/test/support/log-fixture.ts";
+import { resolveResume } from "../../worktrees/remote-access-ra6/packages/cli/src/session-resume.ts";
+
+const ID = "ab12cd34-0000-4000-8000-000000000001";
+const dir = await mkdtemp(join(import.meta.dir, "store-"));
+const laptop = new LogSessionStore(dir, { laptop: true });
+const log = new FakeLog("D1");
+await laptop.write(new FakeReader(ID).read(log.base([user("hi"), asst("ok")]), "cold"));
+await laptop.handToDaemon(ID);
+console.log("owner:", await laptop.ownerOf(ID));
+for (const ref of [ID, ID.slice(0, 6)]) {
+  const r = await resolveResume(laptop, ref);
+  console.log(ref, JSON.stringify({ fatal: r.fatal, record: r.record !== null, lines: r.lines }));
+}
+const list = await laptop.list();
+console.log("list ids:", list.records.map((r) => r.id), "skipped:", list.skipped.length);
+```
+```
+owner: daemon
+ab12cd34-0000-4000-8000-000000000001 {"fatal":true,"record":false,"lines":["[resume] session \"ab12cd34-…\" is unreadable: it is hosted by tentacle daemon — open it with `tentacle connect` (RA6′ will attach) (…/ab12cd34-….jsonl); not starting — fix or remove the file, or run without --resume\n"]}
+ab12cd {"fatal":true,"record":false,"lines":[…same…]}
+list ids: [] skipped: 0
+```
+
+## Implementation
+
+*— claude-opus-5-5, 2026-11-30*
+
+### Load-bearing assumption
+
+**A TUI can START at the daemon place by giving the existing hop facade a daemon runtime as `initial` and a `daemon` `startup` view.** The facade then behaves exactly as it does after a `/remote-control`: the badge, `/remote-control off` and detach-on-quit all work, with no second session path.
+
+Proof:
+- `createHopRuntime` takes any `initial: LocalRuntime` and any `startup: HopTargetView` (`packages/cli/src/hop-runtime.ts:39-43`).
+- Its `dispose` RELEASES (detaches) whenever `view.place.kind === "daemon"` (`:251-257`). `view` starts as `deps.startup` (`:102`).
+- The daemon runtime is built by the ONE factory a hop uses: `createHopTargets(deps)({target:"daemon", keep:true}, uid)` → `daemonTarget` (`hop-targets.ts:235-249`, `:296-412`). That factory already holds the pick, the RA4 auto-start (`:312-336`), the dial, the 401/TLS refusals, the version-skew line, `persist: false` and the shared broker and saver.
+- `LocalRuntime.attachTo(id, record)` opens a live daemon session with no create and no messages, and makes it the next `createSession`'s (`local-runtime.ts:108-123`, impl `:1601-1622`). An attach seeds nothing (`:1424-1432`).
+
+### Preconditions
+
+- **One writer, one file. The laptop copy can never be "ahead".** There is ONE `<uid>.jsonl` per session in the shared store (`remote-access.md:535`: "The SAME file continues, with one uid and one copy").
+  - Every laptop-view write re-reads the sidecar under `.<uid>.lock` and throws `OwnerRefusedError` for a daemon-owned id (`session-log-store.ts:711-725`, `refuseUnwritable` `:1424-1432`). So no laptop byte lands after the hand-over.
+  - RA6 adds no laptop write for a hosted uid: the attach seeds nothing (`local-runtime.ts:1424-1432`) and the daemon runtime is `persist: false` (`hop-targets.ts`, `hop-targets.ts:374`).
+- **Who owns a uid** is one read with no lock: `LogSessionStore.ownerOf(id)` → `"laptop" | "daemon" | "unknown"`, through the same classifier the write refusals use (`session-log-store.ts:501-506`; `session-owner.ts` `sidecarOwner`).
+- **What the daemon does with the open:**
+  - An archived id is reopened only with `reopen: true`; without it the answer is `SessionArchived` (`daemon/src/session-host.ts:1250-1303`).
+  - A `host: "daemon"` marker the running daemon never claimed (a crash between the flip and the adopt while the daemon was already up) takes ONLY `adopt: true`. A plain open of it answers `UnknownSession`, and a create is refused (`:1188-1215`, `:1236-1244`). A daemon START reloads such markers (`session-owner.ts` table, reload = load).
+- `connect --resume <full id>` is "an explicit reopen" (`connect-resume.ts:98-101`). RA6 uses the same meaning.
+- **Single broker** (AGENTS §7): `daemonTarget` builds on `shared.permissions` (`hop-targets.ts`, its `createLocalRuntime` call). The tui branch hands the facade the SAME `permissions` it hands `startTui` (`main.ts:2436`, `:2471`, `:2562`).
+- `summarize(id)` is a read with no ownership refusal (`session-log-store.ts:1576-1600`). The laptop can show a hosted session's title and time without loading or writing it.
+
+### Design
+
+#### Orchestrator decisions
+
+The owner delegated these; each is the recommended option. None weakens a §7 trust rule: every write refusal is unchanged, and the daemon is the user's own trusted host.
+
+- **D1 — route through the hop facade, not `connectTui`.** A hosted `--resume` starts the normal worker TUI at the daemon place. That gives the `⇄ remote` badge, `/remote-control off` (release → back to local, RA3′) and the exit hint.
+  - Rejected: `connectTui` at the daemon URL. It also reuses the RPC path, but it loses the badge and `/remote-control off`, labels the cwd with a URL, and prints a `tentacle connect ws://…` hint instead of `tentacle --resume`.
+- **D2 — an explicit `--resume <ref>` (or a picker choice) of an ARCHIVED hosted session reopens it**, as `connect --resume <id>` does.
+- **D3 — "`/sessions`" means the pre-mount picker.**
+  - The picker lists hosted sessions too. Each is marked `on the daemon` in `choiceMeta`, and choosing one routes as in D1.
+  - An in-TUI `/sessions` for the worker or daemon-place TUI (a `SessionDirectory` on the facade) is a new capability and stays out of scope (Debt).
+- **D4 — `--continue`, and `--resume` without a terminal (the newest), stay laptop-only.** The `--continue` semantics over the unified store belong to the flags slice (`remote-access.md:625`, step 4).
+- **D5 — `run`/`attach --resume <hosted uid>` are refused** with one line: `[resume] session <id> is hosted by tentacle daemon — resume it with: tentacle --resume <id>`. A pod is never seeded from a daemon session, and nothing is written.
+- **D6 — an unclaimed `host: "daemon"` marker on a running daemon is ADOPTED.** If the attach answers `UnknownSession`, the runtime retries with `session/open{adopt}`. The hand-over was the laptop's own decision under the lock, and the adopt is the daemon's CAS (`persister.adopt`).
+- **D7 — the exit hint.** When the TUI quits with the session at the daemon place, after Ink unmounts it prints `[remote] session <id> stays on the daemon — resume: tentacle --resume <id>` with the full uid. This covers a session started there AND one moved there by `/remote-control`, so RA5's intended line now exists and works.
+- **D8 — AGENTS §7 text** (`AGENTS.md:227-228`, "the laptop neither lists nor resumes it") becomes: "the laptop lists it read-only and resumes it only by attaching to the daemon (`--resume`; never loads, seeds or writes it)". This is a rule-text change, so it rides this feat branch (§10).
+
+#### How it works
+
+1. **`resolveResume`** (`session-resume.ts:70`):
+   - After the prefix expansion and the id check, ask `store.ownerOf(id)`. On `"daemon"`, return `{ record: null, hosted: id, lines: [], notices: [], fatal: false }`. `ResumeStore` gains `"ownerOf"`.
+   - `"unknown"` falls through to today's `load` → the fatal unreadable line naming the sidecar (`session-log-store.ts:1312`), so nobody writes it.
+   - The picker branch adds the hosted sessions (`ids()` filtered by `ownerOf === "daemon"`, then `summarize`) to the choices with `hosted: true`. A chosen hosted id returns `hosted`.
+   - `--continue` and the newest path read `list()` only (D4).
+2. **`openTuiSessions`** (`tui-sessions.ts:70-164`) gains the option `hosted: "attach" | "refuse"`:
+   - `"attach"`: carry `hosted` out in `TuiSessions` (with `resume: null`).
+   - `"refuse"`: write D5's line and return `{ exit: 1 }`.
+   - `main`'s `openSessions` passes `"refuse"` for `run`/`attach` (`main.ts:1766`, `:2325`) and `"attach"` for the tui call (`:2424`).
+3. **`LocalRuntime.attachTo`** gains `opts.reopen?: true` (→ `attach: { reopen: true }` in `build`, `local-runtime.ts:1428-1432`) and `opts.adopt?: true` (→ the `"adopt"` build). Either way the opened controller is the next `createSession`'s, as `attachTo` already does.
+4. **New pure-ish module `packages/cli/src/resume-hosted.ts`** exports `openHosted({ build, uid, status })`. It holds all the branching, so `main` only calls it:
+   1. `build({target:"daemon", keep:true}, uid)`. `failed` → `{ kind: "failed", line }`.
+   2. `attachTo(uid, null, { reopen: true })`.
+   3. If that resolves false (UnknownSession) → `attachTo(uid, null, { adopt: true })`.
+   4. Any rejection → `built.rollback()` (release, never close) → `failed` with the error text.
+   5. Success → `{ kind: "opened", runtime, startup: { place: {kind:"daemon"}, badge: {remote:true}, daemonInPod: false } }`. `badgeOf`'s daemon rule (`hop-runtime.ts:263-270`) is exported and reused here, not copied.
+5. **`main.ts` tui branch only** (`:2421-2560`):
+   - Hoist the `hopBuilder({...})` deps object above the runtime start.
+   - If `sessions.hosted`: call `openHosted`. Its status lines and the `failed` line go to `err` (pre-mount, as the `[resume]` lines already do, `tui-sessions.ts:107`). On failure → drain the saver and `return 1`. Otherwise use its runtime and startup instead of `startWorkerRuntime`.
+   - Initialise `place.current` from `startup.place` (today hard-coded `local`, `:2464`).
+   - After `runSessionTui` returns: if `place.current.kind === "daemon"` and `lastController?.sessionId`, print D7's line.
+   - Nothing in the signal or exit-net code is touched (W4 runs in parallel).
+6. **`tui/src/session-picker.ts`**: `SessionChoice.hosted?: true`, and `choiceMeta` shows `on the daemon`.
+
+**No protocol change.** `session/open{sessionId, reopen}` and `{adopt}` exist (`session-host.ts:1188`, `:1250`). No `protocol.d` note.
+
+### Files
+
+In dependency order:
+
+1. `packages/cli/src/local-runtime.ts`: `attachTo` opts `reopen`/`adopt`.
+2. `packages/cli/src/hop-runtime.ts`: export the daemon badge rule (`badgeOf` or a `placeView(place)` helper).
+3. `packages/cli/src/session-resume.ts`: `ownerOf` routing, hosted choices, `hosted` on the result.
+4. `packages/cli/src/tui-sessions.ts`: the `hosted` option and field.
+5. `packages/cli/src/resume-hosted.ts` (new): `openHosted`.
+6. `packages/cli/src/main.ts`: the tui branch, and the `openSessions` argument at its three call sites. Diff local to resume routing.
+7. `packages/tui/src/session-picker.ts`: `hosted` + meta.
+8. `AGENTS.md:227-228` (D8). `docs/AGENTS-core.md` needs no change: its persistence bullet does not state the rule.
+9. `changelog.d/remote-access-ra6.added.md`: `- **\`tentacle --resume\` reaches sessions handed to the daemon.** A session moved there with \`/remote-control\` resumes on the daemon (starting it if needed) instead of being refused; the picker lists it as \`on the daemon\`, and quitting there prints how to come back.`
+
+### Failure modes
+
+| case | what happens | state after |
+|---|---|---|
+| daemon not running | `daemonTarget` → `ensureDaemon` starts it (RA4, `hop-targets.ts:312-336`); its "started the daemon…" line is a notice | daemon up, session attached |
+| auto-start fails / no seam | `failed` notice → `err`, exit 1 | file untouched, nothing written |
+| live daemon refused (token, TLS) | `pickDaemon` refusal text (`serve-pick.ts:19-24`), exit 1 | untouched |
+| version skew | `explainVersionMismatch` line (`daemonTarget`), exit 1 | untouched |
+| archived on the daemon | `reopen: true` reopens it (D2) | live again, still daemon-owned |
+| marker never claimed, daemon running | attach → `UnknownSession` → adopt (D6) | the daemon's unit sidecar |
+| adopt refused (marker flipped back, a release raced) | rollback = release; `failed` line "… — retry"; exit 1 | the next `--resume` sees the new owner (`laptop` → a normal local resume) |
+| deleted on the daemon / tombstoned | open refused → line, exit 1 | untouched |
+| sidecar unreadable or unknown | `ownerOf` = `unknown` → today's fatal line naming the sidecar | nobody writes it (pinned) |
+| `host: "laptop"` marker | owner `laptop` → today's local resume | unchanged |
+| laptop copy ahead of the daemon | impossible: one file, laptop writes refused under the lock (Preconditions) | — |
+| `run`/`attach --resume <hosted>` | D5 refusal, exit 1 | untouched |
+| Ctrl+C before mount | pre-mount, nothing written; a started daemon keeps running (Q2) | consistent |
+| daemon drops mid-session | the runtime's `channelFactory` redial (`daemonTarget`) | as after `/remote-control` |
+| quit | facade `dispose` → `release` (`hop-runtime.ts:251-257`), D7 line | session live or idle on the daemon |
+
+### Tests
+
+Red first. Each test must fail on today's code at its property assertion, not at an import.
+
+- **T1** `packages/cli/test/session-resume.test.ts`: a handed-over uid (real temp store, `handToDaemon`), named by full id AND by a 6-char prefix → `hosted === id`, `fatal === false`, the log bytes unchanged.
+  - Red today: fatal (see the repro).
+  - Mutation: drop the `ownerOf` check → fatal again.
+- **T2** same file: a corrupt sidecar → still fatal, naming the `.state.json`, with no byte written to the log or the sidecar.
+- **T3** same file: the picker with one laptop and one hosted session → two choices, the hosted one `hosted: true`; picking it → `hosted`. `--continue` → the laptop one (D4).
+- **T4** `packages/cli/test/tui-sessions.test.ts` (or the existing openTuiSessions test file): `hosted: "refuse"` → `{exit: 1}` and D5's line.
+- **T5** `packages/cli/test/resume-hosted.test.ts`, reusing `remote-control-hop.test.ts`'s daemon rig (`daemonRecords`, `dialDaemon`, `ensure` seams, `:300-390`):
+  - (a) a claimed hosted session → `opened`, the startup place `daemon` with badge `{remote:true}`, and the controller's history equal to the daemon's;
+  - (b) an archived one → reopened;
+  - (c) an unclaimed marker on a running daemon → adopted, the sidecar now a unit;
+  - (d) no daemon and no `ensure` seam → `failed` naming `tentacle daemon`, with the files byte-identical;
+  - (e) a failed attach → the rollback RELEASES, never closes: the daemon session is not archived.
+  - Mutations: drop the `reopen` → (b) red; drop the adopt fallback → (c) red; dispose instead of release → (e) red.
+- **T6** `packages/tui/test/session-picker.test.ts`: `choiceMeta({…, hosted: true})` contains `on the daemon`.
+- **T7** facade: `createHopRuntime` with a daemon `startup` → `dispose()` calls `release`, not `dispose`. The existing rig in `hop-runtime` tests covers a hopped-to daemon; this pins the started-there case.
+- **Not covered by an automated test:** the `main.ts` wiring and D7's exit line. `main` has no daemon seam, and the real `ensureDaemon` would spawn a process. RA7's live check covers it: `/remote-control`, quit, `tentacle --resume <uid>` → badge `⇄ remote`, same transcript.
+
+**Debt:**
+- An in-TUI `/sessions` for the worker or daemon-place TUI (D3).
+- `--continue` over hosted sessions (D4, flags slice).
+- The hosted picker reads each hosted log with `summarize`: one read per session. Acceptable at today's sizes.
+
+## Execution
+
+## Review
