@@ -455,4 +455,56 @@ orchestrator's, not run here (executor budget).
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-11-30* (fresh context; same model as the planner,
+different from the executor — shared plan blind spots may survive.)
+
+**Verdict: APPROVE-WITH-NITS** — no HIGH/MEDIUM finding.
+
+**Gate.** `bun run test`: 22343 pass · 5 skip · 0 fail (1528 files); the
+touched files add no skip (49 pass, 0 skip). `bun run typecheck` clean;
+`bun run lint` clean (2897 files). Mobile e2e not run: the diff touches no
+mobile `src`, only `apps/mobile/test`.
+
+**Repro after D0:** `client kind: desktop_action | autoApproves: false |
+onceOnlyAsk: true` / `external kind: desktop_action | externalMayAnswer: false`.
+
+**Premises.** TRUE: `kind` is derived from the wire `tool` in only two
+places. `rg BROWSER_ACTION_TOOL` in src finds only `permission-router.ts:167`
+and `asks.ts:80`, plus the tool that raises it. The diff contains no
+`new PermissionBroker` or `setRequester` and does not touch
+`hosted-session`, `version.ts` or `protocol.json`.
+
+**Mutations (each one red, then reverted; tree byte-identical, `git status`
+empty):** each of these mutations turned the tests red:
+- dropped the kind from `autoApproves` (the guard test also went red);
+- dropped it from `onceOnlyAsk` (daemon, TUI and mobile tests red);
+- set `askOf` to return `tool`;
+- removed the router spread;
+- `>=` → `>` and dropped `now < grantedAt`;
+- `isPersonOrigin` indicator accepts `deviceId`;
+- neverCapture skips browser windows;
+- rule 7 matches on `app` only;
+- extend resets to `now + 10`;
+- rule 8 grants a lease;
+- `endLease` lets the last reason win.
+
+**Attacks tried:** (1) Another site maps a tool to a kind or answers an
+ask: none. `subagent.ts` filters by tool NAME; the desktop tools don't
+exist yet, so this is D1's job. (2) Pod-planted `kind`/lease fields: dropped
+(client test). (3) An "always" rule reaching it: not offered, and refused
+daemon-side. (4) Clock skew, turn mismatch, or extending after the lease
+ended: fail-closed.
+
+**Nits for D3/D4 (not blocking):**
+- `desktopAskRequest` (`desktop-lease.ts:282`) puts the window `title`,
+  which the helper reports and may be controlled by the attacker (a web
+  page or file name), into the ask title. A title could spoof the scope text,
+  so D3 should quote or truncate it.
+- `display_capture` has no window, so rule 1 cannot apply `neverCapture`
+  to it. D2/D5 must mask or refuse such windows in a whole-screen capture.
+- `isPersonOrigin` does not check that `deviceId` is a PAIRED device. D4
+  must check it.
+
+**Executor:** followed the plan file-for-file. The tests are behavioural and
+the mutations show they are not vacuous. Its note that it did not run the
+full `bun run check` is accurate; this review ran it.
