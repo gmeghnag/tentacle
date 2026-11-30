@@ -60,6 +60,7 @@ import "./pdf-worker-url.ts";
 import { BROWSER_HOST_SUBCOMMAND } from "@tentacle/browser";
 import { browserHostMain } from "./browser-host.ts";
 import { browserCommand } from "./browser-install.ts";
+import { type ProbeReport, desktopCommand, probeWithHelper } from "./desktop-cmd.ts";
 import { detachedRunOf } from "./detached-run-of.ts";
 import { devicesCommand, resetCommand, revokeCommand } from "./devices-cmd.ts";
 import { type EngineHost, type EngineKind, WorkloadNotFoundError } from "./engine-host.ts";
@@ -376,6 +377,11 @@ Usage:
                            download the Parakeet model (only needed with
                            voice.engine: parakeet); Apple's built-in
                            recogniser needs no download
+  tentacle desktop status  whether the macOS desktop helper is installed and
+                           holds its two grants (Screen Recording,
+                           Accessibility)
+  tentacle desktop setup   ask macOS for those two grants and open the
+                           Privacy panes; then restart the daemon
   tentacle <prompt...>     run a single task and exit
   tentacle -- <prompt...>  the same, for a prompt that starts with '-' or
                            with a subcommand word (tentacle -- explain how
@@ -1114,6 +1120,21 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       // positionals; it must still reach the helper or `setup --yes` prompts
       // (Review round 1, MEDIUM 7).
       ...(parsed.bools.has("yes") ? { yes: true } : {}),
+    });
+  }
+
+  // `tentacle desktop setup|status` (docs/feat/desktop-control-d2.md B): the
+  // local helper only — no model, no daemon, no session (`usesModel` is false).
+  // `setup` hands the terminal to the helper (inherited stdio) so the person sees
+  // macOS's own prompts; `status` prints one probe's facts, nothing cached.
+  if (mode === "desktop") {
+    return desktopCommand(parsed.positional, {
+      configDir: config.configDir,
+      execPath: process.execPath,
+      out,
+      err,
+      runHelper: runHelperInherited,
+      probe: (path) => probeWithHelper(path),
     });
   }
 

@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import {
   DESKTOP_HELPER_PROTOCOL,
   DesktopHelperError,
-  type DesktopProbeResult,
+  DesktopProbeResult,
   DesktopShotResult,
   DesktopTreeResult,
   DesktopWindowInfo,
@@ -151,6 +151,41 @@ describe("offerVerdict", () => {
     expect(offerVerdict({ kind: "error", code: "internal", message: "boom" })).toEqual({
       offered: false,
       reason: "helper error: boom",
+    });
+  });
+});
+
+describe("probe grants (D2 decision 3)", () => {
+  const parseProbe = (result: unknown): DesktopProbeResult => {
+    const reply = parseDesktopReply(JSON.stringify({ id: 1, ok: true, result }));
+    if (reply === null || !reply.ok) {
+      throw new Error(`expected an ok reply, got ${JSON.stringify(reply)}`);
+    }
+    return DesktopProbeResult.parse(reply.result);
+  };
+
+  // Mutation: make `grants` a required field (or drop it) → an old fake helper's
+  // reply is refused / `status` loses its two lines → red.
+  test("grants survive the strip schema when sent, absent when not, and do not change the offer", () => {
+    const probe = parseProbe({
+      protocol: 1,
+      os: "darwin",
+      state: "ok",
+      grants: { screenRecording: true, accessibility: true },
+    });
+    expect(probe.grants).toEqual({ screenRecording: true, accessibility: true });
+    expect(offerVerdict({ kind: "probe", probe })).toEqual({ offered: true });
+
+    const older = parseProbe({
+      protocol: 1,
+      os: "darwin",
+      state: "no_permission",
+      detail: "Accessibility",
+    });
+    expect(older.grants).toBeUndefined();
+    expect(offerVerdict({ kind: "probe", probe: older })).toEqual({
+      offered: false,
+      reason: "permission missing: Accessibility",
     });
   });
 });

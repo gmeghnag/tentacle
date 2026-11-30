@@ -82,12 +82,25 @@ export type DesktopNodeInfo = z.infer<typeof DesktopNodeInfo>;
 
 // ---- results -----------------------------------------------------------------
 
+/** The two TCC grants a helper holds for ITSELF (D2 decision 3). Optional: a D1 fake omits it. */
+export const DesktopGrants = z.object({
+  screenRecording: z.boolean(),
+  accessibility: z.boolean(),
+});
+export type DesktopGrants = z.infer<typeof DesktopGrants>;
+
 export const DesktopProbeResult = z.object({
   protocol: z.number().int(),
   os: z.enum(["darwin", "win32", "linux"]),
   state: z.enum(["ok", ...DESKTOP_STATE_CODES]),
   /** Which permission is missing, which session, … — a hint for the person. */
   detail: z.string().optional(),
+  /**
+   * Per-grant detail for `tentacle desktop status` (D2). Additive on a strip
+   * schema, so an older helper simply omits it and no protocol bump is due; the
+   * offer is still decided by `state` alone (decision 3).
+   */
+  grants: DesktopGrants.optional(),
 });
 export type DesktopProbeResult = z.infer<typeof DesktopProbeResult>;
 

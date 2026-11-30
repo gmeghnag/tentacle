@@ -1,0 +1,234 @@
+/**
+ * `tentacle desktop setup|status` (docs/feat/desktop-control-d2.md B). No child
+ * process: `runHelper` and `probe` are injected, so every row of the table is a
+ * case here — the `voice-cmd` shape.
+ */
+import { describe, expect, test } from "bun:test";
+import { type DesktopCmdDeps, type ProbeReport, desktopCommand } from "../src/desktop-cmd.ts";
+
+const HELPER = "/opt/bin/tentacle-desktop";
+
+const probe = (over: Record<string, unknown> = {}): ProbeReport => ({
+  kind: "probe",
+  probe: {
+    protocol: 1,
+    os: "darwin",
+    state: "ok",
+    grants: { screenRecording: true, accessibility: true },
+    ...over,
+  } as never,
+});
+
+function deps(
+  over: Partial<DesktopCmdDeps> = {},
+  report: ProbeReport = probe(),
+): { deps: DesktopCmdDeps; out: string[]; err: string[]; runHelper: string[][] } {
+  const out: string[] = [];
+  const err: string[] = [];
+  const runHelper: string[][] = [];
+  const combined: DesktopCmdDeps = {
+    configDir: "/home/u/.tentacle",
+    execPath: "/opt/bin/tentacle",
+    out: (text) => out.push(text),
+    err: (text) => err.push(text),
+    runHelper: async (path, args) => {
+      runHelper.push([path, ...args]);
+      return 0;
+    },
+    probe: async () => report,
+    exists: (path) => path === HELPER,
+    platform: "darwin",
+    ...over,
+  };
+  return { deps: combined, out, err, runHelper };
+}
+
+describe("dispatch and the platform", () => {
+  // Mutation: return 0 on a platform that has no helper → a script that checks
+  // the exit code believes the desktop works → red.
+  test("not a Mac → one line, exit 1, nothing spawned", async () => {
+    const { deps: d, err, runHelper } = deps({ platform: "linux" });
+    expect(await desktopCommand(["status"], d)).toBe(1);
+    expect(err.join("")).toContain("desktop control is a macOS feature");
+    expect(runHelper).toEqual([]);
+  });
+
+  test("no verb, an unknown verb and a stray word are usage errors", async () => {
+    expect(await desktopCommand([], deps().deps)).toBe(1);
+    expect(await desktopCommand(["enable"], deps().deps)).toBe(1);
+    const stray = deps();
+    expect(await desktopCommand(["status", "now"], stray.deps)).toBe(1);
+    expect(stray.err.join("")).toContain("unexpected argument");
+    expect(stray.err.join("")).toContain("tentacle desktop setup | status");
+  });
+
+  // Mutation: exit 0 with no helper → `status` claims a desktop that cannot
+  // answer → red.
+  test("no helper installed → the paths searched and the installer, exit 1", async () => {
+    const { deps: d, err } = deps({ exists: () => false });
+    expect(await desktopCommand(["status"], d)).toBe(1);
+    const text = err.join("");
+    expect(text).toContain("tentacle-desktop");
+    expect(text).toContain("/opt/bin/tentacle-desktop");
+    expect(text).toContain("/home/u/.tentacle/desktop/bin/tentacle-desktop");
+    expect(text).toContain("curl -fsSL tentacle.so/install | sh");
+  });
+});
+
+describe("status", () => {
+  // Mutation: `ok` without reading `grants` → a granted helper with no
+  // Accessibility is reported ready and `desktop_tree` fails at first use → red.
+  test("ok with both grants → both granted lines, ready, exit 0", async () => {
+    const { deps: d, out } = deps();
+    expect(await desktopCommand(["status"], d)).toBe(0);
+    const text = out.join("");
+    expect(text).toContain(`desktop helper: ${HELPER}`);
+    expect(text).toContain("Screen Recording: granted");
+    expect(text).toContain("Accessibility: granted");
+    expect(text).toContain("desktop control: ready");
+  });
+
+  // Mutation: treat one grant as enough (decision 3) → the group is offered and
+  // half its ops fail → red. The line must name `setup`.
+  test("no_permission with accessibility:false → that line names setup, exit 1", async () => {
+    const { deps: d, out } = deps(
+      {},
+      probe({
+        state: "no_permission",
+        detail: "Accessibility",
+        grants: { screenRecording: true, accessibility: false },
+      }),
+    );
+    expect(await desktopCommand(["status"], d)).toBe(1);
+    const text = out.join("");
+    expect(text).toContain("Screen Recording: granted");
+    expect(text).toContain("Accessibility: NOT granted");
+    expect(text).toContain("permission missing: Accessibility");
+    expect(text).toContain("tentacle desktop setup");
+    expect(text).not.toContain("desktop control: ready");
+  });
+
+  // Mutation: drop the stale-grant line → every CLI upgrade rebuilds the ad-hoc
+  // helper, whose cdhash (and so its grants) changes while System Settings still
+  // shows the toggle ON, so `setup` never re-prompts and the person is stuck at
+  // "NOT granted" with the pane already on → red (decision 2, doc:186, :283).
+  test("no_permission also says to toggle an already-ON pane off and on", async () => {
+    const stale = deps(
+      {},
+      probe({
+        state: "no_permission",
+        detail: "Screen Recording",
+        grants: { screenRecording: false, accessibility: true },
+      }),
+    );
+    expect(await desktopCommand(["status"], stale.deps)).toBe(1);
+    expect(stale.out.join("")).toContain("toggle it off and on");
+    // Not on every failing state: a locked screen, a protocol mismatch or a
+    // working desktop must not send the person into System Settings.
+    const locked = deps({}, probe({ state: "locked" }));
+    await desktopCommand(["status"], locked.deps);
+    expect(locked.out.join("")).not.toContain("toggle it off and on");
+    const ready = deps();
+    await desktopCommand(["status"], ready.deps);
+    expect(ready.out.join("")).not.toContain("toggle it off and on");
+  });
+
+  // Mutation: print only one protocol number → the person cannot tell which side
+  // is old → red.
+  test("a protocol mismatch names both numbers and says reinstall", async () => {
+    const { deps: d, out } = deps({}, probe({ protocol: 2 }));
+    expect(await desktopCommand(["status"], d)).toBe(1);
+    const text = out.join("");
+    expect(text).toContain("helper protocol 2, tentacle speaks 1");
+    expect(text).toContain("reinstall it with: curl -fsSL tentacle.so/install | sh");
+    expect(text).not.toContain("desktop control: ready");
+  });
+
+  test("locked and ssh sessions each get their own next step", async () => {
+    const locked = deps({}, probe({ state: "locked" }));
+    expect(await desktopCommand(["status"], locked.deps)).toBe(1);
+    expect(locked.out.join("")).toContain("unlock the screen");
+    const ssh = deps({}, probe({ state: "no_desktop" }));
+    expect(await desktopCommand(["status"], ssh.deps)).toBe(1);
+    expect(ssh.out.join("")).toContain("not over ssh");
+  });
+
+  // Mutation: crash on a silent helper, or claim ready → a wedged helper looks
+  // like a working desktop → red.
+  test("a silent helper and a helper error are NOT available, not a crash", async () => {
+    const silent = deps({}, { kind: "timeout" });
+    expect(await desktopCommand(["status"], silent.deps)).toBe(1);
+    expect(silent.out.join("")).toContain("the helper did not answer");
+    const broken = deps({}, { kind: "error", code: "internal", message: "boom" });
+    expect(await desktopCommand(["status"], broken.deps)).toBe(1);
+    expect(broken.out.join("")).toContain("helper error: boom");
+  });
+
+  // An older helper (D1) omits `grants`; its `state: ok` ALREADY means both
+  // grants (that is where decision 3's rule lives), so it is ready — but the
+  // grant lines must say they were not reported rather than invent them.
+  test("a helper that reports no grants says so, and its ok still stands", async () => {
+    const { deps: d, out } = deps(
+      {},
+      {
+        kind: "probe",
+        probe: { protocol: 1, os: "darwin", state: "ok" } as never,
+      },
+    );
+    expect(await desktopCommand(["status"], d)).toBe(0);
+    expect(out.join("")).toContain("the helper did not report them");
+    expect(out.join("")).toContain("desktop control: ready");
+  });
+});
+
+describe("flags and the call site", () => {
+  // Mutation: leave `desktop` out of `cliMode`'s list or of `ARGS` → the word
+  // falls through to the one-shot prompt path and `tentacle desktop status`
+  // sends "desktop status" to the MODEL → red.
+  test("`desktop status` is the `desktop` mode, one word only", async () => {
+    const { ARGS, cliMode, parseArgs } = await import("../src/flags.ts");
+    expect(cliMode(["desktop", "status"])).toBe("desktop");
+    expect(cliMode(["desktop", "setup"])).toBe("desktop");
+    // A second word is refused by the spec, not guessed at.
+    const two = parseArgs(["status", "now"], ARGS.desktop);
+    expect(two.ok).toBe(false);
+  });
+
+  // Mutation: drop `probe`/`runHelper` from the deps object at the call site →
+  // `status` cannot answer and `setup` cannot prompt. There is no seam that sees
+  // the object from `main`, so it is pinned as text (`voice-cmd.test.ts` does the
+  // same for `--yes`).
+  test("`main` hands the real child runner and prober to desktopCommand", async () => {
+    const main = await Bun.file(`${import.meta.dir}/../src/main.ts`).text();
+    const block = main.slice(main.indexOf('if (mode === "desktop") {'));
+    const call = block.slice(0, block.indexOf("});") + 3);
+    expect(call).toContain("runHelper: runHelperInherited,");
+    expect(call).toContain("probe: (path) => probeWithHelper(path),");
+  });
+});
+
+describe("setup", () => {
+  // Mutation: run `setup` without passing `--setup`, or never probe after it →
+  // the person toggles grants with no feedback → red.
+  test("runs the helper with --setup through runHelper, then reports status", async () => {
+    const { deps: d, out, runHelper } = deps();
+    expect(await desktopCommand(["setup"], d)).toBe(0);
+    expect(runHelper).toEqual([[HELPER, "--setup"]]);
+    expect(out.join("")).toContain("desktop control: ready");
+  });
+
+  // Mutation: return the helper's code as if it were the verdict → a helper that
+  // exited 1 while the grants are fine reports failure → red.
+  test("a helper that exits non-zero gets a note, and the probe still decides", async () => {
+    const {
+      deps: d,
+      out,
+      err,
+    } = deps({
+      runHelper: async () => 1,
+    });
+    expect(await desktopCommand(["setup"], d)).toBe(0);
+    expect(err.join("")).toContain("did not report both grants");
+    expect(out.join("")).toContain("desktop control: ready");
+  });
+});

@@ -273,6 +273,10 @@ export const ARGS = {
   // The verb is the only word (plus `--yes` for setup), so a stray one is refused
   // here rather than guessed at.
   voice: { bools: { yes: { short: "y" } }, positional: { min: 1, max: 2 } },
+  // `tentacle desktop setup|status` (docs/feat/desktop-control-d2.md B). One
+  // verb, nothing else: `setup` asks for the two macOS grants, `status` says
+  // whether the helper and its grants are in place.
+  desktop: { positional: { min: 1, max: 1 } },
   // `tentacle browser install|status|uninstall` (docs/feat/browser-inspect.md B2).
   browser: { positional: { min: 1, max: 1 } },
   // `tentacle logs [<uid>] [--tail N] [--only …] [--json] [--summary] [-f]`
@@ -860,6 +864,7 @@ export type CliMode =
   | "pair"
   | "devices"
   | "voice"
+  | "desktop"
   | "browser"
   | "logs"
   | "plain"
@@ -898,6 +903,8 @@ const USES_MODEL: Readonly<Record<CliMode, boolean>> = {
   logs: false,
   // `voice` runs the local helper only: no daemon, no model, no session.
   voice: false,
+  // `desktop` probes/asks the local helper only: no daemon, no model, no session.
+  desktop: false,
   // `browser` writes the native-messaging host manifest only: no model.
   browser: false,
   // Everything that builds an agent or proxies to a model.
@@ -945,6 +952,7 @@ export function cliMode(args: readonly string[]): CliMode {
     first === "pair" ||
     first === "devices" ||
     first === "voice" ||
+    first === "desktop" ||
     first === "browser" ||
     first === "logs"
   ) {
@@ -980,6 +988,7 @@ export const USAGE: Readonly<Record<Exclude<CliMode, "prompt" | "empty">, string
   devices:
     "tentacle devices | revoke <name|id-prefix> [--project <dir> | --all-projects] | reset [--yes]",
   voice: "tentacle voice setup [--yes] | status",
+  desktop: "tentacle desktop setup | status",
   browser: "tentacle browser install | status | uninstall",
   logs: "tentacle logs [<uid>|<run-name>] [--tail N] [--only ask,error,tool] [--json] [--summary] [--usage] [-f|--follow] [--connect ws(s)://host:port [--token T] [--ca-cert FILE|--insecure-skip-tls-verify]]",
   tui: "tentacle [-i] [--resume [uid]|--continue] [--model <id>] [--profile <name>]",

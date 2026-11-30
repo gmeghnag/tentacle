@@ -111,9 +111,49 @@ jobs:
           path: dist/tentacle-voice-darwin
           if-no-files-found: error
 
+  # The macOS desktop-control helper (native/desktop-mac, docs/feat/desktop-control-d2.md
+  # C): ONE universal binary (arm64 + x86_64) `tentacle-desktop-darwin`, ad-hoc
+  # signed (a Developer ID identity is the follow-up debt: `desktop:build --signed`).
+  # Pinned to macos-26 for the same Xcode as the voice helper: one runner image for
+  # both is one fewer SDK surprise.
+  desktop:
+    name: tentacle-desktop-darwin
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      # scripts/desktop-build.ts imports only bun builtins: no `bun install` needed.
+      - name: Build (universal, ad-hoc signed)
+        run: |
+          bun run desktop:build --universal
+          mv dist/tentacle-desktop dist/tentacle-desktop-darwin
+
+      - name: Check slices, signature and smoke
+        run: |
+          archs="$(lipo -archs dist/tentacle-desktop-darwin)"
+          echo "archs: ${archs}"
+          case " ${archs} " in *" arm64 "*) ;; *) echo "::error::no arm64 slice"; exit 1 ;; esac
+          case " ${archs} " in *" x86_64 "*) ;; *) echo "::error::no x86_64 slice"; exit 1 ;; esac
+          codesign --verify --verbose dist/tentacle-desktop-darwin
+          out="$(./dist/tentacle-desktop-darwin --version)"
+          echo "${out}"
+          # `<cli version> protocol 1`: the installer compares BOTH (decision 2).
+          case "${out}" in "tentacle-desktop "*) ;; *) echo "::error::unexpected --version: ${out}"; exit 1 ;; esac
+          case "${out}" in *" protocol 1") ;; *) echo "::error::unexpected protocol: ${out}"; exit 1 ;; esac
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tentacle-desktop-darwin
+          path: dist/tentacle-desktop-darwin
+          if-no-files-found: error
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, voice]
+    needs: [build, voice, desktop]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -139,7 +179,7 @@ jobs:
         run: |
           # Every asset install.sh / `tentacle update` fetch must be here.
           for f in tentacle-bun-linux-x64 tentacle-bun-linux-arm64 tentacle-bun-darwin-arm64 \
-            tentacle-bun-darwin-x64 tentacle-voice-darwin; do
+            tentacle-bun-darwin-x64 tentacle-voice-darwin tentacle-desktop-darwin; do
             [ -f "$f" ] || { echo "::error::missing release asset $f"; exit 1; }
           done
           chmod +x tentacle-*

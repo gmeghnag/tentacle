@@ -34,7 +34,7 @@ This is a digest; AGENTS.md is the source of truth and wins on any conflict. Rea
 
 ## §6 Repo facts agents trip on
 - Bun >= 1.4.3 monorepo, TS strict, Biome. TUI stays on React 18 / Ink 5.0.1.
-- `bun run test` is parallel (~1 min); baseline = all pass except 3 opt-in skips (live-k8s, live-docker, slow keepalive) which are not failures; a new fail or other skip is yours. A worker crash counts as a fail. Bare `bun test` = serial ~10 min, only for bisecting isolation.
+- `bun run test` is parallel (~1 min); baseline = all pass except 4 opt-in skips (live-k8s, live-docker, slow keepalive, the real-helper desktop contract via TENTACLE_DESKTOP_HELPER) which are not failures; a new fail or other skip is yours. A worker crash counts as a fail. Bare `bun test` = serial ~10 min, only for bisecting isolation.
 - `bun run lint` = `biome check .`; fix with `biome check --write <file>`; hand-fix `noDelete` (computed `delete obj[key]`) and `noAssignInExpressions` (block-body arrow).
 - Ink gotcha: an empty `<Text>` is 0x0 and collapses blank rows; render blank rows as `" "`.
 - Repros live in `<repo root>/.tentacle/tmp/<slug>/` (never /tmp); gitignored so paste script + output into the task doc's Repro. TUI repro: import React/Ink by relative path from `packages/tui/node_modules/...` and use `createElement` (no JSX); full import lines in AGENTS.md §6.

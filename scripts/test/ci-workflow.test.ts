@@ -211,3 +211,32 @@ describe("the file stays honest", () => {
 function parseYamlFile(path: string): { env?: Record<string, string> } {
   return yaml.parse(readFileSync(path, "utf8")) as { env?: Record<string, string> };
 }
+
+/** The one shape this file needs from build.yml (docs/feat/desktop-control-d2.md C). */
+interface BuildJobs {
+  readonly jobs?: Record<
+    string,
+    { readonly needs?: readonly string[]; readonly steps?: readonly { readonly run?: string }[] }
+  >;
+}
+
+describe("build.yml ships the desktop helper", () => {
+  const build = (): BuildJobs => yaml.parse(readFileSync(BUILD_WORKFLOW, "utf8")) as BuildJobs;
+
+  // Mutation: drop `desktop` from `release.needs` → the release publishes with no
+  // helper asset, and every `install.sh` run after it installs nothing → red.
+  test("the release needs the desktop job", () => {
+    expect(build().jobs?.release?.needs).toContain("desktop");
+    expect(build().jobs?.desktop).toBeDefined();
+  });
+
+  // Mutation: drop the asset from the checksum loop → SHA256SUMS has no line for
+  // it, so the installer's checksum check can never pass → red.
+  test("the checksum loop demands tentacle-desktop-darwin, and the job uploads it", () => {
+    const runs = (build().jobs?.release?.steps ?? []).map((step) => step.run ?? "").join("\n");
+    expect(runs).toContain("tentacle-desktop-darwin");
+    const desktop = (build().jobs?.desktop?.steps ?? []).map((step) => step.run ?? "").join("\n");
+    expect(desktop).toContain("bun run desktop:build --universal");
+    expect(desktop).toContain("mv dist/tentacle-desktop dist/tentacle-desktop-darwin");
+  });
+});

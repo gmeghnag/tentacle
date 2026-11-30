@@ -28,6 +28,8 @@
     "browser-extension:pack": "bun scripts/browser-extension-pack.ts",
     "voice:build": "bun run scripts/voice-build.ts",
     "voice:test": "swift test --package-path native/voice-mac",
+    "desktop:build": "bun run scripts/desktop-build.ts",
+    "desktop:test": "swift test --package-path native/desktop-mac",
     "release": "bun run scripts/release.ts",
     "test:swift": "cd apps/mobile/native-tests/PushCoreTests && swift test"
   },

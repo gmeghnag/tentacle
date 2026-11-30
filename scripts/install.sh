@@ -5,8 +5,9 @@
 #
 # Downloads the tentacle binary for this machine from the GitHub release,
 # checks it against the release's SHA256SUMS and installs it without sudo.
-# On macOS it also installs the voice-dictation helper (tentacle-voice) next to
-# it, when the release has one; a missing or bad helper never fails the install.
+# On macOS it also installs the voice-dictation helper (tentacle-voice) and the
+# desktop-control helper (tentacle-desktop) next to it, when the release has
+# them; a missing or bad helper never fails the install.
 # Then it runs `tentacle update` for the same version, which fetches the Linux
 # binaries that `tentacle run` / `tentacle attach` inject into pods.
 #
@@ -114,6 +115,65 @@ install_voice() {
   say "  ✓ $install_dir/tentacle-voice ($voice_installed)"
 }
 
+# The macOS desktop-control helper (docs/feat/desktop-control-d2.md C): ONE
+# universal binary, installed next to tentacle. Optional like the voice helper:
+# every failure here prints one line and returns, the CLI install never fails on it.
+#
+# **An installed helper is KEPT when it already reports this CLI's version and
+# protocol** (decision 2). An ad-hoc signature is keyed to the binary's own hash,
+# so a rebuilt helper LOSES the person's two TCC grants; S0 measured two builds of
+# the same source as NOT byte-identical (ld's random LC_UUID), so the version — not
+# a checksum — is the comparison. Across a CLI release the helper is replaced and
+# `tentacle desktop status` asks for the two toggles again.
+install_desktop() {
+  asset=tentacle-desktop-darwin
+  want=$(listed_sum "$asset")
+  if [ -z "$want" ]; then
+    say "  - desktop helper not in this release (desktop control needs a newer one)"
+    return 0
+  fi
+  target_helper="$install_dir/tentacle-desktop"
+  if [ -x "$target_helper" ]; then
+    current=$("$target_helper" --version 2>/dev/null) || current=""
+    case "$current" in
+      "tentacle-desktop $installed_version protocol 1")
+        say "  = $target_helper kept ($current): its macOS grants stay"
+        return 0
+        ;;
+    esac
+  fi
+  if ! download "$base/$asset" "$desktop_staged" 2>/dev/null; then
+    say "  ! desktop helper skipped: download failed ($base/$asset)" >&2
+    rm -f "$desktop_staged"
+    return 0
+  fi
+  got=$(sha256_of "$desktop_staged")
+  if [ "$got" != "$want" ]; then
+    say "  ! desktop helper skipped: checksum mismatch for $asset (expected $want, got $got)" >&2
+    rm -f "$desktop_staged"
+    return 0
+  fi
+  chmod 755 "$desktop_staged"
+  # The helper targets macOS 14; an older macOS refuses to load it, so `--version`
+  # failing is the "does it run here" check — and a helper of ANOTHER tentacle
+  # version would be refused by the CLI as a version mismatch, so it is skipped too.
+  desktop_installed=$("$desktop_staged" --version 2>/dev/null) || desktop_installed=""
+  case "$desktop_installed" in
+    "tentacle-desktop $installed_version protocol "*)
+      mv -f "$desktop_staged" "$target_helper"
+      say "  ✓ $target_helper ($desktop_installed)"
+      ;;
+    "tentacle-desktop "*)
+      say "  - desktop helper skipped: it reports '$desktop_installed', this tentacle is $installed_version"
+      rm -f "$desktop_staged"
+      ;;
+    *)
+      say "  - desktop helper skipped: it does not run on this Mac (desktop control needs macOS 14)"
+      rm -f "$desktop_staged"
+      ;;
+  esac
+}
+
 detect_target() {
   os=$(uname -s)
   arch=$(uname -m)
@@ -176,7 +236,8 @@ main() {
   # truncated tentacle, and a running tentacle keeps its old inode.
   staged="$install_dir/.tentacle.install.$$"
   voice_staged="$install_dir/.tentacle-voice.install.$$"
-  trap 'rm -rf "$tmp" "$staged" "$voice_staged"' EXIT
+  desktop_staged="$install_dir/.tentacle-desktop.install.$$"
+  trap 'rm -rf "$tmp" "$staged" "$voice_staged" "$desktop_staged"' EXIT
   trap 'exit 130' INT TERM
 
   say "Installing tentacle ($version, $target)"
@@ -204,6 +265,8 @@ main() {
   # (which ends the script) never costs the helper.
   if [ "$os" = darwin ]; then
     install_voice
+    # The desktop helper is optional too, and equally never fatal.
+    install_desktop
   fi
 
   # 3) The Linux binaries tentacle injects into pods (run / attach): the same

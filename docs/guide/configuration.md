@@ -150,6 +150,27 @@ error naming the right form).
 Key precedence: `TENTACLE_MODEL_API_KEY` › file `apiKey` › file `apiKeyCommand`.
 `TENTACLE_CONFIG_DIR` (or `XDG_CONFIG_HOME`) moves the config directory.
 
+## Desktop control (macOS)
+
+`desktop.neverCapture` is the only desktop key, and it is this host's: the apps
+the read-only `desktop_*` tools never list or capture, ADDED to the
+password-manager defaults above (nothing can remove an entry).
+
+The tools need the helper `tentacle-desktop` — installed next to `tentacle` by
+`curl -fsSL tentacle.so/install | sh`, never by `tentacle update` — and two macOS
+grants: **Screen Recording** and **Accessibility**. `tentacle desktop setup` asks
+macOS for them and opens both Privacy panes; `tentacle desktop status` says which
+one is missing, which protocol the helper speaks, and where it looked.
+
+A grant belongs to `tentacle-desktop` itself, not to the app you start `tentacle`
+from: the helper re-spawns into its own permission identity, so ticking Terminal
+(or any other app) grants it nothing. Grant the helper, then restart the daemon
+(`tentacle daemon`) or start a new session — the offer is decided once per host.
+An updated CLI reinstalls a helper of a different version, which loses the grants
+(a rebuild is re-signed ad hoc, a different binary); `tentacle desktop status`
+then says to run `setup` again. A same-version reinstall keeps the file, and the
+grants, untouched.
+
 ## Editing config from the CLI
 
 `tentacle config` edits `config.jsonc` for you, keeping its comments, layout and
