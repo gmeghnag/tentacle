@@ -387,4 +387,71 @@ The full gate is left to the orchestrator's script.
 
 ## Review
 
-*— pending (mandatory fresh-context, load-bearing)*
+*— claude-opus-5-5, 2026-11-30* (fresh context; same model as the plan
+author and the Execution resumer — shared blind spots possible)
+
+**Verdict: REQUEST-CHANGES.** The macOS side is clean; the win32 side, which
+is the whole point of the task, is unverified, and one pid-keying hazard is
+new on win32.
+
+**Findings**
+
+1. **HIGH — the load-bearing assumption is unproven, and there is no native
+   red/green** (Execution, "Load-bearing check: NOT RE-RUN — open"). The plan
+   makes the native probe the executor's *first* step and says native
+   red/green is part of Execution. Today nothing has run on Windows: the FFI
+   struct offsets (`win-job.ts:37-44`), whether assign succeeds,
+   kill-on-close on a hard kill, D4 (a `detached` sibling survives), and the
+   process-tree tests' CIM probe (`process-tree.test.ts` `WIN32_PROBE`). On
+   macOS the `killed` → 124/null mapping (`host-execution.ts:403`, `:435`)
+   cannot go red either, because POSIX already reports `exitCode` null. The
+   reviewer could not reach the PC (ssh needs an approval this session lacks).
+   **To close:** run `probe1.ts`, the three files on `main` (red) and on the
+   branch (green), and mutations (c) "own pid" and (b) "skip assign"
+   natively, then paste the output.
+2. **MEDIUM — win32 kill units are keyed by a recyclable pid**
+   (`process-group.ts:181` `winJobs.set(pgid, …)`, plus
+   `killGroup`/`isLingering`). On POSIX a lingering pgid cannot be reused,
+   which `host-execution.ts:488-491` relies on. On Windows a pid can be reused
+   as soon as the leader's handles close, even while job A still holds
+   orphans. Failure scenario: (1) a background `srv &` leaves job A
+   lingering under pid P; (2) a new command gets pid P; (3) `trackGroup(P)`
+   overwrites A's entry, leaking A's job with no close; (4) the user stops
+   background job A, so `terminate` → `isLingering(P)` → `killGroup(P)`, which
+   terminates **job B**, the wrong command, and leaves A's tree running
+   until tentacle exits. Fix: give each proc its own handle for its job
+   (e.g. `trackGroup` returns a token, or HostExecution holds the `WinJob`),
+   or at least never overwrite a live entry.
+
+**Gate (macOS):** touched files (exec shell/host-execution/process-tree,
+tools builtins/search, config/test, agent harness, posix-only) → **972 pass, 0
+fail, 0 skip**. `bun run lint`: clean. `bun run typecheck`: clean. The full
+`bun run test` was not re-run by this reviewer.
+
+**Mutations (macOS), each reverted (`git diff --quiet` afterwards):**
+- PATH key matched case-sensitively → 1 fail (`shellEnv … EXISTING Path key`).
+- `bin\bash.exe` instead of `usr\bin\bash.exe` → 4 fails.
+- `DRIVE_PATH` filter dropped → 1 fail (relative root ignored).
+- `BASH_ENV` never dropped → 3 fails (`shell.test` + `host-execution.test`).
+
+**Premises checked:** the `ActiveProcesses` offset 40 / size 48 and the
+`LimitFlags` offset 16 / size 144 (x64) match the Win32 struct layouts
+(checked by reading, not run). No `"/bin/sh"` literal is left in `src`. Hooks
+run through `env.exec`, the POSIX role (`agent/src/hooks.ts:765`). `exec`
+still depends only on `core`, so the new `config`/`agent` → `exec/shell`
+edges make no cycle, and `shell.ts` stays FFI-free.
+
+**Attacks tried:**
+- Secrets in argv/env: taskkill gets only the pid and `{SystemRoot}`. Holds.
+- POSIX behaviour change at the 3 direct sites: `shellEnv(sh, process.env)`
+  is an identity copy. Holds.
+- Planted shell via env/PATH: the roots are fixed and must be drive paths.
+  Holds, though `pwshPath` does not apply the same drive check (nit).
+- A failed job query (`-1`) counts as empty, so closing the handle kills a
+  lingering tree. On POSIX the same uncertainty (`EPERM`) counts as alive
+  (nit: asymmetric).
+- Pid reuse → finding 2.
+
+**Executor behaviour:** honest. Execution openly says the native check is not
+done, and it removed an unverified "measured natively" claim instead of
+keeping it.
