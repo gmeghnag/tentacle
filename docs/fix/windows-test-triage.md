@@ -33,9 +33,12 @@ Sources used:
 So the table is **V** (saved error + current source agree) or **H**
 (hypothesis from source or the old log; step 0 must confirm before editing).
 
-### Classification (117 = 42 a + 57 b + 4 env + 10 open + 4 fixed by W4)
+### Classification (117 = 38 a + 61 b + 4 env + 10 open + 4 fixed by W4)
 
-**(a) The test assumes POSIX or this machine — fix here: 42**
+*Corrected in fix round 1 (claude-sonnet-5-5, 2026-12-01) from the old log
+(d251b1c8); step 0 still has to confirm it.*
+
+**(a) The test assumes POSIX or this machine — fix here: 38**
 
 | File | n | Cause (evidence) | Action | |
 |---|--:|---|---|---|
@@ -46,22 +49,20 @@ So the table is **V** (saved error + current source agree) or **H**
 | `cli/relay` | 1 | same unquoted `touch ${marker}` (`:2131`, `:2149`) | same | H |
 | `cli/worker-exit-net` | 3 | `.pathname` as a script path (`:49`, `:68`); `pgrep`/`pkill` (`:16`, `:38`) | `fileURLToPath` both; `posixOnly("bin")` on the looped pair; test 1 stays | H |
 | `cli/engine-select` | 3 | fake `readFile` keyed `"/home/u/.kube/config"` (`:107`, `:136`, `:142`); source uses host `join` (`src/engine-select.ts:544`) | build the key with `join` | V |
-| `cli/workspace-io` | 2 | the two `chmod 000` tests (`:197`, `:232`); NTFS denies nothing; `getuid` is absent so `asUser` is true (`:195`) | `posixOnly("mode")` (O4) | V |
-| `tools/heic-convert` | 2 | macOS `sips`/`sandbox-exec`; asserts raw `/` paths (`:129-134`) | `posixOnly("os")` on `:114`, `:201` | V / H (`:201`) |
+| `tools/heic-convert` | 1 | macOS `sips`/`sandbox-exec`; `:114` asserts raw `/` paths (`:129-134`) | `posixOnly("os")` on `:114` only (`:201` is (b)) | V |
 | `cli/pod-binary-build` | 2 | host-target compile writes `tentacle.exe`; test opens `tentacle` (`:339`, `:352`) | outfile `join(dir, "tentacle.exe")` on every OS | V |
 | `cli/connect-keys` | 1 | spawns `/bin/cat`, `/usr/bin/false` (`:164-168`) | `process.execPath -e` children | V |
-| `cli/update` | 1 | sudo chown case (`:307`) | `posixOnly("os")` | V |
 | `agent/explore-search` | 1 | the test's own env spawns `/bin/sh` (`:60`) | `shellArgv(requirePosixShell(), command)` (`exec/src/shell.ts:192`, `:220`) | H |
 | `agent/resume` | 1 | history differs only in `durationMs` 1 vs 0 | normalise `durationMs` before comparing | V |
 | `daemon/session-reaper` | 1 | `pgrep`/`pkill` (`:248`, `:268`) | `posixOnly("bin")` | V |
 | `daemon/integration` | 1 | `pgrep`/`pkill` (`:652`, `:712`) | `posixOnly("bin")` | V |
 | `tui/app-panels-structure` | 1 | host locale (`tui/src/chart-lines.ts:1060-1062`); it-IT prints `min 11,8k…` against `min €11.8k` (`:286-287`) | locale-tolerant regex for both lines (separator and € position) | V |
 
-**(b) Real product gap on Windows — stays RED, proposed as follow-ups: 57**
+**(b) Real product gap on Windows — stays RED, proposed as follow-ups: 61**
 
 | Proposal (owner approves any TODO item) | n | Files | Product site |
 |---|--:|---|---|
-| W8 workspace-mount gate is POSIX-only (a security gate; load-bearing) | 32 | `cli/main` 24, `cli/workspace-io` 7 (`:47`, `:105`, `:144`, `:173`, `:183`, `:221`, `:284`), `cli/hop-prompt-facts` 1 | `cli/src/workspace-mount.ts:598-600`, `:672`; `cli/src/engine-select.ts:420` |
+| W8 workspace-mount gate is POSIX-only (a security gate; load-bearing) | 34 | `cli/main` 24, `cli/workspace-io` 9 (`:47`, `:105`, `:144`, `:173`, `:183`, `:197`, `:221`, `:232`, `:284`; `:197` prints the "links outside" refusal, `:232`'s link to it is **inferred**), `cli/hop-prompt-facts` 1 | `cli/src/workspace-mount.ts:297-298`, `:598-600`, `:672`; `cli/src/engine-select.ts:420` |
 | W7 no `ps` for process identity; rename over a contended file | 9 | `cli/run-state` 3, `cli/engine-keep` 1 (waits on `laptopProc`, `:92`; `sleep` already replaced), `cli/discovery` 1, `config/skills-builtin` 1, `daemon/serve-log-store` 1 (**inferred**), `scripts/windows-probe` 2 (`rename-over-open` FAIL) | `cli/src/run-state.ts:391`, `daemon/src/device-store.ts:545` |
 | W6 private tmp root rejected on a POSIX mode check (spills lost) | 3 | `agent/tool-output` 1, `tool-output-round2` 1, `cli/tool-output-wiring` 1 | `agent/src/tool-output.ts:107` |
 | WS close 1006 on Bun/win32: bad token / TLS read as transient | 3 | `client/tls-trust` 2, `client/ws-factory` 1 | `client/src/ws-channel.ts:242`, `:254` |
@@ -71,6 +72,8 @@ So the table is **V** (saved error + current source agree) or **H**
 | W11 no win32 release asset | 1 | `cli/update` (`:149`) | `cli/src/update-plan.ts` |
 | W10 pasted Windows path loses `\` | 1 | `tui/attach-connect.e2e` | `tui/src/attach-candidates.ts` |
 | W3 leftover: case variant of a writable dir refused (fails closed) | 1 | `exec/confinement` (`:172-185`) | `exec` confinement |
+| sudo chown walk mis-splits a `\\?\` path (not reachable by users: `defaultSudoOwner`, `update.ts:81-90`, needs `getuid`) | 1 | `cli/update` (`:307`) | `cli/src/update.ts:311` |
+| `O_NOFOLLOW` is absent on win32: a symlinked sips output is believed (HEIC itself is darwin-only, `:237`). Same flag at `exec/src/host-execution.ts:272-276`, `cli/src/engine-select.ts:498`: win32 reach **unverified**, needs its own check | 1 | `tools/heic-convert` (`:201`) | `tools/src/heic-convert.ts:180` |
 
 **(env) Not Windows: 4** — `scripts/mockup-kit` ×3 and
 `client/chart-args-roundtrip` import `apps/mobile`, whose dependencies the PC's
@@ -107,8 +110,10 @@ record it, do not edit the test.
   (`scripts/test/posix-only.test.ts:162-238`, `:263-272`).
 - No marker hides a failure caused by **source** code
   (`posix-only.ts:9-12`).
-- win32 kill-unit behaviour has its own tests: `packages/exec/test/win-job.test.ts`,
-  `process-tree.test.ts` (`windows-shell.md:412-426`).
+- win32 kill units (`WinJobRegistry`, process trees) have their own tests:
+  `packages/exec/test/win-job.test.ts`, `process-tree.test.ts`
+  (`windows-shell.md:412-426`). They do **not** cover the `process-group`
+  registry (O3).
 
 ### Design
 
@@ -119,12 +124,25 @@ record it, do not edit the test.
 - **O2** `desktop-cmd`: **no win32 gate**, against the TODO's hint: the logic is
   pure and injected, so a skip would hide 11 runnable tests. If step 0 shows
   another cause, gate only those tests with `posixOnly("os")` and record why.
-- **O3** `process-group`: the two `/bin/sh` tests → `posixOnly("bin")`; each
-  other failing test that pins pgid == ref → `posixOnly("os")`. A failing test
-  whose log shows something else (in particular Worker forwarding, `:151`) is not
-  skipped: make it portable, or move it to (b).
-- **O4** `workspace-io` `:197`, `:232`: replace `test.if(asUser)` with
-  `posixOnly("mode")` and start the body with `if (!asUser) { return; }`.
+- **O3** `process-group` (revised, fix round 1). On win32 `trackGroup` returns an
+  opaque ref (`WinJobRegistry.track`), so:
+  - **portable** (use the returned ref, no marker): `:42-48` and `:116-121`
+    (today vacuous on win32: `releaseGroup` refuses a non-ref). No `!`; each
+    `untrackGroup(ref)` in a `finally`. `afterEach` untracks pids, which win32
+    refuses: a leaked ref is the **H** cause of a 7th fail at `:95` (ref 1 is in
+    its `bad` list) and would be `taskkill`ed at exit. `freePgid` must also
+    require `process.kill(pid, 0)` → `ESRCH`, or a job could be armed on a live
+    unrelated process.
+  - `:59`, `:126` (`/bin/sh`) → `posixOnly("bin")`.
+  - `:50-57` → `posixOnly("os")`: pid == ref is its only property beyond `:42`.
+  - `:86-92` → `posixOnly("os")`: `applyGroupMessage` discards the ref
+    (`process-group.ts:305-309`) and win32 never posts the message (D8).
+  - `:151` Worker forwarding → `posixOnly("os")`: win32 does not forward by
+    design (D8, `trackGroup` returns before `forwarder`). Not a product gap.
+    Untested: the win32 Worker path through the registry (neither
+    `win-job.test.ts` nor `process-tree.test.ts` names it).
+- **O4** withdrawn (fix round 1): `workspace-io` `:197`, `:232` fail on the W8
+  mount gate, a source cause. No marker; they stay red under O5.
 - **O5** (b) tests stay red: no skip, no workaround (no injected POSIX cwd in
   `main.test`).
 - **O6** The 4 env fails: full `bun install --frozen-lockfile` on the PC if disk
@@ -149,8 +167,8 @@ record it, do not edit the test.
 ### Files
 
 - `packages/cli/test/`: `desktop-cmd`, `desktop-link`, `serve-hooks-trust`,
-  `relay`, `worker-exit-net`, `engine-select`, `workspace-io`,
-  `pod-binary-build`, `connect-keys`, `update` (`.test.ts`)
+  `relay`, `worker-exit-net`, `engine-select`, `pod-binary-build`,
+  `connect-keys` (`.test.ts`)
 - `packages/exec/test/process-group.test.ts`
 - `packages/tools/test/heic-convert.test.ts`
 - `packages/agent/test/`: `explore-search.test.ts`, `resume.test.ts`
@@ -158,8 +176,7 @@ record it, do not edit the test.
 - `packages/tui/test/app-panels-structure.test.tsx`
 - `scripts/test/posix-only.test.ts` — expected pin deltas (call sites, not test
   cases): `bin` + process-group 2, worker-exit-net 1 (loop), session-reaper 1,
-  integration 1; `os` + heic 2, update +1, process-group = what O3 yields;
-  `mode` workspace-io 1 → 3.
+  integration 1; `os` + heic 1, process-group 3; `mode` unchanged.
 - open-row files only as O7 allows. Nothing under any `src/`.
 
 ### Failure modes
@@ -178,13 +195,19 @@ record it, do not edit the test.
 
 - **Red:** step 0's per-file native fails; the pin test red in step 1.
 - **Green:** native: every (a) file at 0 fail except its listed (b) rows
-  (`workspace-io` 7, `update` 1). Expected total ≈ 112 − 42 = **≈ 70**, ≈ 66 with
-  a full install, minus open rows fixed. macOS `bun run check` green, lint 0/0.
+  (`heic-convert` 1). `workspace-io` and `update` are not edited. Expected total
+  ≈ 112 − 38 = **≈ 74**, ≈ 70 with a full install, minus open rows fixed. macOS
+  `bun run check` green, lint 0/0.
 - **Non-vacuity** (macOS, then revert): `resume` — change a history field other
   than `durationMs` → red; `app-panels` — expect `12[.,]8k` → red;
   `serve-hooks-trust` — don't trust the folder in T13d → red; `explore-search` —
-  wrong needle → red. Natively: T13c must still pass with the marker now
-  writable.
+  wrong needle → red.
+- **Non-vacuity, native** (after the quoting fix, then revert). A passing
+  negative marker assertion proves nothing; each must go red **on its
+  `existsSync(marker)` line**: T13c — answer `{ trusted: true }`; `relay`
+  "nothing publishes" — add `subagents: { selectableModels: ["claude"] }` **and
+  move the marker assertion above the two `err` ones** (otherwise
+  `not.toContain("models.claude")` fails first and the marker is never read).
 
 ## Execution
 
@@ -215,6 +238,47 @@ record it, do not edit the test.
    copy `SUMMARY.txt` + every failing file's `.err` to
    `.tentacle/tmp/windows-test-triage/before/`. The final native run (step 4)
    needs the same access.
+
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-01*
+
+**Plan corrected; no test, pin or source change.** Step 0 is still open.
+
+| Review finding | | |
+|---|---|---|
+| 1 nothing delivered | **PARTIAL** (open) | `ssh` from this session: `This command requires approval`. No edits from hypotheses (*Order* 0) |
+| 2 `workspace-io` | FIXED in plan | old `.err`: `:197` receives "links outside the mounted folder", `:232` `hideWarnings` undefined. Both (b), W8 = 34; O4 withdrawn |
+| 3 `update` sudo | FIXED in plan | old `.err`: chowned paths start `\\?\`. (b) |
+| 4 `heic` `:201` | FIXED in plan | old `.err`: image bytes where a refusal was expected. (b), follow-up proposed |
+| 5 O3 registry | FIXED in plan | portable by ref for `:42`, `:116`. **Differs from the review:** `:86-92` cannot use a return value (`applyGroupMessage` discards it) → `os` |
+| 6 Worker forwarding | FIXED in plan | `posixOnly("os")`, gap stated |
+| 7 T13c vacuity | FIXED in plan | native mutations named; proven on macOS below |
+
+New totals: a = 38, b = 61. All win32 behaviour in O3 is read from source
+(**H**): the saved `process-group` log predates W3 (2 fails, not 7).
+
+**Mutations** (macOS, temporary test edits, reverted by hand):
+
+```
+T13c, trusted: true
+  Expected: false  Received: true   serve-hooks-trust.test.ts:317   (fail)
+T13c, trusted: true + unwritable marker (`touch ${marker}/no/dir`)
+  1 pass 0 fail        <- the vacuous outcome
+relay "nothing publishes", entry published
+  Expected to not contain: "models.claude"  relay.test.ts:2154      (fail)
+relay, published + marker assertion moved first
+  Expected: false  Received: true   relay.test.ts:2153              (fail)
+```
+
+**Gate** (after revert): `posix-only` + `serve-hooks-trust` + `relay`: 117 pass,
+0 fail. Full gate: the orchestrator's. No lintable file changed.
+
+**Step 0 is running elsewhere.** At 00:46–00:49 a process this session did not
+start (`ssh … step0.ps1`) was running main c1fd25d5 on the PC; it writes to
+`.tentacle/tmp/windows-test-triage/before/`, which held only `RUN.txt`. Do not
+start a second run. **Next:** when `SUMMARY.txt` and the `.err` files are there,
+run steps 1–4; the branch's native run (step 4) needs `ssh` access too.
 
 ## Review
 
