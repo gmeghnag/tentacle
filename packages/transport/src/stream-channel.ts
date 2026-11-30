@@ -11,8 +11,13 @@
  * `\n`, a partial trailing line held until the rest arrives, and a line over
  * `maxLineBytes` (or starting with the reserved NUL tag) closes the channel.
  */
-import { ByteFramer, describeViolation } from "./byte-framer.ts";
-import type { DuplexChannel } from "./channel.ts";
+import { ByteFramer, describeViolation, encodeByteFrame } from "./byte-framer.ts";
+import {
+  type DuplexChannel,
+  MAX_BYTES_FRAME,
+  checkBytesFrame,
+  unownedBytesReason,
+} from "./channel.ts";
 
 /** The slice of a Node `Readable` this channel needs. */
 export interface NodeReadableLike {
@@ -21,14 +26,16 @@ export interface NodeReadableLike {
   on(event: "close", listener: () => void): unknown;
 }
 
-/** The slice of a Node `Writable` this channel needs. */
+/** The slice of a Node `Writable` this channel needs (a stream takes both kinds). */
 export interface NodeWritableLike {
-  write(chunk: string): unknown;
+  write(chunk: string | Uint8Array): unknown;
 }
 
 export interface StreamChannelOptions {
   /** The cap on one inbound line, in bytes. Default `MAX_STREAM_LINE_BYTES`. */
   readonly maxLineBytes?: number;
+  /** The cap on one inbound byte frame, in bytes. Default `MAX_BYTES_FRAME`. */
+  readonly maxFrameBytes?: number;
   /** Why the channel closed itself (a framing violation), before it closes. */
   readonly onError?: (error: Error) => void;
 }
@@ -40,6 +47,7 @@ export function streamChannel(
   options: StreamChannelOptions = {},
 ): DuplexChannel {
   let onMessage: ((data: string) => void) | undefined;
+  let onBytes: ((data: Uint8Array) => void) | undefined;
   let onClose: (() => void) | undefined;
   let closed = false;
   const encoder = new TextEncoder();
@@ -59,12 +67,26 @@ export function streamChannel(
           onMessage?.(line);
         }
       },
+      onBytes: (bytes) => {
+        if (closed) {
+          return;
+        }
+        const handler = onBytes;
+        if (!handler) {
+          // D4: a byte frame nobody owns closes the stream, never a silent drop.
+          options.onError?.(new Error(unownedBytesReason("stream")));
+          fireClose();
+          return;
+        }
+        handler(bytes);
+      },
       onViolation: (violation) => {
         options.onError?.(new Error(describeViolation(violation, "stream")));
         fireClose();
       },
     },
     options.maxLineBytes,
+    options.maxFrameBytes,
   );
 
   input.on("data", (chunk) => {
@@ -81,6 +103,13 @@ export function streamChannel(
         output.write(`${data}\n`);
       }
     },
+    sendBytes(data: Uint8Array): void {
+      checkBytesFrame(data);
+      if (!closed) {
+        // The length is the delimiter: no trailing newline (D10).
+        output.write(encodeByteFrame(data));
+      }
+    },
     close(): void {
       // We do not end the underlying streams (for stdio, stdout stays open for
       // the process); we only signal our own close exactly once.
@@ -88,6 +117,9 @@ export function streamChannel(
     },
     setOnMessage(handler: (data: string) => void): void {
       onMessage = handler;
+    },
+    setOnBytes(handler: (data: Uint8Array) => void): void {
+      onBytes = handler;
     },
     setOnClose(handler: () => void): void {
       onClose = handler;

@@ -2777,6 +2777,8 @@ describe("durable images on the laptop (docs/feat/attachments-durable.md T7/T8)"
         clientCh.send(data);
       },
       close: () => clientCh.close(),
+      sendBytes: (d: Uint8Array) => clientCh.sendBytes(d),
+      setOnBytes: (h: (data: Uint8Array) => void) => clientCh.setOnBytes(h),
       setOnMessage: (handler: (d: string) => void) => clientCh.setOnMessage(handler),
       setOnClose: (handler: () => void) => clientCh.setOnClose(handler),
     };

@@ -7,6 +7,7 @@
  * + up to `MAX_CHUNK` bytes of the UTF-8 encoded RPC frame: bytes are split,
  * never characters, and the type byte is inside the AEAD.
  */
+import { MAX_BYTES_FRAME } from "@tentacle/protocol";
 import type { CarrierFrame } from "./channel.ts";
 import { MAX_NOISE_MESSAGE, NoiseError, TAGLEN } from "./noise.ts";
 
@@ -19,6 +20,9 @@ export const TYPE_CONTINUATION = 0x00;
 export const TYPE_FINAL = 0x01;
 /** The handshake's third flight; never valid once the channel is up. */
 export const TYPE_CONFIRM = 0x02;
+/** A byte frame's plaintext types (BF3): the same split as text, one kind each. */
+export const TYPE_BYTES_CONTINUATION = 0x03;
+export const TYPE_BYTES_FINAL = 0x04;
 
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const LOOKUP = new Int16Array(128).fill(-1);
@@ -151,44 +155,73 @@ export function readVersioned(frame: CarrierFrame, local: number): Uint8Array {
   return bytes.subarray(1);
 }
 
-/** One RPC frame → the plaintexts of its transport messages (type byte + content). */
-export function chunk(data: string): Uint8Array[] {
-  const bytes = encoder.encode(data);
+/** One frame of either kind, once its last plaintext arrived. */
+export type ReassembledFrame =
+  | { readonly kind: "text"; readonly data: string }
+  | { readonly kind: "bytes"; readonly data: Uint8Array };
+
+/** `bytes` split into one typed plaintext per transport message (a tail is `final`). */
+function split(bytes: Uint8Array, continuation: number, final: number): Uint8Array[] {
   const out: Uint8Array[] = [];
   let at = 0;
   do {
     const part = bytes.subarray(at, at + MAX_CHUNK);
     at += part.length;
     const plaintext = new Uint8Array(part.length + 1);
-    plaintext[0] = at >= bytes.length ? TYPE_FINAL : TYPE_CONTINUATION;
+    plaintext[0] = at >= bytes.length ? final : continuation;
     plaintext.set(part, 1);
     out.push(plaintext);
   } while (at < bytes.length);
   return out;
 }
 
+/** One RPC frame → the plaintexts of its transport messages (type byte + content). */
+export function chunk(data: string): Uint8Array[] {
+  return split(encoder.encode(data), TYPE_CONTINUATION, TYPE_FINAL);
+}
+
+/** One byte frame → the plaintexts of its transport messages (bytes split, never characters). */
+export function chunkBytes(data: Uint8Array): Uint8Array[] {
+  return split(data, TYPE_BYTES_CONTINUATION, TYPE_BYTES_FINAL);
+}
+
 /**
- * Transport plaintexts → whole RPC frames. Bytes are concatenated before the
- * UTF-8 decode (a character split across chunks survives); the total is capped.
+ * Transport plaintexts → whole frames, of either kind. Bytes are concatenated
+ * before the UTF-8 decode (a character split across chunks survives); text is
+ * capped at `maxMessageBytes`, a byte frame at `MAX_BYTES_FRAME`. Switching
+ * kind mid-frame is a violation: a frame is one kind from end to end.
  */
 export class Reassembler {
   private parts: Uint8Array[] = [];
   private size = 0;
-  constructor(private readonly maxMessageBytes: number) {}
+  private kind: "text" | "bytes" | null = null;
+  constructor(
+    private readonly maxMessageBytes: number,
+    private readonly maxBytesFrame: number = MAX_BYTES_FRAME,
+  ) {}
 
   /** The whole frame on a `final`, else null. Throws `bad-frame` on a violation. */
-  push(plaintext: Uint8Array): string | null {
+  push(plaintext: Uint8Array): ReassembledFrame | null {
     const type = plaintext[0];
-    if (type !== TYPE_CONTINUATION && type !== TYPE_FINAL) {
+    const text = type === TYPE_CONTINUATION || type === TYPE_FINAL;
+    const bytes = type === TYPE_BYTES_CONTINUATION || type === TYPE_BYTES_FINAL;
+    if (!text && !bytes) {
       throw new NoiseError("bad-frame", `unexpected message type ${String(type)}`);
     }
-    const content = plaintext.subarray(1);
-    if (this.size + content.length > this.maxMessageBytes) {
-      throw new NoiseError("bad-frame", `message exceeds ${this.maxMessageBytes} bytes`);
+    const kind = text ? "text" : "bytes";
+    if (this.kind !== null && this.kind !== kind) {
+      throw new NoiseError("bad-frame", "the message kind changed mid-frame");
     }
+    const content = plaintext.subarray(1);
+    const cap = bytes ? this.maxBytesFrame : this.maxMessageBytes;
+    if (this.size + content.length > cap) {
+      throw new NoiseError("bad-frame", `message exceeds ${cap} bytes`);
+    }
+    this.kind = kind;
     this.parts.push(content);
     this.size += content.length;
-    if (type === TYPE_CONTINUATION) return null;
+    const done = text ? type === TYPE_FINAL : type === TYPE_BYTES_FINAL;
+    if (!done) return null;
     const whole = new Uint8Array(this.size);
     let at = 0;
     for (const p of this.parts) {
@@ -197,6 +230,7 @@ export class Reassembler {
     }
     this.parts = [];
     this.size = 0;
-    return decoder.decode(whole);
+    this.kind = null;
+    return text ? { kind: "text", data: decoder.decode(whole) } : { kind: "bytes", data: whole };
   }
 }

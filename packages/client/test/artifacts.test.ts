@@ -118,6 +118,8 @@ class Dialer {
         c.send(data);
       },
       close: () => c.close(),
+      sendBytes: (d) => c.sendBytes(d),
+      setOnBytes: (h) => c.setOnBytes(h),
       setOnMessage: (handler) =>
         c.setOnMessage((data) => {
           const frame = JSON.parse(data) as { id?: string };

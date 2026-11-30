@@ -59,8 +59,10 @@ async function rig() {
           }
           client.send(data);
         },
+        sendBytes: (data) => client.sendBytes(data),
         close: () => client.close(),
         setOnMessage: (h) => client.setOnMessage(h),
+        setOnBytes: (h) => client.setOnBytes(h),
         setOnClose: (h) => client.setOnClose(h),
       };
     };

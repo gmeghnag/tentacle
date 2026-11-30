@@ -101,6 +101,8 @@ function stack(host: { current: SessionHost }, opts: { onError?: (e: Error) => v
         c.send(data);
       },
       close: () => c.close(),
+      sendBytes: (d) => c.sendBytes(d),
+      setOnBytes: (h) => c.setOnBytes(h),
       setOnMessage: (h) =>
         c.setOnMessage((inbound) => {
           let data = inbound;

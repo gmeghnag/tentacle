@@ -13,10 +13,12 @@ import { createForegroundGate } from "../src/foreground-gate.ts";
 function channel(name: string, closed: string[]): DuplexChannel {
   return {
     send: () => {},
+    sendBytes: () => {},
     close: () => {
       closed.push(name);
     },
     setOnMessage: () => {},
+    setOnBytes: () => {},
     setOnClose: () => {},
   };
 }

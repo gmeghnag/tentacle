@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { JsonRpcErrorCode } from "@tentacle/protocol";
-import { createChannelPair } from "../src/channel.ts";
+import { type DuplexChannel, createChannelPair } from "../src/channel.ts";
 import { DomainErrorCode, RpcError } from "../src/errors.ts";
 import { RpcPeer } from "../src/peer.ts";
 
@@ -204,6 +204,8 @@ describe("RpcPeer", () => {
       },
       close: () => realA.close(),
       setOnMessage: (h) => realA.setOnMessage(h),
+      sendBytes: (d) => realA.sendBytes(d),
+      setOnBytes: (h) => realA.setOnBytes(h),
       setOnClose: (h) => realA.setOnClose(h),
     };
     const server = new RpcPeer(cb, { onRequest: () => new Promise(() => {}) });
@@ -238,6 +240,8 @@ describe("RpcPeer", () => {
       },
       close: () => realA.close(),
       setOnMessage: (h) => realA.setOnMessage(h),
+      sendBytes: (d) => realA.sendBytes(d),
+      setOnBytes: (h) => realA.setOnBytes(h),
       setOnClose: (h) => realA.setOnClose(h),
     };
     const server = new RpcPeer(cb, { onRequest: async () => INIT_RESULT });
@@ -263,6 +267,8 @@ describe("RpcPeer", () => {
       },
       close: () => ca.close(),
       setOnMessage: (h) => ca.setOnMessage(h),
+      sendBytes: (d) => ca.sendBytes(d),
+      setOnBytes: (h) => ca.setOnBytes(h),
       setOnClose: (h) => ca.setOnClose(h),
     };
     const client = new RpcPeer(recA);
@@ -627,5 +633,71 @@ describe("JSON-RPC envelope tolerance (docs/feat/protocol-v10-forward-compat.md)
     expect(outcome).toBeInstanceOf(RpcError);
     expect(String((outcome as RpcError).message)).toMatch(/invalid response/);
     peer.close();
+  });
+
+  /**
+   * BF3's assumption pin (docs/feat/channel-bytes.md): `RpcPeer` stays
+   * text-only, so a byte frame can be told apart from an RPC frame by its first
+   * byte alone and never rides a request. Green on both sides by design — it
+   * exists so a mutation (`sendFrame` prefixing anything but `{`) fails.
+   */
+  test("BF3 pin: RpcPeer never sends a byte frame, and every frame it sends is a `{`-prefixed JSON object", async () => {
+    const [ca, cb] = createChannelPair();
+    const wire: string[] = [];
+    let byteFrames = 0;
+    const spy: DuplexChannel = {
+      send: (d) => {
+        wire.push(d);
+        ca.send(d);
+      },
+      sendBytes: () => {
+        byteFrames += 1;
+      },
+      close: () => ca.close(),
+      setOnMessage: (h) => ca.setOnMessage(h),
+      setOnBytes: (h) => ca.setOnBytes(h),
+      setOnClose: (h) => ca.setOnClose(h),
+    };
+    const back: string[] = [];
+    const server = new RpcPeer(
+      {
+        send: (d: string) => {
+          back.push(d);
+          cb.send(d);
+        },
+        sendBytes: () => {
+          byteFrames += 1;
+        },
+        close: () => cb.close(),
+        setOnMessage: (h) => cb.setOnMessage(h),
+        setOnBytes: (h) => cb.setOnBytes(h),
+        setOnClose: (h) => cb.setOnClose(h),
+      } satisfies DuplexChannel,
+      {
+        onRequest: async () => INIT_RESULT,
+        onNotification: () => {},
+        onError: () => {},
+      },
+    );
+    const client = new RpcPeer(spy, { onNotification: () => {} });
+    await client.request("initialize", { ...INIT_PARAMS, text: "line\nbreak é😀 \u0000" });
+    // Invalid params ⇒ the server sends an error response (also `{`-prefixed).
+    await client.request("initialize", {}).catch(() => undefined);
+    client.notify("$/cancelRequest", { id: 1, note: "é😀\n\u0000" });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(byteFrames).toBe(0);
+    expect(wire.length).toBeGreaterThanOrEqual(2);
+    expect(back.length).toBeGreaterThanOrEqual(1);
+    for (const frame of [...wire, ...back]) {
+      expect(frame.startsWith("{")).toBe(true);
+      expect(() => JSON.parse(frame)).not.toThrow();
+      expect((JSON.parse(frame) as { jsonrpc?: string }).jsonrpc).toBe("2.0");
+    }
+    const envelopes = wire.map((f) => JSON.parse(f) as Record<string, unknown>);
+    expect(envelopes.some((e) => typeof e.method === "string")).toBe(true);
+    expect(back.some((f) => (JSON.parse(f) as { result?: unknown }).result !== undefined)).toBe(
+      true,
+    );
+    server.close();
   });
 });

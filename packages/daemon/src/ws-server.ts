@@ -8,7 +8,12 @@
  * bridges Bun's socket callbacks to the channel interface and enforces exposure.
  */
 import { timingSafeEqual } from "node:crypto";
-import { type CarrierFrame, carrierFrameOf } from "@tentacle/transport";
+import {
+  type CarrierFrame,
+  MAX_BYTES_FRAME,
+  carrierFrameOf,
+  checkBytesFrame,
+} from "@tentacle/transport";
 import { Connection, type HooksTrustPrecheck } from "./connection.ts";
 import { DEFAULT_MAX_FRAME_BYTES, acceptDevice } from "./device-accept.ts";
 import type { DeviceAuthority } from "./device-authority.ts";
@@ -252,14 +257,23 @@ function extractToken(req: Request): string | null {
  * One Bun server WebSocket as a channel: `WsEnd<string, string>` is the plain
  * route's text `DuplexChannel`; `WsEnd<CarrierFrame, Uint8Array>` the device
  * route's `ByteCarrier` (E2E v2: binary frames, docs/feat/noise-binary-carrier.md).
+ * Exported so the plain route's byte frame (D4/D5) is testable off a socket.
  */
-class WsEnd<In, Out extends string | Uint8Array> {
+export class WsEnd<In, Out extends string | Uint8Array> {
   private onMessage?: (data: In) => void;
+  private onBytes?: (data: Uint8Array) => void;
   private onClose?: () => void;
   private closed = false;
-  constructor(private readonly ws: { send(data: Out): number; close(): void }) {}
+  constructor(private readonly ws: { send(data: string | Uint8Array): number; close(): void }) {}
 
   send(data: Out): void {
+    if (!this.closed) {
+      this.ws.send(data);
+    }
+  }
+  /** One byte frame out (BF3): Bun copies it into its own socket buffer. */
+  sendBytes(data: Uint8Array): void {
+    checkBytesFrame(data); // D5: the same sender check on every channel
     if (!this.closed) {
       this.ws.send(data);
     }
@@ -273,12 +287,32 @@ class WsEnd<In, Out extends string | Uint8Array> {
   setOnMessage(handler: (data: In) => void): void {
     this.onMessage = handler;
   }
+  setOnBytes(handler: (data: Uint8Array) => void): void {
+    this.onBytes = handler;
+  }
   setOnClose(handler: () => void): void {
     this.onClose = handler;
   }
   /** Feed an inbound frame (called by the server's `message` handler). */
   deliver(data: In): void {
     this.onMessage?.(data);
+  }
+  /**
+   * Feed an inbound byte frame of the plain route: bounded, then delivered to
+   * its one owner — or, with no owner (D4) or off-cap, the socket is closed.
+   * Bun has already materialised the frame (pre-existing `maxPayloadLength`
+   * debt), so this check is before any copy of ours.
+   */
+  deliverBytes(data: Uint8Array): void {
+    if (this.closed) {
+      return;
+    }
+    if (data.length === 0 || data.length > MAX_BYTES_FRAME || !this.onBytes) {
+      this.ws.close();
+      this.fireClose();
+      return;
+    }
+    this.onBytes(data);
   }
   /** Was this socket closed by either side (a `Connection` built after it is an orphan)? */
   isClosed(): boolean {
@@ -431,7 +465,22 @@ export function startWsServer(options: WsServerOptions): RunningServer {
           else carrier.deliver(frame);
           return;
         }
-        ws.data.channel?.deliver(typeof message === "string" ? message : message.toString());
+        const channel = ws.data.channel;
+        if (!channel) {
+          return;
+        }
+        if (typeof message === "string") {
+          channel.deliver(message);
+          return;
+        }
+        // BF3: a binary frame is a byte frame, never a stringified one.
+        const frame = carrierFrameOf(message);
+        if (frame === null || typeof frame === "string") {
+          channel.close();
+          channel.fireClose();
+          return;
+        }
+        channel.deliverBytes(frame);
       },
       close(ws) {
         // A pending handshake ends its limiter slot exactly once (a denied or

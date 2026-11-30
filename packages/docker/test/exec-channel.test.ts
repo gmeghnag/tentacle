@@ -276,3 +276,43 @@ describe("execChannel (docker) stdout cap", () => {
     ]);
   });
 });
+
+describe("execChannel (docker) byte frames (BF3)", () => {
+  test("sendBytes writes one encodeByteFrame body; queued before the 101", async () => {
+    const s = setup();
+    const body = Uint8Array.of(1, 2, 3);
+    s.channel.sendBytes(body);
+    body.fill(9); // D2: copied/encoded before sendBytes returned
+    const duplex = await upgrade(s.engine);
+    await settle();
+    const stdin = await duplex.afterRequest();
+    expect(stdin.length).toBeGreaterThan(0);
+    // tag 0, u32 BE length 3, the body — no trailing newline (D10).
+    expect([...stdin]).toEqual([0, 0, 0, 0, 3, 1, 2, 3]);
+    expect(() => s.channel.sendBytes(new Uint8Array(0))).toThrow(RangeError); // D5
+  });
+
+  test("an inbound stdout byte frame reaches setOnBytes, in order with the text lines", async () => {
+    const s = setup();
+    const got: string[] = [];
+    s.channel.setOnBytes((b) => got.push(`b:${[...b].join(",")}`));
+    const duplex = await upgrade(s.engine);
+    duplex.receive(frame(1, "one\n"));
+    // The shared framer: tag 0, u32 length 3, the body — split across reads.
+    duplex.receive(frame(1, Uint8Array.of(0, 0, 0)));
+    duplex.receive(frame(1, Uint8Array.of(0, 3, 7, 8, 9)));
+    await settle();
+    expect(got).toEqual(["b:7,8,9"]);
+    expect(s.messages).toEqual(["one"]);
+  });
+
+  test("a byte frame with no bytes handler closes (D4)", async () => {
+    const s = setup();
+    const duplex = await upgrade(s.engine);
+    duplex.receive(frame(1, Uint8Array.of(0, 0, 0, 0, 2, 7, 8)));
+    await settle();
+    expect(s.messages).toEqual([]);
+    expect(s.closes()).toBe(1);
+    expect(s.stderr.join("")).toContain("a byte frame with no bytes handler");
+  });
+});

@@ -125,6 +125,8 @@ export function createBrowserLink(options: BrowserLinkOptions): BrowserLink {
             const ev = HubEvent.safeParse(m);
             if (ev.success) for (const l of listeners) l(ev.data);
           },
+          // A hub that speaks JSON only: a byte frame is a protocol violation.
+          onBytes: () => fail("the browser hub sent a byte frame"),
           onViolation: () => fail("the browser hub sent an oversized frame"),
         },
         HUB_MAX_LINE_BYTES,

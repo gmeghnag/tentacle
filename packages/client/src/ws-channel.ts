@@ -7,7 +7,9 @@ import {
   type ByteCarrier,
   type CarrierFrame,
   type DuplexChannel,
+  MAX_BYTES_FRAME,
   carrierFrameOf,
+  checkBytesFrame,
 } from "@tentacle/transport";
 import { ChannelError } from "./link-machine.ts";
 
@@ -78,13 +80,34 @@ export class WebSocketCarrier implements ByteCarrier {
 
 export class WebSocketChannel implements DuplexChannel {
   private onMessage?: (data: string) => void;
+  private onBytes?: (data: Uint8Array) => void;
   private onClose?: () => void;
   private closed = false;
 
   constructor(private readonly ws: WebSocketLike) {
+    // Pinned, so a binary frame arrives as an ArrayBuffer on every runtime
+    // (Bun's client defaults to "nodebuffer", a browser to "blob").
+    ws.binaryType = "arraybuffer";
     ws.addEventListener("message", (event) => {
-      const data = event.data;
-      this.onMessage?.(typeof data === "string" ? data : String(data));
+      if (this.closed) return;
+      // BF3: a binary frame is a byte frame, never `String(data)`.
+      const frame = carrierFrameOf(event.data);
+      if (frame === null) {
+        this.ws.close();
+        this.fireClose();
+        return;
+      }
+      if (typeof frame === "string") {
+        this.onMessage?.(frame);
+        return;
+      }
+      if (frame.length === 0 || frame.length > MAX_BYTES_FRAME || !this.onBytes) {
+        // Off-cap, empty, or nobody owns bytes (D4): close, never a silent drop.
+        this.ws.close();
+        this.fireClose();
+        return;
+      }
+      this.onBytes(frame);
     });
     ws.addEventListener("close", () => this.fireClose());
     ws.addEventListener("error", () => this.fireClose());
@@ -95,6 +118,12 @@ export class WebSocketChannel implements DuplexChannel {
       this.ws.send(data);
     }
   }
+  sendBytes(data: Uint8Array): void {
+    checkBytesFrame(data);
+    if (!this.closed) {
+      this.ws.send(data); // Bun copies it into its socket buffer
+    }
+  }
   close(): void {
     if (this.closed) {
       return;
@@ -103,6 +132,9 @@ export class WebSocketChannel implements DuplexChannel {
   }
   setOnMessage(handler: (data: string) => void): void {
     this.onMessage = handler;
+  }
+  setOnBytes(handler: (data: Uint8Array) => void): void {
+    this.onBytes = handler;
   }
   setOnClose(handler: () => void): void {
     this.onClose = handler;

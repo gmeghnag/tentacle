@@ -1,20 +1,66 @@
+import { MAX_BYTES_FRAME } from "@tentacle/protocol";
+
+export { MAX_BYTES_FRAME } from "@tentacle/protocol";
+
 /**
  * The duplex byte(/text) channel an `RpcPeer` rides on.
  *
  * Deliberately tiny and transport-agnostic: the same `RpcPeer` runs over a real
  * WebSocket in production and over an in-memory pipe in tests. A channel only
- * moves opaque text frames and signals close; all JSON-RPC framing, validation
- * and correlation live in `RpcPeer`.
+ * moves opaque text frames and opaque byte frames, and signals close; all
+ * JSON-RPC framing, validation and correlation live in `RpcPeer`.
+ *
+ * Two kinds of frame, one ordered stream (docs/eval/binary-frames.md slice
+ * BF3): a TEXT frame is an `RpcPeer` frame (always one `JSON.stringify`d
+ * object, so it starts with `{`); a BYTE frame (`sendBytes`/`setOnBytes`) is an
+ * opaque application payload — a blob chunk (BF4/BF5), never RPC. The two are
+ * told apart below `RpcPeer` (JS type, WS opcode, a reserved NUL tag at a line
+ * start, a plaintext type byte under Noise), so the peer is untouched and bytes
+ * never ride a request.
  */
 export interface DuplexChannel {
   /** Send one text frame. A no-op once the channel is closed. */
   send(data: string): void;
+  /**
+   * Send one opaque byte frame, 1..`MAX_BYTES_FRAME` bytes. A no-op once the
+   * channel is closed. Throws `RangeError` on an empty or over-cap frame (a
+   * programming error, not a peer's). The caller may reuse `data` as soon as
+   * this returns: every channel copies or encodes it before returning.
+   */
+  sendBytes(data: Uint8Array): void;
   /** Close the channel (idempotent); both ends observe `onClose`. */
   close(): void;
-  /** Register the single inbound-frame handler (replaces any previous). */
+  /** Register the single inbound text-frame handler (replaces any previous). */
   setOnMessage(handler: (data: string) => void): void;
+  /**
+   * Register the single inbound byte-frame handler (replaces any previous).
+   * The view is valid only during the call: copy to keep it. A byte frame that
+   * arrives while no byte handler is set CLOSES the channel — never a silent
+   * drop.
+   */
+  setOnBytes(handler: (data: Uint8Array) => void): void;
   /** Register the single close handler (replaces any previous). */
   setOnClose(handler: () => void): void;
+}
+
+/**
+ * The one sender check (D5): a byte frame is 1..`MAX_BYTES_FRAME` bytes.
+ * Throws `RangeError` — a caller's bug, loud, never a peer's frame.
+ */
+export function checkBytesFrame(data: Uint8Array): void {
+  if (data.length === 0) {
+    throw new RangeError("a byte frame must carry at least one byte");
+  }
+  if (data.length > MAX_BYTES_FRAME) {
+    throw new RangeError(
+      `a byte frame carries at most ${MAX_BYTES_FRAME} bytes (got ${data.length})`,
+    );
+  }
+}
+
+/** Why a channel closed because a byte frame arrived with nobody to own it (D4). */
+export function unownedBytesReason(source: string): string {
+  return `${source} sent a byte frame with no bytes handler; channel closed`;
 }
 
 /**
@@ -71,11 +117,79 @@ interface LinkedEnd<In, Out> {
 
 /**
  * A linked pair of in-memory channels: whatever one end sends arrives at the
- * other's `onMessage` on a microtask (so delivery is async, like a socket, but
- * deterministic). Closing either end closes both. For tests and benches.
+ * other's `onMessage` (or `onBytes`) on a microtask, in the order it was sent
+ * (so delivery is async, like a socket, but deterministic). Closing either end
+ * closes both. Bytes are copied on send, so the sender may reuse its buffer at
+ * once. For tests and benches.
  */
 export function createChannelPair(): [DuplexChannel, DuplexChannel] {
-  return linkedPair<string, string>();
+  const left: ChannelEnd = { closed: false };
+  const right: ChannelEnd = { closed: false };
+
+  const make = (self: ChannelEnd, other: ChannelEnd): DuplexChannel => ({
+    send(data) {
+      if (self.closed || other.closed) {
+        return;
+      }
+      queueMicrotask(() => {
+        if (!other.closed) {
+          other.onMessage?.(data);
+        }
+      });
+    },
+    sendBytes(data) {
+      if (self.closed || other.closed) {
+        return;
+      }
+      checkBytesFrame(data);
+      const copy = data.slice(); // never keep (or detach) the caller's bytes
+      queueMicrotask(() => {
+        if (other.closed) {
+          return;
+        }
+        const handler = other.onBytes;
+        if (!handler) {
+          closeBoth(self, other); // D4: unowned bytes close, never drop
+          return;
+        }
+        handler(copy);
+      });
+    },
+    close() {
+      closeBoth(self, other);
+    },
+    setOnMessage(handler) {
+      self.onMessage = handler;
+    },
+    setOnBytes(handler) {
+      self.onBytes = handler;
+    },
+    setOnClose(handler) {
+      self.onClose = handler;
+    },
+  });
+
+  return [make(left, right), make(right, left)];
+}
+
+interface ChannelEnd {
+  onMessage?: (data: string) => void;
+  onBytes?: (data: Uint8Array) => void;
+  onClose?: () => void;
+  closed: boolean;
+}
+
+/** Close both ends exactly once, each on its own microtask (as a socket would). */
+function closeBoth(self: ChannelEnd, other: ChannelEnd): void {
+  if (self.closed) {
+    return;
+  }
+  self.closed = true;
+  queueMicrotask(() => self.onClose?.());
+  if (!other.closed) {
+    other.closed = true;
+    queueMicrotask(() => other.onClose?.());
+  }
 }
 
 /** As `createChannelPair`, for the byte carrier under Noise. */

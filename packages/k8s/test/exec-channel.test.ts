@@ -433,3 +433,51 @@ describe("execChannel stdout cap", () => {
     ]);
   });
 });
+
+describe("execChannel byte frames (BF3)", () => {
+  test("sendBytes: one stdin message, [0x00] ‖ header ‖ body, queued while CONNECTING", () => {
+    const ws = new FakeWS();
+    const channel = execChannel(ws);
+    const body = Uint8Array.of(1, 2, 3, 4);
+    channel.sendBytes(body);
+    expect(ws.sent).toHaveLength(0); // would throw while CONNECTING
+    ws.open();
+    expect(ws.sent).toHaveLength(1);
+    // stdin channel 0, then the frame: tag 0, u32 BE length 4, the body.
+    expect([...(ws.sent[0] as Uint8Array)]).toEqual([0, 0, 0, 0, 0, 4, 1, 2, 3, 4]);
+    body.fill(9); // D2: the caller's bytes were copied before sendBytes returned
+    expect([...(ws.sent[0] as Uint8Array)].slice(-4)).toEqual([1, 2, 3, 4]);
+    // D5: one shared check, loud.
+    expect(() => channel.sendBytes(new Uint8Array(0))).toThrow(RangeError);
+  });
+
+  test("an inbound stdout byte frame reaches setOnBytes, in order with the text lines", () => {
+    const ws = new FakeWS();
+    const channel = execChannel(ws);
+    const got: string[] = [];
+    channel.setOnMessage((m) => got.push(`t:${m}`));
+    channel.setOnBytes((b) => got.push(`b:${[...b].join(",")}`));
+    // stdout channel 1, a complete text line, then a byte frame torn in two
+    // across messages (each message carries its own channel byte).
+    ws.receive(msg(1, "one\n"));
+    ws.receive(Uint8Array.of(1, 0, 0, 0)); // channel 1, tag 0, 2 of the 4 length bytes
+    ws.receive(Uint8Array.of(1, 0, 3, 7, 8, 9)); // channel 1, length 3, the body
+    ws.receive(msg(1, "two\n"));
+    expect(got).toEqual(["t:one", "b:7,8,9", "t:two"]);
+  });
+
+  test("a byte frame with no bytes handler closes through the violation path (D4)", () => {
+    const ws = new FakeWS();
+    const channel = execChannel(ws);
+    const got: string[] = [];
+    let closed = false;
+    channel.setOnMessage((m) => got.push(m));
+    channel.setOnClose(() => {
+      closed = true;
+    });
+    ws.receive(Uint8Array.of(1, 0, 0, 0, 0, 2, 7, 8));
+    expect(got).toEqual([]);
+    expect(closed).toBe(true);
+    expect(ws.closes).toBe(1);
+  });
+});

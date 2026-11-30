@@ -372,6 +372,8 @@ test("(R5) a restarted daemon: the client re-opens the same session and sends", 
       },
       close: () => channel.close(),
       setOnMessage: (handler) => channel.setOnMessage(handler),
+      sendBytes: (d) => channel.sendBytes(d),
+      setOnBytes: (h) => channel.setOnBytes(h),
       setOnClose: (handler) => channel.setOnClose(handler),
     };
   };

@@ -19,7 +19,14 @@
  * are detected by TCP keepalive (tcp), process exit (ssh, slice A2) or socket
  * close (unix).
  */
-import { ByteFramer, type DuplexChannel, describeViolation } from "@tentacle/transport";
+import {
+  ByteFramer,
+  type DuplexChannel,
+  checkBytesFrame,
+  describeViolation,
+  encodeByteFrame,
+  unownedBytesReason,
+} from "@tentacle/transport";
 import type { ByteDuplex, Dialer } from "./byte-duplex.ts";
 import { type DockerApiError, apiError, hijack, request } from "./http-conn.ts";
 import { StdDemux } from "./stdcopy.ts";
@@ -159,6 +166,7 @@ export function execChannel(
   options: ExecChannelOptions = {},
 ): DuplexChannel {
   let onMessage: ((data: string) => void) | undefined;
+  let onBytes: ((data: Uint8Array) => void) | undefined;
   let onClose: (() => void) | undefined;
   let closed = false;
   const queue: Uint8Array[] = [];
@@ -199,6 +207,19 @@ export function execChannel(
           onMessage?.(frame);
         }
       },
+      onBytes: (bytes) => {
+        if (closed) {
+          return;
+        }
+        const handler = onBytes;
+        if (!handler) {
+          // D4: a pod's byte frame nobody owns closes the exec, never a drop.
+          stderr(`[docker] ${unownedBytesReason("pod stdout")}\n`);
+          fireClose();
+          return;
+        }
+        handler(bytes);
+      },
       // The pod broke the framing: say why, then drop the exec.
       onViolation: (violation) => {
         stderr(`[docker] ${describeViolation(violation, "pod stdout")}\n`);
@@ -206,6 +227,7 @@ export function execChannel(
       },
     },
     options.maxLineBytes,
+    options.maxFrameBytes,
   );
   const demux = new StdDemux({
     onStdout: (bytes) => {
@@ -286,11 +308,26 @@ export function execChannel(
         queue.push(frame);
       }
     },
+    sendBytes(data: Uint8Array): void {
+      checkBytesFrame(data);
+      if (closed) {
+        return;
+      }
+      const frame = encodeByteFrame(data);
+      if (duplex) {
+        duplex.write(frame);
+      } else {
+        queue.push(frame);
+      }
+    },
     close(): void {
       fireClose();
     },
     setOnMessage(handler: (data: string) => void): void {
       onMessage = handler;
+    },
+    setOnBytes(handler: (data: Uint8Array) => void): void {
+      onBytes = handler;
     },
     setOnClose(handler: () => void): void {
       onClose = handler;

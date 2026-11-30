@@ -238,6 +238,44 @@ describe("heldChannel: the worker awaits the cards before its Connection", () =>
     expect(got).toEqual(["a", "b", "c"]);
   });
 
+  test("early text and bytes keep their arrival order once both handlers are set", async () => {
+    const [d, c] = createChannelPair();
+    const held = heldChannel(d);
+    const got: string[] = [];
+    c.send("a");
+    c.sendBytes(Uint8Array.of(7));
+    c.send("b");
+    await new Promise((r) => setTimeout(r, 10));
+    // Registered in the same tick, as D4 requires: the held byte frame must
+    // wait for its handler, not close the channel.
+    held.setOnMessage((data) => got.push(`t:${data}`));
+    held.setOnBytes((bytes) => got.push(`b:${bytes[0]}`));
+    c.send("c");
+    await until(() => got.length === 4, 1_000);
+    expect(got).toEqual(["t:a", "b:7", "t:b", "t:c"]);
+  });
+
+  test("a byte frame with no byte handler closes, holding nothing behind it", async () => {
+    const [d, c] = createChannelPair();
+    const held = heldChannel(d);
+    const got: string[] = [];
+    let closed = false;
+    held.setOnClose(() => {
+      closed = true;
+    });
+    c.send("one");
+    c.sendBytes(Uint8Array.of(1, 2, 3));
+    c.send("two");
+    await new Promise((r) => setTimeout(r, 10));
+    held.setOnMessage((data) => got.push(data)); // the bytes handler never comes
+    await until(() => closed, 1_000);
+    c.send("three");
+    await new Promise((r) => setTimeout(r, 10));
+    // D4: the channel closes; `two` must not overtake the byte frame it follows.
+    expect(got).toEqual(["one"]);
+    expect(closed).toBe(true);
+  });
+
   test("an `initialize` sent while the worker is still starting is answered", async () => {
     const config = await configWith(undefined);
     const [d, c] = createChannelPair();

@@ -172,8 +172,10 @@ async function dial(d: Daemon): Promise<App> {
     let connection: Connection | null = null;
     const serverEnd: DuplexChannel = {
       send: (data) => server.send(data),
+      sendBytes: (data) => server.sendBytes(data),
       close: () => server.close(),
       setOnMessage: (handler) => server.setOnMessage(handler),
+      setOnBytes: (handler) => server.setOnBytes(handler),
       setOnClose: (handler) =>
         server.setOnClose(() => {
           handler();
@@ -186,8 +188,10 @@ async function dial(d: Daemon): Promise<App> {
         frames.push(JSON.parse(data) as Frame);
         client.send(data);
       },
+      sendBytes: (data) => client.sendBytes(data),
       close: () => client.close(),
       setOnMessage: (handler) => client.setOnMessage(handler),
+      setOnBytes: (handler) => client.setOnBytes(handler),
       setOnClose: (handler) => client.setOnClose(handler),
     };
     live = tapped;

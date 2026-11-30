@@ -162,6 +162,8 @@ function recordingChannel(inner: DuplexChannel, frames: string[]): DuplexChannel
     },
     close: () => inner.close(),
     setOnMessage: (handler) => inner.setOnMessage(handler),
+    sendBytes: (d) => inner.sendBytes(d),
+    setOnBytes: (h) => inner.setOnBytes(h),
     setOnClose: (handler) => inner.setOnClose(handler),
   };
 }
@@ -182,6 +184,8 @@ function watchedChannel(inner: DuplexChannel, closes: Array<{ closed: boolean }>
       inner.close();
     },
     setOnMessage: (handler) => inner.setOnMessage(handler),
+    sendBytes: (d) => inner.sendBytes(d),
+    setOnBytes: (h) => inner.setOnBytes(h),
     setOnClose: (handler) => inner.setOnClose(handler),
   };
 }

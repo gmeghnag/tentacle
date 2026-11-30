@@ -257,26 +257,96 @@ export function workerSessionHost(
   });
 }
 
+/** A frame held before its handler existed: text or bytes, in arrival order. */
+type HeldFrame =
+  | { readonly kind: "text"; readonly data: string }
+  | { readonly kind: "bytes"; readonly data: Uint8Array };
+
 /**
  * A channel that HOLDS the frames that arrive before its handler is set, then
  * hands them over in order: the worker awaits the `a2a` cards (owner decision
  * (c), ≤ 2 s) before its `Connection` exists, and the main thread's
  * `initialize` must not be dropped meanwhile. Delivered on a microtask, so
  * the `Connection` constructor has finished before its first frame.
+ *
+ * Both kinds share one queue, so their order survives (BF3); each kind waits
+ * for its own handler, and the microtask runs once both are set. A byte frame
+ * the owner never registers a handler for CLOSES the channel (D4) instead of
+ * blocking the queue head forever — the text behind it must not overtake it
+ * either, so the same close drops what is still held.
  */
 export function heldChannel(channel: DuplexChannel): DuplexChannel {
-  const early: string[] = [];
-  let deliver: ((data: string) => void) | undefined;
+  const early: HeldFrame[] = [];
+  let deliverText: ((data: string) => void) | undefined;
+  let deliverBytes: ((data: Uint8Array) => void) | undefined;
   let onClose: (() => void) | undefined;
   let closedEarly = false;
+  let closed = false;
+  /** The owner has begun registering: from here, a kind it skips never comes. */
+  let ownerStarted = false;
+  /** `setOnBytes` was called and its microtask has not run yet. */
+  let bytesPending = false;
+  let flushScheduled = false;
+
+  /** D4: nobody will ever own this byte frame — close, and drop what is held. */
+  const closeUnowned = (): void => {
+    if (closed) return;
+    closed = true;
+    early.length = 0;
+    channel.close(); // our own close handler marks us closed and tells the owner
+  };
+
+  const drain = (): void => {
+    while (early.length > 0) {
+      const frame = early[0];
+      if (frame === undefined) return;
+      if (frame.kind === "text") {
+        if (!deliverText) return;
+        early.shift();
+        deliverText(frame.data);
+      } else {
+        if (!deliverBytes) {
+          // Still to come (a handler registered later in this tick, or no
+          // owner yet) ⇒ keep holding. Otherwise nobody will ever own it: D4,
+          // close rather than sit on the queue head.
+          if (bytesPending || !ownerStarted) return;
+          closeUnowned();
+          return;
+        }
+        early.shift();
+        deliverBytes(frame.data);
+      }
+    }
+  };
+  const scheduleFlush = (): void => {
+    if (flushScheduled) return;
+    flushScheduled = true;
+    queueMicrotask(() => {
+      flushScheduled = false;
+      drain();
+    });
+  };
+
   channel.setOnMessage((data) => {
-    if (deliver) {
-      deliver(data);
+    if (closed) return;
+    if (deliverText) {
+      deliverText(data);
     } else {
-      early.push(data);
+      early.push({ kind: "text", data });
+    }
+  });
+  channel.setOnBytes((data) => {
+    if (closed) return;
+    if (deliverBytes) {
+      deliverBytes(data);
+    } else {
+      early.push({ kind: "bytes", data });
+      scheduleFlush(); // an owner that skipped bytes must close, not hoard
     }
   });
   channel.setOnClose(() => {
+    closed = true;
+    early.length = 0;
     if (onClose) {
       onClose();
     } else {
@@ -285,16 +355,30 @@ export function heldChannel(channel: DuplexChannel): DuplexChannel {
   });
   return {
     send: (data) => channel.send(data),
+    sendBytes: (data) => channel.sendBytes(data),
     close: () => channel.close(),
     setOnMessage(handler) {
+      ownerStarted = true;
       queueMicrotask(() => {
-        for (const data of early.splice(0)) handler(data);
-        deliver = handler;
+        deliverText = handler;
+        drain();
+      });
+    },
+    setOnBytes(handler) {
+      ownerStarted = true;
+      bytesPending = true;
+      queueMicrotask(() => {
+        deliverBytes = handler;
+        bytesPending = false;
+        drain();
       });
     },
     setOnClose(handler) {
       onClose = handler;
-      if (closedEarly) queueMicrotask(handler);
+      if (closedEarly) {
+        closedEarly = false;
+        queueMicrotask(handler);
+      }
     },
   };
 }

@@ -10,7 +10,13 @@
  * — frames are newline-delimited and the stdout side re-chunks on `\n`, through
  * the shared, capped `ByteFramer` (a pod is not trusted: AGENTS §7).
  */
-import { ByteFramer, describeViolation } from "@tentacle/transport";
+import {
+  ByteFramer,
+  MAX_BYTES_FRAME,
+  describeViolation,
+  encodeByteFrame,
+  unownedBytesReason,
+} from "@tentacle/transport";
 
 export const CHANNEL_STDIN = 0;
 export const CHANNEL_STDOUT = 1;
@@ -29,16 +35,32 @@ export function encodeStdin(frame: string): Uint8Array {
   return out;
 }
 
+/**
+ * Encode one byte frame as a channel-0 (stdin) message: `[0x00] ‖ encodeByteFrame(body)`
+ * — the daemon's `streamChannel` sees exactly the `[0x00][u32][body]` a byte
+ * stream carries (BF3).
+ */
+export function encodeStdinBytes(body: Uint8Array): Uint8Array {
+  const frame = encodeByteFrame(body);
+  const out = new Uint8Array(frame.length + 1);
+  out[0] = CHANNEL_STDIN;
+  out.set(frame, 1);
+  return out;
+}
+
 export interface ExecDemuxHandlers {
   /** A complete newline-delimited frame arrived on stdout (channel 1). */
   onFrame(frame: string): void;
+  /** A complete byte frame arrived on stdout (channel 1). */
+  onBytes?(body: Uint8Array): void;
   /** Text written to stderr (channel 2) — surfaced to the local log. */
   onStderr?(text: string): void;
   /** The error/status channel (3) — a terminal status at the end of the exec. */
   onError?(text: string): void;
   /**
-   * stdout broke the framing (a line over the cap, the reserved NUL tag): the
-   * reason, once. stdout is ignored after it; the owner closes the channel.
+   * stdout broke the framing (a line over the cap, a byte frame over the cap or
+   * empty): the reason, once. stdout is ignored after it; the owner closes the
+   * channel.
    */
   onViolation?(message: string): void;
 }
@@ -54,14 +76,22 @@ export class ExecDemux {
   constructor(
     private readonly handlers: ExecDemuxHandlers,
     maxLineBytes?: number,
+    maxFrameBytes?: number,
   ) {
     this.stdout = new ByteFramer(
       {
         onLine: (line) => this.handlers.onFrame(line),
+        onBytes: (body) => {
+          const handler = this.handlers.onBytes;
+          if (handler) handler(body);
+          // D4: a byte frame with no handler closes (via the channel's violation path).
+          else this.handlers.onViolation?.(unownedBytesReason("pod stdout"));
+        },
         onViolation: (violation) =>
           this.handlers.onViolation?.(describeViolation(violation, "pod stdout")),
       },
       maxLineBytes,
+      maxFrameBytes ?? MAX_BYTES_FRAME,
     );
   }
 

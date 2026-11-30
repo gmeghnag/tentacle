@@ -89,6 +89,8 @@ async function link(
     },
     close: () => c.close(),
     setOnMessage: (handler) => c.setOnMessage(handler),
+    sendBytes: (d) => c.sendBytes(d),
+    setOnBytes: (h) => c.setOnBytes(h),
     setOnClose: (handler) => c.setOnClose(handler),
   };
   const laptop = new RemoteClient(
