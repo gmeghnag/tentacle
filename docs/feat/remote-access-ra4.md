@@ -311,4 +311,50 @@ the 10 touched files = clean, no fixes.
 
 ## Review
 
-*— <model-id>, <date>*
+*— claude-opus-5-5, 2026-11-30* (fresh context; the same model family as the plan's author, a different one from the executor's)
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM finding, about test coverage; the code itself holds).
+
+**Findings**
+1. **MEDIUM: the in-guard re-read, which is what actually prevents two daemons, is untested.** In
+   `packages/daemon/src/session-persister.ts:875-878`, replacing `lockHolder(path)` with
+   `undefined` still leaves `store-lock.test.ts` at **3 pass / 0 fail**. Failure scenario
+   (OD6/FM 4, with the starters one after the other instead of overlapping): A and B both read
+   the same dead pid; A takes the guard, takes `.lock` and releases the guard; B then takes the
+   guard. Without the re-read, B runs `rmSync(A's live .lock)` and `take()`, so two daemons share
+   one store (§7: one writer). The only race test nests B *inside* A's guard, so it covers just
+   the overlapping case. Fix: a test where the second starter has already read the dead pid
+   (for example, a hook before the guard `openSync`, or a `.lock` rewritten to a live pid before
+   the call) and the guard is free. Assert that it throws `owns` and that the winner's `.lock`
+   is still there. Small (nit): the comment at `store-lock.test.ts:51` says "the file names THIS
+   process", but nothing asserts it.
+
+**Gate:** I ran only the touched files: 91 pass / 0 fail across 5 files.
+`bun run lint` is clean (2944 files). `bun run typecheck` is clean. I did not run the full
+`bun run check`.
+
+**Mutations** (each one reverted afterwards; `git status` is clean):
+- Guard opened `"w"` instead of `"wx"` → 2 fail (killed).
+- `anotherStarting = false` → serve-start 1 fail (killed).
+- Timeout `child.kill()` removed → 1 fail (killed).
+- `none` arm ignores `ensureDaemon` → 3 fail (killed).
+- In-guard re-read removed → **0 fail (survived)**, which is finding 1.
+
+**Premises checked:** TRUE: the token comes only from `--token` / `--token-command` / env
+(`flags.ts:677-688`), so OD2's env-only pre-check is complete for an argv with no `--token`.
+TRUE: TLS comes only from the `--tls-cert` flag (`main.ts:1352`), so our child can never be the
+`refused` daemon, and the "ours lost the lock" claim at `serve-start.ts` (refused arm) holds.
+
+**Attacks tried:**
+- (a) Could our own child win the lock and then be `refused` and left running? No: we force
+  `--host 127.0.0.1` with no TLS or token.
+- (b) A starter with no guard (`take()` after the `rmSync`) → the EEXIST arm classifies it once
+  as `owns`. Only one winner.
+- (c) A spawn that fails asynchronously (ENOENT) → the `error` event sets `exited`,
+  `pid === undefined`, and the hop is refused at once.
+- (d) Writing to the terminal under Ink: none (both stdio streams go to an fd on the log;
+  notices go through `deps.notify`, and the log path is passed through `untrustedText`).
+- (e) A secret in argv: none.
+
+**Executor:** followed the plan closely, and its deviation from the plan (the hook placed
+inside the guard) is documented with a sound reason. It missed the second interleaving.
