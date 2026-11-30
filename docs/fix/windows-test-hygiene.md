@@ -475,3 +475,26 @@ No mobile e2e was run: no app code changed.
 (per-file recounts, product reds left unmarked rather than hidden). It skipped
 the full gate, and it added a changelog fragment that contradicts its own
 metadata.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-11-30* (same fresh-context reviewer as round 1)
+
+**Verdict: PASS.**
+- **Finding 1 — FIXED.** `3c58252e` deletes
+  `changelog.d/windows-test-hygiene.changed.md`, so `changelog.d/` has no
+  fragment for this task. The diff touches only that file and this doc; no code
+  changed, so there is nothing else to regress. No test pins "a test-only task
+  has no fragment", so the mutation check is the presence check: with the file
+  restored it is red, as the executor showed. The changelog suites still pass:
+  21 pass, 0 fail.
+- **Gate:** `bun run lint` 0/0; `bun run typecheck` clean. Full `bun run test`:
+  22241 pass / 5 skip / 1 fail. The fail is `packages/client/test/send-now.test.ts:290`
+  (T-B4, "still T1" missing). It is a timing race in a file this branch does not
+  touch (`git diff main...HEAD -- packages/client` is empty), so it is **not this
+  task's**. Round 1's unattributed flake is most likely this one. It should be
+  logged as a separate fix item.
+- **Provenance nit:** the "Fix round 1" section is signed `claude-opus-5-5`,
+  but its commit `3c58252e` says `(deepseek)`. Under AGENTS §10 a signature must
+  name the model that actually wrote the section. The orchestrator should
+  correct whichever of the two is wrong.
