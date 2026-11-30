@@ -27,16 +27,29 @@ tested — never a demo.
 ## 2. Topology
 
 ```
-Client (CLI/TUI, later web)
-   │  WS + JSON-RPC 2.0 (ACP-shaped vocabulary)
+Client (CLI/TUI · `connect` · iPhone app)
+   │  JSON-RPC 2.0 (ACP-shaped vocabulary) over a DuplexChannel:
+   │  in-process port · stdio/exec byte stream · WS · Noise E2E (direct or relay)
    ▼
-Agent Daemon (headless)
+Agent Daemon (headless): in-process worker · `tentacle daemon` · pod `serve --stdio`
    ├─ Model layer      → any OpenAI-compatible endpoint, or the Anthropic Messages API
-   ├─ Tool executor    → ExecutionEnvironment (host impl now; container later)
+   │                      (a pod reaches it back through the laptop: model/stream)
+   ├─ Tool executor    → ExecutionEnvironment (host, container, pod) + MCP
+   │                      + host-only groups (browser, read-only desktop)
    ├─ Context manager  → token budget, compaction, cache
-   ├─ Permission engine
-   └─ Session store     → SQLite (bun:sqlite)
+   ├─ Permission engine → asks on the ONE laptop broker
+   └─ Session store    → typed event log `<uid>.jsonl` (+ `<uid>.state.json` on
+                          `tentacle daemon`) in `<configDir>/sessions/<projectKey>/`
 ```
+
+The host daemon is the command `tentacle daemon` (it was `tentacle serve`);
+a pod's daemon keeps the internal `serve --stdio` argv. Every byte stream is cut
+into lines by ONE framer with a per-line cap (`transport/src/byte-framer.ts`):
+a pod cannot grow our memory by never sending a newline. Over the network the
+E2E channel (`Noise_IK`, `transport/src/noise-channel.ts`) sends one Noise message
+per **binary** WebSocket frame (`E2E_CHANNEL_VERSION` 2, `transport/src/noise-frame.ts`);
+a v1 text peer is refused at the handshake, never half-spoken to
+(`docs/feat/noise-binary-carrier.md`, `docs/eval/binary-frames.md`).
 
 ## 3. Decision records (ADRs)
 
@@ -116,10 +129,15 @@ fails the turn, so extending a nested enum is a breaking change (bump the
 version). A malformed known frame fails the in-flight turn even when it is not
 turn-scoped (e.g. `background_exit`): loud by design.
 
-### ADR-005 — Execution environment: **host now, container later, one interface**
-Tools execute on the OS where the harness runs. `ExecutionEnvironment` abstracts this;
-a `HostExecution` implementation ships first, a container (podman) implementation later,
-without touching callers. Podman/dockerode are explicitly out of the current critical path.
+### ADR-005 — Execution environment: **one interface; compute moves next to the code**
+`ExecutionEnvironment` abstracts where tools run; `HostExecution`
+(`exec/src/host-execution.ts`) is the host implementation. A container
+(docker/podman) or k8s pod is not a second executor: `run`/`attach` start the
+daemon itself INSIDE the workload, so its tools run there on the same code path,
+while the model, the permissions and the history stay on the laptop.
+A model-written shell command runs in bash when the host has one (a fixed probe
+list, never a `PATH` search) and in `/bin/sh` otherwise (`exec/src/shell.ts`);
+each process probes its own filesystem, so a pod's daemon answers for the pod.
 
 ### ADR-006 — Token accounting: **pluggable counter + heuristic fallback**
 Local models do not share OpenAI's tokenizer. A `TokenCounter` interface allows
@@ -137,6 +155,54 @@ so "the session is never lost" is testable without an engine. Joining an EXISTIN
 workload is a separate, stricter decision: a resident pod daemon is ONE per
 workload, so a workload with another live client, or one a detached run owns, is
 never joined (`cli/src/hop-plan.ts`), and that check runs before any open.
+
+A session can also change **writer** between the laptop and the project's
+`tentacle daemon` without a copy: `session/open{adopt}` makes the daemon claim a
+session the laptop handed it (a `host: "daemon"` marker whose log head is the
+file's tip, no open turn), and `session/release` hands one back (refused, with
+one reason, while a turn, a queue, another client or background work would be
+lost: `daemon/src/session-release.ts`). Both arrived with protocol 31
+(`docs/feat/remote-access-u0c.md`). The `/remote-control` hop that will drive
+them has only its pure decisions on main so far — parser, daemon place, plan
+refusals, daemon pick (`cli/src/serve-pick.ts`, `docs/feat/remote-access-ra1.md`);
+the dial and the command itself are later slices (`docs/feat/remote-access.md`).
+
+### ADR-008 — Session store: **one directory per project, one writer class per session**
+The laptop and the `tentacle daemon` write the SAME store,
+`<configDir>/sessions/<projectKey(cwd)>/`, in the same log format. Who may write a
+session is named by its sidecar `<uid>.state.json`, through ONE pure classifier
+(`daemon/src/session-owner.ts`): no sidecar or a `host: "laptop"` marker → the
+laptop's (the daemon never loads it); a daemon state file or a `host: "daemon"`
+marker → the daemon's (the laptop refuses to write or list it); unreadable or
+unknown → nobody writes it. Both predicates read the one classification, so for
+no file may both sides write (`docs/feat/remote-access-u0a.md`,
+`docs/feat/remote-access-u0b.md`). The rules this rests on are AGENTS.md §7
+"Persistence".
+
+### ADR-009 — Desktop control: **observe through a helper, ask for every call**
+The model may see the person's own desktop through the read-only `desktop`
+group (`desktop_windows`, `desktop_shot`, `desktop_tree`, `tools/src/desktop.ts`).
+Each call is a `desktop_action` ask on the single broker (once-only, owner-only;
+observation is disclosure, so it is never auto-approved), a `neverCapture`
+window is refused before any helper call, and a helper reply is re-checked
+against what was listed before a byte is kept. A native helper
+(`tentacle-desktop`) speaks a framed, schema-checked wire
+(`tools/src/desktop-wire.ts`, link in `cli/src/desktop-link.ts`): it reports
+facts and decides nothing. The group is offered only by the in-process worker
+and the host daemon when the helper probes `ok` — never by a pod, which is not
+the person's machine. The lease (one window, ≤10 min, inside the turn) is a pure
+module (`core/src/desktop-lease.ts`) that no slice grants yet; acting on the
+desktop is a later slice (`docs/feat/desktop-control.md`, D0/D1 docs).
+
+### ADR-010 — Platforms: **POSIX first, Windows through pure seams**
+macOS, Linux and WSL2 are the baseline. Native Windows is added slice by slice
+(`docs/eval/windows-support.md`) through pure, platform-as-parameter modules, so
+every row is testable on any host and POSIX behaviour is byte-for-byte
+unchanged: path comparison, `~` shortening and the case-insensitive store key
+(`core/src/platform/paths.ts`); the TUI's non-ASCII markers fall back to ASCII on
+`win32` outside Windows Terminal (`tui/src/glyphs.ts`, the only place they are
+written). A Windows shell for the shell tool is not on main yet: `exec/src/shell.ts`
+names the seam it would extend.
 
 ## 4. Testing philosophy (anti-regression)
 
