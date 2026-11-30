@@ -581,3 +581,7 @@ Every fail classified by root cause from its own error output (Sonnet agent; ful
 ### Addendum — native recount after windows-test-hygiene (2026-11-30)
 
 Same serial native runner, now excluding `apps/mobile` (the earlier filter was a no-op), on main b1b29259: **1146 files · 15,693 pass · 220 fail · 70 skip · 0 timeouts** (1320 s), down from 537 fails. Top remaining files: `tools/search` 37 + `exec/process-tree` 15 + `exec/host-execution` 10 (W3, `/bin/sh`), `cli/main` 25, `scripts/release` 19 (W2 leftovers), `cli/workspace-io` 9, `tools/fs-read-image` 7. Next per the triage order: `windows-paths-2` (basename, `release.ts`) · WS close code · W3.
+
+**Addendum 30/11 16:30 — native recount after `windows-paths-2` (main 2eaa7a90).** Same runner (mobile excluded): **1162 files · 15,844 pass · 291 fail · 70 skip · 0 timeouts** (1332 s). The rise from 220 is a test artifact: 96 fails are in `packages/tui`, where since `windows-tui-keys` the glyphs are ASCII on win32 outside Windows Terminal while the tests assert Unicode; re-run with `WT_SESSION` set, the TUI files give 3368 pass / 5 fail. Net of that, ≈ 200 fails vs 220: `scripts/release` (19) and `tools/fs-read-image` (7) are gone. By package: cli 90 · tui 96 (→ 5) · tools 43 · exec 33 · config 7 · scripts 5 · daemon/client/agent 4 each · docker 3 · k8s/core 1. Follow-up: `fix/windows-tui-test-glyphs` (TODO).
+
+*— claude-opus-5-5, 2026-11-30*
