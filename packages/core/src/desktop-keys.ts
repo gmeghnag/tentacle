@@ -30,7 +30,13 @@ export interface DesktopChord {
  * - `refuse`: nothing is posted (a system chord, or a name we do not know).
  */
 export type DesktopKeysDecision =
-  | { readonly verdict: "keys"; readonly chords: readonly DesktopChord[]; readonly keys: string }
+  | {
+      readonly verdict: "keys";
+      readonly chords: readonly DesktopChord[];
+      readonly keys: string;
+      /** O10: at least one chord is outside the lease's allowlist → ask every time. */
+      readonly hard: boolean;
+    }
   | { readonly verdict: "close"; readonly chord: DesktopChord }
   | { readonly verdict: "refuse"; readonly reason: string };
 
@@ -124,7 +130,56 @@ export function decideDesktopKeys(keys: string): DesktopKeysDecision {
     }
     return { verdict: "close", chord: closing };
   }
-  return { verdict: "keys", chords, keys: chords.map(spellChord).join(" ") };
+  return {
+    verdict: "keys",
+    chords,
+    keys: chords.map(spellChord).join(" "),
+    hard: chords.some((chord) => !isLeaseCoveredChord(chord)),
+  };
+}
+
+/**
+ * The ⌘ chords a lease still covers (O10): look, edit, save, find, go to. A
+ * SHORT allowlist, never a denylist — a chord nobody listed is a hard ask, so a
+ * new macOS shortcut cannot silently ride a lease.
+ */
+const LEASE_COVERED_CMD: ReadonlySet<string> = new Set([
+  "cmd+a",
+  "cmd+z",
+  "cmd+shift+z",
+  "cmd+s",
+  "cmd+f",
+  "cmd+g",
+  "cmd+shift+g",
+]);
+
+/** Moving around with ⌘/⌥/⇧ stays covered: carriage, not an effect of its own. */
+const NAVIGATION_KEYS: ReadonlySet<string> = new Set([
+  "up",
+  "down",
+  "left",
+  "right",
+  "home",
+  "end",
+  "pageup",
+  "pagedown",
+]);
+
+/**
+ * Does the control lease cover this chord (O10)? ONLY plain typing and
+ * navigation, plus the short ⌘ allowlist above: every other ⌘ chord (paste/copy,
+ * close/hide/minimise, print, …) and every ⌃⌥ combo is a hard ask, so a lease can
+ * never read or write the clipboard through ⌘V/⌘C and never closes every window
+ * through ⌥⌘W. A chord that would be REFUSED anyway never reaches this.
+ */
+export function isLeaseCoveredChord(chord: DesktopChord): boolean {
+  const modifiers = new Set(chord.modifiers);
+  if (modifiers.has("cmd")) {
+    if (NAVIGATION_KEYS.has(chord.key)) return true;
+    return LEASE_COVERED_CMD.has(spellChord(chord));
+  }
+  if (modifiers.has("ctrl") && modifiers.has("alt")) return false;
+  return true;
 }
 
 /** One chord's text, canonical (`cmd+shift+s`): what the ask and the helper show. */

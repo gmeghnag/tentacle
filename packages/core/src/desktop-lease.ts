@@ -64,6 +64,12 @@ export interface DesktopAction {
   readonly op: DesktopOp;
   readonly window?: DesktopWindow;
   readonly passwordField?: true;
+  /**
+   * D3 O10: this very action is never lease-covered (a key chord outside the
+   * allowlist), whatever the op. It is asked every time and its approval opens
+   * no lease — the op itself stays lease-covered for ordinary keystrokes.
+   */
+  readonly hard?: true;
 }
 
 /** Why a lease is over. The first reason recorded wins. */
@@ -203,6 +209,12 @@ export function decideDesktopAction(
   // 6. Typing into a password field is asked every time, lease or not.
   if (action.op === "type" && action.passwordField === true) {
     return { verdict: "ask", hard: true, reason: "a password field", grants: false };
+  }
+  // 6b. D3 O10: a chord outside the lease's allowlist acts beyond the window
+  //     (paste/copy touch the clipboard, ⌥⌘W closes every window of the app), so
+  //     it is asked EVERY time and its approval grants no lease.
+  if (action.hard === true) {
+    return { verdict: "ask", hard: true, reason: "that key chord", grants: false };
   }
   const status = lease === null ? null : leaseStatus(lease, ctx);
   // 7. The lease's own window, an op it covers: run unasked.

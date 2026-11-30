@@ -19,12 +19,15 @@ import { z } from "zod";
 
 /**
  * What this build speaks. A helper answering anything else is not offered.
- * 2 (D3): the acting ops (`arm` … `clipboard_write`), the unsolicited EVENT
- * lines and `probe.controls`. The helper and `tentacle` ship together, so the
- * number is not negotiated: a mismatch is a clean refusal (D2's `desktop status`
- * says "helper protocol 1, tentacle speaks 2").
+ *
+ * Stays 1 through D3's TS slice: the acting ops (`arm` … `clipboard_write`), the
+ * unsolicited EVENT lines and `probe.controls` are ADDITIVE and self-announcing
+ * — an older helper simply omits `controls`, so `tools()` keeps offering only the
+ * read-only three and no acting op is ever sent to it. The number moves to 2 in
+ * S4, in the SAME change that ships the Swift helper speaking it (a bumped number
+ * with a helper still at 1 refuses every real helper: the owner's tools vanish).
  */
-export const DESKTOP_HELPER_PROTOCOL = 2;
+export const DESKTOP_HELPER_PROTOCOL = 1;
 
 /** The most text ONE `desktop_type` may type (the ask shows it, capped). */
 export const DESKTOP_TYPE_MAX_CHARS = 2000;
@@ -161,7 +164,7 @@ export const DesktopProbeResult = z.object({
    * offer is still decided by `state` alone (decision 3).
    */
   grants: DesktopGrants.optional(),
-  /** D3 (protocol 2): the kill switch and the input tap. Absent → neither exists. */
+  /** D3 (additive, no protocol bump): the kill switch and the input tap. Absent → neither exists. */
   controls: DesktopControls.optional(),
 });
 export type DesktopProbeResult = z.infer<typeof DesktopProbeResult>;

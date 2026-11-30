@@ -307,6 +307,22 @@ describe("the lease (O1, O3)", () => {
     expect(h.leases.lastEnd("session-1")?.reason).toBe("user-input");
   });
 
+  // Mutation: ignore `extendLease`'s refusal and re-arm anyway (the plan's
+  // "stale extend … ignored by TS" row) → a token the person never renewed stays
+  // armed, and a lease past its cap is lengthened → red. (`rowOfToken` still
+  // finds it: the expiry timer is the store's, and this one has not fired.)
+  test("an extend on a lease past its cap ends it: nothing is re-armed", async () => {
+    const h = harness();
+    await h.by("desktop_type").execute({ window: "w-notes", text: "hi" } as never, h.ctx("t1"));
+    expect(h.leases.lookup("session-1")).not.toBeNull();
+    h.clock.t = LEASE_MAX_MS;
+    h.set.onHelperEvent({ event: "extend", token: "tok-1" });
+    expect(h.leases.lookup("session-1")).toBeNull();
+    expect(h.leases.lastEnd("session-1")?.reason).toBe("expiry");
+    expect(h.arms.length).toBe(1);
+    expect(h.op("disarm").map((a) => a.token)).toEqual(["tok-1"]);
+  });
+
   // Mutation: accept an arm while another session holds one (no `busy`) → two
   // sessions type into the same desktop at once → red.
   test("a second session's arm is refused `busy`, in the model's words", async () => {
@@ -400,6 +416,46 @@ describe("keys (O6)", () => {
   });
 });
 
+describe("keys (O10: only typing and navigation ride a lease)", () => {
+  // Mutation: let a live lease cover every ⌘ chord → ⌘V pastes the clipboard
+  // (and desktop_tree then reads it) with no ask, and ⌥⌘W closes every window of
+  // the app → red. The hard chord gets its OWN one-shot token and the lease is
+  // left exactly as it was.
+  test("a chord outside the allowlist asks again inside a live lease, on its own token", async () => {
+    const h = harness();
+    const ctx = h.ctx("t1");
+    await h.by("desktop_type").execute({ window: "w-notes", text: "hi" } as never, ctx);
+    expect(h.asked.length).toBe(1);
+    const hard = await h
+      .by("desktop_keys")
+      .execute({ window: "w-notes", keys: "alt+cmd+w" } as never, ctx);
+    expect(hard?.isError).toBeUndefined();
+    expect(h.asked.length).toBe(2);
+    expect(h.asked[1]?.title).toContain("asked every time");
+    expect(h.asked[1]?.title).not.toContain("10 minutes");
+    // Sent, on a one-shot token, and the lease still answers for Notes.
+    expect(h.op("input")[1]?.input).toEqual({ kind: "keys", chords: ["cmd+alt+w"] });
+    expect(h.arms[1]?.kind).toBe("once");
+    expect(h.op("disarm").map((args) => args.token)).toEqual(["tok-2"]);
+    expect(h.leases.lookup("session-1")?.turnId).toBe("t1");
+
+    // The allowlist and plain navigation still run unasked under that lease.
+    for (const keys of ["cmd+a", "cmd+s", "down down enter", "shift+cmd+z"]) {
+      const r = await h.by("desktop_keys").execute({ window: "w-notes", keys } as never, ctx);
+      expect(r?.isError).toBeUndefined();
+    }
+    expect(h.asked.length).toBe(2);
+    expect(h.op("input").map((args) => args.token)).toEqual([
+      "tok-1",
+      "tok-2",
+      "tok-1",
+      "tok-1",
+      "tok-1",
+      "tok-1",
+    ]);
+  });
+});
+
 describe("mouse (O6)", () => {
   // Mutation: send the screenshot's pixels as screen coordinates (or ignore the
   // window frame) → the click lands 100,200 points away → red.
@@ -465,6 +521,39 @@ describe("mouse (O6)", () => {
       .execute({ window: "w-notes", action: "click", node: 0 } as never, ctx);
     expect(r?.isError).toBeUndefined();
     expect(h.op("input")[0]?.input).toEqual({ kind: "mouse", action: "click", x: 440, y: 520 });
+    // The coordinates came from the TREE, so its frame is what `expect` names —
+    // with no screenshot taken at all (mutation: read only the shot cache → the
+    // op carries no `expect`, and the helper cannot notice a move → red).
+    expect(h.op("input")[0]?.expect).toEqual(bounds);
+  });
+
+  // Mutation: `expect` always reads the shot cache → a node click rides a
+  // screenshot taken at another moment, so the wrong snapshot is checked and a
+  // moved window is not noticed → red.
+  test("a click by node rides the TREE's frame, not a later screenshot's", async () => {
+    const live = [notes()];
+    const h = harness({
+      windows: live,
+      shot: shotOf(),
+      tree: {
+        window: "w-notes",
+        app: "Notes",
+        nodes: [{ i: 0, role: "AXButton", name: "Save", bounds: { x: 400, y: 500, w: 80, h: 40 } }],
+      },
+    });
+    const ctx = h.ctx("t1");
+    await h.by("desktop_tree").execute({ window: "w-notes" } as never, ctx);
+    // The person moves the window, then a screenshot is taken at its new place.
+    live[0] = notes({ bounds: { x: 500, y: 600, w: 800, h: 600 } });
+    await h.by("desktop_shot").execute({ window: "w-notes" } as never, ctx);
+    const r = await h
+      .by("desktop_mouse")
+      .execute({ window: "w-notes", action: "click", node: 0 } as never, ctx);
+    expect(r?.isError).toBeUndefined();
+    // The node's screen point is absolute (the tree's), so `expect` must be the
+    // frame that tree described — the helper then refuses `moved` instead of
+    // clicking the stale point.
+    expect(h.op("input")[0]?.expect).toEqual(bounds);
   });
 
   // Mutation: post a drag with no end point → the helper drags to 0,0 → red.

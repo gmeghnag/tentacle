@@ -183,6 +183,13 @@ that stops input without a round-trip (designed below, proven by S0 + tests).
   helper EOF, `main.swift:70`); a `serve` lease lives at most its turn and
   10 min with the PC indicator showing Stop.
 - **O9 — Helper protocol, not `PROTOCOL_VERSION`.** D3 changes no RPC schema.
+- **O10 — Review r1 finding #5, decided STRICTER by the orchestrator (2026-11-30 20:40; owner away, strengthening only — the owner may relax it later):**
+  a lease covers ONLY plain typing and navigation keys. Every chord with ⌘ (and ⌃⌥ combos) is a HARD ask (never
+  lease-covered) unless it is on a short allowlist: ⌘A, ⌘Z, ⇧⌘Z, ⌘S, ⌘F, ⌘G, ⇧⌘G, arrow/Home/End/PageUp/PageDown
+  with ⌘/⌥/⇧. In particular hard ask for: every paste chord (⌘V, ⇧⌘V, ⌥⇧⌘V — the clipboard is "never lease-covered"),
+  ⌘C/⌘X (they write the clipboard), ⌘Q, ⌘W, ⌥⌘W, ⌘H, ⌥⌘H, ⌘M, ⇧⌘Q, ⌥⇧⌘Q, ⌃⌘Q, ⌥⌘Esc, ⌘Tab, ⌘Space, ⌃⌘F.
+  Implement as an allowlist in `packages/core/src/desktop-keys.ts` (pure, table-tested), never a denylist; `isCloseChord`
+  becomes one case of "not allowlisted → hard ask". Tests: every chord above → hard ask; the allowlist → lease-covered.
 
 ### Design
 
@@ -384,6 +391,58 @@ is now deterministic instead of a fixed tick count (`8` was inside a 5-tick
 window, `9..13`): a test `AgentInbox` subclasses `closeIfEmpty` and pushes the
 late text there, before the decision — the real `push`/`closeIfEmpty` still run.
 T8 keeps the tick seam (green; same fragility, left as is).
+
+### Fix round 1
+
+*— claude-sonnet-4-5, 2026-11-30* — every Review r1 HIGH/MEDIUM addressed; gate
+deferred to the orchestrator (not run here).
+
+1. **HIGH (gate red) — FIXED.** Evidence first: the four cli files were run on
+   the branch as left: **17 fail / 28 pass**, exactly the Review's list.
+2. **HIGH (field break) — FIXED by reverting the number.** `DESKTOP_HELPER_PROTOCOL`
+   is back to **1** (`packages/tools/src/desktop-wire.ts:27`) with the reason
+   in the comment: S2's additions (`probe.controls`, the event lines, the new
+   ops) are all gated on `controls`, which a v1 helper never reports — the
+   design's own "an older helper simply omits it, so no bump is due" rule, and
+   the D2 Swift helper still speaks 1. The bump belongs to S4, where the helper
+   gains the controls. `desktop-wire.test.ts` no longer hardcodes a number: it
+   interpolates `DESKTOP_HELPER_PROTOCOL`, so the next bump is one edit.
+3. **MEDIUM (no `moved` guard for a node click) — FIXED.** `expectOf` takes the
+   frame it belongs to (`"shot" | "tree"`): a `node` click now rides the
+   **tree's** bounds, so a screenshot taken later (after the person moved the
+   window) no longer checks the wrong snapshot, and a tree-only click carries an
+   `expect` at all. Two tests: the existing node test now asserts `expect` =
+   the tree frame; a new one takes a tree, MOVES the window, takes a shot at the
+   new place, and pins `expect` = the old tree frame.
+4. **MEDIUM (vacuous stale-extend test) — FIXED.** New case: a held lease at its
+   cap (the expiry timer is the store's and is not fired in the test) receives
+   an `extend` on its LIVE token → the lease is ended `expiry`, no second `arm`,
+   the token is disarmed. Red under the mutation the Review used.
+5. **MEDIUM (lease-covered chords reaching hard ops) — FIXED as O10 (STRICTER).**
+   O10 landed in this doc after the Review, so it is not a plan gap: an
+   **allowlist**, never a denylist. `isLeaseCoveredChord` in
+   `packages/core/src/desktop-keys.ts` (plain typing/navigation, `⌃`-only,
+   plus ⌘A/Z/⇧Z/S/F/G and ⌘/⌥/⇧ with arrows/Home/End/PageUp/PageDown); the
+   `keys` verdict carries `hard` = any chord outside it, and
+   `DesktopAction.hard` + lease rule 6b turn that into a **hard ask that opens
+   no lease** (`grants:false`), so a paste/copy/hide/close-all chord is asked
+   every time and gets its own one-shot token even inside a live lease. This
+   covers both of the Review's examples (⌘V, ⌥⌘W/⌥⌘H) and, by construction,
+   anything else off the allowlist. The system chords (⌘⇥, ⌘Space, ⌃⌘F, ⌥⌘⎋…)
+   are still refused outright, before any helper call.
+- **Nit — FIXED**: the dead second `if (window === undefined)` block in
+  `armFor` is gone.
+
+**Mutations run (each red, then reverted; `git status` clean after):**
+`DESKTOP_HELPER_PROTOCOL` back to 2 → **15 fail** (link/cmd/contract);
+the mouse's `from` forced to `"shot"` → the 2 node tests fail;
+`isLeaseCoveredChord` → always true → 4 fail (keys + the tool's live-lease
+test); lease rule 6b disabled → 2 fail (core + tool); an expired lease re-armed
+on `extend` → 1 fail.
+
+**Implied follow-ups for S4/S5:** the Swift helper must report `controls` AND
+`DESKTOP_HELPER_PROTOCOL` moves to 2 in the same slice (both sides, plus the
+fake helper's mismatch mode, which is already a different number).
 
 ## Review
 

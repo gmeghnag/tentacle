@@ -309,6 +309,9 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
    * Steps (1)–(3) of EVERY scoped op: the window must be listed RIGHT NOW (so a
    * stale id cannot be acted on), then the pure decision runs on it, then the
    * ONE broker is asked. A `{ error }` means nothing was done.
+   *
+   * `hard` (O10) marks THIS action as never lease-covered — a key chord outside
+   * the lease's allowlist — so the pure rules ask every time and grant nothing.
    */
   async function targetOf(
     ctx: ToolContext,
@@ -316,12 +319,13 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     op: DesktopOp,
     ask: PermissionRequester | undefined,
     payload?: string,
+    hard?: true,
   ): Promise<Targeted | { readonly error: ToolResult }> {
     const info = (await windowsNow(ctx)).find((w) => w.id === id);
     if (info === undefined) return { error: fail(NO_SUCH_WINDOW) };
     const window = asWindow(info);
     const { ctx: decided, lease } = decisionCtx(ctx);
-    const action: DesktopAction = { op, window };
+    const action: DesktopAction = { op, window, ...(hard === true ? { hard: true as const } : {}) };
     const decision = decideDesktopAction(lease, action, decided);
     if (decision.verdict === "refuse") return { error: fail(`not done: ${decision.reason}`) };
     if (decision.verdict === "ask") {
@@ -363,10 +367,6 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       if (opened !== null) return { token: opened.token, oneShot: false };
     }
     if (window === undefined) {
-      const token = await leases.armOnce(ctx.sessionId, undefined, DESKTOP_ONCE_MS);
-      return { token, oneShot: true };
-    }
-    if (window === undefined) {
       // Not scoped to a window (`launch`, the clipboard): a one-shot, un-scoped.
       const token = await leases.armOnce(ctx.sessionId, undefined, DESKTOP_ONCE_MS);
       return { token, oneShot: true };
@@ -384,10 +384,20 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     if (armed.oneShot) options.leases?.disarm(armed.token);
   };
 
-  /** The `expect` a mouse/focus op rides: the frame its coordinates came from. */
-  const expectOf = (ctx: ToolContext, windowId: string): { readonly expect?: DesktopBounds } => {
-    const entry = shotCache.get(cacheKey(ctx.sessionId, windowId));
-    return entry !== undefined ? { expect: entry.bounds } : {};
+  /**
+   * The `expect` an op rides: the frame whose coordinates it carries — the last
+   * SHOT's for a point in its pixels, the last TREE's for a node index (its
+   * bounds are absolute screen points from that tree, so a screenshot taken
+   * afterwards describes a different moment and must not be checked instead).
+   */
+  const expectOf = (
+    ctx: ToolContext,
+    windowId: string,
+    from: "shot" | "tree" = "shot",
+  ): { readonly expect?: DesktopBounds } => {
+    const key = cacheKey(ctx.sessionId, windowId);
+    const frame = from === "tree" ? treeCache.get(key)?.bounds : shotCache.get(key)?.bounds;
+    return frame !== undefined ? { expect: frame } : {};
   };
 
   /** A point in the LAST screenshot's pixels → the desktop's global coordinates. */
@@ -656,7 +666,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   function createKeysTool(limits: DesktopImageLimits): Tool<{ window: string; keys: string }> {
     return {
       name: DESKTOP_KEYS_TOOL_NAME,
-      description: `Press keys in one window on the user's desktop: chords separated by spaces, each chord's parts by "+" ("cmd+s", "down down enter", "cmd+shift+t"). ⌘Q/⌘W alone closes the window (asked every time); chords the SYSTEM acts on (⌘⇥, ⌃F2, fn, …) are refused before anything is sent. Covered by the same lease as desktop_type. ${NOT_FROM_USER}`,
+      description: `Press keys in one window on the user's desktop: chords separated by spaces, each chord's parts by "+" ("cmd+s", "down down enter", "cmd+shift+t"). ⌘Q/⌘W alone closes the window (asked every time); chords the SYSTEM acts on (⌘⇥, ⌃F2, fn, …) are refused before anything is sent. The same lease as desktop_type covers plain typing and navigation plus a short allowlist (⌘A/Z/⇧Z/S/F/G, ⌘/⌥/⇧ with arrows and Home/End/PageUp/PageDown); every other ⌘ chord and every ⌃⌥ combo — paste, copy, hide, close all — is asked every time. ${NOT_FROM_USER}`,
       inputSchema: z.object({
         window: z.string().min(1).describe("A window id from desktop_windows."),
         keys: z.string().min(1).describe('For example "cmd+s" or "down down enter".'),
@@ -679,6 +689,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             closing ? "close" : "keys",
             limits.ask,
             payload,
+            // O10: a chord outside the lease's allowlist is asked every time.
+            parsed.verdict === "keys" && parsed.hard ? true : undefined,
           );
           if ("error" in targeted) return targeted.error;
           const armed = await armedFor(ctx, targeted);
@@ -800,13 +812,15 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           const armed = await armedFor(ctx, targeted);
           if ("error" in armed) return armed.error;
           const delta = input.action === "scroll" ? (input.delta ?? { x: 0, y: -3 }) : undefined;
+          // A node's point is in the TREE's frame; an `at`/`to` in the shot's.
+          const from = input.node !== undefined ? "tree" : "shot";
           try {
             await backend.call(
               "input",
               {
                 token: armed.token,
                 window: targeted.info.id,
-                ...expectOf(ctx, targeted.info.id),
+                ...expectOf(ctx, targeted.info.id, from),
                 input: {
                   kind: "mouse",
                   action: input.action,

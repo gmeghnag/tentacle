@@ -88,7 +88,7 @@ describe("replies", () => {
       '{"id":4,"op":"shot","window":"w","maxEdge":768}\n',
     );
     expect(encodeDesktopRequest({ id: 5, op: "probe", protocol: DESKTOP_HELPER_PROTOCOL })).toBe(
-      `{"id":5,"op":"probe","protocol":2}\n`,
+      `{"id":5,"op":"probe","protocol":${DESKTOP_HELPER_PROTOCOL}}\n`,
     );
   });
 });
@@ -130,11 +130,11 @@ describe("offerVerdict", () => {
   test("a different protocol number names both numbers", () => {
     expect(offerVerdict({ kind: "probe", probe: probe({ protocol: 3 }) })).toEqual({
       offered: false,
-      reason: "helper protocol 3, tentacle speaks 2",
+      reason: `helper protocol 3, tentacle speaks ${DESKTOP_HELPER_PROTOCOL}`,
     });
     // The version is checked BEFORE the state: the numbers are the real problem.
     expect(offerVerdict({ kind: "probe", probe: probe({ protocol: 9, state: "locked" }) })).toEqual(
-      { offered: false, reason: "helper protocol 9, tentacle speaks 2" },
+      { offered: false, reason: `helper protocol 9, tentacle speaks ${DESKTOP_HELPER_PROTOCOL}` },
     );
   });
 
@@ -171,7 +171,7 @@ describe("probe grants (D2 decision 3)", () => {
   // reply is refused / `status` loses its two lines → red.
   test("grants survive the strip schema when sent, absent when not, and do not change the offer", () => {
     const probe = parseProbe({
-      protocol: 2,
+      protocol: DESKTOP_HELPER_PROTOCOL,
       os: "darwin",
       state: "ok",
       grants: { screenRecording: true, accessibility: true },
@@ -180,7 +180,7 @@ describe("probe grants (D2 decision 3)", () => {
     expect(offerVerdict({ kind: "probe", probe })).toEqual({ offered: true });
 
     const older = parseProbe({
-      protocol: 2,
+      protocol: DESKTOP_HELPER_PROTOCOL,
       os: "darwin",
       state: "no_permission",
       detail: "Accessibility",
@@ -238,7 +238,7 @@ describe("failure clauses", () => {
   });
 });
 
-describe("events (D3, protocol 2)", () => {
+describe("events (D3)", () => {
   // Mutation: parse events with the reply parser (the link's old order) → the
   // helper's own news is "a line that is not a reply", so the child is killed
   // the first time the person presses ⌃⌥⎋ → red.

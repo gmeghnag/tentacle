@@ -174,6 +174,23 @@ describe("decideDesktopAction", () => {
     expect(capture.verdict === "ask" && capture.reason).toBe("the whole screen");
   });
 
+  // Rule 6b (O10). Mutation: let a live lease run a `hard` action → ⌘V reads the
+  // clipboard and ⌥⌘W closes every window of the app, unasked → red.
+  test("a chord outside the lease's allowlist asks even inside a live lease, and grants nothing", () => {
+    const decision = decideDesktopAction(
+      leaseOn(notes),
+      action("keys", { window: notes, hard: true }),
+      ctx(),
+    );
+    expect(decision.verdict).toBe("ask");
+    expect(decision.verdict === "ask" && decision.hard).toBe(true);
+    expect(decision.verdict === "ask" && decision.grants).toBe(false);
+    // The same op WITHOUT the flag is what a lease covers.
+    expect(decideDesktopAction(leaseOn(notes), action("keys", { window: notes }), ctx())).toEqual({
+      verdict: "run",
+    });
+  });
+
   // Rule 4. Mutation: guess a target → an action runs on an unnamed window → red.
   test("a window-scoped op with no window is refused, never guessed", () => {
     for (const op of ["observe", "type", "keys", "mouse", "focus"] as const) {

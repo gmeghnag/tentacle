@@ -60,6 +60,76 @@ describe("close chords (the hard close op, never a keystroke)", () => {
   });
 });
 
+describe("lease coverage (O10: an allowlist, never a denylist)", () => {
+  const hard = (text: string): boolean => {
+    const decision = decideDesktopKeys(text);
+    if (decision.verdict !== "keys") throw new Error(`expected keys, got ${decision.verdict}`);
+    return decision.hard;
+  };
+
+  // Mutation: treat every postable chord as lease-covered → ⌘V pastes the
+  // clipboard and ⌥⌘W closes every window of the app, unasked, under a lease → red.
+  test("every ⌘ chord outside the allowlist is a HARD ask", () => {
+    for (const text of [
+      "cmd+v",
+      "shift+cmd+v",
+      "alt+shift+cmd+v",
+      "cmd+c",
+      "cmd+x",
+      "alt+cmd+w",
+      "cmd+h",
+      "alt+cmd+h",
+      "cmd+m",
+      "cmd+p",
+      "cmd+n",
+      "cmd+t",
+    ]) {
+      expect([text, hard(text)]).toEqual([text, true]);
+    }
+  });
+
+  // A ⌃⌥ combo is hard too: it is not typing and not navigation.
+  test("a ctrl+alt combo is a HARD ask", () => {
+    expect(hard("ctrl+alt+t")).toBe(true);
+  });
+
+  // Mutation: drop a row from the allowlist → ordinary editing needs a prompt per
+  // keystroke → red.
+  test("plain typing, navigation and the short allowlist stay lease-covered", () => {
+    for (const text of [
+      "a",
+      "shift+3",
+      "down down enter",
+      "tab",
+      "esc",
+      "alt+left",
+      "shift+home",
+      "ctrl+a",
+      "cmd+a",
+      "cmd+z",
+      "shift+cmd+z",
+      "cmd+s",
+      "cmd+f",
+      "cmd+g",
+      "shift+cmd+g",
+      "cmd+left",
+      "alt+up",
+      "shift+cmd+down",
+      "cmd+home",
+      "alt+pageup",
+    ]) {
+      expect([text, hard(text)]).toEqual([text, false]);
+    }
+  });
+
+  // One chord outside the allowlist makes the whole sequence a hard ask: the
+  // sequence is one approval, so nothing may ride a lease it does not cover.
+  test("a sequence is hard if any of its chords is", () => {
+    expect(hard("cmd+a cmd+c")).toBe(true);
+    expect(hard("cmd+a cmd+s")).toBe(false);
+  });
+});
+
 describe("system chords (refused, never sent)", () => {
   // Mutation: drop any one of these rows → that chord is posted into the window → red.
   test("every chord the OS itself acts on is refused", () => {
