@@ -3,7 +3,7 @@
 > **Status:** implementation (APPROVED)
 > **Branch:** `feat/remote-access-ra7`
 > **Type:** feat · **Size:** S · **Blast:** contained · **Suited:** executor per owner; standard Review
-> **Changelog:** `changelog.d/remote-control.added.md`
+> **Changelog:** `changelog.d/remote-access-ra7.added.md` (amended in Execution; was `remote-control.added.md`)
 
 ## Context
 
@@ -64,7 +64,7 @@ No product bug seen.
 | id | question | decision |
 |---|---|---|
 | OD1 | gate variable | **Reuse `TENTACLE_SLOW_TESTS=1`**: no env-guard change. A new variable would need guard code and its test for one file. The default skip count goes from four to five, so the §6 baseline text is updated. |
-| OD2 | fragment name | **`changelog.d/remote-control.added.md` only** (the slice row; `remote-access-ra3.md:8`). It is the feature-level fragment, so no `remote-access-ra7.*` one. |
+| OD2 | fragment name | **Amended in Execution:** one fragment, `changelog.d/remote-access-ra7.added.md` (the executor brief and AGENTS §10: the name is the task slug), and no `remote-control.*` one. It carries the feature-level bullet below, unchanged. |
 | OD3 | "real `connect`" | **`connectTui` in-process** with the real WebSocket dial and a fake `startTui`. The `connect` binary needs a PTY, and its rendering is not this slice's property. |
 | OD4 | what is a real process | **The daemon is a real child** (`bun <src>/main.ts daemon`, spawned by the real auto-start). The laptop side is in-process, with a real worker thread. |
 | OD5 | README placement | One line under the Quick start code block. |
@@ -101,7 +101,7 @@ The file header says what it proves, how to run it, and what it does not cover (
 ### Files
 
 1. `packages/cli/test/remote-control.live.test.ts` (new).
-2. `changelog.d/remote-control.added.md` (new), one bullet:
+2. `changelog.d/remote-access-ra7.added.md` (new; name amended, OD2), one bullet:
    > - **`/remote-control` hands a live local session to your folder's daemon.** In a local `tentacle` session it moves the conversation to the project's `tentacle daemon` (starting one if none runs; typed during a turn, it runs when the turn ends), so a paired phone (`tentacle pair`) or `tentacle connect` can follow and drive it, and the status bar shows `⇄ remote`. `/remote-control off` brings it back, and is refused while another client is attached. Quitting leaves the session on the daemon: `tentacle --resume` reaches it again (the picker marks it `on the daemon`), and `/sessions` in `tentacle connect` lists it.
 
    Sources: `tui/src/hop-command.ts:239-262`, `remote-control-view.ts:48-61`, `target-view.ts:28-43`, `cli/src/hop-plan.ts:171-180`, `cli/src/main.ts:2645-2650`, `tui/src/session-picker.ts:35`, `cli/src/connect.ts:411`. The bullet must NOT say the local TUI has `/sessions` (`tui/src/commands/sessions.ts:30-33`; only `connect` passes a directory), nor name `/pair` or `off --force` (neither exists).
@@ -137,6 +137,36 @@ The file header says what it proves, how to run it, and what it does not cover (
 - Whoever checks gate results by skip count must expect five.
 
 ## Execution
+
+*— claude-sonnet-5-5, 2026-11-30*
+
+**Load-bearing check (before any edit):** `bun .tentacle/tmp/remote-access-ra7/spike.ts` (Appendix) passed: turns 1–6 `history complete: true`, `hop1`/`hop2` moved to daemon, `off` moved to laptop, `daemons spawned: 1`, no daemon alive after SIGTERM. Capability missing: neither the test nor a fragment existed.
+
+**As built** (no product file changed):
+
+| slice | state | what |
+|---|---|---|
+| 1 live test | DONE | `packages/cli/test/remote-control.live.test.ts`, stages 1–8 |
+| 2 fragment | DONE | `changelog.d/remote-access-ra7.added.md` |
+| 3 README | DONE | one line under Quick start |
+| 4 skip baseline | DONE | `AGENTS.md` §6 and `docs/AGENTS-core.md` §6: four → five |
+
+**Drift from Implementation:**
+- Fragment name (OD2, Files 2, header): amended above. `remote-access-ra3.md:8` and `remote-access-ra4.md:6` still name `remote-control.added.md` (historical docs, left alone).
+- `afterAll` needs a timeout argument: the default hook timeout is **5 s**, which would cut the 10 s poll off before the SIGKILL. `bun-types` declares `afterAll(fn)` only, so the file assigns it to a two-argument type (no cast). Proof, scratch `hook.test.ts` with a 7 s hook: without the argument `a beforeEach/afterEach hook timed out` at 5001 ms; with it, ran to 7001 ms.
+- Gate-on runs used `bun test --env-file=.tentacle/tmp/remote-access-ra7/slow.env <file>` (the file holds `TENTACLE_SLOW_TESTS=1`): the `VAR=1` command prefix needed an approval this session did not have.
+
+**Evidence**
+- Gate off: `0 pass 1 skip 0 fail`. With the two changelog test files: `21 pass 1 skip 0 fail`.
+- Gate on, final file: 1 pass, 22 expect() calls, ~1.9 s, 4 consecutive runs; `pgrep -fl "…/remote-access-ra7/packages/cli/src/main.ts"` then found nothing.
+- `bunx biome check` on the test: clean. `tsc` on a scratch config listing only the test: no error in it (it first caught the `afterAll` arity; the config's two other errors are in untouched files under its own `typeRoots`).
+
+**Mutations** (each reverted; `git diff --stat` lists no product file)
+1. Plan target: removed the daemon `release()` branch in `hop-runtime.ts:251-254`. RED at stage 4: `error: not archived after the quit — Expected: false, Received: true`; no daemon left. Green after revert.
+2. Failure after stage 6 with the daemon frozen (`SIGSTOP`): `afterAll` waited 10 s, killed it and failed with `daemon pid(s) 32361 ignored SIGTERM — killed`; no daemon left.
+3. A test timeout after the last stage: no daemon left. Weak as proof of `afterAll`: Bun itself printed `killed 1 dangling process`.
+
+**Not verified:** removal of the temp root was not listed separately (outside the session's readable dirs). The full `bun run check` is the orchestrator's script. No product bug seen.
 
 ## Review
 

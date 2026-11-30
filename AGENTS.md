@@ -104,9 +104,10 @@ style suggestions.
     (refreshed by `bun run test:timings`, never written by a gate run). Bare
     `bun test` runs the SAME files serially (~10 min): use it only to bisect an
     isolation question (`bun test <path>` for one file/dir is still the
-    iteration form, §4). **Baseline: all pass except the four opt-in
+    iteration form, §4). **Baseline: all pass except the five opt-in
     skips** — live-k8s (`TENTACLE_K8S_SERVER`), live-docker (`TENTACLE_DOCKER_TESTS=1`),
-    the real-socket keepalive test (`TENTACLE_SLOW_TESTS=1`, ~12 s) and the
+    the real-socket keepalive test (`TENTACLE_SLOW_TESTS=1`, ~12 s), the
+    `/remote-control` live check (`TENTACLE_SLOW_TESTS=1`) and the
     real-helper desktop contract (`TENTACLE_DESKTOP_HELPER=<path>`, a Mac with both TCC grants); those skips are NOT failures. The total grows with every
     task, so no exact count is pinned here — it only goes stale; run it, and any
     *new* fail (or a non-opt-in skip) is yours. Parallel is also STRICTER: a
