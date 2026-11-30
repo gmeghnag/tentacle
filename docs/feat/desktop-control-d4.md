@@ -1,0 +1,367 @@
+# feat/desktop-control-d4 — desktop control on the phone: ask card with the window thumbnail, lease banner with a live thumbnail, Stop / +10 min, the `/tools` desktop row
+
+> **Status:** implementation (APPROVED — orchestrator decisions delegated by the owner, below; the LOOK of the banner and of the ask card waits on the owner's mockup pick, O10)
+> **Branch:** `feat/desktop-control-d4`
+> Type: feat · **Size:** L · **Blast:** cross-module · **Suited:** Opus executes S1–S3 (protocol, lease store, daemon, client); Sonnet may execute S4–S5 (mobile) + simulator check; **mandatory fresh-context Opus Review** red-teaming AGENTS §7 (person-only extend, pod not trusted, no neverCapture leak)
+> **Changelog:** `changelog.d/desktop-control-d4.added.md` — `- **Desktop control from the phone.** When tentacle asks to act on a window of your computer, the phone's ask card shows a thumbnail of that window. While tentacle controls a window, the session shows a banner with that window's live thumbnail, the time left, Stop and +10 min — the same controls as the menu-bar item on the computer.`
+
+## Context
+
+*— claude-opus-5-5, 2026-11-30*
+
+**Why.** Row D4 of `docs/feat/desktop-control.md:281` and the owner's «Phone
+parity» decision (`:265`, owner 2026-11-30 «il telefono dovrebbe rispecchiare il
+pc» → «si parità»): the phone gets the SAME lease (≤ 10 min, one window) and the
+SAME controls as the PC indicator — a banner in the session with who holds
+control, the window, time left, **Stop** and **+10 min** (a person's answer,
+from the PC or the phone; never the model) — and the banner carries a **live
+thumbnail of the controlled window** (only the leased window, the same capture
+the tools take, low rate, small, never a `desktop.neverCapture` window). The
+eval also asks that the phone's ask card carries the target window's thumbnail
+"so the owner approves what they see, not a title" (`desktop-control.md:190-195`),
+and D4 owns the `/tools` desktop row on the phone. D3 explicitly left "phone
+banner, +10 min from the phone, live thumbnail, per-device detach" to D4
+(`docs/feat/desktop-control-d3.md:328`).
+
+Builds on D0–D3b (merged 954a1e6c): the pure lease (`packages/core/src/desktop-lease.ts`),
+the lease store and the ten tools (`packages/tools/src/desktop-leases.ts`,
+`desktop.ts`), the helper link with events (`packages/cli/src/desktop-link.ts`),
+the macOS helper with the menu-bar indicator (`native/desktop-mac`).
+
+**Constraints.** AGENTS §7: the phone's +10 min must be a person's tap and
+nothing the model can reach; a pod is not trusted; the thumbnail never shows a
+neverCapture window. Protocol additions follow §7 "fields and methods are free;
+a display update kind is free". Mockups (≥ 2 variants of the banner and of the
+ask card) are being drawn in `.tentacle/mockups/desktop-phone/`: behaviour first,
+the look after the owner's pick (like D3 O7).
+
+**Repro** (2026-11-30, `feat/desktop-control-d4` @ 7f418aa1 = main, Bun 1.4.3;
+`.tentacle/tmp/desktop-control-d4/repro.ts`, run `bun repro.ts`):
+
+```ts
+const W = "/Users/gmeghnag/tentacle/.tentacle/worktrees/desktop-control-d4";
+const { UPDATE_CLASS, Method } = await import(`${W}/packages/protocol/src/index.ts`);
+const { DesktopLeases } = await import(`${W}/packages/tools/src/desktop-leases.ts`);
+console.log("1. desktop_lease update kind:", Object.hasOwn(UPDATE_CLASS, "desktop_lease"));
+console.log("2. desktop RPC methods:", Object.values(Method).filter((m) => String(m).includes("desktop")));
+const s = new DesktopLeases({ now: () => 0, arm: async () => {}, disarm: () => {} });
+console.log("3. store extend-by-device / change listener:",
+  typeof (s as Record<string, unknown>).extend, typeof (s as Record<string, unknown>).onChange);
+let hits = 0;
+for await (const f of new Bun.Glob("**/*.{ts,tsx}").scan(`${W}/apps/mobile/src`)) {
+  if ((await Bun.file(`${W}/apps/mobile/src/${f}`).text()).includes("desktop")) hits++;
+}
+console.log("4. apps/mobile/src files mentioning desktop:", hits);
+```
+
+```
+1. desktop_lease update kind: false
+2. desktop RPC methods: []
+3. store extend-by-device / change listener: undefined undefined
+4. apps/mobile/src files mentioning desktop: 0
+```
+
+Nothing tells a client a lease exists, nothing lets a device stop or extend it,
+no thumbnail crosses the wire, and the app knows nothing about desktop control.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-11-30* — **APPROVED** (owner-delegated; every
+orchestrator decision below is the recommended option and none weakens an AGENTS
+§7 rule — O3/O4 strengthen D3's; the LOOK waits on the mockup pick, O10).
+
+### Load-bearing assumption
+
+**A lease is lengthened only by `extendLease` with a runtime-validated
+`PersonOrigin`, and the phone's origin can be built only from the socket's
+authenticated device principal — never from a frame field, and never from a
+socket the model can open.** Proven:
+- `extendLease` refuses a non-live lease and a non-person origin at runtime
+  (`packages/core/src/desktop-lease.ts:283-304`); `isPersonOrigin` accepts
+  `{kind:"device", deviceId}` only with a non-empty string id
+  (`:262-276`, the comment at `:261` already says "D4 feeds `by` from the wire").
+  The `device` origin kind exists since D0 (`:86-88`).
+- The ONLY caller today is the helper's `extend` event, with the fixed
+  `INDICATOR` origin (`packages/tools/src/desktop-leases.ts:66-67,216-237`); no
+  tool path reaches it (D3 test "no tool input can extend",
+  `docs/feat/desktop-control-d3.md:318`).
+- A connection's principal is decided once at the handshake and never upgraded
+  (`packages/daemon/src/connection.ts:200-208`); a device principal comes only
+  from the Noise device verdict (`packages/daemon/src/device-accept.ts:213`,
+  `device-authority.ts:205-211`), and the code already names the device from the
+  socket, "never a frame's claim" (`connection.ts:1234-1237`).
+- The model's reachable socket is a **`token`** one, not a device: a shell
+  command running as the user can read `serve`'s token and dial it, but cannot
+  become a device (that needs the phone's private Noise key; the daemon holds
+  only public keys). Hence O3: extend and thumbnails are **device-only**.
+
+### Preconditions (verified)
+
+- **The phone reaches only `serve`, and `serve` alone builds the lease store.**
+  The relay splices each phone stream into `acceptDevice` → the same
+  `Connection` (`packages/daemon/src/relay-link.ts:1-18`); the desktop toolset
+  is built by `serve.ts:673-686` and `worker.ts:477` only (`desktopToolsetOf`,
+  `packages/cli/src/desktop-link.ts:62-85`); a pod daemon offers no desktop tool
+  (`packages/cli/test/desktop-tools-wiring.test.ts:164,172`).
+- **The store already holds what the banner shows** (`active()`, `lookup`,
+  `lastEnd`, "D4's banner reads it", `desktop-leases.ts:90-118`) but has **no
+  change notification and no lease id** (repro 3; `DesktopLeaseRecord` =
+  `{lease, token}`, `:46-49`). The token is the helper latch key and stays
+  daemon-side.
+- **Extend re-arms the helper with the new expiry** (`desktop-leases.ts:230-236`),
+  which is what updates the PC indicator's time left — a device extend reuses it.
+  A TS `close` disarms (`:186-192, 283-286`), which clears the helper latch
+  (D3 O3, `desktop-control-d3.md:127-136`).
+- **The window-only capture**: the helper captures one window with
+  `SCContentFilter(desktopIndependentWindow:)` (`native/desktop-mac/Sources/TentacleDesktop/Shot.swift:43`),
+  so an overlapping window (a password manager popup) is not in the picture;
+  PNG unless over 8 MiB (`Shot.swift:15,109-117`). The tool re-checks that the
+  bytes are of the window asked for and not neverCapture before keeping them
+  (`packages/tools/src/desktop.ts:543-551`); `shot` takes `{window, maxEdge}`
+  (`desktop.ts:539-541`, `desktop-wire.ts:198-206,236`).
+- **A neverCapture window is refused before any ask** (rule 1,
+  `desktop-lease.ts:177-179`), so it never gets a lease nor an ask card.
+- **The ask payload is built field by field**, "never by spread", so a new
+  process-internal field on `PermissionRequest` never leaks onto the wire by
+  accident (`packages/daemon/src/permission-map.ts:68-99`); the daemon mints the
+  `requestId` with the request object in hand (`hosted-session.ts:1668-1672`).
+  `desktop_action` is already once-only on the phone (`onceOnlyAsk`,
+  `apps/mobile/src/permission-sheet.ts:329-333`).
+- **The precedent for per-session host state on the wire is `previews`**:
+  injected port (`hosted-session.ts:1431-1434`), full-state display update
+  (`packages/protocol/src/updates.ts:468-475`, class `:630`), snapshot field
+  (`session.ts:1644-1648`), client routing (`packages/client/src/mapping.ts:406-408`,
+  `remote-session.ts:2802-2803`, `RemoteClient.onSessionPreviews`
+  `remote-client.ts:1744`), owner-scoped methods (`connection.ts:595-610`,
+  `requirePreviewDevice`/`requirePreviewOwner` `:1058-1073`). D4 copies it.
+- **Protocol class rules** (AGENTS §7): a `display` update kind is free (an
+  older client shows `unsupported` once); fields are free (strip schemas);
+  methods are free (`MethodNotFound`). D4 adds only these → **no
+  `protocol.d/` note, no `PROTOCOL_VERSION` move**.
+- **Bytes: BF5 (daemon → client blob download) is not built.** The client's
+  inbound byte frames feed only uploads' `blob/have`
+  (`remote-client.ts:3713-3732`); the only `BlobMux` receiver is the daemon's
+  intake (`packages/daemon/src/blob-intake.ts:50`, `connection.ts:310`);
+  BF5 is a queued slice (`docs/eval/binary-frames.md:627`). See O1.
+- **The `/tools` desktop row already exists generically**: the Built-in segment
+  is one band per group from `session/tools` (`apps/mobile/src/tools-view.ts:14-17,186-208`),
+  `desktop` is a group (`packages/core/src/tool-groups.ts:46-57`), switched by the
+  existing `session/set_capability` path (mobile-tool-toggles 0b9fb5c8). D4 pins
+  it and adds the row's note; no second switch path.
+
+### Orchestrator decisions (delegated; each the recommended option)
+
+- **O1 — Thumbnails are PULLED by an RPC, base64 in the result, for now.**
+  "Prefer bytes" needs a daemon→client byte stream, which is BF5 and not built
+  (Preconditions). Building it here would pull a load-bearing slice into a
+  cross-module task. A thumbnail is small (≤ 320 px edge, ≤ 256 KiB decoded,
+  O7), so base64 costs ≤ 86 KiB extra per frame, at ≤ 1 frame / 3 s, only while
+  a phone looks. A pull also gives the rate control to the viewer for free (no
+  phone looking → no capture at all). **Debt:** when BF5 lands, the result's
+  `data` moves to a blob stream (its own `protocol.d/` note there).
+- **O2 — Three session methods, one display update, two optional fields.**
+  `session/desktop_lease_stop {sessionId, leaseId}`,
+  `session/desktop_lease_extend {sessionId, leaseId, seen}`,
+  `session/desktop_thumbnail {sessionId, of: {lease: leaseId} | {ask: requestId}, have?}`;
+  update `desktop_lease` (class **display**, full state) + `OpenResult.desktopLease`
+  (snapshot, optional); `PermissionRequestUpdate.preview?: {width, height}` (a
+  marker: "a thumbnail can be pulled for this ask").
+- **O3 — Who may call (stricter than previews):** `extend` and `thumbnail` →
+  **device principal only** (a `token` socket is reachable by a shell command
+  running as the user, i.e. potentially by the model: it must not extend, and
+  must not get pixels outside the ask flow); `stop` → device or token (stopping
+  is always safe, as `preview_stop`, `connection.ts:598`). The device id in the
+  `PersonOrigin` is `this.principal.id`, never a param. Every method needs the
+  session `open` on this connection (`this.lookup`, as `connection.ts:597`).
+- **O4 — One tap = one +10, even on a replayed frame.** `extend` carries `seen`
+  = the lease's extension count the banner showed; the store extends only when
+  `lease.extensions.length === seen`, else answers `{ok: false, reason: "stale",
+  lease}` with the current state. A reconnect replay, a double tap, two phones
+  at once → exactly one +10. The app never retries an extend by itself.
+- **O5 — Time left without clock skew.** The update and the snapshot carry
+  `expiresInMs` measured by the daemon at send; the phone's deadline is its own
+  receipt time + `expiresInMs` (never the Mac's wall clock compared to the
+  phone's).
+- **O6 — The ask card's thumbnail is captured AT ASK TIME and frozen**, by the
+  toolset's `gate` right before it asks (only when the action names a window and
+  is not `display_capture`; a refused window never reaches `gate`). It rides the
+  process-internal `PermissionRequest.preview` (bytes + dims), stays in memory
+  with the pending ask in `HostedSession` and dies when the ask settles — never
+  in the log, the sidecar's pending record, or the `permission_request` update
+  (only the `{width, height}` marker). A capture that fails or times out
+  (1.5 s) → the ask goes out without a preview; the ask is never delayed or
+  dropped for a thumbnail. A daemon restart re-asks a suspended call
+  (`docs/feat/suspended-turn-resume.md`), which captures afresh.
+- **O7 — "The same capture the tools take" = the same helper `shot` op through
+  the same re-checks**, extracted from `desktop_shot` into ONE function
+  `checkedShot(window, maxEdge)` (window id equal, app equal, app not
+  neverCapture — `desktop.ts:543-551` today) used by the tool, the ask preview
+  and the live thumbnail. Not the model's image-store bytes (a different size,
+  and the store is the model's). Live thumbnail: `maxEdge` 320, the daemon
+  captures at most once per 3 s per lease and serves that frame to every viewer;
+  `have` = the frame's hash → `{unchanged: true}` (no bytes) when it did not
+  change. Only the leased window: the method takes a lease id or a pending ask
+  id, **never a window id** — the phone cannot point the capture anywhere.
+- **O8 — Lease ends by detach of the granting device: deferred to a follow-up
+  (`feat/desktop-control-d4b`, to add to TODO.md).** It needs the answering
+  principal threaded through the broker's answer (`resolvePermission` →
+  `HostedSession` settle → `PermissionResponse` → the tool's `gate`), i.e. a
+  change to the single-broker seam that deserves its own load-bearing review.
+  Not a §7 weakening: no §7 rule names it, and every existing stop path stays —
+  turn end, ≤ 10 min, the PC indicator, ⌃⌥⎋, physical input — plus D4's Stop on
+  every attached device. (D3 O8 had scheduled it here; this moves it one slice.)
+- **O9 — Laptop TUI shows nothing new.** The PC has the menu-bar indicator; the
+  client routes `desktop_lease` to a listener (so a `connect` TUI never prints
+  `unsupported`) and the TUI does not render it.
+- **O10 — Look after the mockup pick.** The executor builds S4–S5 with a plain
+  look (text + the thumbnail `Image` + two buttons; mascot + state, not colour
+  alone) and swaps in the owner's chosen variants from
+  `.tentacle/mockups/desktop-phone/` before Review.
+
+### Design
+
+**Lease store** (`packages/tools/src/desktop-leases.ts`). `DesktopLeaseRecord`
+gains `id` (a fresh UUID per lease, distinct from the helper token). New
+`onChange?: (sessionId) => void` option fired after `open`, every extend and
+every `close`. The helper `extend` branch becomes one method
+`extend(sessionId, leaseId, by: PersonOrigin, seen?: number)` →
+`{ok: true, record} | {ok: false, reason: "no-lease" | "stale" | "not-live" | "not-a-person"}`,
+used by `onHelperEvent` (`INDICATOR`, no `seen`) and by the device RPC; the
+re-arm + re-schedule code is unchanged. New `stop(sessionId, leaseId)` =
+`close(sessionId, "stop")` when the id matches. All decisions stay in the pure
+`desktop-lease.ts` (no change there).
+
+**Toolset** (`packages/tools/src/desktop.ts`). `checkedShot` (O7). `gate`
+captures the ask preview (O6) and sets `request.preview`. New
+`toolset.thumbnail(sessionId, leaseId, have?)` → `{ok, mimeType, data, width,
+height, hash, capturedAt} | {ok: true, unchanged: true} | {ok: false, reason}`,
+with the per-lease 3 s cache; refused when the lease is not live or not that id.
+New `toolset.leaseView(sessionId)` → the banner state (app, title, window id,
+holder label = the store's `labelOf`, `expiresInMs`, `extensions`, `leaseId`)
+or `null` + `lastEnd`.
+
+**Daemon.** `SessionHost` option `desktop?: DesktopPort`
+(`{view(sessionId), watch(listener), stop, extend, thumbnail}`), passed by
+`serve.ts` only (built from the toolset; the worker passes none). `HostedSession`
+subscribes and emits `{type: "desktop_lease", lease: View | null, ended?}`
+(full state, display; never persisted, like previews' OD6) and puts the same in
+the snapshot. `permission-map.ts` sets `preview: {width, height}` when
+`req.preview` exists; `HostedSession` keeps `req.preview` beside the pending ask
+and exposes `askPreview(requestId)` (gone once settled). `Connection` handles
+the three methods with O3's principal rules; `extend` builds
+`{kind: "device", deviceId: this.principal.id}`.
+
+**Client** (`@tentacle/client`). `mapping.ts`/`remote-session.ts` route
+`desktop_lease` to `RemoteClient.onSessionDesktopLease` (as `previews`);
+`RemoteSession.onDesktopLease`, `desktopLeaseStop`, `desktopLeaseExtend`,
+`desktopThumbnail`. Snapshot read on open/resync.
+
+**App** (`apps/mobile`). Pure `desktop-lease-view.ts`: update + receipt clock →
+banner view-model (holder, app, sanitized title, `m:ss` left, `canExtend`,
+`canStop`, thumbnail state), a poll plan (`poll every 3 s ⇔ lease live ∧ banner
+visible ∧ app active`), the `have`/`unchanged` bookkeeping, and the extend
+request built from the shown `seen`. `permission-sheet.ts`: a desktop ask with
+a `preview` marker → the card pulls `{ask: requestId}` once. The `+10 min`
+call is bound only to the banner button's `onPress` (never a notification
+action, never a retry). `tools-view.ts`: the `desktop` band's note ("Your
+computer's windows · every action asks you"). Components: `DesktopLeaseBanner.tsx`
+in the session screen, the thumbnail in the permission sheet — dumb renderers
+(AGENTS §7).
+
+### Files (dependency order)
+
+1. `packages/protocol/src/desktop.ts` (new: the three methods' params/results,
+   `DesktopLeaseViewSchema`), `updates.ts` (`DesktopLeaseUpdateSchema`, union,
+   `UPDATE_CLASS.desktop_lease = "display"`), `session.ts` (`desktopLease?` in
+   the snapshot), `permission.ts` (`preview?` on the update), `methods.ts`,
+   `index.ts`; `schema/protocol.json` regenerated by the repo generator
+   (`json-schema.test.ts`).
+2. `packages/core/src/permission.ts` — `PermissionRequest.preview?` (process-internal).
+3. `packages/tools/src/desktop-leases.ts`, `desktop.ts`, `index.ts`.
+4. `packages/daemon/src/permission-map.ts`, `hosted-session.ts`,
+   `session-host.ts`, `connection.ts`.
+5. `packages/cli/src/desktop-link.ts` (`onChange` wiring, the port),
+   `serve.ts` (pass the port).
+6. `packages/client/src/mapping.ts`, `remote-session.ts`, `remote-client.ts`.
+7. `apps/mobile/src/desktop-lease-view.ts` (new), `permission-sheet.ts`,
+   `tools-view.ts`, `session-screen-controller.ts`; components
+   `DesktopLeaseBanner.tsx` (new) + the permission sheet's thumbnail.
+8. `changelog.d/desktop-control-d4.added.md`; TODO.md follow-up line for O8
+   (orchestrator); this doc.
+
+Slices: **S1** protocol + core (1–2) → **S2** store + toolset (3) → **S3**
+daemon + cli + client (4–6) → **S4** app logic (pure modules + wiring, 7) →
+**S5** look after O10 + simulator check → **S6** gate + doc.
+
+### Failure modes
+
+| Case | Converges to |
+|---|---|
+| Model tries to extend (tool input, shell → `token` socket) | no tool path (D3); `token` principal → `Unauthorized`; the store never sees it |
+| Extend replayed / double tap / two phones at once | `seen` ≠ current count → `stale` + current state; exactly one +10 (O4) |
+| Extend as the lease expires / after turn end | `not-live` → "control already ended"; banner shows ended |
+| Extend of an old lease id | `no-lease`; nothing changes |
+| Stop from the phone while the model types | `close("stop")` → disarm → helper latch stops before the next event; the in-flight call fails, next action asks again; PC indicator goes idle |
+| Thumbnail of a window id reused by another app / now neverCapture | `checkedShot` refuses (id, app, list) → no frame, `reason: "window changed"`; nothing cached |
+| Phone asks a thumbnail with no live lease / settled ask | `{ok: false, reason: "gone"}`; no capture is taken |
+| Phone tries to name a window | impossible: the schema has lease/ask ids only (strip drops extra fields) |
+| Helper busy or slow while typing | capture timeout 1.5 s → last cached frame with its `capturedAt`, or `reason: "busy"`; never blocks an action (to verify: helper op concurrency, S0 below) |
+| Ask preview capture fails | the ask goes out without a preview (never delayed / dropped) |
+| Older app (no `desktop_lease`) | display class: `unsupported` once; asks still work without a thumbnail |
+| Older daemon (no methods / marker) | `MethodNotFound` → "update tentacle on the computer"; no banner arrives |
+| Phone offline / app backgrounded | polling stops (no capture); lease still bounded by turn + ≤ 10 min + PC controls; reconnect → snapshot state |
+| Daemon / helper restart | helper exit ends every lease (`helperExited`) → `onChange` → banner null; asks re-raised capture afresh |
+| Pod daemon sends `desktop_lease` / `preview` to the laptop | the laptop TUI renders neither (O9); the phone never connects to a pod |
+| Window title is injection text | rendered as text via `sanitizeDisplay`, never as an instruction or link |
+| A neverCapture window | refused before ask (rule 1) → no ask card, no lease, no banner, no thumbnail |
+
+### Tests (red before green; fakes, never real input)
+
+- `tools/test/desktop-leases-d4.test.ts` (new, injected clock/arm/disarm):
+  device extend → `expiresAt + 10 min`, `extensions[].by.deviceId`, one re-arm;
+  `seen` mismatch → `stale`, unchanged; `by` = `{kind:"model"}` or deviceId `""`
+  → `not-a-person`; expired → `not-live`; wrong id → `no-lease`; `stop` → disarm
+  + `lastEnd = stop`; `onChange` fires on open/extend/close exactly once each.
+  **Red:** no `extend`/`onChange`/`id` today (repro 3).
+- `tools/test/desktop-thumbnail.test.ts` (new, scripted backend): thumbnail of
+  the live lease → bytes from `shot{maxEdge: 320}`; a second call inside 3 s →
+  no second `shot`; `have` = hash → `unchanged`; backend returns another app or
+  a neverCapture app for the leased id → refused, nothing cached; no lease →
+  `gone`, zero `shot` calls; gate attaches a preview to a window ask, none to
+  `display_capture`, ask still raised when `shot` throws. Mutation: drop the
+  neverCapture check in `checkedShot` → the leak test fails.
+- `daemon/test/desktop-lease-rpc.test.ts` (new, a fake port + device/token
+  connections as the previews tests): `desktop_lease` emitted on change and in
+  the snapshot; `extend` from `token` → `Unauthorized`; from a device → the port
+  receives `{kind:"device", deviceId: <principal id>}` even when params carry a
+  forged `deviceId`; thumbnail from `token` → `Unauthorized`; ask preview served
+  while pending, `gone` after settle; the `permission_request` frame carries only
+  `{width, height}` (no bytes), and the pending record written to disk has no
+  preview. Mutation: build the origin from params → the forged-id test fails.
+- `protocol/test/…`: `desktop_lease` is `display` in `UPDATE_CLASS`; schemas
+  strip extras (a `window` field on `desktop_thumbnail` is dropped);
+  `json-schema.test.ts` green after regeneration; the version test unchanged.
+- `client/test/desktop-lease.test.ts`: the update reaches `onDesktopLease`, never
+  a turn's stream nor `unsupported`; snapshot seeds it on open.
+- `apps/mobile/test/desktop-lease-view.test.ts`: time left from receipt +
+  `expiresInMs` (a phone clock 5 min off changes nothing); poll plan table;
+  extend request uses the shown `seen`; ended/stale states; title sanitized.
+- `apps/mobile/test/permission-sheet.test.ts` (+cases): desktop ask with marker
+  → one pull by request id; without → none; options stay once-only.
+- `apps/mobile/test/tools-view.test.ts` (+case): a `desktop` group from
+  `session/tools` renders one band with its switch and note via the existing
+  `Band`/`set_capability` path.
+- **S0 check (executor, before S2):** does the macOS helper serve a `shot` while
+  an `input` op is in flight (reader thread vs op queue, `main.swift`)? If ops
+  are serialised, the 1.5 s timeout + cached frame above holds; if a `shot`
+  could delay a keystroke batch, STOP and revise O7's rate.
+- Simulator (S5): the banner with a fake lease + thumbnail, Stop, +10 min, the
+  ask card with a thumbnail, light/dark.
+
+## Execution
+
+*— <model-id>, <date>*
+
+## Review
+
+*— <model-id>, <date>*
