@@ -27,8 +27,8 @@ import type { TentacleConfig } from "../src/config.ts";
 import { createHopRuntime } from "../src/hop-runtime.ts";
 import { createHopTargets } from "../src/hop-targets.ts";
 import { type LocalRuntime, createLocalRuntime } from "../src/local-runtime.ts";
-import type { HopBuilt, HopOwner } from "../src/session-hop.ts";
 import { DAEMON_TOKEN_REFUSAL } from "../src/serve-pick.ts";
+import type { HopBuilt, HopOwner } from "../src/session-hop.ts";
 import { SessionSaver } from "../src/session-saver.ts";
 
 // docs/feat/remote-access-ra3.md T3/T4(a)/T6/T8: the daemon HOP end to end —
@@ -124,7 +124,13 @@ function serve(model: ModelProvider, persist: boolean, tools?: ToolRegistry, max
   const connections: Connection[] = [];
   const dial = async (): Promise<DuplexChannel> => {
     const [daemonCh, clientCh] = createChannelPair();
-    connections.push(new Connection(daemonCh, host));
+    const connection = new Connection(daemonCh, host);
+    // The pair's close IS this rig's socket close, and production's socket close
+    // calls `connection.close()` (daemon/src/ws-server.ts:444) — its DETACH. The
+    // `Connection` itself only sees a channel close through the peer, which
+    // rejects the pending requests but learns nothing about detaching.
+    daemonCh.setOnClose(() => connection.close());
+    connections.push(connection);
     return clientCh;
   };
   return {
@@ -250,8 +256,7 @@ async function setup(
     readonly wrapDaemon?: (built: HopBuilt) => HopBuilt;
     /** Wrap the initial (worker) runtime (a forced `freeze`/`ownUse` answer). */
     readonly wrapInitial?: (runtime: LocalRuntime) => LocalRuntime;
-    /** The target daemon's model and tools (T7's ask), and the broker's requester. */
-    readonly targetModel?: ModelProvider;
+    /** The target daemon's tools (T7's ask), and the broker's requester. */
     readonly targetTools?: ToolRegistry;
     readonly ask?: PermissionRequester;
     /** The target daemon's `maxSessions` (T4(c): its cap refuses the adopt). */
@@ -266,7 +271,7 @@ async function setup(
     permissions.setRequester(opts.ask);
   }
   const oldDaemon = serve(new Reply("reply-A"), false);
-  const targetModel = opts.targetModel ?? new Reply("reply-B");
+  const targetModel = new Reply("reply-B");
   const target = serve(targetModel, true, opts.targetTools, opts.targetMax);
   const localDaemon = serve(new Reply("reply-C"), false);
 
@@ -451,16 +456,25 @@ describe("T4(a) local → daemon refusals: nothing is touched", () => {
 });
 
 describe("T4(b) local → daemon: a BUSY worker refuses before any flip (D8)", () => {
-  const busy = (own: { running?: boolean; jobs?: number; schedules?: number } | null) =>
-    async () => {
+  const busy =
+    (own: { running?: boolean; jobs?: number; schedules?: number } | null) => async () => {
       if (own === null) return null;
       return {
-        own: { running: own.running ?? false, jobs: own.jobs ?? 0, attached: 1, schedules: own.schedules ?? 0 },
+        own: {
+          running: own.running ?? false,
+          jobs: own.jobs ?? 0,
+          attached: 1,
+          schedules: own.schedules ?? 0,
+        },
         others: 0,
       };
     };
 
-  const rows: { name: string; own: { running?: boolean; jobs?: number; schedules?: number } | null; notice: string }[] = [
+  const rows: {
+    name: string;
+    own: { running?: boolean; jobs?: number; schedules?: number } | null;
+    notice: string;
+  }[] = [
     {
       name: "a turn is running",
       own: { running: true },
@@ -521,7 +535,8 @@ describe("T4(c) local → daemon: an adopt the daemon refuses is taken back", ()
     await rig.saver.drain();
     await rig.store.drain();
     const stored = await rig.store.load(uid);
-    const texts = stored.status === "ok" ? stored.record.messages.map((m) => String(m.content)) : [];
+    const texts =
+      stored.status === "ok" ? stored.record.messages.map((m) => String(m.content)) : [];
     expect(texts).toContain("after the failed hop");
     expect(rig.notices).toEqual([]);
     expect(await filesIn()).toContain(`${uid}.jsonl`);
@@ -560,17 +575,19 @@ describe("T9 rollback never closes (Q1: a daemon target is rolled back by DETACH
   test("the retried adopt fails too: the session stays LIVE on the daemon, never archived", async () => {
     // Mutation: `daemonTarget`'s rollback = `dispose()` → the `serve` daemon
     // keeps the claimed session ARCHIVED and this row goes red.
-    const dials: DuplexChannel[] = [];
     const rig = await setup({
-      // The daemon keeps the session it claimed, and its cap (1) refuses every
-      // later open — the retried adopt included.
-      targetMax: 1,
+      // The daemon keeps the session it claimed; the disambiguation's own
+      // retried adopt then fails too. NOT via `maxSessions`: the session is
+      // already LIVE, so the retry is an attach and `admitLive` counts only a
+      // new session (or a reopen) — the cap can never refuse it. The link is
+      // what is down instead.
       dial: (real) => {
         let n = 0;
         return async () => {
-          const channel = await real();
-          dials.push(channel);
-          return n++ === 0 ? lossy(channel, "session/open") : channel;
+          if (n++ > 0) {
+            throw new ChannelError("gone", "the daemon stopped answering");
+          }
+          return lossy(await real(), "session/open");
         };
       },
     });
@@ -641,4 +658,3 @@ describe("T8 teardown: quitting on the daemon DETACHES", () => {
     expect(row?.attached).toBe(0);
   });
 });
-
