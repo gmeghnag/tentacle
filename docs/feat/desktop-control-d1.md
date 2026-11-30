@@ -450,3 +450,14 @@ Findings (all HIGH: gate):
 **Attacks tried:** (a) pod reach — `createServeAgent` has one call site (`serve.ts:913`, `reloadedHost`), `podSessionHost` untouched: holds. (b) single broker — tools ask only via `limits.ask` bound to `permissions.request` (`wiring.ts:1555`): holds. (c) terminal — helper stderr is a log fd, no `inherit`: holds. (d) neverCapture normalisation: core rule 1 (`desktop-lease.ts` `isNeverCaptured`: trim+lowercase) ≠ tool's `desktopAppKey` (also strips `.exe`, collapses spaces) — a `KeePass.exe` window is asked instead of refused and captured helper-side, then dropped by the reply re-check; no leak, nit for D5 (one normaliser). (e) probe answered `ok:false` (`desktop-link.ts:305-314`) keeps the child alive and a later `ensureChild` skips the re-probe — nit, unreachable while start-up gates the group. (f) planned daemon-reload test absent; covered at unit level by `isDefaultOffTool` (mutation d) — acceptable.
 
 **Executor behaviour:** design faithful to Implementation; the follow-up commit claimed to fix gate failures but the gate was not re-run green.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-11-30* (fresh context; same model as round 1)
+
+**Verdict: PASS.** Commit 32033f01 fixes all three round-1 findings and changes no product code: imports sorted, files formatted, `SKILL.md` regenerated, and the fixture's stdin loop now uses `getReader()`.
+
+- `bun run typecheck`: clean. `bun run lint`: clean (2920 files, 0 errors or warnings).
+- `bun run test`: three full runs. Run 1 had one fail in `packages/mcp/test/connect.test.ts` (era probe respawn). Run 2 had one fail in `packages/agent/test/resume.test.ts` S1. Run 3 was **22534 pass · 5 skip · 0 fail**. Neither failing file is touched by this branch, and each passes when run alone (8/8), so they look like timing flakes under parallel load and are not counted against this task.
+- Mutation on the fixture change: dropping its post-loop `exitAfterFlush()` turns `desktop-link.test.ts` red (2 crash tests time out at 5 s). After reverting it, `git status` is clean and the 4 touched files pass 47/47.
+- No regressions: the rest of the round-2 diff is import order and formatting only. Round-1 nits (d) and (e) stay open for D2/D5.
