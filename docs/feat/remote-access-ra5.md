@@ -231,3 +231,31 @@ The gate stopped at `tsc`, so nothing else was checked; five type errors and one
 ## Review
 
 *— pending (cross-module: standard Review; a fresh-context pass is recommended because the dispatch change touches every command)*
+
+### Review round 1
+
+*— claude-opus-5-5, 2026-11-30* (fresh context; same model as the planner, a different model from the executor)
+
+**Verdict: REQUEST-CHANGES.** The gate is red on all three legs. The design holds.
+
+1. **HIGH: typecheck fails.** `apps/mobile/test/transcript-parity.test.ts:18,278,293` still imports `harnessLevel`. `harness-group.ts:392` renamed it to `harnessKey`. Fix: keep a `harnessLevel` export, or update the parity test. Mobile never sees ring notices (they are TUI-only), so `"info"|"warn"` parity is still the right check.
+2. **HIGH: lint fails with 8 errors (the baseline is 0).**
+   - `App.tsx:1999`: `handleCommand` deps lack `echoCommand` (useExhaustiveDependencies).
+   - organizeImports: `cli/src/main.ts`, `tui/src/commands/context.ts`, `tui/test/target-view.test.ts`.
+   - format: `tui/src/state.ts`, `cli/test/devices-cmd.test.ts`, `tui/test/remote-control-view.test.ts`, `tui/test/glyphs.test.tsx`.
+3. **HIGH: the full `bun run test` has 11 fails** (22866 pass, 14 skip). The echo changes frames that existing tests pin:
+   - `app.test.tsx`: `/settings` ×2 and `item 3 … same entry` ×2. The `/settings` echo now sits between the pending line and `SHOWN MEANWHILE`, so the outcome opens a second `◇`. This is a visible consequence of OD3. The tests must be updated, and the doc must say so.
+   - `/mcp panel mid-turn`.
+   - `S0 frame set` ×3.
+   - The generated artifacts are stale: `bun run skills:gen` (T8) and the `tools/mockup-kit/generated` drift.
+   - Fix-round 1 never ran past `tsc`, so none of these were seen.
+
+**Touched test files:** 223 pass, 1 fail (the parity file, for the same reason as finding 1).
+
+**Mutation:** not run. My mutation command was blocked by a permission check, and the tree was verified clean afterwards. The executor's echo mutation (4 red) is unverified.
+
+**Attacks tried:**
+- Item-kind consumers (`lastUserText`, `turnNotices`, `useQuitClear`, `/save`): they all skip `command`. Holds.
+- Single dispatch choke point and `again` double-echo: holds.
+- Persistence: echo and ring lines live only in `DisplayState`. Holds.
+- Mobile grouping parity: broken at compile time only (finding 1).
