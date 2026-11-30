@@ -390,3 +390,17 @@ errs closed) rather than being filtered as "invisible".
 - Out-of-window point: TS bounds every point to the shot (`desktop.ts:453-462`), so only overlays matter, which is finding 1.
 
 **Unverified:** two workers mean two helpers, each with its own latch and hotkey registration, so the one-session rule does not hold across helpers. The second hotkey registration probably fails closed, but I have not checked. The S0 device facts are still the owner's merge gate.
+
+*— deepseek, 2026-11-30* — **gate fix round 2.** The full gate failed on
+`scripts/test/desktop-helper-readonly.test.ts`, D2's read-only pin: it walked all
+of `native/desktop-mac/Sources` and now saw S4's legitimate `Control.swift`
+(`CGEvent`), `Input.swift` (`CGEventFlags`) and `Actions.swift`
+(`AXUIElementPerformAction`, `AXUIElementSetAttributeValue`, `NSPasteboard`).
+The pin's intent (D2 §"Read-only pin") is the FACT files, so it was re-scoped
+rather than weakened: test 1 exempts exactly those three names and still requires
+≥ 8 fact files with no hit; a new test 2 asserts the files that DO call a
+forbidden API are exactly those three — so input can neither creep into a fact
+file nor gain a fourth acting file. In-test mutation (a planted `CGEventPost` in
+`Probe.swift` is reported and not exempt) keeps it non-vacuous. Red evidence: the
+old wording failed on the three files above; green after (3 pass). No production
+code changed.
