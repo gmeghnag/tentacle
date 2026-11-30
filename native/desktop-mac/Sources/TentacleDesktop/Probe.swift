@@ -26,6 +26,9 @@ struct ProbeOutcome: Equatable {
     var detail: String?
     var screenRecording: Bool
     var accessibility: Bool
+    /// d3b (O4/O11): the kill switch and the input tap, as they are NOW. Absent
+    /// on a D2 helper, which is why the TS schema defaults both to false.
+    var controls: ControlFacts = ControlFacts(hotkey: false, inputTap: false)
 
     var json: [String: Any] {
         var object: [String: Any] = [
@@ -38,6 +41,7 @@ struct ProbeOutcome: Equatable {
                 "screenRecording": screenRecording,
                 "accessibility": accessibility,
             ],
+            "controls": controls.json,
         ]
         if let detail { object["detail"] = detail }
         return object
@@ -92,7 +96,12 @@ let UNISOLATED_DETAIL = "could not take its own permission identity"
 
 /// One look at this machine. `unisolated` forces `no_permission`: a helper still
 /// attributed to the terminal has no grants of its own to report.
-func liveProbe(unisolated: Bool) -> ProbeOutcome {
+///
+/// `controls` is passed in by the caller that owns the live controls (the reader
+/// thread answers `probe`, the main thread created them); `nil` means "none
+/// exist", which is what a test or a `--version`-only run sees.
+func liveProbe(unisolated: Bool, controls: ControlFacts? = nil) -> ProbeOutcome {
+    let facts = controls ?? ControlFacts(hotkey: false, inputTap: false)
     let screenRecording = CGPreflightScreenCaptureAccess()
     let accessibility = AXIsProcessTrusted()
     if unisolated {
@@ -100,12 +109,13 @@ func liveProbe(unisolated: Bool) -> ProbeOutcome {
             state: .noPermission,
             detail: UNISOLATED_DETAIL,
             screenRecording: screenRecording,
-            accessibility: accessibility
+            accessibility: accessibility,
+            controls: facts
         )
     }
-    let facts = sessionFacts(CGSessionCopyCurrentDictionary() as? [String: Any])
+    let session = sessionFacts(CGSessionCopyCurrentDictionary() as? [String: Any])
     let (state, detail) = probeState(
-        session: facts,
+        session: session,
         screenRecording: screenRecording,
         accessibility: accessibility
     )
@@ -113,7 +123,8 @@ func liveProbe(unisolated: Bool) -> ProbeOutcome {
         state: state,
         detail: detail,
         screenRecording: screenRecording,
-        accessibility: accessibility
+        accessibility: accessibility,
+        controls: facts
     )
 }
 

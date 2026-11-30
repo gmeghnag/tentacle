@@ -93,6 +93,17 @@ describe("lease coverage (O10: an allowlist, never a denylist)", () => {
     expect(hard("ctrl+alt+t")).toBe(true);
   });
 
+  // O12 (d3b): an F-key belongs to the machine, not to a window — F11 is Show
+  // Desktop, ⌃F7 turns on keyboard navigation — so a lease NEVER covers one.
+  // Mutation: drop the F-key check → F11 rides a lease and clears the screen → red.
+  test("an F-key is a HARD ask, with any modifiers", () => {
+    for (const text of ["f1", "f5", "f11", "f20", "ctrl+f7", "shift+f1", "cmd+f5"]) {
+      expect([text, hard(text)]).toEqual([text, true]);
+    }
+    // A sequence that contains one is hard too (one approval covers it all).
+    expect(hard("cmd+a f2")).toBe(true);
+  });
+
   // Mutation: drop a row from the allowlist → ordinary editing needs a prompt per
   // keystroke → red.
   test("plain typing, navigation and the short allowlist stay lease-covered", () => {

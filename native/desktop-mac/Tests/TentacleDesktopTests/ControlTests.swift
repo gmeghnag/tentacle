@@ -1,0 +1,292 @@
+import ApplicationServices
+import Foundation
+import XCTest
+
+@testable import tentacle_desktop
+
+/// The latch and the re-checks before anything is posted (d3b S4). Everything
+/// here is pure: no TCC grant, no OS call, so it runs in CI.
+///
+/// Each test names the mutation it catches — a change that makes the OS less safe
+/// must make one of these red.
+final class ControlTests: XCTestCase {
+    private let ready = ControlFacts(hotkey: true, inputTap: true)
+
+    private func token(
+        _ name: String,
+        session: String = "tentacle-desktop · 1a2b3c4d",
+        window: String? = "42",
+        kind: String = "lease",
+        expiresIn: TimeInterval = 600
+    ) -> ArmedToken {
+        ArmedToken(
+            token: name,
+            window: window,
+            app: "TextEdit",
+            title: "Untitled",
+            session: session,
+            kind: kind,
+            expiresAt: expiresIn
+        )
+    }
+
+    // MARK: - O13: nothing is armed on a helper nothing can stop
+
+    // Mutation: drop the `controlsMissingReason` check from `arm` → a helper whose
+    // tap failed arms anyway and the model's typing has no kill switch → red.
+    func testArmIsRefusedWithoutLiveControls() {
+        let latch = ActionLatch(clock: { 0 })
+        let refused = latch.arm(token("a"), controls: ControlFacts(hotkey: false, inputTap: true))
+        XCTAssertEqual(refused, .refused(code: "not_armed", message: "kill switch unavailable (hotkey)"))
+        XCTAssertNil(latch.lookup("a"))
+        XCTAssertFalse(latch.isArmed)
+
+        let neither = latch.arm(token("b"), controls: ControlFacts(hotkey: false, inputTap: false))
+        XCTAssertEqual(
+            neither,
+            .refused(code: "not_armed", message: "kill switch unavailable (hotkey, event tap)")
+        )
+        let noTap = latch.arm(token("c"), controls: ControlFacts(hotkey: true, inputTap: false))
+        XCTAssertEqual(noTap, .refused(code: "not_armed", message: "kill switch unavailable (event tap)"))
+        XCTAssertNil(latch.lookup("c"))
+    }
+
+    func testControlsMissingReasonTable() {
+        XCTAssertNil(controlsMissingReason(ControlFacts(hotkey: true, inputTap: true)))
+        XCTAssertEqual(
+            controlsMissingReason(ControlFacts(hotkey: false, inputTap: true)),
+            "kill switch unavailable (hotkey)"
+        )
+        XCTAssertEqual(
+            controlsMissingReason(ControlFacts(hotkey: true, inputTap: false)),
+            "kill switch unavailable (event tap)"
+        )
+        XCTAssertEqual(
+            controlsMissingReason(ControlFacts(hotkey: false, inputTap: false)),
+            "kill switch unavailable (hotkey, event tap)"
+        )
+    }
+
+    // MARK: - one session at a time, and a re-arm is an update
+
+    // Mutation: let two sessions arm → the second session's typing lands in the
+    // first session's leased window → red.
+    func testAnotherSessionsArmIsBusy() {
+        let latch = ActionLatch(clock: { 0 })
+        XCTAssertEqual(latch.arm(token("a"), controls: ready), .armed(updated: false))
+        XCTAssertEqual(
+            latch.arm(token("b", session: "other · 9z8y7x6w"), controls: ready),
+            .refused(code: "busy", message: "armed for another session")
+        )
+        // The same session may hold several tokens (a lease plus a one-shot).
+        XCTAssertEqual(
+            latch.arm(token("c", kind: "once"), controls: ready),
+            .armed(updated: false)
+        )
+        XCTAssertEqual(latch.live().map(\.token), ["a", "c"])
+    }
+
+    // Mutation: treat a same-session re-arm as a refusal → the indicator's +10 min
+    // can never lengthen a lease → red.
+    func testSameSessionsReArmOnlyUpdatesTheExpiry() {
+        let latch = ActionLatch(clock: { 0 })
+        _ = latch.arm(token("a", expiresIn: 600), controls: ready)
+        XCTAssertEqual(latch.arm(token("a", expiresIn: 1200), controls: ready), .armed(updated: true))
+        XCTAssertEqual(latch.lookup("a")?.expiresAt, 1200)
+        XCTAssertEqual(latch.live().count, 1)
+    }
+
+    // Mutation: let a token of another session arm under an EXISTING token name →
+    // an op sent with the wrong session's token would act → red.
+    func testReArmOfAnotherSessionsTokenIsBusy() {
+        let latch = ActionLatch(clock: { 0 })
+        _ = latch.arm(token("a"), controls: ready)
+        XCTAssertEqual(
+            latch.arm(token("a", session: "other · 9z8y7x6w"), controls: ready),
+            .refused(code: "busy", message: "armed for another session")
+        )
+        XCTAssertEqual(latch.lookup("a")?.session, "tentacle-desktop · 1a2b3c4d")
+    }
+
+    func testDisarmIsIdempotent() {
+        let latch = ActionLatch(clock: { 0 })
+        _ = latch.arm(token("a"), controls: ready)
+        XCTAssertEqual(latch.disarm("a")?.token, "a")
+        XCTAssertNil(latch.disarm("a"))
+        XCTAssertFalse(latch.isArmed)
+    }
+
+    // MARK: - the expiry backstop
+
+    // Mutation: compare against wall time (or not at all) → a dead token keeps
+    // accepting ops until TS's timer happens to fire → red.
+    func testAnExpiredTokenIsNeverLookedUpAndIsReportedOnce() {
+        var now: TimeInterval = 100
+        let latch = ActionLatch(clock: { now })
+        _ = latch.arm(token("a", expiresIn: now + 60), controls: ready)
+        XCTAssertNotNil(latch.lookup("a"))
+        now = 161
+        XCTAssertNil(latch.lookup("a"))
+        // `lookup` already dropped it; a second sweep reports nothing.
+        XCTAssertTrue(latch.collectExpired().isEmpty)
+
+        _ = latch.arm(token("b", expiresIn: now + 60), controls: ready)
+        now = 300
+        XCTAssertEqual(latch.collectExpired().map(\.token), ["b"])
+        XCTAssertFalse(latch.isArmed)
+    }
+
+    // Mutation: clear only one token on a stop → the other keeps acting after the
+    // person pressed the kill switch → red.
+    func testClearAllReportsEveryTokenAndEmptiesTheLatch() {
+        let latch = ActionLatch(clock: { 0 })
+        _ = latch.arm(token("b", kind: "once"), controls: ready)
+        _ = latch.arm(token("a"), controls: ready)
+        XCTAssertEqual(latch.clearAll().map(\.token), ["a", "b"])
+        XCTAssertTrue(latch.clearAll().isEmpty)
+        XCTAssertNil(latch.lookup("a"))
+    }
+
+    // MARK: - the re-checks before posting
+
+    // Mutation: drop the `moved` comparison (or make it always false) → the model
+    // clicks the wrong spot after a resize → red.
+    func testFrameMoved() {
+        let frame = CGRect(x: 10, y: 20, width: 300, height: 200)
+        XCTAssertFalse(frameMoved(expect: nil, actual: frame))
+        XCTAssertFalse(frameMoved(expect: frame, actual: frame))
+        // Two points of slack for the AX/CG rounding, not more.
+        XCTAssertFalse(frameMoved(expect: frame, actual: frame.offsetBy(dx: 1.5, dy: -1.5)))
+        XCTAssertTrue(frameMoved(expect: frame, actual: frame.offsetBy(dx: 3, dy: 0)))
+        XCTAssertTrue(
+            frameMoved(expect: frame, actual: CGRect(x: 10, y: 20, width: 340, height: 200))
+        )
+    }
+
+    // Mutation: filter the hit test to layer 0 (or drop the helper's own
+    // windows) → a notification banner, another app's floating panel, the Dock
+    // or the indicator's open menu over the leased window reads as clear, and
+    // the click lands on it → red.
+    func testWindowAtPicksTheFrontmostWindowWhateverItsLayer() {
+        let leased = WindowFrame(id: "42", frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        let cover = WindowFrame(id: "77", frame: CGRect(x: 100, y: 100, width: 200, height: 200))
+        let overlay = WindowFrame(
+            id: "99",
+            frame: CGRect(x: 0, y: 0, width: 800, height: 600),
+            layer: 25
+        )
+        XCTAssertEqual(
+            windowAt(CGPoint(x: 150, y: 150), windows: [cover, leased, overlay]),
+            "77"
+        )
+        XCTAssertEqual(
+            windowAt(CGPoint(x: 700, y: 500), windows: [cover, leased, overlay]),
+            "42"
+        )
+        // A click outside every window hits nothing.
+        XCTAssertNil(windowAt(CGPoint(x: 5000, y: 5000), windows: [leased]))
+        // A banner (or the Dock, a panel, the indicator's own menu) above the
+        // leased window IS what a click reaches — never something to skip.
+        XCTAssertEqual(windowAt(CGPoint(x: 150, y: 150), windows: [overlay, leased]), "99")
+        XCTAssertEqual(windowAt(CGPoint(x: 700, y: 500), windows: [overlay, leased]), "99")
+    }
+
+    // Mutation: hit-test only where a drag starts → a drag that ENDS over a
+    // banner still reports a click there → red.
+    func testADragIsHitTestedAtBothEnds() {
+        XCTAssertEqual(
+            mouseReach(MouseAction(action: "click", x: 10, y: 20)),
+            [CGPoint(x: 10, y: 20)]
+        )
+        XCTAssertEqual(
+            mouseReach(MouseAction(action: "drag", x: 10, y: 20, toX: 300, toY: 400)),
+            [CGPoint(x: 10, y: 20), CGPoint(x: 300, y: 400)]
+        )
+        XCTAssertEqual(
+            mouseReach(MouseAction(action: "scroll", x: 5, y: 6, deltaY: -1)),
+            [CGPoint(x: 5, y: 6)]
+        )
+    }
+
+    // MARK: - O13: the controls are LIVE, not a start-time snapshot
+
+    // Mutation: arm against `control.facts` (what `start()` saw) instead of the
+    // live read → a tap the OS revoked still reports `inputTap: true`, the arm
+    // succeeds, and "any input of yours stops it" is dead while the model types
+    // → red.
+    func testArmReadsTheControlsLiveNotTheStartupSnapshot() {
+        var tapEnabled = true
+        let control = DesktopControl(
+            latch: ActionLatch(clock: { 0 }),
+            emit: { _ in },
+            tapIsLive: { _ in tapEnabled }
+        )
+        control.note(ControlFacts(hotkey: true, inputTap: true))
+        XCTAssertEqual(armOutcome(token("a"), control: control), .armed(updated: false))
+
+        // The OS takes the session tap away after start-up.
+        tapEnabled = false
+        XCTAssertEqual(
+            armOutcome(token("b"), control: control),
+            .refused(code: "not_armed", message: "kill switch unavailable (event tap)")
+        )
+        // And the snapshot now reports it: the read landed in `facts`.
+        XCTAssertEqual(control.facts, ControlFacts(hotkey: true, inputTap: false))
+        XCTAssertEqual(control.refreshFacts(), ControlFacts(hotkey: true, inputTap: false))
+    }
+
+    // Mutation: check Secure Event Input after the password field (or skip either)
+    // → the model types into a password prompt → red.
+    func testInputRefusalsInOrder() {
+        XCTAssertNil(inputRefusal(secureInput: false, passwordField: false))
+        XCTAssertEqual(
+            inputRefusal(secureInput: false, passwordField: true),
+            InputRefusal(code: "password_field", message: "the focused field is a password field")
+        )
+        XCTAssertEqual(
+            inputRefusal(secureInput: true, passwordField: false),
+            InputRefusal(code: "secure_input", message: "secure keyboard entry is on")
+        )
+        // Secure Event Input covers the whole keyboard, so it wins.
+        XCTAssertEqual(
+            inputRefusal(secureInput: true, passwordField: true)?.code,
+            "secure_input"
+        )
+    }
+
+    // MARK: - a person, or us?
+
+    // Mutation: treat every event as the person's → the helper stops itself as
+    // soon as it posts one key → red.
+    func testEventOriginTellsOurEventsFromAPersons() {
+        XCTAssertEqual(eventOrigin(marker: DESKTOP_EVENT_MARKER), .marked)
+        XCTAssertEqual(eventOrigin(marker: 0), .human)
+        XCTAssertEqual(eventOrigin(marker: DESKTOP_EVENT_MARKER &+ 1), .human)
+        XCTAssertEqual(eventOrigin(marker: -1), .human)
+    }
+
+    // Mutation: act on a marked menu click → the model extends its own lease or
+    // presses its own Stop (a "user" stop it caused) → red.
+    func testAMarkedMenuClickOnlyClosesAndStops() {
+        XCTAssertEqual(menuDecision(.stop, origin: .human), .act)
+        XCTAssertEqual(menuDecision(.stop, origin: .marked), .closeAndStop)
+        XCTAssertEqual(menuDecision(.extend(token: "a"), origin: .human), .act)
+        // The one path that would let the model extend its own lease.
+        XCTAssertEqual(menuDecision(.extend(token: "a"), origin: .marked), .closeAndStop)
+    }
+
+    func testStopReasonsAreTheTSSidesSpellings() {
+        XCTAssertEqual(
+            [
+                StopReason.hotkey,
+                StopReason.menu,
+                StopReason.userInput,
+                StopReason.focusLost,
+                StopReason.windowClosed,
+                StopReason.expired,
+                StopReason.controlsLost,
+            ],
+            ["hotkey", "menu", "user-input", "focus-lost", "window-closed", "expired", "controls-lost"]
+        )
+    }
+}

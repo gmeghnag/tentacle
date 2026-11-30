@@ -1,15 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
-// The desktop helper is READ-ONLY by construction (docs/feat/desktop-control-d2.md,
-// decision 7 of the plan and D1's promise): it reports facts about this Mac and
-// never acts on it. Input — synthetic keystrokes, clicks, scrolls, clipboard
-// writes, AppleScript, app quit/hide — is D3's, behind the lease and the asks.
-// The pin is on the SOURCE, so an input op cannot arrive by accident in a patch
-// that looks like "just a helper fix".
+// The desktop helper's FACT files are READ-ONLY by construction
+// (docs/feat/desktop-control-d2.md, decision 7 of the plan and D1's promise):
+// they report facts about this Mac and never act on it. Input — synthetic
+// keystrokes, clicks, scrolls, clipboard writes, AppleScript, app quit/hide —
+// landed as D3's `Control.swift` / `Input.swift` / `Actions.swift`
+// (docs/feat/desktop-control-d3b.md, S4), reachable only behind the lease and
+// the asks. The pin is on the SOURCE, so an input op cannot arrive by accident
+// in a patch that looks like "just a helper fix" on a fact file — and the
+// acting surface cannot grow by one more file.
 
 const SOURCES = join(import.meta.dir, "..", "..", "native", "desktop-mac", "Sources");
+
+/**
+ * D3's input surface: the ONLY files allowed to act on the machine.
+ */
+const INPUT_SURFACE: readonly string[] = ["Actions.swift", "Control.swift", "Input.swift"];
 
 /**
  * The symbols that would make the helper write to the machine. Each is matched
@@ -35,13 +43,24 @@ const FORBIDDEN: readonly { readonly pattern: RegExp; readonly what: string }[] 
   { pattern: /\bIOHIDPostEvent\b/, what: "an HID event (IOHIDPostEvent)" },
 ];
 
-function sources(dir: string = SOURCES): { path: string; text: string }[] {
+type SourceFile = { path: string; text: string };
+
+function sources(dir: string = SOURCES): SourceFile[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) return sources(path);
     return path.endsWith(".swift") ? [{ path, text: readFileSync(path, "utf8") }] : [];
   });
 }
+
+/** The forbidden API a file calls (its `what` notes, empty when read-only). */
+function hitsOf(file: SourceFile): string[] {
+  const text = stripped(file.text);
+  return FORBIDDEN.filter((rule) => rule.pattern.test(text)).map((rule) => rule.what);
+}
+
+const nameOf = (file: SourceFile): string => basename(file.path);
+const acts = (file: SourceFile): boolean => INPUT_SURFACE.includes(nameOf(file));
 
 /** Comments explain the rule; a mention in prose is not a call site. */
 function stripped(text: string): string {
@@ -54,22 +73,33 @@ function stripped(text: string): string {
 }
 
 describe("the desktop helper is read-only in source", () => {
-  test("no input API appears in native/desktop-mac/Sources", () => {
-    const files = sources();
-    // Non-vacuity: the walk must actually see the helper's files.
-    expect(files.length).toBeGreaterThanOrEqual(8);
-    const hits: string[] = [];
-    for (const file of files) {
-      const text = stripped(file.text);
-      for (const rule of FORBIDDEN) {
-        const match = rule.pattern.exec(text);
-        if (match !== null) {
-          hits.push(`${file.path.slice(SOURCES.length + 1)}: ${rule.what} — ${match[0]}`);
-        }
-      }
-    }
-    // Mutation: add `CGEventPost(...)` to Shot.swift → this list is non-empty.
+  test("no input API appears in the helper's fact files", () => {
+    const factFiles = sources().filter((file) => !acts(file));
+    // Non-vacuity: the pin must still cover the helper's fact-reporting files.
+    expect(factFiles.length).toBeGreaterThanOrEqual(8);
+    const hits = factFiles.flatMap((file) =>
+      hitsOf(file).map((what) => `${nameOf(file)}: ${what}`),
+    );
+    // Mutation: add `CGEventPost(...)` to Shot.swift or Probe.swift → non-empty.
     expect(hits).toEqual([]);
+  });
+
+  test("the input surface is exactly D3's three files", () => {
+    const acting = sources()
+      .filter((file) => hitsOf(file).length > 0)
+      .map(nameOf)
+      .sort();
+    // Containment both ways: no fourth file acts, and none of the three is
+    // exempted without actually being the input surface.
+    expect(acting).toEqual([...INPUT_SURFACE].sort());
+    // Non-vacuity: the same check reports a call planted in a fact file, which
+    // therefore cannot be exempted by adding it to the list above by accident.
+    const planted: SourceFile = {
+      path: join(SOURCES, "Probe.swift"),
+      text: "CGEventPost(.cghidEventTap, event)",
+    };
+    expect(hitsOf(planted).length).toBeGreaterThan(0);
+    expect(acts(planted)).toBe(false);
   });
 
   test("the pin's own rules bite (a planted line is caught)", () => {

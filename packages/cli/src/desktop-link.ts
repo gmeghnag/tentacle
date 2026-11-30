@@ -13,22 +13,31 @@
  * spawn, `ready()` resolves at once.
  */
 import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { redactText } from "@tentacle/agent";
 import {
+  DESKTOP_ABORTED_MESSAGE,
+  DESKTOP_ACTION_TIMEOUT_MS,
   DESKTOP_HELPER_PROTOCOL,
   DESKTOP_MAX_LINE_BYTES,
+  DESKTOP_STOPPED_MESSAGE,
+  DESKTOP_TIMEOUT_MESSAGE,
   DesktopHelperError,
+  type DesktopHelperEvent,
   type DesktopHelperOp,
+  DesktopLeases,
   type DesktopOffer,
   type DesktopProbeOutcome,
   type DesktopProbeResult,
   DesktopProbeResult as DesktopProbeResultSchema,
+  type DesktopToolset,
+  createDesktopToolset,
   encodeDesktopRequest,
+  isReadOnlyDesktopOp,
   offerVerdict,
+  parseDesktopEvent,
   parseDesktopReply,
 } from "@tentacle/tools";
-import { type DesktopToolset, createDesktopToolset } from "@tentacle/tools";
 import { ByteFramer } from "@tentacle/transport";
 
 /** The helper's file name, beside the running `tentacle` and in the config dir. */
@@ -39,6 +48,42 @@ export const DESKTOP_PROBE_TIMEOUT_MS = 2000;
 /** Per-call deadlines: a shot is a few MB over the OS's capture API. */
 export const DESKTOP_CALL_TIMEOUT_MS = 5000;
 export const DESKTOP_SHOT_TIMEOUT_MS = 10_000;
+
+/**
+ * The daemon's ONE desktop toolset over its link (the `browserToolsetOf` shape):
+ * the generic `redactText` net runs last on every text the tools return,
+ * whatever `tools.redactSecrets` says.
+ *
+ * d3b: it also BUILDS the lease store (one per link, because a lease is one
+ * helper's token), subscribes the helper's own news (a stop ends the lease, +10
+ * min lengthens it) and its death (every token died with the child). `actions`
+ * is `offer.actions` (O4); `cwd` only labels the indicator.
+ */
+export function desktopToolsetOf(
+  link: Pick<DesktopLink, "call" | "onEvent" | "onExit">,
+  neverCapture: readonly string[],
+  input: { readonly actions: boolean; readonly cwd: string },
+): DesktopToolset {
+  const now = (): number => Date.now();
+  const leases = new DesktopLeases({
+    now,
+    arm: (arm) => link.call("arm", { ...arm }),
+    //Fire-and-forget: a lease also ends from a timer or the helper's own event.
+    disarm: (token) => void link.call("disarm", { token }).catch(() => {}),
+    labelOf: (sessionId) => `${basename(input.cwd)} · ${sessionId.slice(0, 8)}`,
+  });
+  const toolset = createDesktopToolset({
+    backend: { call: (op, args, signal) => link.call(op, args, signal) },
+    neverCapture,
+    textNet: (text) => redactText(text),
+    leases,
+    actions: input.actions,
+    now,
+  });
+  link.onEvent((event) => toolset.onHelperEvent(event));
+  link.onExit(() => toolset.helperExited());
+  return toolset;
+}
 
 /**
  * Where the helper is looked for, in order (the voice helper's rule, its own
@@ -58,22 +103,6 @@ export function desktopHelperCandidates(input: {
 /** The log file the helper's stderr is appended to (never the terminal). */
 export function desktopHelperLogPath(configDir: string): string {
   return resolve(configDir, "desktop", "helper.log");
-}
-
-/**
- * The daemon's ONE desktop toolset over its link (the `browserToolsetOf` shape):
- * the generic `redactText` net runs last on every text the tools return,
- * whatever `tools.redactSecrets` says.
- */
-export function desktopToolsetOf(
-  link: Pick<DesktopLink, "call">,
-  neverCapture: readonly string[],
-): DesktopToolset {
-  return createDesktopToolset({
-    backend: { call: (op, args, signal) => link.call(op, args, signal) },
-    neverCapture,
-    textNet: (text) => redactText(text),
-  });
 }
 
 /** What this module needs from a spawned child (Bun's shape, narrowed). */
@@ -112,6 +141,8 @@ export interface DesktopLinkOptions {
   readonly probeTimeoutMs?: number;
   readonly callTimeoutMs?: number;
   readonly shotTimeoutMs?: number;
+  /** Default `DESKTOP_ACTION_TIMEOUT_MS`; an ACTING op may wait on a person. */
+  readonly actionTimeoutMs?: number;
   /** Default `DESKTOP_MAX_LINE_BYTES`; a test lowers it instead of piping 32 MiB. */
   readonly maxLineBytes?: number;
 }
@@ -123,6 +154,16 @@ export interface DesktopLink {
   offer(): DesktopOffer | undefined;
   /** One op on the helper; rejects with a `DesktopHelperError` carrying its code. */
   call(op: DesktopHelperOp, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
+  /**
+   * The helper's unsolicited news: a person's stop (hotkey, menu, the window
+   * gone) or their +10 minutes. Never a reply — those go to `call`.
+   */
+  onEvent(listener: (event: DesktopHelperEvent) => void): () => void;
+  /**
+   * The child is gone — crashed, EOF, killed, or its protocol was violated.
+   * Every token it held died with it, so every lease over this link ends.
+   */
+  onExit(listener: () => void): () => void;
   /** Kill the child and fail everything still pending. */
   dispose(): void;
 }
@@ -136,7 +177,7 @@ interface Pending {
 
 const MALFORMED = "the desktop helper sent a malformed reply";
 const OVERSIZE = "the desktop helper sent an oversized reply";
-const STOPPED = "the desktop helper stopped";
+const STOPPED = DESKTOP_STOPPED_MESSAGE;
 const CLOSED = "the desktop link is closed";
 
 export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
@@ -151,6 +192,19 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
   let disposed = false;
   let nextId = 1;
   const pending = new Map<number, Pending>();
+  const eventListeners = new Set<(event: DesktopHelperEvent) => void>();
+  const exitListeners = new Set<() => void>();
+
+  /** The child died: every listener hears it once (a lease cannot outlive it). */
+  const announceExit = (): void => {
+    for (const listener of [...exitListeners]) {
+      try {
+        listener();
+      } catch {
+        // a listener's failure must not keep the others from hearing it
+      }
+    }
+  };
 
   const failAll = (message: string): void => {
     for (const p of pending.values()) {
@@ -189,6 +243,21 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
     const framer = new ByteFramer(
       {
         onLine: (line) => {
+          // An EVENT first (d3b): its line carries no `id` and no `ok`, and the
+          // helper sends it unasked — a stop, or a person's +10 minutes. Killing
+          // the child over one (which is what a reply-only reader does) would
+          // take the indicator down exactly when it mattered.
+          const event = parseDesktopEvent(line);
+          if (event !== null) {
+            for (const listener of [...eventListeners]) {
+              try {
+                listener(event);
+              } catch {
+                // a listener's failure is not the helper's
+              }
+            }
+            return;
+          }
           const reply = parseDesktopReply(line);
           if (reply === null) {
             // An older/newer helper talking past us is not recoverable: kill it
@@ -236,7 +305,7 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
         }
       })();
     }
-    const onExit = (): void => {
+    const handleExit = (): void => {
       try {
         closeSync(logFd);
       } catch {
@@ -246,9 +315,10 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
         if (child !== proc) return; // killed earlier: its pendings are already failed
         child = undefined;
         failAll(STOPPED);
+        announceExit();
       });
     };
-    void proc.exited.then(onExit, onExit);
+    void proc.exited.then(handleExit, handleExit);
   }
 
   function killChild(message: string): void {
@@ -261,6 +331,9 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
     } catch {
       // already gone
     }
+    // Every token the child held died with it: say so at once, not when the
+    // OS gets round to reaping it (O14 relies on this being the same tick).
+    announceExit();
   }
 
   /** Spawn the helper; `undefined` when the spawn itself fails (reported by the caller). */
@@ -379,6 +452,19 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
     if (!offer.offered) throw new DesktopHelperError("internal", offer.reason);
   }
 
+  /**
+   * O14 (d3b): an ACTING call that ends on a deadline or an abort leaves a token
+   * armed on the helper — nothing else would take it back (the store's own
+   * `close` only forgets it), so disarm it here, fire-and-forget. `arm`/
+   * `disarm` themselves carry no token to revoke.
+   */
+  function disownToken(op: DesktopHelperOp, args: Record<string, unknown>): void {
+    if (isReadOnlyDesktopOp(op) || op === "arm" || op === "disarm") return;
+    const token = args.token;
+    if (typeof token !== "string" || token === "") return;
+    send(nextId++, { op: "disarm", token });
+  }
+
   /** One op on the live child, with its deadline and its abort hook. */
   function once(
     op: DesktopHelperOp,
@@ -386,30 +472,36 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
     signal: AbortSignal | undefined,
   ): Promise<unknown> {
     const id = nextId++;
-    const timeoutMs =
-      op === "shot"
+    // An ACTING op may wait on a person's own screen (a click that takes time to
+    // land), so it gets its own, longer deadline (d3b).
+    const timeoutMs = isReadOnlyDesktopOp(op)
+      ? op === "shot"
         ? (options.shotTimeoutMs ?? DESKTOP_SHOT_TIMEOUT_MS)
-        : (options.callTimeoutMs ?? DESKTOP_CALL_TIMEOUT_MS);
+        : (options.callTimeoutMs ?? DESKTOP_CALL_TIMEOUT_MS)
+      : (options.actionTimeoutMs ?? DESKTOP_ACTION_TIMEOUT_MS);
     return new Promise<unknown>((resolveCall, rejectCall) => {
       const onAbort = (): void => {
         const waiter = pending.get(id);
         if (waiter === undefined) return;
         pending.delete(id);
         clearTimeout(waiter.timer);
-        rejectCall(new Error("the turn was aborted"));
+        disownToken(op, args);
+        rejectCall(new Error(DESKTOP_ABORTED_MESSAGE));
       };
       const detach = (): void => {
         signal?.removeEventListener("abort", onAbort);
       };
       if (signal?.aborted === true) {
-        rejectCall(new Error("the turn was aborted"));
+        // Nothing was written: the token is the store's to close (it does).
+        rejectCall(new Error(DESKTOP_ABORTED_MESSAGE));
         return;
       }
       signal?.addEventListener("abort", onAbort, { once: true });
       const timer = setTimeout(() => {
         if (!pending.delete(id)) return;
         detach();
-        rejectCall(new Error("the desktop helper did not answer in time"));
+        disownToken(op, args);
+        rejectCall(new Error(DESKTOP_TIMEOUT_MESSAGE));
       }, timeoutMs);
       pending.set(id, { resolve: resolveCall, reject: rejectCall, timer, detach });
       send(id, { op, ...args });
@@ -426,19 +518,33 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
         return await once(op, args, signal);
       } catch (error) {
         // The helper died between our write and its answer (a crash right after
-        // the previous reply is the real case): respawn ONCE and retry — every
-        // op here is read-only — then let the failure stand.
+        // the previous reply is the real case): respawn ONCE and retry — but
+        // ONLY a READ-ONLY op. An acting op is never retried (d3b): a second
+        // `input` types twice into whatever is in front now.
         if (
           disposed ||
           signal?.aborted === true ||
           !(error instanceof Error) ||
-          error.message !== STOPPED
+          error.message !== STOPPED ||
+          !isReadOnlyDesktopOp(op)
         ) {
           throw error;
         }
         await ensureChild();
         return await once(op, args, signal);
       }
+    },
+    onEvent(listener) {
+      eventListeners.add(listener);
+      return () => {
+        eventListeners.delete(listener);
+      };
+    },
+    onExit(listener) {
+      exitListeners.add(listener);
+      return () => {
+        exitListeners.delete(listener);
+      };
     },
     dispose() {
       disposed = true;

@@ -20,17 +20,31 @@ import { z } from "zod";
 /**
  * What this build speaks. A helper answering anything else is not offered.
  *
- * Stays 1 through D3's TS slice: the acting ops (`arm` … `clipboard_write`), the
- * unsolicited EVENT lines and `probe.controls` are ADDITIVE and self-announcing
- * — an older helper simply omits `controls`, so `tools()` keeps offering only the
- * read-only three and no acting op is ever sent to it. The number moves to 2 in
- * S4, in the SAME change that ships the Swift helper speaking it (a bumped number
- * with a helper still at 1 refuses every real helper: the owner's tools vanish).
+ * 2 since d3b (O11): the Swift helper now speaks the acting wire — the ops
+ * `arm` … `clipboard_write`, the unsolicited EVENT lines and `probe.controls`.
+ * The number moved in the SAME change on BOTH ends (a bumped number with a
+ * helper still at 1 refuses every real helper: the owner's tools vanish). A v2
+ * helper that reports no live controls keeps the read-only three (O4).
  */
-export const DESKTOP_HELPER_PROTOCOL = 1;
+export const DESKTOP_HELPER_PROTOCOL = 2;
 
 /** The most text ONE `desktop_type` may type (the ask shows it, capped). */
 export const DESKTOP_TYPE_MAX_CHARS = 2000;
+
+/**
+ * How long ONE acting op may take (d3b): typing a long text, a launch or a
+ * clipboard round trip is not a 5 s screenshot. A deadline here is a DEAD
+ * token by the time it expires, so the link disarms it (O14).
+ */
+export const DESKTOP_ACTION_TIMEOUT_MS = 30_000;
+
+/**
+ * The link's own three failures, spelled once: the toolset ends a lease on them
+ * (O14), so the two ends cannot drift apart on a string.
+ */
+export const DESKTOP_STOPPED_MESSAGE = "the desktop helper stopped";
+export const DESKTOP_ABORTED_MESSAGE = "the turn was aborted";
+export const DESKTOP_TIMEOUT_MESSAGE = "the desktop helper did not answer in time";
 
 /**
  * The line cap (32 MiB): a shot of a high-density display is a few MB of
@@ -395,7 +409,9 @@ export function parseDesktopReply(line: string): DesktopReply | null {
  * The helper's own news, with no `id` so it can never be mistaken for a reply:
  * - `stopped`: the armed token is gone — the kill switch, the person's own input,
  *   focus lost, the window closed, or the helper's expiry backstop. `reason` is
- *   `hotkey|menu|user-input|focus-lost|window-closed|expired`;
+ *   `hotkey|menu|user-input|focus-lost|window-closed|expired`, plus
+ *   `controls-lost` (d3b, O13): the OS took the event tap away, so no token can
+ *   be trusted and the helper cleared them all;
  * - `extend`: a person pressed "+10 min" on the indicator (ONE person's click;
  *   no tool reaches this). TS validates the token and re-arms; the helper never
  *   extends by itself.
@@ -512,13 +528,24 @@ export type DesktopProbeOutcome =
   | { readonly kind: "error"; readonly code: string; readonly message: string };
 
 export type DesktopOffer =
-  | { readonly offered: true }
+  | {
+      readonly offered: true;
+      /**
+       * O4 (d3b): may this host offer the ACTING seven? Only with a live kill
+       * switch AND a live input tap; when false the read-only three stay.
+       */
+      readonly actions: boolean;
+      /** Why they are off, in the helper's own terms — `desktop status` prints it. */
+      readonly actionsReason?: string;
+    }
   | { readonly offered: false; readonly reason: string };
 
 /**
  * May this host offer the `desktop` group? `offered` only for a helper that
  * speaks this protocol AND reports a usable desktop; every other answer names
  * WHY in one clause (D2's `tentacle desktop status` shows the same string).
+ * The ACTING seven are a second question (`actions`, O4): a helper that cannot
+ * be stopped is offered, read-only.
  */
 export function offerVerdict(outcome: DesktopProbeOutcome): DesktopOffer {
   switch (outcome.kind) {
@@ -539,7 +566,10 @@ export function offerVerdict(outcome: DesktopProbeOutcome): DesktopOffer {
       if (state !== "ok") {
         return { offered: false, reason: desktopFailureReason(state, detail) };
       }
-      return { offered: true };
+      const actions = controlsReady(outcome.probe);
+      return actions
+        ? { offered: true, actions }
+        : { offered: true, actions, actionsReason: controlsMissingReason(outcome.probe) };
     }
   }
 }
@@ -547,6 +577,15 @@ export function offerVerdict(outcome: DesktopProbeOutcome): DesktopOffer {
 /** O4: may this host offer the ACTING tools? Both controls, or none of them. */
 export function controlsReady(probe: DesktopProbeResult): boolean {
   return probe.controls?.hotkey === true && probe.controls?.inputTap === true;
+}
+
+/** Why the acting tools are off, naming each missing control (`desktop status`). */
+export function controlsMissingReason(probe: DesktopProbeResult): string {
+  const missing = [
+    ...(probe.controls?.hotkey === true ? [] : ["hotkey"]),
+    ...(probe.controls?.inputTap === true ? [] : ["event tap"]),
+  ];
+  return missing.length === 0 ? "" : `kill switch unavailable (${missing.join(", ")})`;
 }
 
 // ---- classification ----------------------------------------------------------

@@ -1,0 +1,566 @@
+import AppKit
+import ApplicationServices
+import Carbon.HIToolbox
+import Foundation
+
+/// The latch, the kill switch and the person's own input (D3 S4, d3b O13/O14).
+///
+/// Two halves, on purpose:
+///
+/// * the PURE half — `ArmedToken`, `ActionLatch`, the hit-test / `moved`
+///   predicates, human-vs-marked and the menu decision — is what the Swift tests
+///   pin with no TCC grant and no OS call;
+/// * `DesktopControl` is the thin OS shell around it: a session event tap (the
+///   person's own keypress stops everything), the ⌃⌥⎋ hotkey (no TCC grant
+///   needed) and the indicator's menu handlers.
+///
+/// The latch itself is NSLock-guarded: every op answers from its own detached
+/// Task (`main.swift`), so two of them run truly in parallel.
+
+// MARK: - facts
+
+/// The two controls the ACTING tools need (D3 O4, d3b O11): the global hotkey
+/// (the kill switch) and the session event tap ("any input of yours stops it").
+struct ControlFacts: Equatable {
+    var hotkey: Bool
+    var inputTap: Bool
+
+    /// Both, or nothing is ever armed (O13: fail closed, the helper enforces O4
+    /// itself so a respawn whose controls broke cannot act).
+    var ready: Bool { hotkey && inputTap }
+
+    var json: [String: Any] { ["hotkey": hotkey, "inputTap": inputTap] }
+}
+
+/// Why the acting tools are off, in the very words the TS side prints
+/// (`controlsMissingReason` in `packages/tools/src/desktop-wire.ts`).
+func controlsMissingReason(_ facts: ControlFacts) -> String? {
+    switch (facts.hotkey, facts.inputTap) {
+    case (true, true):
+        return nil
+    case (false, true):
+        return "kill switch unavailable (hotkey)"
+    case (true, false):
+        return "kill switch unavailable (event tap)"
+    default:
+        return "kill switch unavailable (hotkey, event tap)"
+    }
+}
+
+/// The stop reasons the TS side maps (`STOP_REASONS` in `desktop-leases.ts`).
+enum StopReason {
+    static let hotkey = "hotkey"
+    static let menu = "menu"
+    static let userInput = "user-input"
+    static let focusLost = "focus-lost"
+    static let windowClosed = "window-closed"
+    static let expired = "expired"
+    /// d3b (O13): the OS took the event tap away, so no token can be trusted.
+    static let controlsLost = "controls-lost"
+}
+
+// MARK: - one armed token
+
+/// A token TS armed: what it may touch, whose it is, and when it dies by itself.
+struct ArmedToken: Equatable {
+    var token: String
+    /// Absent for `launch` / clipboard: such a token is not scoped to a window.
+    var window: String?
+    var app: String = ""
+    var title: String = ""
+    var session: String = ""
+    /// `lease` (a window for up to 10 minutes) or `once` (armed for one op).
+    var kind: String = "lease"
+    /// On the monotonic clock (`ProcessInfo.systemUptime`), never wall time.
+    var expiresAt: TimeInterval = 0
+
+    var isLease: Bool { kind == "lease" }
+}
+
+/// What one `arm` did. A refusal never stores anything.
+enum ArmOutcome: Equatable {
+    case armed(updated: Bool)
+    case refused(code: String, message: String)
+}
+
+// MARK: - the latch
+
+/// Which token may act right now — ONE session at a time, whoever asks.
+final class ActionLatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tokens: [String: ArmedToken] = [:]
+    private let clock: () -> TimeInterval
+
+    /// `clock` is injectable so the expiry rules are testable without waiting.
+    init(clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.clock = clock
+    }
+
+    /// The monotonic "now" every expiry comparison uses.
+    var now: TimeInterval { clock() }
+
+    /// Arm one token (O13: no live controls, no arm; one session at a time; a
+    /// re-arm of a token this session already holds is only a new expiry).
+    func arm(_ candidate: ArmedToken, controls: ControlFacts) -> ArmOutcome {
+        lock.lock()
+        defer { lock.unlock() }
+        dropExpiredLocked()
+        if let missing = controlsMissingReason(controls) {
+            return .refused(code: FailureCode.notArmed, message: missing)
+        }
+        if let existing = tokens[candidate.token] {
+            if existing.session != candidate.session {
+                return .refused(code: FailureCode.busy, message: "armed for another session")
+            }
+            tokens[candidate.token] = candidate
+            return .armed(updated: true)
+        }
+        if let owner = tokens.values.first, owner.session != candidate.session {
+            return .refused(code: FailureCode.busy, message: "armed for another session")
+        }
+        tokens[candidate.token] = candidate
+        return .armed(updated: false)
+    }
+
+    /// Drop one token (an unknown token is not an error: disarm is idempotent).
+    func disarm(_ token: String) -> ArmedToken? {
+        lock.lock()
+        defer { lock.unlock() }
+        return tokens.removeValue(forKey: token)
+    }
+
+    /// The token, when it is still alive. An expired one is dropped here and
+    /// reads as `nil`, so nothing acts on a dead token.
+    func lookup(_ token: String) -> ArmedToken? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let held = tokens[token] else { return nil }
+        guard held.expiresAt > clock() else {
+            tokens.removeValue(forKey: token)
+            return nil
+        }
+        return held
+    }
+
+    /// Every live token, in token order (the indicator's view; stable for tests).
+    func live() -> [ArmedToken] {
+        lock.lock()
+        defer { lock.unlock() }
+        dropExpiredLocked()
+        return tokens.values.sorted { $0.token < $1.token }
+    }
+
+    /// Is anything armed at all? The event tap asks before it does anything.
+    var isArmed: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        dropExpiredLocked()
+        return !tokens.isEmpty
+    }
+
+    /// Remove every live token and report them: the person stopped it, or the
+    /// controls are gone (O13). Empty when nothing was armed, so a repeated
+    /// trigger emits nothing.
+    func clearAll() -> [ArmedToken] {
+        lock.lock()
+        defer { lock.unlock() }
+        let cleared = tokens.values.sorted { $0.token < $1.token }
+        tokens.removeAll()
+        return cleared
+    }
+
+    /// The expiry backstop: remove and report the tokens whose deadline passed,
+    /// so the caller can emit `stopped{expired}` (the TS side also expires, but
+    /// the helper must never act on a token it considers dead).
+    func collectExpired() -> [ArmedToken] {
+        lock.lock()
+        defer { lock.unlock() }
+        let now = clock()
+        let expired = tokens.values
+            .filter { $0.expiresAt <= now }
+            .sorted { $0.token < $1.token }
+        for token in expired { tokens.removeValue(forKey: token.token) }
+        return expired
+    }
+
+    private func dropExpiredLocked() {
+        let now = clock()
+        for (token, held) in tokens where held.expiresAt <= now {
+            tokens.removeValue(forKey: token)
+        }
+    }
+}
+
+// MARK: - the re-checks before anything is posted
+
+/// `moved`: the frame the caller's coordinates came from is no longer the
+/// window's. Two points of slack, the same tolerance the AX fallback uses.
+func frameMoved(expect: CGRect?, actual: CGRect, tolerance: Double = 2) -> Bool {
+    guard let expect else { return false }
+    return abs(expect.origin.x - actual.origin.x) > tolerance
+        || abs(expect.origin.y - actual.origin.y) > tolerance
+        || abs(expect.size.width - actual.size.width) > tolerance
+        || abs(expect.size.height - actual.size.height) > tolerance
+}
+
+/// One window in the front-to-back on-screen list (`CGWindowListCopyWindowInfo`
+/// order), reduced to what the hit test needs.
+struct WindowFrame: Equatable {
+    var id: String
+    var frame: CGRect
+    var layer: Int = 0
+}
+
+/// `covered`: which window is frontmost at this point. The list is the on-screen
+/// windows front to back over EVERY layer — a notification banner, another app's
+/// floating panel, the Dock, the indicator and its open menu all sit above layer
+/// 0 — so the first match is what a click actually reaches, never something a
+/// layer filter hid under it.
+func windowAt(_ point: CGPoint, windows: [WindowFrame]) -> String? {
+    windows.first { $0.frame.contains(point) }?.id
+}
+
+/// The points one mouse op touches: where it lands — and, for a drag, where it
+/// ends. BOTH are hit-tested: a drag that ends over a banner presses whatever
+/// the banner's button is, so the end point is as much the model's to check.
+func mouseReach(_ mouse: MouseAction) -> [CGPoint] {
+    let start = CGPoint(x: mouse.x, y: mouse.y)
+    guard mouse.action == "drag" else { return [start] }
+    return [start, CGPoint(x: mouse.toX ?? mouse.x, y: mouse.toY ?? mouse.y)]
+}
+
+/// The two refusals that precede any posting into a window (D3).
+struct InputRefusal: Equatable {
+    var code: String
+    var message: String
+}
+
+/// Secure Event Input first (it covers the whole keyboard, password field or
+/// not), then a focused password field.
+func inputRefusal(secureInput: Bool, passwordField: Bool) -> InputRefusal? {
+    if secureInput {
+        return InputRefusal(
+            code: FailureCode.secureInput,
+            message: "secure keyboard entry is on"
+        )
+    }
+    if passwordField {
+        return InputRefusal(
+            code: FailureCode.passwordField,
+            message: "the focused field is a password field"
+        )
+    }
+    return nil
+}
+
+// MARK: - a person, or us?
+
+/// The marker every event the helper posts carries (`eventSourceUserData`), so
+/// the event tap can tell the model's typing from the person's.
+let DESKTOP_EVENT_MARKER: Int64 = 0x5445_4E54
+
+enum EventOrigin: String, Equatable {
+    case human
+    case marked
+}
+
+func eventOrigin(marker: Int64) -> EventOrigin {
+    marker == DESKTOP_EVENT_MARKER ? .marked : .human
+}
+
+/// What one indicator menu item means, and what a click on it does.
+enum MenuAction: Equatable {
+    case stop
+    case extend(token: String)
+}
+
+enum MenuDecision: Equatable {
+    /// A person's own click: do what the item says.
+    case act
+    /// The model reached the menu (a marked event): close it and stop, never act.
+    case closeAndStop
+}
+
+/// A marked event in the menu never gets to press Stop or +10 min — it closes
+/// the menu and stops instead (D3: the model cannot extend its own lease).
+func menuDecision(_ action: MenuAction, origin: EventOrigin) -> MenuDecision {
+    switch (action, origin) {
+    case (_, .marked): return .closeAndStop
+    case (_, .human): return .act
+    }
+}
+
+// MARK: - the live controls
+
+/// The OS shell: one session event tap, one ⌃⌥⎋ hotkey and the indicator's
+/// actions, all on the main thread (`NSApplication.run()` owns it), around the
+/// lock-guarded latch every op reads.
+///
+/// Creating either control is allowed to fail: `facts` then reports it and the
+/// TS side never offers the acting tools (O4) — and `arm` is refused besides (O13).
+final class DesktopControl: @unchecked Sendable {
+    let latch: ActionLatch
+    private let emitEvent: (DesktopEvent) -> Void
+    private let tapIsLive: (CFMachPort?) -> Bool
+    private let factsLock = NSLock()
+    private var current = ControlFacts(hotkey: false, inputTap: false)
+    private var hotKeyRef: EventHotKeyRef?
+    private var eventHandler: EventHandlerRef?
+    private var tapPort: CFMachPort?
+    private var tapSource: CFRunLoopSource?
+    private var sweeper: Timer?
+    weak var indicator: StatusIndicator?
+
+    /// `tapIsLive` is the OS read of the session tap's state (it takes the port
+    /// this helper created), injected so the tests can take the tap away without
+    /// a TCC grant.
+    init(
+        latch: ActionLatch,
+        emit: @escaping (DesktopEvent) -> Void,
+        tapIsLive: @escaping (CFMachPort?) -> Bool = { port in
+            guard let port else { return false }
+            return CGEvent.tapIsEnabled(tap: port)
+        }
+    ) {
+        self.latch = latch
+        self.emitEvent = emit
+        self.tapIsLive = tapIsLive
+    }
+
+    /// What the probe reports. Thread-safe: the reader thread answers `probe`.
+    var facts: ControlFacts {
+        factsLock.lock()
+        defer { factsLock.unlock() }
+        return current
+    }
+
+    /// Record the controls as they are now — the ONE writer of `current`.
+    func note(_ facts: ControlFacts) {
+        factsLock.lock()
+        current = facts
+        factsLock.unlock()
+    }
+
+    /// The controls as they are RIGHT NOW (O13): `start()`'s answer is a
+    /// snapshot, and the OS can take the event tap away (a timeout, another app)
+    /// or refuse to give it back at any moment. Keeps the answer, so `facts`
+    /// reports what `arm` decided on.
+    @discardableResult
+    func refreshFacts() -> ControlFacts {
+        factsLock.lock()
+        let hotkey = current.hotkey
+        factsLock.unlock()
+        let next = ControlFacts(hotkey: hotkey, inputTap: tapIsLive(tapPort))
+        note(next)
+        return next
+    }
+
+    /// Create the controls and the expiry backstop. MAIN THREAD ONLY, before
+    /// `NSApplication.shared.run()`.
+    func start() {
+        let hotkey = installHotKey()
+        let tap = installEventTap()
+        note(ControlFacts(hotkey: hotkey, inputTap: tap))
+        // `.common` so the clock keeps ticking while a menu is open.
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            self?.tick()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        sweeper = timer
+        refresh()
+    }
+
+    // MARK: events out
+
+    /// Tell TS one token is gone (or that a person asked for +10 minutes).
+    func emit(_ event: DesktopEvent) {
+        emitEvent(event)
+    }
+
+    /// Stop EVERYTHING armed, for one reason, and say so for each token.
+    func stopAll(reason: String) {
+        let stopped = latch.clearAll()
+        for token in stopped {
+            emitEvent(DesktopEvent(event: DesktopEvent.stopped, token: token.token, reason: reason))
+        }
+        if !stopped.isEmpty {
+            closeMenuOnMain()
+            refresh()
+        }
+    }
+
+    /// Repaint the indicator from the latch's live tokens.
+    func refresh() {
+        let view = statusView(latch.live(), now: latch.now)
+        // An op answers from its own detached Task; the item is AppKit's.
+        if Thread.isMainThread {
+            indicator?.render(view)
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.indicator?.render(view)
+            }
+        }
+    }
+
+    /// A marked click in the menu (or a stop) closes it, on main like the item.
+    private func closeMenuOnMain() {
+        if Thread.isMainThread {
+            indicator?.closeMenu()
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.indicator?.closeMenu()
+            }
+        }
+    }
+
+    // MARK: a person's acts
+
+    /// A click on one of the indicator's items. `currentEvent` is what AppKit
+    /// saw: a marked one means the model got here, not the person.
+    func menuActed(_ action: MenuAction, currentEvent: NSEvent?) {
+        let marker = currentEvent?.cgEvent?.getIntegerValueField(.eventSourceUserData) ?? 0
+        switch menuDecision(action, origin: eventOrigin(marker: marker)) {
+        case .closeAndStop:
+            closeMenuOnMain()
+            stopAll(reason: StopReason.menu)
+        case .act:
+            switch action {
+            case .stop:
+                stopAll(reason: StopReason.menu)
+            case let .extend(token):
+                // The helper never extends by itself: TS re-arms with a new
+                // expiry when it sees this.
+                guard latch.lookup(token) != nil else { return }
+                emitEvent(DesktopEvent(event: DesktopEvent.extend, token: token, reason: nil))
+            }
+        }
+    }
+
+    // MARK: the periodic backstop
+
+    private func tick() {
+        let expired = latch.collectExpired()
+        for token in expired {
+            emitEvent(
+                DesktopEvent(event: DesktopEvent.stopped, token: token.token, reason: StopReason.expired)
+            )
+        }
+        refresh()
+    }
+
+    // MARK: the session event tap
+
+    private func installEventTap() -> Bool {
+        let interesting: [CGEventType] = [
+            .keyDown, .keyUp, .flagsChanged,
+            .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel,
+        ]
+        var mask: UInt64 = 0
+        for type in interesting { mask |= 1 << type.rawValue }
+        guard
+            let port = CGEvent.tapCreate(
+                tap: .cgSessionEventTap,
+                place: .headInsertEventTap,
+                options: .listenOnly,
+                eventsOfInterest: CGEventMask(mask),
+                callback: { _, type, event, info in
+                    guard let info else { return Unmanaged.passUnretained(event) }
+                    Unmanaged<DesktopControl>.fromOpaque(info)
+                        .takeUnretainedValue()
+                        .tapFired(type: type, event: event)
+                    return Unmanaged.passUnretained(event)
+                },
+                userInfo: Unmanaged.passUnretained(self).toOpaque()
+            ),
+            let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0)
+        else { return false }
+        // The main run loop: AppKit and the indicator live there too, so nothing
+        // races them.
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: port, enable: true)
+        tapPort = port
+        tapSource = source
+        return true
+    }
+
+    /// One event the tap saw. Called on the main thread.
+    func tapFired(type: CGEventType, event: CGEvent) {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            // O13: with the tap gone no token can be trusted, so clear them all
+            // BEFORE re-enabling it — a respawned or recovered helper holds nothing.
+            let cleared = latch.clearAll()
+            for token in cleared {
+                emitEvent(
+                    DesktopEvent(
+                        event: DesktopEvent.stopped,
+                        token: token.token,
+                        reason: StopReason.controlsLost
+                    )
+                )
+            }
+            if let tapPort {
+                CGEvent.tapEnable(tap: tapPort, enable: true)
+                // The re-enable can be refused (the OS keeps it off): record the
+                // answer, so the next `arm` is refused instead of trusted.
+                refreshFacts()
+            }
+            refresh()
+            return
+        }
+        // The model's own events are marked: they are not "the person".
+        guard eventOrigin(marker: event.getIntegerValueField(.eventSourceUserData)) == .human
+        else { return }
+        // While nothing is armed a person's typing is none of our business.
+        guard latch.isArmed else { return }
+        stopAll(reason: StopReason.userInput)
+    }
+
+    // MARK: the kill switch
+
+    private func installHotKey() -> Bool {
+        var spec = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard),
+            eventKind: UInt32(kEventHotKeyPressed)
+        )
+        let installed = InstallEventHandler(
+            GetApplicationEventTarget(),
+            { _, _, info in
+                guard let info else { return noErr }
+                Unmanaged<DesktopControl>.fromOpaque(info)
+                    .takeUnretainedValue()
+                    .hotKeyPressed()
+                return noErr
+            },
+            1,
+            &spec,
+            Unmanaged.passUnretained(self).toOpaque(),
+            &eventHandler
+        )
+        guard installed == noErr else { return false }
+        let identifier = EventHotKeyID(signature: OSType(0x5445_4E54), id: 1)
+        // ⌃⌥⎋: the one chord TS refuses to post, and no TCC grant is needed.
+        let registered = RegisterEventHotKey(
+            UInt32(kVK_Escape),
+            UInt32(controlKey | optionKey),
+            identifier,
+            GetApplicationEventTarget(),
+            0,
+            &hotKeyRef
+        )
+        return registered == noErr
+    }
+
+    private func hotKeyPressed() {
+        stopAll(reason: StopReason.hotkey)
+    }
+}
+
+// MARK: - arm's O13 gate
+
+/// `arm`'s O13 gate: the latch's answer against the controls as they are NOW
+/// (`refreshFacts`), never `start()`'s snapshot — a tap the OS revoked, or would
+/// not give back, refuses the arm instead of promising "any input of yours stops
+/// it" with the kill switch dead.
+func armOutcome(_ candidate: ArmedToken, control: DesktopControl) -> ArmOutcome {
+    control.latch.arm(candidate, controls: control.refreshFacts())
+}

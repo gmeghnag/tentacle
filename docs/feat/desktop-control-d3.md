@@ -1,6 +1,6 @@
 # feat/desktop-control-d3 — desktop actions, the control lease, the menu-bar indicator and the kill switch (macOS)
 
-> **Status:** implementation (APPROVED, except slice S5's visuals, which wait on the owner's pick of a mockup, see decision O7)
+> **Status:** S0–S2 merged (236a1a19); S3–S6 continue in `docs/feat/desktop-control-d3b.md` (branch `feat/desktop-control-d3b`). S5's visuals still wait on the owner's mockup pick (O7)
 > **Branch:** `feat/desktop-control-d3`
 > **Size:** L (split into slices S0–S6 on one branch; if it overruns, cut at S3|S4 into d3a = TS + fake helper and d3b = the Swift helper) · **Blast:** load-bearing (OS input on the owner's machine; the single broker; the agent loop's tool context) · **Suited:** Opus executes S0 and S4–S5 (Swift + device), DeepSeek may execute S1–S3 (TS, fake helper) under an Opus plan; **mandatory fresh-context Opus Review** that red-teams §7
 > **Changelog:** `changelog.d/desktop-control-d3.added.md` — `- **Desktop control can act (macOS).** With the \`desktop\` tools on, tentacle can type, press keys, click, focus, launch and close apps and use the clipboard on your Mac, each asked first; one OK lends ONE window for up to 10 minutes of this turn. A tentacle item in the menu bar shows when it is in control, with Stop and +10 min; ⌃⌥⎋ or any key, click or scroll of yours stops it at once.`
@@ -582,3 +582,5 @@ tree confirmed clean afterwards):
 
 **Executor:** fixed every finding, with a red→green mutation for each, and
 documented the W1 fix with evidence.
+
+- **O7 RESOLVED (owner 30/11 21:15):** menu-bar indicator = mockup variant **C «anello del tempo»** (.tentacle/mockups/desktop-indicator/): icon only, 20 pt — the mascot inside a ring that empties with the lease time left, a dot orbits while an action runs (Reduce Motion: shape only), stopped = mascot struck through; app, holder, time left, Extend 10 min, Stop now and recent actions live in the menu.

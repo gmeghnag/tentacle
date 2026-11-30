@@ -18,7 +18,11 @@ import {
   type ToolImageStore,
   autoApproves,
 } from "@tentacle/core";
-import { DESKTOP_ACTION_TOOL_NAMES, DESKTOP_TOOL_NAMES } from "@tentacle/tools";
+import {
+  DESKTOP_ACTION_TOOL_NAMES,
+  DESKTOP_TOOL_NAMES,
+  type DesktopHelperOp,
+} from "@tentacle/tools";
 import { desktopToolsetOf } from "../src/desktop-link.ts";
 import { createServeAgent, type podSessionHost } from "../src/serve.ts";
 import { createSkillScan } from "../src/wiring.ts";
@@ -46,39 +50,54 @@ async function configIn(over: Record<string, unknown> = {}) {
 }
 
 interface Built {
-  readonly config: { tools: { get(n: string): unknown } };
+  readonly config: {
+    tools: { get(n: string): unknown };
+    onTurnFinished?: (sessionId: string, turnId: string) => void;
+  };
   capabilities(): { disabledTools: readonly string[] };
 }
 const built = (agent: unknown): Built => agent as Built;
 
+/** The seams `desktopToolsetOf` wires, minus the helper: no event, no exit. */
+const quietLink = (
+  call: (op: DesktopHelperOp, args: Record<string, unknown>) => Promise<unknown>,
+) => ({ call, onEvent: () => () => {}, onExit: () => () => {} }) as const;
+
 /** A never-reached helper link: these tests are about registration. */
-const never = desktopToolsetOf({ call: () => Promise.reject(new Error("never")) }, []);
+const never = desktopToolsetOf(
+  quietLink(() => Promise.reject(new Error("never"))),
+  [],
+  {
+    actions: false,
+    cwd: "project",
+  },
+);
 const offered = { toolset: never, offered: true as const };
 
 /** A link that answers the wire: windows and a 1×1 PNG. */
 function answering(marker = "Notes") {
   return desktopToolsetOf(
-    {
-      call: async (op, args) =>
-        op === "windows"
-          ? {
-              windows: [
-                {
-                  id: "w-notes",
-                  app: marker,
-                  title: "Notes — scratch",
-                  bounds: { x: 0, y: 0, w: 800, h: 600 },
-                  focused: true,
-                  minimized: false,
-                },
-              ],
-              displays: [],
-            }
-          : op === "shot"
-            ? { window: "w-notes", app: marker, data: PNG, width: 1, height: 1 }
-            : { nodes: [], window: args.window, app: marker },
-    },
+    quietLink(async (op, args) =>
+      op === "windows"
+        ? {
+            windows: [
+              {
+                id: "w-notes",
+                app: marker,
+                title: "Notes — scratch",
+                bounds: { x: 0, y: 0, w: 800, h: 600 },
+                focused: true,
+                minimized: false,
+              },
+            ],
+            displays: [],
+          }
+        : op === "shot"
+          ? { window: "w-notes", app: marker, data: PNG, width: 1, height: 1 }
+          : { nodes: [], window: args.window, app: marker },
+    ),
     [],
+    { actions: false, cwd: "project" },
   );
 }
 
@@ -187,22 +206,21 @@ describe("desktop tools: where they are offered, and off by default", () => {
     const jwt =
       "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U";
     const set = desktopToolsetOf(
-      {
-        call: async () => ({
-          windows: [
-            {
-              id: "w-1",
-              app: "Notes",
-              title: `token ${jwt}`,
-              bounds: { x: 0, y: 0, w: 1, h: 1 },
-              focused: false,
-              minimized: false,
-            },
-          ],
-          displays: [],
-        }),
-      },
+      quietLink(async () => ({
+        windows: [
+          {
+            id: "w-1",
+            app: "Notes",
+            title: `token ${jwt}`,
+            bounds: { x: 0, y: 0, w: 1, h: 1 },
+            focused: false,
+            minimized: false,
+          },
+        ],
+        displays: [],
+      })),
       [],
+      { actions: false, cwd: "project" },
     );
     const wired = workerAgentFactory(
       await configIn(),
@@ -257,5 +275,90 @@ describe("desktop tools: where they are offered, and off by default", () => {
     expect(puts.length).toBe(1);
     expect(r?.image).toBeDefined();
     expect(r?.content).not.toContain(PNG);
+  });
+});
+
+describe("the acting seven and the turn hook (d3b)", () => {
+  const windows = {
+    windows: [
+      {
+        id: "w-notes",
+        app: "Notes",
+        title: "Notes — scratch",
+        bounds: { x: 0, y: 0, w: 800, h: 600 },
+        focused: true,
+        minimized: false,
+      },
+    ],
+    displays: [],
+  };
+
+  // Mutation: pass `actions: true` unconditionally → a helper with no kill switch
+  // offers `desktop_type` and every call fails "not_armed" → red.
+  test("with a live kill switch all TEN are registered — and all ten start OFF", async () => {
+    const acting = desktopToolsetOf(
+      quietLink(() => Promise.reject(new Error("never"))),
+      [],
+      {
+        actions: true,
+        cwd: "project",
+      },
+    );
+    const agent = built(
+      workerAgentFactory(await configIn(), {}, { desktop: { toolset: acting, offered: true } })
+        .agent,
+    );
+    expect(DESKTOP_TOOL_NAMES.length).toBe(10);
+    for (const name of DESKTOP_TOOL_NAMES) {
+      expect(agent.config.tools.get(name)).toBeDefined();
+      expect(agent.capabilities().disabledTools).toContain(name);
+    }
+  });
+
+  // Mutation: set `onTurnFinished` on every host → a pod/one-shot agent gains a
+  // desktop hook it has no toolset behind (and a lease would never end) → red.
+  test("onTurnFinished is wired only when a desktop toolset exists", async () => {
+    const withDesktop = built(workerAgentFactory(await configIn(), {}, { desktop: offered }).agent);
+    expect(typeof withDesktop.config.onTurnFinished).toBe("function");
+    const without = built(workerAgentFactory(await configIn(), {}).agent);
+    expect(without.config.onTurnFinished).toBeUndefined();
+  });
+
+  // AGENTS §7 single broker: an ACTING ask reaches the SESSION's broker, and a
+  // decline means the helper was never asked to arm and never asked to type.
+  // Mutation: arm before the ask (or ask some private broker) → a declined
+  // desktop_type still types into the person's window → red.
+  test("single broker: a declined desktop_type neither arms nor types", async () => {
+    const ops: string[] = [];
+    const set = desktopToolsetOf(
+      quietLink(async (op, args) => {
+        ops.push(op);
+        if (op === "windows") return windows;
+        return { token: args.token };
+      }),
+      [],
+      { actions: true, cwd: "project" },
+    );
+    const wired = workerAgentFactory(
+      await configIn(),
+      {},
+      { desktop: { toolset: set, offered: true } },
+    );
+    const asked: PermissionRequest[] = [];
+    wired.permissions.setRequester(async (req) => {
+      asked.push(req);
+      return { allowed: false };
+    });
+    const type = built(wired.agent).config.tools.get("desktop_type") as Tool<unknown>;
+    const r = await type.execute(
+      { window: "w-notes", text: "hi" } as never,
+      ctx(fakeStore().store),
+    );
+    expect(r?.isError).toBe(true);
+    expect(asked.length).toBe(1);
+    expect(asked[0]?.kind).toBe("desktop_action");
+    expect(autoApproves(asked[0] as PermissionRequest)).toBe(false);
+    // The window was listed (that is what the ask is about); nothing was armed.
+    expect(ops).toEqual(["windows"]);
   });
 });

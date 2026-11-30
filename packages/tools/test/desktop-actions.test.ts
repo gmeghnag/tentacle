@@ -18,7 +18,12 @@ import {
   type ToolImageStore,
 } from "@tentacle/core";
 import { type DesktopArm, DesktopLeases } from "../src/desktop-leases.ts";
-import { DesktopHelperError, type DesktopHelperOp } from "../src/desktop-wire.ts";
+import {
+  DESKTOP_ABORTED_MESSAGE,
+  DESKTOP_TIMEOUT_MESSAGE,
+  DesktopHelperError,
+  type DesktopHelperOp,
+} from "../src/desktop-wire.ts";
 import { DESKTOP_TOOL_NAMES, createDesktopToolset } from "../src/desktop.ts";
 
 const FRAME = "⟪untrusted on-screen content from";
@@ -262,6 +267,18 @@ describe("the lease (O1, O3)", () => {
     expect(h.asked.length).toBe(2);
   });
 
+  // O13's TS end (d3b): the OS disabled the event tap, so the helper cleared
+  // every token and said `controls-lost`. The lease ends, and the reason is a
+  // STOP (a person did nothing wrong, but nothing may ride a dead token).
+  // Mutation: map `controls-lost` to another reason (e.g. `user-input`) → red.
+  test("controls-lost ends the lease as a stop", async () => {
+    const h = harness();
+    await h.by("desktop_type").execute({ window: "w-notes", text: "one" } as never, h.ctx("t1"));
+    h.set.onHelperEvent({ event: "stopped", token: "tok-1", reason: "controls-lost" });
+    expect(h.leases.lookup("session-1")).toBeNull();
+    expect(h.leases.lastEnd("session-1")?.reason).toBe("stop");
+  });
+
   // Mutation: rethrow the helper's raw failure → the model reads "stopped" and
   // retries, instead of knowing the person stopped it → red.
   test("stopped mid-typing fails the call in the person's words", async () => {
@@ -272,6 +289,53 @@ describe("the lease (O1, O3)", () => {
     expect(r?.isError).toBe(true);
     expect(r?.content).toContain("stopped by the user");
     expect(h.op("input").length).toBe(1);
+  });
+
+  // O14 (d3b): a RESPAWNED helper holds no token, so the lease's next action
+  // fails `not_armed`. The lease must end THERE, or every action fails unasked
+  // until the turn ends. Mutation: drop the O14 close → still `run` at the
+  // second call, no ask → red (asked stays 1).
+  test("a lease action the helper no longer holds ends the lease: the next asks", async () => {
+    const h = harness({ inputError: new DesktopHelperError("not_armed", "") });
+    const type = h.by("desktop_type");
+    const first = await type.execute({ window: "w-notes", text: "one" } as never, h.ctx("t1"));
+    expect(first?.isError).toBe(true);
+    expect(h.leases.lookup("session-1")).toBeNull();
+    expect(h.leases.lastEnd("session-1")?.reason).toBe("stop");
+    // The next action asks again and arms afresh (it fails the same way: the
+    // helper still refuses, but no longer while RIDING a dead lease).
+    await type.execute({ window: "w-notes", text: "two" } as never, h.ctx("t1"));
+    expect(h.asked.length).toBe(2);
+    expect(h.arms.length).toBe(2);
+  });
+
+  // O14, the other two ways out: the link's deadline and the turn's abort (the
+  // link has already sent `disarm{token}`). Mutation: drop either message from
+  // `endsLease` → the lease stays `run` → red.
+  for (const message of [DESKTOP_TIMEOUT_MESSAGE, DESKTOP_ABORTED_MESSAGE]) {
+    test(`a lease action that fails "${message}" ends the lease: the next asks`, async () => {
+      const h = harness({ inputError: new Error(message) });
+      const type = h.by("desktop_type");
+      await type.execute({ window: "w-notes", text: "one" } as never, h.ctx("t1"));
+      expect(h.leases.lookup("session-1")).toBeNull();
+      expect(h.leases.lastEnd("session-1")?.reason).toBe("stop");
+      await type.execute({ window: "w-notes", text: "two" } as never, h.ctx("t1"));
+      expect(h.asked.length).toBe(2);
+    });
+  }
+
+  // The contrast that makes the previous test mean something: a failure that
+  // says nothing about the token (`moved`: the window shifted) keeps the lease —
+  // the person's OK still stands. Mutation: close on EVERY action failure → the
+  // person is asked again for a keystroke → red.
+  test("a failure inside the lease (moved) keeps it: no second ask", async () => {
+    const h = harness({ inputError: new DesktopHelperError("moved", "") });
+    const type = h.by("desktop_type");
+    await type.execute({ window: "w-notes", text: "one" } as never, h.ctx("t1"));
+    expect(h.leases.lookup("session-1")).not.toBeNull();
+    await type.execute({ window: "w-notes", text: "two" } as never, h.ctx("t1"));
+    expect(h.asked.length).toBe(1);
+    expect(h.arms.length).toBe(1);
   });
 
   // Mutation: let a tool input extend (read an `extend` field, or trust the ask)
