@@ -582,3 +582,5 @@ tree confirmed clean afterwards):
 
 **Executor:** fixed every finding, with a red→green mutation for each, and
 documented the W1 fix with evidence.
+
+- **O7 RESOLVED (owner 30/11 21:15):** menu-bar indicator = mockup variant **C «anello del tempo»** (.tentacle/mockups/desktop-indicator/): icon only, 20 pt — the mascot inside a ring that empties with the lease time left, a dot orbits while an action runs (Reduce Motion: shape only), stopped = mascot struck through; app, holder, time left, Extend 10 min, Stop now and recent actions live in the menu.

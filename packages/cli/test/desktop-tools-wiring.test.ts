@@ -50,7 +50,10 @@ async function configIn(over: Record<string, unknown> = {}) {
 }
 
 interface Built {
-  readonly config: { tools: { get(n: string): unknown } };
+  readonly config: {
+    tools: { get(n: string): unknown };
+    onTurnFinished?: (sessionId: string, turnId: string) => void;
+  };
   capabilities(): { disabledTools: readonly string[] };
 }
 const built = (agent: unknown): Built => agent as Built;
