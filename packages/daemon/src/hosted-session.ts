@@ -980,7 +980,7 @@ export function untilAborted(done: Promise<unknown>, signal: AbortSignal): Promi
 export class HostedSession {
   readonly id: string;
   /**
-   * This session's image store (`attachment/put`, docs/feat/attachments-upload.md):
+   * This session's image store (`blob/open`, docs/feat/attachments-upload.md):
    * the bytes behind the refs its history names, and sub-task 2b's
    * `AttachmentSource`. It lives with the SESSION, not a connection, so a
    * detached-then-reattached client resumes where it stopped.

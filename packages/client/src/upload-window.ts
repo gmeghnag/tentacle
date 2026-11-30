@@ -13,7 +13,8 @@
  * `complete` that is not the whole blob, or an endless `have: 0` is a
  * violation that throws, never a reason to keep sending.
  */
-import { ATTACHMENT_CHUNK_BYTES } from "@tentacle/protocol";
+import { ATTACHMENT_CHUNK_BYTES, type BlobHaveParams } from "@tentacle/protocol";
+import { MAX_OPEN_STREAMS } from "@tentacle/transport";
 
 /** Chunks in flight at once (docs/eval/rpc-flow-control.md: the measured sweet spot). */
 export const UPLOAD_WINDOW = 2;
@@ -144,10 +145,13 @@ export class UploadWindow {
   }
 
   /**
-   * Fold one put's answer in. `sentOffset` identifies which in-flight chunk it
+   * Fold one chunk's answer in. `sentOffset` identifies which in-flight chunk it
    * answers (a reconnect drops the bookkeeping and re-probes instead).
+   * `"resync"`: the daemon does not hold exactly this chunk's end (another
+   * writer of the blob, or a store that lost it) — a stream never rewinds, so
+   * the caller re-opens one at the daemon's `have` (docs/feat/blob-upload.md D1).
    */
-  ack(sentOffset: number, result: { have: number; complete: boolean }): void {
+  ack(sentOffset: number, result: { have: number; complete: boolean }): "in-order" | "resync" {
     const { have, complete } = result;
     this.checked(sentOffset, have, complete);
     const entry = this.forget(sentOffset);
@@ -164,7 +168,9 @@ export class UploadWindow {
     if (complete) {
       this.done = true;
       this.inFlight.length = 0;
+      return "in-order";
     }
+    return have === sentOffset + length ? "in-order" : "resync";
   }
 
   /** Adopt the daemon's `have` after a reconnect (the link came back; start there). */
@@ -235,5 +241,134 @@ export class UploadWindow {
     throw new UploadProtocolError(
       `the blob stopped at ${this.acked} of ${this.size} bytes with every chunk sent`,
     );
+  }
+}
+
+interface SlotWaiter {
+  readonly grant: () => void;
+  readonly reject: (error: unknown) => void;
+}
+
+/**
+ * The blob streams one link generation may hold open at once — the daemon's
+ * `BlobMux` bound, so a correct client is never refused `busy`
+ * (docs/feat/blob-upload.md D6). Waiters are served first in, first out.
+ */
+export class StreamSlots {
+  private held = 0;
+  private readonly waiting: SlotWaiter[] = [];
+  private lost: { readonly error: unknown } | null = null;
+
+  constructor(private readonly limit: number = MAX_OPEN_STREAMS) {}
+
+  /** Take a slot; resolves to its release (idempotent). */
+  acquire(signal?: AbortSignal): Promise<() => void> {
+    return new Promise((resolve, reject) => {
+      if (this.lost !== null) {
+        reject(this.lost.error);
+        return;
+      }
+      if (signal?.aborted) {
+        reject(new UploadAbortedError());
+        return;
+      }
+      if (this.held < this.limit) {
+        this.held += 1;
+        resolve(this.releaser());
+        return;
+      }
+      const onAbort = (): void => {
+        const at = this.waiting.indexOf(waiter);
+        if (at >= 0) this.waiting.splice(at, 1);
+        reject(new UploadAbortedError());
+      };
+      const waiter: SlotWaiter = {
+        grant: () => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve(this.releaser());
+        },
+        reject: (error) => {
+          signal?.removeEventListener("abort", onAbort);
+          reject(error);
+        },
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      this.waiting.push(waiter);
+    });
+  }
+
+  /** The link is gone: every waiter, now and later, gets `error`. */
+  fail(error: unknown): void {
+    this.lost = { error };
+    for (const waiter of this.waiting.splice(0)) {
+      waiter.reject(error);
+    }
+  }
+
+  private releaser(): () => void {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      // The slot passes straight to the next waiter (`held` unchanged).
+      const next = this.waiting.shift();
+      if (next) next.grant();
+      else this.held -= 1;
+    };
+  }
+}
+
+/** What one open stream's upload is told. */
+export interface BlobStreamOwner {
+  have(ack: BlobHaveParams): void;
+  fail(error: unknown): void;
+}
+
+/** One link generation's blob streams: their slots, and who owns each id. */
+export class BlobStreams {
+  readonly slots = new StreamSlots();
+  private readonly owners = new Map<number, BlobStreamOwner>();
+  private lost: { readonly error: unknown } | null = null;
+
+  /** Own `stream` until the returned release. Throws on a lost link or a reused id. */
+  register(stream: number, owner: BlobStreamOwner): () => void {
+    if (this.lost !== null) {
+      throw this.lost.error;
+    }
+    if (this.owners.has(stream)) {
+      throw new UploadProtocolError(`the daemon gave stream ${stream} to two uploads`);
+    }
+    this.owners.set(stream, owner);
+    return () => {
+      if (this.owners.get(stream) === owner) this.owners.delete(stream);
+    };
+  }
+
+  /** A `blob/have`; one for a stream nobody here runs is ignored. */
+  have(ack: BlobHaveParams): void {
+    this.owners.get(ack.stream)?.have(ack);
+  }
+
+  /** A `blob/have` that failed its schema: fail what it names (all, if unreadable). */
+  invalid(params: unknown): void {
+    const stream = (params as { stream?: unknown } | null | undefined)?.stream;
+    const error = new UploadProtocolError("the daemon sent a malformed blob/have");
+    if (typeof stream === "number") {
+      this.owners.get(stream)?.fail(error);
+      return;
+    }
+    for (const owner of [...this.owners.values()]) {
+      owner.fail(error);
+    }
+  }
+
+  /** The link is gone: nothing sent on it will be answered. */
+  fail(error: unknown): void {
+    this.lost = { error };
+    this.slots.fail(error);
+    for (const owner of [...this.owners.values()]) {
+      owner.fail(error);
+    }
+    this.owners.clear();
   }
 }

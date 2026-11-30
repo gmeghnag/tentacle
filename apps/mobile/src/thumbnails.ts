@@ -20,7 +20,7 @@
  * What it does NOT decide: how the bytes travel. That is an injected
  * `fetchThumbnail` port (`ThumbnailSource`). **The transport does not exist
  * yet**: the protocol has no method that reads an image back
- * (`attachment/put` is client → daemon only; docs/feat/attachments-upload.md
+ * (`blob/open` is client → daemon only; docs/feat/attachments-upload.md
  * "No `attachment/get` / `status` method …. nothing reads bytes back over the
  * wire"). So the port stays unimplemented until a task adds one — an additive
  * new method, no `PROTOCOL_VERSION` bump (AGENTS §7). Until then the screen

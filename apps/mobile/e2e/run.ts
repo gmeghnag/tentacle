@@ -1530,7 +1530,7 @@ async function addMedia(device: string, runDir: string): Promise<number> {
   const dir = join(runDir, "media");
   await mkdir(dir, { recursive: true });
   // A minimal valid PNG (1×1) and JPEG (1×1): the types are what matters here — the
-  // daemon sniffs the BYTES, and `attachment/put` only carries them.
+  // daemon sniffs the BYTES, and `blob/open` only carries them.
   const png = join(dir, "PNG fixture.png");
   const jpeg = join(dir, "JPEG fixture.jpg");
   await Bun.write(

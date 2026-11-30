@@ -402,4 +402,82 @@ against a v0.11 `serve`, at build 4's QA.
 
 ## Execution
 
+*— claude-sonnet-5-5, 2026-11-30*
+
+**Load-bearing check: passes.** The Repro output is identical to Context's.
+`put` was synchronous from the offset check to the append, `Connection.onRequest`
+has no await before its `switch`, and `RpcPeer` dispatches with
+`void this.handleRequest`.
+
+**As built** (dependency order): protocol (`blob/open`, `blob/have`,
+`blob/close`, `protocol.json`, `protocol.d/blob-upload.md`) →
+`BlobMux.open(size, cap, have)` → `PutChunk.bytes`, `BlobIntake`, `Connection`
+→ `UploadWindow.ack` verdict, `StreamSlots`, `BlobStreams`,
+`RemoteClient.upload`/`uploadStream`/`pump` → comments, tests, changelog.
+
+**Drift from the Implementation:**
+
+1. `closeSession` is not a silent retire: it sends each stream a `blob/have`
+   error (`UnknownSession`). Silently retired, later frames are `late`, so a
+   waiting upload would never settle (F5).
+2. **T3 as planned cannot go red.** Honest writers of the same bytes only see
+   `have` AHEAD, which never rewinds: that case passes without `"resync"`. Added
+   the case that needs it: the store holds LESS (partial dropped mid-upload).
+   The violation it provokes is `duplicate`, not `gap`.
+3. **The planned T6 mutation survives** ("await the store ack inside `accept`"):
+   nothing awaits a byte handler, so it serializes nothing. T6 catches a real
+   serialization (`onRequest` awaiting the pending landing).
+4. Additions in the client: a stream is a watched item for liveness
+   (`watchLink`, else a half-open link is never presumed dead once chunks are no
+   longer requests); a `blob/have` failing its schema fails its upload
+   (`BlobStreams.invalid`, else it hangs); a stream id given to two uploads is
+   refused. Routing lives in `BlobStreams` (`upload-window.ts`).
+5. Removed `ATTACHMENTS_OLD_DAEMON` with the class (its only user), and the
+   test that pinned it. `BlobStreamIdSchema` is exported (the schema export
+   refuses a reused anonymous schema) and bounded to u32. One user-facing string
+   in `prompt-documents.ts` no longer names the method.
+6. Tests: `attachment-put.test.ts` is replaced by `daemon/test/blob-upload.test.ts`
+   (helper `support/upload-blob.ts`); T7 is a new `cli/test/blob-carriers.test.ts`,
+   not `local-runtime.test.ts`; one more caller migrated
+   (`tools/test/image-view.test.ts`). "No session of ours" on a dead link now
+   sends 0 requests (was 1).
+7. Process: one root `tsc -p .` and broad `biome check` runs, against the task's
+   token budget; `bun install --frozen-lockfile` in the worktree (mobile deps).
+
+**Red, then green:**
+
+- T1 against the old client/daemon (old schema re-added temporarily):
+  `Expected: < 4096 / Received: 349720` → green.
+- T3 "holds LESS" before the resync branch: `UploadLinkLostError` → green.
+- T9 before D2: 2 fail (`{"stream": 1}` for `refused: "size"`) → green.
+- T2, T5 were written with their new modules (no separate red run).
+
+**Mutations** (each reverted):
+
+| Mutation | Result |
+|---|---|
+| drop `channel.setOnBytes` wiring | T1 fails |
+| also send each chunk as base64 text | T1 fails (`Received: 349585`) |
+| `ack` never returns `"resync"` | T3 "holds LESS" + T5 fail |
+| await the ack inside `accept` (plan's) | T6 **passes** (drift 3) |
+| `onRequest` awaits the pending landing | T6 fails (`"blocked"`) |
+| `mux.open` ignores `have` | T7 worker resume fails |
+
+**Gate (narrow):** every touched or covering test file: 1246 pass, 0 fail
+(107 files). `biome check` on the touched areas: clean. Full suite and typecheck:
+the orchestrator's script (the type errors the root `tsc` showed were fixed and
+not re-checked).
+
+**Simulator** (`18-photos`, the phone's first byte-frame send, against this
+branch's daemon; app code is comment-only, so a non-regression run, no red leg):
+
+```
+18-photos  PASS    73       1
+GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 73 s)
+```
+
+**Unverified:** a real phone / TestFlight build 4. For Review: `blob/have.offset`
+is chosen by the daemon and `UploadWindow` does not require it to be in flight
+(its checks are unchanged, as planned); sends stay bounded by `sentCap`.
+
 ## Review

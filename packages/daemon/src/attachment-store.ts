@@ -1,6 +1,6 @@
 /**
- * The daemon's in-memory image store for `attachment/put`
- * (docs/feat/attachments-upload.md D2).
+ * The daemon's in-memory image store for blob uploads (`blob/open` + frames)
+ * (docs/feat/attachments-upload.md D2, docs/feat/blob-upload.md).
  *
  * Content-addressed by the sha256 of the whole blob, per session, bounded:
  * memory is reserved from the DECLARED size before a byte arrives, so a peer
@@ -159,13 +159,13 @@ export interface AttachmentStoreOptions {
   readonly toolMaxBytes?: number;
 }
 
-/** One `attachment/put`'s payload, minus the session id the connection resolved. */
+/** One upload chunk (or probe), minus the session id the connection resolved. */
 export interface PutChunk {
   readonly id: BlobId;
   readonly size: number;
   readonly offset: number;
-  /** Base64; `""` is a probe. */
-  readonly data: string;
+  /** The chunk (a view, copied before `put` returns); absent is a probe. */
+  readonly bytes?: Uint8Array;
 }
 
 const refuse = (reason: string, message: string): RpcError =>
@@ -225,7 +225,7 @@ export class AttachmentStore implements AttachmentSource, ToolImageStore {
    * `AttachmentRefused` `RpcError`; every other outcome is an ack of `have`.
    */
   put(chunk: PutChunk): PutAck | Promise<PutAck> {
-    const { id, size, offset, data } = chunk;
+    const { id, size, offset, bytes } = chunk;
     // 1. The schema already refused these (P2); kept as a guard for a direct caller.
     if (size <= 0 || size > MAX_IMAGE_BYTES) {
       throw refuse("too_large", `an image is at most ${MAX_IMAGE_BYTES} bytes`);
@@ -249,7 +249,7 @@ export class AttachmentStore implements AttachmentSource, ToolImageStore {
     // 3. A new blob: it must start at 0 (or be a bare probe), and it pays for
     //    its declared size NOW, before a byte arrives.
     if (existing === undefined) {
-      if (data !== "" && offset !== 0) {
+      if (bytes !== undefined && offset !== 0) {
         return { have: 0, complete: false };
       }
       if (!this.reserve(size)) {
@@ -264,13 +264,13 @@ export class AttachmentStore implements AttachmentSource, ToolImageStore {
         touchedAt: this.now(),
       };
       this.entries.set(id, partial);
-      return this.advance(partial, id, offset, data);
+      return this.advance(partial, id, offset, bytes);
     }
     // 4. An id fixes its size: a partial of another size is a broken client.
     if (existing.size !== size) {
       throw refuse("bad_chunk", `this blob began at ${existing.size} bytes`);
     }
-    return this.advance(existing, id, offset, data);
+    return this.advance(existing, id, offset, bytes);
   }
 
   /**
@@ -280,14 +280,13 @@ export class AttachmentStore implements AttachmentSource, ToolImageStore {
     partial: Partial,
     id: BlobId,
     offset: number,
-    data: string,
+    bytes: Uint8Array | undefined,
   ): PutAck | Promise<PutAck> {
     // 5. The probe: `have` back, no bytes, and the entry counts as touched.
-    if (data === "") {
+    if (bytes === undefined) {
       partial.touchedAt = this.now();
       return { have: partial.have, complete: false };
     }
-    const bytes = new Uint8Array(Buffer.from(data, "base64"));
     // 6. Past the end, or an empty payload: broken. The partial is kept (its
     //    reservation and its verified prefix survive a bad frame).
     if (bytes.length === 0 || offset + bytes.length > partial.size) {

@@ -49,7 +49,7 @@ export const DEFAULT_PDF_NAME = "document.pdf";
 
 /**
  * The per-document byte cap this build sends: the upload cap
- * (`MAX_IMAGE_BYTES`), because `attachment/put` and `DocumentSourceSchema.size`
+ * (`MAX_IMAGE_BYTES`), because `blob/open` and `DocumentSourceSchema.size`
  * are both bounded by it. A daemon may advertise less (its capability's
  * `maxBytes`); it can never usefully advertise more.
  */

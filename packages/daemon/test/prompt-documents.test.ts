@@ -22,6 +22,7 @@ import {
   resolvePromptDocuments,
 } from "../src/index.ts";
 import { stampLine, stripped } from "./support/model-prompt.ts";
+import { uploadBlob } from "./support/upload-blob.ts";
 
 const CHUNK = 256 * 1024;
 const env = {
@@ -44,6 +45,7 @@ class Recorder implements ModelProvider {
 
 interface Harness {
   readonly client: RpcPeer;
+  readonly channel: { sendBytes(data: Uint8Array): void };
   readonly model: Recorder;
   readonly extracted: { count: number };
 }
@@ -79,7 +81,7 @@ function harness(documents?: DocumentPolicy): Harness {
       throw new Error(`unexpected request ${method}`);
     },
   });
-  return { client, model, extracted };
+  return { client, channel: c, model, extracted };
 }
 
 async function ready(h: Harness): Promise<Record<string, unknown>> {
@@ -92,15 +94,7 @@ async function ready(h: Harness): Promise<Record<string, unknown>> {
 }
 
 async function put(h: Harness, bytes: Uint8Array): Promise<void> {
-  for (let offset = 0; offset < bytes.length; offset += CHUNK) {
-    await h.client.request(Method.AttachmentPut, {
-      sessionId: "S",
-      id: sha(bytes),
-      size: bytes.length,
-      offset,
-      data: Buffer.from(bytes.subarray(offset, offset + CHUNK)).toString("base64"),
-    });
-  }
+  await uploadBlob(h.client, h.channel, "S", bytes);
 }
 
 const refDoc = (name: string, bytes: Uint8Array) => ({

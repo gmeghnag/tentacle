@@ -1,0 +1,1 @@
+- **Smaller image and PDF uploads.** Uploads are about 25 % smaller on the wire (raw bytes instead of base64) on `connect`, the in-process worker and the phone. The phone needs app build 4 with daemon v0.11: a mismatched pair refuses to connect and says to update.

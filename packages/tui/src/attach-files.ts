@@ -75,7 +75,7 @@ export interface AttachedImage {
 
 /**
  * A PDF that passed every check (docs/feat/pdf-read.md D6): its bytes stay here
- * until the SESSION decides where they go — up by `attachment/put` (the daemon
+ * until the SESSION decides where they go — up by `blob/open` (the daemon
  * extracts) or through the laptop's own extractor (a pod: text only). It has no
  * `AttachmentRef`: an `image/*` ref cannot carry `application/pdf`.
  */

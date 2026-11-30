@@ -74,7 +74,7 @@ describe("putTool (memory store)", () => {
       id: sha(user),
       size: user.length,
       offset: 0,
-      data: Buffer.from(user).toString("base64"),
+      bytes: user,
     });
     expect(ack).toEqual({ have: 4000, complete: true });
   });
@@ -94,7 +94,7 @@ describe("putTool (memory store)", () => {
   test("a user upload never enters the tool index", async () => {
     const s = new AttachmentStore(new UploadBudget());
     const user = bytesOf(700, 11);
-    s.put({ id: sha(user), size: 700, offset: 0, data: Buffer.from(user).toString("base64") });
+    s.put({ id: sha(user), size: 700, offset: 0, bytes: user });
     expect(s.resolve(sha(user).slice(0, 12))).toEqual({ kind: "none" });
   });
 });
@@ -173,7 +173,7 @@ describe("the tool sub-cap across a `serve` restart (review round 1)", () => {
       id: sha(user),
       size: user.length,
       offset: 0,
-      data: Buffer.from(user).toString("base64"),
+      bytes: user,
     });
     first.dispose();
     const second = new AttachmentStore(new UploadBudget(), { ...caps, disk: d.open() });
@@ -210,7 +210,7 @@ describe("the tool sub-cap across a `serve` restart (review round 1)", () => {
         id: sha(user),
         size: user.length,
         offset: 0,
-        data: Buffer.from(user).toString("base64"),
+        bytes: user,
       });
       entryOf(await first.putTool(put(bytesOf(5000, 27))));
       first.dispose();

@@ -23,6 +23,7 @@ import { Connection, type ImagePolicy, SessionHost } from "@tentacle/daemon";
 import { PROTOCOL_VERSION } from "@tentacle/protocol";
 import { ToolRegistry } from "@tentacle/tools";
 import { RpcPeer, createChannelPair } from "@tentacle/transport";
+import { uploadBlob } from "../../daemon/test/support/upload-blob.ts";
 import { podSessionHost, startDaemon } from "../src/serve.ts";
 import { workerAgentFactory, workerSessionHost } from "../src/worker.ts";
 
@@ -89,13 +90,7 @@ async function turn(
   });
   await client.request("session/open", { sessionId: "S", create: true });
   // The ref must be held: a `store` daemon refuses one it does not have.
-  await client.request("attachment/put", {
-    sessionId: "S",
-    id: ref.id,
-    size: ref.size,
-    offset: 0,
-    data: Buffer.from(IMAGE).toString("base64"),
-  });
+  await uploadBlob(client, c, "S", IMAGE);
   await client.request("session/prompt", {
     sessionId: "S",
     turnId: "t1",

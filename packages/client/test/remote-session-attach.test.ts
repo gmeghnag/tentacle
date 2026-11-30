@@ -4,7 +4,7 @@
  *
  * The property: the TUI hands the SESSION the bytes, not the client — the
  * session opens itself first (a fresh one is LAZY, and the daemon's
- * `attachment/put` only knows a session open on this connection: the plan's
+ * `blob/open` only knows a session open on this connection: the plan's
  * *r2*), and a prompt that follows reuses that ONE open. Plus: another device's
  * image prompt reaches this client as `user_message{attachments}`, after a
  * resync's re-delivery too.

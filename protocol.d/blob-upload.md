@@ -1,0 +1,1 @@
+Image and PDF uploads are byte frames: `attachment/put` (base64 chunks) is removed. `blob/open` opens or probes a stream, blob chunk frames carry the bytes, `blob/have` acks each one and `blob/close` retires the stream (docs/feat/blob-upload.md). Breaking: no compat path.

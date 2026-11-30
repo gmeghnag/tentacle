@@ -29,8 +29,8 @@ export const BLOB_KIND_CHUNK = 1;
 export const BLOB_HEADER_BYTES = 16;
 
 /**
- * The most payload one blob frame carries: the `attachment/put` chunk size, so
- * a blob upload and a byte frame are bounded by the SAME number (one constant:
+ * The most payload one blob frame carries: the upload chunk size, so an upload
+ * and a byte frame are bounded by the SAME number (one constant:
  * `ATTACHMENT_CHUNK_BYTES` is derived from it in `attachment-upload.ts`).
  */
 export const BLOB_CHUNK_MAX_BYTES = 256 * 1024;

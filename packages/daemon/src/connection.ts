@@ -16,7 +16,8 @@ import {
   type AppUnpublishParams,
   type ArtifactListParams,
   type ArtifactReadParams,
-  type AttachmentPutParams,
+  type BlobCloseParams,
+  type BlobOpenParams,
   type BrowserStatusParams,
   type CancelParams,
   type ClearParams,
@@ -131,6 +132,7 @@ import {
   RpcPeer,
 } from "@tentacle/transport";
 import { artifactListResult } from "./artifact-store.ts";
+import { BlobIntake } from "./blob-intake.ts";
 import type { Attachment, HostedSession } from "./hosted-session.ts";
 import { type PairHandler, pairingRefusedError } from "./pairing-handler.ts";
 import { type PreviewDial, PreviewTunnels, dialLoopback } from "./preview-tunnels.ts";
@@ -270,6 +272,8 @@ export class Connection {
 
   /** This connection's preview tunnels (docs/feat/container-apps-devices.md). */
   private readonly tunnels: PreviewTunnels;
+  /** This connection's open uploads: the byte frames' only owner (docs/feat/blob-upload.md). */
+  private readonly intake: BlobIntake;
   private readonly previewDial: PreviewDial;
 
   constructor(
@@ -284,6 +288,16 @@ export class Connection {
     this.hooksTrustPrecheck = options.hooksTrustPrecheck;
     this.previewDial = options.previewDial ?? dialLoopback;
     this.tunnels = new PreviewTunnels((method, params) => this.peer.notify(method, params));
+    this.intake = new BlobIntake({
+      store: (sessionId) => this.lookup(sessionId).uploads,
+      notify: (have) => this.peer.notify(Notification.BlobHave, have),
+      violation: (reason) => {
+        onError?.(new Error(`blob frame violation (${reason}): closing the connection`));
+        this.close();
+      },
+      ...(onError ? { onError } : {}),
+      ...(options.exposeInternalErrors ? { exposeInternalErrors: true } : {}),
+    });
     this.peer = new RpcPeer(channel, {
       onRequest: (method, params, context) => this.onRequest(method, params, context),
       onNotification: (method, params) => this.onNotification(method, params),
@@ -291,6 +305,9 @@ export class Connection {
       ...(options.exposeInternalErrors ? { exposeInternalErrors: true } : {}),
       ...(onError ? { onError } : {}),
     });
+    // Registered in the same tick as the peer's text handler (BF3 D4). The
+    // frame goes straight to the intake, synchronously: never through `RpcPeer`.
+    channel.setOnBytes((bytes) => this.intake.accept(bytes));
   }
 
   /**
@@ -301,6 +318,8 @@ export class Connection {
    * without one.
    */
   close(): void {
+    // Uploads first: nobody is left to hear why their streams end.
+    this.intake.closeAll();
     for (const entry of this.attached.values()) {
       this.release(entry);
     }
@@ -322,6 +341,7 @@ export class Connection {
 
   /** Stop listening to one session (a close's or a `session/detach`'s per-session step). */
   private release({ hosted, attachment }: Attached): void {
+    this.intake.closeSession(hosted.id);
     hosted.detach(attachment);
     // Another serving connection still attached takes the next model call
     // (protocol 14); with none left, the turn could not reach the model.
@@ -604,17 +624,15 @@ export class Connection {
         return this.sessionTools(params as SessionToolsParams);
       case Method.SessionContext:
         return this.sessionContext(params as SessionContextParams, context?.signal);
-      // Synchronous from the offset check to the append, holding no lock
-      // (AGENTS §7): a store `put` that awaited would let two chunks of one
-      // blob interleave at the same offset. The store belongs to the SESSION,
-      // not this connection, so a re-attach resumes where it stopped. A `serve`
-      // store returns a PROMISE for a verified last chunk (the ack waits for the
-      // file to be durable, docs/feat/attachments-durable.md D2) — after its
-      // synchronous prefix, so returning it here serializes nothing.
-      case Method.AttachmentPut: {
-        const { sessionId, ...chunk } = params as AttachmentPutParams;
-        return this.lookup(sessionId).uploads.put(chunk);
-      }
+      // Opens (or probes) an upload; the bytes follow as blob frames. Runs
+      // synchronously up to the stream's allocation (AGENTS §7: no lock, no
+      // await), so the stream exists before the next inbound frame. The store
+      // belongs to the SESSION, not this connection, so a re-attach resumes
+      // where it stopped. A blob still landing on a `serve` disk answers with a
+      // promise (the ack waits for the file to be durable,
+      // docs/feat/attachments-durable.md D2), which serializes nothing.
+      case Method.BlobOpen:
+        return this.intake.open(params as BlobOpenParams);
       // The session's artifacts (docs/feat/model-artifacts.md D4). Only a session
       // open on THIS connection (P8), never a lock: a 20 MiB read is many
       // independent chunk requests, interleaving with prompts and answers.
@@ -1410,6 +1428,11 @@ export class Connection {
       if (entry && this.host.get(sessionId) === entry.hosted) {
         entry.hosted.cancel(turnId);
       }
+      return;
+    }
+    // Uploads are not device-only: before the gate below.
+    if (method === Notification.BlobClose) {
+      this.intake.close((params as BlobCloseParams).stream);
       return;
     }
     // Tunnel traffic, synchronous and in frame order. A tunnel only exists on a

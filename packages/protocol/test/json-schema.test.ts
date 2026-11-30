@@ -617,15 +617,24 @@ const FIXTURES: Record<string, Json[]> = {
     },
   ],
   "methods/hooks~1trust/result": [{ trusted: true }, { trusted: false }],
-  "methods/attachment~1put/params": [
-    { sessionId: "s1", id: "a".repeat(64), size: 4, offset: 0, data: "YWJjZA==" },
-    // The probe: no bytes, only `have` back (docs/feat/attachments-upload.md).
-    { sessionId: "s1", id: "a".repeat(64), size: 4, offset: 4, data: "" },
-  ],
-  "methods/attachment~1put/result": [
-    { have: 0, complete: false },
+  // Byte-frame uploads (docs/feat/blob-upload.md): open/probe, one ack per
+  // chunk (with its refusal triple), close.
+  "methods/blob~1open/params": [{ sessionId: "s1", id: "a".repeat(64), size: 4 }],
+  "methods/blob~1open/result": [
+    { have: 0, complete: false, stream: 1 },
     { have: 4, complete: true },
   ],
+  "notifications/blob~1have/params": [
+    { stream: 1, offset: 0, have: 4, complete: true },
+    {
+      stream: 1,
+      offset: 0,
+      have: 0,
+      complete: false,
+      error: { code: -32016, message: "no", reason: "busy" },
+    },
+  ],
+  "notifications/blob~1close/params": [{ stream: 1 }],
   // The model presents an artifact (docs/feat/model-artifacts.md D1): the list
   // is every VERSION oldest-first, a read is one aligned chunk plus the size.
   "methods/artifact~1list/params": [{ sessionId: "s1" }],

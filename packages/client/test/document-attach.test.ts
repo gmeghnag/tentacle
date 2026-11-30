@@ -4,7 +4,7 @@
  * The property this file exists for: the ONE thing AGENTS §7 forbids — PDF
  * bytes going into a pod — is decided here, by the client, and PROVED by frames
  * ("nothing was uploaded" is a frame count, not a promise). Two modes:
- * - `upload` (a daemon that runs the model): the bytes go by `attachment/put`
+ * - `upload` (a daemon that runs the model): the bytes go by `blob/open`
  *   and the prompt names a `document{ref}`;
  * - `laptop` (a pod): the injected extractor reads them HERE and the prompt
  *   names a `document{text}` — and the frame log shows no upload at all.
@@ -108,7 +108,7 @@ async function link(
   return { laptop, frames, host: h };
 }
 
-const putFrames = (frames: Frame[]): Frame[] => frames.filter((f) => f.method === "attachment/put");
+const putFrames = (frames: Frame[]): Frame[] => frames.filter((f) => f.method === "blob/open");
 
 const PDF = makePdf([["Page one text"], ["Page two text"]]);
 
@@ -181,7 +181,7 @@ describe("laptop mode: a pod never gets PDF bytes", () => {
     expect(wire.source.text).toContain("Page one text");
     // THE property: not one byte left this machine.
     expect(putFrames(frames)).toEqual([]);
-    expect(frames.slice(before).filter((f) => f.method === "attachment/put")).toEqual([]);
+    expect(frames.slice(before).filter((f) => f.method === "blob/open")).toEqual([]);
     laptop.close();
   });
 

@@ -30,7 +30,7 @@ import {
   type StreamEvent,
 } from "@tentacle/core";
 import { Connection, SessionHost, SessionPersister } from "@tentacle/daemon";
-import { Method, type QueueState } from "@tentacle/protocol";
+import { Method, type QueueState, decodeBlobFrame } from "@tentacle/protocol";
 import { ToolRegistry } from "@tentacle/tools";
 import { type DuplexChannel, createChannelPair } from "@tentacle/transport";
 // The client's OWN hand-back rule (a TEST-ONLY deep import, as 12b did for the
@@ -188,7 +188,11 @@ async function dial(d: Daemon): Promise<App> {
         frames.push(JSON.parse(data) as Frame);
         client.send(data);
       },
-      sendBytes: (data) => client.sendBytes(data),
+      sendBytes: (data) => {
+        const chunk = decodeBlobFrame(data);
+        if (chunk.ok) frames.push({ method: "chunk", params: { length: chunk.payload.length } });
+        client.sendBytes(data);
+      },
       close: () => client.close(),
       setOnMessage: (handler) => client.setOnMessage(handler),
       setOnBytes: (handler) => client.setOnBytes(handler),
@@ -626,14 +630,12 @@ describe("the outbox over a real daemon", () => {
     await sleep(300);
     const puts = phone.app.frames
       .slice(before)
-      .filter((frame) => frame.method === Method.AttachmentPut);
+      .filter((frame) => frame.method === Method.BlobOpen || frame.method === "chunk");
     expect(puts.length).toBeGreaterThan(0);
-    expect(puts[0]?.params?.data).toBe(""); // the PROBE, first
-    const resent = puts
-      .slice(1)
-      .reduce((sum, frame) => sum + String(frame.params?.data ?? "").length, 0);
-    // base64 is 4 chars per 3 bytes: what was resent is less than the whole blob.
-    expect(Math.floor((resent * 3) / 4)).toBeLessThan(bytes.length);
+    expect(puts[0]?.method).toBe(Method.BlobOpen); // the PROBE, first
+    const resent = puts.slice(1).reduce((sum, frame) => sum + Number(frame.params?.length ?? 0), 0);
+    expect(resent).toBeGreaterThan(0);
+    expect(resent).toBeLessThan(bytes.length); // less than the whole blob again
     const texts = await userTexts(d, sid);
     expect(texts.filter((text) => text === "this picture")).toHaveLength(1);
     const withImages = (await history(d, sid)).filter((m) => (m.attachments?.length ?? 0) > 0);

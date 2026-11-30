@@ -42,7 +42,9 @@ import {
   type ArtifactListResult,
   type ArtifactMeta,
   type ArtifactReadResult,
-  type AttachmentPutResult,
+  type BlobHaveParams,
+  type BlobOpenParams,
+  type BlobOpenResult,
   type BrowserStatusResult,
   type ClearResult,
   type ClientInfo,
@@ -128,6 +130,7 @@ import {
   type WorkflowSourceResult,
   type WorkflowStepParams,
   type WorkflowStepResult,
+  encodeBlobChunk,
   text,
 } from "@tentacle/protocol";
 import {
@@ -136,18 +139,12 @@ import {
   type RequestContext,
   RpcError,
   RpcPeer,
-  encodeBase64,
 } from "@tentacle/transport";
 import { APPS_OLD_DAEMON, boundApps } from "./apps.ts";
 import { ATTACH_TIMEOUT_MS, UPLOAD_RECONNECT_MS } from "./constants.ts";
 import { type DiscoveryState, foldDiscovery } from "./discovery.ts";
 import { type DocumentsInput, type ExtractDocumentHere, documentsInput } from "./document-input.ts";
-import {
-  type ImageInput,
-  type ImageModelScope,
-  OLD_DAEMON_IMAGES,
-  imageInput,
-} from "./image-input.ts";
+import { type ImageInput, type ImageModelScope, imageInput } from "./image-input.ts";
 import { boundJobOutput, boundJobs, jobsFromSnapshot } from "./jobs.ts";
 import { type LaptopImageFallback, LaptopImages } from "./laptop-images.ts";
 import {
@@ -205,6 +202,8 @@ import {
   subagentsFromSnapshot,
 } from "./subagents.ts";
 import {
+  type BlobStreamOwner,
+  BlobStreams,
   UploadAbortedError,
   UploadLinkLostError,
   UploadProtocolError,
@@ -228,21 +227,6 @@ export const UNQUEUE_OLD_DAEMON = "this daemon can't cancel queued messages (old
 
 /** A daemon that predates `session/job_output`: a typed refusal, shown as a notice. */
 export const JOB_OUTPUT_OLD_DAEMON = "this daemon cannot show a job's output (older version)";
-
-/** A daemon that predates `attachment/put`: the ONE update advice (docs/feat/images-off-reason.md). */
-export const ATTACHMENTS_OLD_DAEMON = OLD_DAEMON_IMAGES;
-
-/** An `attachment/put` this daemon refuses outright: no retry (the bytes are not the problem). */
-export class AttachmentsUnsupportedError extends RpcError {
-  constructor(cause: unknown) {
-    super(
-      JsonRpcErrorCode.MethodNotFound,
-      ATTACHMENTS_OLD_DAEMON,
-      cause instanceof RpcError ? { code: cause.code } : undefined,
-    );
-    this.name = "AttachmentsUnsupportedError";
-  }
-}
 
 /** A daemon that predates `artifact/list` / `artifact/read`: the UI says "needs a newer tentacle on <computer>". */
 export const ARTIFACTS_OLD_DAEMON = "this daemon cannot show artifacts (older version)";
@@ -885,6 +869,13 @@ function notResumed(entry: SessionEntry): string {
   return `session ${entry.id} could not be resumed${why}`;
 }
 
+/** One link generation's upload side: `blob/open` on its peer, frames on its channel. */
+interface BlobLink {
+  readonly peer: RpcPeer;
+  readonly channel: DuplexChannel;
+  readonly streams: BlobStreams;
+}
+
 /** One session this client opened (or is opening) and has not closed. */
 interface SessionEntry {
   readonly id: string;
@@ -1034,6 +1025,8 @@ const MODEL_STATUS_REASON: Record<number, string> = {
 export class RemoteClient {
   /** The current generation's peer. */
   private peer: RpcPeer;
+  /** The current generation's upload side, set with `peer` by `makePeer`. */
+  private blobLink!: BlobLink;
   /** Bumped per channel; callbacks of an older one are ignored. */
   private gen = 0;
   /** The current generation is handshaken (or is the caller's gen 0) and open. */
@@ -2685,19 +2678,19 @@ export class RemoteClient {
   }
 
   /**
-   * Send one image's bytes into the session's daemon store (`attachment/put`,
-   * docs/feat/attachments-upload.md D5). Resolves with the ref's identity —
+   * Send one image's bytes into the session's daemon store as blob frames
+   * (`blob/open`, docs/feat/blob-upload.md). Resolves with the ref's identity —
    * `{id, size}` from the LAPTOP's own bytes, never from a daemon answer — and
    * the bytes are readable daemon-side only once the whole blob is
-   * sha256-verified there. Additive: a daemon older than this method refuses it
-   * with `AttachmentsUnsupportedError`.
+   * sha256-verified there.
    *
    * Two chunks are in flight at once (`UploadWindow`); the steps that decide
    * what to send live in that pure module. A drop mid-upload resumes: the store
-   * belongs to the session, so the probe reads back the `have` it kept and only
-   * the missing chunks are resent. Any other failure rejects — a refusal, a
-   * closed session, a daemon that lies about its acks — because retrying none
-   * of those can succeed.
+   * belongs to the session, so a new `blob/open` reads back the `have` it kept
+   * and only the missing chunks are resent. An ack that is not where the stream
+   * expected re-opens a stream the same way. Any other failure rejects — a
+   * refusal, a closed session, a daemon that lies about its acks — because
+   * retrying none of those can succeed.
    *
    * A drop is retried ONLY where a reconnect can happen: with a factory and a
    * session this client opened. The wait for the link back is bounded
@@ -2743,25 +2736,29 @@ export class RemoteClient {
     for (;;) {
       this.throwIfAborted(options.signal);
       const gen = await this.liveGeneration(entry, options.signal, wait);
+      const link = this.blobLink;
       try {
-        // The probe: how much of this blob does the daemon already hold? It
-        // also dedupes a re-attached image (complete → nothing to send).
-        const at = await this.putChunk(sessionId, { id, size, offset: 0, data: "" });
-        // Answered: the link really is back (a later drop gets its own window).
-        wait.deadline = null;
-        if (window.probe(at.have, at.complete) === "complete") {
-          progress();
-          return { id, size };
+        for (;;) {
+          const outcome = await this.uploadStream(
+            link,
+            { sessionId, id, size },
+            bytes,
+            window,
+            options.signal,
+            progress,
+            // Answered: the link really is back (a later drop gets its own window).
+            () => {
+              wait.deadline = null;
+            },
+          );
+          if (outcome === "done") {
+            return { id, size };
+          }
+          this.throwIfAborted(options.signal);
         }
-        progress();
-        await this.pump(sessionId, bytes, id, size, window, options, progress);
-        return { id, size };
       } catch (error) {
-        if (isMethodNotFound(error)) {
-          throw new AttachmentsUnsupportedError(error);
-        }
         // A dropped link is the ONLY retryable case, and only where something
-        // can bring it back: the store belongs to the session, so a fresh probe
+        // can bring it back: the store belongs to the session, so a fresh open
         // reads back what landed and the missing chunks are resent. Anything
         // else — a refusal, a closed session, a lying daemon — is the daemon's
         // own answer and belongs to the caller.
@@ -2820,7 +2817,7 @@ export class RemoteClient {
    * ref 3b then names in a prompt, or refuses to send.
    *
    * Two paths, decided by `imageInput()` — never guessed:
-   * - `upload` (the daemon runs the model): the bytes go by `attachment/put`,
+   * - `upload` (the daemon runs the model): the bytes go by `blob/open`,
    *   and the ref is built from THIS laptop's bytes, never from a daemon answer;
    * - `laptop` (this laptop runs the model for a pod): the bytes stay here, in
    *   `this.images`, and no frame is sent at all (upload Owner Q2).
@@ -2893,7 +2890,7 @@ export class RemoteClient {
    * (docs/feat/pdf-read.md D6) — exactly one `document`, never both sources.
    *
    * The MODE decides where the bytes go, never the caller:
-   * - `upload` (the daemon runs the model): the bytes go by `attachment/put`,
+   * - `upload` (the daemon runs the model): the bytes go by `blob/open`,
    *   and the block names a `ref` (`{id, size}` from THIS laptop's bytes). The
    *   daemon extracts them.
    * - `laptop` (a pod): the bytes NEVER leave this machine (AGENTS §7) — the
@@ -2988,75 +2985,133 @@ export class RemoteClient {
   }
 
   /**
-   * Issue chunk after chunk until the window says done, `UPLOAD_WINDOW` at a
-   * time. A failing put is captured (never an unhandled rejection) and rethrown
-   * here, so the caller's drop/refusal handling sees it once.
+   * One stream's worth of an upload: a slot, `blob/open` (the probe), then
+   * chunks until the blob is `"done"` or the daemon holds something else than
+   * this stream expects (`"resync"`). The stream is closed and its slot given
+   * back however it ends.
    */
-  private async pump(
-    sessionId: string,
+  private async uploadStream(
+    link: BlobLink,
+    blob: BlobOpenParams,
     bytes: Uint8Array,
-    id: string,
-    size: number,
     window: UploadWindow,
-    options: UploadOptions,
+    signal: AbortSignal | undefined,
     progress: () => void,
-  ): Promise<void> {
-    const running = new Set<Promise<void>>();
-    let failure: unknown;
-    let failed = false;
-    for (;;) {
-      this.throwIfAborted(options.signal);
-      if (failed) {
-        await Promise.allSettled(running);
-        throw failure;
-      }
-      const step = window.next();
-      if (step.kind === "done") {
-        await Promise.all(running);
-        if (window.have !== size) {
-          throw new UploadProtocolError(`the upload stopped at ${window.have} of ${size} bytes`);
-        }
-        return;
-      }
-      if (step.kind === "wait") {
-        if (running.size === 0) {
-          throw new UploadProtocolError(`nothing is in flight and ${window.have} of ${size} is in`);
-        }
-        // At least one settle wakes this; every task RESOLVES (failures are
-        // captured above), so a race can never reject or hang.
-        await Promise.race(running);
-        continue;
-      }
-      const { offset, length } = step;
-      const settled = (async (): Promise<void> => {
-        try {
-          const result = await this.putChunk(sessionId, {
-            id,
-            size,
-            offset,
-            data: encodeBase64(bytes.subarray(offset, offset + length)),
-          });
-          window.ack(offset, result);
+    answered: () => void,
+  ): Promise<"done" | "resync"> {
+    const release = await link.streams.slots.acquire(signal);
+    try {
+      this.throwIfAborted(signal);
+      // The probe: how much of this blob does the daemon already hold? It also
+      // dedupes a re-attached image (complete → no stream, nothing to send).
+      const at = (await this.call(link.peer, Method.BlobOpen, blob)) as BlobOpenResult;
+      answered();
+      const { stream } = at;
+      try {
+        if (window.probe(at.have, at.complete) === "complete") {
           progress();
-        } catch (error) {
-          failed = true;
-          failure = error;
+          return "done";
         }
-      })();
-      running.add(settled);
-      void settled.then(() => running.delete(settled));
+        if (stream === undefined) {
+          throw new UploadProtocolError("the daemon opened no stream for an incomplete blob");
+        }
+        progress();
+        return await this.pump(link, stream, bytes, window, signal, progress);
+      } finally {
+        if (stream !== undefined) {
+          link.peer.notify(Notification.BlobClose, { stream });
+        }
+      }
+    } finally {
+      release();
     }
   }
 
-  /** One `attachment/put`, on the current peer. */
-  private putChunk(
-    sessionId: string,
-    chunk: { id: string; size: number; offset: number; data: string },
-  ): Promise<AttachmentPutResult> {
-    return this.call(this.peer, Method.AttachmentPut, {
-      sessionId,
-      ...chunk,
-    }) as Promise<AttachmentPutResult>;
+  /**
+   * Send chunk after chunk on `stream` until the window says done,
+   * `UPLOAD_WINDOW` at a time; each `blob/have` folds into the window and sends
+   * what it freed. Rejects once, on the first of: a refusal, a daemon that
+   * lies, an abort, or the link dropping.
+   */
+  private pump(
+    link: BlobLink,
+    stream: number,
+    bytes: Uint8Array,
+    window: UploadWindow,
+    signal: AbortSignal | undefined,
+    progress: () => void,
+  ): Promise<"done" | "resync"> {
+    return new Promise((resolve, reject) => {
+      const cleanups: (() => void)[] = [];
+      let settled = false;
+      const finish = (settle: () => void): void => {
+        if (settled) return;
+        settled = true;
+        for (const cleanup of cleanups) cleanup();
+        settle();
+      };
+      const fail = (error: unknown): void => finish(() => reject(error));
+      const send = (): void => {
+        for (;;) {
+          this.throwIfAborted(signal);
+          const step = window.next();
+          if (step.kind === "done") {
+            if (window.have !== window.size) {
+              throw new UploadProtocolError(
+                `the upload stopped at ${window.have} of ${window.size} bytes`,
+              );
+            }
+            finish(() => resolve("done"));
+            return;
+          }
+          if (step.kind === "wait") {
+            if (window.outstanding === 0) {
+              throw new UploadProtocolError(
+                `nothing is in flight and ${window.have} of ${window.size} is in`,
+              );
+            }
+            return;
+          }
+          const { offset, length } = step;
+          link.channel.sendBytes(
+            encodeBlobChunk({ stream, offset, payload: bytes.subarray(offset, offset + length) }),
+          );
+        }
+      };
+      const owner: BlobStreamOwner = {
+        have: (ack) => {
+          try {
+            if (ack.error) {
+              // The same `RpcError` a refused request raises, so callers branch as ever.
+              const { code, message, reason } = ack.error;
+              throw new RpcError(code, message, reason !== undefined ? { reason } : undefined);
+            }
+            const verdict = window.ack(ack.offset, ack);
+            progress();
+            if (verdict === "resync") {
+              // A stream never rewinds (D1): the next one starts at the daemon's `have`.
+              finish(() => resolve("resync"));
+              return;
+            }
+            send();
+          } catch (error) {
+            fail(error);
+          }
+        },
+        fail,
+      };
+      try {
+        cleanups.push(link.streams.register(stream, owner));
+        const onAbort = (): void => fail(new UploadAbortedError());
+        signal?.addEventListener("abort", onAbort, { once: true });
+        cleanups.push(() => signal?.removeEventListener("abort", onAbort));
+        // Watched like a pending request: a silent link is presumed dead.
+        cleanups.push(this.watchLink());
+        send();
+      } catch (error) {
+        fail(error);
+      }
+    });
   }
 
   /**
@@ -3663,10 +3718,15 @@ export class RemoteClient {
             }),
         }
       : raw;
+    // This generation's uploads: byte frames go out on its channel, `blob/have`
+    // comes back on its peer, and both die with it.
+    const streams = new BlobStreams();
     const peer: RpcPeer = new RpcPeer(channel, {
       onNotification: (method, params) => {
         if (!current()) return;
-        if (method === Notification.SessionUpdate) {
+        if (method === Notification.BlobHave) {
+          streams.have(params as BlobHaveParams);
+        } else if (method === Notification.SessionUpdate) {
           this.onUpdate(params as SessionUpdateParams);
         } else if (method === Notification.DaemonDiscovery) {
           // Only ever sent because THIS connection asked (daemon/discover), so
@@ -3702,6 +3762,11 @@ export class RemoteClient {
       // turn here, or a broken `turn_end` would hang it. `onError` already got
       // the error from the peer. An unreadable `sessionId` cannot be routed.
       onInvalidNotification: (method, params) => {
+        if (current() && method === Notification.BlobHave) {
+          // Dropping it would leave its upload waiting for ever.
+          streams.invalid(params);
+          return;
+        }
         if (!current() || method !== Notification.SessionUpdate) return;
         const sessionId =
           params && typeof params === "object" ? (params as { sessionId?: unknown }).sessionId : "";
@@ -3712,7 +3777,10 @@ export class RemoteClient {
           });
         }
       },
-      onClose: () => this.onLinkClosed(gen),
+      onClose: () => {
+        streams.fail(new RpcError(JsonRpcErrorCode.InternalError, "connection closed"));
+        this.onLinkClosed(gen);
+      },
       // A pod is not trusted (AGENTS §7): bound what one frame may make us parse.
       maxFrameBytes: MAX_STREAM_LINE_BYTES,
       // Log non-fatal peer errors (a stray/malformed notification, a bad frame)
@@ -3726,6 +3794,7 @@ export class RemoteClient {
           }
         : {}),
     });
+    this.blobLink = { peer, channel: raw, streams };
     return peer;
   }
 
@@ -3781,18 +3850,29 @@ export class RemoteClient {
    */
   private call(peer: RpcPeer, method: string, params: unknown): Promise<unknown> {
     const sent = peer.request(method, params);
-    if (!this.channelFactory || method === Method.Compact) {
+    if (method === Method.Compact) {
       return sent;
+    }
+    const settled = this.watchLink();
+    sent.then(settled, settled);
+    return sent;
+  }
+
+  /**
+   * Count one thing as awaiting the daemon (a request, or an upload stream's
+   * acks) until the returned release. Without a factory: nothing is watched.
+   */
+  private watchLink(): () => void {
+    if (!this.channelFactory) {
+      return () => {};
     }
     const token = {};
     this.watched.set(token, this.clock.now());
     this.armLiveness();
-    const settled = (): void => {
+    return () => {
       this.watched.delete(token);
       this.armLiveness();
     };
-    sent.then(settled, settled);
-    return sent;
   }
 
   /** Re-evaluate liveness and (re)arm its single timer. */
