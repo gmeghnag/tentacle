@@ -15,6 +15,7 @@ import {
   PermissionBroker,
   type PermissionRequest,
 } from "@tentacle/core";
+import { hostShell } from "@tentacle/exec/shell";
 import { NOTICES, WORKFLOW_TOOL_NAME, type WorkloadShellBackend } from "@tentacle/tools";
 import { type TentacleConfig, loadConfig } from "../src/config.ts";
 import { buildAgent, workerSessionBuild, workflowContainerOutcome } from "../src/wiring.ts";
@@ -248,6 +249,39 @@ describe("a `run` step runs what the GATE approved (fix round 1, HIGH)", () => {
     expect(step?.state).toBe("error");
     expect(step?.reason).toContain("target is unusable");
     expect(dialled).toBe(false);
+  });
+});
+
+describe("a `run` step is a model shell call (fix/shell-bash)", () => {
+  test("a local command step runs in the host's preferred shell", async () => {
+    await mkdir(join(dir, PROJECT_PATHS.workflows), { recursive: true });
+    // A real bashism would be louder, but `$0` names the shell outright.
+    await writeFile(
+      join(dir, PROJECT_PATHS.workflows, "whichshell.yaml"),
+      'schemaVersion: 1\nname: whichshell\nversion: 1\nsteps:\n  - id: which\n    run: echo "$0" > shell-path.txt\n',
+    );
+    const broker = new PermissionBroker(async () => ({ allowed: true }));
+    const wired = buildAgent(config, { workflows: true, permissions: broker });
+    let rows: readonly WorkflowRow[] = [];
+    const done = new Promise<void>((resolve) => {
+      wired.workflows?.bind({
+        logStart: () => {},
+        logStep: () => {},
+        logEnd: () => {},
+        attribute: () => {},
+        release: () => {},
+        publish: (r) => {
+          rows = r;
+        },
+        ended: () => resolve(),
+      });
+    });
+    const started = await wired.workflows?.start({ name: "whichshell", by: "user" });
+    expect(started?.ok).toBe(true);
+    await done;
+    expect(rows[0]?.steps[0]?.state).toBe("ok");
+    const written = (await readFile(join(dir, "shell-path.txt"), "utf8")).trim();
+    expect(written).toBe(hostShell().path);
   });
 });
 

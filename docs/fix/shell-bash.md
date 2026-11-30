@@ -270,4 +270,99 @@ bash ≥ 4.4 (`@P`, array `-v`). Check: run the repro in a `debian` container.
 
 ## Execution
 
+*— claude-sonnet-4-5, 2026-11-30*
+
+**Load-bearing check first (holds).** `HostExecution` is still the only
+`implements ExecutionEnvironment` (`packages/exec/src/host-execution.ts:301`),
+built in `packages/cli/src/wiring.ts:955` (`env`) and wrapped by
+`new BackgroundJobs(env)` (`:987`); `builtinTools` is registered in the same
+function (`:983`) and the foreground/background paths are `ctx.env.exec` /
+`ctx.jobs.start` as the plan states. Repro re-run before touching anything:
+`exec` printed `/bin/sh` + `posix`, bash 3.2.57 present, and **all 7** repro rows
+`covered=true`. So description-process = spawn-process, one resolution each.
+
+**As built** (dependency order; every slice green in its own file before the next):
+
+1. `packages/core/src/execution.ts:20` — `ExecOptions.modelShell?`, with the
+   contract note that `spawnBackground` always uses the preferred shell.
+2. `packages/exec/src/shell.ts` (new): `HostShell`, `POSIX_SH`, `resolveShell`,
+   `hostShell` (cached, `statSync().isFile()` + `accessSync(X_OK)`, errors →
+   false), `shellArgv` (bash → `--noprofile --norc -c`, sh → `-c`); exported from
+   `src/index.ts` and as the `./shell` subpath (`packages/exec/package.json:9`).
+3. `packages/exec/src/host-execution.ts` — `HostExecutionConfig.shell?` (test
+   seam, `:98`); `spawnShell` picks `modelShell ? this.shell : POSIX_SH` (`:421`)
+   and spawns `shellArgv(...)` (`:422`); `spawnBackground` passes
+   `modelShell: true` (`:396`); `childEnv(options, shell)` drops an inherited
+   `BASH_ENV` for a bash child before the explicit overlay (`:478`). Header comment in
+   `process-group.ts:5-7` de-hardcoded.
+4. `packages/tools` — dependency on `@tentacle/exec` (`package.json`, `bun.lock`),
+   path mappings `@tentacle/exec` **and** `@tentacle/exec/shell`
+   (`packages/tools/tsconfig.json`, root `tsconfig.json`); `builtins.ts:585`
+   `shellCommandDescription()` feeds the `command` parameter's description and
+   `:660` sets `modelShell: true` on the foreground options.
+5. `packages/agent/src/shell-prefix.ts:120` — D5: join backslash-newline, scan
+   substitutions on `joined` **and** on the quote-stripped `bare`, refuse
+   `RISKY_EXPANSION_RE` (`$'`, `$[`, non-plain `${…}`), and refuse a simple
+   command whose program is `[[`/`let`/`declare`/`typeset`/`((` or a `-v`-armed
+   `printf`/`test`/`[`. Header comment updated.
+6. `packages/cli/src/wiring.ts:1402` — the workflow `run` step's `env.exec` gets
+   `modelShell: true`.
+7. `changelog.d/shell-bash.fixed.md` — one bullet.
+
+**Red before green** (each new assertion was shown failing first or by mutation):
+
+| test | red shown by | result |
+|---|---|---|
+| exec: model shell = `hostShell().path`, non-POSIX, background | `spawnShell` mutated to `POSIX_SH` | 4 fail |
+| exec: inherited `BASH_ENV` dropped | `delete base["BASH_ENV"]` removed | 1 fail (`sourced-marker`) |
+| tools: description / `modelShell` flag / real `HostExecution` | old fixed string + flag removed | 3 fail |
+| tools: background job through a real `BackgroundJobs` | `modelShell: true` dropped from `spawnBackground` (`host-execution.ts:396`) | 1 fail (`/bin/sh`) |
+| cli: workflow `run` step shell | `modelShell: true` dropped at `wiring.ts:1402` | 1 fail (`/bin/sh`) |
+| agent D5 | mutation of each step, below | see table |
+
+D5 mutation results (each applied alone, file restored between):
+
+- step 2 substitution scan removed → **1 fail** (backslash-newline case);
+- step 3 `RISKY_EXPANSION_RE` removed → **3 fail** (both ANSI-C `$'…'` rows, `$[…]`);
+- step 4 evaluating-builtin check removed → **1 fail** (the `[[`/`let`/`((`/… loop);
+- step 2's **`bare` (quote-removal) scan removed alone → 0 fail.**
+
+That last one is the one drift worth naming: for every case bash actually
+evaluates, `$'…'` (step 3) is the vector, so the quote-stripped scan is
+redundant with step 3 — removing *both* is what turns the quoting rows red. The
+scan is kept because the plan requires it and it only ever tightens (nothing
+becomes newly auto-approved), but Review may prefer to drop those three lines.
+
+**Repro after** (`bun .tentacle/tmp/shell-bash/repro.ts`, macOS):
+`exec(modelShell)` → `"/bin/bash\nbash-mode\n"`; all 7 matcher rows
+`covered=false` (were `true`), including the three bash 3.2 really executed.
+
+**Drift from the Implementation (and why):**
+
+- `packages/tools/tsconfig.json` needed **both** `@tentacle/exec` and
+  `@tentacle/exec/shell` (the plan named only the subpath); the test file imports
+  `HostExecution` too, and the declaration-free self-reference would not resolve.
+- The D5 tests could not be written in the doc's inline shape: **bun 1.4.3 fails
+  to parse** certain literals in a file that also imports `shell-prefix.ts` —
+  `` f(`… 'a[$'"(${X})0]" …`, ["[["]) `` reports `Expected "]" but found ")"` at
+  the array literal, and a backtick inside a `test("…")` title followed by a
+  template literal trips the same way. Worked around (not fixed) by building the
+  fragment with one interpolation (`BOMB_HEAD`) and hoisting array literals into
+  `const`s; reproduced minimally in `.tentacle/tmp/shell-bash/p12.ts` vs `p11.ts`.
+- No change to the seam shape, the D2 scope, D3's ordering, or D4's wording.
+- `packages/tools/tsconfig.json`/`packages/agent/tsconfig.json` standalone
+  `tsc -p` runs report **pre-existing** errors (`@tentacle/protocol` unmapped;
+  `a2a-map.ts`/`harness-a2a-registry.test.ts`); none touch this change.
+
+**Gate:** narrow files only, per the executor brief — `bun test packages/exec/test
+packages/tools/test/builtins.test.ts packages/agent/test/shell-prefix.test.ts
+packages/cli/test/workflow-wiring.test.ts` → **210 pass, 0 fail**, plus `packages/agent/test/session-grants.test.ts`
+(the matcher's second caller, `workload_shell` rules) → 17 pass;
+`bunx biome check` on all 17 changed files → clean. Full `bun run check` is the
+orchestrator's; no protocol change, so `protocol.json` is untouched.
+
+**Unverified:** a real Debian host and bash ≥ 4.4 (`${x@P}`, array `printf -v`) —
+this host is bash 3.2.57, where those two never executed the hidden command.
+Verify with the repro in a `debian` container.
+
 ## Review

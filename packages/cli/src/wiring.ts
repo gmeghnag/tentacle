@@ -1397,7 +1397,9 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
             };
           },
           exec: (command, { signal, timeoutMs }) =>
-            env.exec(command, { signal, timeoutMs, cwd: config.cwd }),
+            // A command step is a model shell call: the host's preferred shell,
+            // like the `shell` tool it is authorized as (docs/fix/shell-bash.md).
+            env.exec(command, { signal, timeoutMs, cwd: config.cwd, modelShell: true }),
           // A `where: {docker: …}` step runs in the container through the SAME
           // registry `workload_shell` uses (one shell per target, one idle close,
           // one timeout ladder), so a step and a model call cannot disagree about

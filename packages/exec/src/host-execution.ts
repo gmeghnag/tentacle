@@ -39,6 +39,7 @@ import type {
 import { FileTooLargeError } from "@tentacle/core";
 import type { Subprocess } from "bun";
 import { isLingering, killGroup, releaseGroup, trackGroup } from "./process-group.ts";
+import { type HostShell, POSIX_SH, hostShell, shellArgv } from "./shell.ts";
 
 /** Grace between SIGTERM and SIGKILL when killing a command's process group. */
 export const KILL_GRACE_MS = 2000;
@@ -89,6 +90,12 @@ export interface HostExecutionConfig {
    * asked about (see `realEntryPath`).
    */
   readonly realpath?: (path: string) => string;
+  /**
+   * TEST SEAM ONLY: the host's preferred shell for a model-written command
+   * (default `hostShell()`, resolved once per process). Wiring never sets it —
+   * a test does, to pin the no-bash fallback on a host that has bash.
+   */
+  readonly shell?: HostShell;
 }
 
 /** Thrown when a write would escape the workspace root. */
@@ -314,6 +321,8 @@ export class HostExecution implements ExecutionEnvironment {
   private readonly beforeRead: ((realPath: string) => void | Promise<void>) | undefined;
   /** How a resolved path's canonical form is asked for (the kernel, or a test's stand-in). */
   private readonly resolvePath: (path: string) => string;
+  /** The shell a model-written command runs in (docs/fix/shell-bash.md); `/bin/sh` for everything else. */
+  private readonly shell: HostShell;
   /** Commands whose leader exited (their group was handed to `releaseGroup`). */
   private readonly released = new WeakSet<Subprocess>();
 
@@ -326,6 +335,7 @@ export class HostExecution implements ExecutionEnvironment {
     this.beforeInPlaceOpen = config?.beforeInPlaceOpen;
     this.beforeRead = config?.beforeRead;
     this.resolvePath = config?.realpath ?? safeRealpath;
+    this.shell = config?.shell ?? hostShell();
     this.defaultCwd = resolve(config?.cwd ?? process.cwd());
     this.root = realEntryPath(resolve(config?.root ?? this.defaultCwd), this.resolvePath);
     const writable = writableRootsOf(config?.writableDirs ?? [], this.resolvePath);
@@ -381,7 +391,9 @@ export class HostExecution implements ExecutionEnvironment {
    * exits or is killed).
    */
   spawnBackground(command: string, options?: ExecOptions): BackgroundHandle {
-    const proc = this.spawnShell(command, { ...options, stdin: undefined });
+    // Always the host's preferred shell: this serves only the shell tool's
+    // background jobs (docs/fix/shell-bash.md D2).
+    const proc = this.spawnShell(command, { ...options, stdin: undefined, modelShell: true });
     return {
       pid: proc.pid,
       stdout: proc.stdout,
@@ -394,17 +406,22 @@ export class HostExecution implements ExecutionEnvironment {
   }
 
   /**
-   * `sh -c command` as the leader of its OWN process group (`detached`), so a
-   * kill can reach everything it starts. The group is registered with the
+   * `<shell> -c command` as the leader of its OWN process group (`detached`), so
+   * a kill can reach everything it starts. The group is registered with the
    * process-exit net until it is empty (see `releaseGroup`).
+   *
+   * The shell is `/bin/sh` unless the caller says the command is a model shell
+   * call (`modelShell`), in which case it is the host's preferred shell — bash
+   * where the host has it (docs/fix/shell-bash.md D1/D2).
    */
   private spawnShell(
     command: string,
     options?: ExecOptions,
   ): Subprocess<"ignore" | Uint8Array, "pipe", "pipe"> {
-    const proc = Bun.spawn(["/bin/sh", "-c", command], {
+    const shell = options?.modelShell === true ? this.shell : POSIX_SH;
+    const proc = Bun.spawn(shellArgv(shell, command), {
       cwd: options?.cwd ?? this.defaultCwd,
-      env: this.childEnv(options),
+      env: this.childEnv(options, shell),
       // Bytes are written to the child's stdin, which is then closed (EOF).
       stdin: options?.stdin !== undefined ? new TextEncoder().encode(options.stdin) : "ignore",
       stdout: "pipe",
@@ -448,9 +465,18 @@ export class HostExecution implements ExecutionEnvironment {
    * out of the inherited env), with the caller's explicit `options.env` overlaid
    * unscrubbed — an explicit value is an opt-in, same policy as the MCP stdio
    * transport (`mcp/transport.ts`).
+   *
+   * A bash child also drops an INHERITED `BASH_ENV`: a non-interactive bash
+   * sources that file before the command, which `/bin/sh` never did, so leaving
+   * it would run user code the approved command never named. An explicit
+   * `options.env.BASH_ENV` still wins (the overlay below is the opt-in).
    */
-  private childEnv(options?: ExecOptions): Record<string, string> {
+  private childEnv(options?: ExecOptions, shell: HostShell = POSIX_SH): Record<string, string> {
     const base = scrubSensitiveEnv(process.env);
+    if (shell.kind === "bash") {
+      const inherited = "BASH_ENV";
+      delete base[inherited];
+    }
     return options?.env ? { ...base, ...options.env } : base;
   }
 

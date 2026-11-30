@@ -72,3 +72,80 @@ describe("commandCoveredByPrefixes", () => {
     expect(commandCoveredByPrefixes("ls", [])).toBe(false);
   });
 });
+
+/**
+ * docs/fix/shell-bash.md D5 — the shell tool may run bash, which evaluates more
+ * than dash. Every row below hides a `$(…)` (or an array subscript that runs
+ * one) behind quoting bash removes, so an "always allow" on the prefix must not
+ * cover it. The `run-hidden` column of the task doc's repro table is what bash
+ * 3.2 actually did with each one.
+ */
+describe("commandCoveredByPrefixes refuses what bash evaluates (D5)", () => {
+  const HIDDEN = "echo HIDDEN >/dev/stderr";
+  // The fragment: `'a[$'"(…)0]"` — a `$(…)` that exists only AFTER the shell
+  // removes the quotes around it, which is exactly what a raw-text scan misses.
+  const BOMB_HEAD = "'a[$'";
+  const BOMB = `${BOMB_HEAD}"(${HIDDEN})0]"`;
+
+  test("a $() hidden by ANSI-C quoting inside a substitution is refused", () => {
+    const command = `echo \${x:=$'a[\\x24(${HIDDEN})0]'} \${PWD:x}`;
+    expect(commandCoveredByPrefixes(command, ["echo"])).toBe(false);
+  });
+
+  test("a $() hidden by ANSI-C quoting inside ${…} is refused", () => {
+    expect(commandCoveredByPrefixes(`echo \${x:=$'\\x24(${HIDDEN})'} \${x@P}`, ["echo"])).toBe(
+      false,
+    );
+  });
+
+  test("a $() hidden by quote splitting inside an evaluation builtin is refused", () => {
+    const cases: [string, string][] = [
+      [`[[ ${BOMB} -eq 0 ]]`, "[["],
+      [`let ${BOMB}`, "let"],
+      [`printf -v ${BOMB} x`, "printf"],
+      [`test -v ${BOMB}`, "test"],
+      [`echo $[${BOMB}]`, "echo"],
+    ];
+    for (const [command, prefix] of cases) {
+      const rules = [prefix];
+      expect(commandCoveredByPrefixes(command, rules)).toBe(false);
+    }
+  });
+
+  test("a $() split by a backslash-newline continuation is refused", () => {
+    expect(commandCoveredByPrefixes(`echo $\\\n(${HIDDEN})`, ["echo"])).toBe(false);
+  });
+
+  test("the evaluating builtins are refused even without any substitution", () => {
+    for (const command of [
+      "[[ -f x ]]",
+      "let x=1",
+      "((x++))",
+      "declare -A m",
+      "typeset -A m",
+      "printf -vname x",
+      "test -vname",
+      "[ -v x ] && echo y",
+    ]) {
+      const program = command.split(" ")[0] ?? "";
+      const rules = [program, "["];
+      expect(commandCoveredByPrefixes(command, rules)).toBe(false);
+    }
+  });
+
+  test("expansions that are not a plain name are refused", () => {
+    for (const command of ["echo ${v:-d}", "echo ${x@P}", "echo $'\\x41'", "echo $[1+1]"]) {
+      expect(commandCoveredByPrefixes(command, ["echo"])).toBe(false);
+    }
+  });
+
+  test("ordinary commands stay covered (the tightening is not a blanket refusal)", () => {
+    expect(commandCoveredByPrefixes("echo $HOME", ["echo"])).toBe(true);
+    expect(commandCoveredByPrefixes("echo ${HOME}", ["echo"])).toBe(true);
+    expect(commandCoveredByPrefixes("echo ${1}", ["echo"])).toBe(true);
+    expect(commandCoveredByPrefixes("printf '%s' x", ["printf"])).toBe(true);
+    expect(commandCoveredByPrefixes("test -f x", ["test"])).toBe(true);
+    expect(commandCoveredByPrefixes('git commit -m "a b"', ["git commit"])).toBe(true);
+    expect(commandCoveredByPrefixes("ls -la", ["ls"])).toBe(true);
+  });
+});

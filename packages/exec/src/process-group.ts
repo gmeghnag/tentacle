@@ -2,8 +2,8 @@ import { FFIType, dlopen, ptr } from "bun:ffi";
 /**
  * Process groups for spawned shells, and the process-exit net.
  *
- * Every command runs as `/bin/sh -c …` in its OWN process group (spawned
- * `detached`), so `killGroup` reaches everything `sh` started — pipelines,
+ * Every command runs as `<shell> -c …` in its OWN process group (spawned
+ * `detached`), so `killGroup` reaches everything the shell started — pipelines,
  * `a && b`, `npm run dev`'s node child — instead of orphaning it to PID 1.
  *
  * Being detached, those groups no longer get the terminal's SIGINT/SIGHUP, so

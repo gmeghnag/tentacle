@@ -35,6 +35,7 @@ import {
   toolImageLimits,
   unkeepImageMarker,
 } from "@tentacle/core";
+import { hostShell } from "@tentacle/exec/shell";
 import { createTwoFilesPatch } from "diff";
 import { z } from "zod";
 import { shellKillTool, shellOutputTool } from "./background.ts";
@@ -575,8 +576,21 @@ const DEFAULT_SHELL_TIMEOUT_S = 120;
 /** Exit code HostExecution reports for a killed (timed-out/aborted) process. */
 const KILLED_EXIT_CODE = 124;
 
+/**
+ * The `command` argument's description, naming the shell that will actually run
+ * it (docs/fix/shell-bash.md D4): the model writes bash, so on a host with bash
+ * it must not be told `/bin/sh`. Built at module load from this process's one
+ * resolution — the process that describes the tool is the one that spawns it.
+ */
+function shellCommandDescription(): string {
+  const shell = hostShell();
+  return shell.kind === "bash"
+    ? `Bash command to run via ${shell.path} -c.`
+    : "Shell command to run via /bin/sh -c (POSIX sh: no bash-only syntax).";
+}
+
 const shellInput = z.object({
-  command: z.string().min(1).describe("Shell command to run via /bin/sh -c."),
+  command: z.string().min(1).describe(shellCommandDescription()),
   // No `.max()`: an over-long sentence must never fail the call and cost a
   // round — the clients cut it for display (`shellIntent`, @tentacle/core).
   description: z
@@ -641,6 +655,9 @@ export const shellTool: Tool<z.infer<typeof shellInput>> = {
     const options: ExecOptions = {
       signal: ctx.signal,
       timeoutMs,
+      // The model wrote this command: run it in the host's preferred shell
+      // (docs/fix/shell-bash.md D2). Everything else stays on /bin/sh.
+      modelShell: true,
       ...(input.cwd ? { cwd: input.cwd } : {}),
     };
     const result = await ctx.env.exec(input.command, options);
