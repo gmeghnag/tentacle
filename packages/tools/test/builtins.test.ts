@@ -448,17 +448,39 @@ describe("the shell tool and the host's shell (docs/fix/shell-bash.md)", () => {
   /** This host's answer — the same one the environment will spawn. */
   const shell = hostShell();
 
-  test("tells the model which shell will run its command", () => {
+  /** The `command` argument's description, as the model reads it. */
+  function commandDescription(): string {
     const [def] = new ToolRegistry().register(shellTool).definitions();
     const params = def?.parameters as { properties?: Record<string, { description?: string }> };
-    const described = params.properties?.command?.description ?? "";
+    return params.properties?.command?.description ?? "";
+  }
+
+  test("tells the model which shell will run its command", () => {
+    const described = commandDescription();
     if (shell.kind === "bash") {
       expect(described).toContain(shell.path);
+      expect(described).not.toContain("/bin/sh");
+    } else if (shell.kind === "pwsh") {
+      // No POSIX shell on this host (docs/feat/windows-shell.md D2): the model
+      // must not be told to write bash.
+      expect(described).toContain(shell.path);
+      expect(described).toContain("PowerShell");
       expect(described).not.toContain("/bin/sh");
     } else {
       expect(described).toContain("/bin/sh");
       expect(described).toContain("no bash-only syntax");
     }
+  });
+
+  test("Git Bash also says how to write a Windows path", () => {
+    const described = commandDescription();
+    if (shell.gitRoot === undefined) {
+      // POSIX bash: a `C:/x` hint would be noise.
+      expect(described).not.toContain("Git Bash on Windows");
+      return;
+    }
+    expect(described).toContain("Git Bash on Windows");
+    expect(described).toContain("C:/x");
   });
 
   test("asks the environment for the model shell on the foreground path", async () => {

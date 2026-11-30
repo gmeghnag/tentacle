@@ -47,6 +47,15 @@ describe("process-group registry (main thread)", () => {
     expect(trackedGroups()).not.toContain(FAKE);
   });
 
+  test("trackGroup returns the ref that addresses the unit (POSIX: the pgid)", () => {
+    // The kill unit is addressed by this ref, never by the pid a caller happens
+    // to hold (docs/feat/windows-shell.md, Review round 1 finding 2). On POSIX
+    // the two coincide; on win32 the ref is an opaque, never-reused one.
+    const FAKE = freePgid();
+    expect(trackGroup(FAKE)).toBe(FAKE);
+    untrackGroup(FAKE);
+  });
+
   test("installs the exit net (and SIGHUP/SIGTERM) once however many tracks, never SIGINT", async () => {
     // A fresh process: in this one the net may already be installed.
     const mod = new URL("../src/process-group.ts", import.meta.url).pathname;

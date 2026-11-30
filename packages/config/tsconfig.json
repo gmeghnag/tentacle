@@ -2,7 +2,12 @@
   "$schema": "https://json.schemastore.org/tsconfig",
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "baseUrl": "."
+    "baseUrl": ".",
+    "paths": {
+      "@tentacle/core": ["../core/src/index.ts"],
+      "@tentacle/exec": ["../exec/src/index.ts"],
+      "@tentacle/exec/shell": ["../exec/src/shell.ts"]
+    }
   },
   "include": ["src/**/*.ts", "test/**/*.ts"]
 }

@@ -30,7 +30,14 @@
  * from that return (proven by `test/ssh-dialer.test.ts`).
  */
 import { scrubSensitiveEnv } from "@tentacle/core";
-import { KILL_GRACE_MS, isLingering, killGroup, releaseGroup, trackGroup } from "@tentacle/exec";
+import {
+  type GroupRef,
+  KILL_GRACE_MS,
+  isLingering,
+  killGroup,
+  releaseGroup,
+  trackGroup,
+} from "@tentacle/exec";
 import type { Subprocess } from "bun";
 import type { ByteDuplex, Dialer } from "./byte-duplex.ts";
 import { type EngineEndpoint, endpointLabel } from "./engine-endpoint.ts";
@@ -194,6 +201,8 @@ class SshDuplex implements ByteDuplex {
   /** Bytes received on stdout; 0 ⇒ the engine never answered ⇒ a death is a dial-level failure. */
   received = 0;
   private readonly proc: SshProcess;
+  /** This child's kill-unit ref (`trackGroup`'s; the pgid on POSIX, never the pid on win32). */
+  private readonly group: GroupRef | undefined;
   private readonly ep: SshEndpoint;
   private readonly label: string;
   private readonly stderrState = { chunks: [] as Uint8Array[], bytes: 0 };
@@ -211,11 +220,13 @@ class SshDuplex implements ByteDuplex {
     this.proc = proc;
     this.ep = ep;
     this.label = label;
-    trackGroup(proc.pid);
+    this.group = trackGroup(proc.pid);
     const stdoutDone = this.readStdout();
     this.readStderr();
     void proc.exited.then(async (code) => {
-      releaseGroup(proc.pid);
+      if (this.group !== undefined) {
+        releaseGroup(this.group);
+      }
       // Let the already-piped bytes land first: `received` decides "answered or not".
       await Promise.race([stdoutDone, Bun.sleep(STDOUT_DRAIN_GRACE_MS)]);
       this.fireEndFromExit(code);
@@ -303,12 +314,15 @@ class SshDuplex implements ByteDuplex {
     }
     this.closed = true;
     this.pendingBytes = 0;
-    if (!this.ended || isLingering(this.proc.pid)) {
+    const group = this.group;
+    if (!this.ended || (group !== undefined && isLingering(group))) {
       // SIGTERM the whole group (ssh + anything it started), then SIGKILL after
       // the grace — the leader may die on TERM while a grandchild that ignores
       // it lives on (host-execution.ts:191-194).
-      killGroup(this.proc.pid, "SIGTERM");
-      setTimeout(() => killGroup(this.proc.pid, "SIGKILL"), KILL_GRACE_MS).unref();
+      if (group !== undefined) {
+        killGroup(group, "SIGTERM");
+        setTimeout(() => killGroup(group, "SIGKILL"), KILL_GRACE_MS).unref();
+      }
     }
     this.fireEnd(); // clean teardown: no error (the child's exit is ours)
   }

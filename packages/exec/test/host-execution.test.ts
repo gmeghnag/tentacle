@@ -5,7 +5,21 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { FileTooLargeError } from "@tentacle/core";
 import { HostExecution } from "../src/index.ts";
-import { hostShell, resolveShell } from "../src/shell.ts";
+import { NoPosixShellError, hostShell, posixShell, resolveShell } from "../src/shell.ts";
+
+/** The POSIX role's path on this host: `/bin/sh` on POSIX, Git Bash on win32. */
+function posixPath(): string {
+  return posixShell()?.path ?? "/bin/sh";
+}
+
+/**
+ * The shell's own name as the shell reports it (`$0`): win32 MSYS answers
+ * `/usr/bin/bash` for the `C:\…\usr\bin\bash.exe` we spawned, so comparing the
+ * full paths would compare the two worlds' spellings, not the shell.
+ */
+function shellName(path: string): string {
+  return (path.split(/[\\/]/).pop() ?? "").replace(/\.exe$/i, "");
+}
 
 let dir: string;
 let env: HostExecution;
@@ -136,14 +150,21 @@ describe("which shell a command runs in (docs/fix/shell-bash.md)", () => {
   const shell = hostShell();
 
   test("a model shell call runs in the host's preferred shell, not /bin/sh", async () => {
+    if (shell.kind === "pwsh") {
+      // win32 without Git Bash: the model role is PowerShell, and this proves it.
+      const r = await env.exec("Write-Output $PSVersionTable.PSVersion.Major", {
+        modelShell: true,
+      });
+      expect(r.exitCode).toBe(0);
+      expect(Number(r.stdout.trim())).toBeGreaterThan(0);
+      return;
+    }
     // A real bashism: `a=(x y)` is a syntax error in dash (and in bash's POSIX
     // mode), so this proves WHICH shell ran, not just what `$0` says.
     const r = await env.exec('echo "$0"; a=(x y); echo "${a[1]}"', { modelShell: true });
-    expect(r.stdout.split("\n")[0]?.trim()).toBe(shell.path);
-    if (shell.kind === "bash") {
-      expect(r.exitCode).toBe(0);
-      expect(r.stdout.split("\n")[1]?.trim()).toBe("y");
-    }
+    expect(shellName(r.stdout.split("\n")[0]?.trim() ?? "")).toBe(shellName(shell.path));
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout.split("\n")[1]?.trim()).toBe("y");
   });
 
   test("that shell is plain bash, not POSIX mode", async () => {
@@ -156,21 +177,42 @@ describe("which shell a command runs in (docs/fix/shell-bash.md)", () => {
   });
 
   test("a background job runs in the preferred shell too", async () => {
+    if (shell.kind === "pwsh") {
+      return; // covered by the model-shell test above; `$0` is not a thing in PowerShell
+    }
     const handle = env.spawnBackground('echo "$0"');
     const text = await new Response(handle.stdout).text();
     await handle.exited;
-    expect(text.trim()).toBe(shell.path);
+    expect(shellName(text.trim())).toBe(shellName(shell.path));
   });
 
-  test("a command that is not a model shell call stays on /bin/sh", async () => {
+  test("a command that is not a model shell call stays on the POSIX role", async () => {
     const r = await env.exec('echo "$0"');
-    expect(r.stdout.trim()).toBe("/bin/sh");
+    // `/bin/sh` on POSIX; Git Bash on win32 (docs/feat/windows-shell.md D1).
+    expect(shellName(r.stdout.trim())).toBe(shellName(posixPath()));
   });
 
-  test("the shell is a seam: configured without bash, a model call falls back to /bin/sh", async () => {
-    const noBash = new HostExecution({ cwd: dir, shell: resolveShell(() => false) });
+  test("the shell is a seam: a model call uses the configured shell", async () => {
+    const fallback = resolveShell(() => false);
+    const noBash = new HostExecution({ cwd: dir, shell: fallback });
+    if (fallback.kind === "pwsh") {
+      // win32: no Git, no pwsh → the last resort is powershell.exe, never /bin/sh (D2).
+      const r = await noBash.exec("Write-Output 7", { modelShell: true });
+      expect(r.stdout.trim()).toBe("7");
+      return;
+    }
     const r = await noBash.exec('echo "$0"', { modelShell: true });
     expect(r.stdout.trim()).toBe("/bin/sh");
+  });
+
+  test("a host without a POSIX shell refuses with NoPosixShellError, not ENOENT (D1)", async () => {
+    // The win32-without-Git answer, injected so it runs on every host.
+    const noGit = new HostExecution({ cwd: dir, posixShell: null });
+    await expect(noGit.exec("true")).rejects.toThrow(NoPosixShellError);
+    await expect(noGit.exec("true")).rejects.toThrow(/winget install Git\.Git/);
+    // The model role is NOT the POSIX role: it still runs.
+    const r = await noGit.exec("echo ok", { modelShell: true });
+    expect(r.stdout.trim()).toBe("ok");
   });
 
   test("an inherited BASH_ENV is dropped for a model shell; an explicit one is honoured", async () => {
@@ -250,5 +292,23 @@ describe("child env scrubbing", () => {
       env: { MY_CUSTOM_TOKEN: "explicit" },
     });
     expect(r.stdout.trim()).toBe("explicit");
+  });
+});
+
+describe("a command this instance killed is reported as killed (D6)", () => {
+  test("exec maps a kill to 124", async () => {
+    const r = await env.exec("sleep 5", { timeoutMs: 150 });
+    expect(r.exitCode).toBe(124);
+  });
+
+  test("a background job killed while running keeps a null exit code", async () => {
+    const handle = env.spawnBackground("echo started; sleep 10");
+    const reader = handle.stdout.getReader();
+    await reader.read(); // "started" — the child is up
+    reader.releaseLock();
+    expect(handle.kill()).toBe(true);
+    // null, not the OS's code for a terminated process: the caller must still
+    // see "killed", not a clean exit (win32's TerminateJobObject reports one).
+    expect(await handle.exited).toBeNull();
   });
 });

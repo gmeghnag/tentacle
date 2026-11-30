@@ -5,6 +5,8 @@
     "baseUrl": ".",
     "paths": {
       "@tentacle/core": ["../core/src/index.ts"],
+      "@tentacle/exec": ["../exec/src/index.ts"],
+      "@tentacle/exec/shell": ["../exec/src/shell.ts"],
       "@tentacle/tools": ["../tools/src/index.ts"]
     }
   },
