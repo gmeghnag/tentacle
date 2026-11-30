@@ -591,6 +591,19 @@ const settingsShape = {
     .strict()
     .optional(),
   /**
+   * The person's own desktop (docs/feat/desktop-control.md §3, slice D1): the
+   * apps the read-only `desktop_*` tools never list or capture. THIS host's
+   * setting, file-only, never carried — and always ON TOP of
+   * `DEFAULT_NEVER_CAPTURE`, which it can never remove (owner Q4).
+   */
+  desktop: z
+    .object({
+      /** Extra apps to never capture, case-insensitive. Added to the defaults. */
+      neverCapture: z.array(z.string()).optional(),
+    })
+    .strict()
+    .optional(),
+  /**
    * Session apps (docs/feat/session-apps-publish.md D11): the agent may publish
    * an HTML page it presented as a public web page, asked every time. THIS
    * host's setting, file-only, never carried (a pod never publishes).

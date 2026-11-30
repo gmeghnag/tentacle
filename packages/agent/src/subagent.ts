@@ -41,6 +41,7 @@ import {
   AGENT_STATUS_TOOL_NAME,
   BROWSER_TOOL_NAMES,
   CHART_TOOL_NAME,
+  DESKTOP_TOOL_NAMES,
   CONTEXT_RESET_TOOL_NAME,
   DIAGRAM_TOOL_NAME,
   MOVE_SESSION_TOOL_NAME,
@@ -558,6 +559,10 @@ export function createSubagentRunner(deps: SubagentDeps): {
         // masking key) and a child has no image store for a shot
         // (docs/feat/browser-inspect.md B4): the parent browses and delegates text.
         BROWSER_TOOL_NAMES.includes(tool.name) ||
+        // The session's desktop, asked of the owner in the conversation they
+        // watch, and a child has no image store for a shot
+        // (docs/feat/desktop-control-d1.md F).
+        DESKTOP_TOOL_NAMES.includes(tool.name) ||
         tool.name === AGENT_CONTROL_TOOL_NAME ||
         tool.name === AGENT_KILL_TOOL_NAME ||
         tool.name === AGENT_MESSAGE_TOOL_NAME ||

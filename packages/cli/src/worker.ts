@@ -40,6 +40,7 @@ import { homedir } from "node:os";
 import type { BrowserToolset } from "@tentacle/tools";
 import { browserToolsetOf, createBrowserLink } from "./browser-link.ts";
 import { createBrowserHostPort, defaultBrowserLinkProbes } from "./browser-status.ts";
+import { createDesktopLink, desktopToolsetOf } from "./desktop-link.ts";
 import { daemonDocumentPolicy, daemonImagePolicy } from "./image-policy.ts";
 import { laptopArtifactSeed } from "./laptop-artifacts.ts";
 import { createMcpHub } from "./mcp-hub.ts";
@@ -47,6 +48,7 @@ import type { ProviderFactory } from "./model-provider.ts";
 import {
   type A2ACardCache,
   type A2ACards,
+  type DesktopToolsetOption,
   type SkillScan,
   type WiredAgent,
   appsServiceOf,
@@ -105,6 +107,8 @@ export function workerAgentFactory(
     readonly createProvider?: ProviderFactory;
     /** The browser tools (B4): only the laptop's own hosts pass them, never a pod. */
     readonly browser?: BrowserToolset;
+    /** The read-only desktop tools (desktop-control D1): only when the helper probed `ok`. */
+    readonly desktop?: DesktopToolsetOption;
     /** The `a2a` cards' snapshot this build freezes (docs/feat/a2a-client.md C5, (c)). */
     readonly a2aCards?: A2ACards;
   } = {},
@@ -145,6 +149,9 @@ export function workerAgentFactory(
       harnesses: options.a2aCards ? { a2aCards: options.a2aCards } : {},
       // The laptop's own Chrome (browser-inspect B4); a pod daemon never passes this.
       ...(options.browser ? { browser: options.browser } : {}),
+      // The laptop's own desktop (desktop-control D1), only when a helper is
+      // installed AND its probe said `ok`; a pod daemon never passes this.
+      ...(options.desktop ? { desktop: options.desktop } : {}),
     },
   );
 }
@@ -179,6 +186,8 @@ export function workerSessionHost(
     readonly artifactSeed?: SessionHostOptions["artifactSeed"];
     /** The worker's browser toolset (docs/feat/browser-inspect.md B4): the laptop's own Chrome. */
     readonly browser?: BrowserToolset;
+    /** The worker's read-only desktop toolset (desktop-control D1), when the probe said `ok`. */
+    readonly desktop?: DesktopToolsetOption;
     /** Its host port (B5b: switches, `browser/status`, group titles), passed beside `browser`. */
     readonly browserPort?: BrowserHostPort;
     /**
@@ -236,6 +245,7 @@ export function workerSessionHost(
         skillScan,
         ...(deps.createProvider ? { createProvider: deps.createProvider } : {}),
         ...(deps.browser ? { browser: deps.browser } : {}),
+        ...(deps.desktop ? { desktop: deps.desktop } : {}),
         ...(deps.a2aCards ? { a2aCards: deps.a2aCards.cards() } : {}),
       });
       // The NEXT build sees a card that changed (C5 «between sessions», one build late).
@@ -353,6 +363,16 @@ async function startWorker(
     probes: defaultBrowserLinkProbes({ configDir: config.configDir, home: homedir() }),
   });
 
+  // The read-only desktop tools (docs/feat/desktop-control-d1.md F): the ONE
+  // link for this worker, probed ONCE and bounded before the host exists (a
+  // build is synchronous, a probe is not). No helper installed — every user in
+  // D1 — costs one `existsSync` and no spawn.
+  const desktopLink = createDesktopLink({
+    configDir: config.configDir,
+    execPath: process.execPath,
+  });
+  const desktopOffer = await desktopLink.ready();
+
   // One skill scan for every session and for the `/name` list of a session
   // not created yet (docs/feat/skills-hot-reload.md).
   const skillScan = createSkillScan(config);
@@ -365,6 +385,16 @@ async function startWorker(
     onBuilt: (wired) => hub.onBuilt(wired.tools),
     browser,
     browserPort,
+    // Only when the helper answered `ok`: otherwise the group does not exist at
+    // all (the reason surfaces in D2's `tentacle desktop status`).
+    ...(desktopOffer.offered
+      ? {
+          desktop: {
+            toolset: desktopToolsetOf(desktopLink, config.desktop.neverCapture),
+            offered: true as const,
+          },
+        }
+      : {}),
     a2aCards,
     // D11: a RESUMED session's gallery, from the copy the MAIN thread keeps
     // beside the log. READ ONLY here — the main thread owns that dir (§7).

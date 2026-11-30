@@ -402,3 +402,44 @@ describe("desktopAskRequest", () => {
     expect(req.title).not.toContain("10 minutes");
   });
 });
+
+// D1 (docs/feat/desktop-control-d1.md, orchestrator decision 1): listing every
+// open window discloses titles (mail subjects, document names), so it is a HARD
+// ask — every time, even inside a live lease, and it never grants one.
+describe("list_windows (D1)", () => {
+  // Mutation: drop the `list_windows` HARD_REASONS row → rule 4 refuses it ("names
+  // no window") instead of asking → red.
+  test("asks hard, never grants, with no lease at all", () => {
+    const act = action("list_windows");
+    const decision = decideDesktopAction(null, act, ctx());
+    expect(decision).toEqual({
+      verdict: "ask",
+      hard: true,
+      reason: "listing every open window",
+      grants: false,
+    });
+    const req = desktopAskRequest(decision as never, act);
+    expect(req.title).toBe("List the open windows — asked every time: listing every open window");
+    expect(req.title).not.toContain("10 minutes");
+  });
+
+  // Mutation: let rule 7 (the lease's own window) cover it → red: a one-window
+  // lease would silently cover a whole-desktop listing.
+  test("asks even inside a live lease on a window", () => {
+    expect(decideDesktopAction(leaseOn(notes), action("list_windows"), ctx())).toEqual({
+      verdict: "ask",
+      hard: true,
+      reason: "listing every open window",
+      grants: false,
+    });
+  });
+
+  // Mutation: drop the `neverCapture` short-circuit (or make rule 3 run first) →
+  // the listing would run despite a never-capture window existing → red.
+  test("a never-capture window in the person's list does not turn it into a refusal", () => {
+    // The listing itself is still asked (D1 decision 3 hides such a window from
+    // the RESULT, in the tool); the person's list never blocks the ask.
+    const decision = decideDesktopAction(null, action("list_windows"), ctx({ neverCapture: ["1Password"] }));
+    expect(decision.verdict).toBe("ask");
+  });
+});
