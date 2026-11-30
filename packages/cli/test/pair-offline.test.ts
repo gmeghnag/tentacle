@@ -7,10 +7,11 @@
  * what a daemon started LATER accepts, and the only thing serving the handshake
  * in between is a `pairingOnly` responder — not a daemon's session path.
  *
- * The responder is injected (a spy): a real relay has its own end-to-end proof
- * in `packages/daemon/test/pairing-responder.test.ts`, and what THIS level must
- * pin is `pair`'s decisions — the address, the lock, the teardown, the
- * refusals — around it.
+ * The responder is injected (a spy) throughout, because what THIS level must pin
+ * is `pair`'s decisions — the address, the lock, the teardown, the refusals —
+ * around it. ONE test at the bottom runs the REAL responder against a real relay
+ * instead: the teardown ORDER (the window, then the responder) lives only here,
+ * and offline it stole the phone's answer (Review round 1, HIGH).
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import {
@@ -38,8 +39,17 @@ import {
   readRegistry,
   writeDaemonRecord,
 } from "@tentacle/daemon";
-import { DEFAULT_RELAY_URL, encodeBase64Url, relayAddress } from "@tentacle/protocol";
+import {
+  DEFAULT_RELAY_URL,
+  PROTOCOL_VERSION,
+  decodeBase64Url,
+  encodeBase64Url,
+  relayAddress,
+} from "@tentacle/protocol";
+import { type ByteCarrier, type CarrierFrame, RpcPeer, carrierFrameOf } from "@tentacle/transport";
+import { noiseInitiator, systemRandom } from "@tentacle/transport/noise";
 import { relayIdOf } from "@tentacle/transport/relay-id";
+import { startRelay } from "../../../apps/relay/src/server.ts";
 import type { InterfaceEntry } from "../src/pair-addresses.ts";
 import { PAIR_POLL_MS, WORKLOAD_REFUSAL, pairCommand } from "../src/pair.ts";
 import { readRelaySecret } from "../src/relay-secret.ts";
@@ -466,3 +476,147 @@ const pairingFiles = (configDir: string): string[] => {
     return [];
   }
 };
+
+/** Poll until `check` holds, or THROW (`AGENTS` §9: never a fixed sleep as sync). */
+async function until(check: () => boolean, what: string, timeoutMs = 5_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (check()) return;
+    await Bun.sleep(5);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+/** A phone's carrier over a real socket at a relay address (E2E v2: binary frames). */
+async function dialRelay(url: string): Promise<{ channel: ByteCarrier; close(): void }> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url);
+    ws.binaryType = "arraybuffer";
+    let onMessage: ((data: CarrierFrame) => void) | undefined;
+    let onClose: (() => void) | undefined;
+    ws.addEventListener("message", (event) => {
+      const frame = carrierFrameOf(event.data);
+      if (frame !== null) onMessage?.(frame);
+    });
+    ws.addEventListener("close", () => onClose?.());
+    ws.addEventListener("error", () => reject(new Error(`phone socket error ${url}`)));
+    ws.addEventListener("open", () =>
+      resolve({
+        close: () => ws.close(),
+        channel: {
+          send: (data) => ws.send(data),
+          close: () => ws.close(),
+          setOnMessage: (handler) => {
+            onMessage = handler;
+          },
+          setOnClose: (handler) => {
+            onClose = handler;
+          },
+        },
+      }),
+    );
+  });
+}
+
+/** The phone's half of the QR: Noise against its `k=`, then `device/pair` on the wire. */
+async function pairOverRelay(qr: string, deviceKey: Uint8Array): Promise<unknown> {
+  const address = /[?&]a=([^&]*)/.exec(qr)?.[1];
+  const key = /[?&]k=([^&]*)/.exec(qr)?.[1];
+  const code = /[?&]c=([A-Z0-9]{10})/.exec(qr)?.[1];
+  if (address === undefined || key === undefined || code === undefined) {
+    throw new Error("the QR is missing its address, key or code");
+  }
+  const remoteStatic = decodeBase64Url(key);
+  if (remoteStatic === undefined) throw new Error("the QR's key does not decode");
+  const raw = await dialRelay(decodeURIComponent(address));
+  try {
+    const secure = await noiseInitiator(raw.channel, {
+      staticKey: deviceKey,
+      remoteStatic,
+      random: systemRandom,
+    });
+    const peer = new RpcPeer(secure, {
+      onRequest: async () => {
+        throw new Error("the responder does not ask");
+      },
+      onNotification: () => {},
+    });
+    try {
+      await peer.request("initialize", {
+        protocolVersion: PROTOCOL_VERSION,
+        clientCapabilities: {},
+        clientInfo: { name: "phone", version: "0" },
+      });
+      return await peer.request("device/pair", { perProject: true, code, name: "iPhone" });
+    } finally {
+      peer.close();
+    }
+  } finally {
+    raw.close();
+  }
+}
+
+/** The settled outcome, so a regression PRINTS the error instead of hanging. */
+async function phonePairs(
+  qr: string,
+  deviceKey: Uint8Array,
+): Promise<{ readonly ok: boolean; readonly value: unknown }> {
+  try {
+    return { ok: true, value: await pairOverRelay(qr, deviceKey) };
+  } catch (error) {
+    return { ok: false, value: String(error) };
+  }
+}
+
+/**
+ * The REAL responder, at `pair`'s own level. Everything above injects a spy,
+ * because the address, the lock and the refusals are `pair`'s decisions — but
+ * `pairCommand`'s `finally` also owns the TEARDOWN ORDER (the window, then the
+ * responder), and offline this process IS the responder. Round 1 found the
+ * consequence: `pair` printed "Paired" while the phone was told `connection
+ * closed` in its poll window, and a phone builds its row only from the result,
+ * so it saved nothing (docs/feat/pair-offline.md Review round 1, HIGH).
+ */
+describe("the REAL responder: `pair`'s teardown and the phone's answer", () => {
+  test("the phone gets its result, not `connection closed`", async () => {
+    const configDir = newDir();
+    const relay = startRelay({ host: "127.0.0.1", port: 0, sweepMs: 10, onLog: () => {} });
+    try {
+      const out: string[] = [];
+      const err: string[] = [];
+      let phone: Promise<{ readonly ok: boolean; readonly value: unknown }> | undefined;
+      const code = await pairCommand({
+        configDir,
+        projectDir: PROJECT_DIR,
+        interfaces: LAN,
+        workload: false,
+        relay: { url: relay.url },
+        // NO `responder`: the real pairing-only one, exactly as in production.
+        ask: async () => "y",
+        out: (text) => out.push(text),
+        err: (text) => err.push(text),
+        pollMs: PAIR_POLL_MS,
+        // The phone scans inside the window, and must NOT be awaited here: it is
+        // `pair`'s own poll that sees the claim and answers it.
+        sleep: async (ms) => {
+          if (phone === undefined) {
+            await until(() => relay.core.registeredCount > 0, "the responder to register");
+            phone = phonePairs(out[0] ?? "", key32(7));
+          }
+          await Bun.sleep(Math.min(ms, 5));
+        },
+      });
+      expect(code).toBe(0);
+      expect(out.join("")).toContain("Paired 'iPhone'");
+      const started = phone;
+      if (started === undefined) throw new Error("the phone never dialled");
+      const answered = await Promise.race([
+        started,
+        Bun.sleep(5_000).then(() => ({ ok: false, value: "no answer in 5s" })),
+      ]);
+      expect(answered).toEqual(expect.objectContaining({ ok: true }));
+    } finally {
+      relay.stop();
+    }
+  });
+});

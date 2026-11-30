@@ -72,6 +72,14 @@ export interface AcceptDeviceDeps {
    */
   readonly pairingOnly?: boolean;
   /**
+   * The `PairHandler` of a leg this call admitted as a PAIRING connection, so a
+   * caller that IS the whole computer at that moment (the pairing-only responder
+   * `tentacle pair` runs offline) can let the answer reach the wire before its
+   * teardown closes the leg: `PairHandler.answered()`. A daemon never sets it —
+   * the daemon outlives the exchange.
+   */
+  readonly onPairingHandler?: (pair: PairHandler) => void;
+  /**
    * Called EXACTLY once, when the handshake reached a terminal outcome — no
    * identity, resolved, or rejected — whether or not it was before or after the
    * channel closed. The caller's own bookkeeping (the `serve` route's pending
@@ -228,26 +236,30 @@ export function acceptDevice(channel: ByteCarrier, deps: AcceptDeviceDeps): Devi
           );
         }
       }
-      const principal: ConnectionPrincipal =
-        verdict.kind === "device"
-          ? { kind: "device", id: verdict.id }
-          : {
-              kind: "pairing",
-              // The handler is per CONNECTION: its attempt cap (5 wrong codes)
-              // belongs to the socket, and the key it registers is the one THIS
-              // handshake authenticated (F18: `device/pair`'s params carry no
-              // key at all).
-              pair: new PairHandler({
-                configDir: authority.configDir,
-                // The window, the claim and the result are THIS serve's
-                // project's (docs/feat/mobile-projects.md §2/§4).
-                project: authority.project,
-                identity: computer,
-                remoteStatic: secure.remoteStatic,
-                ...(deps.onAudit ? { onAudit: deps.onAudit } : {}),
-                close: () => channel.close(),
-              }),
-            };
+      let principal: ConnectionPrincipal;
+      if (verdict.kind === "device") {
+        principal = { kind: "device", id: verdict.id };
+      } else {
+        // The handler is per CONNECTION: its attempt cap (5 wrong codes)
+        // belongs to the socket, and the key it registers is the one THIS
+        // handshake authenticated (F18: `device/pair`'s params carry no key at
+        // all).
+        const pair = new PairHandler({
+          configDir: authority.configDir,
+          // The window, the claim and the result are THIS serve's project's
+          // (docs/feat/mobile-projects.md §2/§4).
+          project: authority.project,
+          identity: computer,
+          remoteStatic: secure.remoteStatic,
+          ...(deps.onAudit ? { onAudit: deps.onAudit } : {}),
+          close: () => channel.close(),
+        });
+        principal = { kind: "pairing", pair };
+        // Handed out BEFORE any `device/pair` can arrive (`Connection` is built
+        // below), so a teardown that owns this leg can wait for the answer
+        // (docs/feat/pair-offline.md Review round 1).
+        deps.onPairingHandler?.(pair);
+      }
       // Built on the RESOLVED secure channel, exactly as the plain route builds
       // it on the raw socket: `Connection` is unchanged and never learns there
       // was a handshake (§7 one session path).

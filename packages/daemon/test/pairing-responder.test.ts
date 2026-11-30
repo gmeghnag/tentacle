@@ -260,6 +260,36 @@ describe("the pairing-only responder", () => {
     expect(PAIRING_ONLY_NO_SESSIONS).toContain("hosts no sessions");
   });
 
+  test("an accepted answer is on the wire before stop() closes the leg", async () => {
+    // Offline, `pair` IS the responder: `pairCommand`'s `finally` closes the
+    // window and then STOPS this responder at once, while the phone's handler is
+    // still inside its `PAIRING_POLL_MS` sleep before it answers. Tearing the leg
+    // down first handed a phone that IS registered `connection closed` — and the
+    // phone builds its row only from the result, so it saved nothing while
+    // `pair` printed "Paired" (docs/feat/pair-offline.md Review round 1, HIGH).
+    // Mutation: `PairingResponder.stop()` skips the wait -> this test fails on
+    // the property (the phone gets an error instead of its result).
+    const { configDir, responder } = harness();
+    await until(() => responder.isConnected(), "the responder to register");
+    const phone = await connectPhone(responder.address, key(2));
+    cleanups.push(() => phone.close());
+    const pairing = phone.call("device/pair", { perProject: true, code: CODE, name: "iPhone" });
+    await answerAsHuman(configDir);
+    // `pairCommand`'s teardown order, exactly: the window first, then the responder.
+    const session = findPairing(configDir, { code: CODE, project: PROJECT.key });
+    if (session !== undefined) closePairing(configDir, session.sid);
+    await responder.stop();
+    // Bounded, so a regressed fix fails on the assertion instead of hanging.
+    const answered = await Promise.race([
+      pairing.then(
+        (value) => ({ ok: true as const, value }),
+        (error: unknown) => ({ ok: false as const, value: String(error) }),
+      ),
+      Bun.sleep(5_000).then(() => ({ ok: false as const, value: "no answer in 5s" })),
+    ]);
+    expect(answered).toEqual(expect.objectContaining({ ok: true }));
+  });
+
   test("stop() unregisters: the relay holds no registration afterwards", async () => {
     const { responder, relay } = harness();
     await until(() => responder.isConnected(), "the responder to register");

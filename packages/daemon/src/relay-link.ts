@@ -37,6 +37,7 @@ import type { HooksTrustPrecheck } from "./connection.ts";
 import { acceptDevice } from "./device-accept.ts";
 import type { DeviceAuthority } from "./device-authority.ts";
 import type { HandshakeLimiter } from "./handshake-limit.ts";
+import type { PairHandler } from "./pairing-handler.ts";
 import {
   RELAY_LIMIT_KEY_PREFIX,
   RELAY_PING_INTERVAL_MS,
@@ -134,6 +135,12 @@ export interface RelayLinkOptions {
    * set by `serve` — a daemon's link is a full one.
    */
   readonly pairingOnly?: boolean;
+  /**
+   * The `PairHandler` of an admitted pairing leg (`AcceptDeviceDeps.onPairingHandler`),
+   * for a link whose lifecycle IS the exchange's (the pairing-only responder):
+   * its teardown waits for `pair.answered()` before it closes the leg.
+   */
+  readonly onPairingHandler?: (pair: PairHandler) => void;
 }
 
 /** The timers the link needs, injectable so a test never waits on a real 60 s cap. */
@@ -788,6 +795,7 @@ export function startRelayLink(options: RelayLinkOptions): RunningRelayLink {
         ...(options.onError ? { onError: options.onError } : {}),
         ...(options.maxFrameBytes !== undefined ? { maxFrameBytes: options.maxFrameBytes } : {}),
         ...(options.pairingOnly === true ? { pairingOnly: true } : {}),
+        ...(options.onPairingHandler ? { onPairingHandler: options.onPairingHandler } : {}),
         onSettled: endSlot,
       });
       release = accepted.release;

@@ -400,6 +400,74 @@ the offline capability exists.
   file; `tsc -p packages/{cli,daemon}` shows no error in a touched file (the
   pre-existing unrelated errors of those package-alone runs remain).
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-11-30*
+
+**The HIGH (offline `pair` tore the responder down before the phone got its
+`device/pair` answer): FIXED at the responder, not at `pair`.** Root cause in one
+sentence: offline `pair` *is* the responder, so `pairCommand`'s `finally` closed
+the legs while the phone's `PairHandler` was still inside `waitForDecision`'s
+`PAIRING_POLL_MS` sleep — nothing had been written yet, and the phone learned
+`connection closed` about a device the registry holds.
+
+Reproduced first with the reviewer's own script
+(`.tentacle/tmp/pair-offline/race.test.ts`, `RESULT {"e":"RpcError: connection
+closed"}`), then as two tests, both shown red before the fix and on the
+property's own assertion:
+
+- `packages/daemon/test/pairing-responder.test.ts` — "an accepted answer is on
+  the wire before stop() closes the leg": the harness + `answerAsHuman` +
+  `closePairing` + `await responder.stop()` (exactly `pairCommand`'s order).
+  Red: `{"ok":false,"value":"RpcError: connection closed"}`.
+- `packages/cli/test/pair-offline.test.ts` — "the REAL responder: `pair`'s
+  teardown and the phone's answer", at `pairCommand`'s level with **no** injected
+  responder: a real relay (`apps/relay/src/server.ts`), a real phone (Noise from
+  the QR's `k=`, `device/pair` on the wire, `RpcPeer`), the human's `ask` → `y`.
+  Red on the same value, with `pair` printing `Paired 'iPhone'`.
+
+The fix, in dependency order:
+
+- `packages/daemon/src/pairing-handler.ts` — `PairHandler.answered()`: resolves
+  once this connection's answer is ON THE WIRE. The exchange is now `pair` (the
+  bookkeeping: `answersPending`, settled one MACROTASK after the outcome, because
+  `RpcPeer` writes the frame in a microtask continuation of the handler promise)
+  around `decide` (the previous body, unchanged).
+- `packages/daemon/src/device-accept.ts` — `AcceptDeviceDeps.onPairingHandler`,
+  called with the leg's `PairHandler` before any `device/pair` can arrive. The
+  principal is built by an `if/else` instead of a ternary to hand it out.
+- `packages/daemon/src/relay-link.ts` — passes that option through to
+  `acceptDevice`.
+- `packages/daemon/src/pairing-responder.ts` — collects those handlers and, in
+  `stop()`, awaits `answersBefore(handlers)` (bounded by
+  `PAIRING_ANSWER_GRACE_MS = 2000`) **before** `authority.stop()` / `link.stop()`.
+  `pair.ts` is unchanged: the wait belongs where the legs are torn down.
+
+Green afterwards: the two files 20 pass / 0 fail; the daemon neighbours
+(`pairing-handler`, `ws-device-route`, `project-pairing`, `daemon-discover`,
+`device-accept`, `relay-link*`, `ws-device-slot-once`) 140 pass / 0 fail;
+`bunx biome check` clean on all six touched files; `tsc -p packages/{daemon,cli}`
+reports nothing in a touched file. No protocol change, no on-disk change.
+
+Mutations (each reverted, tests re-run green):
+
+- `stop()` calls `answersBefore([])` → **both** new tests red
+  (`RpcError: connection closed`). Pins the WAIT.
+- `answered()` returns `Promise.resolve()` unconditionally → both red again.
+  Pins the "at once when not pairing" hole that would otherwise be silent.
+- Settling synchronously instead of in a macrotask **survives** — reported, not
+  hidden: the microtask hop ordering makes the frame land first in practice, so
+  the macrotask is a deliberate margin over `RpcPeer`'s single continuation, not
+  a property these tests can pin. The load-bearing part is the wait (M1/M2).
+
+Drift from the Implementation: none in behaviour; the Design said nothing about
+teardown/answer ordering (that gap is what round 1 found), so this is an
+addition — the pairing-only responder's `stop()` contract now includes "the
+answer has gone out or 2 s, whichever is first".
+
+Not verified here: no mobile e2e run (the finding is at the daemon seam and the
+phone's payload/paths are unchanged); the whole-repo gate is the orchestrator's.
+
 ## Review
 
 *— claude-opus-5-5, 2026-11-30*

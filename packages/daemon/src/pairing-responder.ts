@@ -23,6 +23,7 @@ import { relayIdOf } from "@tentacle/transport/relay-id";
 import { DeviceAuthority } from "./device-authority.ts";
 import type { DeviceProjectRef } from "./device-store.ts";
 import { HandshakeLimiter } from "./handshake-limit.ts";
+import type { PairHandler } from "./pairing-handler.ts";
 import { type RelayDialer, startRelayLink } from "./relay-link.ts";
 import { SessionHost } from "./session-host.ts";
 
@@ -63,6 +64,15 @@ export interface PairingResponder {
 /** What the throw says if anything ever tries to host a session here. */
 export const PAIRING_ONLY_NO_SESSIONS = "pairing-only responder hosts no sessions";
 
+/**
+ * How long `stop()` waits for a pairing answer to reach the wire before it
+ * closes the legs anyway (bounded: a wedged handler must not hold `pair` past
+ * this). The answer arrives within one `PAIRING_POLL_MS` of the decision, so
+ * this is that interval with slack, not a timeout a user ever sees — a
+ * connection that is not pairing at all resolves `answered()` at once.
+ */
+export const PAIRING_ANSWER_GRACE_MS = 2_000;
+
 export function startPairingResponder(options: PairingResponderOptions): PairingResponder {
   const authority = new DeviceAuthority({
     configDir: options.configDir,
@@ -75,6 +85,8 @@ export function startPairingResponder(options: PairingResponderOptions): Pairing
       throw new Error(PAIRING_ONLY_NO_SESSIONS);
     },
   });
+  /** The pairing handlers of the legs this responder admitted (see `stop`). */
+  const handlers: PairHandler[] = [];
   const link = startRelayLink({
     url: options.relayUrl,
     secret: options.secret,
@@ -85,6 +97,7 @@ export function startPairingResponder(options: PairingResponderOptions): Pairing
     // The ONE difference from a daemon's link (and the property this whole
     // module exists for): a device that already holds an entry is refused.
     pairingOnly: true,
+    onPairingHandler: (pair) => handlers.push(pair),
     ...(options.onAudit !== undefined ? { onAudit: options.onAudit } : {}),
     ...(options.onError !== undefined ? { onError: options.onError } : {}),
   });
@@ -98,10 +111,36 @@ export function startPairingResponder(options: PairingResponderOptions): Pairing
         return;
       }
       stopped = true;
+      // A pairing answer first: offline, `pair` IS this responder, and it stops
+      // it in the same breath as the human's `y` — while the phone's handler may
+      // still be inside its `PAIRING_POLL_MS` sleep before it answers. Closing
+      // the leg there told a phone that IS registered `connection closed`, and a
+      // phone builds its row only from the result, so it saved nothing while
+      // `pair` printed `Paired` (docs/feat/pair-offline.md Review round 1, HIGH).
+      // Bounded, so a dead leg can never hold the exit.
+      await answersBefore(handlers);
       // The authority FIRST: its poll closes live connections, which is what
       // the link's legs then have nothing left of.
       authority.stop();
       link.stop();
     },
   };
+}
+
+/** Wait for every leg's answer, or the grace, whichever comes first. */
+async function answersBefore(handlers: readonly PairHandler[]): Promise<void> {
+  if (handlers.length === 0) {
+    return;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      Promise.all(handlers.map((pair) => pair.answered())),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, PAIRING_ANSWER_GRACE_MS);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
