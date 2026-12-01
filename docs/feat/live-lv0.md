@@ -101,7 +101,15 @@ None blocking. Two **owner actions** during Execution (not decisions): (1) flip 
 
 ## Execution
 
-*— (not started)*
+*— claude-sonnet-5-5, 2026-12-02*
+
+**STOPPED at the load-bearing check (TCC stop rule, Preconditions).**
+
+- Harness `.tentacle/tmp/live-lv0/lv0-e3.swift` built (`swiftc -O`, warnings only) to `bin/lv0-e3`.
+- Run `bin/lv0-e3 5` result: `SCStreamErrorDomain Code=-3801 "The user declined TCCs for application, window, display capture"`. The prototype binary has no Screen Recording grant (it is its own TCC subject, `Disclaim.swift:4,68`). No capture happened, so "an occluded window keeps its own pixels" is neither proven nor refuted.
+- Owner action needed: System Settings → Privacy & Security → Screen & System Audio Recording → switch ON `/Users/gmeghnag/tentacle/.tentacle/tmp/live-lv0/bin/lv0-e3` (later also `lv0-e9`). Then re-run E3; do not rebuild between runs (ad-hoc signature would lose the grant).
+- Not done, because the plan orders E9 after the E3 premise and the grant is also what E9's real-capture path needs: E3 scenarios, E9 (a)/(b)/(c), encoder levers, «LV0 results», NAT section, `~/Desktop/prova-foto-live.html`.
+- No product code changed; no changelog fragment (plan: none, nothing user-visible); `protocol.json` untouched (no schema change).
 
 ### Fix round 1
 
