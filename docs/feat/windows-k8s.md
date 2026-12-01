@@ -431,6 +431,56 @@ re-run in this round.
 `bunx biome check` clean on both files. Full `bun run check` is the
 orchestrator's.
 
+### Fix round 1 — review round 3's LOW test gaps
+
+*— deepseek (executor), 2026-12-01*
+
+**No HIGH/MEDIUM to fix.** Round 3's verdict is PASS; its only actionable residue
+is the two mutations it reported as surviving the Mac gate (LOW, non-vacuity
+gaps, §9). Both are now pinned by tests; no production code changed.
+
+**Closed: `!`, CR, NUL were unpinned in `CMD_UNSAFE`** (`kube-auth.ts:155-161`).
+The old refusal test covered `%`, `"` and LF only, so dropping any other entry
+was invisible on this host. New test `\`!\`, CR and NUL are refused too` gives
+each its own assertion (one `toThrow` per character, `argument 1 contains <label>`).
+
+**Closed: the batch route's case-insensitivity was unpinned** (`:250`,
+`/\.(cmd|bat)$/i`). New test `the batch route matches \`.CMD\` and \`.BAT\`,
+whatever the case` asserts the whole spawn for a resolved `C:\b\plug.CMD`
+(cmd.exe + `/d /s /c` + the quoted line + `windowsVerbatimArguments`) and the
+verbatim flag for a `plug.BAT` resolved through `PATHEXT: ".BAT"`. Previously
+only the native PC run (T4) covered the upper-case spelling.
+
+**Red before green / mutation checks (paste; each mutation applied to
+`kube-auth.ts`, run, reverted — `kube-auth.ts` is never in `git status` after
+a revert, so the source is byte-identical):**
+
+| mutation | result |
+| --- | --- |
+| drop `["!", "!"]` | `Expected pattern: /argument 1 contains !/` · `Received function did not throw` — `(fail) … \`!\`, CR and NUL are refused too` — **17 pass, 1 fail** |
+| `\r` entry dropped (alone) | `Expected pattern: /argument 1 contains CR/` · did not throw — `(fail) … \`!\`, CR and NUL are refused too` — **17 pass, 1 fail** |
+| `\0` entry dropped (alone) | `Expected pattern: /argument 1 contains NUL/` · did not throw — `(fail) … \`!\`, CR and NUL are refused too` — **17 pass, 1 fail** |
+| `if (!/\.(cmd\|bat)$/i.test(resolved))` → `if (!/\.cmd$/.test(resolved))` | `(fail) … the batch route matches \`.CMD\` and \`.BAT\`, whatever the case` — **17 pass, 1 fail** |
+
+Restored (no mutation, the shipped code): `exec-plugin.test.ts` **18 pass, 0
+fail**.
+
+**Accepted, not changed (outside the approved Implementation; both LOW in round
+3):** a plugin command whose extension is not in `PATHEXT` (`x.py`) gets our
+named not-found error where Go would stat the file as given — an error-text
+difference in a not-found path; and T4 still resolves against the injected
+`host.env` while spawning with `process.env` — a test-only difference. The LIVE
+half of T4 (a real win32 spawn) remains pinned only by the native PC run.
+
+**Narrow gate here:** `exec-plugin` + `kubeconfig-path` + `engine-select` = **41
+pass, 0 fail**, 105 `expect()` calls (was 39) · `bunx tsc -p packages/k8s` clean ·
+`bunx biome check packages/k8s/test/exec-plugin.test.ts` clean. Full `bun run
+check` is the orchestrator's gate. Files touched: `packages/k8s/test/exec-plugin.test.ts` (+26).
+
+**Premise re-check:** `KUBECONFIG` is still read only in `kubeconfigPath`
+(`kube-auth.ts:119`; the only other hits are a doc comment and a help string) —
+round 3's premise holds.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-01* (fresh context; same model as the planner, different family from the DeepSeek executor)

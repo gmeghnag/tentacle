@@ -163,6 +163,32 @@ describe("execPluginSpawn .cmd/.bat (OD1)", () => {
     const pct = winHost({ Path: "C:\\100%\\b", PATHEXT: ".cmd" }, ["C:\\100%\\b\\plug.cmd"]);
     expect(() => execPluginSpawn({ command: "plug" }, pct.host)).toThrow(/contains %/);
   });
+
+  // Review round 3: dropping `!` from CMD_UNSAFE survived the Mac gate, so each
+  // remaining character is pinned by its own assertion.
+  test("`!`, CR and NUL are refused too (all expand or end a cmd.exe line)", () => {
+    expect(() => execPluginSpawn({ command: "plug", args: ["a!b"] }, cmdHost().host)).toThrow(
+      /argument 1 contains !/,
+    );
+    expect(() => execPluginSpawn({ command: "plug", args: ["a\rb"] }, cmdHost().host)).toThrow(
+      /argument 1 contains CR/,
+    );
+    expect(() => execPluginSpawn({ command: "plug", args: ["a\0b"] }, cmdHost().host)).toThrow(
+      /argument 1 contains NUL/,
+    );
+  });
+
+  // Review round 3: a case-sensitive `.cmd` match survived the gate, leaving
+  // `.CMD` / `.BAT` unguarded except by the native PC run (T4).
+  test("the batch route matches `.CMD` and `.BAT`, whatever the case", () => {
+    const upper = winHost({ Path: "C:\\b", PATHEXT: ".EXE;.CMD" }, ["C:\\b\\plug.CMD"]);
+    expect(execPluginSpawn({ command: "plug", args: ["a"] }, upper.host)).toEqual({
+      argv: ["C:\\Windows\\System32\\cmd.exe", "/d", "/s", "/c", '""C:\\b\\plug.CMD" "a""'],
+      windowsVerbatimArguments: true,
+    });
+    const bat = winHost({ Path: "C:\\b", PATHEXT: ".BAT" }, ["C:\\b\\plug.BAT"]);
+    expect(execPluginSpawn({ command: "plug" }, bat.host).windowsVerbatimArguments).toBe(true);
+  });
 });
 
 describe("execPluginSpawn on POSIX", () => {
