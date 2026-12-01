@@ -837,3 +837,29 @@ by a test, and nothing outside the findings was touched.
   direction, and the run TUI already behaved this way.
 - **Executor:** it addressed every round-2 item, with a mutation note for each
   test. It missed the second `forAll` source, the Ctrl+C dialog.
+
+### Round 4
+
+*— claude-opus-5-5, 2026-12-02 (fresh context; on `aadf176f`; reviewed `git diff main...HEAD`). Same model family as the round 1–3 reviewer: blind spots it shares may survive. The executor is a different model (deepseek).*
+
+**Verdict: REQUEST-CHANGES.** Nothing was fixed after Round 3: `git diff fbef9e21 HEAD` touches only this doc, so both of its MEDIUMs are still open.
+
+- **Gate:**
+  - `bun run typecheck`: clean.
+  - `bun run lint`: clean (3081 files).
+  - The 43 test files the diff touches: 1078 pass, 0 fail.
+- **MEDIUM 1 (Round 3, still open). «Close for all» can come from a dialog that never said it.**
+  - Where: `packages/tui/src/useQuitClear.ts:213,217`. `forAll = confirmed && seen > 0`, and `seen` comes from the stale `othersProbeRef`.
+  - Path: a `y` to the Ctrl+C sub-agent or jobs dialog (`layer-dialog.ts:140-143`, `others: 0`) after an earlier `/quit` probe that counted 1, answered `n`.
+  - Result: `session/close{}` ends the phone's session.
+  - Fix: take `closeForAll` from the facts of the dialog that was answered (`layer-precedence.ts:56`).
+- **MEDIUM 2 (Round 3, still open). «Ended and archived» is claimed without checking.**
+  - `packages/cli/src/main.ts:3287` sets `quitEndedSession` before the fire-and-forget `quitSession(id,{forAll})`. Its errors are swallowed (`local-runtime.ts:1822`).
+  - `:3311-3313` then prints «ended and archived» even when the `ifLast` close was refused, for example because a probe failure read 0 others.
+  - No test pins it: in Round 3, disabling the line gave 0 failures.
+  - Fix: check what actually closed before printing the line, as `connect.ts` does (`liveSessionIds()`).
+- **Attacks tried, no finding:**
+  - Pod-supplied address through `attach <id>`: the `pod` opener name comes from laptop presence or the kept index (`ps-view.ts:368,417`, `main.ts:835`), never from pod text. Holds.
+  - A name shadowed by an id: names are checked before ids (`attach-route.ts:255-280`), and a collision refuses. Holds.
+  - Text that cannot go into a command: `plain()` is checked at `attach-route.ts:232`. Holds.
+- **Not re-done in this round:** mutation runs (Round 3 has them on this same code) and the e2e simulator gate (the diff does not touch `apps/mobile`).
