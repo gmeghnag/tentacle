@@ -337,3 +337,11 @@ pasted into Execution.
 - §7: none touched (laptop-local, `USES_MODEL.status=false`, no RPC, persistence or Ink). Confirmed.
 - Low (not blocking): `voice remove` deletes `modelsDirFor(...)` recursively, and that includes a user-set `voice.modelsDir`. If that points at a shared folder, `--yes` wipes it. This matches the plan, the helper writes there directly, and the path is listed first, but it is broader than D5's "only what setup wrote".
 - Mobile e2e: not run. The diff changes only one string in a unit test under `apps/mobile`, no app code.
+
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-01*
+
+- HIGH (stale generated `cli-commands` block in `tentacle/SKILL.md`): ran `bun run skills:gen`; the hand-edited `tentacle status` line was replaced by the generated `- \`tentacle status\`` (after `browser`, as in `USAGE`). Red: `bun test packages/cli/test/builtin-skills.test.ts` → T8 fail (stale); green after regen: 10/10. Mutation: the test itself is the mutation check (hand-edit = the red run above).
+- Low (`voice remove` wipes a user-set `voice.modelsDir`): not changed, matches the plan (D5); left to the owner.
+- `worker-exit-net.test.ts` env failure: not touched, unverified on main.

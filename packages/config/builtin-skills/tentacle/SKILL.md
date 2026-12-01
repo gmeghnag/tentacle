@@ -28,7 +28,6 @@ the commands below; do not guess flags.
 - `tentacle attach <name> [--engine kubernetes|docker|podman] [-n|--namespace <ns>] [-c|--container <c>] [--context <ctx>] [--insecure-docker-tcp] [--bin-dir <dir>] [--resume [uid]|--continue] [--model <id>] [--profile <name>]`
 - `tentacle ps [--sessions|--daemons|--workloads] [-q|--quiet] [-v|--verbose] [--engine kubernetes|docker|podman] [-a|--all] (--engine/--all need --workloads)`
 - `tentacle rm [--engine kubernetes|docker|podman] [-f|--force] <name>...`
-- `tentacle status` (is tentacle SET UP right: one table over desktop, voice and browser; `ps` is what is RUNNING; exit 1 only when something set up is broken; `tentacle -- status` is a prompt)
 - `tentacle --plain [--model <id>] [--profile <name>]`
 - `tentacle hooks trust --list | --revoke <folder>`
 - `tentacle package install <path|git-url>[#ref] | list | remove <name> | update [<name>]`
@@ -40,6 +39,7 @@ the commands below; do not guess flags.
 - `tentacle voice setup [--yes] | status | remove [--yes]`
 - `tentacle desktop setup [--yes] | status | remove [--yes]`
 - `tentacle browser setup [--yes] | status | remove [--yes]`
+- `tentacle status`
 - `tentacle logs [<uid>|<run-name>] [--tail N] [--only ask,error,tool] [--json] [--summary] [--usage] [-f|--follow] [--connect ws(s)://host:port [--token T] [--ca-cert FILE|--insecure-skip-tls-verify]]`
 - `tentacle [-i] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--path <dir>] [--remote-control] [--pair]`
 <!-- /generated:cli-commands -->
