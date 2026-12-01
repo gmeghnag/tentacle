@@ -12,7 +12,7 @@
  * row. Strict parse, versioned: an unknown `v` is refused, REPORTED and left
  * untouched (AGENTS §7).
  */
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ProcOf, holderAlive } from "./pod-resident.ts";
 import { laptopProc } from "./run-state.ts";
@@ -66,7 +66,13 @@ export function presencePath(configDir: string, pid: number, start: string | und
 
 /** One line, at most `TITLE_MAX` characters. */
 function oneLine(title: string): string {
-  return title.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, TITLE_MAX);
+  return (
+    title
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping them is the point
+      .replace(/[\u0000-\u001f\u007f]+/g, " ")
+      .trim()
+      .slice(0, TITLE_MAX)
+  );
 }
 
 function parse(path: string): Presence | { readonly reason: string } {

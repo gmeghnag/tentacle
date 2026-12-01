@@ -8,7 +8,7 @@
  * a hung daemon costs the whole listing `PS_DAEMON_TIMEOUT_MS` and nothing else
  * (OD5); its channel is CLOSED on the way out, or its socket would outlive `ps`.
  */
-import { type ConnectOptions, ChannelError, webSocketChannelFactory } from "@tentacle/client";
+import { ChannelError, type ConnectOptions, webSocketChannelFactory } from "@tentacle/client";
 import { type DaemonRecord, processAlive, readDaemonRecordsReport } from "@tentacle/daemon";
 import {
   DomainErrorCode,
@@ -20,13 +20,12 @@ import {
 import { type DuplexChannel, RpcError, RpcPeer } from "@tentacle/transport";
 import { DEFAULT_STALE_AFTER_MS } from "./discovery.ts";
 import { relayRow } from "./kept-cmd.ts";
-import type { KeptEntry } from "./kept.ts";
 import { keptDir, readKept } from "./kept-index.ts";
+import type { KeptEntry } from "./kept.ts";
 import type { ProcOf } from "./pod-resident.ts";
-import { laptopProc } from "./run-state.ts";
 import {
-  type DaemonFault,
   type DaemonFact,
+  type DaemonFault,
   type PsFacts,
   type RunFact,
   psRows,
@@ -34,6 +33,7 @@ import {
   renderPsTable,
   renderPsVerbose,
 } from "./ps-view.ts";
+import { laptopProc } from "./run-state.ts";
 import { classifyDaemonRecord } from "./serve-pick.ts";
 import { readPresence } from "./tui-presence.ts";
 import { untrustedText } from "./untrusted-text.ts";
@@ -104,7 +104,10 @@ function faultOf(error: unknown): DaemonFault {
 }
 
 /** One live daemon, asked for its sessions. Never throws, never blocks past the bound. */
-async function listOne(record: DaemonRecord, deps: Pick<PsDeps, "timeoutMs" | "dial">): Promise<DaemonFact> {
+async function listOne(
+  record: DaemonRecord,
+  deps: Pick<PsDeps, "timeoutMs" | "dial">,
+): Promise<DaemonFact> {
   const classified = classifyDaemonRecord(record);
   if (classified.kind === "refused") {
     return {
@@ -188,7 +191,10 @@ export async function listDaemonSessions(
 function runFactOf(entry: KeptEntry, deps: PsDeps, now: number): RunFact | undefined {
   const relay = relayRow(
     entry,
-    { dir: deps.keptDir ?? keptDir(deps.configDir), ...(deps.procOf ? { procOf: deps.procOf } : {}) },
+    {
+      dir: deps.keptDir ?? keptDir(deps.configDir),
+      ...(deps.procOf ? { procOf: deps.procOf } : {}),
+    },
     now,
   );
   if (relay === undefined) {

@@ -24,8 +24,8 @@ import { DEFAULT_STALE_AFTER_MS } from "./discovery.ts";
 import { projectRecordOf } from "./pair.ts";
 import { listDaemonSessions } from "./ps-cmd.ts";
 import type { DaemonFact } from "./ps-view.ts";
-import { daemonStoreDir } from "./serve.ts";
 import { lockHolderOf } from "./serve-start.ts";
+import { daemonStoreDir } from "./serve.ts";
 import { untrustedText } from "./untrusted-text.ts";
 import { isYes } from "./workspace-mount.ts";
 
@@ -190,7 +190,7 @@ export async function daemonStopCommand(
         return 1;
       }
       const answer = await deps.ask(
-        `stop it anyway? the running turn is cut and closed at the next start [y/N] `,
+        "stop it anyway? the running turn is cut and closed at the next start [y/N] ",
       );
       if (!isYes(answer)) {
         deps.err("[daemon stop] refused: nothing was signalled\n");
@@ -221,6 +221,8 @@ export async function daemonStopCommand(
     );
     return 1;
   }
-  deps.out(`stopped daemon pid ${record.pid} — its sessions are kept and reload at the next start\n`);
+  deps.out(
+    `stopped daemon pid ${record.pid} — its sessions are kept and reload at the next start\n`,
+  );
   return 0;
 }

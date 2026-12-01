@@ -158,12 +158,12 @@ import { type LocalRuntime, startWorkerRuntime, workerStartFailureText } from ".
 import { LOG_TAIL_DEFAULT, parseOnly } from "./log-events.ts";
 import { logsCommand } from "./logs-cmd.ts";
 import { packagesCommand, spawnGit } from "./packages-cmd.ts";
-import { psSessionsCommand } from "./ps-cmd.ts";
 import { createPairFeed } from "./pair-feed.ts";
 import { pairCommand } from "./pair.ts";
 import { POD_DAEMON_MODES, renamedServe, runResidentMode } from "./pod-resident.ts";
 import { selfCommand } from "./pod-resident.ts";
 import { failedLine, notListedLine } from "./pod-stderr-log.ts";
+import { psSessionsCommand } from "./ps-cmd.ts";
 import { launchRelay, relayMain, type spawnRelayProcess } from "./relay.ts";
 import { AnswerSplit } from "./render.ts";
 import { openHosted, openOnDaemon } from "./resume-hosted.ts";

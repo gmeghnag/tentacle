@@ -247,9 +247,7 @@ export const ARGS = {
       all: { short: "a" },
       workloads: {},
     },
-    conflicts: [
-      ["quiet", "verbose"],
-    ],
+    conflicts: [["quiet", "verbose"]],
     positional: { min: 0, max: 0 },
   },
   // `tentacle daemon stop [--path <dir>]` (docs/feat/tentacle-ps.md Design 6).
