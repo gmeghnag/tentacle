@@ -153,7 +153,9 @@ function handle(line: string): boolean {
       }
       ok({
         protocol: DESKTOP_HELPER_PROTOCOL,
-        os: "darwin",
+        // A test may claim another host (feat d5, OD13): the daemon must take the
+        // chord table from THIS answer, never from its own `process.platform`.
+        os: process.env.FAKE_DESKTOP_OS ?? "darwin",
         state: "ok",
         grants: { screenRecording: true, accessibility: true },
         controls: controls(),

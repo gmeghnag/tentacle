@@ -477,6 +477,7 @@ async function startWorker(
             toolset: desktopToolsetOf(desktopLink, config.desktop.neverCapture, {
               actions: desktopOffer.actions,
               cwd: config.cwd,
+              os: desktopOffer.os,
             }),
             offered: true as const,
           },

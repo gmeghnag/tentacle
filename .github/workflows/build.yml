@@ -164,9 +164,73 @@ jobs:
           path: dist/tentacle-desktop-darwin
           if-no-files-found: error
 
+  # The Windows desktop-control helper (native/desktop-win, docs/feat/desktop-control-d5.md):
+  # x64 is built and smoked natively on windows-latest, arm64 is cross-compiled
+  # there (no ARM64 runner) and checksummed but not smoked — the same split as the
+  # Windows CLI targets above. `TENTACLE_VERSION` is what build.rs bakes into
+  # `--version` (`tentacle-desktop <cli version> protocol 2`); it must be this
+  # CLI's version, never the crate's own 0.0.0, or `install.ps1` inherits a skew.
+  desktop-windows:
+    name: tentacle-desktop-windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Read the version from packages/cli/package.json in PowerShell: jq is not
+      # on windows-latest, and a hand-rolled parse of the file would be a second
+      # source of truth. `$GITHUB_ENV` carries it to every later cargo step.
+      - name: Set the helper version from the CLI package
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw packages/cli/package.json | ConvertFrom-Json).version
+          "TENTACLE_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build (x64)
+        run: cargo build --release --manifest-path native/desktop-win/Cargo.toml
+
+      # The PURE modules build and test on any host; this is where they run for real.
+      - name: Test
+        run: cargo test --manifest-path native/desktop-win/Cargo.toml
+
+      # A helper that cannot print its own version is one `install.ps1` must not install.
+      - name: Smoke test (--version)
+        shell: bash
+        run: |
+          out="$(./native/desktop-win/target/release/tentacle-desktop.exe --version)"
+          echo "${out}"
+          case "${out}" in "tentacle-desktop "*) ;; *) echo "::error::unexpected --version: ${out}"; exit 1 ;; esac
+          case "${out}" in *" protocol 2") ;; *) echo "::error::unexpected protocol: ${out}"; exit 1 ;; esac
+
+      - name: Add the arm64 target
+        run: rustup target add aarch64-pc-windows-msvc
+
+      - name: Build (arm64, cross-compiled)
+        run: cargo build --release --target aarch64-pc-windows-msvc --manifest-path native/desktop-win/Cargo.toml
+
+      # `upload-artifact` cannot rename, so stage both under their release names
+      # (the same `mv` the macOS helper job does), ready for the release checksum loop.
+      - name: Name the release assets
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp native/desktop-win/target/release/tentacle-desktop.exe dist/tentacle-desktop-windows-x64.exe
+          cp native/desktop-win/target/aarch64-pc-windows-msvc/release/tentacle-desktop.exe dist/tentacle-desktop-windows-arm64.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tentacle-desktop-windows-x64
+          path: dist/tentacle-desktop-windows-x64.exe
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tentacle-desktop-windows-arm64
+          path: dist/tentacle-desktop-windows-arm64.exe
+          if-no-files-found: error
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, voice, desktop]
+    needs: [build, voice, desktop, desktop-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -198,7 +262,8 @@ jobs:
           # (`packages/cli/src/update-plan.ts`, pinned by scripts/test/ci-workflow.test.ts).
           for f in tentacle-bun-linux-x64 tentacle-bun-linux-arm64 tentacle-bun-darwin-arm64 \
             tentacle-bun-darwin-x64 tentacle-voice-darwin tentacle-desktop-darwin \
-            tentacle-bun-windows-x64.exe tentacle-bun-windows-arm64.exe install.ps1; do
+            tentacle-bun-windows-x64.exe tentacle-bun-windows-arm64.exe \
+            tentacle-desktop-windows-x64.exe tentacle-desktop-windows-arm64.exe install.ps1; do
             [ -f "$f" ] || { echo "::error::missing release asset $f"; exit 1; }
           done
           chmod +x tentacle-*

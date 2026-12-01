@@ -70,6 +70,7 @@ const never = desktopToolsetOf(
   {
     actions: false,
     cwd: "project",
+    os: "darwin",
   },
 );
 const offered = { toolset: never, offered: true as const };
@@ -97,7 +98,7 @@ function answering(marker = "Notes") {
           : { nodes: [], window: args.window, app: marker },
     ),
     [],
-    { actions: false, cwd: "project" },
+    { actions: false, cwd: "project", os: "darwin" },
   );
 }
 
@@ -220,7 +221,7 @@ describe("desktop tools: where they are offered, and off by default", () => {
         displays: [],
       })),
       [],
-      { actions: false, cwd: "project" },
+      { actions: false, cwd: "project", os: "darwin" },
     );
     const wired = workerAgentFactory(
       await configIn(),
@@ -302,6 +303,7 @@ describe("the acting seven and the turn hook (d3b)", () => {
       {
         actions: true,
         cwd: "project",
+        os: "darwin",
       },
     );
     const agent = built(
@@ -337,7 +339,7 @@ describe("the acting seven and the turn hook (d3b)", () => {
         return { token: args.token };
       }),
       [],
-      { actions: true, cwd: "project" },
+      { actions: true, cwd: "project", os: "darwin" },
     );
     const wired = workerAgentFactory(
       await configIn(),
@@ -369,7 +371,7 @@ describe("the acting seven and the turn hook (d3b)", () => {
     const set = desktopToolsetOf(
       quietLink(async (op) => (op === "windows" ? windows : {})),
       [],
-      { actions: true, cwd: "/work/notes" },
+      { actions: true, cwd: "/work/notes", os: "darwin" },
     );
     const changed: string[] = [];
     const off = set.watch((sessionId) => changed.push(sessionId));

@@ -531,6 +531,13 @@ export type DesktopOffer =
   | {
       readonly offered: true;
       /**
+       * The host's OS as the helper reported it (feat d5, OD13): it picks the
+       * chord table the `desktop_keys` tool decides with. Windows' helper needs
+       * no TCC grant, so `grants` is absent there and this is the only OS fact
+       * the toolset takes.
+       */
+      readonly os: DesktopProbeResult["os"];
+      /**
        * O4 (d3b): may this host offer the ACTING seven? Only with a live kill
        * switch AND a live input tap; when false the read-only three stay.
        */
@@ -567,9 +574,10 @@ export function offerVerdict(outcome: DesktopProbeOutcome): DesktopOffer {
         return { offered: false, reason: desktopFailureReason(state, detail) };
       }
       const actions = controlsReady(outcome.probe);
+      const os = outcome.probe.os;
       return actions
-        ? { offered: true, actions }
-        : { offered: true, actions, actionsReason: controlsMissingReason(outcome.probe) };
+        ? { offered: true, actions, os }
+        : { offered: true, actions, os, actionsReason: controlsMissingReason(outcome.probe) };
     }
   }
 }

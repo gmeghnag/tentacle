@@ -1242,6 +1242,8 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     return desktopCommand(parsed.positional, {
       configDir: config.configDir,
       execPath: process.execPath,
+      // A Windows logon task's working directory is the project (OD14).
+      cwd: config.cwd,
       out,
       err,
       runHelper: runHelperInherited,

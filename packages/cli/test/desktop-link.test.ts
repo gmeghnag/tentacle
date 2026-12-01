@@ -11,7 +11,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { type DesktopLink, createDesktopLink, desktopHelperLogPath } from "../src/desktop-link.ts";
+import {
+  type DesktopLink,
+  createDesktopLink,
+  desktopHelperLogPath,
+  desktopToolsetOf,
+} from "../src/desktop-link.ts";
 
 const FIXTURE = join(import.meta.dir, "fixtures", "fake-desktop-helper.ts");
 let dir: string;
@@ -80,12 +85,54 @@ describe("where the helper is found, and the cost of not finding it", () => {
   });
 });
 
+describe("the host's OS (feat d5, OD15)", () => {
+  // Mutation: keep the D1 name → a Windows daemon never finds the helper (Bun
+  // does not add `.exe`) → red.
+  test("the helper binary is the platform's: .exe on win32, bare elsewhere", async () => {
+    const { desktopHelperBinaryName, desktopHelperCandidates } = await import(
+      "../src/desktop-link.ts"
+    );
+    expect(desktopHelperBinaryName("win32")).toBe("tentacle-desktop.exe");
+    expect(desktopHelperBinaryName("darwin")).toBe("tentacle-desktop");
+    expect(desktopHelperBinaryName("linux")).toBe("tentacle-desktop");
+    for (const platform of ["win32", "darwin"]) {
+      const candidates = desktopHelperCandidates({
+        execPath: "/opt/bin/tentacle",
+        configDir: "/home/u/.tentacle",
+        platform,
+      });
+      const suffix = platform === "win32" ? "tentacle-desktop.exe" : "tentacle-desktop";
+      expect(candidates.map((one) => one.endsWith(suffix))).toEqual([true, true]);
+    }
+  });
+
+  // Mutation: hardcode `os` in serve/worker (or leave it off the offer) → a
+  // Windows daemon runs the macOS chord table, where ⌃V is plain typing → red.
+  test("the probe's os reaches the offer, and so the keys tool's table", async () => {
+    const win = linkFor("ok", { env: { FAKE_DESKTOP: "ok", FAKE_DESKTOP_OS: "win32" } });
+    const offer = await win.ready();
+    expect(offer).toEqual({ offered: true, actions: true, os: "win32" });
+    if (!offer.offered) return;
+    const limits = { maxEdge: 768, maxImageBytes: 1_000_000 };
+    // The toolset's own `os` type: the wire's OS, narrowed to a chord table there.
+    const keysOf = (os: Parameters<typeof desktopToolsetOf>[2]["os"]) =>
+      desktopToolsetOf(win, [], { actions: true, cwd: "/work/notes", os })
+        .tools(limits)
+        .find((tool) => tool.name === "desktop_keys")?.description ?? "";
+    expect(keysOf(offer.os)).toContain("ctrl+V");
+    expect(keysOf("darwin")).not.toContain("ctrl+V");
+    // A linux helper (none ships) takes the ⌃ table too: the darwin one would
+    // cover ⌃V through a lease. Mutation: map linux → darwin → red.
+    expect(keysOf("linux")).toContain("ctrl+V");
+  });
+});
+
 describe("the probe", () => {
   test("ok → offered once, and the ops speak the protocol", async () => {
     const link = linkFor("ok");
-    expect(await link.ready()).toEqual({ offered: true, actions: true });
+    expect(await link.ready()).toEqual({ offered: true, actions: true, os: "darwin" });
     // Idempotent: one probe per daemon, whatever calls `ready`.
-    expect(await link.ready()).toEqual({ offered: true, actions: true });
+    expect(await link.ready()).toEqual({ offered: true, actions: true, os: "darwin" });
     const windows = (await link.call("windows", {})) as { windows: readonly { id: string }[] };
     expect(windows.windows.map((w) => w.id)).toEqual(["w-notes", "w-chrome"]);
     const tree = (await link.call("tree", { window: "w-notes", maxNodes: 800 })) as {
@@ -157,7 +204,7 @@ describe("a helper that dies", () => {
   // Mutation: fail a pending call forever when the child exits → the turn hangs → red.
   test("crash mid-call → the pending call fails, and the next one respawns", async () => {
     const link = linkFor("crash-after-2");
-    expect(await link.ready()).toEqual({ offered: true, actions: true });
+    expect(await link.ready()).toEqual({ offered: true, actions: true, os: "darwin" });
     // Answer #2, then the child exits: this call succeeds.
     const first = (await link.call("windows", {})) as { windows: unknown[] };
     expect(first.windows.length).toBe(2);
@@ -169,7 +216,7 @@ describe("a helper that dies", () => {
   // Mutation: reuse a dead child's stdin silently → every call times out → red.
   test("a dead child fails what waited on it, never hangs", async () => {
     const link = linkFor("crash-after-1");
-    expect(await link.ready()).toEqual({ offered: true, actions: true });
+    expect(await link.ready()).toEqual({ offered: true, actions: true, os: "darwin" });
     await expect(link.call("windows", {})).rejects.toThrow(/stopped|did not answer/);
   });
 });

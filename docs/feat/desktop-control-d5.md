@@ -214,6 +214,8 @@ Red first for every TS test (on the property, not an import error):
 - The PC tray extend stays +10 min (d4c OD4); a minutes field there is a follow-up.
 - No Authenticode signature (SmartScreen may warn on first run) — W11 signing plan.
 - Logon task is printed, not installed (OD14).
+- **Capture is `PrintWindow(PW_RENDERFULLCONTENT)`, not `Windows.Graphics.Capture`** (OD5's primary; see Round 3, DRIFT 1). A GPU-composited window (some Electron/Chromium surfaces, video, some games) can return a blank or flat picture. Lifting this means a D3D11 device + frame pool + WinRT frame lifetime — its own slice, and the reason `shot` fails with `internal` rather than lying.
+- The probe's `facts` object (`sessionId`, `windowStation`, `connectState`, `locked`, `inputDesktop`) is diagnostics only: TS strips it (`DesktopProbeResult` is a strip schema). If the toolset ever wants to *show* it, that is a wire field + a schema entry, not a new shape.
 
 ## Execution
 
@@ -255,6 +257,260 @@ No drift from Implementation; the blocker is a precondition, not a plan error. N
 
 **Decision needed:** (a) install Rust `x86_64-pc-windows-msvc` + VS Build Tools on `giuli@192.168.1.2` (or point the task at another Windows host), or (b) approve a re-scope — the TS-side OD13 chord policy alone is fully testable here, the native helper becomes CI-only (`windows-latest` builds and tests it; no PC red/green) — or (c) park D5.
 
+### Round 2 — resumed (toolchain installed), as built so far
+
+*— exec agent (the harness does not expose a model id to me; the branch's commit trailer carries it), 2026-12-01*
+
+0. **Load-bearing check re-run — PASSES** (`.tentacle/tmp/desktop-control-d5/repro.ts`): same output
+   as round 1 (`ctrl+v/c/w` → `keys hard=false`, `ctrl+left` refused with the macOS reason).
+   **P9 now HOLDS**: `cargo 1.100.1`, `rustc 1.100.1`, MSVC Build Tools 17.14 (`vswhere`
+   `-requires VCTools.x86.x64` → `17.14.37906.3`) on `giuli@192.168.1.2`.
+
+**Slice 1 — OD13, the OS-aware chord policy (DONE).** `packages/core/src/desktop-keys.ts`:
+`decideDesktopKeys(keys, os: DesktopKeysOs = "darwin")`, the win32 refusal list, the win32 close
+set (`alt+f4`, `ctrl+f4`, `ctrl+w`) and the win32 allowlist; the darwin path is untouched
+(the existing suite runs unmodified). `DESKTOP_NAMED_KEYS` exported so the Rust table can be
+pinned to it. Tests red first (`packages/core/test/desktop-keys.test.ts`, 6 failing) then green:
+`ctrl+v/c/x` hard, `ctrl+w`/`alt+f4`/`ctrl+f4` close, `cmd+l`/`cmd+r`/`alt+tab`/`ctrl+alt+end`/
+`ctrl+shift+esc` refused, `ctrl+left`/`ctrl+shift+right`/`ctrl+s`/`enter` covered, `ctrl+k` hard,
+`shift+delete` hard (a Windows "cut" never rides a lease), darwin byte-identical.
+
+**Slice 2 — the `os` thread-through (DONE).** `DesktopOffer.os` (`desktop-wire.ts`, from `probe.os`),
+`DesktopToolsetOptions.os` → `decideDesktopKeys` + the per-OS `desktop_keys` description
+(`desktop.ts`), `desktopToolsetOf`'s `os` made **required** so a missed thread-through is a compile
+error, `serve.ts`/`worker.ts` pass `desktopOffer.os`, `desktopHelperBinaryName(platform)` +
+`desktopHelperCandidates({…, platform})` (`desktop-link.ts`). Tests: the win32 toolset asks for
+`ctrl+v` and rides `ctrl+s`/`ctrl+left` unasked, refuses `cmd+l`; the darwin toolset keeps `ctrl+v`
+unasked; win32 candidates end in `tentacle-desktop.exe`; the fixture helper may report another
+`os` (`FAKE_DESKTOP_OS`) and the offer carries it into the keys tool. **Mutation run:** dropping the
+`os` argument in `desktop.ts` → the win32 tool test fails (1 red), reverted.
+
+**Slice 3 — OD14, `desktop setup|status` on win32 (DONE).** `desktop-cmd.ts` accepts `win32`:
+`setup` probes and prints the exact `Register-ScheduledTask` block (`-AtLogOn`, `LogonType
+Interactive`, `-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries`, `ExecutionTimeLimit 0`, the
+project cwd as `WorkingDirectory`) plus the `shell:startup` alternative, and says tentacle never
+installs it; `status` reports the probe in Windows' own terms (ssh/a service, no TCC, no grant
+lines, no Mac); `desktopHelperMissingNotice`/`statusReport` take the platform,
+`desktopHelperMissingNotice` names `install.ps1` on win32; `main.ts` passes `cwd`. Tests red first
+(3 failing) then green; linux still refused (its assertion reworded to the new one line).
+
+**Slice 4a — `native/desktop-win`, the pure half (DONE, `cargo test` on the PC).** `Cargo.toml`
+(serde/serde_json only; the `windows` crate behind `cfg(windows)`), `build.rs` (embeds
+`app.manifest`, `MANIFEST:EMBED`; version from `TENTACLE_VERSION`), `.cargo/config.toml`
+(`+crt-static`), `src/lib.rs` + `protocol.rs`, `latch.rs`, `status.rs`, `keys.rs`,
+`probe_verdict.rs`, `tests/pure.rs` (17 tests) and `tests/fixtures/named-keys.json` (the pair
+`packages/core`'s new test pins, so a name added on one side is red on both).
+`cargo test` on the PC: **17 passed**. **Mutation run:** dropping the window-station check in
+`probe_verdict.rs` → `the_probe_verdict_table` fails, reverted.
+
+**Slice 4b — OD2's Win32 shells (`probe windows shot tree input actions controls tray main`):
+NOT WRITTEN.** `src/main.rs` is a placeholder that answers nothing and exits 3, so a Windows daemon
+probes, fails and never offers the group — fail closed, never a helper claiming protocol 2 that
+cannot act. The remaining work (shells, `scripts/desktop-build.ts`, the CI job, `install.ps1`, the
+OS-aware contract test, the changelog fragment) continues in the next round; the plan is unchanged.
+
+**Gate status (this round):** only the narrow files were run (`bun test` per file above, `cargo
+test` on the PC); the orchestrator's script owns `bun run check`.
+
+### Round 3 — slice 4b, the Win32 shells (DONE)
+
+*— exec agent (the harness does not expose a model id; the branch's commit trailer carries it), 2026-12-01*
+
+The helper is one binary now: `native/desktop-win` builds, `cargo test` is 17/17, and an
+interactive-session run on the owner's PC answered **every** op end to end. OD1–OD16 are implemented;
+the drifts are named below.
+
+**What was built** (all under `#[cfg(windows)]` except the pure half, which is untouched):
+
+| file | OD | what it is |
+| --- | --- | --- |
+| `src/sys.rs` | OD3 | the Win32 surface: hand-written `extern "system"` declarations + the ABI structs (RECT/POINT/MSG/WNDCLASSEXW/BITMAPINFO/INPUT/NOTIFYICONDATAW/…), so a wrong call is a compile error in *our* code, not a crate-version surprise. The `windows` crate stays only where its typed COM interfaces earn it (UIA, WIC). |
+| `src/windows.rs` (module `win`) | OD4 | the window list (visible, non-cloaked, non-tool, top-level, non-empty bounds), `DWMWA_EXTENDED_FRAME_BOUNDS` with `GetWindowRect` as the fallback, `app` from `QueryFullProcessImageNameW`, `(hwnd, pid)` re-check, `has_keyboard`, displays + `scale` from `GetDpiForMonitor` |
+| `src/probe.rs` | OD6 | session id, window station, `WTSConnectState`, the lock flag, `OpenInputDesktop`'s name (`probe_verdict` still decides) + `guard()`, which drops every token and emits `stopped{…}` before the op fails |
+| `src/shot.rs` | OD5 | `PrintWindow(PW_RENDERFULLCONTENT)` → box downscale to `maxEdge` → PNG through WIC, base64 hand-encoded (no image crate) |
+| `src/tree.rs` | OD2/OD11 | UIA **control-view tree walker** (depth from the walk, `truncated` from the cap), roles in the macOS vocabulary, `value` via `UIA_ValuePatternId`, never for a password field, `focused_is_password()` |
+| `src/input.rs` | OD7/OD11 | `SendInput` with a `dwExtraInfo` tag: `KEYEVENTF_UNICODE` per UTF-16 unit (surrogate pairs as two events), chords through the pure `keys` module, mouse in physical virtual-screen pixels (`ABSOLUTE|VIRTUALDESK`) |
+| `src/actions.rs` | OD8–OD12 | integrity compare (token `TokenIntegrityLevel` rid) → `no_permission`, `WindowFromPoint`+`GetAncestor(GA_ROOT)` → `covered`, `expect` → `moved`, `SetForegroundWindow` after a tagged ALT tap → verify, `WM_CLOSE`, `CreateProcessW` with MSVC argv quoting, `CF_UNICODETEXT` clipboard |
+| `src/controls.rs` | OD7 | one pump thread: `WH_KEYBOARD_LL` + `WH_MOUSE_LL` (injected-only test, post-and-return, never blocks), `RegisterHotKey(MOD_CONTROL|MOD_ALT, VK_END)`, two `SetWinEventHook`s (`EVENT_SYSTEM_FOREGROUND`, `EVENT_OBJECT_DESTROY`), a liveness pair the probe reports |
+| `src/tray.rs` | OD16 | hidden window on that same thread: `Shell_NotifyIconW` + tooltip from `status.rs`, menu = session/window/time-left/Stop/`+10 min` (lease only, emits `extend`), 1 s timer refresh |
+| `src/wire.rs`, `src/main.rs` | Design | the loop: capped stdin reader, one thread per op, one mutexed stdout writer (`state.rs`), a bad line → `bad_request` and keep serving, `--version` → `tentacle-desktop <v> protocol 2` |
+
+**Additive to OD2's file list** (justified, not scope creep): `state.rs` — the one `Latch`, the one
+stdout writer, the clock, the expiry watchdog and the tray's view — because the shared mutable state
+has to live somewhere that is *not* a pure module; `fail.rs` — the wire's `{code, message}`;
+`wire.rs` — the loop as a module of the bin so `main.rs` stays an entry point. `windows.rs` is
+declared as module **`win`** ([lib.rs](native/desktop-win/src/lib.rs)): a module named `windows`
+would shadow the crate UIA and WIC come from.
+
+**DRIFT 1 — OD5's primary capture is not in this build.** `Windows.Graphics.Capture`
+(`CreateForWindow`) needs a D3D11 device, a frame pool and a WinRT frame lifetime on a COM
+apartment; the shipped path is OD5's own fallback, `PrintWindow(PW_RENDERFULLCONTENT)`. Consequence,
+stated on the module too: a GPU-composited window (some Electron/Chromium surfaces, video) can come
+back blank — the op fails honestly (`internal`, "Windows would not render that window") or returns a
+flat picture rather than pretending. Recorded as debt below.
+
+**DRIFT 2 — the probe's reply carries `facts`.** `probe` now also reports `sessionId`,
+`windowStation`, `connectState`, `locked`, `inputDesktop`. Additive and invisible to the contract
+(`DesktopProbeResult` is a strip schema, so TS drops it), and it earns its keep: it is how the bug
+below was found and how a person answers "why does it say locked?".
+
+**A real bug the PC run caught, and the fix** (the round's red → green). The first interactive run
+reported `state: "locked"` — with `inputDesktop: "Default"`, `connectState: 0` (Active) and both
+controls installed. `WTS_SESSIONSTATE_LOCK`/`UNLOCK` are *named* 0/1 but the value
+`WTSSessionInfoEx` returns is **inverted** on shipping builds, so reading `flags == 0` as "locked"
+made the helper refuse every op on an unlocked desktop — a false positive that would have made the
+whole feature dead weight. Fixed in `probe.rs`: locked only when `flags == WTS_SESSIONSTATE_UNLOCK`
+**and** the input desktop is not `Default` (corroboration, so a differently-broken build cannot lock
+us out either way). Before: `state=locked, inputDesktop=Default`; after: `state=ok`. That is the
+mutation-free red/green for this slice — a genuine wrong answer on the real machine, not a
+hypothesis.
+
+**PC evidence (interactive session 1, via a one-shot `schtasks /it` task; helper driven over a live
+pipe).** `probe` → `state ok`, `controls {hotkey:true, inputTap:true}`, `facts` as above.
+`windows` → the real desktop (msedge 1920×1020, explorer, powershell, notepad). `tree` on Notepad →
+`window → pane → document "Editor di testo" → tab group → tab`, `truncated:true` at the 40-node cap.
+`arm(once)`+`focus` → ok; `arm(lease)`+`type "hello from tentacle"` → ok; `keys ["enter","ctrl+a"]`
+→ ok; a token-less `input` → `not_armed`; `mouse move` to (40,40) → **`covered`** (the hit test
+refusing a point another window owns — the OD9 gate working); `shot` → **`320x164`, a real PNG**
+(`iVBORw0K` magic, 5816 base64 chars); clipboard write→read round-tripped `tentacle clipboard` (two
+windowless tokens); `launch notepad "…\a b.txt"` → ok (argv quoting); `close` → ok; a stale HWND →
+`no_such_window`; stdin EOF → exit 0 with every reply written. Outside the interactive session
+(over ssh, session 0) the same binary answers `no_desktop`, `session 0`, controls false — fail
+closed, exactly as OD6 wants.
+
+**Unverified, stated plainly.** (a) That the typed text *landed* in Notepad: `SendInput` accepted it
+and the reply was `ok`, but the tree was read before typing, so the document's `value` was not
+re-read. (b) A `stopped` event (hotkey, person's own input, focus-lost, window-closed, expiry): the
+hooks and the hotkey are installed (probe says so) and the branches are wired, but no run tripped
+one. (c) The tray icon/menu: not visible to a headless check. (d) OD8's `no_permission`: no elevated
+window was available to try. (e) The click/`double`/`drag` gestures (only `move` was exercised, and
+it was correctly refused). (f) The 32 MiB line cap.
+
+**Slice 4b-adjacent deliverables (plan Files 7–10), done by a delegate and shape-pinned only:**
+`scripts/desktop-win-build.ts` (`desktop-build.ts` was already the macOS Swift build, so a sibling;
+`package.json` gains `desktop:build:win` / `desktop:test:win`, both out of `bun run check`); the
+`desktop-windows` CI job (windows-latest x64 build + `cargo test` + `--version` smoke asserting
+`protocol 2`, arm64 cross-build, both assets in `release.needs` and the checksum list) pinned by two
+new tests in `scripts/test/ci-workflow.test.ts`; `Install-DesktopHelper` in the existing
+`scripts/install.ps1` (same `SHA256SUMS` the installer already fetches, `--version` compare, keep-or-
+repair, never fatal); the contract test's real-helper target is OS-aware (`probe.os === process.platform`,
+`grants` only on darwin); `changelog.d/desktop-control-d5.added.md`, one bullet from the plan's line.
+**None of those four ran for real here**: no cargo for the build script's executing branch, no
+Windows runner for the job, no PowerShell 5.1 on this Mac for the installer.
+
+**Gate status (this round):** `cargo build` + `cargo test` (17/17) on the PC; `bun test
+scripts/test/ci-workflow.test.ts` (22 pass), `bun test
+packages/cli/test/desktop-helper-contract.test.ts` (9 pass / 9 skip),
+`bun test scripts/test/install-ps1.test.ts` (9 pass); `bunx biome check` on the three TS files and
+`package.json`. Whole-repo `bun run check` is the orchestrator's.
+
+### Fix round 1
+
+*— claude (Claude Code harness, `AI_AGENT=claude-code_2-1-332_agent`; the harness exposes no exact model id), 2026-12-02*
+
+Round 2's two findings, one slice each. No design change, no wire change, no new file.
+
+**HIGH (hook procs block) — FIXED.** Root cause in one sentence: the LL hook procs called
+`state::stop_all`, which takes the latch mutex and then does a blocking `writeln`+`flush` on the
+stdout pipe, so the system's input path waited behind the writer and Windows would silently unhook
+us (pre-fix `controls.rs:136,149` → `state.rs:57` → `state.rs:31`).
+
+- `state.rs` — `any_armed()` is now an `AtomicBool` mirror, stored by `with_latch` (the only way into
+  the latch, so the one place that can keep it true). The hook path takes no lock at all.
+- `controls.rs` — a hook may now only `request_stop(code)`: one `AtomicU32` store plus a
+  `PostThreadMessageW(pump, WM_APP_STOP, …)` wakeup, no allocation, no write. `flush_stop()` runs the
+  actual `stop_all`+`stopped` events **on the pump thread**, at the top of every message-loop turn, so
+  a post lost in a race is still run by the next message (the tray's 1 s timer guarantees one).
+  `win_event` (focus-lost / window-closed) uses the same deferral; the hotkey path is unchanged (it
+  already ran on the pump thread). `PUMP_THREAD` is set before the hooks are installed and cleared at
+  exit, where `stop_all(controls-lost)` clears everything anyway.
+- `sys.rs` — two declarations the fix needs: `PostThreadMessageW` (user32), `GetCurrentThreadId`
+  (kernel32).
+- Round 3's table said "post-and-return, never blocks"; that was false then and is true now. Recorded
+  as a correction, not a drift.
+- Deliberately left: `win_event` still reads the latch (`armed_window`) — a bounded mutex, never the
+  writer, and out-of-context WinEvents are postal, so no hook timeout applies. And a stop posted
+  while the tray's menu is modal (`TrackPopupMenu`) is run when it closes — harmless, because the
+  click that opens the menu is itself posted first and flushed before the menu starts.
+
+**MEDIUM (lint red) — FIXED.** `bunx biome check --write` on the six files named (formatting only:
+20 insertions, 12 deletions; four long template literals and three `await …execute(…)` calls). The
+six files are clean now.
+
+**Tests (red → green, on the PC).** Six new unit tests in `controls.rs` (`#[cfg(test)] mod tests`,
+serialised by a `SERIAL` mutex — they share the process's real latch and writer). Red first, on the
+property's own assertion: with the fix's tests added but `stop_all` still inline in `keyboard_hook`,
+the run was `1 failed`:
+
+```
+test controls::tests::a_person_s_key_does_not_stop_the_lease_in_the_hook ... FAILED
+{"event":"stopped","reason":"user-input","token":"tok"}
+panicked at src\controls.rs:233:9: the hook proc must not drop the token itself
+test result: FAILED. 2 passed; 1 failed
+```
+
+The emitted `stopped` line is the bug itself: a pipe write inside the hook. Green after the fix:
+`controls::tests` 6/6, `tests/pure.rs` 17/17 — `cargo test` 23 passed, `cargo build --release` ok
+(the only warning is the pre-existing unused `serde` dependency).
+
+**Mutations** (each applied, run, reverted; `git status` shows only my three files):
+
+| mutation | red tests |
+| --- | --- |
+| M1 `keyboard_hook` stops inline again | `a_person_s_key_does_not_stop_the_lease_in_the_hook`, `…_leaves_the_reason_for_the_pump` |
+| M2 `mouse_hook` stops inline again (only) | `a_person_s_mouse_move_does_not_stop_the_lease_in_the_hook` |
+| M3 `with_latch` stops keeping the mirror | all six (an armed lease becomes invisible to the tap) |
+| M4 `request_stop` records nothing | `…_leaves_the_reason_…`, `…_mouse_move_…`, `the_pump_flush_runs_the_deferred_stop` |
+| M5 `flush_stop` returns early | `the_pump_flush_runs_the_deferred_stop` |
+
+**Not verified (one line each):** on the real desktop — that the deferral's latency is invisible in
+practice (the ops-as-the-person path): drive an armed lease on the PC, move the physical mouse, expect
+`stopped{user-input}` within one message turn; the harness cannot inject a *non*-injected event, so
+the unit test calls the procs directly.
+
+**Gate status (this round):** `cargo test` 23 pass / `cargo build --release` on the PC; `bun test` on
+the five desktop TS files 105 pass; `bunx biome check` clean on the six reformatted files. Whole-repo
+`bun run check` is the orchestrator's script.
+
+### Fix round 2
+
+*— claude-sonnet-5-5, 2026-12-01*
+
+**Status: PARTIAL — written, NOT COMPILED, NOT RUN.** The harness permission mode refused
+`sync.sh` / `cargo.sh` (the ssh path to the PC), and I did not try another route. I know of no Rust
+toolchain on the dev Mac. There is no red, no green and no mutation result for this round.
+
+**Review round 2, finding 2 (MEDIUM, the pump thread blocks in `emit`).** Cause: `emit` wrote and
+flushed on the caller's thread, so `flush_stop`, the hotkey, the tray menu and the exit path all
+waited for the pipe on the thread that delivers the LL hook calls.
+
+- `state.rs` — `emit` now only queues onto an unbounded channel; one `stdout-writer` thread is the
+  sole writer. This covers every pump-thread caller at once, so `controls.rs` and `tray.rs` logic is
+  unchanged. One FIFO queue keeps the old order (a `stopped` line before the failure reply of the
+  same op). New `drain(timeout)`.
+- `wire.rs` — the EOF path calls `drain` (what is left of the 2 s, at least 200 ms) in place of
+  `stdout().flush()`, which would also have waited without bound on a stalled pipe.
+- `controls.rs`, `main.rs` — comments; three tests: `the_pump_flush_does_not_wait_for_a_stalled_stdout`,
+  `a_stop_or_an_event_from_the_pump_does_not_wait_for_a_stalled_stdout` (both hold the stdout lock),
+  `drain_waits_for_the_queued_lines`.
+- Drift from Design: "one mutexed stdout writer" is now one writer thread fed by a queue.
+- Debt: a stalled pipe no longer blocks the workers, so queued lines are held in memory without bound
+  (before: one blocked thread per line).
+
+**To verify (on the PC, or CI's `windows-latest` `cargo test` / `cargo build --release`):**
+
+1. Green: `sync.sh`, then `cargo.sh test` and `cargo.sh "build --release"` (both scripts are in
+   `.tentacle/tmp/desktop-control-d5/`).
+2. Red: the new tests with the old `emit` body (mutex + `writeln` on the caller) — the two
+   `…stalled_stdout` tests must fail on their `in_time` assertion. `drain` must stay defined to
+   compile.
+3. Mutations, expected (predicted, not observed): inline write in `emit` → both `…stalled_stdout`
+   tests red; `drain` returns `true` at once → `drain_waits_for_the_queued_lines` red; no `drain` in
+   `serve` → a `probe` line piped into the built exe, then EOF, can lose its reply (a race, no unit
+   test).
+4. Round 2's own item 3 is still open: put `stop_all` back into `keyboard_hook` →
+   `a_person_s_key_does_not_stop_the_lease_in_the_hook` must fail.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-01* (fresh context; same model family as the planner, so we may share blind spots)
@@ -279,3 +535,110 @@ No drift from Implementation; the blocker is a precondition, not a plan error. N
 **Executor behaviour:** good. They checked the precondition first, did not write Rust they could not compile, and gave a clear decision with options a, b and c. Only the signature is wrong.
 
 **Decision for the owner (unchanged):** (a) install a Rust toolchain on the PC, (b) re-scope so the TS work (OD13) is done here and the native helper is built only in CI, or (c) park D5.
+
+> **Orchestrator note (01/12 09:20, owner decision):** option (a) — the toolchain is now installed on `giuli@192.168.1.2`: `rustup` 1.29.3 with default `stable-x86_64-pc-windows-msvc` (`rustc 1.100.1`, `cargo 1.100.1`, in `%USERPROFILE%\.cargo\bin`) and Visual Studio Build Tools 2022 17.14 with the VCTools workload; ~9 GB free on C:. The PC's ssh shell is PowerShell 5.1 (use PS syntax, not cmd `&`). P9 now holds: execute the approved Implementation as written, building and testing the native helper on the PC. No Rust on the dev Mac stays true: pure-module `cargo test` runs on the PC.
+
+## Review
+
+*— claude-opus-5-5, 2026-12-01* (round 2, fresh context; same model family as the planner, but a different family from the executor (deepseek))
+
+**Verdict: REQUEST-CHANGES**
+
+**Findings**
+
+1. **HIGH: the low-level hook procs block, which breaks OD7, and Execution claims the opposite** (`native/desktop-win/src/controls.rs:136,149`, `state.rs:30-38,55-60`).
+   - On each event, `keyboard_hook` and `mouse_hook` call `state::any_armed()`, which takes the latch mutex.
+   - On a person's event they also call `state::stop_all`, which calls `emit`: it takes the stdout writer mutex and then does a blocking `writeln` + `flush` to the pipe.
+   - OD7 says the proc only tests the injected flag and posts a message. Round 3's file table says "post-and-return, never blocks". Both are contradicted by this code.
+   - The hotkey handler and `win_event` run on the same pump thread, so they inherit the same problem.
+   - Failure scenario: a lease is live and a multi-MB `shot` reply holds the writer mutex while TS drains the pipe (or the daemon's event loop stalls). The person moves the mouse, and the hook waits behind the writer. That stalls every input event on the system. Once the wait passes `LowLevelHooksTimeout`, Windows silently unhooks. From then on `TAP_LIVE` stays true, the probe keeps offering acting tools, and the person's own input no longer stops a lease.
+   - Fix: the hook sets an atomic, or calls `PostThreadMessage` to the pump thread or a stopper thread, and returns. `stop_all` and `emit` then run off the hook path. `any_armed` should be an `AtomicBool` that the latch keeps in sync.
+2. **MEDIUM: the gate is red because lint fails.** `bun run lint` reports 6 Biome format errors, in `packages/cli/src/desktop-cmd.ts`, `packages/core/src/desktop-keys.ts`, `packages/tools/src/desktop.ts`, `packages/cli/test/desktop-cmd.test.ts`, `packages/cli/test/desktop-actions-e2e.test.ts` and `packages/tools/test/desktop-actions.test.ts`. The baseline is clean. Fix with `biome check --write` on those files.
+
+**Gate**
+- Touched tests: 10 files, 175 pass / 9 skip / 0 fail. The skips are the opt-in real-helper contract.
+- `bun run typecheck` is clean.
+- `bun run lint` FAILS (finding 2).
+- The full `bun run test` was not run.
+
+**Mutations** (each one reverted; `git status` was clean afterwards):
+- Adding `ctrl+v` to `WIN32_LEASE_COVERED_CTRL` turns 3 tests red.
+- Dropping `os` from `decideDesktopKeys(input.keys, os)` in `desktop.ts` turns 1 test red.
+- Making `desktopKeysOsOf` always return darwin turns `desktop-link.test.ts` red.
+
+**Premises**
+- TRUE: `desktop.ts` maps shot pixels to coordinates from bounds alone, and `offerVerdict` and `controlsReady` behave as cited.
+- `serve.ts` and `worker.ts` only gain `os`, so no pod gets the desktop group (P7 holds).
+- No `protocol.d/` note is needed: the RPC protocol is untouched and the desktop helper protocol stays 2.
+
+**Attacks tried**
+1. **win32 chord table.** `shift+delete` and `shift+insert` cannot slip through: there is no `insert` key, and ⇧ with a named key is hard. `ctrl+alt+delete` parses as backspace, which is a hard ask and not refused, but it is harmless.
+2. **A token armed with no window used on any window** (`latch.rs` `take`). This is the same as macOS (`main.swift:248`), so it is not a regression.
+3. **Elevated target.** It fails closed: an unreadable integrity level gives `no_permission`.
+4. **Lock in the middle of a lease.** `probe::guard` runs `stop_all` before the op.
+5. **Installer helper step.** It is wrapped in try/catch, so it is never fatal.
+6. **Hook path.** This is finding 1.
+
+**Executor behaviour:** the TS slice is tight and well tested. The native side matches the plan except for the hook discipline, and Execution reports that part as compliant. Stop events were never exercised on the PC (Execution's unverified item (b)), which is exactly where finding 1 lives.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-01* (fix commits `1a29147a` and `20154dc4`)
+
+**Verdict: REQUEST-CHANGES**
+
+1. **Finding 2 (lint) is fixed.** `bun run lint` is clean (3028 files) and `bun run typecheck` is clean. The 11 touched TS test files give 199 pass / 9 skip (the opt-in contract) / 0 fail. The `install.test.ts` change matches the new `release.needs` line.
+2. **Finding 1 is only half fixed (still MEDIUM)** (`native/desktop-win/src/controls.rs:127-136`). The hook procs no longer block: `ANY_ARMED` is an atomic kept in sync inside `with_latch`, and `request_stop` stores an atomic and posts a message. But the deferred `flush_stop()`, which calls `stop_all`, which calls the blocking `emit`, runs on the pump thread, and so does the hotkey's `stop_all`.
+   - The pump thread is the thread that installed `WH_*_LL`. Windows delivers each LL hook call through that thread's message loop, so while the pump is blocked in `emit` (waiting for a multi-MB `shot` line to drain), no hook call is serviced.
+   - The property finding 1 needed was that the hook thread never blocks. That property still does not hold. The failure is the same: input lags, then a silent unhook with `TAP_LIVE` still true.
+   - The window is narrower than before: the stop already cleared the latch before `emit`, so the exposure is to the NEXT lease.
+   - Fix: hand the `stopped` lines to a separate writer or stopper thread (a channel). The pump only clears the latch and never touches stdout.
+3. **Mutation: NOT RUN.** There is no cargo on the Mac, and the tests are in a `#[cfg(windows)]` module. From reading the code, putting `stop_all` back into `keyboard_hook` would fail `a_person_s_key_does_not_stop_the_lease_in_the_hook`, so the new tests are non-vacuous on paper. Unverified: run `cargo test` on the PC or in CI with that mutation.
+
+**Regressions checked on the diff:**
+- `ANY_ARMED` has no writer outside `with_latch` (`latches()` is private).
+- A lost post is flushed on the next message (the tray timer).
+- Two pending reasons overwrite each other, which is harmless because both stop everything.
+- The TS formatting changes are behaviour-neutral (the tests are green).
+
+> **Orchestrator run on the PC (01/12 10:40, Fix round 2 step 1 — GREEN observed):** `sync.sh`, then `cargo.sh test` → controls 9/9 pass, protocol/state 17/17 pass (26 total, 0 fail; one warning: unused dependency `serde`); `cargo.sh build --release` → Finished `release` in 11.28 s. Steps 2–4 (red with the old `emit`, the three mutations, `stop_all` back in `keyboard_hook`) are NOT run yet: the next reviewer may run them itself — `sh /Users/gmeghnag/tentacle/.tentacle/tmp/desktop-control-d5/sync.sh` and `sh /Users/gmeghnag/tentacle/.tentacle/tmp/desktop-control-d5/cargo.sh test` are allowed for this chain (edit the Rust in this worktree, sync, test, revert, sync again).
+
+## Review
+
+### Round 3
+
+*— claude-opus-5-5, 2026-12-01* (fix commit `a2524867`; fresh context, same model family as rounds 1–2)
+
+**Verdict: APPROVE**
+
+1. **Round 2's finding 2 (the pump blocks in `emit`) is fixed by construction.** `state::emit` (`native/desktop-win/src/state.rs:69-71`) now only sends to an unbounded channel. One `stdout-writer` thread (`:40-66`) is the only writer. Every pump-thread caller is now non-blocking:
+   - `flush_stop`;
+   - the hotkey's `stop_all` (`controls.rs:135-138`);
+   - the tray's Stop and +10 (`tray.rs:158,162,198`);
+   - the `controls-lost` exit.
+
+   `with_latch` is the only lock left on that path, and every closure inside it is a short in-memory latch op (`state.rs:105-190`, `wire.rs:246,345`). No worker holds it across I/O.
+2. **Ordering holds.** All replies and events go through the same FIFO queue (`wire.rs:46,55,154-155`), so `stopped` is still written before the failure reply of the same op. Nothing else writes to stdout: `println!` is used only on the `--version` path, which runs before the loop.
+3. **EOF exit.** It waits for in-flight ops (2 s at most), then runs `drain` (200 ms at least) before `exit(0)`. This is bounded, and a stalled pipe can no longer hang the exit.
+4. **Gate (Mac).**
+   - The 10 touched TS test files: 190 pass, 9 skip (the opt-in real-helper contract), 0 fail.
+   - `bun run lint`: clean, 3028 files.
+   - `bun run typecheck`: clean.
+   - Rust: the orchestrator's PC run showed green (26/26).
+5. **Mutations: NOT RUN.** `sync.sh` and `cargo.sh` were refused by this session's permission mode. From reading the code:
+   - Old `emit` (writing to stdout on the caller's thread): `the_pump_flush_does_not_wait_for_a_stalled_stdout` and `a_stop_or_an_event_from_the_pump_does_not_wait_for_a_stalled_stdout` would fail. The test thread holds the global stdout lock and the work runs on another thread, so `writeln` blocks and the 5 s `in_time` check fails. The helper releases the lock before `join`, so there is no hang.
+   - `drain` returning `true` at once: `drain_waits_for_the_queued_lines` fails on `early`.
+
+   To verify: `cargo.sh test` on the PC with each mutation, then revert.
+
+**Attacks tried (none found a HIGH/MEDIUM):**
+- Another blocking call on the pump thread. Only latch-mutex ops and non-blocking `emit` remain.
+- A worker holding the latch across I/O, which would stall `flush_stop`. None found.
+- Reply/event reordering across the new queue. FIFO is kept.
+- The exit path cutting off the queue. `drain` is called before `exit`.
+
+**LOW (not blocking):**
+- The queue is unbounded on a stalled pipe. This is stated as debt, and it is bounded in practice because every large line (a shot) answers a request from the link.
+- The unused `serde` dependency warning.
+
+**Executor:** honest PARTIAL report (not compiled, mutations predicted rather than observed), and a minimal fix in the right place.
