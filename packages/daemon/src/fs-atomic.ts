@@ -17,12 +17,36 @@
 import { rename as fsRename } from "node:fs/promises";
 import { RENAME_RETRY_BUDGET_MS, renameBackoffMs, renameRetryable } from "@tentacle/core";
 
+/**
+ * The one retry budget a LOCK HOLD's renames share (docs/feat/windows-persistence-fs.md
+ * F8): one hold can replace several files (a fork's log and its sidecar, an aside
+ * and the rewrite it precedes, a log and the sidecar that names it), so a held
+ * target must cost the budget in TOTAL — otherwise a hold of N renames stalls a
+ * second writer of the same uid for N × budget, past its `lockWaitMs` (2 s).
+ * Take one with `renameHold()` when the lock is taken, pass it to every
+ * `renameReplacing` the hold makes.
+ */
+export interface RenameHold {
+  /** The `now()` value past which no further attempt is started. */
+  readonly deadline: number;
+}
+
+/** Start a hold's shared budget (default: the real clock, `RENAME_RETRY_BUDGET_MS`). */
+export function renameHold(
+  now: () => number = Date.now,
+  budgetMs: number = RENAME_RETRY_BUDGET_MS,
+): RenameHold {
+  return { deadline: now() + budgetMs };
+}
+
 /** The seams: defaults are the real platform, `fs.rename`, a timer and the clock. */
 export interface RenameDeps {
   readonly platform: string;
   readonly rename: (from: string, to: string) => Promise<void>;
   readonly sleep: (ms: number) => Promise<void>;
   readonly now: () => number;
+  /** The lock hold's shared budget; absent = this one rename gets its own. */
+  readonly hold?: RenameHold;
 }
 
 const DEFAULTS: RenameDeps = {
@@ -47,7 +71,8 @@ export async function renameReplacing(
   const rename = deps.rename ?? DEFAULTS.rename;
   const sleep = deps.sleep ?? DEFAULTS.sleep;
   const now = deps.now ?? DEFAULTS.now;
-  const start = now();
+  // One hold = one budget: its later renames inherit an earlier one's spending.
+  const stop = deps.hold?.deadline ?? now() + RENAME_RETRY_BUDGET_MS;
   for (let attempt = 1; ; attempt++) {
     try {
       await rename(from, to);
@@ -60,7 +85,7 @@ export async function renameReplacing(
       const delay = renameBackoffMs(attempt);
       // No sleep past the budget: a held target costs at most the budget, then
       // the same loud error (the caller keeps the old file and retries later).
-      if (now() - start + delay > RENAME_RETRY_BUDGET_MS) {
+      if (now() + delay > stop) {
         throw error;
       }
       await sleep(delay);

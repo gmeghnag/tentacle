@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RENAME_RETRY_BUDGET_MS } from "@tentacle/core";
-import { type RenameDeps, renameReplacing } from "../src/fs-atomic.ts";
+import { type RenameDeps, renameHold, renameReplacing } from "../src/fs-atomic.ts";
 
 // docs/feat/windows-persistence-fs.md: the effect half of the atomic replace.
 // A fake `rename` and a fake clock, so every row is deterministic on any host.
@@ -114,6 +114,64 @@ describe("renameReplacing: retries a win32 sharing violation only", () => {
     } finally {
       rmSync(dir, { force: true, recursive: true });
     }
+  });
+});
+
+/**
+ * A clock and a fake `rename` that survive across calls, so two renames of ONE
+ * lock hold can be driven (docs/feat/windows-persistence-fs.md F8).
+ */
+function shared(platform: string, codes: readonly (string | null)[]) {
+  const clock = { elapsed: 0 };
+  const calls: string[] = [];
+  const sleeps: number[] = [];
+  const deps: Partial<RenameDeps> = {
+    platform,
+    now: () => clock.elapsed,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      clock.elapsed += ms;
+    },
+    rename: async (from, to) => {
+      calls.push(`${from}->${to}`);
+      const code = codes[calls.length - 1] ?? null;
+      if (code !== null) throw errno(code);
+    },
+  };
+  return { clock, calls, sleeps, deps };
+}
+
+describe("one lock hold's renames share ONE budget (F8)", () => {
+  const forever = (n: number): string[] => Array.from({ length: n }, () => "EBUSY");
+
+  test("two replaces in one hold cost the budget in TOTAL, not twice it", async () => {
+    // One lock hold replaces several files (a fork's log and its sidecar, an
+    // aside and the rewrite it precedes). Each rename having its own budget
+    // stalls the next writer of the same uid for N × budget, past lockWaitMs.
+    const run = shared("win32", forever(400));
+    const hold = renameHold(() => run.clock.elapsed);
+    await expect(renameReplacing("t1", "f1", { ...run.deps, hold })).rejects.toMatchObject({
+      code: "EBUSY",
+    });
+    const afterFirst = run.clock.elapsed;
+    await expect(renameReplacing("t2", "f2", { ...run.deps, hold })).rejects.toMatchObject({
+      code: "EBUSY",
+    });
+    expect(afterFirst).toBeGreaterThan(RENAME_RETRY_BUDGET_MS / 2); // it did spend the budget
+    expect(run.clock.elapsed).toBeLessThanOrEqual(RENAME_RETRY_BUDGET_MS); // both together, once
+  });
+
+  test("a hold whose budget is spent: one attempt, no sleep, the same error", async () => {
+    const run = shared("win32", ["EPERM", null]);
+    let error: unknown = null;
+    try {
+      await renameReplacing("t", "f", { ...run.deps, hold: { deadline: 0 } });
+    } catch (caught) {
+      error = caught;
+    }
+    expect((error as NodeJS.ErrnoException).code).toBe("EPERM");
+    expect(run.calls).toHaveLength(1);
+    expect(run.sleeps).toEqual([]);
   });
 });
 

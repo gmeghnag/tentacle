@@ -201,7 +201,7 @@ rewrite AND the state sidecar, via `writeStateLocked` `:852-861`), `:1168`
 | F5 | A process is killed mid-retry | A temp is left with its pid in the name, and `sweep` removes it (`processAlive` → `ESRCH`, `:1262-1266`) |
 | F6 | A read error other than `ENOENT` before a rewrite (`:1002`) | **Fixed:** rethrown, save fails loudly, nothing dropped |
 | F7 | A reader's own `readFile` fails during a rename (win32) | Loud (`load` → error/unreadable), never treated as absent: only `ENOENT` is absent (`:1296`, `:1361`, `:1381`, `:1399`, `:1591`). The executor counts read fails in the native storm test and records the number. A non-zero count goes to Review as debt (a read retry), not into this slice |
-| F8 | Retry while holding the session lock | ≤ 1 s < `lockWaitMs` 2 s: a waiting writer is not timed out by it |
+| F8 | Retry while holding the session lock | ≤ 1 s < `lockWaitMs` 2 s: a waiting writer is not timed out by it. One hold replaces several files (aside, rewrite, sidecar; a fork's log and sidecar), so the budget is **per hold**, not per rename (`RenameHold`, one `renameHold()` after each `lock(id)`) — otherwise N renames cost N × 1 s |
 | F9 | A pid reused by an unrelated live process (win32 reuses pids sooner) | Same as POSIX: the session lock converges after the 30 s stamp (`:1232`). The store lock names the file to remove (`session-persister.ts:814-820`, documented limit). Recorded as debt |
 | F10 | Not NTFS (FAT or network share, no POSIX delete): `rm` of a held lock gives "delete pending", and `wx` then answers `EPERM` | `lock` throws (`:1215`), so the save fails loudly. Out of scope: the config dir is under the user profile, which is NTFS |
 | F11 | POSIX | One `rename`, no sleep: unchanged, pinned by test |
@@ -354,6 +354,72 @@ orchestrator's (not run here, per the executor budget).
 branch, and the native recount — all need the Windows PC. Verify with
 `bun test packages/daemon/test/session-log-store-held.test.ts packages/daemon/test/process-alive.test.ts`
 + `bun scripts/windows-probe.ts` there.
+
+### Fix round 1
+
+*— claude-code 2.1.332 (the harness exposes no model id: `AI_AGENT=claude-code_2-1-332_agent`), 2026-12-01*
+
+**Review #1 — MEDIUM: the held test could not reliably go red natively → FIXED.**
+The stager and the renamer are two calls: `writeDurable` opens/writes/fsyncs the temp
+(`session-log-store.ts:1222`), and only then does the replace run. Releasing the holder
+on "the temp exists" therefore closes it BEFORE the first attempt, so on win32 attempt 1
+lands and (a)/(b) pass with the retry unwired. Demonstrated
+(`.tentacle/tmp/windows-persistence-fs/held-race.ts`, a win32-attempt model, staged temp
+at t=0, 50 ms of fsync, both release rules × retry wired/unwired):
+```
+staged          retries=false -> LANDED (test green) failedAttempts=0 52ms
+failed-attempt  retries=false -> FAILED EPERM: rename (test RED) failedAttempts=1 50ms
+staged          retries=true  -> LANDED (test green) failedAttempts=0 50ms
+failed-attempt  retries=true  -> LANDED (test green) failedAttempts=1 56ms
+```
+So the staged rule was VACUOUS and the failed-attempt rule is not.
+Fix: `LogStoreIo` gained the rename seam the Review asked for —
+`rename?(from, to, hold?)` (`:169`), used by every replace through
+`replaceFile` (`:1203`) — and the held test now injects an io whose attempt function is
+counted (`session-log-store-held.test.ts:60`), releasing the holder only once a rename
+attempt has actually FAILED (`writeWhileHeld`, `:88`). The retry policy stays production
+code (`renameReplacing`), only the attempt is wrapped. (a)/(b) now also assert the
+outcome (`expect(outcome).toBeNull()`), so the red on unwired win32 is an assertion, not
+a thrown EPERM.
+Consequence of the seam: `append`/`writeDurable` became optional on `LogStoreIo`
+(default = the real file, `defaultIo` now `satisfies LogStoreIo`, `:191`), so a test may
+inject ONE seam instead of a whole io. The `??` call pattern keeps `this` on an
+injected class instance's method (a plain `(a ?? b)(...)` broke `serve-log-store`'s
+`CrashIo`: `this.calls` undefined — caught by S1 and fixed).
+
+**Review #1 — MEDIUM: F8's premise was false per lock hold → FIXED (shared deadline).**
+One `lock(id)` hold can replace several files: the aside, the rewrite and the sidecar
+(`:720`), a fork's log and its sidecar (`:811`). Each got its own 1 s budget, so a hold
+could stall a second writer of the same uid for ~3 s, past `lockWaitMs` 2 s (`:364`).
+Fix, the Review's first option: `RenameHold` + `renameHold()` (`fs-atomic.ts:29,35`) —
+one deadline per hold, and `renameReplacing` honours it instead of starting its own
+(`:75,88`). The store takes one hold right after each lock (`:720`, `:811`) and threads
+it through every write of that hold (`writeLocked`, `writeStateLocked`, `asideLocked`,
+`replace`, `settleLast`, `asideRaw`, `writeAside`, `writeWhole`, `handOverLocked`,
+`takeBackLocked`, `claimLocked`). A hold's replaces now cost ≤ 1 s in total < 2 s, so the
+"≤ 1 s < 2 s" claim in F8 holds again. `saveAside` (no lock) keeps a per-call budget.
+
+**Red → green, mutations (pasted, restored after each).**
+- fs-atomic unit tests (`test/fs-atomic.test.ts:144`): with `deps.hold` ignored
+  (`stop = now() + budget`) → `2 fail` ("two replaces in one hold cost the budget in
+  TOTAL", "a hold whose budget is spent: one attempt, no sleep"); restored → `12 pass`.
+- Store pin (`session-log-store-held.test.ts:186`, a compaction's rewrite + its sidecar
+  in one hold must receive the SAME hold): with `writeStateLocked` not passing the hold →
+  `1 fail` (`Expected: {deadline: …} Received: undefined`); restored → `4 pass`.
+- The held file's (a)/(b)/(c)/(d) and the new fs-atomic rows are green here; the native
+  win32 row of (a)/(b) is still the owner's (Review #1 finding 3, unchanged).
+
+**Narrow files run here (all green):** `packages/daemon/test/{session-log-store,
+session-log-store-held,fs-atomic,clear-fork,session-owner,serve-log-store,device-store,
+session-blobs,adopt-store,clear-reload,attachments-store}.test.ts` — 218 pass / 0 fail.
+`bunx biome check` clean on the four touched files; a targeted `tsc --noEmit` over them
+(a temp project extending the root tsconfig) is clean. `bun run check` is the
+orchestrator's.
+
+**Unverified here (one line).** Nothing native: the win32 landing under a real held
+handle, the exhausted-budget row (c) and the probe's win32 branch still need the Windows
+PC (`bun test packages/daemon/test/session-log-store-held.test.ts
+packages/daemon/test/process-alive.test.ts` + `bun scripts/windows-probe.ts`).
 
 ## Review
 
