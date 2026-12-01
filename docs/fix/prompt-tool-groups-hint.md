@@ -161,3 +161,15 @@ Biome clean on the touched files. Full gate left to the script.
 ## Review
 
 *— (empty until reviewed)*
+
+### Review round 1
+
+**Verdict: APPROVE.** No HIGH/MEDIUM findings.
+
+Gate: touched files + core: 1548 pass / 0 fail; lint clean; typecheck clean. (Full `bun run check` not re-run.)
+Mutation: renderer returns `""` → tests 1, 2, 3, 5b fail; reverted, tree clean.
+Premises: `projectedHistory` rebuilds the head per request from caps; registry `get` + `isToolDisabled` give registered/on; `withEnvironment` is byte-identical for an empty block — TRUE.
+Attacks: (1) `environment` undefined → no hint, stored head untouched (test 5) — holds. (2) Toggle off/on → bytes return to the original (test 3) — holds. (3) Spawn-disabled `localEnvironmentBlock` + hint join — holds. (4) Injection: names come only from the static table — holds.
+Nit (low): test 4 pins the browser names only; desktop names are not compared with `DESKTOP_TOOL_NAMES`.
+
+*— claude-opus-5-5, 2026-12-02*
