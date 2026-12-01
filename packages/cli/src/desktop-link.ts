@@ -542,12 +542,6 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
         rejectCall(new Error(DESKTOP_ABORTED_MESSAGE));
         return;
       }
-      if (child === undefined) {
-        // The child was reaped before this write: `send` would drop it and
-        // nothing would ever answer. Fail now, like any other death.
-        rejectCall(new Error(STOPPED));
-        return;
-      }
       signal?.addEventListener("abort", onAbort, { once: true });
       const timer = setTimeout(() => {
         if (!pending.delete(id)) return;

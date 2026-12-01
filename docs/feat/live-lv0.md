@@ -112,6 +112,12 @@ Docs only (plan fixes for Review round 1; no code, so no red/green or mutation a
 1. Design 1, scenario 6: `CGSession` verified absent (Glob under `/System/Library/CoreServices`: no match). The lock is now done by the owner with ctrl-cmd-Q; no scripted path assumed.
 2. Owner addendum folded in as Design 10 (arm (c) with its hardware/signing prerequisites and `not run` fallback, a separate decision line for (c), encoder levers, NAT section), plus Files, Failure modes and Tests rows.
 
+### Fix round 2
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+Review round 2 NEW MEDIUM (`desktop-link.ts:545-550`, product code in a docs-only task): FIXED by dropping it. The guard hunk from 818f00a0 was removed by hand-edit, so this branch is docs only again, as the Preconditions say. The race it covered (helper reaped between `ensureChild` and `once`'s write) cannot be pinned deterministically (process timing), so it is not kept without a red test. If the script gate trips on it again, it is a separate `fix/` task (desktop-link `once` after-reap guard) with its own regression test. No mutation: no code remains.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-02* (fresh context; different family from the plan's author)
