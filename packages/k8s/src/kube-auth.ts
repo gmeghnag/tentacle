@@ -63,12 +63,9 @@ export function runExecPlugin(
   // The plugin's own `env` entries are overrides on BOTH worlds: the process it
   // gets (as today) and the env its command is resolved in (so a kubeconfig that
   // puts a tool's directory on `PATH` is honoured).
-  const overrides: Record<string, string> = {};
-  for (const entry of exec.env ?? []) {
-    overrides[entry.name] = entry.value;
-  }
-  const env = { ...process.env, ...overrides } as Record<string, string>;
-  const spawn = execPluginSpawn(exec, { ...host, env: { ...host.env, ...overrides } });
+  const overrides = execOverrides(exec);
+  const env = execPluginEnv(process.env, overrides, host.platform);
+  const spawn = execPluginSpawn(exec, host);
   const proc = Bun.spawnSync([...spawn.argv], {
     env,
     stdout: "pipe",
@@ -81,6 +78,30 @@ export function runExecPlugin(
   }
   const parsed = JSON.parse(proc.stdout.toString("utf8")) as { status?: ExecCredentialStatus };
   return parsed.status ?? {};
+}
+
+/**
+ * Apply a plugin's `env` overrides to a base env. On win32 env keys are NOT
+ * case-sensitive: Windows spells the variable `Path` while a kubeconfig writes
+ * `PATH`, so a plain spread keeps BOTH and `envValue`'s first match (the
+ * inherited `Path`) silently wins — the override is ignored. Any base key equal
+ * to an override ignoring case is therefore dropped on win32, leaving one
+ * spelling. POSIX keys are case-sensitive and kept as they are.
+ */
+export function execPluginEnv(
+  base: Readonly<Record<string, string | undefined>>,
+  overrides: Readonly<Record<string, string>>,
+  platform: string,
+): Record<string, string> {
+  const replaced = new Set(Object.keys(overrides).map((name) => name.toUpperCase()));
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(base)) {
+    if (value === undefined || (platform === "win32" && replaced.has(key.toUpperCase()))) {
+      continue;
+    }
+    env[key] = value;
+  }
+  return { ...env, ...overrides };
 }
 
 /**
@@ -199,6 +220,15 @@ function resolvePlugin(command: string, exts: readonly string[], host: ExecPlugi
   );
 }
 
+/** A plugin's `env` entries as an override map (later entries win, as kubectl's do). */
+function execOverrides(exec: KubeExecConfig): Record<string, string> {
+  const overrides: Record<string, string> = {};
+  for (const entry of exec.env ?? []) {
+    overrides[entry.name] = entry.value;
+  }
+  return overrides;
+}
+
 /**
  * The argv to spawn for an exec credential plugin (docs/feat/windows-k8s D2).
  * POSIX is byte-identical to today. On win32 the command is resolved here, and a
@@ -211,7 +241,10 @@ export function execPluginSpawn(exec: KubeExecConfig, host: ExecPluginHost): Exe
   if (host.platform !== "win32") {
     return { argv: [exec.command, ...args] };
   }
-  const resolved = resolvePlugin(exec.command, pluginExtensions(host.env), host);
+  // The plugin's own `env` is part of every lookup: a kubeconfig may put its
+  // tool's directory on `PATH`, or move `PATHEXT` / `SystemRoot`.
+  const env = execPluginEnv(host.env, execOverrides(exec), host.platform);
+  const resolved = resolvePlugin(exec.command, pluginExtensions(env), { ...host, env });
   if (!/\.(cmd|bat)$/i.test(resolved)) {
     return { argv: [resolved, ...args] };
   }
@@ -230,7 +263,7 @@ export function execPluginSpawn(exec: KubeExecConfig, host: ExecPluginHost): Exe
       }
     }
   }
-  const systemRoot = envValue(host.env, "SYSTEMROOT") ?? "C:\\Windows";
+  const systemRoot = envValue(env, "SYSTEMROOT") ?? "C:\\Windows";
   const line = tokens.map((token) => `"${token}"`).join(" ");
   return {
     argv: [win32.join(systemRoot, "System32", "cmd.exe"), "/d", "/s", "/c", `"${line}"`],

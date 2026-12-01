@@ -2,7 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ExecPluginHost, execPluginSpawn, runExecPlugin } from "../src/kube-auth.ts";
+import {
+  type ExecPluginHost,
+  execPluginEnv,
+  execPluginSpawn,
+  runExecPlugin,
+} from "../src/kube-auth.ts";
 
 const IS_WIN = process.platform === "win32";
 
@@ -35,6 +40,20 @@ describe("execPluginSpawn resolution", () => {
   test("`PATH` spells the same variable as `Path`", () => {
     const { host } = winHost({ PATH: "C:\\b", PATHEXT: ".exe" }, ["C:\\b\\plug.exe"]);
     expect(execPluginSpawn({ command: "plug" }, host).argv).toEqual(["C:\\b\\plug.exe"]);
+  });
+
+  // Review round 1, finding 1: Windows' real key is `Path`, a kubeconfig writes
+  // `PATH`; a plain spread keeps both and the inherited one wins the lookup.
+  test("a plugin `PATH` override beats the host's `Path` (win32 keys ignore case)", () => {
+    const { host } = winHost({ Path: "C:\\Windows\\System32", PATHEXT: ".EXE" }, [
+      "C:\\tools\\kubelogin.EXE",
+      "C:\\Windows\\System32\\kubelogin.EXE",
+    ]);
+    const spawn = execPluginSpawn(
+      { command: "kubelogin", env: [{ name: "PATH", value: "C:\\tools" }] },
+      host,
+    );
+    expect(spawn.argv).toEqual(["C:\\tools\\kubelogin.EXE"]);
   });
 
   test("PATHEXT unset ⇒ `.COM;.EXE;.BAT;.CMD`, in that order; set ⇒ its own order", () => {
@@ -76,6 +95,34 @@ describe("execPluginSpawn resolution", () => {
     expect(() => execPluginSpawn({ command: "nope" }, host)).toThrow(
       /exec credential plugin "nope" not found \(searched PATH with \.EXE\)/,
     );
+  });
+});
+
+// The plugin's `env` entries are overrides on BOTH envs: the one it RUNS in (the
+// process env) and the one its command is resolved in (the host's). On win32 a
+// key is not case-sensitive, so the base's spelling must be dropped, not kept
+// alongside the override where the first match would win.
+describe("execPluginEnv", () => {
+  test("win32: an override replaces the base key whatever its case", () => {
+    const env = execPluginEnv(
+      { Path: "C:\\Windows\\System32", HOME: "C:\\Users\\u" },
+      { PATH: "C:\\tools" },
+      "win32",
+    );
+    expect(env).toEqual({ HOME: "C:\\Users\\u", PATH: "C:\\tools" });
+  });
+
+  test("POSIX: keys are case-sensitive, so both spellings stay", () => {
+    expect(execPluginEnv({ path: "/a" }, { PATH: "/b" }, "linux")).toEqual({
+      path: "/a",
+      PATH: "/b",
+    });
+  });
+
+  test("the override wins over an identically-spelled base key too", () => {
+    expect(execPluginEnv({ PATH: "C:\\a" }, { PATH: "C:\\b" }, "win32")).toEqual({
+      PATH: "C:\\b",
+    });
   });
 });
 

@@ -381,6 +381,56 @@ here.
 DONE · D3 DONE (no change needed, re-confirmed natively) · changelog DONE ·
 Review PARTIAL (left to the reviewer).
 
+### Fix round 1
+
+*— claude-opus-5-5 (executor), 2026-12-01*
+
+**Finding 1 (MEDIUM, win32 `env: PATH` override ignored) — FIXED.** Root cause: the
+process env (and the resolver env) was a plain `{ ...base, ...overrides }`, so on
+win32 `Path` (Windows' own spelling) and `PATH` (the kubeconfig's) both survived
+and `envValue`'s first case-insensitive match — the inherited `Path` — won.
+
+New pure helper `execPluginEnv(base, overrides, platform)`
+(`packages/k8s/src/kube-auth.ts:94`): on win32 any base key equal to an override
+ignoring case is **dropped**, so one spelling remains; POSIX keys are
+case-sensitive and untouched. Used at both sites the finding names: the plugin's
+own env (`runExecPlugin`, `:70`) and the resolution env — `execPluginSpawn` now
+merges `host.env` with the plugin's `env` before `pluginExtensions` /
+`resolvePlugin` / the `SystemRoot` lookup (`:249-269`), so a T3 resolution case
+sees the override too. `execOverrides` (`:227`) is the 4-line loop lifted out of
+`runExecPlugin` (no behaviour change).
+
+**Red before green** (stub = today's plain spread, as the executor's own stub
+phase): `execPluginSpawn > a plugin \`PATH\` override beats the host's \`Path\`` →
+received `"C:\Windows\System32\kubelogin.EXE"` (wanted `C:\tools\kubelogin.EXE`);
+`execPluginEnv > win32: an override replaces the base key whatever its case` →
+`+ "Path": "C:\Windows\System32"` alongside `"PATH"` — **15 pass, 2 fail**. After
+the fix: **16 pass, 0 fail**.
+
+**Mutation checks (paste; each reverted, tree back to the two intended files).**
+
+- *Restore the plain spread* (= the stub above): those 2 tests fail again.
+- *Drop the platform gate* (`platform === "win32"` → always) ⇒
+  `(fail) execPluginEnv > POSIX: keys are case-sensitive, so both spellings stay`
+  — 15 pass, 1 fail.
+- *Resolver uses the un-merged env* (`resolvePlugin(…, host)` instead of
+  `{ ...host, env }`) ⇒ `(fail) execPluginSpawn resolution > a plugin \`PATH\`
+  override beats the host's \`Path\`` — 15 pass, 1 fail, i.e. the wiring itself is
+  pinned, not just the helper.
+
+**Drift from the Implementation:** none of substance. Finding 1's note is now
+true of the resolver env as well (Execution drift 1's claim), and the spawn env
+keeps today's base (`process.env`), only with win32 duplicate keys dropped. Files
+touched: `packages/k8s/src/kube-auth.ts`, `packages/k8s/test/exec-plugin.test.ts`
+(+3 tests). The spawn-env half is pinned by the pure helper (both call sites);
+its real child env is only observable in a native win32 spawn (T4 on the PC), not
+re-run in this round.
+
+**Narrow gate here:** `exec-plugin.test.ts` 16/16, `kubeconfig.test.ts` 7/7,
+`cli/test/engine-select.test.ts` 19/19 · `bunx tsc -p packages/k8s` clean ·
+`bunx biome check` clean on both files. Full `bun run check` is the
+orchestrator's.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-01* (fresh context; same model as the planner, different family from the DeepSeek executor)
