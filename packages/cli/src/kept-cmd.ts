@@ -11,6 +11,7 @@
  */
 import { rmSync } from "node:fs";
 import { type Kubeconfig, readKubeconfig } from "@tentacle/k8s";
+import { stopDetachedRun } from "./control-socket.ts";
 import type { EngineHost, EngineKind } from "./engine-host.ts";
 import { type KeptFile, forgetKept, readKept } from "./kept-index.ts";
 import {
@@ -34,7 +35,7 @@ import {
   unreachableNote,
   whereOf,
 } from "./kept.ts";
-import { type ProcOf, lockHolder, residentStop } from "./pod-resident.ts";
+import { type ProcOf, lockHolder } from "./pod-resident.ts";
 import {
   attachers,
   laptopProc,
@@ -75,7 +76,7 @@ export interface KeptDeps {
   readonly timeoutMs?: number;
   /** Default `laptopProc`. */
   readonly procOf?: ProcOf;
-  /** Stop the relay holding a run dir; default `residentStop`. */
+  /** Stop the relay holding a run dir; default `stopDetachedRun` (win32: the graceful control `stop`). */
   readonly stopRelay?: (runDir: string) => Promise<unknown>;
 }
 
@@ -424,12 +425,14 @@ async function rmOne(
       return 1;
     }
   }
-  // After the answer: a "no" must cost the run nothing. SIGTERM: the relay
-  // cancels the turn, saves and leaves, removing the workload itself on an `--rm` run.
+  // After the answer: a "no" must cost the run nothing. A stop: the relay
+  // cancels the turn, saves and leaves, removing the workload itself on an `--rm`
+  // run. On win32 SIGTERM is TerminateProcess, so it is asked over its
+  // authenticated control pipe first (docs/feat/windows-local-ipc.md D4).
   if (holder) {
     deps.err(`stopping the detached run (pid ${holder.pid})…\n`);
     try {
-      await (deps.stopRelay ?? ((dir) => residentStop(dir, RM_STOP_GRACE_MS, procOf)))(runDir);
+      await (deps.stopRelay ?? ((dir) => stopDetachedRun(dir, RM_STOP_GRACE_MS, procOf)))(runDir);
     } catch (error) {
       deps.err(
         `[error] could not stop the detached run (pid ${holder.pid}): ${message(error)} — nothing removed\n`,

@@ -11,20 +11,35 @@
  * The connection is the lease: closed before `commit`, the hand-over aborts
  * (a SIGKILLed peer closes it within milliseconds). Frames are newline JSON,
  * capped at 4 KiB, versioned and strictly parsed; the IO is thin `node:net`.
+ *
+ * win32 (docs/feat/windows-local-ipc.md): there is no 0600 on a named pipe, so
+ * the socket is a random pipe name (`pipeName`) and every peer must first prove
+ * it holds the token in `<runDir>/control.token` (`local-auth.ts`). POSIX keeps
+ * the file mode and the wire byte-for-byte. A third op, `stop`, asks a relay to
+ * take its own stop path (on win32 SIGTERM is TerminateProcess: no save, no
+ * exit net).
  */
-import { chmodSync, lstatSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { type Server, type Socket, createConnection, createServer } from "node:net";
 import { join } from "node:path";
+import { endpointAuth, isPipePath, pipeName } from "@tentacle/core";
+import { acceptAuth, requestAuth } from "./local-auth.ts";
+import { type ProcOf, procStat, residentStop } from "./pod-resident.ts";
+import { readOwner } from "./run-state.ts";
 
 export const CONTROL_SCHEMA_VERSION = 1;
 /** A frame is never longer: a peer that sends more is cut off. */
 export const CONTROL_MAX_BYTES = 4096;
 /** macOS `sun_path` is 104 bytes, the terminating NUL included. */
 const SUN_PATH_MAX = 103;
+/** The frame separator, as a byte: the reader works on bytes (a pipe frame is UTF-8). */
+const NEWLINE = 0x0a;
 
 export type ControlRequest =
   | { readonly op: "prepare"; readonly sessionId: string }
-  | { readonly op: "commit" };
+  | { readonly op: "commit" }
+  /** Take the relay's own stop path (cancel the turn, save, the exit net's rules). */
+  | { readonly op: "stop" };
 
 export type ControlRefusal =
   /** The relay's exit plan is final. */
@@ -95,6 +110,9 @@ export function parseControl(line: string): ControlParse {
   if (r.op === "commit") {
     return { ok: true, request: { op: "commit" } };
   }
+  if (r.op === "stop") {
+    return { ok: true, request: { op: "stop" } };
+  }
   return { ok: false, reason: "invalid" };
 }
 
@@ -132,8 +150,15 @@ const frame = (value: object): string =>
 export function controlSocketPath(
   runDir: string,
   stem: string,
-  env: { readonly tmp: string; readonly uid: number },
+  env: { readonly tmp: string; readonly uid: number; readonly platform?: string },
 ): string | null {
+  // win32: no `sun_path` to fit, and no file mode to guard it — a random pipe
+  // name, recorded in `owner.json` for the attacher (a name derived from the
+  // run dir could be created first by another user: a squat, and our listen
+  // then fails).
+  if (endpointAuth(env.platform ?? process.platform) === "token") {
+    return pipeName("control");
+  }
   const inRun = join(runDir, "control.sock");
   if (Buffer.byteLength(inRun) <= SUN_PATH_MAX) {
     return inRun;
@@ -158,21 +183,48 @@ export function controlSocketPath(
   }
 }
 
-/** Read newline frames off `socket`; a frame over the cap closes it. */
-function lines(socket: Socket, onLine: (line: string) => void): void {
-  let buffer = "";
-  socket.setEncoding("utf8");
-  socket.on("data", (chunk: string) => {
-    buffer += chunk;
-    for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
-      const line = buffer.slice(0, at);
-      buffer = buffer.slice(at + 1);
+/** `<runDir>/control.token`: the secret an attacher must prove (win32 only, D5). */
+export function controlTokenPath(runDir: string): string {
+  return join(runDir, "control.token");
+}
+
+/**
+ * Write the run's token: user-private where modes exist (0600; on win32 a mode
+ * is a no-op and the file inherits the config dir's ACL, the same trust as the
+ * session logs beside it — docs/feat/windows-local-ipc.md D5).
+ */
+export function writeControlToken(runDir: string, token: string): void {
+  writeFileSync(controlTokenPath(runDir), `${token}\n`, { mode: 0o600 });
+}
+
+/** The run's token; `undefined` when it is absent or unreadable (no dial then, never an unauthenticated one). */
+export function readControlToken(runDir: string): string | undefined {
+  try {
+    const token = readFileSync(controlTokenPath(runDir), "utf8").trim();
+    return token === "" ? undefined : token;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Split a byte stream into newline frames; a frame over the cap closes the
+ * socket. Returns the consumer, so a connection that starts with the token
+ * handshake can hand its buffered remainder straight to it (`local-auth.ts`).
+ */
+function frameReader(socket: Socket, onLine: (line: string) => void): (chunk: Uint8Array) => void {
+  let buffer = Buffer.alloc(0);
+  return (chunk) => {
+    buffer = buffer.length === 0 ? Buffer.from(chunk) : Buffer.concat([buffer, chunk]);
+    for (let at = buffer.indexOf(NEWLINE); at >= 0; at = buffer.indexOf(NEWLINE)) {
+      const line = buffer.subarray(0, at).toString("utf8");
+      buffer = buffer.subarray(at + 1);
       onLine(line);
     }
-    if (Buffer.byteLength(buffer) > CONTROL_MAX_BYTES) {
+    if (buffer.length > CONTROL_MAX_BYTES) {
       socket.destroy();
     }
-  });
+  };
 }
 
 /** One accepted connection, as the relay sees it. */
@@ -192,12 +244,27 @@ export interface ControlServer {
   close(): void;
 }
 
-/** Listen on `path` (unlinked first, then 0600, the resident's pattern). */
+/** What a win32 control server needs beyond its handlers (POSIX passes none). */
+export interface ControlServerOptions {
+  /** The secret every peer must prove before a frame is parsed. */
+  readonly token?: string;
+  /** The file the token was read from: unlinked on `close()` (never left behind). */
+  readonly tokenFile?: string;
+}
+
+/**
+ * Listen on `path` (unlinked first, then 0600, the resident's pattern). A pipe
+ * path has neither: no unlink, no chmod — the token is the guard there.
+ */
 export async function serveControl(
   path: string,
   handlers: ControlHandlers,
+  options: ControlServerOptions = {},
 ): Promise<ControlServer> {
-  rmSync(path, { force: true });
+  const pipe = isPipePath(path);
+  if (!pipe) {
+    rmSync(path, { force: true });
+  }
   const open = new Set<Socket>();
   const server: Server = createServer((socket) => {
     open.add(socket);
@@ -208,7 +275,7 @@ export async function serveControl(
       open.delete(socket);
       handlers.onClose(peer);
     });
-    lines(socket, (line) => {
+    const feed = frameReader(socket, (line) => {
       queue = queue.then(async () => {
         const parsed = parseControl(line);
         const reply: ControlReply = parsed.ok
@@ -221,6 +288,17 @@ export async function serveControl(
         }
       });
     });
+    if (options.token === undefined) {
+      socket.on("data", feed);
+      return;
+    }
+    // The peer proves itself first: nothing is parsed before that (a stranger's
+    // frame is never answered, never queued).
+    void acceptAuth(socket, { token: options.token, kind: "control" }).then((authed) => {
+      if (authed !== null) {
+        authed.attach(feed);
+      }
+    });
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -229,12 +307,19 @@ export async function serveControl(
       resolve();
     });
   });
-  chmodSync(path, 0o600);
+  if (!pipe) {
+    chmodSync(path, 0o600);
+  }
   return {
     close: () => {
       for (const socket of open) socket.destroy();
       server.close();
-      rmSync(path, { force: true });
+      if (!pipe) {
+        rmSync(path, { force: true });
+      }
+      if (options.tokenFile !== undefined) {
+        rmSync(options.tokenFile, { force: true });
+      }
     },
   };
 }
@@ -248,8 +333,21 @@ export interface ControlConn {
   close(): void;
 }
 
-/** Dial `path`; `null` when nothing listens there (`ENOENT`, `ECONNREFUSED`, …). */
-export function dialControl(path: string): Promise<ControlConn | null> {
+/** What a win32 attacher needs (POSIX passes none). */
+export interface ControlDialOptions {
+  /** The secret the peer must prove: no token, no dial (never unauthenticated). */
+  readonly token?: string;
+}
+
+/**
+ * Dial `path`; `null` when nothing listens there (`ENOENT`, `ECONNREFUSED`, …) or
+ * — with a token — when the peer could not prove it holds it (a squatter on a
+ * stale pipe name names no hub, and gets nothing from us but a nonce).
+ */
+export function dialControl(
+  path: string,
+  options: ControlDialOptions = {},
+): Promise<ControlConn | null> {
   return new Promise((resolve) => {
     const socket = createConnection(path);
     const waiting: ((line: string | null) => void)[] = [];
@@ -268,8 +366,8 @@ export function dialControl(path: string): Promise<ControlConn | null> {
     });
     socket.once("connect", () => {
       socket.on("error", () => {});
-      lines(socket, (line) => waiting.shift()?.(line));
-      resolve({
+      const feed = frameReader(socket, (line) => waiting.shift()?.(line));
+      const conn: ControlConn = {
         closed,
         close: () => socket.destroy(),
         send: (request, timeoutMs = 15_000) =>
@@ -299,7 +397,96 @@ export function dialControl(path: string): Promise<ControlConn | null> {
             waiting.push(answer);
             socket.write(frame(request));
           }),
+      };
+      if (options.token === undefined) {
+        socket.on("data", feed);
+        resolve(conn);
+        return;
+      }
+      void requestAuth(socket, { token: options.token, kind: "control" }).then((authed) => {
+        if (authed === null) {
+          resolve(null); // not ours: the same answer as nothing listening
+          return;
+        }
+        authed.attach(feed);
+        resolve(conn);
       });
     });
   });
+}
+
+/** Does `pid` still run? (`kill(pid, 0)`; EPERM means it does, and is not ours.) */
+function running(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as { code?: unknown }).code === "EPERM";
+  }
+}
+
+/** The IO `stopDetachedRun` uses; the defaults are the real ones (tests inject). */
+export interface StopDeps {
+  /** The POSIX stop (default `residentStop`): SIGTERM, unchanged. */
+  readonly graceful?: (runDir: string, graceMs: number, procOf: ProcOf) => Promise<boolean>;
+  readonly dial?: (path: string, options?: ControlDialOptions) => Promise<ControlConn | null>;
+  readonly kill?: (pid: number) => void;
+  readonly alive?: (pid: number) => boolean;
+  readonly sleep?: (ms: number) => Promise<void>;
+}
+
+/**
+ * Stop the relay that holds `runDir`: a graceful stop where the OS has one,
+ * and — on win32, where `process.kill(pid, "SIGTERM")` is TerminateProcess and
+ * the relay's own path (cancel the turn, save, the exit net's decision) never
+ * runs — the authenticated control `stop` op first, then the kill only past
+ * `graceMs` (docs/feat/windows-local-ipc.md D4). A relay killed past the grace
+ * is a SIGKILL: §7's rules then apply — the workload stays, the record says
+ * `not saved — workload kept`.
+ *
+ * Resolves whether a relay was running. POSIX is `residentStop`, unchanged.
+ */
+export async function stopDetachedRun(
+  runDir: string,
+  graceMs = 5000,
+  procOf: ProcOf = procStat,
+  platform: string = process.platform,
+  deps: StopDeps = {},
+): Promise<boolean> {
+  if (endpointAuth(platform) === "file-mode") {
+    return (deps.graceful ?? residentStop)(runDir, graceMs, procOf);
+  }
+  const read = readOwner(runDir);
+  // No relay record: a handed-over run (a TUI's) has no graceful stop to ask
+  // for — the caller's own paths decide, and nothing is signalled here.
+  if (read.kind !== "owner" || read.owner.kind !== "relay") {
+    return false;
+  }
+  const { pid } = read.owner;
+  if (pid === process.pid) {
+    return false;
+  }
+  const alive = deps.alive ?? running;
+  if (!alive(pid)) {
+    return false;
+  }
+  // No token, no dial: a run whose token is gone is never stopped unauthenticated.
+  const token = readControlToken(runDir);
+  if (token !== undefined) {
+    const address = read.owner.control ?? join(runDir, "control.sock");
+    const conn = await (deps.dial ?? dialControl)(address, { token }).catch(() => null);
+    if (conn !== null) {
+      await conn.send({ op: "stop" }).catch(() => null);
+      conn.close();
+    }
+  }
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const deadline = Date.now() + graceMs;
+  while (alive(pid) && Date.now() < deadline) {
+    await sleep(50);
+  }
+  if (alive(pid)) {
+    (deps.kill ?? ((p: number) => process.kill(p)))(pid);
+  }
+  return true;
 }

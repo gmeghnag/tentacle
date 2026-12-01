@@ -1,8 +1,9 @@
 /**
  * One `BrowserLink` per daemon (docs/feat/browser-inspect.md §1), built like
- * the MCP hub: it dials the host's `hub.sock` lazily, re-dials on demand,
- * and reports `status()` for a UI. The worker and `serve` share this one
- * module; the `browser_*` tools (B4) will call `call()`.
+ * the MCP hub: it dials the host's hub lazily (`hub.sock`, or on win32 the pipe
+ * its record names, behind its token), re-dials on demand, and reports
+ * `status()` for a UI. The worker and `serve` share this one module; the
+ * `browser_*` tools (B4) will call `call()`.
  */
 import { spawn } from "node:child_process";
 import { type Socket, createConnection } from "node:net";
@@ -10,7 +11,8 @@ import { redactText } from "@tentacle/agent";
 import { BROWSER_LINK_VERSION, HUB_MAX_LINE_BYTES, HubEvent, type HubOp } from "@tentacle/browser";
 import { type BrowserToolset, createBrowserToolset } from "@tentacle/tools";
 import { ByteFramer } from "@tentacle/transport";
-import { NO_EXTENSION_MESSAGE, hubSocketPath } from "./browser-host.ts";
+import { NO_EXTENSION_MESSAGE, hubEndpoint } from "./browser-host.ts";
+import { requestAuth } from "./local-auth.ts";
 
 /** Q6: start Chrome in the background (`open -g`), macOS only; detached, output ignored. */
 export function launchChrome(): Promise<void> {
@@ -59,6 +61,8 @@ export interface BrowserLinkOptions {
   /** The dial (tests inject; default a unix-socket connect). */
   readonly dial?: (path: string) => Socket;
   readonly connectTimeoutMs?: number;
+  /** Default this process's platform: it decides where (and how) the hub is reached. */
+  readonly platform?: string;
 }
 
 interface Waiter {
@@ -67,7 +71,7 @@ interface Waiter {
 }
 
 export function createBrowserLink(options: BrowserLinkOptions): BrowserLink {
-  const sock = hubSocketPath(options.configDir);
+  const platform = options.platform ?? process.platform;
   const dial = options.dial ?? ((p: string) => createConnection(p));
   let socket: Socket | undefined;
   let connecting: Promise<Socket> | undefined;
@@ -86,7 +90,14 @@ export function createBrowserLink(options: BrowserLinkOptions): BrowserLink {
     if (socket !== undefined && !socket.destroyed) return Promise.resolve(socket);
     if (connecting !== undefined) return connecting;
     const attempt = new Promise<Socket>((resolve, reject) => {
-      const s = dial(sock);
+      // Resolved per connect: a restarted hub mints a new pipe name and token.
+      const endpoint = hubEndpoint(options.configDir, platform);
+      if (endpoint === null) {
+        state = { state: "unavailable", reason: NO_EXTENSION_MESSAGE };
+        reject(new Error(NO_EXTENSION_MESSAGE));
+        return;
+      }
+      const s = dial(endpoint.kind === "socket" ? endpoint.path : endpoint.pipe);
       let ready = false;
       const fail = (reason: string): void => {
         state = { state: "unavailable", reason };
@@ -131,7 +142,11 @@ export function createBrowserLink(options: BrowserLinkOptions): BrowserLink {
         },
         HUB_MAX_LINE_BYTES,
       );
-      s.on("data", (d) => framer.push(new Uint8Array(d)));
+      // The bytes reach the framer through `attach` when the hub is a pipe:
+      // until the handshake proves it, its own listener owns them.
+      if (endpoint.kind === "socket") {
+        s.on("data", (d) => framer.push(new Uint8Array(d)));
+      }
       s.on("error", () => {
         clearTimeout(timer);
         if (!ready) fail(NO_EXTENSION_MESSAGE);
@@ -144,9 +159,24 @@ export function createBrowserLink(options: BrowserLinkOptions): BrowserLink {
         if (!disposed) state = { state: "idle" };
       });
       s.once("connect", () => {
-        s.write(
-          `${JSON.stringify({ version: BROWSER_LINK_VERSION, daemonId: options.daemonId })}\n`,
-        );
+        const hello = (): void => {
+          s.write(
+            `${JSON.stringify({ version: BROWSER_LINK_VERSION, daemonId: options.daemonId })}\n`,
+          );
+        };
+        if (endpoint.kind === "socket") {
+          hello();
+          return;
+        }
+        // win32: mutual proof before the hello, one wire shape per platform (D2).
+        void requestAuth(s, { token: endpoint.token, kind: "hub" }).then((authed) => {
+          if (authed === null) {
+            fail(NO_EXTENSION_MESSAGE);
+            return;
+          }
+          authed.attach((chunk) => framer.push(chunk));
+          hello();
+        });
       });
     });
     connecting = attempt.finally(() => {

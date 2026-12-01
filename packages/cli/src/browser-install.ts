@@ -16,7 +16,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { isAbsolute, join } from "node:path";
 import { BROWSER_HOST_NAME, BROWSER_HOST_SUBCOMMAND, browserExtensionIds } from "@tentacle/browser";
 import { EXTENSION_ASSETS } from "./browser-extension-assets.ts";
-import { browserDir, hubSocketPath, probeSocket } from "./browser-host.ts";
+import { browserDir, probeHub } from "./browser-host.ts";
 
 export interface BrowserInstallEnv {
   readonly configDir: string;

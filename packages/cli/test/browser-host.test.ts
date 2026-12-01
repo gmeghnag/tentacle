@@ -13,8 +13,11 @@ import {
   VERSION_MESSAGE,
   browserDir,
   createHub,
+  hubEndpoint,
+  hubRecordPath,
   hubSocketPath,
   originAllowed,
+  readHubRecord,
 } from "../src/browser-host.ts";
 import { createBrowserLink } from "../src/browser-link.ts";
 
@@ -353,5 +356,107 @@ describe("browser hub: the per-tab network ring (B4)", () => {
       entries: unknown[];
     };
     expect(page.entries).toEqual([]);
+  });
+});
+
+describe("win32: the hub is a pipe behind a token (docs/feat/windows-local-ipc.md)", () => {
+  const TOKEN = "ab".repeat(32);
+  /** A tokenized endpoint on `name`: on POSIX the test's "pipe" is a real socket. */
+  const mintAt =
+    (name = "h1.sock", token = TOKEN) =>
+    () => ({ kind: "pipe" as const, pipe: join(dir, name), token });
+
+  function pipedHub(mint: () => { kind: "pipe"; pipe: string; token: string }) {
+    const hub = createHub({ configDir: dir, platform: "win32", toChrome: () => {}, mint });
+    hubs.push(hub);
+    return hub;
+  }
+
+  test("start records the endpoint, and stop deletes only its own record", async () => {
+    const hub = pipedHub(mintAt());
+    expect(await hub.start()).toBe(true);
+    expect(readHubRecord(dir)).toEqual({ kind: "pipe", pipe: join(dir, "h1.sock"), token: TOKEN });
+    // The record is the win32 endpoint; POSIX stays the socket path.
+    expect(hubEndpoint(dir, "win32")).toEqual(readHubRecord(dir));
+    expect(hubEndpoint(dir, "darwin")).toEqual({
+      kind: "socket",
+      path: hubSocketPath(dir),
+    });
+    await hub.stop();
+    expect(readHubRecord(dir)).toBeNull();
+  });
+
+  test("an unreadable or empty record is no hub, never a dial", () => {
+    expect(readHubRecord(dir)).toBeNull();
+    mkdirSync(browserDir(dir), { recursive: true });
+    writeFileSync(join(browserDir(dir), "hub.json"), "{half a js");
+    expect(readHubRecord(dir)).toBeNull();
+    writeFileSync(
+      join(browserDir(dir), "hub.json"),
+      JSON.stringify({ schemaVersion: 1, pipe: join(dir, "h1.sock"), token: "" }),
+    );
+    expect(readHubRecord(dir)).toBeNull();
+  });
+
+  test("a second start with a live hub returns false", async () => {
+    const first = pipedHub(mintAt());
+    expect(await first.start()).toBe(true);
+    const second = pipedHub(mintAt("h2.sock"));
+    expect(await second.start()).toBe(false); // a live hub owns this browser
+    expect(readHubRecord(dir)).toMatchObject({ pipe: join(dir, "h1.sock") });
+  });
+
+  test("two concurrent starts leave exactly one hub", async () => {
+    // A stale record naming a dead pipe: both hosts probe it, find nothing, and
+    // both mint. Their writes then interleave; only the re-read after `listen`
+    // tells the earlier one it lost.
+    mkdirSync(browserDir(dir), { recursive: true });
+    writeFileSync(
+      join(browserDir(dir), "hub.json"),
+      JSON.stringify({ schemaVersion: 1, pipe: join(dir, "dead.sock"), token: TOKEN }),
+    );
+    const a = pipedHub(mintAt("a.sock", "aa".repeat(32)));
+    const b = pipedHub(mintAt("b.sock", "bb".repeat(32)));
+    const results = await Promise.all([a.start(), b.start()]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    const winner = results[0] ? join(dir, "a.sock") : join(dir, "b.sock");
+    const record = readHubRecord(dir);
+    expect(record?.kind === "pipe" ? record.pipe : null).toBe(winner);
+  });
+
+  test("a client without the token never gets a frame; the link's own is served", async () => {
+    const hub = pipedHub(mintAt());
+    expect(await hub.start()).toBe(true);
+    // No handshake: the hello is never read, the socket is dropped.
+    const bare = createConnection(join(dir, "h1.sock"));
+    bare.on("error", () => {});
+    let answered = "";
+    bare.on("data", (d) => {
+      answered += String(d);
+    });
+    await new Promise<void>((r) => bare.once("connect", () => r()));
+    bare.write(`${JSON.stringify({ version: BROWSER_LINK_VERSION, daemonId: "d1" })}\n`);
+    await until(() => bare.destroyed, "the bare socket's refusal");
+    expect(answered).toBe("");
+    // The daemon's link proves the record's token, then says hello as before.
+    const l = createBrowserLink({ configDir: dir, daemonId: "d1", platform: "win32" });
+    links.push(l);
+    void l.call({ op: "claim", sessionUid: "s1", title: "t" }).catch(() => {});
+    await until(() => l.status().state === "connected", "the authenticated link");
+    // A record carrying the wrong token: the link cannot connect at all.
+    writeFileSync(
+      join(browserDir(dir), "hub.json"),
+      JSON.stringify({ schemaVersion: 1, pipe: join(dir, "h1.sock"), token: "cd".repeat(32) }),
+    );
+    const bad = createBrowserLink({
+      configDir: dir,
+      daemonId: "d2",
+      platform: "win32",
+      connectTimeoutMs: 500,
+    });
+    links.push(bad);
+    const refused = bad.call({ op: "claim", sessionUid: "s2", title: "t" }).catch(() => null);
+    await until(() => bad.status().state === "unavailable", "the refusal");
+    expect(await refused).toBeNull();
   });
 });
