@@ -417,6 +417,11 @@ test("grep-guard: `main` routes a hosted resume to the daemon place and says the
   expect(main).toContain(
     "`[remote] session ${staying} stays on the daemon — resume: tentacle --resume ${staying}\\n`",
   );
+  // feat/tui-detach D6: a `/detach` asked for the exit, so it gets the richer
+  // line (where it runs, the pid, the relay, the way back) instead of that one.
+  expect(main).toContain('mode: "hop",');
+  expect(main).toContain("detachedLine({");
+  expect(main).toContain("relay: daemonRelays,");
 });
 
 // docs/feat/remote-access-pair.md S2.2: a FRESH `tentacle --remote-control`

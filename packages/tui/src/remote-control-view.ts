@@ -12,8 +12,8 @@
 import { oneLine } from "./commands.ts";
 import type { HopSpec } from "./hop-command.ts";
 
-/** The two commands that ride the hop's machine; only their words differ. */
-export type HopCommandKind = "move" | "remote-control";
+/** The three commands that ride the hop's machine; only their words differ. */
+export type HopCommandKind = "move" | "remote-control" | "detach";
 
 /** The one word RA5b changed to name the command that pairs a phone (OD1). */
 export const NO_PHONE_YET = "(no phone yet: /pair)";
@@ -21,7 +21,11 @@ export const NO_PHONE_YET = "(no phone yet: /pair)";
 /** Which side a settled spec put the session on, or `null` for a plain `/move`. */
 export function remoteSide(spec: HopSpec): "on" | "off" | null {
   if (spec.target === "daemon") {
-    return "on";
+    // D2 (docs/feat/tui-detach.md): a `/detach` puts the session on the daemon
+    // too, but it is NOT a remote-control change — it leaves, and the exit line
+    // (not a notice) says where the session lives. `null` keeps both the
+    // `remote control on` line and the `/pair` hint away from it.
+    return spec.detach === true ? null : "on";
   }
   return spec.target === "local" && spec.remoteOff === true ? "off" : null;
 }

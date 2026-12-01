@@ -298,6 +298,46 @@ describe("RA4 auto-start finds or starts the project's daemon", () => {
   });
 });
 
+describe("feat/tui-detach D2: a detach's start is LOCAL-ONLY (`--no-relay`)", () => {
+  test("(h) `relay: false` adds `--no-relay`; the default (`/remote-control`) does not", async () => {
+    // Mutation: `ensureDaemon` ignoring `relay` → the detach's daemon comes up
+    // with its relay on, reachable from a phone, which the owner did not ask for.
+    const argvOf = async (relay: boolean | undefined): Promise<readonly string[]> => {
+      const s = spawner(childOf(4242));
+      await ensureDaemon(
+        { config, ...(relay === undefined ? {} : { relay }) },
+        {
+          ...clock().deps,
+          records: recordsOf([], [RECORD]),
+          spawn: s.spawn,
+          command: () => ["/opt/tentacle"],
+          env: {},
+          alive: () => true,
+        },
+      );
+      return s.seen[0]?.argv ?? [];
+    };
+    expect(await argvOf(false)).toEqual([
+      "/opt/tentacle",
+      "daemon",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "0",
+      "--model",
+      "qwen3",
+      "--no-relay",
+    ]);
+    expect(await argvOf(true)).not.toContain("--no-relay");
+    expect(await argvOf(undefined)).not.toContain("--no-relay");
+  });
+
+  // The "an already running daemon is reused as it is" half of D2 is NOT this
+  // function's: `ensureDaemon` is only reached when `daemonTarget`'s own
+  // `pickDaemon` answered `none` (`hop-targets.ts`), so the rule is asserted
+  // there (`session-hop-targets.test.ts`, T3).
+});
+
 describe("RA4 the real spawn: detached, the log gets the daemon's stderr, the record is found", () => {
   test("(g) a `bun -e` stand-in daemon, through `spawnDaemonProcess`", async () => {
     // Mutation: stdio `inherit`, or a relative log path, or a missing mkdir →

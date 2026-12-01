@@ -686,6 +686,24 @@ export interface HopFeed {
 }
 
 /**
+ * `/detach`'s host-side answer (docs/feat/tui-detach.md D1/D4): the CLI's, never
+ * the App's — it is the only layer that knows the run's `--rm`, whether this TUI
+ * is a `connect`, a pod, or the local worker whose session can be handed to the
+ * project's daemon.
+ *
+ * - `hop`: the local worker. The session goes to the daemon through the same
+ *   hand-over `/remote-control` uses; `onDetached` marks the exit so the CLI can
+ *   print where the session lives (once Ink is gone, AGENTS §7).
+ * - `leave`: `connect`, and a `run`/`attach` without `--rm`. Leaving IS the
+ *   detach: `leave` marks it, and the CLI's teardown releases instead of closing.
+ * - `refuse`: a `run --rm` (its net deletes the workload) — one line, no exit.
+ */
+export type DetachFeed =
+  | { readonly mode: "hop"; readonly onDetached: () => void }
+  | { readonly mode: "leave"; readonly leave: () => void }
+  | { readonly mode: "refuse"; readonly text: string };
+
+/**
  * `/pair` (docs/feat/remote-access-pair.md S1.2): pair a phone from INSIDE the
  * TUI. The host drives the CLI's `pairCommand` through its injected I/O and this
  * seam is the only thing the App knows about it — every security decision (the
@@ -904,6 +922,14 @@ export interface AppProps {
    * target. Absent → `/move` says it is not available here (D8).
    */
   readonly hop?: HopFeed;
+  /**
+   * `/detach` (docs/feat/tui-detach.md D1/D4): what this host may do with it.
+   * The CLI decides — it alone knows the run's `--rm`, whether this is a
+   * `connect`, a pod or the local worker — and the callback (`leave`, the exit
+   * marker) lives on the feed, so `detachStep` stays pure. Absent (`--plain`, a
+   * one-shot run) → `/detach` says it is not available here.
+   */
+  readonly detach?: DetachFeed;
   /**
    * `/pair` (docs/feat/remote-access-pair.md OD2): this TUI can pair a phone for
    * the project it hosts. Absent (`connect`, `run`/`attach`) → `/pair` says where

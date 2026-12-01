@@ -1484,6 +1484,82 @@ describe("slice 2: a hop paints ONE live line, never a phase per notice", () => 
   });
 });
 
+describe("feat/tui-detach T3: a detach's daemon start is asked for LOCAL-ONLY", () => {
+  test("a `detach:true` spec passes `relay:false`; a plain `/remote-control` passes `relay:true`", async () => {
+    // Mutation: `relay: true` unconditionally in `daemonTarget` → a `/detach`
+    // starts a daemon reachable from a phone, which the owner did not ask for.
+    const asked: Array<boolean | undefined> = [];
+    const build = createHopTargets({
+      config: config(dir),
+      shared: sharedPair(),
+      status: () => {},
+      notify: () => {},
+      host: () => {
+        throw new Error("no engine in this rig");
+      },
+      daemonRecords: async () => [],
+      ensureDaemon: async (input) => {
+        asked.push(input.relay);
+        return {
+          kind: "started",
+          pick: {
+            kind: "found",
+            record: {
+              pid: 4100,
+              host: "127.0.0.1",
+              port: 4100,
+              tls: false,
+              cwd: dir,
+              startedAt: 1_000,
+            },
+            url: "ws://127.0.0.1:4100",
+          },
+          pid: 4100,
+          logPath: "/cfg/daemon/project/daemon.log",
+        };
+      },
+      dialDaemon: () => async () => {
+        throw new Error("gone");
+      },
+    });
+    await build({ target: "daemon", keep: true, detach: true }, "uid-1");
+    await build({ target: "daemon", keep: true }, "uid-1");
+    expect(asked).toEqual([false, true]);
+  });
+
+  test("an already-running daemon is REUSED as it is: `ensureDaemon` is never called", async () => {
+    // The owner's Decision 3: a daemon already up keeps its own relay choice, so
+    // a detach against it starts nothing and changes nothing.
+    // Mutation: calling `ensureDaemon` even when a record is found → the reuse
+    // rule silently becomes "start a second daemon".
+    let started = 0;
+    const build = createHopTargets({
+      config: config(dir),
+      shared: sharedPair(),
+      status: () => {},
+      notify: () => {},
+      host: () => {
+        throw new Error("no engine in this rig");
+      },
+      daemonRecords: async () => [
+        // THIS process: `pickDaemon` only dials a LIVE daemon (a stale record is
+        // not reused).
+        { pid: process.pid, host: "127.0.0.1", port: 4200, tls: false, cwd: dir, startedAt: 1_000 },
+      ],
+      ensureDaemon: async () => {
+        started += 1;
+        return { kind: "failed", notice: "not moved: no" };
+      },
+      dialDaemon: () => async () => {
+        throw new Error("gone");
+      },
+    });
+    const built = await build({ target: "daemon", keep: true, detach: true }, "uid-1");
+    expect(started).toBe(0);
+    expect(built.kind).toBe("failed");
+  });
+});
+
 describe("H6 the D7(a) seam is wired in production, not only in this rig", () => {
   test("grep-guard: `main` passes `detachedRun` to `hopBuilder`, from the extracted module", async () => {
     // A factory check nobody passes is dead code, and `hopBuilder`'s deps are
@@ -1633,7 +1709,11 @@ describe("RA4 a hop with no daemon for the folder starts one, then dials it", ()
     // purpose: TypeScript cannot see the omission (the H6 pattern).
     const main = await Bun.file(`${import.meta.dir}/../src/main.ts`).text();
     expect(main).toContain('import { ensureDaemon } from "./serve-start.ts";');
-    expect(main).toContain("ensureDaemon: (input) => ensureDaemon(input),");
+    // feat/tui-detach D2/D6: the wrapper records the relay a START we asked for
+    // got (`--no-relay` for a detach), which the exit line then reports.
+    expect(main).toContain("ensureDaemon: async (input) => {");
+    expect(main).toContain("const started = await ensureDaemon(input);");
+    expect(main).toContain("daemonRelays = input.relay !== false;");
     // Non-vacuity: the facade the seam is passed to is still built here.
     expect(main).toContain("build: hopBuilder(hopDeps)");
     expect(main).toContain('const hopDeps: Omit<HopTargetDeps, "shared"> = {');

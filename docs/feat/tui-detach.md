@@ -299,7 +299,77 @@ Red first, each on its property's assertion (§9). Fakes: the `use-hop.test.tsx`
 
 ## Execution
 
-*— (pending)*
+*— claude-opus-5-5, 2026-12-01 (finishing a DeepSeek run stopped by the watchdog; its partial edits were kept where right)*
+
+**Repro (missing at base, `HEAD` eb4afa91):** `git grep -c '"/detach"' HEAD -- packages/tui/src`
+→ no output; `git grep -c no-relay HEAD -- packages/cli/src/serve-start.ts` → no
+output; `git cat-file -e HEAD:packages/tui/src/commands/detach.ts` → `fatal: … not in 'HEAD'`.
+
+**Load-bearing check (T1), first:** `remote-control-hop.test.ts` "feat/tui-detach
+T1": hop with `{target:"daemon", keep:true, detach:true}`, then `facade.dispose()`
+→ the daemon row is live, `archived:false`, `attached:0`. Green on the code as is.
+So the assumption holds.
+
+**As built (plan order):**
+1. `serve-start.ts` `ensureDaemon` input `relay?: boolean` → `--no-relay` when
+   `false`. (The DeepSeek draft compared `=== null`, so it never added the flag.
+   T2 was red on that, then fixed.)
+2. `hop-targets.ts` seam type `relay?`; `daemonTarget(deps, id, spec)` passes
+   `relay: spec.detach !== true`.
+3. `hop-command.ts` `detach?: true` on the daemon arm.
+4. `detach-command.ts` (new, pure): `parseDetach`, `DETACH_SPEC`, `detachModeOf`,
+   `detachStep` (D1 table; the `local` row delegates to `hopStep` and rewords its
+   `/move` refusals), texts.
+5. `remote-control-view.ts` `remoteSide` → `null` for a detach spec;
+   `HopCommandKind` gains `"detach"`.
+6. `useHop.ts`: `moved` + detach spec → `onDetached()` + `exitDetached()` (no wake,
+   no moved notice); `requestDetach` executes `detachStep`'s one arm.
+7. `commands/detach.ts` + registry entry (after `/remote-control`).
+8. `DetachFeed` in `app-types.ts`, threaded through `run.tsx`, `index.ts`,
+   `commands/context.ts`, `App.tsx` (`exitDetached` = Ink's `exit`, no quit dialog).
+9. `cli/src/detach-line.ts` (new, pure): `detachedLine` (daemon/pod forms),
+   `workloadDetachMode` + the two D5 refusal texts.
+10. `main.ts`: worker TUI `detach:{mode:"hop", onDetached}`; exit line from
+    `pickDaemon` over live records (pid omitted when not found). Engine TUI gets
+    `workloadDetachMode` (rm from `run.rm` on a detached run, the `--rm` flag on
+    a plain run); teardown `release()` when detached; pod exit line.
+    `connect.ts`: `{mode:"leave", leave: no-op}`.
+11. `attach-run.ts`: `finish(inkRan, detached)`. Detached → branch 1 + `lastOut()`;
+    `Joined.rm` exposed.
+12. `docs/guide/remote.md` `/detach` section; `changelog.d/tui-detach.added.md`.
+    `main.ts` HELP lists no slash commands (the TUI's `/help` is the registry),
+    so nothing changed there.
+
+**Drift from Implementation:**
+- `DetachFeed`'s `hop` arm carries `onDetached()` (the CLI's exit-line marker),
+  where the plan's sketch had `{mode:"hop"}`. A pure table cannot own the
+  callback.
+- The exit line's relay suffix: on a daemon we STARTED it is exact (`relay:false`
+  → no suffix). On a REUSED daemon it is read from the config's `relayChoice`,
+  because `DaemonRecord` has no relay field. A daemon started earlier with
+  `--no-relay` (a previous `/detach`, or by hand) can then be wrongly said to
+  have "paired phones can follow it". This is debt. The exact fix is a relay
+  bit in the daemon record (an on-disk format change, out of this plan).
+- T5 uses the repo's existing fixed-`delay` App-rig pattern, not `until`.
+
+**Tests (all green):** 12 files, `356 pass, 0 fail` (detach-app, detach-command,
+detach-line, commands-registry, serve-start, session-hop-targets, attach-run,
+resume-hosted, remote-control-hop, main, use-hop, remote-control-app).
+`bunx biome check` on all 27 touched files: clean.
+
+**Mutations (each red, then reverted):**
+| Target | Mutation | Red test |
+|---|---|---|
+| `hop-runtime.ts` dispose @daemon | `release()` → `dispose()` | T1 (`archived` true) |
+| `serve-start.ts` | `=== null` (the draft bug) | T2 (h) |
+| `hop-targets.ts` | `relay: true` always | T3 |
+| `useHop.ts` detach-exit branch | disabled | T5 idle + mid-turn |
+| `main.ts` engine teardown | always `dispose()` | T6 |
+| `attach-run.ts` finish | `detached` ignored | T7 |
+
+**Gate:** not run here (the orchestrator's script runs it). Per-package `tsc -p
+packages/cli|tui` is broken in this environment (no jsx/paths), so the root
+typecheck is unverified until the gate.
 
 ## Review
 

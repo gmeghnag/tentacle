@@ -409,6 +409,9 @@ export async function connectTui(
       link: client,
       mcpStatus: () => client.mcpStatus(),
       detachOnQuit: true,
+      // docs/feat/tui-detach.md D4: on `connect` a `/detach` IS today's quit —
+      // which only detaches, so there is nothing to mark and nothing to release.
+      detach: { mode: "leave", leave: () => {} },
       theme,
       chartGlyphs,
       autoAccept,
