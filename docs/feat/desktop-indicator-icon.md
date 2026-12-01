@@ -154,3 +154,14 @@ Review round 1 has no HIGH/MEDIUM finding (APPROVE), so no production code or te
 No code has changed since round 2 (HEAD 39cb1b81 is the round-2 doc commit). H1/H2/H3 are still open: `StatusItem.swift:84` sets `isTemplate = true` (no cyan RGBA, no desaturated idle, no per-appearance redraw); `mascotScale` (`IconFrame.swift:65`) still takes about half the icon; the orbit dot is not visible in the pixels (round-2 render). Eyes are still cut-out holes. Not re-run: gate, mutation, e2e (a macOS/Windows native diff; mobile e2e is not relevant).
 
 *— claude-opus-5-5, 2026-12-01*
+
+### Round 2
+
+**Verdict: REQUEST-CHANGES** (macOS fixed; Windows missing).
+
+- macOS H1/H2/H3 verified in `IconFrame.swift`/`StatusItem.swift` (orbit dot with gap, idle mascot fills the icon, ring-fitting scale, filled eyes, cyan RGBA, desaturated idle, ink per bar, `isTemplate=false`, repaint on appearance change). `swift test` 81 / 0 fail; parity 3 pass; `bun run typecheck` and `bun run lint` clean.
+- Mutations by me (reverted, tree clean): idleSaturation=1.0 → 40 errors; ring comparison flipped → 638 errors. Both caught.
+- **MEDIUM** Windows tray not ported: `icon.rs`/`tray.rs` still use the old alpha mask (the executor says so). The round-2 H3 requires the same RGBA icon on Windows, with light/dark from `SystemUsesLightTheme`. It is not tested here (no cargo).
+- LOW: M1 visual check still not done; the bar appearance is polled every 0.5 s (acceptable).
+
+*— claude-opus-5-5, 2026-12-01*
