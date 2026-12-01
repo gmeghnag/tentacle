@@ -113,6 +113,11 @@ function harness(
      * D4)? The host's live answer, as `DesktopImageLimits.auto` receives it.
      */
     auto?: (turnId: string) => boolean;
+    /**
+     * The switch's generation (feat/desktop-auto-accept D4/amend. 1), as
+     * `DesktopImageLimits.autoEpoch` receives it.
+     */
+    autoEpoch?: () => number;
   } = {},
 ) {
   const calls: Call[] = [];
@@ -175,6 +180,7 @@ function harness(
     maxImageBytes: 5_000_000,
     ask,
     ...(over.auto === undefined ? {} : { auto: over.auto }),
+    ...(over.autoEpoch === undefined ? {} : { autoEpoch: over.autoEpoch }),
   });
   const by = (name: string): Tool<never> => {
     const tool = tools.find((t) => t.name === name);
@@ -1048,5 +1054,38 @@ describe("auto-accept lends the session its own desktop", () => {
     expect(h.leases.grantView("session-1")).toBeUndefined();
     // The ask it fell back to is today's ask: its approval is a PERSON lease.
     expect(h.leases.lookup("session-1")?.implicit).toBeUndefined();
+  });
+
+  // Review round 1, finding 2: a grant lives as long as the switch's GENERATION,
+  // not until someone happens to act. Off→on with no desktop action in between
+  // must still ask («auto-accept switched off → the next action asks again»).
+  // Mutation: drop `noteEpoch` from `decisionCtx` → the second turn is lent.
+  test("T11: auto-accept off→on with no action in between asks again (amend. 1)", async () => {
+    let epoch = 1;
+    const h = harness({ auto: () => true, autoEpoch: () => epoch, windows: both });
+    const type = h.by("desktop_type");
+    await type.execute({ window: "w-notes", text: "one" } as never, h.ctx("t1"));
+    expect(h.asked.length).toBe(1);
+    expect(h.leases.grantView("session-1")?.apps).toEqual(["notes"]);
+    // The turn ends — its lease with it; the app's grant outlives it, which is
+    // amend. 1's per-session grant. Then the person flips auto-accept off and
+    // back on, and no desktop action happens in between to notice it.
+    h.leases.turnFinished("session-1", "t1");
+    epoch = 2;
+    await type.execute({ window: "w-notes", text: "two" } as never, h.ctx("t2"));
+    expect(h.asked.length).toBe(2);
+    expect(h.leases.grantView("session-1")?.apps).toEqual(["notes"]);
+  });
+
+  // Review round 1, finding 3: `launch` of a terminal/IDE is amend. 2's class —
+  // arbitrary argv there runs commands outside tentacle's own shell gate.
+  // Mutation: drop the `terminal` flag from `createLaunchTool`'s action → the
+  // second launch is lent (one ask for two launches).
+  test("T12: launching a terminal asks EVERY time, even on a lent session", async () => {
+    const h = harness({ auto });
+    const launch = h.by("desktop_launch");
+    await launch.execute({ app: "iTerm" } as never, h.ctx("t1"));
+    await launch.execute({ app: "iTerm" } as never, h.ctx("t1"));
+    expect(h.asked.length).toBe(2);
   });
 });

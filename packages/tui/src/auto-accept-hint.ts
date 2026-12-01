@@ -8,9 +8,10 @@
  * one right slot, and the decision (on/off, and whether to name the desktop) is
  * worth testing on its own.
  */
-export function autoAcceptHint(
-  facts: { readonly on: boolean; readonly desktop?: boolean },
-): string {
+export function autoAcceptHint(facts: {
+  readonly on: boolean;
+  readonly desktop?: boolean;
+}): string {
   if (!facts.on) {
     return "auto-accept off (shift+tab)";
   }

@@ -910,7 +910,10 @@ export class Connection {
   // write does not fail the ack — the steer is queued; the daemon log has it.
   private async enqueue(params: EnqueueParams): Promise<EnqueueResult> {
     const hosted = this.lookup(params.sessionId);
-    this.ownTurn(hosted, params.turnId);
+    // No `own` here, on purpose (D2 review 1, finding 1): a steer does not START
+    // a turn — it can only belong to the one already running, whose origin was
+    // decided when it was accepted. Marking here would lend an external caller's
+    // running turn to this connection's idle owner.
     hosted.enqueue(params.id, params.turnId, params.text, params.voice);
     await hosted.persisted();
     return {};
@@ -1419,7 +1422,6 @@ export class Connection {
   private prompt(params: PromptParams, signal?: AbortSignal): PromptResult | Promise<PromptResult> {
     refuseWakeTurnId(params.turnId);
     const hosted = this.lookup(params.sessionId);
-    this.ownTurn(hosted, params.turnId);
     if (hasDocuments(params.content)) {
       return this.promptWithDocuments(params, hosted, signal);
     }
@@ -1427,12 +1429,18 @@ export class Connection {
     // with a human behind this turn (docs/feat/hooks-project-trust.md). The
     // laptop decides; a rejection (an old laptop's `MethodNotFound`, a drop)
     // is "declined" in the runner.
+    //
+    // `own` (D2): passed with the call, so the session marks it only if it
+    // ACCEPTS the turn — a retry of a finished turn changes nothing.
     return hosted.prompt(
       params.turnId,
       params.content,
       params.skill,
       this.askHooksTrust,
       params.voice,
+      undefined,
+      undefined,
+      this.own,
     );
   }
 
@@ -1459,7 +1467,6 @@ export class Connection {
     // Looked up AGAIN: the session may have been closed (or replaced) while
     // the extraction ran — a closed one refuses here, never takes a turn.
     const live = this.lookup(params.sessionId);
-    this.ownTurn(live, params.turnId);
     return live.prompt(
       params.turnId,
       content,
@@ -1468,6 +1475,7 @@ export class Connection {
       params.voice,
       undefined,
       media,
+      this.own,
     );
   }
 
@@ -1476,20 +1484,25 @@ export class Connection {
   private sendNow(params: SendNowParams): PromptResult {
     refuseWakeTurnId(params.turnId);
     const hosted = this.lookup(params.sessionId);
-    this.ownTurn(hosted, params.turnId);
-    return hosted.sendNow(params.turnId, params.interrupt, params.messages, this.askHooksTrust);
+    return hosted.sendNow(
+      params.turnId,
+      params.interrupt,
+      params.messages,
+      this.askHooksTrust,
+      this.own,
+    );
   }
 
   /**
-   * D2 (docs/feat/desktop-auto-accept.md): a turn this connection POSITIVELY
-   * starts is the person's own — UNLESS this connection is an external caller's,
-   * which is never the person and is never lent anything. Fail closed: a turn
-   * nobody recorded (a wake, a resumed one, a sub-agent call) asks as today.
+   * D2 (docs/feat/desktop-auto-accept.md): a turn this connection's call ACCEPTS
+   * is the person's own — UNLESS this connection is an external caller's, which
+   * is never the person and is never lent anything. Fail closed: a turn nobody
+   * recorded (a wake, a resumed one, a sub-agent call) asks as today. Passed WITH
+   * the call (`prompt`, `sendNow`), never set beforehand: only `HostedSession`
+   * knows whether the turn was accepted.
    */
-  private ownTurn(hosted: HostedSession, turnId: string): void {
-    if (this.external !== true) {
-      hosted.markOwnTurn(turnId);
-    }
+  private get own(): boolean {
+    return this.external !== true;
   }
 
   private readonly askHooksTrust: AskHooksTrust = (request, signal) => {

@@ -134,6 +134,11 @@ export class DesktopLeases {
   private readonly grants = new Map<string, SessionGrants>();
   /** `sessionId` → the turn a person's stop revoked (D5): that turn asks, always. */
   private readonly revoked = new Map<string, string>();
+  /**
+   * `sessionId` → the auto-accept generation its grants were recorded under
+   * (feat/desktop-auto-accept D4, amend. 1): the switch moving voids them.
+   */
+  private readonly epochs = new Map<string, number>();
   /** A one-shot token → whose it is, so a stop on it revokes that turn (D5/T3b). */
   private readonly onceByToken = new Map<
     string,
@@ -210,6 +215,27 @@ export class DesktopLeases {
   /** Auto-accept off (OD5): every lend of this session is void — the next action asks. */
   forgetGrants(sessionId: string): void {
     this.grants.delete(sessionId);
+  }
+
+  /**
+   * The session's auto-accept switch has a generation (D4/amend. 1), and grants
+   * made under another one are void: «auto-accept switched off → the next action
+   * asks again», even when it is switched back on before any desktop action
+   * happens — the store never sees the switch, only this value, so it is read on
+   * every decision. A generation seen for the first time keeps whatever was
+   * granted under it.
+   */
+  noteEpoch(sessionId: string, epoch: number): void {
+    const seen = this.epochs.get(sessionId);
+    if (seen === epoch) return;
+    if (seen !== undefined) {
+      // The switch moved at least once since: a LENT lease is over (auto-off) and
+      // the app/display/clipboard grants are void, so this action is a first
+      // contact again. A person-granted lease is theirs and is untouched.
+      this.endImplicit(sessionId);
+      this.grants.delete(sessionId);
+    }
+    this.epochs.set(sessionId, epoch);
   }
 
   /** Did a person's stop end this very turn (D5)? Then nothing is lent in it. */

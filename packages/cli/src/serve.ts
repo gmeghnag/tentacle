@@ -290,6 +290,11 @@ export function createServeAgent(
      * `serve` spreads its `AgentContext` in, so the daemon's seam arrives here.
      */
     readonly desktopAuto?: (turnId: string) => boolean;
+    /**
+     * The session's auto-accept generation (docs/feat/desktop-auto-accept.md
+     * D4/amend. 1): read beside `desktopAuto`, so a switch-off voids the grants.
+     */
+    readonly desktopAutoEpoch?: () => number;
   },
   /** The daemon-wide MCP set: its tools join every registry this builds (S2). */
   mcpHub?: Pick<McpHub, "onBuilt">,
@@ -344,6 +349,7 @@ export function createServeAgent(
       // D3 (docs/feat/desktop-auto-accept.md): auto-accept's desktop lend, read
       // per action from the session. A pod daemon reports none → never lent.
       ...(ctx.desktopAuto ? { desktopAuto: ctx.desktopAuto } : {}),
+      ...(ctx.desktopAutoEpoch ? { desktopAutoEpoch: ctx.desktopAutoEpoch } : {}),
     },
   );
   // The MCP tools join THIS registry too — now, or at settle through the hub's

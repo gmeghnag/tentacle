@@ -191,6 +191,15 @@ export interface DesktopImageLimits {
    * Absent → never lent: today's asks.
    */
   readonly auto?: (turnId: string) => boolean;
+  /**
+   * The session's auto-accept generation: a value that MOVES whenever the switch
+   * does (feat/desktop-auto-accept D4, amend. 1 «auto-accept switched off → the
+   * next action asks again»). The grant store forgets a session's grants when it
+   * changes, so off→on with no desktop action in between is still a first
+   * contact — a grant lives as long as the switch's own generation, not a lease.
+   * Absent → one generation (no invalidation).
+   */
+  readonly autoEpoch?: () => number;
 }
 
 export interface DesktopToolsetOptions {
@@ -391,6 +400,11 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   ): { readonly ctx: DesktopContext; readonly lease: DesktopLease | null } => {
     const store = options.leases;
     const turnId = ctx.turnId ?? "";
+    // The switch MOVED since this session's grants were recorded (off→on with no
+    // desktop action in between): they are void, so this action is a first
+    // contact again (amend. 1). Read on every decision, because the store never
+    // sees the switch itself.
+    store?.noteEpoch(ctx.sessionId, limits?.autoEpoch?.() ?? 0);
     // D4 (feat/desktop-auto-accept): a lend needs the daemon's LIVE yes for THIS
     // turn, a lease store to arm, and no person's stop in this turn (D5).
     const auto =
@@ -673,11 +687,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       // (amend. 1) or the once-per-session disclosure (amend. 2). Never on a
       // hard-every-time ask: those carry no `remember` at all.
       if (askable.remember !== undefined) {
-        options.leases?.remember(
-          ctx.sessionId,
-          askable.remember,
-          action.window?.app ?? action.app,
-        );
+        options.leases?.remember(ctx.sessionId, askable.remember, action.window?.app ?? action.app);
       }
       // Defence in depth: only a grant ask can hand over the lease, and only the
       // person's explicit «Allow n min» does — a `lease` choice on an ask that
@@ -850,12 +860,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     // A LENT one-shot (auto-accept, D1): the app is allowed for this session, so
     // this very action runs on a one-shot token with no ask.
     if (decision.verdict === "run" && decision.once === true) {
-      const token = await leases.armOnce(
-        ctx.sessionId,
-        window,
-        DESKTOP_ONCE_MS,
-        decided.turnId,
-      );
+      const token = await leases.armOnce(ctx.sessionId, window, DESKTOP_ONCE_MS, decided.turnId);
       return { token, oneShot: true };
     }
     if (decision.verdict === "run") {
@@ -1441,7 +1446,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   function createLaunchTool(limits: DesktopImageLimits): Tool<{ app: string; args?: string[] }> {
     return {
       name: DESKTOP_LAUNCH_TOOL_NAME,
-      description: `Launch an app on the user's Mac by name or bundle id ("TextEdit", "com.apple.Notes"), optionally with an argv array. Asked EVERY time (it is a side effect beyond any window, so no lease ever covers it) — under the session's auto-accept it runs without asking once the person has allowed that app for this session. ${DESKTOP_GUI_ONLY} ${DESKTOP_BULK_FILES} ${NOT_FROM_USER}`,
+      description: `Launch an app on the user's Mac by name or bundle id ("TextEdit", "com.apple.Notes"), optionally with an argv array. Asked EVERY time (it is a side effect beyond any window, so no lease ever covers it) — under the session's auto-accept it runs without asking once the person has allowed that app for this session — except a terminal or an editor, which is always asked. ${DESKTOP_GUI_ONLY} ${DESKTOP_BULK_FILES} ${NOT_FROM_USER}`,
       inputSchema: z.object({
         app: z.string().min(1).describe("An app name or bundle id."),
         args: z.array(z.string()).optional().describe("Arguments, passed as argv (never a shell)."),
@@ -1450,7 +1455,13 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       concurrency: INPUT_KEY,
       execute: (input, ctx) =>
         run(ctx, async () => {
-          const action: DesktopAction = { op: "launch", app: input.app };
+          const action: DesktopAction = {
+            op: "launch",
+            app: input.app,
+            // Amend. 2's class: launching a terminal/IDE runs commands outside
+            // the shell gate, so core rule 3 keeps it asked every time.
+            ...(isTerminalApp(input.app) ? { terminal: true as const } : {}),
+          };
           const { ctx: decided, lease } = decisionCtx(ctx, limits);
           const decision = decideDesktopAction(lease, action, decided);
           if (decision.verdict === "refuse") return fail(`not done: ${decision.reason}`);

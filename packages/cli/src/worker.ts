@@ -106,6 +106,11 @@ export function workerAgentFactory(
      * desktop-auto-accept.md D3)? The session's own answer, read per call.
      */
     readonly desktopAuto?: (turnId: string) => boolean;
+    /**
+     * The session's auto-accept generation (docs/feat/desktop-auto-accept.md
+     * D4/amend. 1), read beside `desktopAuto`: grants cannot outlive a switch-off.
+     */
+    readonly desktopAutoEpoch?: () => number;
   },
   options: {
     readonly skillScan?: SkillScan;
@@ -159,6 +164,7 @@ export function workerAgentFactory(
       ...(options.desktop ? { desktop: options.desktop } : {}),
       // D3: auto-accept's desktop lend, when the session reports it (per call).
       ...(ctx.desktopAuto ? { desktopAuto: ctx.desktopAuto } : {}),
+      ...(ctx.desktopAutoEpoch ? { desktopAutoEpoch: ctx.desktopAutoEpoch } : {}),
     },
   );
 }

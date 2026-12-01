@@ -93,6 +93,13 @@ export interface DesktopAction {
    * the app whose per-session grant decides whether it is the first contact.
    */
   readonly app?: string;
+  /**
+   * The app `launch` names is a terminal emulator or an IDE, the classifier
+   * being the TOOL's (`isTerminalApp`, like a window's `terminal`). Amend. 2
+   * keeps that class asked EVERY time: launching one with argv runs commands
+   * outside tentacle's own shell gate, so no per-session grant may lend it.
+   */
+  readonly terminal?: true;
 }
 
 /** Why a lease is over. The first reason recorded wins. */
@@ -272,6 +279,17 @@ export function decideDesktopAction(
   if (hardReason !== undefined) {
     if (!auto) {
       return { verdict: "ask", hard: true, reason: hardReason, grants: false };
+    }
+    // A terminal or an IDE, `launch` included, is asked EVERY time (amend. 2,
+    // rule 5b's class): no grant ever lends it, and its approval never grants
+    // one — arbitrary `args` there are a command outside the shell gate.
+    if (action.terminal === true) {
+      return {
+        verdict: "ask",
+        hard: true,
+        reason: firstContact("a terminal or an editor can answer tentacle's own prompts", app),
+        grants: false,
+      };
     }
     // A listing only names windows, and a clipboard WRITE changes nothing the
     // person has not already approved (OD3): one one-shot, no ask.

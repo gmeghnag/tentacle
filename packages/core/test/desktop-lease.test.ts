@@ -803,8 +803,7 @@ describe("a 240-minute lease ends exactly like a 10-minute one (d4c)", () => {
  * back to the ask below.
  */
 describe("auto-accept lends the session's own desktop (desktop-auto-accept)", () => {
-  const auto = (over: Partial<DesktopContext> = {}): DesktopContext =>
-    ctx({ auto: true, ...over });
+  const auto = (over: Partial<DesktopContext> = {}): DesktopContext => ctx({ auto: true, ...over });
   const lent = { apps: ["notes"] } as const;
 
   test("an app's FIRST contact asks once, and an app already lent is granted", () => {
@@ -821,7 +820,11 @@ describe("auto-accept lends the session's own desktop (desktop-auto-accept)", ()
     ).toEqual({ verdict: "grant" });
     // Case/space-insensitive, like the helper's own spelling.
     expect(
-      decideDesktopAction(null, action("type", { window: notes }), auto({ grants: { apps: [" NOTES "] } })),
+      decideDesktopAction(
+        null,
+        action("type", { window: notes }),
+        auto({ grants: { apps: [" NOTES "] } }),
+      ),
     ).toEqual({ verdict: "grant" });
     // Another app, still unlent, is ITS own first contact (amend. 1).
     expect(
@@ -876,14 +879,33 @@ describe("auto-accept lends the session's own desktop (desktop-auto-accept)", ()
       });
     }
     // `launch` naming an app nobody lent is that app's first contact.
-    expect(decideDesktopAction(null, action("launch", { app: "Finder" }), auto({ grants: lent })))
-      .toEqual({
+    expect(
+      decideDesktopAction(null, action("launch", { app: "Finder" }), auto({ grants: lent })),
+    ).toEqual({
+      verdict: "ask",
+      hard: true,
+      reason: "launching an app (Finder)",
+      grants: false,
+      remember: "app",
+    });
+  });
+
+  // Review round 1, finding 3: the app's grant must not lend a LAUNCH of it —
+  // arbitrary argv there is a command outside tentacle's own shell gate.
+  // Mutation: drop the `action.terminal` rule in rule 3 → the second launch runs
+  // unasked (one ask for two launches).
+  test("launching a terminal/IDE asks EVERY time, even with that app lent", () => {
+    const lentTerm = auto({ grants: { apps: ["terminal", "iterm", "code"] } });
+    for (const app of ["Terminal", "iTerm", "Code"]) {
+      expect(
+        decideDesktopAction(null, action("launch", { app, terminal: true }), lentTerm),
+      ).toEqual({
         verdict: "ask",
         hard: true,
-        reason: "launching an app (Finder)",
+        reason: `a terminal or an editor can answer tentacle's own prompts (${app})`,
         grants: false,
-        remember: "app",
       });
+    }
   });
 
   test("what still asks under auto: terminal/IDE and a password field EVERY time", () => {
@@ -916,8 +938,9 @@ describe("auto-accept lends the session's own desktop (desktop-auto-accept)", ()
       grants: false,
       remember: "display",
     });
-    expect(decideDesktopAction(null, action("display_capture"), auto({ grants: { display: true } })))
-      .toEqual({ verdict: "run", once: true });
+    expect(
+      decideDesktopAction(null, action("display_capture"), auto({ grants: { display: true } })),
+    ).toEqual({ verdict: "run", once: true });
     expect(decideDesktopAction(null, action("clipboard_read"), auto())).toEqual({
       verdict: "ask",
       hard: true,
@@ -926,7 +949,11 @@ describe("auto-accept lends the session's own desktop (desktop-auto-accept)", ()
       remember: "clipboard_read",
     });
     expect(
-      decideDesktopAction(null, action("clipboard_read"), auto({ grants: { clipboardRead: true } })),
+      decideDesktopAction(
+        null,
+        action("clipboard_read"),
+        auto({ grants: { clipboardRead: true } }),
+      ),
     ).toEqual({ verdict: "run", once: true });
   });
 
@@ -939,14 +966,25 @@ describe("auto-accept lends the session's own desktop (desktop-auto-accept)", ()
       remember: "app",
     });
     expect(
-      decideDesktopAction(null, action("type", { window: chrome }), auto({ grants: { apps: ["chrome"] } })),
+      decideDesktopAction(
+        null,
+        action("type", { window: chrome }),
+        auto({ grants: { apps: ["chrome"] } }),
+      ),
     ).toEqual({ verdict: "grant" });
   });
 
   test("a hard chord is a one-shot on a lent app and a first contact elsewhere", () => {
-    expect(decideDesktopAction(null, action("keys", { window: notes, hard: true }), auto({ grants: lent })))
-      .toEqual({ verdict: "run", once: true });
-    expect(decideDesktopAction(null, action("keys", { window: notes, hard: true }), auto())).toEqual({
+    expect(
+      decideDesktopAction(
+        null,
+        action("keys", { window: notes, hard: true }),
+        auto({ grants: lent }),
+      ),
+    ).toEqual({ verdict: "run", once: true });
+    expect(
+      decideDesktopAction(null, action("keys", { window: notes, hard: true }), auto()),
+    ).toEqual({
       verdict: "ask",
       hard: true,
       reason: "that key chord (Notes)",
@@ -961,17 +999,19 @@ describe("auto-accept lends the session's own desktop (desktop-auto-accept)", ()
     expect(
       decideDesktopAction(lease, action("type", { window: other }), auto({ grants: lent })),
     ).toEqual({ verdict: "grant" });
-    expect(decideDesktopAction(lease, action("type", { window: notes }), auto({ grants: lent })))
-      .toEqual({ verdict: "run" });
+    expect(
+      decideDesktopAction(lease, action("type", { window: notes }), auto({ grants: lent })),
+    ).toEqual({ verdict: "run" });
     // An unlent app inside a live lease is that app's first contact, not a lease.
-    expect(decideDesktopAction(lease, action("type", { window: budget }), auto({ grants: lent })))
-      .toEqual({
-        verdict: "ask",
-        hard: true,
-        reason: "another window (Numbers)",
-        grants: false,
-        remember: "app",
-      });
+    expect(
+      decideDesktopAction(lease, action("type", { window: budget }), auto({ grants: lent })),
+    ).toEqual({
+      verdict: "ask",
+      hard: true,
+      reason: "another window (Numbers)",
+      grants: false,
+      remember: "app",
+    });
   });
 
   test("never-capture and logout-class stay refused, lent or not (P4)", () => {

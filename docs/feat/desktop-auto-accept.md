@@ -299,7 +299,48 @@ Red first on current code for every behavioural one (§9); mutation-check T5.
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+*— deepseek, 2026-12-01*
+
+### Fix round 1
+
+*— claude-code 2.1.332, 2026-12-01* (the model id the runtime reports, not the reviewer's)
+
+Review round 1's four findings, each with a test RED on the pre-fix code (shown by re-applying the
+old behaviour, then reverting) and GREEN after:
+
+1. **HIGH — turn origin fails open (FIXED).** `HostedSession.ownerTurns` replaces the
+   `ownTurnActive` boolean: a SET of turn ids the daemon ACCEPTED as the person's, and
+   `desktopAuto` answers only for the turn IN FLIGHT (`ownerTurns.has(this.activeTurnId)`), never
+   "some turn was once marked". Marking moved to the acceptance point itself: `prompt(..., own?)`
+   marks after `assertIdle`/`turns.set` (a `knownTurn` retry, a refused prompt or a throw never
+   reach it), `sendNow(..., own?)` marks where it RESERVES the successor. `Connection` passes
+   `own` WITH the call (`this.external !== true`) instead of marking beforehand, and **no longer
+   marks on `enqueue`**: a steer starts no turn, so marking there lent an external caller's
+   running turn (drift from D2, recorded at `connection.ts:913`). `finishTurn`/`endUnstarted` drop
+   the entry. Tests: daemon T10 (owner re-sends a finished turn, then an external turn — `lent`
+   `[true,false]`, not `[true,true]`) and T11 (an owner's steer on a held external turn).
+   Mutation: re-apply the old flag plus the pre-call/enqueue marks → T10, T11 fail, the rest pass;
+   reverted, tree back to the fix.
+2. **MEDIUM — grants survive off→on (FIXED).** `HostedSession.autoAcceptEpoch` moves on every
+   CHANGE of the switch (`setAutoAccept`), threaded as `AgentContext.desktopAutoEpoch` → `wiring`
+   → `DesktopImageLimits.autoEpoch`; `DesktopLeases.noteEpoch` (called in `decisionCtx`, i.e. on
+   every action) voids the session's grants and ends a LENT lease when the generation moved — so
+   off→on with no desktop action in between is a first contact again (amend. 1). A person-granted
+   lease is untouched (OD5). Tests: tools T11 (the turn ends, the epoch moves, the next turn asks)
+   and daemon T12 (the generation moves on a change, not on a repeated same value). Mutations: drop
+   `noteEpoch` → tools T11 red; drop `+= 1` → daemon T12 red; both reverted.
+3. **MEDIUM — `launch` of a terminal/IDE was lendable (FIXED).** `DesktopAction` gains
+   `terminal?: true` (the tools' classifier, like a window's); the launch tool sets it from
+   `isTerminalApp(input.app)`, and core rule 3 answers a hard ask that grants nothing — asked EVERY
+   time (amend. 2: launching one with argv runs commands outside the shell gate). Tests: core
+   (Terminal/iTerm/Code lend nothing) and tools T12 (two launches, two asks). Mutations: drop the
+   tools flag → tools T12 red; disable the core rule → core test red; both reverted.
+4. **MEDIUM — lint red (FIXED).** `bunx biome check --write` over the changed files: clean, 0
+   errors, 0 warnings.
+
+Deliberately not taken: `desktop_close` of a terminal window is still lent by D1's row 3 (closing
+runs no command); only `launch` is amend. 2's ask-every-time class.
+
 
 ## Review
 

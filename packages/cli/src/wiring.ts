@@ -800,6 +800,12 @@ export interface BuildAgentOptions {
    * where a desktop toolset exists (the worker and `serve`), never a pod.
    */
   readonly desktopAuto?: ((turnId: string) => boolean) | undefined;
+  /**
+   * The session's auto-accept generation (D4/amend. 1): the toolset voids a
+   * session's desktop grants when it moves, so off→on with no desktop action in
+   * between asks again. Threaded beside `desktopAuto` (same hosts, same seam).
+   */
+  readonly desktopAutoEpoch?: (() => number) | undefined;
   readonly workloadShell?:
     | { readonly backend: import("@tentacle/tools").WorkloadShellBackend }
     | undefined;
@@ -1563,6 +1569,7 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
       // D3/D4: the session's lend, read per action (a switch flipped mid-turn is
       // seen at the very next one); absent → today's asks.
       ...(options.desktopAuto !== undefined ? { auto: options.desktopAuto } : {}),
+      ...(options.desktopAutoEpoch !== undefined ? { autoEpoch: options.desktopAutoEpoch } : {}),
     })) {
       tools.register(tool);
     }

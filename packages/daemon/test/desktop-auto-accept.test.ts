@@ -37,7 +37,7 @@ afterEach(() => {
  * (P6: the agent fills `ctx.turnId`), and raises the desktop ask when it is not
  * lent — exactly the shape every acting desktop tool has.
  */
-function rig() {
+function rig(over: { readonly gate?: Promise<void> } = {}) {
   const lent: boolean[] = [];
   const noTurn: boolean[] = [];
   const named: boolean[] = [];
@@ -48,6 +48,8 @@ function rig() {
     async *stream(): AsyncIterable<StreamEvent> {
       // ONE tool call per turn, then a plain answer: exactly one `lend` per prompt.
       if (rounds++ % 2 === 0) {
+        // T11 holds the turn here, so a steer can arrive while it runs.
+        if (over.gate !== undefined) await over.gate;
         yield { type: "tool_call", toolCall: { id: "c1", name: "lend", arguments: "{}" } };
       } else {
         yield { type: "text", delta: "ok" };
@@ -209,5 +211,68 @@ describe("desktopAuto: the session's own turn, and only it", () => {
     // The turn id is the agent's, not the daemon's: what the tool compares is
     // never a name the daemon could have vouched for (D3 O1).
     expect(turnId).not.toBe("t1");
+  });
+
+  // Review round 1, finding 1: the origin verdict belongs to the turn it was
+  // given for. A re-sent prompt is answered from `knownTurn` — nothing starts,
+  // so nothing may be marked, or the NEXT (external) turn inherits the loan.
+  // Mutation: mark before/independently of acceptance (the old `ownTurnActive`
+  // flag) → lent is [true, true] and the external turn runs unasked.
+  test("T10 a re-sent, finished turn lends nothing to the next one", async () => {
+    const r = rig();
+    const owner = await r.connect();
+    await turn(r, owner);
+    expect(r.lent).toEqual([true]);
+    // The owner re-sends the very same, already-finished turn id.
+    await owner.request("session/prompt", GO);
+    // An external caller's turn runs next: it is nobody's own loan.
+    const external = await r.connect({ external: true });
+    await external.open();
+    await external.request("session/prompt", { ...GO, turnId: "t2" });
+    await until(() => r.lent.length === 2);
+    expect(r.lent).toEqual([true, false]);
+    await until(() => external.asks().length === 1);
+  });
+
+  // Review round 1, finding 1 (second half): a STEER never starts a turn, so it
+  // must not lend the turn it steers — even the owner's own steer, on an external
+  // caller's turn. Mutation: mark on `enqueue` (the old code) → lent is [true].
+  test("T11 an owner's steer does not lend an external caller's turn", async () => {
+    let release = (): void => {};
+    const gate = new Promise<void>((resolve) => {
+      release = () => resolve();
+    });
+    const r = rig({ gate });
+    const owner = await r.connect();
+    await owner.open();
+    await owner.request("session/set_auto_accept", { on: true });
+    const external = await r.connect({ external: true });
+    await external.open();
+    // `prompt` acks at once and the model is holding t2: the turn is running.
+    await external.request("session/prompt", { ...GO, turnId: "t2" });
+    await owner.request("session/enqueue", { id: "e1", turnId: "t2", text: "steer" });
+    release();
+    await until(() => r.lent.length === 1);
+    expect(r.lent).toEqual([false]);
+    await until(() => external.asks().length === 1);
+  });
+
+  // Review round 1, finding 2 (daemon half): the toolset's grant store voids a
+  // session's grants when the switch's GENERATION moves. Mutation: drop
+  // `autoAcceptEpoch += 1` (or bump it unconditionally) → this is red.
+  test("T12 the switch's generation moves on every CHANGE, and only then", async () => {
+    const r = rig();
+    const client = await r.connect();
+    await client.open();
+    const hosted = r.host.get("S");
+    expect(hosted?.desktopAutoEpoch()).toBe(0);
+    await client.request("session/set_auto_accept", { on: true });
+    expect(hosted?.desktopAutoEpoch()).toBe(1);
+    await client.request("session/set_auto_accept", { on: false });
+    await client.request("session/set_auto_accept", { on: true });
+    expect(hosted?.desktopAutoEpoch()).toBe(3);
+    // The same value again is not a move: nothing already granted is voided.
+    await client.request("session/set_auto_accept", { on: true });
+    expect(hosted?.desktopAutoEpoch()).toBe(3);
   });
 });

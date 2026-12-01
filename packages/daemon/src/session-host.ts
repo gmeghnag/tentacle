@@ -176,6 +176,11 @@ export interface AgentContext {
    */
   readonly desktopAuto?: (turnId: string) => boolean;
   /**
+   * The session's auto-accept generation (`HostedSession.desktopAutoEpoch`): the
+   * toolset voids its per-session desktop grants when it moves (D4/amend. 1).
+   */
+  readonly desktopAutoEpoch?: () => number;
+  /**
    * A LIVE session's state the new agent must take over instead of building
    * its own (`session/update_settings`, docs/feat/session-settings-apply.md):
    * its broker (the requester is installed on it), its jobs (their exits are
@@ -1994,6 +1999,7 @@ export class SessionHost {
       // D3: the desktop lend is the SESSION's answer, read per call — a switch
       // flipped mid-turn changes the very next action (D2).
       desktopAuto: (turnId: string) => bound.hosted?.desktopAuto(turnId) ?? false,
+      desktopAutoEpoch: () => bound.hosted?.desktopAutoEpoch() ?? 0,
     });
     // core `ChatMessage` is structurally the wire schema.
     const session = new Session(agent, id, messages && messages.length > 0 ? { messages } : {});
@@ -2162,6 +2168,7 @@ export class SessionHost {
       ...(this.opts.apps ? { apps: () => hosted.appsLink() } : {}),
       ...(this.opts.previews ? { previews: () => hosted.previewsLink() } : {}),
       desktopAuto: (turnId: string) => hosted.desktopAuto(turnId),
+      desktopAutoEpoch: () => hosted.desktopAutoEpoch(),
     });
     const foreign =
       next.permissions !== reuse.permissions ||

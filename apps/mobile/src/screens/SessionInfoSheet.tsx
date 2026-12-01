@@ -487,7 +487,8 @@ export function SessionInfoSheet({
                       palette={palette}
                       title="Auto-accept"
                       subtitle={
-                        autoAcceptError ?? "Allow every ask in this session, on every device, desktop included"
+                        autoAcceptError ??
+                        "Allow every ask in this session, on every device, desktop included"
                       }
                       onSheet
                       minHeight={44}
