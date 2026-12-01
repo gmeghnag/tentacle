@@ -67,7 +67,7 @@ function controllableJobs(): JobController & { fireExit(job: BackgroundJob): voi
 function agentJobsRig(cap = 2) {
   let n = 0;
   const jobs = new AgentJobs(cap);
-  jobs.bind({ launched: () => `sa-${++n}`, ended: () => {} });
+  jobs.bind({ launched: () => ({ agentId: `sa-${++n}` }), ended: () => {} });
   return jobs;
 }
 

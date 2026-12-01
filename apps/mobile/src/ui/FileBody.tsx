@@ -16,10 +16,11 @@
  * body IS that diff for a file tool now.
  */
 import type { JSX } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import type { FileBodyView, FileLine } from "../file-body.ts";
 import { scopeColor } from "../syntax-color.ts";
 import { DENSE_FONT_SCALE, type Palette, typography } from "../theme.ts";
+import { HScrollBlock } from "./HScrollBlock.tsx";
 import { Text } from "./Text.tsx";
 
 export interface FileBodyProps {
@@ -47,25 +48,30 @@ function rowColor(line: FileLine, palette: Palette): string {
 }
 
 export function FileBody({ view, palette, callId, full, onShowAll }: FileBodyProps): JSX.Element {
+  // The tap (show all) is on the header, the lines INSIDE the scroller and the
+  // "more" line — never on an ancestor of the scroller, which would be the JS
+  // responder and stop it scrolling (docs/fix/mobile-hscroll-vs-time-swipe.md).
+  const tap = {
+    disabled: full || onShowAll === undefined,
+    onPress: onShowAll,
+    accessibilityRole: "button" as const,
+    accessibilityLabel: `${view.header}. ${view.hidden > 0 ? "Tap to see all the lines." : ""}`,
+  };
   return (
-    <Pressable
-      testID={`diff-${callId}`}
-      accessibilityRole="button"
-      disabled={full || onShowAll === undefined}
-      onPress={onShowAll}
-      accessibilityLabel={`${view.header}. ${view.hidden > 0 ? "Tap to see all the lines." : ""}`}
-    >
+    <View testID={`diff-${callId}`}>
       {/* The header, said ONCE, in one light line: `lines A–B of N · LANG`. */}
-      <Text
-        testID={`file-${callId}-header`}
-        numberOfLines={1}
-        maxFontSizeMultiplier={DENSE_FONT_SCALE}
-        style={[typography.footnote, styles.header, { color: palette.sec }]}
-      >
-        {view.header}
-      </Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-        <View style={styles.lines}>
+      <Pressable {...tap}>
+        <Text
+          testID={`file-${callId}-header`}
+          numberOfLines={1}
+          maxFontSizeMultiplier={DENSE_FONT_SCALE}
+          style={[typography.footnote, styles.header, { color: palette.sec }]}
+        >
+          {view.header}
+        </Text>
+      </Pressable>
+      <HScrollBlock showsHorizontalScrollIndicator={false}>
+        <Pressable {...tap} style={styles.lines}>
           {view.lines.map((line, at) => (
             <View
               // A line's position is its identity within one body (the view is
@@ -103,17 +109,19 @@ export function FileBody({ view, palette, callId, full, onShowAll }: FileBodyPro
               </Text>
             </View>
           ))}
-        </View>
-      </ScrollView>
+        </Pressable>
+      </HScrollBlock>
       {view.hidden === 0 ? null : (
-        <Text
-          testID={`file-${callId}-more`}
-          style={[typography.footnote, styles.more, { color: palette.accent }]}
-        >
-          {`… ${view.hidden} more ${view.hidden === 1 ? "line" : "lines"} · tap to see all`}
-        </Text>
+        <Pressable {...tap}>
+          <Text
+            testID={`file-${callId}-more`}
+            style={[typography.footnote, styles.more, { color: palette.accent }]}
+          >
+            {`… ${view.hidden} more ${view.hidden === 1 ? "line" : "lines"} · tap to see all`}
+          </Text>
+        </Pressable>
       )}
-    </Pressable>
+    </View>
   );
 }
 

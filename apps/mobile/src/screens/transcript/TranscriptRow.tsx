@@ -54,6 +54,7 @@ import {
 import { subAgentLine } from "../../tool-summary.ts";
 import { type ImageRef, type Row, imageRowText } from "../../transcript-rows.ts";
 import { FileBody } from "../../ui/FileBody.tsx";
+import { HScrollPress } from "../../ui/HScrollBlock.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { StepBody, StepNode } from "../../ui/StepNode.tsx";
 import { Text } from "../../ui/Text.tsx";
@@ -209,23 +210,32 @@ function CopyPress({
   if (onCopy === undefined) {
     return <>{children}</>;
   }
+  const press = {
+    onLongPress: () => onCopy(row, "press"),
+    // The release is when a person can look: the pill's window starts there.
+    onPressOut: () => onCopyRelease?.(),
+    delayLongPress: LONG_PRESS_MS,
+  };
+  // A Pressable AROUND a sideways block is the JS responder from touch start and
+  // iOS then refuses to scroll it (docs/fix/mobile-hscroll-vs-time-swipe.md,
+  // Step 0): the press is a context, answered by `PressArea` (text) and by each
+  // `HScrollBlock` (inside its scroller), never by an ancestor of one.
   return (
-    <Pressable
-      testID={`row-${row.key}-copy`}
-      onLongPress={() => onCopy(row, "press")}
-      // The release is when a person can look: the pill's window starts there.
-      onPressOut={() => onCopyRelease?.()}
-      delayLongPress={LONG_PRESS_MS}
-      accessibilityActions={[{ name: "copy", label: "Copy message" }]}
-      onAccessibilityAction={(event) => {
-        if (event.nativeEvent.actionName === "copy") {
-          // No touch, so no onPressOut: the pill must count down by itself.
-          onCopy(row, "action");
-        }
-      }}
-    >
-      {children}
-    </Pressable>
+    <HScrollPress.Provider value={press}>
+      <View
+        testID={`row-${row.key}-copy`}
+        accessible
+        accessibilityActions={[{ name: "copy", label: "Copy message" }]}
+        onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === "copy") {
+            // No touch, so no onPressOut: the pill must count down by itself.
+            onCopy(row, "action");
+          }
+        }}
+      >
+        {children}
+      </View>
+    </HScrollPress.Provider>
   );
 }
 

@@ -136,7 +136,11 @@ describe("background sub-agents wiring (docs/feat/subagent-background.md, T38)",
     // The daemon binds the host in a real session (`HostedSession`); here we do
     // it, so `start` mints an `sa-N` as usual.
     let n = 0;
-    reused.bind({ launched: () => `sa-${++n}`, ended: () => {}, now: () => Date.now() });
+    reused.bind({
+      launched: () => ({ agentId: `sa-${++n}` }),
+      ended: () => {},
+      now: () => Date.now(),
+    });
     const tool = wired.tools.get("agent_control");
     if (tool === undefined) throw new Error("agent_control is not wired");
     const gate = Promise.withResolvers<{ report: string; toolUses: number; stopReason: string }>();

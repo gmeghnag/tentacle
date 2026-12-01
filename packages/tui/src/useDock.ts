@@ -44,7 +44,13 @@ import {
   toggleList,
 } from "./background-focus.ts";
 import { type DockJobRow, frozenAgent, frozenJob, listVisible } from "./background-list.ts";
-import { type BackgroundAgentRow, sameIds, sameJobIds, sameReads } from "./background-view.ts";
+import {
+  type BackgroundAgentRow,
+  agentLabel,
+  sameIds,
+  sameJobIds,
+  sameReads,
+} from "./background-view.ts";
 import type { LineEditor } from "./hooks.ts";
 import { JOB_REFRESH_MS } from "./job-drawer.ts";
 import { type ScheduleDockRow, departedScheduleNotice } from "./schedule-view.ts";
@@ -510,11 +516,13 @@ export function useDock(host: DockHost): DockLayer {
         const placement = refusalPlacement(dockRef.current, id, fieldValueRef.current);
         if (placement === "field") {
           field.set(value);
-          pushNotice(`_not sent to ${id}: ${reason}_`);
+          pushNotice(`_not sent to ${agentLabel(id, subagentsRef.current)}: ${reason}_`);
           return;
         }
         setDock((prev) => restoreRefused(prev, id, value));
-        pushNotice(`_not sent to ${id}: ${reason} — kept as a draft: ${value}_`);
+        pushNotice(
+          `_not sent to ${agentLabel(id, subagentsRef.current)}: ${reason} — kept as a draft: ${value}_`,
+        );
       };
       void session.messageSubagent(id, text).then(
         (result) => {

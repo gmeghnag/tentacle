@@ -43,6 +43,7 @@ import {
   writeRecord,
 } from "./connect-store.ts";
 import { type ConnectDeps, type ConnectOptions, connectTui } from "./connect.ts";
+import { untrustedText } from "./untrusted-text.ts";
 
 type Carrier = (address: string) => () => Promise<ByteCarrier>;
 
@@ -300,6 +301,27 @@ function unknownName(configDir: string, name: string): Error {
   );
 }
 
+/** A name that is no paired computer, answered with the command that works. */
+export class MissingComputerError extends Error {}
+
+/**
+ * `main`'s `[connect error]` text: ONE cleaned line, except our own
+ * `MissingComputerError`, whose lines and indents are kept (each line cleaned).
+ */
+export function connectErrorText(error: unknown): string {
+  const message = messageOf(error);
+  if (!(error instanceof MissingComputerError)) {
+    return untrustedText(message);
+  }
+  return message
+    .split("\n")
+    .map((line) => {
+      const indent = /^ */.exec(line)?.[0] ?? "";
+      return `${indent}${untrustedText(line.slice(indent.length))}`;
+    })
+    .join("\n");
+}
+
 /** `connect <name>`: `connectTui` over the paired computer's device dial. */
 export async function connectComputer(
   name: string,
@@ -310,13 +332,26 @@ export async function connectComputer(
     readonly write: (line: string) => void;
     readonly startTui: ConnectDeps["startTui"];
     readonly pick?: ConnectDeps["pick"];
+    /**
+     * `ps`'s answer for a name that is no paired computer (a session id, a
+     * folder): the command that works, or `undefined` for nothing.
+     */
+    readonly explainMissing?: (arg: string) => Promise<string | undefined>;
   },
 ): Promise<void> {
   const read = readRecord(deps.configDir, name);
   if (!read.ok) {
-    throw read.kind === "missing"
-      ? unknownName(deps.configDir, name)
-      : new Error(`${read.path}: ${read.reason} — left untouched`);
+    if (read.kind !== "missing") {
+      throw new Error(`${read.path}: ${read.reason} — left untouched`);
+    }
+    if (deps.explainMissing === undefined) {
+      throw unknownName(deps.configDir, name);
+    }
+    const hint = await deps.explainMissing(name).catch(() => undefined);
+    throw new MissingComputerError(
+      hint ??
+        `${unknownName(deps.configDir, name).message}\n        see what you can open: tentacle ps`,
+    );
   }
   const { record } = read;
   const key = await loadKey(deps.keys, record);

@@ -53,6 +53,7 @@ export const BROWSER_NET_TOOL_NAME = "browser_net";
 export const BROWSER_CONSOLE_TOOL_NAME = "browser_console";
 export const BROWSER_CLICK_TOOL_NAME = "browser_click";
 export const BROWSER_TYPE_TOOL_NAME = "browser_type";
+export const BROWSER_SCROLL_TOOL_NAME = "browser_scroll";
 export const BROWSER_CLOSE_TOOL_NAME = "browser_close";
 
 /** The `browser` group, in one place (the core table and the sub-agent filter read it). */
@@ -65,11 +66,16 @@ export const BROWSER_TOOL_NAMES: readonly string[] = [
   BROWSER_CONSOLE_TOOL_NAME,
   BROWSER_CLICK_TOOL_NAME,
   BROWSER_TYPE_TOOL_NAME,
+  // docs/feat/browser-act.md: a scroll moves only the page's own viewport, so
+  // it never asks; it is still a `write` on the tab (OD2).
+  BROWSER_SCROLL_TOOL_NAME,
   BROWSER_CLOSE_TOOL_NAME,
 ];
 
 /** The hub / extension saying a tab is gone (closed, dragged out, released). */
 const CLOSED_TAB = /not one of this session's tabs|the user closed this tab/;
+/** An extension older than an op this build sends (version skew, not a page error). */
+const UNKNOWN_OP = /unknown (page )?op /;
 
 /** The most text one result inlines (the spill transform handles the rest). */
 export const BROWSER_TEXT_MAX = 64 * 1024;
@@ -118,7 +124,7 @@ const STATUS_TITLE_MAX = 200;
 const STATUS_WHERE_MAX = 2048;
 
 export interface BrowserToolset {
-  /** The nine tools, sharing this daemon's per-session state. */
+  /** The ten tools, sharing this daemon's per-session state. */
   tools(limits: BrowserImageLimits): Tool[];
   /**
    * The session's tabs for `browser/status` (B5b). A READ: a session that has
@@ -263,6 +269,18 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
   const lastUrls = new Map<string, Map<number, string>>();
   const aliases = new Map<string, Map<number, number>>();
   const visitedBy = new Map<string, Set<string>>();
+  /**
+   * Which tabs this toolset saw as the SESSION's OWN — the only ones a closed
+   * tab is ever reopened for (docs/feat/browser-act.md OD3): a tab an `open`
+   * returned, a reopen's fresh id, or a `tabs` entry not marked `handedOver`.
+   */
+  const ownBy = new Map<string, Set<number>>();
+  /**
+   * Tabs the user handed over (a `tabs` entry or a probe said so), or that an
+   * own tab stopped being: they are out of `own` for good, so a closed one
+   * STAYS closed (OD3/OD4 — `browser_close` on an own tab is unaffected).
+   */
+  const handedBy = new Map<string, Set<number>>();
   const mapOf = <V>(m: Map<string, V>, s: string, make: () => V): V => {
     let v = m.get(s);
     if (v === undefined) {
@@ -273,6 +291,20 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
   };
   const urls = (s: string) => mapOf(lastUrls, s, () => new Map<number, string>());
   const visited = (s: string) => mapOf(visitedBy, s, () => new Set<string>());
+  const own = (s: string) => mapOf(ownBy, s, () => new Set<number>());
+  const handed = (s: string) => mapOf(handedBy, s, () => new Set<number>());
+  /** This tab is the session's own: a closed one may be reopened. */
+  const markOwn = (s: string, tab: unknown): void => {
+    if (typeof tab !== "number") return;
+    handed(s).delete(tab);
+    own(s).add(tab);
+  };
+  /** The user has this tab (a hand-over, or it left us): never reopen it again. */
+  const markHanded = (s: string, tab: unknown): void => {
+    if (typeof tab !== "number") return;
+    own(s).delete(tab);
+    handed(s).add(tab);
+  };
   /**
    * Remember the tab's URL. The navigation gate (§5) works from facts BEFORE an
    * action, so a redirect or the page's own script can still take a tab to a
@@ -299,14 +331,15 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
   const resolveTab = (s: string, tab: number): number => aliases.get(s)?.get(tab) ?? tab;
 
   /**
-   * Run `body` on the session's tab. A tab found closed (by the user, by Chrome,
-   * by `browser_close`; own or handed over) whose last URL this session knows is
-   * REOPENED there in a new tab of the group, and `body` runs on it (owner, B5
-   * addition 2). The last URL may be one nobody approved (a redirect / script
-   * target, a handed-over page): a domain this session was never allowed to
-   * reach asks first, exactly like `browser_open` (Review B5 finding 3). The old
-   * id keeps pointing at the new tab. An id this session never saw is not
-   * reopened: the hub's refusal stands (D1).
+   * Run `body` on the session's tab. A tab found closed whose last URL this
+   * session knows AND that this toolset saw as the session's OWN is REOPENED
+   * there in a new tab of the group, and `body` runs on it (owner, B5 addition
+   * 2). A tab the user handed over is never reopened: it stays closed, said
+   * plainly (docs/feat/browser-act.md OD3/OD4). The last URL may be one nobody
+   * approved (a redirect / script target): a domain this session was never
+   * allowed to reach asks first, exactly like `browser_open` (Review B5 finding
+   * 3). The old id keeps pointing at the new tab. An id this session never saw
+   * is not reopened: the hub's refusal stands (D1).
    */
   async function onTab(
     ctx: ToolContext,
@@ -321,6 +354,16 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     } catch (e) {
       const url = urls(s).get(current);
       if (url === undefined || !CLOSED_TAB.test(errorOf(e))) throw e;
+      if (!own(s).has(current)) {
+        if (!handed(s).has(current)) throw e;
+        // OD4: an ordinary error with a clear message — no ask, no reopen.
+        return fail(
+          clean(
+            s,
+            `tab ${current} was handed over by the user and they closed it — it stays closed; browser_tabs lists the current ones`,
+          ),
+        );
+      }
       const verdict = classifyAction({ kind: "open", targetUrl: url, visited: visited(s) });
       const title = `Reopen ${originOf(url)} (tab ${tab} was closed)`;
       const refused = await gate(ctx, s, verdict, title, ask);
@@ -330,6 +373,9 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
       const fresh = r.tab;
       if (typeof fresh !== "number") throw e;
       urls(s).set(fresh, url);
+      // The old id resolves through the alias below, so only the fresh one
+      // counts from here on: it is the session's own until the user takes it.
+      markOwn(s, fresh);
       const al = mapOf(aliases, s, () => new Map<number, number>());
       for (const [from, to] of al) if (to === current) al.set(from, fresh);
       al.set(tab, fresh);
@@ -408,6 +454,9 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
         const lines = list.map((t) => {
           const note = learn(s, t.id, t.url);
           if (note !== "") notes.push(note);
+          // OD3: what the hub says now decides whether a later close may reopen it.
+          if (t.handedOver === true) markHanded(s, t.id);
+          else markOwn(s, t.id);
           const flags = [
             t.traced === true ? "traced" : "",
             t.handedOver === true ? "handed over" : "",
@@ -470,6 +519,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
           const r = obj(await withChrome(() => call(s, op)));
           const url = str(r.url) || input.url;
           const note = learn(s, r.tab, url, input.url);
+          markOwn(s, r.tab);
           return {
             content: clean(
               s,
@@ -687,6 +737,14 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
   ): Promise<{ facts: ElementFacts; handedOver: boolean }> {
     const r = obj(await call(s, { ...op, probe: true }));
     const f = obj(r.facts);
+    // OD3: the hub's flag on a probe says "handed over AND not yet acted on" —
+    // `Ownership.markActed` spends it after the first action
+    // (cli/src/browser-host.ts:285). So `true` is authoritative and `false`
+    // proves NOTHING about ownership. The hub outlives the daemon, so after a
+    // restart its flag is `false` for a handed-over tab this toolset has never
+    // seen: ownership comes only from `open`, a reopen or a `tabs` entry (the
+    // extension's lasting flag), never from a probe (Review round 55/56).
+    if (r.handedOver === true) markHanded(s, op.tab);
     return {
       facts: { ...f, tag: str(f.tag) } as ElementFacts,
       handedOver: r.handedOver === true,
@@ -832,6 +890,75 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
       ),
   });
 
+  // ---- browser_scroll (docs/feat/browser-act.md) -----------------------------
+
+  type ScrollInput = {
+    readonly tab: number;
+    readonly to?: "down" | "up" | "top" | "bottom";
+    readonly pages?: number;
+    readonly ref?: string;
+  };
+  const createScrollTool = (ask: PermissionRequester | undefined): Tool<ScrollInput> => ({
+    name: BROWSER_SCROLL_TOOL_NAME,
+    description: `Move one of this session's tabs: \`to\` "down" (default) or "up" by \`pages\` screens (0.1–10), jump "top"/"bottom", or bring an element \`ref\` (from browser_read's outline) into view. Scrolling never asks the user: it changes nothing but the page's own viewport. ${NOT_FROM_USER}`,
+    inputSchema: z.object({
+      tab: tabField,
+      to: z.enum(["down", "up", "top", "bottom"]).optional(),
+      pages: z.number().min(0.1).max(10).optional(),
+      ref: z.string().max(64).optional(),
+    }) as z.ZodType<ScrollInput>,
+    permission: "none",
+    // A write on the tab: it can never interleave with a click there (OD2).
+    concurrency: tabKey("write"),
+    execute: (input, ctx) =>
+      run(ctx, (s) =>
+        onTab(ctx, s, input.tab, ask, async (tab) => {
+          // The policy lives in the classifier (one tested home): a no-op here.
+          const verdict = classifyAction({ kind: "scroll", visited: visited(s) });
+          const refused = await gate(ctx, s, verdict, `Scroll tab ${tab}`, ask);
+          if (refused !== undefined) return refused;
+          const op: Extract<HubOp, { op: "scroll" }> = {
+            op: "scroll",
+            sessionUid: s,
+            tab,
+            ...(input.to !== undefined ? { to: input.to } : {}),
+            ...(input.pages !== undefined ? { pages: input.pages } : {}),
+            ...(input.ref !== undefined ? { ref: input.ref } : {}),
+          };
+          let r: Record<string, unknown>;
+          try {
+            r = obj(await call(s, op));
+          } catch (e) {
+            // Version skew: this extension predates the op (`unknown page op
+            // scroll`) or the hub refused it. Nothing moved — say what to do.
+            if (!UNKNOWN_OP.test(errorOf(e))) throw e;
+            return fail(
+              "this browser extension predates browser_scroll — run `tentacle browser setup` and reload the extension",
+            );
+          }
+          const y = Math.round(Number(r.y ?? 0));
+          const maxY = Math.round(Number(r.maxY ?? 0));
+          const moved = Math.round(Number(r.moved ?? 0));
+          const pct = maxY > 0 ? Math.round((y / maxY) * 100) : 100;
+          const state = [r.atTop === true ? "at top" : "", r.atBottom === true ? "at bottom" : ""]
+            .filter((x) => x !== "")
+            .join(" · ");
+          // Honest: an inner-scroller app scrolls its own container, not the page.
+          const stuck =
+            moved === 0 && input.ref === undefined
+              ? "\nthe page did not move — on a page that scrolls an inner panel, pass a `ref` from browser_read's outline (inside that panel)"
+              : "";
+          const where = whereOf(s, tab);
+          return {
+            content: clean(
+              s,
+              `${untrustedFrame(where)}\nscrolled tab ${tab} to ${String(y)}/${String(maxY)} (${String(pct)}%)${state ? ` · ${state}` : ""}${stuck}\nread the tab with browser_read to see it`,
+            ),
+          };
+        }),
+      ),
+  });
+
   // ---- browser_close (B5) ----------------------------------------------------
 
   const closeTool: Tool<{ tab: number }> = {
@@ -872,6 +999,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
         createConsoleTool(limits.ask),
         createClickTool(limits.ask),
         createTypeTool(limits.ask),
+        createScrollTool(limits.ask),
         closeTool,
       ];
     },

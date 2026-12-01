@@ -155,6 +155,22 @@ export const HubOp = z.discriminatedUnion("op", [
     tab: TabId,
     cursor: z.number().int().nonnegative().optional(),
   }),
+  /**
+   * Move a tab's viewport (docs/feat/browser-act.md OD2): never asks, so it
+   * needs no `probe`/`expect`. It is still a `write` on the tab at the tool
+   * level, so it can never interleave with a click there.
+   */
+  z.object({
+    op: z.literal("scroll"),
+    sessionUid: z.string(),
+    tab: TabId,
+    /** `down` (default) / `up` by `pages` screens, or a jump. */
+    to: z.enum(["down", "up", "top", "bottom"]).optional(),
+    /** How many viewport-heights one `down`/`up` moves (default 1). */
+    pages: z.number().min(0.1).max(10).optional(),
+    /** An element ref from `browser_read`'s outline: scroll it into view instead. */
+    ref: z.string().max(64).optional(),
+  }),
   /** Close an own tab; a handed-over one is released back to the user, never closed (B5). */
   z.object({ op: z.literal("close"), sessionUid: z.string(), tab: TabId }),
   z.object({

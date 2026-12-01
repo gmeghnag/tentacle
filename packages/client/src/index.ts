@@ -4,6 +4,9 @@
  * a local `Session`, plus the WebSocket channel adapter and the wire↔local
  * mappings.
  */
+// The ONE sub-agent name grammar, for the TUI (which does not depend on
+// `@tentacle/protocol` at runtime): docs/feat/subagent-slug-model.md D4.
+export { isSubagentName, SUBAGENT_NAME_MAX } from "@tentacle/protocol";
 export * from "./address-dial.ts";
 export * from "./apps.ts";
 export * from "./previews.ts";

@@ -15,7 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { SessionRecord } from "@tentacle/agent";
-import type { ChatMessage } from "@tentacle/core";
+import { AgentJobLedger, type ChatMessage } from "@tentacle/core";
 import { sleeperArgv } from "../../../scripts/test/support/child-argv.ts";
 import { encodeOwnerMarker } from "../src/daemon-state-file.ts";
 import { SessionBlobs } from "../src/session-blobs.ts";
@@ -1302,5 +1302,70 @@ describe("a read error before a rewrite never reads as an absent file (W7 F6)", 
     expect(await load(store, "s")).toEqual([user("a")]);
     await store.write(new FakeReader("s").read(d1.base([user("b")]), "cold"));
     expect(await load(store, "s")).toEqual([user("b")]);
+  });
+});
+
+// docs/feat/subagent-slug-model.md — a reload shows the slug the model chose.
+// The name rides the non-critical `subagent_background` marker, so a restarted
+// session's notes read the same slug it saw, and the new ledger reserves it.
+describe("a NAMED child survives a reload", () => {
+  test("the lost and the finished note both name the slug", async () => {
+    // Mutation: `subagentLoadNotes` without `entry.name` → both notes read
+    // `sa-N` and the slug the model saw is gone → red.
+    const where = fresh();
+    const store = new LogSessionStore(where);
+    const log = new FakeLog("D1");
+    const reader = new FakeReader("s");
+    await store.write(reader.read(log.base([user("go")]), "cold"));
+    await store.write(
+      reader.read([
+        log.subagentBackground("sa-1", "c1", "fix-tests"),
+        log.subagentBackground("sa-2", "c2", "map-repo"),
+        log.subagentEnd("sa-2", "R"),
+      ]),
+    );
+    const messages = await load(store, "s");
+    if (typeof messages === "string") throw new Error(messages);
+    const contents = messages.map((m) => m.content);
+    expect(contents.some((c) => c.includes("sa-1 (name: fix-tests) (map the repo) was lost"))).toBe(
+      true,
+    );
+    expect(contents.some((c) => c.includes("sa-2 (name: map-repo)"))).toBe(true);
+  });
+
+  test("an invalid name on disk is dropped: the notes read the id, never a broken label", async () => {
+    const where = fresh();
+    const store = new LogSessionStore(where);
+    const log = new FakeLog("D1");
+    const reader = new FakeReader("s");
+    await store.write(reader.read(log.base([user("go")]), "cold"));
+    await store.write(reader.read([log.subagentBackground("sa-1", "c1", "Evil\u001b[31m")]));
+    const messages = await load(store, "s");
+    if (typeof messages === "string") throw new Error(messages);
+    const lost = messages.find((m) => m.note?.kind === "subagent_lost");
+    expect(lost?.content).toContain("sa-1 (map the repo) was lost");
+    expect(lost?.content).not.toContain("Evil");
+  });
+
+  test("the reloaded live ledger reserves the slug: a new `fix-tests` becomes fix-tests-2", async () => {
+    // Mutation: no `(name: …)` scan in `fromHistory` → the restarted session
+    // hands out the slug again and two rows read alike → red.
+    const where = fresh();
+    const store = new LogSessionStore(where);
+    const log = new FakeLog("D1");
+    const reader = new FakeReader("s");
+    await store.write(reader.read(log.base([user("go")]), "cold"));
+    await store.write(reader.read([log.subagentBackground("sa-1", "c1", "fix-tests")]));
+    const messages = await load(store, "s");
+    if (typeof messages === "string") throw new Error(messages);
+    const ledger = AgentJobLedger.fromHistory(messages);
+    const body = ledger.background({
+      agentId: "sa-2",
+      callId: "c2",
+      agentType: "explore",
+      description: "d",
+      requestedName: "fix-tests",
+    });
+    expect(body?.name).toBe("fix-tests-2");
   });
 });

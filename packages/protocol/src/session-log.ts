@@ -282,6 +282,13 @@ export const LogSubagentBackgroundEntrySchema = z.object({
   callId: z.string().min(1).max(SUBAGENT_CALL_ID_MAX_CHARS),
   agentType: z.string().min(1).max(SUBAGENT_AGENT_TYPE_MAX_CHARS),
   description: z.string().max(SUBAGENT_DESCRIPTION_MAX_CHARS),
+  /**
+   * The slug the model named this child (docs/feat/subagent-slug-model.md).
+   * Bounded like `agentId` and STRIPPED on write by its emitter; a reader
+   * validates it with `isSubagentName` and treats a failure as absent, so a bad
+   * value never costs the marker (which stays non-critical).
+   */
+  name: z.string().max(64).optional(),
 });
 
 /** A background sub-agent ended (`report`: its work product, capped by the emitter). */

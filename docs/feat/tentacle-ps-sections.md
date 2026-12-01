@@ -1,5 +1,7 @@
 # feat/tentacle-ps-sections — `tentacle ps`: SESSIONS · DAEMONS · WORKLOADS
 
+> **Superseded for plain `ps`** by `docs/feat/ps-how-to-reach.md`: one table replaces the sections.
+
 > **Status:** implementation (APPROVED — planner, decisions delegated by the owner)
 > **Branch:** `feat/tentacle-ps-sections`
 > **Size:** S · **Blast:** contained (CLI listing; one additive export in `@tentacle/k8s`, OD10) · **Suited:** Sonnet, standard Review

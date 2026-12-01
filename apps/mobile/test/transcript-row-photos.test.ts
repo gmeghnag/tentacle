@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Fragment, isValidElement } from "react";
+import "./hooks-shim.ts";
 
 const SRC = join(import.meta.dir, "..", "src");
 

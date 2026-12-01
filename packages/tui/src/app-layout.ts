@@ -39,7 +39,7 @@ import {
   jobDrawerView,
   listVisible,
 } from "./background-list.ts";
-import type { BackgroundAgentRow } from "./background-view.ts";
+import { type BackgroundAgentRow, agentLabel } from "./background-view.ts";
 import { browserStatusSign } from "./browser-view.ts";
 import { type CapsPhase, capsMarker } from "./capability-toggles.ts";
 import {
@@ -100,6 +100,11 @@ export interface FrameInput {
   readonly dockNow: number;
   readonly subagents: readonly BackgroundAgentRow[] | undefined;
   readonly subagentsRef: { current: readonly BackgroundAgentRow[] | undefined };
+  /**
+   * The main agent's model as the status line paints it (`shownModel`): an
+   * inherited child's row fills its model cell with it (docs/feat/subagent-slug-model.md D1).
+   */
+  readonly mainModel: string;
   readonly jobRows: readonly DockJobRow[] | undefined;
   readonly jobRowsRef: { current: readonly DockJobRow[] | undefined };
   /**
@@ -226,6 +231,7 @@ export function frameLayout(input: FrameInput) {
     dockNow,
     subagents,
     subagentsRef,
+    mainModel,
     jobRows,
     jobRowsRef,
     scheduleRows,
@@ -388,6 +394,7 @@ export function frameLayout(input: FrameInput) {
         focus: dock.focus,
         width: columns,
         now: dockNow,
+        mainModel,
       })
     : null;
   // The drawer: a child's (its tools and messages), or a job's (its output tail).
@@ -396,6 +403,18 @@ export function frameLayout(input: FrameInput) {
       ? { id: dock.focus.id, ended: dock.focus.ended }
       : null;
   const jobOutput = drawerOpen === null ? undefined : jobOutputMap[drawerOpen.id];
+  // The target's LABEL (D9): the slug the person reads and addresses, from the
+  // live rows — or, for a drawer whose child already ended, from its FROZEN row.
+  const targetLabel =
+    drawerOpen === null || drawerJob !== null
+      ? undefined
+      : agentLabel(drawerOpen.id, subagentsRef.current, drawerRow ?? undefined);
+  // The child that ASKS (a background one): the prompt's first token is its
+  // label too (D9 — a foreground sub-agent has no id and none is needed).
+  const permissionLabel =
+    permission.pendingAgent?.id === undefined
+      ? undefined
+      : agentLabel(permission.pendingAgent.id, subagentsRef.current);
   const drawer =
     drawerOpen === null
       ? null
@@ -419,6 +438,7 @@ export function frameLayout(input: FrameInput) {
         : drawerRow !== null
           ? drawerView({
               row: drawerRow,
+              ...(targetLabel !== undefined ? { label: targetLabel } : {}),
               sent: dock.sent[drawerOpen.id] ?? [],
               outcome: drawerOpen.ended,
               width: columns,
@@ -438,8 +458,12 @@ export function frameLayout(input: FrameInput) {
     agents: subagents?.length ?? 0,
     jobs: jobRows?.length ?? 0,
     schedules: scheduleRows?.length ?? 0,
-    askingId: permission.pendingAgent?.id ?? null,
-    finished: dockFinished,
+    // The pill NAMES the child by its label (slug, else `agent #N`, D9).
+    askingId: permissionLabel ?? null,
+    finished:
+      dockFinished === null
+        ? null
+        : { ...dockFinished, id: agentLabel(dockFinished.id, subagentsRef.current) },
     now: dockNow,
     focus:
       dock.focus.kind === "pill"
@@ -554,6 +578,8 @@ export function frameLayout(input: FrameInput) {
     drawerOpen,
     jobOutput,
     drawer,
+    targetLabel,
+    permissionLabel,
     dockHeight,
     pill,
     replyMax,

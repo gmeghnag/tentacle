@@ -3095,6 +3095,10 @@
         "id": {
           "$ref": "#/$defs/LogEntryId"
         },
+        "name": {
+          "maxLength": 64,
+          "type": "string"
+        },
         "prev": {
           "maxLength": 256,
           "minLength": 1,
@@ -7337,6 +7341,9 @@
         },
         "model": {
           "$ref": "#/$defs/ModelName"
+        },
+        "name": {
+          "type": "string"
         },
         "startedAt": {
           "minimum": 0,

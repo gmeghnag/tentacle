@@ -62,7 +62,9 @@ const agentControlInput = z.object({
     .string()
     .min(1)
     .optional()
-    .describe("The sa-N agent_task returned. Required for message and kill."),
+    .describe(
+      "The sa-N agent_task returned, or the name you gave it (either works). Required for message and kill.",
+    ),
   text: z.string().min(1).optional().describe("What to tell it. Required for message."),
 });
 
@@ -108,18 +110,29 @@ export function createAgentControlTool(
     permission: "none",
     concurrency: agentControlConcurrency,
     async execute(input) {
-      switch (input.action) {
+      // D8: a live child's NAME is its alias — the model chose that slug and
+      // reads it back in every note. An id always wins; an unknown value is
+      // passed through, so the answers below stay today's "no such".
+      const resolved =
+        input.agent_id === undefined
+          ? undefined
+          : (jobs.resolveAgentId(input.agent_id) ?? input.agent_id);
+      const named: AgentControlInput =
+        resolved !== undefined && resolved !== input.agent_id
+          ? { ...input, agent_id: resolved }
+          : input;
+      switch (named.action) {
         case "status":
-          return status(jobs, input, now);
+          return status(jobs, named, now);
         case "message":
-          return message(jobs, input, twoWay);
+          return message(jobs, named, twoWay);
         case "kill":
-          return kill(jobs, input);
+          return kill(jobs, named);
         default:
           // Unreachable through the registry (the enum refuses anything else);
           // a direct caller gets a tool error, never a throw.
           return {
-            content: `unknown action: ${String((input as { action?: unknown }).action).slice(0, 32)} — use status, message or kill.`,
+            content: `unknown action: ${String((named as { action?: unknown }).action).slice(0, 32)} — use status, message or kill.`,
             isError: true,
           };
       }

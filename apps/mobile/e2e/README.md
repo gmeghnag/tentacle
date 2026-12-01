@@ -213,6 +213,7 @@ The log's tail is the summary table; the run dir it names holds the evidence.
 | `22-notify-deny.yaml` | Deny needs no authentication, raises no Face ID, and refuses the ask |
 | `22-notify-reply.yaml` | Reply carries the person's words to the MODEL (the mock's prompt list) |
 | `22-notify-forged.yaml` | a push sealed with a NON-pinned key answers NOTHING: the ask stays pending |
+| `52-hscroll-swipe.yaml` | a sideways swipe inside a wide table / code block scrolls it (`<block>-scrolled`) and does not reveal the time (`row-<key>-time-claimed`); on plain text it does |
 | `34-hub-<item>.yaml` | each hub fan / More item opens what it names (Attach, Activity, Artifacts, Tools, Commands, Sessions, Session info, Scheduled, Dictate, New session) |
 
 11b.2's three flows (`18-camera-denied`, `19-deep-link`, `20-camera-close`) keep

@@ -124,6 +124,12 @@ export interface SessionLinkHost {
   readonly workflowsSubRef: MutableRefObject<(() => void) | null>;
   readonly notifySubRef: MutableRefObject<(() => void) | null>;
   readonly dockMsgSubRef: MutableRefObject<(() => void) | null>;
+  /**
+   * How a child is painted in a notice: its slug, else `agent #N` (`agentLabel`,
+   * docs/feat/subagent-slug-model.md D9). A callback, because the rows are the
+   * DOCK's (`subagentsRef`) and a notice is built here, in the link's handlers.
+   */
+  readonly agentLabel: (id: string) => string;
   /** The session's MCP/skill switches (docs/feat/session-capabilities.md S4). */
   readonly capsSubRef: MutableRefObject<(() => void) | null>;
   /** The switches the daemon reported (`App`'s: it renders them). */
@@ -253,6 +259,7 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
     workflowsSubRef,
     notifySubRef,
     dockMsgSubRef,
+    agentLabel,
     capsSubRef,
     onCapsChange,
     heldRef,
@@ -519,7 +526,10 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
       // asks for one and this laptop allows two-way — the same wake an exit arms.
       notifySubRef.current =
         session?.onSubagentNotify?.((n) => {
-          stateRef.current = appendNotice(stateRef.current, subagentNotifyNotice(n));
+          stateRef.current = appendNotice(
+            stateRef.current,
+            subagentNotifyNotice(n, agentLabel(n.agentId)),
+          );
           setScrollOffset(0);
           flushNow();
           if (n.wake && subagentsTwoWay) {
@@ -531,7 +541,10 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
       // other one agree — and the drawer keeps its last three as `you → sa-N`.
       dockMsgSubRef.current =
         session?.onSubagentMessage?.((m) => {
-          stateRef.current = appendNotice(stateRef.current, userToSubagentNotice(m));
+          stateRef.current = appendNotice(
+            stateRef.current,
+            userToSubagentNotice(m, agentLabel(m.agentId)),
+          );
           setScrollOffset(0);
           flushNow();
           setDock((prev) => noteSent(prev, m.agentId, m.text, m.n));
@@ -558,6 +571,7 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
     },
     [
       activitySubRef,
+      agentLabel,
       agentsSubRef,
       armWake,
       askContext,

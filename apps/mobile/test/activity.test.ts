@@ -180,14 +180,14 @@ describe("groups", () => {
     expect(v.badge).toBe(false);
   });
 
-  test("a sub-agent row: description, meta with id · type · model · steps · elapsed, latest step", () => {
+  test("a sub-agent row: description, meta with label · type · model · steps · elapsed, latest step", () => {
     const v = activityView(
       { ...NONE, subagents: [child("sa-3", { model: "haiku", startedAt: 1_000 })] },
       1_000 + 125_000,
     );
     const row = v.groups[0]?.rows[0];
     expect(row?.title).toBe("task sa-3");
-    expect(row?.meta).toBe("sa-3 · explore · haiku · 4 steps · 2m 05s");
+    expect(row?.meta).toBe("agent #3 · explore · haiku · 4 steps · 2m 05s");
     expect(row?.step).toBe("grep foo");
     expect(row?.running).toBe(true);
   });

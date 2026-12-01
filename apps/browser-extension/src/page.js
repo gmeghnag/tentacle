@@ -520,11 +520,60 @@
       return { value: { facts: f, typed: shown } };
     }
 
+    /** The page's vertical position and its range, from whichever API it has. */
+    function scrollState() {
+      const se = doc.scrollingElement;
+      const view = doc.defaultView;
+      const y = typeof se?.scrollTop === "number" ? se.scrollTop : Number(view?.scrollY ?? 0);
+      const max = Math.max(0, Number(se?.scrollHeight ?? 0) - Number(view?.innerHeight ?? 0));
+      return { y, max };
+    }
+
+    // docs/feat/browser-act.md: a scroll moves THIS page's viewport and nothing
+    // else, so it never asks. `moved` is reported honestly (0 = nothing moved:
+    // an inner-scroller app that scrolls its own container, not the page).
+    function scroll(msg) {
+      const before = scrollState();
+      if (msg.ref !== undefined) {
+        const r = resolve(msg);
+        if (r.error) return r;
+        if (typeof r.el.scrollIntoView !== "function") {
+          return { error: "this page cannot scroll to an element" };
+        }
+        r.el.scrollIntoView({ block: "center", inline: "nearest" });
+      } else {
+        const se = doc.scrollingElement;
+        const view = doc.defaultView;
+        const pages = Math.min(10, Math.max(0.1, Number(msg.pages ?? 1)));
+        const step = Math.max(1, Math.round(Number(view?.innerHeight ?? 0))) * pages;
+        const to = msg.to ?? "down";
+        const want =
+          to === "top"
+            ? 0
+            : to === "bottom"
+              ? before.max
+              : to === "up"
+                ? before.y - step
+                : before.y + step;
+        const top = Math.max(0, Math.min(before.max, want));
+        if (typeof se?.scrollTo === "function") se.scrollTo({ top });
+        else if (typeof view?.scrollTo === "function") view.scrollTo(0, top);
+        else return { error: "this page has nothing to scroll" };
+      }
+      const after = scrollState();
+      const y = Math.round(after.y);
+      const maxY = Math.round(after.max);
+      return {
+        value: { y, maxY, moved: y - Math.round(before.y), atTop: y <= 0, atBottom: maxY - y <= 1 },
+      };
+    }
+
     return {
       handle(msg) {
         if (msg.kind === "read") return read(msg);
         if (msg.kind === "click") return click(msg);
         if (msg.kind === "type") return type(msg);
+        if (msg.kind === "scroll") return scroll(msg);
         if (msg.kind === "console") return { value: log.list(msg.cursor ?? 0) };
         return { error: `unknown page op ${msg.kind}` };
       },

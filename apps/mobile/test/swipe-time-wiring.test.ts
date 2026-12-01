@@ -9,8 +9,9 @@
  * `Date`/`Intl` instead of the injected label; stop wrapping `TranscriptRow`.
  */
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import ts from "typescript";
 
 const read = (...parts: string[]): string =>
   readFileSync(join(import.meta.dir, "..", "src", ...parts), "utf8");
@@ -61,6 +62,80 @@ describe("SwipeTime: the gesture is the pure module's, the wiring is safe", () =
     expect(src).not.toMatch(/Intl\.DateTimeFormat/);
     expect(src).not.toContain("Date.now()");
     expect(src).toMatch(/readonly label: string \| null;/);
+  });
+});
+
+/** Every `.tsx` under `src` with a sideways `<ScrollView>` / `<FlatList>` of its own. */
+function sidewaysScrollers(): string[] {
+  const root = join(import.meta.dir, "..", "src");
+  return readdirSync(root, { recursive: true, encoding: "utf8" })
+    .filter((file) => file.endsWith(".tsx"))
+    .filter((file) => {
+      const tree = ts.createSourceFile(
+        file,
+        readFileSync(join(root, file), "utf8"),
+        ts.ScriptTarget.Latest,
+        true,
+        ts.ScriptKind.TSX,
+      );
+      const visit = (node: ts.Node): boolean =>
+        ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+          ["ScrollView", "FlatList"].includes(node.tagName.getText()) &&
+          node.attributes.properties.some(
+            (a) => ts.isJsxAttribute(a) && a.name.getText() === "horizontal",
+          )) ||
+        (ts.forEachChild(node, visit) ?? false);
+      return visit(tree);
+    })
+    .sort();
+}
+
+describe("a sideways block owns the pan (docs/fix/mobile-hscroll-vs-time-swipe.md)", () => {
+  const src = read("screens", "transcript", "SwipeTime.tsx");
+
+  test("`claimsPan` reads the block's report", () => {
+    expect(src).toMatch(/claimsPan\([^;]{0,120}blockOwns\.current\)/);
+    expect(src).toMatch(/blockOwns\.current \|\|= owns/);
+  });
+
+  test("a new FIRST finger resets the report in the capture phase", () => {
+    expect(src).toMatch(
+      /onTouchStartCapture=[\s\S]{0,200}touches\.length <= 1[\s\S]{0,80}blockOwns\.current = false/,
+    );
+  });
+
+  test("the provider wraps the row's children", () => {
+    expect(src).toMatch(
+      /<HScrollOwnership\.Provider value=\{report\}>\s*\{children\}\s*<\/HScrollOwnership\.Provider>/,
+    );
+  });
+
+  test("`HScrollBlock` reports `canScrollOn` at touch start", () => {
+    const block = read("ui", "HScrollBlock.tsx");
+    expect(block).toMatch(/onTouchStart=[\s\S]{0,120}report\(canScrollOn\(metrics\.current\)\)/);
+  });
+
+  test("every sideways scroller is `HScrollBlock` (the composer is not in a row)", () => {
+    expect(sidewaysScrollers()).toEqual([
+      join("screens", "compose", "ComposeBar.tsx"),
+      join("ui", "HScrollBlock.tsx"),
+    ]);
+  });
+});
+
+describe("no `Pressable` ANCESTOR of a sideways block (it would stop the native scroll)", () => {
+  test("a message's copy press is handed DOWN to the block's content", () => {
+    const row = read("screens", "transcript", "TranscriptRow.tsx");
+    expect(row).toContain("<HScrollPress.Provider value={press}>");
+    const block = read("ui", "HScrollBlock.tsx");
+    expect(block).toMatch(/<Pressable \{\.\.\.press\} accessible=\{false\}/);
+  });
+
+  test("`FileBody`'s tap targets sit beside and INSIDE its scroller, never around it", () => {
+    const body = read("ui", "FileBody.tsx");
+    expect(body).toMatch(/return \(\s*<View\s+testID=\{`diff-\$\{callId\}`\}/);
+    expect(body).toMatch(/<HScrollBlock[^>]*>\s*<Pressable \{\.\.\.tap\}/);
+    expect(body.match(/<Pressable \{\.\.\.tap\}/g)).toHaveLength(3);
   });
 });
 

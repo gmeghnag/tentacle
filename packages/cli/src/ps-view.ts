@@ -1,17 +1,21 @@
 /**
- * `tentacle ps`'s rows and lines (docs/feat/tentacle-ps.md Design 4), pure: no
- * IO, no clock, no network. `ps-cmd.ts` gathers the facts (daemon listings, the
- * presence records, the kept runs) and this module decides every row and every
- * string, so a listing is understood and tested in one place (AGENTS §7).
+ * `tentacle ps`'s rows (docs/feat/tentacle-ps.md Design 4, ps-how-to-reach.md
+ * D1/D7/D8), pure: no IO, no clock, no network. `ps-cmd.ts` gathers the facts
+ * (daemon listings, the presence records, the kept runs), this module decides
+ * every row of LIVE things — open TUIs, running daemons with the sessions they
+ * serve, live runs — and the scripting views; `ps-table.ts` lays out plain
+ * `ps`, `ps-how.ts` words the command that opens a row (AGENTS §7).
  *
  * Trust (AGENTS §7, a pod is not trusted): a title, a cwd, a state word coming
  * from a daemon, a pod or a presence file is `untrustedText`-cleaned before it
- * is a row's cell. `untrustedText` never changes what a row MEANS.
+ * is a row's cell. `untrustedText` never changes what a row MEANS; a command is
+ * built from the raw value and refused (`—`) when cleaning would alter it.
  */
 import { shortSessionIds } from "@tentacle/core";
 import type { DaemonRecord } from "@tentacle/daemon";
 import { MAX_PAIRING_ADDRESSES, type SessionListEntry } from "@tentacle/protocol";
 import { formatMount, padColumns } from "./kept.ts";
+import { type Opener, type PairedComputer, howOf, pairedNameOf } from "./ps-how.ts";
 import type { Presence } from "./tui-presence.ts";
 import { untrustedText } from "./untrusted-text.ts";
 
@@ -44,6 +48,8 @@ export interface RunFact {
   readonly state: string;
   readonly attached: readonly number[];
   readonly sessionId?: string;
+  /** Its relay is alive (`KeptRelay.pid`): the session on it is live, not a record. */
+  readonly live: boolean;
 }
 
 /** Everything the list is built from: IO's answer, gathered in parallel. */
@@ -53,46 +59,96 @@ export interface PsFacts {
   readonly presence: readonly Presence[];
   /** Kept runs (laptop files only: `ps` never dials an engine, OD4). */
   readonly runs: readonly RunFact[];
+  /** Every kept index entry (what `attach <name>` can resolve); absent: the runs. */
+  readonly kept?: readonly { readonly name: string; readonly engine: string }[];
   /** Unreadable / unknown-version files, one line each (OD6). */
   readonly problems: readonly string[];
+  /** pid → tty name (`ttys000`) of a live terminal; absent: unknown. */
+  readonly ttys?: ReadonlyMap<number, string>;
+  /** The laptop's paired computers (name + addresses): a daemon's NAME. */
+  readonly computers?: readonly PairedComputer[];
 }
 
-/** One line of the table (and the block of `-v`). */
-export interface PsRow {
-  /** The full uid, or `null` where no session id is known. */
-  readonly id: string | null;
-  readonly session: string;
-  readonly where: string;
+/** One live session: a daemon's sub-line, a run's sub-line, a `--sessions` row. */
+export interface PsSession {
+  /** The full uid. */
+  readonly id: string;
+  readonly title: string;
+  /** Plain words: `on daemon blog`, `only in this terminal`, `in docker ssa`. */
+  readonly what: string;
   readonly state: string;
   readonly clients: string;
-  /** The full folder, for `-v`. */
-  readonly cwd: string;
-  readonly title: string;
-  /** The terminals on it: the presence pids, and a run's attachers. */
-  readonly pids: readonly number[];
-  readonly daemon?: { readonly pid: number; readonly port: number; readonly cwd: string };
+  /** What opens it (`howOf`, with the row's short id). */
+  readonly opener: Opener;
+  /** The terminal holding it (a TUI's session). */
+  readonly terminal?: { readonly pid: number; readonly tty?: string };
+  /** Of a pod session. */
   readonly engine?: string;
-  /** A DAEMON that did not list, not a session: DAEMONS shows it, `-v` still does. */
-  readonly fault?: true;
 }
 
-/** One line of the DAEMONS table: one per daemon record. */
-export interface PsDaemonRow {
+/** One open TUI (a presence record): one physical window. */
+export interface PsTui {
+  /** `null` before the session is opened. */
+  readonly id: string | null;
+  readonly title?: string;
+  readonly what: string;
+  readonly place: Presence["place"]["kind"];
+  /** `—` for a TUI on a pod (its cwd is not a folder of this Mac). */
   readonly folder: string;
   readonly pid: number;
+  readonly tty?: string;
+  readonly state: string;
+  readonly opener: Opener;
+  readonly engine?: string;
+}
+
+/** One running daemon, with the sessions it serves now. */
+export interface PsDaemonRow {
+  readonly folder: string;
+  /** The raw folder: what a command and a folder argument are matched on. */
+  readonly cwd: string;
+  /** The paired name of this daemon, `—` when it is not paired here. */
+  readonly name: string;
+  readonly pid: number;
   readonly port: number;
+  readonly startedAt: number;
+  /** The clients on its listed sessions, summed; `unknown`: attached, kind unsaid. */
+  readonly clients: {
+    readonly app: number;
+    readonly terminal: number;
+    readonly other: number;
+    readonly unknown: number;
+  };
   /** The non-archived sessions listed; `N+` when the listing was cut; `?` unlisted. */
   readonly sessions: string;
   /** Whether it runs with the relay enabled (`relayWord`), not "connected now". */
   readonly relay: "on" | "off" | "?";
   readonly state: string;
+  /** Why `ps` cannot dial it: its sessions are `hidden`, with a footnote. */
+  readonly refused?: "needs_token" | "tls";
+  readonly opener: Opener;
+  /** A session two records list (a hand-over) is under the first only. */
+  readonly served: readonly PsSession[];
+}
+
+/** A live run: its relay is alive, or a terminal says it is on that workload. */
+export interface PsRun {
+  /** The raw workload name: what a kept row is matched on. */
+  readonly workload: string;
+  readonly name: string;
+  readonly engine: string;
+  readonly state: string;
+  readonly pids: readonly number[];
+  readonly session?: PsSession;
 }
 
 export interface PsView {
-  /** The session rows, plus the fault rows `-v` shows. */
-  readonly rows: readonly PsRow[];
+  /** One per presence record, newest first. */
+  readonly tuis: readonly PsTui[];
   /** One per daemon record, in record order. */
   readonly daemons: readonly PsDaemonRow[];
+  /** The live runs, by name. */
+  readonly workloadSessions: readonly PsRun[];
   /** Dim lines on STDERR: unreadable files, a cut listing. */
   readonly notes: readonly string[];
 }
@@ -114,17 +170,9 @@ export function ageOf(now: number, since: number): string {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
-/** A count of pids: `1 term`, `2 terms`, and their pids when asked. */
+/** A count of terminals: `1 term`, `2 terms`. */
 function termCount(n: number): string {
   return `${n} ${n === 1 ? "term" : "terms"}`;
-}
-
-function terms(pids: readonly number[], withPids: boolean): string {
-  const sorted = [...pids].sort((a, b) => a - b);
-  if (!withPids || sorted.length === 0) {
-    return termCount(sorted.length);
-  }
-  return `${termCount(sorted.length)} (pid ${sorted.join(", ")})`;
 }
 
 /** The CLIENTS cell of a listed daemon session: its own breakdown, else what it says. */
@@ -176,9 +224,6 @@ export function faultState(fault: DaemonFault): string {
   }
 }
 
-const whereOfDaemon = (record: DaemonRecord, home: string): string =>
-  `daemon ${untrustedText(formatMount(record.cwd, home))}`;
-
 /**
  * The record carries no relay flag: `serve` appends `<relay>/d/<serveId>/e2e` to
  * `addresses` exactly when the relay is on. That one is LAST and the list is cut
@@ -195,221 +240,302 @@ function relayWord(record: DaemonRecord): PsDaemonRow["relay"] {
   return addresses.length >= MAX_PAIRING_ADDRESSES ? "?" : "off";
 }
 
-/** SESSIONS of a daemon: never guessed for one that did not list. */
-function sessionCount(fact: DaemonFact): string {
-  if (fact.kind === "fault") {
-    return "?";
+const folderOf = (cwd: string, home: string): string => untrustedText(formatMount(cwd, home));
+
+function clientTotals(entries: readonly SessionListEntry[]): PsDaemonRow["clients"] {
+  const total = { app: 0, terminal: 0, other: 0, unknown: 0 };
+  for (const { clients, attached } of entries) {
+    if (clients === undefined) {
+      total.unknown += attached;
+    } else {
+      total.app += clients.app;
+      total.terminal += clients.terminal;
+      total.other += clients.other;
+    }
   }
-  const live = fact.entries.filter((entry) => !entry.archived).length;
-  return `${live}${fact.cut === true ? "+" : ""}`;
+  return total;
 }
 
-function daemonRowOf(fact: DaemonFact, home: string): PsDaemonRow {
+function daemonRowOf(
+  fact: DaemonFact,
+  now: number,
+  home: string,
+  computers: readonly PairedComputer[],
+  /** The uids already under an earlier daemon; this one adds its own. */
+  shown: Set<string>,
+): PsDaemonRow {
   const { record } = fact;
+  const refused =
+    fact.kind === "fault" && (fact.fault.kind === "needs_token" || fact.fault.kind === "tls")
+      ? fact.fault.kind
+      : undefined;
+  const paired = pairedNameOf(record.serveId, computers);
+  const opener: Opener = {
+    kind: "daemon",
+    cwd: record.cwd,
+    ...(paired !== undefined ? { name: paired } : {}),
+    ...(refused !== undefined ? { refused: true } : {}),
+  };
+  const folder = folderOf(record.cwd, home);
+  const what = `on daemon ${paired !== undefined ? untrustedText(paired) : folder}`;
+  const entries = fact.kind === "listed" ? fact.entries.filter((entry) => !entry.archived) : [];
+  const served: PsSession[] = [];
+  for (const entry of [...entries].sort(
+    (a, b) => b.updatedAt - a.updatedAt || (a.sessionId < b.sessionId ? -1 : 1),
+  )) {
+    if (shown.has(entry.sessionId)) {
+      continue;
+    }
+    shown.add(entry.sessionId);
+    served.push({
+      id: entry.sessionId,
+      title: untrustedText(entry.title),
+      what,
+      state: stateCell(entry, now),
+      clients: clientsCell(entry),
+      opener,
+    });
+  }
   return {
-    folder: untrustedText(formatMount(record.cwd, home)),
+    folder,
+    cwd: record.cwd,
+    name: paired !== undefined ? untrustedText(paired) : "—",
     pid: record.pid,
     port: record.port,
-    sessions: sessionCount(fact),
+    startedAt: record.startedAt,
+    clients: clientTotals(entries),
+    // Never guessed for one that did not list.
+    sessions: fact.kind === "fault" ? "?" : `${entries.length}${fact.cut === true ? "+" : ""}`,
     relay: relayWord(record),
     state: fact.kind === "fault" ? faultState(fact.fault) : "ok",
+    ...(refused !== undefined ? { refused } : {}),
+    opener,
+    served,
   };
 }
 
 /**
- * The rows, in the documented order: the daemons' sessions (most recently
- * changed first), then the local terminals (newest first), then the pod runs
- * (by name). A uid is ONE row: a daemon listing wins over a terminal's claim
- * (a hand-over in flight), and that terminal then counts on the daemon's row.
+ * The daemon a TUI on `daemon` is on: the one that lists its session, else the
+ * one of its folder. Neither: the folder alone (the daemon of that folder).
  */
-export function psRows(facts: PsFacts, now: number, home: string): PsView {
-  const notes: string[] = [...facts.problems];
-  const daemonRows: PsRow[] = [];
-  const shown = new Set<string>();
-  /** uid → the local terminals on it (they count on whatever row shows it). */
-  const terminalsOf = new Map<string, number[]>();
+function daemonOfTui(live: Presence, daemons: readonly PsDaemonRow[]): PsDaemonRow | undefined {
+  return (
+    daemons.find((d) => d.served.some((s) => s.id === live.sessionId)) ??
+    daemons.find((d) => d.cwd === live.cwd)
+  );
+}
 
-  for (const fact of facts.daemons) {
-    if (fact.kind === "fault") {
-      daemonRows.push({
-        fault: true,
-        id: null,
-        session: "—",
-        where: whereOfDaemon(fact.record, home),
-        state: faultState(fact.fault),
-        clients: "?",
-        cwd: fact.record.cwd,
-        title: "",
-        pids: [],
-        daemon: { pid: fact.record.pid, port: fact.record.port, cwd: fact.record.cwd },
-      });
-      continue;
+function tuiOf(
+  live: Presence,
+  now: number,
+  home: string,
+  daemons: readonly PsDaemonRow[],
+  ttys: ReadonlyMap<number, string>,
+  kept: NonNullable<PsFacts["kept"]>,
+): PsTui {
+  const tty = ttys.get(live.pid);
+  const base = {
+    id: live.sessionId,
+    ...(live.title !== undefined ? { title: untrustedText(live.title) } : {}),
+    place: live.place.kind,
+    folder: folderOf(live.cwd, home),
+    pid: live.pid,
+    ...(tty !== undefined ? { tty: untrustedText(tty) } : {}),
+    state: live.turn === "running" ? "turn running" : `idle ${ageOf(now, live.since)}`,
+  };
+  switch (live.place.kind) {
+    case "local":
+      return { ...base, what: "only in this terminal", opener: { kind: "window" } };
+    case "daemon": {
+      const daemon = daemonOfTui(live, daemons);
+      const label = daemon !== undefined && daemon.name !== "—" ? daemon.name : base.folder;
+      return {
+        ...base,
+        what: `on daemon ${label}`,
+        opener: daemon?.opener ?? { kind: "daemon", cwd: live.cwd },
+      };
     }
-    if (fact.cut === true) {
-      notes.push(`listing of daemon pid ${fact.record.pid} cut at the timeout`);
-    }
-    const live = fact.entries.filter((entry) => !entry.archived);
-    for (const entry of [...live].sort(
-      (a, b) => b.updatedAt - a.updatedAt || (a.sessionId < b.sessionId ? -1 : 1),
-    )) {
-      if (shown.has(entry.sessionId)) {
-        continue;
-      }
-      shown.add(entry.sessionId);
-      const title = untrustedText(entry.title);
-      daemonRows.push({
-        id: entry.sessionId,
-        session: title,
-        where: whereOfDaemon(fact.record, home),
-        state: stateCell(entry, now),
-        clients: clientsCell(entry),
-        cwd: fact.record.cwd,
-        title,
-        pids: [],
-        daemon: { pid: fact.record.pid, port: fact.record.port, cwd: fact.record.cwd },
-      });
+    case "pod": {
+      const { name } = live.place;
+      const engine = untrustedText(live.place.engine);
+      const named = kept.filter((entry) => entry.name === name);
+      // `attach <name>` alone resolves only a name the index holds once, on this engine.
+      const indexed = named.length === 1 && named[0]?.engine === live.place.engine;
+      return {
+        ...base,
+        folder: "—",
+        what: `in ${engine} ${untrustedText(name)}`,
+        opener: { kind: "pod", name, ...(indexed ? {} : { engine: live.place.engine }) },
+        engine,
+      };
     }
   }
+}
 
-  for (const live of facts.presence) {
-    if (live.sessionId === null) {
-      continue;
-    }
-    const pids = terminalsOf.get(live.sessionId) ?? [];
-    pids.push(live.pid);
-    terminalsOf.set(live.sessionId, pids);
+/** The session a TUI holds, as a session row. */
+function sessionOfTui(tui: PsTui): PsSession | undefined {
+  if (tui.id === null) {
+    return undefined;
   }
-
-  const localRows: PsRow[] = [];
-  const localSeen = new Set<string>();
-  for (const live of [...facts.presence].sort((a, b) => b.since - a.since || a.pid - b.pid)) {
-    if (live.place.kind !== "local") {
-      continue;
-    }
-    // A session the daemon already lists keeps ONE row (the daemon's truth).
-    const key = live.sessionId !== null && shown.has(live.sessionId) ? live.sessionId : null;
-    if (key !== null) {
-      continue;
-    }
-    const groupKey = live.sessionId ?? `pid:${live.pid}`;
-    if (localSeen.has(groupKey)) {
-      continue;
-    }
-    localSeen.add(groupKey);
-    const pids = live.sessionId !== null ? (terminalsOf.get(live.sessionId) ?? []) : [live.pid];
-    const title = untrustedText(live.title ?? "(terminal session)");
-    localRows.push({
-      id: live.sessionId,
-      session: title,
-      where: `local ${untrustedText(formatMount(live.cwd, home))}`,
-      state: live.turn === "running" ? "turn running" : `idle ${ageOf(now, live.since)}`,
-      clients: terms(pids, true),
-      cwd: live.cwd,
-      title,
-      pids,
-    });
-  }
-
-  // Pods: a kept detached run (laptop files), plus any terminal saying it is on one
-  // (`/remote-control` moved it there) — merged by workload name.
-  const podRows: PsRow[] = [];
-  const runs = new Map(facts.runs.map((run) => [run.name, run]));
-  for (const run of [...facts.runs].sort((a, b) => (a.name < b.name ? -1 : 1))) {
-    const pids = [
-      ...run.attached,
-      ...facts.presence
-        .filter((p) => p.place.kind === "pod" && p.place.name === run.name)
-        .map((p) => p.pid),
-    ];
-    const title = `(pod) ${untrustedText(run.name)}`;
-    podRows.push({
-      id: run.sessionId ?? null,
-      session: title,
-      where: untrustedText(run.engine),
-      state: untrustedText(run.state),
-      clients: pids.length === 0 ? "—" : terms(pids, true),
-      cwd: "",
-      title,
-      pids,
-      engine: untrustedText(run.engine),
-    });
-  }
-  for (const live of facts.presence) {
-    if (live.place.kind !== "pod" || runs.has(live.place.name)) {
-      continue;
-    }
-    const title = `(pod) ${untrustedText(live.place.name)}`;
-    podRows.push({
-      id: live.sessionId,
-      session: title,
-      where: untrustedText(live.place.engine),
-      state: live.turn === "running" ? "turn running" : `idle ${ageOf(now, live.since)}`,
-      clients: terms([live.pid], true),
-      cwd: live.cwd,
-      title,
-      pids: [live.pid],
-      engine: untrustedText(live.place.engine),
-    });
-  }
-
   return {
-    rows: [...daemonRows, ...localRows, ...podRows],
-    daemons: facts.daemons.map((fact) => daemonRowOf(fact, home)),
-    notes,
+    id: tui.id,
+    title: tui.title ?? "—",
+    what: tui.what,
+    state: tui.state,
+    clients: termCount(1),
+    opener: tui.opener,
+    terminal: { pid: tui.pid, ...(tui.tty !== undefined ? { tty: tui.tty } : {}) },
+    ...(tui.engine !== undefined ? { engine: tui.engine } : {}),
   };
 }
 
-/** The short id of every row's uid, lengthened when two share a prefix. */
-export function shortIds(rows: readonly PsRow[]): Map<string, string> {
-  return shortSessionIds(rows.map((row) => row.id).filter((id): id is string => id !== null));
+function runOf(run: RunFact, presence: readonly Presence[]): PsRun | undefined {
+  const here = presence.filter((p) => p.place.kind === "pod" && p.place.name === run.name);
+  // A run is a row only while something live backs it: its relay or a terminal.
+  if (!run.live && here.length === 0) {
+    return undefined;
+  }
+  const pids = [...new Set([...run.attached, ...here.map((p) => p.pid)])].sort((a, b) => a - b);
+  const name = untrustedText(run.name);
+  const engine = untrustedText(run.engine);
+  const state = untrustedText(run.state);
+  const title = here.find((p) => p.title !== undefined)?.title;
+  return {
+    workload: run.name,
+    name,
+    engine,
+    state,
+    pids,
+    ...(run.sessionId !== undefined
+      ? {
+          session: {
+            id: run.sessionId,
+            title: title !== undefined ? untrustedText(title) : "—",
+            what: `in ${engine} ${name}`,
+            state,
+            clients: pids.length === 0 ? "—" : termCount(pids.length),
+            opener: { kind: "pod", name: run.name },
+            engine,
+          },
+        }
+      : {}),
+  };
 }
 
-const HEADER = ["ID", "SESSION", "WHERE", "STATE", "CLIENTS"] as const;
-
-function cells(row: PsRow, shorts: Map<string, string>): string[] {
-  return [
-    row.id !== null ? (shorts.get(row.id) ?? row.id) : "—",
-    row.session,
-    row.where,
-    row.state,
-    row.clients,
-  ];
+/** The rows of the LIVE things, each list in its documented order. */
+export function psRows(facts: PsFacts, now: number, home: string): PsView {
+  const notes: string[] = [...facts.problems];
+  const computers = facts.computers ?? [];
+  const ttys = facts.ttys ?? new Map<number, string>();
+  const shown = new Set<string>();
+  const daemons = facts.daemons.map((fact) => {
+    if (fact.kind === "listed" && fact.cut === true) {
+      notes.push(`listing of daemon pid ${fact.record.pid} cut at the timeout`);
+    }
+    return daemonRowOf(fact, now, home, computers, shown);
+  });
+  const tuis = [...facts.presence]
+    .sort((a, b) => b.since - a.since || a.pid - b.pid)
+    .map((live) => tuiOf(live, now, home, daemons, ttys, facts.kept ?? facts.runs));
+  const workloadSessions = [...facts.runs]
+    .sort((a, b) => (a.name < b.name ? -1 : 1))
+    .flatMap((run) => runOf(run, facts.presence) ?? []);
+  return { tuis, daemons, workloadSessions, notes };
 }
 
-/** The rows that ARE sessions: a daemon's fault row belongs to DAEMONS. */
-const sessionRows = (rows: readonly PsRow[]): PsRow[] => rows.filter((row) => row.fault !== true);
-
-/** The table (header + one line per session); no sessions ⇒ the header only. */
-export function renderPsTable(rows: readonly PsRow[]): string[] {
-  const shown = sessionRows(rows);
-  const shorts = shortIds(shown);
-  return padColumns([HEADER, ...shown.map((row) => cells(row, shorts))]);
+/**
+ * Every live session, ONE row per uid: the daemons' (their truth wins a
+ * hand-over in flight), then the terminals' own (newest first), then the runs'
+ * (by name), then a pod session only a terminal knows.
+ */
+export function liveSessions(view: PsView): PsSession[] {
+  const held = (pod: boolean): PsSession[] =>
+    view.tuis
+      .filter((tui) => (tui.place === "pod") === pod)
+      .flatMap((tui) => sessionOfTui(tui) ?? []);
+  const byUid = new Map<string, PsSession>();
+  for (const session of [
+    ...view.daemons.flatMap((d) => d.served),
+    ...held(false),
+    ...view.workloadSessions.flatMap((run) => run.session ?? []),
+    ...held(true),
+  ]) {
+    if (!byUid.has(session.id)) {
+      byUid.set(session.id, session);
+    }
+  }
+  return [...byUid.values()];
 }
 
-const DAEMON_HEADER = ["FOLDER", "PID", "PORT", "SESSIONS", "RELAY", "STATE"] as const;
+/** The short id of every live uid, lengthened when two share a prefix. */
+export function shortIds(view: PsView): Map<string, string> {
+  return shortSessionIds(liveSessions(view).map((session) => session.id));
+}
 
-/** The DAEMONS table (header + one line per daemon). */
-export function renderDaemonTable(daemons: readonly PsDaemonRow[]): string[] {
+const SESSION_HEADER = ["ID", "WHAT", "STATE", "HOW TO OPEN IT"] as const;
+
+/** `ps --sessions`: the flat table of live sessions; none ⇒ the header only. */
+export function renderPsTable(view: PsView, home: string): string[] {
+  const shorts = shortIds(view);
   return padColumns([
-    DAEMON_HEADER,
-    ...daemons.map((d) => [d.folder, String(d.pid), String(d.port), d.sessions, d.relay, d.state]),
+    SESSION_HEADER,
+    ...liveSessions(view).map((s) => {
+      const short = shorts.get(s.id) ?? s.id;
+      return [short, s.what, s.state, howOf(s.opener, short, home)];
+    }),
   ]);
 }
 
-/** `ps --daemons -v`: one block per daemon. */
-export function renderDaemonVerbose(daemons: readonly PsDaemonRow[]): string[] {
-  return daemons.flatMap((d) => [
+/** One block per daemon (`--daemons -v`); `withSessions` (`ps -v`) adds theirs. */
+export function renderDaemonVerbose(view: PsView, home: string, withSessions = false): string[] {
+  const shorts = shortIds(view);
+  return view.daemons.flatMap((d) => [
     `pid ${d.pid} · ${d.folder}`,
+    `  name      ${d.name}`,
     `  port      ${d.port}`,
     `  sessions  ${d.sessions}`,
     `  relay     ${d.relay}`,
     `  state     ${d.state}`,
+    `  how       ${howOf(d.opener, undefined, home)}`,
+    ...(withSessions
+      ? d.served.flatMap((s) => [
+          `  session   ${s.id} · ${s.title}`,
+          `    state   ${s.state}`,
+          `    clients ${s.clients}`,
+          `    how     ${howOf(s.opener, shorts.get(s.id) ?? s.id, home)}`,
+        ])
+      : []),
   ]);
+}
+
+/** `ps -v`: one block per TUI, daemon (with its sessions) and live run. */
+export function renderPsVerbose(view: PsView, home: string): string[] {
+  const shorts = shortIds(view);
+  const shortOf = (id: string | null): string | undefined =>
+    id !== null ? (shorts.get(id) ?? id) : undefined;
+  return [
+    ...view.tuis.flatMap((tui) => [
+      `tui pid ${tui.pid} · ${tui.what}`,
+      `  session   ${tui.id ?? "—"}${tui.title !== undefined ? ` · ${tui.title}` : ""}`,
+      `  folder    ${tui.folder}`,
+      `  tty       ${tui.tty ?? "—"}`,
+      `  state     ${tui.state}`,
+      `  how       ${howOf(tui.opener, shortOf(tui.id), home)}`,
+    ]),
+    ...renderDaemonVerbose(view, home, true),
+    ...view.workloadSessions.flatMap((run) => [
+      `workload ${run.name} · ${run.engine}`,
+      `  session   ${run.session?.id ?? "—"}`,
+      `  state     ${run.state}`,
+      `  terminals ${run.pids.length === 0 ? "—" : run.pids.map((p) => `pid ${p}`).join(", ")}`,
+      `  how       ${howOf({ kind: "pod", name: run.workload }, undefined, home)}`,
+    ]),
+  ];
 }
 
 /**
  * One note per daemon that did not list, for the views that show neither DAEMONS
- * nor the fault blocks (`--sessions`, `-q`): its sessions are never silently gone.
+ * nor the daemon blocks (`--sessions`, `-q`): its sessions are never silently gone.
  */
 export function unlistedNotes(daemons: readonly PsDaemonRow[]): string[] {
   return daemons
@@ -422,62 +548,8 @@ export function renderDaemonQuiet(daemons: readonly PsDaemonRow[]): string[] {
   return daemons.map((d) => String(d.pid));
 }
 
-/**
- * Plain `ps`: SESSIONS, DAEMONS and WORKLOADS, each only when it has rows, one
- * blank line between. `workloads` is the finished table (empty: no rows).
- */
-export function renderPsOverview(view: {
-  readonly sessions: readonly PsRow[];
-  readonly daemons: readonly PsDaemonRow[];
-  readonly workloads: readonly string[];
-}): string[] {
-  const sections: (readonly [string, readonly string[]])[] = [
-    ["SESSIONS", sessionRows(view.sessions).length > 0 ? renderPsTable(view.sessions) : []],
-    ["DAEMONS", view.daemons.length > 0 ? renderDaemonTable(view.daemons) : []],
-    ["WORKLOADS", view.workloads],
-  ];
-  const out: string[] = [];
-  for (const [title, table] of sections) {
-    if (table.length > 0) {
-      out.push(...(out.length > 0 ? [""] : []), title, ...table);
-    }
-  }
-  return out.length > 0 ? out : ["No sessions, daemons or workloads."];
-}
-
-/** `ps -v`: one block per row, with the facts the columns have no room for. */
-export function renderPsVerbose(rows: readonly PsRow[], home: string): string[] {
-  const out: string[] = [];
-  for (const row of rows) {
-    out.push(
-      `${row.id ?? "—"} · ${row.session}`,
-      `  where     ${row.where}`,
-      `  folder    ${untrustedText(formatMount(row.cwd, home))}`,
-      `  state     ${row.state}`,
-      `  clients   ${row.clients}`,
-    );
-    if (row.daemon !== undefined) {
-      out.push(`  daemon    pid ${row.daemon.pid} · port ${row.daemon.port}`);
-    }
-    if (row.engine !== undefined) {
-      out.push(`  engine    ${row.engine}`);
-    }
-    if (row.pids.length > 0) {
-      out.push(
-        `  terminals ${[...row.pids]
-          .sort((a, b) => a - b)
-          .map((p) => `pid ${p}`)
-          .join(", ")}`,
-      );
-    }
-  }
-  return out;
-}
-
-/** `ps -q`: the short id of each row, one per line; a row with no uid prints nothing. */
-export function renderPsQuiet(rows: readonly PsRow[]): string[] {
-  const shorts = shortIds(rows);
-  return rows
-    .filter((row) => row.id !== null)
-    .map((row) => shorts.get(row.id as string) ?? (row.id as string));
+/** `ps -q`: the short id of each live session, one per line. */
+export function renderPsQuiet(view: PsView): string[] {
+  const shorts = shortIds(view);
+  return liveSessions(view).map((s) => shorts.get(s.id) ?? s.id);
 }

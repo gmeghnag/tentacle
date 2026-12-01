@@ -42,6 +42,7 @@ import {
   downToDock,
   reconcile,
 } from "./background-focus.ts";
+import { agentLabel } from "./background-view.ts";
 import {
   BLINK_HALF_MS,
   BLINK_IDLE,
@@ -633,6 +634,10 @@ export function App({
     jobRefreshMs,
   });
   const { subagents, subagentsRef, setAgents, dockLastRowsRef } = dockLayer;
+  // How a child is painted where only its id arrives (a notice, the permission
+  // prompt's child): its slug, else `agent #N` (docs/feat/subagent-slug-model.md
+  // D9 + owner amendment 4). Stable, so the link's subscriptions keep theirs.
+  const labelOf = useCallback((id: string) => agentLabel(id, subagentsRef.current), [subagentsRef]);
   const { jobRows, jobRowsRef, setJobs, dockLastJobRowsRef } = dockLayer;
   const { scheduleRows, schedulesRef, setSchedules, ownScheduleDeletesRef, deleteSchedule } =
     dockLayer;
@@ -1081,6 +1086,7 @@ export function App({
     dock,
     dockNow,
     subagents,
+    mainModel: shownModel,
     subagentsRef,
     jobRows,
     jobRowsRef,
@@ -1834,6 +1840,11 @@ export function App({
     workflowsSubRef,
     notifySubRef,
     dockMsgSubRef,
+    // A notice names its child the way the list does (slug, else `agent #N`) —
+    // read from the LIVE rows (`subagentsRef`, the dock's own), never sent back.
+    // `useCallback` with a stable ref, so the link's subscriptions are not reset
+    // on every render.
+    agentLabel: labelOf,
     capsSubRef,
     onCapsChange,
     heldRef,

@@ -71,8 +71,8 @@ describe("FileBody draws the variant-B body", () => {
 
   test("a tap gives the full view, and is off once it IS full", () => {
     const src = fileBody();
-    expect(src).toContain("onPress={onShowAll}");
-    expect(src).toContain("disabled={full || onShowAll === undefined}");
+    expect(src).toContain("onPress: onShowAll");
+    expect(src).toContain("disabled: full || onShowAll === undefined");
   });
 
   test("scope colours come from the shared mapping, not a local switch", () => {
