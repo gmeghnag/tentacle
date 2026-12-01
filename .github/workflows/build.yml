@@ -76,9 +76,13 @@ jobs:
           bun run compile
           mv "dist/tentacle${{ matrix.ext }}" "dist/tentacle-${{ matrix.target }}${{ matrix.ext }}"
 
+      # Checks what the binary PRINTS for --version / --help, not just its exit
+      # code: v0.11.0's Windows exe exited 0 printing nothing and still shipped
+      # (docs/fix/windows-binary-runs.md).
       - name: Smoke test
         if: matrix.smoke
-        run: ./dist/tentacle-${{ matrix.target }}${{ matrix.ext }} --version
+        shell: bash
+        run: bun scripts/smoke-binary.ts ./dist/tentacle-${{ matrix.target }}${{ matrix.ext }}
 
       - uses: actions/upload-artifact@v4
         with:

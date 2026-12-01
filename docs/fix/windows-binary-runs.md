@@ -133,4 +133,57 @@ On 2026-12-01 the probe compiled for both targets (`true 1.4.3`). It was not run
 
 ## Execution
 
+*— claude-opus-5-5, 2026-12-01*
+
+**Step 0 (load-bearing check): HOLDS.** The plan's probe, compiled on the Mac with Bun 1.4.3, was run on the PC (Win11 AMD64, PC Bun 1.4.5 is irrelevant because the exe embeds its own 1.4.3):
+```
+probe main=false Bun.main=B:/~BUN/root/probe path=B:\~BUN\root\probe argv=["bun","B:/~BUN/root/probe","a","b"]
+probe exit=0                      (no "probe ran-main")
+tentacle out=[] exit=0            (the Context repro exe, `--version`)
+```
+So the entry IS evaluated, and `import.meta.main` is `false`. `Bun.main` uses forward slashes and `import.meta.path` uses backslashes, which is the comparison the plan suspected.
+
+**Step 1: files, in order.**
+- `scripts/smoke-binary.ts` (new) contains the pure `checkSmoke`, the pure `nativeTarget(target, platform, arch)`, `smokeBinary(path)` (spawnSync, `stdin: "ignore"`, 10 s timeout) and the CLI.
+- `scripts/test/smoke-binary.test.ts` (new) has 8 `checkSmoke` cases and 3 `nativeTarget` cases. `scripts/test/ci-workflow.test.ts` gains one test pinning the Smoke step.
+- `.github/workflows/build.yml:82` runs `bun scripts/smoke-binary.ts …` with `shell: bash`.
+- `packages/cli/src/pod-binary-build.ts:142` sets `__TENTACLE_BINARY_ENTRY__: "true"`.
+- `packages/cli/src/main.ts:3208` is now `if (import.meta.main || binaryEntry())`.
+- `scripts/build.ts:118` adds the native-host smoke.
+- `changelog.d/windows-binary-runs.fixed.md` is the plan's text.
+
+**Red → green.**
+- **Unit:** first `smoke-binary.ts` held an exit-code-only `checkSmoke`, which is the plan's mutation and today's CI semantics. The suite went **7 fail / 24 pass**, every failure on an assertion (e.g. `Expected: "--version printed \"\" (exit 0), expected \"tentacle 0.11.0\"" Received: undefined`), and the ci-workflow test was red on the old `run: ./dist/… --version`. After the real code: **34 pass, 0 fail**.
+- **R1 (PC):** `bun scripts/smoke-binary.ts <exe>` was run against four binaries:
+  ```
+  [tt-diag\tentacle.exe (real v0.11.0, SHA256 6A8E7900…88A3)] exit=1 :: error: --version printed "" (exit 0), expected "tentacle 0.11.0"
+  [Context repro exe]                                          exit=1 :: error: --version printed "" (exit 0), expected "tentacle 0.11.0"
+  [mut\tentacle.exe (this branch, define removed)]             exit=1 :: error: --version printed "" (exit 0), expected "tentacle 0.11.0"
+  [fixed\tentacle.exe (this branch)]                           exit=0 :: smoke ok
+  fixed --version => [tentacle 0.11.0]
+  ```
+- **Guard mutation:** remove the define and the smoke goes red (the `mut` row above). The define was restored afterwards.
+- **Flag leak (failure mode):** a byte scan of the whole exe finds the entry call exactly ONCE. In the fixed build it is `r xHo=()=>!0;if(import.meta.main||xHo())process.exit(await kHo(process.argv))`; in `mut`, `xHo` reads the undeclared identifier, so it is `false`. No worker bundle carries it.
+
+**Step 3 (PC):** `fixed\tentacle.exe "rispondi solo ok"` → `ok`, `[usage] rounds=1 … wall=2.9s`, exit=0.
+
+**Mac native `bun run compile`:** `compiled tentacle 0.11.0+20b286cf2ad9 → …/dist/tentacle` then `smoke --version/--help ok`, so the new `build.ts` path runs.
+
+**Drift from Implementation.**
+1. Step 2 did not use `TENTACLE_RELEASE=1 bun run compile` on the PC. The release-shaped fixed and mutation exes were cross-compiled on the Mac at **Bun 1.4.3** through the real `buildBinary` (build id `undefined` = release). Two reasons:
+   - The PC's Bun is 1.4.5. The Context says 1.4.5 already gives `main=true`, so a native PC build could not show the red.
+   - Syncing the PC checkout by git bundle needs a commit, which this executor may not make.
+
+   Consequence: `build.ts`'s native-smoke branch has not yet been run on Windows (it ran on the Mac). CI's windows-x64 Compile step (`TARGET=bun-windows-x64` on windows-latest = native) exercises it.
+2. `nativeTarget` was extracted as a pure, tested function. The plan only said "names the host's own os-arch". An exact `bun-<os>-<arch>` match means `-baseline`/`-musl` variants are not run.
+3. The timeout flag is read through a narrow cast, `(proc as { exitedDueToTimeout?: boolean })`, because it is missing from the pinned `@types/bun`. A runtime check on 1.4.3 gave `{"exitCode":null,"timedOut":true}`.
+4. `smokeBinary` refuses a binary with no version marker, or with more than one build marker, before it runs anything.
+
+**Checks run.**
+- Narrow tests: smoke-binary, ci-workflow, pod-binary-build, version, pdf-worker-entry, worker-version-marker → **66 pass, 0 fail**.
+- `biome check` on the 6 changed TS files: clean.
+- `tsc` over just the changed files: no error in them. Two errors appeared in transitively included files (`a2a-map.ts`, `marked-terminal`); they come from the narrow include missing the repo's global declarations.
+- The full gate is the orchestrator's.
+- Step 5: `%TEMP%\tentacle-fix` was deleted on the PC (`Test-Path` → False).
+
 ## Review

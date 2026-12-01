@@ -30,6 +30,7 @@ import {
 } from "../packages/cli/src/version-marker.ts";
 import { devBuildVersion } from "../packages/cli/src/version.ts";
 import { binaryOutfile } from "./binary-outfile.ts";
+import { nativeTarget, smokeBinary } from "./smoke-binary.ts";
 
 const root = resolve(import.meta.dir, "..");
 const outfile = resolve(root, "dist/tentacle");
@@ -110,3 +111,15 @@ console.log(
 // The version the binary reports is `marked` — the package.json version, plus
 // `+<build id>` for anything that is not a release build (`devBuildVersion`).
 console.log(`compiled tentacle ${devBuildVersion(marked, expectedBuild)} → ${built}`);
+
+// Run what we built when this host can (docs/fix/windows-binary-runs.md): a
+// native build that prints nothing — the v0.11.0 Windows exe — fails here, not
+// on a user's machine. A cross-build for another os/arch is not executed.
+if (nativeTarget(target, process.platform, process.arch)) {
+  const failure = await smokeBinary(built);
+  if (failure !== undefined) {
+    console.error(`error: smoke: ${failure}`);
+    process.exit(1);
+  }
+  console.log("smoke --version/--help ok");
+}
