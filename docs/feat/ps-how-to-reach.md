@@ -5,6 +5,13 @@
 > **Size:** M · **Blast:** cross-module · **Suited:** Opus plan, Sonnet/DeepSeek exec; standard in-context Review (no §7 invariant touched: display + an error message only)
 > **Changelog:** `changelog.d/ps-how-to-reach.changed.md`
 
+> **OWNER AMENDMENT (01/12 19:00, after seeing mockups v1 and v2 — OVERRIDES the variant-A layout in this plan):** «quasi mi piace di più la vista di oggi, le altre sono affollate». So:
+> - **Keep TODAY's compact tables** (today's sections and columns, today's widths). NO «HOW TO OPEN IT» column, no WHAT column, no nesting.
+> - **Live things only** (the earlier decision stands): no row for a conversation that only exists on disk; open TUIs, daemons with what they serve, running pod sessions, workloads.
+> - **How to reach = ONE dim hint line under a section, with the REAL commands of its rows** (never `<NAME>`/`<ID>` placeholders), only when the section has rows, e.g. `open: tentacle attach ssa` / `connect: tentacle connect assistant` / `in its terminal (ttys000) · /remote-control to reach it elsewhere`.
+> - **Plain words where today's are cryptic:** `(terminal session)` → something like `TUI · ttys000`; `?` + `needs a token` → `sessions hidden (token)` (the daemon is fine: it was started with a token and `ps` does not have it).
+> - `connect <ps-id|folder>` errors naming the right command: unchanged (keep).
+
 ## Context
 
 *— claude-opus-5-5, 2026-12-01*
