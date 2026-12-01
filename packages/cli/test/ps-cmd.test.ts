@@ -24,8 +24,16 @@ import { webSocketChannelFactory } from "@tentacle/client";
 import { PROTOCOL_VERSION, type SessionListEntry } from "@tentacle/protocol";
 import { type DuplexChannel, RpcPeer, createChannelPair } from "@tentacle/transport";
 import { until } from "../../client/test/support/fakes.ts";
+import type { EngineHost, WorkloadFacts } from "../src/engine-host.ts";
+import { keptDir, recordKept } from "../src/kept-index.ts";
 import type { ProcOf } from "../src/pod-resident.ts";
-import { PS_DAEMON_TIMEOUT_MS, type PsDial, psSessionsCommand } from "../src/ps-cmd.ts";
+import {
+  PS_DAEMON_TIMEOUT_MS,
+  PS_ENGINE_TIMEOUT_MS,
+  type PsDeps,
+  type PsDial,
+  psSessionsCommand,
+} from "../src/ps-cmd.ts";
 
 const HOME = "/Users/me";
 const CWD = "/work";
@@ -71,14 +79,23 @@ const entry = (over: Partial<SessionListEntry> = {}): SessionListEntry => ({
 
 const noProc: ProcOf = () => undefined;
 
+/** An engine that must not be asked: any `hostFor` call fails the listing's row. */
+const noEngine: PsDeps["workloads"] = {
+  hostFor: () => {
+    throw new Error("no engine in this test");
+  },
+  kubeconfig: () => undefined,
+};
+
 function depsOf(
   configDir: string,
   out: string[],
   err: string[],
-  over: { readonly dial?: PsDial } = {},
-) {
+  over: Partial<PsDeps> = {},
+): PsDeps {
   return {
     configDir,
+    workloads: noEngine,
     out: (text: string) => out.push(text),
     err: (text: string) => err.push(text),
     now: () => Date.now(),
@@ -97,7 +114,7 @@ function depsOf(
  */
 function slowDaemon(
   list: SessionListEntry[],
-  delayMs: number,
+  delay: number | Promise<void>,
 ): { readonly dial: PsDial; readonly seen: string[] } {
   const seen: string[] = [];
   const dial: PsDial = (url, options) => {
@@ -120,7 +137,9 @@ function slowDaemon(
                 return { protocolVersion: PROTOCOL_VERSION, agentCapabilities: {} };
               }
               if (method === "session/list") {
-                await new Promise((resolve) => setTimeout(resolve, delayMs));
+                await (typeof delay === "number"
+                  ? new Promise((resolve) => setTimeout(resolve, delay))
+                  : delay);
                 return { sessions: list };
               }
               throw new Error(`ps asked ${method}`);
@@ -188,12 +207,25 @@ describe("ps asks every daemon in parallel, each inside one bound", () => {
 });
 
 describe("ps's surface: nothing live, and the two other renderers", () => {
-  test("an empty config prints the table header only, exit 0", async () => {
+  test("an empty config says there is nothing, exit 0", async () => {
     const configDir = scratch();
     const out: string[] = [];
     const err: string[] = [];
     expect(await psSessionsCommand({}, depsOf(configDir, out, err))).toBe(0);
-    expect(out.join("").split("\n")[0]).toBe("ID   SESSION   WHERE   STATE   CLIENTS");
+    expect(out.join("")).toBe("No sessions, daemons or workloads.\n");
+    expect(err).toEqual([]);
+  });
+
+  test("a filter prints the bare table: the header only with nothing live (OD3)", async () => {
+    const configDir = scratch();
+    const out: string[] = [];
+    const err: string[] = [];
+    await psSessionsCommand({ only: "sessions" }, depsOf(configDir, out, err));
+    await psSessionsCommand({ only: "daemons" }, depsOf(configDir, out, err));
+    expect(out).toEqual([
+      "ID   SESSION   WHERE   STATE   CLIENTS\n",
+      "FOLDER   PID   PORT   SESSIONS   RELAY   STATE\n",
+    ]);
     expect(err).toEqual([]);
   });
 
@@ -215,7 +247,7 @@ describe("ps's surface: nothing live, and the two other renderers", () => {
     expect(code).toBe(0);
     expect(err.join("")).toContain("daemon record");
     expect(err.join("")).toContain("not valid JSON — not read");
-    expect(out.join("")).toContain("ID");
+    expect(out.join("")).toBe("No sessions, daemons or workloads.\n");
   });
 
   test("a TLS record is not dialled: the row says so (and no socket is opened)", async () => {
@@ -246,5 +278,189 @@ describe("ps's surface: nothing live, and the two other renderers", () => {
     );
     expect(dialled).toBe(0);
     expect(out.join("")).toContain("TLS — not asked");
+  });
+});
+
+/** A kept docker workload in this config's index. */
+function kept(configDir: string, name: string, ageMs = 60_000): void {
+  recordKept(keptDir(configDir), {
+    schemaVersion: 1,
+    name,
+    engine: "docker",
+    endpoint: "unix:///var/run/docker.sock",
+    model: "m",
+    created: new Date(Date.now() - ageMs).toISOString(),
+  });
+}
+
+const KEPT_LABELS = { "tentacle.managed": "true", "tentacle.kept": "true" };
+
+/** A fake engine: `describe` answers per name; every `hostFor` call is counted. */
+function engines(
+  describeName: (name: string) => Promise<WorkloadFacts | null>,
+  timeoutMs?: number,
+) {
+  const calls: string[] = [];
+  const workloads: PsDeps["workloads"] = {
+    hostFor: (e) => {
+      calls.push(e.name);
+      return { describe: describeName } as unknown as EngineHost;
+    },
+    kubeconfig: () => undefined,
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+  };
+  return { workloads, calls };
+}
+
+const running: WorkloadFacts = { status: "running", labels: KEPT_LABELS };
+
+describe("plain ps: the workloads, in parallel with the daemons, under a short bound", () => {
+  test("parallel: a daemon that answers only AFTER `describe` was asked is still listed", async () => {
+    // Mutation: gather the daemons first, then the engines → the daemon times out.
+    const configDir = scratch();
+    record(configDir, 501, 6556);
+    kept(configDir, "box");
+    let described: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      described = resolve;
+    });
+    const daemon = slowDaemon([entry()], gate);
+    const engine = engines(async () => {
+      described();
+      return running;
+    });
+    const out: string[] = [];
+    const err: string[] = [];
+    const deps = depsOf(configDir, out, err, {
+      dial: daemon.dial,
+      workloads: engine.workloads,
+      timeoutMs: 500,
+    });
+    expect(await psSessionsCommand({}, deps)).toBe(0);
+    const text = out.join("");
+    expect(text).toContain("from the slow daemon");
+    expect(text).not.toContain("not responding");
+    expect(text).toMatch(/^SESSIONS\n[\s\S]*\n\nDAEMONS\n[\s\S]*\n\nWORKLOADS\nNAME +ENGINE/);
+    expect(text).toMatch(/\nbox +docker +local .* running\n$/);
+    expect(err).toEqual([]);
+  }, 20_000);
+
+  const hangs: readonly (readonly [string, () => PsDeps["workloads"]])[] = [
+    ["`describe`", () => engines(() => new Promise<never>(() => {}), 50).workloads],
+    [
+      "an async host builder",
+      () => ({
+        hostFor: () => new Promise<never>(() => {}),
+        kubeconfig: () => undefined,
+        timeoutMs: 50,
+      }),
+    ],
+  ];
+  for (const [what, workloads] of hangs) {
+    test(`bound: ${what} that never settles → sessions printed, one note, exit 0`, async () => {
+      // Mutation: leave the build outside `bounded` → this never returns.
+      const configDir = scratch();
+      record(configDir, 502, 6557);
+      kept(configDir, "box");
+      const out: string[] = [];
+      const err: string[] = [];
+      const deps = depsOf(configDir, out, err, {
+        dial: slowDaemon([entry()], 0).dial,
+        workloads: workloads(),
+      });
+      expect(await psSessionsCommand({}, deps)).toBe(0);
+      expect(out.join("")).toContain("from the slow daemon");
+      expect(out.join("")).toMatch(/\nbox +docker +local .* unreachable\n$/);
+      expect(err).toEqual(["docker local: not reachable — no answer within 0.05s\n"]);
+    }, 5_000);
+  }
+
+  test("a builder that rejects AFTER the bound is already handled: one note, no crash", async () => {
+    const configDir = scratch();
+    kept(configDir, "box");
+    const err: string[] = [];
+    let reject: (error: Error) => void = () => {};
+    const workloads: PsDeps["workloads"] = {
+      hostFor: () =>
+        new Promise<never>((_, no) => {
+          reject = no;
+        }),
+      kubeconfig: () => undefined,
+      timeoutMs: 20,
+    };
+    expect(await psSessionsCommand({}, depsOf(configDir, [], err, { workloads }))).toBe(0);
+    // An unhandled rejection here would fail this test.
+    reject(new Error("too late"));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(err).toEqual(["docker local: not reachable — no answer within 0.02s\n"]);
+  });
+
+  test("the default bound is PS_ENGINE_TIMEOUT_MS", async () => {
+    const configDir = scratch();
+    kept(configDir, "box");
+    const out: string[] = [];
+    const err: string[] = [];
+    const engine = engines(() => new Promise<never>(() => {}));
+    await psSessionsCommand({}, depsOf(configDir, out, err, { workloads: engine.workloads }));
+    expect(PS_ENGINE_TIMEOUT_MS).toBe(1_500);
+    expect(err).toEqual(["docker local: not reachable — no answer within 1.5s\n"]);
+  }, 10_000);
+
+  test("a `gone` workload is hidden (no section); two entries on one dead place → one note", async () => {
+    const configDir = scratch();
+    kept(configDir, "vanished");
+    const out: string[] = [];
+    const err: string[] = [];
+    const gone = engines(async () => null);
+    await psSessionsCommand({}, depsOf(configDir, out, err, { workloads: gone.workloads }));
+    expect(gone.calls).toEqual(["vanished"]);
+    expect(out.join("")).toBe("No sessions, daemons or workloads.\n");
+    kept(configDir, "other", 120_000);
+    out.length = 0;
+    const dead = engines(async () => {
+      throw new Error("connection refused");
+    });
+    await psSessionsCommand({}, depsOf(configDir, out, err, { workloads: dead.workloads }));
+    expect(out.join("")).toMatch(/^WORKLOADS\nNAME .*\nvanished .*\nother .*\n$/);
+    expect(err).toEqual(["docker local: not reachable — connection refused\n"]);
+  });
+
+  test("engine notes come first, and a broken kept file is reported once", async () => {
+    const configDir = scratch();
+    kept(configDir, "box");
+    writeFileSync(join(keptDir(configDir), "broken.json"), "{not json");
+    const err: string[] = [];
+    const dead = engines(async () => {
+      throw new Error("connection refused");
+    });
+    await psSessionsCommand({}, depsOf(configDir, [], err, { workloads: dead.workloads }));
+    expect(err).toHaveLength(2);
+    expect(err[0]).toBe("docker local: not reachable — connection refused\n");
+    expect(err[1]).toStartWith("kept index: ");
+  });
+
+  test("`-q`, `-v`, `--sessions`, `--daemons` never ask an engine", async () => {
+    // Mutation: gather the workloads for every view → `calls` is not empty.
+    const configDir = scratch();
+    record(configDir, 503, 6558);
+    kept(configDir, "box");
+    const engine = engines(async () => running);
+    const daemon = slowDaemon([entry()], 0);
+    const text = async (options: Parameters<typeof psSessionsCommand>[0]) => {
+      const out: string[] = [];
+      const deps = depsOf(configDir, out, [], { dial: daemon.dial, workloads: engine.workloads });
+      expect(await psSessionsCommand(options, deps)).toBe(0);
+      return out.join("");
+    };
+    expect(await text({ quiet: true })).toBe("beef01\n");
+    expect(await text({ verbose: true })).toContain("daemon    pid 503 · port 6558");
+    expect(await text({ only: "sessions" })).toMatch(/^ID +SESSION .*\nbeef01 .*\n$/);
+    expect(await text({ only: "sessions", quiet: true })).toBe("beef01\n");
+    expect(await text({ only: "daemons" })).toMatch(/^FOLDER +PID .*\n\/work +503 .* ok\n$/);
+    expect(await text({ only: "daemons", quiet: true })).toBe("503\n");
+    expect(await text({ only: "daemons", verbose: true })).toStartWith("pid 503 · /work\n");
+    expect(engine.calls).toEqual([]);
+    // `--sessions` and `-q` still ask the daemons: they hold the sessions.
+    expect(daemon.seen.filter((m) => m === "session/list")).toHaveLength(7);
   });
 });

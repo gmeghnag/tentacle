@@ -56,8 +56,11 @@ export const VERIFY_TIMEOUT_MS = 3_000;
 export interface KeptDeps {
   /** `<configDir>/kept`. */
   readonly dir: string;
-  /** The ONE host builder (`buildEngineHost` + `hostOptionsFor`); may throw. */
-  readonly hostFor: (entry: KeptEntry) => EngineHost;
+  /**
+   * The ONE host builder (`buildEngineHost` + `hostOptionsFor`); may throw. Plain
+   * `ps` passes the async one (`buildEngineHostBounded`).
+   */
+  readonly hostFor: (entry: KeptEntry) => EngineHost | Promise<EngineHost>;
   /**
    * STDOUT: the data only — `ps`'s table, `ps -q`'s names, the NAME of each
    * workload `rm` removed (docs/fix/cli-output-streams.md D3).
@@ -101,19 +104,21 @@ export function bounded<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-/** Ask the engine about one entry. Never throws. */
+/**
+ * Ask the engine about one entry: building its host and `describe` sit under ONE
+ * bound. A synchronous builder runs before the timer starts. Never throws.
+ */
 async function verify(
   entry: KeptEntry,
   deps: Pick<KeptDeps, "hostFor" | "timeoutMs">,
-): Promise<{ status: KeptStatus; host?: EngineHost }> {
-  let host: EngineHost;
+): Promise<{ status: KeptStatus; host?: EngineHost | undefined }> {
+  let host: EngineHost | undefined;
+  const ask = async () => {
+    host = await deps.hostFor(entry);
+    return host.describe(entry.name);
+  };
   try {
-    host = deps.hostFor(entry);
-  } catch (error) {
-    return { status: { kind: "unreachable", reason: message(error) } };
-  }
-  try {
-    const facts = await bounded(host.describe(entry.name), deps.timeoutMs ?? VERIFY_TIMEOUT_MS);
+    const facts = await bounded(ask(), deps.timeoutMs ?? VERIFY_TIMEOUT_MS);
     if (facts === null) {
       return { status: { kind: "gone" }, host };
     }
@@ -132,6 +137,44 @@ async function verify(
   } catch (error) {
     return { status: { kind: "unreachable", reason: message(error) }, host };
   }
+}
+
+/**
+ * The workload listing of `ps`: every entry verified IN PARALLEL, sorted, the
+ * hidden `gone` rows dropped, and one note per unreachable engine+where (its
+ * rows stay listed: never a silent drop).
+ */
+export async function verifyKept(
+  entries: readonly KeptEntry[],
+  options: { readonly all: boolean },
+  deps: Pick<KeptDeps, "dir" | "hostFor" | "timeoutMs" | "procOf" | "now" | "kubeconfig">,
+): Promise<{
+  readonly rows: KeptRow[];
+  readonly notes: string[];
+  readonly kube: Kubeconfig | undefined;
+}> {
+  const now = deps.now();
+  const rows: KeptRow[] = sortKept(
+    await Promise.all(
+      entries.map(async (entry) => {
+        const { status } = await verify(entry, deps);
+        const relay = relayRow(entry, deps, now);
+        return { entry, status, ...(relay ? { relay } : {}) };
+      }),
+    ),
+  ).filter((row) => shownInPs(row, options.all));
+  const kube = rows.some((r) => r.entry.engine === "kubernetes") ? kubeOf(deps) : undefined;
+  const down = new Map<string, string>();
+  for (const { entry, status } of rows) {
+    if (status.kind === "unreachable") {
+      const where = untrustedText(whereOf(entry, kube));
+      const place = `${entry.engine} ${where}`;
+      if (!down.has(place)) {
+        down.set(place, unreachableNote(entry.engine, where, status.reason));
+      }
+    }
+  }
+  return { rows, notes: [...down.values()], kube };
 }
 
 /** The kept index's unreadable files: a note on STDERR (a piped `ps` stays clean). */
@@ -163,35 +206,23 @@ export async function psCommand(
     }
     return 0;
   }
-  const now = deps.now();
-  const rows: KeptRow[] = sortKept(
-    await Promise.all(
-      entries.map(async ({ entry }) => {
-        const { status } = await verify(entry, deps);
-        const relay = relayRow(entry, deps, now);
-        return { entry, status, ...(relay ? { relay } : {}) };
-      }),
-    ),
-  ).filter((row) => shownInPs(row, options.all === true));
+  const { rows, notes, kube } = await verifyKept(
+    entries.map(({ entry }) => entry),
+    { all: options.all === true },
+    deps,
+  );
   // Nothing to show (none kept, or only `gone` rows hidden): the table has just
   // its header, like `docker ps` (owner Q-R2); `-v` has no blocks, so no output.
   if (rows.length === 0 && options.verbose) {
     return 0;
   }
-  // One dim line per unreachable location (its rows stay listed: never a silent drop).
-  const kube = rows.some((r) => r.entry.engine === "kubernetes") ? kubeOf(deps) : undefined;
-  const down = new Set<string>();
-  for (const { entry, status } of rows) {
-    if (status.kind === "unreachable") {
-      down.add(unreachableNote(entry.engine, untrustedText(whereOf(entry, kube)), status.reason));
-    }
-  }
+  const now = deps.now();
   const lines = options.verbose
     ? renderVerbose(rows, now, deps.home)
     : renderTable(rows, now, deps.home, kube);
   deps.out(`${lines.join("\n")}\n`);
   // STDERR: `ps` / `ps -q` piped stay clean.
-  for (const note of down) {
+  for (const note of notes) {
     deps.err(`${deps.dim(note)}\n`);
   }
   return 0;

@@ -3,8 +3,8 @@
  * which command a word runs, and that the flags a command does not own are
  * refused instead of silently ignored.
  *
- * Mutation: drop the `!parsed.bools.has("workloads")` guard → `ps` always lists
- * sessions (the workload table is unreachable); drop the `--engine`/`--all`
+ * Mutation: drop the `!parsed.bools.has("workloads")` guard → `--workloads` is
+ * ignored (the filtered table is unreachable); drop the `--engine`/`--all`
  * refusal → they are accepted and mean nothing; leave `daemon stop` out of
  * `flags.ts`'s mode list → it is an extra positional again.
  */
@@ -13,10 +13,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main } from "../src/index.ts";
+import { recordKept } from "../src/kept-index.ts";
 
 const NO_TERMINAL = { stdin: false, stdout: false };
-const SESSION_HEADER = "ID";
-const WORKLOAD_HEADER = "NAME";
 
 let dir: string;
 const saved: Record<string, string | undefined> = {};
@@ -55,28 +54,59 @@ async function run(args: string[]) {
   return { code, out: out.join(""), err: err.join("") };
 }
 
-describe("tentacle ps = the SESSION list", () => {
-  test("`ps` prints the session table (header only with nothing live), exit 0", async () => {
+describe("tentacle ps = SESSIONS · DAEMONS · WORKLOADS", () => {
+  test("`ps` with nothing at all says so, exit 0", async () => {
     const { code, out, err } = await run(["ps"]);
     expect(code).toBe(0);
-    const header = out.split("\n")[0] ?? "";
-    expect(header.startsWith(SESSION_HEADER)).toBe(true);
-    expect(header).toContain("SESSION");
-    expect(header).toContain("WHERE");
-    expect(header).toContain("STATE");
-    expect(header).toContain("CLIENTS");
-    // The workload table's columns are NOT here (they moved to --workloads).
-    expect(header).not.toContain("ENGINE");
+    expect(out).toBe("No sessions, daemons or workloads.\n");
     expect(err).toBe("");
   });
 
-  test("`ps --workloads` runs the engine-verified WORKLOAD table, unchanged", async () => {
-    const { code, out } = await run(["ps", "--workloads"]);
-    expect(code).toBe(0);
-    const header = out.split("\n")[0] ?? "";
-    expect(header.startsWith(WORKLOAD_HEADER)).toBe(true);
-    expect(header).toContain("ENGINE");
-    expect(header).toContain("MOUNT");
+  test("`ps` with a kept workload on a dead engine: WORKLOADS, unreachable, one note", async () => {
+    // Mutation: plain `ps` without the workload deps → no section at all.
+    const kept = join(dir, "config", "kept");
+    recordKept(kept, {
+      schemaVersion: 1,
+      name: "box",
+      engine: "docker",
+      endpoint: "unix:///nonexistent/kept.sock",
+      model: "m",
+      created: new Date().toISOString(),
+    });
+    try {
+      const { code, out, err } = await run(["ps"]);
+      expect(code).toBe(0);
+      expect(out).toMatch(/^WORKLOADS\nNAME +ENGINE .*\nbox +docker +local .* unreachable\n$/);
+      expect(err).toBe("docker local: not reachable — is Docker Desktop running?\n");
+    } finally {
+      rmSync(kept, { recursive: true, force: true });
+    }
+  });
+
+  test("each filter prints only its own bare table (OD3)", async () => {
+    const headers = {
+      "--sessions": "ID   SESSION   WHERE   STATE   CLIENTS\n",
+      "--daemons": "FOLDER   PID   PORT   SESSIONS   RELAY   STATE\n",
+      "--workloads": "NAME   ENGINE   WHERE   MOUNT   AGE   STATUS\n",
+    };
+    for (const [flag, header] of Object.entries(headers)) {
+      expect(await run(["ps", flag])).toEqual({ code: 0, out: header, err: "" });
+    }
+  });
+
+  test("two filters are a usage error, whichever pair", async () => {
+    // Mutation: drop one pair from `conflicts` → that pair silently picks one.
+    for (const pair of [
+      ["--sessions", "--daemons"],
+      ["--sessions", "--workloads"],
+      ["--daemons", "--workloads"],
+    ]) {
+      const { code, out, err } = await run(["ps", ...pair]);
+      expect(code).toBe(1);
+      expect(out).toBe("");
+      expect(err).toContain("usage: tentacle ps [--sessions|--daemons|--workloads]");
+      expect(err).toContain(pair[0]?.slice(2) ?? "?");
+    }
   });
 
   test("`-q` prints ids only: nothing live ⇒ nothing at all, still exit 0", async () => {
@@ -97,14 +127,19 @@ describe("tentacle ps = the SESSION list", () => {
     const { code, out, err } = await run(["ps", "--engine", "docker"]);
     expect(code).toBe(1);
     expect(out).toBe("");
-    expect(err).toContain("--engine and --all filter workloads: use tentacle ps --workloads");
+    expect(err).toContain("--engine and --all filter workloads: add --workloads");
     expect(err).toContain("usage: tentacle ps");
   });
 
   test("`ps --all` without `--workloads` is refused the same way", async () => {
-    const { code, err } = await run(["ps", "-a"]);
-    expect(code).toBe(1);
-    expect(err).toContain("use tentacle ps --workloads");
+    for (const args of [
+      ["ps", "-a"],
+      ["ps", "--daemons", "-a"],
+    ]) {
+      const { code, err } = await run(args);
+      expect(code).toBe(1);
+      expect(err).toContain("add --workloads");
+    }
   });
 });
 

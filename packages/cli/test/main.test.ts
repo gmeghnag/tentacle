@@ -2472,7 +2472,7 @@ describe("cli main: --engine", () => {
         expect(ps).toEqual({
           code: 0,
           text: "",
-          stdout: "NAME   ENGINE   WHERE   MOUNT   MODEL   AGE   STATUS\n",
+          stdout: "NAME   ENGINE   WHERE   MOUNT   AGE   STATUS\n",
           err: "",
         });
         const bad = await run(["ps", "--bogus"]);
@@ -2540,9 +2540,7 @@ describe("cli main: --engine", () => {
         expect(ps.stdout).toMatch(/box +docker +local .* unreachable/);
         // the note is on STDERR, short, and names no socket path
         expect(ps.stdout).not.toContain("not reachable");
-        expect(ps.err).toBe(
-          "docker local: not reachable (skipped) — no docker socket · is Docker Desktop running?\n",
-        );
+        expect(ps.err).toBe("docker local: not reachable — is Docker Desktop running?\n");
       });
       clear();
     });

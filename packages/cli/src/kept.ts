@@ -393,7 +393,23 @@ export function statusCell(row: KeptRow): string {
   return `${word} · ${row.relay.text}`;
 }
 
-const HEADER = ["NAME", "ENGINE", "WHERE", "MOUNT", "MODEL", "AGE", "STATUS"] as const;
+/**
+ * `ps`'s columns: every cell but the last padded to its column's widest plus a
+ * 3-space gap. The one padding rule of the three tables.
+ */
+export function padColumns(lines: readonly (readonly string[])[]): string[] {
+  const widths = (lines[0] ?? []).map((_, i) =>
+    Math.max(...lines.map((line) => (line[i] ?? "").length)),
+  );
+  return lines.map((line) =>
+    line
+      .map((cell, i) => (i === line.length - 1 ? cell : cell.padEnd((widths[i] ?? 0) + 3)))
+      .join("")
+      .trimEnd(),
+  );
+}
+
+const HEADER = ["NAME", "ENGINE", "WHERE", "MOUNT", "AGE", "STATUS"] as const;
 
 /** The table (header + one line per row, already sorted by the caller). */
 export function renderTable(
@@ -407,18 +423,10 @@ export function renderTable(
     row.entry.engine,
     untrustedText(whereOf(row.entry, kube)),
     untrustedText(formatMount(row.entry.mount, home)),
-    untrustedText(row.entry.model),
     formatAge(nowMs, row.entry.created),
     statusCell(row),
   ]);
-  const all = [[...HEADER], ...cells];
-  const widths = HEADER.map((_, i) => Math.max(...all.map((line) => (line[i] ?? "").length)));
-  return all.map((line) =>
-    line
-      .map((cell, i) => (i === line.length - 1 ? cell : cell.padEnd((widths[i] ?? 0) + 3)))
-      .join("")
-      .trimEnd(),
-  );
+  return padColumns([HEADER, ...cells]);
 }
 
 /** `ps -v`: one block per workload. */
@@ -535,14 +543,14 @@ export function removedLine(entry: KeptEntry, home: string, kube?: Kubeconfig): 
  * already sanitised; `reason` is the engine's own text.
  */
 export function unreachableNote(engine: EngineKind, where: string, reason: string): string {
-  const head = `${engine} ${where}: not reachable (skipped) — `;
+  const head = `${engine} ${where}: not reachable — `;
   // `dialError`'s ENOENT text (docker's byte-duplex): a missing socket path is noise here.
   if (reason.startsWith("Docker engine socket not found at")) {
     if (engine === "podman") {
-      return `${head}no podman socket · run podman machine start`;
+      return `${head}run podman machine start`;
     }
     if (engine === "docker") {
-      return `${head}no docker socket · is Docker Desktop running?`;
+      return `${head}is Docker Desktop running?`;
     }
   }
   return `${head}${truncate(reason.split("\n")[0] ?? "", REASON_MAX)}`;

@@ -180,6 +180,8 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     ["packages/exec/test/confinement.test.ts", 1],
     ["packages/exec/test/process-group.test.ts", 2],
     ["packages/exec/test/read-bytes.test.ts", 1],
+    // The kubeconfig exec plugin the tests run IS `sh -c` (tentacle-ps-sections).
+    ["packages/k8s/test/kube-auth.test.ts", 3],
     ["packages/tui/test/attach-files.test.ts", 1],
     ["packages/tui/test/clipboard.test.ts", 1],
     // install.sh itself, its voice helper, and (9 more) the desktop helper.

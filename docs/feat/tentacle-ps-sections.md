@@ -3,7 +3,7 @@
 > **Status:** implementation (APPROVED — planner, decisions delegated by the owner)
 > **Branch:** `feat/tentacle-ps-sections`
 > **Size:** S · **Blast:** contained (CLI listing; one additive export in `@tentacle/k8s`, OD10) · **Suited:** Sonnet, standard Review
-> **Changelog:** `changelog.d/tentacle-ps.changed.md` — rewrite that unreleased bullet; **no second fragment** (OD12)
+> **Changelog:** the unreleased `tentacle-ps.changed.md` bullet, rewritten and renamed `changelog.d/tentacle-ps-sections.changed.md`; **no second fragment** (OD12, amended in Execution)
 
 ## Context
 
@@ -165,5 +165,59 @@ Red first on the current code (an assertion, not an import error: write dispatch
 - A reachable but slow (cold `ssh`) engine can read `unreachable` in plain `ps`; the note says `no answer within 1.5s`, and `--workloads` allows 3 s.
 
 ## Execution
+
+*— claude-sonnet-5-5, 2026-12-01*
+
+**Load-bearing check re-run** (`.tentacle/tmp/tentacle-ps-sections/block.ts`, before any edit): `loadKubeClientOptions returned after 2060 ms`, `300 ms timer fired after 2063 ms`. The assumption is false on that path, as planned.
+
+**Done, in the Files order**, each red (on an assertion; new exports stubbed first) before green:
+
+| Slice | As built | Red on the old code |
+|---|---|---|
+| 1 `kube-auth.ts` | `readKubeContext` + `assembleKubeOptions`; `loadKubeClientOptionsAsync` | 1 fail (timer never fired) |
+| 2 `engine-select.ts` | `kubeTarget`, `buildEngineHostBounded`, optional `loadKube` / `loadKubeAsync` on `EngineHostIO` | 2 fail |
+| 3 `kept.ts` | no MODEL, new note, `padColumns` | 10 fail (3 files, shared pins) |
+| 4 `kept-cmd.ts` | build + `describe` in one bound; `verifyKept` | 2 fail |
+| 5 `ps-view.ts` | DAEMONS rows and renderers, `renderPsOverview`, footer gone | 9 fail |
+| 6 `ps-cmd.ts` | `only`, required `workloads`, one `Promise.all` | 12 fail |
+| 7–8 `flags.ts`, `main.ts` | filters, conflicts, bounded `hostFor`, help | 6 fail |
+| 9 docs | `running.md`, changelog fragment, generated `SKILL.md` | — |
+
+**Drift from Implementation**
+- `padColumns` (the shared padding helper) lives in `kept.ts`: `ps-view.ts` already imports from it, and all three tables use it.
+- `verifyKept` takes `KeptEntry[]`.
+- `scripts/test/posix-only.test.ts`: pin for the 3 win32 skips of the new `kube-auth.test.ts` (the gate pins every skip).
+- `packages/config/builtin-skills/tentacle/SKILL.md` regenerated with `bun run skills:gen` (it embeds the `ps` usage line).
+- Changelog: the executor brief asked for a fragment named after this slug, OD12 for one rewritten bullet and no second: the rewritten fragment was **renamed** `tentacle-ps-sections.changed.md`.
+- No schema change: `protocol.json` untouched.
+
+**Mutations** (applied, run, reverted by hand)
+
+| Mutation | Result |
+|---|---|
+| async loader uses `spawnSync` | `a slow plugin is killed…` fail (5064 ms) |
+| host built outside `bounded` | `ps-cmd` and `kept-cmd` never-settling builder tests time out |
+| daemons gathered before engines | `parallel: …` fail (`not responding`) |
+| every view asks the engines | `never ask an engine` fail |
+| sessions section judged with fault rows | `only a fault yields no SESSIONS section` fail |
+| relay: any `/d/` address | `RELAY: …` fail |
+| archived entries counted | 4 `DAEMONS` / overview tests fail |
+| `buildEngineHostBounded` = sync build | 2 fail |
+| `daemons`/`workloads` conflict dropped | `two filters are a usage error` fail |
+
+**Acceptance, real CLI** (isolated HOME/config; `.tentacle/tmp/tentacle-ps-sections/e2e.ts`: a kept pod whose exec plugin is `sleep 8`, a kept docker entry on a missing socket):
+
+```
+$ tentacle ps   (exit 0, 1690 ms)
+WORKLOADS
+NAME    ENGINE       WHERE      MOUNT   AGE   STATUS
+box     docker       local      —       now   unreachable
+pod-a   kubernetes   x/agents   —       now   unreachable
+--- stderr ---
+docker local: not reachable — is Docker Desktop running?
+kubernetes x/agents: not reachable — exec credential plugin "sh" failed: no answer within 1.3s
+```
+
+**Gate:** touched and covering test files, 26 files: 607 pass, 1 skip, 0 fail; `biome check` on `packages/cli`, `packages/k8s` (src/test) and `posix-only.test.ts`: clean. Full suite, typecheck and repo lint are the orchestrator's; not run here.
 
 ## Review

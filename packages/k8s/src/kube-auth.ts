@@ -55,23 +55,73 @@ interface ExecCredentialStatus {
   clientKeyData?: string;
 }
 
-/** Run an exec credential plugin and return the token / client cert it yields. */
-function runExecPlugin(exec: KubeExecConfig): ExecCredentialStatus {
+/** The plugin's environment: ours, plus what the kubeconfig adds. */
+function execEnv(exec: KubeExecConfig): Record<string, string> {
   const env: Record<string, string> = { ...process.env } as Record<string, string>;
   for (const entry of exec.env ?? []) {
     env[entry.name] = entry.value;
   }
+  return env;
+}
+
+function execFailure(exec: KubeExecConfig, reason: string): Error {
+  return new Error(`exec credential plugin "${exec.command}" failed: ${reason}`);
+}
+
+function execStatus(stdout: string): ExecCredentialStatus {
+  const parsed = JSON.parse(stdout) as { status?: ExecCredentialStatus };
+  return parsed.status ?? {};
+}
+
+/** Run an exec credential plugin and return the token / client cert it yields. */
+function runExecPlugin(exec: KubeExecConfig): ExecCredentialStatus {
   const proc = Bun.spawnSync([exec.command, ...(exec.args ?? [])], {
-    env,
+    env: execEnv(exec),
     stdout: "pipe",
     stderr: "pipe",
   });
   if (!proc.success) {
-    const stderr = proc.stderr.toString("utf8").trim();
-    throw new Error(`exec credential plugin "${exec.command}" failed: ${stderr || "(no stderr)"}`);
+    throw execFailure(exec, proc.stderr.toString("utf8").trim() || "(no stderr)");
   }
-  const parsed = JSON.parse(proc.stdout.toString("utf8")) as { status?: ExecCredentialStatus };
-  return parsed.status ?? {};
+  return execStatus(proc.stdout.toString("utf8"));
+}
+
+/**
+ * `runExecPlugin` without blocking the event loop, killed past `timeoutMs`. No
+ * stdin: a plugin cannot wait on one. After a kill the pipes are NOT awaited: a
+ * grandchild of the plugin may still hold them.
+ */
+async function runExecPluginAsync(
+  exec: KubeExecConfig,
+  timeoutMs: number,
+): Promise<ExecCredentialStatus> {
+  const proc = Bun.spawn([exec.command, ...(exec.args ?? [])], {
+    env: execEnv(exec),
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: timeoutMs,
+    killSignal: "SIGKILL",
+  });
+  // Drained from the start: a plugin filling a pipe would never exit.
+  const stdout = new Response(proc.stdout).text();
+  const stderr = new Response(proc.stderr).text();
+  // Left unread on a failure path: their rejection must not surface as unhandled.
+  stdout.catch(() => {});
+  stderr.catch(() => {});
+  const code = await proc.exited;
+  if (proc.signalCode !== null) {
+    throw execFailure(
+      exec,
+      proc.signalCode === "SIGKILL"
+        ? `no answer within ${timeoutMs / 1000}s`
+        : `ended by ${proc.signalCode}`,
+    );
+  }
+  if (code !== 0) {
+    throw execFailure(exec, (await stderr).trim() || "(no stderr)");
+  }
+  return execStatus(await stdout);
 }
 
 function defaultKubeconfigPath(): string {
@@ -108,12 +158,8 @@ export function readKubeconfig(path: string = defaultKubeconfigPath()): Kubeconf
   }
 }
 
-/**
- * Resolve `KubeClientOptions` from a kubeconfig. Supports CA trust, bearer
- * tokens (inline/file), client-cert mTLS, and exec credential plugins. Throws a
- * clear error for anything missing or unreadable.
- */
-export function loadKubeClientOptions(options: LoadKubeOptions = {}): KubeClientOptions {
+/** Step 1: the context the file names, with its inline / file credentials read. */
+function readKubeContext(options: LoadKubeOptions) {
   const path = options.path ?? defaultKubeconfigPath();
   const resolveOpts: ResolveOptions = {
     ...(options.context ? { context: options.context } : {}),
@@ -121,13 +167,24 @@ export function loadKubeClientOptions(options: LoadKubeOptions = {}): KubeClient
   };
   const ctx = resolveContext(parseKubeconfig(readFileSync(path, "utf8")), resolveOpts);
 
-  const ca = readPem(ctx.ca);
-  let cert = readPem(ctx.clientCert);
-  let key = readPem(ctx.clientKey);
-  let token = ctx.token ? readPem(ctx.token)?.trim() : undefined;
+  return {
+    ctx,
+    ca: readPem(ctx.ca),
+    cert: readPem(ctx.clientCert),
+    key: readPem(ctx.clientKey),
+    token: ctx.token ? readPem(ctx.token)?.trim() : undefined,
+  };
+}
 
-  if (ctx.exec) {
-    const status = runExecPlugin(ctx.exec);
+/** Step 2: the options, from the context and what its exec plugin answered. */
+function assembleKubeOptions(
+  read: ReturnType<typeof readKubeContext>,
+  status: ExecCredentialStatus | undefined,
+): KubeClientOptions {
+  const { ctx, ca } = read;
+  let { cert, key, token } = read;
+
+  if (status) {
     if (status.token) {
       token = status.token;
     }
@@ -172,4 +229,29 @@ export function loadKubeClientOptions(options: LoadKubeOptions = {}): KubeClient
     fetch: doFetch,
     makeWebSocket,
   };
+}
+
+/**
+ * Resolve `KubeClientOptions` from a kubeconfig. Supports CA trust, bearer
+ * tokens (inline/file), client-cert mTLS, and exec credential plugins. Throws a
+ * clear error for anything missing or unreadable.
+ */
+export function loadKubeClientOptions(options: LoadKubeOptions = {}): KubeClientOptions {
+  const read = readKubeContext(options);
+  return assembleKubeOptions(read, read.ctx.exec ? runExecPlugin(read.ctx.exec) : undefined);
+}
+
+/**
+ * `loadKubeClientOptions` for a caller on a time budget (plain `tentacle ps`):
+ * the exec plugin runs without blocking the event loop and is killed past
+ * `execTimeoutMs`.
+ */
+export async function loadKubeClientOptionsAsync(
+  options: LoadKubeOptions & { readonly execTimeoutMs: number },
+): Promise<KubeClientOptions> {
+  const read = readKubeContext(options);
+  return assembleKubeOptions(
+    read,
+    read.ctx.exec ? await runExecPluginAsync(read.ctx.exec, options.execTimeoutMs) : undefined,
+  );
 }

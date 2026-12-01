@@ -10,8 +10,8 @@
  */
 import { shortSessionIds } from "@tentacle/core";
 import type { DaemonRecord } from "@tentacle/daemon";
-import type { SessionListEntry } from "@tentacle/protocol";
-import { formatMount } from "./kept.ts";
+import { MAX_PAIRING_ADDRESSES, type SessionListEntry } from "@tentacle/protocol";
+import { formatMount, padColumns } from "./kept.ts";
 import type { Presence } from "./tui-presence.ts";
 import { untrustedText } from "./untrusted-text.ts";
 
@@ -55,8 +55,6 @@ export interface PsFacts {
   readonly runs: readonly RunFact[];
   /** Unreadable / unknown-version files, one line each (OD6). */
   readonly problems: readonly string[];
-  /** Kept workloads no session uses: one hint line, `ps --workloads` (OD4). */
-  readonly keptIdle?: number;
 }
 
 /** One line of the table (and the block of `-v`). */
@@ -74,11 +72,28 @@ export interface PsRow {
   readonly pids: readonly number[];
   readonly daemon?: { readonly pid: number; readonly port: number; readonly cwd: string };
   readonly engine?: string;
+  /** A DAEMON that did not list, not a session: DAEMONS shows it, `-v` still does. */
+  readonly fault?: true;
+}
+
+/** One line of the DAEMONS table: one per daemon record. */
+export interface PsDaemonRow {
+  readonly folder: string;
+  readonly pid: number;
+  readonly port: number;
+  /** The non-archived sessions listed; `N+` when the listing was cut; `?` unlisted. */
+  readonly sessions: string;
+  /** Whether it runs with the relay enabled (`relayWord`), not "connected now". */
+  readonly relay: "on" | "off" | "?";
+  readonly state: string;
 }
 
 export interface PsView {
+  /** The session rows, plus the fault rows `-v` shows. */
   readonly rows: readonly PsRow[];
-  /** Dim lines on STDERR: unreadable files, a cut listing, idle kept workloads. */
+  /** One per daemon record, in record order. */
+  readonly daemons: readonly PsDaemonRow[];
+  /** Dim lines on STDERR: unreadable files, a cut listing. */
   readonly notes: readonly string[];
 }
 
@@ -149,7 +164,7 @@ export function faultState(fault: DaemonFault): string {
     case "not_responding":
       return "not responding";
     case "needs_token":
-      return "needs a token — not asked";
+      return "needs a token";
     case "tls":
       return "TLS — not asked";
     case "other_version":
@@ -163,6 +178,43 @@ export function faultState(fault: DaemonFault): string {
 
 const whereOfDaemon = (record: DaemonRecord, home: string): string =>
   `daemon ${untrustedText(formatMount(record.cwd, home))}`;
+
+/**
+ * The record carries no relay flag: `serve` appends `<relay>/d/<serveId>/e2e` to
+ * `addresses` exactly when the relay is on. That one is LAST and the list is cut
+ * at its cap, so a full list without it says nothing.
+ */
+function relayWord(record: DaemonRecord): PsDaemonRow["relay"] {
+  const { serveId, addresses = [] } = record;
+  if (serveId === undefined) {
+    return "?";
+  }
+  if (addresses.some((address) => address.endsWith(`/d/${serveId}/e2e`))) {
+    return "on";
+  }
+  return addresses.length >= MAX_PAIRING_ADDRESSES ? "?" : "off";
+}
+
+/** SESSIONS of a daemon: never guessed for one that did not list. */
+function sessionCount(fact: DaemonFact): string {
+  if (fact.kind === "fault") {
+    return "?";
+  }
+  const live = fact.entries.filter((entry) => !entry.archived).length;
+  return `${live}${fact.cut === true ? "+" : ""}`;
+}
+
+function daemonRowOf(fact: DaemonFact, home: string): PsDaemonRow {
+  const { record } = fact;
+  return {
+    folder: untrustedText(formatMount(record.cwd, home)),
+    pid: record.pid,
+    port: record.port,
+    sessions: sessionCount(fact),
+    relay: relayWord(record),
+    state: fact.kind === "fault" ? faultState(fact.fault) : "ok",
+  };
+}
 
 /**
  * The rows, in the documented order: the daemons' sessions (most recently
@@ -180,6 +232,7 @@ export function psRows(facts: PsFacts, now: number, home: string): PsView {
   for (const fact of facts.daemons) {
     if (fact.kind === "fault") {
       daemonRows.push({
+        fault: true,
         id: null,
         session: "—",
         where: whereOfDaemon(fact.record, home),
@@ -299,13 +352,11 @@ export function psRows(facts: PsFacts, now: number, home: string): PsView {
     });
   }
 
-  const kept = facts.keptIdle ?? 0;
-  if (kept > 0) {
-    notes.push(
-      `${kept} kept workload${kept === 1 ? "" : "s"} not in use — tentacle ps --workloads`,
-    );
-  }
-  return { rows: [...daemonRows, ...localRows, ...podRows], notes };
+  return {
+    rows: [...daemonRows, ...localRows, ...podRows],
+    daemons: facts.daemons.map((fact) => daemonRowOf(fact, home)),
+    notes,
+  };
 }
 
 /** The short id of every row's uid, lengthened when two share a prefix. */
@@ -325,17 +376,63 @@ function cells(row: PsRow, shorts: Map<string, string>): string[] {
   ];
 }
 
-/** The table (header + one line per row); no rows ⇒ the header only. */
+/** The rows that ARE sessions: a daemon's fault row belongs to DAEMONS. */
+const sessionRows = (rows: readonly PsRow[]): PsRow[] => rows.filter((row) => row.fault !== true);
+
+/** The table (header + one line per session); no sessions ⇒ the header only. */
 export function renderPsTable(rows: readonly PsRow[]): string[] {
-  const shorts = shortIds(rows);
-  const all = [[...HEADER], ...rows.map((row) => cells(row, shorts))];
-  const widths = HEADER.map((_, i) => Math.max(...all.map((line) => (line[i] ?? "").length)));
-  return all.map((line) =>
-    line
-      .map((cell, i) => (i === line.length - 1 ? cell : cell.padEnd((widths[i] ?? 0) + 3)))
-      .join("")
-      .trimEnd(),
-  );
+  const shown = sessionRows(rows);
+  const shorts = shortIds(shown);
+  return padColumns([HEADER, ...shown.map((row) => cells(row, shorts))]);
+}
+
+const DAEMON_HEADER = ["FOLDER", "PID", "PORT", "SESSIONS", "RELAY", "STATE"] as const;
+
+/** The DAEMONS table (header + one line per daemon). */
+export function renderDaemonTable(daemons: readonly PsDaemonRow[]): string[] {
+  return padColumns([
+    DAEMON_HEADER,
+    ...daemons.map((d) => [d.folder, String(d.pid), String(d.port), d.sessions, d.relay, d.state]),
+  ]);
+}
+
+/** `ps --daemons -v`: one block per daemon. */
+export function renderDaemonVerbose(daemons: readonly PsDaemonRow[]): string[] {
+  return daemons.flatMap((d) => [
+    `pid ${d.pid} · ${d.folder}`,
+    `  port      ${d.port}`,
+    `  sessions  ${d.sessions}`,
+    `  relay     ${d.relay}`,
+    `  state     ${d.state}`,
+  ]);
+}
+
+/** `ps --daemons -q`: the pids, one per line. */
+export function renderDaemonQuiet(daemons: readonly PsDaemonRow[]): string[] {
+  return daemons.map((d) => String(d.pid));
+}
+
+/**
+ * Plain `ps`: SESSIONS, DAEMONS and WORKLOADS, each only when it has rows, one
+ * blank line between. `workloads` is the finished table (empty: no rows).
+ */
+export function renderPsOverview(view: {
+  readonly sessions: readonly PsRow[];
+  readonly daemons: readonly PsDaemonRow[];
+  readonly workloads: readonly string[];
+}): string[] {
+  const sections: (readonly [string, readonly string[]])[] = [
+    ["SESSIONS", sessionRows(view.sessions).length > 0 ? renderPsTable(view.sessions) : []],
+    ["DAEMONS", view.daemons.length > 0 ? renderDaemonTable(view.daemons) : []],
+    ["WORKLOADS", view.workloads],
+  ];
+  const out: string[] = [];
+  for (const [title, table] of sections) {
+    if (table.length > 0) {
+      out.push(...(out.length > 0 ? [""] : []), title, ...table);
+    }
+  }
+  return out.length > 0 ? out : ["No sessions, daemons or workloads."];
 }
 
 /** `ps -v`: one block per row, with the facts the columns have no room for. */
