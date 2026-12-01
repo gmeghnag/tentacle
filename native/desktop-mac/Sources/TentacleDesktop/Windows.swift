@@ -20,20 +20,29 @@ func windowsResult(unisolated: Bool) async throws -> [String: Any] {
         throw captureFailure(error)
     }
     let focused = focusedWindowID()
+    let regular = regularRunningApps()
+    // One lookup per process, not per window (a Mac lists well over a hundred).
+    var hosts: [pid_t: RunningAppFact?] = [:]
     var windows: [[String: Any]] = []
     for window in content.windows {
         // Layer 0 is an ordinary application window: menus, panels, the Dock and
         // overlays live above it and are not what a person means by "a window".
         guard window.windowLayer == 0 else { continue }
         guard window.owningApplication?.processID != getpid() else { continue }
-        windows.append([
+        var row: [String: Any] = [
             "id": String(window.windowID),
             "app": window.owningApplication?.applicationName ?? "",
             "title": window.title ?? "",
             "bounds": boundsJSON(window.frame),
             "focused": focused != nil && window.windowID == focused,
             "minimized": !window.isOnScreen,
-        ])
+        ]
+        if let pid = window.owningApplication?.processID {
+            let host = hosts[pid] ?? hostOfProcess(pid, regularApps: regular)
+            hosts[pid] = host
+            if let host { row["host"] = ["app": host.name] }
+        }
+        windows.append(row)
     }
     return ["windows": windows, "displays": displaysJSON()]
 }
@@ -53,6 +62,19 @@ func focusedWindowID() -> CGWindowID? {
     var number: CGWindowID = 0
     guard windowNumber(element, &number) == .success else { return nil }
     return number
+}
+
+/// The frame of ONE app's AX focused window, `nil` when AX cannot say.
+func focusedWindowFrame(_ pid: pid_t) -> CGRect? {
+    let application = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(application, AX_MESSAGING_TIMEOUT_SECONDS)
+    var value: CFTypeRef?
+    guard
+        AXUIElementCopyAttributeValue(application, kAXFocusedWindowAttribute as CFString, &value)
+            == .success,
+        let element = asAXElement(value)
+    else { return nil }
+    return frameOf(element)
 }
 
 /// A rectangle in global points (`SCWindow.frame` is already top-left based,
@@ -86,6 +108,72 @@ func displaysJSON() -> [[String: Any]] {
             "scale": Double(screen.backingScaleFactor),
         ]
     }
+}
+
+// MARK: - service-owned panels
+
+/// A running app a service's window can belong to.
+struct RunningAppFact: Equatable {
+    var name: String
+    var pid: pid_t
+}
+
+/// The app a macOS system service works for. An open/save panel is its own
+/// process, named «Open and Save Panel Service (Host)». Only an Apple service
+/// under the SIP-protected `/System/` may claim a host, and only when exactly
+/// ONE regular running app has that name; anything else has no host.
+func serviceHost(
+    name: String,
+    bundleID: String?,
+    bundlePath: String?,
+    regularApps: [RunningAppFact]
+) -> RunningAppFact? {
+    guard
+        let bundleID, bundleID.hasPrefix("com.apple."),
+        let bundlePath, bundlePath.hasPrefix("/System/")
+    else { return nil }
+    let named = regularApps.filter { app in
+        let suffix = " (\(app.name))"
+        return name.hasSuffix(suffix) && name.count > suffix.count
+    }
+    return named.count == 1 ? named.first : nil
+}
+
+/// `serviceHost` on a live process, as AppKit describes it (the CG owner name
+/// has no «(Host)» suffix, so both sides read this one).
+func hostOfProcess(_ pid: pid_t, regularApps: [RunningAppFact]) -> RunningAppFact? {
+    guard let process = NSRunningApplication(processIdentifier: pid) else { return nil }
+    return serviceHost(
+        name: process.localizedName ?? "",
+        bundleID: process.bundleIdentifier,
+        bundlePath: process.bundleURL?.path,
+        regularApps: regularApps
+    )
+}
+
+/// The apps a person sees in the Dock, by localized name.
+func regularRunningApps() -> [RunningAppFact] {
+    NSWorkspace.shared.runningApplications.compactMap { app -> RunningAppFact? in
+        guard app.activationPolicy == .regular, let name = app.localizedName else { return nil }
+        return RunningAppFact(name: name, pid: app.processIdentifier)
+    }
+}
+
+/// Does the keyboard reach this window? Either it is the focused one, or it is a
+/// service-owned panel whose host is frontmost AND that host's focused window has
+/// exactly this frame. Anything unknown is «no».
+func keyboardReaches(
+    window: CGWindowID,
+    frame: CGRect,
+    hostPid: pid_t?,
+    focused: CGWindowID?,
+    frontPid: pid_t?,
+    hostFocusedFrame: (pid_t) -> CGRect?
+) -> Bool {
+    if focused == window { return true }
+    guard let hostPid, frontPid == hostPid, let hostFrame = hostFocusedFrame(hostPid)
+    else { return false }
+    return closeEnough(hostFrame, frame)
 }
 
 /// A capture API failure: a revoked grant is `no_permission` (the TS side turns

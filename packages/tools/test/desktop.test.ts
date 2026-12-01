@@ -21,7 +21,7 @@ import {
 } from "@tentacle/core";
 import { type DesktopArm, DesktopLeases } from "../src/desktop-leases.ts";
 import type { DesktopHelperOp } from "../src/desktop-wire.ts";
-import { DESKTOP_TOOL_NAMES, createDesktopToolset } from "../src/desktop.ts";
+import { DESKTOP_GUI_ONLY, DESKTOP_TOOL_NAMES, createDesktopToolset } from "../src/desktop.ts";
 
 const FRAME = "⟪untrusted on-screen content from";
 // 1×1 PNG.
@@ -118,12 +118,14 @@ function build(over: {
   ask?: PermissionRequester;
   leases?: DesktopLeases;
   images?: ToolImageStore;
+  actions?: true;
 }) {
   const fake = fakeBackend(over);
   const set = createDesktopToolset({
     backend: fake.backend,
     neverCapture: over.neverCapture ?? [],
     ...(over.leases ? { leases: over.leases } : {}),
+    ...(over.actions ? { actions: true as const } : {}),
     now: () => 0,
     textNet: (t) => t.replace("PLANTED", "[redacted]"),
   });
@@ -137,7 +139,7 @@ function build(over: {
     if (tool === undefined) throw new Error(`no tool ${name}`);
     return tool as Tool<never>;
   };
-  return { ...fake, by, tools };
+  return { ...fake, by, tools, set };
 }
 
 const leaseOn = (over: Partial<DesktopLease> = {}): DesktopLease => ({
@@ -215,7 +217,7 @@ describe("desktop_windows", () => {
     // promises one.
     expect(req.title).not.toContain("10 minutes");
     expect(r?.content.startsWith(FRAME)).toBe(true);
-    expect(r?.content).toContain("w-notes · Notes · Notes — scratch · 800×600 · focused");
+    expect(r?.content).toContain("w-notes · Notes · «Notes — scratch» · 800×600 · focused");
   });
 
   // Mutation: list every window → a password manager's title is shown → red
@@ -558,5 +560,352 @@ describe("desktop_tree", () => {
     const r = await by("desktop_tree").execute({ window: "w-notes" } as never, ctx());
     expect(r?.content.length).toBeLessThan(70 * 1024);
     expect(r?.content).toContain("more chars not shown");
+  });
+});
+
+// ---- docs/fix/desktop-windows-usability.md ----------------------------------
+
+const PANEL = "Open and Save Panel Service (TextEdit)";
+
+/** An acting toolset over a window list the test may change between calls. */
+function acting(windows: unknown[], ask: PermissionRequester, neverCapture?: string[]) {
+  const over = {
+    windows,
+    ask,
+    leases: leaseFake().leases,
+    actions: true as const,
+    ...(neverCapture ? { neverCapture } : {}),
+  };
+  const built = build(over);
+  const call = async (name: string, input: Record<string, unknown> = {}) => {
+    const r = await built.by(name).execute(input as never, ctx(undefined, { turnId: "t1" }));
+    if (r === undefined) throw new Error("no result");
+    return r;
+  };
+  /** The window ids one helper op was sent. */
+  const sent = (op: string) => built.calls.filter((c) => c.op === op).map((c) => c.args.window);
+  const show = (next: unknown[]): void => {
+    over.windows = next;
+  };
+  return { ...built, call, sent, show };
+}
+
+const textEdit = (id: string, over: Record<string, unknown> = {}) =>
+  windowOf({ id, app: "TextEdit", title: `PLANTED-TITLE ${id}`, focused: false, ...over });
+const panelOf = (id: string, over: Record<string, unknown> = {}) =>
+  textEdit(id, { app: PANEL, host: { app: "TextEdit" }, ...over });
+const lastAsk = (asked: PermissionRequest[]) => asked[asked.length - 1] as PermissionRequest;
+
+describe("desktop_windows: a short list (OD5)", () => {
+  /** The repro's shape: 165 windows, 6 on screen, 3 of those a sensible size. */
+  const repro = [
+    ...Array.from({ length: 159 }, (_, i) => textEdit(`off-${i}`, { minimized: true })),
+    ...["a", "b", "c"].map((id) => windowOf({ id, focused: false })),
+    ...["x", "y", "z"].map((id) => windowOf({ id, bounds: { x: 0, y: 0, w: 1920, h: 30 } })),
+  ];
+
+  // Mutation: list every window (`all` always) → 165 lines → red.
+  test("at most the on-screen windows, and a footer for the rest", async () => {
+    const { ask } = asker();
+    const { call } = acting(repro, ask);
+    const lines = (await call("desktop_windows")).content.split("\n").slice(1);
+    expect(lines.length).toBe(4);
+    expect(lines[3]).toBe(
+      "162 more hidden (minimized, other Spaces or tiny) — all: true lists them",
+    );
+    const all = (await call("desktop_windows", { all: true })).content.split("\n").slice(1);
+    expect(all.length).toBe(165);
+  });
+
+  // Mutation: no payload on the ask → the person cannot tell what is listed → red.
+  test("the ask names the filter", async () => {
+    const { ask, asked } = asker();
+    const { call } = acting(repro, ask);
+    await call("desktop_windows");
+    expect(lastAsk(asked).detail).toBeUndefined();
+    await call("desktop_windows", { app: "TextEdit", all: true });
+    expect(lastAsk(asked).detail).toBe('app "TextEdit" · all windows');
+  });
+
+  // Mutation: an empty success → «no windows at all» → red.
+  test("a filter matching nothing says so, with the hidden count", async () => {
+    const { ask } = asker();
+    const { call } = acting([textEdit("off", { minimized: true })], ask);
+    expect((await call("desktop_windows", { app: "Mail" })).content).toContain(
+      'no windows of "Mail" on screen',
+    );
+    const hidden = (await call("desktop_windows", { app: "TextEdit" })).content;
+    expect(hidden).toContain('no windows of "TextEdit" on screen');
+    expect(hidden).toContain("1 more hidden");
+  });
+
+  // Red before the fix: the panel of a never-capture app was listed and asked.
+  test("a never-capture app's panel is neither listed nor shot", async () => {
+    const { ask, asked } = asker();
+    const panel = windowOf({ id: "p", app: "Open and Save Panel Service (1Password)" });
+    const { call, calls } = acting([panel], ask, ["1Password"]);
+    const listed = await call("desktop_windows");
+    expect(listed.content).not.toContain("Open and Save");
+    expect(listed.content).toContain("1 window not listed (desktop.neverCapture)");
+    const before = asked.length;
+    const r = await call("desktop_focus", { window: "p" });
+    expect(r.content).toContain("never captured");
+    expect(asked.length).toBe(before);
+    expect(calls.some((c) => c.op === "shot" || c.op === "focus")).toBe(false);
+  });
+});
+
+describe("panels are classified by every name (OD2)", () => {
+  // Red before the fix: the ask offered a lease on a terminal's panel.
+  test("a terminal or browser host's panel is hard and grants nothing", async () => {
+    for (const panel of [
+      windowOf({ id: "p", app: "Open and Save Panel Service (Terminal)" }),
+      windowOf({ id: "p", app: "Panel Service", host: { app: "Terminal" } }),
+      windowOf({ id: "p", app: "Open and Save Panel Service (Safari)" }),
+    ]) {
+      const { ask, asked } = asker();
+      const { call } = acting([panel], ask);
+      await call("desktop_focus", { window: "p" });
+      expect(lastAsk(asked).title).toContain("asked every time");
+      expect(lastAsk(asked).desktopLease).toBeUndefined();
+    }
+  });
+
+  test("an ordinary app's panel can still be leased, and the ask names both", async () => {
+    const { ask, asked } = asker();
+    const { call } = acting([panelOf("p")], ask);
+    await call("desktop_focus", { window: "p" });
+    expect(lastAsk(asked).desktopLease).toBe(true);
+    expect(lastAsk(asked).detail).toBe(`TextEdit (panel: ${PANEL}) · p`);
+  });
+});
+
+describe("a vanished window id (OD6, OD7)", () => {
+  // Mutation: keep the plain message → red.
+  test("the error names the app's current windows, never their titles", async () => {
+    const { ask, asked } = asker();
+    const t = acting([textEdit("17750")], ask);
+    await t.call("desktop_windows");
+    t.show([textEdit("17790"), panelOf("17791")]);
+    const before = asked.length;
+    // Only `focus` may retarget: every other op reports.
+    for (const [name, input] of [
+      ["desktop_type", { text: "ciao" }],
+      ["desktop_keys", { keys: "enter" }],
+      ["desktop_close", {}],
+      ["desktop_focus", {}],
+    ] as const) {
+      const r = await t.call(name, { window: "17750", ...input });
+      expect(r.isError).toBe(true);
+      expect(r.content).toContain("window 17750 (TextEdit) is gone");
+      expect(r.content).toContain("17790 · window · 800×600; 17791 · panel · 800×600");
+      expect(r.content).not.toContain("PLANTED");
+    }
+    expect(asked.length).toBe(before);
+    expect(t.calls.some((c) => c.op !== "windows")).toBe(false);
+  });
+
+  // OD7. Mutation: let every scoped op retarget → text goes into a window the
+  // model never named → red.
+  test("with ONE candidate every other op still only reports", async () => {
+    const { ask, asked } = asker();
+    const t = acting([textEdit("17750")], ask);
+    await t.call("desktop_windows");
+    t.show([textEdit("17790")]);
+    const before = asked.length;
+    for (const [name, input] of [
+      ["desktop_type", { text: "ciao" }],
+      ["desktop_keys", { keys: "enter" }],
+      ["desktop_close", {}],
+      ["desktop_tree", {}],
+    ] as const) {
+      const r = await t.call(name, { window: "17750", ...input });
+      expect(r.content).toContain("17790 · window");
+    }
+    expect(asked.length).toBe(before);
+    expect(t.calls.some((c) => c.op !== "windows")).toBe(false);
+  });
+
+  // Mutation: do not retarget, or act on the old id → red.
+  test("focus with ONE candidate asks for that window and focuses it", async () => {
+    const { ask, asked } = asker();
+    const t = acting([textEdit("17750")], ask);
+    await t.call("desktop_windows");
+    t.show([textEdit("17790"), textEdit("off", { minimized: true })]);
+    const r = await t.call("desktop_focus", { window: "17750" });
+    expect(r.content).toBe("window 17750 is gone; focused TextEdit's window 17790 instead");
+    expect(lastAsk(asked).detail).toBe("TextEdit · 17790");
+    expect((lastAsk(asked).input as { window: { id: string } }).window.id).toBe("17790");
+    expect(t.sent("focus")).toEqual(["17790"]);
+  });
+
+  // A lease on the window that vanished never covers its replacement.
+  test("a lease on the old window does not cover the replacement", async () => {
+    const asked: PermissionRequest[] = [];
+    const ask: PermissionRequester = async (req) => {
+      asked.push(req);
+      return { allowed: true, choice: "lease" } as never;
+    };
+    const t = acting([textEdit("17750")], ask);
+    await t.call("desktop_focus", { window: "17750" });
+    await t.call("desktop_windows");
+    t.show([textEdit("17790")]);
+    const before = asked.length;
+    await t.call("desktop_focus", { window: "17750" });
+    expect(asked.length).toBe(before + 1);
+    expect(lastAsk(asked).title).toContain("another window");
+    expect(lastAsk(asked).desktopLease).toBeUndefined();
+  });
+
+  // The id was learnt without the list ask, so a refusal must not name the title.
+  test("a declined retarget tells the model no title", async () => {
+    let allow = true;
+    const { ask } = asker(() => ({ allowed: allow }));
+    const t = acting([textEdit("17750")], ask);
+    await t.call("desktop_windows");
+    t.show([textEdit("17790")]);
+    allow = false;
+    const r = await t.call("desktop_focus", { window: "17750" });
+    expect(r.content).toContain("the user declined: Focus “window 17790 (TextEdit)”");
+    expect(r.content).not.toContain("PLANTED");
+    expect(t.sent("focus")).toEqual([]);
+  });
+
+  test("an id from a launch is refused without its title; a listed one with it", async () => {
+    const { ask } = asker((req) => ({ allowed: !req.title.startsWith("Focus") }));
+    const t = acting([textEdit("1")], ask);
+    await t.call("desktop_launch", { app: "TextEdit" });
+    const unlisted = await t.call("desktop_focus", { window: "1" });
+    expect(unlisted.content).toContain("the user declined: Focus “window 1 (TextEdit)”");
+    expect(unlisted.content).not.toContain("PLANTED");
+    await t.call("desktop_windows");
+    const listed = await t.call("desktop_focus", { window: "1" });
+    expect(listed.content).toContain("“PLANTED-TITLE 1”");
+  });
+
+  // Mutation: retarget to the first of several → red.
+  test("two candidates: no retarget, the model chooses", async () => {
+    const { ask } = asker();
+    const t = acting([textEdit("17750")], ask);
+    await t.call("desktop_windows");
+    t.show([textEdit("17790"), textEdit("17791")]);
+    const r = await t.call("desktop_focus", { window: "17750" });
+    expect(r.isError).toBe(true);
+    expect(r.content).toContain("17790 · window");
+    expect(r.content).toContain("17791 · window");
+    expect(t.sent("focus")).toEqual([]);
+  });
+
+  test("no candidate: says none is on screen", async () => {
+    const { ask } = asker();
+    const t = acting([textEdit("17750")], ask);
+    await t.call("desktop_windows");
+    t.show([windowOf()]);
+    const r = await t.call("desktop_focus", { window: "17750" });
+    expect(r.content).toContain("TextEdit has no window on screen");
+    expect(r.content).toContain("desktop_windows");
+  });
+
+  test("an id never listed keeps the plain message", async () => {
+    const { ask } = asker();
+    const t = acting([textEdit("1")], ask);
+    const r = await t.call("desktop_focus", { window: "999" });
+    expect(r.content).toBe(
+      "no such window — list them with desktop_windows (a window id changes when it is reopened)",
+    );
+    expect(t.sent("focus")).toEqual([]);
+  });
+
+  // Mutation: merge listings instead of replacing → red.
+  test("the memory is the LAST listing's", async () => {
+    const { ask } = asker();
+    const t = acting([textEdit("1")], ask);
+    await t.call("desktop_windows");
+    t.show([windowOf()]);
+    await t.call("desktop_windows");
+    expect((await t.call("desktop_focus", { window: "1" })).content).not.toContain("TextEdit");
+  });
+
+  // Mutation: keep the memory across a helper exit → red.
+  test("the memory dies with the helper", async () => {
+    const { ask } = asker();
+    const t = acting([textEdit("1")], ask);
+    await t.call("desktop_windows");
+    t.set.helperExited();
+    t.show([textEdit("2")]);
+    const r = await t.call("desktop_focus", { window: "1" });
+    expect(r.content).not.toContain("TextEdit");
+    expect(t.sent("focus")).toEqual([]);
+  });
+
+  test("the memory holds 500 ids at most", async () => {
+    const { ask } = asker();
+    const t = acting(
+      Array.from({ length: 501 }, (_, i) => textEdit(`w${i}`)),
+      ask,
+    );
+    await t.call("desktop_windows");
+    t.show([windowOf()]);
+    expect((await t.call("desktop_focus", { window: "w499" })).content).toContain("TextEdit");
+    expect((await t.call("desktop_focus", { window: "w500" })).content).not.toContain("TextEdit");
+  });
+
+  test("another session remembers nothing of it", async () => {
+    const { ask } = asker();
+    const t = acting([textEdit("1")], ask);
+    await t.call("desktop_windows");
+    t.show([textEdit("2")]);
+    const r = await t
+      .by("desktop_focus")
+      .execute({ window: "1" } as never, ctx(undefined, { sessionId: "session-2", turnId: "t1" }));
+    expect(r?.content).not.toContain("TextEdit");
+    expect(t.sent("focus")).toEqual([]);
+  });
+});
+
+describe("desktop_launch names the app's windows (OD6)", () => {
+  // Mutation: return «launched X» only → red.
+  test("ids and sizes on screen, no titles, and no list ask", async () => {
+    const { ask, asked } = asker();
+    const t = acting([panelOf("17790"), textEdit("off", { minimized: true }), windowOf()], ask);
+    const r = await t.call("desktop_launch", { app: "TextEdit" });
+    expect(r.content).toBe("launched TextEdit — on screen: 17790 · panel · 800×600");
+    expect(asked.length).toBe(1);
+    // Its id is remembered: gone, the error still knows the app.
+    t.show([textEdit("17800"), textEdit("17801")]);
+    const gone = await t.call("desktop_close", { window: "17790" });
+    expect(gone.content).toContain("window 17790 (TextEdit) is gone");
+  });
+
+  test("a `.app` name matches; nothing on screen or never-capture names nothing", async () => {
+    const { ask } = asker();
+    const t = acting([textEdit("1"), windowOf({ id: "v", app: "Vault" })], ask, ["Vault"]);
+    expect((await t.call("desktop_launch", { app: "TextEdit.app" })).content).toContain(
+      "1 · window",
+    );
+    expect((await t.call("desktop_launch", { app: "Mail" })).content).toBe(
+      "launched Mail — no window of it on screen yet",
+    );
+    expect((await t.call("desktop_launch", { app: "Vault" })).content).toBe("launched Vault");
+  });
+
+  // The app IS running: a list that fails must not read as a failed launch.
+  test("a failed list after the launch still reports the launch", async () => {
+    const { ask } = asker();
+    const t = acting([], ask);
+    t.show([{ id: "" }]);
+    const r = await t.call("desktop_launch", { app: "TextEdit" });
+    expect(r.isError).toBeUndefined();
+    expect(r.content).toBe("launched TextEdit");
+  });
+});
+
+describe("the GUI-only line (OD8)", () => {
+  // Mutation: drop it from either description → red.
+  test("is on desktop_launch and desktop_type, and nowhere else", () => {
+    const { tools } = build({ actions: true });
+    const carrying = tools.filter((t) => t.description.includes(DESKTOP_GUI_ONLY));
+    expect(carrying.map((t) => t.name).sort()).toEqual(["desktop_launch", "desktop_type"]);
+    expect(DESKTOP_GUI_ONLY).toContain("osascript");
   });
 });

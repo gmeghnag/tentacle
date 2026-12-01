@@ -45,6 +45,13 @@ export interface DesktopWindow {
   readonly title: string;
   readonly browser?: true;
   readonly terminal?: true;
+  /** The app a service-owned panel works for: what the person reads. */
+  readonly host?: string;
+  /**
+   * Every OTHER name this window carries (its host, a «(Host)» suffix).
+   * Never-capture matches any of them: they only ever make a window stricter.
+   */
+  readonly aliases?: readonly string[];
 }
 
 /**
@@ -182,7 +189,10 @@ export function decideDesktopAction(
 ): DesktopDecision {
   const window = action.window;
   // 1. The person said this window is never captured or controlled.
-  if (window !== undefined && isNeverCaptured(window.app, ctx.neverCapture)) {
+  if (
+    window !== undefined &&
+    [window.app, ...(window.aliases ?? [])].some((name) => isNeverCaptured(name, ctx.neverCapture))
+  ) {
     return { verdict: "refuse", reason: "this window is never captured or controlled" };
   }
   // 2. The whole display is never covered.
@@ -366,7 +376,7 @@ export function desktopAskRequest(
       : OP_LABEL[action.op];
   const title = decision.grants ? base : `${base} — asked every time: ${decision.reason}`;
   const detail = [
-    action.window !== undefined ? `${action.window.app} · ${action.window.id}` : "",
+    action.window !== undefined ? `${appLabel(action.window)} · ${action.window.id}` : "",
     payload?.trim() ?? "",
   ].filter((part) => part !== "");
   return {
@@ -380,6 +390,11 @@ export function desktopAskRequest(
     detail: detail.length > 0 ? detail.join(" · ") : undefined,
     input: action,
   };
+}
+
+/** A panel shows BOTH names: whose it is, and the process that draws it. */
+function appLabel(window: DesktopWindow): string {
+  return window.host !== undefined ? `${window.host} (panel: ${window.app})` : window.app;
 }
 
 /** Case-insensitive: the person typed an app name, the helper reports its own spelling. */

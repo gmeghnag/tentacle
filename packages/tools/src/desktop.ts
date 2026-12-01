@@ -56,6 +56,15 @@ import {
 import { z } from "zod";
 import type { DesktopLeaseRecord, DesktopLeases } from "./desktop-leases.ts";
 import {
+  appWindowsLine,
+  isNeverCapturedWindow,
+  onScreenWindowsOf,
+  soleOnScreenWindow,
+  windowAppName,
+  windowListView,
+  windowNames,
+} from "./desktop-window-view.ts";
+import {
   DESKTOP_ABORTED_MESSAGE,
   DESKTOP_STOPPED_MESSAGE,
   DESKTOP_TIMEOUT_MESSAGE,
@@ -129,6 +138,16 @@ const KEYS_DESCRIPTION_DARWIN = `Press keys in one window on the user's desktop:
  * alt/⌃⌥ combo.
  */
 const KEYS_DESCRIPTION_WIN32 = `Press keys in one window on the user's desktop (Windows): chords separated by spaces, each chord's parts by "+" ("ctrl+s", "down down enter", "ctrl+shift+t"); the Windows key is spelled "cmd" but is never postable. alt+f4, ctrl+w or ctrl+f4 alone closes the window (asked every time); chords the SYSTEM acts on (cmd+anything, alt+tab, ctrl+esc, ctrl+shift+esc, ctrl+alt+del, ctrl+alt+end, fn, …) are refused before anything is sent. The same lease as desktop_type covers plain typing, navigation with ctrl/shift and a short allowlist (ctrl+A/Z/Y/⇧Z/S/F/G/⇧G); paste, copy, cut (ctrl+V/C/X) and every other ctrl chord, any alt or ctrl+alt combo and every F-key are asked every time. ${NOT_FROM_USER}`;
+
+/**
+ * OD8: said on the two acting tools a shell script would replace, so it is in
+ * front of the model exactly when those tools are.
+ */
+export const DESKTOP_GUI_ONLY =
+  "Drive GUI apps only through these desktop tools — never osascript/AppleScript/JXA or `open -a … --args` scripting in the shell: those bypass the person's asks and the menu-bar indicator.";
+
+/** OD6: how many window ids a session remembers. */
+const DESKTOP_MEMORY_MAX = 500;
 
 /** The first line of every result (§4 layer 3, the desktop's own frame). */
 export function untrustedDesktopFrame(app: string): string {
@@ -308,9 +327,38 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
 
   const cacheKey = (sessionId: string, windowId: string): string => `${sessionId}\u0000${windowId}`;
 
-  const isNeverCaptured = (app: string): boolean => {
-    const key = desktopAppKey(app);
-    return options.neverCapture.some((entry) => desktopAppKey(entry) === key);
+  /** Over every name the app string carries (a «(Host)» suffix included). */
+  const isNeverCaptured = (app: string): boolean =>
+    isNeverCapturedWindow({ app }, options.neverCapture);
+
+  /**
+   * OD6: per session, the ids the model was told and the app each belongs to.
+   * `titled`: the id came with its title, i.e. through the list ask.
+   */
+  interface Remembered {
+    readonly app: string;
+    readonly titled: boolean;
+  }
+  const memory = new Map<string, Map<string, Remembered>>();
+  /** `listing` replaces the session's memory; anything else adds to it. */
+  const remember = (
+    sessionId: string,
+    windows: readonly DesktopWindowInfo[],
+    from: "listing" | "ids",
+  ): void => {
+    const known = new Map(from === "listing" ? [] : memory.get(sessionId));
+    for (const info of from === "listing" ? windows.slice(0, DESKTOP_MEMORY_MAX) : windows) {
+      const app = windowAppName(info);
+      const prior = known.get(info.id);
+      const titled = from === "listing" || (prior?.app === app && prior.titled);
+      known.delete(info.id);
+      known.set(info.id, { app, titled });
+    }
+    for (const id of known.keys()) {
+      if (known.size <= DESKTOP_MEMORY_MAX) break;
+      known.delete(id);
+    }
+    memory.set(sessionId, known);
   };
 
   /** The decision's context: the live lease (D3), THIS turn (O1), the clock, the list. */
@@ -552,9 +600,21 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const grantable = decision.grants && (ctx.turnId ?? "") !== "" && options.leases !== undefined;
     const askable: DesktopAsk = grantable ? decision : { ...decision, grants: false };
     const plain = desktopAskRequest(askable, action, payload);
+    // What the MODEL is told on a refusal. A title it never got through the list
+    // ask (an id from a launch or a vanished-window error) stays out of it.
+    const window = action.window;
+    const known = window === undefined ? undefined : memory.get(ctx.sessionId)?.get(window.id);
+    const titled =
+      window === undefined || (known?.titled === true && known.app === (window.host ?? window.app));
+    const said = titled
+      ? plain.title
+      : desktopAskRequest(askable, {
+          ...action,
+          window: { ...window, title: `window ${window.id} (${net(window.host ?? window.app)})` },
+        }).title;
     if (ask === undefined) {
       return {
-        error: fail(`not done: ${plain.title} needs the user's OK, and no one can be asked here`),
+        error: fail(`not done: ${said} needs the user's OK, and no one can be asked here`),
       };
     }
     const request = await withPreview(plain, action, ctx.signal);
@@ -581,7 +641,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     }
     return {
       error: fail(
-        `the user declined: ${request.title}${answer.message ? ` — they said: ${answer.message}` : ""}`,
+        `the user declined: ${said}${answer.message ? ` — they said: ${answer.message}` : ""}`,
       ),
     };
   }
@@ -593,14 +653,23 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     return parsed.data.windows;
   }
 
-  /** Rules 5 and 5b are TS's classifier, never the helper's. */
-  const asWindow = (info: DesktopWindowInfo): DesktopWindow => ({
-    app: info.app,
-    id: info.id,
-    title: info.title,
-    ...(isBrowserApp(info.app) ? { browser: true as const } : {}),
-    ...(isTerminalApp(info.app) ? { terminal: true as const } : {}),
-  });
+  /**
+   * Rules 1, 5 and 5b are TS's classifier, never the helper's, and fail closed
+   * over EVERY name a window carries (OD2).
+   */
+  const asWindow = (info: DesktopWindowInfo): DesktopWindow => {
+    const names = windowNames(info);
+    const aliases = names.filter((name) => name !== info.app);
+    return {
+      app: info.app,
+      id: info.id,
+      title: info.title,
+      ...(info.host !== undefined ? { host: info.host.app } : {}),
+      ...(aliases.length > 0 ? { aliases } : {}),
+      ...(names.some(isBrowserApp) ? { browser: true as const } : {}),
+      ...(names.some(isTerminalApp) ? { terminal: true as const } : {}),
+    };
+  };
 
   const NO_SUCH_WINDOW = `no such window — list them with ${DESKTOP_WINDOWS_TOOL_NAME} (a window id changes when it is reopened)`;
 
@@ -618,6 +687,28 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     readonly lease: boolean;
     /** The minutes the person typed with that choice (absent = the default 10). */
     readonly leaseMinutes?: number;
+    /** OD7: the vanished id this window stands in for. */
+    readonly replaced?: string;
+  }
+
+  /**
+   * OD6: the id is gone — name ITS app's windows on screen now, ids and sizes
+   * only, so no title is disclosed without the list ask.
+   */
+  function vanished(
+    sessionId: string,
+    listed: readonly DesktopWindowInfo[],
+    id: string,
+    app: string,
+  ): ToolResult {
+    const found = onScreenWindowsOf(listed, app, options.neverCapture);
+    remember(sessionId, found, "ids");
+    const name = net(app);
+    const now =
+      found.length > 0
+        ? `${name}'s windows on screen now: ${appWindowsLine(found, app, options.neverCapture)}. Use one of those ids, or list them with ${DESKTOP_WINDOWS_TOOL_NAME}`
+        : `${name} has no window on screen — list them with ${DESKTOP_WINDOWS_TOOL_NAME}`;
+    return fail(`no such window — window ${id} (${name}) is gone. ${now}`);
   }
 
   /**
@@ -635,9 +726,20 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     ask: PermissionRequester | undefined,
     payload?: string,
     hard?: true,
+    /** OD7, `focus` only: a vanished id may stand for its app's only window. */
+    retarget?: true,
   ): Promise<Targeted | { readonly error: ToolResult }> {
-    const info = (await windowsNow(ctx)).find((w) => w.id === id);
-    if (info === undefined) return { error: fail(NO_SUCH_WINDOW) };
+    const listed = await windowsNow(ctx);
+    let info = listed.find((w) => w.id === id);
+    let replaced: string | undefined;
+    if (info === undefined) {
+      const app = memory.get(ctx.sessionId)?.get(id)?.app;
+      if (app === undefined) return { error: fail(NO_SUCH_WINDOW) };
+      info = retarget === true ? soleOnScreenWindow(listed, app, options.neverCapture) : undefined;
+      if (info === undefined) return { error: vanished(ctx.sessionId, listed, id, app) };
+      replaced = id;
+      remember(ctx.sessionId, [info], "ids");
+    }
     const window = asWindow(info);
     const { ctx: decided, lease: live } = decisionCtx(ctx);
     const action: DesktopAction = { op, window, ...(hard === true ? { hard: true as const } : {}) };
@@ -659,6 +761,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       decided,
       lease: leaseChoice,
       ...(leaseMinutes !== undefined ? { leaseMinutes } : {}),
+      ...(replaced !== undefined ? { replaced } : {}),
     };
   }
 
@@ -794,41 +897,53 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
 
   // ---- desktop_windows -------------------------------------------------------
 
-  function createWindowsTool(limits: DesktopImageLimits): Tool<Record<string, never>> {
+  function createWindowsTool(limits: DesktopImageLimits): Tool<{ app?: string; all?: boolean }> {
     return {
       name: DESKTOP_WINDOWS_TOOL_NAME,
-      description: `List the open windows on the user's desktop: id · app · title · size · focused/minimized. Asks the user EVERY time (window titles disclose what is on the screen), and apps on the never-capture list are not listed at all. ${NOT_FROM_USER}`,
-      inputSchema: z.object({}) as unknown as z.ZodType<Record<string, never>>,
+      description: `List the windows on the user's desktop, one line each: id · app · «title» · size · focused. By default only windows on screen and at least 100×100, the focused app's first; "app" keeps one app's (its panels too); "all": true adds minimized, other-Space and tiny ones. Asks the user EVERY time (window titles disclose what is on the screen), and apps on the never-capture list are not listed at all. ${NOT_FROM_USER}`,
+      inputSchema: z.object({
+        app: z.string().min(1).optional().describe("Only this app's windows."),
+        all: z.boolean().optional().describe("Every window, hidden and tiny ones too."),
+      }) as unknown as z.ZodType<{ app?: string; all?: boolean }>,
       permission: "none",
       concurrency: (): readonly ResourceKey[] => [{ mode: "read", resource: "desktop:windows" }],
-      execute: (_input, ctx) =>
+      execute: (input, ctx) =>
         run(ctx, async () => {
           const action: DesktopAction = { op: "list_windows" };
           const { ctx: decided, lease } = decisionCtx(ctx);
           const decision = decideDesktopAction(lease, action, decided);
           if (decision.verdict === "refuse") return fail(`not done: ${decision.reason}`);
+          const named =
+            input.app === undefined
+              ? undefined
+              : JSON.stringify(net(cap(input.app, DESKTOP_ASK_PAYLOAD_MAX)));
           if (decision.verdict === "ask") {
-            const gated = await gate(ctx, decision, action, limits.ask);
+            const filter = [
+              named === undefined ? "" : `app ${named}`,
+              input.all === true ? "all windows" : "",
+            ]
+              .filter((part) => part !== "")
+              .join(" · ");
+            const gated = await gate(ctx, decision, action, limits.ask, filter);
             if ("error" in gated) return gated.error;
           }
-          const listed = await windowsNow(ctx);
-          const hidden = listed.filter((w) => isNeverCaptured(w.app));
-          const shown = listed.filter((w) => !isNeverCaptured(w.app));
-          const lines = shown.map((w) => {
-            const size = `${w.bounds.w}×${w.bounds.h}`;
-            const state = [w.focused ? "focused" : "", w.minimized ? "minimized" : ""]
-              .filter((s) => s !== "")
-              .join(" · ");
-            return [w.id, w.app, net(w.title), size, state].filter((s) => s !== "").join(" · ");
-          });
-          const note =
-            hidden.length > 0
-              ? `\n${hidden.length} window${hidden.length === 1 ? "" : "s"} not listed (desktop.neverCapture)`
+          const view = windowListView(await windowsNow(ctx), input, options.neverCapture, net);
+          remember(ctx.sessionId, view.shown, "listing");
+          const where = input.all === true ? "" : " on screen";
+          const none =
+            named === undefined ? `no windows${where}` : `no windows of ${named}${where}`;
+          const more =
+            view.hiddenCount > 0
+              ? `\n${view.hiddenCount} more hidden (minimized, other Spaces or tiny) — all: true lists them`
+              : "";
+          const never =
+            view.neverCount > 0
+              ? `\n${view.neverCount} window${view.neverCount === 1 ? "" : "s"} not listed (desktop.neverCapture)`
               : "";
           return {
             content: `${untrustedDesktopFrame("your screen")}\n${cap(
-              lines.length > 0 ? lines.join("\n") : "no windows listed",
-            )}${note}`,
+              view.lines.length > 0 ? view.lines.join("\n") : none,
+            )}${more}${never}`,
           };
         }),
     };
@@ -988,7 +1103,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   function createTypeTool(limits: DesktopImageLimits): Tool<{ window: string; text: string }> {
     return {
       name: DESKTOP_TYPE_TOOL_NAME,
-      description: `Type TEXT into one window on the user's desktop, as if the person typed it (a form, a search box, a document). At most ${DESKTOP_TYPE_MAX_CHARS} characters. The user's OK allows this ONE action, or lends that ONE window for up to 10 minutes of this turn — unless the window is a terminal, an editor or a browser, which is asked every time. A password field is refused. ${NOT_FROM_USER}`,
+      description: `Type TEXT into one window on the user's desktop, as if the person typed it (a form, a search box, a document). At most ${DESKTOP_TYPE_MAX_CHARS} characters. The user's OK allows this ONE action, or lends that ONE window for up to 10 minutes of this turn — unless the window is a terminal, an editor or a browser, which is asked every time. A password field is refused. ${DESKTOP_GUI_ONLY} ${NOT_FROM_USER}`,
       inputSchema: z.object({
         window: z.string().min(1).describe("A window id from desktop_windows."),
         text: z
@@ -1198,7 +1313,15 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       concurrency: INPUT_KEY,
       execute: (input, ctx) =>
         run(ctx, async () => {
-          const targeted = await targetOf(ctx, input.window, "focus", limits.ask);
+          const targeted = await targetOf(
+            ctx,
+            input.window,
+            "focus",
+            limits.ask,
+            undefined,
+            undefined,
+            true,
+          );
           if ("error" in targeted) return targeted.error;
           const armed = await armedFor(ctx, targeted);
           if ("error" in armed) return armed.error;
@@ -1207,8 +1330,12 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             window: targeted.info.id,
             ...expectOf(ctx, targeted.info.id),
           });
+          const { info, replaced } = targeted;
           return {
-            content: `focused ${net(targeted.info.app)} (window ${targeted.info.id})`,
+            content:
+              replaced === undefined
+                ? `focused ${net(info.app)} (window ${info.id})`
+                : `window ${replaced} is gone; focused ${net(windowAppName(info))}'s window ${info.id} instead`,
           };
         }),
     };
@@ -1216,10 +1343,31 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
 
   // ---- desktop_launch / desktop_close ---------------------------------------
 
+  /**
+   * OD6: what a launch says — the app's on-screen window ids and sizes, never a
+   * title. The launch HAPPENED: a list that fails only loses the ids.
+   */
+  async function launched(ctx: ToolContext, app: string): Promise<string> {
+    const done = `launched ${net(app)}`;
+    const name = app.replace(/\.app$/i, "");
+    if (isNeverCaptured(name)) return done;
+    try {
+      const found = onScreenWindowsOf(await windowsNow(ctx), name, options.neverCapture);
+      if (found.length > 0) {
+        remember(ctx.sessionId, found, "ids");
+        return `${done} — on screen: ${appWindowsLine(found, name, options.neverCapture)}`;
+      }
+      // A bundle id names no window here (the list carries app names only).
+      return name.includes(".") ? done : `${done} — no window of it on screen yet`;
+    } catch {
+      return done;
+    }
+  }
+
   function createLaunchTool(limits: DesktopImageLimits): Tool<{ app: string; args?: string[] }> {
     return {
       name: DESKTOP_LAUNCH_TOOL_NAME,
-      description: `Launch an app on the user's Mac by name or bundle id ("TextEdit", "com.apple.Notes"), optionally with an argv array. Asked EVERY time (it is a side effect beyond any window, so no lease ever covers it). ${NOT_FROM_USER}`,
+      description: `Launch an app on the user's Mac by name or bundle id ("TextEdit", "com.apple.Notes"), optionally with an argv array. Asked EVERY time (it is a side effect beyond any window, so no lease ever covers it). ${DESKTOP_GUI_ONLY} ${NOT_FROM_USER}`,
       inputSchema: z.object({
         app: z.string().min(1).describe("An app name or bundle id."),
         args: z.array(z.string()).optional().describe("Arguments, passed as argv (never a shell)."),
@@ -1243,7 +1391,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
             app: input.app,
             args: input.args ?? [],
           });
-          return { content: `launched ${net(input.app)}` };
+          return { content: await launched(ctx, input.app) };
         }),
     };
   }
@@ -1369,6 +1517,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       options.leases?.onHelperEvent(event);
     },
     helperExited() {
+      memory.clear();
       options.leases?.helperExited();
     },
   };

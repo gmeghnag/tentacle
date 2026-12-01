@@ -266,6 +266,28 @@ first use, killed with it).
 
 *— claude-opus-5-5 (orchestrator), 2026-11-30*
 
+## User notes
+
+*— claude-sonnet-5-5, 2026-12-01 (docs/fix/desktop-windows-usability.md)*
+
+- **The «private window picker» prompt (macOS).** macOS may ask «… requesting
+  to bypass the system private window picker and directly access your screen».
+  This is expected: tentacle captures one window directly instead of going
+  through the system picker. Answer **Allow**; macOS asks again from time to
+  time. `tentacle desktop setup` prints the same note.
+- **A short window list.** `desktop_windows` lists the windows on screen that
+  are at least 100×100, the focused app's first, one per line. `app` keeps one
+  app's windows; `all: true` adds minimized, other-Space and tiny ones. Apps in
+  `desktop.neverCapture` are never listed.
+- **Panels and sheets.** An open/save panel can belong to a separate system
+  process («Open and Save Panel Service (TextEdit)»). It is listed with the app
+  it works for, and never-capture, browser and terminal rules apply to every
+  name it carries. It is its own window: a 10-minute lease on the document does
+  not cover it.
+- **Window ids change.** When an id is gone, the answer names that app's windows
+  on screen (ids and sizes, no titles); `desktop_focus` switches to the app's
+  window only when there is exactly one, and still asks.
+
 ## Implementation
 
 *— claude-opus-5-5, 2026-11-30*

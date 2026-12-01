@@ -176,7 +176,53 @@ All red on current code first (§9), then green; non-vacuity by mutation where n
 
 ## Execution
 
-*— pending*
+*— claude-sonnet-5-5, 2026-12-01*
+
+### Load-bearing check, re-run
+
+- `time-windows.ts` on the installed helper (read-only): `windows` 36 ms, total=167, onscreen=6, onscreen ≥ 100×100 = 3. Cited lines match (`Windows.swift`, `Actions.swift`, `main.swift`).
+- **Step 0 NOT done** (it opens TextEdit on the owner's screen; no OK in this run). The host branch is built as designed; **step 0 is the orchestrator's live check before merge**. Still unproven: that the VISIBLE Open panel is an on-screen layer-0 CG window, and which id/frame AX reports as the host's focused window.
+- OD3's premises, read-only (`svcnames.swift`): panel services are `com.apple.appkit.xpc.openAndSavePanelService`, path under `/System/`, `NSRunningApplication.localizedName` = «Open and Save Panel Service (TextEdit)», host among the regular apps. The **CG owner name has no «(Host)» suffix**, so both helper sides read `localizedName` (`hostOfProcess`).
+
+### As built (in order, red → green)
+
+1. Helper: `serviceHost`, `hostOfProcess`, `keyboardReaches` (`Windows.swift`); `host` in `windows`; `WindowFact.hostPid` set in `windowFact(id)` only; AX lookup owner → host for focus/close/tree; activate the host; `requireFocus` through `keyboardReaches`. `ServiceHostTests.swift`: 4/12 red on stubs, then `swift test` 61/0, no warnings.
+2. Wire: `DesktopWindowInfo.host` (optional, `.catch(undefined)`). No protocol bump, no `protocol.json` change (not a `@tentacle/protocol` schema).
+3. Core: `host`/`aliases`, rule 1 over aliases, ask detail `Host (panel: Raw) · id`. 2 red, then 44/0.
+4. New `desktop-window-view.ts` (11/13 red on stubs) and `desktop.ts` (18 red in `desktop.test.ts`, the updated line format among them): names, short list, memory, vanished error, focus fallback, launch ids, `DESKTOP_GUI_ONLY`.
+5. CLI: `PICKER_PROMPT_NOTE` after macOS `setup` (1 red, then green); wiring test for the GUI line (written after the tool change; proven by mutation); contract test «every on-screen window ≥ 100×100 answers `tree`».
+6. Docs: «User notes» in `docs/feat/desktop-control.md`; changelog fragment.
+
+### Drift from Implementation (and why)
+
+- **Refusal text is title-free for an id that did not come through the list ask** (`gate`, `desktop.ts`). OD6/OD7 hand the model ids without titles, but «the user declined: <ask title>» would then disclose the title. The person's ask is unchanged.
+- **Password check reads both pids** (`main.swift`): with the host branch, the focused field may belong to either. Stricter only.
+- «On screen» in OD6/OD7 uses the default list's predicate (not minimized, ≥ 100×100), so a title-bar strip never blocks a retarget.
+- `appWindowsLine`/`soleOnScreenWindow` also take `neverCapture`; ids named by an error, a retarget or a launch are added to the memory (a listing replaces it).
+- Two existing tests changed: `desktop-actions` «launch» now expects the one `windows` AFTER the launch (OD6); the wiring redaction test's 1×1 window is now 800×600 (the default list hides tiny ones). The `desktop_windows` line format is OD5's («title»).
+
+### Before / after
+
+- Lines for `desktop_windows` on the repro machine (`view-real.ts`: new view over the installed helper's real reply): 167 windows → **3 lines** (2 Chrome, 1 Terminal) + footer «164 more hidden».
+- TextEdit flow asks: launch + focus = 2 (from 3), by construction (launch names the ids); not run live.
+- New helper `windows` time: **not measured** (a freshly built binary has no TCC grants and would prompt on the owner's screen). Measure with step 0.
+
+### Mutations (all RED, files restored)
+
+Swift: drop `/System/`; drop `com.apple.`; first of two same-named apps; skip frontmost; skip frame match.
+TS: **rule 7 compares app only** (plan target); rule 7 lets an app cover what it hosts; rule 1 app only; ask detail app only; never-capture app only; list keeps minimized; keeps tiny; group by parsed suffix; first of several candidates; terminal by app only; every op retargets (**survived** the first set — added «with ONE candidate every other op still only reports», now red); no retarget; listings merge; memory uncapped; memory kept on helper exit; title in refusal; launch list failure propagates; launch lacks the GUI line; `host` without `.catch`; picker note not printed.
+
+### Checks run here
+
+- `bun test` on `packages/{tools,core,cli}/test/desktop*.test.ts`: 276 pass, 10 skip (real-helper opt-in), 0 fail. `subagent-desktop`, `tool-groups`, changelog tests pass. `apps/mobile/test/tools-view.test.ts` does not load in this worktree (`@tentacle/client` unresolved from `apps/mobile`; no file there touched).
+- `bunx biome check` on the changed files: clean. `tsc` limited to the changed tests and their imports: no error in any changed file (2 errors in untouched `a2a-map.ts`/`markdown.ts` from the scratch tsconfig).
+- Full gate: run by the orchestrator's script.
+
+### Open (for Review / the live check)
+
+- **A closed window that lingers off-screen in the Mac SC list** still passes the TS lookup and gets the helper's «no such window», without OD6/OD7 (the design triggers on a TS miss only). The default list no longer hands such ids out; a stale one can still hit it. Check in step 0 whether a closed panel stays listed.
+- A launch by bundle id names no windows (the list carries app names only).
+- The real-helper contract test and the new helper's live behaviour are unrun: `TENTACLE_DESKTOP_HELPER=<new build> bun test packages/cli/test/desktop-helper-contract.test.ts` after granting it TCC.
 
 ## Review
 

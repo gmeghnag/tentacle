@@ -125,6 +125,14 @@ export const DesktopWindowInfo = z.object({
   minimized: z.boolean().default(false),
   /** The display it sits on; absent when the helper does not say. */
   display: z.string().optional(),
+  /**
+   * The app a macOS system service's window works for (an open/save panel).
+   * Additive, no protocol bump; a malformed one is dropped, the window kept.
+   */
+  host: z
+    .object({ app: z.string().min(1) })
+    .optional()
+    .catch(undefined),
 });
 export type DesktopWindowInfo = z.infer<typeof DesktopWindowInfo>;
 

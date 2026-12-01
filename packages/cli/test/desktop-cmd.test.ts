@@ -5,7 +5,12 @@
  */
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
-import { type DesktopCmdDeps, type ProbeReport, desktopCommand } from "../src/desktop-cmd.ts";
+import {
+  type DesktopCmdDeps,
+  PICKER_PROMPT_NOTE,
+  type ProbeReport,
+  desktopCommand,
+} from "../src/desktop-cmd.ts";
 
 // Host paths: the source builds its candidates with `resolve` (drive + `\` on win32).
 const HELPER = resolve("/opt/bin/tentacle-desktop");
@@ -315,6 +320,22 @@ describe("setup", () => {
     expect(await desktopCommand(["setup"], d)).toBe(0);
     expect(runHelper).toEqual([[HELPER, "--setup"]]);
     expect(out.join("")).toContain("desktop control: ready");
+  });
+
+  // OD9. Mutations: print it on every OS, or on `status` too → red.
+  test("macOS setup explains the private window picker prompt; Windows and status do not", async () => {
+    const mac = deps();
+    await desktopCommand(["setup"], mac.deps);
+    expect(mac.out.join("")).toContain(PICKER_PROMPT_NOTE);
+    expect(PICKER_PROMPT_NOTE).toContain("bypass the system private window picker");
+
+    const status = deps();
+    await desktopCommand(["status"], status.deps);
+    expect(status.out.join("")).not.toContain("private window picker");
+
+    const windows = deps({ platform: "win32", cwd: "/work/notes" });
+    await desktopCommand(["setup"], windows.deps);
+    expect(windows.out.join("")).not.toContain("private window picker");
   });
 
   // Mutation: return the helper's code as if it were the verdict → a helper that

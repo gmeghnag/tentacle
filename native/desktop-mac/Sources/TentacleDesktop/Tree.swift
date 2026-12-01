@@ -58,11 +58,10 @@ func treeResult(window: String, maxNodes: Int, unisolated: Bool) async throws ->
         throw HelperError(code: FailureCode.noSuchWindow, message: "window \(window) is gone")
     }
 
-    let application = AXUIElementCreateApplication(pid)
-    AXUIElementSetMessagingTimeout(application, AX_MESSAGING_TIMEOUT_SECONDS)
     guard
         let windowElement = findWindowElement(
-            application,
+            owner: pid,
+            host: hostOfProcess(pid, regularApps: regularRunningApps())?.pid,
             id: wanted,
             fallbackTitle: target.title ?? "",
             fallbackFrame: target.frame

@@ -20,6 +20,7 @@ import {
 } from "@tentacle/core";
 import {
   DESKTOP_ACTION_TOOL_NAMES,
+  DESKTOP_GUI_ONLY,
   DESKTOP_TOOL_NAMES,
   type DesktopHelperOp,
 } from "@tentacle/tools";
@@ -213,7 +214,8 @@ describe("desktop tools: where they are offered, and off by default", () => {
             id: "w-1",
             app: "Notes",
             title: `token ${jwt}`,
-            bounds: { x: 0, y: 0, w: 1, h: 1 },
+            // Big enough for the default list to show it (OD5).
+            bounds: { x: 0, y: 0, w: 800, h: 600 },
             focused: false,
             minimized: false,
           },
@@ -293,6 +295,40 @@ describe("the acting seven and the turn hook (d3b)", () => {
     ],
     displays: [],
   };
+
+  // docs/fix/desktop-windows-usability.md OD8: the GUI-only line reaches the
+  // model exactly when the desktop tools do. Mutations: put it in the system
+  // prompt or a shell tool's description, or drop it → red.
+  test("the GUI-only line is sent to the model only with the desktop tools on", async () => {
+    /** What a request advertises: the registry, projected by the session's switches. */
+    const sentText = async (over: Record<string, unknown>) => {
+      const toolset = desktopToolsetOf(
+        quietLink(() => Promise.reject(new Error("never"))),
+        [],
+        { actions: true, cwd: "project", os: "darwin" },
+      );
+      const { agent } = workerAgentFactory(
+        await configIn(over),
+        {},
+        {
+          desktop: { toolset, offered: true },
+        },
+      );
+      const advertised = agent as unknown as {
+        capabilities(): unknown;
+        projectedTools(caps: unknown): readonly { description: string }[];
+      };
+      return advertised
+        .projectedTools(advertised.capabilities())
+        .map((def) => def.description)
+        .join("\n");
+    };
+    const off = await sentText({});
+    expect(off.length).toBeGreaterThan(0);
+    expect(off).not.toContain(DESKTOP_GUI_ONLY);
+    expect(off).not.toContain("osascript");
+    expect(await sentText({ toolsEnabled: { desktop: true } })).toContain(DESKTOP_GUI_ONLY);
+  });
 
   // Mutation: pass `actions: true` unconditionally → a helper with no kill switch
   // offers `desktop_type` and every call fails "not_armed" → red.

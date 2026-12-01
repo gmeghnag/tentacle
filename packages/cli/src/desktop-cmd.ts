@@ -78,6 +78,13 @@ export const REINSTALL_HINT = "reinstall it with: curl -fsSL tentacle.so/install
 export const STALE_GRANT_HINT =
   "if System Settings already shows tentacle-desktop ON, toggle it off and on (a rebuilt helper is a new binary to macOS)";
 
+/**
+ * macOS's own prompt about direct screen capture (OD9). `setup` prints it, so
+ * the person meets it knowing what it is.
+ */
+export const PICKER_PROMPT_NOTE =
+  'macOS may ask "… requesting to bypass the system private window picker and directly access your screen": expected — tentacle captures one window directly instead of through the system picker. Answer Allow; macOS asks again from time to time.';
+
 const grantLine = (label: string, granted: boolean): string =>
   `${label}: ${granted ? "granted" : "NOT granted"}`;
 
@@ -262,6 +269,8 @@ export async function desktopCommand(
       // also mean "I could not open System Settings"). `status` is the truth.
       deps.err("[note] `setup` did not report both grants — checking the helper's own state\n");
     }
+    // Only a Mac gets here: Windows took the branch above.
+    deps.out(`${PICKER_PROMPT_NOTE}\n`);
   }
 
   const report = statusReport({ helperPath: helper, report: await deps.probe(helper), platform });
