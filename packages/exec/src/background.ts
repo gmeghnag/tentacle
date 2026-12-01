@@ -28,6 +28,7 @@ import type {
   JobStatus,
   JobTail,
 } from "@tentacle/core";
+import { assignName } from "@tentacle/core";
 
 /**
  * Max characters retained for a job (both streams share it now); older output
@@ -134,6 +135,8 @@ class Job {
     readonly pid?: number,
     /** The launching call's labels; handed to every snapshot, never stored twice. */
     readonly meta?: JobMeta,
+    /** The slug the registry minted from `meta.requestedName` (D2): display only. */
+    readonly name?: string,
   ) {}
 
   snapshot(): BackgroundJob {
@@ -143,6 +146,7 @@ class Job {
       ...(this.pid !== undefined ? { pid: this.pid } : {}),
       ...(this.meta?.description ? { description: this.meta.description } : {}),
       ...(this.meta?.callId ? { callId: this.meta.callId } : {}),
+      ...(this.name !== undefined ? { name: this.name } : {}),
       startedAt: this.startedAt,
       status: this.status,
       exitCode: this.exitCode,
@@ -152,6 +156,11 @@ class Job {
 
 export class BackgroundJobs implements JobController {
   private readonly jobs = new Map<string, Job>();
+  /**
+   * Every name this registry ever minted (docs/feat/job-rows-s3.md D2): never
+   * released, so a later read of an old transcript cannot be relabelled.
+   */
+  private readonly names = new Set<string>();
   private readonly listeners = new Set<(job: BackgroundJob) => void>();
   private readonly startListeners = new Set<(job: BackgroundJob) => void>();
   /** Output observers (one notification per chunk, either stream, after it landed). */
@@ -172,7 +181,10 @@ export class BackgroundJobs implements JobController {
     }
     const handle = this.env.spawnBackground(command, options);
     const id = `bg-${++this.seq}`;
-    const job = new Job(id, command, handle.pid, meta);
+    // The name is minted HERE, synchronously with the id, so two concurrent
+    // launches can never race for one slug (`core`'s rule, one namespace).
+    const name = assignName(meta?.requestedName, this.names);
+    const job = new Job(id, command, handle.pid, meta, name);
     this.jobs.set(id, job);
     this.handles.set(id, () => handle.kill());
 

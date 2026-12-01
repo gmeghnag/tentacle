@@ -411,6 +411,11 @@ export interface BackgroundExitNotice {
    */
   readonly description?: string;
   readonly callId?: string;
+  /**
+   * The job's name (docs/feat/job-rows-s3.md D5), gated like the other two:
+   * absent when the daemon sent none or sent one outside the grammar.
+   */
+  readonly name?: string;
   /** Set when a sub-agent exited (`jobId` is its `sa-N`); absent for a shell job. */
   readonly agent?: { readonly stopReason: string; readonly toolUses: number };
 }
@@ -5017,7 +5022,7 @@ export class RemoteClient {
           exitCode,
           ...(agent ? { agent } : {}),
           // The launch labels take the SAME gate, from the one helper beside it.
-          ...gateExitMeta(update.description, update.callId),
+          ...gateExitMeta(update.description, update.callId, update.name),
         };
         if (this.exitListeners.size === 0) {
           // Kept for the first subscriber: one per job, the newest 64.

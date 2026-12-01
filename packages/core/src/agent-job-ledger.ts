@@ -3,7 +3,6 @@ import {
   SUBAGENT_AGENT_TYPE_MAX_CHARS,
   SUBAGENT_CALL_ID_MAX_CHARS,
   SUBAGENT_DESCRIPTION_MAX_CHARS,
-  SUBAGENT_NAME_MAX,
   SUBAGENT_REPORT_MAX_CHARS,
   SUBAGENT_STOP_REASON_MAX_CHARS,
   isSubagentName,
@@ -29,6 +28,7 @@ import {
  */
 import type { ChatMessage, MessageNote } from "./model.ts";
 import { NOTE_KIND } from "./model.ts";
+import { assignName } from "./item-name.ts";
 
 /** A background sub-agent's durable facts. `state`: still running, or ended (its report may be empty). */
 export interface AgentJob {
@@ -207,32 +207,12 @@ export class AgentJobLedger {
   }
 
   /**
-   * The name a new child gets (D6): the requested slug when it is free, else
-   * `<base>-N` from 2 (the base cut so the whole fits `SUBAGENT_NAME_MAX`, a
-   * cut-trailing `-` dropped), skipping taken and id-shaped candidates; past
-   * `-99` no name. Never throws: an invalid ask is simply not used.
+   * The name a new child gets: `core`'s `assignName` (`item-name.ts`), the ONE
+   * rule a background shell job's name follows too (docs/feat/job-rows-s3.md
+   * D2). This ledger's `names` set is the sub-agent namespace.
    */
   private assignName(requested: string | undefined): string | undefined {
-    if (requested === undefined || !isSubagentName(requested)) {
-      return undefined;
-    }
-    if (!this.names.has(requested)) {
-      this.names.add(requested);
-      return requested;
-    }
-    // `-99` is the widest suffix, so the base gets `NAME_MAX - 3` chars at most.
-    const cut = requested.slice(0, SUBAGENT_NAME_MAX - 3).replace(/-+$/, "");
-    for (let n = 2; n <= 99; n += 1) {
-      const candidate = `${cut}-${n}`;
-      // `isSubagentName` also refuses an id-shaped candidate (`sa` + `-2`), so a
-      // base that is only a prefix can never mint another item's id.
-      if (!isSubagentName(candidate) || this.names.has(candidate)) {
-        continue;
-      }
-      this.names.add(candidate);
-      return candidate;
-    }
-    return undefined;
+    return assignName(requested, this.names);
   }
 
   /**

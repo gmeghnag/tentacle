@@ -15,7 +15,9 @@
  * Pure and React-free (AGENTS §7): the state, the clock and the timer are
  * injected.
  */
+import { type JobLedger, emptyLedger, ledgerWith } from "@tentacle/core";
 import { type ChildReport, reportsOf } from "./activity-memory.ts";
+import { projectJobRows } from "./job-rows.ts";
 import { type NoticeLook, noticeLooks } from "./notice-group.ts";
 import { createRenderCoalescer } from "./render-coalesce.ts";
 import type { SessionScreenState } from "./session-screen-controller.ts";
@@ -165,25 +167,52 @@ export interface SessionSlices {
 /** What the list draws, from the FULL rows (the Thinking state reads the live one). */
 type ListFacts = Omit<RowsDerived, "link"> & TailDerived;
 
-function listFacts(rows: readonly Row[], running: boolean): ListFacts {
-  const layout = stepLayout(rows, running, isBlockRow);
-  const live = liveRow(rows, running);
+/**
+ * The ledger of every job a row may name (docs/feat/job-rows-s3.md D11): the
+ * live rows the daemon reported, folded with `ledgerWith` — identity-stable, so
+ * an unchanged report costs the memo nothing.
+ */
+function jobLedgerOf(state: SessionScreenState): JobLedger {
+  return ledgerWith(
+    ledgerWith(emptyLedger, "agent", state.activity.subagents ?? []),
+    "job",
+    state.activity.jobs?.rows ?? [],
+  );
+}
+
+function listFacts(rows: readonly Row[], running: boolean, ledger: JobLedger): ListFacts {
+  // The job projection runs FIRST (D11): `settled`, `cells`, `looks` and the
+  // live slot all read the projected rows, so a folded read is never drawn twice
+  // and never becomes the live row (a later read always follows it).
+  const projected = projectJobRows(rows, ledger);
+  const layout = stepLayout(projected, running, isBlockRow);
+  const live = liveRow(projected, running);
   return {
-    settled: live === null ? rows : rows.slice(0, -1),
+    settled: live === null ? projected : projected.slice(0, -1),
     liveKey: live?.key ?? null,
     cells: [...layout.cells],
-    looks: [...noticeLooks(rows, layout.cells)],
+    looks: [...noticeLooks(projected, layout.cells)],
     live,
     thinking: layout.tail,
   };
 }
 
-/** A one-entry memo on `(rows, running)`: a publish that kept the rows derives nothing. */
+/**
+ * A one-entry memo on `(rows, running, ledger)`: a publish that kept the rows
+ * (and the job reports) derives nothing. The ledger is identity-stable
+ * (`jobLedgerOf`), so a job's `Read output` row re-projects exactly when the
+ * daemon reported something new.
+ */
 export function createListMemo(): typeof listFacts {
-  let last: { rows: readonly Row[]; running: boolean; facts: ListFacts } | null = null;
-  return (rows, running) => {
-    if (last === null || last.rows !== rows || last.running !== running) {
-      last = { rows, running, facts: listFacts(rows, running) };
+  let last: {
+    rows: readonly Row[];
+    running: boolean;
+    ledger: JobLedger;
+    facts: ListFacts;
+  } | null = null;
+  return (rows, running, ledger) => {
+    if (last === null || last.rows !== rows || last.running !== running || last.ledger !== ledger) {
+      last = { rows, running, ledger, facts: listFacts(rows, running, ledger) };
     }
     return last.facts;
   };
@@ -215,6 +244,7 @@ export function deriveSlices(
   const { settled, liveKey, cells, looks, live, thinking } = list(
     s.view.rows,
     s.view.composer.running,
+    jobLedgerOf(s),
   );
   Object.assign(out.rows as object, {
     link: s.transcript.link,

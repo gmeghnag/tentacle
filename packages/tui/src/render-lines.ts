@@ -120,6 +120,13 @@ const DEFAULT_WIDTH = 80;
 // that marks a tool's output block (Claude-Code style). Both are 2 columns so
 // bodies stay aligned whichever is used.
 const INDENT = "  ";
+/**
+ * Between a job row's label and its dim intent (docs/feat/job-rows-s3.md D10):
+ * two spaces, the mockup's visual gap — the label is the name a person says, the
+ * note explains it.
+ */
+const NOTE_SEP = "  ";
+const NOTE_SEP_WIDTH = stringWidth(NOTE_SEP);
 /** The `present` tool's wire name (`@tentacle/tools`' `present.ts`). */
 const PRESENT_TOOL = "present";
 /** Read at CALL time: a module-load capture would freeze the palette (and the mode). */
@@ -1009,6 +1016,13 @@ function toolLines(tool: ToolItem, opts: RenderOptions): string[] {
       ? shellIntentLines(tool, shell, cols, opts)
       : plainShellLines(tool, cols, opts);
   }
+  // A background job's LAUNCH has its own shape too (job-rows-s3 D10): the
+  // job's name titles the row, the intent explains it, and the model-facing
+  // result (`shell_output({ job_id: "bg-1" })`) is never drawn — it is
+  // instructions to the model that also name the id.
+  if (tool.job?.kind === "launch") {
+    return jobLaunchLines(tool, tool.job, cols, opts);
+  }
   // A background job's read has its own one-line shape (job-rows-s2 D6).
   if (tool.job?.kind === "read") {
     return jobReadLines(tool, tool.job, cols, opts);
@@ -1060,9 +1074,14 @@ function jobReadLines(
 ): string[] {
   const count = view.count > 1 ? ` ×${view.count}` : "";
   const trailing = `${count}${view.state === "" ? "" : ` · ${view.state}`}`;
-  const budget = cols - stringWidth(`${BULLET} ${view.verb} · ${trailing}`) - 1;
+  const budget = cols - stringWidth(`${BULLET} ${view.verb}`) - stringWidth(trailing) - 1;
   const label = view.label === "" ? "" : ` · ${fitSubtitle(view.label, budget)}`;
-  const header = `${bullet(tool)} ${chalk.bold(view.verb)}${label}${theme.subtle(trailing)}`;
+  // The intent follows the label, dim, in whatever room is left (D10: the
+  // budget fits the label first, then the note).
+  const room = budget - stringWidth(label) - NOTE_SEP_WIDTH;
+  const note =
+    view.note === "" || room <= 0 ? "" : `${NOTE_SEP}${theme.subtle(fitSubtitle(view.note, room))}`;
+  const header = `${bullet(tool)} ${chalk.bold(view.verb)}${label}${note}${theme.subtle(trailing)}`;
   if (opts.expandAll !== true && !isExpanded(opts.expandedIds ?? [], tool.id)) {
     return [header];
   }
@@ -1197,6 +1216,30 @@ function computeToggleRows(tool: ToolItem, cols: number, expanded: boolean): num
     return 1;
   }
   return 1 + dollarRows(shellRow(tool), cols, expanded).length;
+}
+
+/**
+ * `● <label>  <intent>` + the `⎿ $ cmd` block (docs/feat/job-rows-s3.md D10):
+ * the job's NAME titles the row (the intent, else the command, becomes the dim
+ * note), and ctrl+o opens only the command — never the model-facing result,
+ * which names the `bg-N` id and is instructions to the model.
+ */
+function jobLaunchLines(
+  tool: ToolItem,
+  view: Extract<ToolItem["job"], { kind: "launch" }>,
+  cols: number,
+  opts: RenderOptions,
+): string[] {
+  const expanded = opts.expandAll === true || isExpanded(opts.expandedIds ?? [], tool.id);
+  const row = shellRow(tool);
+  const elapsed = tool.durationMs !== undefined ? ` ${formatDurationMs(tool.durationMs)}` : "";
+  const budget = cols - (stringWidth(BULLET) + 1) - stringWidth(elapsed) - 1;
+  const label = fitSubtitle(view.label, budget);
+  const room = budget - stringWidth(label) - NOTE_SEP_WIDTH;
+  const note =
+    view.note === "" || room <= 0 ? "" : `${NOTE_SEP}${theme.subtle(fitSubtitle(view.note, room))}`;
+  const header = `${bullet(tool)} ${chalk.bold(label)}${note}${theme.subtle(elapsed)}`;
+  return [header, ...dollarRows(row, cols, expanded)];
 }
 
 /**

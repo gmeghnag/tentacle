@@ -233,7 +233,11 @@ const ROW_SAYS_ALL: ReadonlySet<string> = new Set([
 ]);
 
 export interface ToolNameParts {
-  /** An MCP server, drawn `sec` before ` · `; absent for every other tool. */
+  /**
+   * Drawn `sec` before ` · `: an MCP server, or — on a job row — the read's VERB
+   * (`Read output · nap`, docs/feat/job-rows-s3.md D11). Absent for every other
+   * tool.
+   */
   readonly server?: string;
   readonly tool: string;
 }

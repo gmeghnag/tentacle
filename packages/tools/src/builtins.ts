@@ -24,6 +24,7 @@ import {
   MAX_IMAGE_BYTES,
   MAX_PDF_BYTES,
   PDF_HEAD_BYTES,
+  agentRef,
   formatPdfText,
   imageFooter,
   isPdf,
@@ -35,6 +36,7 @@ import {
   toolImageLabel,
   toolImageLimits,
   unkeepImageMarker,
+  unusedNameText,
 } from "@tentacle/core";
 import { hostShell } from "@tentacle/exec/shell";
 import { createTwoFilesPatch } from "diff";
@@ -618,6 +620,14 @@ const shellInput = z.object({
     .describe(
       "Start the command in the background and return a job id immediately instead of waiting. Use this for a long-running process (a dev server, a watcher, `tail -f`) — NOT for a command that ends on its own (tests, a build, `tsc`): that one stays in the foreground with a larger `timeout`. Read its output later with `shell_output` and stop it with `shell_kill`.",
     ),
+  // A background job's slug (docs/feat/job-rows-s3.md D3), same grammar as a
+  // sub-agent's name. Ignored silently by a foreground call.
+  name: z
+    .string()
+    .optional()
+    .describe(
+      "A short slug naming this job, shown to the user instead of the job id — only with `run_in_background` (lowercase a-z, 0-9 and '-', starting with a letter, at most 20). The job id stays the handle `shell_output`/`shell_kill` take.",
+    ),
 });
 
 export const shellTool: Tool<z.infer<typeof shellInput>> = {
@@ -639,11 +649,15 @@ export const shellTool: Tool<z.infer<typeof shellInput>> = {
       const meta: JobMeta = {
         ...(input.description ? { description: input.description } : {}),
         ...(ctx.toolCallId ? { callId: ctx.toolCallId } : {}),
+        ...(input.name ? { requestedName: input.name } : {}),
       };
       const job = ctx.jobs.start(input.command, options, meta);
       const pid = job.pid !== undefined ? ` (pid ${job.pid})` : "";
+      // `job.name` when the registry honoured the ask; a refused ask gets the one
+      // sentence (never `isError`: the job exists, under its id).
+      const unused = unusedNameText(job.name === undefined ? input.name : undefined, job.id);
       return {
-        content: `started background job ${job.id}${pid}: \`${input.command}\`\nRead output with shell_output({ job_id: "${job.id}" }); stop it with shell_kill({ job_id: "${job.id}" }).`,
+        content: `started background job ${agentRef(job.id, job.name)}${pid}: \`${input.command}\`\nRead output with shell_output({ job_id: "${job.id}" }); stop it with shell_kill({ job_id: "${job.id}" }).${unused}`,
         isError: false,
       };
     }

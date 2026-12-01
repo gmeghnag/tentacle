@@ -5,6 +5,7 @@
  */
 import type {
   AttachmentRef,
+  JobRowView,
   MessageMedia,
   ScheduledRef,
   ToolDiffDetail,
@@ -143,6 +144,13 @@ export interface ToolRow {
   readonly denialReply?: string;
   /** A sub-agent's live progress, on its `agent_task` row (item 10). */
   readonly sub?: SubProgress;
+  /**
+   * The job row this call DRAWS as (docs/feat/job-rows-s3.md D11): a
+   * `shell_output` read folded with its neighbours, a background launch, or a
+   * `agent_control` on a job. Set by `projectJobRows` alone — never by the fold
+   * — so a re-fold re-projects; absent = an ordinary tool row.
+   */
+  readonly job?: JobRowView;
 }
 
 /**

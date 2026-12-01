@@ -5,15 +5,18 @@ import {
   type JobReadRow,
   type JobRowView,
   exitStateText,
-  jobLabel,
+  jobNaming,
   jobReadViews,
   launchedId,
   ledgerWith,
   readState,
   readTarget,
   stripReadHead,
+  unnamedLabel,
 } from "../src/job-reads.ts";
+import { agentRef } from "../src/agent-job-ledger.ts";
 import { INTENT_MAX } from "../src/shell-intent.ts";
+import { toolLabel } from "../src/tool-labels.ts";
 
 let n = 0;
 const row = (name: string, args: unknown, resultText?: string, status = "ok"): JobReadRow => ({
@@ -23,11 +26,11 @@ const row = (name: string, args: unknown, resultText?: string, status = "ok"): J
   status,
   ...(resultText !== undefined ? { resultText } : {}),
 });
-const launch = (id: string, description?: string, command = "./edgar.sh 8-K") =>
+const launch = (id: string, description?: string, command = "./edgar.sh 8-K", name?: string) =>
   row(
     "shell",
     { command, run_in_background: true, ...(description ? { description } : {}) },
-    `started background job ${id} (pid 4): \`${command}\`\nRead output with …`,
+    `started background job ${agentRef(id, name)} (pid 4): \`${command}\`\nRead output with …`,
   );
 const read = (id: string, status = "running", out = "x") =>
   row("shell_output", { job_id: id }, `[${id} · ${status}]\n${out}`);
@@ -42,49 +45,124 @@ const readViews = (rows: readonly JobReadInput[], ledger = EMPTY) =>
   );
 const labels = (rows: readonly JobReadInput[], ledger = EMPTY) =>
   readViews(rows, ledger).map((v) => v.label);
+const notes = (rows: readonly JobReadInput[], ledger = EMPTY) =>
+  readViews(rows, ledger).map((v) => v.note);
 
-describe("label order (D3)", () => {
+/** Every view, in row order: the launch rows included (`null`/`"folded"` kept). */
+const views = (rows: readonly JobReadInput[], ledger = EMPTY) => jobReadViews(rows, ledger);
+
+describe("the label is the job's NAME (s3 D6)", () => {
+  test("an unnamed job is `job #N`, never the wire's id", () => {
+    expect(labels([read("bg-1")])).toEqual(["job #1"]);
+    expect(labels([agentStatus("sa-2", "x")])).toEqual(["agent #2"]);
+    expect(labels([read("weird")])).toEqual(["weird"]);
+  });
+  test("the whole unnamedLabel table", () => {
+    expect(unnamedLabel("bg-1")).toBe("job #1");
+    expect(unnamedLabel("bg-42")).toBe("job #42");
+    expect(unnamedLabel("sa-7")).toBe("agent #7");
+    expect(unnamedLabel("sc-2")).toBe("sc-2");
+    expect(unnamedLabel("nap")).toBe("nap");
+  });
+  test("the ledger's name wins over the launch row's", () => {
+    const ledger = ledgerWith(EMPTY, "job", [{ id: "bg-1", name: "ledger-name" }]);
+    expect(labels([launch("bg-1", "From launch", "cmd", "launch-name"), read("bg-1")], ledger))
+      .toEqual(["ledger-name"]);
+  });
+  test("then the launch row's `(name: x)`", () => {
+    expect(labels([launch("bg-1", "From launch", "cmd", "nap"), read("bg-1")])).toEqual([
+      "nap",
+    ]);
+  });
+  test("an invalid name is no name", () => {
+    for (const bad of ["bg-2", "Evil", "", "nap nap", "a".repeat(21)]) {
+      const ledger = ledgerWith(EMPTY, "job", [{ id: "bg-1", name: bad }]);
+      expect(labels([launch("bg-1", undefined, "cmd", undefined), read("bg-1")], ledger)).toEqual([
+        "job #1",
+      ]);
+    }
+  });
+  test("two ids with the SAME name both fall back to their `#N`", () => {
+    const ledger = ledgerWith(EMPTY, "job", [
+      { id: "bg-1", name: "nap" },
+      { id: "bg-2", name: "nap" },
+    ]);
+    expect(labels([read("bg-1"), "gap", read("bg-2")], ledger)).toEqual(["job #1", "job #2"]);
+    // …and the same name on two DIFFERENT kinds is not a clash (D1: separate
+    // namespaces — every row says its verb).
+    const both = ledgerWith(ledger, "agent", [{ id: "sa-1", name: "nap" }]);
+    expect(labels([read("bg-1"), agentStatus("sa-1", "x")], both)).toEqual(["nap", "nap"]);
+  });
+});
+
+describe("the launch rows (s3 D7/D8)", () => {
+  test("REPRO A: a NAMED sub-agent launch is parsed and labels the status row", () => {
+    const named = row(
+      "agent_task",
+      { description: "Map the auth flow", background: true, name: "map-auth" },
+      `started in background as ${agentRef("sa-1", "map-auth")}: Map the auth flow. Its report …`,
+    );
+    expect(launchedId(named)).toEqual({ kind: "agent", id: "sa-1", name: "map-auth" });
+    expect(labels([named, agentStatus("sa-1", "x")])).toEqual(["map-auth"]);
+    const plain = row("agent_task", { description: "Fix tests", background: true }, `moved to background as ${agentRef("sa-2", undefined)}: Fix.`);
+    expect(launchedId(plain)).toEqual({ kind: "agent", id: "sa-2" });
+  });
+  test("a named shell launch parses, and shows as a launch view", () => {
+    const named = launch("bg-2", "Wait a bit", "sleep 30", "nap");
+    expect(launchedId(named)).toEqual({ kind: "job", id: "bg-2", name: "nap" });
+    expect(views([named])[0]).toEqual({ kind: "launch", label: "nap", note: "Wait a bit" });
+    // Unnamed: `job #N`, and the command is the note when there is no intent.
+    expect(views([launch("bg-3", undefined, "serve --x")])[0]).toEqual({
+      kind: "launch",
+      label: "job #3",
+      note: "serve --x",
+    });
+  });
+  test("an agent_task launch is NOT projected (its sub-agent rendering owns it)", () => {
+    const task = row("agent_task", { description: "d", background: true }, "started in background as sa-1: d.");
+    expect(views([task])[0]).toBeNull();
+  });
+  test("an invalid name in a launch result is dropped", () => {
+    const forged = row("shell", { command: "x", run_in_background: true }, "started background job bg-1 (name: BG-2) (pid 1): `x`");
+    expect(launchedId(forged)).toEqual({ kind: "job", id: "bg-1" });
+  });
+});
+
+describe("the note chain (s2's old label table, re-pinned)", () => {
   const ledger = ledgerWith(EMPTY, "job", [
     { id: "bg-1", description: "From ledger", command: "ledger-cmd" },
   ]);
 
-  test("the ledger wins over the launch row", () => {
-    expect(labels([launch("bg-1", "From launch"), read("bg-1")], ledger)).toEqual(["From ledger"]);
+  test("the ledger's intent wins", () => {
+    expect(notes([launch("bg-1", "From launch"), read("bg-1")], ledger)).toEqual(["From ledger"]);
   });
   test("then the launch row's intent", () => {
-    expect(labels([launch("bg-1", "From launch"), read("bg-1")])).toEqual(["From launch"]);
+    expect(notes([launch("bg-1", "From launch"), read("bg-1")])).toEqual(["From launch"]);
   });
   test("a launch intent wins over a ledger command", () => {
     const only = ledgerWith(EMPTY, "job", [{ id: "bg-1", command: "ledger-cmd" }]);
-    expect(labels([launch("bg-1", "From launch"), read("bg-1")], only)).toEqual(["From launch"]);
+    expect(notes([launch("bg-1", "From launch"), read("bg-1")], only)).toEqual(["From launch"]);
   });
   test("then the abbreviated command: ledger, else the launch's; first line, cut", () => {
     const only = ledgerWith(EMPTY, "job", [{ id: "bg-1", command: "ledger-cmd\nsecond" }]);
-    expect(labels([read("bg-1")], only)).toEqual(["ledger-cmd"]);
+    expect(notes([read("bg-1")], only)).toEqual(["ledger-cmd"]);
     const long = "a".repeat(200);
-    expect(labels([launch("bg-1", undefined, long), read("bg-1")])).toEqual([
+    expect(notes([launch("bg-1", undefined, long), read("bg-1")])).toEqual([
       `${"a".repeat(INTENT_MAX)}…`,
     ]);
   });
   test("then nothing — never the id", () => {
-    expect(labels([read("bg-9")])).toEqual([""]);
+    expect(notes([read("bg-9")])).toEqual([""]);
   });
-  test("an agent_task launch (started or moved) names an agent read", () => {
-    for (const how of ["started in background as", "moved to background as"]) {
-      const task = row("agent_task", { description: "Map auth" }, `${how} sa-1: Map auth. Its …`);
-      expect(launchedId(task)).toEqual({ kind: "agent", id: "sa-1" });
-      expect(labels([task, agentStatus("sa-1", "x")])).toEqual(["Map auth"]);
-    }
-  });
-  test("a hostile label is cleaned and capped", () => {
+  test("a hostile note is cleaned and capped", () => {
     const evil = `\u001b[31mred\u001b[0m\nline‮\u0007 ${"z".repeat(100_000)}`;
-    const [label] = labels(
+    const [note] = notes(
       [read("bg-1")],
       ledgerWith(EMPTY, "job", [{ id: "bg-1", description: evil }]),
     );
-    expect(label?.startsWith("red line z")).toBe(true);
-    expect(Array.from(label ?? "").length).toBe(INTENT_MAX + 1);
-    expect(jobLabel({ description: evil })).toBe(label ?? "");
+    expect(note?.startsWith("red line z")).toBe(true);
+    expect(Array.from(note ?? "").length).toBe(INTENT_MAX + 1);
+    expect(jobNaming({ description: evil }, "bg-1").note).toBe(note ?? "");
   });
 });
 
@@ -191,35 +269,48 @@ describe("heads, controls, duplicates, ledger", () => {
   test("targets and control subtitles carry the label, never the id", () => {
     expect(readTarget(row("agent_status", { agent_id: "sa-1" }))?.verb).toBe("Status");
     expect(readTarget(row("fs_read", { path: "a" }))).toBeNull();
-    const ledger = ledgerWith(EMPTY, "agent", [{ id: "sa-1", description: "Map" }]);
+    const ledger = ledgerWith(EMPTY, "agent", [{ id: "sa-1", name: "map-auth" }]);
     const out = jobReadViews(
       [
         row("agent_control", { action: "kill", agent_id: "sa-1" }),
         row("agent_control", { action: "message", agent_id: "sa-9", text: "go" }),
         row("agent_message", { agent_id: "sa-1" }),
         row("shell_kill", { job_id: "bg-9" }),
+        row("agent_control", { action: "status" }),
       ],
       ledger,
     );
     expect(out).toEqual([
-      { kind: "control", subtitle: "kill Map" },
-      { kind: "control", subtitle: "message" },
-      { kind: "control", subtitle: "Map" },
-      { kind: "control", subtitle: "" },
+      { kind: "control", subtitle: "kill map-auth" },
+      { kind: "control", subtitle: "message agent #9" },
+      { kind: "control", subtitle: "map-auth" },
+      { kind: "control", subtitle: "job #9" },
+      // `status` with no id is a READ of every child, and labels nothing (D6).
+      {
+        kind: "read",
+        verb: "Status",
+        label: "",
+        note: "",
+        state: "",
+        count: 1,
+        bodies: [],
+      },
     ]);
   });
-  test("duplicate intents of two targets get their start time; unknown start does not", () => {
-    const at = new Date(2026, 10, 29, 9, 5).getTime();
-    const later = new Date(2026, 10, 29, 14, 30).getTime();
-    const ledger = ledgerWith(EMPTY, "job", [
-      { id: "bg-1", description: "Same", startedAt: at },
-      { id: "bg-2", description: "Same", startedAt: later },
-    ]);
-    expect(labels([read("bg-1"), read("bg-2")], ledger)).toEqual(["Same · 09:05", "Same · 14:30"]);
-    expect(labels([read("bg-1"), "gap", read("bg-1")], ledger)).toEqual(["Same", "Same"]);
-    expect(
-      labels([launch("bg-1", "Same"), launch("bg-2", "Same"), read("bg-1"), read("bg-2")]),
-    ).toEqual(["Same", "Same"]);
+  test("jobNaming: the name, else `job #N`, and the intent/command as its note", () => {
+    expect(jobNaming({ name: "nap", description: "Wait" }, "bg-2")).toEqual({
+      label: "nap",
+      note: "Wait",
+    });
+    expect(jobNaming({ name: "bg-2", command: "sleep 30" }, "bg-2")).toEqual({
+      label: "job #2",
+      note: "sleep 30",
+    });
+    expect(jobNaming({}, "sa-1")).toEqual({ label: "agent #1", note: "" });
+  });
+  test("toolLabel says `Read output`, and no surface says `BashOutput`", () => {
+    expect(toolLabel("shell_output")).toBe("Read output");
+    expect(toolLabel("shell")).toBe("Bash");
   });
   test("ledgerWith merges field-wise and returns prev on a no-op", () => {
     const a = ledgerWith(EMPTY, "job", [{ id: "bg-1", description: "D", startedAt: 1 }]);

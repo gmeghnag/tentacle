@@ -918,6 +918,9 @@
           "minLength": 1,
           "type": "string"
         },
+        "name": {
+          "type": "string"
+        },
         "status": {
           "type": "string"
         },
@@ -2391,6 +2394,9 @@
         },
         "id": {
           "minLength": 1,
+          "type": "string"
+        },
+        "name": {
           "type": "string"
         },
         "startedAt": {

@@ -302,6 +302,12 @@ export function remoteJobsView(client: RemoteClient): JobController {
           status: n.status as JobStatus,
           exitCode: n.exitCode,
           startedAt: Date.now(),
+          // The launch labels the exit carries (docs/feat/job-rows-s3.md D5):
+          // s1's `description`/`callId` and s3's `name`, so an exit notice reads
+          // like the transcript row it closes.
+          ...(n.description !== undefined ? { description: n.description } : {}),
+          ...(n.callId !== undefined ? { callId: n.callId } : {}),
+          ...(n.name !== undefined ? { name: n.name } : {}),
           ...(n.agent ? { agent: n.agent } : {}),
         }),
       ),

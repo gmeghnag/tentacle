@@ -8,6 +8,12 @@
  */
 
 import { isSubagentName } from "@tentacle/client";
+// ONE `unnamedLabel` for both clients (docs/feat/job-rows-s3.md D6): `bg-N` ⇒
+// `job #N`, `sa-N` ⇒ `agent #N`. Re-exported here so this module's callers keep
+// importing it from where they always did.
+import { unnamedLabel } from "@tentacle/core";
+
+export { unnamedLabel };
 
 /**
  * What this module reads of a row: its id, for the quit confirmation. The TUI
@@ -65,16 +71,6 @@ export function backgroundSuffix(count: number): string {
  */
 export function backgroundNames(rows: readonly BackgroundAgentRow[] | undefined): string[] {
   return (rows ?? []).map((row) => agentLabel(row.id, rows));
-}
-
-/**
- * The label an UNNAMED child paints: `agent #N`, the N of its `sa-N` wire id
- * (owner amendment 4: the person never reads `sa-N`; it stays internal — the log,
- * the wire, the text the MODEL gets). Any other id (`bg-3`, a fake) is itself.
- */
-export function unnamedLabel(id: string): string {
-  const match = /^sa-(\d+)$/.exec(id);
-  return match === null ? id : `agent #${match[1]}`;
 }
 
 /**

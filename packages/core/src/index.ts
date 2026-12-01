@@ -20,6 +20,7 @@ export * from "./agent-inbox.ts";
 export * from "./env.ts";
 export * from "./execution.ts";
 export * from "./jobs.ts";
+export * from "./item-name.ts";
 export * from "./auto-wake.ts";
 export * from "./schedule.ts";
 export * from "./scheduled-fire.ts";

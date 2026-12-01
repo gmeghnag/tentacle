@@ -223,6 +223,15 @@ export function editTarget(prompt: string): string | null {
 export const AGENTS_PROMPT = "AGENTS27";
 export const SHELLJOB_PROMPT = "SHELLJOB27";
 /**
+ * Flow 27, the job ROWS step (docs/feat/job-rows-s3.md D11/D12): `JOBREADS27`
+ * starts a NAMED background shell (`sleep 5`, `description: "Wait a bit"`,
+ * `name: "nap"`), then reads its output TWICE in one round — the two calls the
+ * phone must fold into one `Read output · nap` row (`×2`). Five seconds: the
+ * flow's own last assertion needs the job ENDED (the pill goes at zero), and a
+ * `sleep 20` would outlive that wait.
+ */
+export const JOBREADS_PROMPT = "JOBREADS27";
+/**
  * Flow 30 (T8.1): `present` the escape fixture as artifact id `escape`, so the
  * card is addressable as `artifact-card-escape`. The bytes are a WORKSPACE file
  * (`present`'s `path`), which the harness writes with `__PROBE__` substituted for
@@ -675,6 +684,40 @@ function stream(
         send(DONE_FRAME);
         controller.close();
         return;
+      }
+      if (promptLine(prompt, JOBREADS_PROMPT)) {
+        // Round 1: the NAMED background launch. Round 2 (the launch is the last
+        // tool result): TWO reads of that same job, in one round, so the phone
+        // folds them. Round 3 on: prose, from the rules below.
+        const ran = toolResultsThisTurn(body);
+        if (ran === 0) {
+          for (const chunk of toolCallFrames(0, mint(), "shell", {
+            command: "sleep 5",
+            run_in_background: true,
+            description: "Wait a bit",
+            name: "nap",
+          })) {
+            send(chunk);
+          }
+          send(frame({}, "tool_calls"));
+          send(DONE_FRAME);
+          controller.close();
+          return;
+        }
+        if (ran === 1) {
+          // The id comes from the launch RESULT the daemon wrote (the mock never
+          // mints it: `bg-N` restarts at 1 in a new process).
+          const id = /started background job (bg-\d+)/.exec(JSON.stringify(body))?.[1] ?? "bg-1";
+          for (const index of [0, 1]) {
+            for (const chunk of toolCallFrames(index, mint(), "shell_output", { job_id: id })) {
+              send(chunk);
+            }
+          }
+          send(frame({}, "tool_calls"));
+          send(DONE_FRAME);
+          controller.close();
+          return;
+        }
       }
       if (!followUp && promptLine(prompt, CHART_PROMPT)) {
         for (const chunk of toolCallFrames(0, mint(), "chart", CHART_SPEC)) {

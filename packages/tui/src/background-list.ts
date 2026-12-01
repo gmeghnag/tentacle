@@ -1,3 +1,4 @@
+import { isSubagentName } from "@tentacle/client";
 import type { SentText } from "./background-focus.ts";
 import { type BackgroundAgentRow, agentLabel, unnamedLabel } from "./background-view.ts";
 /**
@@ -14,7 +15,8 @@ import { type BackgroundAgentRow, agentLabel, unnamedLabel } from "./background-
  *
  * Shell jobs are painted from the same grammar (docs/feat/shell-jobs-panel.md):
  * they ride the daemon's `jobs` frame, and their drawer is `jobDrawerView` below.
- * The id paints as the wire's own `bg-N` (owner Q5 (b): no `sh-N` alias).
+ * A job's row and drawer paint its LABEL — its name, else `job #N`
+ * (docs/feat/job-rows-s3.md D10) — never the wire's `bg-N`, which stays the key.
  */
 import { cellWidth, truncateCells } from "./cells.ts";
 import { formatDuration, formatTokens } from "./format.ts";
@@ -86,6 +88,17 @@ export interface DockJobRow {
   readonly startedAt: number;
   /** The wire's `status` as sent: `running` for every row the frame carries. */
   readonly status?: string;
+  /**
+   * The job's name (`JobRow.name`, docs/feat/job-rows-s3.md D2/D6): what the row
+   * PAINTS, validated here like every other reader (`isSubagentName`) — a pod's
+   * bad name falls back to `job #N`. The `id` stays the KEY.
+   */
+  readonly name?: string;
+}
+
+/** A job's label: its name when valid, else `job #N` (core's one rule, D6). */
+export function jobRowLabel(row: DockJobRow): string {
+  return row.name !== undefined && isSubagentName(row.name) ? row.name : unnamedLabel(row.id);
 }
 
 /**
@@ -488,7 +501,7 @@ export function backgroundListView(opts: {
       armed: false,
       glyph: "job",
       id: job.id,
-      label: job.id,
+      label: jobRowLabel(job),
       typeCol: "shell",
       title: job.command,
       model: "",
@@ -752,6 +765,9 @@ export function jobDrawerView(opts: {
 }): DrawerView {
   const width = Math.max(10, opts.width);
   const row = opts.row;
+  // A job's head paints its LABEL (docs/feat/job-rows-s3.md D10): `nap`, else
+  // `job #N` — the person never reads `bg-N`; it stays the dock's key.
+  const label = jobRowLabel(row);
   // Fix round 2: an ENDED job's duration is its total run (`jobElapsedSeconds`
   // reads the one `endedAt` the App stamped), so a frozen drawer's figure stops
   // moving; only a RUNNING job measures to `now`.
@@ -767,7 +783,7 @@ export function jobDrawerView(opts: {
   // room is not there.
   const hidden = opts.truncated === true && maxRows >= 2;
   const tailRoom = Math.max(0, maxRows - 1 - (hidden ? 1 : 0));
-  const lead = cellWidth(row.id) + cellWidth(" · ") + 2; // "─ " + id + " · "
+  const lead = cellWidth(label) + cellWidth(" · ") + 2; // "─ " + label + " · "
   const descCols = Math.max(0, width - lead - cellWidth(meta) - 5); // " ─ " + meta + " ─"
   const description = truncateCells(row.command, descCols);
   // The head is exactly `width` cells: "─ " + id + " · " + desc + " " + fill +
@@ -775,8 +791,9 @@ export function jobDrawerView(opts: {
   const fill = Math.max(0, width - lead - cellWidth(description) - cellWidth(meta) - 4);
   const head: DockSegment[] = [
     { text: "─ ", tone: "border" },
-    // The wire's own id (owner Q5 (b): `bg-3` wherever the dock paints a job).
-    { text: row.id, tone: "accentBold" },
+    // The job's label (owner Q5 (b), amended by docs/feat/job-rows-s3.md D10:
+    // the name, else `job #N` — never the wire's `bg-N`).
+    { text: label, tone: "accentBold" },
     { text: " · ", tone: "dim" },
     { text: description, tone: "normal" },
     { text: " ", tone: "border" },
