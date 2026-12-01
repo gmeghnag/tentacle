@@ -1,0 +1,98 @@
+# feat/live-lv0 — LV0: the gates before live video (E3, E9)
+
+> **Status:** implementation (APPROVED)
+> **Branch:** `feat/live-lv0`
+> **Size:** S · **Blast:** contained · **Suited:** Opus + owner hardware (Screen Recording toggle, filmed clock)
+> **Changelog:** none (experimental, no product code, nothing ships; owner rule in `docs/eval/desktop-live-video.md` «Owner decisions»)
+
+Type: feat · Size: S · Blast: contained · Suited: Opus + owner hardware
+
+## Context
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+Slice LV0 of `docs/eval/desktop-live-video.md` (owner 2026-12-01: Q1 = YES, WebRTC media plane, helper as sender, signalling over Noise, TURN on the relay host; order = the phone first, LV0 → LV1 → LV2 → LV3). LV0 holds the two gates that decide LV1:
+
+- **E3** — does an SCStream window stream keep a window's own pixels when it is occluded, moved, minimised, across a Space switch, and does a locked screen give a clean stop?
+- **E9** — which sender stack for LV1: (a) Swift helper + libwebrtc + custom VideoToolbox encoder factory + SCStream, or (b) the same VT NALs over a Unix socket into a pion (Go) sender.
+
+Reference point (not code, not to be copied): the owner's separate TV library measured VT-native capture+encode 7 ms and ~166 ms glass-to-glass to an LG TV on the LAN (eval, «Owner decisions and the photo test»).
+
+Facts the plan stands on (verified 2026-12-02):
+
+- The helper today only takes **stills**: `SCScreenshotManager.captureImage` + `SCContentFilter(desktopIndependentWindow:)`, no stream, no encoder (`native/desktop-mac/Sources/TentacleDesktop/Shot.swift:7-50`).
+- It refuses when the screen is locked (`FailureCode.locked`, `Probe.swift:132-143`) — E3 checks what an SCStream does instead.
+- The helper takes **its own TCC identity**, the binary file itself (`Disclaim.swift:4,68`; `main.swift:13`; `Package.swift:7`). So a prototype binary is a different TCC subject from the shipped helper: it needs its own Screen Recording grant.
+- Tools present on this Mac: `swiftc` (`/usr/bin/swiftc`), `go` (`/usr/local/go/bin/go`), `ffmpeg` (`/opt/homebrew/bin/ffmpeg`).
+
+**Repro:** none yet (capability missing: no stream code exists, `Shot.swift` is stills only). Repro programs and their output go under `.tentacle/tmp/live-lv0/` (gitignored) and are pasted into the eval's «LV0 results».
+
+## Implementation
+
+*— claude-sonnet-5-5, 2026-12-02* — **APPROVED** (owner delegated the details; no choice below weakens an AGENTS §7 trust rule).
+
+### Load-bearing assumption
+
+An SCStream on `SCContentFilter(desktopIndependentWindow:)` delivers the **window's own pixels** while it is occluded, and the prototype can be measured without touching product code. Proven (or refuted) first, by E3, before E9 is built on top; if an occluded window yields blank/stale frames, the eval's «Slices» LV1 loses its "leased window while the owner works" premise and the verdict is `stop` (owner question), not a stack pick.
+
+### Preconditions
+
+- No product code: nothing under `packages/`, `apps/` or `native/` changes; the only repo diffs are `docs/feat/live-lv0.md` and the eval's new «LV0 results» section (blast contained, no §7 invariant touched).
+- The prototype never reaches the relay, a pod or the daemon: capture → encode → loopback/`127.0.0.1` browser. So the §7 gates (identity on the laptop, person grant, relay blindness) are not exercised and cannot be weakened.
+- Repros only in `.tentacle/tmp/live-lv0/` (AGENTS §6). Each prototype is built under a stable name and signed with one **stable local identity** (an ad-hoc binary loses its grant at each rebuild — eval, «Live measurements»); the executor does not rebuild between E3 runs.
+- **TCC stop rule:** the prototype binary needs Screen Recording. If it is not already listed, the executor STOPS and tells the owner exactly: System Settings → Privacy & Security → Screen & System Audio Recording → switch ON the entry for the prototype binary `.tentacle/tmp/live-lv0/bin/lv0-e3` (and, for E9a/E9b, `lv0-e9`), then re-run. It never edits TCC itself.
+
+### Design
+
+#### Orchestrator decisions
+
+1. **E3 harness:** one Swift CLI, `lv0-e3.swift`, `swiftc -O`: an `SCStream` on a window of a helper-owned test window (a Swift/AppKit window painting a frame counter + ms clock, so each frame's content is checkable) with `SCStreamConfiguration` at 1080p/30 `420v`. It writes, per second, frames received, `SCFrameStatus` histogram (`complete/idle/blank/suspended/started/stopped`) and a hash of a pixel patch. Scenarios scripted with `osascript`/`open` where possible, owner-assisted where not: (1) baseline; (2) another app's window covering it fully; (3) window moved across the display and half off-screen; (4) minimised; (5) Space switch (ctrl-→); (6) screen locked (`pmset displaysleepnow` is NOT used; lock via the owner or `CGSession -suspend`) then unlocked. Pass per eval: occluded keeps frames with the counter advancing; lock produces a stream stop/`stopped` or `blank/suspended` status that is detected and reported, not a hang. **Recommended** over reusing the shipped helper (it has no stream) — chosen.
+2. **E9 shared front end:** one Swift capture+encode module (`SCStream` → `VTCompressionSession` with `EnableLowLatencyRateControl`, H.264 baseline-ish, real-time, no B-frames, 1080p30 first, 60 only if 30 passes) used by BOTH variants, so only the sender differs. Timestamps `t_capture` (SCStream sample presentation / `CMClockGetTime`), `t_encoded` (VT callback), `t_rtp` (the sender's send call). The **capture→RTP-out** figure is `t_rtp − t_capture`, p50/p95 over ≥ 60 s.
+3. **E9a (libwebrtc):** a prebuilt `WebRTC.xcframework` (arm64 macOS slice; the owner's choice of a known community build such as `stasel/WebRTC`, or Google's `webrtc-sdk`) with a custom `RTCVideoEncoderFactory` that wraps the VT module. Honest numbers recorded: download size, slice size (`du`), added binary size of the prototype vs a null prototype, the build/link time; **building libwebrtc from source is NOT attempted** (hours, ~30 GB; reported as an estimate and a cost, not a measurement). If no prebuilt build accepts a custom encoder factory on macOS, that is itself the finding (E9a: FAIL, reason).
+4. **E9b (pion):** the same NALs over a Unix socket (length-prefixed Annex B) into a small Go `pion/webrtc` program (`go.mod` in the tmp dir, `go build`), sending H.264 with `playout-delay` 0 and the Chrome page as receiver; recorded: Go binary size, the socket hop, extra CPU of the second process.
+5. **Receiver page:** one receive-only HTML page opened in Chrome on this Mac (loopback signalling: a copy/paste SDP or a tiny local HTTP endpoint on `127.0.0.1`), `<video>` element, `RTCPeerConnection.getStats()` logged (`jitterBufferDelay`, `framesDecoded`, `packetsLost`, `freezeCount`). Not a canvas (eval: canvas paints black on the TV).
+6. **CPU and size:** CPU = `ps -o %cpu` / `top -l` over a 60 s window per process (sum for b); size = bytes of the final binary(ies) + framework slice, `strip`ped.
+7. **Loss burst:** Network Link Conditioner if installed (preference pane / `Additional Tools`; the owner enables it if absent — NOT installed by the executor); else loss injected **in the sender** (drop 2 % of RTP packets for 10 s via a flag in each sender), which is stated in the results as a sender-side approximation. Recovery = time from first loss to the first `framesDecoded` advance after the last drop and a keyframe, plus freeze count from `getStats`.
+8. **Glass-to-glass (owner's job):** one HTML page on the Desktop, `~/Desktop/prova-foto-live.html`, patterned on `~/Desktop/prova-foto-tv.html`: a big ms clock (`performance.now()` rendered) the Mac screen shows and the stream captures, next to the receiver `<video>`; step-by-step commands for E9a and E9b, how to photograph both screens, and a table to write the three-or-more photo deltas. The executor writes this page and does NOT read the photos; the owner's numbers are pasted into «LV0 results» by the owner.
+9. **Decision rule for the recommendation:** per the eval's E9 pass line — libwebrtc ≤ pion on p95 and recovery, framework ≤ 40 MB per arch → recommend (a); else recommend (b) and say what LV1 changes (a Go sidecar in the release asset, signing, a second process for the §7 stop/lock latch). The helper must stay the single enforcer of the latch/lock/Stop (eval «Slices» LV1); variant (b) is penalised in the recommendation if it cannot keep that in one process.
+
+### Files
+
+- `docs/feat/live-lv0.md` (this doc; Execution and Review rows added by later agents).
+- `docs/eval/desktop-live-video.md` — a new «LV0 results» section with the E3 table, the E9 comparison table (p50/p95, CPU, size, loss recovery), the recommendation, and the pasted scripts' key parts and outputs; E3/E9 rows in «Experiments» updated to the run status.
+- Repro only (gitignored, not shipped): `.tentacle/tmp/live-lv0/{lv0-e3.swift, lv0-e9-capture.swift, e9a/, e9b/, receiver.html, bin/}`.
+- Desktop (outside the repo): `~/Desktop/prova-foto-live.html`.
+- `TODO.md` item status line, on the owner's OK.
+- No `changelog.d/` fragment (nothing user-visible).
+
+### Failure modes
+
+- **Screen Recording not granted to the prototype:** `SCShareableContent` throws / returns no windows → the executor STOPs with the exact toggle above; no retry loop, no TCC edit.
+- **Occluded window yields blank or stale frames:** recorded as an E3 FAIL; LV1's premise changes; verdict `stop` with a question to the owner (whole-display + `neverCapture` exclusion as the alternative, which the eval already lists).
+- **Locked screen hangs the stream instead of stopping:** E3 FAIL on «clean stop»; LV1 must add a watchdog on frame arrival (still compatible with the helper's existing lock probe `Probe.swift:132-143`).
+- **No prebuilt libwebrtc accepts a custom encoder factory (macOS arm64), or the link fails:** E9a = FAIL with the error; recommend (b); the cost is stated, not hidden. Two-strike rule: two failed link/build attempts of the same kind → stop and report.
+- **Network Link Conditioner absent:** sender-side drop used and labelled as such; never a silent substitution.
+- **Variable frame rate renders black on the LG (eval, «Live measurements»):** both prototypes send a constant frame rate (repeat the last frame on SCStream `idle`); the pages are Chrome-only, so this is a note for LV1, not a test.
+- **Stale prototype grants after a rebuild:** one stable signing identity, no rebuilds between runs of one experiment; a re-grant request is reported, not worked around.
+- **Measurement noise** (thermal, other load): each run ≥ 60 s, ≥ 3 runs, median reported with the spread; CPU sampled with the Mac otherwise idle.
+
+### Tests
+
+Experimental spike, no product code, so no repo test: there is nothing for a red/green repo test to pin. The AGENTS §9 intent is kept as **non-vacuous measurements**:
+
+- Each scenario has a **control** that must differ: E3's baseline counter advances (else the harness is broken), and a deliberately stopped counter in the window (frozen content) must be detected by the pixel hash — proves the occluded-window check can fail.
+- E9 timing is validated against the reference clock: `t_rtp − t_capture` for a synthetic constant-rate source is compared to `t_encoded − t_capture` (must be ≥ it, ~E1b's 6 ms) so a mis-ordered timestamp shows up.
+- The loss test shows a **no-loss control run** beside the 2 % run (same page, same sender), so recovery is a difference, not an absolute.
+- Gate: `bun run check` is untouched by this task (docs only); the executor still runs `bun run lint` + `bun run typecheck` once at the end and reports the baseline (clean) unchanged. Because nothing under `.tentacle/tmp/` is in `tsconfig`/`bun test`/Biome, the prototypes cannot dirty the gate (AGENTS §6).
+
+### Owner questions
+
+None blocking. Two **owner actions** during Execution (not decisions): (1) flip the Screen Recording toggle for the named prototype binary(ies) when asked; (2) take the filmed-clock photos with `~/Desktop/prova-foto-live.html` and paste the numbers.
+
+## Execution
+
+*— (not started)*
+
+## Review
+
+*— (not started; Blast contained, S: standard in-context Review is enough)*
