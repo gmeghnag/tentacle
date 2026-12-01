@@ -2861,76 +2861,87 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     // `createSession` (a closure), and TypeScript keeps a `let` narrowed to its
     // initial `null` outside that closure — the D7 line below reads it here.
     const last: { controller: ReturnType<typeof created> | null } = { controller: null };
-    // A stop signal belongs to the TUI while it runs: it takes the apps offline
-    // first, so the shell-job net must not exit under that wait.
-    const releaseSignals = holdSignalExit();
+    /**
+     * A stop signal belongs to the TUI while its handler exists: it takes the
+     * apps offline first, so the shell-job net must not exit under that wait.
+     * PER MOUNT, released as the mount settles (`startTui` removes the handler
+     * just before): held past it, nobody would exit on the signal (Ink's
+     * `signal-exit` listener never does while the net's own is there) and the
+     * quit teardown could not be stopped.
+     */
+    const owningSignals = (mount: () => Promise<void>): Promise<void> => {
+      const release = holdSignalExit();
+      return mount().finally(release);
+    };
     await runSessionTui(sessions, {
       start: (sessionOptions) =>
-        (io.startTui ?? startTui)(null, {
-          model: config.model,
-          onStopSignal: () => facade.appsOffline(APPS_EXIT_WAIT_MS),
-          // The startup header's first line (docs/feat/tui-mascot.md D5).
-          version: APP_RELEASE_VERSION,
-          theme: config.tui?.theme ?? "auto",
-          chartGlyphs: config.tui?.chartGlyphs ?? "braille",
-          cwd: config.cwd,
-          contextWindow: config.contextWindow,
-          permissions,
-          jobs: facade.jobs,
-          autoWakeOnJobExit: config.autoWake,
-          subagentsTwoWay: config.subagentsTwoWay,
-          autoAccept: autoAcceptFeed,
-          autoAcceptShared: autoAcceptFeed,
-          // Voice dictation (`voice.*`): the LOCAL TUI honours the same settings
-          // `run`/`attach` do (Review round 1, HIGH 4: it used to get the
-          // defaults, so `voice.enabled: false` did nothing on this path).
-          voice: { ...VOICE_DEFAULTS, ...(config.voice ?? {}) },
-          voiceConfigDir: config.configDir,
-          createSession: () => {
-            // A session this call CREATES (a `/clear` fork, a hop target)
-            // starts with the switch the person has now: the open carries it
-            // as `OpenParams.autoAccept` (D5), read by the SAME client.
-            seedAutoAcceptOf(last.controller, autoAcceptFeed.current());
-            // …and with its MCP/skill switches (docs/feat/session-capabilities.md, owner Q5).
-            seedCapabilitiesOf(last.controller);
-            const controller = created();
-            // The session this TUI is on now (`/clear` forks a new one, and `ps`
-            // must follow): named first, then wrapped so a turn reads `running`.
-            presence.update({
-              sessionId: controller.sessionId,
-              place: presencePlace(place.current),
-            });
-            // The session this TUI is on now: the feed adopts its value and
-            // listens for another device's flips. A controller with no shared
-            // link (a pod target) leaves the feed on this laptop's value.
-            autoAcceptFeed.use(autoAcceptOf(controller));
-            last.controller = controller;
-            return withPresence(controller, presence);
-          },
-          link: facade.link,
-          mcpStatus: facade.mcpStatus,
-          hop: hopView.hop,
-          pair: createPairFeed({ config }),
-          // `--remote-control` / `--pair` (OD5/OD6): the TUI's own commands at
-          // mount; a session that started on the daemon needs no hop.
-          ...(launch?.ok === true
-            ? {
-                initialCommands: startupCommands(
-                  launch.startup,
-                  startup.place.kind === "daemon" || freshRemoteTried ? "daemon" : "worker",
-                ),
-              }
-            : {}),
-          targetFeed: hopView.targetFeed,
-          ...sessionOptions,
-        }),
+        owningSignals(() =>
+          (io.startTui ?? startTui)(null, {
+            model: config.model,
+            onStopSignal: () => facade.appsOffline(APPS_EXIT_WAIT_MS),
+            // The startup header's first line (docs/feat/tui-mascot.md D5).
+            version: APP_RELEASE_VERSION,
+            theme: config.tui?.theme ?? "auto",
+            chartGlyphs: config.tui?.chartGlyphs ?? "braille",
+            cwd: config.cwd,
+            contextWindow: config.contextWindow,
+            permissions,
+            jobs: facade.jobs,
+            autoWakeOnJobExit: config.autoWake,
+            subagentsTwoWay: config.subagentsTwoWay,
+            autoAccept: autoAcceptFeed,
+            autoAcceptShared: autoAcceptFeed,
+            // Voice dictation (`voice.*`): the LOCAL TUI honours the same settings
+            // `run`/`attach` do (Review round 1, HIGH 4: it used to get the
+            // defaults, so `voice.enabled: false` did nothing on this path).
+            voice: { ...VOICE_DEFAULTS, ...(config.voice ?? {}) },
+            voiceConfigDir: config.configDir,
+            createSession: () => {
+              // A session this call CREATES (a `/clear` fork, a hop target)
+              // starts with the switch the person has now: the open carries it
+              // as `OpenParams.autoAccept` (D5), read by the SAME client.
+              seedAutoAcceptOf(last.controller, autoAcceptFeed.current());
+              // …and with its MCP/skill switches (docs/feat/session-capabilities.md, owner Q5).
+              seedCapabilitiesOf(last.controller);
+              const controller = created();
+              // The session this TUI is on now (`/clear` forks a new one, and `ps`
+              // must follow): named first, then wrapped so a turn reads `running`.
+              presence.update({
+                sessionId: controller.sessionId,
+                place: presencePlace(place.current),
+              });
+              // The session this TUI is on now: the feed adopts its value and
+              // listens for another device's flips. A controller with no shared
+              // link (a pod target) leaves the feed on this laptop's value.
+              autoAcceptFeed.use(autoAcceptOf(controller));
+              last.controller = controller;
+              return withPresence(controller, presence);
+            },
+            link: facade.link,
+            mcpStatus: facade.mcpStatus,
+            hop: hopView.hop,
+            pair: createPairFeed({ config }),
+            // `--remote-control` / `--pair` (OD5/OD6): the TUI's own commands at
+            // mount; a session that started on the daemon needs no hop.
+            ...(launch?.ok === true
+              ? {
+                  initialCommands: startupCommands(
+                    launch.startup,
+                    startup.place.kind === "daemon" || freshRemoteTried ? "daemon" : "worker",
+                  ),
+                }
+              : {}),
+            targetFeed: hopView.targetFeed,
+            ...sessionOptions,
+          }),
+        ),
       teardown: async () => {
         presence.remove();
         offTarget();
         await facade.dispose();
       },
       write: err,
-    }).finally(releaseSignals);
+    });
     // RA6′ D7: quitting at the daemon place only DETACHES (the facade's dispose
     // releases), so say how to come back — with the full uid, which is what
     // `--resume` wants. After Ink unmounts, so a plain line is safe.

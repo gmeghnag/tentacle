@@ -211,6 +211,9 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     // The three delivery cases (SIGTERM/SIGHUP/SIGINT) are one inline marker in a
     // loop over the signal list — win32 has no way to deliver any of them.
     ["packages/cli/test/serve-signal-record.test.ts", 1],
+    // How long the local TUI holds those signals, on the real `main`: mounted and
+    // in the quit teardown.
+    ["packages/cli/test/signal-owner-main.test.ts", 2],
     // Who exits on SIGTERM/SIGHUP once a shell command ran (the net that does so
     // is POSIX-only): two cases per signal, one held and one not.
     ["packages/cli/test/signal-owner.test.ts", 4],

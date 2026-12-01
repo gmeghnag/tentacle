@@ -282,6 +282,38 @@ Mine (the full gate is the orchestrator's script): the covering files, parallel,
 - The publish ask still says «until this session ends» (true or stricter in practice).
 - Debt: `offline` refused `conflict` while the host is still writing that app is not retried (lease bounds it, 2 min); a hop to a pod drops the laptop file's `apps` entry (offline rows lost); a `/remote-control` adopt does not carry the records to `serve`; a signal during the `/quit` teardown itself exits at once; a deleted session's apps go offline (reserved 30 days), not `DELETE`d; the `uqr` dependency of `apps-host` is now unused.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-01*
+
+**Finding 1 (MEDIUM): FIXED.** Cause: `main.ts` held SIGHUP/SIGTERM for the whole `runSessionTui`, longer than the TUI's handler lived. Now the hold is **per mount** (`owningSignals` around each `startTui`), released when the mount settles; `startTui` removes its handler in the `finally` just before. This also covers the gaps between mounts. No new dependency or TUI option (a hold inside `installTerminalRestore` would have given `tui` a new `@tentacle/exec` dependency). With this, the debt line «a signal during the `/quit` teardown itself exits at once» is true for SIGHUP/SIGTERM after a shell command ran (the case tested).
+
+**Test:** `cli/test/signal-owner-main.test.ts` runs the real `main` in a real process (fake worker; fake `startTui` using the real `installTerminalRestore`), with a tracked shell job and a third-party signal listener. Pinned in `scripts/test/posix-only.test.ts`.
+
+Red before the fix (SIGTERM and SIGHUP in the quit teardown):
+
+```
+-   "code": 143,          (SIGHUP: 129)
++   "code": 0,
+    "log": [
++     "survived",
+      "exit",
+ 2 pass
+ 2 fail
+```
+
+Mutations on `main.ts` (each applied, run, restored byte for byte):
+
+```
+N1 never released (round-1 bug) → 2 fail (both "quit teardown"), 2 pass
+N2 no hold at all → 2 fail (both "while mounted"), 2 pass
+N3 released before the mount settles → 2 fail (both "while mounted"), 2 pass
+```
+
+Green: the new test, `signal-owner`, `apps-exit`, `main`, `serve-signal-record`, the three `tui` terminal files, `exec/test` and `posix-only`: **358 pass, 0 fail** (18 files); `biome check` clean on the changed files. Typecheck and the full gate are the orchestrator's script. No mobile code changed, so no simulator run.
+
+**Unverified:** the test's `startTui` is a fake, so real Ink on a real pty was not re-run. To check: in the TUI run one shell command, `/quit`, and send SIGTERM during a stalled teardown; the process must exit.
+
 ## Review
 
 *(empty — fresh-context Opus review per slice group)*
