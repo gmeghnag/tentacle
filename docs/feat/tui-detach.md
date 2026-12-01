@@ -530,3 +530,24 @@ Pod mid-turn leave: Finding 1.
 Round-1 nits (relay suffix from config, `/move` wording on refusals and cancel) still apply.
 
 **Executor:** clean, plan-faithful. Finding 1 is a plan error that the executor carried through.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-01* (fresh context; reviewed fix `f22ee92a` and the docs-only `HEAD`)
+
+**Verdict: PASS (Finding 1 fixed).**
+
+- **Finding 1 (pod mid-turn cancel): FIXED.** `DetachFeed.leave` now has a required
+  `keepsTurn` field. A pod passes `false` (`detach-line.ts` `workloadDetachMode`), and
+  `connect` passes `true`. `detachStep` refuses with `DETACH_TURN_LINK_NOTICE` while
+  `!keepsTurn && !hopReady` (`detach-command.ts:179-181`), and an idle pod still leaves.
+  The exit line now says `stays`, not `keeps running`, and the description and guide were reworded.
+- **Mutation:** I disabled the `keepsTurn` guard. `detach-command.test.ts` and
+  `detach-app.test.tsx` then fail 2 tests (the table row and the App row). After reverting, the tree is clean.
+- **Regressions:** none found. The `useHop.ts` hunk is formatting only. With
+  `connect`, leaving mid-turn still works (pinned). 6 touched/related test files:
+  203 pass / 0 fail. `bun run lint` and `bun run typecheck` are clean.
+- **Not reviewed: the OWNER AMENDMENT (`/quit` after `/remote-control` must close
+  the session, and ask when a phone is attached).** It is in scope of this task, but
+  the code does not implement it yet: `HEAD` is docs-only. It needs its own Execution
+  round and a Review before merge.
