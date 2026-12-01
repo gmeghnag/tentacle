@@ -38,9 +38,12 @@ import { APNS_MAX_PAYLOAD_BYTES } from "./apns.ts";
  * The relay's abuse limits. Defaults from the design; a flag overrides one
  * (R7's runbook tunes a public deployment without a code change).
  *
- * `maxTrackedIps` bounds the per-IP bookkeeping itself (as `HandshakeLimiter`
- * does): past it the stalest entry is dropped and that IP simply starts fresh —
- * a fairness reset, never a bypass, because every limit is re-checked per dial.
+ * `maxTrackedIps` bounds the RATE-WINDOW bookkeeping itself (as
+ * `HandshakeLimiter` does): past it the stalest entry is dropped and that IP
+ * simply starts fresh — a fairness reset, never a bypass, because every limit is
+ * re-checked per dial. Only the windows live there: a LIVE gauge (`open`,
+ * `registered`, `pending`) is never evicted, because an evicted count restarts at
+ * 0 while its sockets are still open, i.e. it IS a bypass (fix/relay-resource-bounds).
  */
 export const RELAY_LIMITS = {
   /** Phone dials per minute, per source address. */
@@ -70,8 +73,20 @@ export const RELAY_LIMITS = {
   pendingPerIp: 128,
   /** `ping` frames per minute, per control socket (M1: a pong is not free). */
   pingsPerMinute: 30,
-  /** Per-IP bookkeeping entries remembered. */
+  /** Per-IP RATE-WINDOW entries remembered (gauges are never evicted). */
   maxTrackedIps: 4_096,
+  /**
+   * Bytes one leg may have buffered outbound before its stream is closed
+   * (`buffer-budget.ts`). Bun cannot pause reading a server socket (probe,
+   * 2026-12-01: no `pause`/`resume`), so a slow reader can only be accounted and
+   * then closed. 8 MiB = 2× the daemon's 4 MiB replay ring: below a legitimate
+   * burst, without read-pausing, is a detach→resync loop (fix/relay-resource-bounds D2).
+   */
+  legBufferBytes: 8 * 1024 * 1024,
+  /** Bytes ONE client's legs may have buffered in total (2 legs at the per-leg cap). */
+  clientBufferBytes: 16 * 1024 * 1024,
+  /** Bytes EVERY leg of the relay may have buffered in total (¼ of the unit's `MemoryMax`). */
+  globalBufferBytes: 128 * 1024 * 1024,
   /** Device-token push windows remembered, relay-wide (bounded, as the IPs are). */
   maxTrackedPushTokens: 4_096,
   /** Per-id push windows remembered (bounded, as the IPs are). */
@@ -299,11 +314,21 @@ interface Window {
   since: number;
 }
 
-interface IpState {
-  /** Phone sockets open now (a held dial counts: it IS an open socket). */
-  open: number;
+/** One address's RATE windows: the only part of it that eviction may drop. */
+interface RateState {
   dials: Window;
   hellos: Window;
+}
+
+/**
+ * One address's LIVE gauges. Never evicted (an evicted count restarts at 0 while
+ * its sockets are still open — that is the bypass `maxTrackedIps` must not create),
+ * and DELETED once all three are 0, so the map is bounded by the sockets and ids
+ * that exist, which are already bounded.
+ */
+interface GaugeState {
+  /** Phone sockets open now (a held dial counts: it IS an open socket). */
+  open: number;
   /** Ids this address holds registered now (`registeredPerIp`). */
   registered: number;
   /** Pre-auth sockets open now (`pendingPerIp`). */
@@ -366,7 +391,9 @@ export class RelayCore {
   private readonly daemons = new Map<string, Daemon>();
   private readonly streams = new Map<string, Stream>();
   private readonly holds = new Map<string, Hold>();
-  private readonly ips = new Map<string, IpState>();
+  private readonly rates = new Map<string, RateState>();
+  /** Live per-address gauges: created on first charge, deleted when back at 0. */
+  private readonly gauges = new Map<string, GaugeState>();
   /** Sockets admitted but not yet authenticated, with their pre-auth deadline. */
   private readonly pending = new Map<string, Pending>();
   /** One ping window per control socket, dropped when that socket closes. */
@@ -413,6 +440,11 @@ export class RelayCore {
     return this.streams.size;
   }
 
+  /** Addresses with a live gauge entry — a test/diagnostic read (`0` at rest). */
+  get trackedGaugeCount(): number {
+    return this.gauges.size;
+  }
+
   /** The id registered on `socket`, or `undefined` — a test/diagnostic read. */
   idOfControl(socket: string): string | undefined {
     for (const [id, daemon] of this.daemons) {
@@ -440,10 +472,11 @@ export class RelayCore {
    */
   admitPending(input: { socket: string; ip: string }): PendingDecision {
     const at = this.now();
-    const state = this.ipState(input.ip, at);
+    const state = this.gaugeState(input.ip);
     if (state.pending >= this.limits.pendingPerIp) {
       // A stranger with a loop: not one more fd, and not a slot a real daemon
       // could have used. The caller closes it `4429` (the dial-refusal code).
+      this.dropIfEmpty(input.ip, state);
       return { ok: false, effects: [] };
     }
     state.pending += 1;
@@ -532,14 +565,13 @@ export class RelayCore {
         ],
       };
     }
-    if (
-      existing === undefined &&
-      this.ipState(input.ip, at).registered >= this.limits.registeredPerIp
-    ) {
+    const gauge = this.gaugeState(input.ip);
+    if (existing === undefined && gauge.registered >= this.limits.registeredPerIp) {
       // The GLOBAL cap does not bound what ONE address keeps alive: with real
       // per-client keys one address could fill `registeredIds` and refuse every
       // new daemon on the relay (M2). Same answer as the global cap (a daemon
       // cannot tell a per-address cap from a full registry, and need not).
+      this.dropIfEmpty(input.ip, gauge);
       return {
         ok: false,
         effects: [
@@ -561,12 +593,12 @@ export class RelayCore {
       },
     ];
     if (existing === undefined) {
-      this.ipState(input.ip, at).registered += 1;
+      this.gaugeState(input.ip).registered += 1;
     } else if (existing.socket !== input.socket) {
       // The replaced socket's slot goes back HERE, so its own later close (which
       // finds no daemon for its key) cannot decrement a second time.
       this.releaseRegistered(existing.ip);
-      this.ipState(input.ip, at).registered += 1;
+      this.gaugeState(input.ip).registered += 1;
       // Newest wins: a restarted daemon must not wait for its predecessor's dead
       // socket to time out. The old one is TOLD, so two machines sharing one
       // secret flap loudly instead of silently (F15, F16).
@@ -587,20 +619,24 @@ export class RelayCore {
    */
   dial(input: { socket: string; ip: string; id: string }): DialDecision {
     const at = this.now();
-    const ip = this.ipState(input.ip, at);
-    if (ip.open >= this.limits.concurrentPerIp) {
+    const rates = this.rateState(input.ip, at);
+    const gauge = this.gaugeState(input.ip);
+    if (gauge.open >= this.limits.concurrentPerIp) {
+      this.dropIfEmpty(input.ip, gauge);
       return { ok: false, reason: "concurrency", effects: [] };
     }
-    if (usedInWindow(ip.dials, at) >= this.limits.dialsPerMinutePerIp) {
+    if (usedInWindow(rates.dials, at) >= this.limits.dialsPerMinutePerIp) {
+      this.dropIfEmpty(input.ip, gauge);
       return { ok: false, reason: "rate", effects: [] };
     }
     if (this.countForId(input.id) >= this.limits.streamsPerId) {
+      this.dropIfEmpty(input.ip, gauge);
       return { ok: false, reason: "concurrency", effects: [] };
     }
     // Charged only once the dial is admitted: a refusal costs the relay nothing
     // and must not eat the caller's budget for a legitimate retry.
-    chargeWindow(ip.dials, at);
-    ip.open += 1;
+    chargeWindow(rates.dials, at);
+    gauge.open += 1;
 
     const daemon = this.daemons.get(input.id);
     if (daemon === undefined) {
@@ -989,30 +1025,44 @@ export class RelayCore {
   }
 
   private releaseIp(ip: string): void {
-    const state = this.ips.get(ip);
-    if (state !== undefined && state.open > 0) {
-      state.open -= 1;
-    }
+    this.releaseGauge(ip, "open");
   }
 
   /** One id's registration slot goes back to its address (never below zero). */
   private releaseRegistered(ip: string): void {
-    const state = this.ips.get(ip);
-    if (state !== undefined && state.registered > 0) {
-      state.registered -= 1;
-    }
+    this.releaseGauge(ip, "registered");
   }
 
   /** One pre-auth slot goes back to its address (never below zero). */
   private releasePending(ip: string): void {
-    const state = this.ips.get(ip);
-    if (state !== undefined && state.pending > 0) {
-      state.pending -= 1;
+    this.releaseGauge(ip, "pending");
+  }
+
+  /**
+   * Give one gauge back, and DROP the entry once all three are 0: the map is then
+   * bounded by the sockets and ids that exist. A release with no entry stays a
+   * no-op (the documented failure mode, never below zero).
+   */
+  private releaseGauge(ip: string, field: keyof GaugeState): void {
+    const state = this.gauges.get(ip);
+    if (state === undefined) {
+      return;
+    }
+    if (state[field] > 0) {
+      state[field] -= 1;
+    }
+    this.dropIfEmpty(ip, state);
+  }
+
+  /** Drop a gauge entry that charges nothing (a read that created one, or the last release). */
+  private dropIfEmpty(ip: string, state: GaugeState): void {
+    if (state.open === 0 && state.registered === 0 && state.pending === 0) {
+      this.gauges.delete(ip);
     }
   }
 
   private admitHello(ip: string, at: number): boolean {
-    const state = this.ipState(ip, at);
+    const state = this.rateState(ip, at);
     if (usedInWindow(state.hellos, at) >= this.limits.hellosPerMinutePerIp) {
       return false;
     }
@@ -1020,27 +1070,43 @@ export class RelayCore {
     return true;
   }
 
-  private ipState(ip: string, at: number): IpState {
-    const existing = this.ips.get(ip);
+  /**
+   * An address's RATE windows, created on first use. Bounded by `maxTrackedIps`:
+   * past it the oldest entry is dropped and that address's minute starts fresh —
+   * a fairness reset that bypasses nothing, because every limit is re-checked per
+   * dial and the live gauges are NOT in here (`gauges`).
+   */
+  private rateState(ip: string, at: number): RateState {
+    const existing = this.rates.get(ip);
     if (existing !== undefined) {
       return existing;
     }
-    const state: IpState = {
-      open: 0,
+    const state: RateState = {
       dials: { count: 0, since: at },
       hellos: { count: 0, since: at },
-      registered: 0,
-      pending: 0,
     };
-    this.ips.set(ip, state);
-    if (this.ips.size > this.limits.maxTrackedIps) {
-      // Bounded, as `HandshakeLimiter` is: a dropped entry starts fresh, which
-      // resets fairness and bypasses nothing (each limit is re-checked per dial).
-      const oldest = this.ips.keys().next();
+    this.rates.set(ip, state);
+    if (this.rates.size > this.limits.maxTrackedIps) {
+      const oldest = this.rates.keys().next();
       if (!oldest.done) {
-        this.ips.delete(oldest.value);
+        this.rates.delete(oldest.value);
       }
     }
+    return state;
+  }
+
+  /**
+   * An address's LIVE gauges, created on first use and NEVER evicted: dropping a
+   * count that is live is not a fairness reset, it admits up to the whole limit
+   * again beside sockets that are still open (fix/relay-resource-bounds).
+   */
+  private gaugeState(ip: string): GaugeState {
+    const existing = this.gauges.get(ip);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const state: GaugeState = { open: 0, registered: 0, pending: 0 };
+    this.gauges.set(ip, state);
     return state;
   }
 

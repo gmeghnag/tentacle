@@ -247,8 +247,10 @@ persistence, no secret, config by flags/env (`--host`, `--port`, limits).
   64 KiB (a Noise message 1 is ~100 bytes), more → close.
 - Splice: frames forwarded 1:1, text only; a frame > 96 KiB (the Noise cap is
   ~87.4 Ki chars) closes both legs; either leg closing closes the other;
-  `closeOnBackpressureLimit` at 16 MiB per leg (the `serve` policy, 
-  `ws-server.ts:43-52`: closed, the phone detaches and resyncs).
+  buffered bytes accounted per leg (8 MiB), per client (16 MiB) and in total
+  (128 MiB, `buffer-budget.ts`); a budget crossed closes that stream, the
+  phone detaches and resyncs (`closeOnBackpressureLimit` stays as a native
+  backstop just above the per-leg cap).
 - Abuse limits (defaults, flags override): per phone IP 30 dials/min and 16
   concurrent; per id 64 concurrent streams; 10 000 registered ids; per IP 10
   `hello`/min. Pure decisions in `relay-core.ts`, unit-tested.
@@ -373,7 +375,7 @@ each step; no executor touches the server, DNS or Caddy.
 | F15 | **Daemon restart** | Same `relay.json` → same id → same address; newest-wins replaces the dead process's stale socket at once. |
 | F16 | **Two daemons with one secret** (config dir copied to another machine) | They take turns via `replaced`; each backs off 5 min with a notice naming the cause. Converges to "one wins for 5 min" — a loud flap, never silent. |
 | F17 | **Pairing race** (window opened, daemon not yet registered) | Relay holds the phone 5 s; else the pairing attempt fails with "unreachable" and Retry works (the code is unclaimed). |
-| F18 | **Backpressure** (frozen phone, 4 MiB replay burst) | `closeOnBackpressureLimit` 16 MiB per leg (same policy as `serve`) → closed → detach → resync on re-attach. |
+| F18 | **Backpressure** (frozen phone, 4 MiB replay burst) | The relay accounts the bytes it buffers: 8 MiB per leg, 16 MiB per client, 128 MiB in total (`buffer-budget.ts`) → that stream is closed `4429` → detach → resync on re-attach. A full 4 MiB replay burst stays under the per-leg cap (measured: 4.2–5.5 MiB on the wire). |
 | F19 | **Empty / invalid input** | Empty `relay.url` or non-loopback `ws://` → `serve` refuses with the reason; malformed control frame → schema rejects → close; empty phone frame → forwarded (Noise defines it). |
 | F20 | **Pod / worker** | No device route → no relay link, no `relay.json` (Preconditions); pinned by a test. |
 
@@ -1002,9 +1004,10 @@ abuse limits; `RELAY_CLOSE_REFUSED = 4429` is the door-refusal code.
 **`apps/relay/src/server.ts`** (new, thin). `Bun.serve` + the four routes
 (`relayRoute`, pure and pinned) + the splice. It parses, asks the core, applies
 the effects and forwards frames — it computes nothing. `relaySocketOptions` is
-`serve`'s policy verbatim (`closeOnBackpressureLimit` at
-`RELAY_CONTROL_LIMITS.backpressureBytes`, pings on, idle 60 s).
-`limitsFromFlags` / `RELAY_LIMIT_FLAGS` map the five deploy flags.
+`serve`'s policy (pings on, idle 60 s) with `closeOnBackpressureLimit` just
+above the per-leg budget as a native backstop — the budget (`buffer-budget.ts`)
+is the bound that fires. `limitsFromFlags` / `RELAY_LIMIT_FLAGS` map the six
+deploy flags.
 
 **`apps/relay/src/main.ts`** (new). `parseRelayArgs` (pure: flags + env, a flag
 wins, an invalid value is a REFUSAL not a silently ignored limit) and the

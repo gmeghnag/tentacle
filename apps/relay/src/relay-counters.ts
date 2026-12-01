@@ -19,6 +19,8 @@ export const RELAY_COUNTERS = [
   /** Not the frames Bun's `maxPayloadLength` closes: no handler ever sees them. */
   "refusedOversize",
   "refusedThrottled",
+  /** A stream closed because a leg held too many bytes (fix/relay-resource-bounds). */
+  "refusedBuffer",
   /** Counted in `server.ts`: a ping past the limit writes no line. */
   "refusedPing",
   "pushesSent",
@@ -48,6 +50,8 @@ export function counterOfLogLine(line: string): RelayCounter | undefined {
       return "refusedHello";
     case "accept-refused":
       return "refusedAccept";
+    case "buffer-close":
+      return "refusedBuffer";
     case "phone-oversize-drop":
     case "frame-oversize":
     case "control-oversize":

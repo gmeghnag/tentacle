@@ -391,6 +391,25 @@ describe("parseRelayArgs — the APNs key (push is off without it)", () => {
     }
     expect(parseRelayArgs(["--max-pushes-per-minute", "0"]).ok).toBe(false);
   });
+
+  test("--max-buffer-mib is the operator's total buffer budget, in MiB", () => {
+    const parsed = parseRelayArgs(["--max-buffer-mib", "96"]);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.args.limits).toEqual({ "max-buffer-mib": 96 });
+      // The budget counts BYTES: the flag is the only one given in MiB.
+      expect(limitsFromFlags(parsed.args.limits)).toEqual({ globalBufferBytes: 96 * 1024 * 1024 });
+    }
+    expect(parseRelayArgs(["--max-buffer-mib", "0"]).ok).toBe(false);
+    expect(parseRelayArgs(["--max-buffer-mib", "8M"]).ok).toBe(false);
+    // …and from the environment, like every other limit.
+    const env = parseRelayArgs([], { TENTACLE_RELAY_MAX_BUFFER_MIB: "64" });
+    expect(env.ok).toBe(true);
+    if (env.ok) {
+      expect(limitsFromFlags(env.args.limits)).toEqual({ globalBufferBytes: 64 * 1024 * 1024 });
+    }
+    expect(parseRelayArgs([], { TENTACLE_RELAY_MAX_BUFFER_MIB: "lots" }).ok).toBe(false);
+  });
 });
 
 describe("apnsSetupOf — a key decides whether the relay carries push", () => {
@@ -497,6 +516,7 @@ describe("relayUsage", () => {
       String(RELAY_LIMITS.hellosPerMinutePerIp),
       String(RELAY_LIMITS.pushesPerMinutePerId),
       String(RELAY_LIMITS.pushesPerMinutePerToken),
+      String(RELAY_LIMITS.globalBufferBytes / 1024 / 1024),
     ]) {
       expect(usage).toContain(value);
     }
@@ -508,6 +528,8 @@ describe("relayUsage", () => {
       "--apns-topic",
       "--max-pushes-per-minute",
       "--max-pushes-per-token-per-minute",
+      "--max-buffer-mib",
+      "_MAX_BUFFER_MIB",
       "TENTACLE_RELAY_APNS_KEY_FILE",
       "TENTACLE_RELAY_APNS_TOPIC",
     ]) {
