@@ -1,0 +1,151 @@
+# feat/tentacle-ps — `tentacle ps`: one row per live session on this Mac
+
+> **Status:** implementation (APPROVED — orchestrator, delegated by the owner)
+> **Branch:** `feat/tentacle-ps`
+> **Size:** M · **Blast:** cross-module · **Suited:** Opus plan/review, DeepSeek exec (standard Review; the protocol part is one additive field)
+> **Changelog:** `changelog.d/tentacle-ps.changed.md` (`ps` now lists sessions; the workload table moves to `ps --workloads`) + `changelog.d/tentacle-ps.added.md` (`tentacle daemon stop [--path]`)
+
+## Context
+
+*— claude-opus-5-5, 2026-12-01*
+
+Owner decision 2026-11-29 (docs/feat/remote-access.md, «Owner decisions — `tentacle ps` and session short ids», ~l. 605-625): `tentacle ps` = **variant B, one row per SESSION** («voglio vedere le sessioni non il contenuto»). Live sessions on this Mac — daemon-hosted, local ones open in a terminal, kept workloads' sessions — with a short id, title, where, state, clients:
+
+```
+$ tentacle ps
+ID      SESSION            WHERE                STATE           CLIENTS
+a3f9c2  fix login bug      daemon ~/tentacle    turn running    phone, 1 term
+7be104  refactor parser    daemon ~/tentacle    idle 12m        —
+51aa07  tests cleanup      local ~/tentacle     idle 3m         1 term (pid 9120)
+e8f310  (pod) tnt-a1b2     podman               running         1 term
+```
+
+This Mac only, no network; each live daemon asked over its local endpoint with a short timeout (a hung one shows `not responding`, never blocks); `--verbose` adds full uid, pid/port, folder path; states are words, never hue alone; plus `tentacle daemon stop [--path]`. It builds on RA1–RA7 + `/pair` (3b1f3d0f) and session-short-id (068c7238).
+
+**What exists today (verified on `feat/tentacle-ps` @ 1433f6ee):**
+- `tentacle ps` already exists but lists kept **workloads**, each verified against its engine (a network call per location, `VERIFY_TIMEOUT_MS = 3_000`): `packages/cli/src/main.ts:1295-1328`, `packages/cli/src/kept-cmd.ts:143-198`, flags `packages/cli/src/flags.ts:240-246`, usage `flags.ts:998`. No session appears in it.
+- `daemon` takes no positional (`flags.ts:182`): `tentacle daemon stop` is refused as an extra argument; no stop command exists (`rg "daemon stop" packages/cli/src` finds only comments).
+
+**Two claims of the design section do not match the code (decided below, not owner questions):**
+1. «the daemon records in each project folder» — the records are ONE flat dir, `<configDir>/daemons/<pid>.json` (`packages/daemon/src/device-store.ts:1345-1346,1383-1385`), each carrying its `cwd` (`device-store.ts:1361`). The per-project folder holds only the store `.lock` (`packages/cli/src/serve.ts:238-239`, `serve-start.ts:154-160`).
+2. «local TUIs from their session locks» — the session lock `.<uid>.lock` is taken **per write** and released (`packages/daemon/src/session-log-store.ts:17-19,709,799`; restated at `packages/cli/src/main.ts:2663-2664`). No file says "a TUI is on this session now", so a new presence record is needed — the pattern already exists for detached runs (`packages/cli/src/run-state.ts:239-326`: `<pid>-<start>` files, swept by `holderAlive`).
+
+**Repro** (script; the planner's sandbox refused to execute it, so the executor runs it on current `main` before any edit and pastes the output here):
+```sh
+# .tentacle/tmp/tentacle-ps/repro.sh
+REPO=<worktree>; H=<repo>/.tentacle/tmp/tentacle-ps/home; mkdir -p "$H"; cd "$REPO"
+HOME="$H" XDG_CONFIG_HOME="$H/.config" bun packages/cli/src/index.ts ps; echo "exit=$?"
+HOME="$H" XDG_CONFIG_HOME="$H/.config" bun packages/cli/src/index.ts daemon stop; echo "exit=$?"
+```
+Expected today (from the code): `ps` prints the workload header `NAME …` only; `daemon stop` fails with a usage error (extra positional).
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-01*
+
+### Load-bearing assumption
+
+**A live host daemon can be asked for its sessions by a one-shot local client, read-only, and the ask can be cut off without leaving anything behind.** Proven:
+- `session/list` is a read: "it does not attach, and it moves no session's TTL clock" (`packages/protocol/src/session.ts:2494-2508`); "Any authenticated client may list" (`session.ts:2508`). Each entry already carries `title`, `cwd`, `running`, `attached`, `archived`, `asks`, `updatedAt` (`session.ts:2521-2547`).
+- The one-shot pattern exists: `RpcPeer` + `initialize{CLIENT_INFO}` + a request, no attach (`packages/cli/src/logs-cmd.ts:508-524`).
+- A loopback, non-TLS record is dialable token-less, and the per-record classification (loopback / token / tls) already exists inside `pickDaemon` (`packages/cli/src/serve-pick.ts:59-71`); a daemon with `--token` answers 401, mapped to `ChannelError.kind === "unauthorized"` (`packages/cli/src/hop-targets.ts:350-352`).
+- Bounded waits: `bounded(promise, ms)` (`packages/cli/src/kept-cmd.ts:95`). A SIGSTOPped daemon still completes the TCP handshake (kernel backlog) but never answers the upgrade, so the bound — not the dial — is what keeps `ps` from blocking; the channel MUST be closed on timeout or its socket keeps the process alive (test T4 pins exactly this).
+
+### Preconditions
+
+- Daemon records: `readDaemonRecords(configDir, {alive, freshWithinMs})` skips dead pids and stale heartbeats (`device-store.ts:1448-1486`), but **drops malformed / unknown-version files silently** (`device-store.ts:1488-1503`). ps needs them reported → a sibling reader (Design §1).
+- Freshness constant: `DEFAULT_STALE_AFTER_MS = 30_000` (`packages/cli/src/discovery.ts:60`); heartbeat via `touchDaemonRecord` (`device-store.ts:1543`).
+- Clean stop: SIGTERM → `awaitServeShutdown` stops the server, lets session writes land, releases the store lock; **a second signal exits at once** (`packages/cli/src/main.ts:1479-1487`). SIGTERM is not wired on win32 (`packages/cli/src/serve-signals.ts:11`). The record is removed at stop (`serve.ts:1324,1458`).
+- Store lock holder: `lockHolderOf(dir)` reads `<daemonStoreDir>/.lock`'s pid (`serve-start.ts:154-160`, private today).
+- Who a client is: `initialize.clientInfo.name` — CLI `"tentacle"` (`packages/cli/src/version.ts:127`), phone `"tentacle-app"` (`apps/mobile/src/connection.ts:446`); kept by the Connection (`packages/daemon/src/connection.ts:1019-1020`). The `Attachment` is built at `connection.ts:1269-1280` (already carries `host`, `hop`, `deviceId`); the summary counts `this.attachments.size` (`packages/daemon/src/hosted-session.ts:2537`), via `SessionSummary` (`packages/daemon/src/session-list.ts:26-36,127`).
+- Protocol forward-compat: payloads are strip schemas, **a new optional field is free** (AGENTS §7 "Fields and methods are free") — no `protocol.d/` note.
+- Short ids: `shortSessionIds(ids)` / `SHORT_SESSION_ID = 6` (`packages/core/src/session-ref.ts:11,81`).
+- Kept workloads, laptop-side only: `readKept(dir)` (`packages/cli/src/kept-index.ts:70`), the detached run's row from its run dir without any engine call — `relayRow` (`kept-cmd.ts:201-233`, private), `statusOf` (`run-state.ts:453`), `attachers` (`run-state.ts:300`), liveness `holderAlive` + `laptopProc` (`packages/cli/src/pod-resident.ts:189-198`, `run-state.ts:402`).
+- TUI session seams: both TUI runs go through `runSessionTui` (`main.ts:1742` engine `run`/`attach`, `main.ts:2745` local); the local path wraps `facade.createSession` and observes `facade.onTarget` (`main.ts:2725-2736`); a controller exposes `sessionId` and `send(): AsyncIterable` (`packages/tui/src/app-types.ts:119-136`; the same wrap is done in `attach-run.ts:510-522`).
+- §7 "Never write raw to the terminal while Ink owns it": `ps` and `daemon stop` are non-TUI commands (plain output, like today's `ps`); presence writes are file IO only.
+
+### Design
+
+**Shape:** a pure module decides every row and string; thin IO gathers facts in parallel. Nothing new on any session path (§7 one session path): ps only *reads* `session/list`.
+
+1. **Facts (IO, `packages/cli/src/ps-cmd.ts`)**, gathered concurrently:
+   - **Daemons:** `readDaemonRecordsReport(configDir, {alive, freshWithinMs: DEFAULT_STALE_AFTER_MS})` (new in `device-store.ts`, same scan as `readDaemonRecords`) → `{records, problems}` where a problem is a file of a LIVE pid that does not parse or has an unknown `v` (named path + reason; never deleted or rewritten). For each record, `classifyDaemonRecord(record)` (extracted from `pickDaemon`, which then calls it — one rule, two users): `found{url}` → dial with `webSocketChannelFactory`, `initialize`, page `session/list` (cursor loop) — the whole exchange inside ONE `bounded(…, PS_DAEMON_TIMEOUT_MS = 1_500)`; on timeout/err the channel is closed. Outcomes: `listed{entries, cut?}` · `not_responding` · `needs_token` (401 / non-loopback) · `tls` · `version{theirs}` (VersionMismatch, via `explainVersionMismatch`) · `too_old` (MethodNotFound) · `failed{reason}`. All daemons in parallel ⇒ total wall time ≤ ~1.5 s whatever hangs.
+   - **Terminals:** `readPresence(configDir)` (new `tui-presence.ts`) → live entries + problems; dead-holder files swept (as `attachers` does), unknown-version files left untouched and reported.
+   - **Kept runs:** `readKept(keptDir)` + exported `relayRow` per entry (laptop files only — **no engine call**, "no network"). Problems from the index (`index.problems`) reported as today.
+2. **Presence record (new, laptop-written, versioned):** `<configDir>/terminals/<pid>-<start>.json`, 0600 in a 0700 dir, atomic write, body `{"v":1,"pid","sessionId"|null,"cwd","place":{"kind":"local"}|{"kind":"daemon"}|{"kind":"pod","name","engine"},"turn":"running"|"idle","since":<ms>,"title"?}` (`title` ≤ 80 chars, one line, updated when the TUI's session title changes; `untrustedText` on read). Strict parse; unknown `v` refused + reported, never overwritten. Written by `trackPresence(...)` at both `runSessionTui` call sites: once before `start`, updated on `createSession` (new `sessionId`, as attach-run does), on `onTarget` (place), and around each `send` iteration (`turn: running` at call, `idle` + `since` when the iterable ends or throws); removed in `teardown` and by an `exit` listener (best-effort). A write failure is swallowed (presence is display only — it never gates anything). Not session persistence: no conversation content, no session file touched (§7 persistence untouched).
+3. **Clients breakdown (protocol, additive):** `SessionListEntry.clients?: {app: int, terminal: int, other: int}` (sum = `attached`). `Attachment.client?: string` = `clientInfo.name`, set at `connection.ts:1269`; `HostedSession.summary` counts it (`"tentacle-app"` → app, `"tentacle"` → terminal, else other — MCP/A2A attaches have no clientInfo ⇒ other). Display only; self-declared names decide no permission. Older daemon: field absent ⇒ CLIENTS shows `N clients`.
+4. **Rows (pure, `packages/cli/src/ps-view.ts`)** — `psRows(facts, now, home) → {rows, notes}`:
+   - daemon session rows: only `archived: false` entries; WHERE `daemon <~cwd>`; STATE `turn running` (`running`) · `waiting for you (N)` (`asks>0`) · `idle <age(updatedAt)>`; CLIENTS from `clients` (`phone`/`2 phones`, `1 term`/`2 terms`, `1 other`, joined `, `; `—` for 0) — a terminal presence on the same uid adds `(pid N)` in verbose.
+   - a daemon that did not list: ONE row, ID `—`, SESSION `—`, WHERE `daemon <~cwd>`, STATE `not responding` / `needs a token — not asked` / `TLS — not asked` / `other version (vN)` / `too old to list` / `failed: <reason>`, CLIENTS `?`.
+   - local rows: presence entries with `place.kind === "local"`, grouped by `sessionId` (N terminals → `N terms (pid a, b)`); SESSION = the presence's `title` (no session file is read); STATE `turn running` / `idle <age(since)>`.
+   - pod rows: detached runs with a live relay or attachers (`relayRow` text as STATE, `attached` pids as terms) and presence `place.kind === "pod"`, merged by workload name; SESSION `(pod) <name>`, WHERE the engine word.
+   - dedupe: a uid present in a daemon listing wins over a presence/`local` claim (a hand-over in flight); never two rows per uid.
+   - order: daemon rows (updatedAt desc) → local (since desc) → pod (name); short ids from `shortSessionIds` over every shown uid (`—` when unknown).
+   - notes (stderr, dim): every problem (`unreadable daemon record <path>: <reason> — not read`, same for presence/kept), `listing of daemon pid N cut at the timeout`, and `N kept workloads not in use — tentacle ps --workloads`.
+   - every daemon/pod-supplied string through `untrustedText` before it is rendered.
+   - renderers: `renderPsTable(rows)` (the example's columns, widths from content), `renderPsVerbose(rows)` (block per row: full uid, title, where + full folder path, daemon `pid · port · log <daemonStoreDir>/daemon.log`, terminal pids), `renderPsQuiet(rows)` (short ids, one per line, rows without an id skipped).
+5. **CLI surface (`flags.ts`, `main.ts`):** `tentacle ps [-v|--verbose] [-q|--quiet]` = sessions. `tentacle ps --workloads [--engine e] [-a|--all] [-q] [-v]` = today's table, unchanged (`psCommand`). `--engine`/`--all` without `--workloads` → usage error naming `--workloads`. Exit 0 with notes (as today, `kept-cmd.ts:143`); 1 on usage errors.
+6. **`tentacle daemon stop [--path <dir>]`** (`daemon-stop.ts`; mode `daemon-stop` classified in `flags.ts` when `daemon` is followed by `stop`; `--path` resolved exactly as `daemon --path`, missing/non-dir refused). Pure `stopPlan({records, cwd, lockHolder, alive})` → `none` ("no tentacle daemon runs for <~dir>") · `refused` (record pid ≠ the store `.lock` holder, or stale heartbeat: "won't signal pid N: not proven to be the daemon") · `stop{record}` (newest fresh record of `projectKey(cwd)`, via the same `projectRecordOf` pickDaemon uses, AND `.lock` names that pid). Before signalling, the same bounded `session/list` ask: a running turn ⇒ on a TTY ask `stop it anyway? the running turn is cut and closed at the next start [y/N]`; without a TTY refuse unless `--yes`. Then ONE SIGTERM (never a second: it skips the session writes, `main.ts:1479-1480`), poll `alive(pid)` up to `DAEMON_STOP_WAIT_MS = 15_000`: gone → `stopped daemon pid N (~/dir) — its sessions are kept and reload at the next start`, exit 0; still alive → `still stopping (pid N): its session writes may be landing — check: tentacle ps`, exit 1. win32 → refused (`not on Windows yet`), exit 1 — no signal handler there, a kill would lose writes.
+
+#### Orchestrator decisions
+
+(The owner delegated the details; each pick is the recommended option. None weakens a §7 trust rule.)
+
+- **OD1 — the existing workload `ps`:** `ps` becomes the session list (owner-named); the engine-verified workload table stays as `ps --workloads` (no behaviour change there; `rm` keeps using names from it). Rejected: a new `tentacle kept` (another word to learn), keeping `ps` as workloads (contradicts the owner's design).
+- **OD2 — local TUIs:** a new presence record (Design 2), because the session lock is per write (Context, claim 2). Rejected: guessing from the session log's mtime (cannot tell an open idle session from a closed one).
+- **OD3 — CLIENTS breakdown:** one additive optional field (Design 3) — the owner's example shows `phone`; `attached` alone cannot say it. Rejected: "attached − local terminals = phone" (an MCP/A2A or another laptop's `connect` would be called a phone — a lie).
+- **OD4 — kept workloads:** laptop files only (relay record + presence), never the engine — "this Mac only, no network". Kept-but-unused workloads are not sessions: one hint line to `ps --workloads`.
+- **OD5 — timeout:** 1.5 s per daemon, all in parallel, one bound around dial+initialize+paging.
+- **OD6 — unreadable records:** refused loudly = not used, named on stderr with the reason, left untouched; exit stays 0 (listing is informational, as today's `ps`).
+- **OD7 — `daemon stop` safety:** prove identity (fresh record + store lock holder) before any signal; one SIGTERM; confirm when a turn runs. win32 refused until W5.
+
+### Files
+
+Dependency order:
+1. `packages/protocol/src/session.ts` — `clients?` on `SessionListEntrySchema` (strip, optional, ints ≥ 0); `packages/protocol/schema/protocol.json` regenerated with `bun run protocol:bump` (no notes ⇒ schema refresh only, AGENTS §10).
+2. `packages/daemon/src/device-store.ts` — `readDaemonRecordsReport` (shares the scan with `readDaemonRecords`, which keeps its signature).
+3. `packages/daemon/src/hosted-session.ts` (`Attachment.client`, summary counts) · `session-list.ts` (`SessionSummary.clients?` → entry) · `connection.ts:1269` (set `client`).
+4. `packages/cli/src/serve-pick.ts` — export `classifyDaemonRecord`; `pickDaemon` uses it. `serve-start.ts` — export `lockHolderOf`. `kept-cmd.ts` — export `relayRow`.
+5. `packages/cli/src/tui-presence.ts` (new) — path, strict parse, write/update/remove, `readPresence`, `trackPresence(controller wrap)`.
+6. `packages/cli/src/ps-view.ts` (new, pure) · `packages/cli/src/ps-cmd.ts` (new, IO) · `packages/cli/src/daemon-stop.ts` (new: pure `stopPlan` + IO).
+7. `packages/cli/src/flags.ts` — `ps` spec (+`workloads`, conflicts), `daemon-stop` mode + spec + USAGE; `packages/cli/src/main.ts` — dispatch, presence wiring at `:1742` and `:2745`.
+8. `changelog.d/tentacle-ps.changed.md`, `changelog.d/tentacle-ps.added.md`; `docs/feat/remote-access.md` is NOT edited (this doc records the drift).
+
+### Failure modes
+
+| Case | Convergence |
+|---|---|
+| Daemon hung (SIGSTOP, deadlock) | bound fires at 1.5 s, channel closed, row `not responding`; other daemons unaffected (parallel). |
+| Daemon died between record read and dial | ECONNREFUSED → `failed: …`; next `ps` drops it (pid check). |
+| Stale record, pid reused by a stranger | heartbeat freshness skips it (`device-store.ts:1475-1477`); `daemon stop` also requires the `.lock` holder ⇒ never signals a stranger. |
+| Unreadable / unknown-version record (daemon, presence, kept) | not used, stderr line with path + reason, file untouched. |
+| Daemon with `--token`, TLS, non-loopback bind | not asked; row says why. |
+| Version skew (older/newer daemon) | `VersionMismatch` → `other version`; `MethodNotFound` → `too old to list`; missing `clients` → `N clients`. |
+| >200 sessions | cursor paging inside the bound; cut ⇒ note, rows so far shown. |
+| TUI crashed (SIGKILL) | presence holder dead ⇒ swept at the next read; never a ghost row. |
+| Presence write fails (full disk, perms) | TUI unaffected (display only); that terminal is missing from `ps` (debt: no surface for it; a TUI must not write raw while Ink owns the terminal). A turn started without the TUI's `send` (none known today) would show `idle` — debt, noted for Review. |
+| Same uid in daemon list and a local presence (hand-over in flight) | daemon row wins; the presence counts as one of its terminals. |
+| `daemon stop` while the daemon is already exiting | pid gone during the wait ⇒ `stopped`; record already removed ⇒ `none`. |
+| `daemon stop` on a daemon that ignores SIGTERM for >15 s | exit 1 with `still stopping`; never a second signal. |
+| Empty (nothing live) | header only (like `docker ps`); `-v`/`-q` print nothing. |
+
+### Tests
+
+Red before green for each (the feature does not exist ⇒ assert the property, not an import error: write the test against the new module's exported API with a stub that returns `[]`/`none` first, see it fail on the assertion, then implement).
+
+- **T1 `packages/cli/test/ps-view.test.ts` (pure):** the owner's example table reproduced from facts (daemon running/idle/asks, local, pod); `not responding` / `needs a token` / `TLS` / `other version` / `too old` rows; archived entries excluded; uid dedupe daemon-over-local; short ids lengthened on a shared prefix; `clients` absent ⇒ `N clients`; `-q` / `-v` output; every untrusted string with a control char is neutralised; empty ⇒ header only.
+- **T2 `packages/daemon/test/device-store.test.ts`:** `readDaemonRecordsReport` reports a live-pid malformed and an unknown-`v` file (path named) and leaves both bytes untouched; a dead-pid malformed file is skipped silently; `readDaemonRecords` unchanged (existing tests stay green).
+- **T3 daemon `clients`:** `session/list` over the existing in-process daemon test harness with two attachments (`clientInfo` `tentacle-app` and `tentacle`) ⇒ `{app:1, terminal:1, other:0}`; an attach without clientInfo ⇒ `other`. Mutation: count `attachments.size` into `terminal` ⇒ T3 fails.
+- **T4 `packages/cli/test/ps-cmd.test.ts`:** a real loopback `net.createServer` that accepts and never answers (bound for real on port 0, never probed-then-reused, AGENTS §9) as a record's port ⇒ `psCommand` resolves within `PS_DAEMON_TIMEOUT_MS + 500` with `not responding`, AND the server sees the socket closed (poll with `until`, no fixed sleep). Mutation: drop the `close()` on timeout ⇒ the close assertion fails. Plus: a second, answering fake daemon in the same run is still listed (parallel, not serial).
+- **T5 `packages/cli/test/tui-presence.test.ts`:** write → read round-trip; `createSession` wrap updates `sessionId`; `send` iteration flips `running` → `idle` (also on throw); a dead holder is swept; an unknown `v` file is reported and not rewritten; teardown removes the file.
+- **T6 `packages/cli/test/daemon-stop.test.ts`:** `stopPlan` — none; stale record refused; record pid ≠ `.lock` holder refused; newest fresh record of the project chosen; IO with injected `kill`/`alive`/clock: exactly one SIGTERM; gone ⇒ exit 0; still alive at 15 s ⇒ exit 1, no second signal; running turn + no TTY + no `--yes` ⇒ refused, no signal; win32 ⇒ refused.
+- **T7 `packages/cli/test/main.test.ts` (dispatch):** `ps` routes to the session list; `ps --workloads` to `psCommand`; `ps --engine docker` without `--workloads` ⇒ usage error; `daemon stop --path <missing>` refused before anything; `daemon stop extra` refused.
+- Narrow per slice (`bun test <file>`), then `bun run check` (lint baseline clean).
+
+## Execution
+
+*— <model-id>, <YYYY-MM-DD>*
+
+## Review
+
+*— <model-id>, <YYYY-MM-DD>*
