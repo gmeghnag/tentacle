@@ -1,37 +1,38 @@
-# Remote: `daemon` and `connect`
+# Remote: `daemon` and `attach`
 
-**`daemon` + `connect`: on a remote host.** Run the agent as a daemon on one
+**`daemon` + `attach`: on a remote host.** Run the agent as a daemon on one
 machine and drive it from another machine's TUI:
 
 ```sh
 tentacle daemon --host 127.0.0.1 --port 4000 [--token T | --token-command CMD]
-tentacle connect ws://host:4000 [--token T] [--resume [id] | --continue]
+tentacle attach ws://host:4000 [--token T] [--resume [id] | --continue]
 ```
 
-Quitting `connect` detaches: the session, a running turn and its background
-jobs keep going on the daemon, and the exit line says how to come back
-(`--resume <id>`). `--resume` picks one of the daemon's sessions (or names
-one; an ended session is reopened), `--continue` takes the newest. In the TUI,
-`/sessions` lists the daemon's sessions to switch to or delete (`x` twice),
-`/close` ends the session for every device and quits, `/clear` ends it and
-starts a fresh one. `connect` keeps no laptop copy: the daemon's record is
-the truth.
+An implicit exit (closing the window, SIGHUP, a crash) detaches: the session, a
+running turn and its background jobs keep going on the daemon, and the exit line
+says how to come back (`tentacle attach <url> --resume <id>`). A typed `/quit`
+ENDs the session for every device. `--resume` picks one of the daemon's sessions
+(or names one; an ended session is reopened), `--continue` takes the newest. In
+the TUI, `/sessions` lists the daemon's sessions to switch to or delete (`x`
+twice), `/clear` ends it and starts a fresh one. `attach` keeps no laptop copy:
+the daemon's record is the truth.
 
 A daemon with no reachable address can be driven the way a paired phone does
 it, through the mobile relay ([relay.md](relay.md)): run `tentacle pair` on the host, `tentacle
-connect --pair '<tentacle://pair?…>'` once on the laptop (answer `y` on the host
-after comparing the code), then `tentacle connect <name>` — direct addresses
+pair '<tentacle://pair?…>'` once on the laptop (answer `y` on the host
+after comparing the code), then `tentacle attach <name>` — direct addresses
 are tried first, the relay last. The laptop gets a phone's rights on that one
-project; its key is kept in the macOS Keychain, else a `0600` file. `connect
---forget <name>` drops it here; revoke it on the host with `tentacle devices
+project; its key is kept in the macOS Keychain, else a `0600` file. `tentacle
+pair --forget <name>` drops it here; revoke it on the host with `tentacle devices
 revoke`.
 
 **`/pair` and the launch flags.** In a local TUI, `/pair` is `tentacle pair`
 without leaving it: the QR (whole, or a note to enlarge the terminal), the
 pasteable line (`c` copies it), and the 6-digit code to compare; `y` adds the
 phone, `n`/Enter/Esc declines, Esc before a claim cancels. The answer is a key
-on this computer only — auto-accept never answers it. It is not offered in
-`connect` or in a pod (`run`/`attach`): pair on the host with `tentacle pair`.
+on this computer only — auto-accept never answers it. It is not offered on a
+session attached to a daemon or in a pod (`run`/`attach`): pair on the host with
+`tentacle pair`.
 The same actions exist at launch, and combine:
 
 ```sh
