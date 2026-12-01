@@ -244,8 +244,6 @@ import { SHELL_ROWS } from "./src/shell-rows-expo.ts";
 import type { ShellRowsSettings } from "./src/shell-rows-store.ts";
 import { createSwitcherCover } from "./src/switcher-cover.ts";
 import { type Theme, themeFor } from "./src/theme-beta.ts";
-import { THEME_SETTINGS } from "./src/theme-settings-expo.ts";
-import type { ThemeSettings } from "./src/theme-settings-store.ts";
 import { type Palette, space } from "./src/theme.ts";
 import { useAccessibilityFlags } from "./src/ui/FloatingActivity.tsx";
 import { HeaderIcon } from "./src/ui/HeaderIcon.tsx";
@@ -2917,51 +2915,31 @@ export default function App(): JSX.Element {
   );
 }
 
-/** The app's theme: `themeFor`'s palette + font, and the Beta switch that picks them. */
-interface AppTheme extends Theme {
-  readonly settings: ThemeSettings;
-  readonly error: string | undefined;
-  readonly select: (next: ThemeSettings) => void;
-}
-
-function useAppTheme(): AppTheme {
-  // The Figtree try-out (docs/feat/mobile-theme-beta.md): Settings → Beta, OFF by
-  // default, remembered per device, applied live. Which palette and font that
-  // means is `themeFor` (pure); the faces load only once the switch is on.
-  const [themeSettings, setThemeSettings] = useState<ThemeSettings>(() => THEME_SETTINGS.current());
-  const [themeError, setThemeError] = useState<string | undefined>(undefined);
+/** The app's theme: `themeFor`'s palette + font (docs/feat/mobile-beta-defaults.md). */
+function useAppTheme(): Theme {
+  // Figtree is THE app font: loaded once at launch. Until the faces register (or if
+  // the load fails) text stays on the system font — `Text` falls back on a null font.
   const [figtreeReady, setFigtreeReady] = useState(false);
   useEffect(() => {
-    const unsubscribe = THEME_SETTINGS.subscribe(setThemeSettings);
-    void THEME_SETTINGS.load();
-    return unsubscribe;
-  }, []);
-  useEffect(() => {
-    if (!themeSettings.figtree || figtreeReady) return;
     let live = true;
     loadFigtree().then(
       () => {
         if (live) setFigtreeReady(true);
       },
-      () => {
-        // The palette still switches; the text stays on the system font.
-        if (live) setThemeError("The Figtree font didn't load");
+      (error: unknown) => {
+        // Once per run, no retry: the next launch tries again.
+        APP_LOG.log("warn", "client-error", { source: "font", ...errorShape(error) });
       },
     );
     return () => {
       live = false;
     };
-  }, [themeSettings.figtree, figtreeReady]);
-  const selectTheme = useCallback((next: ThemeSettings) => {
-    setThemeError(undefined);
-    THEME_SETTINGS.set(next).catch(() => setThemeError("That theme setting didn't save"));
   }, []);
-  const theme = themeFor(useColorScheme(), themeSettings, figtreeReady);
-  return { ...theme, settings: themeSettings, error: themeError, select: selectTheme };
+  return themeFor(useColorScheme(), figtreeReady);
 }
 
 /**
- * The `Compact shell rows` Beta switch (docs/feat/shell-intent-line.md §7): OFF
+ * The `Compact shell rows` Beta switch (docs/feat/shell-intent-line.md §7): ON
  * by default, remembered per device, applied live (a render input of the
  * transcript; nothing is stored per row). `SHELL_ROWS.load` reads once per run.
  */
@@ -2990,7 +2968,7 @@ interface NotificationLanding {
   readonly unopened?: UnopenedReason;
 }
 
-function AppShell({ theme }: { readonly theme: AppTheme }): JSX.Element {
+function AppShell({ theme }: { readonly theme: Theme }): JSX.Element {
   const palette = theme.palette;
   const shellRows = useShellRows();
   const [computers, setComputers] = useState<readonly ComputerEntry[] | null>(null);
@@ -3742,9 +3720,6 @@ function AppShell({ theme }: { readonly theme: AppTheme }): JSX.Element {
                 voice={voiceSettings}
                 {...(voiceError === undefined ? {} : { voiceError })}
                 onVoice={selectVoice}
-                themeBeta={theme.settings}
-                {...(theme.error === undefined ? {} : { themeError: theme.error })}
-                onThemeBeta={theme.select}
                 shellRows={shellRows.settings}
                 {...(shellRows.error === undefined ? {} : { shellRowsError: shellRows.error })}
                 onShellRows={shellRows.select}

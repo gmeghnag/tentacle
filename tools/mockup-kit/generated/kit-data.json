@@ -8,7 +8,7 @@
     "apps/mobile/src/screens/transcript/Markdown.tsx": "5a07398e06cce03b885dd37204b5b1cb32c42a97",
     "apps/mobile/src/screens/transcript/TranscriptRow.tsx": "d2cabe55507e9cf0ddfacd15d888245cc4f035b2",
     "apps/mobile/src/step-rail.ts": "83bd11f3b10e19be6edd27a835ef90252f69f46e",
-    "apps/mobile/src/theme-beta.ts": "158bd0414da9b354047d07c8229fb830c3895e86",
+    "apps/mobile/src/theme-beta.ts": "c92c3760cdb40afa20e49dcd25bbb1f9ee4ac0c3",
     "apps/mobile/src/theme.ts": "61272af6520f7f5a3e01d1844fd434fe95ef4df8",
     "apps/mobile/src/thinking-motion.ts": "27506f08c10c3a33f2c94d49b67d1b4c26d8cc81",
     "apps/mobile/src/tool-steps.ts": "5c09e723b7cc00d597c7c26ac076e4b19e085fef",
