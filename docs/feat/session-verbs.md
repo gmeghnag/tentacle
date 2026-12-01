@@ -662,3 +662,61 @@ for `forAll` → `session/close` with no `ifLast`.
 
 **Executor:** this round did what was asked: every finding is fixed and pinned
 by a test, and nothing outside the findings was touched.
+
+## Review
+
+### Round 4
+
+*— claude-opus-5-5, 2026-12-01 (fresh context; on `22038461`; same model family as the round 1–3 reviewer)*
+
+**Verdict: REQUEST-CHANGES.** The code is green, but it predates OWNER DECISION 2
+(added to this doc in `22038461`, 20:35), and none of that decision is built.
+
+- **Gate:**
+  - `bun run typecheck` is clean; `bun run lint` is clean (3080 files).
+  - The 37 touched test files: 818 pass / 0 fail.
+  - The full `bun run check` and the mobile e2e were not run: nothing changes on the phone.
+- **HIGH 1 — OWNER DECISION 2 is not implemented:**
+  - (a) `/exit` must be REMOVED and answer «/exit is now /quit». It is still
+    an alias (`registry.ts:95`, `exit.ts:2,13`).
+  - (b) `/quit` must ask y/N while a turn is running. Instead it stops the
+    turn without asking (`commands.ts:309-310`, `quitCommandStep` →
+    `stop-then-exit`). The «(/detach leaves it running)» text does not
+    exist anywhere.
+  - (c) The exit line after `/quit` must say the session is archived and how to
+    reopen it (`tentacle attach <name> --resume` / `/sessions`):
+    - Local / after `/remote-control`: `main.ts:3314` prints nothing once
+      `quitEndedSession` is set.
+    - `attach <url>`: `connect.ts:482` still says «left session … on the daemon».
+  - (d) Ctrl+C: its 2nd press must be `/quit` with the same questions. This
+    is not pinned for a running turn.
+  - No test covers any part of (a)–(d).
+- **MEDIUM 2 — any `y` closes the session «for all», without `ifLast`:**
+  - The path: `keys/execute.ts:166` `requestQuit(true)` →
+    `useQuitClear.ts:244,250` `quitForAllRef = confirmed` → `App.tsx:302` →
+    `connect.ts:420` / `main.ts:3286` close with no `ifLast`.
+  - So a `y` to «1 background sub-agent … will be lost — quit?» or «N shell
+    jobs will be lost» also closes the session for every client. The run path
+    tells the cases apart (`layer-precedence.ts:56`
+    `closeForAll: facts.others > 0`); `closeOnQuit` does not.
+  - The other-clients count is probed once per App mount and never reset
+    (`useQuitClear.ts:290`; nothing writes `othersProbeRef` back to null).
+  - Failure: `/quit` with a background sub-agent and no phone → the probe
+    latches 0 → the dialog → `n`. Later the phone attaches. `/quit` → the
+    dialog never mentions the phone → `y` → `session/close{}` ends the phone's
+    session blind. The owner rule «asks when another client is attached» is
+    broken.
+  - Fix: `forAll` must come only from a dialog that said «close for all»
+    (`others > 0`), and the probe must run again on each `/quit`.
+  - Evidence is the code trace only. A scratch repro
+    (`.tentacle/tmp/session-verbs/stale-probe.test.tsx`) could not get keys
+    to the dialog, and I stopped per §0.
+- **Holds (rounds 1–3, re-checked):**
+  - The router dials only addresses from laptop indexes.
+  - `attach` creates nothing and never auto-starts a daemon.
+  - An implicit exit never closes (`App.tsx:300-305`, gated on `quitExitRef`).
+  - No wire change.
+- **Attacks that found nothing:**
+  - The stale probe toward a higher count only asks more often (safe).
+  - When the probe fails it answers 0, so the close stays `ifLast` (safe).
+  - A `/close` or `/attach` typed now does nothing beyond its one line.
