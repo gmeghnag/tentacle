@@ -5,6 +5,24 @@
 > **Size:** M · **Blast:** cross-module · **Suited:** Opus plan, Sonnet/DeepSeek exec; standard in-context Review (no §7 invariant touched: display + an error message only)
 > **Changelog:** `changelog.d/ps-how-to-reach.changed.md`
 
+> **OWNER AMENDMENT 2 (01/12 19:10 — OVERRIDES amendment 1's «keep today's sections»):** ONE table, every live thing is a row, `daemon` and `tui` are ENGINES next to docker/podman/kubernetes (like `docker ps`). Approved shape (owner's real case):
+> ```
+> NAME                ENGINE   WHERE         STATE         SESSIONS
+> 6d821d              tui      ~/trash       idle 7h       1 · ttys000
+> assistant           daemon   ~/assistant   relay on      hidden (token)
+> trash               daemon   ~/trash       relay on      1 · phone
+> ssa                 docker   ~/api         idle          1
+> tentacle-c219402f   podman   ~/tentacle    unreachable   —
+> open: tentacle connect assistant · tentacle connect trash · tentacle attach ssa
+> podman local: not reachable — run podman machine start
+> ```
+> - NAME: daemon → its paired name (else the folder's base name); workload → its name; TUI → its session id.
+> - WHERE: tui/daemon → the folder; **docker/podman → the MOUNT** (owner: «il where di podman/docker deve mostrare il mount»); kubernetes → the mount/workdir if known, else namespace.
+> - SESSIONS: how many it serves + who is attached (a terminal tty, phone, connect).
+> - Live things only; rows grouped by engine. ONE dim `open:` line with the real commands, then engine notices (unreachable engine) as today.
+> - PID, port, relay detail, age, mount host path etc. → `tentacle ps -o wide` (kubectl-like), not the default view.
+> - Everything else in amendment 1 (plain words, `hidden (token)`, connect errors) still holds.
+
 > **OWNER AMENDMENT (01/12 19:00, after seeing mockups v1 and v2 — OVERRIDES the variant-A layout in this plan):** «quasi mi piace di più la vista di oggi, le altre sono affollate». So:
 > - **Keep TODAY's compact tables** (today's sections and columns, today's widths). NO «HOW TO OPEN IT» column, no WHAT column, no nesting.
 > - **Live things only** (the earlier decision stands): no row for a conversation that only exists on disk; open TUIs, daemons with what they serve, running pod sessions, workloads.
