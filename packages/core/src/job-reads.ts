@@ -318,6 +318,12 @@ interface Found {
   readonly target: JobTarget;
   /** The ledger entry, when it is of the target's kind. */
   readonly entry: JobMetaEntry | undefined;
+  /**
+   * The launch this row FOLLOWED, snapshotted as it was then (name + intent): a
+   * resumed session restarts `bg-N` at 1 (D12), so one id can be launched
+   * twice, and a later launch must never rename an earlier row.
+   */
+  readonly launch: { readonly launch: Launch; readonly name?: string } | undefined;
 }
 
 /**
@@ -357,6 +363,7 @@ export function jobReadViews(
               row,
               target: { verb: "control", kind: "job", id: launched.id },
               entry: ledger.get(launched.id),
+              launch: launches.get(launched.id),
             });
           }
         }
@@ -369,6 +376,7 @@ export function jobReadViews(
       row,
       target,
       entry: entry?.kind === target.kind ? entry : undefined,
+      launch: target.id === undefined ? undefined : launches.get(target.id),
     });
     const hit = found.at(-1) as Found;
     if (target.verb === "control") {
@@ -384,12 +392,12 @@ export function jobReadViews(
     }
   }
 
-  const labelOf = labeller([...found, ...shellLaunches], launches);
+  const labelOf = labeller([...found, ...shellLaunches]);
   for (const hit of shellLaunches) {
     out[hit.index] = {
       kind: "launch",
       label: labelOf(hit),
-      note: resolveNote(hit.entry, launches.get(hit.target.id as string)?.launch),
+      note: resolveNote(hit.entry, hit.launch?.launch),
     };
   }
   for (const hit of found) {
@@ -420,10 +428,7 @@ export function jobReadViews(
       kind: "read",
       verb: last.target.verb,
       label: labelOf(last),
-      note: resolveNote(
-        last.entry,
-        last.target.id === undefined ? undefined : launches.get(last.target.id)?.launch,
-      ),
+      note: resolveNote(last.entry, last.launch?.launch),
       state,
       count: reads.length,
       bodies,
@@ -440,15 +445,12 @@ export function jobReadViews(
  * for either (mirrors `agentLabel`'s duplicate rule): both show their `#N`, so a
  * restarted registry or a forged launch text can never make two rows read alike.
  */
-function labeller(
-  hits: readonly Found[],
-  launches: ReadonlyMap<string, { readonly launch: Launch; readonly name?: string }>,
-): (hit: Found) => string {
+function labeller(hits: readonly Found[]): (hit: Found) => string {
   const candidate = (hit: Found): string => {
     const id = hit.target.id as string;
     const ledgerName = hit.entry?.name;
     if (ledgerName !== undefined && isSubagentName(ledgerName)) return ledgerName;
-    const launchName = launches.get(id)?.name;
+    const launchName = hit.launch?.name;
     if (launchName !== undefined && isSubagentName(launchName)) return launchName;
     return unnamedLabel(id);
   };

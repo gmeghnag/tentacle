@@ -2584,3 +2584,42 @@ describe("links in the layout", () => {
     expect(strip(header(true))).toBe(strip(header(false)));
   });
 });
+
+/**
+ * docs/feat/job-rows-s3.md D10: a read's header is ONE row at every width. The
+ * label's budget must count the ` · ` the header prepends before it, or a cut
+ * label pushes the row two cells past the terminal and it wraps.
+ */
+describe("a job read's header fits the width", () => {
+  const readItem = (over: Partial<Extract<ToolItem["job"], { kind: "read" }>> = {}): ToolItem => ({
+    kind: "tool",
+    id: "t",
+    name: "shell_output",
+    args: '{"job_id":"bg-9"}',
+    status: "ok",
+    job: {
+      kind: "read",
+      verb: "Read output",
+      label: "map-auth-service-x12",
+      note: "",
+      state: "exited (code 137)",
+      count: 12,
+      bodies: [],
+      ...over,
+    },
+  });
+
+  test("the header stays on one row, whatever the label's length", () => {
+    for (const width of [40, 50, 55, 80]) {
+      const lines = itemLines(readItem(), { expandAll: false, width }).map(strip);
+      expect(lines.length).toBe(1);
+      for (const line of lines) expect(stringWidth(line)).toBeLessThanOrEqual(width);
+    }
+  });
+
+  test("the label is still drawn when there is room for it", () => {
+    const lines = itemLines(readItem(), { expandAll: false, width: 80 }).map(strip);
+    expect(lines[0]).toContain("map-auth-service-x12");
+    expect(lines[0]).toContain("×12 · exited (code 137)");
+  });
+});

@@ -406,6 +406,7 @@
   --m-step-name-max-width: 45%;
   --m-step-name-wide-flex-shrink: 1;
   --m-step-name-wide-max-width: 100%;
+  --m-step-note-flex-shrink: 1;
   --m-step-server-font-weight: 400;
   --m-step-subtitle-flex: 1;
   --m-step-thought-line-font-weight: 400;

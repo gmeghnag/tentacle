@@ -402,7 +402,7 @@ describe("S0 frame set", () => {
       ─ background · 3 … enter open · ctrl+x stop · esc back ─
       › ● agent #1  explore  find callers of parseConfig        m   19 tools · 12k · Nm Ns
         ● agent #2           migrate config tests to bun:test   m   6 tools · 3.1k · Nm Ns
-        ◆ bg-3      shell    watch: tail -f log                     running · Nm Ns
+        ◆ job #3    shell    watch: tail -f log                     running · Nm Ns
       …
       ❯  Type a task or /command
       …
@@ -458,7 +458,7 @@ describe("S0 frame set", () => {
 
 
 
-      ─ bg-3 · watch: tail -f log … running · Nm Ns ─
+      ─ job #3 · watch: tail -f log … running · Nm Ns ─
         │ line
       …
       ❯  Type a task or /command

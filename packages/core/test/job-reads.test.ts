@@ -81,6 +81,27 @@ describe("the label is the job's NAME (s3 D6)", () => {
       ]);
     }
   });
+  // A resumed session restarts `bg-N` at 1 (D12), so ONE id can be launched
+  // twice. Each row keeps the launch it FOLLOWED: a later launch never renames
+  // an earlier row ("never two rows reading alike").
+  test("a REUSED id keeps every row's own launch", () => {
+    const rows = [
+      launch("bg-1", "Wait a bit", "sleep 9", "nap"),
+      read("bg-1"),
+      launch("bg-1", "Run the build", "make", "build"),
+      read("bg-1"),
+    ];
+    const shown = views(rows).map((v) =>
+      v === null || v === "folded" || v.kind === "control" ? v : `${v.label} · ${v.note}`,
+    );
+    expect(shown).toEqual([
+      "nap · Wait a bit",
+      "nap · Wait a bit",
+      "build · Run the build",
+      "build · Run the build",
+    ]);
+  });
+
   test("two ids with the SAME name both fall back to their `#N`", () => {
     const ledger = ledgerWith(EMPTY, "job", [
       { id: "bg-1", name: "nap" },

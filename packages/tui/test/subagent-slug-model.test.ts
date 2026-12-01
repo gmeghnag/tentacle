@@ -112,9 +112,11 @@ describe("the label (D9 + amendment 4)", () => {
     expect(agentLabel("sa-4", [row(1, { name: "x" })], row(4, { name: "x" }))).toBe("agent #4");
   });
 
-  test("an id that is not a child's stays itself", () => {
-    expect(unnamedLabel("bg-3")).toBe("bg-3");
+  test("a child's id is `agent #N`, a job's `job #N`, any other id itself", () => {
+    // docs/feat/job-rows-s3.md D6 added the job half: ONE rule for both clients.
     expect(unnamedLabel("sa-12")).toBe("agent #12");
+    expect(unnamedLabel("bg-3")).toBe("job #3");
+    expect(unnamedLabel("x-3")).toBe("x-3");
   });
 
   test("armed meta says `stop <slug>? ctrl+x`", () => {

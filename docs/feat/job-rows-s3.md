@@ -519,6 +519,80 @@ files (`apps/mobile/src/{activity,subagent-label,tool-steps}.ts`,
 `core/test/{job-reads,item-name}.test.ts` 38 pass and
 `apps/mobile/test/{job-rows,activity}.test.ts` 40 pass, 0 fail.
 
+### Fix round 1 (the `main` merge + review round 3)
+
+*— executor model id not exposed by this harness (session of 2026-12-01)*
+
+`git merge main` (`4ce5915b`) was clean textually and wrong semantically: main's
+new branches (`feat/subagent-slug-model` D9+amendment 4, `fix/tui-schedule-row`,
+`feat/mobile-beta-defaults`) bumped the same tests and seams, so the merge result
+typechecked and linted but 9 tests were red on it. Both intents are kept
+throughout: a child is `agent #N`, a job is `job #N` (D6), `shell_output` reads
+`Read output`.
+
+**A — the 9 merge-result failures** were stale expectations, not code defects:
+
+1. `packages/tui/test/subagent-slug-model.test.ts:115` — main asserted
+   `unnamedLabel("bg-3") === "bg-3"`; D6 makes it `job #3`. The test now pins the
+   whole table (`sa-12`→`agent #12`, `bg-3`→`job #3`, `x-3`→`x-3`), so a
+   non-child id still stays itself.
+2. `apps/mobile/test/subagent-slug-model.test.ts:58` — the mobile mirror of 1.
+3. `packages/core/test/tool-labels.test.ts:7` + `packages/agent/test/subagent.test.ts:708`
+   — `shell_output` → `Read output` (D6: no surface says `BashOutput`).
+4. `packages/tui/test/app-frames.test.tsx` — two S0 inline snapshots: the dock
+   pill and a job drawer's head read `job #3`, `─ job #3 · …` (`-u`).
+5. `packages/tui/test/connect-functest-a.test.tsx:34` — the drawer-head finder
+   looked for `─ bg-`; the head rule is `─ job #…` (1 pass, 4 expects).
+6. `apps/mobile/test/tool-rows-wiring.test.ts:29` + `apps/mobile/test/notice-row.test.ts:253`
+   — source pins of the store's ONE derivation per publish, which now reads the
+   job PROJECTION: the pins name `stepLayout(projected, …)` / `noticeLooks(projected, …)`
+   and pin `const projected = projectJobRows(rows, ledger);` too, so they still
+   go red if the projection is bypassed.
+
+**B — review round 3's findings** (1 HIGH, 2 MEDIUM), each red-then-green:
+
+1. **HIGH, flow 27's step never passed** — FIXED.
+   `apps/mobile/e2e/mock-model.ts:713`: the read round took the FIRST
+   `started background job (bg-\d+)` in the whole body, so flow 27's earlier
+   `SHELLJOB27` (`bg-1`) won over `nap` (`bg-2`) and the reads targeted the wrong
+   job. It now takes the LAST match (`matchAll(...).at(-1)`) — the launch result
+   of that turn. e2e, same flow, same device: RED on the pre-fix tree
+   (`scripts/e2e-gate.sh 0B43D716-9670-421A-BE51-9162004F2963 --only 27-activity`,
+   run `1796163258845`: `GATE FAIL — 0 passed, 1 failed`, «Assertion is false:
+   "Read output, nap.*" is visible» — the review's own run) → GREEN here, run
+   `1796164407916`: `GATE PASS — 1 passed, 0 failed (191 s)`.
+2. **MEDIUM, a resumed session relabelled an older job** — FIXED.
+   `packages/core/src/job-reads.ts`: `Found` gains a `launch` snapshot
+   (`:320-326`), filled at `found.push` (`:379`) and at the shell-launch push
+   (`:366`) from the map AS IT STANDS at that row; `labeller` (`:448`) and both
+   `resolveNote` calls (`:400`, `:431`) read the snapshot instead of the FINAL
+   `launches` map, so a later launch of the same `bg-N` (D12 restarts at 1)
+   cannot rename or re-intent an earlier row. RED (test first):
+   `job-reads.test.ts` «a REUSED id keeps every row's own launch» — `- "nap · Wait
+   a bit" ×2 / + "build · Run the build" ×2`. Mutation (re-resolve from the
+   final map after the pass) reproduced exactly that: 1 fail. Reverted.
+3. **MEDIUM, the read header overflowed by 2 columns** — FIXED.
+   `packages/tui/src/render-lines.ts:1086`: the label's budget now counts the
+   ` · ` the header prepends (main's formula):
+   `cols - stringWidth(`${BULLET} ${verb} · ${trailing}`) - 1`. RED: new
+   `render-lines.test.ts` «a job read's header fits the width» — 4 widths (40/50/
+   55/80), one row, `stringWidth ≤ cols`. Mutation (drop the ` · ` from the
+   budget) → `Expected: <= 40, Received: 42`, exactly the review's +2. Reverted.
+
+**C — generated file.** The merge left `tools/mockup-kit/generated/*` a chimera
+(main's file hashes + the branch's `StepNode.note`); `bun run mockup-kit`
+regenerated it, and `scripts/test/mockup-kit.test.ts` is green (42 pass).
+
+**Gate on the merged tree**: `bun run check` → typecheck (incl. `apps/mobile`,
+`apps/relay`, `apps/apps-host`) clean, `biome check` 3083 files clean,
+`23989 pass · 16 skip · 0 fail` (the 16 are the opt-in skips).
+`bun test packages/{core,tui,agent}/test apps/mobile/test` earlier: 12690 pass,
+0 fail. `biome check` clean on the 13 changed files.
+
+Drift from the Implementation: none in shape — three test files in OTHER packages
+were updated because their expectation pinned a pre-merge name, and no production
+code changed except the three findings above.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-01* (fresh context; the same model family as the planner, not the executor, which was DeepSeek)

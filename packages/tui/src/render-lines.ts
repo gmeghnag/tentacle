@@ -1083,7 +1083,7 @@ function jobReadLines(
 ): string[] {
   const count = view.count > 1 ? ` ×${view.count}` : "";
   const trailing = `${count}${view.state === "" ? "" : ` · ${view.state}`}`;
-  const budget = cols - stringWidth(`${BULLET} ${view.verb}`) - stringWidth(trailing) - 1;
+  const budget = cols - stringWidth(`${BULLET} ${view.verb} · ${trailing}`) - 1;
   const label = view.label === "" ? "" : ` · ${fitSubtitle(view.label, budget)}`;
   // The intent follows the label, dim, in whatever room is left (D10: the
   // budget fits the label first, then the note).

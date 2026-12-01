@@ -705,9 +705,13 @@ function stream(
           return;
         }
         if (ran === 1) {
-          // The id comes from the launch RESULT the daemon wrote (the mock never
-          // mints it: `bg-N` restarts at 1 in a new process).
-          const id = /started background job (bg-\d+)/.exec(JSON.stringify(body))?.[1] ?? "bg-1";
+          // The id comes from the launch RESULT of THIS turn — the LAST one in
+          // the body, since the conversation's earlier turns may have launched a
+          // job too (`bg-N` restarts at 1 in a new process). The mock never
+          // mints it.
+          const id =
+            [...JSON.stringify(body).matchAll(/started background job (bg-\d+)/g)].at(-1)?.[1] ??
+            "bg-1";
           for (const index of [0, 1]) {
             for (const chunk of toolCallFrames(index, mint(), "shell_output", { job_id: id })) {
               send(chunk);
