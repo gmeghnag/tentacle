@@ -338,6 +338,46 @@ old behaviour, then reverting) and GREEN after:
 4. **MEDIUM — lint red (FIXED).** `bunx biome check --write` over the changed files: clean, 0
    errors, 0 warnings.
 
+### Fix round 2
+
+*— claude-code-2.1-332, 2026-12-01*
+
+Scope: Review round 2's one remaining finding (#3 MEDIUM, `launch` of a terminal/IDE reached by a
+bundle id or a `.app` path was lendable). Round-2 items #1, #2 and #4 were verified fixed, not
+re-touched.
+
+- **#3 MEDIUM — fixed in the classifier, not the tool.** `isTerminalApp`
+  (`packages/tools/src/desktop-wire.ts:703`) matched display NAMES only, so
+  `desktop_launch{app:"com.apple.Terminal"}` (or `com.microsoft.VSCode`, or
+  `/Applications/Utilities/Terminal.app`) carried no `terminal` flag, and one approval of
+  «Let tentacle control “com.apple.Terminal”» lent that app key for the session — arbitrary `args`
+  thereafter, amend. 2's ask-every-time class bypassed. It now matches every spelling an identifier
+  can take: `appForms` adds a path's stem, the form without `.app`/`.exe`, and each bundle-id tail
+  (`com.microsoft.VSCode` → `VSCode`, `com.google.android.studio` → `androidstudio`), and the
+  comparison folds case and punctuation (`appToken`), so `Visual Studio Code` = `VSCode` =
+  `code.exe`. Two opaque spellings are covered by `TERMINAL_BUNDLE_PREFIXES`
+  (`com.jetbrains.` — its tails fold to `intellij`/`pycharm`, not to the display names;
+  `com.todesktop.` — Cursor/Windsurf ship under a build id; `dev.warp.` — `Warp-Stable`). Both
+  callers gain it for free: the launch tool (`desktop.ts:1463`) and a window's own `terminal` flag
+  (`desktop.ts:735`). Over-matching only asks more; it never lends.
+- **Tests (red first).** `packages/tools/test/desktop-wire.test.ts` — "a terminal/IDE's bundle id
+  and `.app` path are the same class": 20 identifiers that must be true (Terminal/iTerm/Ghostty/
+  WezTerm/kitty/Alacritty/Warp/Hyper/Tabby/VS Code/Cursor/Zed/IntelliJ/PyCharm/WebStorm/Android
+  Studio bundle ids, three `.app` paths, bare `Terminal.app`) and 5 that must stay false
+  (`com.apple.Notes`, `com.apple.finder`, `com.apple.Safari`, `com.tinyspeck.slackmacgap`,
+  `/Applications/Notes.app`). `packages/tools/test/desktop-actions.test.ts` — T12b: with auto-accept
+  on, two launches of each of `com.apple.Terminal` / `com.microsoft.VSCode` /
+  `/Applications/Utilities/Terminal.app` (each with a hostile `args`) ask twice. RED on the
+  pre-fix code: wire test `Expected: true / Received: false` (line 451), T12b `Expected: 2 /
+  Received: 1` — 2 fail / 65 pass. Green after: 68 pass / 0 fail.
+- **Mutations.** (a) `appForms(app)` → `[app.trim()]` (display name/path only, no bundle tails):
+  T12b red + wire red, 3 fail → reverted. (b) drop the `.app`/`.exe` stem strip: wire test red,
+  2 fail → reverted. Tree byte-identical after both (`diff -q` against the saved copy: identical).
+- **Gate (this round, narrow).** `bun test packages/tools/test/desktop*` → 152 pass / 0 fail (6
+  files); `packages/core/test/desktop-lease.test.ts` → 54 pass / 0 fail; `bunx biome check` on the
+  three touched files → clean. Full `bun run check` and the mobile e2e gate are the orchestrator's
+  script's job (the phone side is untouched this round — a caption text change only, from round 1).
+
 Deliberately not taken: `desktop_close` of a terminal window is still lent by D1's row 3 (closing
 runs no command); only `launch` is amend. 2's ask-every-time class.
 

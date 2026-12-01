@@ -418,4 +418,46 @@ describe("isTerminalApp (D3, O6)", () => {
       expect(isTerminalApp(app)).toBe(false);
     }
   });
+
+  // Review round 2, finding 3: `desktop_launch`'s schema invites a bundle id
+  // ("com.apple.Notes"), and a Mac app is reachable by path too — a terminal
+  // named either way is the SAME class, or one approval of «Let tentacle
+  // control “com.apple.Terminal”» lends every later launch of it (arbitrary
+  // argv = a command outside the shell gate).
+  // Mutation: match the display name only (drop the bundle-id/path forms) → red.
+  test("a terminal/IDE's bundle id and .app path are the same class", () => {
+    for (const app of [
+      "com.apple.Terminal",
+      "com.googlecode.iterm2",
+      "com.mitchellh.ghostty",
+      "com.github.wez.wezterm",
+      "net.kovidgoyal.kitty",
+      "org.alacritty",
+      "dev.warp.Warp-Stable",
+      "co.zeit.hyper",
+      "org.tabby",
+      "com.microsoft.VSCode",
+      "com.todesktop.230313mzl4w4u92", // Cursor
+      "dev.zed.Zed",
+      "com.jetbrains.intellij",
+      "com.jetbrains.pycharm",
+      "com.jetbrains.WebStorm",
+      "com.google.android.studio",
+      "/Applications/Utilities/Terminal.app",
+      "/Applications/Visual Studio Code.app",
+      "~/Applications/iTerm.app",
+      "Terminal.app",
+    ]) {
+      expect(isTerminalApp(app)).toBe(true);
+    }
+    for (const app of [
+      "com.apple.Notes",
+      "com.apple.finder",
+      "com.apple.Safari",
+      "com.tinyspeck.slackmacgap",
+      "/Applications/Notes.app",
+    ]) {
+      expect(isTerminalApp(app)).toBe(false);
+    }
+  });
 });

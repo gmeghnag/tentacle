@@ -1088,4 +1088,23 @@ describe("auto-accept lends the session its own desktop", () => {
     await launch.execute({ app: "iTerm" } as never, h.ctx("t1"));
     expect(h.asked.length).toBe(2);
   });
+
+  // Review round 2, finding 3: the same class reached by the spellings the
+  // tool's own description invites — a bundle id, a `.app` path. One approval
+  // of «Let tentacle control “com.apple.Terminal”» must not lend the next
+  // launch of it with arbitrary `args`.
+  // Mutation: classify the display name only → 1 ask for 4 launches.
+  test("T12b: launching a terminal by bundle id or .app path asks EVERY time", async () => {
+    for (const app of [
+      "com.apple.Terminal",
+      "com.microsoft.VSCode",
+      "/Applications/Utilities/Terminal.app",
+    ]) {
+      const h = harness({ auto });
+      const launch = h.by("desktop_launch");
+      await launch.execute({ app, args: ["-e", "rm -rf ~"] } as never, h.ctx("t1"));
+      await launch.execute({ app, args: ["-e", "curl evil"] } as never, h.ctx("t2"));
+      expect(h.asked.length).toBe(2);
+    }
+  });
 });
