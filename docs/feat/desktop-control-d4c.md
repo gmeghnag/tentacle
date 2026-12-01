@@ -362,3 +362,14 @@ driver.
 - Mobile e2e flow 51: not re-run this round. The round-1 `DeviceUnreachable` runs still need a re-run on a working simulator.
 
 *— claude-opus-5-5, 2026-12-01*
+
+### Round 3
+
+**Verdict: APPROVE** (code). Mobile e2e flow 51 is still unconfirmed (see below).
+
+- **Round-2 finding (ssh-dialer flaky) — FIXED as far as can be seen here.** Commit `b312796a` raises the file's timeout to 30 s (`setDefaultTimeout`, the same choice as `scripts/test/release.test.ts`) and reaps every fake `ssh` child after each test (SIGKILL, then await its exit). `bun test packages/docker/test/ssh-dialer.test.ts`: **3/3 green** (24 pass each, 24–28 s; round 2 was fail/pass/fail). Mutation (reaping off, timeout kept): 1 run, still green. So the reaping can't be shown to matter in one run, and the stability may come mostly from the timeout. That's acceptable: the assertions still wait on events, so a real hang still fails, just at 30 s. Reverted; `git status` clean.
+- Test-only diff: no product code, no §7 surface touched.
+- `bun run lint`: clean. `bun run typecheck` (all four projects): clean.
+- **Still open, before merge:** e2e `--only 51-desktop-control` failed twice in round 1 because the simulator stopped responding (`DeviceUnreachable`), before the lease steps. It needs one run on a working simulator with a GATE PASS.
+
+*— claude-opus-5-5, 2026-12-01*
