@@ -746,3 +746,31 @@ Attacks that found nothing: pod-supplied names are validated by every reader (da
 Activity). Over RPC the `applyEvent` `background_exit` path is skipped
 (`remote-session.ts:2887`), so the name-less `jobNaming({command})` is not reached
 there. The phone live slot is kept (the last read of a group is the drawn one).
+
+### Round 2 (re-review of Round 3's findings, fix `1398cd3b`)
+
+*— claude-opus-5-5, 2026-12-02* (fresh context; same model family as the planner)
+
+**Verdict: PASS.** Reviewed `git diff HEAD~1`.
+
+1. HIGH (flow 27) → FIXED. `mock-model.ts:713` now takes the LAST
+   `started background job` match. The e2e gate re-run passes:
+   `GATE PASS — 1 passed, 0 failed` (run `1796166028456`). The red run was
+   `1796163258845`, `GATE FAIL — 0 passed, 1 failed`.
+2. MEDIUM (a reused `bg-1` relabels the earlier job) → FIXED. Each `Found` now
+   snapshots its launch during the pass, and `labeller` and `resolveNote` read that
+   snapshot. Mutation: turning the snapshot into a lazy getter, which is the old
+   post-pass lookup, makes `a REUSED id keeps every row's own launch` fail.
+3. MEDIUM (TUI header 2 columns too wide) → FIXED (`render-lines.ts:1086`; the budget
+   counts the ` · ` again). Mutation: putting the round-3 formula back makes `the
+   header stays on one row, whatever the label's length` fail.
+
+Both mutations were restored from backups, and `git status --porcelain` was empty
+afterwards.
+
+Gate: `bun run typecheck` green (apps included); `bun run lint` green (3083 files,
+0 issues); the fix's 12 touched test files pass (307 pass, 0 fail). The other test
+edits only update earlier expectations to this task's labels (`Read output`,
+`job #N` in the dock); they add no behaviour change. The `mockup-kit` regeneration
+only records the new `note` style. Full `bun run test` was not run; it is the merge
+gate.
