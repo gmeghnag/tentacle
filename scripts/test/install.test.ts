@@ -283,7 +283,7 @@ describe("scripts/install.sh — the voice helper", () => {
       // The release job refuses to publish without it, and it lands in SHA256SUMS
       // through the `tentacle-*` download pattern + `sha256sum tentacle-*`.
       expect(yml).toMatch(new RegExp(`for f in [^;]*\\b${VOICE}\\b[^;]*; do`));
-      expect(yml).toContain("needs: [build, voice, desktop]");
+      expect(yml).toContain("needs: [build, voice, desktop, desktop-windows]");
     },
   );
 
