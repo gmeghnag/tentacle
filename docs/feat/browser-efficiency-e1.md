@@ -162,7 +162,123 @@ Run `bun test apps/browser-extension packages/cli/test/browser-install.test.ts s
 
 ## Execution
 
-*(empty until executed)*
+*— deepseek-v4.1-flash (executor), 2026-12-01*
+
+**Load-bearing check, re-run first** (the plan's own script,
+`.tentacle/tmp/browser-efficiency-e1/repro.ts`, against `HEAD`'s `page.js`):
+
+```
+1 invisible: "e1 button \"ghost\"" truncated false
+2 400 cap  : 400 lines, truncated false
+3 shadow   : outline has Copy false | text has code false
+4 html cap : "<p>01" truncated false
+5 shadow tree: text has code false
+```
+
+Item 5 is an addition to the plan's script: the plan's flat fake has no `children` /
+`childNodes`, which the composed text walk needs, so item 3's text half cannot show the
+fix there (see Notes). All four defects of Context reproduce. The load-bearing assumption
+(a ref into an open shadow root behaves like any ref) is platform behaviour; it was
+proven in real Chrome, below — so the plan stands and implementation started.
+
+**As built**, in the plan's order:
+
+1. `apps/browser-extension/src/page.js` — IIFE scope: `OUTLINE_MAX = 400` and `clip(s, max)`
+   (cut to `max`, last char `…`), used by `createLog`'s `text`/`stack` too (design 7), so it
+   cannot live inside `createPage`.
+2. `page.js:78-296` — the read helpers: `styleOf` (never throws), `tagOf`,
+   `hiddenByVisibility`, `boxed`/`hasBox` (element or its first 50 descendants; `true` when
+   `getClientRects` is absent), `isVisible` (visibility → `checkVisibility` untouched by
+   `display:contents` → box → the replaced-control/label exception), `treeWalk` (generator
+   over `querySelectorAll("*")` + `matches(INTERACTIVE)`, recursing into open shadow roots),
+   `newWalk` (per-read `WeakMap` memo over `shadowRoot` / `SLOT` / children), `flatChildren`
+   / `flatText` / `childText` (shadow-root children, then `assignedNodes({flatten:true})`,
+   then `childNodes`; skip tags; block boundaries as `\n`; bare text governed by its owner's
+   `visibility`), `tidy` (blank-line collapse), `textOf` (today's `innerText` unless a
+   boundary or `display:contents` is inside), `ownName` (uncut; `textOf` when the name is
+   across a slot), `factsName`, `chainOf` (`assignedSlot` → `parentElement` → `getRootNode().host`,
+   with `crossed`), `firstTag`.
+3. `facts` — chain rules (name suffix from shadow hosts, `href` from a cross-boundary `<a>`,
+   `form` from a cross-boundary `<form>`, `submits` from a chain `type="submit"`), all gated by
+   `chain.crossed`; `name` still a plain `.slice(0,80)`.
+4. `outline` — shadow root of the root first, then the root; the three old skips, then
+   `isVisible`; walks past the cap to count, prepends the flag line first, returns
+   `{text, capped}`; the label is `clip(ownName(...), 80)`.
+5. `html` no longer slices; `read` slices once and sets `truncated = capped || length > max`.
+6. `type` — `input` and the Enter `keydown` are `composed: true` (`change` unchanged).
+7. `apps/browser-extension/manifest.json:4` — `0.2.1`.
+8. `apps/browser-extension/test/page.test.ts` — the fake now models the composed tree
+   (`matches`, `querySelectorAll` over real descendants incl. a shadow root, `children`/
+   `childNodes`, `shadowRoot`, `assignedSlot`/`assignedNodes`, `getRootNode`, `checkVisibility`,
+   `getClientRects`, per-element `style` through `doc.defaultView.getComputedStyle`, `labels`),
+   plus a `KeyboardEvent` shim (Bun has none). The 8 pre-existing tests are unchanged and green
+   on this fake (and were green on `HEAD`'s `page.js` with it — one red-check run below).
+   Then 14 new tests: design 2 (×3, incl. the absent-API degradation), design 3 (×2),
+   the load-bearing ref test, design 4 (×3), design 5 (×3), design 7 (×3), design 6.
+9. `changelog.d/browser-efficiency-e1.fixed.md` — one bullet, as planned.
+
+No drift from the Implementation's design or file list. Two as-built details worth naming:
+`nameOf` survives as `ownName` (uncut) with `factsName` doing the cut + chain suffix, which is
+the plan's "expose the uncut label through a helper"; and `isVisible` evaluates `display !==
+"contents"` before calling `checkVisibility`, which is the same condition, short-circuited.
+
+**Red before green** (`HEAD`'s `page.js` + the new test file, then the new file):
+
+```
+(fail) design 2 ×2, design 3 ×2, load-bearing ref ×1, design 4 ×2, design 5 ×2,
+       design 7 ×3, design 6 ×1        → 11 pass, 13 fail
+```
+
+The red lines are the property's assertion, not an import error: e.g. `Expected length: 401,
+Received length: 400` (no cap line), `Expected to contain "\"Copy\"", Received: ""` (no shadow
+walk), `Expected: "Delete", Received: "hello world …"` (slot not composed), `Expected: true,
+Received: false` (`html` `truncated`). The three new tests that pass on both are the no-regression
+guards the plan asks for by design (a tree without a shadow reads `innerText` exactly; a light-DOM
+button inside `<a>` keeps today's facts; absent APIs). Green after the change: **24 pass**.
+
+**Mutation checks** (each reverted; the count is the `page.test.ts` failures):
+
+| Mutation | Failing tests |
+|---|---|
+| drop `if (!isVisible(el)) continue;` | 3 — design 2 ×2, design 3 (450-with-100-hidden) |
+| drop `yield* treeWalk(el.shadowRoot)` | 4 — ref test, design 5 ×2, design 6 |
+| drop the `SLOT` rule in `needsWalk` | 1 — the slotted-name test |
+| drop the chain `href` | 1 — the `<a href>`-across-boundary test |
+
+**Live check** (proves the load-bearing assumption; not in the gate). Real headless Chrome
+(`--headless --dump-dom`, `.tentacle/tmp/browser-efficiency-e1/live/index.html`: custom elements
+with open shadow roots, a slotted `<button><slot>`, `<a href>` and `<form>` wrappers, a
+`visibility:hidden`, a `display:none` and an `opacity:0` control):
+
+```
+outline: e1 button "Copy" | e2 button "Delete" | e3 a "Buy" | e4 button "Buy"
+         | e5 button "Pay" | e6 button "opacity-zero"      (truncated false)
+copy:    isConnected true, getRootNode().host "code"; probe+click by ref → clicked
+         true and the shadow button's own click listener fired
+slotted: e2 button "Delete"  (name came through the slot)
+<a>:     e4 button "Buy" → href "https://example.test/item/1"
+<form>:  e5 button "Pay" → inForm true, submits true, formMethod post,
+         formAction "https://example.test/pay"
+after el.remove(): "unknown or stale ref e1: read the outline again"
+text:    "light before\nconst inShadow = 1;CopyDeleteBuy\nPay\nopacity-zero\nlight after"
+```
+
+The hidden and `display:none` controls are absent from a real page's outline and `opacity:0`
+is still listed — design 2's "rendered with a box", not "on screen". Platform facts confirmed:
+a node in a connected open shadow root is `isConnected`, its `shadowRoot` is readable, and the
+existing ref machinery needs nothing new.
+
+**Verification run here** (the whole-repo gate is the orchestrator's):
+`bun test apps/browser-extension packages/cli/test/browser-install.test.ts
+scripts/test/browser-extension-pack.test.ts` → **96 pass, 0 fail** (6 files);
+`bunx biome check` on the three changed source/test/manifest files → clean.
+
+**Notes / unverified.** (a) The plan's flat repro fake cannot show design 4's fix (item 3 above);
+items 5, the unit tests and real Chrome do. (b) `captureVisibleTab`-style rendering of a
+`display:contents` control and the checkbox/label exception are covered by the fake only — a
+real-page case would need Chrome's rendering (not available to the fake DOM); the unit tests
+assert the contract (`checkVisibility` false + `display:contents` ⇒ listed). (c) Closed shadow
+roots, `x,y` at a shadow host and paging stay the plan's known debt.
 
 ## Review
 

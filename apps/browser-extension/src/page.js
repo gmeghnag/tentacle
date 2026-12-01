@@ -4,6 +4,7 @@
 // injected `doc`, so the unit tests drive it with a fake DOM.
 (() => {
   const MAX_DEFAULT = 20000;
+  const OUTLINE_MAX = 400;
   const INTERACTIVE =
     'a[href],button,input,select,textarea,summary,[role="button"],[role="link"],[contenteditable=""],[contenteditable="true"]';
 
@@ -14,6 +15,12 @@
   const LOG_MAX = 300;
   const TEXT_MAX = 2000;
   const STACK_MAX = 4000;
+
+  /** Cut to `max` characters, ending in `…`: a cut label is not a capped result. */
+  function clip(value, max) {
+    const s = String(value);
+    return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+  }
 
   function createLog() {
     const entries = [];
@@ -29,8 +36,8 @@
         entries.push({
           seq: seq++,
           level: String(e?.level ?? "log").slice(0, 20),
-          text: String(e?.text ?? "").slice(0, TEXT_MAX),
-          ...(e?.stack ? { stack: String(e.stack).slice(0, STACK_MAX) } : {}),
+          text: clip(e?.text ?? "", TEXT_MAX),
+          ...(e?.stack ? { stack: clip(e.stack, STACK_MAX) } : {}),
         });
         while (entries.length > LOG_MAX) {
           entries.shift();
@@ -68,16 +75,222 @@
       return r;
     }
 
-    function nameOf(el) {
+    // ---- honest reads (E1): visibility, the composed tree, and what was cut ---
+    // Every helper degrades to today's behaviour (list it, read `innerText`) when
+    // the API it wants is absent: a read must never throw.
+
+    /** `getComputedStyle`, or null without a view (never throws). */
+    function styleOf(el) {
+      try {
+        return doc.defaultView?.getComputedStyle?.(el) ?? null;
+      } catch {
+        return null;
+      }
+    }
+
+    function tagOf(el) {
+      return String(el.tagName || "").toLowerCase();
+    }
+
+    function hiddenByVisibility(el) {
+      const v = styleOf(el)?.visibility;
+      return v === "hidden" || v === "collapse";
+    }
+
+    /** A rect with an area; `true` when the API is absent. */
+    function boxed(node) {
+      const rects = node.getClientRects?.();
+      if (!rects) return true;
+      for (const r of rects) if (r && r.width > 0 && r.height > 0) return true;
+      return false;
+    }
+
+    /** It, or one of its first 50 descendants, is rendered with a box. */
+    function hasBox(el) {
+      if (boxed(el)) return true;
+      const kids = el.querySelectorAll?.("*") ?? [];
+      const end = Math.min(kids.length, 50);
+      for (let i = 0; i < end; i++) {
+        if (!hiddenByVisibility(kids[i]) && boxed(kids[i])) return true;
+      }
+      return false;
+    }
+
+    const REPLACED = new Set(["checkbox", "radio", "file"]);
+
+    /**
+     * Rendered with a box — not "in the viewport": `opacity:0` and off-screen
+     * elements stay listed (styled controls, skip links). If unsure, list it.
+     */
+    function isVisible(el) {
+      if (hiddenByVisibility(el)) return false;
+      if (
+        typeof el.checkVisibility === "function" &&
+        styleOf(el)?.display !== "contents" &&
+        el.checkVisibility({ checkVisibilityCSS: true, visibilityProperty: true }) === false
+      ) {
+        return false;
+      }
+      if (hasBox(el)) return true;
+      // A visually replaced control: the input has no box, its label renders it.
+      if (REPLACED.has((el.getAttribute?.("type") || "").toLowerCase())) {
+        for (const label of el.labels ?? []) if (label && isVisible(label)) return true;
+      }
+      return false;
+    }
+
+    /** The composed tree's elements: a tree, then each element's open shadow root. */
+    function* treeWalk(tree) {
+      for (const el of tree.querySelectorAll?.("*") ?? []) {
+        if (typeof el.matches !== "function" || el.matches(INTERACTIVE)) yield el;
+        if (el.shadowRoot) yield* treeWalk(el.shadowRoot);
+      }
+    }
+
+    /** Per-read memo: does this subtree need the flat-tree walk (a shadow root or a slot)? */
+    function newWalk() {
+      const memo = new WeakMap();
+      function needsWalk(el) {
+        const known = memo.get(el);
+        if (known !== undefined) return known;
+        let need = Boolean(el.shadowRoot) || String(el.tagName || "").toUpperCase() === "SLOT";
+        if (!need) {
+          for (const child of el.children ?? []) {
+            if (needsWalk(child)) {
+              need = true;
+              break;
+            }
+          }
+        }
+        memo.set(el, need);
+        return need;
+      }
+      return needsWalk;
+    }
+
+    const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "TEXTAREA"]);
+
+    function flatChildren(node) {
+      if (node.shadowRoot) return Array.from(node.shadowRoot.childNodes ?? []);
+      if (String(node.tagName || "").toUpperCase() === "SLOT") {
+        const assigned =
+          typeof node.assignedNodes === "function" ? node.assignedNodes({ flatten: true }) : null;
+        if (assigned && assigned.length > 0) return Array.from(assigned);
+      }
+      return Array.from(node.childNodes ?? []);
+    }
+
+    function flatText(node, owner, needsWalk) {
+      let out = "";
+      for (const child of flatChildren(node)) out += childText(child, owner, needsWalk);
+      return out;
+    }
+
+    function childText(node, owner, needsWalk) {
+      if (node?.nodeType === 3) {
+        // A bare text node is governed by the element it sits in (its host, in a shadow tree).
+        if (hiddenByVisibility(owner)) return "";
+        const text = String(node.textContent ?? "").replace(/\s+/g, " ");
+        return text.trim() === "" ? "" : text;
+      }
+      if (typeof node?.tagName !== "string") return "";
+      if (SKIP_TAGS.has(String(node.tagName).toUpperCase())) return "";
+      const display = styleOf(node)?.display ?? "";
+      if (display === "none") return "";
+      if (
+        display !== "contents" &&
+        typeof node.checkVisibility === "function" &&
+        node.checkVisibility() === false
+      ) {
+        return "";
+      }
+      const inner = flatText(node, node, needsWalk);
+      return display !== "" && display !== "contents" && !display.startsWith("inline")
+        ? `\n${inner}\n`
+        : inner;
+    }
+
+    /** Collapse the padding a flat-tree walk leaves at block boundaries. */
+    function tidy(text) {
+      return text
+        .split("\n")
+        .map((line) => line.replace(/[ \t]+/g, " ").trim())
+        .join("\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+    }
+
+    /** Today's `innerText`, or the composed flat-tree text when a boundary is inside. */
+    function textOf(el, needsWalk) {
+      if (!needsWalk(el) && styleOf(el)?.display !== "contents") {
+        return String(el.innerText ?? el.textContent ?? "");
+      }
+      return tidy(flatText(el, el, needsWalk));
+    }
+
+    /**
+     * The element's own label, uncut. `textOf` when the name lives across a slot
+     * (a `<button><slot>` has no `innerText`, so «Delete» would not be asked).
+     */
+    function ownName(el, needsWalk) {
       const label =
         el.getAttribute?.("aria-label") ||
         el.getAttribute?.("title") ||
         el.getAttribute?.("placeholder") ||
-        el.innerText ||
+        (needsWalk(el) ? textOf(el, needsWalk) : el.innerText) ||
         el.textContent ||
         el.getAttribute?.("name") ||
         "";
-      return String(label).replace(/\s+/g, " ").trim().slice(0, 80);
+      return String(label).replace(/\s+/g, " ").trim();
+    }
+
+    /** The facts name: its own (a plain cut), plus the labels of the shadow hosts it crosses under. */
+    function factsName(el, needsWalk, chain) {
+      let name = ownName(el, needsWalk).slice(0, 80);
+      if (chain.crossed) {
+        for (const node of chain.nodes) {
+          if (node === el || !node.shadowRoot) continue;
+          const label = String(
+            node.getAttribute?.("aria-label") || node.getAttribute?.("title") || "",
+          )
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 80);
+          if (label === "" || name.includes(label)) continue;
+          name = name === "" ? label : `${name} · ${label}`;
+        }
+      }
+      return name.slice(0, 80);
+    }
+
+    /**
+     * The element and its ancestors, across shadow/slot boundaries (E1 design 5):
+     * facts only GAIN information, and only for an element that crosses.
+     */
+    function chainOf(el) {
+      const nodes = [el];
+      let crossed = false;
+      let node = el;
+      for (let i = 0; i < 200; i++) {
+        let nextNode = null;
+        if (node.assignedSlot) {
+          nextNode = node.assignedSlot;
+          crossed = true;
+        } else if (node.parentElement) {
+          nextNode = node.parentElement;
+        } else {
+          nextNode = node.getRootNode?.()?.host ?? null;
+          if (nextNode) crossed = true;
+        }
+        if (!nextNode) break;
+        nodes.push(nextNode);
+        node = nextNode;
+      }
+      return { nodes, crossed };
+    }
+
+    function firstTag(nodes, tag) {
+      return nodes.find((n) => tagOf(n) === tag) ?? null;
     }
 
     function isPassword(el) {
@@ -85,21 +298,31 @@
     }
 
     function facts(el) {
-      const form = el.form ?? el.closest?.("form") ?? null;
-      const tag = String(el.tagName || "").toLowerCase();
+      const needsWalk = newWalk();
+      const chain = chainOf(el);
+      const form =
+        el.form ?? el.closest?.("form") ?? (chain.crossed ? firstTag(chain.nodes, "form") : null);
+      const tag = tagOf(el);
       const type = (el.getAttribute?.("type") || "").toLowerCase();
       const submits =
         form !== null &&
         ((tag === "button" && (type === "" || type === "submit")) ||
-          (tag === "input" && (type === "submit" || type === "image")));
+          (tag === "input" && (type === "submit" || type === "image")) ||
+          (chain.crossed && chain.nodes.some((n) => n.getAttribute?.("type") === "submit")));
+      // A shadow button under a light `<a href>` is still a link's control.
+      const href = el.href
+        ? String(el.href)
+        : chain.crossed
+          ? firstTag(chain.nodes, "a")?.href
+          : undefined;
       return {
         tag,
         ...(type ? { type } : {}),
         ...(el.getAttribute?.("autocomplete")
           ? { autocomplete: el.getAttribute("autocomplete") }
           : {}),
-        name: nameOf(el),
-        ...(el.href ? { href: String(el.href) } : {}),
+        name: factsName(el, needsWalk, chain),
+        ...(href ? { href: String(href) } : {}),
         ...(el.isContentEditable ? { isContentEditable: true } : {}),
         inForm: form !== null,
         submits,
@@ -129,24 +352,39 @@
 
     function outline(root) {
       const lines = [];
-      for (const el of root.querySelectorAll(INTERACTIVE)) {
-        if (el.hidden || el.getAttribute?.("aria-hidden") === "true") continue;
-        if (el.getAttribute?.("type") === "hidden") continue;
-        const tag = String(el.tagName).toLowerCase();
-        const type = el.getAttribute?.("type");
-        lines.push(`${refOf(el)} ${tag}${type ? `[${type}]` : ""} "${nameOf(el)}"`);
-        if (lines.length >= 400) break;
+      const walk = newWalk();
+      let total = 0;
+      // A selector pointing at a host reads its shadow content too.
+      for (const tree of root.shadowRoot ? [root.shadowRoot, root] : [root]) {
+        for (const el of treeWalk(tree)) {
+          if (el.hidden || el.getAttribute?.("aria-hidden") === "true") continue;
+          if (el.getAttribute?.("type") === "hidden") continue;
+          if (!isVisible(el)) continue;
+          total++;
+          // Walk on past the cap to count what is missing (E2 pages it).
+          if (lines.length >= OUTLINE_MAX) continue;
+          const type = el.getAttribute?.("type");
+          lines.push(
+            `${refOf(el)} ${tagOf(el)}${type ? `[${type}]` : ""} "${clip(ownName(el, walk), 80)}"`,
+          );
+        }
       }
-      return lines.join("\n");
+      if (total > OUTLINE_MAX) {
+        // FIRST, so `maxChars` cannot take the flag away.
+        lines.unshift(
+          `[outline capped: showing ${OUTLINE_MAX} of ${total} visible elements; narrow with \`selector\`]`,
+        );
+      }
+      return { text: lines.join("\n"), capped: total > OUTLINE_MAX };
     }
 
-    function html(root, max) {
+    function html(root) {
       const clone = root.cloneNode(true);
       // DOM password values never leave the page (docs/feat/browser-inspect.md §3).
       for (const p of clone.querySelectorAll('input[type="password"]')) {
         p.removeAttribute("value");
       }
-      return String(clone.outerHTML ?? "").slice(0, max);
+      return String(clone.outerHTML ?? "");
     }
 
     function read(msg) {
@@ -154,10 +392,15 @@
       const root = msg.selector ? doc.querySelector(msg.selector) : doc.body;
       if (!root) return { error: `nothing matches ${msg.selector}` };
       let text;
-      if (msg.mode === "outline") text = outline(root);
-      else if (msg.mode === "html") text = html(root, max);
-      else text = String(root.innerText ?? root.textContent ?? "");
-      const truncated = text.length > max;
+      let capped = false;
+      if (msg.mode === "outline") {
+        const o = outline(root);
+        text = o.text;
+        capped = o.capped;
+      } else if (msg.mode === "html") text = html(root);
+      else text = textOf(root, newWalk());
+      // `truncated` is for result caps only (a cut label says `…` in place).
+      const truncated = capped || text.length > max;
       return {
         value: { url: doc.location?.href, title: doc.title, text: text.slice(0, max), truncated },
       };
@@ -206,12 +449,16 @@
       } else {
         return { error: "that element does not take text" };
       }
-      el.dispatchEvent(new Event("input", { bubbles: true }));
+      // Composed, as native ones are: the component's outer listeners must hear them.
+      el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
       if (msg.submit) {
         const form = el.form ?? el.closest?.("form");
         if (form?.requestSubmit) form.requestSubmit();
-        else el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        else
+          el.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Enter", bubbles: true, composed: true }),
+          );
       }
       const shown = isPassword(el)
         ? "•".repeat(Math.min(msg.text.length, 12))
