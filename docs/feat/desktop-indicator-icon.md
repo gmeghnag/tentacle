@@ -108,3 +108,14 @@ Red first (the symbols don't exist → assert RED on the first property, stub `i
 ## Review
 
 *— (reviewer to sign)*
+
+### Round 1 (fresh context)
+
+**Verdict: APPROVE** (no HIGH/MEDIUM findings).
+
+- Gate run: `swift test` 76 pass / 0 fail (IconFrameTests 15, ControlTests 16 incl. the re-arm test); `bun test scripts/test/desktop-mascot-parity.test.ts` 3 pass; `bun run lint` clean. `bun run typecheck` and the Windows `cargo test` were not run here (no Windows host; the Rust diff was read only).
+- No §7 invariant is touched (no protocol, persistence or broker change; stop paths only gain a timestamp).
+- Attacks tried: (1) every stop path calls `noteStopped` (clearAll, expiry, tap-loss); a TS-side `disarm` does not, so no strike after a session-driven disarm — LOW, decision 3 says "every stop". (2) `armedAt` is stamped under the latch lock and a re-arm refills the ring, as the plan accepted. (3) `refresh()` clears the stamp only when tokens are live, so there is no strike while a token is live. (4) Windows keeps one HICON in `LAST_ICON` after `NIM_DELETE` — a one-handle leak at exit, LOW.
+- Not done: no mutation run (flip ring direction, drop clamp, ignore reduce motion). No visual screenshots checked. Mobile e2e is not relevant to this diff.
+
+*— claude-opus-5-5, 2026-12-01*
