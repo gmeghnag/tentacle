@@ -1,1 +1,0 @@
-- **Swiping a wide code block or table scrolls it.** On the phone, a sideways swipe inside a scrollable block no longer reveals the message's time instead; the time still shows from plain text, or once the block is at its right end.

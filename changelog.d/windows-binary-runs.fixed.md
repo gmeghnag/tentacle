@@ -1,1 +1,0 @@
-- **The Windows binary runs again.** The v0.11.0 `tentacle.exe` printed nothing and exited for every command, so `install.ps1` refused it; every release binary is now checked for its `--version` output before it ships.

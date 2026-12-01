@@ -8,6 +8,25 @@ those.
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-01
+
+### Added
+
+- **The browser group scrolls, and a tab you handed over and then closed stays closed.** `browser_scroll` moves one of the agent's tabs a screen at a time — or to the top/bottom, or to an element's `ref` from `browser_read` — and never asks you first, on your tabs and its own alike. A tab the agent opened is still reopened at its last address when it is closed; a tab **you** handed over and then closed is no longer reopened: the agent is told it stays closed and can list the current tabs with `browser_tabs`. An extension older than this build answers `browser_scroll` with «unknown page op» and is told to run `tentacle browser setup` and reload it.
+- **Sub-agents have names, and every one shows its model.** `agent_task` takes an optional `name` (a short slug such as `fix-tests`); the sub-agent list, the `→ fix-tests` input rule, notices, the quit prompt and the phone's Activity sheet show it, and an unnamed child reads `agent #N` instead of `sa-N` (`agent_control` accepts the name too). Every sub-agent row now shows its model: dimmed when it is the main agent's, in full ink when it differs. Names survive a reload.
+- **`/detach`.** Leave a TUI without ending the session: it hands the session to the folder's daemon (`--no-relay` when it has to start one, then the TUI exits and the exit line says how to come back), waits for the turn boundary and refuses while a background job or a sub-agent runs; on the daemon and on `connect` it detaches like a quit, in a pod it leaves the workload (and its resident daemon) there — an in-flight turn is refused rather than cut, since a pod takes its model from the window that leaves — and a `--rm` run refuses it rather than delete the workload behind your back.
+
+### Changed
+
+- **`tentacle pair` is easier to read.** The QR sits beside the instructions on terminals of 80+ columns, and the "Add it? [y/N]" question is set apart in a box with the code to compare in bold.
+- **`tentacle ps` is one table of what is live, and says how to open it.** Open TUIs, running daemons and kept workloads are rows of one `NAME ENGINE WHERE STATE SESSIONS` table (`tui` and `daemon` are engines; docker and podman show the mounted folder), followed by one `open:` line with the real commands. `-o wide` adds PID, PORT, AGE and HOST, a daemon shows its paired name, one that `ps` cannot read says `hidden (token)`, and `tentacle connect <ps id|folder>` names the command that works.
+
+### Fixed
+
+- **A published app is online only while its process runs.** Quitting the TUI (any way, closing the window included) or stopping `tentacle daemon` now takes its apps offline first, and a restart never publishes them again by itself; the lease behind a killed process is 2 minutes. Offline apps get a one-tap **Republish** at the same address (`/apps` and the phone), the first publish offers **Allow & keep updated**, apps open without the first-visit warning, and they now live at `https://<id>.tntcl.dev` — apps on the old domain go offline at the switch and Republish puts them on the new one.
+- **Swiping a wide code block or table scrolls it.** On the phone, a sideways swipe inside a scrollable block no longer reveals the message's time instead; the time still shows from plain text, or once the block is at its right end.
+- **The Windows binary runs again.** The v0.11.0 `tentacle.exe` printed nothing and exited for every command, so `install.ps1` refused it; every release binary is now checked for its `--version` output before it ships.
+
 ## [0.11.0] - 2026-12-01
 
 ### Added
