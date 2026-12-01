@@ -184,4 +184,16 @@ As built, in plan order:
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-12-01*
+
+**Verdict: PASS** (no HIGH/MEDIUM).
+
+- **Gate (narrow):** 18 touched test files (protocol, core ledger/jobs, tools task/agent-control, client, daemon log-store/seam/progress, TUI slug/list/panel/notify, mobile activity/detail/slug, `json-schema`) → 414 pass / 0 fail. `bun run lint` clean (3061 files). `bun run typecheck` green, `tsc -p apps/mobile` included. Full `bun run check` not run here (that's the orchestrator's merge gate).
+- **§7 "pod is not trusted":** a name never becomes a key. Every method, `dockKindOf`, testID and stop/message call still takes the `sa-N` id. `boundRow` (`packages/client/src/subagents.ts:45`) keeps a name only if it passes `isSubagentName(clean(...))`. The grammar can't produce `#` or a space, so a name can't impersonate `agent #N`. It also refuses id-shaped names (`sa-N`, `bg-N`, `sc-N`). `agentLabel`/`subagentLabel` fall back to `agent #N` when two rows share a name. In the permission prompt the label sits inside the existing "· background" sub-agent line and decides nothing. No laptop effect is reachable through a name.
+- **Protocol:** both fields are additive optional. `subagents` stays `display` and the marker stays non-critical, so no `protocol.d` note is needed. `protocol.json` is regenerated and `json-schema.test` passes.
+- **Mutation:** my own mutation script was blocked by the sandbox, so I didn't re-run it. Non-vacuity was checked by reading the tests: `packages/client/test/subagents.test.ts:388-390` fails if the `isSubagentName` gate is dropped. Execution's mutation list (TUI tone, mobile dim) matches the assertions in the tests.
+- **Low/nit (not blocking):**
+  - `unusedNameText` (`packages/tools/src/task.ts:233`) blames the grammar even when a valid name ran out of suffixes past `-99`.
+  - `AgentJobs.resolveAgentId` (`packages/core/src/agent-jobs.ts:497`) matches names on running children only, so `status <name>` on a finished child answers "no such".
+  - `AgentJobLedger.adopt`'s D10 re-suffix has no caller in `src` yet.
+- **Not run:** the mobile simulator e2e gate (optional). The mobile view-models are covered by the unit tests above.
