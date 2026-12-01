@@ -509,6 +509,55 @@ it.
 are real. It missed that Bun's `close()` keeps the buffer after the handler has
 run.
 
+### Round 2
+
+*— claude-opus-5-5, 2026-12-01* (fresh context, same model family)
+
+**Verdict: REQUEST-CHANGES.** The round-1 fix is real for the leg the budget
+picks, but the gate is red and the same attack still works through the other
+leg.
+
+1. **HIGH — `bun run typecheck` fails.** The new test helper has a type error:
+   `apps/relay/test/server-backpressure.test.ts:291` reports
+   `TS2322: Type 'Buffer' is not assignable to type 'Uint8Array<ArrayBufferLike>'`
+   (it comes from `let tail = Buffer.alloc(0)` and the later `Buffer.concat`).
+   `bun run check` short-circuits on it. Executor ran only Biome and `bun test`,
+   which does not typecheck.
+2. **HIGH — the PEER leg is still closed gracefully and can pin the same
+   bytes.** `dropStream` (`apps/relay/src/server.ts:394`) runs
+   `closeSocket(peer, code)` with a graceful `close()`. The close handler
+   releases the peer's budget entry synchronously, while Bun keeps its queue
+   until the peer reads or the 60 s idle timeout fires (round-1 probe). The
+   round-1 scenario already assumes the attacker owns both ends, so it can make
+   both legs stop reading:
+   - its daemon fills the phone leg to just under the per-leg cap (≈ 8 MiB,
+     under the 16 MiB client share);
+   - then its phone pushes the accept leg over the cap.
+   The relay terminates the accept leg and closes the phone leg gracefully. The
+   phone leg's ≈ 8 MiB drops out of `bufferedBytes` but stays in RSS. That is
+   ≈ 8 MiB per stream, as in round 1: ≈ 240 MiB per /64 per minute.
+   *Fix direction:* terminate the peer too when its `getBufferedAmount()` is
+   above a small threshold. A live reader holds about 0 bytes, so it still gets
+   the flushed `4429`. Then add a test with both legs stuck.
+
+**Holds:**
+- The budget-picked leg is terminated. Mutation `closeSocket(key, code, true)`
+  → `false` makes the new test fail
+  (`expect(after.closeFrame).toBeUndefined()`). Reverted, and `git status` is
+  clean.
+- `terminate()` runs the `close` handler, so the accounting and the gauges are
+  released. My round-1 probe saw 10/10 handlers fire and RSS drop from 74 to
+  18 MiB.
+
+**Gate:**
+- `bun test apps/relay/test packages/protocol/test/relay.test.ts` → 351 pass /
+  0 fail.
+- `bun run lint` is clean.
+- `bun run typecheck` FAILS (finding 1).
+
+Finding 2 is reasoned from the Bun behaviour measured in round 1. No
+relay-level run with both legs stuck was done.
+
 ## Appendix — history
 
 ### Fix round 1 (Execution)
