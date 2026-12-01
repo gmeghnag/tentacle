@@ -391,3 +391,70 @@ then remove, as s2 did).
 ## Execution
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-01* (fresh context; the same model family as the planner, not the executor, which was DeepSeek)
+
+**Verdict: REQUEST-CHANGES.**
+
+Gate: `bun run typecheck` **FAILS** (2 errors, `apps/mobile`); `bun run lint` **FAILS**
+(10 format/organizeImports errors in 8 files, baseline 0); the touched test files are
+green (115 pass, 0 fail: core job-reads, agent-job-ledger, tui job-rows/state/auto-wake).
+Full `bun run test` and the e2e gate were NOT run (the typecheck already fails; one iOS
+build at a time on this Mac).
+
+Findings:
+
+1. **HIGH: the phone imports a symbol core does not export.** `apps/mobile/src/session-store.ts:18`
+   imports `emptyLedger` from `@tentacle/core`; core has no such export (`rg emptyLedger
+   packages/core/src` is empty; the TUI's `emptyLedger(owner)` is a different function).
+   At runtime it is `undefined`, so `jobLedgerOf` → `ledgerWith(undefined, …)` and
+   `jobReadViews(…, undefined)` → `ledger.get` throws a TypeError in `deriveSlices` as
+   soon as a session has a sub-agent row, a background launch or a `shell_output`. Also
+   `apps/mobile/src/job-rows.ts:94`: TS2345 (`views[index]` may be `undefined`).
+2. **HIGH: the TUI launch row (D10) is dead code.** `packages/tui/src/render-lines.ts:1013-1018`
+   returns for every `tool.name === "shell"` BEFORE the new `tool.job?.kind === "launch"`
+   branch (`:1023`), and launch views are only made for `shell` calls. Repro
+   (`.tentacle/tmp/job-rows-s3/launch.ts`, `projectJobItems` + `itemLines` on a named launch):
+   the view is `{"kind":"launch","label":"nap","note":"Wait a bit"}`, but the drawn row is
+   `● Wait a bit 0.0s` / `⎿ $ sleep 20`; expanded it still shows
+   `started background job bg-1 (name: nap) …shell_output({ job_id: "bg-1" })…`, the
+   exact text D10 says is never drawn. The name never appears on the TUI launch row.
+3. **HIGH: most of the plan's tests are missing.** Plan Tests 3–8 and 10 have no file in
+   the diff: no exec `background` test (assignment, `-2`, never reused), no tools test
+   (schema `name`, result text, unused sentence, the contract test through `launchedId`),
+   no protocol / daemon `jobs-view` (`name` iff valid, `sameJobs`) / client (`boundRow`,
+   `gateExitMeta` dropping `"Evil\u001b[31m"`, `bg-2`) / cli `remoteJobsView` test, no
+   `apps/mobile/test/job-rows.test.ts`, no session-store / activity test. Test 9's named
+   launch (`● nap  Wait a bit`) and Ctrl+O assertions are absent, which is how finding 2
+   got through. Every trust-relevant reader added (D5/D9) is untested.
+4. **MEDIUM: the phone's list memo never hits while any job or sub-agent row exists.**
+   `apps/mobile/src/session-store.ts:175-181` builds the ledger from `emptyLedger` on
+   every `deriveSlices`; `ledgerWith` returns a NEW Map whenever its base lacks the rows,
+   so `last.ledger !== ledger` (`:214`) on every publish. The plan keyed the memo on the
+   `jobs`/`subagents` REFERENCES (D11, failure mode "Perf"); this one re-runs
+   `projectJobRows` + `stepLayout` + `noticeLooks` on every publish (each keystroke and
+   stream delta) for the whole life of a background job.
+5. **MEDIUM: no changelog fragment.** The metadata names `changelog.d/job-rows-s3.added.md`
+   for a user-visible change; it is not in the diff.
+
+Mutations (non-vacuity, core): removing the duplicate-name rule in `labeller` → 1 fail;
+removing the `(name: …)` group from `SHELL_LAUNCH` → 3 fails. Both reverted from a backup;
+`git status --porcelain` empty afterwards.
+
+Premises checked: `jobMetaWire` is the one carrier and validates `name` (TRUE,
+`jobs-view.ts:36-50`); `sameJobs` compares `name` (TRUE); `assignName` is a behaviour-
+preserving extraction (TRUE: same body, ledger tests green unchanged); `toolLabel(
+"shell_output")` is `Read output` (TRUE); D6 `unnamedLabel` is in core and re-exported by
+both clients (TRUE).
+
+Attacks tried: (a) a forged `(name: BG-2)` in a launch result → dropped by `launchedId`
+(holds, tested); (b) the same name on two ids → both `#N` (holds, mutation-proven);
+(c) the TUI launch shape end to end → broken (finding 2); (d) the phone's ledger memo
+identity → broken (finding 4); (e) the dock `job_kill` key → still `job.id` (holds, by
+reading `background-list.ts:501-504`). §7: no protocol bump is needed (both fields
+additive on `display` kinds), no persistence format change; the pod-supplied name is
+validated by daemon, client, projection and dock (holds by reading; untested, finding 3).
+
+Executor behaviour: the core projection is careful and well tested, but the gate was not
+run (typecheck and lint red), the plan's test list was largely skipped, and the
+`## Execution` section is empty: no as-built record and no drift noted.
