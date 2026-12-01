@@ -262,8 +262,9 @@ Red before green on the property; mutation notes per test.
   **Allow once types once on a one-shot token, opens NO lease (no `kind:"lease"`
   arm, no lease notice) and the next action asks again** — red today
   (mutation: drop the `choice` check in `armFor` → red); `choice:"lease"` →
-  lease, next action unasked; `choice:"lease"` on a hard ask → no lease
-  (mutation: drop `askable.grants` → red); no turn id → no `desktopLease`.
+  lease, next action unasked; `choice:"lease"` on a hard ask → no lease (the
+  property is pinned; `gate`'s `askable.grants` guard is redundant defence in
+  depth — see Review 2 and `### Fix round 1`); no turn id → no `desktopLease`.
 - `packages/client/test/desktop-action-permission.test.ts`: `desktopLease` iff
   desktop tool AND option offered (not for another tool offering it; not from a
   planted field); `decide`: `choice:"lease"` → `desktop_lease`; on a hard ask →
@@ -432,6 +433,65 @@ Implementation above is what they pin.
 Green after the fix: `cli/test/desktop-actions-e2e` 7 (3 consecutive runs),
 `cli/test/desktop-tools-wiring` 13, `scripts/test/mockup-kit` 42;
 `bunx biome check` clean on both test files.
+
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-01* (fixing Review round 1)
+
+**1 (HIGH) — mobile e2e flow 51, now on the d4b behaviour.** The flow answered a
+grant ask with «Allow once», which by design opens NO lease, and then waited for
+`desktop-banner`. Rewritten in four files:
+
+- `apps/mobile/e2e/flows/51-desktop-control.yaml:100-107` — the ask now asserts ALL
+  THREE rows and the caption (`perm-allow_once`, `perm-desktop_lease`,
+  `perm-reject_once`, `perm-caption`); «Allow once» is tapped FIRST and the flow
+  then waits for `turn-idle` (that answer ends the turn: the plan's step 4) and
+  asserts `desktop-banner` is absent (`:116-121`); a SECOND prompt (`:124`) proves
+  the next action asks again, and only its «Allow 10 min» opens the lease. The
+  banner steps below are untouched.
+- `apps/mobile/e2e/flows/51-desktop-once.js` (new) — the first ask's prompt, NO
+  `HOLD`, so its turn really ends (a `HOLD` would keep it open and swallow the
+  second prompt); `51-desktop-prompt.js` keeps `HOLD` for the lease turn and its
+  comment now says it is the second ask.
+- `apps/mobile/e2e/flows/51-desktop-ops.js` — the computer-side proof, updated to
+  the two-answer reality: TWO inputs, THREE arms (the one-shot's, the lease's, and
+  the +10 min re-arm of the SAME lease token), the one-shot token ≠ the lease
+  token, each input on the token of its own arm, and ≥2 disarms (Stop reaching the
+  helper, plus the one-shot's own end).
+
+Red before green, both on the simulator (`scripts/e2e-gate.sh 0B43D716-… --only
+51-desktop-control`):
+- pre-fix flow, this branch: `GATE FAIL — 0 passed, 1 failed (of 1; 103 s)`, run
+  1796088124058, `[Failed] 51-desktop-control (Assertion is false: id:
+  desktop-banner is visible)`.
+- fixed flow: `GATE PASS — 1 passed, 0 failed (of 1; 122 s)`, run 1796088672962 —
+  re-run once for flake at the same tree: `GATE PASS — 1 passed, 0 failed (of 1;
+  190 s)`, run 1796089469278 (the ops check's 3-arm read is the flake-prone step:
+  the +10 min re-arm of the lease token landed both times).
+
+Mutation (non-vacuity of the new ask assertions, then reverted — `permission-sheet.ts`
+sha1 back to `f6a03bd3…`): drop the `req.desktopLease === true` spread in
+`apps/mobile/src/permission-sheet.ts:349-357` (no «Allow 10 min» row) → `GATE FAIL
+— 0 passed, 1 failed (of 1; 98 s)`, run 1796088849345, `[Failed] … (Assertion is
+false: id: perm-desktop_lease is visible)`. The «no banner after Allow once»
+step is NOT pinned by a mutation of its own: every code path that would arm a
+lease on an «Allow once» answer (`gate`'s `askable.grants`, `armFor`'s `lease`,
+core's `grantLease`) is layered behind another, and the lease ends with its turn
+anyway — that property is pinned by `tools/test/desktop-actions.test.ts` (its
+`armFor` mutation is red, Review round 1), not by the flow.
+
+Narrow re-check after the edits: `bun test apps/mobile/test/e2e-flows.test.ts
+apps/mobile/test/e2e-gate.test.ts` → 122 pass / 0 fail; `bunx biome check` on the
+three flow scripts → clean. No production code changed in this round.
+
+**2 (low) — the false mutation claim.** The Tests list said "drop
+`askable.grants` → red". It is not red and cannot be: `armFor` already requires
+`decision.grants && lease && decided.turnId !== ""` (`packages/tools/src/desktop.ts:642`)
+and, with no lease store, refuses outright (`:634`) — so the `gate` guard
+(`:535`) is unreachable defence in depth, exactly as Review 2 says. The claim is
+corrected in place (no test invented for a guard no caller can observe); the
+observable property — a hard ask never opens a lease — stays pinned where it
+bites (`armFor`, core's `grantLease`, the daemon's option list).
 
 ## Review
 
