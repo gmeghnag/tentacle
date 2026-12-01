@@ -154,9 +154,9 @@ jobs:
           codesign --verify --verbose dist/tentacle-desktop-darwin
           out="$(./dist/tentacle-desktop-darwin --version)"
           echo "${out}"
-          # `<cli version> protocol 1`: the installer compares BOTH (decision 2).
+          # `<cli version> protocol 2`: the installer compares BOTH (decision 2).
           case "${out}" in "tentacle-desktop "*) ;; *) echo "::error::unexpected --version: ${out}"; exit 1 ;; esac
-          case "${out}" in *" protocol 1") ;; *) echo "::error::unexpected protocol: ${out}"; exit 1 ;; esac
+          case "${out}" in *" protocol 2") ;; *) echo "::error::unexpected protocol: ${out}"; exit 1 ;; esac
 
       - uses: actions/upload-artifact@v4
         with:
