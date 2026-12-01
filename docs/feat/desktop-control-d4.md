@@ -455,6 +455,13 @@ review) scopes it to `desktop-control-d4b`. Grants still behave as D3. The
 orchestrator must confirm that d4 may merge without it, and track d4b (O8 also
 uses that name).
 
+**Orchestrator confirmation (2026-12-01 01:10, claude-opus-5-5):** CONFIRMED.
+The owner decided on 30/11 (23:10, mockup 1B) that the three answers are a
+SEPARATE task: `feat/desktop-control-d4b` is in TODO.md (c09a8012) and queued
+after d4. D4 merges without it; until d4b lands, approving a `grants: true`
+ask opens the lease as in D3. Reviewers: Finding 1 is out of D4's scope, not
+a blocker.
+
 **Finding 2 (MEDIUM, S5 partial): simulator check done; mockups still unseen.**
 New flow `51-desktop-control` over the CLI tests' fake helper (a `desktop-helper`
 hook installs it and restarts `serve`): the `/tools` desktop band and note, the
@@ -543,3 +550,16 @@ still passes. The banner's closed chevron (`⌄`) renders smaller than the open 
 - Older client: `desktop_lease` is `display`; the fields and methods are additive. No `protocol.d/` note is needed, and none was added (correct).
 
 **Executor behaviour:** honest. It stopped on the unapproved owner note instead of building it, declared S5 partial, and listed its drift (8 items) and its mutations.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-01* (fresh context, same model family as the planner)
+
+**Verdict: PASS.**
+- **Finding 1 (Allow once / Allow 10 min): closed as out of scope.** The orchestrator recorded the owner's decision (30/11 23:10): it is `feat/desktop-control-d4b`, which is on main's `TODO.md` (line 99), Blast load-bearing. D4 keeps D3's grant behaviour, by decision.
+- **Finding 2 (S5): fixed.** The new e2e flow `51-desktop-control` passes in my run: `GATE PASS — 1 passed, 0 failed … (of 1; 119 s)`. For red I rely on the executor's run on ef531765 (`GATE FAIL — 0 passed, 1 failed`); I did not re-run it. The mockups are still unseen by the executor, so the owner's eye on 1B/2A/2B remains the visual check.
+- **Mutations (mine, each restored, tree byte-identical):**
+  - `pictureHeight` returning the cap → `desktop-lease-view.test.ts` 1 fail.
+  - Dropping the `picture` rule in `initialDetent` → `sheet-plan.test.ts` 1 fail.
+- **Checks:** `bun run typecheck` clean; `bun run lint` clean (2970 files). Round-2 touched tests (6 files) pass: 235 / 0.
+- **Regressions on the diff:** the `picture` detent applies only to `permission`, and a remembered detent still wins. The e2e hook restarts `serve` inside its own run dir/config only. The fake helper's `FAKE_DESKTOP_SHOT` is opt-in and defaults to the 1-px PNG. Nothing found at HIGH or MEDIUM.
