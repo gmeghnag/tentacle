@@ -62,6 +62,8 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
     permission,
     dock,
     drawerJob,
+    targetLabel,
+    permissionLabel,
     linkView,
     shownModel,
     shownTarget,
@@ -150,7 +152,9 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
             replyable={permission.choices.some((c) => c.reply === true)}
             leaseMinutes={permission.leaseMinutes}
             {...(permission.pendingAgent
-              ? { agentLine: permissionAgentLine(permission.pendingAgent, columns) }
+              ? {
+                  agentLine: permissionAgentLine(permission.pendingAgent, columns, permissionLabel),
+                }
               : {})}
           />
         ) : (
@@ -239,7 +243,12 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
                     // A JOB's drawer is read-only and the input stays on the main
                     // agent: a PLAIN rule, no `→ bg-3` (owner Q1 (a)).
                     dock.focus.kind === "open" && drawerJob === null
-                      ? { kind: "target", id: dock.focus.id, ended: dock.focus.ended !== null }
+                      ? {
+                          kind: "target",
+                          id: dock.focus.id,
+                          ...(targetLabel !== undefined ? { label: targetLabel } : {}),
+                          ended: dock.focus.ended !== null,
+                        }
                       : dock.focus.kind === "list" || dock.focus.kind === "open"
                         ? { kind: "plain" }
                         : { kind: "model" },

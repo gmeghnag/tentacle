@@ -5,39 +5,46 @@ import { subagentNotifyNotice } from "../src/subagent-notify.ts";
 // shows. Pure: the component paints the string this returns.
 
 describe("T18: subagentNotifyNotice", () => {
-  test("one line: `sa-1 → agent: <first line>`", () => {
+  test("one line: `agent #1 → agent: <first line>`", () => {
     expect(subagentNotifyNotice({ agentId: "sa-1", text: "found X", wake: true })).toBe(
-      "sa-1 → agent: found X",
+      "agent #1 → agent: found X",
     );
+  });
+
+  test("a LABEL is painted instead of the id when the caller has one (D9)", () => {
+    // The list's label (the slug), else `agent #N`: the notice never shows `sa-N`.
+    expect(
+      subagentNotifyNotice({ agentId: "sa-1", text: "found X", wake: true }, "fix-tests"),
+    ).toBe("fix-tests → agent: found X");
   });
 
   test("only the FIRST line of a multi-line message", () => {
     expect(
       subagentNotifyNotice({ agentId: "sa-2", text: "first line\nsecond\nthird", wake: false }),
-    ).toBe("sa-2 → agent: first line");
+    ).toBe("agent #2 → agent: first line");
   });
 
   test("a long first line is cut at 200 characters with an ellipsis", () => {
     const notice = subagentNotifyNotice({ agentId: "sa-1", text: "x".repeat(500), wake: true });
-    const body = notice.slice("sa-1 → agent: ".length);
+    const body = notice.slice("agent #1 → agent: ".length);
     expect(body).toHaveLength(200);
     expect(body.endsWith("…")).toBe(true);
   });
 
   test("a 200-character first line is kept whole (no ellipsis)", () => {
     const notice = subagentNotifyNotice({ agentId: "sa-1", text: "y".repeat(200), wake: true });
-    expect(notice.slice("sa-1 → agent: ".length)).toBe("y".repeat(200));
+    expect(notice.slice("agent #1 → agent: ".length)).toBe("y".repeat(200));
   });
 
   test("an empty or whitespace-only text still says something honest", () => {
     expect(subagentNotifyNotice({ agentId: "sa-1", text: "   \n rest", wake: true })).toBe(
-      "sa-1 → agent: (no text)",
+      "agent #1 → agent: (no text)",
     );
   });
 
   test("a control character never reaches the terminal as one", () => {
     const notice = subagentNotifyNotice({ agentId: "sa-1", text: "a\u001b[31mb", wake: true });
     expect(notice).not.toContain("\u001b");
-    expect(notice).toBe("sa-1 → agent: a [31mb");
+    expect(notice).toBe("agent #1 → agent: a [31mb");
   });
 });

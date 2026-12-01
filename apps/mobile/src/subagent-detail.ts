@@ -12,7 +12,8 @@
  */
 import type { JobOutputResult, JobRow, SubagentRow } from "@tentacle/protocol";
 import type { ChildReport, FinishedChild } from "./activity-memory.ts";
-import { elapsed, oneLine } from "./activity.ts";
+import { type MetaPart, dimParts, elapsed, joinParts, modelPart, oneLine } from "./activity.ts";
+import { subagentLabel } from "./subagent-label.ts";
 
 /** How many of a child's latest steps the detail shows (owner Q17). */
 export const STEPS_SHOWN = 5;
@@ -103,9 +104,15 @@ export interface DetailSent {
 }
 
 export interface SubagentDetailView {
+  /** The KEY (testIDs, stop, message). */
   readonly id: string;
+  /** What the person reads: its slug, else `agent #N` (docs/feat/subagent-slug-model.md D9). */
+  readonly label: string;
   readonly title: string;
+  /** `metaParts` joined with ` · ` (accessibility, tests). */
   readonly meta: string;
+  /** The meta line's parts: dimmed, except a model that differs from the main one (D1/D2). */
+  readonly metaParts: readonly MetaPart[];
   readonly running: boolean;
   /** `… n earlier`, or `null` when every step is shown. */
   readonly earlier: string | null;
@@ -139,6 +146,8 @@ export function detailView(
   target: DetailTarget,
   sent: readonly SentMessage[],
   now: number,
+  /** The live rows (a label is unique among them) and the header's model (D1). */
+  context: { readonly rows?: readonly SubagentRow[]; readonly mainModel?: string | null } = {},
 ): SubagentDetailView {
   const live = target.kind === "live";
   const row = live ? target.row : target.child.row;
@@ -152,18 +161,29 @@ export function detailView(
       : report.lost
         ? "lost"
         : "finished";
-  return {
-    id: row.id,
-    title: oneLine(row.description),
-    meta: [
-      outcome ?? oneLine(row.state),
-      row.id,
-      oneLine(row.agentType),
-      ...(row.model === undefined ? [] : [oneLine(row.model)]),
+  const label = subagentLabel(row.id, context.rows ?? [], row);
+  // A live child always names its model (D1); a finished one keeps today's
+  // "only when it differs" (it has no live main to compare against).
+  const model: readonly MetaPart[] = live
+    ? [modelPart(row, context.mainModel)]
+    : row.model === undefined
+      ? []
+      : [{ text: oneLine(row.model), dim: false }];
+  const metaParts: readonly MetaPart[] = [
+    ...dimParts([outcome ?? oneLine(row.state), label, oneLine(row.agentType)]),
+    ...model,
+    ...dimParts([
       steps(row.toolUses),
       ...(live ? [elapsed(now - row.startedAt)] : []),
       tokens(row.tokens),
-    ].join(" · "),
+    ]),
+  ];
+  return {
+    id: row.id,
+    label,
+    title: oneLine(row.description),
+    meta: joinParts(metaParts),
+    metaParts,
     running: live,
     earlier: earlier > 0 ? `… ${earlier} earlier` : null,
     steps: window.map((text, i) => ({
@@ -182,7 +202,7 @@ export function detailView(
       copy: report !== null,
       show: report !== null,
     },
-    placeholder: `Message ${row.id}…`,
+    placeholder: `Message ${label}…`,
   };
 }
 
@@ -225,6 +245,8 @@ export interface SheetDetailInput {
   readonly sent: SentMemory;
   /** The open job's last read, as the controller holds it. */
   readonly job: { readonly id: string; readonly output: JobOutputResult | null } | null;
+  /** The header's model: a live child on it shows it dimmed (docs/feat/subagent-slug-model.md D1). */
+  readonly mainModel?: string | null;
 }
 
 export type SheetDetail =
@@ -260,7 +282,10 @@ export function sheetDetail(
   }
   return {
     kind: "child",
-    view: detailView(target, input.sent[focus.id] ?? [], now),
+    view: detailView(target, input.sent[focus.id] ?? [], now, {
+      rows: input.subagents ?? [],
+      mainModel: input.mainModel ?? null,
+    }),
     report: target.kind === "finished" ? target.report : null,
   };
 }
@@ -321,13 +346,18 @@ export function killJobOutcome(
 }
 
 /** Stop is destructive: one confirmation that names what is lost (F17). */
-export function stopConfirm(target: { readonly kind: "child" | "job"; readonly id: string }): {
+export function stopConfirm(target: {
+  readonly kind: "child" | "job";
+  readonly id: string;
+  /** What the person reads (a child's slug, else `agent #N`); the id when absent. */
+  readonly label?: string;
+}): {
   readonly title: string;
   readonly message: string;
   readonly confirm: string;
 } {
   return {
-    title: `Stop ${target.id}?`,
+    title: `Stop ${target.label ?? target.id}?`,
     message:
       target.kind === "child"
         ? "Its work so far is lost to the agent."

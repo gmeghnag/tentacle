@@ -439,8 +439,8 @@ describe("F8: the 5-row window with 4 children + 3 jobs", () => {
     const f = frame();
     expect(f).toContain("─ background · 7 ");
     // Five rows: the four children, then the FIRST job (paint order).
-    expect(f).toContain("sa-1");
-    expect(f).toContain("sa-4");
+    expect(f).toContain("agent #1");
+    expect(f).toContain("agent #4");
     expect(f).toContain("bg-1");
     expect(f).toContain("↓2 ·");
     // Four DOWNs: the selection lands on the FIRST job (item 5), still the last

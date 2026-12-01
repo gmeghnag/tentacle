@@ -172,7 +172,7 @@ describe("D1: typing with the dropdown open reaches the input and the MAIN agent
     expect(frame()).toContain("hello");
     // The dropdown is STILL there while the user types (owner decision).
     expect(frame()).toContain("background · 2");
-    expect(frame()).toContain("sa-1");
+    expect(frame()).toContain("agent #1");
     app.stdin.write(ENTER);
     await delay(80);
     // Enter reached the main agent — not a child, not the dock's `open`.
@@ -219,7 +219,7 @@ describe("D3: typing `xyz` never arms or stops anything (no bare x/y in the list
     const f = frame();
     expect(f).toContain("xyz");
     // Never armed: the confirm's words are nowhere, and nothing was stopped.
-    expect(f).not.toContain("stop sa-1?");
+    expect(f).not.toContain("stop agent #1?");
     expect(api.killSubagents).toHaveLength(0);
     expect(api.killJobs).toHaveLength(0);
     app.unmount();
@@ -227,7 +227,7 @@ describe("D3: typing `xyz` never arms or stops anything (no bare x/y in the list
 });
 
 describe("D4: ctrl+x then ctrl+x stops the selected child", () => {
-  test("`killSubagent('sa-1')`, the armed rule naming ctrl+x, and nothing typed", async () => {
+  test("`killSubagent('agent #1')`, the armed rule naming ctrl+x, and nothing typed", async () => {
     const { app, api, frame } = await mount({ rows: [BACKGROUND_ROW.sa1, BACKGROUND_ROW.sa2] });
     await openDropdown(app);
     app.stdin.write(CTRL_X);
@@ -260,7 +260,7 @@ describe("D5: ↓ from the input goes back into the list", () => {
     // ↓ moves the selection again.
     app.stdin.write(DOWN);
     await delay(40);
-    expect(frame()).toContain("› ● sa-2");
+    expect(frame()).toContain("› ● agent #2");
     app.unmount();
   });
 
@@ -325,7 +325,7 @@ describe("D7: with the dropdown PINNED (typing), ctrl+x is the INPUT's — never
     expect(api.killSubagents).toHaveLength(0);
     expect(api.killJobs).toHaveLength(0);
     // Never armed, never swallowed as an arm: the calm rule is still the typing one.
-    expect(frame()).not.toContain("stop sa-1?");
+    expect(frame()).not.toContain("stop agent #1?");
     expect(frame()).not.toContain("ctrl+x stop · any other key cancels");
     expect(frame()).toContain("↓ list · esc close");
     // The keys never left the input: the draft is still there, still being edited.

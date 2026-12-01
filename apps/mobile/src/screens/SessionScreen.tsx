@@ -193,6 +193,7 @@ import {
   showRow,
   stopConfirm,
 } from "../subagent-detail.ts";
+import { subagentLabel } from "../subagent-label.ts";
 import { type Palette, typography } from "../theme.ts";
 import { type ListItem, isOpen, listData, toggleOpen } from "../tool-steps.ts";
 import { type ToolsSegmentId, toolsSummary } from "../tools-view.ts";
@@ -1041,8 +1042,11 @@ export function SessionScreen({
       reports,
       opened: activity.memory.opened,
       schedules: hubSlice.schedules,
+      // The header's model: an inherited child's model part says it, dimmed
+      // (docs/feat/subagent-slug-model.md D1).
+      mainModel: hubSlice.view.headerModel,
     }),
-    [activity, reports, hubSlice.schedules],
+    [activity, reports, hubSlice.schedules, hubSlice.view.headerModel],
   );
   const detailInput = useMemo<SheetDetailInput>(
     () => ({
@@ -1052,8 +1056,9 @@ export function SessionScreen({
       reports,
       sent: activity.sent,
       job: activity.job,
+      mainModel: hubSlice.view.headerModel,
     }),
-    [activity, reports],
+    [activity, reports, hubSlice.view.headerModel],
   );
   const activityVm = useMemo(
     () => activityView(activityInput, activityStamp),
@@ -1090,7 +1095,19 @@ export function SessionScreen({
     if (activityFocus === null) {
       return;
     }
-    const ask = stopConfirm(activityFocus);
+    // The title names the child as the person reads it (slug, else `agent #N`).
+    const ask = stopConfirm(
+      activityFocus.kind === "child"
+        ? {
+            ...activityFocus,
+            label: subagentLabel(
+              activityFocus.id,
+              activity.subagents ?? [],
+              activity.memory.finished.find((f) => f.row.id === activityFocus.id)?.row,
+            ),
+          }
+        : activityFocus,
+    );
     const stop =
       activityFocus.kind === "job"
         ? () => void controller.stopJob()

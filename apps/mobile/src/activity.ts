@@ -15,6 +15,7 @@
 import type { JobRow, ScheduleRow, SubagentRow } from "@tentacle/protocol";
 import type { ChildReport, FinishedChild } from "./activity-memory.ts";
 import { scheduleMetaText, scheduleTitle, wakesBadge } from "./schedule-view.ts";
+import { subagentLabel } from "./subagent-label.ts";
 
 export interface ActivityInput {
   /** The live list; `null` until the daemon reports one (an older daemon never does). */
@@ -26,18 +27,41 @@ export interface ActivityInput {
   readonly opened: readonly string[];
   /** The armed wakes; `undefined` until the daemon reports them (one without the feed never does). */
   readonly schedules: readonly ScheduleRow[] | undefined;
+  /**
+   * The main agent's model as the header paints it (docs/feat/subagent-slug-model.md
+   * D1): an inherited child's model part says THIS, dimmed. Absent/`null` → `main model`.
+   */
+  readonly mainModel?: string | null;
 }
+
+/**
+ * One part of a row's meta line. Every part is the sheet's dimmed caption
+ * (`dim: true`) except a child's model when it DIFFERS from the main one, which
+ * is full ink (`dim: false`) — luminance only, no new colour (the owner is
+ * colour-blind; docs/feat/subagent-slug-model.md D1/D2).
+ */
+export interface MetaPart {
+  readonly text: string;
+  readonly dim: boolean;
+}
+
+/** The token an inherited child's model part shows when the header has none. */
+export const MAIN_MODEL_FALLBACK = "main model";
 
 export interface ActivityRowView {
   readonly key: string;
   /** `scheduled`: the wakes' one summary row, a tap opens Session info's SCHEDULED WAKES. */
   readonly kind: "subagent" | "job" | "finished" | "scheduled";
-  /** `sa-N` / `bg-N`. */
+  /** `sa-N` / `bg-N`: the KEY (testIDs, stop, message). Never painted for a child. */
   readonly id: string;
+  /** What the person reads: a child's slug, else `agent #N`; a job's id (D9). */
+  readonly label: string;
   readonly title: string;
   /** The title is a command (drawn mono). */
   readonly mono: boolean;
+  /** `metaParts` joined with ` · ` (accessibility, tests). */
   readonly meta: string;
+  readonly metaParts: readonly MetaPart[];
   /** The latest step (a running sub-agent only). */
   readonly step?: string;
   readonly running: boolean;
@@ -102,22 +126,52 @@ function steps(n: number): string {
   return n === 1 ? "1 step" : `${n} steps`;
 }
 
-function subagentRow(row: SubagentRow, now: number): ActivityRowView {
+/** Every part dim: the plain meta line. */
+export function dimParts(texts: readonly string[]): readonly MetaPart[] {
+  return texts.map((text) => ({ text, dim: true }));
+}
+
+export function joinParts(parts: readonly MetaPart[]): string {
+  return parts.map((p) => p.text).join(" · ");
+}
+
+/**
+ * The model part of a live child (D1): its own model in full ink, or the main
+ * one it inherits (absent `model` = the main agent's), dimmed.
+ */
+export function modelPart(row: SubagentRow, mainModel: string | null | undefined): MetaPart {
+  if (row.model !== undefined) {
+    return { text: oneLine(row.model), dim: false };
+  }
+  const main = mainModel == null || oneLine(mainModel) === "" ? MAIN_MODEL_FALLBACK : mainModel;
+  return { text: oneLine(main), dim: true };
+}
+
+function subagentRow(
+  row: SubagentRow,
+  rows: readonly SubagentRow[],
+  mainModel: string | null | undefined,
+  now: number,
+): ActivityRowView {
   const latest = row.tail.at(-1);
+  const metaParts: readonly MetaPart[] = [
+    ...dimParts([subagentLabel(row.id, rows), oneLine(row.agentType)]),
+    modelPart(row, mainModel),
+    ...dimParts([
+      ...(row.state === "running" ? [] : [oneLine(row.state)]),
+      steps(row.toolUses),
+      elapsed(now - row.startedAt),
+    ]),
+  ];
   return {
     key: `sa:${row.id}`,
     kind: "subagent",
     id: row.id,
+    label: subagentLabel(row.id, rows),
     title: oneLine(row.description),
     mono: false,
-    meta: [
-      row.id,
-      oneLine(row.agentType),
-      ...(row.model === undefined ? [] : [oneLine(row.model)]),
-      ...(row.state === "running" ? [] : [oneLine(row.state)]),
-      steps(row.toolUses),
-      elapsed(now - row.startedAt),
-    ].join(" · "),
+    meta: joinParts(metaParts),
+    metaParts,
     ...(latest === undefined ? {} : { step: oneLine(latest) }),
     running: true,
     hasReport: false,
@@ -126,13 +180,16 @@ function subagentRow(row: SubagentRow, now: number): ActivityRowView {
 }
 
 function jobRow(row: JobRow, now: number): ActivityRowView {
+  const metaParts = dimParts([row.id, oneLine(row.status), elapsed(now - row.startedAt)]);
   return {
     key: `bg:${row.id}`,
     kind: "job",
     id: row.id,
+    label: row.id,
     title: oneLine(row.command),
     mono: true,
-    meta: [row.id, oneLine(row.status), elapsed(now - row.startedAt)].join(" · "),
+    meta: joinParts(metaParts),
+    metaParts,
     running: true,
     hasReport: false,
     unread: false,
@@ -141,18 +198,29 @@ function jobRow(row: JobRow, now: number): ActivityRowView {
 
 function finishedRow(
   f: FinishedChild,
+  live: readonly SubagentRow[],
   reports: ReadonlyMap<string, ChildReport>,
   opened: readonly string[],
 ): ActivityRowView {
   const report = reports.get(f.row.id);
   const outcome = report === undefined ? "report pending" : report.lost ? "lost" : "finished";
+  // A finished child is gone from the live rows: it names itself, unless a
+  // LIVE child now carries the same slug (D9).
+  const metaParts = dimParts([
+    subagentLabel(f.row.id, live, f.row),
+    oneLine(f.row.agentType),
+    steps(f.row.toolUses),
+    outcome,
+  ]);
   return {
     key: `done:${f.row.id}`,
     kind: "finished",
     id: f.row.id,
+    label: subagentLabel(f.row.id, live, f.row),
     title: oneLine(f.row.description),
     mono: false,
-    meta: [f.row.id, oneLine(f.row.agentType), steps(f.row.toolUses), outcome].join(" · "),
+    meta: joinParts(metaParts),
+    metaParts,
     running: false,
     hasReport: report !== undefined,
     unread: report !== undefined && !opened.includes(f.row.id),
@@ -187,9 +255,11 @@ function scheduledGroup(
         key: "scheduled",
         kind: "scheduled",
         id: "scheduled",
+        label: "scheduled",
         title: scheduleTitle(soonest),
         mono: false,
         meta: `next · ${scheduleMetaText(soonest, now)}`,
+        metaParts: dimParts([`next · ${scheduleMetaText(soonest, now)}`]),
         running: false,
         hasReport: false,
         unread: false,
@@ -200,10 +270,11 @@ function scheduledGroup(
 }
 
 export function activityView(input: ActivityInput, now: number): ActivityView {
-  const agents = (input.subagents ?? []).map((row) => subagentRow(row, now));
+  const live = input.subagents ?? [];
+  const agents = live.map((row) => subagentRow(row, live, input.mainModel, now));
   const jobs = (input.jobs?.rows ?? []).map((row) => jobRow(row, now));
   const jobCount = Math.max(input.jobs?.count ?? 0, jobs.length);
-  const finished = input.finished.map((f) => finishedRow(f, input.reports, input.opened));
+  const finished = input.finished.map((f) => finishedRow(f, live, input.reports, input.opened));
   const count = agents.length + jobCount;
   const unread = finished.filter((r) => r.unread).length;
   const groups: ActivityGroup[] = [];

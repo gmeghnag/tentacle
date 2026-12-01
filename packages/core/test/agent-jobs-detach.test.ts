@@ -32,7 +32,7 @@ function rig(cap = 2, now?: () => number) {
     launched: (s) => {
       n += 1;
       log.push(`launched:${s.description}`);
-      return `sa-${n}`;
+      return { agentId: `sa-${n}` };
     },
     ended: (id, stopReason, report) => log.push(`ended:${id}:${stopReason}:${report.length}`),
     ...(now ? { now } : {}),
@@ -63,7 +63,7 @@ describe("T1: adopt exchanges a slot for a running entry, at any cap", () => {
     const gate = Promise.withResolvers<AgentJobResult>();
     const controller = new AbortController();
     const id = slot.adopt(spec("map repo"), controller, live(), async () => gate.promise);
-    expect(id).toBe("sa-1");
+    expect(id).toEqual({ agentId: "sa-1" });
     expect(log).toEqual(["launched:map repo"]);
     // One slot out, one entry in: the cap is exactly as full as it was.
     expect(jobs.list().map((j) => j.agentId)).toEqual(["sa-1"]);
@@ -137,7 +137,7 @@ describe("T3: a throwing move or launch never takes the others down", () => {
       ended: () => {},
     });
     const slot = slotOf(jobs, "map repo");
-    let adopted: string | undefined = "not-run";
+    let adopted: unknown = "not-run";
     slot.movable(() => {
       adopted = slot.adopt(spec(), new AbortController(), live(), async () => ({ ...OK }));
     });
@@ -206,7 +206,7 @@ describe("T5: an adopted child is a normal background child", () => {
       live(3, 120, ["Read a.ts", "Read b.ts"]),
       async () => gate.promise,
     );
-    expect(id).toBe("sa-1");
+    expect(id).toEqual({ agentId: "sa-1" });
     const row = jobs.rows()[0];
     expect(row).toMatchObject({
       id: "sa-1",

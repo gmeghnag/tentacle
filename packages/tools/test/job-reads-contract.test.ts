@@ -76,7 +76,7 @@ describe("job-read parsers on the real tool texts", () => {
   test("agent_task's background start, then agent_control status: running, ended, failed, gone", async () => {
     let n = 0;
     const jobs = new AgentJobs(2);
-    jobs.bind({ launched: () => `sa-${++n}`, ended: () => {} });
+    jobs.bind({ launched: () => ({ agentId: `sa-${++n}` }), ended: () => {} });
     const gates = [Promise.withResolvers<TaskRunResult>(), Promise.withResolvers<TaskRunResult>()];
     let started = 0;
     const task = createTaskTool(

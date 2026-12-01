@@ -14,6 +14,7 @@ import { describe, expect, test } from "bun:test";
 import {
   AGENT_INBOX_MAX,
   AGENT_MESSAGE_MAX_CHARS,
+  AgentJobLedger,
   AgentJobs,
   type ToolContext,
 } from "@tentacle/core";
@@ -41,7 +42,7 @@ function rig(cap = 2): Rig {
   const ended: string[] = [];
   const jobs = new AgentJobs(cap);
   jobs.bind({
-    launched: () => `sa-${++n}`,
+    launched: () => ({ agentId: `sa-${++n}` }),
     ended: (id, stop) => ended.push(`${id}:${stop}`),
   });
   const gate = Promise.withResolvers<{ report: string; toolUses: number; stopReason: string }>();
@@ -129,7 +130,7 @@ describe("agent_control: the three actions do what their old tools did", () => {
 
   test("status: nothing running is not an error, and says how the report arrives", async () => {
     const jobs = new AgentJobs(1);
-    jobs.bind({ launched: () => "sa-1", ended: () => {} });
+    jobs.bind({ launched: () => ({ agentId: "sa-1" }), ended: () => {} });
     expect(await createAgentControlTool(jobs).execute({ action: "status" }, ctx)).toEqual({
       content:
         "no background sub-agents are running (subagents.maxParallel = 1). A [background] note arrives when one finishes.",
@@ -391,7 +392,7 @@ describe("agent_control: twoWay on changes the message result too", () => {
   test("an ADOPTED child (no agent_notify) is not promised as one that may answer", async () => {
     const jobs = new AgentJobs(2);
     let n = 0;
-    jobs.bind({ launched: () => `sa-${++n}`, ended: () => {} });
+    jobs.bind({ launched: () => ({ agentId: `sa-${++n}` }), ended: () => {} });
     const slot = jobs.acquire("map repo");
     if (!slot.ok) {
       throw new Error("expected a slot");
@@ -425,7 +426,7 @@ describe("agent_control status: a recently ended child", () => {
     let clock = startedAt;
     let n = 0;
     const jobs = new AgentJobs(2);
-    jobs.bind({ launched: () => `sa-${++n}`, ended: () => {}, now: () => clock });
+    jobs.bind({ launched: () => ({ agentId: `sa-${++n}` }), ended: () => {}, now: () => clock });
     const gate = Promise.withResolvers<typeof outcome>();
     jobs.start(
       { callId: "c1", agentType: "general", description: "Trace FA shared-mem root cause" },
@@ -474,5 +475,76 @@ describe("agent_control status: a recently ended child", () => {
         "no such background sub-agent: sa-9 — it finished, was stopped, or never existed. If it just finished, its report arrives as a [background] note.",
       isError: true,
     });
+  });
+});
+
+// docs/feat/subagent-slug-model.md D8 — the model chose a slug and reads it
+// back, so `agent_id` takes it. An id always wins; keys stay ids.
+describe("agent_control: the name is an alias of the id", () => {
+  /** One running child named `fix-tests`, via the real ledger. */
+  function namedRig() {
+    const ledger = new AgentJobLedger();
+    const jobs = new AgentJobs(2);
+    jobs.bind({
+      launched: (spec) => {
+        const agentId = `sa-${jobs.list().length + 1}`;
+        const body = ledger.background({
+          agentId,
+          callId: spec.callId,
+          agentType: spec.agentType,
+          description: spec.description,
+          ...(spec.requestedName !== undefined ? { requestedName: spec.requestedName } : {}),
+        });
+        return body?.name !== undefined ? { agentId, name: body.name } : { agentId };
+      },
+      ended: () => {},
+    });
+    const gate = Promise.withResolvers<{ report: string; toolUses: number; stopReason: string }>();
+    jobs.start(
+      { callId: "c1", agentType: "general", description: "map repo", requestedName: "fix-tests" },
+      async () => gate.promise,
+    );
+    return { jobs, gate };
+  }
+
+  test("status by name answers for that child", async () => {
+    const { jobs, gate } = namedRig();
+    const tool = createAgentControlTool(jobs);
+    const byName = await tool.execute({ action: "status", agent_id: "fix-tests" }, ctx);
+    const byId = await tool.execute({ action: "status", agent_id: "sa-1" }, ctx);
+    expect(byName).toEqual(byId);
+    expect(byName.isError).toBe(false);
+    expect(byName.content).toContain("sa-1");
+    gate.resolve({ report: "r", toolUses: 0, stopReason: "end_turn" });
+    await tick();
+  });
+
+  test("message by name is queued for the id", async () => {
+    const { jobs, gate } = namedRig();
+    const tool = createAgentControlTool(jobs);
+    const out = await tool.execute(
+      { action: "message", agent_id: "fix-tests", text: "also check X" },
+      ctx,
+    );
+    expect(out.isError).toBe(false);
+    expect(out.content.startsWith("queued for sa-1:")).toBe(true);
+    gate.resolve({ report: "r", toolUses: 0, stopReason: "end_turn" });
+    await tick();
+  });
+
+  test("an id always wins, and an unknown name stays today's error", async () => {
+    // A child named exactly like another child's id cannot exist (the grammar
+    // refuses `sa-N`), so "the id wins" is pinned on the resolution order: an
+    // id resolves even when a child's name is the same text it carries.
+    const { jobs, gate } = namedRig();
+    expect(jobs.resolveAgentId("sa-1")).toBe("sa-1");
+    expect(jobs.resolveAgentId("fix-tests")).toBe("sa-1");
+    expect(jobs.resolveAgentId("nobody")).toBeUndefined();
+    const tool = createAgentControlTool(jobs);
+    const unknown = await tool.execute({ action: "status", agent_id: "nobody" }, ctx);
+    expect(unknown.isError).toBe(true);
+    expect(unknown.content).toContain("nobody");
+    gate.resolve({ report: "r", toolUses: 0, stopReason: "end_turn" });
+    await tick();
   });
 });

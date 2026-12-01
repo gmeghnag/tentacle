@@ -18,7 +18,7 @@ const ctx = { sessionId: "s", signal: new AbortController().signal } as unknown 
 function rig() {
   let n = 0;
   const jobs = new AgentJobs(2);
-  jobs.bind({ launched: () => `sa-${++n}`, ended: () => {} });
+  jobs.bind({ launched: () => ({ agentId: `sa-${++n}` }), ended: () => {} });
   const notes: unknown[] = [];
   jobs.onNotify((note) => notes.push(note));
   const gate = Promise.withResolvers<{ report: string; toolUses: number; stopReason: string }>();

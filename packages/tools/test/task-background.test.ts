@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { AgentJobs, SubagentFailure, type ToolContext, type ToolResult } from "@tentacle/core";
+import {
+  AgentJobLedger,
+  AgentJobs,
+  SubagentFailure,
+  type ToolContext,
+  type ToolResult,
+} from "@tentacle/core";
 import { type TaskRunResult, type TaskRunner, createTaskTool } from "../src/task.ts";
 
 const TYPES = [{ name: "general", description: "all tools" }];
@@ -21,7 +27,7 @@ function jobsRig(cap = 2) {
   const ended: string[] = [];
   const jobs = new AgentJobs(cap);
   jobs.bind({
-    launched: () => `sa-${++n}`,
+    launched: () => ({ agentId: `sa-${++n}` }),
     ended: (id, stop) => ended.push(`${id}:${stop}`),
   });
   return { jobs, ended };
@@ -210,5 +216,106 @@ describe("B: a thrown background child keeps its count and partial output", () =
     ).toContain("started in background as sa-1");
     await tick();
     expect(exits).toEqual([{ report: PARTIAL, toolUses: 3 }]);
+  });
+});
+
+// docs/feat/subagent-slug-model.md D6/D7/D9 — the model names a child.
+describe("agent_task{name}", () => {
+  const keys = (t: ReturnType<typeof createTaskTool>) =>
+    Object.keys((t.inputSchema as unknown as { shape: object }).shape);
+
+  test("`name` is offered only where `background` is (a foreground child has no row)", () => {
+    const plain = createTaskTool(async () => DONE, TYPES);
+    const withBg = createTaskTool(async () => DONE, TYPES, { background: jobsRig().jobs });
+    expect(keys(plain)).not.toContain("name");
+    expect(keys(withBg)).toContain("name");
+  });
+
+  /** A rig whose host assigns names the way the daemon's ledger does. */
+  function namedRig() {
+    const ledger = new AgentJobLedger();
+    let n = 0;
+    const jobs = new AgentJobs(2);
+    jobs.bind({
+      launched: (spec) => {
+        const agentId = `sa-${++n}`;
+        const body = ledger.background({
+          agentId,
+          callId: spec.callId,
+          agentType: spec.agentType,
+          description: spec.description,
+          ...(spec.requestedName !== undefined ? { requestedName: spec.requestedName } : {}),
+        });
+        return body?.name !== undefined ? { agentId, name: body.name } : { agentId };
+      },
+      ended: () => {},
+    });
+    return { jobs };
+  }
+
+  test("the result names the slug next to the id, and the row carries it", async () => {
+    // Mutation: drop the name from the `launched` return → the result reads
+    // `sa-1` only, while the mock ledger did assign one → red.
+    const { jobs } = namedRig();
+    const g = gatedRunner();
+    const tool = createTaskTool(g.run, TYPES, { background: jobs });
+    const { ctx } = ctxWith();
+    const result = await tool.execute(
+      { description: "fix the tests", prompt: "p", background: true, name: "fix-tests" },
+      ctx,
+    );
+    expect(result.isError).toBeUndefined();
+    expect(result.content).toContain("started in background as sa-1 (name: fix-tests)");
+    expect(jobs.rows()[0]?.name).toBe("fix-tests");
+    g.finish(DONE);
+    await tick();
+  });
+
+  test("no name: exactly today's text", async () => {
+    const { jobs } = namedRig();
+    const g = gatedRunner();
+    const tool = createTaskTool(g.run, TYPES, { background: jobs });
+    const { ctx } = ctxWith();
+    const result = await tool.execute({ description: "map", prompt: "p", background: true }, ctx);
+    expect(result.content).toBe(
+      "started in background as sa-1: map. Its report will arrive later as a [background] note; you can keep working or end your turn.",
+    );
+    g.finish(DONE);
+    await tick();
+  });
+
+  test("an invalid name is not an error: one sentence says why, the child is sa-1", async () => {
+    const { jobs } = namedRig();
+    const g = gatedRunner();
+    const tool = createTaskTool(g.run, TYPES, { background: jobs });
+    const { ctx } = ctxWith();
+    const result = await tool.execute(
+      { description: "map", prompt: "p", background: true, name: "Fix_Tests" },
+      ctx,
+    );
+    expect(result.isError).toBeUndefined();
+    expect(result.content).toContain("started in background as sa-1: map.");
+    expect(result.content).toContain(
+      "The name \"Fix_Tests\" was not used (lowercase a-z, 0-9, '-', at most 20, starting with a letter); call it sa-1.",
+    );
+    expect(jobs.rows()[0]?.name).toBeUndefined();
+    g.finish(DONE);
+    await tick();
+  });
+
+  test("a duplicate is suffixed in the result, with no sentence", async () => {
+    const { jobs } = namedRig();
+    const g = gatedRunner();
+    const tool = createTaskTool(g.run, TYPES, { background: jobs });
+    const { ctx } = ctxWith();
+    await tool.execute({ description: "a", prompt: "p", background: true, name: "fix-tests" }, ctx);
+    const second = await tool.execute(
+      { description: "b", prompt: "p", background: true, name: "fix-tests" },
+      ctx,
+    );
+    expect(second.content).toContain("started in background as sa-2 (name: fix-tests-2)");
+    expect(second.content).not.toContain("was not used");
+    g.finish(DONE);
+    await tick();
   });
 });
