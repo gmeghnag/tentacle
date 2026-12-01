@@ -373,4 +373,35 @@ typecheck is unverified until the gate.
 
 ## Review
 
-*— (pending)*
+*— claude-opus-5-5, 2026-12-01* (fresh context; same model family as the planner, different from the executor)
+
+**Verdict: APPROVE-WITH-NITS.** No HIGH/MEDIUM finding.
+
+**Gate (touched files):** 11 test files, 341 pass / 0 fail; `bun run lint` clean;
+`bun run typecheck` clean. Full `bun run check` not re-run here.
+
+**Mutations (each reverted, `git status` clean after):**
+- `main.ts:1985` engine teardown `release()` → `dispose()`: T6 goes red.
+- `useHop.ts` detach early-return disabled: T5 (idle and queued) goes red (2 fail).
+
+**Attacks tried:**
+1. Single broker / one session path: `/detach` adds no runtime or broker; the
+   local path is `startHopRef` with `DETACH_SPEC` → the same `hopPlan`/`daemonTarget`. Holds.
+2. Writer class: the hand-over is the hop's own; the exit is `facade.dispose()` →
+   `release` at the daemon place (T1 shows the session is live, not archived). Holds.
+3. `--rm` net: plain `run --rm` and detached runs with `rm: true` get `refuse`
+   (`main.ts` `removesWorkload = run?.rm ?? removes`); the `finish(…, detached)`
+   branch disarms and never deletes (T7). `attach` defaults to `leave`, never deletes. Holds.
+4. Skipping `after()` on a detach `moved`: only the wake and the notice are skipped;
+   `settle()` + `swapSession` still run. Holds.
+
+**Nits (LOW):**
+- `main.ts` `daemonRelays`: when an already running daemon is reused, the relay
+  suffix comes from config, not from that daemon. So a daemon an earlier `/detach`
+  started with `--no-relay` can be described as "paired phones can follow it".
+- A refused hop (jobs/sub-agents, failed start) answers with `/move` wording
+  ("can't move: …"). `/detach cancel` also cancels an in-flight `/move`, because
+  it uses the shared `hop.cancel`.
+
+**Executor:** followed the plan's file list and tests. Mutation comments in the tests
+are accurate.
