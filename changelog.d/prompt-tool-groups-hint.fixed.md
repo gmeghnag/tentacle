@@ -1,0 +1,1 @@
+- **The model is told which browser/desktop tools are on.** When the off-by-default `browser` or `desktop` tools are switched on, the system prompt now names them as built in (not MCP), so weaker models stop looking for MCP config instead of calling them.

@@ -132,7 +132,31 @@ so a toggle shows on the next turn without any new plumbing. Proven:
 
 ## Execution
 
-*— (empty until executed)*
+*— claude-sonnet-5-5, 2026-12-02*
+
+Load-bearing check re-run: `projectedHistory` builds the head from `caps` per request
+(`agent.ts` projectedHistory, reached via `requestHistory`) — holds.
+
+As built, in order:
+1. `packages/core/src/tool-groups.ts`: `DEFAULT_OFF_GROUPS` exported; `isDefaultOffTool` uses it.
+2. `packages/agent/src/tool-groups-hint.ts`: pure `renderToolGroupsHint(isRegistered, caps)`.
+   Wording `<Group> tools are on (built in, not MCP): a, b, …`.
+3. `packages/agent/src/agent.ts` `projectedHistory`: `[base, hint]` joined by `\n` into
+   `withEnvironment`; hint only when `config.environment !== undefined`; registered =
+   `config.tools.get(name) !== undefined`.
+4. `packages/agent/test/tool-groups-hint.test.ts` (6 tests: plan tests 1, 2, 3, 4, 5, plus 5b
+   stored head never holds the line).
+5. `changelog.d/prompt-tool-groups-hint.fixed.md`.
+
+RED first (renderer stub returning `""`): tests 1, 2, 3 and 5b failed on their assertions
+(`Expected to contain "browser_tabs"`, `Received ""`; head had only the cwd/platform block).
+GREEN after implementing; `environment-prompt-loop` and `environment-prompt` tests still pass (48 pass).
+
+Mutations: (a) renderer returns `""` → 1, 2, 3, 5b fail (the red run above). (b) drop the
+`environment === undefined` gate → test 5 fails; reverted, 6 pass.
+
+Drift: none. Test 6 of the plan is the mutation record above, not a test file.
+Biome clean on the touched files. Full gate left to the script.
 
 ## Review
 

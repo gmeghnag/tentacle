@@ -85,6 +85,9 @@ export function desktopDefaultOff(enabled: Readonly<Record<string, boolean>>): s
   return (TOOL_GROUPS.desktop ?? []).filter((tool) => !Object.hasOwn(enabled, tool));
 }
 
+/** The groups that start OFF (the one list `isDefaultOffTool` and the prompt hint share). */
+export const DEFAULT_OFF_GROUPS: readonly string[] = ["browser", "desktop"];
+
 /**
  * A tool that is OFF unless the host's config turns it on (the browser and
  * desktop groups).
@@ -93,7 +96,7 @@ export function desktopDefaultOff(enabled: Readonly<Record<string, boolean>>): s
  * (all-on logs nothing), and the safe reading of either is off.
  */
 export function isDefaultOffTool(name: string): boolean {
-  return [...(TOOL_GROUPS.browser ?? []), ...(TOOL_GROUPS.desktop ?? [])].includes(name);
+  return DEFAULT_OFF_GROUPS.some((group) => (TOOL_GROUPS[group] ?? []).includes(name));
 }
 
 /** Built-ins in no group. */
