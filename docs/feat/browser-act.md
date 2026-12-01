@@ -353,3 +353,14 @@ must be in BOTH lists — now pinned by tests in `browser-actions.test.ts`,
   no `@tentacle/protocol` schema changed.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-01* (fresh context; same model family as the planner, different from the executor)
+
+**Verdict: REQUEST-CHANGES**
+
+1. **HIGH — a handed-over tab becomes "own" after its first action, so a user close is reopened** (`packages/tools/src/browser.ts:740-742`). The hub's probe flag is `ownership.isHandedOver` = "handed over AND not yet acted on" (`packages/browser/src/ownership.ts:12,83`, cleared by `markActed` at `packages/cli/src/browser-host.ts:285`). So: user hands over tab 5 → `browser_click` (probe `handedOver:true` → `markHanded`, ask, act → hub `markActed`) → a 2nd `browser_click` (probe `handedOver:false` → `markOwn(5)`) → the user closes tab 5 → any op REOPENS it. That defeats OD3/OD4, the core of the delta. The extension's `tabs` flag (`ops.js:241`) stays true, so the two sources disagree; the plan's premise "a probe carries the hub's handed-over fact" (Preconditions) is TRUE, but the fact means "first action pending", not "handed over". Repro (`.tentacle/tmp/browser-act/repro-acted.test.ts`, the real toolset with hub semantics faked): `opens 1` where 0 is expected → FAIL. Fix direction: a probe may only ever `markHanded` (never `markOwn`), or the hub reports a lasting handed-over fact separately from "first action pending"; add this sequence as a test.
+
+**Gate (narrow + static):** 7 touched test files 112 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Full `bun run test` not run.
+**Mutation:** `onTab` own check disabled → 3 OD3/OD4 tests red; reverted, `git status` clean.
+**Attacks tried:** (a) acted-on handed-over tab then closed → FOUND #1; (b) single broker: scroll uses the same `limits.ask` as click/type, no new broker → holds; (c) sub-agent/pod: scroll is in `BROWSER_TOOL_NAMES` = `TOOL_GROUPS.browser` (test-pinned), so it inherits the existing filter/default-off → holds; (d) version skew: `UNKNOWN_OP` maps an old extension's reply to the setup message → holds.
+**Executor:** honest Execution notes, plan followed; the missed case is a semantic one the plan shared.
