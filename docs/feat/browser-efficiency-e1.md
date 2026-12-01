@@ -561,6 +561,28 @@ uncut 2 fail; joined cut, no `protect`, host block rule, host inline padding 1 e
 **Gate:** touched files 109 pass / 0 fail; `typecheck` and `lint` clean. Full suite
 not rerun this round.
 
+### Round 2 (chain restart)
+
+*— claude-sonnet-5-5, 2026-12-01* (same reviewer context as rounds 1–3, and the same
+model as the fixer: shared blind spots are possible)
+
+**Verdict: PASS.** Diff `HEAD~1` (answers Round 3).
+
+- **Round 3 HIGH 1 (corruption): fixed.** Chrome reads `Showing1result` and names
+  the button `Open or Delete 1 account` (`review/live4.ts`).
+- **Round 3 HIGH 2 (quadratic): fixed.** 2000 / 8000 / 24000 paragraphs read in
+  10 / 31 / 93 ms (`review/live3.ts`; was 46 / 624 / 4869).
+- **Mutations** (scratch copy, baseline 41/0): per-index restore 3 fail, no restore
+  13 fail, NUL not stripped 1 fail.
+- **Regressions:** none found. Every `textIn` result on a walked path goes through
+  `protect` and is never rescanned, so leaving it unstripped is sound.
+  `review/live2.ts` repeats the Round 3 names and asks.
+- **Open, not blocking:** LOW, inline `<svg>` source text, `<title>` and CSS on a
+  walked path (`page.js:191`); nit, the `textOf` `display:contents` guard has no test.
+
+**Gate:** full `bun run test` 23136 pass / 15 skip / 0 fail; touched files 113 / 0;
+`typecheck` and `lint` clean.
+
 Focus for the reviewer: attack Design 5 (a ref click on a shadow control that gets fewer asks than the x,y click on its host), and light-DOM regressions in `textOf`.
 
 Known debt: closed shadow roots; `x,y` stops at the shadow host; JS-only navigation from a delegated handler stays invisible to facts (as today); no paging (E2).
