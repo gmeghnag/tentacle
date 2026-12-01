@@ -324,3 +324,39 @@ Red first on current code for every behavioural one (§9); mutation-check T5.
 > Unchanged, still ask EVERY time: **password fields** and **terminal / IDE windows** (typing there can run
 > commands outside tentacle's shell gate and answer tentacle's own permission prompts — the human decision
 > must stay human). Tests: one per case (first asks, second does not; password/terminal ask every time).
+
+## Review
+
+*— claude-opus-5-5, 2026-12-01* (fresh context; executor was deepseek — different family)
+
+**Verdict: REQUEST-CHANGES.**
+
+1. **HIGH — turn-origin flag fails OPEN** (`packages/daemon/src/connection.ts:1422`, `:913`, `:1479`;
+   `hosted-session.ts:4629-4631`). Drift from D2: a single `ownTurnActive` boolean, set by
+   `Connection.ownTurn` BEFORE `hosted.prompt`/`enqueue`/`sendNow` validate. A request that is then
+   rejected or answered from `knownTurn` (a retry of a finished turn, a busy prompt, an enqueue with a
+   stale turnId → `NoTurnRunning`) leaves it `true`; the NEXT turn — an external A2A/MCP caller's or a
+   wake — is lent. Repro (`.tentacle/tmp/desktop-auto-accept/flag.test.ts`, the T4 rig + owner
+   re-sends `session/prompt t1` after it ended, then an `external: true` connection prompts `t2`):
+   `lent: [true,true] externalAsks: 0` → the external turn ran a desktop action unasked (owner decision 1
+   / OD4 / T5 violated). Same root cause: a busy owner prompt during an external turn lends that turn.
+   T5/T6 miss it (they never interleave). Fix: mark only after the turn is accepted, keyed to that turn.
+2. **MEDIUM — grants survive auto-accept off→on** (`packages/tools/src/desktop.ts:400-407`): grants are
+   forgotten only lazily at the next desktop decision; toggling off then on with no desktop action in
+   between keeps every app/display/clipboard grant (amend. 1: «auto-accept switched off → the next
+   action asks again»). `setAutoAccept` never reaches the store.
+3. **MEDIUM — `launch` of a terminal/IDE is lendable** (`desktop.ts:1453`, `desktop-lease.ts:296-306`):
+   `isTerminalApp` is applied to windows only. One approved «Let tentacle control “Terminal”…» makes every
+   later `launch Terminal/iTerm/Code` with arbitrary `args` run unasked — the class amend. 2 keeps
+   ask-every-time (commands outside the shell gate).
+4. **MEDIUM — gate red: `bun run lint` 4 format errors** (`SessionInfoSheet.tsx:490`,
+   `core/test/desktop-lease.test.ts:806`, `tools/src/desktop.ts`, `tui/src/auto-accept-hint.ts`).
+
+**Gate:** touched files 166 pass / 0 fail (7 files); typecheck clean; lint FAIL (4). Full suite and the
+mobile e2e gate not run (phone change is caption text only).
+**Mutation:** `revoke()` → no-op ⇒ T3, T3b fail (2/45); reverted, tree byte-identical (`git status` clean).
+**Attacks tried:** stale-flag interleave (found #1); toggle off/on (found #2); launch of terminal (found #3);
+person stop vs one-shot token (holds: T3b, revocation also drops the app); browser lent only after its
+own first contact (holds); `autoApproves` still excludes `desktop_action` (holds, D6).
+**Executor:** honest drift comment on the flag (`hosted-session.ts:1057`) but did not re-prove the
+fail-closed property the set gave; shipped with lint red.
