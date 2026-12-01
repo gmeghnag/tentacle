@@ -344,15 +344,15 @@ named with its slice); marked files' fails → skips one for one; the fail total
 drops by roughly 44 (mode) + ~32 (bin) + ~21 (pod-side/install `sh`) + ~25
 (paths) — the measured number is the result, the estimate is not. Plus one
 line `bun -e 'import { configDirFromEnv } from "./packages/config/src/load.ts"; console.log(configDirFromEnv())'`
-→ `C:\Users\giuli\.config\tentacle`, and U1's check.
+→ `C:\Users\<user>\.config\tentacle`, and U1's check.
 
 macOS: full `bun run check` green, gate skips still exactly the 3 opt-in ones.
 
 ### Unverified (each with its check)
 
 - **U1** `realpathSync.native` on the PC expands an 8.3 name and returns the
-  on-disk case: `bun -e` on `C:\PROGRA~1` and `c:\users\GIULI` → expect
-  `C:\Program Files`, `C:\Users\giuli`. Also record whether TODAY's
+  on-disk case: `bun -e` on `C:\PROGRA~1` and `c:\users\<user>` → expect
+  `C:\Program Files`, `C:\Users\<user>`. Also record whether TODAY's
   `projectKey` already folds case for an existing dir (macOS's Bun does).
 - **U2** native `clip.exe` mangles UTF-8 and wants UTF-16LE (W0 saw it via
   WSL, same binary). Needs the owner at the desktop (an SSH session may have no
@@ -460,7 +460,7 @@ The POSIX goldens matched the doc byte for byte: the load-bearing assumption
 test-side path literals (D8's follow-up `feat/windows-test-paths`), not a
 POSIX binary or a permission bit.
 
-**Windows PC run** (`ssh … giuli@192.168.1.2`, 2 cores, SERIAL one
+**Windows PC run** (`ssh … <user>@<win-pc>`, 2 cores, SERIAL one
 `bun test ./<file>` per file; the change shipped as a tar of the 23 touched
 files over the clone — nothing was committed; the clone's HEAD is
 `da4be428`, an eval-doc commit after the baseline's `07d6631a`). "before" is
@@ -540,12 +540,12 @@ file is marked or moved (the W3 baseline stays visible).
 for BOTH platforms, i.e. not the Design's `.native` — now it does.
 
 **U1 recorded, from the Windows PC** (the planner's own check, finally run —
-`bun -e` over `ssh -i ~/.ssh/win-pc-key giuli@192.168.1.2`):
+`bun -e` over `ssh -i ~/.ssh/<key> <user>@<win-pc>`):
 ```
 fs.realpathSync('C:/PROGRA~1')           → C:\PROGRA~1
 fs.realpathSync.native('C:/PROGRA~1')    → C:\Program Files
-fs.realpathSync.native('c:/users/GIULI') → C:\Users\giuli
-fs.realpathSync('c:/users/GIULI')        → c:\users\GIULI
+fs.realpathSync.native('c:/users/<user>') → C:\Users\<user>
+fs.realpathSync('c:/users/<user>')        → c:\users\<user>
 ```
 So the reviewed default gave ONE directory TWO keys when a cwd was reached by its
 8.3 short name; `.native` closes that (case was already covered by `pathFold`).

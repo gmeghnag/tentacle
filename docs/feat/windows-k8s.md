@@ -282,14 +282,14 @@ win32-native test runs its POSIX twin on Mac/Linux, like
 
 *— DeepSeek V4.1 Flash (exec), 2026-12-01*
 
-**Step 0 — the load-bearing check, on the PC** (`ssh -i ~/.ssh/win-pc-key
-giuli@192.168.1.2`, bun 1.4.5; the planning session had no ssh, this one did).
+**Step 0 — the load-bearing check, on the PC** (`ssh -i ~/.ssh/<key>
+<user>@<win-pc>`, bun 1.4.5; the planning session had no ssh, this one did).
 
 Probe (`%USERPROFILE%\wk8s-tmp\probe.ts`, the Context's script + a line 5b):
 
 ```
-bun 1.4.5 systemRoot=C:\WINDOWS which(whoami)=C:\WINDOWS\system32\whoami.exe which(plugcmd,PATH)=C:\Users\giuli\wk8s-tmp\bin\plugcmd.cmd
-1 bare .exe via PATH: ok=true code=0 out="laptop-8pji0g6s\\giuli" err=""
+bun 1.4.5 systemRoot=C:\WINDOWS which(whoami)=C:\WINDOWS\system32\whoami.exe which(plugcmd,PATH)=C:\Users\<user>\wk8s-tmp\bin\plugcmd.cmd
+1 bare .exe via PATH: ok=true code=0 out="<pc-name>\\<user>" err=""
 2 bare .cmd via PATH: ok=true code=0 out="ARGS=[\"a b\" c]\r\nONE=[a b]" err=""
 3 absolute .cmd: ok=true code=0 out="ARGS=[\"a b\" c]\r\nONE=[a b]" err=""
 4 absolute .cmd, %Path% arg: THROW The argument 'args[1]' contains a cmd.exe special character and cannot be safely passed to a .bat/.cmd file. Received "%Path%"
@@ -307,7 +307,7 @@ the `.cmd` path is ours (OD2) with an explicit refusal, not Bun's escaping.
 `PATHEXT` on this box is `.COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC;.CPL`,
 so the resolver's default list applies only when it is unset.
 
-**Step 0 — native baseline** (PC checkout `C:\Users\giuli\tentacle-w2` @ 778e27a4,
+**Step 0 — native baseline** (PC checkout `C:\Users\<user>\tentacle-w2` @ 778e27a4,
 an ancestor of this branch with no diff in the files touched here):
 `bun test` on `k8s/test/kubeconfig.test.ts`, `cli/test/engine-select.test.ts`,
 `cli/test/pod-binary.test.ts`, `cli/test/pod-binary-build.test.ts`,

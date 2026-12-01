@@ -220,7 +220,7 @@ record it, do not edit the test.
   `platform: "darwin"`; `src/desktop-cmd.ts:172` reads the injected value;
   `src/desktop-link.ts:97-100` builds the candidates with `resolve`. That this
   is the cause of the 11 native fails is still **H**.
-- **Step 0:** `ssh -i ~/.ssh/win-pc-key -o BatchMode=yes giuli@192.168.1.2 …`
+- **Step 0:** `ssh -i ~/.ssh/<key> -o BatchMode=yes <user>@<win-pc> …`
   (read-only: hostname, versions, free disk) returned
   `This command requires approval`; this session cannot grant it. The PC itself
   was therefore not probed. Per *Order* 0 and *Failure modes*: STOP, no edits,
@@ -230,7 +230,7 @@ record it, do not edit the test.
 
 **To resume** (one of):
 
-1. Start the executor with `ssh` / `scp` to `giuli@192.168.1.2` allowed.
+1. Start the executor with `ssh` / `scp` to `<user>@<win-pc>` allowed.
 2. Someone with access does step 0: `git bundle` of this branch (it differs
    from main c1fd25d5 only by this doc), clone on the PC with
    `core.autocrlf=false`, `bun install --frozen-lockfile` (O6), run
@@ -513,7 +513,7 @@ No e2e (no mobile change).
 - **before** (main c1fd25d5, after W4): `files=1197 pass=16477 fail=112 skip=97` — logs in `.tentacle/tmp/windows-test-triage/before/`.
 - **after** (this branch 82a19239): `files=1197 pass=16503 fail=76 skip=107` — logs (SUMMARY.txt + each failing file's .out/.err) in `.tentacle/tmp/windows-test-triage/after/`.
 - Still failing on the branch: cli/test/main.test.ts 24 · cli/test/workspace-io.test.ts 9 · cli/test/run-state.test.ts 3 · docker/test/byte-duplex.test.ts 2 · cli/test/serve-resident.test.ts 2 · client/test/tls-trust.test.ts 2 · scripts/test/windows-probe.test.ts 2 · cli/test/desktop-link.test.ts 2 · cli/test/browser-install.test.ts 2 · cli/test/update.test.ts 2 · cli/test/control-socket.test.ts 2 · daemon/test/serve-log-store.test.ts 1 · exec/test/confinement.test.ts 1 · core/test/project-paths.test.ts 1 · config/test/skills-builtin.test.ts 1 · daemon/test/ws-server.test.ts 1 · scripts/test/mockup-kit-components.test.ts 1 · scripts/test/mockup-kit-png.test.ts 1 · scripts/test/mockup-kit.test.ts 1 · agent/test/explore-search.test.ts 1 · tools/test/heic-convert.test.ts 1 · tui/test/attach-connect.e2e.test.tsx 1 · client/test/ws-factory.test.ts 1 · cli/test/hop-prompt-facts.test.ts 1 · cli/test/desktop-actions-e2e.test.ts 1 · cli/test/packages-cmd.test.ts 1 · cli/test/diagram-wiring.test.ts 1 · cli/test/discovery.test.ts 1 · cli/test/engine-keep.test.ts 1 · agent/test/tool-output.test.ts 1 · client/test/chart-args-roundtrip.test.ts 1 · agent/test/tool-output-round2.test.ts 1 · cli/test/tool-output-wiring.test.ts 1 · cli/test/browser-host.test.ts 1 · cli/test/worker-exit-net.test.ts 1 · 
-- The executor now HAS ssh/scp to the PC (EXTRA_TOOLS) for the next native re-run: `ssh -i ~/.ssh/win-pc-key giuli@192.168.1.2`, then `powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\giuli\step-after.ps1` after copying a fresh `git bundle create main.bundle fix/windows-test-triage` + `.tentacle/tmp/windows-recount/step-after.ps1` to `C:/Users/giuli/` (~23 min; results in `C:\Users\giuli\suite-out-triage\SUMMARY.txt`, UTF-16).
+- The executor now HAS ssh/scp to the PC (EXTRA_TOOLS) for the next native re-run: `ssh -i ~/.ssh/<key> <user>@<win-pc>`, then `powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\<user>\step-after.ps1` after copying a fresh `git bundle create main.bundle fix/windows-test-triage` + `.tentacle/tmp/windows-recount/step-after.ps1` to `C:/Users/<user>/` (~23 min; results in `C:\Users\<user>\suite-out-triage\SUMMARY.txt`, UTF-16).
 
 ### Fix round 3
 
