@@ -74,7 +74,7 @@ describe("the model on every row (D1, D2, D3)", () => {
     });
     const [agent, job] = v.rows.map(rowText);
     expect(job).not.toContain("opus-main");
-    expect(agent?.indexOf("task 1")).toBe(job?.indexOf("watch"));
+    expect((agent ?? "").indexOf("task 1")).toBe((job ?? "").indexOf("watch"));
   });
 
   test("below 60 cells the model column leaves ALL rows", () => {

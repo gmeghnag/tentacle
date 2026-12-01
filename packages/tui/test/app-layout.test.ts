@@ -83,6 +83,7 @@ const base = (over: Partial<FrameInput> = {}): FrameInput => ({
   jobRows: undefined,
   jobRowsRef: { current: undefined },
   scheduleRows: undefined,
+  mainModel: "",
   drawerRow: null,
   drawerJob: null,
   jobOutput: {},

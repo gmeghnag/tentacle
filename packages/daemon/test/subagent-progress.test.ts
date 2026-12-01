@@ -604,7 +604,7 @@ describe("the sub-agent NAME rides the row", () => {
     expect(subagentRows([{ ...base, name: "fix-tests" }])[0]?.name).toBe("fix-tests");
     expect(subagentRows([base])[0]).not.toHaveProperty("name");
     expect(subagentRows([{ ...base, name: "a\nb" }])[0]?.name).toBe("a b");
-    expect(subagentRows([{ ...base, name: "x".repeat(80) }])[0]?.name.length).toBe(64);
+    expect(subagentRows([{ ...base, name: "x".repeat(80) }])[0]?.name?.length).toBe(64);
   });
 
   test("a name alone makes a frame necessary", () => {
