@@ -511,3 +511,34 @@ fixed (no other `.catch(() => null)` on the replace path). The lock wait of 2 s 
 **Executor behaviour:** it reported its drift honestly (the probe uses raw `renameSync`,
 `device-store` both imports and re-exports, S11 is deferred) and stated plainly what is
 unverified. Scope stayed within D4/D5.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-01* (fresh context; diff `14e3c712..HEAD`)
+
+**Verdict: APPROVE** (the native red/green stays owner-side).
+
+- **F1 (held-test release): fixed.** `session-log-store-held.test.ts` now releases on
+  `attempts.failed > 0`. That is a counted real-fs rename failure, seen through the new
+  `LogStoreIo.rename` seam, not the staged temp. On win32 it therefore sees a real failed
+  attempt before the release. On POSIX it waits for the write to settle.
+- **F8 (budget per hold): fixed.** `renameHold()` is taken once per `lock(id)` hold
+  (`session-log-store.ts`, write path and `writeFork`). It is threaded to every
+  aside/rewrite/sidecar replace, and `renameReplacing` stops at the hold's absolute
+  deadline.
+- **Mutations (reverted; `git status` clean afterwards):**
+  - A: the sidecar gets its own `renameHold()`. Held test (d) fails.
+  - B: `renameReplacing` ignores `hold`. Both new fs-atomic F8 tests fail.
+- **Gate:** the touched files (fs-atomic, held, session-log-store, serve-log-store,
+  clear-fork, session-owner, posix-only) give **133 pass / 0 fail**. `bun run lint` is
+  clean, and `bun run typecheck` is clean.
+- **Low, not blocking:**
+  1. The held tests inject their own `io.rename`, which wraps `renameReplacing`. The
+     production default wiring is therefore pinned only by the source pin.
+  2. Blob and artifact renames inside a fork hold keep their own budget.
+  3. A pending fork's lock hold has its own budget, nested inside the writer's hold. Its
+     window overlaps the outer deadline, so this is bounded at about 1 s plus the fork's
+     I/O.
+- **Regressions:** `append` and `writeDurable` became optional seams, with `?.() ??`
+  defaults. The existing `io` fakes still type-check and pass. The new `PINNED_GATES`
+  entry is justified: (c) asserts on both platforms.
