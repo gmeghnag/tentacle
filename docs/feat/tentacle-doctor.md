@@ -355,3 +355,14 @@ pasted into Execution.
 - Fix (drift from Files): new leaf `cli/src/cli-text.ts` holds `isYes` + `padColumns`; `setup-status-view.ts` imports only it; `kept.ts` / `workspace-mount.ts` re-export. The existing real-worker tests are the regression test (red → green).
 - `ssh-dialer.test.ts`: 24/24 alone before the fix; the branch does not touch docker (likely load from the hung workers, unproven).
 - Tests: 5 failing files + 3 doctor files 71/71; kept/ps/workspace/browser/desktop/voice 422/422; biome clean on changed files.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-01*
+
+**Verdict: PASS.**
+
+- HIGH (SKILL.md stale) fixed: the generated block now matches `USAGE` (the `tentacle status` line comes after `browser`); `builtin-skills.test.ts` passes.
+- My round-1 "environmental" call on `worker-exit-net` was wrong: the branch caused it. `setup-status-view.ts` imported `kept.ts` and `workspace-mount.ts`, which made the worker hang. Fix: the new leaf module `cli-text.ts`. Breaking it on purpose (imports pointed back at `kept.ts`/`workspace-mount.ts`) → `worker-exit-net.test.ts` 0/3; reverted → 3/3. Tree clean.
+- Gate: full `bun run test` 23627 pass / 0 fail / 16 skip; lint clean; typecheck clean.
+- Low `voice remove` (deletes a user-set `voice.modelsDir` recursively) left as is: not blocking.
