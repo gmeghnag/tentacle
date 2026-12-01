@@ -221,3 +221,34 @@ kubernetes x/agents: not reachable — exec credential plugin "sh" failed: no an
 **Gate:** touched and covering test files, 26 files: 607 pass, 1 skip, 0 fail; `biome check` on `packages/cli`, `packages/k8s` (src/test) and `posix-only.test.ts`: clean. Full suite, typecheck and repo lint are the orchestrator's; not run here.
 
 ## Review
+
+*— claude-sonnet-5-5, 2026-12-01* (fresh context). The spawn prompt asked for the signature `claude-opus-5-5`; the session reports `claude-sonnet-5-5`, so that is what is signed. Same model as planner and executor: shared blind spots are possible.
+
+**Verdict: REQUEST-CHANGES**
+
+1. **HIGH — `ps --workloads` reports healthy clusters `unreachable`** (`packages/cli/src/kept-cmd.ts:116-121`). `describe` now starts one microtask after `hostFor`, so every synchronous build of the later entries (`spawnSync` exec plugin) runs first, while earlier entries' 3 s timers are already ticking. On main `describe` started before the next build. Real `psCommand` + `buildEngineHost` + exec plugin + local API server in its own process (`.tentacle/tmp/tentacle-ps-sections/review-slow.ts`, `review-server.ts`):
+   - 6 entries, plugin 0.8 s: main 6/6 answered; branch `pod-4`, `pod-5` `unreachable — no answer within 3s`.
+   - 2 entries, plugin 4 s: main 2/2 answered; branch `pod-0` `unreachable`.
+
+   Breaks OD9 («a slow or browser-based login keeps working there») and Design 4 («unchanged»). Suggested: for a non-promise `hostFor` result call `describe` in the same tick; red test: two entries, a synchronous builder that blocks longer than `timeoutMs` on the second, an immediately resolving `describe`.
+2. **MEDIUM — `ps --sessions` is silent about a daemon that did not list** (`packages/cli/src/ps-view.ts:384`, `ps-cmd.ts:299-313`). Hung daemon: stdout is the header only (`-q`: nothing), stderr empty, exit 0. On main that table carried the fault row. DAEMONS is not printed in this view, so the daemon's sessions vanish without a word (AGENTS §8: no silent drop). Suggested: one STDERR note per fault in `--sessions` / `-q`.
+3. **MEDIUM — the OD10 wiring is unpinned** (`packages/cli/src/main.ts:1377-1384`). Mutation: `hostFor` back to the synchronous `buildEngineHost` → `ps-view`, `ps-cmd`, `ps-dispatch`, `kept-cmd`, `main`, `engine-select` tests show no failure from it. That restores the unbounded freeze of the Repro. Needs a dispatch test: kept k8s entry with a slow exec plugin, plain `ps` returns the 1.3 s note.
+
+**Gate:** 10 touched test files: 306 pass, 0 fail. `bun run lint` clean, `bun run typecheck` clean. Full suite not run.
+
+**Mutations** (each reverted; `git status` clean before this section):
+
+| Mutation | Result |
+|---|---|
+| async loader uses the sync plugin run | killed (`kube-auth`) |
+| note dedup keyed per entry | killed (2 tests) |
+| full address list → `off` | killed |
+| cut listing loses `+` | killed |
+| plain `ps` default bound removed | killed |
+| `main.ts` `hostFor` synchronous | **survived** (finding 3) |
+
+**Premises:** old `verify` bounded only `describe`, sync `spawnSync` loader, parallel verify, `PS_DAEMON_TIMEOUT_MS`, `ssh` `BatchMode` async child, relay address `<relay>/d/<serveId>/e2e` appended last (`serveId` = `relayIdOf(secret)`, `serve.ts:1224`, `1282-1312`), cap 8 (`pairing.ts:50`): TRUE. «A synchronous builder runs before the timer starts: unchanged» holds for sequential `rm`, FALSE for parallel `--workloads` (finding 1). The Repro was not re-run as a script; the first mutation shows the same freeze.
+
+**Attacks that found nothing:** `ssh` prompting on the TTY during plain `ps` (`BatchMode=yes`); another `spawnSync` on the plain-`ps` host path beyond the `ps` process probe; relay cell with a mismatched id; WHERE/trust (still from the laptop index only); late rejection after the bound (handled by the race).
+
+**Executor:** drift and mutations reported plainly; the shared-pin and gate scope are stated. The ordering change in `verify` was not tested with a blocking synchronous builder.
