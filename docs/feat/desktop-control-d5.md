@@ -217,7 +217,43 @@ Red first for every TS test (on the property, not an import error):
 
 ## Execution
 
-*— (executor), (date)*
+*— claude-opus-5-5 (executor), 2026-12-02*
+
+**Stopped at step 0 (P9). No code changed; nothing implemented.**
+
+1. **Load-bearing check re-run — PASSES** (`.tentacle/tmp/desktop-control-d5/repro.ts`, `bun repro.ts`, on `952c4556`):
+
+   ```
+   candidates: [ ".../desktop-control-d5/tentacle-desktop", ".../desktop-control-d5/C:\\c/desktop/bin/tentacle-desktop" ]
+   ctrl+v        keys hard=false
+   ctrl+c        keys hard=false
+   ctrl+w        keys hard=false
+   alt+f4        keys hard=true
+   ctrl+left     refuse ctrl+arrow belongs to the system (spaces, Mission Control)
+   cmd+l         keys hard=true
+   ctrl+alt+end  keys hard=true
+   ```
+
+   The capability is missing and the chord policy is macOS-only, as the plan states (`hard=false` = no ask for paste/copy/close on Windows). No drift.
+
+2. **Step 0 — P9 FAILS.** ssh works (`BatchMode`, key `~/.ssh/win-pc-key`), but the PC has no Rust and no MSVC Build Tools:
+
+   ```
+   cargo=            (empty — Get-Command cargo: not found)
+   rustc=            (empty)
+   cargobin=False    (%USERPROFILE%\.cargo\bin\cargo.exe)
+   vswhere=False     (Program Files (x86)\...\Installer\vswhere.exe)
+   vswhere2=False    (Program Files\...\Installer\vswhere.exe)
+   bun=bun.exe       os=5.1.26100.9818 (Windows 11)
+   ```
+
+   The Mac is no better (`cargo: command not found`), so even OD2's "pure modules compile and `cargo test` on ANY host" cannot be executed here — no Rust compiler on either host.
+
+Per the plan ("both present → proceed; else STOP (P9)"), execution is **stopped and escalated**: installing a toolchain on the owner's PC is the owner's call (P9), and the native read-modify-verify loop (Tests: native red/green on the PC, item (a)–(c)) plus the DPI/multi-monitor check cannot run without it. Writing `native/desktop-win/` blind — un-compiled, un-`cargo test`ed Rust against Win32/UIA/WinRT — is exactly the unverifiable class §9 forbids, so it was not attempted.
+
+No drift from Implementation; the blocker is a precondition, not a plan error. Nothing is user-visible yet, so no `changelog.d/` fragment and no `protocol.d/` note. Unverified: any part of Design (nothing was built).
+
+**Decision needed:** (a) install Rust `x86_64-pc-windows-msvc` + VS Build Tools on `giuli@192.168.1.2` (or point the task at another Windows host), or (b) approve a re-scope — the TS-side OD13 chord policy alone is fully testable here, the native helper becomes CI-only (`windows-latest` builds and tests it; no PC red/green) — or (c) park D5.
 
 ## Review
 
