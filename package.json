@@ -31,6 +31,7 @@
     "desktop:build": "bun run scripts/desktop-build.ts",
     "desktop:test": "swift test --package-path native/desktop-mac",
     "release": "bun run scripts/release.ts",
+    "windows:manifests": "bun run scripts/windows-manifests.ts",
     "test:swift": "cd apps/mobile/native-tests/PushCoreTests && swift test"
   },
   "dependencies": {

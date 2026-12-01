@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { binaryOutfile } from "../../../scripts/binary-outfile.ts";
 import {
   PodBinaryError,
   buildBinary,
@@ -338,11 +339,14 @@ describe("version marker in a real compiled binary (D2)", () => {
     const dir = await mkdtemp(join(tmpdir(), "harness-podbin-real-"));
     // `.exe` on every OS: a win32 host compile adds it to a bare name.
     const outfile = join(dir, "tentacle.exe");
+    // What bundler actually WROTE: a native build appends `.exe` to the base
+    // name, so reading `outfile` finds nothing on Windows (W11 triage).
+    const written = binaryOutfile(outfile, undefined, process.platform);
     try {
       // Host target: no cross-compile runtime download, no network.
       // A dev build (a build id, docs/fix/dev-build-version-skew.md).
       expect(await buildBinary(outfile, undefined, computeBuildId())).toBe(true);
-      expect(await readBinaryVersion(outfile)).toBe(cliVersion());
+      expect(await readBinaryVersion(written)).toBe(cliVersion());
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -351,10 +355,11 @@ describe("version marker in a real compiled binary (D2)", () => {
   test("a release build (no build id) carries no build marker, so its version stays plain", async () => {
     const dir = await mkdtemp(join(tmpdir(), "harness-podbin-release-"));
     const outfile = join(dir, "tentacle.exe");
+    const written = binaryOutfile(outfile, undefined, process.platform);
     try {
       expect(await buildBinary(outfile, undefined, undefined)).toBe(true);
-      expect(await readBinaryVersion(outfile)).toBe(cliVersion());
-      expect(await readBinaryBuildId(outfile)).toBeUndefined();
+      expect(await readBinaryVersion(written)).toBe(cliVersion());
+      expect(await readBinaryBuildId(written)).toBeUndefined();
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

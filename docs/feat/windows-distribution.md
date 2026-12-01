@@ -316,7 +316,112 @@ Windows-only.
 
 ## Execution
 
-*(empty until executed)*
+*— rits/deepseek-ai/DeepSeek-V4.1-Flash-1017, 2026-12-01* (the executor id
+night-task.sh stamps for the DeepSeek path; correct it here if this run used
+another model.)
+
+**Load-bearing check, re-run first.** The Context `Repro` (macOS) is unchanged
+from the plan: `laptopAsset: no tentacle release for win32/x64` ·
+`build.yml windows target: false` · `install.ps1 exists: false`. The
+rename-aside assumption was re-run on this host
+(`.tentacle/tmp/windows-distribution/probe-load-bearing.ts`, darwin):
+
+```
+1 rename new.tmp OVER running t (POSIX-legal, Windows EPERM): OK
+3 rename running t ASIDE: OK
+4 rename new.tmp INTO t: OK
+6 new t runs: 1.4.3
+7 child alive after swap: true
+8 unlink aside after exit: OK
+9 aside gone: true
+```
+
+Steps 3/4/6/7/8/9 hold as the plan claims; step 1 is POSIX-legal here, so the
+Windows-only `EPERM` half is pinned by the fake-rename tests below (and by the
+orchestrator's native probe, `probe-output.txt`, quoted in Context).
+
+**Slices, in the Implementation's order — all DONE.**
+
+1. `packages/cli/src/update-plan.ts`: `laptopAsset` accepts `win32` (→ the Bun
+   target word: `tentacle-bun-windows-<arch>.exe`), plus `installManager`,
+   `asideName`, `isAside`. RED first: the new `laptopAsset` test failed on the
+   current code (`error: no tentacle release for win32/x64`, assertion, not an
+   import error); GREEN after.
+2. `packages/cli/src/pod-binary-download.ts`: optional `tempSuffix`
+   (`DownloadAssetOptions`). RED: `Received: … `.tentacle-bun-windows-x64.exe.…tmp``
+   vs the expected `…x64.<hex>.tmp.exe`; GREEN after, and the default name is
+   asserted byte-identical (`…x64.<hex>.tmp`).
+3. `packages/cli/src/self-replace.ts` (new) + `packages/cli/test/self-replace.test.ts`
+   (new, 9 tests, no skips): the win32 [aside, commit] rename sequence with a
+   fake `rename` that throws `EPERM` when the destination is the running path;
+   rollback restores the old file; rollback-fails names both paths and
+   `move "<aside>" "<execPath>"`; `sweepAsides` skips a held aside and ignores
+   non-aside names; and a REAL running exe (`process.execPath` copied, spawned)
+   survives the swap on this host. The file also pins that the OLD shape
+   (`rename(temp, execPath)` under the same fake) throws `EPERM`.
+4. `packages/cli/src/update.ts`: `TEMP_RE` takes `.tmp.exe`; `stage` passes the
+   win32 suffix for the CLI asset only; the CLI commit is `replaceExecutable`;
+   stale asides are swept with the stale temps; D6 (`installManager` → re-plan at
+   `target = current`, hint on stderr, pods still filled) and D10 (no `sudo` on
+   win32). RED first, 4 new tests failing on current code (the win32 commit
+   returns 1 on `EPERM`; the `.tmp.exe` temp is not swept; the hint says `sudo`;
+   a winget-managed CLI is replaced). GREEN: `update.test.ts` 30/30.
+5. `packages/cli/src/main.ts`: the fire-and-forget `sweepAsides` on a win32
+   compiled build (`APP_RELEASE_VERSION !== "dev"`).
+6. `packages/cli/test/pod-binary-build.test.ts`: both real-compile tests read
+   `binaryOutfile(outfile, undefined, process.platform)` — the file Bun actually
+   wrote (a no-op on darwin, the W11 fix on the PC).
+7. `scripts/install.ps1` (new, PS 5.1), `scripts/windows-manifests.ts` (new) +
+   `scripts/test/windows-manifests.test.ts` (6 tests) and
+   `scripts/test/install-ps1.test.ts` (6 static tests, no skip);
+   `package.json` → `windows:manifests`.
+8. `.github/workflows/build.yml`: both windows matrix entries with `ext`,
+   compile `shell: bash` + `mv "dist/tentacle${EXT}" …`, smoke/upload with the
+   extension, `install.ps1` copied into `release/`, checksum loop + `sha256sum
+   tentacle-* install.ps1`, manifest generation (setup-bun) + the
+   `windows-manifests` artifact; header comment. `scripts/test/ci-workflow.test.ts`
+   gained the three Windows guards (20/20 green).
+9. `INSTALL.md` ("Windows (native, beta)" + the WSL2 wording fixed) and
+   `changelog.d/windows-distribution.added.md`.
+
+**Mutation checks (run, then reverted; each restored to green).**
+
+- M1 build.yml: drop `tentacle-bun-windows-arm64.exe` from the checksum loop →
+  `(fail) … the checksum loop demands both laptopAsset names and install.ps1`.
+- M2 `replaceExecutable`: make it the old plain `rename(temp, execPath)` →
+  `(fail) win32: the CLI is renamed aside and the new one committed into its
+  name`, plus the three win32 self-replace tests.
+- M3 `installManager`: stop recognising `\WinGet\Links\` →
+  `(fail) installManager … winget's Packages/Links are recognised` and
+  `(fail) a win managed by winget is never replaced`.
+
+**Drift from the Implementation (and why).**
+
+- Scratch dir: the sandbox refuses writes outside the worktree, so the probe
+  lives in `<worktree>/.tentacle/tmp/windows-distribution/` (still gitignored by
+  `.gitignore:32`) instead of the repo root's.
+- `removeStaleTemps(dirs, platform)` sweeps asides in every dir it is given
+  (`installDir` + `binDir`) rather than `installDir` only — one extra `readdir`
+  on win32, no behaviour change.
+- D5's rule is applied to the CLI asset only (the one that is SPAWNED for
+  `--version`): `tempSuffix` is passed when the asset itself ends in `.exe`, so a
+  Linux pod temp keeps `.tmp` instead of a meaningless `.tmp.exe`.
+- The aside sweep in `update` is gated on `deps.platform === "win32"`, keeping
+  the POSIX path byte-identical (no extra `readdir`).
+- `sweepAsides` returns the names it removed (the tests assert it; `main.ts`
+  ignores the promise).
+- `install.ps1` detects Git Bash by `git` on `PATH` or the two default
+  `Program Files` paths, not by a full Git-Bash probe.
+- `laptopAsset` needed one correction the plan's prose hid: the asset says
+  `windows` (the Bun target), not `win32` — the first RED→GREEN round caught it.
+
+**Unverified here (no Windows host on this machine):** the native dry run the
+plan lists on the PC — `install.ps1` against a local fake release,
+`install.ps1` over a RUNNING `tentacle.exe`, `winget validate --manifest`, and
+the W11 recount of the 3 native fails. `install.ps1`'s PowerShell 5.1 syntax was
+never executed by PowerShell on this host; its shape is pinned statically
+(`scripts/test/install-ps1.test.ts`) and the behavioural proof is that dry run.
+Also unverified: arm64 (`smoke: false`) is built and checksummed, never run.
 
 ## Review
 

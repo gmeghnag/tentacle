@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 /**
  * CLI entry point (F1).
@@ -179,6 +179,7 @@ import {
 } from "./run-state.ts";
 import { localAutoAccept, styleInfo } from "./run-ui.ts";
 import { RunUsage } from "./run-usage.ts";
+import { sweepAsides } from "./self-replace.ts";
 import { type ServeA2AOptions, describeA2A, parseA2AAsks } from "./serve-a2a.ts";
 import {
   type ServeMcpOptions,
@@ -804,6 +805,15 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         ? pickSession
         : undefined;
   const askStdin = (prompt: string) => askLine(prompt, io.stdin);
+
+  // D4 (docs/feat/windows-distribution.md): a self-replacement leaves the old
+  // image renamed aside (`.<base>.<hex>.old`), and Windows only lets it go once
+  // no process runs from it — so every compiled start on win32 tries, silently.
+  // Fire-and-forget: it never writes to the terminal Ink may own (§7), and a
+  // failure (still held) is simply retried next time.
+  if (process.platform === "win32" && APP_RELEASE_VERSION !== "dev") {
+    void sweepAsides(dirname(process.execPath)).catch(() => {});
+  }
 
   // `--model` / `--profile` are flags of the session commands (parsed below with
   // the rest of each command's flags). Here only what a spec cannot hold: a

@@ -119,6 +119,15 @@ export interface DownloadAssetOptions extends ReleaseOptions {
   readonly sums: ReadonlyMap<string, string>;
   /** Abort a body larger than this (default 512 MiB; a binary is ~90 MB). */
   readonly maxBytes?: number;
+  /**
+   * Appended AFTER `.tmp` (`".exe"` on Windows, D5 of
+   * docs/feat/windows-distribution.md): the staged CLI is run for its
+   * `--version` check before the commit, and CreateProcess only runs a file
+   * whose name ends in `.exe`. A trailing `tempSuffix` on the asset name is
+   * kept off the temp's own stem, so it reads `.<asset-minus-.exe>.<hex>.tmp.exe`.
+   * Default `""`: every existing caller's name is unchanged.
+   */
+  readonly tempSuffix?: string;
 }
 
 /** The default `maxBytes`: far above a tentacle binary, far below a runaway body. */
@@ -142,7 +151,12 @@ export async function downloadVerifiedAsset(options: DownloadAssetOptions): Prom
   }
   const url = releaseAssetUrl(options.tag, options.asset, options.repo);
   const response = await get(url, options.fetch ?? fetch);
-  const temp = join(options.destDir, `.${options.asset}.${randomBytes(6).toString("hex")}.tmp`);
+  const tempSuffix = options.tempSuffix ?? "";
+  const stem =
+    tempSuffix && options.asset.endsWith(tempSuffix)
+      ? options.asset.slice(0, -tempSuffix.length)
+      : options.asset;
+  const temp = join(options.destDir, `.${stem}.${randomBytes(6).toString("hex")}.tmp${tempSuffix}`);
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_ASSET_BYTES;
   try {
     const hash = createHash("sha256");

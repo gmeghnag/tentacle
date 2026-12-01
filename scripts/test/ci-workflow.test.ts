@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { laptopAsset } from "../../packages/cli/src/update-plan.ts";
 
 // The CI gate is a file, so it is testable (docs/feat/windows-ci.md): these
 // assertions are what keeps `.github/workflows/test.yml` running the gate
@@ -238,5 +239,70 @@ describe("build.yml ships the desktop helper", () => {
     const desktop = (build().jobs?.desktop?.steps ?? []).map((step) => step.run ?? "").join("\n");
     expect(desktop).toContain("bun run desktop:build --universal");
     expect(desktop).toContain("mv dist/tentacle-desktop dist/tentacle-desktop-darwin");
+  });
+});
+
+/** The matrix + release-job shape the Windows checks need (docs/feat/windows-distribution.md D2/D8). */
+interface WindowsJobs {
+  readonly jobs?: Record<
+    string,
+    {
+      readonly strategy?: {
+        readonly matrix?: { readonly include?: readonly Record<string, unknown>[] };
+      };
+      readonly steps?: readonly {
+        readonly run?: string;
+        readonly with?: Record<string, unknown>;
+      }[];
+    }
+  >;
+}
+
+describe("build.yml ships the Windows .exe assets (docs/feat/windows-distribution.md)", () => {
+  const jobs = (): WindowsJobs => yaml.parse(readFileSync(BUILD_WORKFLOW, "utf8")) as WindowsJobs;
+  const matrix = (): readonly Record<string, unknown>[] =>
+    jobs().jobs?.build?.strategy?.matrix?.include ?? [];
+  const releaseSteps = () => jobs().jobs?.release?.steps ?? [];
+  const releaseRuns = (): string =>
+    releaseSteps()
+      .map((step) => step.run ?? "")
+      .join("\n");
+
+  test("both windows targets build natively on windows-latest with .exe (D2)", () => {
+    const entries = matrix();
+    const expected: [string, boolean][] = [
+      ["bun-windows-x64", true],
+      ["bun-windows-arm64", false],
+    ];
+    for (const [target, smoke] of expected) {
+      expect(entries.find((entry) => entry.target === target)).toEqual({
+        target,
+        os: "windows-latest",
+        smoke,
+        ext: ".exe",
+      });
+    }
+    // The other targets keep the extension-less compile/upload shape.
+    for (const entry of entries.filter((item) => !String(item.target).includes("windows"))) {
+      expect(entry.ext).toBe("");
+    }
+  });
+
+  // Mutation: drop one name from the loop → SHA256SUMS has no line for it, so
+  // `tentacle update` / install.ps1 can never verify it (and a released asset
+  // would ship unhashed) → red.
+  test("the checksum loop demands both laptopAsset names and install.ps1 (D1/D7)", () => {
+    const runs = releaseRuns();
+    for (const arch of ["x64", "arm64"]) {
+      expect(runs).toContain(laptopAsset("win32", arch));
+    }
+    expect(runs).toContain("cp scripts/install.ps1 release/install.ps1");
+    expect(runs).toContain("sha256sum tentacle-* install.ps1");
+  });
+
+  test("the manifests are generated in the release job and uploaded as an artifact (D8)", () => {
+    expect(releaseRuns()).toContain("bun run windows:manifests");
+    const uploads = releaseSteps().map((step) => String(step.with?.name ?? ""));
+    expect(uploads).toContain("windows-manifests");
   });
 });

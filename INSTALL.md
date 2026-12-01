@@ -1,6 +1,7 @@
 # Install
 
-On macOS or Linux (x64 and arm64), or Windows through WSL2:
+On macOS or Linux (x64 and arm64), or on Windows (native beta, below; WSL2 also
+works):
 
 ```sh
 curl -fsSL tentacle.so/install | sh
@@ -13,6 +14,41 @@ Options, as environment variables: `TENTACLE_VERSION=v0.1.0` (pin a release;
 0.1.0 is the oldest), `TENTACLE_INSTALL_DIR`, and `TENTACLE_NO_POD_BINARIES=1`
 (skip the pod binaries). The script is
 [`scripts/install.sh`](scripts/install.sh); read it before piping it to `sh`.
+
+## Windows (native, beta)
+
+Native Windows is supported as a **beta**: the binaries are unsigned, and
+Git Bash is its shell (below).
+
+```powershell
+irm https://tentacle.so/install.ps1 | iex
+```
+
+It installs `tentacle.exe` in `%USERPROFILE%\.local\bin` (no elevation),
+checks it against the release's `SHA256SUMS`, then runs `tentacle update` to
+fetch the pod binaries. Same four variables as the POSIX installer:
+`TENTACLE_VERSION=v0.1.0` (pin a release; 0.1.0 is the oldest),
+`TENTACLE_INSTALL_DIR`, `TENTACLE_NO_POD_BINARIES=1`, and
+`TENTACLE_DOWNLOAD_BASE`. The script is
+[`scripts/install.ps1`](scripts/install.ps1); read it before piping it to
+`iex`. It asks before it changes anything: with no Git for Windows it offers
+`winget install Git.Git`, and with the install dir not on your user `PATH` it
+offers to add it — a non-interactive run only prints both commands.
+
+- **Unsigned.** SmartScreen warns on the first run ("Windows protected your
+  PC" → *More info* → *Run anyway*). Code signing comes before a public
+  Windows release.
+- **`tentacle update`** renames the running `tentacle.exe` aside
+  (`.tentacle.exe.<hex>.old`) and commits the new binary into its name, because
+  Windows cannot overwrite a running image; the aside is deleted at the next
+  start, once no process runs from it. An update interrupted between the two
+  renames leaves no `tentacle.exe` — re-run the installer, or rename the aside
+  back (`move .tentacle.exe.<hex>.old tentacle.exe`).
+- **scoop / winget:** the manifests are generated for every release
+  (`bun run windows:manifests`) but not published yet. Once they are:
+  `scoop install tentacle` / `winget install tentacle`. An install owned by one
+  of them is never replaced by `tentacle update` — it prints that manager's own
+  upgrade command and still fetches the pod binaries.
 
 ## Windows (WSL2)
 
@@ -34,9 +70,9 @@ WSL2 distro (x64 or arm64, a glibc one such as Ubuntu), not on native Windows.
    to the Linux tools (`xdg-open`, `wl-copy`/`xclip`/`xsel`) and, when there are
    none, the notice names what it tried.
 
-Not supported: native Windows; the browser tools against a Windows Chrome;
-keep-awake (it is macOS-only, so Windows may still sleep and nothing warns
-you). If a link or an artifact does not open, check interop first.
+Not supported: the browser tools against a Windows Chrome; keep-awake (it is
+macOS-only, so Windows may still sleep and nothing warns you). If a link or an
+artifact does not open, check interop first.
 
 ## Getting started
 

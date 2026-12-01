@@ -9,7 +9,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { rename as fsRename, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
@@ -512,6 +512,137 @@ describe("tentacle update", () => {
       /release v9\.9\.9 not found .*no such tag, or the repository is not public/,
     );
     expect(temps()).toEqual([]);
+  });
+});
+
+describe("tentacle update — Windows (D1/D3/D5/D6/D10)", () => {
+  const WIN_SELF = "tentacle-bun-windows-x64.exe";
+  const windowsRelease = (version: string): Release => ({
+    assets: {
+      [WIN_SELF]: binary(WIN_SELF, version),
+      [PODS[0]]: binary(PODS[0], version),
+      [PODS[1]]: binary(PODS[1], version),
+    },
+  });
+  const winDeps = (gh: ReturnType<typeof fakeGitHub>, extra: Partial<UpdateDeps> = {}) =>
+    deps(gh, { platform: "win32", arch: "x64", ...extra });
+
+  /**
+   * Windows as far as a rename is concerned (probe step 1 vs 3/4): renaming the
+   * temp OVER the running image is `EPERM`; renaming it ASIDE and then moving
+   * the temp into the freed name is fine.
+   */
+  const windowsRename = (log: [string, string][]) => {
+    const rename = async (from: string, to: string): Promise<void> => {
+      if (to === execPath && existsSync(to)) {
+        const error = new Error(`EPERM: operation not permitted, rename '${from}' -> '${to}'`) as
+          | NodeJS.ErrnoException
+          | Error;
+        (error as NodeJS.ErrnoException).code = "EPERM";
+        throw error;
+      }
+      await fsRename(from, to);
+      log.push([from, to]);
+    };
+    return rename;
+  };
+  const asides = (): string[] =>
+    readdirSync(installDir).filter((n) => /^\..+\.[0-9a-f]{12}\.old$/.test(n));
+
+  // RED before D3: the commit was a plain `rename(temp, execPath)` → EPERM on
+  // the running image. Mutation: swap `replaceExecutable` back for it → red.
+  test("win32: the CLI is renamed aside and the new one committed into its name (D1/D3/D5)", async () => {
+    install("0.3.0", ["0.3.0", "0.3.0"]);
+    const gh = fakeGitHub({ "v0.4.0": windowsRelease("0.4.0") }, "v0.4.0");
+    const renames: [string, string][] = [];
+    const versioned: string[] = [];
+    const code = await runUpdate(
+      { check: false },
+      winDeps(gh, {
+        rename: windowsRename(renames),
+        runVersion: async (path) => {
+          versioned.push(path);
+          return `tentacle ${findVersionMarker(new Uint8Array(readFileSync(path))) ?? "?"}\n`;
+        },
+      }),
+    );
+    expect(code).toBe(0);
+    expect(selfVersion()).toBe("0.4.0");
+    // D5: the staged CLI is run for `--version` under a name ending `.tmp.exe`.
+    expect(versioned).toHaveLength(1);
+    expect(versioned[0]).toMatch(/\.tmp\.exe$/);
+    // D1: the asset named by the workflow, not a `win32` one.
+    expect(gh.downloads()).toContain(
+      `https://github.com/${REPO}/releases/download/v0.4.0/${WIN_SELF}`,
+    );
+    // D3: the running image went aside, then the temp took its name.
+    const aside = asides();
+    expect(aside).toHaveLength(1);
+    expect(readFileSync(join(installDir, aside[0] as string), "utf8")).toContain("0.3.0");
+    expect(renames.at(-1)?.[1]).toBe(execPath);
+
+    // D4: a later update start sweeps it (nothing else to do at this version).
+    const now = fakeGitHub({ "v0.4.0": windowsRelease("0.4.0") }, "v0.4.0");
+    expect(await runUpdate({ check: false }, winDeps(now, { appVersion: "0.4.0" }))).toBe(0);
+    expect(asides()).toEqual([]);
+  });
+
+  test("win32: a stale `.tmp.exe` is swept, a fresh one is kept (D5)", async () => {
+    install("0.3.0", ["0.3.0", "0.3.0"]);
+    const old = new Date(Date.now() - 2 * 60 * 60_000);
+    const stale = join(installDir, `.${WIN_SELF.replace(/\.exe$/, "")}.0123456789ab.tmp.exe`);
+    const live = join(installDir, `.${WIN_SELF.replace(/\.exe$/, "")}.ba9876543210.tmp.exe`);
+    for (const f of [stale, live]) {
+      writeFileSync(f, "partial");
+    }
+    utimesSync(stale, old, old);
+    const gh = fakeGitHub({ "v0.3.0": windowsRelease("0.3.0") }, "v0.3.0");
+    expect(await runUpdate({ check: false }, winDeps(gh))).toBe(0);
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(live)).toBe(true);
+  });
+
+  // D10: no `sudo` on Windows; the hint names a writable dir / install.ps1 instead.
+  test("win32: the unwritable-install-dir hint does not say sudo", async () => {
+    install("0.3.0", ["0.3.0", "0.3.0"]);
+    const gh = fakeGitHub({ "v0.4.0": windowsRelease("0.4.0") }, "v0.4.0");
+    const code = await runUpdate(
+      { check: false },
+      winDeps(gh, { isWritable: async (dir) => dir !== installDir }),
+    );
+    expect(code).toBe(1);
+    expect(err.join("")).not.toContain("sudo");
+    expect(err.join("")).toContain("install.ps1");
+    expect(gh.downloads()).toEqual([]);
+  });
+
+  // D6: a package manager owns its file; overwriting it would desync its records.
+  test("a win managed by winget is never replaced: a hint, and stale pods are still filled", async () => {
+    install("0.3.0", ["0.3.0", undefined]);
+    const gh = fakeGitHub(
+      { "v0.3.0": releaseOf("0.3.0"), "v0.4.0": windowsRelease("0.4.0") },
+      "v0.4.0",
+    );
+    const managed = "C:\\Users\\me\\AppData\\Local\\Microsoft\\WinGet\\Links\\tentacle.exe";
+    const code = await runUpdate(
+      { check: false },
+      winDeps(gh, { execPath: managed, rename: windowsRename([]) }),
+    );
+    expect(code).toBe(0);
+    expect(err.join("")).toContain("managed by winget: run `winget upgrade tentacle`");
+    // Nothing of the CLI's tag was fetched; the pod binary came at the CURRENT version.
+    expect(gh.downloads().some((u) => u.endsWith(WIN_SELF))).toBe(false);
+    expect(gh.downloads()).toEqual([
+      `https://github.com/${REPO}/releases/download/v0.3.0/${PODS[1]}`,
+    ]);
+    expect(podVersions()).toEqual(["0.3.0", "0.3.0"]);
+    expect(selfVersion()).toBe("0.3.0");
+    expect(out.join("")).toContain("updated: tentacle 0.3.0 (unchanged)");
+
+    // --check stays informative (D6): exit 10, nothing written.
+    expect(await runUpdate({ check: true }, winDeps(gh, { execPath: managed }))).toBe(
+      EXIT_UPDATE_AVAILABLE,
+    );
   });
 });
 
