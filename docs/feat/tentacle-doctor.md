@@ -327,4 +327,13 @@ pasted into Execution.
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-opus-5-5, 2026-12-01*
+
+**Verdict: REQUEST-CHANGES** (one HIGH, gate red).
+
+- **HIGH — `packages/config/builtin-skills/tentacle/SKILL.md:31-42`: the generated `cli-commands` block was hand-edited and is stale.** `bun test packages/cli/test/builtin-skills.test.ts` → `(fail) T8 … tentacle/SKILL.md is stale — run \`bun run skills:gen\``, so `bun run check` is red. The hand-added `tentacle status (…)` line doesn't match `USAGE.status` ("tentacle status"), and it sits after `rm`, but in `USAGE` it comes after `browser`. Fix: run `bun run skills:gen`. If the prose matters, put it outside the `<!-- generated -->` markers.
+- Gate: touched files 167/167 pass; lint clean; typecheck clean. Full `bun run test`: 15 fail. Besides T8 above, the rest are real-worker / real-sh timeouts. `startWorkerRuntime` and `e2e-remote` pass when run alone. `worker-exit-net.test.ts` fails even alone (the child exits 1 with empty stdout). The worker's import graph contains no changed module (grep), so this looks environmental, but it is **unverified on main**: rerun it on main to confirm.
+- Mutation (all caught, then reverted, tree clean): `statusExit` counting non-ready rows → 2 fails; desktop setup idempotency guard disabled → fail; browser setup without `extensionCurrent` → fail; `runCheck` without the timeout race → fails at 5 s.
+- §7: none touched (laptop-local, `USES_MODEL.status=false`, no RPC, persistence or Ink). Confirmed.
+- Low (not blocking): `voice remove` deletes `modelsDirFor(...)` recursively, and that includes a user-set `voice.modelsDir`. If that points at a shared folder, `--yes` wipes it. This matches the plan, the helper writes there directly, and the path is listed first, but it is broader than D5's "only what setup wrote".
+- Mobile e2e: not run. The diff changes only one string in a unit test under `apps/mobile`, no app code.
