@@ -602,3 +602,43 @@ waited for the pipe on the thread that delivers the LL hook calls.
 - The TS formatting changes are behaviour-neutral (the tests are green).
 
 > **Orchestrator run on the PC (01/12 10:40, Fix round 2 step 1 — GREEN observed):** `sync.sh`, then `cargo.sh test` → controls 9/9 pass, protocol/state 17/17 pass (26 total, 0 fail; one warning: unused dependency `serde`); `cargo.sh build --release` → Finished `release` in 11.28 s. Steps 2–4 (red with the old `emit`, the three mutations, `stop_all` back in `keyboard_hook`) are NOT run yet: the next reviewer may run them itself — `sh /Users/gmeghnag/tentacle/.tentacle/tmp/desktop-control-d5/sync.sh` and `sh /Users/gmeghnag/tentacle/.tentacle/tmp/desktop-control-d5/cargo.sh test` are allowed for this chain (edit the Rust in this worktree, sync, test, revert, sync again).
+
+## Review
+
+### Round 3
+
+*— claude-opus-5-5, 2026-12-01* (fix commit `a2524867`; fresh context, same model family as rounds 1–2)
+
+**Verdict: APPROVE**
+
+1. **Round 2's finding 2 (the pump blocks in `emit`) is fixed by construction.** `state::emit` (`native/desktop-win/src/state.rs:69-71`) now only sends to an unbounded channel. One `stdout-writer` thread (`:40-66`) is the only writer. Every pump-thread caller is now non-blocking:
+   - `flush_stop`;
+   - the hotkey's `stop_all` (`controls.rs:135-138`);
+   - the tray's Stop and +10 (`tray.rs:158,162,198`);
+   - the `controls-lost` exit.
+
+   `with_latch` is the only lock left on that path, and every closure inside it is a short in-memory latch op (`state.rs:105-190`, `wire.rs:246,345`). No worker holds it across I/O.
+2. **Ordering holds.** All replies and events go through the same FIFO queue (`wire.rs:46,55,154-155`), so `stopped` is still written before the failure reply of the same op. Nothing else writes to stdout: `println!` is used only on the `--version` path, which runs before the loop.
+3. **EOF exit.** It waits for in-flight ops (2 s at most), then runs `drain` (200 ms at least) before `exit(0)`. This is bounded, and a stalled pipe can no longer hang the exit.
+4. **Gate (Mac).**
+   - The 10 touched TS test files: 190 pass, 9 skip (the opt-in real-helper contract), 0 fail.
+   - `bun run lint`: clean, 3028 files.
+   - `bun run typecheck`: clean.
+   - Rust: the orchestrator's PC run showed green (26/26).
+5. **Mutations: NOT RUN.** `sync.sh` and `cargo.sh` were refused by this session's permission mode. From reading the code:
+   - Old `emit` (writing to stdout on the caller's thread): `the_pump_flush_does_not_wait_for_a_stalled_stdout` and `a_stop_or_an_event_from_the_pump_does_not_wait_for_a_stalled_stdout` would fail. The test thread holds the global stdout lock and the work runs on another thread, so `writeln` blocks and the 5 s `in_time` check fails. The helper releases the lock before `join`, so there is no hang.
+   - `drain` returning `true` at once: `drain_waits_for_the_queued_lines` fails on `early`.
+
+   To verify: `cargo.sh test` on the PC with each mutation, then revert.
+
+**Attacks tried (none found a HIGH/MEDIUM):**
+- Another blocking call on the pump thread. Only latch-mutex ops and non-blocking `emit` remain.
+- A worker holding the latch across I/O, which would stall `flush_stop`. None found.
+- Reply/event reordering across the new queue. FIFO is kept.
+- The exit path cutting off the queue. `drain` is called before `exit`.
+
+**LOW (not blocking):**
+- The queue is unbounded on a stalled pipe. This is stated as debt, and it is bounded in practice because every large line (a shot) answers a request from the link.
+- The unused `serde` dependency warning.
+
+**Executor:** honest PARTIAL report (not compiled, mutations predicted rather than observed), and a minimal fix in the right place.
