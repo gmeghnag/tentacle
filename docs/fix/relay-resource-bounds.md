@@ -558,6 +558,35 @@ leg.
 Finding 2 is reasoned from the Bun behaviour measured in round 1. No
 relay-level run with both legs stuck was done.
 
+### Round 3
+
+*— claude-opus-5-5, 2026-12-01* (fresh context, same model family)
+
+**Verdict: PASS (APPROVE-WITH-NITS).**
+
+**Round-2 findings:**
+- **R2-1 (typecheck): fixed.** `bun run typecheck` is clean.
+- **R2-2 (graceful peer pins its queue): fixed.** `dropStream`
+  (`apps/relay/src/server.ts:396-400`) now terminates the peer too when it holds
+  more than `PEER_FLUSH_MAX_BYTES` (256 KiB). The new doubly-stuck test is
+  non-vacuous: the mutation that forces the peer's close to stay graceful
+  (`&& false`) fails it with `expect(after.closeFrame).toBeUndefined()`.
+  Reverted, and `git status` is clean.
+- **What is still pinned:** at most 256 KiB per stream for up to the idle
+  timeout. That is about 30 × 256 KiB ≈ 7.5 MiB per /64 per minute, bounded and
+  far below `MemoryMax`. Accepted.
+
+**Gate:**
+- `bun test apps/relay/test packages/protocol/test/relay.test.ts` → 352 pass /
+  0 fail.
+- `bun test --rerun-each 3 apps/relay/test/server-backpressure.test.ts` →
+  15 / 15 pass (no flakes).
+- `bun run lint` is clean (3039 files), and `bun run typecheck` is clean.
+
+**Nit:** `PEER_FLUSH_MAX_BYTES` was inserted under the JSDoc
+`/** The phone route's frozen shape … */` (`server.ts:132-134`). That comment now
+documents the constant, not `PHONE_PREFIX`. Move the constant above it.
+
 ## Appendix — history
 
 ### Fix round 1 (Execution)
