@@ -565,3 +565,31 @@ packages/cli/test` clean. Full suite and typecheck: the orchestrator's.
 **Mutation:** `shellFolder` without its quoting (`ps-how.ts:58`) → ps-how.test 10 pass / 1 fail. Reverted, and the tree is byte-clean.
 **Attacks:** amendment conformance (found #1). The shell-quote mutation (holds). The trust rule P6: hints are display only, and `connect` still dials the pinned record (holds). The attach-for-an-unindexed-pod case (#3).
 **Executor:** it reported the partial state honestly and flagged #3 itself.
+
+### Round 2
+
+**APPROVE-WITH-NITS.** *— claude-opus-5-5, 2026-12-01* (fresh context; a different model from the executor)
+
+**Round-1 findings:**
+1. **Amendment 2:** fixed. `ps-table.ts` renders one `NAME ENGINE WHERE STATE SESSIONS` table, then one `open:` line. `-o wide` is wired in `flags.ts:244` and checked in `main.ts:1428-1438`.
+2. **Changelog fragment and pointer:** both present.
+3. **`attach` hint engine:** `--engine` is added for an unindexed pod (`ps-view.ts:363`, `ps-how.ts:89-94`). An unknown engine prints no command.
+4. **Red-before-green on `main`:** recorded in Fix round 1. Not re-run here.
+
+**Mutations (each reverted, tree byte-clean after each):**
+- M1, no `--engine` suffix in `attachHow`: 2 fail.
+- M2, `indexed` always true: 2 fail.
+- M3, the `-o` validation disabled in `main`: 1 fail.
+- M4, the workload engine sort in `ps-table.ts` replaced by `sort(() => 0)`: **0 fail**.
+
+**Nits:**
+- (a) M4 shows that "grouped by engine" is not pinned for unsorted kept rows (`ps-table.ts:163`). The executor's "order reversed" mutation tested something different.
+- (b) For an unindexed kubernetes pod, `attach … --engine kubernetes` may still need `-n`/`--context`. Already flagged as unverified.
+
+**Regressions in the HEAD commit** (usage text: the `--engine` space, `-o` in the built-in skill): `builtin-skills`, `main` and `wiring` tests give 189 pass / 0 fail.
+
+**Gate:**
+- `ps-*` + `connect-hint`: 92 pass / 0 fail.
+- `bun run lint`: clean.
+- `bun run typecheck`: clean.
+- Full suite: not run.
