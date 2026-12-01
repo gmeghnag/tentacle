@@ -127,7 +127,9 @@ describe("S2 registry: the ONE list, and the vocabulary derived from it", () => 
     // Deliberately literal: this is the list a user reads in /help. A new
     // command is a decision, so it must be added here too. `/artifacts`
     // (docs/feat/model-artifacts.md S6a) is the 19th; `/tools`
-    // (docs/feat/tool-toggles.md D7) follows `/skills`.
+    // (docs/feat/tool-toggles.md D7) follows `/skills`; `/attachment`
+    // (docs/feat/session-verbs.md) is the file one, renamed from `/attach`,
+    // which stays as an answering row.
     expect(BUILT_INS.map((c) => c.name)).toEqual([
       "/help",
       "/clear",
@@ -141,6 +143,7 @@ describe("S2 registry: the ONE list, and the vocabulary derived from it", () => 
       "/detach",
       "/pair",
       "/retry",
+      "/attachment",
       "/attach",
       "/copy",
       "/save",
@@ -278,8 +281,13 @@ describe("S2 dispatchCommand: the guards around a command", () => {
     dispatchCommand(ctx, "/quit");
     expect(rec.quit).toEqual([false]); // /quit's body, the alias resolved
     const attach = fakeCtx();
-    dispatchCommand(attach.ctx, "/attach /tmp/a.png");
-    expect(attach.rec.ran).toEqual(["attach /attach /tmp/a.png"]);
+    dispatchCommand(attach.ctx, "/attachment /tmp/a.png");
+    expect(attach.rec.ran).toEqual(["attach /attachment /tmp/a.png"]);
+    // `/attach` is only a pointer now: it answers, it attaches nothing.
+    const pointer = fakeCtx();
+    dispatchCommand(pointer.ctx, "/attach /tmp/a.png");
+    expect(pointer.rec.ran).toEqual([]);
+    expect(pointer.rec.notices).toHaveLength(1);
   });
 
   test("an empty line is an unknown command, not a crash", () => {

@@ -114,14 +114,16 @@ describe("sessionsByRef / sessionsArg (D7)", () => {
     const none = sessionsByRef(data, "ffff");
     expect(none.kind === "notice" && none.text).toContain('No session matches "ffff"');
   });
-  test("the refused-switch hint carries the FULL id, --resume and a target placeholder (D5)", () => {
+  test("the refused-switch hint carries the FULL id, and the command that LEAVES (D5)", () => {
     const id = "abcdef01-0000-4000-8000-000000000001";
     const text = switchRefusedNotice(id);
-    expect(text).toContain(`tentacle attach <url|name> --resume ${id}`);
-    // A command this TUI has: `/quit` (then `--resume` reopens the archived
-    // session). `/detach` is feat/tui-detach's, not merged here.
-    expect(text).toContain("/quit here");
-    expect(text).not.toContain("/detach");
+    // D1: `attach` is the one verb for "get back into a live session", so the
+    // hint no longer needs `--resume` — it detaches here and attaches there.
+    expect(text).toContain(`tentacle attach ${id}`);
+    expect(text).not.toContain("--resume");
+    // `/detach` leaves the session RUNNING (`/quit` would end it).
+    expect(text).toContain("/detach here");
+    expect(text).not.toContain("/quit here");
   });
 });
 
@@ -404,9 +406,11 @@ describe("a switch in flight (Review R1)", () => {
 
   test("switchingRefusal: prompts and the session-acting commands are refused; reads and /exit are not", () => {
     expect(switchingRefusal(true, { kind: "prompt" })).toBe(SWITCHING_PROMPT_NOTICE);
-    for (const name of ["/clear", "/close", "/retry", "/compact", "/rename", "/sessions"]) {
+    for (const name of ["/clear", "/retry", "/compact", "/rename", "/sessions"]) {
       expect(switchingRefusal(true, { kind: "command", name })).toBe(SWITCHING_NOTICE);
     }
+    // `/close` is not guarded any more: it only answers that it is now `/quit`.
+    expect(switchingRefusal(true, { kind: "command", name: "/close" })).toBeNull();
     for (const name of ["/exit", "/quit", "/help", "/tokens", "/copy"]) {
       expect(switchingRefusal(true, { kind: "command", name })).toBeNull();
     }

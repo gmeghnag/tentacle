@@ -262,7 +262,6 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
       exitPendingRef,
       foreignRef,
       jobRowsRef,
-      othersProbeRef,
       pushNotice,
       quitExitRef,
       quitForAllRef,
@@ -298,7 +297,7 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
       }
       decideQuit(confirmed);
     },
-    [decideQuit, othersOnSession, othersProbeRef],
+    [decideQuit, othersOnSession],
   );
 
   /**

@@ -95,6 +95,7 @@ describe("S0 command smoke: every built-in command answers", () => {
       "/detach",
       "/pair",
       "/retry",
+      "/attachment",
       "/attach",
       "/copy",
       "/save",
@@ -350,11 +351,20 @@ describe("S0 command smoke: every built-in command answers", () => {
     t.app.unmount();
   });
 
-  test("/attach with no path shows its usage line; it is not a prompt", async () => {
+  test("/attachment with no path shows its usage line; it is not a prompt", async () => {
     const f = fake();
     const t = await mount(f);
-    await t.line("/attach");
-    expect(t.frame()).toContain("Usage: /attach <path>");
+    await t.line("/attachment");
+    expect(t.frame()).toContain("Usage: /attachment <path>");
+    expect(f.prompts).toEqual([]);
+    t.app.unmount();
+  });
+
+  test("/attach answers that it is now /attachment, and attaches nothing", async () => {
+    const f = fake();
+    const t = await mount(f);
+    await t.line("/attach /tmp/a.png");
+    expect(t.frame()).toContain("/attach is now /attachment");
     expect(f.prompts).toEqual([]);
     t.app.unmount();
   });

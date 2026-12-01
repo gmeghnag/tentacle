@@ -566,7 +566,9 @@ describe("an in-flight switch is latched (Review R1)", () => {
     expect(app.lastFrame() ?? "").toContain("could not open the session: no fake for B");
     await type(app.stdin, "/clear");
     expect(app.lastFrame() ?? "").not.toContain("A session switch is in progress");
-    expect(a.log).toContain("clear");
+    // The latch is clear: `/clear` reaches the FRESH session (A was detached).
+    expect(journal).toContain("N.clear");
+    expect(a.log).not.toContain("clear");
     app.unmount();
   });
 

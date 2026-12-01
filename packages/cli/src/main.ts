@@ -1321,11 +1321,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // needs the loaded config. Nothing is dialled for an error: one line, exit.
   const attachRouted =
     mode === "attach"
-      ? await routeAttachTarget(
-          parsed.positional[0] ?? "",
-          parsed.flags,
-          parsed.bools,
-        )
+      ? await routeAttachTarget(parsed.positional[0] ?? "", parsed.flags, parsed.bools)
       : undefined;
   if (attachRouted !== undefined) {
     if (attachRouted.kind === "error") {
@@ -1333,20 +1329,10 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       return attachRouted.code;
     }
     if (attachRouted.kind === "url") {
-      return openDaemonUrl(
-        attachRouted.url,
-        parsed.flags,
-        parsed.bools,
-        attachRouted.id,
-      );
+      return openDaemonUrl(attachRouted.url, parsed.flags, parsed.bools, attachRouted.id);
     }
     if (attachRouted.kind === "computer") {
-      return openDaemonComputer(
-        attachRouted.name,
-        parsed.flags,
-        parsed.bools,
-        attachRouted.id,
-      );
+      return openDaemonComputer(attachRouted.name, parsed.flags, parsed.bools, attachRouted.id);
     }
   }
   if (mode === "pair" || mode === "devices") {

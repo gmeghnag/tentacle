@@ -490,7 +490,7 @@ describe("T8l: /attach resolves a relative path against the laptop's cwd", () =>
       />,
     );
     await delay(30);
-    app.stdin.write("/attach rel.png");
+    app.stdin.write("/attachment rel.png");
     await delay(20);
     app.stdin.write(ENTER);
     await delay(120);
@@ -514,7 +514,7 @@ describe("T8l: /attach resolves a relative path against the laptop's cwd", () =>
       />,
     );
     await delay(30);
-    app.stdin.write("/attach nope.png");
+    app.stdin.write("/attachment nope.png");
     await delay(20);
     app.stdin.write(ENTER);
     await delay(120);
@@ -524,10 +524,10 @@ describe("T8l: /attach resolves a relative path against the laptop's cwd", () =>
     app.unmount();
   });
 
-  test("`/attach` with no path shows the usage line", async () => {
+  test("`/attachment` with no path shows the usage line", async () => {
     const m = mount(fakeSession({}), { files: {} });
     await delay(30);
-    await m.type("/attach");
+    await m.type("/attachment");
     expect(m.frame()).toContain("Usage");
     m.unmount();
   });
