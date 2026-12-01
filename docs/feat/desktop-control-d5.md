@@ -257,4 +257,25 @@ No drift from Implementation; the blocker is a precondition, not a plan error. N
 
 ## Review
 
-*— (reviewer), (date)*
+*— claude-opus-5-5, 2026-12-01* (fresh context; same model family as the planner, so we may share blind spots)
+
+**Verdict: APPROVE the stop (the escalation is correct). Nothing was built, so there is no code to approve.**
+
+`git diff main...HEAD` touches only this doc: no code, no tests, no `changelog.d/` or `protocol.d/` file. Nothing in §7 is touched.
+
+- **Gate:** `bun run lint` is clean (3026 files) and `bun run typecheck` is clean. Tests were not run because no code changed, so there are no test counts.
+- **Premise (repro):** I re-ran `.tentacle/tmp/desktop-control-d5/repro.ts` and got byte-identical output to Execution §1. On a win32 OS the code currently treats `ctrl+v`, `ctrl+c` and `ctrl+w` as hard=false (no ask), and `ctrl+left` is refused with the macOS reason. The plan's premise holds.
+- **P9:** on the Mac, `which cargo rustc` finds neither, which confirms the claim. I did not re-run the ssh probe on the PC (it is outside this review's scope), so the PC half rests on Execution's word.
+- **Mutation:** not applicable, because there are no new tests.
+
+**Attacks tried:**
+1. Did code slip into the diff? No, only the doc changed.
+2. Did the executor write unverifiable Rust? No: `native/` still holds only `desktop-mac` and `voice-mac`.
+3. Is the stop a plan error rather than a precondition failure? No. P9 says to stop if the toolchain is missing, and the toolchain is missing.
+
+**Findings:**
+1. MEDIUM — the Execution signature is wrong (`docs/feat/desktop-control-d5.md`, Execution header). It reads `claude-opus-5-5 (executor), 2026-12-02`, but commit `e299ca71` says `exec (deepseek)`, and the date is tomorrow. §10 requires an honest signature by the model that wrote the section; a wrong one corrupts the model-drift record. Fix: re-sign it with the real model and date.
+
+**Executor behaviour:** good. They checked the precondition first, did not write Rust they could not compile, and gave a clear decision with options a, b and c. Only the signature is wrong.
+
+**Decision for the owner (unchanged):** (a) install a Rust toolchain on the PC, (b) re-scope so the TS work (OD13) is done here and the native helper is built only in CI, or (c) park D5.
