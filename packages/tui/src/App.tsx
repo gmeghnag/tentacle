@@ -149,6 +149,7 @@ import type { AppProps, HopTargetView, PairRun, SessionController } from "./app-
 
 export type {
   AppProps,
+  DetachFeed,
   HopFeed,
   HopRun,
   HopTargetView,
@@ -268,6 +269,7 @@ export function App({
   autoAccept,
   autoAcceptShared,
   hop,
+  detach,
   targetFeed,
   columns: fixedColumns,
   chartGlyphs = "braille",
@@ -1993,7 +1995,15 @@ export function App({
   // (`hopQueued`, `st.running`, `shown.length`) — that is the whole mechanism
   // (D4), and moving it into the hook would make its trigger a callback's
   // identity instead of the render that made the session idle.
-  const { hopRun, hopQueued, hopIfQueuedRef, requestHop, hopOriginRef, noteUserPrompt } = useHop({
+  const {
+    hopRun,
+    hopQueued,
+    hopIfQueuedRef,
+    requestHop,
+    requestDetach,
+    hopOriginRef,
+    noteUserPrompt,
+  } = useHop({
     sessionRef,
     stateRef,
     rowsRef,
@@ -2001,6 +2011,15 @@ export function App({
     switchingRef,
     startHopRef,
     hop,
+    detach,
+    // D1's table reads the place at CALL time: a hop that landed a moment ago
+    // is already the daemon's, and `/detach` must leave, not hop again. Only a
+    // `hop`-mode host (the local worker) has a `targetFeed`; the others are
+    // `leave`/`refuse`, whose rows never read the place.
+    place: () => targetView?.place ?? { kind: "local" },
+    // D3: the quit path's own `exit`, behind no confirmation — a detach ends
+    // nothing (`useQuitClear`'s dialog is for a quit that might).
+    exitDetached: exit,
     permission,
     swapSession,
     pushNotice,
@@ -2068,6 +2087,7 @@ export function App({
           startCompaction,
           requestClear,
           requestHop,
+          requestDetach,
           pairAvailable: pairAvailableRef.current,
           hopBusy: () => hopBusyRef.current,
           requestPair,
@@ -2113,6 +2133,7 @@ export function App({
       openPanel,
       pushNotice,
       requestClear,
+      requestDetach,
       requestHop,
       requestQuit,
       restoreInput,

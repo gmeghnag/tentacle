@@ -5,6 +5,7 @@ import {
   App,
   type AutoAcceptFeed,
   type AutoAcceptSharedFeed,
+  type DetachFeed,
   type HopFeed,
   type NoticeFeed,
   type PairFeed,
@@ -102,6 +103,12 @@ export interface TuiOptions {
   readonly autoAcceptShared?: AutoAcceptSharedFeed;
   /** `/move` (docs/feat/session-hop.md D3): present only on a hop-capable origin (D8). */
   readonly hop?: HopFeed;
+  /**
+   * `/detach` (docs/feat/tui-detach.md D1/D4): `hop` on the local worker,
+   * `leave` on `connect` and a pod without `--rm`, `refuse` on an `--rm` run.
+   * Absent → `/detach` says it is not available here.
+   */
+  readonly detach?: DetachFeed;
   /** Where the session is, live (the badge and `daemonInPod` follow a hop). */
   readonly targetFeed?: TargetFeed;
   /** `/pair` (docs/feat/remote-access-pair.md OD2): absent where this TUI is not the host. */
@@ -235,6 +242,7 @@ export async function startTui(agent: Agent | null, options: TuiOptions): Promis
         {...(options.autoAccept ? { autoAccept: options.autoAccept } : {})}
         {...(options.autoAcceptShared ? { autoAcceptShared: options.autoAcceptShared } : {})}
         {...(options.hop ? { hop: options.hop } : {})}
+        {...(options.detach ? { detach: options.detach } : {})}
         {...(options.pair ? { pair: options.pair } : {})}
         {...(options.initialCommands !== undefined
           ? { initialCommands: options.initialCommands }

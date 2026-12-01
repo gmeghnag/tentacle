@@ -409,6 +409,11 @@ export async function connectTui(
       link: client,
       mcpStatus: () => client.mcpStatus(),
       detachOnQuit: true,
+      // docs/feat/tui-detach.md D4: on `connect` a `/detach` IS today's quit —
+      // which only detaches, so there is nothing to mark and nothing to release.
+      // `keepsTurn: true`: the host daemon dials its own model, so a turn runs on
+      // without this window (unlike a pod, whose model link this window is).
+      detach: { mode: "leave", leave: () => {}, keepsTurn: true },
       theme,
       chartGlyphs,
       autoAccept,

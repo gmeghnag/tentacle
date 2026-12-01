@@ -771,6 +771,24 @@ describe("T4(d) local → daemon: a claimed adopt whose answer is LOST still mov
   });
 });
 
+describe("feat/tui-detach T1: quitting after a daemon hop DETACHES, never closes", () => {
+  test("`/detach`'s spec lands, the facade's dispose releases: the session stays LIVE, not archived", async () => {
+    // The load-bearing assumption of docs/feat/tui-detach.md: the exit after a
+    // detach is the facade's ordinary `dispose`. Mutation: `hop-runtime.ts`'s
+    // dispose calling `current.dispose()` at the daemon place → the `serve`
+    // daemon ARCHIVES the session the person left working.
+    const rig = await setup();
+    const { uid } = await landed(rig);
+    const outcome = await rig.facade.hop({ target: "daemon", keep: true, detach: true }, uid);
+    if (outcome.kind !== "moved") throw new Error(`not moved: ${outcome.notice}`);
+    await rig.facade.dispose();
+    const row = rig.target.host.list({}).sessions.find((s) => s.sessionId === uid);
+    expect(row).toBeDefined();
+    expect(row?.archived).toBe(false);
+    expect(row?.attached).toBe(0);
+  });
+});
+
 describe("T9 rollback never closes (Q1: a daemon target is rolled back by DETACHING)", () => {
   test("the retried adopt fails too: the session stays LIVE on the daemon, never archived", async () => {
     // Mutation: `daemonTarget`'s rollback = `dispose()` → the `serve` daemon

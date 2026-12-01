@@ -356,6 +356,32 @@ describe("H13 joinRun → finish: one recorded order (docs/feat/detached-handove
     expect(r.presence()).toEqual([]);
   });
 
+  test("feat/tui-detach T7 `finish(true, detached)`: release + the record's idle, nothing ends, nothing deleted", async () => {
+    // Mutation: `detached` falling through to branch 3 → the quit path reads the
+    // record and (an `rm` run) deletes the workload a `/detach` must keep.
+    const kept = await rig({ rm: false });
+    const joined = await kept.join();
+    kept.calls.length = 0;
+    await joined.finish(true, true);
+    // The session is released, never closed; the run's record says idle (the
+    // last one out's write, `lastOut`), and nothing is drained/deleted.
+    expect(kept.calls).toEqual(["release"]);
+    expect(statusOf(readOwner(kept.dir), false, Date.now(), 0)).toBe("idle");
+    expect(existsSync(kept.dir)).toBe(true);
+    expect(kept.held()).toBe(false);
+    expect(kept.presence()).toEqual([]);
+  });
+
+  test("T7 with `rm: true` this path is unreachable — and the run carries its `rm` so the CLI can refuse", async () => {
+    // D5: `main` decides the `/detach` mode from `joined.rm` (refused when true),
+    // so the detached branch must never meet an `rm` run's net.
+    const removing = await rig();
+    const joined = await removing.join();
+    expect(joined.rm).toBe(true);
+    const kept = await rig({ rm: false });
+    expect((await kept.join()).rm).toBe(false);
+  });
+
   test("fix/run-rm-flag: only an `rm` run warns that quitting removes the workload", async () => {
     // Mutation: invert the notice's test → a kept run is told its quit deletes it.
     const removing = await rig();
