@@ -541,3 +541,23 @@ the five desktop TS files 105 pass; `bunx biome check` clean on the six reformat
 6. **Hook path.** This is finding 1.
 
 **Executor behaviour:** the TS slice is tight and well tested. The native side matches the plan except for the hook discipline, and Execution reports that part as compliant. Stop events were never exercised on the PC (Execution's unverified item (b)), which is exactly where finding 1 lives.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-01* (fix commits `1a29147a` and `20154dc4`)
+
+**Verdict: REQUEST-CHANGES**
+
+1. **Finding 2 (lint) is fixed.** `bun run lint` is clean (3028 files) and `bun run typecheck` is clean. The 11 touched TS test files give 199 pass / 9 skip (the opt-in contract) / 0 fail. The `install.test.ts` change matches the new `release.needs` line.
+2. **Finding 1 is only half fixed (still MEDIUM)** (`native/desktop-win/src/controls.rs:127-136`). The hook procs no longer block: `ANY_ARMED` is an atomic kept in sync inside `with_latch`, and `request_stop` stores an atomic and posts a message. But the deferred `flush_stop()`, which calls `stop_all`, which calls the blocking `emit`, runs on the pump thread, and so does the hotkey's `stop_all`.
+   - The pump thread is the thread that installed `WH_*_LL`. Windows delivers each LL hook call through that thread's message loop, so while the pump is blocked in `emit` (waiting for a multi-MB `shot` line to drain), no hook call is serviced.
+   - The property finding 1 needed was that the hook thread never blocks. That property still does not hold. The failure is the same: input lags, then a silent unhook with `TAP_LIVE` still true.
+   - The window is narrower than before: the stop already cleared the latch before `emit`, so the exposure is to the NEXT lease.
+   - Fix: hand the `stopped` lines to a separate writer or stopper thread (a channel). The pump only clears the latch and never touches stdout.
+3. **Mutation: NOT RUN.** There is no cargo on the Mac, and the tests are in a `#[cfg(windows)]` module. From reading the code, putting `stop_all` back into `keyboard_hook` would fail `a_person_s_key_does_not_stop_the_lease_in_the_hook`, so the new tests are non-vacuous on paper. Unverified: run `cargo test` on the PC or in CI with that mutation.
+
+**Regressions checked on the diff:**
+- `ANY_ARMED` has no writer outside `with_latch` (`latches()` is private).
+- A lost post is flushed on the next message (the tray timer).
+- Two pending reasons overwrite each other, which is harmless because both stop everything.
+- The TS formatting changes are behaviour-neutral (the tests are green).
