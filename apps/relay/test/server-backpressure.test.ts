@@ -15,7 +15,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { type Socket, connect } from "node:net";
 import { encodeBase64Url } from "@tentacle/protocol";
 import { relayIdOf } from "@tentacle/transport/relay-id";
-import { RELAY_CLOSE_REFUSED } from "../src/relay-core.ts";
+import { RELAY_CLOSE_REFUSED, RELAY_LIMITS } from "../src/relay-core.ts";
 import { type RunningRelay, startRelay } from "../src/server.ts";
 
 const SECRET = encodeBase64Url(new Uint8Array(32).fill(7));
@@ -273,6 +273,63 @@ async function stuckAccept(server: RunningRelay, stream: string, ip: string): Pr
   return socket;
 }
 
+/**
+ * Read a leg the relay closed out to its END and report what still arrived: the
+ * WebSocket close frame (a graceful close FLUSHES the queue before it), and the
+ * byte count (the flushed queue is the memory the close was supposed to free).
+ */
+async function drainClosedLeg(socket: Socket): Promise<{
+  bytes: number;
+  closeFrame: number[] | undefined;
+}> {
+  let bytes = 0;
+  let tail = Buffer.alloc(0);
+  let closeFrame: number[] | undefined;
+  socket.on("error", () => {});
+  socket.on("data", (chunk: Buffer) => {
+    bytes += chunk.length;
+    tail = Buffer.concat([tail, chunk]);
+    for (;;) {
+      if (tail.length < 2) {
+        return;
+      }
+      const opcode = (tail[0] ?? 0) & 0x0f;
+      let length = tail[1] ?? 0;
+      let offset = 2;
+      if (length === 126) {
+        if (tail.length < 4) {
+          return;
+        }
+        length = tail.readUInt16BE(2);
+        offset = 4;
+      } else if (length === 127) {
+        if (tail.length < 10) {
+          return;
+        }
+        length = Number(tail.readBigUInt64BE(2));
+        offset = 10;
+      }
+      if (tail.length < offset + length) {
+        return;
+      }
+      if (opcode === 8) {
+        closeFrame = [...tail.subarray(offset, offset + length)];
+      }
+      tail = tail.subarray(offset + length);
+    }
+  });
+  const ended = new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("the closed leg never ended")), 15_000);
+    socket.once("close", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+  socket.resume();
+  await ended;
+  return { bytes, closeFrame };
+}
+
 /** Push 64 KiB frames at the relay until it is told to stop (or `total` is spent). */
 async function pump(leg: Leg, total: number): Promise<void> {
   const frame = "x".repeat(FRAME);
@@ -328,6 +385,29 @@ describe("the relay bounds what it buffers (fix/relay-resource-bounds)", () => {
     const close = await first.phone.closed();
     expect(close.code).toBe(RELAY_CLOSE_REFUSED);
   }, 30_000);
+
+  test("a budget close CUTS the stuck leg: its queued buffer is dropped, not flushed", async () => {
+    // A graceful `close()` flushes the leg's queue before the close frame, so the
+    // bytes the budget just released stay held (up to `idleTimeout`) and an
+    // attacker who keeps its own leg from reading turns them into RSS. The leg the
+    // budget picked is therefore terminated; its live peer is closed `4429`.
+    const { server, lines } = relay();
+    const daemon = await control(server);
+    trackControl(daemon);
+    const { phone: dial, stream } = await phone(server, daemon, "198.51.100.4");
+    const stuck = await stuckAccept(server, stream, "198.51.100.4");
+    await until(() => lines.some((line) => line.startsWith("accept ")), "the splice");
+    // The peer reads nothing: past the per-leg cap the budget drops this stream.
+    await pump(dial, 40 * 1024 * 1024);
+    expect(lines.some((line) => line.startsWith("buffer-close leg"))).toBe(true);
+    // The live leg still gets the flush-and-detach close the phone resyncs on.
+    expect((await dial.closed()).code).toBe(RELAY_CLOSE_REFUSED);
+    // Now let the stuck leg read. A graceful close would hand it the whole queued
+    // buffer (≥ the leg cap) and a `4429` close frame first.
+    const after = await drainClosedLeg(stuck);
+    expect(after.closeFrame).toBeUndefined();
+    expect(after.bytes).toBeLessThan(RELAY_LIMITS.legBufferBytes);
+  }, 60_000);
 
   test("the total stays within the global budget while a healthy stream completes", async () => {
     const GLOBAL = 2 * 1024 * 1024;

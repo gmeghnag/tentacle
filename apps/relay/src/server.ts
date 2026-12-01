@@ -241,6 +241,12 @@ interface RelaySocket {
   readonly data: SocketData;
   send(data: DataFrame): number;
   close(code?: number, reason?: string): void;
+  /**
+   * Drop the connection at once, discarding what is queued: no close handshake.
+   * `close()` is graceful and FLUSHES the queued bytes first, so the memory a
+   * budget just released stays held until the peer reads or `idleTimeout` fires.
+   */
+  terminate(): void;
   /** Bytes queued for this leg that the peer has not taken yet (Bun's own figure). */
   getBufferedAmount(): number;
 }
@@ -333,7 +339,11 @@ export function startRelay(options: RelayServerOptions = {}): RunningRelay {
     }
   };
 
-  const closeSocket = (key: string, code?: number): void => {
+  /**
+   * Close one leg. `hard` DROPS it (`terminate`) instead of closing it: see
+   * `dropStream` for when that is the honest close.
+   */
+  const closeSocket = (key: string, code?: number, hard = false): void => {
     const socket = sockets.get(key);
     if (socket === undefined) {
       sockets.delete(key);
@@ -341,6 +351,10 @@ export function startRelay(options: RelayServerOptions = {}): RunningRelay {
       return;
     }
     socket.data.done = true;
+    if (hard) {
+      socket.terminate();
+      return;
+    }
     socket.close(code);
   };
 
@@ -352,6 +366,30 @@ export function startRelay(options: RelayServerOptions = {}): RunningRelay {
       peers.delete(peer);
     }
     closeSocket(key, code);
+    if (peer !== undefined) {
+      closeSocket(peer, code);
+    }
+  };
+
+  /**
+   * Drop a stream whose reader stopped reading (fix/relay-resource-bounds D1).
+   *
+   * The leg the budget picked is TERMINATED, not closed. Bun's `close()` is
+   * graceful: it flushes the leg's whole queued buffer before the close frame,
+   * so a stuck peer pins exactly the bytes the budget just stopped accounting —
+   * at the per-leg cap per stream, for up to `idleTimeout`, and an attacker who
+   * keeps its own leg from reading turns that into RSS past `MemoryMax=512M`
+   * (the failure this change exists to prevent). The leg it names never reads
+   * its close code anyway. Its PEER is closed gracefully `4429`: it is a live
+   * reader, and a flushed close is what tells it to detach and resync (F18).
+   */
+  const dropStream = (key: string, code: number): void => {
+    const peer = peers.get(key);
+    peers.delete(key);
+    if (peer !== undefined) {
+      peers.delete(peer);
+    }
+    closeSocket(key, code, true);
     if (peer !== undefined) {
       closeSocket(peer, code);
     }
@@ -385,9 +423,10 @@ export function startRelay(options: RelayServerOptions = {}): RunningRelay {
       return;
     }
     // Its stream goes, both legs, `4429`: the phone detaches and resyncs (F18),
-    // and no client interprets the code — it is the dial-refusal one already.
+    // and no client interprets the code — it is the dial-refusal one already. The
+    // leg that stopped reading is CUT (`dropStream`), the other closed cleanly.
     log(`buffer-close ${verdict.scope} ${logPrefix(socket.data.key)}`);
-    closeBoth(verdict.close, RELAY_CLOSE_REFUSED);
+    dropStream(verdict.close, RELAY_CLOSE_REFUSED);
   };
 
   /** The live gauges: recorded into the current minute, and returned for the body. */

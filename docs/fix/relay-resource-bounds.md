@@ -508,3 +508,62 @@ it.
 **Executor:** honest and thorough. The drift is documented and the mutations
 are real. It missed that Bun's `close()` keeps the buffer after the handler has
 run.
+
+## Appendix — history
+
+### Fix round 1 (Execution)
+
+*— claude-code (the harness does not expose my model id), 2026-12-01*
+
+Addresses Review finding **F1 (HIGH)**: a budget close released the accounting
+at once but Bun kept the leg's buffer (a graceful `close()` flushes it first),
+so a stuck leg pinned the cap's worth of RSS for up to `idleTimeout`.
+
+**As-built** (`apps/relay/src/server.ts`):
+- `RelaySocket` gains `terminate()` (`:249`) — the abrupt drop, documented as
+  "no close handshake".
+- `closeSocket(key, code, hard = false)` (`:346`) terminates instead of closing
+  when `hard`.
+- New `dropStream(key, code)` (`:386`): deletes both `peers` entries, then
+  **terminates** the leg the budget picked and closes its live peer gracefully
+  `4429`. `chargeBuffer` calls it (`:429`) instead of `closeBoth`.
+- `apps/relay/test/server-backpressure.test.ts` — helper `drainClosedLeg` (reads
+  a closed leg to its END, counts bytes, parses the WS close frame) and the new
+  test "a budget close CUTS the stuck leg: its queued buffer is dropped, not
+  flushed". Asserts (a) **no** WS close frame reaches the cut leg, (b) the bytes
+  it receives after the close are `< RELAY_LIMITS.legBufferBytes` (the cap-sized
+  queue was dropped, not flushed), (c) the live phone leg still gets `4429`.
+
+**Evidence** — probe `.tentacle/tmp/relay-resource-bounds/fix1-probe.ts` (real
+relay, one paused raw accept leg, 64 KiB frames from a phone leg):
+
+| server | pushed | received after the close | close frame at the cut leg | phone leg |
+|---|---|---|---|---|
+| before (`closeBoth`) | 8.81 MiB | **8.81 MiB** | `[17, 77]` = `4429` | `4429` |
+| after (`dropStream`) | 8.81 MiB | **0.77 MiB** | none | `4429` |
+
+The 0.77 MiB is the kernel share Bun had already handed the socket before the
+reader paused; the ~8 MiB app queue is gone, and RSS fell 61.3 → 51.2 MiB.
+
+**Red before green** (`bun test apps/relay/test/server-backpressure.test.ts -t "CUTS"`):
+- RED, `chargeBuffer` put back to `closeBoth`: `expect(after.closeFrame)
+  .toBeUndefined()` → `Received: [ 17, 77 ]` — 1 fail.
+- GREEN, with `dropStream`: whole file **4 pass / 0 fail**.
+
+**Mutations (reverted; the reverted lines re-checked with `git diff`):**
+- M1 `dropStream` → `closeBoth` (the pre-fix behaviour): the new test fails on
+  the close frame (above).
+- M2 `closeSocket(peer, code, true)` (terminate the live leg too): the new test
+  fails — `Expected: 4429, Received: 1006`.
+
+**Drift from Implementation:** D1 said "accounted budgets + a clean close". The
+close is now asymmetric: the leg that stopped reading is terminated, its peer
+closed cleanly. `buffer-budget.ts` is unchanged (pure accounting) and its
+`closing`-set rationale still holds. No client interprets `4429` (`rg` over
+`packages/`, `apps/mobile`: none), so the cut leg losing its close code costs
+nothing — it was the leg not reading it.
+
+**Tests run here** (narrow): `bun test apps/relay/test packages/protocol/test/relay.test.ts`
+→ 351 pass / 0 fail (15 files, 16.3 s); `bunx biome check` on the two changed
+files → clean. The mobile e2e gate does not apply: no mobile or app code is
+touched. The full `bun run check` is the orchestrator's.
