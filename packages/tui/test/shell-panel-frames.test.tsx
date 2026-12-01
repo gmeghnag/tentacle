@@ -236,7 +236,7 @@ describe("F2: the dropdown paints the mockup's shell row (190 and 80 columns)", 
       expect(f).toContain("─ background · 3 ");
       expect(f).toContain("enter open · ctrl+x stop · esc back");
       // The mockup's row (gen-v3.ts:236), with the wire's id (owner Q5 (b)).
-      expect(f).toContain("◆ bg-3");
+      expect(f).toContain("◆ job #3");
       expect(f).toContain("shell");
       expect(f).toContain("watch: grep -c");
       expect(f).toContain("running · 4m");
@@ -254,7 +254,7 @@ describe("F3: Enter on the job row opens its drawer (190 and 80 columns)", () =>
       await openFirstJob(app);
       const f = frame();
       // The head: the wire's id, the command, the live clock.
-      expect(f).toContain("─ bg-3 · watch: grep -c");
+      expect(f).toContain("─ job #3 · watch: grep -c");
       expect(f).toContain("running · 4m");
       // The tail is the MERGED output (Q4 (b)): no `stderr` section anywhere.
       expect(f).toContain("found Turno 12");
@@ -377,7 +377,7 @@ describe("F5: ctrl+x then ctrl+x stops the job through session/job_kill", () => 
     // No exit frame yet: the row is still there, as the mockup paints it.
     api.setJobs([SHELL_ROW]);
     await delay(30);
-    expect(frame()).toContain("bg-3");
+    expect(frame()).toContain("job #3");
     app.unmount();
   });
 });
@@ -394,7 +394,7 @@ describe("F6: an exit while the drawer is open freezes it", () => {
     // And still the PLAIN input rule: a job's drawer never takes the input.
     expect(f).not.toContain("→ bg-3");
     // The drawer keeps painting its subject after the row left the list.
-    expect(f).toContain("─ bg-3 · ");
+    expect(f).toContain("─ job #3 · ");
     app.unmount();
   });
 
@@ -425,7 +425,7 @@ describe("F7: an older daemon (no jobOutput) says so once and keeps the frame", 
     const f = frame();
     // The notice (the session cannot show it), and the head still painted.
     expect(f).toContain("older daemon");
-    expect(f).toContain("─ bg-3 · ");
+    expect(f).toContain("─ job #3 · ");
     expect(lines(f).length).toBeLessThanOrEqual(24);
     app.unmount();
   });
@@ -441,7 +441,7 @@ describe("F8: the 5-row window with 4 children + 3 jobs", () => {
     // Five rows: the four children, then the FIRST job (paint order).
     expect(f).toContain("agent #1");
     expect(f).toContain("agent #4");
-    expect(f).toContain("bg-1");
+    expect(f).toContain("◆ job #1");
     expect(f).toContain("↓2 ·");
     // Four DOWNs: the selection lands on the FIRST job (item 5), still the last
     // row of the window — a job is a row like any other, never a second list.
@@ -449,12 +449,12 @@ describe("F8: the 5-row window with 4 children + 3 jobs", () => {
       app.stdin.write(DOWN);
       await delay(30);
     }
-    expect(frame()).toContain("› ◆ bg-1");
+    expect(frame()).toContain("› ◆ job #1");
     // One more: the window follows the selection (it never jumps under the user).
     app.stdin.write(DOWN);
     await delay(40);
     const moved = frame();
-    expect(moved).toContain("› ◆ bg-2");
+    expect(moved).toContain("› ◆ job #2");
     expect(moved).toContain("↑1");
     app.unmount();
   });
@@ -561,7 +561,7 @@ describe("F10 (review 4): the drawer never outgrows a short terminal", () => {
       // repaint (Review H3's flicker class).
       expect(height).toBeLessThanOrEqual(rows);
       // And it is still a drawer: the head, and output lines from the tail.
-      expect(f).toContain("─ bg-3 · ");
+      expect(f).toContain("─ job #3 · ");
       expect(f).toContain("line 30");
       app.unmount();
     });

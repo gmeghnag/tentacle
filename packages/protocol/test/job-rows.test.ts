@@ -45,6 +45,18 @@ describe("job-rows-s1: launch metadata on the wire", () => {
     expect(parsed.callId).toBe("call_7");
   });
 
+  test("JobRowSchema keeps a job's name, and rows without one still parse (D4)", () => {
+    expect(JobRowSchema.parse({ ...row, name: "nap" }).name).toBe("nap");
+    expect("name" in JobRowSchema.parse(row)).toBe(false);
+    // Lenient on the wire: every reader validates it (`isSubagentName`).
+    expect(JobRowSchema.parse({ ...row, name: "Evil\u001b[31m" }).name).toBe("Evil\u001b[31m");
+  });
+
+  test("BackgroundExitSchema carries the same name, and stays optional", () => {
+    expect(BackgroundExitSchema.parse({ ...exit, name: "nap" }).name).toBe("nap");
+    expect("name" in BackgroundExitSchema.parse(exit)).toBe(false);
+  });
+
   test("BackgroundExitSchema accepts an exit without them", () => {
     const parsed = BackgroundExitSchema.parse(exit);
     expect("description" in parsed).toBe(false);

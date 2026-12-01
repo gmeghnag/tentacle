@@ -146,6 +146,22 @@ describe("boundJobs: the row list is the client's (≤ 32, one line, bounded)", 
     expect(clean?.startedAt).toBe(1);
   });
 
+  test("job-rows-s3: a valid name is kept, anything else is no name at all", () => {
+    const [named, ...bad] = boundJobs([
+      jobRow(1, { name: "nap" }),
+      jobRow(2, { name: "Evil\u001b[31m" }),
+      jobRow(3, { name: "bg-2" }),
+      jobRow(4, { name: "sa-2" }),
+      jobRow(5, { name: "Nap" }),
+      jobRow(6, { name: "a".repeat(64) }),
+      jobRow(7, { name: "" }),
+    ]);
+    expect(named?.name).toBe("nap");
+    for (const row of bad) {
+      expect(row && "name" in row).toBe(false);
+    }
+  });
+
   test("job-rows-s1: description and callId are kept, sanitised and capped; absent or empty → no key", () => {
     const [meta, bare, empty] = boundJobs([
       jobRow(1, {

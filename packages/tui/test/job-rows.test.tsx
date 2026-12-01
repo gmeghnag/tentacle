@@ -224,6 +224,63 @@ describe("the App's job rows", () => {
     expect(t.frame()).not.toContain("bg-2");
     t.app.unmount();
   });
+
+  // A named launch, as `tools/src/builtins.ts` writes it (job-rows-s3 D3/D10).
+  const launch = (id: string, name: string | undefined, command: string, intent: string): Step => [
+    "c1",
+    "shell",
+    { command, description: intent, run_in_background: true, ...(name ? { name } : {}) },
+    `started background job ${id}${name === undefined ? "" : ` (name: ${name})`} (pid 4242): \`${command}\`\nRead output with shell_output({ job_id: "${id}" }); stop it with shell_kill({ job_id: "${id}" }).`,
+  ];
+
+  test("a named launch: the name titles the row, the intent explains it, no id anywhere", async () => {
+    const t = mount(
+      history(
+        launch("bg-1", "nap", "sleep 20", "Wait a bit"),
+        read("c2", "bg-1", "running", "a"),
+        read("c3", "bg-1", "exited (exit=0)", "b"),
+      ),
+    );
+    await t.shows("● nap  Wait a bit");
+    await t.shows("● Read output · nap  Wait a bit ×2 · exited (code 0)");
+    await t.exit({
+      id: "bg-1",
+      command: "sleep 20",
+      description: "Wait a bit",
+      name: "nap",
+      startedAt: 1,
+      status: "exited",
+      exitCode: 0,
+    });
+    await t.shows("◇ background job · nap · Wait a bit · exited (code 0)");
+    const frame = t.frame().split("───")[0] ?? "";
+    for (const gone of ["bg-1", "BashOutput", "shell_output({", "started background job"]) {
+      expect(frame).not.toContain(gone);
+    }
+    t.app.unmount();
+  });
+
+  test("an unnamed launch reads `job #N`: never the wire's id", async () => {
+    const t = mount(history(launch("bg-1", undefined, "sleep 20", "Wait a bit")));
+    await t.shows("● job #1  Wait a bit");
+    // The command stays, on its `$` row (the shape every shell row keeps).
+    await t.shows("⎿ $ sleep 20");
+    expect(t.frame()).not.toContain("bg-1");
+    t.app.unmount();
+  });
+
+  test("Ctrl+O on a launch opens the command, never the model-facing result", async () => {
+    const t = mount(history(launch("bg-1", "nap", "sleep 20", "Wait a bit")));
+    await t.shows("● nap  Wait a bit");
+    const stdin = t.app.stdin as unknown as { listenerCount(event: string): number };
+    await until(() => stdin.listenerCount("readable") > 0, t.frame);
+    t.app.stdin.write("\u000f");
+    await t.shows("sleep 20");
+    const frame = t.frame();
+    expect(frame).not.toContain("shell_output({");
+    expect(frame).not.toContain("bg-1");
+    t.app.unmount();
+  });
 });
 
 describe("the adapter", () => {

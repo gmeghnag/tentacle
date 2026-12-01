@@ -475,18 +475,27 @@ describe("createLocalRuntime (local over RPC)", () => {
     // Open the session + finish its turn, so the daemon has subscribed to jobs.
     await drain(runtime.createSession().send("hi"));
     // Now, with NO turn running (idle), a background job exits on the daemon.
+    // Its launch labels (s1's `description`/`callId`, s3's `name`) must ride
+    // the exit into the client's view: they are what the notice names it by.
     jobs.fire({
       id: "j1",
       command: "sleep 1",
       startedAt: Date.now(),
       status: "exited",
       exitCode: 0,
+      description: "Wait a bit",
+      callId: "call_7",
+      name: "nap",
     });
     await new Promise((r) => setTimeout(r, 20));
 
     expect(received.map((j) => j.id)).toEqual(["j1"]);
     expect(received[0]?.exitCode).toBe(0);
     expect(received[0]?.status).toBe("exited");
+    expect(received[0]?.description).toBe("Wait a bit");
+    expect(received[0]?.callId).toBe("call_7");
+    expect(received[0]?.name).toBe("nap");
+    runtime.dispose();
     runtime.dispose();
   });
 

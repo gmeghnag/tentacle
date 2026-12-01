@@ -1004,6 +1004,14 @@ function toolLines(tool: ToolItem, opts: RenderOptions): string[] {
   if (diagram !== undefined) {
     return [...diagram];
   }
+  // A background job's LAUNCH has its own shape too, and it decides the row
+  // BEFORE the `shell` one (job-rows-s3 D10): the job's name titles the row, the
+  // intent explains it, and the model-facing result (`shell_output({ job_id:
+  // "bg-1" })`) is never drawn — it is instructions to the model that also name
+  // the id.
+  if (tool.job?.kind === "launch") {
+    return jobLaunchLines(tool, tool.job, cols, opts);
+  }
   // A `shell` call has ONE shape (docs/fix/tui-shell-row-collapsed, owner
   // variant B) whichever way it is drawn: the command with `exit=N` when N ≠ 0,
   // and its OUTPUT only under ctrl+o. With the model's sentence it is
@@ -1015,13 +1023,6 @@ function toolLines(tool: ToolItem, opts: RenderOptions): string[] {
     return shell !== null
       ? shellIntentLines(tool, shell, cols, opts)
       : plainShellLines(tool, cols, opts);
-  }
-  // A background job's LAUNCH has its own shape too (job-rows-s3 D10): the
-  // job's name titles the row, the intent explains it, and the model-facing
-  // result (`shell_output({ job_id: "bg-1" })`) is never drawn — it is
-  // instructions to the model that also name the id.
-  if (tool.job?.kind === "launch") {
-    return jobLaunchLines(tool, tool.job, cols, opts);
   }
   // A background job's read has its own one-line shape (job-rows-s2 D6).
   if (tool.job?.kind === "read") {

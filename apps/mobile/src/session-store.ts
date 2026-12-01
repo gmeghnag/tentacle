@@ -15,7 +15,7 @@
  * Pure and React-free (AGENTS §7): the state, the clock and the timer are
  * injected.
  */
-import { type JobLedger, emptyLedger, ledgerWith } from "@tentacle/core";
+import { type JobLedger, type JobMetaRow, ledgerWith } from "@tentacle/core";
 import { type ChildReport, reportsOf } from "./activity-memory.ts";
 import { projectJobRows } from "./job-rows.ts";
 import { type NoticeLook, noticeLooks } from "./notice-group.ts";
@@ -167,17 +167,51 @@ export interface SessionSlices {
 /** What the list draws, from the FULL rows (the Thinking state reads the live one). */
 type ListFacts = Omit<RowsDerived, "link"> & TailDerived;
 
-/**
- * The ledger of every job a row may name (docs/feat/job-rows-s3.md D11): the
- * live rows the daemon reported, folded with `ledgerWith` — identity-stable, so
- * an unchanged report costs the memo nothing.
- */
+/** No report yet: ONE empty ledger, so an empty session costs no allocation. */
+const NO_JOBS: JobLedger = new Map();
+const NO_REPORT: readonly JobMetaRow[] = [];
+
+/** The two activity reports a ledger is built from (D11's memo key). */
+interface JobSources {
+  readonly agents: readonly JobMetaRow[];
+  readonly jobs: readonly JobMetaRow[];
+}
+
+function jobSources(state: SessionScreenState): JobSources {
+  return {
+    agents: state.activity.subagents ?? NO_REPORT,
+    jobs: state.activity.jobs?.rows ?? NO_REPORT,
+  };
+}
+
 function jobLedgerOf(state: SessionScreenState): JobLedger {
-  return ledgerWith(
-    ledgerWith(emptyLedger, "agent", state.activity.subagents ?? []),
-    "job",
-    state.activity.jobs?.rows ?? [],
-  );
+  const sources = jobSources(state);
+  return ledgerWith(ledgerWith(NO_JOBS, "agent", sources.agents), "job", sources.jobs);
+}
+
+/**
+ * The ledger of every job a row may name (docs/feat/job-rows-s3.md D11),
+ * memoised on the two activity reports' IDENTITY: `ledgerWith` mints a new `Map`
+ * whenever its base lacks a reported row, so building it afresh per derivation
+ * would miss the list memo on every publish — each keystroke and every stream
+ * delta, for the whole life of a job. The reports are the daemon's own arrays
+ * (`session-screen-controller.ts`), so an unchanged one is the same reference.
+ */
+export function createJobLedgerMemo(): (state: SessionScreenState) => JobLedger {
+  let last: { readonly sources: JobSources; readonly ledger: JobLedger } | null = null;
+  return (state) => {
+    const sources = jobSources(state);
+    if (
+      last !== null &&
+      last.sources.agents === sources.agents &&
+      last.sources.jobs === sources.jobs
+    ) {
+      return last.ledger;
+    }
+    const ledger = jobLedgerOf(state);
+    last = { sources, ledger };
+    return ledger;
+  };
 }
 
 function listFacts(rows: readonly Row[], running: boolean, ledger: JobLedger): ListFacts {
@@ -200,8 +234,8 @@ function listFacts(rows: readonly Row[], running: boolean, ledger: JobLedger): L
 /**
  * A one-entry memo on `(rows, running, ledger)`: a publish that kept the rows
  * (and the job reports) derives nothing. The ledger is identity-stable
- * (`jobLedgerOf`), so a job's `Read output` row re-projects exactly when the
- * daemon reported something new.
+ * (`createJobLedgerMemo`), so a job's `Read output` row re-projects exactly when
+ * the daemon reported something new.
  */
 export function createListMemo(): typeof listFacts {
   let last: {
@@ -222,6 +256,7 @@ export function createListMemo(): typeof listFacts {
 export function deriveSlices(
   s: SessionScreenState,
   list: typeof listFacts = listFacts,
+  ledgerOf: (state: SessionScreenState) => JobLedger = jobLedgerOf,
 ): SessionSlices {
   const out: Record<string, Record<string, unknown>> = {};
   for (const key of SLICE_KEYS) {
@@ -244,7 +279,7 @@ export function deriveSlices(
   const { settled, liveKey, cells, looks, live, thinking } = list(
     s.view.rows,
     s.view.composer.running,
-    jobLedgerOf(s),
+    ledgerOf(s),
   );
   Object.assign(out.rows as object, {
     link: s.transcript.link,
@@ -381,16 +416,17 @@ export function createSessionStore(deps: SessionStoreDeps): SessionStore {
   const bySlice = new Map<SliceKey, Set<() => void>>(SLICE_KEYS.map((key) => [key, new Set()]));
 
   const list = createListMemo();
+  const ledgerOf = createJobLedgerMemo();
 
   const current = (): SessionSlices => {
-    slices ??= deriveSlices(deps.read(), list);
+    slices ??= deriveSlices(deps.read(), list, ledgerOf);
     return slices;
   };
 
   const publishOnce = (): void => {
     const full = deps.read();
     const prev = slices;
-    const next = keepSlices(prev, deriveSlices(full, list));
+    const next = keepSlices(prev, deriveSlices(full, list, ledgerOf));
     slices = next;
     for (const fn of whole) {
       fn(full);

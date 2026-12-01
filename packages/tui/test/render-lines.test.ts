@@ -1297,9 +1297,9 @@ describe("toolTitle labels", () => {
     });
   });
 
-  test("shell_output / shell_kill show their label + job id", () => {
+  test("shell_output / shell_kill show their label + job id (D6: `Read output`)", () => {
     expect(toolTitle(tool("shell_output", '{"job_id":"j1"}'))).toEqual({
-      label: "BashOutput",
+      label: "Read output",
       subtitle: "j1",
     });
     expect(toolTitle(tool("shell_kill", '{"job_id":"j2"}'))).toEqual({

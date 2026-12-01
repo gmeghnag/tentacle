@@ -12,12 +12,7 @@
  * The fold itself is untouched: this is not `applyDelta`'s business, and a
  * projected row is never written back (`transcript-parity` stays as it was).
  */
-import {
-  type JobLedger,
-  type JobReadInput,
-  type JobRowView,
-  jobReadViews,
-} from "@tentacle/core";
+import { type JobLedger, type JobReadInput, type JobRowView, jobReadViews } from "@tentacle/core";
 import type { Row, ToolRow } from "./transcript-rows.ts";
 
 /**
@@ -82,7 +77,8 @@ export function projectJobRows(rows: readonly Row[], ledger: JobLedger): readonl
   let changed = false;
   const out: Row[] = [];
   for (const [index, row] of rows.entries()) {
-    const view = views[index];
+    // `jobReadViews` answers one entry per row; an absent one projects nothing.
+    const view = views[index] ?? null;
     if (view === "folded") {
       folded = true;
       continue;

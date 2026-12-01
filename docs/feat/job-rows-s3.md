@@ -390,6 +390,126 @@ then remove, as s2 did).
 
 ## Execution
 
+### Fix round 1
+
+*— deepseek (fixes + tests; stopped by the watchdog at 202 tool calls) and claude-opus-5-5 (resume: verification, lint fix, mutations re-run), 2026-12-01*
+
+All five review findings closed. Findings 1, 2, 4 changed code; 3 and 5 added the
+missing tests and fragment. Red-before-green and the mutations are pasted below;
+every mutation was reverted from a backup and `git status --porcelain` on those
+paths was empty afterwards.
+
+1. **HIGH, the phone imported a symbol core does not export** — FIXED.
+   `apps/mobile/src/session-store.ts:171` is now a module constant
+   `NO_JOBS: JobLedger = new Map()` (there is no core `emptyLedger`; the TUI's is
+   its own in `job-items.ts`), fed to `ledgerWith` at `:189`. The TS2345 at
+   `apps/mobile/src/job-rows.ts:81` is `views[index] ?? null` (a row with no view
+   projects nothing). `apps/mobile` `tsc -p` is clean.
+   RED (the bug reproduced: `emptyLedger` imported from `@tentacle/core`):
+   `SyntaxError: Export named 'emptyLedger' not found in module …/core/src/index.ts
+    → 0 pass, 1 fail, 1 error`; GREEN after the fix: `11 pass, 0 fail`.
+2. **HIGH, the TUI launch row was dead code** — FIXED. The
+   `tool.job?.kind === "launch"` branch now sits ABOVE the generic `shell`
+   branch (`packages/tui/src/render-lines.ts:1012`, was `:1023` after it), so a
+   named launch paints `● nap  Wait a bit` and its model-facing result is never
+   drawn. New TUI tests: `packages/tui/test/job-rows.test.tsx` (named launch +
+   two reads + exit ⇒ `● nap  Wait a bit`, `● Read output · nap  Wait a bit ×2 ·
+   exited (code 0)`, `◇ background job · nap · Wait a bit · exited (code 0)`, no
+   `bg-1`/`BashOutput`/`shell_output({`/`started background job`; unnamed ⇒
+   `● job #1  Wait a bit`; Ctrl+O on a launch ⇒ no `shell_output({`, no `bg-1`).
+   RED on the old order: `9 pass, 3 fail` (frame was `● Wait a bit` /
+   `⎿ $ sleep 20`). Mutations: the launch branch unreachable (`false && …`) ⇒
+   `9 pass, 3 fail`; `jobRowLabel` always `unnamedLabel` ⇒ dock `44 pass, 1
+   fail`. Both reverted.
+   Also fixed two STALE tests the plan's list would have kept honest:
+   `packages/tui/test/background-list.test.ts` asserted the drawer head shows
+   `bg-3` and `apps/mobile/test/activity.test.ts` asserted `bg-2 · running · 9s` —
+   both contradict D10/D11; they now assert `job #3` / `job #2`. Running the
+   adjacent suites (what the plan's list was for) found three more files red on
+   the branch, all the same class — `packages/tui/test/render-lines.test.ts`
+   (`toolLabel("shell_output")` is `Read output`, D6), and
+   `packages/tui/test/shell-panel-frames.test.tsx` (10 assertions painting the
+   dock row/drawer head as `◆ bg-3` / `─ bg-3 · …`, now `job #3`; every
+   `api.kills`/`readsOf("bg-3")` assertion — the id IS the key — is untouched).
+   Total: 12 stale assertions across 4 files, fixed by assertion only.
+3. **HIGH, the plan's tests were missing** — FIXED (Tests 2–8 and 10, plus
+   Test 9's named-launch/dock cases, above). New/extended files and what each
+   pins: `packages/core/test/item-name.test.ts` (new; `assignName` table:
+   free/duplicate `-2`/`-3`, cut-before-suffix at 17+`-2`, `-99` exhausted,
+   invalid asks, `unusedNameText` quoting incl. a control-character ask) ·
+   `packages/exec/test/background.test.ts` (mint with the id, `-2`, invalid/id-
+   shaped ⇒ none, never reused after an exit, name on start/list/read/exit —
+   plus `envEach()`, because the old `envWith` reused one fake handle whose
+   streams can only be consumed once) · `packages/tools/test/builtins.test.ts`
+   (`requestedName` reaches `JobMeta`, result `bg-1 (name: nap) (pid 101)`, a
+   refused ask ⇒ the sentence with `isError: false`, a foreground call ignores it,
+   the schema advertises an optional `name`) and
+   `packages/tools/test/job-reads-contract.test.ts` (the REAL named shell launch
+   through `launchedId`, a grammar-refused forged name dropped, the REAL
+   `moved to background as sa-9 (name: fix-tests)` text — that literal is pinned
+   against the tool's own output by `task-detach.test.ts:84`) ·
+   `packages/protocol/test/job-rows.test.ts` (`name` kept on `JobRowSchema` and
+   `BackgroundExitSchema`, absent when unset, lenient on the wire) ·
+   `packages/daemon/test/jobs-feed.test.ts` (the name rides the jobs frame, the
+   snapshot AND the exit; `jobMetaWire` drops any non-slug; `sameJobs` false when
+   only `name` differs) · `packages/client/test/jobs.test.ts` (`boundJobs` keeps
+   `nap`, drops `Evil\u001b[31m`, `bg-2`, `sa-2`, `Nap`, 64 chars, `""`) ·
+   `packages/client/test/exit-notice-gate.test.ts` (`gateExitMeta` through the
+   real `RemoteClient` exit path, same table) ·
+   `packages/cli/test/local-runtime.test.ts` (`remoteJobsView`'s exit listener
+   receives `description`/`callId`/`name`) · `apps/mobile/test/job-rows.test.ts`
+   (new: launch + read + thought + read ⇒ one folded read row
+   `{ server: "Read output", tool: "nap" }` with note/trailing and no duration,
+   text between ⇒ two rows, `agent_control status` ⇒ `Status · agent #1`, per-row
+   identity, no job call ⇒ the array itself, the last row never projected away,
+   `deriveSlices` settled = projected + cells keyed by the kept keys, the live
+   slot is never a folded row, the activity panel's `nap`/`job #2`, the ledger
+   memo).
+   Mutations (each ⇒ red, then reverted): exec `assignName` call dropped ⇒ 3
+   fail; tools `unusedNameText` result blanked ⇒ 1 fail; `agentRef(job.id,
+   job.name)` → `job.id` ⇒ 1 fail; daemon `sameJobs` name compare → `true` ⇒ 1
+   fail; client `boundRow` name grammar dropped ⇒ 1 fail; `gateExitMeta` grammar
+   dropped ⇒ 1 fail; cli exit `name` dropped ⇒ 1 fail; protocol `JobRowSchema.
+   name` removed ⇒ 1 fail.
+4. **MEDIUM, the phone's list memo never hit** — FIXED.
+   `apps/mobile/src/session-store.ts:200` adds `createJobLedgerMemo()`, a
+   one-entry memo keyed on the two activity reports' IDENTITY
+   (`state.activity.subagents`, `state.activity.jobs?.rows` — both are the
+   transport's own array references, so a keystroke or a stream delta reuses
+   them); `deriveSlices` takes it as a third parameter (`:259`) and the store owns
+   one (`:419`). A publish that carried no new report now returns the SAME
+   `JobLedger`, so `listFacts` (and `projectJobRows` + `stepLayout` +
+   `noticeLooks`) is not re-run. RED: the memo's fast path disabled (`false &&
+   …`) ⇒ `10 pass, 1 fail` on `expect(memo(published)).toBe(ledger)`; reverted.
+5. **MEDIUM, no changelog fragment** — FIXED: `changelog.d/job-rows-s3.added.md`
+   (one bullet; `parseFragments` reads it as slug `job-rows-s3`, category
+   `added`).
+
+Drift from the Implementation: none in shape. Two things the plan does not
+cover and that I did NOT change (recorded for the reviewer): (a) a launch result
+whose `(name: …)` is not even grammar-shaped (`Evil\u001b[31m`) makes the whole
+launch text unparsable, so the row degrades to a plain `shell` row instead of
+`job #N` — D9 only promises the grammar-shaped-but-invalid case (`BG-2`), which
+is tested; (b) the mobile projection now allocates a fresh array per call that
+projects anything (only its ROWS keep identity) — harmless, since the memo keys
+on `(rows, running, ledger)`.
+
+Not run here (the orchestrator's gate runs it): the full `bun run check` and the
+Maestro e2e flow 27. Narrow runs: the 20 touched test files are green (381
+passing tests, 0 fail — the 12 above included), mobile `tsc -p apps/mobile`
+clean, `biome check` clean on the 18 changed source/test files.
+
+Resume (claude-opus-5-5), re-verified from the working tree: `tsc -p apps/mobile`
+clean; `biome check` on the 18 changed files had ONE error left
+(`apps/mobile/test/job-rows.test.ts` organizeImports), fixed with
+`biome check --write`; the 15 touched test files `467 pass, 0 fail`. Mutations
+re-run (each restored from a backup; diff stat identical afterwards):
+`NO_JOBS` → `undefined` (the original finding-1 crash) + the TUI launch branch
+`false && …` ⇒ `17 pass, 6 fail` (3 `deriveSlices`/memo, 3 `the App's job rows`);
+the ledger memo fast path `false && …` ⇒ `10 pass, 1 fail` (`an unchanged
+report keeps the ledger's identity`). The e2e gate was not run (no mobile flow
+was named by the review; the gate script runs after this).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-01* (fresh context; the same model family as the planner, not the executor, which was DeepSeek)

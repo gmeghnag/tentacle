@@ -9,7 +9,7 @@ import type {
   JobOutput,
   ToolContext,
 } from "@tentacle/core";
-import { toolLabel } from "@tentacle/core";
+import { assignName, toolLabel } from "@tentacle/core";
 import { BackgroundJobs, HostExecution } from "@tentacle/exec";
 import { hostShell } from "@tentacle/exec/shell";
 import {
@@ -76,6 +76,9 @@ function fakeJobs(): JobController & {
   const metas: (JobMeta | undefined)[] = [];
   const kills: string[] = [];
   const outputs = new Map<string, JobOutput>();
+  // The REAL name rule: the tool shows what a registry that honours the ask
+  // returns (docs/feat/job-rows-s3.md D3), so `-2` and a refusal are real too.
+  const names = new Set<string>();
   let seq = 0;
   return {
     starts,
@@ -91,6 +94,10 @@ function fakeJobs(): JobController & {
         id: `bg-${++seq}`,
         command,
         pid: 100 + seq,
+        ...(() => {
+          const name = assignName(meta?.requestedName, names);
+          return name === undefined ? {} : { name };
+        })(),
         startedAt: 0,
         status: "running",
         exitCode: null,
@@ -305,6 +312,17 @@ describe("built-in tools", () => {
     expect(def?.description).toContain("Always give `description`");
   });
 
+  test("job-rows-s3: shell advertises an optional `name`, tied to run_in_background", () => {
+    const [def] = new ToolRegistry().register(shellTool).definitions();
+    const params = def?.parameters as {
+      properties?: Record<string, { description?: string }>;
+      required?: string[];
+    };
+    expect(params.properties?.name?.description).toContain("run_in_background");
+    expect(params.properties?.name?.description).toContain("slug");
+    expect(params.required ?? []).not.toContain("name");
+  });
+
   test("shell never rejects an over-long description, and its output ignores it", async () => {
     const env = fakeEnv();
     const reg = new ToolRegistry().register(shellTool);
@@ -353,6 +371,59 @@ describe("built-in tools", () => {
     };
     await shellTool.execute({ command: "sleep 1", timeout: 5 }, ctx(env));
     expect(seenTimeout).toBe(5000);
+  });
+
+  test("job-rows-s3: a named background launch says so, and the meta carries the ask", async () => {
+    const env = fakeEnv();
+    const jobs = fakeJobs();
+    const result = await shellTool.execute(
+      {
+        command: "sleep 100",
+        description: "Wait a bit",
+        run_in_background: true,
+        name: "nap",
+      },
+      ctx(env, jobs),
+    );
+    expect(jobs.metas[0]).toMatchObject({ requestedName: "nap" });
+    expect(result.content).toStartWith("started background job bg-1 (name: nap) (pid 101): ");
+    // The handle the model must use is still the id.
+    expect(result.content).toContain(`shell_output({ job_id: "bg-1" })`);
+    expect(result.content).not.toContain("was not used");
+    // A second ask for the same name gets `-2`, never the same label twice.
+    const again = await shellTool.execute(
+      { command: "sleep 100", run_in_background: true, name: "nap" },
+      ctx(env, jobs),
+    );
+    expect(again.content).toStartWith("started background job bg-2 (name: nap-2) ");
+  });
+
+  test("job-rows-s3: a refused name is the one sentence, never an error", async () => {
+    const env = fakeEnv();
+    const jobs = fakeJobs();
+    const result = await shellTool.execute(
+      { command: "sleep 100", run_in_background: true, name: "Nap" },
+      ctx(env, jobs),
+    );
+    expect(result.isError).toBe(false);
+    expect(result.content).toStartWith("started background job bg-1 (pid 101): ");
+    expect(result.content).not.toContain("(name:");
+    expect(result.content).toContain(
+      ` The name "Nap" was not used (lowercase a-z, 0-9, '-', at most 20, starting with a letter); call it bg-1.`,
+    );
+  });
+
+  test("job-rows-s3: a foreground call ignores `name` (no meta, no sentence)", async () => {
+    const env = fakeEnv();
+    const jobs = fakeJobs();
+    env.exec = async (c) => ({ stdout: `ran: ${c}`, stderr: "", exitCode: 0 });
+    const result = await shellTool.execute(
+      { command: "echo hi", run_in_background: false, name: "nap" },
+      ctx(env, jobs),
+    );
+    expect(jobs.starts).toEqual([]);
+    expect(result.content).not.toContain("nap");
+    expect(result.content).not.toContain("was not used");
   });
 
   test("shell run_in_background starts a job and returns its id", async () => {

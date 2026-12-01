@@ -314,6 +314,23 @@ describe("T-L3: the asking row, and the header hints per focus", () => {
     expect(rowText(v.rows[1] ?? { segments: [] })).toContain("npm run watch");
   });
 
+  test("a job's row paints its NAME, else `job #N`, and keeps the id as its key (D10)", () => {
+    const v = view({
+      rows: [row(1)],
+      jobs: [
+        { id: "bg-2", command: "sleep 20", name: "nap", startedAt: 0 },
+        { id: "bg-3", command: "npm run watch", startedAt: 0 },
+      ],
+      width: 100,
+    });
+    expect(v.rows.map((r) => r.id)).toEqual(["sa-1", "bg-2", "bg-3"]);
+    const texts = v.rows.map((r) => rowText(r));
+    expect(texts[1]).toContain("◆ nap ");
+    expect(texts[2]).toContain("◆ job #3 ");
+    expect(texts[1]).not.toContain("bg-2");
+    expect(texts[2]).not.toContain("bg-3");
+  });
+
   test("the hints, per focus and width", () => {
     const idle = view({ rows: [row(1)], width: 100 });
     expect(idle.label).toBe("background");
@@ -560,7 +577,7 @@ describe("the input title and the list's visibility", () => {
 describe("a shell job's drawer (docs/feat/shell-jobs-panel.md)", () => {
   const job = { id: "bg-3", command: "watch: grep -c '### Turno' conversazione.md", startedAt: 0 };
 
-  test("the head: the wire's id, the cut command, the live clock", () => {
+  test("the head: the job's label, the cut command, the live clock", () => {
     const v = jobDrawerView({
       row: job,
       output: ["one"],
@@ -569,8 +586,8 @@ describe("a shell job's drawer (docs/feat/shell-jobs-panel.md)", () => {
       now: 250_000,
     });
     const head = rowText({ segments: v.head });
-    // Owner Q5 (b): `bg-3`, never an `sh-3` alias.
-    expect(head.startsWith("─ bg-3 · ")).toBe(true);
+    // Owner Q5 (b), amended by job-rows-s3 D10: `job #3`, never the wire's `bg-3`.
+    expect(head.startsWith("─ job #3 · ")).toBe(true);
     expect(head).toContain("watch: grep -c");
     expect(head).toContain("running · 4m 10s");
     expect(v.meta).toBe("running · 4m 10s");
@@ -581,7 +598,8 @@ describe("a shell job's drawer (docs/feat/shell-jobs-panel.md)", () => {
   test("at 80 columns it still fits the terminal", () => {
     const v = jobDrawerView({ row: job, output: [], outcome: null, width: 80, now: 0 });
     expect(cellWidth(rowText({ segments: v.head }))).toBe(80);
-    expect(rowText({ segments: v.head })).toContain("bg-3");
+    expect(rowText({ segments: v.head })).toContain("job #3");
+    expect(rowText({ segments: v.head })).not.toContain("bg-3");
   });
 
   test("the outcome replaces the clock, with the total run time (owner B)", () => {
