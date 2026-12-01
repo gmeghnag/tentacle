@@ -85,6 +85,7 @@ In a local session, `/remote-control` lets a paired phone or `tentacle connect` 
 | Architecture and design records | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | Building, testing, releasing | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | What changed | [CHANGELOG.md](CHANGELOG.md) |
+| Security: reporting a vulnerability, threat model | [SECURITY.md](SECURITY.md) |
 
 ## License
 

@@ -29,12 +29,14 @@ In scope: everything in this repository.
 - **The relay** (`apps/relay`, run at `relay.tentacle.so`).
 - **The session-apps host** (`apps/apps-host`).
 - **The iPhone app** (`apps/mobile`).
-- **The install script** served at `tentacle.so/install`.
+- **The install scripts** served at `tentacle.so/install` and `tentacle.so/install.ps1` (Windows).
+- **The desktop helper** (`tentacle-desktop`, macOS and Windows) and the desktop tools that drive it.
 
 Especially interesting:
 
 - anything that lets a party other than the paired phone or the computer's owner read or drive a session;
 - **a permission that is bypassed:** a tool call that runs without the approval it needs, or an approval that applies to more than it says;
+- **desktop control:** an action on a window or app the person did not approve, a lease that outlives its window or its time, or a capture of an app on the never-capture list (password managers);
 - **the pod/container boundary:** a workload reaching the laptop's model keys, account tokens or files beyond what the laptop allowed;
 - **the relay:** reading or altering end-to-end traffic, impersonating a computer or a phone, or crossing between users;
 - **secrets leaking** into logs, session files, notifications or the model's context.
