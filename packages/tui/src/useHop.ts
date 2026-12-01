@@ -472,23 +472,23 @@ export function useHop(host: HopHost): HopLayer {
     [daemonQueueRef, detach, exitDetached, hop, place, pushNotice, rowsRef, startHopRef, stateRef],
   );
 
-  /** Run a `/move` that waited for the turn boundary (D4): the first true idle. */ const hopIfQueued =
-    useCallback((): void => {
-      const spec = hopQueued;
-      if (spec === null || hopRef.current !== null) {
-        return;
-      }
-      // Still busy: it stays queued, and the next idle asks again — never two
-      // hops, and never one forgotten. The SAME rule the typed path used
-      // (`hopReady`), so the two paths cannot disagree about when a hop may start.
-      if (!hopReady(boundary(stateRef, rowsRef, daemonQueueRef))) {
-        return;
-      }
-      hopQueuedRef.current = null;
-      setHopQueued(null);
-      hopOriginRef.current = "queued";
-      startHopRef.current?.(spec);
-    }, [daemonQueueRef, hopQueued, rowsRef, startHopRef, stateRef]);
+  /** Run a `/move` that waited for the turn boundary (D4): the first true idle. */
+  const hopIfQueued = useCallback((): void => {
+    const spec = hopQueued;
+    if (spec === null || hopRef.current !== null) {
+      return;
+    }
+    // Still busy: it stays queued, and the next idle asks again — never two
+    // hops, and never one forgotten. The SAME rule the typed path used
+    // (`hopReady`), so the two paths cannot disagree about when a hop may start.
+    if (!hopReady(boundary(stateRef, rowsRef, daemonQueueRef))) {
+      return;
+    }
+    hopQueuedRef.current = null;
+    setHopQueued(null);
+    hopOriginRef.current = "queued";
+    startHopRef.current?.(spec);
+  }, [daemonQueueRef, hopQueued, rowsRef, startHopRef, stateRef]);
   hopIfQueuedRef.current = hopIfQueued;
 
   const noteUserPrompt = useCallback((): void => {

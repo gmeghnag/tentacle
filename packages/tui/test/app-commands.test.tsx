@@ -92,6 +92,7 @@ describe("S0 command smoke: every built-in command answers", () => {
       "/model",
       "/move",
       "/remote-control",
+      "/detach",
       "/pair",
       "/retry",
       "/attach",
@@ -121,6 +122,19 @@ describe("S0 command smoke: every built-in command answers", () => {
     // it can show, and `/browser` is the newest built-in (the first ones scroll out).
     expect(t.frame()).toContain("/browser");
     expect(t.frame()).toContain("/tokens");
+    t.app.unmount();
+  });
+
+  test("/detach answers its own line, and its usage", async () => {
+    // The MODE comes from the CLI's feed (`DetachFeed`), which this harness does
+    // not pass: `/detach` must still be reachable and answer its one line rather
+    // than be ignored.
+    const t = await mount(fake());
+    await t.line("/detach");
+    expect(t.frame()).toContain("detaching isn't available here");
+    // The grammar too: a line it cannot read is the usage (D1), never a no-op.
+    await t.line("/detach nope");
+    expect(t.frame()).toContain("Usage: /detach · /detach cancel");
     t.app.unmount();
   });
 

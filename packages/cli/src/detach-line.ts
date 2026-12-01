@@ -23,13 +23,19 @@ export const DETACH_REFUSE_DETACHED_RM =
  * pod's resident daemon and the workload stay), except on an `--rm` run, where
  * the exit net would delete the workload. `detachedRun` picks the wording: a
  * detached run's TUI owns that net, a plain `run --rm`'s deletes by itself.
+ *
+ * `keepsTurn: false` is the pod's own fact: its daemon gets the model through
+ * this window (`--model-proxy`), so it cancels the hosted turn when its last
+ * client leaves — `/detach` must not exit mid-turn there.
  */
 export function workloadDetachMode(input: {
   readonly removes: boolean;
   readonly detachedRun: boolean;
-}): { readonly mode: "leave" } | { readonly mode: "refuse"; readonly text: string } {
+}):
+  | { readonly mode: "leave"; readonly keepsTurn: false }
+  | { readonly mode: "refuse"; readonly text: string } {
   if (!input.removes) {
-    return { mode: "leave" };
+    return { mode: "leave", keepsTurn: false };
   }
   return {
     mode: "refuse",
@@ -52,7 +58,11 @@ export type DetachLineInput =
       readonly relay?: boolean;
     }
   | {
-      /** A pod/container TUI left: the workload (and its resident daemon) stays. */
+      /**
+       * A pod/container TUI left: the workload (and its resident daemon) stays.
+       * Not "keeps running": nothing runs in there without a window — the pod's
+       * daemon takes its model from the window that just left.
+       */
       readonly kind: "workload";
       readonly engine: "kubernetes" | "docker" | "podman";
       readonly name: string;
@@ -76,7 +86,7 @@ export function detachedLine(input: DetachLineInput): string {
     // The workload's own name is pod-supplied, so BOTH the label and the one
     // plain word after `attach` go through `oneLine` (AGENTS §7): a name with a
     // newline in it must never break the line into two.
-    return `detached · ${shown} keeps running · back: tentacle attach ${oneLine(input.name)}`;
+    return `detached · ${shown} stays · back: tentacle attach ${oneLine(input.name)}`;
   }
   const pid = input.pid === undefined ? "" : ` (pid ${input.pid})`;
   const relay = input.relay === true ? " · paired phones can follow it" : "";

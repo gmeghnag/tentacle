@@ -37,11 +37,11 @@ describe("detachedLine: the daemon form (D6)", () => {
 });
 
 describe("detachedLine: the pod form (D6)", () => {
-  test("names the workload that keeps running and the attach back", () => {
+  test("names the workload that stays and the attach back", () => {
     // Mutation: the daemon form for a pod → it names a daemon the run has not
     // got, and hides the workload the person still has to remove.
     expect(detachedLine({ kind: "workload", engine: "docker", name: "box" })).toBe(
-      "detached · docker:box keeps running · back: tentacle attach box",
+      "detached · docker:box stays · back: tentacle attach box",
     );
   });
 
@@ -54,7 +54,7 @@ describe("detachedLine: the pod form (D6)", () => {
         namespace: "team",
         container: "app",
       }),
-    ).toBe("detached · kubernetes:team/web-0/app keeps running · back: tentacle attach web-0");
+    ).toBe("detached · kubernetes:team/web-0/app stays · back: tentacle attach web-0");
   });
 
   test("a workload name is one line, never two (the pod supplies it)", () => {

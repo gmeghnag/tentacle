@@ -42,9 +42,13 @@ session moves and the TUI exits; a background job or a sub-agent refuses the
 detach with the hop's own line (they live in the TUI's worker and would die with
 it). `/detach` on the daemon (`--remote-control`, `--resume`) only detaches, like
 a quit; on `connect` it is that quit. In a pod (`run`/`attach`) it closes the TUI
-and leaves the pod and its resident daemon running (`tentacle attach <name>`
-comes back), and on a `--rm` run it is **refused**: quitting that run would
-delete the workload, so `/detach` never pretends otherwise.
+and leaves the pod and its resident daemon there (`tentacle attach <name>` comes
+back) — but the workload STAYS, it does not keep working: a pod's daemon gets the
+model through this window, so `/detach` typed mid-turn answers one line and stays
+put (`can't detach mid-turn: the model runs through this window, …`), and
+afterwards nothing runs in there until you attach again. On a `--rm` run it is
+**refused**: quitting that run would delete the workload, so `/detach` never
+pretends otherwise.
 
 **`/pair` and the launch flags.** In a local TUI, `/pair` is `tentacle pair`
 without leaving it: the QR (whole, or a note to enlarge the terminal), the

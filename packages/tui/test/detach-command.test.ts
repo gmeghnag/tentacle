@@ -11,6 +11,7 @@ import {
   DETACH_CANCELLED_NOTICE,
   DETACH_QUEUED_NOTICE,
   DETACH_SPEC,
+  DETACH_TURN_LINK_NOTICE,
   DETACH_UNAVAILABLE_NOTICE,
   DETACH_USAGE,
   type DetachMode,
@@ -23,7 +24,9 @@ const DAEMON: HopPlaceView = { kind: "daemon" };
 const POD: HopPlaceView = { kind: "workload", engine: "docker", name: "box" };
 
 const HOP: DetachMode = { kind: "hop" };
-const LEAVE: DetachMode = { kind: "leave" };
+const LEAVE: DetachMode = { kind: "leave", keepsTurn: true };
+/** A pod's own window: leaving cancels the hosted turn (`--model-proxy`). */
+const LEAVE_LINK: DetachMode = { kind: "leave", keepsTurn: false };
 const REFUSE: DetachMode = { kind: "refuse", text: "started with --rm: nope" };
 
 /** An idle, unqueued TUI: the row every test varies from. */
@@ -101,11 +104,33 @@ describe("D1 the table, one row per place", () => {
     });
   });
 
-  test("leave mode (`connect`, a pod without `--rm`) → leave", () => {
+  test("leave mode (`connect`, a pod without `--rm`), idle → leave", () => {
     // Mutation: routing `leave` through the hop → `connect` would try to hop to
     // the daemon it already talks to.
     expect(step("/detach", { mode: LEAVE, place: POD })).toEqual({ kind: "leave" });
     expect(step("/detach", { mode: LEAVE, place: LOCAL })).toEqual({ kind: "leave" });
+  });
+
+  test("leave mode @ a host that cannot keep the turn (a pod): idle leaves, mid-turn refuses", () => {
+    // A pod's daemon gets the model through THIS window (`--model-proxy`), so its
+    // last client leaving cancels the hosted turn (`hosted.cancel()`). There is
+    // no hop to queue: the only honest answer mid-turn is one line.
+    // Mutations: (a) `keepsTurn` ignored → the two mid-turn rows become `leave`
+    // (and the turn is cut); (b) refusing idle too → the first row goes red;
+    // (c) the boundary restated instead of `hopReady` → the `queued` row is lost.
+    expect(step("/detach", { mode: LEAVE_LINK, place: POD })).toEqual({ kind: "leave" });
+    expect(step("/detach", { mode: LEAVE_LINK, place: POD, running: true })).toEqual({
+      kind: "notice",
+      text: DETACH_TURN_LINK_NOTICE,
+    });
+    expect(step("/detach", { mode: LEAVE_LINK, place: POD, queued: 1 })).toEqual({
+      kind: "notice",
+      text: DETACH_TURN_LINK_NOTICE,
+    });
+    // A `connect` keeps the turn on the host: it leaves even mid-turn.
+    expect(step("/detach", { mode: LEAVE, place: DAEMON, running: true })).toEqual({
+      kind: "leave",
+    });
   });
 
   test("refuse mode (`--rm`) → that text, verbatim, at any place", () => {

@@ -11,6 +11,6 @@ type Ctx = Pick<CommandContext, "requestDetach">;
 
 export const command = {
   name: "/detach",
-  description: "leave this session working in the background (cancel)",
+  description: "leave this session behind, without ending it (cancel)",
   run: (ctx: Ctx, raw: string): void => ctx.requestDetach(raw),
 };

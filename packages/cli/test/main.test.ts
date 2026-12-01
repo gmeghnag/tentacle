@@ -1214,13 +1214,16 @@ describe("cli main: --engine", () => {
         // CLOSES the session `/detach` promised to keep (release 0, disposed 1).
         await withEnv(unreachable, async () => {
           const kept = await interactive([...base], { detach: true });
-          expect(kept.seen.detach).toEqual({ mode: "leave", leave: expect.any(Function) });
+          // `keepsTurn: false`: this window IS the pod daemon's model link.
+          expect(kept.seen.detach).toEqual({
+            mode: "leave",
+            leave: expect.any(Function),
+            keepsTurn: false,
+          });
           expect(kept.seen.released).toBe(1);
           expect(kept.seen.disposed).toBe(0);
           // After Ink unmounted: the ONE line naming the workload and the way back.
-          expect(kept.text).toContain(
-            "detached · docker:box keeps running · back: tentacle attach box",
-          );
+          expect(kept.text).toContain("detached · docker:box stays · back: tentacle attach box");
         });
       });
 

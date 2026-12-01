@@ -15,11 +15,12 @@ import type { DetachFeed, HopPlaceView } from "./app-types.ts";
  * | `hop`                                        | `daemon`   | leave        |
  * | `hop`                                        | `workload` | one refusal  |
  * | `leave` (`connect`, `run`/`attach` w/o `--rm`) | —        | leave        |
+ * | `leave` + `keepsTurn: false` (a pod), turn running | — | one notice |
  * | `refuse:<text>` (`--rm` runs)                | —          | that text    |
  * | absent (`--plain`, one-shot)                 | —          | not available |
  */
 import type { HopParse, HopSpec, HopStep } from "./hop-command.ts";
-import { hopStep } from "./hop-command.ts";
+import { hopReady, hopStep } from "./hop-command.ts";
 import { hopPlaceText } from "./hop-status.ts";
 
 /** The one line every wrong `/detach` gets (`/move`'s rule: never a silent ignore). */
@@ -60,7 +61,12 @@ export function parseDetach(raw: string): HopParse {
  */
 export type DetachMode =
   | { readonly kind: "hop" }
-  | { readonly kind: "leave" }
+  /**
+   * Leaving IS the detach. `keepsTurn` is the host's one extra fact: does a
+   * running turn survive without this window? (`connect`: yes — the daemon dials
+   * its own model. A pod: no — see `DETACH_TURN_LINK_NOTICE`.)
+   */
+  | { readonly kind: "leave"; readonly keepsTurn: boolean }
   | { readonly kind: "refuse"; readonly text: string };
 
 /**
@@ -74,7 +80,9 @@ export function detachModeOf(feed: DetachFeed | undefined): DetachMode | undefin
   if (feed.mode === "hop") {
     return { kind: "hop" };
   }
-  return feed.mode === "leave" ? { kind: "leave" } : { kind: "refuse", text: feed.text };
+  return feed.mode === "leave"
+    ? { kind: "leave", keepsTurn: feed.keepsTurn }
+    : { kind: "refuse", text: feed.text };
 }
 
 /** What a typed `/detach` does RIGHT NOW. */ export type DetachStep =
@@ -96,6 +104,16 @@ export const DETACH_CANCELLED_NOTICE = "_Detach cancelled — the session stays 
 
 /** Where `/detach` means nothing at all (a `--plain`/one-shot run, a host with no feed). */
 export const DETACH_UNAVAILABLE_NOTICE = "detaching isn't available here";
+
+/**
+ * The line a `/detach` typed mid-turn gets on a host that CANNOT keep the turn
+ * (a pod: its daemon gets the model through this window, `--model-proxy`, and
+ * cancels the hosted turn when its last client leaves — `daemon/src/
+ * connection.ts` `hosted.cancel()`). There is no hop to queue, so the honest
+ * answer is one line and NO exit: leaving would cut the turn (D1/Decision 1).
+ */
+export const DETACH_TURN_LINK_NOTICE =
+  "can't detach mid-turn: the model runs through this window, so leaving would cut the turn — /detach once it ends";
 
 /** The refusal a place that cannot be detached from gets (D1 row 3). */
 export function detachFromWorkloadText(place: HopPlaceView): string {
@@ -152,9 +170,16 @@ export function detachStep(input: {
   if (mode.kind === "leave") {
     // `connect` and a pod without `--rm`: leaving IS the detach, so there is
     // never a hop to cancel or to wait for.
-    return input.parse.kind === "cancel"
-      ? { kind: "notice", text: "nothing to cancel" }
-      : { kind: "leave" };
+    if (input.parse.kind === "cancel") {
+      return { kind: "notice", text: "nothing to cancel" };
+    }
+    // A host that does not keep the turn (a pod) loses it the moment this window
+    // goes. Nothing is queued here — the turn is not ours to move — so refuse
+    // while it runs, in the same boundary rule the hop uses (`hopReady`).
+    if (!mode.keepsTurn && !hopReady(input)) {
+      return { kind: "notice", text: DETACH_TURN_LINK_NOTICE };
+    }
+    return { kind: "leave" };
   }
   // The hop mode: only the local worker has a session to hand over.
   if (input.place.kind === "daemon") {

@@ -142,7 +142,7 @@ function rig(
     opts.detach === undefined || opts.detach.mode === "hop"
       ? { mode: "hop", onDetached: marked }
       : opts.detach.mode === "leave"
-        ? { mode: "leave", leave: left }
+        ? { mode: "leave", leave: left, keepsTurn: opts.detach.keepsTurn }
         : opts.detach;
   const app = render(
     <App
@@ -274,11 +274,37 @@ describe("T5/D4 the other places' rows", () => {
   test("a `leave` host (`connect`, a pod without `--rm`) marks and exits at once", async () => {
     // Mutation: leaving through the hop → `connect` hops to the daemon it is
     // already talking to, and the pod's TUI never reports its detach.
-    const r = rig({ detach: { mode: "leave", leave: () => {} }, place: DAEMON });
+    const r = rig({ detach: { mode: "leave", leave: () => {}, keepsTurn: true }, place: DAEMON });
     await delay(40);
     await type(r.app.stdin, "/detach", 80);
     expect(r.log.left).toBe(1);
     expect(r.hop.specs).toEqual([]);
+    expect(r.exited()).toBe(true);
+    r.app.unmount();
+  });
+
+  test("mid-turn on a host that cannot keep the turn (`keepsTurn:false`) `/detach` REFUSES", async () => {
+    // A pod's daemon gets the model through this window (`--model-proxy`): its
+    // last client leaving cancels the hosted turn (`hosted.cancel()`), so leaving
+    // here would CUT the turn — the one thing D1 promises never to do.
+    // Mutations: (a) `keepsTurn` ignored → the App exits and the turn with it
+    // (`exited`/`left` red); (b) refusing IDLE too → the last assertion (a second
+    // `/detach` after the turn lands does leave) goes red.
+    const r = rig({ hold: true, detach: { mode: "leave", leave: () => {}, keepsTurn: false } });
+    await delay(40);
+    r.app.stdin.write("hang");
+    await delay(20);
+    r.app.stdin.write("\r");
+    await delay(80);
+    expect(frame(r.app)).toContain("Working…");
+    await type(r.app.stdin, "/detach", 60);
+    expect(frame(r.app)).toContain("the model runs through this window");
+    expect(r.log.left).toBe(0); // no release: the turn is still ours
+    expect(r.exited()).toBe(false);
+    r.endTurn();
+    await delay(120);
+    await type(r.app.stdin, "/detach", 80);
+    expect(r.log.left).toBe(1);
     expect(r.exited()).toBe(true);
     r.app.unmount();
   });

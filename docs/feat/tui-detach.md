@@ -194,7 +194,9 @@ detached · session <uid> runs in the daemon for <~cwd> (pid N) · back: tentacl
 
 The pid comes from `pickDaemon` over the records at exit, and is omitted when
 not found. If the daemon has a relay: `· paired phones can follow it`. On a pod:
-`detached · <engine>:<name> keeps running · back: tentacle attach <name>`. On
+`detached · <engine>:<name> stays · back: tentacle attach <name>` — "stays",
+not "keeps running": the workload and its resident daemon stay, but a pod daemon
+takes its model from the window that just left, so nothing runs in there. On
 `connect`: the existing quit line, unchanged. It is printed after Ink unmounts
 (AGENTS §7, as `main.ts:2990`), and it replaces the `[remote] … stays on the
 daemon` line only when `/detach` asked for the exit.
@@ -211,6 +213,14 @@ daemon` line only when `/detach` asked for the exit.
    wait (H0: MCP children die at the hangup). Gap from the literal «a running
    turn keeps running there»: it finishes HERE, then the session continues
    THERE. Recorded as a known limit; a follow-up can add a round-boundary yield.
+   **One host cannot queue: a pod.** Its daemon gets the model through this
+   window (`--model-proxy`) and cancels the hosted turn when its last client
+   leaves (`daemon/src/connection.ts` `hosted.cancel()`), so a `leave` mid-turn
+   would CUT the turn. There is no hop to queue (the session is already where it
+   stays), so `/detach` answers ONE line (`DETACH_TURN_LINK_NOTICE`) and does not
+   exit; the boundary is `hopReady`, the same rule. A `connect` keeps its turn
+   (the host daemon dials its own model) and leaves at once — `keepsTurn` on the
+   feed is that one fact, required so no host can forget to answer it.
 2. **Background jobs / sub-agents: REFUSE** with the hop's own lines
    (`can't move: a background job is still running`). They live in the worker
    and would die with the TUI. "Nothing lost" holds by refusal, never by killing.
@@ -241,9 +251,10 @@ untouched. Hence APPROVED.
 6. `packages/tui/src/useHop.ts`: a detach spec's `moved` → `exitDetached()`, no
    wake or notice. `requestDetach` wired through `detachStep`.
 7. `packages/tui/src/commands/detach.ts` (new) + registry entry. Description:
-   `leave this session working in the background (cancel)`.
+   `leave this session behind, without ending it (cancel)` — true at every place
+   (a pod's window leaves the workload; it never keeps the turn alive).
 8. `packages/tui/src/app-types.ts`, `run.tsx`, `commands/context.ts`, `App.tsx`:
-   the option `detach?: DetachFeed` (`{mode:"hop"} | {mode:"leave"; leave():void} | {mode:"refuse"; text:string}`),
+   the option `detach?: DetachFeed` (`{mode:"hop"} | {mode:"leave"; leave():void; keepsTurn:boolean} | {mode:"refuse"; text:string}`),
    passed through (wiring only).
 9. `packages/cli/src/detach-line.ts` (new, pure).
 10. `packages/cli/src/main.ts`: worker TUI `detach:{mode:"hop"}` + exit line.
@@ -266,7 +277,7 @@ untouched. Hence APPROVED.
 | Daemon dies after detach | The session is persisted daemon-side. `--resume` restarts a daemon (RA6). That restart uses the DEFAULT relay choice: known debt, noted. |
 | Hop target is a workload (`/move docker`) | Refused (D1 table). Never a detach of a laptop-saved session into an unsaved place. |
 | `--rm` | Refused (D5). |
-| Pod `leave` mid-turn | Same as a window close today (`engine-runtime.ts:1317`): the resident keeps the turn. A pod ask waits for a re-attach; the laptop gate is unchanged. |
+| Pod `leave` mid-turn | REFUSED, one line (`DETACH_TURN_LINK_NOTICE`): the pod daemon cancels the hosted turn when its last client goes (`--model-proxy`), so leaving would cut it. Idle, the workload stays and `tentacle attach` comes back — but nothing runs in there without a window. |
 | `/detach` with extra words | Usage line. Never accepted and ignored. |
 
 ### Tests
@@ -370,6 +381,75 @@ resume-hosted, remote-control-hop, main, use-hop, remote-control-app).
 **Gate:** not run here (the orchestrator's script runs it). Per-package `tsc -p
 packages/cli|tui` is broken in this environment (no jsx/paths), so the root
 typecheck is unverified until the gate.
+
+### Fix round 1
+
+*— claude-code_2-1-332_agent (Anthropic; the harness exports no model id), 2026-12-01*
+
+Round 2's merge was reverted on three deterministic main-gate fails, plus one
+MEDIUM finding. All four are fixed in the working tree (nothing committed here:
+the executor is not allowed to commit).
+
+1. **T8 "every generated block is current" (gate).** `/detach`'s row was missing
+   from `packages/config/builtin-skills/tentacle/SKILL.md`. Ran
+   `bun run skills:gen` (twice: once for the row, once after the description
+   change below); `packages/cli/test/builtin-skills.test.ts` green.
+2. **S0 command smoke (gate).** `SLASH_COMMANDS` gained `/detach` but
+   `app-commands.test.tsx`'s registry list was not updated: red as reported
+   (`@@ -10,2 +10,3 @@ … + "/detach"`). Added the name AND a real case —
+   `/detach` on a host with no `DetachFeed` shows `detaching isn't available
+   here`, and `/detach nope` shows `Usage: /detach · /detach cancel`.
+   Mutation: `detach` dropped from `commands/registry.ts` → that case red.
+3. **S11 `useHop.ts` guard (gate).** The three drivers never left
+   `useHop.ts`; the *guard* was red because an earlier edit had folded
+   `const hopIfQueued = useCallback(` onto two lines (a doc comment sharing the
+   line). Reflowed to the one-line form — no behaviour change, `/detach` still
+   calls `startHop` through `startHopRef`. Mutation: rename `hopIfQueued` →
+   `hopIfQueuedX` in `useHop.ts` → guard red.
+4. **Review Finding 1 (MEDIUM) — a pod `/detach` mid-turn CUT the turn.** True as
+   reported: the pod daemon gets the model through the TUI (`--model-proxy`) and
+   `connection.ts:361-365` cancels the hosted turn when the last serving client
+   releases. `leave` mode had no boundary at all.
+   - `DetachFeed`'s `leave` arm gains a REQUIRED `keepsTurn: boolean`
+     (`app-types.ts`), so no host can forget to answer it: `connect.ts` → `true`
+     (the host daemon dials its own model), `workloadDetachMode` in
+     `detach-line.ts` → `false` (a pod).
+   - `detachStep` (pure) refuses mid-turn when `!mode.keepsTurn &&
+     !hopReady(input)` — the SAME boundary rule the hop uses, not a second copy —
+     with `DETACH_TURN_LINK_NOTICE` ("can't detach mid-turn: the model runs
+     through this window, so leaving would cut the turn — /detach once it ends").
+     Idle, it still leaves. No queue: the session is already where it stays.
+   - Wording: the pod exit line is now
+     `detached · <engine>:<name> stays · back: tentacle attach <name>` (the
+     workload stays, nothing runs in there), `/detach`'s description is now
+     `leave this session behind, without ending it (cancel)` — true in every
+     place — and `docs/guide/remote.md`, D6, Decision 1 and this doc's failure
+     -mode row (which stated the false premise) are corrected,
+     `changelog.d/tui-detach.added.md` with them.
+   - Red first (pasted evidence): the new `detach-app.test.tsx` case failed on
+     `expect(frame).toContain("the model runs through this window")` with the
+     frame showing the App already gone (`❯ /detach` submitted, no notice).
+     New `detach-command.test.ts` rows: refuse mid-turn / `queued: 1`, leave
+     idle, and `connect` (`keepsTurn:true`) leaves mid-turn.
+
+**Mutations (each reverted with `cp`, `git status` verified):**
+| Mutation | Red |
+|---|---|
+| `detach` removed from `commands/registry.ts` | the new S0 `/detach` case |
+| `hopIfQueued` renamed in `useHop.ts` | S11 guard |
+| `!mode.keepsTurn` → `mode.keepsTurn` (ignored) | detach-app + detach-command pod rows (2) |
+| boundary dropped (`if (!mode.keepsTurn)`) — refuse idle too | same 2 |
+| pod exit line back to `keeps running` | `detach-line.test.ts` (2) |
+
+**Tests (green):** detach-app, detach-command, app-commands, app-hop-structure,
+detach-line, main (193 pass / 0 fail), plus the neighbouring hop set
+(attach-run, detached-run-of, hop-leave, remote-control-hop, session-hop-targets,
+use-hop, session-hop, builtin-skills: 204 pass / 0 fail). `bunx biome check` on
+the 11 touched TS/TSX files: clean.
+
+**Gate:** still the orchestrator's to run; `bun run check` was NOT run here (the
+executor brief forbids the whole-repo gate and per-package `tsc` is broken in
+this environment). The three reverting fails are green as individual files.
 
 ## Review
 

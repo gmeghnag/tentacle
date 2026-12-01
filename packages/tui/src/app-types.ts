@@ -696,11 +696,25 @@ export interface HopFeed {
  *   print where the session lives (once Ink is gone, AGENTS §7).
  * - `leave`: `connect`, and a `run`/`attach` without `--rm`. Leaving IS the
  *   detach: `leave` marks it, and the CLI's teardown releases instead of closing.
+ *   `keepsTurn` is the one thing they do not share: a `connect` leaves a turn
+ *   running on the host, a pod's resident daemon cancels it (its model comes
+ *   through THIS window), so `/detach` must not leave mid-turn there.
  * - `refuse`: a `run --rm` (its net deletes the workload) — one line, no exit.
  */
 export type DetachFeed =
   | { readonly mode: "hop"; readonly onDetached: () => void }
-  | { readonly mode: "leave"; readonly leave: () => void }
+  | {
+      readonly mode: "leave";
+      readonly leave: () => void;
+      /**
+       * Does a running turn survive this window leaving? Required, so no host can
+       * forget to answer it: `connect` → true (the daemon dials its own model); a
+       * pod (`run`/`attach`, the daemon gets the model through `--model-proxy`)
+       * → false, because the daemon cancels the hosted turn when its last client
+       * goes (`hosted.cancel()`), and the App refuses mid-turn instead of exiting.
+       */
+      readonly keepsTurn: boolean;
+    }
   | { readonly mode: "refuse"; readonly text: string };
 
 /**
