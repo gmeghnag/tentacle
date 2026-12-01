@@ -106,6 +106,8 @@ function harness(
     minutes?: number;
     inputError?: unknown;
     armError?: unknown;
+    /** The host's OS, as the probe reports it (feat d5, OD13). */
+    os?: "darwin" | "win32";
   } = {},
 ) {
   const calls: Call[] = [];
@@ -160,6 +162,7 @@ function harness(
     leases,
     actions: true,
     now: () => clock.t,
+    ...(over.os === undefined ? {} : { os: over.os }),
     textNet: (t) => t.replace("PLANTED", "[redacted]"),
   });
   const tools = set.tools({ maxEdge: 1568, maxImageBytes: 5_000_000, ask });
@@ -608,6 +611,56 @@ describe("keys (O10: only typing and navigation ride a lease)", () => {
       "tok-1",
       "tok-1",
     ]);
+  });
+});
+
+/**
+ * Windows (feat d5, OD13): the probe's `os` decides WHICH chord table the tool
+ * uses. Without the thread-through a Windows host runs the macOS table, where
+ * ⌃V is ordinary typing.
+ */
+describe("the host's OS picks the chord table (feat d5)", () => {
+  // Mutation: drop `os` from `decideDesktopKeys` in the keys tool → the win32
+  // toolset never asks for ⌃V (a lease pastes the clipboard) → red.
+  test("on win32 ⌃V asks every time and ⌃S rides the lease", async () => {
+    const h = harness({ os: "win32" });
+    const ctx = h.ctx("t1");
+    await h.by("desktop_type").execute({ window: "w-notes", text: "hi" } as never, ctx);
+    expect(h.asked.length).toBe(1);
+
+    const paste = await h
+      .by("desktop_keys")
+      .execute({ window: "w-notes", keys: "ctrl+v" } as never, ctx);
+    expect(paste?.isError).toBeUndefined();
+    expect(h.asked.length).toBe(2);
+    expect(h.asked[1]?.title).toContain("asked every time");
+    expect(h.arms[1]?.kind).toBe("once");
+    expect(h.op("input")[1]?.input).toEqual({ kind: "keys", chords: ["ctrl+v"] });
+
+    // The Windows allowlist and word navigation stay unasked under that lease.
+    for (const keys of ["ctrl+s", "ctrl+a", "ctrl+left", "ctrl+shift+right", "enter"]) {
+      const r = await h.by("desktop_keys").execute({ window: "w-notes", keys } as never, ctx);
+      expect(r?.isError).toBeUndefined();
+    }
+    expect(h.asked.length).toBe(2);
+    // The Windows key is the OS's: refused before any helper op.
+    const win = await h.by("desktop_keys").execute({ window: "w-notes", keys: "cmd+l" } as never, ctx);
+    expect(win?.isError).toBe(true);
+    expect(h.asked.length).toBe(2);
+  });
+
+  // Mutation: default the toolset to win32 → a macOS host asks for ⌃V and refuses
+  // word navigation → red.
+  test("the darwin toolset is unchanged: ⌃V is ordinary typing there", async () => {
+    const h = harness({ os: "darwin" });
+    const ctx = h.ctx("t1");
+    await h.by("desktop_type").execute({ window: "w-notes", text: "hi" } as never, ctx);
+    const paste = await h
+      .by("desktop_keys")
+      .execute({ window: "w-notes", keys: "ctrl+v" } as never, ctx);
+    expect(paste?.isError).toBeUndefined();
+    expect(h.asked.length).toBe(1);
+    expect(h.op("input")[1]?.input).toEqual({ kind: "keys", chords: ["ctrl+v"] });
   });
 });
 

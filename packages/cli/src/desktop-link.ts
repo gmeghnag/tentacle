@@ -15,6 +15,7 @@
 import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { redactText } from "@tentacle/agent";
+import type { DesktopKeysOs } from "@tentacle/core";
 import {
   DESKTOP_ABORTED_MESSAGE,
   DESKTOP_ACTION_TIMEOUT_MS,
@@ -43,6 +44,15 @@ import { ByteFramer } from "@tentacle/transport";
 /** The helper's file name, beside the running `tentacle` and in the config dir. */
 export const DESKTOP_HELPER_BINARY = "tentacle-desktop";
 
+/**
+ * The helper's binary on this platform (feat d5, OD15): Windows needs the `.exe`
+ * suffix, and `Bun.spawn` would not find it without one. macOS (and any other
+ * host) keeps the D1 name byte for byte.
+ */
+export function desktopHelperBinaryName(platform: string = process.platform): string {
+  return platform === "win32" ? `${DESKTOP_HELPER_BINARY}.exe` : DESKTOP_HELPER_BINARY;
+}
+
 /** How long `ready()` waits for the probe answer before giving up (plan decision 6). */
 export const DESKTOP_PROBE_TIMEOUT_MS = 2000;
 /** Per-call deadlines: a shot is a few MB over the OS's capture API. */
@@ -62,7 +72,7 @@ export const DESKTOP_SHOT_TIMEOUT_MS = 10_000;
 export function desktopToolsetOf(
   link: Pick<DesktopLink, "call" | "onEvent" | "onExit">,
   neverCapture: readonly string[],
-  input: { readonly actions: boolean; readonly cwd: string },
+  input: { readonly actions: boolean; readonly cwd: string; readonly os: DesktopKeysOs },
 ): DesktopToolset {
   const now = (): number => Date.now();
   const leases = new DesktopLeases({
@@ -95,6 +105,7 @@ export function desktopToolsetOf(
     textNet: (text) => redactText(text),
     leases,
     actions: input.actions,
+    os: input.os,
     now,
   });
   link.onEvent((event) => toolset.onHelperEvent(event));
@@ -110,10 +121,13 @@ export function desktopToolsetOf(
 export function desktopHelperCandidates(input: {
   readonly execPath: string;
   readonly configDir: string;
+  /** Default `process.platform`; a test names the host it means. */
+  readonly platform?: string;
 }): readonly string[] {
+  const binary = desktopHelperBinaryName(input.platform ?? process.platform);
   return [
-    resolve(input.execPath, "..", DESKTOP_HELPER_BINARY),
-    resolve(input.configDir, "desktop", "bin", DESKTOP_HELPER_BINARY),
+    resolve(input.execPath, "..", binary),
+    resolve(input.configDir, "desktop", "bin", binary),
   ];
 }
 

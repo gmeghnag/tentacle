@@ -214,6 +214,8 @@ Red first for every TS test (on the property, not an import error):
 - The PC tray extend stays +10 min (d4c OD4); a minutes field there is a follow-up.
 - No Authenticode signature (SmartScreen may warn on first run) — W11 signing plan.
 - Logon task is printed, not installed (OD14).
+- **Capture is `PrintWindow(PW_RENDERFULLCONTENT)`, not `Windows.Graphics.Capture`** (OD5's primary; see Round 3, DRIFT 1). A GPU-composited window (some Electron/Chromium surfaces, video, some games) can return a blank or flat picture. Lifting this means a D3D11 device + frame pool + WinRT frame lifetime — its own slice, and the reason `shot` fails with `internal` rather than lying.
+- The probe's `facts` object (`sessionId`, `windowStation`, `connectState`, `locked`, `inputDesktop`) is diagnostics only: TS strips it (`DesktopProbeResult` is a strip schema). If the toolset ever wants to *show* it, that is a wire field + a schema entry, not a new shape.
 
 ## Execution
 
@@ -254,6 +256,153 @@ Per the plan ("both present → proceed; else STOP (P9)"), execution is **stoppe
 No drift from Implementation; the blocker is a precondition, not a plan error. Nothing is user-visible yet, so no `changelog.d/` fragment and no `protocol.d/` note. Unverified: any part of Design (nothing was built).
 
 **Decision needed:** (a) install Rust `x86_64-pc-windows-msvc` + VS Build Tools on `giuli@192.168.1.2` (or point the task at another Windows host), or (b) approve a re-scope — the TS-side OD13 chord policy alone is fully testable here, the native helper becomes CI-only (`windows-latest` builds and tests it; no PC red/green) — or (c) park D5.
+
+### Round 2 — resumed (toolchain installed), as built so far
+
+*— exec agent (the harness does not expose a model id to me; the branch's commit trailer carries it), 2026-12-01*
+
+0. **Load-bearing check re-run — PASSES** (`.tentacle/tmp/desktop-control-d5/repro.ts`): same output
+   as round 1 (`ctrl+v/c/w` → `keys hard=false`, `ctrl+left` refused with the macOS reason).
+   **P9 now HOLDS**: `cargo 1.100.1`, `rustc 1.100.1`, MSVC Build Tools 17.14 (`vswhere`
+   `-requires VCTools.x86.x64` → `17.14.37906.3`) on `giuli@192.168.1.2`.
+
+**Slice 1 — OD13, the OS-aware chord policy (DONE).** `packages/core/src/desktop-keys.ts`:
+`decideDesktopKeys(keys, os: DesktopKeysOs = "darwin")`, the win32 refusal list, the win32 close
+set (`alt+f4`, `ctrl+f4`, `ctrl+w`) and the win32 allowlist; the darwin path is untouched
+(the existing suite runs unmodified). `DESKTOP_NAMED_KEYS` exported so the Rust table can be
+pinned to it. Tests red first (`packages/core/test/desktop-keys.test.ts`, 6 failing) then green:
+`ctrl+v/c/x` hard, `ctrl+w`/`alt+f4`/`ctrl+f4` close, `cmd+l`/`cmd+r`/`alt+tab`/`ctrl+alt+end`/
+`ctrl+shift+esc` refused, `ctrl+left`/`ctrl+shift+right`/`ctrl+s`/`enter` covered, `ctrl+k` hard,
+`shift+delete` hard (a Windows "cut" never rides a lease), darwin byte-identical.
+
+**Slice 2 — the `os` thread-through (DONE).** `DesktopOffer.os` (`desktop-wire.ts`, from `probe.os`),
+`DesktopToolsetOptions.os` → `decideDesktopKeys` + the per-OS `desktop_keys` description
+(`desktop.ts`), `desktopToolsetOf`'s `os` made **required** so a missed thread-through is a compile
+error, `serve.ts`/`worker.ts` pass `desktopOffer.os`, `desktopHelperBinaryName(platform)` +
+`desktopHelperCandidates({…, platform})` (`desktop-link.ts`). Tests: the win32 toolset asks for
+`ctrl+v` and rides `ctrl+s`/`ctrl+left` unasked, refuses `cmd+l`; the darwin toolset keeps `ctrl+v`
+unasked; win32 candidates end in `tentacle-desktop.exe`; the fixture helper may report another
+`os` (`FAKE_DESKTOP_OS`) and the offer carries it into the keys tool. **Mutation run:** dropping the
+`os` argument in `desktop.ts` → the win32 tool test fails (1 red), reverted.
+
+**Slice 3 — OD14, `desktop setup|status` on win32 (DONE).** `desktop-cmd.ts` accepts `win32`:
+`setup` probes and prints the exact `Register-ScheduledTask` block (`-AtLogOn`, `LogonType
+Interactive`, `-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries`, `ExecutionTimeLimit 0`, the
+project cwd as `WorkingDirectory`) plus the `shell:startup` alternative, and says tentacle never
+installs it; `status` reports the probe in Windows' own terms (ssh/a service, no TCC, no grant
+lines, no Mac); `desktopHelperMissingNotice`/`statusReport` take the platform,
+`desktopHelperMissingNotice` names `install.ps1` on win32; `main.ts` passes `cwd`. Tests red first
+(3 failing) then green; linux still refused (its assertion reworded to the new one line).
+
+**Slice 4a — `native/desktop-win`, the pure half (DONE, `cargo test` on the PC).** `Cargo.toml`
+(serde/serde_json only; the `windows` crate behind `cfg(windows)`), `build.rs` (embeds
+`app.manifest`, `MANIFEST:EMBED`; version from `TENTACLE_VERSION`), `.cargo/config.toml`
+(`+crt-static`), `src/lib.rs` + `protocol.rs`, `latch.rs`, `status.rs`, `keys.rs`,
+`probe_verdict.rs`, `tests/pure.rs` (17 tests) and `tests/fixtures/named-keys.json` (the pair
+`packages/core`'s new test pins, so a name added on one side is red on both).
+`cargo test` on the PC: **17 passed**. **Mutation run:** dropping the window-station check in
+`probe_verdict.rs` → `the_probe_verdict_table` fails, reverted.
+
+**Slice 4b — OD2's Win32 shells (`probe windows shot tree input actions controls tray main`):
+NOT WRITTEN.** `src/main.rs` is a placeholder that answers nothing and exits 3, so a Windows daemon
+probes, fails and never offers the group — fail closed, never a helper claiming protocol 2 that
+cannot act. The remaining work (shells, `scripts/desktop-build.ts`, the CI job, `install.ps1`, the
+OS-aware contract test, the changelog fragment) continues in the next round; the plan is unchanged.
+
+**Gate status (this round):** only the narrow files were run (`bun test` per file above, `cargo
+test` on the PC); the orchestrator's script owns `bun run check`.
+
+### Round 3 — slice 4b, the Win32 shells (DONE)
+
+*— exec agent (the harness does not expose a model id; the branch's commit trailer carries it), 2026-12-01*
+
+The helper is one binary now: `native/desktop-win` builds, `cargo test` is 17/17, and an
+interactive-session run on the owner's PC answered **every** op end to end. OD1–OD16 are implemented;
+the drifts are named below.
+
+**What was built** (all under `#[cfg(windows)]` except the pure half, which is untouched):
+
+| file | OD | what it is |
+| --- | --- | --- |
+| `src/sys.rs` | OD3 | the Win32 surface: hand-written `extern "system"` declarations + the ABI structs (RECT/POINT/MSG/WNDCLASSEXW/BITMAPINFO/INPUT/NOTIFYICONDATAW/…), so a wrong call is a compile error in *our* code, not a crate-version surprise. The `windows` crate stays only where its typed COM interfaces earn it (UIA, WIC). |
+| `src/windows.rs` (module `win`) | OD4 | the window list (visible, non-cloaked, non-tool, top-level, non-empty bounds), `DWMWA_EXTENDED_FRAME_BOUNDS` with `GetWindowRect` as the fallback, `app` from `QueryFullProcessImageNameW`, `(hwnd, pid)` re-check, `has_keyboard`, displays + `scale` from `GetDpiForMonitor` |
+| `src/probe.rs` | OD6 | session id, window station, `WTSConnectState`, the lock flag, `OpenInputDesktop`'s name (`probe_verdict` still decides) + `guard()`, which drops every token and emits `stopped{…}` before the op fails |
+| `src/shot.rs` | OD5 | `PrintWindow(PW_RENDERFULLCONTENT)` → box downscale to `maxEdge` → PNG through WIC, base64 hand-encoded (no image crate) |
+| `src/tree.rs` | OD2/OD11 | UIA **control-view tree walker** (depth from the walk, `truncated` from the cap), roles in the macOS vocabulary, `value` via `UIA_ValuePatternId`, never for a password field, `focused_is_password()` |
+| `src/input.rs` | OD7/OD11 | `SendInput` with a `dwExtraInfo` tag: `KEYEVENTF_UNICODE` per UTF-16 unit (surrogate pairs as two events), chords through the pure `keys` module, mouse in physical virtual-screen pixels (`ABSOLUTE|VIRTUALDESK`) |
+| `src/actions.rs` | OD8–OD12 | integrity compare (token `TokenIntegrityLevel` rid) → `no_permission`, `WindowFromPoint`+`GetAncestor(GA_ROOT)` → `covered`, `expect` → `moved`, `SetForegroundWindow` after a tagged ALT tap → verify, `WM_CLOSE`, `CreateProcessW` with MSVC argv quoting, `CF_UNICODETEXT` clipboard |
+| `src/controls.rs` | OD7 | one pump thread: `WH_KEYBOARD_LL` + `WH_MOUSE_LL` (injected-only test, post-and-return, never blocks), `RegisterHotKey(MOD_CONTROL|MOD_ALT, VK_END)`, two `SetWinEventHook`s (`EVENT_SYSTEM_FOREGROUND`, `EVENT_OBJECT_DESTROY`), a liveness pair the probe reports |
+| `src/tray.rs` | OD16 | hidden window on that same thread: `Shell_NotifyIconW` + tooltip from `status.rs`, menu = session/window/time-left/Stop/`+10 min` (lease only, emits `extend`), 1 s timer refresh |
+| `src/wire.rs`, `src/main.rs` | Design | the loop: capped stdin reader, one thread per op, one mutexed stdout writer (`state.rs`), a bad line → `bad_request` and keep serving, `--version` → `tentacle-desktop <v> protocol 2` |
+
+**Additive to OD2's file list** (justified, not scope creep): `state.rs` — the one `Latch`, the one
+stdout writer, the clock, the expiry watchdog and the tray's view — because the shared mutable state
+has to live somewhere that is *not* a pure module; `fail.rs` — the wire's `{code, message}`;
+`wire.rs` — the loop as a module of the bin so `main.rs` stays an entry point. `windows.rs` is
+declared as module **`win`** ([lib.rs](native/desktop-win/src/lib.rs)): a module named `windows`
+would shadow the crate UIA and WIC come from.
+
+**DRIFT 1 — OD5's primary capture is not in this build.** `Windows.Graphics.Capture`
+(`CreateForWindow`) needs a D3D11 device, a frame pool and a WinRT frame lifetime on a COM
+apartment; the shipped path is OD5's own fallback, `PrintWindow(PW_RENDERFULLCONTENT)`. Consequence,
+stated on the module too: a GPU-composited window (some Electron/Chromium surfaces, video) can come
+back blank — the op fails honestly (`internal`, "Windows would not render that window") or returns a
+flat picture rather than pretending. Recorded as debt below.
+
+**DRIFT 2 — the probe's reply carries `facts`.** `probe` now also reports `sessionId`,
+`windowStation`, `connectState`, `locked`, `inputDesktop`. Additive and invisible to the contract
+(`DesktopProbeResult` is a strip schema, so TS drops it), and it earns its keep: it is how the bug
+below was found and how a person answers "why does it say locked?".
+
+**A real bug the PC run caught, and the fix** (the round's red → green). The first interactive run
+reported `state: "locked"` — with `inputDesktop: "Default"`, `connectState: 0` (Active) and both
+controls installed. `WTS_SESSIONSTATE_LOCK`/`UNLOCK` are *named* 0/1 but the value
+`WTSSessionInfoEx` returns is **inverted** on shipping builds, so reading `flags == 0` as "locked"
+made the helper refuse every op on an unlocked desktop — a false positive that would have made the
+whole feature dead weight. Fixed in `probe.rs`: locked only when `flags == WTS_SESSIONSTATE_UNLOCK`
+**and** the input desktop is not `Default` (corroboration, so a differently-broken build cannot lock
+us out either way). Before: `state=locked, inputDesktop=Default`; after: `state=ok`. That is the
+mutation-free red/green for this slice — a genuine wrong answer on the real machine, not a
+hypothesis.
+
+**PC evidence (interactive session 1, via a one-shot `schtasks /it` task; helper driven over a live
+pipe).** `probe` → `state ok`, `controls {hotkey:true, inputTap:true}`, `facts` as above.
+`windows` → the real desktop (msedge 1920×1020, explorer, powershell, notepad). `tree` on Notepad →
+`window → pane → document "Editor di testo" → tab group → tab`, `truncated:true` at the 40-node cap.
+`arm(once)`+`focus` → ok; `arm(lease)`+`type "hello from tentacle"` → ok; `keys ["enter","ctrl+a"]`
+→ ok; a token-less `input` → `not_armed`; `mouse move` to (40,40) → **`covered`** (the hit test
+refusing a point another window owns — the OD9 gate working); `shot` → **`320x164`, a real PNG**
+(`iVBORw0K` magic, 5816 base64 chars); clipboard write→read round-tripped `tentacle clipboard` (two
+windowless tokens); `launch notepad "…\a b.txt"` → ok (argv quoting); `close` → ok; a stale HWND →
+`no_such_window`; stdin EOF → exit 0 with every reply written. Outside the interactive session
+(over ssh, session 0) the same binary answers `no_desktop`, `session 0`, controls false — fail
+closed, exactly as OD6 wants.
+
+**Unverified, stated plainly.** (a) That the typed text *landed* in Notepad: `SendInput` accepted it
+and the reply was `ok`, but the tree was read before typing, so the document's `value` was not
+re-read. (b) A `stopped` event (hotkey, person's own input, focus-lost, window-closed, expiry): the
+hooks and the hotkey are installed (probe says so) and the branches are wired, but no run tripped
+one. (c) The tray icon/menu: not visible to a headless check. (d) OD8's `no_permission`: no elevated
+window was available to try. (e) The click/`double`/`drag` gestures (only `move` was exercised, and
+it was correctly refused). (f) The 32 MiB line cap.
+
+**Slice 4b-adjacent deliverables (plan Files 7–10), done by a delegate and shape-pinned only:**
+`scripts/desktop-win-build.ts` (`desktop-build.ts` was already the macOS Swift build, so a sibling;
+`package.json` gains `desktop:build:win` / `desktop:test:win`, both out of `bun run check`); the
+`desktop-windows` CI job (windows-latest x64 build + `cargo test` + `--version` smoke asserting
+`protocol 2`, arm64 cross-build, both assets in `release.needs` and the checksum list) pinned by two
+new tests in `scripts/test/ci-workflow.test.ts`; `Install-DesktopHelper` in the existing
+`scripts/install.ps1` (same `SHA256SUMS` the installer already fetches, `--version` compare, keep-or-
+repair, never fatal); the contract test's real-helper target is OS-aware (`probe.os === process.platform`,
+`grants` only on darwin); `changelog.d/desktop-control-d5.added.md`, one bullet from the plan's line.
+**None of those four ran for real here**: no cargo for the build script's executing branch, no
+Windows runner for the job, no PowerShell 5.1 on this Mac for the installer.
+
+**Gate status (this round):** `cargo build` + `cargo test` (17/17) on the PC; `bun test
+scripts/test/ci-workflow.test.ts` (22 pass), `bun test
+packages/cli/test/desktop-helper-contract.test.ts` (9 pass / 9 skip),
+`bun test scripts/test/install-ps1.test.ts` (9 pass); `bunx biome check` on the three TS files and
+`package.json`. Whole-repo `bun run check` is the orchestrator's.
 
 ## Review
 

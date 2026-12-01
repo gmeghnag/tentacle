@@ -9,6 +9,8 @@ import { type DesktopCmdDeps, type ProbeReport, desktopCommand } from "../src/de
 
 // Host paths: the source builds its candidates with `resolve` (drive + `\` on win32).
 const HELPER = resolve("/opt/bin/tentacle-desktop");
+/** The same helper on Windows (feat d5, OD15): the `.exe` suffix, found by name. */
+const HELPER_WIN = resolve("/opt/bin/tentacle-desktop.exe");
 const CONFIG_HELPER = resolve("/home/u/.tentacle/desktop/bin/tentacle-desktop");
 
 const probe = (over: Record<string, unknown> = {}): ProbeReport => ({
@@ -41,20 +43,83 @@ function deps(
       return 0;
     },
     probe: async () => report,
-    exists: (path) => path === HELPER,
+    exists: (path) => path === HELPER || path === HELPER_WIN,
     platform: "darwin",
+    cwd: "/work/notes",
     ...over,
   };
   return { deps: combined, out, err, runHelper };
 }
 
+/**
+ * Windows (feat d5, OD14): there is NO TCC to ask for, so `setup` is a printed
+ * logon guide (tentacle never creates an OS-persistent task), and `status` must
+ * not talk about System Settings or a Mac.
+ */
+describe("Windows (feat d5, OD14)", () => {
+  const winProbe = (over: Record<string, unknown> = {}): ProbeReport =>
+    probe({ os: "win32", grants: undefined, ...over });
+
+  // Mutation: refuse win32 as before → a Windows user has no way to set the
+  // helper up at all → red.
+  test("setup prints the logon task and the Startup alternative, exit 0 when the probe is ok", async () => {
+    const { deps: d, out, err, runHelper } = deps({ platform: "win32", cwd: "/work/notes" }, winProbe());
+    expect(await desktopCommand(["setup"], d)).toBe(0);
+    const text = out.join("");
+    expect(text).toContain("-AllowStartIfOnBatteries");
+    expect(text).toContain("-DontStopIfGoingOnBatteries");
+    expect(text).toContain("ExecutionTimeLimit");
+    expect(text).toContain("LogonType Interactive");
+    expect(text).toContain("AtLogOn");
+    expect(text).toContain("-Execute");
+    expect(text).toContain("daemon");
+    // The project cwd is the task's working directory: `serve` is per project.
+    expect(text).toContain("/work/notes");
+    // The simpler alternative, and the honest "we do not install it".
+    expect(text).toContain("shell:startup");
+    expect(text).toContain("never");
+    // No TCC on Windows: no grant line, no System Settings advice.
+    expect(text).not.toContain("Screen Recording");
+    expect(text).not.toContain("System Settings");
+    // Nothing to ask the helper, so it is not run with macOS's `--setup`.
+    expect(runHelper).toEqual([]);
+    expect(err).toEqual([]);
+  });
+
+  // Lesson 1 of the eval: an ssh session has no desktop. The line must say so on
+  // Windows too, and never send the person to a Mac.
+  test("status explains an ssh/service session, in Windows' own terms", async () => {
+    const { deps: d, out } = deps(
+      { platform: "win32" },
+      winProbe({ state: "no_desktop", detail: "session 0" }),
+    );
+    expect(await desktopCommand(["status"], d)).toBe(1);
+    const text = out.join("");
+    expect(text).toContain("NOT available");
+    expect(text).toContain("ssh");
+    expect(text).not.toContain("Screen Recording");
+    expect(text).not.toContain("System Settings");
+    expect(text).not.toContain("Mac");
+  });
+
+  // A ready Windows host: the helper path and the state, nothing about grants.
+  test("status on a ready win32 host is ok, with no grant lines", async () => {
+    const { deps: d, out } = deps({ platform: "win32" }, winProbe());
+    expect(await desktopCommand(["status"], d)).toBe(0);
+    const text = out.join("");
+    expect(text).toContain("desktop control: ready");
+    expect(text).not.toContain("grants");
+    expect(text).not.toContain("Screen Recording");
+  });
+});
+
 describe("dispatch and the platform", () => {
   // Mutation: return 0 on a platform that has no helper → a script that checks
   // the exit code believes the desktop works → red.
-  test("not a Mac → one line, exit 1, nothing spawned", async () => {
+  test("neither Mac nor Windows → one line, exit 1, nothing spawned", async () => {
     const { deps: d, err, runHelper } = deps({ platform: "linux" });
     expect(await desktopCommand(["status"], d)).toBe(1);
-    expect(err.join("")).toContain("desktop control is a macOS feature");
+    expect(err.join("")).toContain("desktop control is a macOS and Windows feature");
     expect(runHelper).toEqual([]);
   });
 

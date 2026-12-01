@@ -23,7 +23,7 @@ import {
   parseDesktopReply,
 } from "@tentacle/tools";
 import type { Subprocess } from "bun";
-import { DESKTOP_HELPER_BINARY, desktopHelperCandidates } from "./desktop-link.ts";
+import { desktopHelperBinaryName, desktopHelperCandidates } from "./desktop-link.ts";
 
 /** The usage line, so `main`, `flags.ts` and the tests agree on one string. */
 export const DESKTOP_USAGE = "tentacle desktop setup | status";
@@ -45,14 +45,22 @@ export interface DesktopCmdDeps {
   readonly probe: (path: string) => Promise<ProbeReport>;
   readonly exists?: (path: string) => boolean;
   readonly platform?: string;
+  /** The project directory: a Windows logon task's working directory (OD14). */
+  readonly cwd?: string;
 }
 
 /** The notice a missing helper earns: what the user can DO, never a silent exit. */
-export function desktopHelperMissingNotice(searched: readonly string[]): string {
+export function desktopHelperMissingNotice(
+  searched: readonly string[],
+  platform: string = process.platform,
+): string {
   return [
-    `[error] the desktop helper (${DESKTOP_HELPER_BINARY}) was not found`,
+    `[error] the desktop helper (${desktopHelperBinaryName(platform)}) was not found`,
     `searched: ${searched.join(", ")}`,
-    "install it with: curl -fsSL tentacle.so/install | sh   (from source: bun run desktop:build)",
+    // One installer per platform (feat d5, OD15): `sh` does not run on Windows.
+    platform === "win32"
+      ? "install it with: irm https://tentacle.so/install.ps1 | iex   (from source: bun run desktop:build:win)"
+      : "install it with: curl -fsSL tentacle.so/install | sh   (from source: bun run desktop:build)",
   ].join("\n");
 }
 
@@ -80,7 +88,10 @@ const grantLine = (label: string, granted: boolean): string =>
 export function statusReport(input: {
   readonly helperPath: string;
   readonly report: ProbeReport;
+  /** Default `darwin`: Windows has no TCC, so it gets no grant line (OD14). */
+  readonly platform?: string;
 }): { readonly ok: boolean; readonly lines: readonly string[] } {
+  const windows = (input.platform ?? "darwin") === "win32";
   const lines: string[] = [`desktop helper: ${input.helperPath}`];
   const { report } = input;
   if (report.kind === "timeout") {
@@ -105,15 +116,19 @@ export function statusReport(input: {
   }
 
   const { probe } = report;
-  // An older helper omits `grants` entirely (the field is additive): say so
-  // rather than claim a grant we were not told about.
-  lines.push(
-    probe.grants === undefined
-      ? "grants: the helper did not report them (an older helper?)"
-      : grantLine("Screen Recording", probe.grants.screenRecording),
-  );
-  if (probe.grants !== undefined)
-    lines.push(grantLine("Accessibility", probe.grants.accessibility));
+  // Windows asks for no grant at all (no TCC), so it prints no grant line —
+  // never "the helper did not report them", which would read as a missing one.
+  if (!windows) {
+    // An older helper omits `grants` entirely (the field is additive): say so
+    // rather than claim a grant we were not told about.
+    lines.push(
+      probe.grants === undefined
+        ? "grants: the helper did not report them (an older helper?)"
+        : grantLine("Screen Recording", probe.grants.screenRecording),
+    );
+    if (probe.grants !== undefined)
+      lines.push(grantLine("Accessibility", probe.grants.accessibility));
+  }
   if (probe.protocol !== DESKTOP_HELPER_PROTOCOL) {
     lines.push(`protocol: helper ${probe.protocol}, tentacle ${DESKTOP_HELPER_PROTOCOL}`);
   }
@@ -134,7 +149,7 @@ export function statusReport(input: {
   // The one next step per reason: a mismatch is fixed by reinstalling, a grant by
   // `setup`, a lock by the person, an ssh session not at all.
   if (probe.protocol !== DESKTOP_HELPER_PROTOCOL) lines.push(REINSTALL_HINT);
-  else if (probe.state === "no_permission") {
+  else if (probe.state === "no_permission" && !windows) {
     lines.push("grant it with `tentacle desktop setup`, then restart `tentacle daemon`");
     // A grant that System Settings already shows ON but the helper cannot see is
     // the post-upgrade stale entry: `setup` alone will not fix it.
@@ -142,9 +157,51 @@ export function statusReport(input: {
   } else if (probe.state === "locked") {
     lines.push("unlock the screen and run this again");
   } else if (probe.state === "no_desktop") {
-    lines.push("run this in a graphical login session on the Mac itself (not over ssh)");
+    lines.push(
+      windows
+        ? "run `tentacle daemon` in a desktop session on the PC itself — an ssh session or a service has no desktop"
+        : "run this in a graphical login session on the Mac itself (not over ssh)",
+    );
   }
   return { ok: false, lines };
+}
+
+/**
+ * Windows' `setup` (feat d5, OD14): there is NO grant to ask for — no TCC, no
+ * System Settings — so the whole setup is a PRINTED logon guide plus the
+ * Startup-folder alternative. tentacle never creates the task: that is an
+ * OS-persistent change with no `undo` in this slice, so the person pastes it.
+ *
+ * Pure: the paths come in, the lines come out, one row per line.
+ */
+export function windowsLogonGuide(input: {
+  readonly exePath: string;
+  readonly cwd: string;
+}): readonly string[] {
+  // PowerShell single-quoted strings: one quote is escaped by doubling it.
+  const ps = (value: string): string => `'${value.split("'").join("''")}'`;
+  return [
+    "macOS needs two grants; Windows needs none. What Windows needs is a desktop SESSION:",
+    "start `tentacle daemon` in your own logged-on session, not from ssh or a service.",
+    "",
+    "tentacle never installs anything persistent for you (there is no `undo` in this release).",
+    "To start the daemon at every logon, run this once in PowerShell, as yourself:",
+    "",
+    `  $action = New-ScheduledTaskAction -Execute ${ps(input.exePath)} -Argument 'daemon' -WorkingDirectory ${ps(input.cwd)}`,
+    "  $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME",
+    "  $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0",
+    "  $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive",
+    "  Register-ScheduledTask -TaskName 'tentacle-daemon' -Action $action -Trigger $trigger -Settings $settings -Principal $principal",
+    "",
+    "The battery settings matter on a laptop: Windows would otherwise refuse to start this task on",
+    "battery and stop it when the PC goes unplugged.",
+    "",
+    "Simpler alternative, no scheduled task: put a shortcut to",
+    `  ${input.exePath} daemon`,
+    "in your Startup folder (Win+R → shell:startup).",
+    "",
+    "Then check it with `tentacle desktop status`; the tray icon shows when a window is leased.",
+  ];
 }
 
 /**
@@ -169,24 +226,32 @@ export async function desktopCommand(
     deps.err(`[error] unexpected argument ${JSON.stringify(rest[0])}\nusage: ${DESKTOP_USAGE}\n`);
     return 1;
   }
-  if ((deps.platform ?? process.platform) !== "darwin") {
+  const platform = deps.platform ?? process.platform;
+  if (platform !== "darwin" && platform !== "win32") {
     // Not an error: the setting exists, the platform cannot honour it.
-    deps.err("desktop control is a macOS feature (the helper captures this Mac's own windows)\n");
+    deps.err(
+      "desktop control is a macOS and Windows feature (the helper captures this machine's own windows)\n",
+    );
     return 1;
   }
+  const windows = platform === "win32";
 
   const candidates = desktopHelperCandidates({
     execPath: deps.execPath,
     configDir: deps.configDir,
+    platform,
   });
   const exists = deps.exists ?? existsSync;
   const helper = candidates.find((path) => exists(path));
   if (helper === undefined) {
-    deps.err(`${desktopHelperMissingNotice(candidates)}\n`);
+    deps.err(`${desktopHelperMissingNotice(candidates, platform)}\n`);
     return 1;
   }
 
-  if (verb === "setup") {
+  if (verb === "setup" && windows) {
+    // OD14: nothing to ask the helper for — the guide IS the setup.
+    deps.out(`${windowsLogonGuide({ exePath: deps.execPath, cwd: deps.cwd ?? process.cwd() }).join("\n")}\n`);
+  } else if (verb === "setup") {
     // Inherited stdio, and the helper's own exit code decides: it is the process
     // the person sees the prompts of (decision 1/4).
     const code = await deps.runHelper(helper, ["--setup"]);
@@ -197,7 +262,7 @@ export async function desktopCommand(
     }
   }
 
-  const report = statusReport({ helperPath: helper, report: await deps.probe(helper) });
+  const report = statusReport({ helperPath: helper, report: await deps.probe(helper), platform });
   deps.out(`${report.lines.join("\n")}\n`);
   return report.ok ? 0 : 1;
 }

@@ -4,8 +4,10 @@
 #
 # Downloads the tentacle .exe for this machine from the GitHub release, checks it
 # against the release's SHA256SUMS, and installs it into your user directory (no
-# elevation). Then it runs `tentacle update` for the same version, which fetches
-# the Linux binaries `tentacle run` / `tentacle attach` inject into pods.
+# elevation). It also installs the OPTIONAL Windows desktop helper beside it
+# (`tentacle-desktop.exe`, checked the same way, never fatal: OD15). Then it runs
+# `tentacle update` for the same version, which fetches the Linux binaries
+# `tentacle run` / `tentacle attach` inject into pods.
 #
 # It needs Git for Windows (tentacle's shell is Git Bash): when Git is missing,
 # this script OFFERS `winget install Git.Git` - it never installs it silently.
@@ -137,6 +139,72 @@ function Remove-OldAsides($installDir) {
     ForEach-Object { Remove-Item -LiteralPath $_.FullName -ErrorAction SilentlyContinue }
 }
 
+# The Windows desktop-control helper (docs/feat/desktop-control-d5.md, OD15): an
+# OPTIONAL second .exe BESIDE tentacle.exe. The twin of install.sh's
+# `install_desktop`, and it keeps that contract: the download is checked against
+# the SAME release SHA256SUMS as tentacle itself before it runs, and the helper is
+# REPAIRED only when its `--version` differs from this tentacle's (kept otherwise,
+# so a reinstall never rewrites a file for no reason). A helper failure NEVER
+# fails the tentacle install (OD15): every path here prints one line and returns.
+function Install-DesktopHelper($installDir, $base, $installedVersion, $sumsFile, $arch) {
+  $helperAsset = "tentacle-desktop-windows-$arch.exe"
+  $targetHelper = Join-Path $installDir "tentacle-desktop.exe"
+  $want = Get-ListedSum $sumsFile $helperAsset
+  if ([string]::IsNullOrEmpty($want)) {
+    Say "  - desktop helper not in this release (desktop control needs a newer one)"
+    return
+  }
+  # `<cli version> protocol 2`: the same line `--version` prints, and what the CLI
+  # refuses a helper on (desktop-wire.ts).
+  $expected = "tentacle-desktop $installedVersion protocol 2"
+  if (Test-Path -LiteralPath $targetHelper) {
+    $current = ""
+    try {
+      $lines = @(& $targetHelper --version 2>$null)
+      if ($lines.Count -gt 0) { $current = ([string]$lines[0]).Trim() }
+    } catch {
+      $current = ""
+    }
+    if ($current -eq $expected) {
+      Say "  = $targetHelper kept ($current)"
+      return
+    }
+  }
+  # Staged NEXT TO its destination, `.exe` last: Windows only runs a file it
+  # recognises as an executable.
+  $staged = Join-Path $installDir ".tentacle-desktop.install.$PID.exe"
+  try {
+    Save-Asset "$base/$helperAsset" $staged
+    $got = (Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($got -ne $want) {
+      Say "  ! desktop helper skipped: checksum mismatch for $helperAsset (expected $want, got $got)"
+      return
+    }
+    $reports = ""
+    try {
+      $lines = @(& $staged --version 2>$null)
+      if ($lines.Count -gt 0) { $reports = ([string]$lines[0]).Trim() }
+    } catch {
+      $reports = ""
+    }
+    if ($reports -eq $expected) {
+      # Reuse the tested rename-aside commit (D3): a running old helper must not
+      # be overwritten in place. A failure here throws and is caught below (OD15).
+      Install-Executable $staged $targetHelper
+      Say "  installed: $targetHelper ($reports)"
+    } elseif ($reports.StartsWith("tentacle-desktop ")) {
+      Say "  - desktop helper skipped: it reports '$reports', this tentacle is $installedVersion"
+    } else {
+      Say "  - desktop helper skipped: it does not run on this machine"
+    }
+  } catch {
+    # OD15: the helper is optional, so nothing here fails the install.
+    Say "  ! desktop helper skipped: $($_.Exception.Message)"
+  } finally {
+    if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -ErrorAction SilentlyContinue }
+  }
+}
+
 function Assert-Git {
   # tentacle's shell is Git Bash, so Git for Windows is a real requirement. Ask,
   # never install silently; a non-interactive run gets the command and a URL.
@@ -245,6 +313,10 @@ function Main {
     Install-Executable $staged $target
     Remove-OldAsides $installDir
     Say "  installed: $target ($installed)"
+
+    # The Windows desktop helper is OPTIONAL and never fatal (OD15): best-effort,
+    # exactly as install.sh runs install_desktop after the CLI lands.
+    Install-DesktopHelper $installDir $base $installedVersion $sumsFile $arch
 
     # The Linux binaries tentacle injects into pods: the same code path as a
     # later `tentacle update` (checksums, version marker, atomic).

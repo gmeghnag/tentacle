@@ -306,3 +306,53 @@ describe("build.yml ships the Windows .exe assets (docs/feat/windows-distributio
     expect(uploads).toContain("windows-manifests");
   });
 });
+
+/** The windows-helper job + release shape (docs/feat/desktop-control-d5.md, Files 8). */
+interface DesktopWindowsJob {
+  readonly "runs-on"?: string;
+  readonly needs?: readonly string[];
+  readonly steps?: readonly {
+    readonly run?: string;
+    readonly with?: Record<string, unknown>;
+  }[];
+}
+
+interface DesktopWindowsJobs {
+  readonly jobs?: Record<string, DesktopWindowsJob>;
+}
+
+describe("build.yml ships the Windows desktop helper (docs/feat/desktop-control-d5.md)", () => {
+  const jobs = (): DesktopWindowsJobs =>
+    yaml.parse(readFileSync(BUILD_WORKFLOW, "utf8")) as DesktopWindowsJobs;
+  const job = (): DesktopWindowsJob => jobs().jobs?.["desktop-windows"] ?? {};
+  const runs = (): string => (job().steps ?? []).map((step) => step.run ?? "").join("\n");
+  const uploads = (): readonly string[] =>
+    (job().steps ?? []).map((step) => String(step.with?.name ?? ""));
+
+  // Mutation: drop the arm64 cross-build or the native smoke → a release ships an
+  // arm64 asset nobody built, or an x64 one whose `--version` the installer
+  // cannot compare → red.
+  test("the job builds, tests, smokes --version and cross-builds arm64 on windows-latest", () => {
+    expect(job()["runs-on"]).toBe("windows-latest");
+    expect(runs()).toContain("cargo build --release --manifest-path native/desktop-win/Cargo.toml");
+    expect(runs()).toContain("cargo test --manifest-path native/desktop-win/Cargo.toml");
+    expect(runs()).toContain("tentacle-desktop.exe --version");
+    // The smoke asserts BOTH halves of `<version> protocol 2`; protocol is what
+    // `desktop-wire.ts` refuses a helper on, so it is not optional.
+    expect(runs()).toContain('" protocol 2"');
+    expect(runs()).toContain("rustup target add aarch64-pc-windows-msvc");
+    expect(runs()).toContain("--target aarch64-pc-windows-msvc");
+  });
+
+  // Mutation: drop a name from the loop or `needs` → SHA256SUMS has no line for
+  // it (so `install.ps1` can never verify it) or the release runs before the
+  // helper is built → red.
+  test("both assets upload, and the release needs the job + hashes both", () => {
+    expect(uploads()).toContain("tentacle-desktop-windows-x64");
+    expect(uploads()).toContain("tentacle-desktop-windows-arm64");
+    expect(jobs().jobs?.release?.needs).toContain("desktop-windows");
+    const release = (jobs().jobs?.release?.steps ?? []).map((step) => step.run ?? "").join("\n");
+    expect(release).toContain("tentacle-desktop-windows-x64.exe");
+    expect(release).toContain("tentacle-desktop-windows-arm64.exe");
+  });
+});

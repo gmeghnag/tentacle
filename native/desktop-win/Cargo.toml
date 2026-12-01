@@ -1,0 +1,52 @@
+# The Windows desktop helper (docs/feat/desktop-control-d5.md, OD1/OD2).
+#
+# Dependencies are deliberately two: `serde`/`serde_json` for the wire, and the
+# `windows` crate for Win32/UIA/WinRT behind `#[cfg(windows)]`. The PURE modules
+# (`protocol`, `latch`, `status`, `keys`, `probe_verdict`) build and `cargo test`
+# on any host — that is the loop that runs on a dev machine.
+[package]
+name = "tentacle-desktop"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "tentacle's Windows desktop helper (JSON lines over stdio, protocol 2)"
+
+[lib]
+name = "tentacle_desktop"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tentacle-desktop"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_Graphics_Imaging",
+  "Win32_Security",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_DataExchange",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_RemoteDesktop",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_Accessibility",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+# A release helper is one static binary: no MSVC runtime DLL to ship.
+[profile.release]
+opt-level = 2
+lto = true
+strip = true
