@@ -624,3 +624,41 @@ still red. The fix for the round-1 HIGH 2 bug is not pinned by any test.
 **Still to do:** update the 4 stale tests. Add a `main` test for the `connect`
 alias (attach, and `--pair` → pair). Add one test through `startTui` and one
 for `forAll` → `session/close` with no `ifLast`.
+
+### Round 3
+
+*— claude-opus-5-5, 2026-12-01 (fresh context; on `b99d3485`)*
+
+**Verdict: PASS.**
+
+- **Gate:**
+  - `bun run typecheck` is clean; `bun run lint` is clean (3080 files).
+  - Touched tests (19 files, both fix commits): 476 pass / 0 fail.
+  - The full `bun run check` and the mobile e2e were not run (no phone-facing
+    change).
+- **Round-2 findings — each verified by mutation, then reverted; `git status`
+  is clean:**
+  - M1, `run.tsx:248` no longer forwards `closeOnQuit` → FAILS
+    `start-tui-quit-close.test.tsx` (it goes through the real `startTui`).
+  - M2, `App.tsx:298` always passes `false` → FAILS `app-quit-clear-layer`
+    «a confirmed close-for-all says `true`».
+  - M3, `connect.ts:420` always sends `{ifLast: true}` → FAILS `connect.test`
+    «a confirmed close-for-all closes with NO `ifLast`».
+  - Alias rewrite removed (`main.ts:934`) → 3 FAIL: `connect` runs `attach`
+    (the record is dialled), and `--pair` / `--forget` → `pair`.
+  - Alias always mapped to `attach` → the 2 pair tests FAIL.
+  - The stale badge and `connect` exit-2 tests are updated to the owner's
+    decisions.
+- **Regressions in the HEAD~1 diff:** none. `othersProbeRef` moved from a
+  hook-local ref to an App-owned ref passed through the port. Its lifetime is
+  the same (one per App mount), and no logic changed. The rest is test-string
+  updates for the new words.
+- **§7 (unchanged since round 1):**
+  - The router dials only addresses from laptop indexes.
+  - `attach` creates and deletes nothing, and never auto-starts a daemon.
+  - `/quit`'s close is `ifLast` unless «close for all» is confirmed, so an
+    implicit exit never closes.
+  - No wire change; no `protocol.d` note needed.
+
+**Executor:** this round did what was asked: every finding is fixed and pinned
+by a test, and nothing outside the findings was touched.
