@@ -80,9 +80,9 @@ describe("no build-time computer, no build-time token (F-H4)", () => {
     // diagram look (docs/fix/mobile-qa-1117.md) an eighth:
     // `diagram-settings-store.ts` decides; and the gallery look
     // (docs/feat/mobile-gallery-polish.md) a ninth: `gallery-settings-store.ts` decides;
-    // and the Figtree try-out switch (docs/feat/mobile-theme-beta.md) a tenth:
-    // `theme-settings-store.ts` decides; and the Beta `Compact shell rows` switch
-    // (docs/feat/shell-intent-line.md §7) an eleventh, the same way:
+    // and the Beta `Compact shell rows` switch
+    // (docs/feat/shell-intent-line.md §7) a tenth, the same way (the Figtree
+    // switch's adapter was removed by docs/feat/mobile-beta-defaults.md):
     // `shell-rows-store.ts` decides and stays pure.
     expect(
       importers
@@ -103,7 +103,6 @@ describe("no build-time computer, no build-time token (F-H4)", () => {
       "src/photo-settings-expo.ts",
       "src/secure-kv.ts",
       "src/shell-rows-expo.ts",
-      "src/theme-settings-expo.ts",
       "src/voice-settings-expo.ts",
     ]);
   });

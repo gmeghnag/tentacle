@@ -27,14 +27,13 @@
 (<code>bun run mockup-kit</code>). Read <code>docs/MOCKUP-BRIEF.md</code> before drawing a mockup.</p>
 <div class="bar">
   <label><input type="checkbox" id="rm"> Reduce Motion</label>
-  <label><input type="checkbox" id="figtree"> Figtree (petrol beta)</label>
   <span id="src"></span>
 </div>
 <div id="cat"></div>
 <script type="module">
 import { K } from "./kit.js";
 
-const THEMES = ["light", "dark", "petrol"];
+const THEMES = ["light", "dark"];
 const STEPS = [
   { node: "ok", name: "Read", subtitle: "src/app.ts" },
   { node: "running", name: "Shell", subtitle: "bun test" },
@@ -155,7 +154,7 @@ document.getElementById("src").textContent = `${Object.keys(K.data.source).lengt
 
 function draw() {
   const reduceMotion = document.getElementById("rm").checked;
-  const font = document.getElementById("figtree").checked ? "figtree" : "system";
+  const font = "figtree";
   cat.innerHTML = "";
   for (const [title, parts] of Object.entries(SCREENS)) {
     const h = document.createElement("h2");
@@ -188,7 +187,6 @@ function draw() {
   cat.append(h, row);
 }
 document.getElementById("rm").addEventListener("change", draw);
-document.getElementById("figtree").addEventListener("change", draw);
 draw();
 </script>
 </body>

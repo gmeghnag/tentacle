@@ -313,7 +313,7 @@ export function SessionScreen({
   onNewSession,
   artifactsSeenKey,
   onRowError,
-  compactShell = false,
+  compactShell = true,
   computerId,
   sessionId,
   locked = false,

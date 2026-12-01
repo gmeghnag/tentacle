@@ -15,6 +15,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { scheduleSubtitle } from "@tentacle/core";
 import {
   SUMMARISED_TOOLS,
   bodyCommand,
@@ -187,6 +188,21 @@ describe("SUMMARISED_TOOLS is the TUI's `toolSubtitle` switch, name for name", (
     for (const name of SUMMARISED_TOOLS) {
       expect(rowSubtitle(name, args)).not.toBe(flattened);
     }
+  });
+});
+
+describe("a schedule call reads as the core sentence (docs/fix/tui-schedule-row.md)", () => {
+  test("the phone row equals the one core function the TUI uses", () => {
+    for (const [name, args] of [
+      ["schedule_create", '{"daily":"07:45","workflow":"rassegna-mattina"}'],
+      ["schedule_create", '{"workflow":"rassegna-mattina","daily":"07:45"}'],
+      ["schedule_control", '{"action":"delete","id":"sc-3"}'],
+    ] as const) {
+      expect(rowSubtitle(name, args)).toBe(scheduleSubtitle(name, args) ?? "");
+    }
+    expect(rowSubtitle("schedule_create", '{"workflow":"rassegna-mattina","daily":"07:45"}')).toBe(
+      "daily 07:45 · workflow rassegna-mattina",
+    );
   });
 });
 

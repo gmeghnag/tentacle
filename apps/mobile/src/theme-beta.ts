@@ -1,22 +1,15 @@
 /**
- * The Figtree try-out theme (docs/feat/mobile-theme-beta.md): Settings → Beta →
- * "Figtree font", OFF by default.
+ * The app theme (docs/feat/mobile-theme-beta.md, graduated by
+ * docs/feat/mobile-beta-defaults.md): Figtree on the petrol dark / light palette,
+ * always — the try-out switch is gone.
  *
- * Pure and React-free (AGENTS §7): which palette and which font a switch + a
- * colour scheme give, and how one text's own style becomes a Figtree face. `App.tsx`
- * asks `themeFor` once per render; `ui/Text.tsx` asks `textFont` per text. OFF is
- * today's look by construction: the same palette objects, and no font patch.
+ * Pure and React-free (AGENTS §7): which palette and which font a colour scheme
+ * gives, and how one text's own style becomes a Figtree face. `App.tsx` asks
+ * `themeFor` once per render; `ui/Text.tsx` asks `textFont` per text.
  */
-import { type Palette, lightPalette, paletteFor, petrolPalette } from "./theme.ts";
+import { type Palette, lightPalette, petrolPalette } from "./theme.ts";
 
-/** The theme's Beta switch, remembered per device (`theme-settings-store.ts`). */
-export interface ThemeBeta {
-  readonly figtree: boolean;
-}
-
-export const DEFAULT_THEME_BETA: ThemeBeta = { figtree: false };
-
-/** The app font: `null` is the system font (today). */
+/** The app font: `null` is the system font (until the faces are registered). */
 export type AppFont = "figtree" | null;
 
 export interface Theme {
@@ -25,16 +18,11 @@ export interface Theme {
 }
 
 /**
- * The theme for a scheme + the switch. ON: dark moves to petrol, light keeps
- * its palette (only the font changes). The font waits for `fontReady` — the
- * faces registered — so a text never asks iOS for a family it does not have.
+ * The theme for a scheme: dark is petrol, light (and no scheme) is the light
+ * palette. The font waits for `fontReady` — the faces registered — so a text
+ * never asks iOS for a family it does not have.
  */
-export function themeFor(
-  scheme: "light" | "dark" | null | undefined,
-  beta: ThemeBeta,
-  fontReady: boolean,
-): Theme {
-  if (!beta.figtree) return { palette: paletteFor(scheme), font: null };
+export function themeFor(scheme: "light" | "dark" | null | undefined, fontReady: boolean): Theme {
   return {
     palette: scheme === "dark" ? petrolPalette : lightPalette,
     font: fontReady ? "figtree" : null,

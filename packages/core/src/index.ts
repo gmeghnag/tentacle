@@ -34,6 +34,7 @@ export * from "./context.ts";
 export * from "./context-budget.ts";
 export * from "./token-counter.ts";
 export * from "./tool-labels.ts";
+export * from "./tool-subtitles.ts";
 export * from "./shell-intent.ts";
 export * from "./job-reads.ts";
 export * from "./chart/index.ts";

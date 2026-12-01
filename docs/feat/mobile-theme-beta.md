@@ -1,5 +1,7 @@
 # feat/mobile-theme-beta — a hidden Lato try-out theme (Settings → Beta)
 
+> **Superseded 2026-12-01 by `docs/feat/mobile-beta-defaults.md`:** the switch is removed; Figtree + the petrol dark palette are the app's look, always.
+
 > **Status:** execution
 > **Branch:** `feat/mobile-theme-beta`
 > **Size:** M · **Blast:** cross-module · **Suited:** Opus plan+exec; standard Review + simulator screenshots (no §7 invariant touched: mobile-only, no wire/persisted-session change)

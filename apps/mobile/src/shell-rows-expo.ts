@@ -1,7 +1,7 @@
 /**
  * The `Compact shell rows` Beta switch's Keychain adapter
- * (docs/feat/shell-intent-line.md §7). Wiring only, like
- * `theme-settings-expo.ts`: the rules live in `shell-rows-store.ts`.
+ * (docs/feat/shell-intent-line.md §7). Wiring only: the rules live in
+ * `shell-rows-store.ts`.
  */
 import * as SecureStore from "expo-secure-store";
 import { keychainKV } from "./secure-kv.ts";
