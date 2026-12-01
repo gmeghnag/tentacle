@@ -8,6 +8,7 @@ import { mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/prom
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MAX_IMAGE_BYTES, imageOverCapReason } from "@tentacle/core";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import {
   type HeicSpawn,
   type HeicSpawnOptions,
@@ -111,36 +112,43 @@ describe("createSipsHeicConverter: where there is a decoder", () => {
 });
 
 describe("the child", () => {
-  test("runs sips under the sandbox profile, on a copy, with nothing inherited", async () => {
-    const link = `${root}-link`;
-    await symlink(root, link);
-    try {
-      const { calls, spawn } = fakeSpawn();
-      const result = await converterWith(spawn, { tmpRoot: link })(heic, LIMITS);
-      expect(result).toMatchObject({ width: 64, height: 48, sourceWidth: 64 });
-      const real = await realpath(root);
-      expect(calls).toHaveLength(2);
-      for (const { argv, options } of calls) {
-        expect(argv.slice(0, 2)).toEqual(["/usr/bin/sandbox-exec", "-p"]);
-        expect(argv[3]).toBe("/usr/bin/sips");
-        const profile = argv[2] ?? "";
-        expect(profile).toContain("(deny network*)");
-        expect(profile).toContain('(deny file-read* (subpath "/Users") (subpath "/Volumes"))');
-        expect(profile).toContain(`(deny file-write* (require-not (subpath "${real}")))`);
-        expect(profile).toContain("(deny process-fork)");
-        expect(profile).toContain('(deny process-exec* (require-not (literal "/usr/bin/sips")))');
-        expect(options.env).toEqual({});
-        expect([options.stdin, options.stdout, options.stderr]).toEqual(["ignore", "pipe", "pipe"]);
-        expect(argv.some((arg) => arg.startsWith(`${real}/tentacle-heic-`))).toBe(true);
+  posixOnly("os")(
+    "runs sips under the sandbox profile, on a copy, with nothing inherited",
+    async () => {
+      const link = `${root}-link`;
+      await symlink(root, link);
+      try {
+        const { calls, spawn } = fakeSpawn();
+        const result = await converterWith(spawn, { tmpRoot: link })(heic, LIMITS);
+        expect(result).toMatchObject({ width: 64, height: 48, sourceWidth: 64 });
+        const real = await realpath(root);
+        expect(calls).toHaveLength(2);
+        for (const { argv, options } of calls) {
+          expect(argv.slice(0, 2)).toEqual(["/usr/bin/sandbox-exec", "-p"]);
+          expect(argv[3]).toBe("/usr/bin/sips");
+          const profile = argv[2] ?? "";
+          expect(profile).toContain("(deny network*)");
+          expect(profile).toContain('(deny file-read* (subpath "/Users") (subpath "/Volumes"))');
+          expect(profile).toContain(`(deny file-write* (require-not (subpath "${real}")))`);
+          expect(profile).toContain("(deny process-fork)");
+          expect(profile).toContain('(deny process-exec* (require-not (literal "/usr/bin/sips")))');
+          expect(options.env).toEqual({});
+          expect([options.stdin, options.stdout, options.stderr]).toEqual([
+            "ignore",
+            "pipe",
+            "pipe",
+          ]);
+          expect(argv.some((arg) => arg.startsWith(`${real}/tentacle-heic-`))).toBe(true);
+        }
+        const convert = calls[1]?.argv ?? [];
+        expect(convert.slice(4, 9)).toEqual(["-s", "format", "jpeg", "-s", "formatOptions"]);
+        expect(convert[9]).toBe("80");
+        expect(convert).not.toContain("-Z");
+      } finally {
+        await rm(link, { force: true });
       }
-      const convert = calls[1]?.argv ?? [];
-      expect(convert.slice(4, 9)).toEqual(["-s", "format", "jpeg", "-s", "formatOptions"]);
-      expect(convert[9]).toBe("80");
-      expect(convert).not.toContain("-Z");
-    } finally {
-      await rm(link, { force: true });
-    }
-  });
+    },
+  );
 
   test("-Z only to shrink", async () => {
     const { calls, spawn } = fakeSpawn();

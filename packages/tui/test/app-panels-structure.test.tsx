@@ -283,8 +283,10 @@ describe("C8: a chart artifact previews inside `/artifacts`, and esc returns", (
     // The chart's caption, its per-series stats and its y axis: the EXPANDED
     // render (C3's own), inside the panel — and NOT the artifact row any more.
     expect(preview).toContain("Deal sizes");
-    expect(preview).toContain("━━ deals  min €11.8k");
-    expect(preview).toContain("€22k");
+    // The host's locale writes these (`chart-lines.ts` `hostLocale`): `€11.8k`
+    // in en-US, `11,8k €` in it-IT.
+    expect(preview).toMatch(/━━ deals {2}min (€11[.,]8k|11[.,]8k\s€)/);
+    expect(preview).toMatch(/€22k|22k\s€/);
     expect(preview).not.toContain("Chart · 400 B");
     // esc is the way BACK to the tree, not out of the panel.
     app.stdin.write("\u001B");

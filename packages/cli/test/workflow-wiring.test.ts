@@ -281,7 +281,11 @@ describe("a `run` step is a model shell call (fix/shell-bash)", () => {
     await done;
     expect(rows[0]?.steps[0]?.state).toBe("ok");
     const written = (await readFile(join(dir, "shell-path.txt"), "utf8")).trim();
-    expect(written).toBe(hostShell().path);
+    // What that shell reports when spawned directly: its path on POSIX, the MSYS
+    // form (`/usr/bin/bash`) under Git Bash.
+    const own = Bun.spawnSync([hostShell().path, "-c", 'echo "$0"']).stdout.toString().trim();
+    expect(own).not.toBe("");
+    expect(written).toBe(own);
   });
 });
 

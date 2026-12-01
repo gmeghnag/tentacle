@@ -22,6 +22,7 @@ import {
   shellTool,
   subagentExtraTools,
 } from "@tentacle/tools";
+import { requirePosixShell, shellArgv, shellEnv } from "../../exec/src/shell.ts";
 import { makeSearchFixture } from "../../tools/test/search-fixture.ts";
 import { BUILTIN_AGENT_TYPES, createSubagentRunner } from "../src/subagent.ts";
 
@@ -57,9 +58,13 @@ function hostEnv(): ExecutionEnvironment {
   return {
     id: "fixture",
     async exec(command, options) {
-      const proc = Bun.spawnSync(["/bin/sh", "-c", command], {
+      // The host's own POSIX shell (Git Bash on win32), as `HostExecution` picks it.
+      // `shellEnv` puts Git's `usr\bin` first on win32: a bare PATH resolves
+      // `find` to System32's `find.exe` there.
+      const shell = requirePosixShell();
+      const proc = Bun.spawnSync(shellArgv(shell, command), {
         cwd: options?.cwd ?? FX,
-        env: { PATH: process.env.PATH ?? "" },
+        env: shellEnv(shell, { PATH: process.env.PATH ?? "" }),
       });
       const decoder = new TextDecoder("utf-8", { fatal: false });
       return {

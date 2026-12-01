@@ -336,7 +336,8 @@ describe("resolvePodBinary in a release build (D1/D2: offline, exact version)", 
 describe("version marker in a real compiled binary (D2)", () => {
   test("buildBinary embeds a marker equal to packages/cli version, read without executing it", async () => {
     const dir = await mkdtemp(join(tmpdir(), "harness-podbin-real-"));
-    const outfile = join(dir, "tentacle");
+    // `.exe` on every OS: a win32 host compile adds it to a bare name.
+    const outfile = join(dir, "tentacle.exe");
     try {
       // Host target: no cross-compile runtime download, no network.
       // A dev build (a build id, docs/fix/dev-build-version-skew.md).
@@ -349,7 +350,7 @@ describe("version marker in a real compiled binary (D2)", () => {
 
   test("a release build (no build id) carries no build marker, so its version stays plain", async () => {
     const dir = await mkdtemp(join(tmpdir(), "harness-podbin-release-"));
-    const outfile = join(dir, "tentacle");
+    const outfile = join(dir, "tentacle.exe");
     try {
       expect(await buildBinary(outfile, undefined, undefined)).toBe(true);
       expect(await readBinaryVersion(outfile)).toBe(cliVersion());

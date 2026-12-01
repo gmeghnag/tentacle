@@ -2128,7 +2128,8 @@ describe("relayMain", () => {
         claude: {
           provider: "anthropic",
           model: "c",
-          apiKeyCommand: `touch ${marker}; echo 'pinentry: no tty' >&2; exit 7`,
+          // Quoted and `/`-separated: Git Bash eats a bare win32 `\`.
+          apiKeyCommand: `touch '${marker.replaceAll("\\", "/")}'; echo 'pinentry: no tty' >&2; exit 7`,
         },
       },
       subagents: { selectableModels: ["claude"] },
@@ -2146,7 +2147,12 @@ describe("relayMain", () => {
     const err = await relayOn({
       model: { baseURL: "http://127.0.0.1:9/v1", model: "m" },
       models: {
-        claude: { provider: "anthropic", model: "c", apiKeyCommand: `touch ${marker}; exit 7` },
+        claude: {
+          provider: "anthropic",
+          model: "c",
+          // Same quoting as above, else "never ran" would also pass for a lost path.
+          apiKeyCommand: `touch '${marker.replaceAll("\\", "/")}'; exit 7`,
+        },
       },
     });
     expect(err).toContain("kept entry ffffffffffffffff not found");
