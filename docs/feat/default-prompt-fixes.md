@@ -206,7 +206,38 @@ Order:
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-sonnet-5-5, 2026-12-01*
+
+**Load-bearing check (before any edit): holds.** `readPromptFile` skips a file
+only on an exact `FORMER_DEFAULT_SYSTEM_PROMPTS.includes(text)` match, and the
+Repro script printed `equal: false · former: 1 · curInFormer: false ·
+curBytes: 671 · nextBytes: 2078`. So the capability was missing.
+
+As-built, in plan order:
+
+1. Tests first. `default-prompt.test.ts`: `BENCHED` is now `TOOLRULES`, `NEXT`
+   is a new literal, R3, R4 and R6 use `test.each` over both old texts, and R5
+   edits `TOOLRULES`. `default-tool-rules.test.ts` follows decision 1.
+   **Red:** 3 pass, 8 fail, every failure on `toBe`, `toEqual` or `toContain`:
+   R1, R2, R3 ×2, R4 ×2 and both CLI tests. The 3 passes are R5 and R6 ×2.
+2. `defaults.ts`: appended the replaced default as its own literal, then changed
+   the constant. **Green:** 11 pass, 0 fail. The Repro script now prints
+   `equal: true` (the exported constant `===` the orchestrator's extras file),
+   `former: 2`, `curInFormer: false`.
+3. **Mutation** (appended `TOOLRULES` entry removed by editing):
+   ```
+   (fail) … > R3: an untouched TOOLRULES PROMPT.md counts as no file — default sent, file untouched
+   (fail) … > R4: a context reset reads the same untouched TOOLRULES file the same way
+   7 pass · 2 fail (9 tests, default-prompt.test.ts)
+   ```
+   R1 and R2 passed. The entry was then restored by editing.
+4. Added `changelog.d/default-prompt-fixes.changed.md`.
+   `bun test packages/config/test packages/cli/test/default-tool-rules.test.ts`:
+   553 pass, 0 fail (41 files). `biome check` on the 3 changed TS files: clean.
+
+**Drift:** step 4's `bun run check` was not run here. The executor's brief leaves
+the full gate (suite, typecheck, lint) to the orchestrator's script, so a failure
+elsewhere caused by the longer prompt is still unverified. No schema changed.
 
 ## Review
 
