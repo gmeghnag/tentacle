@@ -125,3 +125,14 @@ Review round 1 has no HIGH/MEDIUM finding (APPROVE), so no production code or te
 - Not done: no mutation run (flip ring direction, drop clamp, ignore reduce motion). No visual screenshots checked. Mobile e2e is not relevant to this diff.
 
 *— claude-opus-5-5, 2026-12-01*
+
+### Review round 2 (orchestrator, with the owner) — REQUEST-CHANGES
+
+*— orchestrator (claude-opus-5-5), 2026-12-01 13:20; renders in `.tentacle/tmp/desktop-indicator-icon/render/` (`icons.html`, renderer `main.swift` compiles the PRODUCTION `IconFrame.swift`)*
+
+| # | Sev | Finding | Fix |
+|---|---|---|---|
+| H1 | HIGH | The orbit dot is never drawn: `active 0.4 orbit 3` and `active 0.4 reduce-motion` rasterise to identical pixels. | Draw a clear dot (2×2 at @1x scale) on the ring path at `orbitIndex`; unit test: orbit≠nil changes pixels, reduce-motion shows none. |
+| H2 | HIGH | Mascot too small: `mascotScale` = px·0.5/9 → 18 px of 44 (~9 pt). | Idle (no ring): mascot fills the icon (~16–18 pt). With the ring: as large as fits inside it (~12 pt). |
+| H3 | HIGH (owner decision 13:18) | Owner picked the COLOURED variant: **cyan pixel, the logo's palette** (classes K #0E8AA8 outline, E #083A47 eyes, F #5FE0F2 fill, S #3FCFE6 shade, B #B7F3FB blush — the 9×9 class map of the app/site mascot, `tools/mockup-kit` / site `#mascot`). EYES FILLED (E), never cut-outs (on a light bar cut-out eyes vanish). **Idle = the same mascot DESATURATED** (≈25 % saturation, mixed ~45 % toward the bar), active = full colour + ring + orbiting dot, stopped = full colour struck through. Ring/dot: K on a light bar, F on a dark bar. | Not a template image any more: build an RGBA NSImage per appearance (light/dark bar via `NSApp.effectiveAppearance` / `NSStatusBarButton` appearance changes) and redraw on appearance change; keep the meaning in SHAPE + luminance (ring, dot, strike, saturation), never hue alone. Windows tray: the same RGBA icon (light/dark taskbar via the registry `SystemUsesLightTheme`). Pure part: `iconFrame` + a pure `iconRGBA(frame, px, appearance)` with tests (eyes are E pixels; idle saturation lower than active; ring colour per appearance). |
+| M1 | MEDIUM | Visual check not done in Execution. | After the fix the orchestrator re-renders and runs the Windows tests; do not claim it. |
