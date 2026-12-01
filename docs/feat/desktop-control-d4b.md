@@ -1,0 +1,294 @@
+# feat/desktop-control-d4b — desktop asks: Deny · Allow once · Allow 10 min
+
+> **Status:** implementation (APPROVED — orchestrator decisions below; no owner question)
+> **Branch:** `feat/desktop-control-d4b`
+> **Type:** feat · **Size:** M · **Blast:** load-bearing · **Suited:** Opus plan · strong-model exec (Opus or Sonnet; load-bearing, AGENTS §10) · mandatory fresh-context Opus review (§7 single broker + lease invariants)
+> **Changelog:** `changelog.d/desktop-control-d4b.changed.md` — `- **Desktop control: «Allow once» or «Allow 10 min».** When tentacle asks to act on a window of your computer, «Allow once» now allows only that one action; «Allow 10 min» lends the window for up to ten minutes of this turn, as before. Asks that are never covered by the 10 minutes (paste, copy, close, quit, …) offer only Deny and Allow once — on the phone and in the terminal.`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-01*
+
+**Owner decision (30/11 23:10, mockups `.tentacle/mockups/desktop-phone/` shots 1b + 1c):**
+a desktop-control ask that `grants: true` gets THREE answers, on the phone AND
+in the PC TUI: **Deny · Allow once** (this action only, NO lease) **· Allow 10
+min** (opens the lease, as today). A «hard» ask (`grants: false`: the D3 O10
+chords paste/copy/close/hide/quit/logout, and every other hard rule) shows only
+**Deny · Allow once** (frame 1c). Caption under the buttons (1b): «10 min = only
+this window, only this turn. Stop it from here or the PC.» The owner is
+colour-blind: the primary button is told apart by FILL, not hue alone.
+
+**Problem.** Today every approval of a grant ask opens the lease: the daemon
+offers only `allow_once` / `reject_once` for any `desktop_action`
+(`packages/daemon/src/permission-map.ts:48-53`, via `onceOnlyAsk`,
+`packages/core/src/permission.ts:502-511`), and the tool opens a lease whenever
+the decision `grants` and the answer is an approval
+(`packages/tools/src/desktop.ts:612-615`). A person who wants "just this
+keystroke" has no way to say it.
+
+**Repro** (`.tentacle/tmp/desktop-control-d4b/repro.ts`, run from the worktree
+root, 2026-12-01, on `main` 307a6716):
+
+```ts
+// Repro (feat d4b): what a desktop grant ask offers today, and what allow_once does.
+import { decideDesktopAction, desktopAskRequest, grantLease } from "@tentacle/core";
+import {
+  outcomeToResponse,
+  permissionOptions,
+} from "../../worktrees/desktop-control-d4b/packages/daemon/src/permission-map.ts";
+
+const notes = { app: "Notes", id: "w1", title: "Notes" };
+const ctx = { sessionId: "s", turnId: "t1", now: 1_000, neverCapture: [] };
+const actions = [
+  { op: "type", window: notes },
+  { op: "keys", window: notes, hard: true },
+] as const;
+for (const action of actions) {
+  const d = decideDesktopAction(null, action as never, ctx);
+  if (d.verdict !== "ask") throw new Error("expected ask");
+  const req = desktopAskRequest(d, action as never);
+  console.log(JSON.stringify({ hard: d.hard, grants: d.grants, title: req.title,
+    options: permissionOptions(req).map((o) => o.optionId) }));
+}
+const typeAction = { op: "type", window: notes } as const;
+const d = decideDesktopAction(null, typeAction, ctx);
+console.log("allow_once ->", JSON.stringify(outcomeToResponse({ outcome: "selected", optionId: "allow_once" })),
+  "-> armFor opens a lease (grantLease non-null):", grantLease(d, typeAction, ctx) !== null);
+```
+
+```
+{"hard":false,"grants":true,"title":"Type into “Notes” — control this window for up to 10 minutes, this turn only","options":["allow_once","reject_once"]}
+{"hard":true,"grants":false,"title":"Press keys in “Notes” — asked every time: that key chord","options":["allow_once","reject_once"]}
+allow_once -> {"allowed":true,"scope":"once"} -> armFor opens a lease (grantLease non-null): true
+```
+
+Same two options for both asks; the grant ask's only approval opens the lease.
+
+**Out of scope.** D4's O8 (a lease ends when the granting device detaches,
+`docs/feat/desktop-control-d4.md:205-212`) was also labelled "d4b" there; the
+TODO item and the owner decision scope THIS task to the three answers. O8 needs
+the answering principal threaded through the broker — a separate load-bearing
+change; the orchestrator should track it under its own slug.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-01*
+
+### Load-bearing assumption
+
+**The person's chosen option reaches the tool's `gate` intact through the ONE
+broker, so the tool can tell «Allow once» from «Allow 10 min» without any new
+approval path.** Proven by the `container_share` precedent, which already
+carries a two-approval choice end to end:
+- the daemon offers per-kind option ids (`permission-map.ts:34-43`) and maps the
+  selected id back to a `PermissionResponse` with `choice`
+  (`permission-map.ts:178-197`);
+- the daemon accepts only an OFFERED id (`packages/daemon/src/hosted-session.ts:1802-1806`
+  records `offered`; `:2050` refuses any other) and hands `outcomeToResponse(outcome)`
+  to the asking tool (`hosted-session.ts:1774-1775`);
+- the client turns a surface's `choice` into that option id and refuses an
+  unoffered one (`packages/client/src/permission-router.ts:344-351`);
+- the tool reads `answer.choice` (`packages/tools/src/container-share.ts:117-118`);
+- `PermissionResponse.choice` exists today (`packages/core/src/permission.ts:206-211`).
+
+### Preconditions
+
+- **Single broker (§7).** The desktop tool asks through the `ask` requester it is
+  handed (`desktop.ts:514-519`); nothing here touches broker construction or
+  `runEngineTui`. Every surface answers through the client router's one
+  `decide` (`permission-router.ts:320-382`), used by the prompt (`answered`,
+  `:243-250`) and by notifications (`answerById`, `:286-311`).
+- **Only one lease opener.** `leases.open` is called only from `armFor`
+  (`desktop.ts:612-615`); `DesktopLeases.open` → `grantLease`
+  (`packages/tools/src/desktop-leases.ts:192-218`), which returns null unless
+  `grants` (`packages/core/src/desktop-lease.ts:243-245`). A lease is EXTENDED
+  only by `extendLease` from a person's channel (`desktop-lease.ts:277-304`),
+  never on an approval path.
+- **The non-lease path exists.** An approved ask that opens no lease arms a
+  window-scoped ONE-SHOT token (`desktop.ts:616-622`, `DESKTOP_ONCE_MS = 60_000`
+  at `:114`), disarmed after the op (`done`, `:630-632`). «Allow once» reuses it.
+- **`grants` is the only switch.** Every hard rule returns `grants: false`
+  (`desktop-lease.ts:182-218`, `:229-232`); only rule 9 grants (`:233-234`).
+  The tool further downgrades `grants` when there is no turn id or no lease
+  store (`desktop.ts:508-509`).
+- **Desktop asks are owner-only and never auto-answered**:
+  `EXTERNAL_ANSWER.desktop_action = "owner-only"` (`permission.ts:185-187`),
+  excluded from `autoApproves` (`permission.ts:471-473`); an external caller
+  never sees one (`packages/daemon/src/external/asks.ts:90-91`).
+- **Lock-screen surfaces cannot pick the lease.** The Live Activity's Approve is
+  the FIRST `allow_once`-kind option (`apps/mobile/src/la-render.ts:124-139`); a
+  notification's Approve sends `{allowed:true, scope:"once"}` with no choice
+  (`apps/mobile/src/notification-action.ts:331-337`) → `allow_once` in `decide`.
+- **The client rebuilds a request from an allowlist** (`permission-router.ts:148-190`);
+  a planted `lease` field never survives (`packages/client/test/desktop-action-permission.test.ts:34-46`).
+- **No on-disk change.** The sidecar's pending ask keeps no options
+  (`packages/daemon/src/daemon-state-file.ts:277-286`); a reloaded turn re-runs
+  and re-asks.
+- **TUI primary is not hue-only:** the selected row has the pointer glyph and
+  bold (`packages/tui/src/components/PermissionPrompt.tsx:94-101`). **Phone:**
+  the allow capsule is `accentFill` with `onAccent` text vs `fill` with `label`
+  text (`apps/mobile/src/ui/AskCard.tsx:162-172`) — a fill difference; but the
+  decision "which is primary" is in the component today (`allow = optionId !==
+  "reject_once"`, `:150`), which would make BOTH allow buttons primary.
+
+### Design
+
+One new option id, one new response choice, one process-internal request flag;
+every surface keeps its one existing path.
+
+1. **Protocol:** `DESKTOP_LEASE_OPTION = "desktop_lease"` in
+   `packages/protocol/src/desktop.ts` (exported via `index.ts:42`), wire kind
+   `allow_once` (like `SHARE_PUBLIC_OPTION`, `preview.ts:15-22`): the lease is
+   turn-bound, never a session rule. **Breaking (a changed meaning):** `allow_once`
+   on a desktop grant ask used to open the lease; now it never does. An OLD
+   daemon + NEW client would show «Allow once» while the daemon opens a 10-min
+   lease — the unsafe direction. So a `protocol.d/desktop-control-d4b.md` note
+   (AGENTS §7; never edit `PROTOCOL_VERSION`), and mixed versions fail at
+   `initialize`. No compat shim (pre-public).
+2. **Core:** `PermissionRequest.desktopLease?: true` — process-internal, never on
+   the wire: "this `desktop_action` ask offers the 10-minute lease". Set by
+   `desktopAskRequest` iff `decision.grants` (daemon side), and by
+   `toPermissionRequest` iff `tool === DESKTOP_ACTION_TOOL` AND the update's
+   `options` contain `DESKTOP_LEASE_OPTION` (client side) — the offered option is
+   the one source of truth. `PermissionResponse.choice` widens to
+   `"public" | "lease"`. The grant ask's title drops the «control this window
+   for up to 10 minutes» clause (now it is one of two approvals): `${base}`; the
+   hard title is unchanged (`— asked every time: <reason>`).
+3. **Daemon (`permission-map.ts`):** a `desktop_action` branch BEFORE
+   `onceOnlyAsk`: `[allow_once «Allow once», desktop_lease «Allow 10 min»
+   (only if req.desktopLease), reject_once «Deny»]`. `allow_once` stays FIRST so
+   the Live Activity's Approve is always the narrow one.
+   `outcomeToResponse(desktop_lease) = {allowed:true, scope:"once", choice:"lease"}`.
+4. **Tool (`desktop.ts`):** `gate` returns, on an approval, whether a lease was
+   chosen: `lease = askable.grants && answer.choice === "lease"` (defence in
+   depth: a `lease` choice on a non-grant ask opens nothing). `targetOf` carries
+   it in `Targeted`; `armFor` opens the lease ONLY when that flag is true, else
+   the existing one-shot. The non-`targetOf` callers (`:723-726`, `:1145-1157`,
+   `:1217-1223`) are hard asks: they pass `false`.
+5. **Client router (`decide`):** `if (update.tool === DESKTOP_ACTION_TOOL &&
+   response.allowed && response.choice === "lease") optionId = DESKTOP_LEASE_OPTION`;
+   the existing unoffered check then refuses it on a hard ask (nothing sent).
+   Any other approval (no choice, `public`) stays `allow_once` — the narrow one.
+6. **TUI (`permission-ui.ts`, pure):** a `desktop_action` branch in
+   `buildPermissionChoices`: `Allow once` (row 0, pre-selected) · `Allow 10 min`
+   (`choice:"lease"`, only with `desktopLease`) · `Deny` · reply row. A pure
+   `permissionCaption(req)` → the caption string or null. `PermissionPrompt`
+   renders it as one dim `wrap="truncate-end"` row under the options (not in
+   reply mode); `permissionPromptRows` gets a `captionRow` flag and
+   `app-layout.ts:441-449` passes it. Quick keys are unchanged: `y` = Allow
+   once; `a` does nothing on a lease ask (its row 1 has a `choice`,
+   `permission-reply.ts:171-176`) — the lease is chosen only by arrow + Enter.
+7. **Phone (pure `permission-sheet.ts` + `ask-card.ts`):** `SheetOptionId` gains
+   `"desktop_lease"`; a `desktop_action` branch in `sheetOptions`;
+   `responseFor("desktop_lease") = {allowed:true, scope:"once", choice:"lease"}`.
+   `askCard` builds desktop actions `Deny · Allow once · Allow 10 min` (left to
+   right, 1b), adds `AskAction.primary` (exactly one: the LAST action; Deny never)
+   and `caption: string | null`. `AskCard.tsx` reads `action.primary` instead of
+   deciding it, and renders the caption as a footnote under the actions.
+
+#### Orchestrator decisions
+
+(Owner delegated the details; none weakens a §7 trust rule.)
+
+- **D1 — wire shape:** a new option id + `choice:"lease"`, the `container_share`
+  pattern; rejected alternatives: a new update field (more wire) or overloading
+  `allow_always` (it means "session rule" to every generic consumer).
+- **D2 — breaking, with a `protocol.d` note** (the meaning of `allow_once`
+  narrows; skew would mislabel a lease as «Allow once»).
+- **D3 — TUI order:** Allow once · Allow 10 min · Deny, Allow once pre-selected —
+  the TUI's approve-first convention, and Enter (the reflex) is the narrow
+  answer, as the secret link is for shares. The phone row is the owner's 1b
+  order. The lease has no quick key.
+- **D4 — TUI caption:** «10 min = only this window, only this turn. Stop it from
+  the PC.» The TUI has no Stop (D4 O9, `desktop-control-d4.md:213-215`), so
+  «from here» would be false there. The phone uses the owner's text verbatim
+  (its banner has Stop).
+- **D5 — no 1c caption:** a hard ask's title already says «asked every time:
+  <reason>»; frame 1c's two buttons are honoured.
+- **D6 — Safari in the mockups:** 1b shows three buttons on Safari, but a browser
+  window is always a hard ask (rule 5, `desktop-lease.ts:195-198`). Rule 5 stands
+  (changing it would weaken a D0 trust rule); a real Safari ask shows 1c's two
+  buttons. Noted for the owner's device test.
+
+### Files
+
+In dependency order:
+1. `packages/protocol/src/desktop.ts` — `DESKTOP_LEASE_OPTION`. `protocol.d/desktop-control-d4b.md` (new).
+2. `packages/core/src/permission.ts` — `desktopLease?`, `choice` widened. `packages/core/src/desktop-lease.ts` — `desktopAskRequest` flag + grant title; header comment.
+3. `packages/daemon/src/permission-map.ts` — desktop branch, `outcomeToResponse`.
+4. `packages/tools/src/desktop.ts` — `gate` / `Targeted` / `armFor`.
+5. `packages/client/src/permission-router.ts` — `toPermissionRequest` flag, `decide` mapping.
+6. `packages/tui/src/permission-ui.ts`, `packages/tui/src/components/PermissionPrompt.tsx`, `packages/tui/src/app-layout.ts`.
+7. `apps/mobile/src/permission-sheet.ts`, `apps/mobile/src/ask-card.ts`, `apps/mobile/src/ui/AskCard.tsx`.
+8. `changelog.d/desktop-control-d4b.changed.md`.
+
+### Failure modes
+
+- **Hard ask answered «lease»** (forged frame, buggy surface): client → `unoffered`,
+  nothing sent; daemon → refused (`hosted-session.ts:2050`); tool → no lease
+  (`askable.grants` false). Three independent stops.
+- **No turn id / no lease store:** `grantable` false (`desktop.ts:508`) → no
+  `desktopLease` → two buttons; the title promises nothing.
+- **Allow once then the next action:** no lease → rule 9 asks again (three
+  buttons). Intended; the one-shot is disarmed after the op either way.
+- **Lease arm fails (`busy`, another session):** unchanged — `open` throws,
+  nothing stored (`desktop-leases.ts:199-207`).
+- **Notification / Live Activity approve:** always `allow_once` (order pinned) —
+  never a lease from the lock screen.
+- **Answered elsewhere / withdrawn / dismissed:** unchanged router paths; a
+  dismissed prompt sends nothing (`permission-router.ts:323-325`).
+- **Pod-originated desktop ask:** a pod may offer `desktop_lease`; the laptop
+  shows the third button only for `tool === desktop_action` and sends back an
+  option id. The lease is the ASKING daemon's in-memory, turn-bound, ≤ 10 min
+  state; the laptop records nothing, so no lasting approval is created on the
+  laptop (§7). Pods have no desktop helper anyway (the link is probed locally,
+  `packages/cli/src/serve.ts:673-680`, `worker.ts:454-458`).
+- **Version skew:** refused at `initialize` by the bump (D2).
+- **Narrow terminal:** the caption row truncates (`truncate-end`), so the row
+  count stays exact.
+
+### Tests
+
+Red before green on the property; mutation notes per test.
+- `packages/core/test/desktop-lease.test.ts`: a grant ask's request has
+  `desktopLease: true` and a title without «10 minutes»; a hard ask (O10 chord,
+  password, browser, another window) has none. Red today (field absent).
+- `packages/daemon/test/desktop-permission-map.test.ts`: grant →
+  `["allow_once","desktop_lease","reject_once"]` (order pinned: mutation "lease
+  first" → red); hard → `["allow_once","reject_once"]`;
+  `outcomeToResponse(desktop_lease)` → `choice:"lease"`; `allow_once` → no choice.
+- `packages/tools/test/desktop-actions.test.ts` (harness answers per request;
+  default picks the lease when offered, so the D3 lease tests keep their meaning):
+  **Allow once types once on a one-shot token, opens NO lease (no `kind:"lease"`
+  arm, no lease notice) and the next action asks again** — red today
+  (mutation: drop the `choice` check in `armFor` → red); `choice:"lease"` →
+  lease, next action unasked; `choice:"lease"` on a hard ask → no lease
+  (mutation: drop `askable.grants` → red); no turn id → no `desktopLease`.
+- `packages/client/test/desktop-action-permission.test.ts`: `desktopLease` iff
+  desktop tool AND option offered (not for another tool offering it; not from a
+  planted field); `decide`: `choice:"lease"` → `desktop_lease`; on a hard ask →
+  `unoffered`, nothing sent; `{allowed, once}` and `answerById` approve →
+  `allow_once`.
+- `packages/daemon/test/` (new, modelled on `desktop-lease-rpc.test.ts`): through
+  a real `Connection` + `SessionHost`, a raw `resolve_permission` with
+  `desktop_lease` reaches the asking tool as `choice:"lease"`; `allow_once`
+  reaches it without; `desktop_lease` on a hard ask is refused.
+- `packages/tui/test/desktop-action-choices.test.ts`: choices/labels/order for
+  both asks; `a` on a lease ask answers nothing, `y` answers allow once without
+  choice; `permissionCaption`. One ink-testing-library frame: the caption row is
+  drawn and the dialog's height equals `permissionPromptRows(...)` (mutation:
+  forget `captionRow` → red).
+- `apps/mobile/test/permission-sheet-desktop.test.ts`: `sheetOptions`,
+  `responseFor("desktop_lease")`, `askCard` actions `[reject_once, allow_once,
+  desktop_lease]` with exactly one `primary` (the last) and the caption; hard
+  ask: `[reject_once, allow_once]`, primary `allow_once`, no caption.
+- Gate: `bun run check` (lint baseline clean). Simulator check of 1b/1c light +
+  dark before the review (owner rule: pixels verified).
+
+## Execution
+
+*— <model-id>, <date>*
+
+## Review
+
+*— <model-id>, <date>*
