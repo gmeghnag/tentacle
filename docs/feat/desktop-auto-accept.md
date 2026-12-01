@@ -317,3 +317,10 @@ Red first on current code for every behavioural one (§9); mutation-check T5.
 > clipboard read, terminal/IDE, browser windows, password fields) — each still asks every time.
 > Tests: first action on app A asks; second on A (any window) does not; first on app B asks; stop on A →
 > next A asks; auto-accept off → today's asks; pod/external still ask.
+
+> **Owner amendment 2 (01/12 13:10, supersedes OD2 for three cases):** under auto-accept —
+> **browser windows** → ask ONCE per browser app per session, like any other app (amendment 1);
+> **whole-screen capture** → ask ONCE per session; **clipboard read** → ask ONCE per session.
+> Unchanged, still ask EVERY time: **password fields** and **terminal / IDE windows** (typing there can run
+> commands outside tentacle's shell gate and answer tentacle's own permission prompts — the human decision
+> must stay human). Tests: one per case (first asks, second does not; password/terminal ask every time).
