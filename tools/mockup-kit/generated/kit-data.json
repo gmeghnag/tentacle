@@ -12,7 +12,7 @@
     "apps/mobile/src/theme.ts": "61272af6520f7f5a3e01d1844fd434fe95ef4df8",
     "apps/mobile/src/thinking-motion.ts": "27506f08c10c3a33f2c94d49b67d1b4c26d8cc81",
     "apps/mobile/src/tool-steps.ts": "5c09e723b7cc00d597c7c26ac076e4b19e085fef",
-    "apps/mobile/src/ui/AskCard.tsx": "14543c3b3d07aa243bb0cf6da806f83adfa4ef62",
+    "apps/mobile/src/ui/AskCard.tsx": "641133a0115a58705837544a82cfc529b3cf2abb",
     "apps/mobile/src/ui/AskSlim.tsx": "c0e6dcafb1866037f5afc597564affc6d628171a",
     "apps/mobile/src/ui/BandSection.tsx": "7b65870db2faa7a51663560d2641476973ed7b2a",
     "apps/mobile/src/ui/CodeBlock.tsx": "a67a398ac01da1192d82b650be380221c15806f0",
@@ -1813,6 +1813,7 @@
         },
         "actions": {
           "flexDirection": "row",
+          "flexWrap": "wrap",
           "alignItems": "center",
           "gap": 10,
           "justifyContent": "flex-end"
