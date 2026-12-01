@@ -130,10 +130,12 @@ export function insertReply(state: ReplyMode, text: string, maxChars: number): R
 }
 
 function open(state: ReplyMode): ReplyMode {
-  return {
-    mode: "reply",
-    editor: state.mode === "reply" ? state.editor : (state.draft ?? EMPTY_EDITOR),
-  };
+  if (state.mode === "reply") {
+    return { mode: "reply", editor: state.editor };
+  }
+  // Only the menu carries a draft; the minutes field never opens the reply field.
+  const draft = state.mode === "menu" ? state.draft : undefined;
+  return { mode: "reply", editor: draft ?? EMPTY_EDITOR };
 }
 
 /** One key while the dialog is up. */
