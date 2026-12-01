@@ -230,7 +230,7 @@ then `bun run check`.
 - The feeds (schedules, apps, capabilities) are not pulls. This change does not
   touch them.
 
-### Amendment 1 — PROPOSED, NOT APPROVED (claude-sonnet-5-5, 2026-12-01)
+### Amendment 1 — APPROVED by the orchestrator 2026-12-01 09:40 (owner «fixa builtin»; mobile-only, contained) (claude-sonnet-5-5, 2026-12-01)
 
 **What the plan missed.** The repro does not mount the screen. After a
 background, on `up` the real screen runs the resync it owes
