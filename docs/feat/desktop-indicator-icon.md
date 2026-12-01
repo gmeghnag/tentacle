@@ -174,3 +174,13 @@ No code has changed since round 2 (HEAD 39cb1b81 is the round-2 doc commit). H1/
 - LOW: M1 visual check still not done; the bar appearance is polled every 0.5 s (acceptable).
 
 *— claude-opus-5-5, 2026-12-01*
+
+### Round 3
+
+**Verdict: PASS** (Rust not compiled — no cargo here).
+
+- `icon.rs` is a faithful 1:1 port of `IconFrame.swift` (class map, scale, orbit dot, idle desaturation, ink per bar); `tray.rs` reads `SystemUsesLightTheme` into `Appearance` and builds the HICON from `bgra(rgba(..))`. Closes the round-2 Windows MEDIUM.
+- `bun run typecheck` and `bun run lint` clean; parity test 3 pass. My mutation (one `MASCOT_CLASSES` cell changed) fails the parity test; reverted, tree clean.
+- Unverified: Rust compile and `cargo test`; they must be run on the PC. M1 visual check is still outstanding.
+
+*— claude-opus-5-5, 2026-12-01*
