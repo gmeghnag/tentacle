@@ -95,4 +95,16 @@ None blocking. Two **owner actions** during Execution (not decisions): (1) flip 
 
 ## Review
 
-*— (not started; Blast contained, S: standard in-context Review is enough)*
+*— claude-opus-5-5, 2026-12-02* (fresh context; different family from the plan's author)
+
+**Verdict: REQUEST-CHANGES** (plan review; the diff is docs only).
+
+1. MEDIUM `Design 1` (scenario 6): lock via `CGSession -suspend`. No `CGSession` found under `/System/Library/CoreServices` on this Mac, so the scripted lock path likely does not exist. Name a real path (owner locks with ctrl-cmd-Q, or `osascript` keystroke) in the plan before Execution.
+2. MEDIUM Owner addendum (uncommitted, end of the doc): adds E9 arm (c) (native iOS receiver, FEC), encoder levers and a NAT section. `Design 9` decision rule, `Files`, `Failure modes` and `Tests` do not cover it, and the iOS receiver needs hardware and signing that the plan never lists. Fold it into Implementation, or split it into a separate task, with a rule for how (c) affects the recommendation.
+
+Gate: lint clean (3079 files), typecheck clean. No tests touched (docs only). Mutation: n/a, no code.
+Attacks tried: a §7 invariant touched (none; loopback only); the TCC stop rule (consistent with `Disclaim.swift`, not re-opened); the E3 minimised-window case (handled as a recorded result); the decision rule (a-vs-b only).
+
+*— claude-opus-5-5, 2026-12-02*
+
+> **OWNER ADDENDUM (02/12 00:15):** OWNER (02/12 00:15) — EXTEND E9: (c) a THIRD arm: a NATIVE iOS receiver (VTDecompressionSession + AVSampleBufferDisplayLayer, no WebRTC on the phone) fed by RTP + FEC (Reed-Solomon/XOR) over UDP or QUIC datagrams — the game-streaming shape (Moonlight/Sunshine, Parsec, Steam Link: reference only, Moonlight is GPL → never copy code); measure it beside (a) and (b) on the LAN. In EVERY arm also measure the encoder levers: H.264 vs HEVC bitrate at equal quality, sending only changed frames (SCStream dirty rects / variable frame rate: packets per second on a static vs a scrolling screen), intra refresh vs periodic keyframes (packet burst size, p95), slice output if VideoToolbox offers it; and check what VideoToolbox exposes for screen-content coding. Then write a short follow-up section «game-streaming protocols across NATs»: how each (Moonlight/GameStream, Parsec, Steam) crosses NATs (hole punching, STUN/ICE-like, relays, port forwarding/UPnP, VPN), and what OUR path would be (ICE on our relay/TURN, or our own hole punching over the relay's signalling) — the owner will evaluate it after LV0.
