@@ -164,3 +164,16 @@ Attacks tried: a §7 invariant touched (none; loopback only); the TCC stop rule 
 - Gate: lint clean (3079 files), typecheck clean.
 
 *— claude-opus-5-5, 2026-12-02*
+
+### Round 4
+
+**Verdict: REQUEST-CHANGES.** (Diff = Execution entry only, docs only; reviewed against Implementation + night-scope addendum.)
+
+1. MEDIUM `docs/feat/live-lv0.md:104-113`: Execution stops all work at the E3 TCC denial, but the ORCHESTRATOR NIGHT SCOPE says to run NOW everything needing no person and no new grant: E9 arms (a)/(b)/(c) on SYNTHETIC IOSurface frames over localhost, the encoder levers and the loss-burst recovery. The doc justifies skipping E9 with "its real-capture path needs the grant", which the night scope explicitly excludes. Scenario: the owner wakes to a morning checklist and no LV0 numbers, although the synthetic path was authorised and unblocked. Either run those arms, or state which arm genuinely needs the grant, or ask the owner for the scope.
+2. MEDIUM `docs/feat/live-lv0.md:104`: the Execution entry is signed `claude-sonnet-5-5` but the commit is `exec (deepseek)`. The signature is wrong, so §10's "which model did what" record is wrong.
+3. Nit: `~/Desktop/prova-lv0.html` (the morning checklist the night scope requires) is not mentioned in the entry. The entry names a different file, `prova-foto-live.html`.
+
+Verified: harness `lv0-e3.swift` and `bin/lv0-e3` exist in `.tentacle/tmp/live-lv0/`. The -3801 stop is consistent with the Preconditions' TCC stop rule. No product code changed (`git diff main...HEAD --stat` shows only this doc). Gate: lint clean (3079 files), typecheck no errors. Tests not touched. Mutation n/a.
+Attacks tried: a §7 invariant touched (none); whether the stop was legitimate (yes for E3, no for synthetic E9); a hidden code diff (none); whether the claimed artefacts exist (yes).
+
+*— claude-opus-5-5, 2026-12-02*
