@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
+  asideName,
   compareVersions,
+  installManager,
+  isAside,
   laptopAsset,
   normalizeTag,
   planUpdate,
@@ -52,8 +55,61 @@ describe("tags and assets", () => {
   test("laptopAsset names this machine's release file", () => {
     expect(laptopAsset("darwin", "arm64")).toBe("tentacle-bun-darwin-arm64");
     expect(laptopAsset("linux", "x64")).toBe("tentacle-bun-linux-x64");
-    expect(() => laptopAsset("win32", "x64")).toThrow(/no tentacle release for win32\/x64/);
+    expect(() => laptopAsset("freebsd", "x64")).toThrow(/no tentacle release for freebsd\/x64/);
     expect(() => laptopAsset("linux", "ia32")).toThrow(/no tentacle release/);
+  });
+
+  // D1 (docs/feat/windows-distribution.md): the Bun target name + `.exe`, what
+  // winget `portable` and scoop `bin` install.
+  test("laptopAsset names the Windows .exe assets", () => {
+    expect(laptopAsset("win32", "x64")).toBe("tentacle-bun-windows-x64.exe");
+    expect(laptopAsset("win32", "arm64")).toBe("tentacle-bun-windows-arm64.exe");
+    expect(() => laptopAsset("win32", "ia32")).toThrow(/no tentacle release/);
+  });
+});
+
+describe("installManager (D6: a package manager owns its file)", () => {
+  test("scoop's apps dir and winget's Packages/Links are recognised, any case or separator", () => {
+    expect(installManager("C:\\Users\\me\\scoop\\apps\\tentacle\\current\\tentacle.exe")).toBe(
+      "scoop",
+    );
+    expect(installManager("C:\\Scoop\\Apps\\tentacle\\0.4.0\\tentacle.exe")).toBe("scoop");
+    expect(
+      installManager(
+        "C:\\Users\\me\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Gmeghnag.tentacle_x\\tentacle.exe",
+      ),
+    ).toBe("winget");
+    expect(
+      installManager("C:\\Users\\me\\AppData\\Local\\Microsoft\\WinGet\\Links\\tentacle.exe"),
+    ).toBe("winget");
+    expect(installManager("c:/Users/me/scoop/apps/tentacle/current/tentacle.exe")).toBe("scoop");
+  });
+
+  test("a plain directory (or a name that only looks like one) is not managed", () => {
+    expect(installManager("C:\\Users\\me\\.local\\bin\\tentacle.exe")).toBeNull();
+    expect(installManager("/usr/local/bin/tentacle")).toBeNull();
+    expect(installManager("C:\\Users\\me\\myscoop\\apps\\tentacle.exe")).toBeNull();
+  });
+});
+
+describe("asides (D3/D4)", () => {
+  test("asideName's shape is exactly what isAside accepts", () => {
+    const aside = asideName("tentacle.exe", "0123456789ab");
+    expect(aside).toBe(".tentacle.exe.0123456789ab.old");
+    expect(isAside(aside, "tentacle.exe")).toBe(true);
+    // The staging temp is NOT an aside (swept by TEMP_RE, update.ts).
+    expect(isAside(".tentacle-bun-windows-x64.0123456789ab.tmp.exe", "tentacle.exe")).toBe(false);
+    expect(isAside(".tentacle-bun-linux-x64.0123456789ab.tmp", "tentacle.exe")).toBe(false);
+    expect(isAside("tentacle.exe", "tentacle.exe")).toBe(false);
+    expect(isAside(".tentacle.exe.0123.old", "tentacle.exe")).toBe(false);
+  });
+
+  test("an aside belongs to ONE base: another exe's look-alike is not ours", () => {
+    // The sweep runs in a SHARED user bin dir (`%USERPROFILE%\.local\bin`), so
+    // `.something.<12 hex>.old` there may be another tool's file, not ours.
+    const theirs = asideName("other-tool.exe", "0123456789ab");
+    expect(isAside(theirs, "tentacle.exe")).toBe(false);
+    expect(isAside(theirs, "other-tool.exe")).toBe(true);
   });
 });
 

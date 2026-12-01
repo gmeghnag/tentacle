@@ -10,7 +10,7 @@
  */
 import { constants, existsSync } from "node:fs";
 import { access, chown as fsChown, mkdir, readdir, rm, stat } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { POD_BINARY_TARGETS, configBinPath } from "./pod-binary-build.ts";
 import {
   type FetchLike,
@@ -21,9 +21,11 @@ import {
   fetchSha256Sums,
 } from "./pod-binary-download.ts";
 import type { PodBinaryTarget } from "./pod-binary.ts";
+import { replaceExecutable, sweepAsides } from "./self-replace.ts";
 import {
   MIN_UPDATE_VERSION,
   compareVersions,
+  installManager,
   laptopAsset,
   normalizeTag,
   planUpdate,
@@ -89,8 +91,12 @@ function defaultSudoOwner(): { uid: number; gid: number } | null {
     : null;
 }
 
-/** A staging temp of `downloadVerifiedAsset`: `.<asset>.<12 hex>.tmp`. */
-const TEMP_RE = /^\.tentacle-bun-[a-z0-9-]+\.[0-9a-f]{12}\.tmp$/;
+/**
+ * A staging temp of `downloadVerifiedAsset`: `.<asset>.<12 hex>.tmp`, plus
+ * `.exe` on Windows (D5 of docs/feat/windows-distribution.md: the staged CLI is
+ * run for its `--version`, and CreateProcess only runs a `.exe`).
+ */
+const TEMP_RE = /^\.tentacle-bun-[a-z0-9-]+\.[0-9a-f]{12}\.tmp(\.exe)?$/;
 /**
  * A temp untouched for this long belongs to a killed run. A concurrent run's
  * finished temp stops changing while it downloads the next asset, so the
@@ -98,8 +104,15 @@ const TEMP_RE = /^\.tentacle-bun-[a-z0-9-]+\.[0-9a-f]{12}\.tmp$/;
  */
 const STALE_TEMP_MS = 60 * 60_000;
 
-/** Remove staging temps left behind by a killed `update` (best effort). */
-async function removeStaleTemps(dirs: readonly string[]): Promise<void> {
+/**
+ * Remove staging temps left behind by a killed `update`, and (on Windows) the
+ * executable images earlier replacements renamed aside — both best effort (D4).
+ */
+async function removeStaleTemps(
+  dirs: readonly string[],
+  platform: string,
+  exeBase: string,
+): Promise<void> {
   const cutoff = Date.now() - STALE_TEMP_MS;
   for (const dir of dirs) {
     let names: string[];
@@ -117,6 +130,11 @@ async function removeStaleTemps(dirs: readonly string[]): Promise<void> {
       } catch {
         // raced with another run: fine
       }
+    }
+    if (platform === "win32") {
+      // An aside cannot be unlinked while a process runs from it: `sweepAsides`
+      // skips those, silently, and a later start gets them (D4).
+      await sweepAsides(dir, exeBase);
     }
   }
 }
@@ -246,20 +264,19 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
     const binDir = join(deps.configDir, "bin");
     const installDir = dirname(deps.execPath);
     if (!options.check) {
-      await removeStaleTemps([installDir, binDir]);
+      await removeStaleTemps([installDir, binDir], deps.platform, basename(deps.execPath));
     }
     const pods = {} as Record<PodBinaryTarget, string | undefined>;
     for (const t of POD_BINARY_TARGETS) {
       const path = configBinPath(deps.configDir, t);
       pods[t] = existsSync(path) ? await readBinaryVersion(path) : undefined;
     }
-    const plan = planUpdate({
+    let plan = planUpdate({
       current: deps.appVersion,
       target,
       explicit: options.version !== undefined,
       pods,
     });
-
     // Report.
     const podLine = (t: PodBinaryTarget): string =>
       `  ${t}: ${pods[t] ?? (existsSync(configBinPath(deps.configDir, t)) ? "unknown version" : "missing")}${plan.podTargets.includes(t) ? ` → ${plan.podVersion}` : ""}\n`;
@@ -284,6 +301,27 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
     if (plan.status !== "update") {
       return 0;
     }
+    // D6: a package manager OWNS the file it installed (scoop's apps dir,
+    // winget's Links/Packages). Replacing it would desync its records, so the
+    // CLI is left alone, the hint names its own upgrade command, and the pod
+    // binaries are still filled in at the version this CLI already is.
+    if (plan.self) {
+      const manager = installManager(deps.execPath);
+      if (manager) {
+        err(
+          `tentacle is managed by ${manager}: run \`${manager === "scoop" ? "scoop update tentacle" : "winget upgrade tentacle"}\` to move the CLI; the pod binaries are filled in at ${deps.appVersion}\n`,
+        );
+        plan = planUpdate({
+          current: deps.appVersion,
+          target: deps.appVersion,
+          explicit: false,
+          pods,
+        });
+        if (plan.status !== "update") {
+          return 0;
+        }
+      }
+    }
 
     // Never overwrite a file that is not this very tentacle.
     if (plan.self) {
@@ -296,6 +334,13 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
     }
     // D5: refuse an unwritable destination BEFORE downloading anything.
     if (plan.self && !(await isWritable(installDir))) {
+      if (deps.platform === "win32") {
+        // D10: no `sudo` on Windows — write access, or a user-dir reinstall.
+        err(
+          `[update error] ${installDir} is not writable, so ${deps.execPath} cannot be replaced. Re-run from a terminal with write access to that folder, or reinstall it into your user directory with install.ps1\n`,
+        );
+        return 1;
+      }
       err(
         `[update error] ${installDir} is not writable, so ${deps.execPath} cannot be replaced. Re-run with the rights to write there, keeping your config dir:\n  sudo TENTACLE_CONFIG_DIR=${deps.configDir} ${deps.execPath} update${options.version ? ` --version ${targetTag}` : ""}\n`,
       );
@@ -340,6 +385,9 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
         sums: await sumsFor(tag),
         fetch: deps.fetch,
         repo,
+        // D5: only the CLI (`.exe`) is ever SPAWNED from its temp, for the
+        // `--version` check, and CreateProcess needs the `.exe` last.
+        tempSuffix: deps.platform === "win32" && name.endsWith(".exe") ? ".exe" : "",
       }).catch((error) => {
         throw releaseError(error, tag, repo);
       });
@@ -398,7 +446,9 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
       }
     }
     if (selfTemp) {
-      await rename(selfTemp, deps.execPath);
+      // D3: on Windows the running image is renamed aside first; elsewhere this
+      // is the single rename it always was.
+      await replaceExecutable(selfTemp, deps.execPath, { platform: deps.platform, rename });
       staged.delete(selfTemp);
     }
     out(

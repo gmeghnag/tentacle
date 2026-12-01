@@ -95,6 +95,25 @@ describe("downloadVerifiedAsset", () => {
     expect(readFileSync(final, "utf8")).toBe(new TextDecoder().decode(BODY));
   });
 
+  test("tempSuffix stages the temp as `.…tmp.exe` (D5: win32 can only spawn a .exe)", async () => {
+    const asset = "tentacle-bun-windows-x64.exe";
+    const { fetch } = fakeFetch({ [releaseAssetUrl("v0.3.0", asset)]: () => new Response(BODY) });
+    const temp = await downloadVerifiedAsset({
+      tag: "v0.3.0",
+      asset,
+      destDir,
+      sums: new Map([[asset, sha(BODY)]]),
+      fetch,
+      tempSuffix: ".exe",
+    });
+    // `<asset without .exe>.<12 hex>.tmp.exe`: the `.exe` last, so the staged
+    // CLI can be run for its `--version` check before the commit.
+    expect(temp).toMatch(/\.tentacle-bun-windows-x64\.[0-9a-f]{12}\.tmp\.exe$/);
+    // No suffix (every existing caller): the name is exactly as before.
+    const { fetch: plainFetch } = fakeFetch({ [url]: () => new Response(BODY) });
+    expect(await download(plainFetch)).toMatch(/\.tentacle-bun-linux-x64\.[0-9a-f]{12}\.tmp$/);
+  });
+
   const failures: [string, () => Response, ReadonlyMap<string, string>, RegExp][] = [
     [
       "checksum mismatch",

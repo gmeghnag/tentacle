@@ -77,14 +77,65 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-/** The release asset for THIS machine (`tentacle-bun-<os>-<arch>`), or an error. */
+/**
+ * The release asset for THIS machine (`tentacle-bun-<os>-<arch>`, + `.exe` on
+ * Windows), or an error. The `win32` `.exe` name is what winget's `portable`
+ * and scoop's `bin` install (D1, docs/feat/windows-distribution.md).
+ */
 export function laptopAsset(platform: string, arch: string): string {
-  const os = platform === "darwin" || platform === "linux" ? platform : undefined;
+  const os =
+    platform === "darwin" || platform === "linux" || platform === "win32" ? platform : undefined;
   const cpu = arch === "x64" || arch === "arm64" ? arch : undefined;
   if (!os || !cpu) {
-    throw new Error(`no tentacle release for ${platform}/${arch} (darwin|linux × x64|arm64)`);
+    throw new Error(`no tentacle release for ${platform}/${arch} (darwin|linux|win32 × x64|arm64)`);
   }
-  return `tentacle-bun-${os}-${cpu}`;
+  // The Bun TARGET word, not the Node platform one (`bun-windows-x64`, D1).
+  const target = os === "win32" ? "windows" : os;
+  return `tentacle-bun-${target}-${cpu}${os === "win32" ? ".exe" : ""}`;
+}
+
+/**
+ * The package manager that OWNS `execPath`, or `null` for a plain copy (D6,
+ * docs/feat/windows-distribution.md): each of them keeps its own records of the
+ * installed files, so replacing one of them under it desyncs the install. Path
+ * segments only, case-insensitive, `/` or `\` (a test on any host).
+ */
+export function installManager(execPath: string): "scoop" | "winget" | null {
+  const path = `\\${execPath.toLowerCase().replace(/\//g, "\\")}`;
+  if (path.includes("\\scoop\\apps\\")) {
+    return "scoop";
+  }
+  if (path.includes("\\winget\\packages\\") || path.includes("\\winget\\links\\")) {
+    return "winget";
+  }
+  return null;
+}
+
+/**
+ * The name a running executable is renamed ASIDE to before the new one takes
+ * its place on Windows (D3): `.<base>.<12 hex>.old`, in the same directory. The
+ * hex part is unique per attempt, so an aside that another running tentacle
+ * still holds never blocks the next update; `isAside` finds the leftovers a
+ * later start sweeps (D4).
+ */
+export function asideName(base: string, hex: string): string {
+  return `.${base}.${hex}.old`;
+}
+
+const HEX12 = /^[0-9a-f]{12}$/;
+const OLD_SUFFIX = ".old";
+
+/**
+ * Whether `name` is an aside of THIS executable (`base`), not a temp and not
+ * another `.<x>.<12 hex>.old` file: the sweep runs in a SHARED user bin dir, so
+ * a bare pattern match could delete a file that is not ours.
+ */
+export function isAside(name: string, base: string): boolean {
+  const prefix = `.${base}.`;
+  if (!name.startsWith(prefix) || !name.endsWith(OLD_SUFFIX)) {
+    return false;
+  }
+  return HEX12.test(name.slice(prefix.length, name.length - OLD_SUFFIX.length));
 }
 
 export interface PlanInput {

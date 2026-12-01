@@ -4,11 +4,15 @@
 #   artifacts (`tentacle-<bun target>`, the same name the pod-binary lookup uses
 #   under `<configDir>/bin/`).
 # - push of a `v*` tag: same build, then publish a GitHub Release with the
-#   binaries, the macOS voice helper (`tentacle-voice-darwin`) + SHA256SUMS. The tag must match packages/cli/package.json.
+#   binaries, the macOS voice helper (`tentacle-voice-darwin`) + SHA256SUMS, plus
+#   `install.ps1`. The tag must match packages/cli/package.json.
 #
 # Linux targets cross-compile on Ubuntu. macOS targets build on a macOS runner
 # because scripts/build.ts re-signs them ad-hoc with `codesign` (without it the
-# binary is SIGKILLed once moved on Apple Silicon).
+# binary is SIGKILLed once moved on Apple Silicon). Windows targets build on
+# `windows-latest` (`tentacle-bun-windows-<arch>.exe`, docs/feat/windows-distribution.md
+# D2): x64 is smoked natively there, arm64 is not; both are built by a compiled
+# Bun, so no signing step is wired yet (unsigned beta, D9).
 name: build
 
 on:
@@ -37,10 +41,16 @@ jobs:
       matrix:
         include:
           # `smoke`: the runner can execute this target natively.
-          - { target: bun-linux-x64, os: ubuntu-latest, smoke: true }
-          - { target: bun-linux-arm64, os: ubuntu-latest, smoke: false }
-          - { target: bun-darwin-arm64, os: macos-latest, smoke: true }
-          - { target: bun-darwin-x64, os: macos-latest, smoke: false }
+          # `ext`: what `bun build --compile` appends to the requested outfile
+          # (scripts/binary-outfile.ts) — `.exe` for a Windows target/host.
+          - { target: bun-linux-x64, os: ubuntu-latest, smoke: true, ext: "" }
+          - { target: bun-linux-arm64, os: ubuntu-latest, smoke: false, ext: "" }
+          - { target: bun-darwin-arm64, os: macos-latest, smoke: true, ext: "" }
+          - { target: bun-darwin-x64, os: macos-latest, smoke: false, ext: "" }
+          # Native Windows (docs/feat/windows-distribution.md D2): the arm64
+          # asset is built and checksummed but not smoked (no ARM64 runner).
+          - { target: bun-windows-x64, os: windows-latest, smoke: true, ext: ".exe" }
+          - { target: bun-windows-arm64, os: windows-latest, smoke: false, ext: ".exe" }
     steps:
       - uses: actions/checkout@v4
 
@@ -59,18 +69,21 @@ jobs:
           # and the release job below refuses a tag that differs from package.json.
           # Every other build (push to main, manual) stays `+<build id>`.
           TENTACLE_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '' }}
+        # `bash` on every runner, windows-latest included: the command below is a
+        # POSIX one, and Git Bash is what the Windows job has anyway.
+        shell: bash
         run: |
           bun run compile
-          mv dist/tentacle "dist/tentacle-${TARGET}"
+          mv "dist/tentacle${{ matrix.ext }}" "dist/tentacle-${{ matrix.target }}${{ matrix.ext }}"
 
       - name: Smoke test
         if: matrix.smoke
-        run: ./dist/tentacle-${{ matrix.target }} --version
+        run: ./dist/tentacle-${{ matrix.target }}${{ matrix.ext }} --version
 
       - uses: actions/upload-artifact@v4
         with:
           name: tentacle-${{ matrix.target }}
-          path: dist/tentacle-${{ matrix.target }}
+          path: dist/tentacle-${{ matrix.target }}${{ matrix.ext }}
           if-no-files-found: error
 
   # The macOS voice-dictation helper (native/voice-mac, docs/feat/voice-release.md):
@@ -174,17 +187,39 @@ jobs:
           path: release
           merge-multiple: true
 
+      - name: Ship install.ps1 (the Windows installer, docs/feat/windows-distribution.md D7)
+        run: cp scripts/install.ps1 release/install.ps1
+
       - name: Checksums
         working-directory: release
         run: |
-          # Every asset install.sh / `tentacle update` fetch must be here.
+          # Every asset install.sh / install.ps1 / `tentacle update` fetch must be
+          # here — the Windows names are the same ones laptopAsset gives the CLI
+          # (`packages/cli/src/update-plan.ts`, pinned by scripts/test/ci-workflow.test.ts).
           for f in tentacle-bun-linux-x64 tentacle-bun-linux-arm64 tentacle-bun-darwin-arm64 \
-            tentacle-bun-darwin-x64 tentacle-voice-darwin tentacle-desktop-darwin; do
+            tentacle-bun-darwin-x64 tentacle-voice-darwin tentacle-desktop-darwin \
+            tentacle-bun-windows-x64.exe tentacle-bun-windows-arm64.exe install.ps1; do
             [ -f "$f" ] || { echo "::error::missing release asset $f"; exit 1; }
           done
           chmod +x tentacle-*
-          sha256sum tentacle-* > SHA256SUMS
+          sha256sum tentacle-* install.ps1 > SHA256SUMS
           cat SHA256SUMS
+
+      # The scoop/winget manifests (D8): GENERATED from this release's own
+      # SHA256SUMS, uploaded as a workflow artifact only — never a release asset,
+      # never pushed to a bucket or to winget-pkgs (the owner's step).
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Generate the scoop/winget manifests
+        run: bun run windows:manifests --version "${GITHUB_REF_NAME}" --sums release/SHA256SUMS --out manifests
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-manifests
+          path: manifests/
+          if-no-files-found: error
 
       - name: Publish release
         env:
