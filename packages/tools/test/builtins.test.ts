@@ -448,6 +448,17 @@ describe("the shell tool and the host's shell (docs/fix/shell-bash.md)", () => {
   /** This host's answer — the same one the environment will spawn. */
   const shell = hostShell();
 
+  /**
+   * `$0` as that shell itself reports it when spawned directly: its path on
+   * POSIX, the MSYS form (`/usr/bin/bash`) under Git Bash. Never empty, so the
+   * `toContain` below cannot pass on nothing.
+   */
+  function ownName(): string {
+    const out = Bun.spawnSync([shell.path, "-c", 'echo "$0"']).stdout.toString().trim();
+    expect(out).not.toBe("");
+    return out;
+  }
+
   /** The `command` argument's description, as the model reads it. */
   function commandDescription(): string {
     const [def] = new ToolRegistry().register(shellTool).definitions();
@@ -499,7 +510,7 @@ describe("the shell tool and the host's shell (docs/fix/shell-bash.md)", () => {
 
   test("really runs the command in that shell (a real HostExecution)", async () => {
     const result = await shellTool.execute({ command: 'echo "$0"' }, ctx(new HostExecution()));
-    expect(result.content).toContain(shell.path);
+    expect(result.content).toContain(ownName());
   });
 
   test("a background job really runs there too (real HostExecution + BackgroundJobs)", async () => {
@@ -513,7 +524,7 @@ describe("the shell tool and the host's shell (docs/fix/shell-bash.md)", () => {
       const id = /started background job (\S+?)[\s(:]/.exec(started.content)?.[1];
       expect(id).toBeDefined();
       const out = await shellOutputTool.execute({ job_id: id ?? "", wait_s: 5 }, ctx(real, jobs));
-      expect(out.content).toContain(shell.path);
+      expect(out.content).toContain(ownName());
     } finally {
       jobs.dispose();
     }

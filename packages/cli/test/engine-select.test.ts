@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { type EngineEndpoint, contextStoreKey } from "@tentacle/docker";
 import type { KubeClientOptions } from "@tentacle/k8s";
 import type { DockerClientLike } from "../src/engine-docker.ts";
@@ -16,6 +17,9 @@ import {
   networkOnKubernetes,
   setupFailureLine,
 } from "../src/engine-select.ts";
+
+/** The default kubeconfig under the fake home, as the source builds it (host `join`). */
+const HOME_KUBECONFIG = join("/home/u", ".kube", "config");
 
 // Engine selection (docs/feat/docker-engine-cli.md): the owner's precedence
 // flag > TENTACLE_ENGINE > profile/user config > kubernetes, loud on an unknown
@@ -104,7 +108,7 @@ users:
     uid: 1000,
     tmpdir: "/tmp",
     homeDir: "/home/u",
-    readFile: (path) => (path === "/home/u/.kube/config" ? file : undefined),
+    readFile: (path) => (path === HOME_KUBECONFIG ? file : undefined),
     exists: () => false,
     listDir: () => [],
     kubeClient: () => ({}) as PodCluster,
@@ -133,13 +137,13 @@ users:
     expect(kubeNamespace({}, io({}, kc("n3")))).toEqual({
       namespace: "n3",
       source: "context",
-      kubeconfig: "/home/u/.kube/config",
+      kubeconfig: HOME_KUBECONFIG,
       context: "c",
     });
     expect(kubeNamespace({}, io({}, kc()))).toEqual({
       namespace: "default",
       source: "default",
-      kubeconfig: "/home/u/.kube/config",
+      kubeconfig: HOME_KUBECONFIG,
       context: "c",
     });
   });

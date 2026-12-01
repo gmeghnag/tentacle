@@ -17,6 +17,7 @@ import {
 } from "@tentacle/protocol";
 import { ToolRegistry } from "@tentacle/tools";
 import { DomainErrorCode, RpcPeer, createChannelPair } from "@tentacle/transport";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { Connection } from "../src/connection.ts";
 import type { Attachment } from "../src/hosted-session.ts";
 import { SessionHost, type SessionHostOptions } from "../src/session-host.ts";
@@ -240,34 +241,37 @@ describe("selectEvictable (pure: the detached cap's victim)", () => {
 });
 
 describe("SessionHost.reapExpired (the sweep)", () => {
-  test("load-bearing: reaping a detached session kills its background job's whole tree", async () => {
-    // Mutation: `reapExpired` deletes from the registry without `close` → the
-    // job's `sleep` survives (`pgrep` finds it).
-    const m = `3${Math.floor(Math.random() * 900000 + 100000)}`;
-    const alive = (): number =>
-      Bun.spawnSync(["pgrep", "-f", `sleep ${m}`])
-        .stdout.toString()
-        .trim()
-        .split("\n")
-        .filter(Boolean).length;
-    // Grace ≫ the 2 s wait: only the group SIGTERM from `close` can pass.
-    const d = daemon({
-      jobs: () => new BackgroundJobs(new HostExecution({ killGraceMs: 10_000 })),
-    });
-    try {
-      const a = await d.connect();
-      const { sessionId } = await a.open({ create: true });
-      d.jobs[0]?.start(`sleep ${m}; true`);
-      await until(() => alive() === 2, 2000); // sh + sleep
-      a.connection.close();
-      d.clock.t = TTL;
-      expect(d.reap()).toEqual([{ id: sessionId, reason: "idle_ttl" }]);
-      expect(d.host.get(sessionId)).toBeUndefined();
-      await until(() => alive() === 0, 2000);
-    } finally {
-      Bun.spawnSync(["pkill", "-9", "-f", `sleep ${m}`]);
-    }
-  });
+  posixOnly("bin")(
+    "load-bearing: reaping a detached session kills its background job's whole tree",
+    async () => {
+      // Mutation: `reapExpired` deletes from the registry without `close` → the
+      // job's `sleep` survives (`pgrep` finds it).
+      const m = `3${Math.floor(Math.random() * 900000 + 100000)}`;
+      const alive = (): number =>
+        Bun.spawnSync(["pgrep", "-f", `sleep ${m}`])
+          .stdout.toString()
+          .trim()
+          .split("\n")
+          .filter(Boolean).length;
+      // Grace ≫ the 2 s wait: only the group SIGTERM from `close` can pass.
+      const d = daemon({
+        jobs: () => new BackgroundJobs(new HostExecution({ killGraceMs: 10_000 })),
+      });
+      try {
+        const a = await d.connect();
+        const { sessionId } = await a.open({ create: true });
+        d.jobs[0]?.start(`sleep ${m}; true`);
+        await until(() => alive() === 2, 2000); // sh + sleep
+        a.connection.close();
+        d.clock.t = TTL;
+        expect(d.reap()).toEqual([{ id: sessionId, reason: "idle_ttl" }]);
+        expect(d.host.get(sessionId)).toBeUndefined();
+        await until(() => alive() === 0, 2000);
+      } finally {
+        Bun.spawnSync(["pkill", "-9", "-f", `sleep ${m}`]);
+      }
+    },
+  );
 
   test("a running turn is never reaped; the TTL counts from the turn's end", async () => {
     // Mutation: stamp only at detach (not when the busy slot is released) →

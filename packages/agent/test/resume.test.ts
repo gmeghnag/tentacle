@@ -69,6 +69,10 @@ const shape = (messages: readonly ChatMessage[]): string[] =>
         : `${m.role}:${m.content}`,
   );
 
+/** The history with each tool duration reduced to its type: wall clock (1 ms or 0 ms). */
+const untimed = (messages: readonly ChatMessage[]) =>
+  messages.map((m) => ("durationMs" in m ? { ...m, durationMs: typeof m.durationMs } : m));
+
 async function drain(events: AsyncIterable<AgentEvent>): Promise<AgentEvent[]> {
   const out: AgentEvent[] = [];
   for await (const e of events) out.push(e);
@@ -151,7 +155,7 @@ describe("resume a suspended turn (agent seam)", () => {
     for (const text of record.steering) session.enqueue(text);
     const events = await drain(session.resume("c2"));
 
-    expect(session.messages).toEqual(sessionA.messages);
+    expect(untimed(session.messages)).toEqual(untimed(sessionA.messages));
     expect(runs).toEqual(['run:{"n":2}', 'run:{"n":3}']);
     expect(asks).toEqual(asksA);
     expect(model.calls).toHaveLength(1);

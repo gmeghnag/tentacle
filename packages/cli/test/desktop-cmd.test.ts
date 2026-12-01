@@ -4,9 +4,12 @@
  * case here — the `voice-cmd` shape.
  */
 import { describe, expect, test } from "bun:test";
+import { resolve } from "node:path";
 import { type DesktopCmdDeps, type ProbeReport, desktopCommand } from "../src/desktop-cmd.ts";
 
-const HELPER = "/opt/bin/tentacle-desktop";
+// Host paths: the source builds its candidates with `resolve` (drive + `\` on win32).
+const HELPER = resolve("/opt/bin/tentacle-desktop");
+const CONFIG_HELPER = resolve("/home/u/.tentacle/desktop/bin/tentacle-desktop");
 
 const probe = (over: Record<string, unknown> = {}): ProbeReport => ({
   kind: "probe",
@@ -71,8 +74,8 @@ describe("dispatch and the platform", () => {
     expect(await desktopCommand(["status"], d)).toBe(1);
     const text = err.join("");
     expect(text).toContain("tentacle-desktop");
-    expect(text).toContain("/opt/bin/tentacle-desktop");
-    expect(text).toContain("/home/u/.tentacle/desktop/bin/tentacle-desktop");
+    expect(text).toContain(HELPER);
+    expect(text).toContain(CONFIG_HELPER);
     expect(text).toContain("curl -fsSL tentacle.so/install | sh");
   });
 });

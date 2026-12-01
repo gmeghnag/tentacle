@@ -2,6 +2,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 
 // The exit net on the DEFAULT path: a background job spawned inside the worker
 // daemon must not outlive tentacle. The worker's own exit handler never runs
@@ -46,7 +48,7 @@ afterAll(async () => {
 describe("worker-path exit net (real worker)", () => {
   test("a job that exits in the worker is untracked on the main thread (remove forwarded)", async () => {
     const m = `3${Math.floor(Math.random() * 900000 + 100000)}`;
-    const fixture = new URL("./fixtures/worker-exit-net.ts", import.meta.url).pathname;
+    const fixture = fileURLToPath(new URL("./fixtures/worker-exit-net.ts", import.meta.url));
     const child = Bun.spawn([process.execPath, fixture, m, dir, "short"], {
       stdout: "pipe",
       stderr: "pipe",
@@ -62,20 +64,24 @@ describe("worker-path exit net (real worker)", () => {
     ["", 2], // sh + sleep
     ["amp", 1], // `sleep … &`: sh already exited, the sleep lingers in the group
   ] as const) {
-    test(`a job spawned in the worker dies with tentacle (dispose + process.exit)${form ? " — `&` child" : ""}`, async () => {
-      const m = `3${Math.floor(Math.random() * 900000 + 100000)}`;
-      markers.push(m);
-      const fixture = new URL("./fixtures/worker-exit-net.ts", import.meta.url).pathname;
-      const child = Bun.spawn([process.execPath, fixture, m, dir, form], {
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      const code = await child.exited;
-      const stdout = await new Response(child.stdout).text();
-      // Non-vacuity: the job really was running (else "not alive" proves nothing).
-      expect(stdout).toContain(`job processes: ${processes}`);
-      expect(code).toBe(0);
-      expect(await gone(m)).toEqual([]);
-    }, 15000);
+    posixOnly("bin")(
+      `a job spawned in the worker dies with tentacle (dispose + process.exit)${form ? " — `&` child" : ""}`,
+      async () => {
+        const m = `3${Math.floor(Math.random() * 900000 + 100000)}`;
+        markers.push(m);
+        const fixture = fileURLToPath(new URL("./fixtures/worker-exit-net.ts", import.meta.url));
+        const child = Bun.spawn([process.execPath, fixture, m, dir, form], {
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        const code = await child.exited;
+        const stdout = await new Response(child.stdout).text();
+        // Non-vacuity: the job really was running (else "not alive" proves nothing).
+        expect(stdout).toContain(`job processes: ${processes}`);
+        expect(code).toBe(0);
+        expect(await gone(m)).toEqual([]);
+      },
+      15000,
+    );
   }
 });

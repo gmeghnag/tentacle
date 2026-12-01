@@ -280,6 +280,57 @@ start (`ssh … step0.ps1`) was running main c1fd25d5 on the PC; it writes to
 start a second run. **Next:** when `SUMMARY.txt` and the `.err` files are there,
 run steps 1–4; the branch's native run (step 4) needs `ssh` access too.
 
+### Fix round 2
+
+*— claude-sonnet-5-5, 2026-12-01*
+
+**Finding 1 (HIGH): PARTIAL.** Steps 1–3 done from the `before/` logs
+(c1fd25d5). **Step 4's native run is not done:** `ssh` returned
+`This command requires approval`. Every win32 result below is unproven.
+18 test files changed; no `src/`, no changelog.
+
+- **Pins red** before any marker: `posix-only` 5 pass, 2 fail (`bin`, `os`).
+  Green after: 7 pass.
+- **Markers:** `bin` +5 (`process-group` 2, `worker-exit-net` 1,
+  `session-reaper` 1, `integration` 1); `os` +4 (`process-group` 3,
+  `heic-convert` 1).
+- **Portable:** every other (a) row as tabled. `process-group` `:42`, `:116` use
+  the ref (O3); `:95` now expects `[]` (Round 2 LOW), replacing the weaker
+  integer check.
+- **Open rows (O7).** Fixed, test cause (log: Git Bash prints `$0` as
+  `/usr/bin/bash`): `tools/builtins` 2, `workflow-wiring` 1. They now compare
+  with `$0` of the same shell spawned directly. **Unclassified, left red (7):**
+  `desktop-link` 2 and `desktop-actions-e2e` 1 (a call after the fake's crash
+  times out at 5 s), `serve-resident` 2 (no lock / no resident on the socket),
+  `packages-cmd` 1 (symlink install exits 1), `ws-server` 1 (frozen socket not
+  detached in 3 s).
+- **Predicted still red (H):** `worker-exit-net` test 1. Its fixture calls
+  `pgrep` in every form, and win32 does not forward to the main thread (D8), so
+  `main tracked while running: 1` should fail. No marker without a native log.
+
+**Mutations** (macOS, temporary, reverted by hand; one run: 240 pass, 37 fail):
+
+| Mutation | Red |
+|---|---|
+| `untrackGroup` returns early | `process-group` `:42`, empty-group release (+4) |
+| helper candidate path gains `x/` | `desktop-cmd` 11, `desktop-link` order |
+| kubeconfig `config` → `cfg` | `engine-select` 3 |
+| `spawnRun` ignores stdin | `connect-keys` spawn case |
+| `readBinaryVersion` → `undefined` | `pod-binary-build` compiled 2 |
+| `HostExecution` spawns `/bin/sh` | `builtins` 2, `workflow-wiring` 1 |
+| other history content / `12[.,]8k` / other needle | `resume`, `app-panels`, `explore-search` |
+| T13c trusted; T13d not trusted | T13c `existsSync` line; T13d |
+| entry published, marker assertion first | `relay` `existsSync` line |
+
+Marker-only files (`session-reaper`, `integration`, `heic-convert`,
+`worker-exit-net`) are covered by the red pin run.
+
+**Gate** (after revert): the 18 changed files 372 pass, 0 fail; `biome check`
+on them clean. Full gate: the orchestrator's. No e2e (no mobile change).
+
+**Next:** native run of this branch. Expected from 112: −38 (a) −3 (open) = 71,
++1 if the prediction holds; 4 fewer with a full install.
+
 ## Review
 
 ### Round 1 — **REQUEST-CHANGES**

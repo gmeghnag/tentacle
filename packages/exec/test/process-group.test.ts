@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import {
+  type GroupRef,
   applyGroupMessage,
   isLingering,
   killGroup,
@@ -10,10 +12,21 @@ import {
   untrackGroup,
 } from "../src/process-group.ts";
 
-// The net of THIS process SIGKILLs every pgid still tracked at exit, so a fake
-// pgid must never be a real group: each is checked free (ESRCH) when drawn, and
-// `afterEach` untracks every one drawn, even when an assertion failed mid-test.
+// The net of THIS process kills every unit still tracked at exit, so a fake
+// pgid must never be a real group NOR a live process (win32 arms its job on the
+// pid): each is checked free (ESRCH, both ways) when drawn. `afterEach` untracks
+// every pgid drawn, even when an assertion failed mid-test; win32 refuses a pid
+// there, so a test that runs on win32 untracks its own ref in a `finally`.
 const drawn: number[] = [];
+
+function isFree(target: number): boolean {
+  try {
+    process.kill(target, 0);
+    return false;
+  } catch (error) {
+    return (error as { code?: unknown }).code === "ESRCH";
+  }
+}
 
 function freePgid(): number {
   for (;;) {
@@ -21,15 +34,20 @@ function freePgid(): number {
     if (pgid === process.pid || drawn.includes(pgid)) {
       continue;
     }
-    try {
-      process.kill(-pgid, 0);
-    } catch (error) {
-      if ((error as { code?: unknown }).code === "ESRCH") {
-        drawn.push(pgid);
-        return pgid;
-      }
+    if (isFree(-pgid) && isFree(pgid)) {
+      drawn.push(pgid);
+      return pgid;
     }
   }
+}
+
+/** `trackGroup`'s ref: the pgid on POSIX, an opaque one on win32. */
+function track(pid: number): GroupRef {
+  const ref = trackGroup(pid);
+  if (ref === undefined) {
+    throw new Error(`trackGroup refused ${pid}`);
+  }
+  return ref;
 }
 
 afterEach(() => {
@@ -40,14 +58,17 @@ afterEach(() => {
 
 describe("process-group registry (main thread)", () => {
   test("track/untrack round-trips", () => {
-    const FAKE = freePgid();
-    trackGroup(FAKE);
-    expect(trackedGroups()).toContain(FAKE);
-    untrackGroup(FAKE);
-    expect(trackedGroups()).not.toContain(FAKE);
+    const ref = track(freePgid());
+    try {
+      expect(trackedGroups()).toContain(ref);
+      untrackGroup(ref);
+      expect(trackedGroups()).not.toContain(ref);
+    } finally {
+      untrackGroup(ref);
+    }
   });
 
-  test("trackGroup returns the ref that addresses the unit (POSIX: the pgid)", () => {
+  posixOnly("os")("trackGroup returns the ref that addresses the unit (POSIX: the pgid)", () => {
     // The kill unit is addressed by this ref, never by the pid a caller happens
     // to hold (docs/feat/windows-shell.md, Review round 1 finding 2). On POSIX
     // the two coincide; on win32 the ref is an opaque, never-reused one.
@@ -56,11 +77,13 @@ describe("process-group registry (main thread)", () => {
     untrackGroup(FAKE);
   });
 
-  test("installs the exit net (and SIGHUP/SIGTERM) once however many tracks, never SIGINT", async () => {
-    // A fresh process: in this one the net may already be installed.
-    const mod = new URL("../src/process-group.ts", import.meta.url).pathname;
-    const fakes = [freePgid(), freePgid(), freePgid(), freePgid(), freePgid()];
-    const script = `
+  posixOnly("bin")(
+    "installs the exit net (and SIGHUP/SIGTERM) once however many tracks, never SIGINT",
+    async () => {
+      // A fresh process: in this one the net may already be installed.
+      const mod = new URL("../src/process-group.ts", import.meta.url).pathname;
+      const fakes = [freePgid(), freePgid(), freePgid(), freePgid(), freePgid()];
+      const script = `
       const { trackGroup, untrackGroup } = await import(${JSON.stringify(mod)});
       const events = ["exit", "SIGHUP", "SIGTERM", "SIGINT"];
       const before = events.map((e) => process.listenerCount(e));
@@ -72,18 +95,19 @@ describe("process-group registry (main thread)", () => {
         for (const p of fakes) untrackGroup(p);
       }
     `;
-    // Default dispositions, so a runner started under `nohup` cannot make the
-    // net (rightly) skip SIGHUP and fail this for the wrong reason.
-    const proc = Bun.spawn(
-      ["/bin/sh", "-c", `trap - HUP TERM; exec "$0" "$@"`, process.execPath, "-e", script],
-      { stdout: "pipe" },
-    );
-    const out = await new Response(proc.stdout).text();
-    expect(await proc.exited).toBe(0);
-    expect(JSON.parse(out)).toEqual([1, 1, 1, 0]);
-  });
+      // Default dispositions, so a runner started under `nohup` cannot make the
+      // net (rightly) skip SIGHUP and fail this for the wrong reason.
+      const proc = Bun.spawn(
+        ["/bin/sh", "-c", `trap - HUP TERM; exec "$0" "$@"`, process.execPath, "-e", script],
+        { stdout: "pipe" },
+      );
+      const out = await new Response(proc.stdout).text();
+      expect(await proc.exited).toBe(0);
+      expect(JSON.parse(out)).toEqual([1, 1, 1, 0]);
+    },
+  );
 
-  test("applyGroupMessage applies a well-formed job-group add/remove", () => {
+  posixOnly("os")("applyGroupMessage applies a well-formed job-group add/remove", () => {
     const FAKE = freePgid();
     expect(applyGroupMessage({ type: "job-group", op: "add", pgid: FAKE })).toBe(true);
     expect(trackedGroups()).toContain(FAKE);
@@ -102,7 +126,8 @@ describe("process-group registry (main thread)", () => {
     for (const bad of [0, 1, -1, process.pid, FAKE]) {
       expect(tracked).not.toContain(bad);
     }
-    expect(tracked.some((p) => !Number.isInteger(p))).toBe(false);
+    // Nothing at all got in: a win32 ref is opaque, so the pids above are not it.
+    expect(tracked).toEqual([]);
   });
 
   test("applyGroupMessage ignores messages that are not job-group (e.g. mcp-errors)", () => {
@@ -114,14 +139,18 @@ describe("process-group registry (main thread)", () => {
 
 describe("releasing a group (leader exited)", () => {
   test("an empty group is untracked at once", () => {
-    const FAKE = freePgid();
-    trackGroup(FAKE); // no such group exists → ESRCH
-    releaseGroup(FAKE);
-    expect(isLingering(FAKE)).toBe(false);
-    expect(trackedGroups()).not.toContain(FAKE);
+    const ref = track(freePgid()); // no such group exists → empty
+    try {
+      expect(trackedGroups()).toContain(ref);
+      releaseGroup(ref);
+      expect(isLingering(ref)).toBe(false);
+      expect(trackedGroups()).not.toContain(ref);
+    } finally {
+      untrackGroup(ref);
+    }
   });
 
-  test("a group with members stays tracked until a probe finds it empty", async () => {
+  posixOnly("bin")("a group with members stays tracked until a probe finds it empty", async () => {
     // A real group with a live member stands in for `sh` gone + `cmd &` alive.
     const proc = Bun.spawn(["/bin/sh", "-c", "sleep 30"], {
       stdout: "ignore",
@@ -148,7 +177,7 @@ describe("releasing a group (leader exited)", () => {
 });
 
 describe("process-group registry (in a Worker)", () => {
-  test("forwards add/remove to the main thread and installs no handler", async () => {
+  posixOnly("os")("forwards add/remove to the main thread and installs no handler", async () => {
     const worker = new Worker(new URL("./fixtures/group-worker.ts", import.meta.url).href);
     try {
       const report = await new Promise<{

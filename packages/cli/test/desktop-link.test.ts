@@ -10,7 +10,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { type DesktopLink, createDesktopLink, desktopHelperLogPath } from "../src/desktop-link.ts";
 
 const FIXTURE = join(import.meta.dir, "fixtures", "fake-desktop-helper.ts");
@@ -72,7 +72,11 @@ describe("where the helper is found, and the cost of not finding it", () => {
     const { desktopHelperCandidates } = await import("../src/desktop-link.ts");
     expect(
       desktopHelperCandidates({ execPath: "/opt/bin/tentacle", configDir: "/home/u/.tentacle" }),
-    ).toEqual(["/opt/bin/tentacle-desktop", "/home/u/.tentacle/desktop/bin/tentacle-desktop"]);
+    ).toEqual([
+      // Host paths: the source builds them with `resolve` (drive + `\` on win32).
+      resolve("/opt/bin/tentacle-desktop"),
+      resolve("/home/u/.tentacle/desktop/bin/tentacle-desktop"),
+    ]);
   });
 });
 

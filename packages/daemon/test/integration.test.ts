@@ -14,6 +14,7 @@ import type { EnqueueResult, KnownSessionUpdateParams, StopReason } from "@tenta
 import { ToolRegistry, shellTool } from "@tentacle/tools";
 import { RpcPeer, createChannelPair } from "@tentacle/transport";
 import { DomainErrorCode, RpcError } from "@tentacle/transport";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { Connection } from "../src/connection.ts";
 import {
   type Attachment,
@@ -646,72 +647,75 @@ describe("daemon ↔ client (in-memory)", () => {
 });
 
 describe("connection close", () => {
-  test("Connection.close() only detaches: the jobs live on; session/close from another connection kills them", async () => {
-    const m = `3${Math.floor(Math.random() * 900000 + 100000)}`;
-    const alive = (): number =>
-      Bun.spawnSync(["pgrep", "-f", `sleep ${m}`])
-        .stdout.toString()
-        .trim()
-        .split("\n")
-        .filter(Boolean).length;
-    const created: BackgroundJobs[] = [];
-    const host = new SessionHost({
-      defaultCwd: "/tmp/daemon-work",
-      createAgent: () => {
-        const permissions = new PermissionBroker();
-        // Grace ≫ the 2 s wait below: only session/close's group SIGTERM can pass.
-        const jobs = new BackgroundJobs(new HostExecution({ killGraceMs: 10_000 }));
-        created.push(jobs);
-        const agent = new Agent({
-          model: new ScriptedProvider([]),
-          tools: new ToolRegistry(),
-          env: noopEnv,
-          requestPermission: (req, options) => permissions.request(req, options),
-        });
-        return { agent, permissions, jobs };
-      },
-    });
-    const [daemonCh, clientCh] = createChannelPair();
-    const connection = new Connection(daemonCh, host);
-    const client = new RpcPeer(clientCh, {});
-    try {
-      await client.request("initialize", INIT);
-      const { sessionId } = (await client.request("session/open", { create: true })) as {
-        sessionId: string;
-      };
-      const jobs = created[0];
-      expect(jobs).toBeDefined();
-      jobs?.start(`sleep ${m}; true`);
-      const deadline = Date.now() + 2000;
-      while (alive() < 2 && Date.now() < deadline) {
-        await tick(20);
+  posixOnly("bin")(
+    "Connection.close() only detaches: the jobs live on; session/close from another connection kills them",
+    async () => {
+      const m = `3${Math.floor(Math.random() * 900000 + 100000)}`;
+      const alive = (): number =>
+        Bun.spawnSync(["pgrep", "-f", `sleep ${m}`])
+          .stdout.toString()
+          .trim()
+          .split("\n")
+          .filter(Boolean).length;
+      const created: BackgroundJobs[] = [];
+      const host = new SessionHost({
+        defaultCwd: "/tmp/daemon-work",
+        createAgent: () => {
+          const permissions = new PermissionBroker();
+          // Grace ≫ the 2 s wait below: only session/close's group SIGTERM can pass.
+          const jobs = new BackgroundJobs(new HostExecution({ killGraceMs: 10_000 }));
+          created.push(jobs);
+          const agent = new Agent({
+            model: new ScriptedProvider([]),
+            tools: new ToolRegistry(),
+            env: noopEnv,
+            requestPermission: (req, options) => permissions.request(req, options),
+          });
+          return { agent, permissions, jobs };
+        },
+      });
+      const [daemonCh, clientCh] = createChannelPair();
+      const connection = new Connection(daemonCh, host);
+      const client = new RpcPeer(clientCh, {});
+      try {
+        await client.request("initialize", INIT);
+        const { sessionId } = (await client.request("session/open", { create: true })) as {
+          sessionId: string;
+        };
+        const jobs = created[0];
+        expect(jobs).toBeDefined();
+        jobs?.start(`sleep ${m}; true`);
+        const deadline = Date.now() + 2000;
+        while (alive() < 2 && Date.now() < deadline) {
+          await tick(20);
+        }
+        expect(alive()).toBe(2); // sh + sleep: the job really runs
+
+        const exited = new Promise<void>((resolve) => jobs?.onExit(() => resolve()));
+        connection.close();
+        await tick(300);
+        expect(alive()).toBe(2); // the session (and its job) outlived the connection
+        expect(host.get(sessionId)).toBeDefined();
+
+        const [d2, c2] = createChannelPair();
+        new Connection(d2, host);
+        const other = new RpcPeer(c2, {});
+        await other.request("initialize", INIT);
+        expect(await other.request("session/close", { sessionId })).toEqual({ closed: true });
+        expect(host.get(sessionId)).toBeUndefined();
+
+        const until = Date.now() + 2000;
+        while (alive() > 0 && Date.now() < until) {
+          await tick(50);
+        }
+        expect(alive()).toBe(0);
+        await exited;
+        expect(jobs?.list().map((j) => j.status)).toEqual(["killed"]);
+      } finally {
+        Bun.spawnSync(["pkill", "-9", "-f", `sleep ${m}`]);
       }
-      expect(alive()).toBe(2); // sh + sleep: the job really runs
-
-      const exited = new Promise<void>((resolve) => jobs?.onExit(() => resolve()));
-      connection.close();
-      await tick(300);
-      expect(alive()).toBe(2); // the session (and its job) outlived the connection
-      expect(host.get(sessionId)).toBeDefined();
-
-      const [d2, c2] = createChannelPair();
-      new Connection(d2, host);
-      const other = new RpcPeer(c2, {});
-      await other.request("initialize", INIT);
-      expect(await other.request("session/close", { sessionId })).toEqual({ closed: true });
-      expect(host.get(sessionId)).toBeUndefined();
-
-      const until = Date.now() + 2000;
-      while (alive() > 0 && Date.now() < until) {
-        await tick(50);
-      }
-      expect(alive()).toBe(0);
-      await exited;
-      expect(jobs?.list().map((j) => j.status)).toEqual(["killed"]);
-    } finally {
-      Bun.spawnSync(["pkill", "-9", "-f", `sleep ${m}`]);
-    }
-  });
+    },
+  );
 });
 
 // docs/fix/autoaccept-wake-turns.md T1: the `wake-` prefix is the daemon's own.

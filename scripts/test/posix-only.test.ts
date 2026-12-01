@@ -167,11 +167,16 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     ["packages/cli/test/pod-install-dir.test.ts", 6],
     ["packages/cli/test/serve-resident.test.ts", 1],
     ["packages/cli/test/update.test.ts", 1],
+    // The looped pair: a real job found and killed with `pgrep`/`pkill`.
+    ["packages/cli/test/worker-exit-net.test.ts", 1],
     ["packages/cli/test/workspace-io.test.ts", 1],
     ["packages/cli/test/workspace-mount.test.ts", 1],
     ["packages/daemon/test/device-store.test.ts", 1],
+    ["packages/daemon/test/integration.test.ts", 1],
+    ["packages/daemon/test/session-reaper.test.ts", 1],
     ["packages/docker/test/ssh-dialer.test.ts", 1],
     ["packages/exec/test/confinement.test.ts", 1],
+    ["packages/exec/test/process-group.test.ts", 2],
     ["packages/exec/test/read-bytes.test.ts", 1],
     ["packages/tui/test/attach-files.test.ts", 1],
     ["packages/tui/test/clipboard.test.ts", 1],
@@ -197,9 +202,14 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     ["packages/cli/test/voice-tui-config.test.ts", 1],
     ["packages/docker/test/byte-duplex.test.ts", 2],
     ["packages/docker/test/ssh-dialer.test.ts", 1],
+    // pid == ref, the worker message and the worker forwarding: POSIX process
+    // groups only (win32 never forwards, `process-group.ts` D8).
+    ["packages/exec/test/process-group.test.ts", 3],
     // SIGHUP/SIGTERM delivery + POSIX exit codes (W4 owns win32 signals);
     // the rest of the file runs natively since docs/feat/windows-shell.md.
     ["packages/exec/test/process-tree.test.ts", 2],
+    // `sips` under `sandbox-exec`: macOS only.
+    ["packages/tools/test/heic-convert.test.ts", 1],
     // SIGHUP delivery to a real process (docs/feat/windows-signals.md T5).
     ["packages/tui/test/terminal-exit-net.test.ts", 1],
   ],

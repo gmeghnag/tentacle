@@ -30,6 +30,12 @@ import { fileTrustStore } from "../src/hooks-trust.ts";
 import { hooksTrustPrecheck, serveHooksTrustPrecheck } from "../src/serve-hooks-trust.ts";
 import { daemonStoreDir, startDaemon } from "../src/serve.ts";
 
+/**
+ * The hook that drops `marker`: quoted and `/`-separated, because Git Bash eats a
+ * bare win32 `\` (and then "the hook did not run" would pass for any hook).
+ */
+const touchCommand = (marker: string): string => `touch '${marker.replaceAll("\\", "/")}'`;
+
 /** The paired phone's Noise key (a fixed one: pairing is the registry, not the test). */
 const DEVICE_KEY = new Uint8Array(32).fill(2);
 
@@ -251,7 +257,7 @@ describe("the serve host's own hooks trust", () => {
     mkdirSync(join(where.cwd, ".agents"), { recursive: true });
     writeFileSync(
       join(where.cwd, ".agents", "hooks.json"),
-      `${JSON.stringify({ hooks: [{ event: "turn_start", command: `touch ${marker}` }] })}\n`,
+      `${JSON.stringify({ hooks: [{ event: "turn_start", command: touchCommand(marker) }] })}\n`,
     );
     const { handle } = await serveAt(where);
     const precheck = serveHooksTrustPrecheck(where.configDir);
@@ -290,7 +296,7 @@ describe("project hooks in a serve turn", () => {
     mkdirSync(join(where.cwd, ".agents"), { recursive: true });
     writeFileSync(
       join(where.cwd, ".agents", "hooks.json"),
-      `${JSON.stringify({ hooks: [{ event: "turn_start", command: `touch ${marker}` }] })}\n`,
+      `${JSON.stringify({ hooks: [{ event: "turn_start", command: touchCommand(marker) }] })}\n`,
     );
     const { handle } = await serveAt(where);
     const asked: HooksTrustParams[] = [];
@@ -333,7 +339,7 @@ describe("project hooks in a serve turn", () => {
     mkdirSync(join(where.cwd, ".agents"), { recursive: true });
     writeFileSync(
       join(where.cwd, ".agents", "hooks.json"),
-      `${JSON.stringify({ hooks: [{ event: "turn_start", command: `touch ${marker}` }] })}\n`,
+      `${JSON.stringify({ hooks: [{ event: "turn_start", command: touchCommand(marker) }] })}\n`,
     );
     // Discover the folder+hash the way the agent does, then trust it here.
     const { discoverProjectHooks } = await import("@tentacle/config");
@@ -375,7 +381,7 @@ describe("S4 review round 1: the relay route and the host's `never`", () => {
     mkdirSync(join(where.cwd, ".agents"), { recursive: true });
     writeFileSync(
       join(where.cwd, ".agents", "hooks.json"),
-      `${JSON.stringify({ hooks: [{ event: "turn_start", command: `touch ${marker}` }] })}\n`,
+      `${JSON.stringify({ hooks: [{ event: "turn_start", command: touchCommand(marker) }] })}\n`,
     );
     return marker;
   }

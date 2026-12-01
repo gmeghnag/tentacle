@@ -161,11 +161,14 @@ describe("file key store", () => {
 
 describe("spawnRun (the production runner, on harmless commands)", () => {
   test("delivers stdin, closes it, and returns stdout and the exit code", async () => {
-    expect(await spawnRun("/bin/cat", [], "secret line\n")).toEqual({
+    // Bun children, so the runner is exercised on every OS. The echo child only
+    // finishes if stdin is closed.
+    const echo = "process.stdout.write(await Bun.stdin.text())";
+    expect(await spawnRun(process.execPath, ["-e", echo], "secret line\n")).toEqual({
       code: 0,
       stdout: "secret line\n",
     });
-    expect((await spawnRun("/usr/bin/false", [])).code).toBe(1);
+    expect((await spawnRun(process.execPath, ["-e", "process.exit(1)"])).code).toBe(1);
   });
 
   test("a command that cannot start is a failed run, never a rejection", async () => {
