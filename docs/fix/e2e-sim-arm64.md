@@ -173,7 +173,63 @@ Then `bun run check`.
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-sonnet-5-5, 2026-12-01*
+
+### Load-bearing check, static part (holds)
+
+- `XcodeBuild.js:264-274` (`@expo/cli` 58.1.14) spreads `process.env`; `:319`
+  passes those options to `spawn('xcodebuild', …)`.
+- `XcodeBuild.js:281-312`: the args carry `id=<udid>`, no `ARCHS`, no
+  `ONLY_ACTIVE_ARCH`.
+- `xcodebuild.1:917-920`: the file's settings apply to all targets and override
+  all others.
+
+### As built
+
+1. `run.ts`: exported `buildAndInstall` with the `BuildSpawn` seam (default
+   `Bun.spawn`), no behaviour change.
+2. `apps/mobile/test/e2e-sim-arch.test.ts` (new), RED on the seam-only code:
+   4 pass, 3 fail; test 1 on `expect(existsSync(file)).toBe(true)`,
+   `Received: false`.
+3. `apps/mobile/e2e/sim-arch.xcconfig` (new) and the `run:ios` env + log line:
+   7 pass, 0 fail.
+
+Mutations (each reverted):
+
+| mutation | result |
+|---|---|
+| `run:ios` env back to plain `env` | 3 fail (tests 1, 2, inherited) |
+| xcconfig line made unconditional (`ONLY_ACTIVE_ARCH = YES`) | 1 fail (test 2) |
+
+With `e2e-gate`, `e2e-shard` and `e2e-remote` tests: 158 pass, 0 fail. Two
+earlier runs of the same four files had 1 and 2 fails at load average ~28 (another
+chain was building); the failing tests were not identified. `biome check` clean
+on the changed TS files.
+
+### Drift
+
+- Four tests beyond the plan's three (failure modes): prebuild env untouched,
+  failed prebuild, inherited variable replaced with one log line, no line
+  otherwise.
+- No changelog fragment, as the plan and AGENTS §10 say for a test harness (the
+  spawn brief's template line asked for one).
+
+### PENDING: the real before/after proof (NOT run)
+
+At 02:33-02:37 on 2026-12-01 the `desktop-control-d4b` chain was running the e2e
+harness and its `xcodebuild` on the assigned simulator (`0B43D716-…`, the only
+booted one). One iOS build at a time, so no build was started here: **the
+load-bearing assumption is not proven empirically** and no wall times exist.
+
+To run when `pgrep -fl 'e2e/run.ts|xcodebuild'` shows no other run, from the
+worktree root, following *Execution protocol*:
+
+1. Before: in `run.ts`, change the `run:ios` env back to plain `env`
+   (behaviourally the base harness); run
+   `scripts/e2e-gate.sh <udid> --ios 26 --only 01-shell --no-app-cache`; record
+   the GATE lines, the arch count and `lipo`.
+2. After: restore `env: { ...env, XCODE_XCCONFIG_FILE: xcconfig }`; cold
+   DerivedData; the same command and records.
 
 ## Review
 

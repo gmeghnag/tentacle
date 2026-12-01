@@ -1,0 +1,2 @@
+// Used only by the e2e harness (run.ts): build the simulator app for the destination's arch alone.
+ONLY_ACTIVE_ARCH[sdk=iphonesimulator*] = YES
