@@ -1,0 +1,169 @@
+# feat/tentacle-ps-sections — `tentacle ps`: SESSIONS · DAEMONS · WORKLOADS
+
+> **Status:** implementation (APPROVED — planner, decisions delegated by the owner)
+> **Branch:** `feat/tentacle-ps-sections`
+> **Size:** S · **Blast:** contained (CLI listing; one additive export in `@tentacle/k8s`, OD10) · **Suited:** Sonnet, standard Review
+> **Changelog:** `changelog.d/tentacle-ps.changed.md` — rewrite that unreleased bullet; **no second fragment** (OD12)
+
+## Context
+
+*— claude-sonnet-5-5, 2026-12-01*
+
+Follow-up of the merged `docs/feat/tentacle-ps.md`. Owner 01/12 («Sì, lancialo»): `tentacle ps` with no flags prints up to three sections, like `kubectl get pod,svc`, each only when it has rows. Owner-approved mockup:
+
+```
+$ tentacle ps
+SESSIONS
+ID       SESSION     WHERE    STATE   CLIENTS
+dcc0ce   (pod) ssa   docker   idle    —
+
+DAEMONS
+FOLDER        PID     PORT   SESSIONS   RELAY   STATE
+~/assistant   41210   4001   3          on      needs a token
+
+WORKLOADS
+NAME                ENGINE   WHERE   MOUNT        AGE   STATUS
+tentacle-c219402f   podman   local   ~/tentacle   25d   unreachable
+podman local: not reachable — run podman machine start
+```
+
+Requirements: one blank line between sections; nothing at all → `No sessions, daemons or workloads.`; `--sessions` / `--daemons` / `--workloads` print only that table (`--engine`/`--all` keep working with `--workloads`); `-q` stays session ids; `-v` as today; engines queried in parallel under a short bound; an unreachable or slow engine is ONE note line, never a block or a failure; the footer «N kept workloads not in use» is removed.
+
+Today (this branch @ 81cffb62): plain `ps` prints only the session table and never dials an engine (`packages/cli/src/main.ts:1352-1372`, `ps-cmd.ts:231-239`); the engine table needs `--workloads` (`main.ts:1375-1410`); `--sessions` / `--daemons` do not exist (`flags.ts:242-252`).
+
+**Repro** (why a timer alone cannot bound the engine query), run 2026-12-01 from `.tentacle/tmp/tentacle-ps-sections/block.ts`:
+
+```ts
+import { writeFileSync } from "node:fs";
+import { loadKubeClientOptions } from "<worktree>/packages/k8s/src/kube-auth.ts";
+
+const path = `${import.meta.dir}/kubeconfig`;
+const plugin = { command: "sh", args: ["-c", 'sleep 2; echo "{}"'] };
+writeFileSync(path, JSON.stringify({
+  apiVersion: "v1", kind: "Config", "current-context": "c",
+  contexts: [{ name: "c", context: { cluster: "x", user: "u" } }],
+  clusters: [{ name: "x", cluster: { server: "https://127.0.0.1:1" } }],
+  users: [{ name: "u", user: { exec: plugin } }],
+}));
+const t0 = Date.now();
+setTimeout(() => console.log(`300 ms timer fired after ${Date.now() - t0} ms`), 300);
+loadKubeClientOptions({ path });
+console.log(`loadKubeClientOptions returned after ${Date.now() - t0} ms`);
+```
+
+```
+loadKubeClientOptions returned after 2057 ms
+300 ms timer fired after 2058 ms
+```
+
+## Implementation
+
+*— claude-sonnet-5-5, 2026-12-01* · **APPROVED**
+
+### Load-bearing assumption
+
+**Building an engine host and asking it can both sit under one timer without blocking the event loop.** It is FALSE today for one path, and the change must fix it:
+
+- `verify` calls `deps.hostFor(entry)` synchronously and bounds only `describe` (`kept-cmd.ts:105-116`).
+- For a k8s entry without a `server` override, `buildEngineHost` calls `loadKubeClientOptions` (`engine-select.ts:607-628`), which runs the kubeconfig exec plugin with `Bun.spawnSync` and no timeout (`kube-auth.ts:59-68`, `129-130`). The Repro shows the loop frozen: a slow plugin would delay `ps`, and the daemons' timers with it, without limit.
+
+The other paths hold: docker/podman host construction is endpoint resolution plus a lazy client (`engine-select.ts:637-661`); the dial happens inside `describe`; `ssh` is an async child (`ssh-dialer.ts:75-76`) killed by the exit net (`packages/exec/src/process-group.ts:166-207`); the CLI ends with `process.exit(await main(...))` (`main.ts:2972-2973`), so an abandoned socket or request cannot keep `ps` alive.
+
+### Preconditions
+
+- Entries are already verified in parallel (`kept-cmd.ts:168-174`); `bounded` rejects past `ms` (`kept-cmd.ts:96-102`); today's bound is 3 s (`kept-cmd.ts:54`).
+- Daemons are asked in parallel under `PS_DAEMON_TIMEOUT_MS` = 1500 (`ps-cmd.ts:43`, `241`); faults come back as `DaemonFact`, never a throw.
+- The workload table, `gone` hiding and notes are pure (`kept.ts:363`, `396-425`, `537-550`).
+- A daemon record carries pid, port, cwd, `addresses`, `serveId` (`device-store.ts:1355-1377`) but no relay flag. `serve` appends `<relay>/d/<serveId>/e2e` to `addresses` exactly when the relay is on (`serve.ts:1224`, `1282-1312`; format `protocol/src/relay.ts:542`). The list is cut to `MAX_PAIRING_ADDRESSES` = 8 with the relay LAST (`device-store.ts:1422-1427`, `pairing.ts:50`).
+- A daemon that needs a token or uses TLS is not listed, so its session count is unknown (`serve-pick.ts:50-63`, `ps-cmd.ts:89-95`, `111-118`).
+- §7: WHERE to dial still comes only from the laptop index; `hostFor` is built from the entry (`main.ts:1391`). Exec plugins come from the user's own kubeconfig. Nothing pod-originated gains an effect. No trust rule changes.
+
+#### Orchestrator decisions
+
+| # | Question | Decision (recommended, taken) |
+|---|---|---|
+| OD1 | «minus the daemon rows» | The rows that describe a DAEMON (fault rows: no id, session `—`) move to DAEMONS. Daemon-hosted SESSION rows (`daemon ~/x`) stay in SESSIONS. |
+| OD2 | MODEL column | One workload table, as in the mockup (no MODEL), in plain `ps` and `--workloads`. `-v` still shows the model. |
+| OD3 | Headers when filtered | Section titles only in the plain view. A filter prints the bare table; empty → header row only (today's `--workloads`). |
+| OD4 | Combining flags | `--sessions`, `--daemons`, `--workloads` are pairwise exclusive. `--engine`/`--all` only with `--workloads` (refused otherwise, as today). |
+| OD5 | `-q` / `-v` | `-q` and `--sessions -q`: session short ids. `-v` and `--sessions -v`: today's blocks, daemon fault blocks included. Neither queries an engine. `--daemons -q`: pids; `--daemons -v`: one block per daemon. `--workloads -q`/`-v`: as today. |
+| OD6 | SESSIONS count | Non-archived entries listed; `N+` when the listing was cut; `?` when the daemon was not listed (the mockup's `3` beside `needs a token` cannot be known without reading the daemon's files — never guessed). |
+| OD7 | RELAY cell | From the record, no format change: `on` if an address ends `/d/<serveId>/e2e`; else `?` if there is no `serveId` or the list holds 8 entries (the relay one may be cut off); else `off`. It means "this daemon runs with the relay enabled", not "connected now". |
+| OD8 | STATE words | `ok` for a listed daemon; otherwise `faultState`, with `needs a token — not asked` shortened to `needs a token` (the mockup). |
+| OD9 | Bounds | Plain `ps`: `PS_ENGINE_TIMEOUT_MS` = 1500. `--workloads` and `rm` keep 3 s and the synchronous kubeconfig loader, so a slow or browser-based login keeps working there. |
+| OD10 | Exec plugin | Additive `loadKubeClientOptionsAsync` in `@tentacle/k8s`, used only by plain `ps`. Rejected: `spawnSync` with a timeout (still blocks, once per entry); skipping k8s in plain `ps` (hides rows). |
+| OD11 | Note | `<engine> <where>: not reachable — <cause>`; the missing-socket causes are `run podman machine start` / `is Docker Desktop running?`. One per engine+where. Dim, STDERR (`docs/fix/cli-output-streams.md`), written after the table, so it sits under WORKLOADS; engine notes come first. Same text for `--workloads`. |
+| OD12 | Changelog | Rewrite `changelog.d/tentacle-ps.changed.md`. |
+
+### Design
+
+1. **`@tentacle/k8s` `kube-auth.ts`.** Split `loadKubeClientOptions` into two private steps (resolve the context from the file; assemble the options from `ctx` + exec status). The sync function keeps its behaviour. Add `loadKubeClientOptionsAsync(options & { execTimeoutMs })`: the plugin runs with `Bun.spawn` (`stdin: "ignore"`, piped output, `timeout: execTimeoutMs`, `killSignal: "SIGKILL"`). Decide the timeout from `proc.exited`/`signalCode` and do **not** await the streams after a kill (a grandchild may hold the pipe). Start draining both streams before awaiting exit. Errors name the plugin, as the sync path does.
+2. **`engine-select.ts`.** `EngineHostIO` gains the kube loader (default: the sync one), used at the `loadKubeClientOptions` call. Add `buildEngineHostBounded(kind, options, execTimeoutMs, io)`: non-k8s or a `server` override → `buildEngineHost` unchanged; else preload with the async loader (same namespace/context rule) and call `buildEngineHost` with a loader returning the preloaded options. One namespace/context rule, not two. The async loader is injectable for tests.
+3. **`kept.ts`.** `renderTable` drops MODEL. `unreachableNote` per OD11.
+4. **`kept-cmd.ts`.** `KeptDeps.hostFor` may return `EngineHost | Promise<EngineHost>`. `verify` puts build + `describe` inside one `bounded` call (an async closure, so a synchronous builder still runs before the timer starts: unchanged for `rm`). Export `verifyKept(entries, { all }, deps)` → `{ rows, notes, kube }` (verify in parallel, `relayRow`, sort, `shownInPs`, notes deduped by engine+where); `psCommand` uses it.
+5. **`ps-view.ts` (all branching and strings).**
+   - `PsRow` gains `fault?: true`; `renderPsTable` omits those rows; `renderPsVerbose` keeps them.
+   - `PsView` gains `daemons: PsDaemonRow[]` (folder via `untrustedText(formatMount(...))`, pid, port, sessions, relay, state), in record order. `relayWord(record)` implements OD7.
+   - `renderDaemonTable`, `renderDaemonVerbose`, `renderDaemonQuiet`; one shared column-padding helper.
+   - `renderPsOverview({ sessions, daemons, workloads })` (`workloads` = table lines, empty when there are no rows): title + table for each non-empty section, `""` between them; all empty → `["No sessions, daemons or workloads."]`. "Non-empty sessions" is judged after removing fault rows.
+   - Delete `keptIdle` and its footer.
+6. **`ps-cmd.ts` (gather + print only).** Options gain `only?: "sessions" | "daemons"`. `PsDeps` gains a **required** `workloads: Pick<KeptDeps, "hostFor" | "kubeconfig" | "timeoutMs">` (`timeoutMs` defaults to `PS_ENGINE_TIMEOUT_MS`). Only the plain view (no `only`, no `-q`/`-v`) calls `verifyKept`, in one `Promise.all` with the daemon asks; the index is read once and its problems reported once. `-q`/`-v` and the filtered views never touch an engine; `--sessions` and `-q` still ask the daemons (they hold the sessions).
+7. **`flags.ts`.** `ps` bools `sessions`, `daemons`; the three pairwise conflicts. Usage: `tentacle ps [--sessions|--daemons|--workloads] [-q|--quiet] [-v|--verbose] [--engine kubernetes|docker|podman] [-a|--all] (--engine/--all need --workloads)`.
+8. **`main.ts`.** Pass `only` and the workload deps: `hostFor` = `buildEngineHostBounded(..., PS_ENGINE_TIMEOUT_MS - 200)` so the plugin is killed before `ps` exits. Refusal text: `--engine and --all filter workloads: add --workloads`. Replace the stale `ps` help block (`main.ts:379-382`).
+
+### Files
+
+1. `packages/k8s/src/kube-auth.ts` (+ new `packages/k8s/test/kube-auth.test.ts`)
+2. `packages/cli/src/engine-select.ts`
+3. `packages/cli/src/kept.ts`
+4. `packages/cli/src/kept-cmd.ts`
+5. `packages/cli/src/ps-view.ts`
+6. `packages/cli/src/ps-cmd.ts`
+7. `packages/cli/src/flags.ts`
+8. `packages/cli/src/main.ts`
+9. `docs/guide/running.md` (~l.188-213: the three sections, no MODEL column, new note text), `changelog.d/tentacle-ps.changed.md`
+10. Tests that pin changed behaviour: `ps-view`, `ps-cmd`, `ps-dispatch`, `kept-cmd`, `kept-where` (`.test.ts`), `main.test.ts:2544`, any other table pin the run reveals.
+
+`daemon-stop.ts:112` reuses `faultState` and picks up the shorter word; no edit.
+
+### Failure modes
+
+| Case | Convergence |
+|---|---|
+| Engine hangs (build or `describe`) | `unreachable` row + one note after 1.5 s; sessions and daemons printed; exit 0 |
+| Exec plugin slow or waiting for a login | Killed at 1.3 s; same note. `ps --workloads` still waits for it. A plugin may open a browser before the kill (as pre-`tentacle-ps` `ps` did) |
+| Host cannot be built / plugin fails / rejects after the bound | `unreachable` note; the late rejection is already handled by the race |
+| Several entries on one dead location | Rows all listed, one note |
+| Only `gone` workloads | Hidden → section omitted (`--workloads -a` lists them) |
+| Daemon hung / token / TLS / other version | One DAEMONS row with the word, SESSIONS `?`; no session row |
+| Listing cut with partial pages | Session rows shown, count `N+`, existing cut note |
+| Broken daemon, presence or kept file | STDERR note as today; with no other rows, STDOUT still says `No sessions, daemons or workloads.` |
+| Older record without `serveId`, or 8 addresses without a relay match | RELAY `?` |
+| Untrusted folder / engine text | `untrustedText` on every cell |
+
+### Tests
+
+Red first on the current code (an assertion, not an import error: write dispatch/cmd tests against existing entry points before adding new exports; for new pure functions add a stub returning `[]`). Fake engines as in `kept-cmd.test.ts`, fake daemons as in `ps-cmd.test.ts`; no real engine.
+
+- **`ps-view`:** all 8 empty/non-empty combinations (titles, one blank line, the nothing line); fault rows absent from the session table and present in `-v`; a daemon with only a fault yields no SESSIONS section; the mockup's rows; count with archived entries, `N+`, `?`; relay `on`/`off`/`?` (no `serveId`; 8 addresses; another id's `/d/` path → `off`); control characters in a folder; no footer.
+- **`ps-cmd`, parallel:** the fake daemon answers `session/list` only after the fake `describe` was called (serial gathering times it out → red); no fixed sleep as a sync point.
+- **`ps-cmd`, bound:** a `describe` that never settles and, separately, an async `hostFor` that never settles, with a small `timeoutMs` → sessions printed, one note, exit 0, row `unreachable`. Mutation: leave the build outside `bounded` → red.
+- **`ps-cmd`:** `-q`, `-v`, `--sessions`, `--daemons` call `hostFor` zero times; plain `ps` omits a `gone` row; two entries on one dead location → one note.
+- **`k8s`:** temp kubeconfig whose plugin is `sh -c 'sleep 5; echo {}'`, `execTimeoutMs` 200 → rejects naming the plugin well before 5 s and a timer armed before the call fires meanwhile (skip on win32); a fast plugin yields the same token as the sync loader; a non-zero exit carries stderr. Mutation: `spawnSync` → red.
+- **`engine-select`:** `buildEngineHostBounded` preloads with the entry's context and namespace; a `server` override never calls the loader.
+- **`ps-dispatch`:** empty config → the nothing line; a kept docker entry at a nonexistent socket → `WORKLOADS`, `unreachable`, one note; each filter prints only its header; each pair of filters is a usage error; `--engine` without `--workloads` refused.
+- **`kept` / `kept-where`:** no MODEL column; the note strings.
+
+### Validation
+
+`bun test packages/cli/test/ps-view.test.ts` (and each touched file) per slice, then `bun run check` against the clean lint baseline.
+
+### Notes / debt
+
+- A daemon whose heartbeat is over 30 s stale is skipped (`ps-cmd.ts:227`), so a long-stopped one is in no section. Unchanged.
+- N entries on one exec-auth context start N plugins at once; no per-context cache.
+- A reachable but slow (cold `ssh`) engine can read `unreachable` in plain `ps`; the note says `no answer within 1.5s`, and `--workloads` allows 3 s.
+
+## Execution
+
+## Review
