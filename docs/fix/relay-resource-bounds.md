@@ -442,3 +442,69 @@ Results: `apps/relay/test` **302 pass / 0 fail** (14 files, 1333 expect, 16.1 s)
 Not run here (the orchestrator runs the gate): full `bun run check`.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-01* (fresh context; same model family as the
+planner, so shared blind spots are possible)
+
+**Verdict: REQUEST-CHANGES** — part (B), the exact gauges, holds. Part (A) bounds
+the relay's *accounted* bytes, but not the memory it actually holds.
+
+**Findings**
+
+1. **HIGH — a budget close frees the accounting at once, but Bun keeps the leg's
+   buffer for up to the idle timeout.** `chargeBuffer` → `closeBoth` →
+   `closeSocket` → `ws.close(code)` (`apps/relay/src/server.ts:344`, `:390`). Bun
+   runs the `close` handler synchronously, so `budget.release` (`:571`) and the
+   core's `open` gauge release run at once. A graceful close, though, keeps the
+   whole queued buffer until the stuck peer reads or the idle timeout fires
+   (60 s, `server.ts:64`). Probe (`.tentacle/tmp/relay-resource-bounds/review-close-mem.ts`,
+   Bun 1.4.3, 10 non-reading legs × 8 MiB, idle 120 s):
+   - With `close(4429)`: the close handlers ran synchronously and
+     `getBufferedAmount` read 0. RSS stayed at 74–77 MiB for 12 s. When the
+     readers resumed, each one received **8.00 MiB**: the buffer was still held.
+   - With idle 8 s: RSS was freed only by t = 40 s.
+   - With `ws.terminate()`: RSS went from 74 to 18 MiB within 100 ms, and each
+     reader got only its kernel share (1.7–2.9 MiB).
+
+   Scenario: one attacker controls both legs (its own daemon id plus phone
+   dials). It runs 30 dials per minute per /64 (`dialsPerMinutePerIp`), and on
+   each one the accept leg stops reading. Each leg is closed by the budget and
+   drops out of `bufferedBytes`, yet pins about 8 MiB for about 60 s. That is
+   about 240 MiB per /64, so two /64s reach `MemoryMax=512M`, the exact failure
+   in Context (A). `server-backpressure.test.ts` asserts the *accounted* total,
+   which is a weaker correlate than real memory (§2/§9).
+   **Fix direction:** `terminate()` the leg the budget picked; the stuck reader
+   never sees a close code anyway. Close its peer gracefully with `4429`. Then
+   add a test that proves the memory is gone, e.g. the stuck reader resumes and
+   gets ≪ the leg cap, or RSS returns to near baseline.
+
+**Gate:** `bun test apps/relay/test packages/protocol/test/relay.test.ts` →
+350 pass / 0 fail (15 files); `bun run lint` clean (3039 files);
+`bun run typecheck` clean. I did not run the full `bun run check`. The mobile
+e2e gate is not applicable: no mobile or app code is touched.
+
+**Mutation (non-vacuity):** these were reverted and the tree is byte-clean
+(`git status` empty).
+- M1: `chargeBuffer` always returns early. All 3 `server-backpressure` tests
+  fail.
+- M2: re-adding `maxTrackedIps` eviction to `gauges` makes all 3 new
+  `relay-core` gauge tests fail.
+
+**Premises:** these were checked and are TRUE: no pause/resume on
+`ServerWebSocket`; every close funnels through `close(ws)`; the limits seam.
+FALSE (in spirit), see F1: "the closed legs' bytes stay counted until
+`close(ws)` fires". `close(ws)` fires synchronously, while the memory outlives
+it.
+
+**Attacks tried**
+- Close then re-dial, with memory measured outside the budget: found F1.
+- A gauge entry leaking on the refuse paths or on re-register: none
+  (`dropIfEmpty` runs on each refusal).
+- A late `observe` resurrecting a closed leg: guarded by `data.done`.
+- Control sockets entering the budget via `drain`: they are observed at about
+  0 only, and Bun's 1.25× backstop still applies. Not a finding.
+- A global overrun picking a closing leg: excluded by the `closing` set.
+
+**Executor:** honest and thorough. The drift is documented and the mutations
+are real. It missed that Bun's `close()` keeps the buffer after the handler has
+run.
