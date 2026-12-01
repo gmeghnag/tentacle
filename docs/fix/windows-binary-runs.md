@@ -114,7 +114,7 @@ Red before green, each shown failing first (§9):
 - **The guard:** no unit test can show `import.meta.main` false off Windows. Its red/green is R1 (v0.11.0 exe red, fixed exe green), plus a mutation: build on the PC with the define removed → smoke red.
 
 **Execution order.**
-- **Step 0:** update `C:\Users\giuli\tentacle-w2` with a git bundle, as in `docs/feat/windows-terminal-tui.md`. Copy the probe (Context: `probe/main.ts` + `probe/build.ts`, compiled with `bun-windows-x64` from the Mac at Bun 1.4.3, or on the PC) to `%TEMP%\tentacle-fix\`. Run it. Record the output here.
+- **Step 0:** update `C:\Users\<user>\tentacle-w2` with a git bundle, as in `docs/feat/windows-terminal-tui.md`. Copy the probe (Context: `probe/main.ts` + `probe/build.ts`, compiled with `bun-windows-x64` from the Mac at Bun 1.4.3, or on the PC) to `%TEMP%\tentacle-fix\`. Run it. Record the output here.
 - **Step 1:** implement files 1–6.
 - **Step 2:** on the PC, run R1 red → green with `TENTACLE_RELEASE=1 bun run compile`.
 - **Step 3:** on the PC, run `tentacle.exe "rispondi solo ok"` against a model; the config from the windows-terminal-tui run is acceptable.
