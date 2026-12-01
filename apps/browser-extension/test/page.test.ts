@@ -361,6 +361,22 @@ describe("E1 design 2: only rendered controls are listed", () => {
     expect(outlineOf(create(docOf([box])))).toBe("");
   });
 
+  // Review 5: the `display:contents` guard was untested (removing it left every
+  // test green — the fixture's `checkVisibility` returned true).
+  test("a display:contents control stays listed even when checkVisibility says no", () => {
+    const contents = el(
+      "button",
+      { "aria-label": "contents-no-box" },
+      {
+        style: { display: "contents" },
+        getClientRects: () => [],
+        checkVisibility: () => false,
+      },
+    );
+    append(contents, el("span", {}, { text: "child" }));
+    expect(labels(outlineOf(create(docOf([contents]))))).toEqual(["contents-no-box"]);
+  });
+
   test("absent APIs degrade to today's behaviour; nothing throws", () => {
     const d = docOf([el("button", {}, { text: "plain" })]);
     d.defaultView = undefined;
@@ -433,6 +449,17 @@ describe("E1 load-bearing: an open shadow root's control is a first-class ref", 
     inner.isConnected = false;
     expect(p.handle({ kind: "click", ref }).error).toContain("stale");
   });
+
+  // Review 5: nothing pinned a host's shadow content as an outline root either.
+  test("a `selector` pointing at a host lists its shadow controls", () => {
+    const host = shadowHost("x-panel", {}, [el("button", {}, { text: "Inside" })]);
+    const r = create(docOf([host], "<p>x</p>", { "#panel": host })).handle({
+      kind: "read",
+      mode: "outline",
+      selector: "#panel",
+    }).value;
+    expect(labels(r.text)).toEqual(["Inside"]);
+  });
 });
 
 describe("E1 design 4: text is composed in place", () => {
@@ -492,6 +519,56 @@ describe("E1 design 4: text is composed in place", () => {
     ).handle({ kind: "read", mode: "text" }).value;
     expect(r.text).toBe("Delete");
   });
+
+  // Review 2: one unrelated shadow root rebuilt the WHOLE page's text by hand,
+  // losing `innerText`'s own semantics (a <br> became a space).
+  test("one unrelated shadow root does not degrade the rest of the page's text", () => {
+    const para = el("p", {}, { text: "Hello\nworld" });
+    const widget = shadowHost("x-widget", {}, [txt("shadow")]);
+    const r = create(docOf([para, widget])).handle({ kind: "read", mode: "text" }).value;
+    expect(r.text).toContain("Hello\nworld");
+    expect(r.text).toContain("shadow");
+  });
+
+  // Review 5: removing the block newline left every test green.
+  test("blocks on a walked path keep their line breaks", () => {
+    const host = shadowHost("x-list", {}, [
+      el("p", {}, { text: "one" }),
+      el("p", {}, { text: "two" }),
+    ]);
+    const r = create(docOf([host])).handle({ kind: "read", mode: "text" }).value;
+    // Chrome's `innerText` keeps a block boundary (as a blank line).
+    expect(r.text.split("\n").filter(Boolean)).toEqual(["one", "two"]);
+  });
+
+  // Review 5: removing the `BR` line break left every test green.
+  test("a <br> on a walked path is a line break", () => {
+    const host = shadowHost("x-br", {}, [txt("a"), el("br"), txt("b")]);
+    const r = create(docOf([host])).handle({ kind: "read", mode: "text" }).value;
+    expect(r.text).toBe("a\nb");
+  });
+
+  // Review 5: removing the display:none skip left every test green.
+  test("a display:none child is dropped even when it says it renders", () => {
+    const host = shadowHost("x-b", {}, [
+      txt("copy"),
+      el("div", {}, { text: "gone", style: { display: "none" }, checkVisibility: () => true }),
+    ]);
+    expect(create(docOf([host])).handle({ kind: "read", mode: "text" }).value.text).toBe("copy");
+  });
+
+  // Review 5: removing the bare-text visibility check left every test green.
+  test("text under a visibility:hidden host is not read", () => {
+    const host = shadowHost("x-hid", {}, [txt("secret")], {
+      style: { visibility: "hidden" },
+      checkVisibility: () => true,
+    });
+    const r = create(docOf([el("p", {}, { text: "visible" }), host])).handle({
+      kind: "read",
+      mode: "text",
+    }).value;
+    expect(r.text).toBe("visible");
+  });
 });
 
 describe("E1 design 5: facts cross a shadow/slot boundary", () => {
@@ -544,6 +621,66 @@ describe("E1 design 5: facts cross a shadow/slot boundary", () => {
     expect(p3.handle({ kind: "click", ref: payRef, expect: payFacts }).value.clicked).toBe(true);
   });
 
+  // Review 1: a shadow icon glued its text onto the label (`Deleteaccount`,
+  // `trashDelete`), which lost the destructive ask.
+  test("a name keeps word separation across a host and its shadow text", () => {
+    const button = el("button");
+    append(
+      button,
+      shadowHost("x-ic", {}, [el("svg")]),
+      txt(" "),
+      el("span", {}, { text: "Delete" }),
+      txt(" "),
+      el("span", {}, { text: "account" }),
+    );
+    const p = create(docOf([button]));
+    outlineOf(p);
+    const facts = p.handle({ kind: "click", ref: "e1", probe: true }).value.facts;
+    expect(facts.name).toBe("Delete account");
+    const button2 = el("button");
+    append(button2, shadowHost("x-lig", {}, [txt("trash")]), txt("Delete"));
+    const p2 = create(docOf([button2]));
+    outlineOf(p2);
+    expect(p2.handle({ kind: "click", ref: "e1", probe: true }).value.facts.name).toBe(
+      "trash Delete",
+    );
+  });
+
+  // Review 5: the fixture's «Pay» submits by tag, so the chain rule was untested.
+  test("a host's type=submit makes a non-button control submit", () => {
+    const form = el("form", {}, { method: "POST", action: "https://shop.test/go" });
+    const host = shadowHost("x-pay", { type: "submit" }, [
+      el("span", { role: "button", tabindex: "0" }, { text: "Go" }),
+    ]);
+    append(form, host);
+    const p = create(docOf([form]));
+    const facts = p.handle({ kind: "click", ref: refOfLine(outlineOf(p), "Go"), probe: true }).value
+      .facts;
+    expect(facts.tag).toBe("span");
+    expect(facts.submits).toBe(true);
+    expect(facts.formAction).toBe("https://shop.test/go");
+  });
+
+  // Review 3: the joined name was cut at 80, so a host's «Delete» fell off it;
+  // and `includes` was a substring test, so host `order` was dropped from `Border`.
+  test("a host's label survives a long own name; a label match is a word, not a substring", () => {
+    const long = "z".repeat(120);
+    const host = shadowHost("x-danger", { "aria-label": "Delete" }, [
+      el("button", {}, { text: long }),
+    ]);
+    const p = create(docOf([host]));
+    const facts = p.handle({ kind: "click", ref: outlineOf(p).split(" ")[0], probe: true }).value
+      .facts;
+    expect(facts.name).toBe(`${long} · Delete`);
+    const host2 = shadowHost("x-order", { "aria-label": "order" }, [
+      el("button", {}, { text: "Border" }),
+    ]);
+    const p2 = create(docOf([host2]));
+    const facts2 = p2.handle({ kind: "click", ref: outlineOf(p2).split(" ")[0], probe: true }).value
+      .facts;
+    expect(facts2.name).toBe("Border · order");
+  });
+
   test("a light-DOM button inside <a> keeps today's facts (no href)", () => {
     const light = el("button", {}, { text: "Buy" });
     const link = el("a", { href: "https://shop.test/item/1" }, { text: "item" });
@@ -568,15 +705,53 @@ describe("E1 design 7: a result cap is flagged, a cut label says …", () => {
     expect(at.truncated).toBe(false);
   });
 
-  test("an outline label over 80 ends in …; the facts name stays a plain cut", () => {
+  test("an outline label over 80 ends in …; the facts name is not cut", () => {
     const long = "x".repeat(120);
     const p = create(docOf([el("button", {}, { text: long })]));
     const label = labels(outlineOf(p))[0];
     expect(label).toHaveLength(80);
     expect(label.endsWith("…")).toBe(true);
-    const facts = p.handle({ kind: "click", ref: "e1", probe: true }).value.facts;
-    expect(facts.name).toHaveLength(80);
-    expect(facts.name.endsWith("…")).toBe(false);
+    // A fact has no length limit (Review 3): only the ask label slices it.
+    expect(p.handle({ kind: "click", ref: "e1", probe: true }).value.facts.name).toBe(long);
+  });
+
+  // Review 4: the hook sliced first, so the ring's `…` never appeared on a
+  // console entry; the old test pushed into the ring directly.
+  test("an over-length console entry from the MAIN-world hook ends in …", async () => {
+    const src = await Bun.file(new URL("../src/console-hook.js", import.meta.url)).text();
+    const seen: Any[] = [];
+    const fakeConsole: Any = { log() {}, info() {}, warn() {}, error() {}, debug() {} };
+    class FakeEvent {
+      type: string;
+      detail: Any;
+      constructor(type: string, init: Any = {}) {
+        this.type = type;
+        this.detail = init.detail;
+      }
+    }
+    // The page's classic script, run against a fake world (a `globalThis` param
+    // shadows the real one, so nothing global is touched).
+    new Function("console", "document", "addEventListener", "CustomEvent", "globalThis", src)(
+      fakeConsole,
+      {
+        dispatchEvent: (ev: Any) => {
+          seen.push(JSON.parse(String(ev.detail)));
+          return true;
+        },
+      },
+      () => {},
+      FakeEvent,
+      {},
+    );
+    fakeConsole.error("x".repeat(5000));
+    const entry = seen.find((e) => e.level === "error");
+    expect(entry.text).toHaveLength(2000);
+    expect(entry.text.endsWith("…")).toBe(true);
+    const log = (globalThis as Any).__tentacleCreateLog();
+    log.push(entry);
+    const last = create(docOf([]), log).handle({ kind: "console" }).value.entries[0];
+    expect(last.text).toHaveLength(2000);
+    expect(last.text.endsWith("…")).toBe(true);
   });
 
   test("console text/stack keep 2000/4000 and end in …", () => {

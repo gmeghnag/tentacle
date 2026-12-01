@@ -280,6 +280,68 @@ real-page case would need Chrome's rendering (not available to the fake DOM); th
 assert the contract (`checkVisibility` false + `display:contents` ⇒ listed). (c) Closed shadow
 roots, `x,y` at a shadow host and paging stay the plan's known debt.
 
+### Fix round 1
+
+*— claude-sonnet-5-5 (fix round 1; the resumed follow-up session,
+`.tentacle/tmp/orchestration/run-eval-browser-efficiency-followup.sh:12`), 2026-12-01*
+
+Fixes to the Review's findings, in its order. Code: `apps/browser-extension/src/page.js`,
+`src/console-hook.js`, `test/page.test.ts`.
+
+**F1 (HIGH, glued names).** `childText` keeps a whitespace-only text node as ONE space
+(it used to be dropped) and pads a shadow host's inner text (` inner `, inline or not), so a
+host's shadow text can't run into the next sibling. Evidence, the finding's own observable:
+`classifyAction` on the composed names — `Deleteaccount` / `trashDelete` → `ask:false`;
+`Delete account` / `trash Delete` → `ask:true` (`.tentacle/tmp/browser-efficiency-e1/fix1/ask.ts`).
+
+**F2 (HIGH, whole-page degradation).** `childText` now uses `textIn(node)` (`innerText ??
+textContent`) for any child whose subtree has no boundary; only a boundary (a shadow root or a
+slot) is rebuilt by hand, and `<br>` returns a newline there. Design 4's "walk everything" read is
+gone; one unrelated shadow root no longer rebuilds the page.
+
+**F3 (HIGH, the cut dropped the host label).** `factsName` no longer cuts the joined name (nor the
+own name) — the fact has no limit, and the ask label slices it (`browser.ts:680`, unchanged). The
+label-already-present test is a whole-label match (`name.split(" · ").includes(label)`), not a
+substring. Drift from Implementation design 5's parenthetical "the facts name stays a plain cut":
+Review 3 supersedes it — the plain cut was exactly what dropped «Delete».
+
+**F4 (MEDIUM, silent console cut).** `console-hook.js` cuts to `max - 1` + `…` (2000/4000) before
+the event, so a cut is visible; `page.js`'s `clip` stays as the guard for the non-hook paths.
+
+**F5 (MEDIUM, vacuous coverage).** Six tests added, one per surviving mutation, plus word-separation
+and the F2 text tests: the `display:contents` guard, the `display === "none"` skip, the block
+newlines, the `<br>` break, the bare-text visibility check, the chain `type="submit"` rule (now a
+`span[role=button]` under `<x-pay type="submit">`, since the old fixture's «Pay» submitted by tag),
+and `outline`'s `root.shadowRoot`. The console cut is now driven through the real hook: the test
+reads `src/console-hook.js` and runs it with `new Function("console","document",
+"addEventListener","CustomEvent","globalThis", src)` against a fake world (a `globalThis` parameter
+shadows the real one, so nothing global is touched).
+
+**Mutation matrix** (`.tentacle/tmp/browser-efficiency-e1/fix1/mutate.py`: re-introduce each
+pre-fix shape, run the page test file, restore from the bytes read at start; both files verified
+by sha256 at the end). 13/13 RED — every finding's fix has a test that dies without it:
+
+```
+F1a whitespace-only text dropped           RED  F5a chain type=submit ignored        RED
+F1b shadow host not a boundary             RED  F5b display:contents guard           RED
+F2  non-walk subtree rebuilt by hand       RED  F5c display:none skip in childText   RED
+F2b <br> not kept on a walked path         RED  F5d block newlines                   RED
+F3a joined name cut at 80                  RED  F5e bare-text visibility check       RED
+F3b label match is a substring             RED  F5f outline root.shadowRoot          RED
+F4  hook slices without …                  RED
+```
+
+**Verification run here** (the whole-repo gate is the orchestrator's): `bun test
+apps/browser-extension packages/cli/test/browser-install.test.ts
+scripts/test/browser-extension-pack.test.ts` → **107 pass, 0 fail** (6 files); `bunx biome check`
+on the three changed files → clean.
+
+**Unverified / remaining debt.** (a) No live-Chrome re-run this round: F2's `<br>`/`<pre>` recovery
+is pinned against the fake's `innerText`, which models the property but not Chrome's renderer.
+(b) `tidy()` trims each line, so `<pre>` indentation is lost on a walked path (newlines survive);
+(c) two adjacent blocks on a walked path are separated by a blank line, as `innerText` does.
+(d) The earlier debt stands: closed shadow roots, `x,y` at a host, no paging.
+
 ## Review
 
 *— claude-sonnet-5-5, 2026-12-01* (the brief asked for a `claude-opus-5-5`

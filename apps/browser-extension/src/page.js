@@ -186,15 +186,31 @@
       return out;
     }
 
+    /** The browser's own text for a subtree, or "" when it has none. */
+    function textIn(node) {
+      return String(node.innerText ?? node.textContent ?? "");
+    }
+
+    /**
+     * One composed child. Only a boundary is rebuilt by hand: any other subtree
+     * keeps the browser's `innerText`, so `<br>`, `<pre>`, `text-transform` and
+     * display stay right on a page that has one unrelated shadow root
+     * (Review 2 — a hand-built `textContent` walk degraded the whole page).
+     */
     function childText(node, owner, needsWalk) {
       if (node?.nodeType === 3) {
         // A bare text node is governed by the element it sits in (its host, in a shadow tree).
         if (hiddenByVisibility(owner)) return "";
-        const text = String(node.textContent ?? "").replace(/\s+/g, " ");
-        return text.trim() === "" ? "" : text;
+        // Whitespace is KEPT (as one space): it is the separator between inline
+        // siblings — dropping it glued «Delete» + «account» into `Deleteaccount`
+        // and lost a destructive ask (Review 1).
+        return String(node.textContent ?? "").replace(/\s+/g, " ");
       }
       if (typeof node?.tagName !== "string") return "";
-      if (SKIP_TAGS.has(String(node.tagName).toUpperCase())) return "";
+      const tag = String(node.tagName).toUpperCase();
+      // `innerText`'s own line break, on a path that is walked by hand.
+      if (tag === "BR") return "\n";
+      if (SKIP_TAGS.has(tag)) return "";
       const display = styleOf(node)?.display ?? "";
       if (display === "none") return "";
       if (
@@ -204,10 +220,13 @@
       ) {
         return "";
       }
-      const inner = flatText(node, node, needsWalk);
-      return display !== "" && display !== "contents" && !display.startsWith("inline")
-        ? `\n${inner}\n`
-        : inner;
+      const inner = needsWalk(node) ? flatText(node, node, needsWalk) : textIn(node);
+      // A host's shadow text is not in its `innerText`, so it is always a
+      // boundary: padded, or the next sibling's text is glued onto it
+      // (`trash` + `Delete` → `trashDelete`, Review 1).
+      if (node.shadowRoot) return ` ${inner} `;
+      const blockish = display !== "" && display !== "contents" && !display.startsWith("inline");
+      return blockish ? `\n${inner}\n` : inner;
     }
 
     /** Collapse the padding a flat-tree walk leaves at block boundaries. */
@@ -222,9 +241,7 @@
 
     /** Today's `innerText`, or the composed flat-tree text when a boundary is inside. */
     function textOf(el, needsWalk) {
-      if (!needsWalk(el) && styleOf(el)?.display !== "contents") {
-        return String(el.innerText ?? el.textContent ?? "");
-      }
+      if (!needsWalk(el) && styleOf(el)?.display !== "contents") return textIn(el);
       return tidy(flatText(el, el, needsWalk));
     }
 
@@ -244,9 +261,13 @@
       return String(label).replace(/\s+/g, " ").trim();
     }
 
-    /** The facts name: its own (a plain cut), plus the labels of the shadow hosts it crosses under. */
+    /**
+     * The facts name: its own, plus the labels of the shadow hosts it crosses
+     * under. Neither is cut — a fact has no length limit (the ask label slices
+     * it), and cutting the JOINED name dropped a host's «Delete» (Review 3).
+     */
     function factsName(el, needsWalk, chain) {
-      let name = ownName(el, needsWalk).slice(0, 80);
+      let name = ownName(el, needsWalk);
       if (chain.crossed) {
         for (const node of chain.nodes) {
           if (node === el || !node.shadowRoot) continue;
@@ -256,11 +277,13 @@
             .replace(/\s+/g, " ")
             .trim()
             .slice(0, 80);
-          if (label === "" || name.includes(label)) continue;
+          // A whole label already in the name, not a substring: host `order`
+          // under an own name `Border` is NOT contained (Review 3).
+          if (label === "" || name.split(" · ").includes(label)) continue;
           name = name === "" ? label : `${name} · ${label}`;
         }
       }
-      return name.slice(0, 80);
+      return name;
     }
 
     /**
