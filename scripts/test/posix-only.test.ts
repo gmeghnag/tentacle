@@ -200,6 +200,8 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     // loop over the signal list — win32 has no way to deliver any of them.
     ["packages/cli/test/serve-signal-record.test.ts", 1],
     ["packages/cli/test/voice-tui-config.test.ts", 1],
+    // The main-thread forwarding check: win32 never forwards (D8).
+    ["packages/cli/test/worker-exit-net.test.ts", 1],
     ["packages/docker/test/byte-duplex.test.ts", 2],
     ["packages/docker/test/ssh-dialer.test.ts", 1],
     // pid == ref, the worker message and the worker forwarding: POSIX process

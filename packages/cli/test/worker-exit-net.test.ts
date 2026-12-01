@@ -46,19 +46,25 @@ afterAll(async () => {
 });
 
 describe("worker-path exit net (real worker)", () => {
-  test("a job that exits in the worker is untracked on the main thread (remove forwarded)", async () => {
-    const m = `3${Math.floor(Math.random() * 900000 + 100000)}`;
-    const fixture = fileURLToPath(new URL("./fixtures/worker-exit-net.ts", import.meta.url));
-    const child = Bun.spawn([process.execPath, fixture, m, dir, "short"], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expect(await child.exited).toBe(0);
-    const stdout = await new Response(child.stdout).text();
-    // Else the main would SIGKILL a dead job's (possibly recycled) pgid at exit.
-    expect(stdout).toContain("main tracked while running: 1");
-    expect(stdout).toContain("main tracked after exit: 0");
-  }, 15000);
+  // win32 never forwards a job to the main thread (process-group.ts D8), and the
+  // fixture's `pgrep` has no win32 form: POSIX process groups only.
+  posixOnly("os")(
+    "a job that exits in the worker is untracked on the main thread (remove forwarded)",
+    async () => {
+      const m = `3${Math.floor(Math.random() * 900000 + 100000)}`;
+      const fixture = fileURLToPath(new URL("./fixtures/worker-exit-net.ts", import.meta.url));
+      const child = Bun.spawn([process.execPath, fixture, m, dir, "short"], {
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(await child.exited).toBe(0);
+      const stdout = await new Response(child.stdout).text();
+      // Else the main would SIGKILL a dead job's (possibly recycled) pgid at exit.
+      expect(stdout).toContain("main tracked while running: 1");
+      expect(stdout).toContain("main tracked after exit: 0");
+    },
+    15000,
+  );
 
   for (const [form, processes] of [
     ["", 2], // sh + sleep
