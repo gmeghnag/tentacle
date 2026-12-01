@@ -397,3 +397,14 @@ reopened it.
 **Mutation:** `onTab` own check disabled → 3 OD3/OD4 tests red; reverted, `git status` clean.
 **Attacks tried:** (a) acted-on handed-over tab then closed → FOUND #1; (b) single broker: scroll uses the same `limits.ask` as click/type, no new broker → holds; (c) sub-agent/pod: scroll is in `BROWSER_TOOL_NAMES` = `TOOL_GROUPS.browser` (test-pinned), so it inherits the existing filter/default-off → holds; (d) version skew: `UNKNOWN_OP` maps an old extension's reply to the setup message → holds.
 **Executor:** honest Execution notes, plan followed; the missed case is a semantic one the plan shared.
+
+### Round 55
+
+*— claude-opus-5-5, 2026-12-01*
+
+**Verdict: REQUEST-CHANGES**
+
+- Round-1 HIGH **fixed for the case it named**: `packages/tools/src/browser.ts:746` no longer re-owns a tab already in `handed`. New test (`browser-actions.test.ts:330`) is non-vacuous: restoring `else markOwn(s, op.tab)` turns it red (1 fail); reverted, `git status` clean. The round-1 repro now passes (`opens 0`).
+1. **MEDIUM — same hole, different entry: a probe's `false` still CREATES ownership** (`browser.ts:746`). The hub (native host) outlives the daemon, so its `markActed` state persists across a daemon restart while `own`/`handed` reset. Sequence: user hands over tab 5, agent acts once, daemon restarts; `browser_read` (learns URL) → `browser_click` (probe `handedOver:false`, tab not in `handed` → `markOwn`) → user closes tab 5 → reopened. Repro `.tentacle/tmp/browser-act/repro-restart.test.ts`: `reopened https://a.test/ as tab 9`, `opens 1`. The executor's own comment says `false` "proves NOTHING about ownership", yet it still grants it. Fix: a probe only ever `markHanded`; ownership comes solely from `open` / reopen / a `tabs` entry (the extension's lasting flag, `ops.js:241`). A tab never seen own then converges to "stays closed", the plan's safe direction.
+
+**Gate:** 7 touched files 113 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean.
