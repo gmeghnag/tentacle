@@ -599,3 +599,14 @@ framework size, and the TV-side decoders. The Cast-receiver WebRTC support
 (E4) and the LG browser's WebRTC decode (E5) are **undocumented** — the
 primaries for destinations (3) and (2) stand or fall on them; their fallbacks
 (laptop/phone on HDMI; DLNA) do not.
+
+### Live measurements on the owner's LG OLED48C24LA (2026-12-01, 01:30–02:00)
+
+*— claude-opus-5-5, 2026-12-01* (orchestrator, with the owner in front of the TV; stopwatch photos Mac vs TV)
+
+| path | result | glass-to-glass |
+|---|---|---|
+| DLNA, MPEG-TS over chunked HTTP (no pairing) | works; the LG answers `Play` only after playback starts (> 10 s SOAP timeout, must be non-fatal) | **~4.2 s** |
+| LG browser opened via SSAP + WebRTC (pion sender, x264 baseline ultrafast, 1080p30) | works once (a) the page background is transparent (webOS draws hardware video under the page) and (b) the screen is sent at a **constant** frame rate (variable-rate avfoundation frames decode but render black) | **~0.37 s** (TV stats: jitter buffer ~3 ms, decode ~0 ms, 0 lost) |
+
+Notes: the capturing process must hold its own TCC grants (Local Network, Screen Recording); an ad-hoc-signed binary loses the Screen Recording grant at every rebuild — sign with a stable identity. Next: 60 fps, native VideoToolbox low-latency encode (E1b ~6 ms), an automatic capture→render meter.
