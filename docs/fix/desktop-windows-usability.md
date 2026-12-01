@@ -1,0 +1,183 @@
+# fix/desktop-windows-usability — panels addressable, a short window list, GUI only through the desktop tools
+
+> **Status:** implementation (APPROVED — orchestrator decisions below; no owner question open)
+> **Branch:** `fix/desktop-windows-usability`
+> **Size:** M · **Blast:** load-bearing · **Suited:** Sonnet executes, fresh-context Opus Review red-teaming the desktop trust rules (lease = one window, never-capture, terminal/browser classification)
+> **Changelog:** `changelog.d/desktop-windows-usability.fixed.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-01*
+
+First real desktop-control run on the owner's Mac (01/12, macOS 27.2.1, `~/bin/tentacle` 0.10.0+0719e432, helper protocol 2, both grants OK). Prompt «apri TextEdit e scrivi "ciao dal tentacolo"»:
+
+1. `desktop_launch TextEdit` (3.0 s) → TextEdit shows its Open panel, no document.
+2. `desktop_windows {}` took **19.4 s** and returned ~178 lines, mostly off-screen windows and UI scraps (64×64 `CursorUIViewService`, 1920×30 bars, minimized Terminal/Xcode).
+3. `desktop_focus {"window":"17750"}` → «no such window», again after a second listing; `desktop_shot 17750/17751` → «no such window (a window id changes when it is reopened)».
+4. The model fell back to `osascript` in the shell to write into TextEdit, bypassing the desktop ask, the lease and the menu-bar indicator; macOS then asked «Terminal wants to control TextEdit».
+5. macOS showed «…requesting to bypass the system private window picker and directly access your screen» (expected for direct ScreenCaptureKit use; may recur).
+
+Scope (owner, delegated details): (1) panels/sheets/dialogs listed and addressable as windows of the app that owns them; `focus` falls back to bringing the app to front when an id vanished; the error names the app's current windows; (2) `desktop_windows` lists only visible, reasonably sized windows by default, the frontmost app's first, with an `app` filter and `all: true`, one line each, and the 19 s measured and cut; (3) **no shell block**: one line, only when the desktop tools are on, telling the model to drive GUI apps only through them; (4) `tentacle desktop setup` and `docs/feat/desktop-control.md` explain the «bypass the private window picker» prompt.
+
+**Repro** (2026-12-01, real helper `~/bin/tentacle-desktop`, read-only ops only: `probe` + 3× `windows`; script `.tentacle/tmp/desktop-windows-usability/time-windows.ts`):
+
+```ts
+// Times the REAL helper's read-only ops: probe, then `windows` three times.
+const helper = process.argv[2] ?? `${process.env.HOME}/bin/tentacle-desktop`;
+const child = Bun.spawn([helper], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+const reader = child.stdout.getReader();
+let buf = "";
+async function line(): Promise<string> {
+  for (;;) {
+    const nl = buf.indexOf("\n");
+    if (nl >= 0) { const out = buf.slice(0, nl); buf = buf.slice(nl + 1); return out; }
+    const { value, done } = await reader.read();
+    if (done) throw new Error("helper exited");
+    buf += new TextDecoder().decode(value);
+  }
+}
+async function call(id: number, req: Record<string, unknown>) {
+  const t0 = performance.now();
+  child.stdin.write(`${JSON.stringify({ id, ...req })}\n`); child.stdin.flush();
+  for (;;) { const msg = JSON.parse(await line()); if (msg.id === id) return { ms: Math.round(performance.now() - t0), msg }; }
+}
+const p = await call(1, { op: "probe", protocol: 2 });
+console.log("probe", p.ms, "ms", JSON.stringify(p.msg.result ?? p.msg.error));
+for (let i = 0; i < 3; i++) {
+  const w = await call(10 + i, { op: "windows" });
+  const ws = w.msg.result?.windows ?? [];
+  const on = ws.filter((x: any) => !x.minimized);
+  const sized = on.filter((x: any) => x.bounds.w >= 100 && x.bounds.h >= 100);
+  console.log(`windows #${i}: ${w.ms} ms, total=${ws.length} onscreen=${on.length} onscreen&>=100x100=${sized.length}`);
+  if (i === 0) for (const x of ws) console.log(`  ${x.minimized ? "min" : "on "} ${x.focused ? "F" : " "} ${Math.round(x.bounds.w)}x${Math.round(x.bounds.h)} ${x.app}`);
+}
+child.kill();
+```
+
+Output (abridged; the full 165-row dump is the same shape):
+
+```
+probe 151 ms {"controls":{"hotkey":true,"inputTap":true},"grants":{"accessibility":true,"screenRecording":true},"os":"darwin","protocol":2,"state":"ok"}
+windows #0: 38 ms, total=167 onscreen=6 onscreen&>=100x100=3
+windows #1: 35 ms, total=167 onscreen=6 onscreen&>=100x100=3
+windows #2: 34 ms, total=167 onscreen=6 onscreen&>=100x100=3
+  min   1920x30 TextEdit
+  min   500x500 DocumentPopoverViewService (TextEdit)
+  min   500x500 Open and Save Panel Service (QuickTime Player)
+  min   500x500 Open and Save Panel Service (Safari)
+  min   64x64 Open and Save Panel Service (Xcode)
+  min   64x64 Open and Save Panel Service (Google Chrome)
+  min   0x0 AuthenticationServicesHelper (Google Chrome)
+  min   312x237 AutoFill (Google Chrome)
+  min   64x64 CursorUIViewService
+  on    1512x68 Terminal
+  on  F 1512x913 Terminal
+  on    1920x81 Google Chrome
+  on    1920x958 Google Chrome
+  …
+```
+
+What it establishes:
+- **The helper is not the 19 s**: `windows` answers in 34–38 ms for 165–167 windows. `desktop_windows` asks the person EVERY time (`list_windows` is a hard op, `packages/core/src/desktop-lease.ts:53-62,193-196`; the tool gates before listing, `packages/tools/src/desktop.ts:806-813`), and that ask carries no preview (`desktop.ts:431`, no window). The 19.4 s is the person answering the ask.
+- **96 % of the list is off-screen** (161/167): the Mac list asks ScreenCaptureKit for off-screen windows too (`native/desktop-mac/Sources/TentacleDesktop/Windows.swift:15-18`) and reports `minimized: !window.isOnScreen` (`Windows.swift:35`), so other Spaces, hidden apps and service placeholders all show up.
+- **A panel is its own process**: macOS names the open/save panel's process «Open and Save Panel Service (<host app>)», a different `app` from the host (observed above for QuickTime/Safari/Xcode/Chrome). Its 500×500 / 64×64 off-screen placeholders are what a model picks from an unfiltered list.
+- **Two id spaces**: `windows` (SC, off-screen included) is what `targetOf` checks (`desktop.ts:639-640`), but every acting op resolves the id in the on-screen-only CGWindowList (`Actions.swift:29-31,54-56`; `main.swift:251-252`; focus `Actions.swift:101-104`). An id of an off-screen window passes TS and fails in the helper.
+- **Trust hole found while reproducing**: never-capture, browser and terminal classification match the `app` string only (`desktop.ts:597-603,815-816`; `desktop-lease.ts:185,386-389`). A panel of a never-capture app is listed as «Open and Save Panel Service (1Password)», which matches nothing, so it is listed and can be shot; a panel of Terminal is not `terminal`, so a lease on it is grantable (rule 5b bypassed). This task closes it.
+
+Not reproduced here (needs the owner's screen: it opens TextEdit's panel): whether the VISIBLE panel window is owned by the service process or by TextEdit, and which `CGWindowID` AX reports as TextEdit's focused window while the panel is up. Execution step 0 settles it; the design works in both cases (see Load-bearing assumption).
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-01*
+
+### Load-bearing assumption
+
+**The «no such window» is an id-space problem, not a race**: the model's ids came from a list that is 96 % off-screen windows (`Windows.swift:15-18,35`; repro 161/167), while every acting op resolves ids only among on-screen layer-0 windows (`Actions.swift:29-31,54-56`, `main.swift:251-252`). A default list restricted to on-screen windows therefore hands the model ids that the acting ops resolve. Proven: the list composition and the two lookups (cited). Not yet proven: that the visible Open panel is an on-screen layer-0 window in the CG list (step 0). If step 0 shows it is NOT (e.g. not layer 0), STOP and fix this plan (§8) — the fix then needs a helper-side change to the acting lookup, not just the filter.
+
+### Preconditions
+
+- The helper reports facts, TS decides (`desktop-wire.ts:7-9`; `Windows.swift:6-9`). Kept: the helper adds one fact (`host`), TS does all grouping, filtering and classification.
+- Wire schemas are strip and additive fields need no `DESKTOP_HELPER_PROTOCOL` bump — precedent `grants`/`controls` (`desktop-wire.ts:166-176`). A new optional field on `DesktopWindowInfo` (`desktop-wire.ts:119-129`) follows it. **No bump, no `protocol.d/` note** (the tool's input schema is model-facing, not the RPC protocol).
+- A lease is ONE window: rule 7 runs unasked only when `lease.window.app === window.app && lease.window.id === window.id` (`desktop-lease.ts:228-235`); any other window under a live lease is a hard ask that grants nothing (rule 8, `desktop-lease.ts:236-239`). Unchanged.
+- Every scoped op lists right now and decides before the broker (`desktop.ts:631-663`); the ask goes through the session's ONE broker (`desktop.ts:545-587`). Unchanged; the focus fallback reuses `targetOf`.
+- A disabled tool's description never reaches the model (`packages/agent/src/capabilities.ts:153-159`), and the desktop group is off per session unless enabled (`packages/core/src/tool-groups.ts:74-82`; `packages/cli/src/wiring.ts:1565`). So a line in a desktop tool's description is present exactly when that tool is on — no agent-loop change.
+- The Windows helper already lists only visible, uncloaked, non-tool windows (`native/desktop-win/src/windows.rs:61-78`), reports `minimized` from `IsIconic` (`windows.rs:126`) and names a window's app from its owning pid (`windows.rs:115-122`). Win32 common dialogs run in the calling process, so they already list as their app.
+
+### Design
+
+#### Orchestrator decisions (owner delegated the details; none weakens an AGENTS §7 / D0 trust rule)
+
+- **OD1 — A lease never covers a panel.** A panel/sheet/dialog is a different window id, so under a lease on the app's main window it is rule 8 (asked every time, grants nothing); with no lease live it is an ordinary rule-9 ask whose «Allow n min» leases THE PANEL only. No widening. (Possible later relaxation — «a lease covers its window's own sheet» — is an owner decision, not taken here.)
+- **OD2 — Classification is fail-closed over every name a window carries**: the raw process name, the helper's `host`, and a «Name (Host)» suffix parsed by TS. A window is never-capture / browser / terminal if ANY of them matches. The parsed suffix only ever makes a window stricter; grouping and display use the helper's `host` only (a third-party app named «Foo (TextEdit)» is not shown as TextEdit's panel).
+- **OD3 — The helper's `host` is reported only for a macOS system service**: the owning process's bundle id starts with `com.apple.` AND its bundle lives under `/System/` (SIP-protected), its name ends in « (Name)», and exactly ONE regular running app has that localized name. Otherwise no `host`.
+- **OD4 — `desktop_windows` keeps its ask every time.** Titles disclose the screen (D0). The 19 s is the person; it is cut by needing the list less, not by skipping the ask: a short list (OD5) and `desktop_launch` naming the launched app's on-screen windows (OD6).
+- **OD5 — Default list**: on-screen (`!minimized`), both sides ≥ 100 pt, the focused window's app group first (its panels with it, via `host`), then the rest in helper order; one line each: `id · app[ · panel of Host] · «title» · w×h[ · focused]`; then one footer `N more hidden (minimized, other Spaces or tiny) — all: true lists them` when N > 0. `app: "TextEdit"` keeps windows whose app OR host matches (`desktopAppKey`). `all: true` = today's list (still never-capture filtered). The ask detail names the filter (`payload`).
+- **OD6 — Id-only disclosure without the list ask**: `desktop_launch`'s result and a «no such window» error may name, for ONE app the person already saw named (the app they approved launching / the app of the id the model used), its on-screen windows as `id · kind · w×h` — **never titles** (titles stay behind the list ask, D0). The app of a vanished id comes from a per-session memory of the last listing/launch (id → app), replaced on each listing, capped at 500, dropped on `helperExited`.
+- **OD7 — Focus fallback**: `desktop_focus` on a vanished id whose remembered app has EXACTLY ONE on-screen window retargets to it through the normal `targetOf` (listed now, decided, asked with that window's preview unless a live lease is on that exact window). The result says so: `window 17750 is gone; focused TextEdit's window 17790 instead`. Zero or several candidates → the OD6 error (the model chooses). Only `focus` retargets; type/keys/mouse/close/shot/tree never do.
+- **OD8 — The GUI line** (one constant, `DESKTOP_GUI_ONLY`): «Drive GUI apps only through these desktop tools — never osascript/AppleScript/JXA or `open -a … --args` scripting in the shell: those bypass the person's asks and the menu-bar indicator.» Appended to the descriptions of `desktop_launch` and `desktop_type` (the two acting tools the transcript's fallback replaced); present only when those tools are on (Preconditions). No shell block (owner).
+- **OD9 — The picker prompt note** printed by `tentacle desktop setup` on macOS (after the helper's grants) and in `docs/feat/desktop-control.md` user notes: «macOS may ask "… requesting to bypass the system private window picker and directly access your screen": expected — tentacle captures one window directly instead of through the system picker. Answer Allow; macOS asks again from time to time.»
+
+#### How it works
+
+1. **Helper (Swift)** — `windowsResult` (`Windows.swift:11-39`) adds `host: { app }` per OD3 (a pure `serviceHost(name:bundleID:bundlePath:regularApps:)` function, unit-testable in `native/desktop-mac/Tests`). The acting side learns the same fact: `WindowFact` (`Actions.swift:18-24`) gets `hostPid: pid_t?`, computed by the same function. Then:
+   - AX lookup (`focusResult` `Actions.swift:111-125`, close `:142-157`, tree `Tree.swift:61-72`): try the owner pid, then `hostPid` (frame/title fallback already exists in `findWindowElement`).
+   - Activation (`Actions.swift:132`): activate `hostPid` when present (activating a view service does nothing).
+   - `requireFocus` (`main.swift:265-270`): also true when `hostPid` is the frontmost app's pid AND that app's AX focused window has the fact's frame (the panel is what the keyboard reaches). Otherwise unchanged (stop + `stopped`).
+   - Step 0 decides whether these three are needed at all: if the visible panel is owned by the HOST process, only `host` on off-screen placeholders matters and the three AX changes are dropped (record the drift).
+2. **Wire (TS)** — `DesktopWindowInfo.host: z.object({ app: z.string().min(1) }).optional()` (`desktop-wire.ts:119-129`). Windows helper: unchanged (no host concept; its dialogs are in-process).
+3. **Pure view module** `packages/tools/src/desktop-window-view.ts` (React-free, AGENTS §7 «logic in pure modules»): `namesOf(info)` (raw, host, parsed suffix), `windowListView(windows, { app?, all? }, neverCapture)` → `{ lines, hiddenCount, neverCount }`, `appWindowsLine(windows, appKey)` (OD6, no titles), `soleOnScreenWindow(windows, appKey)` (OD7).
+4. **Core** — `DesktopWindow` gets `host?: string` and `aliases?: readonly string[]` (`desktop-lease.ts:42-48`); rule 1 (`:185`) refuses if `isNeverCaptured` matches the app OR any alias; `desktopAskRequest` detail (`:369`) shows `Host (panel: Raw) · id` when `host` is set, so the person sees both names. Rule 7's identity check stays `app` + `id` (raw name: stable for one window).
+5. **Toolset** — `asWindow` (`desktop.ts:597-603`) sets `browser`/`terminal` from ANY name and passes `host`/`aliases`; the listing filters never-capture over every name (`:815-816`); `desktop_windows` takes `{ app?, all? }`; `targetOf` (`:639-640`) on a miss returns the OD6 error; focus implements OD7; launch appends OD6 after a fresh list; OD8 on two descriptions.
+6. **CLI** — `desktop-cmd.ts:256-264`: on darwin `setup`, print the OD9 note (a constant `PICKER_PROMPT_NOTE`, tested).
+
+### Files
+
+Dependency order:
+1. `native/desktop-mac/Sources/TentacleDesktop/Windows.swift`, `Actions.swift`, `Tree.swift`, `main.swift` (`requireFocus`); `native/desktop-mac/Tests/…` (the pure `serviceHost` function).
+2. `packages/tools/src/desktop-wire.ts` (`host`).
+3. `packages/core/src/desktop-lease.ts` (`host`/`aliases`, rule 1, ask detail).
+4. `packages/tools/src/desktop-window-view.ts` (new, pure) + `packages/tools/src/desktop.ts`.
+5. `packages/cli/src/desktop-cmd.ts` (OD9).
+6. `docs/feat/desktop-control.md` (user note: picker prompt; short list; panels), `changelog.d/desktop-windows-usability.fixed.md`, this doc.
+`native/desktop-win`: no change (no wire change; contract unchanged). No `protocol.d/` note.
+
+### Failure modes
+
+| Case | Converges to |
+|---|---|
+| Older helper (no `host`) with this tentacle | No grouping; classification still uses the parsed suffix (stricter only). Lists, asks and acts as today minus the off-screen noise. |
+| A third-party app named «X (TextEdit)» | No `host` (OD3: not `/System/`); classified stricter by suffix only; shown under its raw name, so the ask never presents it as TextEdit's. |
+| Two running apps share the host name | No `host` (OD3: exactly one) — listed as the raw service. |
+| Panel closes between list and act | `targetOf` miss → OD6 error naming the app's current windows (no titles); focus → OD7 if exactly one candidate, asked. |
+| Lease on TextEdit's document, a Save sheet opens | Sheet is another id → rule 8 hard ask per action (OD1). Input to the document while the sheet holds focus → `requireFocus` stops the lease (today's rule). |
+| Remembered app has several / zero on-screen windows | Focus does not retarget; error lists them / says none on screen and suggests `desktop_windows`. |
+| Model passes an id never listed | No memory entry → today's plain NO_SUCH_WINDOW. |
+| `app` filter matches nothing | `no windows of "X" on screen` + the hidden count; never an empty success that looks like "no windows at all". |
+| Default filter hides the only window the person means (other Space, tiny) | Footer says how many are hidden and how to get them (`all: true`); nothing silently dropped. |
+| Helper exits | Memory cleared with the toolset's other per-helper state (`helperExited`). |
+| `requireFocus` host branch misjudges | Fails closed: no frame match → `stopped` (today's behaviour), never posts to an unverified window. |
+
+### Tests
+
+All red on current code first (§9), then green; non-vacuity by mutation where named.
+
+- `packages/tools/test/desktop-window-view.test.ts` (new): default filter drops minimized and <100 pt windows and counts them in the footer; focused app's group first with its `host` panels; `app` filter matches raw or host; `all: true` keeps everything but never-capture; **never-capture matches a panel via `host` and via the parsed suffix** (red today: «Open and Save Panel Service (1Password)» is listed); OD6 line carries no title (assert a planted title is absent).
+- `packages/tools/test/desktop.test.ts` (fake backend, `fakeBackend` at :37): `desktop_windows` with the repro's shape (165 windows, 6 on screen) returns ≤ 6 lines + footer; the ask detail names the `app` filter; launch result names TextEdit's on-screen window ids without titles; NO_SUCH_WINDOW after a listing names the app's current windows; focus on a vanished id with one candidate asks for THAT window (assert the broker saw the new id) and focuses it; with two candidates it does not retarget; **terminal-host panel is hard** («Open and Save Panel Service (Terminal)» ask has `grants: false`; red today); `desktop_launch`/`desktop_type` descriptions contain `DESKTOP_GUI_ONLY`.
+- `packages/core/test/desktop-lease.test.ts`: rule 1 refuses on an alias; **a lease on TextEdit's window id A does not cover TextEdit's panel id B** (rule 8, `grants: false`) — mutation: make rule 7 compare app only → must fail; ask detail shows `Host (panel: Raw)`.
+- `packages/cli/test/desktop-tools-wiring.test.ts`: with the desktop group off, no tool description sent to the model contains `DESKTOP_GUI_ONLY`; on, it does.
+- `packages/cli/test/desktop-cmd.test.ts`: darwin `setup` prints `PICKER_PROMPT_NOTE`; win32 does not.
+- `packages/tools/test/desktop-wire.test.ts`: `host` parses; an absent / malformed `host` is dropped, the window kept.
+- Swift (`native/desktop-mac/Tests`): `serviceHost` — `/System/` + `com.apple.` + one regular app → host; non-system path, non-Apple bundle, no suffix, two same-named apps → nil.
+- Real helper (`packages/cli/test/desktop-helper-contract.test.ts`, opt-in `TENTACLE_DESKTOP_HELPER`): every window in a real `windows` reply that is on screen is also resolvable by a read op (`tree`/`shot`) — the property the load-bearing assumption needs. Panel-specific live check is step 0 (manual, below), not an automated test (it would open apps on the person's screen).
+
+**Execution step 0 (before any edit, on the owner's Mac, with the owner's OK since it opens TextEdit on screen):** with TextEdit's Open panel up, record for the panel: CG row (`id`, owner pid/name, layer, on-screen), the SC row (`app`, `isOnScreen`), the helper's `focusedWindowID()`, and the AX windows of TextEdit's pid and of the service pid with their `_AXUIElementGetWindow` ids. Paste it here. Branch per «How it works» 1. If the executor cannot get the owner's screen, build the host branch as designed and mark step 0 as the orchestrator's live check before merge.
+
+**Before/after to report** (Execution): helper `windows` ms (34–38 ms before; expected unchanged), lines returned on the repro machine (165 → ≤ 6 + footer), and the TextEdit flow's ask count (launch + list + focus = 3 asks before → launch + focus = 2).
+
+## Execution
+
+*— pending*
+
+## Review
+
+*— pending*
