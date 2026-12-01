@@ -342,4 +342,18 @@ refused/closed connection.
 
 ## Review
 
-*(empty until reviewed)*
+*— claude-opus-5-5, 2026-12-01* (fresh context; SAME model as the planner, a different model executed — shared planner blind spots possible)
+
+**Verdict: REQUEST-CHANGES**
+
+Findings:
+1. **MEDIUM — win32 never stops a draining relay.** `stopDetachedRun` (`packages/cli/src/control-socket.ts:463-466`) picks its target from `owner.json` and returns `false` unless `kind === "relay"`. After a hand-over the TUI rewrites `owner.json` as `kind:"tui"` (`attach-run.ts:452-473`) while the relay keeps the lock and drains. That is exactly the case the `--rm` quit path calls it for (`attach-run.ts:616-626`, after `relayDraining` says true). Scenario (win32, `run --detach --rm`, attach, `/quit`): nothing is sent or killed, `acquireResidentLock` fails, the workload is NOT deleted. Repro `.tentacle/tmp/windows-local-ipc/drain.ts`: `owner{kind:"tui"}` + token + `alive:()=>true` ⇒ `result false calls []`. POSIX `residentStop` targets the lock holder. Fix: take the pid from `lockHolder` (the relay answers `stop` even when handed over, `relay.ts:519-527`).
+2. **MEDIUM — plan items not done.** `browser-install.ts:302` still probes `hub.sock`, so `tentacle browser status` always says "not running" on win32. `probeHub` is imported at `:19` but never used. Also missing: `changelog.d/windows-local-ipc.added.md` (plan Files 8), D6's `serve-resident` triage, and the Execution section (still empty).
+
+Low (not blocking): the hub's two-start convergence (`browser-host.ts:494-500`) still leaves two live hubs when the first re-reads `hub.json` before the second writes it. The server-side proof check is pinned only by the replay test: the "no/wrong token" tests stop at the client's own check.
+
+Gate: 7 touched files, 275 pass / 0 fail. `bun run lint` is clean and `bun run typecheck` is clean. I did not run the full suite.
+Mutations (each reverted, tree clean afterwards): server skips the client-proof check ⇒ 1 fail (replay test). Relay ignores `stop` ⇒ 2 fails.
+Attacks tried: reflection or cross-role (refused by the role in the MAC), cross-kind (refused by the kind in the MAC), coalesced bytes (buffered, not lost), a squatter on a stale name (only the nonce is ever sent to it), a draining relay (finding 1).
+Holds: the handshake design, the POSIX wire unchanged, the token never sent and no unauthenticated dial.
+Executor: the code is clean and well commented, but it left out plan items in finding 2 and wrote no Execution record.
