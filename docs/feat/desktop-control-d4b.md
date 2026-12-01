@@ -505,3 +505,13 @@ bites (`armFor`, core's `grantLease`, the daemon's option list).
 **Gate (touched files):** 147 pass / 0 fail across 10 files; `bun run lint` clean; `bun run typecheck` clean. Full `bun run test` not run (simulator build had the disk).
 **Mutations:** drop `lease &&` in `armFor` → red (Allow-once test); `captionRow` forced false in `app-layout.ts` → red; both reverted, tree byte-identical.
 **Attacks tried:** forged `lease` on a hard ask (client `unoffered` + daemon offered-check + tool guard — holds); Live Activity / notification approve (always `allow_once`, order pinned — holds); single broker (no broker construction touched — holds); pod-originated `desktop_lease` (laptop only maps a choice to an option id, records nothing — holds); e2e flow 51 — **fails** (finding 1).
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-01*
+
+**Verdict: APPROVE-WITH-NITS.**
+- **Finding 1 fixed.** I ran `scripts/e2e-gate.sh 0B43D716-… --only 51-desktop-control` at 27e2c5ea: `GATE PASS — 1 passed, 0 failed (of 1; 132 s)`, run 1796090614251. The red is round 1's `GATE FAIL` on this branch, run 1796087324822. The new assertions for `perm-desktop_lease` and `perm-caption` pass, and the executor's mutation of `sheetOptions` turned the gate red.
+- **Finding 2 settled.** The doc now calls the guard redundant defence in depth.
+- **nit, the flow's «Allow once → no banner» step proves nothing on its own.** I mutated `armFor` so it ignores `lease` (`desktop.ts:642`) and re-ran the flow: `GATE PASS — 1 passed (of 1; 118 s)`, run 1796090771205. The flow still passes because turn 1 has no `HOLD`, so a wrongly opened lease dies with the turn before `turn-idle`, and the turn-2 re-ask is a new turn anyway. The executor disclosed this, and the unit test is red under the same mutation, so the property is pinned. Still, `51-desktop-control.yaml:114-122` and `51-desktop-once.js` claim more than they prove. Making it real needs `HOLD` on the first ask plus a second action in the SAME turn that must be asked again.
+- `bun run lint` clean; `bun run typecheck` clean; tools and mobile desktop tests 44/0. Mutation reverted; `cmp` shows `desktop.ts` byte-identical and `git status` is clean.
