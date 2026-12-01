@@ -1,6 +1,6 @@
 # fix/mobile-builtin-bg-reload — The Tools sheet reloads itself after a link drop
 
-> **Status:** implementation (APPROVED)
+> **Status:** execution STOPPED. The approved slices are in, but **the bug still reproduces in the app**. The amendment below needs approval.
 > **Branch:** `fix/mobile-builtin-bg-reload`
 > **Type:** fix · **Size:** S · **Blast:** cross-module · **Suited:** Sonnet, standard Review
 > **Changelog:** `changelog.d/mobile-builtin-bg-reload.fixed.md`
@@ -124,7 +124,9 @@ artifacts do not have bug A.
 1. **A, in the client.** `sessionContext`, `sessionSkills`, `sessionTools` and
    `browserStatus` (`remote-client.ts:4533`) get one private helper. Keep the
    existing immediate `not connected to the daemon` rejection first, where it
-   exists. Then, if there is a `channelFactory`, a `sessionId` and
+   exists. *(Corrected in execution: `browserStatus` had none, so with the wait
+   it stayed pending for the whole outage, against the "no hang" row below, and
+   `run()` awaits it. It gets the same immediate rejection.)* Then, if there is a `channelFactory`, a `sessionId` and
    `this.sessions.get(sessionId)`, `await this.whenLive(entry)`. Then call
    `this.peer`, read **after** the wait. In every other case send at once, as
    today: no id, an id this client never registered, or no factory. Do **not** add
@@ -228,6 +230,105 @@ then `bun run check`.
 - The feeds (schedules, apps, capabilities) are not pulls. This change does not
   touch them.
 
+### Amendment 1 — PROPOSED, NOT APPROVED (claude-sonnet-5-5, 2026-12-01)
+
+**What the plan missed.** The repro does not mount the screen. After a
+background, on `up` the real screen runs the resync it owes
+(`session-screen-controller.ts` `link()` → `resync()`). That is
+`controller.leave()` → `detachSession`, then a new `attach()`. The sheet's `up`
+reads wait on the OLD entry. It goes `closing`, and `whenLive` rejects them with
+the client's own `UnknownSession` ("the session was closed"). Nothing asks again
+after the new attach. The "Session not resumed, or closed" row is wrong for this
+path.
+
+**Proposal.**
+- `session-info-controller.ts`: add `reattached()`. It does nothing unless the
+  sheet is `watching`; otherwise it runs `open()`.
+- `session-screen-controller.ts`: call it when `attach()` ends `open`. This
+  covers `resync` and the retry-on-up path.
+- Use `open()`, not `refresh()`: only `open()` re-follows `autoAccept` and
+  `capabilities`. From reading the code, those feeds probably stay on the dead
+  handle after a resync today (not verified by a run).
+- Keep fix A: a plain link drop runs no resync, so nothing else covers it.
+- Test: real daemon + `createSessionScreen` + open sheet, then background and
+  resume. Skills, built-ins and context end `ready`. Red on this tree. Flow 34
+  goes green. Also check that a capability change on the new handle repaints.
+- Open point: the old-handle errors may flash, and are still logged, before the
+  re-run.
+
 ## Execution
+
+*— claude-sonnet-5-5, 2026-12-01*
+
+**Load-bearing check** (the scratch `repro.test.ts`, before any edit): 4 pass.
+Both plain scenarios ended `skills=error builtins=error` (`-32003`). Both probe
+scenarios ended all `ready`. It holds for what it models, which does not include
+the screen (Amendment 1).
+
+**As built:**
+- `remote-client.ts`: `onceAttached()`, used by `sessionContext`,
+  `sessionSkills`, `sessionTools` and `browserStatus`. It stays synchronous when
+  there is nothing to wait for.
+- `session-info-controller.ts`: `isOffline` also matches the peer's two exact
+  rejections.
+- `session-info-resume.test.ts` (new, 7 tests) and 6 tests added to
+  `session-info-controller.test.ts`. Beyond the plan: drop while waiting, client
+  closed while waiting, unregistered id.
+- `34-hub-tools.yaml` e2e steps (`tools-segment-tool`, `tools-tool:shell`) and
+  the changelog fragment. **The fragment's claim is not true in the app yet.**
+- Drift: the `browserStatus` immediate rejection (Design 1). No schema or
+  protocol change.
+
+**Red** (before the source edit): resume file 4 fail / 3 pass (the 3 are
+guards). Controller file 52 pass / 2 fail (both cut messages, `error:error`; the
+4 negatives are guards). In the cut case the test waits on the client's status,
+so that red lands on the assertion.
+
+**Mutations** (each reverted):
+
+| Mutation | Result |
+|---|---|
+| M1 `sessionTools` does not wait | 3 fail: idle, cut, drop-while-waiting |
+| M2 old `isOffline` | 3 fail: both controller cut cases, real-daemon cut |
+| M3 no immediate check in `browserStatus` | 1 fail: while-down, `Received: "pending"` |
+
+**Green:** 23 covering test files, 326 pass / 0 fail. `biome check` on the 4
+changed TS files is clean. The full gate was not run (the orchestrator's).
+
+**E2E: RED with the fix** (run `1796113690564`):
+
+```
+34-hub-tools  FAIL    75       1
+GATE FAIL — 0 passed, 1 failed, 0 known-bug, 0 quarantined (of 1; 75 s)
+```
+
+It failed at `scrollUntilVisible tools-tool:shell`. The screenshot shows
+"Couldn't load built-in tools". The app log (`Documents/tentacle-log.txt`):
+
+```
+08:33:09.360Z info qtrace ev=link state=up
+08:33:09.361Z info qtrace ev=resync state=start
+08:33:09.369Z warn client-error source=session-info section=skills  error=RpcError code=-32003
+08:33:09.369Z warn client-error source=session-info section=context error=RpcError code=-32003
+08:33:09.372Z warn client-error source=session-info section=tools   error=RpcError code=-32003
+08:33:09.387Z info qtrace ev=attach state=start
+```
+
+No base-commit e2e run was made: there is no green run to pair it with. Make it
+together with the amendment's passing run.
+
+**Confirmation** (scratch `.tentacle/tmp/mobile-builtin-bg-reload/repro-screen.test.ts`,
+not versioned). It uses `createSessionScreen` + `createSessionController`, a real
+daemon and the foreground gate. Script: `screen.open()`, `openInfo()`,
+`appState("background")`, `gate.suspend()`, `appState("active")`,
+`gate.resume()`, with `phone.client.onLinkStatus → screen.link()`.
+
+```
+link up / resync start / pull error skills|context|tools -32003 / attach start / attach ok / resync kept
+after: skills=error/error builtins=error/error
+```
+
+With one change made from outside (the `trace` hook calls `screen.openInfo()`
+after `resync kept`): `after: skills=ready builtins=ready`.
 
 ## Review

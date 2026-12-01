@@ -8,7 +8,7 @@
  * a claim about ORDER, not about time.
  */
 import { describe, expect, test } from "bun:test";
-import { JsonRpcErrorCode } from "@tentacle/protocol";
+import { DomainErrorCode, JsonRpcErrorCode } from "@tentacle/protocol";
 import type {
   McpServerStatus,
   ScheduleDeleteResult,
@@ -1056,4 +1056,128 @@ describe("pullTools re-runs ONLY the MCP and skill pulls (D4)", () => {
     expect(info.state().tools.skills.state).toBe("error");
     expect(skillsAsked).toBe(0);
   });
+});
+
+/** A port with EVERY pull behind `gate`, counted, and the link in the test's hand. */
+function gatedPort(gate: () => Promise<void>) {
+  const listeners: ((status: "up" | "down") => void)[] = [];
+  const reported: string[] = [];
+  const asked = { mcp: 0, entry: 0, skills: 0, tools: 0, context: 0, artifacts: 0 };
+  const ask = <T>(name: keyof typeof asked, value: T): Promise<T> => {
+    asked[name] += 1;
+    return gate().then(() => value);
+  };
+  const { port: p } = port({
+    mcpStatus: () => ask("mcp", []),
+    sessionList: () => ask("entry", { sessions: [] }),
+    session: () => ({
+      skills: () => ask("skills", emptySkills),
+      tools: () => ask("tools", { tools: [] }),
+      context: () => ask("context", { used: 1, exact: true }),
+      autoAccept: undefined,
+    }),
+    artifacts: () => ask("artifacts", { artifacts: [] }),
+    onLink: (listener) => {
+      listeners.push(listener);
+      return () => listeners.splice(listeners.indexOf(listener), 1);
+    },
+    onPullError: (section) => reported.push(section),
+  });
+  const send = (status: "up" | "down") => {
+    for (const listener of [...listeners]) {
+      listener(status);
+    }
+  };
+  return { port: p, asked, reported, send };
+}
+
+/** Every pull's outcome as the sheet shows it. */
+function outcomes(state: SessionInfoState) {
+  const kind = (p: { readonly state: string; readonly kind?: string } | undefined) =>
+    p?.state === "error" ? `error:${p.kind}` : p?.state;
+  return {
+    mcp: kind(state.tools.mcp),
+    skills: kind(state.tools.skills),
+    builtins: kind(state.tools.builtins),
+    artifacts: view(state).sections.find((s) => s.id === "artifacts")?.phase,
+    context: state.openContext === null ? "none" : "ready",
+  };
+}
+
+describe("a pull cut by a link drop is the LINK (fix/mobile-builtin-bg-reload)", () => {
+  // The two exact rejections of `transport/peer.ts`.
+  for (const message of ["connection closed", "peer is closed"]) {
+    test(`"${message}" reads offline, keeps the banner, and \`up\` reloads`, async () => {
+      const cut = deferred<void>();
+      let down = true;
+      const g = gatedPort(() => (down ? cut.promise : Promise.resolve()));
+      const info = createSessionInfo(g.port);
+      const opened = info.open();
+      g.send("down");
+      cut.reject(new RpcError(JsonRpcErrorCode.InternalError, message));
+      await opened;
+      expect(outcomes(info.state())).toEqual({
+        mcp: "error:offline",
+        skills: "error:offline",
+        builtins: "error:offline",
+        artifacts: "offline",
+        context: "none",
+      });
+      expect(info.state().link).toBe("down");
+      expect(view(info.state()).banner?.kind).toBe("offline");
+      expect(g.reported).toEqual([]);
+
+      down = false;
+      g.send("up");
+      await settle();
+      expect(outcomes(info.state())).toEqual({
+        mcp: "ready",
+        skills: "ready",
+        builtins: "ready",
+        artifacts: "empty",
+        context: "ready",
+      });
+      expect(info.state().link).toBe("up");
+      // One re-ask each.
+      expect(g.asked).toEqual({
+        mcp: 2,
+        entry: 2,
+        skills: 2,
+        tools: 2,
+        context: 2,
+        artifacts: 2,
+      });
+    });
+  }
+
+  const real: readonly (readonly [string, Error])[] = [
+    ["another InternalError", new RpcError(JsonRpcErrorCode.InternalError, "boom")],
+    ["a longer message", new RpcError(JsonRpcErrorCode.InternalError, "MCP connection closed")],
+    ["UnknownSession", new RpcError(DomainErrorCode.UnknownSession, "unknown session: s-1")],
+    ["a plain Error", new Error("connection closed")],
+  ];
+  for (const [name, error] of real) {
+    test(`${name} stays a real error: retry, and reported`, async () => {
+      const g = gatedPort(() => Promise.reject(error));
+      const info = createSessionInfo(g.port);
+      await info.open();
+      const got = outcomes(info.state());
+      expect([got.mcp, got.skills, got.builtins, got.artifacts]).toEqual([
+        "error:error",
+        "error:error",
+        "error:error",
+        "error",
+      ]);
+      expect(view(info.state()).sections.find((s) => s.id === "mcp")?.retry).toBe(true);
+      expect(info.state().link).toBe("up");
+      expect([...g.reported].sort()).toEqual([
+        "artifacts",
+        "context",
+        "entry",
+        "mcp",
+        "skills",
+        "tools",
+      ]);
+    });
+  }
 });

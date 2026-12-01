@@ -1,0 +1,1 @@
+- **The Tools sheet reloads by itself after the app comes back.** Skills and built-in tools no longer stay on "Couldn't load" after backgrounding the app or losing the connection.

@@ -1343,13 +1343,15 @@ export class RemoteClient {
     if (!this.up && this.channelFactory) {
       return Promise.reject(new Error("not connected to the daemon"));
     }
-    return this.call(
-      this.peer,
-      Method.SessionContext,
-      sessionId !== undefined
-        ? { sessionId }
-        : { ...(seed && seed.length > 0 ? { messages: seed } : {}), ...this.carried },
-    ).then((result) => result as SessionContextResult);
+    return this.onceAttached(sessionId, () =>
+      this.call(
+        this.peer,
+        Method.SessionContext,
+        sessionId !== undefined
+          ? { sessionId }
+          : { ...(seed && seed.length > 0 ? { messages: seed } : {}), ...this.carried },
+      ).then((result) => result as SessionContextResult),
+    );
   }
 
   /**
@@ -1364,11 +1366,13 @@ export class RemoteClient {
     if (!this.up && this.channelFactory) {
       return Promise.reject(new Error("not connected to the daemon"));
     }
-    return this.call(
-      this.peer,
-      Method.SessionSkills,
-      sessionId !== undefined ? { sessionId } : this.carried,
-    ).then((result) => result as SessionSkillsResult);
+    return this.onceAttached(sessionId, () =>
+      this.call(
+        this.peer,
+        Method.SessionSkills,
+        sessionId !== undefined ? { sessionId } : this.carried,
+      ).then((result) => result as SessionSkillsResult),
+    );
   }
 
   /**
@@ -1382,11 +1386,13 @@ export class RemoteClient {
     if (!this.up && this.channelFactory) {
       return Promise.reject(new Error("not connected to the daemon"));
     }
-    return this.call(
-      this.peer,
-      Method.SessionTools,
-      sessionId !== undefined ? { sessionId } : this.carried,
-    ).then((result) => result as SessionToolsResult);
+    return this.onceAttached(sessionId, () =>
+      this.call(
+        this.peer,
+        Method.SessionTools,
+        sessionId !== undefined ? { sessionId } : this.carried,
+      ).then((result) => result as SessionToolsResult),
+    );
   }
 
   /**
@@ -4528,11 +4534,17 @@ export class RemoteClient {
 
   /**
    * `browser/status` (docs/feat/browser-inspect.md B5b): the user's Chrome as
-   * this session sees it. A read; an older daemon is `MethodNotFound`.
+   * this session sees it. A read; an older daemon is `MethodNotFound`. Not
+   * re-sent after a drop.
    */
   browserStatus(sessionId: string): Promise<BrowserStatusResult> {
-    return this.call(this.peer, Method.BrowserStatus, { sessionId }).then(
-      (result) => result as BrowserStatusResult,
+    if (!this.up && this.channelFactory) {
+      return Promise.reject(new Error("not connected to the daemon"));
+    }
+    return this.onceAttached(sessionId, () =>
+      this.call(this.peer, Method.BrowserStatus, { sessionId }).then(
+        (result) => result as BrowserStatusResult,
+      ),
     );
   }
 
@@ -5033,6 +5045,20 @@ export class RemoteClient {
         this.waiters.delete(check);
       }
     }
+  }
+
+  /**
+   * One session-scoped READ, sent once its session is live on the current link:
+   * a re-dial reports `up` BEFORE it re-attaches, so a frame sent from there
+   * would reach the new connection before `session/open` and be refused
+   * `UnknownSession`. No id, an id this client never registered, or no factory:
+   * sent at once. `send` must read `this.peer` itself (after the wait). Never
+   * re-sent: a read cut after the send rejects, and the caller asks again.
+   */
+  private onceAttached<T>(sessionId: string | undefined, send: () => Promise<T>): Promise<T> {
+    const entry =
+      this.channelFactory && sessionId !== undefined ? this.sessions.get(sessionId) : undefined;
+    return entry ? this.whenLive(entry).then(send) : send();
   }
 
   /** Resolve with the generation once `entry` is live on the current link; reject when it never will be. */

@@ -281,8 +281,20 @@ export interface SessionInfoController {
   stopApp(app: string): Promise<void>;
 }
 
-/** A "not connected" rejection is the LINK, not the method (F1). */
+/**
+ * A "not connected" rejection is the LINK, not the method (F1). So are the
+ * peer's own two (`transport/peer.ts`): a pull cut in flight, and a send on a
+ * closed peer; the link's `up` asks again. Matched EXACTLY: any other
+ * `InternalError` is the daemon's answer and keeps its retry.
+ */
 function isOffline(error: unknown): boolean {
+  if (
+    error instanceof RpcError &&
+    error.code === JsonRpcErrorCode.InternalError &&
+    (error.message === "connection closed" || error.message === "peer is closed")
+  ) {
+    return true;
+  }
   return error instanceof Error && /not connected to the daemon/i.test(error.message);
 }
 
