@@ -483,6 +483,42 @@ Chrome reads `card-body after-card` on one line.
 **Gate:** touched files 107 pass / 0 fail; `typecheck` and `lint` clean. Full suite
 not rerun this round.
 
+### Round 3
+
+*— claude-sonnet-5-5, 2026-12-01* (same reviewer context as rounds 1–2)
+
+**Verdict: REQUEST-CHANGES.** Diff `HEAD~1`.
+
+**Round 2 findings: all fixed.** In Chrome the x,y container name is 80 chars,
+`ask:false`; the shadow join keeps `· Delete`; `<pre>` keeps `  const b = 2;`; the
+block host breaks its line. Mutations (scratch copy, baseline 37/0): own name
+uncut 2 fail; joined cut, no `protect`, host block rule, host inline padding 1 each.
+
+1. **HIGH, new — the placeholder restore corrupts text and names**
+   (`page.js:258-261`). Tokens are `\0N\0`, restored one index at a time. A walked
+   digit text node between two protected siblings forms `\0 1 \0` out of the end of
+   one token, the digit and the start of the next, and is replaced first. Chrome
+   (`review/live4.{html,ts}`), `<span>Showing</span>1<span>result</span>` on a
+   walked path: `Showing1result` reads as `\u00004alpha5\u0000`. A button
+   `<b>Open</b> <b>or</b> <b>Delete </b>1<b> account</b>` with a shadow icon is named
+   `Open or \u00002or3\u0000`: «Delete» is gone, so no ask (`innerText`:
+   `Open or Delete 1 account`).
+2. **HIGH, new — the same loop is quadratic** (`page.js:260`): one split/join of
+   the whole text per token. Flat paragraphs on a walked path, read time: 2000 →
+   46 ms, 8000 → 624 ms, 24000 → **4869 ms** (`main`: 9 / 26 / 78 ms), blocking the
+   tab. Page text holding its own tokens can also expand recursively (by code).
+   Fix for 1–2, tried on a scratch copy (`review/live-fix.ts`): one pass,
+   `text.replace(/\u0000(\d+)\u0000/g, (_, i) => kept[i])` — correct text and name,
+   13 / 36 / 100 ms. Also strip `\u0000` from walked text nodes and `textIn` so the
+   page cannot forge a token. Pin the digit-between-siblings case in text and name.
+3. **LOW** (`page.js:191`, from fix round 1; round 2's `tidy` hid part of it): an
+   inline `<svg>` has no `innerText`, so on a walked path its `textContent` is
+   protected as is — source indentation, `<title>` and `<style>` CSS appear
+   (`main`: `svg-text` only). Walk a node without `innerText` by hand.
+
+**Gate:** touched files 109 pass / 0 fail; `typecheck` and `lint` clean. Full suite
+not rerun this round.
+
 Focus for the reviewer: attack Design 5 (a ref click on a shadow control that gets fewer asks than the x,y click on its host), and light-DOM regressions in `textOf`.
 
 Known debt: closed shadow roots; `x,y` stops at the shadow host; JS-only navigation from a delegated handler stays invisible to facts (as today); no paging (E2).
