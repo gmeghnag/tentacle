@@ -522,4 +522,35 @@ clean. No behavioural test changed.
 
 ## Review
 
-*— (reviewer), YYYY-MM-DD*
+*— claude-opus-5-5, 2026-12-01* · fresh context. Same model family as the planner, different from the executor (DeepSeek).
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM: a test that does not hold).
+
+**Findings**
+1. **MEDIUM — `packages/cli/test/pair.test.ts:891` ("aborted WHILE asking") does not catch its own mutation.** I removed `aborted.promise` from the race (`pair.ts:820`): all 34 tests still pass. With that mutant, the never-answered `ask` runs until the 5 s `ttlMs`. `expiredBeforeAnswer` then writes the same `decide(false)` and returns 1, so `decided` and `code` match either way. So nothing pins the property this test is for: a cancel ends the question NOW, not at the window's expiry. The cost of a regression: a TUI quit or a `daemon --pair` Ctrl+C would leave the phone `waiting` for the rest of the window. **Fix:** assert that `err` holds `[pair] cancelled.`, and/or use a long `ttlMs` (e.g. 600 000) so the mutant times out.
+
+**Gate** (touched files only, not the full parallel suite). 14 pair/launch/resume/serve/keys files: 239 pass, 0 fail. `main.test` plus the 11 structure/dock/commands files: 240 pass, 0 fail. `bun run typecheck` clean; `bun run lint` clean (0/0).
+
+**Mutations** (each reverted; `git status` clean afterwards):
+
+| mutation | result |
+|---|---|
+| `y` accepted in `showing` | red (`pair-view`) |
+| `nextStartup` ignores `hopBusy` | red ×2 (`startup-commands`, `remote-control-app`) |
+| serve `reopen` disabled | red (`serve-persistence`) |
+| `includeHosted` forced on | red (`session-resume`) |
+| abort not raced | **survived** (finding 1) |
+
+**Attacks tried**
+- *P2: the broker or auto-accept answering the SAS.* The answer reaches `pairAnswerRef` only through the `pair` key layer. `pair-feed.ts` never touches the broker, and the auto-accept test holds. Nothing found.
+- *Dialogs over the window.* `permission`, `quitConfirm` and `artifactConfirm` sit above `pair` in both the layers and the AppView render, so each owns its keys and its screen, and the window comes back after it. Nothing found.
+- *Startup race.* `setHopRun` is synchronous in `startHop`, and `sessionRef` is set at render time, so `/pair` cannot slip in before the hop. Mutation-pinned. Nothing found.
+- *Reopen vs `SessionHost.open{reopen}`.* At start there is no `reclaimed`/`renamed`/`pinnedAt` overlay, and auto-accept is dropped. Equivalent. Nothing found.
+- *§7 writer class.* A laptop-owned id is refused before the daemon starts (`launch-flags.ts:151`). `hostedChoices` reads `ownerOf === "daemon"` only. Nothing found.
+
+**Low / not blocking**
+- The TUI exit does not await `done` (the plan said ≤ 2 s); the `exit` hook closes the window instead, so it still converges.
+- The `PairShow` `label`/`cwd` reach Ink without `untrustedText`; both are local sources.
+- A chord-opened panel would hide the window while `pair` still owns the keys.
+
+**Executor:** the plan was followed closely, and the drift is recorded (S2.2 was taken on Step 0's evidence). The gate miss was stale pins only, fixed by the orchestrator.
