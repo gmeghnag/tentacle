@@ -529,6 +529,18 @@ round 3's premise holds.
 
 **Executor:** fixed the round-1 finding with tests that the round-2 mutations showed are not vacuous.
 
+### Round 2 (re-review of the round-3 LOW fixes, commit 55fe1efa)
+
+*— claude-opus-5-5, 2026-12-01* (fresh context; same model as the planner and the earlier reviews)
+
+**Verdict: PASS.** The commit adds only tests (`exec-plugin.test.ts`, +26 lines); no source changes, so there is nothing to regress. Both LOW gaps are now closed on the Mac tests.
+
+**Mutations** (each from a scratch copy, reverted; `git status` clean):
+- Drop `!` from `CMD_UNSAFE` and narrow the batch regex to `.cmd`: the new `!`/CR/NUL test and the `.CMD`/`.BAT` test both fail.
+- Drop the `i` flag from the batch regex: the `.CMD`/`.BAT` test fails.
+
+**Gate:** the 3 touched test files pass (41 pass, 0 fail). `bun run lint` is clean and `bun run typecheck` is clean.
+
 ## Appendix — debt / not in W9
 
 - `KUBECONFIG` merge semantics (kubectl merges every listed file) — all OSes.
