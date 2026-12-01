@@ -498,3 +498,29 @@ fail-closed property the set gave; shipped with lint red.
 - **#4 lint — fixed.** `bun run lint` clean (3040 files); typecheck clean.
 
 **Gate:** touched files + repro 173 pass / 0 fail; tree byte-identical after mutations (`git status` clean).
+
+### Script gate after round 2
+
+*— deepseek, 2026-12-01*
+
+`bun run check` came back red with one failure, in a file this task does not touch
+(`packages/cli/test/serve-a2a-e2e.test.ts`, the A2A archived-context test). It is this task's gate,
+so it was fixed here; no production code changed.
+
+- **Cause — the test's synchronisation, not the product.** `serve --a2a-token`'s "archived context"
+  test waited for the writer's lock files to go after the `session-archived` audit line and then
+  snapshotted the store. The reaper audits what `SessionHost.archive` **queued**
+  (`session-host.ts:1729` → `persister.archive(...)`, `session-reaper.ts:177` emits after
+  `reapExpired` returns), and the persister hands the unit over on a microtask
+  (`session-persister.ts:314`), whose store write takes the session's lock only after its own
+  `mkdir`/first-`sweep` awaits (`session-log-store.ts:700-716`). So "no lock" is momentarily true
+  before anything is written: under the gate's load the snapshot was taken with the sidecar still
+  missing `archivedAt`, and the assertion read that late archive stamp as `GetTask`'s write.
+  The gate's own diff shows exactly that (only `"archivedAt":1796131934396` was added).
+- **Fix (test only).** Wait for the commit itself — the state sidecar carrying `archivedAt` (the
+  sidecar is a write's last file, AGENTS §7) with no per-session lock left — instead of for the lock
+  alone. Same guard, no window.
+- **Verification.** `packages/cli/test/serve-a2a-e2e.test.ts`: 11 pass / 0 fail, 13 runs (serial, and
+  `--parallel` as the gate runs it, plus 12 repeats); `biome check` on the file clean. Red evidence is
+  the gate's own failure output (the journal above). The mobile e2e file in the gate's tail
+  (`e2e-remote.test.ts`) passed — its "shard did not end normally" lines are that test's own output.
