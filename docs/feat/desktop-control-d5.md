@@ -600,3 +600,5 @@ waited for the pipe on the thread that delivers the LL hook calls.
 - A lost post is flushed on the next message (the tray timer).
 - Two pending reasons overwrite each other, which is harmless because both stop everything.
 - The TS formatting changes are behaviour-neutral (the tests are green).
+
+> **Orchestrator run on the PC (01/12 10:40, Fix round 2 step 1 — GREEN observed):** `sync.sh`, then `cargo.sh test` → controls 9/9 pass, protocol/state 17/17 pass (26 total, 0 fail; one warning: unused dependency `serde`); `cargo.sh build --release` → Finished `release` in 11.28 s. Steps 2–4 (red with the old `emit`, the three mutations, `stop_all` back in `keyboard_hook`) are NOT run yet: the next reviewer may run them itself — `sh /Users/gmeghnag/tentacle/.tentacle/tmp/desktop-control-d5/sync.sh` and `sh /Users/gmeghnag/tentacle/.tentacle/tmp/desktop-control-d5/cargo.sh test` are allowed for this chain (edit the Rust in this worktree, sync, test, revert, sync again).
