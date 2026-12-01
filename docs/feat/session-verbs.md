@@ -737,3 +737,37 @@ by a test, and nothing outside the findings was touched.
   - The stale probe toward a higher count only asks more often (safe).
   - When the probe fails it answers 0, so the close stays `ifLast` (safe).
   - A `/close` or `/attach` typed now does nothing beyond its one line.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-01 (fresh context; on `1bdd98c8`; reviewed diff `HEAD~2..HEAD`)*
+
+**Verdict: REQUEST-CHANGES.**
+
+- **Gate:**
+  - `bun run typecheck` is clean; `bun run lint` is clean (3081 files).
+  - The 12 changed test files: 307 pass / 0 fail.
+- **Fixed, each verified by mutation, then reverted; `git status` is clean:**
+  - HIGH 1(a): `/exit` now only answers (`exit-gone.ts`). Putting the alias back
+    in `ALIASES` → 3 FAIL (registry ×2, quit-clear layer).
+  - HIGH 1(b): a running turn is asked about (`commands.ts:311`). Disabling
+    that branch → 4 FAIL (commands, quit-clear layer ×2, run-quit).
+  - No regression found in that diff: `exitPending` is still checked first, so
+    a second `/quit` leaves at once.
+- **Still open — HIGH 1(c):** no source changed.
+  - Local / after `/remote-control`: `main.ts:3314` still prints nothing once
+    a `/quit` ended the session.
+  - `attach <url>`: `connect.ts:482` still says «left session … on the
+    daemon».
+  - OWNER DECISION 2 requires the exit line to say the session is archived and
+    how to reopen it (`tentacle attach <name> --resume` / `/sessions`).
+- **Still open, and now wider — MEDIUM 2:**
+  - `useQuitClear.ts:245,251` still sets `quitForAllRef = confirmed` for ANY
+    `y`, and the other-clients count still latches once per mount (nothing
+    resets `othersProbeRef`).
+  - Every mid-turn `/quit` now goes through a `y`, so the `y` to «the agent is
+    still working — end it?» sends `session/close{}` with no `ifLast`.
+  - Failure: a phone that attached after the count was latched loses its
+    session with no warning.
+- **Executor:** it fixed (a) and (b) cleanly, with red-first tests. It skipped
+  (c), (d) and MEDIUM 2, and its Fix-round note does not say so.
