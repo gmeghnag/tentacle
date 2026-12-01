@@ -111,6 +111,18 @@ Review round 1 has no HIGH/MEDIUM finding (APPROVE), so no production code or te
 
 *— claude-sonnet-5-5, 2026-12-01*
 
+### Fix round 1 (rounds 2–3: H1/H2/H3) — macOS DONE, Windows NOT DONE
+
+- **H1 orbit dot** (`IconFrame.swift` `iconCells`): a dot `max(2, px/10)` on the ring path with a 1 px clear gap, clamped inside the image, never over the mascot. Test `testOrbitDotIsVisibleAndNeverOverwritesTheMascot` (every size, fraction 0/0.4/1, all 8 positions: orbit ≠ reduce-motion) + `testOrbitPositionsDiffer`. Mutation (dot block disabled): 175 failures; reverted.
+- **H2 size**: idle scale `px/9` (20 px → 18, 40 px → 36); with the ring the largest whole scale whose filled corners fit inside the ring (`mascotScale(px:ring:)`; 40 px → 3 = 27 px). Ring radius 0.46 → 0.48. Tests `testMascotIsBigIdleAndFitsInsideTheRing`, `testIdle40Golden`.
+- **H3 colour**: `mascotClasses` (the K/S/F/B/E map, parity-tested vs `MASCOT_BITMAP`), eyes FILLED; pure `iconCells` + `iconRGBA(frame, px, appearance)`; idle = saturation 0.25, 45 % toward the bar; ring/dot/strike ink K on a light bar, F on a dark one. `StatusItem.swift`: non-template RGBA image, repainted when the frame OR `button.effectiveAppearance` changes (polled by the 0.5 s tick). Tests: `testActiveIsFullCyanWithFilledEyes`, `testIdleIsDesaturatedButKeepsFilledEyes`, `testRingDotAndStrikeInkFollowTheBar`. Mutation (idle = full palette): 40 failures; reverted.
+- RED honesty: the old `iconPixels` API no longer exists, so the new tests could not be run against it (they would not compile); the red evidence is the two mutations above.
+- Gate: `swift test` 81 tests, 0 failures; `bun test scripts/test/desktop-mascot-parity.test.ts` 3 pass; biome clean on the parity test.
+- **Windows: NOT DONE.** `icon.rs`/`tray.rs` still draw the old alpha mask (X/. rows, template-like ink); there is no cargo here and the PC scripts were refused. Needs the same port (class map, `rgba`, light/dark from `SystemUsesLightTheme`) and `cargo test` on the PC. The Rust parity test still pins the X-mask.
+- **M1 visual check: NOT DONE** (no screenshots here); the orchestrator re-renders.
+
+*— claude-sonnet-5-5, 2026-12-01*
+
 ## Review
 
 *— (reviewer to sign)*

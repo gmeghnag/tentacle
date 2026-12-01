@@ -36,8 +36,15 @@ final class StatusIndicator: NSObject, NSMenuDelegate {
         item.isVisible = true
     }
 
-    /// The last icon painted: an idle bar is never redrawn.
-    private var painted: IconFrame?
+    /// The last icon painted (frame + bar appearance): an unchanged bar is never redrawn.
+    private var painted: (frame: IconFrame, appearance: IconAppearance)?
+
+    /// The bar the icon sits on: its button's effective appearance (follows the
+    /// wallpaper-driven light/dark bar), polled by the 0.5 s tick.
+    private var barAppearance: IconAppearance {
+        let match = item.button?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
+        return match == .darkAqua ? .dark : .light
+    }
 
     /// Paint the view model. MAIN THREAD ONLY (a timer and the tap both call it).
     func render(_ view: StatusView, frame: IconFrame) {
@@ -49,13 +56,14 @@ final class StatusIndicator: NSObject, NSMenuDelegate {
         rebuildMenu()
     }
 
-    /// One 20 pt template image from a 20 px (@1x) and a 40 px (@2x) rep.
+    /// One 20 pt colour image from a 20 px (@1x) and a 40 px (@2x) rep.
     private func paintIcon(_ frame: IconFrame) {
-        guard frame != painted else { return }
-        painted = frame
+        let appearance = barAppearance
+        if let painted, painted.frame == frame, painted.appearance == appearance { return }
+        painted = (frame, appearance)
         let image = NSImage(size: NSSize(width: 20, height: 20))
         for px in [20, 40] {
-            let alpha = iconPixels(frame, px: px)
+            let rgba = iconRGBA(frame, px: px, appearance: appearance)
             guard
                 let rep = NSBitmapImageRep(
                     bitmapDataPlanes: nil,
@@ -71,17 +79,12 @@ final class StatusIndicator: NSObject, NSMenuDelegate {
                 ),
                 let data = rep.bitmapData
             else { continue }
-            // Black ink with the mask as alpha (premultiplied: black stays 0).
-            for i in 0..<(px * px) {
-                data[i * 4] = 0
-                data[i * 4 + 1] = 0
-                data[i * 4 + 2] = 0
-                data[i * 4 + 3] = alpha[i]
-            }
+            // Alpha is 0 or 255 only, so straight and premultiplied agree.
+            for i in 0..<(px * px * 4) { data[i] = rgba[i] }
             rep.size = NSSize(width: 20, height: 20)
             image.addRepresentation(rep)
         }
-        image.isTemplate = true
+        image.isTemplate = false
         item.button?.image = image
     }
 
