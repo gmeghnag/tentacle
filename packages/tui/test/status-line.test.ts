@@ -627,7 +627,7 @@ describe("RA5: the daemon's badge in the bar — whole, or dropped, never cut", 
     });
 
   test("wide enough: `⇄ daemon`, then its separator, then the rest of the bar", () => {
-    // Mutation: `badgePrefix` for the remote badge → `undefined:` here.
+    // Mutation: `badgePrefix` for the daemon badge → `undefined:` here.
     const l = row(80);
     expect(l.badge).toBe("⇄ daemon");
     expect(l.badgePrefix).toBe("⇄ ");
@@ -645,10 +645,10 @@ describe("RA5: the daemon's badge in the bar — whole, or dropped, never cut", 
     expect(row(21).badge).toBeNull();
   });
 
-  test("a legacy console: `<> remote`", () => {
+  test("a legacy console: `<> daemon`", () => {
     setGlyphHost({ platform: "win32", env: {} });
     try {
-      expect(row(80).badge).toBe("<> remote");
+      expect(row(80).badge).toBe("<> daemon");
     } finally {
       setGlyphHost(null);
     }

@@ -77,14 +77,44 @@ const LINE = formatPairingPayload({
   addresses: ["ws://127.0.0.1:1/e2e"],
 });
 
-describe("attach through main", () => {
-  test("`connect` is now `attach`: one line, exit 2, nothing dialled", async () => {
+describe("`connect` is a hidden alias, one minor release (D1, D2)", () => {
+  test("it says so, then runs `attach`: the record is dialled, not refused", async () => {
+    await addRecord("app");
     const { code, text } = await run(["connect", "app"]);
-    expect(code).toBe(2);
     expect(text).toContain("`tentacle connect` is now `tentacle attach`");
-    expect(text).toContain("`tentacle pair`");
+    // Red before green: before the alias, this was `[error]` + exit 2.
+    expect(code).toBe(1);
+    expect(text).toContain("app: no address answered — is `tentacle daemon` running there?");
   });
 
+  test("`connect --pair <line>` carries the line to `pair` (its positional now)", async () => {
+    let reads = 0;
+    const { code, text } = await run(["connect", "--pair", "-"], {
+      readStdin: async () => {
+        reads++;
+        return `${LINE}\n`;
+      },
+    });
+    expect(text).toContain("`tentacle connect` is now `tentacle attach`");
+    // Ran as `pair -`: the line was read and its (closed) address dialled —
+    // not the host-side code of `pair` with no line, and not a refused verb.
+    expect(reads).toBe(1);
+    expect(text).toContain("can't pair");
+    expect(code).toBe(1);
+    expect(listRecordNames(configDir)).toEqual([]);
+  });
+
+  test("`connect --forget <name>` follows to `pair --forget`", async () => {
+    await addRecord("app");
+    const { code, text } = await run(["connect", "--forget", "app"]);
+    expect(text).toContain("`tentacle connect` is now `tentacle attach`");
+    expect(code).toBe(0);
+    expect(text).toContain("tentacle devices revoke 0123456789abcdef");
+    expect(listRecordNames(configDir)).toEqual([]);
+  });
+});
+
+describe("attach through main", () => {
   test("no target = this folder's daemon; with none running, say how to start one", async () => {
     const { code, text } = await run(["attach"]);
     expect(code).toBe(1);

@@ -46,7 +46,14 @@ interface Log {
 /**
  * A session whose turn HANGS until aborted (`hang*` prompts) or answers at once.
  */
-function rig(opts: { holdTurn?: boolean; clearHangs?: boolean; closeOnQuit?: () => void } = {}) {
+function rig(
+  opts: {
+    holdTurn?: boolean;
+    clearHangs?: boolean;
+    closeOnQuit?: (forAll: boolean) => void;
+    othersOnSession?: () => Promise<number>;
+  } = {},
+) {
   const log: Log = { clears: [], closes: [], creates: 0 };
   let listener: ((a: SessionActivity) => void) | null = null;
   // `exit()` unmounts Ink's tree, which runs the notices effect's cleanup: the
@@ -98,6 +105,7 @@ function rig(opts: { holdTurn?: boolean; clearHangs?: boolean; closeOnQuit?: () 
       model="m"
       cwd="/tmp/work"
       {...(opts.closeOnQuit ? { closeOnQuit: opts.closeOnQuit } : {})}
+      {...(opts.othersOnSession ? { othersOnSession: opts.othersOnSession } : {})}
     />,
   );
   return { app, log, exited: () => gone, raise: (a: SessionActivity) => listener?.(a) };
@@ -136,6 +144,21 @@ describe("D3: a daemon-hosted session's `/quit` ENDS it (closeOnQuit)", () => {
     app.app.unmount();
     // Once: the exit ran, and the unmount added nothing.
     expect(closed).toEqual(["close"]);
+  });
+
+  test("a confirmed «close it for all» says `true`, so the close is not `ifLast`", async () => {
+    // Mutation: App always passing `false` (`App.tsx`, review round 2 M2) → this
+    // is [false], and a `connect` close stays `ifLast`: the person said «close
+    // it for all» and the session kept running for the other device.
+    const forAll: boolean[] = [];
+    const r = rig({ closeOnQuit: (all) => forAll.push(all), othersOnSession: async () => 1 });
+    await delay(40);
+    await type(r.app.stdin, "/quit");
+    expect(strip(r.app.lastFrame())).toContain("1 other terminal attached");
+    r.app.stdin.write("y");
+    await delay(120);
+    expect(forAll).toEqual([true]);
+    r.app.unmount();
   });
 
   test("mid-turn: it closes from the turn's SETTLE (after the save), not before", async () => {

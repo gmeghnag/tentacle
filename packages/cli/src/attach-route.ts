@@ -334,6 +334,27 @@ export function renamedConnect(args: readonly string[]): string | undefined {
 }
 
 /**
+ * `connect`'s arguments (after the deprecation line), carried to the verb that
+ * owns them now (docs/feat/session-verbs.md D1, D2): `attach`'s own arguments
+ * untouched, except that `--pair <line>` becomes `pair <line>` — `connect` took
+ * the line as a flag's VALUE (it had no positional for it), while `pair` takes
+ * it as its positional, and `--pair` is not a `pair` flag at all. `--forget`
+ * keeps its word: `pair` takes it too.
+ */
+export function connectAliasArgs(rest: readonly string[]): string[] {
+  const at = rest.findIndex((word) => word === "--pair" || word.startsWith("--pair="));
+  if (at >= 0) {
+    const word = rest[at] ?? "";
+    const separate = word === "--pair";
+    const line = separate ? rest[at + 1] : word.slice("--pair=".length);
+    const others = rest.filter((_, i) => i !== at && !(separate && i === at + 1));
+    return ["pair", ...(line === undefined || line === "" ? [] : [line]), ...others];
+  }
+  const pairing = rest.some((word) => word === "--forget" || word.startsWith("--forget="));
+  return [pairing ? "pair" : "attach", ...rest];
+}
+
+/**
  * Whether resolving `arg` needs `ps`'s live sessions at all: an id-shaped word
  * with no exact NAME in this laptop's indexes (names before ids, rule 4). Saves
  * a bounded gather for every ordinary `attach <name>` / `<folder>`.

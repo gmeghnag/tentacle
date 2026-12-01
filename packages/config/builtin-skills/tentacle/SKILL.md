@@ -61,7 +61,8 @@ that starts with one as `tentacle -- <prompt>`.
 - `/detach`: leave this session behind, without ending it (cancel)
 - `/pair`: pair a phone with this project (scan the code, compare, y)
 - `/retry`: re-send the last prompt
-- `/attachment`: attach a file (image, PDF) to your next message (`/attach` is now `/attachment`)
+- `/attachment`: attach a file (image, PDF) to your next message
+- `/attach`: no longer exists — /attachment attaches a file to your next message
 - `/copy`: copy the last assistant reply to the clipboard
 - `/save`: save the transcript to a Markdown file
 - `/tokens`: show token usage for the session

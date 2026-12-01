@@ -738,7 +738,7 @@ describe("T4(g) local → daemon: nobody can say who owns it", () => {
     const outcome = await rig.facade.hop(DAEMON, uid);
     const notice = outcome.kind === "failed" ? outcome.notice : "";
     expect(notice).toBe(
-      "not moved: the hand-over was never confirmed and neither copy says who owns this session — reopen it with tentacle connect (too many sessions on this daemon (max 1))",
+      "not moved: the hand-over was never confirmed and neither copy says who owns this session — reopen it with tentacle attach (too many sessions on this daemon (max 1))",
     );
     await rig.facade.dispose();
   });
@@ -812,7 +812,7 @@ describe("T9 rollback never closes (Q1: a daemon target is rolled back by DETACH
     const { uid } = await landed(rig);
     const outcome = await rig.facade.hop(DAEMON, uid);
     expect(outcome.kind === "failed" ? outcome.notice : "").toStartWith(
-      "not moved: the daemon holds this session but it could not be opened here — reopen it with tentacle connect (",
+      "not moved: the daemon holds this session but it could not be opened here — reopen it with tentacle attach (",
     );
     // The daemon kept it: live, nobody attached, and NOT archived.
     const row = rig.target.host.list({}).sessions.find((s) => s.sessionId === uid);

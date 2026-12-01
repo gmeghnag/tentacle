@@ -370,6 +370,73 @@ check`.
 
 *(empty until promoted)*
 
+### Fix round 2
+
+*— claude-code 2.1.332 (opus-class; the runtime exposes no exact model id), 2026-12-01*
+
+Every round-2 HIGH/MEDIUM. The stale tests were corrected to the owner decisions
+(nothing to fix in the code they pinned); the one code gap the alias tests found
+is fixed; the three mutations now die.
+
+**Stale tests → green (red first: the branch was red on exactly these).**
+
+- `target-view.test.ts` (3 cases): `remote` → `daemon`, and the ASCII badge
+  `<> daemon`. Was: 3 fail. Now: 20 pass.
+- `connect-device-main.test.ts`: the refuted «`connect` exits 2» became a
+  `connect`-is-a-hidden-alias block (below). Was: 1 fail.
+- Found while re-running the branch's own touched files (round 2 listed only the
+  4 above): `status-line.test.ts:648` (`<> remote`), `remote-control-hop.test.ts:741,815`
+  (`reopen it with tentacle connect` → `attach` — the source already said
+  `attach`), `untrusted-text.test.ts:68` (`[connect error]` → the alias prints
+  its line, then `[attach error]`), and `packages/config/builtin-skills/tentacle/SKILL.md`
+  regenerated (`bun run skills:gen`: `/attach` now documents its `/attachment`
+  answer). Was: 4 fail / 588 pass; now: 592 pass / 0 fail over the same set plus
+  the new file. One comment (`connect-device.ts:308`) still named the retired
+  prefix.
+
+**HIGH — no test pinned the alias: added, and it found a real bug.**
+
+- `connect-device-main.test.ts`: `connect app` prints the line and then DIALS the
+  record (exit 1 with «app: no address answered», not exit 2); `connect --pair -`
+  reads stdin and pairs; `connect --forget app` revokes and exits 0.
+- **The `--pair` case was RED** (`reads` 0, expected 1): the alias rewrote
+  `connect --pair <line>` to `pair --pair <line>`, but `pair` takes the line as a
+  POSITIONAL and `--pair` is not one of its flags — a copied line printed a
+  code instead of pairing (`main.ts` rewrote the verb only).
+- **Fix:** the pure `connectAliasArgs` (`attach-route.ts:323-346`) — `--pair
+  <line>` / `--pair=<line>` → `pair <line>`, nothing else touched; `main.ts:927-933`
+  calls it. Unit cases beside the router (`attach-route.test.ts`: untouched argv,
+  `--pair`/`--pair=`, no-line, `--forget`/`--forget=`).
+
+**MEDIUM — the three mutation survivors, each now pinned and re-checked.**
+
+- **M1** (drop `closeOnQuit` from `run.tsx`'s `<App>`) → **new**
+  `packages/tui/test/start-tui-quit-close.test.tsx`: the REAL `startTui` mounted on
+  a fake terminal (`process.stdin`/`stdout` swapped for this file — one process per
+  file under the parallel gate), `/quit` typed at it, `closeOnQuit` gets `[false]`
+  and `startTui` returns. Mutation re-run: `closed` `[]` vs `[false]` → FAIL.
+- **M2** (`App.tsx`: `closeOnQuit?.(false)` always) → new case in
+  `app-quit-clear-layer.test.tsx` (`othersOnSession: async () => 1`, `/quit`, then
+  `y`): `closeOnQuit(true)`. Mutation re-run: `[false]` vs `[true]` → FAIL.
+- **M3** (`connect.ts`: always `{ ifLast: true }`) → new case in `connect.test.ts`
+  (a phone attached, `closeOnQuit(true)`): the daemon's session count goes 1 → 0.
+  Mutation re-run: `host.size` 1 vs 0 → FAIL.
+
+All three mutations were reverted by restoring the file from its pre-mutation
+copy under `.tentacle/tmp/session-verbs/`; `git diff` for those two sources shows
+only the intended edits (none), and the touched-file set is green after the
+revert.
+
+**Drift from the Implementation:** ONE production change not in the plan —
+`connectAliasArgs` above. The alias was decided (D1/D2, owner 01/12 20:05) but its
+`--pair` translation was wrong; the review asked for the test that proves it,
+which is what made it visible. Nothing else in `src` was touched (the
+`connect-device.ts` edit is a comment).
+
+**Gate:** run by the orchestrator (not run here, per the brief). Touched files:
+592 pass / 0 fail (30 branch-touched test files + the new one). Lint on the 10
+changed files: clean.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-01*

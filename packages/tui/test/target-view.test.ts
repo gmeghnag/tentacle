@@ -154,16 +154,16 @@ describe("RA5: the daemon's badge — `⇄ daemon`, whole or dropped, never cut"
   const DAEMON = { daemon: true } as const;
 
   test("the two paints: the glyph (grey) and the name (accent), one space apart", () => {
-    // Mutation: `badgePrefix` returning `${target.engine}:` for the remote badge → fails.
+    // Mutation: `badgePrefix` returning `${target.engine}:` for the daemon badge → fails.
     expect(badgePrefix(DAEMON)).toBe("⇄ ");
-    expect(targetParts(DAEMON)).toEqual({ prefix: "⇄ ", name: "remote" });
+    expect(targetParts(DAEMON)).toEqual({ prefix: "⇄ ", name: "daemon" });
     expect(targetText(DAEMON)).toBe("⇄ daemon");
   });
 
   test("a limit that cannot hold it still returns the WHOLE badge: no partial form exists", () => {
-    // Mutation: cutting the remote name in the middle → `⇄ re…` here.
+    // Mutation: cutting the daemon name in the middle → `⇄ da…` here.
     for (const limit of [0, 1, 4, 7]) {
-      expect(targetParts(DAEMON, limit)).toEqual({ prefix: "⇄ ", name: "remote" });
+      expect(targetParts(DAEMON, limit)).toEqual({ prefix: "⇄ ", name: "daemon" });
       expect(targetText(DAEMON, limit)).toBe("⇄ daemon");
     }
     expect(shortBadgePrefix(DAEMON)).toBe("⇄ ");
@@ -174,11 +174,11 @@ describe("RA5: the daemon's badge — `⇄ daemon`, whole or dropped, never cut"
     expect(minBadgeCells(DAEMON)).toBe(8);
   });
 
-  test("a legacy console paints `<> remote` (the ASCII set)", () => {
-    // Mutation: dropping `remote` from `ASCII_GLYPHS` → `⇄` on conhost (tofu).
+  test("a legacy console paints `<> daemon` (the ASCII set)", () => {
+    // Mutation: dropping `daemon` from `ASCII_GLYPHS` → `⇄` on conhost (tofu).
     setGlyphHost({ platform: "win32", env: {} });
     try {
-      expect(targetText(DAEMON)).toBe("<> remote");
+      expect(targetText(DAEMON)).toBe("<> daemon");
       expect(minBadgeCells(DAEMON)).toBe(9);
     } finally {
       setGlyphHost(null);

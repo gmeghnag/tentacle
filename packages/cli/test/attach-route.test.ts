@@ -6,7 +6,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { DaemonRecord } from "@tentacle/daemon";
-import { type AttachIndexes, routeAttach } from "../src/attach-route.ts";
+import { type AttachIndexes, connectAliasArgs, routeAttach } from "../src/attach-route.ts";
 import type { PsSession } from "../src/ps-view.ts";
 
 const HOME = "/Users/me";
@@ -272,5 +272,30 @@ describe("names before ids (D4): an id-shaped NAME is never shadowed", () => {
       sessions: [session({ id: "cafe1234", opener: { kind: "window" } })],
     });
     expect(route("cafe", idx)).toEqual({ kind: "workload", name: "cafe" });
+  });
+});
+
+describe("D1/D2: `connect`'s arguments, carried to the verb that owns them", () => {
+  test("no pairing flag: `attach`, arguments untouched", () => {
+    expect(connectAliasArgs(["app"])).toEqual(["attach", "app"]);
+    expect(connectAliasArgs([])).toEqual(["attach"]);
+    expect(connectAliasArgs(["ws://h:1", "--resume"])).toEqual(["attach", "ws://h:1", "--resume"]);
+  });
+
+  test("`--pair <line>`: `pair` with the line as its POSITIONAL", () => {
+    // Mutation: leaving `--pair` in the argv → `pair --pair x`, which is not a
+    // `pair` flag (and would print a code instead of pairing).
+    expect(connectAliasArgs(["--pair", "tentacle://pair?x"])).toEqual([
+      "pair",
+      "tentacle://pair?x",
+    ]);
+    expect(connectAliasArgs(["--pair=tentacle://pair?x"])).toEqual(["pair", "tentacle://pair?x"]);
+    // No line: `pair` alone, never a dangling flag.
+    expect(connectAliasArgs(["--pair"])).toEqual(["pair"]);
+  });
+
+  test("`--forget <name>` keeps its word: `pair` takes it too", () => {
+    expect(connectAliasArgs(["--forget", "app"])).toEqual(["pair", "--forget", "app"]);
+    expect(connectAliasArgs(["--forget=app"])).toEqual(["pair", "--forget=app"]);
   });
 });

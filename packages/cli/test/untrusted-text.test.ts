@@ -65,10 +65,13 @@ describe("daemon text printed before the TUI mounts (R2-2)", () => {
       const text = err.join("");
       expect(out).toEqual([]);
       expect(code).toBe(1);
-      expect(text).toContain("[connect error] ");
+      // `connect` is a hidden alias now (docs/feat/session-verbs.md D1): its one
+      // deprecation line goes out first, then it RUNS as `attach`.
+      expect(text).toContain("[attach error] ");
       // The line's own newlines are ours; the daemon's text has none left.
       expect(text.replace(/^\n|\n$/g, "")).not.toMatch(CONTROL);
-      expect(text.length).toBeLessThan(UNTRUSTED_TEXT_MAX + 100);
+      // The deprecation line is ours: short, and the daemon's text never inflates it.
+      expect(text.length).toBeLessThan(UNTRUSTED_TEXT_MAX + 400);
     } finally {
       server.stop(true);
     }

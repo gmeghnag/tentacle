@@ -508,6 +508,30 @@ describe("connect: quit detaches, resume attaches", () => {
     (phone as RemoteClient | null)?.close();
   });
 
+  test("D3: a confirmed «close it for all» closes it with NO `ifLast`", async () => {
+    // Mutation: `connect.ts` always `{ ifLast: true }` (review round 2 M3) → the
+    // phone's session keeps it open, so the person's «close it for all» does
+    // nothing and `host.size` stays 1.
+    const g = gatedHost();
+    const [daemonCh, clientCh] = createChannelPair();
+    new Connection(daemonCh, g.host);
+    let phone: RemoteClient | null = null;
+    await connectTui({ url: "ws://fake" }, () => {}, {
+      dial: () => async () => clientCh,
+      startTui: async (_agent, options) => {
+        await drain(options.createSession?.().send("hi") ?? []);
+        const id = g.host.list({}).sessions[0]?.sessionId ?? "";
+        phone = await device(g.host);
+        await phone.newSession(undefined, id, undefined, { attach: {} }).open();
+        options.closeOnQuit?.(true); // «close it for all», confirmed
+        await new Promise((r) => setTimeout(r, 30));
+      },
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(g.host.size).toBe(0);
+    (phone as RemoteClient | null)?.close();
+  });
+
   test("RED: --resume <id> attaches that session (its history reaches the first controller); never a create", async () => {
     // Mutation: build the first session without `attach` → the unknown-id test creates one.
     const g = gatedHost();

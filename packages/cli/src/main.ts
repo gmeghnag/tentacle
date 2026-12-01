@@ -57,6 +57,7 @@ import { type AttachPlan, plainResumeUid, planAttach } from "./attach-plan.ts";
 import {
   type AttachIndexes,
   type AttachTarget,
+  connectAliasArgs,
   needsSessions,
   renamedConnect,
   routeAttach,
@@ -927,17 +928,10 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   const connectDeprecated = renamedConnect(args);
   if (connectDeprecated !== undefined) {
     err(`${connectDeprecated}\n`);
-    const rest = args.slice(1);
     // `--pair` / `--forget` moved to `tentacle pair` (D2): the alias follows
-    // them there, so a copied line still does what it says.
-    const pairing = rest.some(
-      (word) =>
-        word === "--pair" ||
-        word === "--forget" ||
-        word.startsWith("--pair=") ||
-        word.startsWith("--forget="),
-    );
-    args = [pairing ? "pair" : "attach", ...rest];
+    // them there, so a copied line still does what it says (`pair` takes the
+    // line as a POSITIONAL; `connect` had no positional for it).
+    args = connectAliasArgs(args.slice(1));
   }
 
   // An explicit `--help` is the command's data (stdout); the help after an

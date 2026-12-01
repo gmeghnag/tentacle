@@ -305,7 +305,7 @@ function unknownName(configDir: string, name: string): Error {
 export class MissingComputerError extends Error {}
 
 /**
- * `main`'s `[connect error]` text: ONE cleaned line, except our own
+ * `main`'s `[attach error]` text: ONE cleaned line, except our own
  * `MissingComputerError`, whose lines and indents are kept (each line cleaned).
  */
 export function connectErrorText(error: unknown): string {
