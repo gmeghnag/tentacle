@@ -304,3 +304,16 @@ Red first on current code for every behavioural one (§9); mutation-check T5.
 ## Review
 
 *— <model-id>, <YYYY-MM-DD>*
+
+> **Owner amendment (01/12 13:05, supersedes D1 rows 8–9 and OD3's «without asking» for the first contact):**
+> «devono chiedere una volta sola per singola app». Under auto-accept, the FIRST desktop action on an
+> **app** (macOS bundle id; Windows executable path — the helper's window list already reports the owner
+> app) asks ONCE: «Let tentacle control <App> for this session?» (Deny · Allow). After Allow, every later
+> action on ANY window of that app in this session runs without asking (implicit leases, indicator on, as D1),
+> for as long as auto-accept stays on. The grant is per **session × app**, in memory (a restart, a new
+> session, auto-accept switched off, or a person's stop on that app → the next action asks again).
+> `list_windows` / `launch` of an app not yet granted: `launch` IS the first contact (asks once for that
+> app); `list_windows` runs (it only names windows). OD2's always-ask cases are unchanged (whole screen,
+> clipboard read, terminal/IDE, browser windows, password fields) — each still asks every time.
+> Tests: first action on app A asks; second on A (any window) does not; first on app B asks; stop on A →
+> next A asks; auto-accept off → today's asks; pod/external still ask.
