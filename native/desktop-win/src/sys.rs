@@ -132,6 +132,16 @@ pub struct RgbQuad {
     pub rgbReserved: u8,
 }
 
+/// `ICONINFO`: the colour DIB and the 1-bpp mask of an icon.
+#[repr(C)]
+pub struct IconInfo {
+    pub fIcon: Bool,
+    pub xHotspot: u32,
+    pub yHotspot: u32,
+    pub hbmMask: Hbitmap,
+    pub hbmColor: Hbitmap,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct BitmapInfo {
@@ -344,6 +354,11 @@ pub const MOUSEEVENTF_VIRTUALDESK: u32 = 0x4000;
 pub const WHEEL_DELTA: i32 = 120;
 pub const BI_RGB: u32 = 0;
 pub const DIB_RGB_COLORS: u32 = 0;
+pub const SM_CXSMICON: i32 = 49;
+pub const SPI_GETCLIENTAREAANIMATION: u32 = 0x1042;
+/// `HKEY_CURRENT_USER`, as a handle value.
+pub const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
+pub const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
 pub const SM_XVIRTUALSCREEN: i32 = 76;
 pub const SM_YVIRTUALSCREEN: i32 = 77;
 pub const SM_CXVIRTUALSCREEN: i32 = 78;
@@ -476,6 +491,8 @@ extern "system" {
     pub fn IsClipboardFormatAvailable(format: u32) -> Bool;
     pub fn LoadIconW(instance: Hinstance, name: *const u16) -> Hicon;
     pub fn DestroyIcon(icon: Hicon) -> Bool;
+    pub fn CreateIconIndirect(info: *const IconInfo) -> Hicon;
+    pub fn SystemParametersInfoW(action: u32, param: u32, value: *mut c_void, flags: u32) -> Bool;
     pub fn MessageBoxW(hwnd: Hwnd, text: *const u16, title: *const u16, kind: u32) -> i32;
     pub fn MapVirtualKeyW(code: u32, map: u32) -> u32;
 }
@@ -527,6 +544,15 @@ extern "system" {
 #[link(name = "advapi32")]
 extern "system" {
     pub fn OpenProcessToken(process: Handle, access: u32, token: *mut Handle) -> Bool;
+    pub fn RegGetValueW(
+        key: isize,
+        sub_key: *const u16,
+        value: *const u16,
+        flags: u32,
+        kind: *mut u32,
+        data: *mut c_void,
+        size: *mut u32,
+    ) -> i32;
 }
 
 #[link(name = "dwmapi")]
@@ -553,6 +579,13 @@ extern "system" {
     ) -> Hbitmap;
     pub fn SelectObject(dc: Hdc, object: Hgdiobj) -> Hgdiobj;
     pub fn DeleteObject(object: Hgdiobj) -> Bool;
+    pub fn CreateBitmap(
+        width: i32,
+        height: i32,
+        planes: u32,
+        bits_per_pixel: u32,
+        bits: *const c_void,
+    ) -> Hbitmap;
 }
 
 #[link(name = "shell32")]

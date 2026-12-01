@@ -35,6 +35,50 @@ pub fn clock_text(remaining_ms: u64) -> String {
     }
 }
 
+/// How long the «stopped» strike stays before the icon goes back to idle.
+pub const STRIKE_MS: u64 = 10_000;
+
+/// One live token as the icon sees it (the latch's `Armed`, minus the rest).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lease {
+    pub armed_at_ms: u64,
+    pub expires_at_ms: u64,
+}
+
+/// The icon's frame (`iconFrame` in `IconFrame.swift`): idle, the SOONEST-expiring
+/// live token (ring = remaining / span, orbit = `now` seconds mod 8), or struck
+/// for 10 s after a stop. Pure: `now_ms` comes in.
+pub fn icon_frame(
+    tokens: &[Lease],
+    now_ms: u64,
+    stopped_at_ms: Option<u64>,
+    reduce_motion: bool,
+) -> crate::icon::IconFrame {
+    use crate::icon::IconFrame;
+    let live = tokens
+        .iter()
+        .filter(|one| one.expires_at_ms > now_ms)
+        .min_by_key(|one| one.expires_at_ms);
+    if let Some(one) = live {
+        let span = one.expires_at_ms.saturating_sub(one.armed_at_ms).max(1000) as f64;
+        let left = (one.expires_at_ms - now_ms) as f64;
+        let fraction = (left / span).clamp(0.0, 1.0);
+        let orbit = if reduce_motion { None } else { Some(((now_ms / 1000) % 8) as u8) };
+        return IconFrame {
+            ring_fraction: fraction,
+            show_ring: true,
+            orbit_index: orbit,
+            struck: false,
+        };
+    }
+    if let Some(stopped) = stopped_at_ms {
+        if now_ms >= stopped && now_ms - stopped < STRIKE_MS {
+            return IconFrame { struck: true, ..IconFrame::IDLE };
+        }
+    }
+    IconFrame::IDLE
+}
+
 /// The one spelling of the indicator's text.
 pub fn view(mode: &Mode) -> View {
     match mode {

@@ -8,6 +8,7 @@
 //! threading model on its UI side.
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::icon::{self, IconFrame};
 use crate::protocol;
 use crate::state;
 use crate::sys::*;
@@ -75,12 +76,117 @@ fn add_icon(window: Hwnd, message: u32) {
     let mut data = NotifyIconDataW::default();
     data.hWnd = window;
     data.uID = 1;
-    data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    data.uFlags = NIF_MESSAGE | NIF_TIP;
     data.uCallbackMessage = WM_TRAY;
-    data.hIcon = unsafe { LoadIconW(std::ptr::null_mut(), IDI_APPLICATION as *const u16) };
+    // The icon is the tentacle ring (`icon.rs`). When it cannot be built: keep
+    // the previous one on a modify (no blank tray), the stock one on an add.
+    let built = build_icon(&state::icon_frame(reduce_motion()));
+    if !built.is_null() {
+        data.uFlags |= NIF_ICON;
+        data.hIcon = built;
+    } else if message == NIM_ADD {
+        data.uFlags |= NIF_ICON;
+        data.hIcon = unsafe { LoadIconW(std::ptr::null_mut(), IDI_APPLICATION as *const u16) };
+    }
     copy_text(&mut data.szTip, &state::view().text);
     unsafe {
         Shell_NotifyIconW(message, &data);
+    }
+    // The shell copied the icon: free the one before it, keep this one to free
+    // next time (no leak at 1 Hz).
+    if !built.is_null() {
+        let previous = LAST_ICON.swap(built as usize, Ordering::SeqCst);
+        if previous != 0 {
+            unsafe {
+                DestroyIcon(previous as Hicon);
+            }
+        }
+    }
+}
+
+/// The HICON last handed to the shell, destroyed when the next one replaces it.
+static LAST_ICON: AtomicUsize = AtomicUsize::new(0);
+
+/// Windows has no template tint: Reduce motion is the client-area animation flag.
+fn reduce_motion() -> bool {
+    let mut on: i32 = 1;
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            &mut on as *mut i32 as *mut std::ffi::c_void,
+            0,
+        )
+    };
+    ok != 0 && on == 0
+}
+
+/// Ink by luminance of the taskbar, never hue: black on a light one, white on a
+/// dark one (`SystemUsesLightTheme`; dark when unreadable).
+fn ink() -> u8 {
+    let sub = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    let value = wide("SystemUsesLightTheme");
+    let mut light: u32 = 0;
+    let mut size: u32 = 4;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            sub.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            &mut light as *mut u32 as *mut std::ffi::c_void,
+            &mut size,
+        )
+    };
+    if status == 0 && light == 1 {
+        0
+    } else {
+        255
+    }
+}
+
+/// A 32-bit ARGB HICON of the frame at the system's small-icon size (snapped to
+/// 16/20/24/32). Null on any failure; every GDI object made here is freed.
+fn build_icon(frame: &IconFrame) -> Hicon {
+    let px = icon::snap_size(unsafe { GetSystemMetrics(SM_CXSMICON) });
+    let colour = icon::bgra(&icon::pixels(frame, px), ink());
+    unsafe {
+        let mut header = BitmapInfoHeader::default();
+        header.biSize = std::mem::size_of::<BitmapInfoHeader>() as u32;
+        header.biWidth = px as i32;
+        header.biHeight = -(px as i32);
+        header.biPlanes = 1;
+        header.biBitCount = 32;
+        header.biCompression = BI_RGB;
+        let info = BitmapInfo { bmiHeader: header, bmiColors: [RgbQuad::default()] };
+        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+        let dc = GetDC(std::ptr::null_mut());
+        let colour_bitmap =
+            CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+        ReleaseDC(std::ptr::null_mut(), dc);
+        if colour_bitmap.is_null() || bits.is_null() {
+            return std::ptr::null_mut();
+        }
+        std::ptr::copy_nonoverlapping(colour.as_ptr(), bits as *mut u8, colour.len());
+        // The alpha channel carries the shape; the 1-bpp mask is all zero.
+        let mask_bytes = vec![0u8; px.div_ceil(16) * 2 * px];
+        let mask_bitmap = CreateBitmap(px as i32, px as i32, 1, 1, mask_bytes.as_ptr() as *const _);
+        if mask_bitmap.is_null() {
+            DeleteObject(colour_bitmap);
+            return std::ptr::null_mut();
+        }
+        let made = IconInfo {
+            fIcon: 1,
+            xHotspot: 0,
+            yHotspot: 0,
+            hbmMask: mask_bitmap,
+            hbmColor: colour_bitmap,
+        };
+        let handle = CreateIconIndirect(&made);
+        DeleteObject(colour_bitmap);
+        DeleteObject(mask_bitmap);
+        handle
     }
 }
 

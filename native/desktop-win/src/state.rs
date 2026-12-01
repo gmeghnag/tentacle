@@ -103,6 +103,9 @@ pub fn with_latch<R>(f: impl FnOnce(&mut Latch) -> R) -> R {
 /// dropped and each one gets its `stopped` event, in the latch's own order.
 pub fn stop_all(reason: &str) {
     let tokens = with_latch(Latch::stop_all);
+    if !tokens.is_empty() {
+        note_stopped();
+    }
     for token in tokens {
         emit(protocol::event_line("stopped", &token, Some(reason)));
     }
@@ -120,6 +123,7 @@ pub fn take(token: &str, window: Option<u64>) -> Result<crate::latch::Armed, Fai
             "that token is not armed for this window",
         )),
         Err(TakeRefusal::Expired) => {
+            note_stopped();
             emit(protocol::event_line("stopped", token, Some(protocol::STOP_EXPIRED)));
             Err(Failure::new(protocol::STOPPED, "the token expired"))
         }
@@ -140,6 +144,35 @@ pub fn view() -> status::View {
             }),
         }
     })
+}
+
+/// When the last stop happened (the latch's clock): the icon's 10 s strike.
+static STOPPED_AT: Mutex<Option<u64>> = Mutex::new(None);
+
+fn note_stopped() {
+    let mut stamp = STOPPED_AT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    *stamp = Some(now_ms());
+}
+
+/// The tray icon's frame, read fresh by the tray's timer. A live token ends the
+/// strike (a new arm clears it).
+pub fn icon_frame(reduce_motion: bool) -> crate::icon::IconFrame {
+    let now = now_ms();
+    let leases: Vec<status::Lease> = with_latch(|latch| {
+        latch
+            .live()
+            .into_iter()
+            .map(|one| status::Lease {
+                armed_at_ms: one.armed_at_ms,
+                expires_at_ms: one.expires_at_ms,
+            })
+            .collect()
+    });
+    let mut stamp = STOPPED_AT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if leases.iter().any(|one| one.expires_at_ms > now) {
+        *stamp = None;
+    }
+    status::icon_frame(&leases, now, *stamp, reduce_motion)
 }
 
 /// The cheapest possible latch read: the hook procs call it on EVERY input
@@ -186,6 +219,9 @@ pub fn watchdog_start() {
             std::thread::sleep(std::time::Duration::from_millis(250));
             let now = now_ms();
             let due = with_latch(|latch| latch.expire(now));
+            if !due.is_empty() {
+                note_stopped();
+            }
             for token in due {
                 emit(protocol::event_line("stopped", &token, Some(protocol::STOP_EXPIRED)));
             }

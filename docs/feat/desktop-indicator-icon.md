@@ -87,7 +87,23 @@ Red first (the symbols don't exist → assert RED on the first property, stub `i
 
 ## Execution
 
-*— (executor to sign)*
+*— claude-sonnet-5-5, 2026-12-01*
+
+**Load-bearing check: holds.** `statusView` is pure and only rendered (`StatusItem.render`), `DesktopControl.refresh()` is driven by the existing 0.5 s `.common` tick (`Control.swift:365`), `ArmedToken` had no arm time. Capability missing on base: `StatusItem.swift` set `button.title = "tentacle"`, no `button.image`.
+
+**As built (macOS: DONE, tested).**
+- `IconFrame.swift` (new): `IconFrame`, `iconFrame`, `iconPixels`, `mascotRows`.
+- `Control.swift`: `ArmedToken.armedAt` (stamped by `ActionLatch.arm`, so an extend refills the span); `stoppedAt` under `stoppedLock`, stamped by `stopAll`, the expiry tick and controls-lost; cleared in `refresh()` when a token is live; `refresh()` reads Reduce motion per render on main and calls `render(view, frame:)`.
+- `StatusItem.swift`: title dropped, `imagePosition = .imageOnly`, template `NSImage` from a 20 px + 40 px `NSBitmapImageRep`, repainted only when the `IconFrame` changed.
+- Tests: `IconFrameTests.swift` (15). RED first: with `iconFrame` stubbed to idle, 15 tests ran, 16 failures, all assertions. GREEN: full `swift test` 76 tests, 0 failures.
+- Mutations (each reverted): ring direction flipped → 150 failures; clamp dropped → 2; reduce motion ignored → 1. Parity: a corrupted Swift row → the bun parity test fails.
+- `scripts/test/desktop-mascot-parity.test.ts` (3 pass, biome clean), `changelog.d/desktop-indicator-icon.changed.md`.
+
+**Windows: PARTIAL, NOT COMPILED OR RUN.** Written: `icon.rs` (pure rasteriser + `bgra`), `status.rs` (`Lease`, `icon_frame`), `state.rs` (`STOPPED_AT`, `icon_frame(reduce_motion)`), `sys.rs` (`IconInfo`, `CreateIconIndirect`, `CreateBitmap`, `SystemParametersInfoW`, `RegGetValueW`, consts), `tray.rs` (`build_icon`, `ink()` by theme luminance, `reduce_motion()`, `LAST_ICON` destroyed after each `NIM_MODIFY`, previous icon kept if creation fails), `lib.rs`, `tests/icon.rs`. No `cargo` on this Mac, and the PC scripts (`ssh`/`scp` to 192.168.1.2) were refused by the permission layer, so none of it has been built. Next: run `.tentacle/tmp/desktop-indicator-icon/sync.sh` then `cargo.sh test` (own remote dir `tentacle-icon`, not d5's).
+
+**Drift.** (1) `latch::Armed` already had `armed_at_ms` (set in `arm`), so no `latch.rs` change. (2) Windows tests are in a new `tests/icon.rs`, not `pure.rs` (smaller diff). (3) The Windows ink/reduce-motion helpers live in `tray.rs`, not `icon.rs`.
+
+**Visual check: NOT DONE.** Launching the helper and `screencapture` were refused by the permission layer; no screenshots of the menu bar (light/dark, idle/active/stopped) or of the Windows tray exist. Pixels are unverified on screen, so per the plan the task is NOT done until that is run.
 
 ## Review
 

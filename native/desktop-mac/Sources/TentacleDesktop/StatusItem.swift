@@ -28,24 +28,61 @@ final class StatusIndicator: NSObject, NSMenuDelegate {
         menu.delegate = self
         item.menu = menu
         if let button = item.button {
-            button.title = "tentacle"
-            // Digits keep the width steady while the timer counts down.
-            button.font = NSFont.monospacedDigitSystemFont(
-                ofSize: NSFont.smallSystemFontSize,
-                weight: .regular
-            )
+            // Icon only: the app name and the time live in the menu.
+            button.title = ""
+            button.imagePosition = .imageOnly
+            paintIcon(.idle)
         }
         item.isVisible = true
     }
 
+    /// The last icon painted: an idle bar is never redrawn.
+    private var painted: IconFrame?
+
     /// Paint the view model. MAIN THREAD ONLY (a timer and the tap both call it).
-    func render(_ view: StatusView) {
+    func render(_ view: StatusView, frame: IconFrame) {
         self.view = view
-        item.button?.title = view.title
+        paintIcon(frame)
         item.button?.toolTip = view.isActive
             ? "tentacle is controlling \(view.windowTitle.isEmpty ? "a window" : view.windowTitle)"
             : "tentacle is not controlling anything"
         rebuildMenu()
+    }
+
+    /// One 20 pt template image from a 20 px (@1x) and a 40 px (@2x) rep.
+    private func paintIcon(_ frame: IconFrame) {
+        guard frame != painted else { return }
+        painted = frame
+        let image = NSImage(size: NSSize(width: 20, height: 20))
+        for px in [20, 40] {
+            let alpha = iconPixels(frame, px: px)
+            guard
+                let rep = NSBitmapImageRep(
+                    bitmapDataPlanes: nil,
+                    pixelsWide: px,
+                    pixelsHigh: px,
+                    bitsPerSample: 8,
+                    samplesPerPixel: 4,
+                    hasAlpha: true,
+                    isPlanar: false,
+                    colorSpaceName: .deviceRGB,
+                    bytesPerRow: px * 4,
+                    bitsPerPixel: 32
+                ),
+                let data = rep.bitmapData
+            else { continue }
+            // Black ink with the mask as alpha (premultiplied: black stays 0).
+            for i in 0..<(px * px) {
+                data[i * 4] = 0
+                data[i * 4 + 1] = 0
+                data[i * 4 + 2] = 0
+                data[i * 4 + 3] = alpha[i]
+            }
+            rep.size = NSSize(width: 20, height: 20)
+            image.addRepresentation(rep)
+        }
+        image.isTemplate = true
+        item.button?.image = image
     }
 
     /// Close the menu without acting — a modelled click in it must not get to
