@@ -40,4 +40,15 @@ and green after the fix (1 pass, 0 fail).
 
 ## Review
 
-*(pending)*
+The e2e flow `51-desktop-control` passed on the iPhone 17 Pro, which is the
+402 pt screen where QA saw the bug (1/1, 117 s). The `51-ask-light` and
+`51-ask-dark` screenshots show `…`, Deny and Allow once on the first line, and
+«Allow 10 min» on its own right-aligned second line, fully on screen. Asks with
+three actions or fewer still fit one row, so they look as before.
+
+The source-pin test is weak by nature, because it pins the style rather than
+the layout: it would still pass if a parent clipped the row. The e2e flow above
+is the real check, and it runs in every full gate. This is an in-context review,
+which is enough for an S task with a contained blast.
+
+*— claude-opus-5-5, 2026-12-01*
