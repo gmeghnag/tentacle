@@ -180,9 +180,9 @@
       return Array.from(node.childNodes ?? []);
     }
 
-    function flatText(node, owner, needsWalk) {
+    function flatText(node, owner, needsWalk, protect) {
       let out = "";
-      for (const child of flatChildren(node)) out += childText(child, owner, needsWalk);
+      for (const child of flatChildren(node)) out += childText(child, owner, needsWalk, protect);
       return out;
     }
 
@@ -197,7 +197,7 @@
      * display stay right on a page that has one unrelated shadow root
      * (Review 2 — a hand-built `textContent` walk degraded the whole page).
      */
-    function childText(node, owner, needsWalk) {
+    function childText(node, owner, needsWalk, protect) {
       if (node?.nodeType === 3) {
         // A bare text node is governed by the element it sits in (its host, in a shadow tree).
         if (hiddenByVisibility(owner)) return "";
@@ -220,12 +220,14 @@
       ) {
         return "";
       }
-      const inner = needsWalk(node) ? flatText(node, node, needsWalk) : textIn(node);
+      const inner = needsWalk(node)
+        ? flatText(node, node, needsWalk, protect)
+        : protect(textIn(node));
       // A host's shadow text is not in its `innerText`, so it is always a
       // boundary: padded, or the next sibling's text is glued onto it
       // (`trash` + `Delete` → `trashDelete`, Review 1).
-      if (node.shadowRoot) return ` ${inner} `;
       const blockish = display !== "" && display !== "contents" && !display.startsWith("inline");
+      if (node.shadowRoot) return blockish ? `\n${inner}\n` : ` ${inner} `;
       return blockish ? `\n${inner}\n` : inner;
     }
 
@@ -239,10 +241,32 @@
         .trim();
     }
 
+    /**
+     * `tidy` must not touch text the browser produced: an `innerText` subtree
+     * keeps `<pre>`'s indentation (Review 6). Each such subtree is swapped for
+     * a token and put back after tidying.
+     */
+    function newProtector() {
+      const kept = [];
+      return {
+        protect(text) {
+          if (text === "") return "";
+          kept.push(text);
+          return `\u0000${kept.length - 1}\u0000`;
+        },
+        restore(text) {
+          let out = text;
+          for (let i = 0; i < kept.length; i++) out = out.split(`\u0000${i}\u0000`).join(kept[i]);
+          return out;
+        },
+      };
+    }
+
     /** Today's `innerText`, or the composed flat-tree text when a boundary is inside. */
     function textOf(el, needsWalk) {
       if (!needsWalk(el) && styleOf(el)?.display !== "contents") return textIn(el);
-      return tidy(flatText(el, el, needsWalk));
+      const { protect, restore } = newProtector();
+      return restore(tidy(flatText(el, el, needsWalk, protect)));
     }
 
     /**
@@ -262,12 +286,13 @@
     }
 
     /**
-     * The facts name: its own, plus the labels of the shadow hosts it crosses
-     * under. Neither is cut — a fact has no length limit (the ask label slices
-     * it), and cutting the JOINED name dropped a host's «Delete» (Review 3).
+     * The facts name: its own (cut at 80, as before Review 3), plus the labels
+     * of the shadow hosts it crosses under, each ≤ 80. The JOIN is not cut —
+     * cutting it dropped a host's «Delete» (Review 3) — while an uncut own name
+     * made a fact 136912 chars long on a light container (Review 6).
      */
     function factsName(el, needsWalk, chain) {
-      let name = ownName(el, needsWalk);
+      let name = ownName(el, needsWalk).slice(0, 80);
       if (chain.crossed) {
         for (const node of chain.nodes) {
           if (node === el || !node.shadowRoot) continue;

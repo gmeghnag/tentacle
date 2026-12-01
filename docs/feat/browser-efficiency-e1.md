@@ -342,6 +342,50 @@ is pinned against the fake's `innerText`, which models the property but not Chro
 (c) two adjacent blocks on a walked path are separated by a blank line, as `innerText` does.
 (d) The earlier debt stands: closed shadow roots, `x,y` at a host, no paging.
 
+### Fix round 2
+
+*— claude-code_2-1-332_agent (fix round 2; the harness exports no model id beyond
+`AI_AGENT=claude-code_2-1-332_agent`), 2026-12-01*
+
+Fixes to Round 2's findings, in its order. Code: `apps/browser-extension/src/page.js`,
+`test/page.test.ts`. Each test was run RED on the pre-fix `page.js` on its own assertion.
+
+**F1 (HIGH, unbounded facts name).** `factsName` cuts the own name at 80 again
+(`page.js:295`), then appends each host label (≤ 80 each) with no cut on the join. Two
+observables, both RED first: a light 120-char button's `facts.name` was 120 chars → now 80,
+and a 120-char own name under `aria-label="Delete"` was `<120> · Delete` → now `<80> · Delete`.
+**Live Chrome** (`review/live2.ts head`): the x,y click on the 3000-paragraph container gives a
+name of **80 chars, `ask:false`** — it was 136912 chars, `ask:true hard:true`; the shadow-host
+join is still uncut (`… here · Delete`, len 87, `ask:true`).
+
+**F2 (MEDIUM, `<pre>` indentation lost).** `tidy` no longer sees text the browser produced:
+`textOf` swaps every `innerText` subtree for a `\u0000N\u0000` token (`newProtector`) and restores
+it after tidying, so walked padding is still collapsed while `<pre>` keeps its own whitespace
+(`page.js:200-267`). RED first: with one unrelated shadow widget the read was
+`const b = 2;\nreturn b;` → now `  const b = 2;\n  return b;`. Live Chrome: `const a = 1;\n  const b = 2;`
+(the `main` value), for the whole page.
+
+**Nit (block shadow host).** The shadow-host branch now shares the block rule, so a
+`display:block` host is padded with newlines instead of spaces (`page.js:230`). Live Chrome:
+`before-card\n\ncard-body\nafter-card` on separate lines.
+
+**Mutation checks** (each reverted; the count is the `page.test.ts` failures, 37 green):
+
+```
+M1 drop own-name slice (120-char name again)    2 RED  (design 5 + design 7 facts name)
+M2 no protect() on innerText subtrees           1 RED  (design 4 <pre> whitespace)
+M3 no block padding on a shadow host            1 RED  (design 4 block boundary)
+```
+
+**Verification run here** (the whole-repo gate is the orchestrator's): `bun test
+apps/browser-extension packages/cli/test/browser-install.test.ts
+scripts/test/browser-extension-pack.test.ts` → **109 pass, 0 fail** (6 files); `bunx biome check`
+on the two changed files → clean.
+
+**Known debt** unchanged: closed shadow roots; `x,y` stops at the shadow host; JS-only
+navigation from a delegated handler invisible to facts; no paging (E2). A facts name is now
+bounded at `80 + N·(3 + 80)` — one part per crossed shadow host.
+
 ## Review
 
 *— claude-sonnet-5-5, 2026-12-01* (the brief asked for a `claude-opus-5-5`

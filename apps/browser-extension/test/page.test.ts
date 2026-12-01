@@ -530,6 +530,29 @@ describe("E1 design 4: text is composed in place", () => {
     expect(r.text).toContain("shadow");
   });
 
+  // Review 6: `tidy` ran over the `innerText` subtrees too, so one unrelated
+  // widget cost a `<pre>` its indentation (Chrome `  const b = 2;`, walked
+  // `const b = 2;`). Text the browser produced is not tidied.
+  test("an innerText subtree keeps its whitespace when something else is walked", () => {
+    const pre = el("pre", {}, { text: "  const b = 2;\n  return b;" });
+    const widget = shadowHost("x-widget", {}, [txt("shadow")]);
+    const r = create(docOf([pre, widget])).handle({ kind: "read", mode: "text" }).value;
+    expect(r.text).toContain("  const b = 2;");
+    expect(r.text).toContain("  return b;");
+    expect(r.text).toContain("shadow");
+  });
+
+  // Review 6 (nit): a shadow host returned before the block rule, so a
+  // `display:block` host's text was glued to the next inline sibling.
+  test("a display:block shadow host keeps its block boundary", () => {
+    const host = shadowHost("x-card", {}, [txt("card-body")], { style: { display: "block" } });
+    const r = create(docOf([host, el("span", {}, { text: "after-card" })])).handle({
+      kind: "read",
+      mode: "text",
+    }).value;
+    expect(r.text.split("\n").filter(Boolean)).toEqual(["card-body", "after-card"]);
+  });
+
   // Review 5: removing the block newline left every test green.
   test("blocks on a walked path keep their line breaks", () => {
     const host = shadowHost("x-list", {}, [
@@ -663,7 +686,8 @@ describe("E1 design 5: facts cross a shadow/slot boundary", () => {
 
   // Review 3: the joined name was cut at 80, so a host's «Delete» fell off it;
   // and `includes` was a substring test, so host `order` was dropped from `Border`.
-  test("a host's label survives a long own name; a label match is a word, not a substring", () => {
+  // Review 6: the own name is cut at 80 (as `main` did) — the JOIN still is not.
+  test("a host's label survives a cut own name; a label match is a word, not a substring", () => {
     const long = "z".repeat(120);
     const host = shadowHost("x-danger", { "aria-label": "Delete" }, [
       el("button", {}, { text: long }),
@@ -671,7 +695,7 @@ describe("E1 design 5: facts cross a shadow/slot boundary", () => {
     const p = create(docOf([host]));
     const facts = p.handle({ kind: "click", ref: outlineOf(p).split(" ")[0], probe: true }).value
       .facts;
-    expect(facts.name).toBe(`${long} · Delete`);
+    expect(facts.name).toBe(`${"z".repeat(80)} · Delete`);
     const host2 = shadowHost("x-order", { "aria-label": "order" }, [
       el("button", {}, { text: "Border" }),
     ]);
@@ -705,14 +729,18 @@ describe("E1 design 7: a result cap is flagged, a cut label says …", () => {
     expect(at.truncated).toBe(false);
   });
 
-  test("an outline label over 80 ends in …; the facts name is not cut", () => {
+  test("an outline label over 80 ends in …; a light facts name is cut at 80", () => {
     const long = "x".repeat(120);
     const p = create(docOf([el("button", {}, { text: long })]));
     const label = labels(outlineOf(p))[0];
     expect(label).toHaveLength(80);
     expect(label.endsWith("…")).toBe(true);
-    // A fact has no length limit (Review 3): only the ask label slices it.
-    expect(p.handle({ kind: "click", ref: "e1", probe: true }).value.facts.name).toBe(long);
+    // Review 6: an unbounded own name gave a 136912-char fact name on a docs
+    // container (and the whole name went into the ask `detail`). `main` cut the
+    // own name at 80; only the host-label join is uncut.
+    expect(p.handle({ kind: "click", ref: "e1", probe: true }).value.facts.name).toBe(
+      long.slice(0, 80),
+    );
   });
 
   // Review 4: the hook sliced first, so the ring's `…` never appeared on a
