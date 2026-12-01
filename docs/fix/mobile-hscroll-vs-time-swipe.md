@@ -288,3 +288,15 @@ None of these touches an AGENTS §7 trust rule, so there are no owner questions.
 ## Review
 
 *— <model-id>, <YYYY-MM-DD>*
+
+## Review
+
+**Verdict: APPROVE.** No HIGH/MEDIUM findings.
+
+- Gate subset: 83 pass / 0 fail (6 touched files); `bun run lint` clean; `bun run typecheck` clean.
+- E2E: `scripts/e2e-gate.sh <udid> --only 52-hscroll-swipe` → `GATE PASS — 1 passed, 0 failed`. The seed log printed an `RpcError: connection closed` at close, but the flow passed.
+- Mutation: dropping `blockOwns` from `claimsPan` makes 1 test fail (31 pass / 1 fail). Reverted; tree clean.
+- Attacks: nested blocks (`||=` makes any block that can scroll win); second finger (the reset only runs for a first touch); the `Pressable` ancestor of a scroller (replaced by a context and `PressArea`). All hold.
+- Not verified: red-on-main for the e2e flow (not re-run); `PressArea` wraps paragraphs only, so a long-press on a heading no longer copies (low).
+
+*— claude-opus-5-5, 2026-12-01*
