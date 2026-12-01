@@ -338,7 +338,43 @@ refused/closed connection.
 
 ## Execution
 
-*(empty until executed)*
+The first execution (`ec28f110`, `b506cc73`) left no record here.
+
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-01*
+
+- **F1 (draining relay):** `stopDetachedRun`'s win32 branch
+  (`control-socket.ts`) takes its pid from `lockHolder`, as `residentStop`
+  does. `owner.json` now only names the control address. The older win32 tests
+  hold a real lock (`.lock.1` = `ppid`, `kill` injected). Drift from the
+  Design: it said to dial "the owner's control" and did not name the pid source.
+- **F2 (plan items):** `statusBrowser` uses `probeHub(configDir, platform)`
+  (`browser-install.ts`); added `changelog.d/windows-local-ipc.added.md`.
+- **D6:** native errors read from the earlier recount
+  (`.tentacle/tmp/windows-recount/new/…serve-resident….err`). It has 4 fails:
+  two are missing `sleep`/`sh`; the other two are the real-process
+  `serve --resident` tests (lock never seen, no resident). Those two drive the
+  Linux-only pod resident and are now `posixOnly("os")`, pinned at 2. That they
+  are the 2 left in the later count is inferred; their cause on win32 was not
+  investigated further.
+- **Red** (tests added, source unchanged): 34 pass, 4 fail — status
+  `Received: "chrome link: not running …"`; draining relay `Expected: true,
+  Received: false`; the kill-past-grace and nothing-to-stop tests, now
+  lock-based.
+- **Mutations** (each reverted):
+  - F1, `kind !== "relay" → return false` restored ⇒ 14 pass, 1 fail
+    (`a draining relay … is still asked, then killed`: `Expected: true,
+    Received: false`).
+  - F2, status probes the POSIX socket (`probeHub(dir, "linux")`) ⇒ 22 pass,
+    1 fail (`browser status finds the live piped hub`).
+- **Tests:** 12 affected files, 373 pass / 0 fail; after the last revert and
+  reformat, `control-socket`, `relay`, `kept-cmd`, `attach-run`: 239 pass /
+  0 fail. `biome check` on the changed files is clean. Full gate: the script's.
+- **Low items** (two live hubs in one interleaving; server proof check pinned
+  only by the replay test): not changed.
+- **Not run:** the Design's native win32 runs and the `icacls` record (D5). To
+  verify, use the `.tentacle/tmp/windows-recount/` method on the PC.
 
 ## Review
 

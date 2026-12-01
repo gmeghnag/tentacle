@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -257,6 +257,52 @@ describe("stopDetachedRun: the graceful stop first, the kill only past the grace
     control,
   });
 
+  /** The run's lock, held by a live process that is not us (the win32 tests inject `kill`). */
+  const holdLock = (dir: string): number => {
+    writeFileSync(join(dir, ".lock.1"), `${process.ppid}`);
+    return process.ppid;
+  };
+
+  test("win32: a draining relay (owner.json is the TUI's) is still asked, then killed", async () => {
+    // After a hand-over the TUI owns the record; the relay keeps the lock.
+    const dir = mkdtempSync(join(tmpdir(), "stop-drain-"));
+    const pipe = "\\\\.\\pipe\\tentacle-control-d4a1";
+    writeOwner(dir, { ...relayRecord(1111, pipe), kind: "tui" as const, state: "attached" });
+    writeControlToken(dir, "ab".repeat(32));
+    const holder = holdLock(dir);
+    const dialled: string[] = [];
+    const sent: ControlRequest[] = [];
+    const killed: number[] = [];
+    const watched: number[] = [];
+    expect(
+      await stopDetachedRun(dir, 5, () => undefined, "win32", {
+        dial: async (path) => {
+          dialled.push(path);
+          return {
+            closed: Promise.resolve(),
+            close: () => {},
+            send: async (request) => {
+              sent.push(request);
+              return { ok: true };
+            },
+          };
+        },
+        alive: (pid) => {
+          watched.push(pid);
+          return true;
+        },
+        kill: (pid) => {
+          killed.push(pid);
+        },
+        sleep: async () => {},
+      }),
+    ).toBe(true);
+    expect(dialled).toEqual([pipe]);
+    expect(sent).toEqual([{ op: "stop" }]);
+    expect(killed).toEqual([holder]); // the lock's holder, never the record's TUI
+    expect(new Set(watched)).toEqual(new Set([holder]));
+  });
+
   test("POSIX is residentStop, unchanged", async () => {
     const called: string[] = [];
     const stopped = await stopDetachedRun("/runs/x", 10, () => undefined, "linux", {
@@ -273,6 +319,7 @@ describe("stopDetachedRun: the graceful stop first, the kill only past the grace
     const dir = mkdtempSync(join(tmpdir(), "stop-ok-"));
     const pipe = "\\\\.\\pipe\\tentacle-control-deadbeef";
     writeOwner(dir, relayRecord(4242, pipe));
+    holdLock(dir);
     writeControlToken(dir, "ab".repeat(32));
     const dialled: (string | undefined)[] = [];
     const sent: ControlRequest[] = [];
@@ -308,6 +355,7 @@ describe("stopDetachedRun: the graceful stop first, the kill only past the grace
     const dir = mkdtempSync(join(tmpdir(), "stop-kill-"));
     writeOwner(dir, relayRecord(4242, "\\\\.\\pipe\\tentacle-control-cafe"));
     writeControlToken(dir, "ab".repeat(32));
+    const holder = holdLock(dir);
     const killed: number[] = [];
     expect(
       await stopDetachedRun(dir, 5, () => undefined, "win32", {
@@ -323,7 +371,7 @@ describe("stopDetachedRun: the graceful stop first, the kill only past the grace
         sleep: async () => {},
       }),
     ).toBe(true);
-    expect(killed).toEqual([4242]);
+    expect(killed).toEqual([holder]);
   });
 
   test("win32: nothing to stop is never signalled; no token never dials", async () => {
@@ -343,13 +391,14 @@ describe("stopDetachedRun: the graceful stop first, the kill only past the grace
     };
     writeOwner(dir, { ...relayRecord(4242, "\\\\.\\pipe\\x"), kind: "tui" as const });
     expect(await stopDetachedRun(dir, 5, () => undefined, "win32", deps)).toBe(false);
-    expect(dialled).toBe(0); // a TUI's run: no relay to stop
+    expect(dialled).toBe(0); // nobody holds the lock: nothing to stop
     expect(killed).toEqual([]);
     // A relay record but no token file: the graceful ask is impossible, so
     // nothing is dialled unauthenticated — the grace and then the kill remain.
     writeOwner(dir, relayRecord(4242, "\\\\.\\pipe\\x"));
+    const holder = holdLock(dir);
     expect(await stopDetachedRun(dir, 5, () => undefined, "win32", deps)).toBe(true);
     expect(dialled).toBe(0);
-    expect(killed).toEqual([4242]);
+    expect(killed).toEqual([holder]);
   });
 });

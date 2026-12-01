@@ -24,7 +24,7 @@ import { type Server, type Socket, createConnection, createServer } from "node:n
 import { join } from "node:path";
 import { endpointAuth, isPipePath, pipeName } from "@tentacle/core";
 import { acceptAuth, requestAuth } from "./local-auth.ts";
-import { type ProcOf, procStat, residentStop } from "./pod-resident.ts";
+import { type ProcOf, lockHolder, procStat, residentStop } from "./pod-resident.ts";
 import { readOwner } from "./run-state.ts";
 
 export const CONTROL_SCHEMA_VERSION = 1;
@@ -457,24 +457,21 @@ export async function stopDetachedRun(
   if (endpointAuth(platform) === "file-mode") {
     return (deps.graceful ?? residentStop)(runDir, graceMs, procOf);
   }
-  const read = readOwner(runDir);
-  // No relay record: a handed-over run (a TUI's) has no graceful stop to ask
-  // for — the caller's own paths decide, and nothing is signalled here.
-  if (read.kind !== "owner" || read.owner.kind !== "relay") {
+  // The target is the LOCK's holder, as in `residentStop`: after a hand-over
+  // `owner.json` is the TUI's while the relay keeps the lock and drains.
+  const holder = lockHolder(runDir, procOf);
+  if (holder === null || holder.pid === process.pid) {
     return false;
   }
-  const { pid } = read.owner;
-  if (pid === process.pid) {
-    return false;
-  }
+  const { pid } = holder;
   const alive = deps.alive ?? running;
-  if (!alive(pid)) {
-    return false;
-  }
   // No token, no dial: a run whose token is gone is never stopped unauthenticated.
   const token = readControlToken(runDir);
   if (token !== undefined) {
-    const address = read.owner.control ?? join(runDir, "control.sock");
+    // The record only names the address (a TUI's record carries it on).
+    const read = readOwner(runDir);
+    const recorded = read.kind === "owner" ? read.owner.control : undefined;
+    const address = recorded ?? join(runDir, "control.sock");
     const conn = await (deps.dial ?? dialControl)(address, { token }).catch(() => null);
     if (conn !== null) {
       await conn.send({ op: "stop" }).catch(() => null);

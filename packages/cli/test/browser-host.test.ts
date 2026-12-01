@@ -19,6 +19,7 @@ import {
   originAllowed,
   readHubRecord,
 } from "../src/browser-host.ts";
+import { statusBrowser } from "../src/browser-install.ts";
 import { createBrowserLink } from "../src/browser-link.ts";
 
 let dir: string;
@@ -422,6 +423,14 @@ describe("win32: the hub is a pipe behind a token (docs/feat/windows-local-ipc.m
     const winner = results[0] ? join(dir, "a.sock") : join(dir, "b.sock");
     const record = readHubRecord(dir);
     expect(record?.kind === "pipe" ? record.pipe : null).toBe(winner);
+  });
+
+  test("`browser status` finds the live piped hub (not `hub.sock`)", async () => {
+    const env = { configDir: dir, home: dir, self: ["tentacle"], platform: "win32" as const };
+    expect((await statusBrowser(env))[1]).toContain("not running");
+    const hub = pipedHub(mintAt());
+    expect(await hub.start()).toBe(true);
+    expect((await statusBrowser(env))[1]).toBe("chrome link: connected (extension running)");
   });
 
   test("a client without the token never gets a frame; the link's own is served", async () => {
