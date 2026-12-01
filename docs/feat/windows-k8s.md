@@ -459,6 +459,26 @@ orchestrator's.
 
 **Regressions:** POSIX is unchanged: the early return comes before any env work, and the process env is still `{...process.env, ...overrides}` minus `undefined` values. **Gate:** `packages/k8s/test` + `engine-select` = 133 pass, 0 fail, 1 skip (the opt-in live-k8s test); lint clean; typecheck clean.
 
+### Round 3
+
+*— claude-opus-5-5, 2026-12-01* (fresh context; same model as the planner and the round 1–2 reviewer, so blind spots may be shared; a different family from the DeepSeek executor)
+
+**Verdict: PASS** (no HIGH/MEDIUM).
+
+**Gate:** touched files (`exec-plugin`, `kubeconfig-path`, `engine-select`) 39 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. I did not run the full `bun run check`.
+
+**Mutations (reverted from a scratch copy; `git status` clean):** with `hasExt` forced false, the explicit-extension test fails. With `KUBECONFIG` taking `[0]` instead of the first non-empty entry, 3 T1 tests fail. Two mutations **survive on the Mac gate** (LOW test gaps): dropping `!` from `CMD_UNSAFE`, and narrowing the batch regex to a case-sensitive `.cmd` (so `.bat` and `.CMD` are no longer covered). On the PC, native T4 does cover the `.CMD` spelling, because the real PATHEXT is upper-case.
+
+**Premises:** the cli copy is removed and `engine-select.ts:570` calls the shared `kubeconfigPath` (TRUE). `KUBECONFIG` is read only through `kubeconfigPath`, which grep confirms (TRUE). `loadKubeClientOptions` → `runExecPlugin(ctx.exec)` uses the default host (`kube-auth.ts:331`) (TRUE).
+
+**Attacks tried:**
+- `&`, `^`, `|` and spaces in a quoted `.cmd` path or argument: cmd treats them as literal, so no finding.
+- An extension that is not in PATHEXT (`x.py`): we get a named not-found error, where Go would stat the file as given. LOW.
+- T4 resolves against `host.env` but spawns with `process.env`. That differs only in tests, not in production. Nit.
+- The leftover `join` import in `engine-select`: lint is clean.
+
+**Executor:** fixed the round-1 finding with tests that the round-2 mutations showed are not vacuous.
+
 ## Appendix — debt / not in W9
 
 - `KUBECONFIG` merge semantics (kubectl merges every listed file) — all OSes.
