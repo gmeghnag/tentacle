@@ -46,7 +46,7 @@ An SCStream on `SCContentFilter(desktopIndependentWindow:)` delivers the **windo
 
 #### Orchestrator decisions
 
-1. **E3 harness:** one Swift CLI, `lv0-e3.swift`, `swiftc -O`: an `SCStream` on a window of a helper-owned test window (a Swift/AppKit window painting a frame counter + ms clock, so each frame's content is checkable) with `SCStreamConfiguration` at 1080p/30 `420v`. It writes, per second, frames received, `SCFrameStatus` histogram (`complete/idle/blank/suspended/started/stopped`) and a hash of a pixel patch. Scenarios scripted with `osascript`/`open` where possible, owner-assisted where not: (1) baseline; (2) another app's window covering it fully; (3) window moved across the display and half off-screen; (4) minimised; (5) Space switch (ctrl-→); (6) screen locked (`pmset displaysleepnow` is NOT used; lock via the owner or `CGSession -suspend`) then unlocked. Pass per eval: occluded keeps frames with the counter advancing; lock produces a stream stop/`stopped` or `blank/suspended` status that is detected and reported, not a hang. **Recommended** over reusing the shipped helper (it has no stream) — chosen.
+1. **E3 harness:** one Swift CLI, `lv0-e3.swift`, `swiftc -O`: an `SCStream` on a window of a helper-owned test window (a Swift/AppKit window painting a frame counter + ms clock, so each frame's content is checkable) with `SCStreamConfiguration` at 1080p/30 `420v`. It writes, per second, frames received, `SCFrameStatus` histogram (`complete/idle/blank/suspended/started/stopped`) and a hash of a pixel patch. Scenarios scripted with `osascript`/`open` where possible, owner-assisted where not: (1) baseline; (2) another app's window covering it fully; (3) window moved across the display and half off-screen; (4) minimised; (5) Space switch (ctrl-→); (6) screen locked (`pmset displaysleepnow` is NOT used; lock by the OWNER with ctrl-cmd-Q while the harness runs (`CGSession` does not exist on this Mac: checked under `/System/Library/CoreServices`; no scripted lock path is assumed, and `osascript` keystrokes would need an Accessibility grant the executor never requests), then unlocked. Pass per eval: occluded keeps frames with the counter advancing; lock produces a stream stop/`stopped` or `blank/suspended` status that is detected and reported, not a hang. **Recommended** over reusing the shipped helper (it has no stream) — chosen.
 2. **E9 shared front end:** one Swift capture+encode module (`SCStream` → `VTCompressionSession` with `EnableLowLatencyRateControl`, H.264 baseline-ish, real-time, no B-frames, 1080p30 first, 60 only if 30 passes) used by BOTH variants, so only the sender differs. Timestamps `t_capture` (SCStream sample presentation / `CMClockGetTime`), `t_encoded` (VT callback), `t_rtp` (the sender's send call). The **capture→RTP-out** figure is `t_rtp − t_capture`, p50/p95 over ≥ 60 s.
 3. **E9a (libwebrtc):** a prebuilt `WebRTC.xcframework` (arm64 macOS slice; the owner's choice of a known community build such as `stasel/WebRTC`, or Google's `webrtc-sdk`) with a custom `RTCVideoEncoderFactory` that wraps the VT module. Honest numbers recorded: download size, slice size (`du`), added binary size of the prototype vs a null prototype, the build/link time; **building libwebrtc from source is NOT attempted** (hours, ~30 GB; reported as an estimate and a cost, not a measurement). If no prebuilt build accepts a custom encoder factory on macOS, that is itself the finding (E9a: FAIL, reason).
 4. **E9b (pion):** the same NALs over a Unix socket (length-prefixed Annex B) into a small Go `pion/webrtc` program (`go.mod` in the tmp dir, `go build`), sending H.264 with `playout-delay` 0 and the Chrome page as receiver; recorded: Go binary size, the socket hop, extra CPU of the second process.
@@ -56,11 +56,18 @@ An SCStream on `SCContentFilter(desktopIndependentWindow:)` delivers the **windo
 8. **Glass-to-glass (owner's job):** one HTML page on the Desktop, `~/Desktop/prova-foto-live.html`, patterned on `~/Desktop/prova-foto-tv.html`: a big ms clock (`performance.now()` rendered) the Mac screen shows and the stream captures, next to the receiver `<video>`; step-by-step commands for E9a and E9b, how to photograph both screens, and a table to write the three-or-more photo deltas. The executor writes this page and does NOT read the photos; the owner's numbers are pasted into «LV0 results» by the owner.
 9. **Decision rule for the recommendation:** per the eval's E9 pass line — libwebrtc ≤ pion on p95 and recovery, framework ≤ 40 MB per arch → recommend (a); else recommend (b) and say what LV1 changes (a Go sidecar in the release asset, signing, a second process for the §7 stop/lock latch). The helper must stay the single enforcer of the latch/lock/Stop (eval «Slices» LV1); variant (b) is penalised in the recommendation if it cannot keep that in one process.
 
+10. **E9 arm (c) + encoder levers + NAT note (owner addendum 02/12 00:15, folded in):**
+    - **(c) native iOS receiver:** VTDecompressionSession + AVSampleBufferDisplayLayer fed by RTP + FEC (XOR or Reed-Solomon) over UDP (QUIC datagrams only if time allows), measured beside (a)/(b) on the LAN. Moonlight/Sunshine, Parsec, Steam Link are reference only; Moonlight is GPL, so no code is copied. **Hardware/signing prerequisites (owner actions):** a physical iPhone on the same LAN, an Apple developer signing identity and provisioning for a throwaway app under `.tentacle/tmp/live-lv0/e9c/`, and the device trusted. If any is missing, the executor STOPs on arm (c) with the exact need; (a)/(b) and the rest are not blocked, and (c) is recorded `not run: <reason>`.
+    - **Decision rule for (c):** the (a)-vs-(b) rule in item 9 stands unchanged for the sender stack. (c) is reported as a third column and adds a separate verdict line: recommend it as an LV1 direction only if its p95 glass-to-glass beats the better of (a)/(b) by ≥ 30 % AND its recovery under the 2 % loss run is no worse; else «not worth a native receiver». It never silently replaces (a)/(b); the owner decides.
+    - **Encoder levers (every arm, same front end):** H.264 vs HEVC bitrate at equal quality (same PSNR/visual check on one scripted clip); changed-frames-only (SCStream dirty rects / variable frame rate): packets/s on a static vs a scrolling screen; intra refresh vs periodic keyframes (burst size, p95); slice output if VideoToolbox offers it; what VideoToolbox exposes for screen-content coding (property list dump, recorded as-is). Variable frame rate stays a measurement only (the LG black-render note in Failure modes).
+    - **Follow-up section «game-streaming protocols across NATs»** in the eval doc (desk research, no code): how Moonlight/GameStream, Parsec and Steam cross NATs (hole punching, STUN/ICE-like, relays, UPnP/port forwarding, VPN) and our path (ICE on our relay/TURN, or hole punching over the relay's signalling). Relay blindness (§7) is stated as the constraint on every option. The owner evaluates it after LV0.
+
 ### Files
 
 - `docs/feat/live-lv0.md` (this doc; Execution and Review rows added by later agents).
 - `docs/eval/desktop-live-video.md` — a new «LV0 results» section with the E3 table, the E9 comparison table (p50/p95, CPU, size, loss recovery), the recommendation, and the pasted scripts' key parts and outputs; E3/E9 rows in «Experiments» updated to the run status.
-- Repro only (gitignored, not shipped): `.tentacle/tmp/live-lv0/{lv0-e3.swift, lv0-e9-capture.swift, e9a/, e9b/, receiver.html, bin/}`.
+- Repro only (gitignored, not shipped): `.tentacle/tmp/live-lv0/{lv0-e3.swift, lv0-e9-capture.swift, e9a/, e9b/, e9c/, receiver.html, bin/}`.
+- The eval's «LV0 results» also gets the arm (c) column, the encoder-lever table and the «game-streaming protocols across NATs» section.
 - Desktop (outside the repo): `~/Desktop/prova-foto-live.html`.
 - `TODO.md` item status line, on the owner's OK.
 - No `changelog.d/` fragment (nothing user-visible).
@@ -74,6 +81,8 @@ An SCStream on `SCContentFilter(desktopIndependentWindow:)` delivers the **windo
 - **Network Link Conditioner absent:** sender-side drop used and labelled as such; never a silent substitution.
 - **Variable frame rate renders black on the LG (eval, «Live measurements»):** both prototypes send a constant frame rate (repeat the last frame on SCStream `idle`); the pages are Chrome-only, so this is a note for LV1, not a test.
 - **Stale prototype grants after a rebuild:** one stable signing identity, no rebuilds between runs of one experiment; a re-grant request is reported, not worked around.
+- **Arm (c) cannot run (no iPhone, signing or provisioning):** recorded `not run: <reason>`; the (a)/(b) verdict is unaffected; no workaround such as a macOS-only receiver is substituted silently.
+- **FEC overhead hides the latency win:** (c) is measured with and without FEC at the same loss, so the cost is a difference, not a guess.
 - **Measurement noise** (thermal, other load): each run ≥ 60 s, ≥ 3 runs, median reported with the spread; CPU sampled with the Mac otherwise idle.
 
 ### Tests
@@ -83,6 +92,7 @@ Experimental spike, no product code, so no repo test: there is nothing for a red
 - Each scenario has a **control** that must differ: E3's baseline counter advances (else the harness is broken), and a deliberately stopped counter in the window (frozen content) must be detected by the pixel hash — proves the occluded-window check can fail.
 - E9 timing is validated against the reference clock: `t_rtp − t_capture` for a synthetic constant-rate source is compared to `t_encoded − t_capture` (must be ≥ it, ~E1b's 6 ms) so a mis-ordered timestamp shows up.
 - The loss test shows a **no-loss control run** beside the 2 % run (same page, same sender), so recovery is a difference, not an absolute.
+- Arm (c) and the levers keep the same controls: the no-loss run beside the 2 % run, and each lever compared against a baseline run of the same clip (a lever with no baseline is not reported).
 - Gate: `bun run check` is untouched by this task (docs only); the executor still runs `bun run lint` + `bun run typecheck` once at the end and reports the baseline (clean) unchanged. Because nothing under `.tentacle/tmp/` is in `tsconfig`/`bun test`/Biome, the prototypes cannot dirty the gate (AGENTS §6).
 
 ### Owner questions
@@ -92,6 +102,15 @@ None blocking. Two **owner actions** during Execution (not decisions): (1) flip 
 ## Execution
 
 *— (not started)*
+
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+Docs only (plan fixes for Review round 1; no code, so no red/green or mutation applies):
+
+1. Design 1, scenario 6: `CGSession` verified absent (Glob under `/System/Library/CoreServices`: no match). The lock is now done by the owner with ctrl-cmd-Q; no scripted path assumed.
+2. Owner addendum folded in as Design 10 (arm (c) with its hardware/signing prerequisites and `not run` fallback, a separate decision line for (c), encoder levers, NAT section), plus Files, Failure modes and Tests rows.
 
 ## Review
 
