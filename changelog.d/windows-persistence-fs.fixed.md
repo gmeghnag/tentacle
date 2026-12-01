@@ -1,0 +1,1 @@
+- **Sessions are saved on Windows.** Every atomic session-file replace now retries for up to a second when Windows refuses the rename because another process has the file open (a listing, a read, an antivirus scan), instead of failing the save; and a failed read before a rewrite now fails loudly instead of rewriting the log without the history it could not read.

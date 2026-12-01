@@ -34,7 +34,7 @@
  * is off: the daemon itself writes both files and is the owner it means.
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, readdir, rename, rm, stat, truncate } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, rm, stat, truncate } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type LoadResult,
@@ -59,6 +59,8 @@ import {
   encodeOwnerMarker,
   parseStateFile,
 } from "./daemon-state-file.ts";
+import { renameReplacing } from "./fs-atomic.ts";
+import { processAlive } from "./process-alive.ts";
 import { ARTIFACT_DIR_SUFFIX, SessionArtifacts } from "./session-artifacts.ts";
 import { BLOB_DIR_SUFFIX, SessionBlobs } from "./session-blobs.ts";
 import {
@@ -151,6 +153,11 @@ export interface LogStoreIo {
   append(path: string, data: string): Promise<void>;
   /** Write `data` to a NEW file at `path` and fsync it. */
   writeDurable(path: string, data: string): Promise<void>;
+  /**
+   * Read a file for a replace (default `readFile(path, "utf8")`). Optional so
+   * the existing test `io` objects stay valid; injectable to fail a read.
+   */
+  read?(path: string): Promise<string>;
 }
 
 const defaultIo: LogStoreIo = {
@@ -258,15 +265,6 @@ function describeFsError(error: unknown): string {
     return `${FS_ERRORS[code] ?? "error"} (${code})`;
   }
   return error instanceof Error ? error.message : String(error);
-}
-
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as { code?: unknown }).code === "EPERM";
-  }
 }
 
 /** `.<uid>.jsonl.tmp-<pid>-<hex>`: a replace's temp; `.<uid>.state.json.tmp-…`: a state file's. */
@@ -999,7 +997,7 @@ export class LogSessionStore {
     const path = this.file(id);
     let text: string | null = null;
     if (tail.kind !== "absent") {
-      text = await readFile(path, "utf8").catch(() => null);
+      text = await this.readForReplace(path);
     }
     const mine = segment[0] as Extract<KnownLogEntry, { type: "base" }>;
     let kept = "";
@@ -1144,6 +1142,25 @@ export class LogSessionStore {
     await this.artifactStore.removeAll(id);
   }
 
+  /**
+   * The file's text before a replace. Only `ENOENT` reads as `null` (it went
+   * away after `readTail` saw it, the same as absent): any other error is
+   * rethrown, so the save fails loudly with the file untouched instead of
+   * rewriting it from this writer's segment alone and DROPPING what it did not
+   * read, with no aside — a §7 breach POSIX rarely reaches and win32 can
+   * (docs/feat/windows-persistence-fs.md F6).
+   */
+  private async readForReplace(path: string): Promise<string | null> {
+    try {
+      return await (this.io.read?.(path) ?? readFile(path, "utf8"));
+    } catch (error) {
+      if ((error as { code?: unknown }).code === "ENOENT") {
+        return null;
+      }
+      throw error;
+    }
+  }
+
   /** temp + fsync + rename: the old file or the new one, never half of one. */
   private async writeWhole(path: string, data: string): Promise<void> {
     const temp = join(
@@ -1152,7 +1169,7 @@ export class LogSessionStore {
     );
     try {
       await this.io.writeDurable(temp, data);
-      await rename(temp, path);
+      await renameReplacing(temp, path);
     } catch (error) {
       await rm(temp, { force: true }).catch(() => {});
       throw error;
@@ -1165,7 +1182,7 @@ export class LogSessionStore {
     const temp = join(this.dir, `.${id}.jsonl.tmp-${process.pid}-${suffix}`);
     try {
       await this.io.writeDurable(temp, data);
-      await rename(temp, destination);
+      await renameReplacing(temp, destination);
       return destination;
     } catch (error) {
       await rm(temp, { force: true }).catch(() => {});

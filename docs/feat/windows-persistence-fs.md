@@ -264,7 +264,96 @@ Windows PC (clean clone from a git bundle, method in
 
 ## Execution
 
-*(empty until executed)*
+*— claude-code 2.1.332 executor (the harness exposes no model id; plan author was claude-opus-5-5), 2026-12-06*
+
+**Load-bearing check (re-run).** `probe.ts` re-run on darwin (`/Users/gmeghnag/tentacle/.tentacle/tmp/windows-persistence-fs/probe-darwin.json`,
+`TMPDIR` inside the scratch dir): B-held-open `renameWhileHeld: "ok"`, `targetAfter: "new"`;
+A sections 0 failures / 0 retries. That is the POSIX row the plan predicts, so the harness
+is intact and the win32 row it was built to measure is the recorded native one
+(`probe-win.json`, win32 bun 1.4.5: `EPERM`, `targetAfter: "old"`, `tempStillThere: true`,
+`renameAfterClose: "ok:new"`, max 24 ms / 15 retries, 0 give-ups). **No Windows host is
+reachable from this sandbox**, so "re-run it natively" was not possible here; the native
+`probe-win.json` and `scripts/windows-probe.ts`'s W1/W5 record are unchanged and stand.
+The assumption holds; the native red/green on (a)/(b) of `session-log-store-held` and the
+S11 recount stay owner-side (see Drift 3).
+
+**As built, in dependency order (all slices DONE):**
+
+1. `packages/core/src/platform/fs-atomic.ts` (new) — `renameRetryable(code, platform)`
+   (win32 only, `EPERM`/`EACCES`/`EBUSY`), `renameBackoffMs(attempt)` (1,2,4,8,16,32,64 then
+   100), `RENAME_RETRY_BUDGET_MS = 1000`. Exported from `packages/core/src/index.ts:44`
+   beside `paths`/`signals`. `packages/core/test/platform-fs-atomic.test.ts`: 9 green.
+2. `packages/daemon/src/fs-atomic.ts` (new) — `renameReplacing(from, to, deps?)` with
+   `{platform, rename, sleep, now}` seams; retries while `renameRetryable` holds and
+   `elapsed + delay ≤ budget`; rethrows the LAST error unchanged; POSIX = one `rename`.
+   `packages/daemon/test/fs-atomic.test.ts`: 7 green (incl. the source pin).
+3. `packages/daemon/src/process-alive.ts` (new) — the one `processAlive`. `session-log-store`,
+   `session-persister` and `session-blobs` import it, their private copies are gone
+   (`session-log-store.ts:270`, `session-persister.ts:789`, `session-blobs.ts:63` removed);
+   `device-store.ts:524` re-exports it. `packages/daemon/test/process-alive.test.ts`: 9 green.
+4. The five §7 sites now call `renameReplacing`: `session-log-store.ts:1172` (`writeWhole`,
+   i.e. the log rewrite and the state sidecar via `writeStateLocked`), `:1185` (`writeAside`),
+   `session-blobs.ts:219`, `:256`, `session-artifacts.ts:205`. `rename` is no longer imported
+   from `node:fs/promises` by any of the three (pinned by test).
+5. `session-log-store.ts:1145-1163` `readForReplace` + the optional `LogStoreIo.read`
+   (`:156-160`): only `ENOENT` reads as absent, any other error is rethrown (F6).
+6. `scripts/windows-probe.ts` `probeRenameOverOpen` now asserts the platform truth (see Drift 1).
+
+**Red → green.**
+- Source pins in `daemon/test/fs-atomic.test.ts` and `daemon/test/process-alive.test.ts` were
+  RED before the wiring (`10 pass / 9 fail`, `rename` still imported, four `processAlive`
+  definitions) and green after.
+- F6 (`session-log-store.test.ts`, "a read error before a rewrite…"): **red on macOS** with the
+  old swallow-all body (`Received promise that resolved` instead of a rejection), green after
+  restoring the `ENOENT`-only rule.
+- The win32 retry path itself is only reachable natively: on macOS a rename over an open file
+  just lands, so `session-log-store-held` (a)/(b)/(c) exercise the POSIX row here and are the
+  plan's native red/green.
+
+**Mutation checks (pasted, restored after each).**
+- daemon `renameReplacing` never retries → `4 fail` (`EPERM ×3 then ok`, `a retry that meets a
+  real error`, `held past the budget`, `EBUSY is a sharing violation`).
+- `renameRetryable` without the win32 guard → `2 fail` (`POSIX never retries`, `POSIX: one
+  EPERM …`).
+- `processAlive` always `true` → `2 fail` (`a killed-and-awaited child is dead`, `an exit
+  already reaped…`).
+- `readForReplace` swallowing every error (the old `.catch(() => null)`) → `1 fail` (the F6
+  save resolved instead of rejecting).
+
+**Narrow files run here (all green):** `packages/core/test/platform-fs-atomic.test.ts`,
+`packages/daemon/test/{fs-atomic,process-alive,session-log-store,session-log-store-held,
+session-blobs,artifact-store,artifact-manifest,device-store,serve-log-store,clear-fork,
+session-owner}.test.ts` — 221 pass / 0 fail. `scripts/test/windows-probe.test.ts` 19 pass.
+`bunx biome check` clean on all 15 touched TypeScript files. `bun run check` itself is the
+orchestrator's (not run here, per the executor budget).
+
+**Drift from the Implementation (and why).**
+1. **Step 6, the probe cannot call `renameReplacing`.** `scripts/test/windows-probe.test.ts`
+   pins the script to `node:`/`bun:` builtins only (so `bun scripts/windows-probe.ts` works on a
+   fresh clone with no `bun install`), so importing the daemon helper would break that test and
+   the property. Implemented the same assertion with the raw `renameSync`: POSIX lands at once
+   (and a throw is a FAIL); win32 must throw `EPERM`/`EACCES`/`EBUSY` with the target still
+   `old content` and the staged temp present, then the SAME rename lands once the holder exits.
+   The native FAIL becomes a PASS that documents the truth, which was the step's intent.
+2. **`device-store.ts` imports `processAlive` as well as re-exporting it.** The plan wrote
+   `export { processAlive } from "./process-alive.ts"`, but the module also CALLS it in six
+   places (`:589`, `:1153`, `:1185`, `:1224`, `:1333`, `:1485`, `:1643`), and a re-export does
+   not bind the name in module scope — `device-store.test.ts` went to 16 fails with
+   `ReferenceError: processAlive is not defined`. It is now
+   `import { processAlive } from "./process-alive.ts"` plus `export { processAlive };`; the
+   public name is unchanged and the pin asserts both lines.
+3. **S11 (`serve-log-store` `loads 0`) deferred.** The plan makes it conditional on step 0
+   confirming the cause NATIVELY, and no Windows host is reachable from here. The fixture's
+   silent `onError` was not changed; the item stays with the owner's native run.
+4. `process-alive.test.ts` drops an "impossible pid" `-1` case: `process.kill(-1, 0)` means
+   "any process in the group" on POSIX and answers alive, so it asserted nothing. It uses
+   `2 ** 31 - 1` (ESRCH) instead.
+
+**Unverified here (one line each).** The win32 retry landing under a real held handle
+(`session-log-store-held` (a)/(b)), the exhausted-budget `EPERM` row (c), the probe's new win32
+branch, and the native recount — all need the Windows PC. Verify with
+`bun test packages/daemon/test/session-log-store-held.test.ts packages/daemon/test/process-alive.test.ts`
++ `bun scripts/windows-probe.ts` there.
 
 ## Review
 

@@ -54,6 +54,7 @@ import {
   pairingSas,
   systemRandom,
 } from "@tentacle/transport/noise";
+import { processAlive } from "./process-alive.ts";
 
 /**
  * The store's own version (separate from `PROTOCOL_VERSION` and the log's
@@ -515,14 +516,12 @@ function serializeRegistry(registry: DeviceRegistry): string {
   });
 }
 
-export function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as { code?: unknown }).code === "EPERM";
-  }
-}
+/**
+ * Is `pid` a live process? One copy for the whole daemon (`process-alive.ts`,
+ * docs/feat/windows-persistence-fs.md), re-exported so this module's public
+ * name is unchanged.
+ */
+export { processAlive };
 
 /** `ps -o etime=`'s `[[dd-]hh:]mm:ss`, in seconds; anything else is `undefined`. */
 export function parseEtime(text: string): number | undefined {
