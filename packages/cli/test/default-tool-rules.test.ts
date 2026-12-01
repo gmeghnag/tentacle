@@ -1,7 +1,8 @@
 /**
- * docs/feat/default-toolrules.md T3: the head a real wiring (`loadConfig` +
- * `buildAgent`) sends carries the two benched tool rules, each naming a tool
- * the request actually offers, and the environment block still comes last.
+ * docs/feat/default-toolrules.md T3, docs/feat/default-prompt-fixes.md: the head
+ * a real wiring (`loadConfig` + `buildAgent`) sends carries the default's "Use"
+ * tool rules, each naming a tool the request actually offers, and the
+ * environment block still comes last, right after "Working efficiently".
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -62,21 +63,21 @@ function ruleToolNames(head: string): string[] {
 }
 
 describe("the default prompt's tool rules (docs/feat/default-toolrules.md T3)", () => {
-  test("the head names shell then fs_read, and both are offered", async () => {
+  test('the "Use" rules name four tools, in order, and all are offered', async () => {
     const request = await firstRequest(await load());
     const head = String(request.messages[0]?.content);
     expect(request.messages[0]?.role).toBe("system");
-    expect(ruleToolNames(head)).toEqual(["shell", "fs_read"]);
+    expect(ruleToolNames(head)).toEqual(["shell", "fs_read", "fs_multi_edit", "fs_write"]);
     const offered = (request.tools ?? []).map((tool) => tool.name);
     for (const name of ruleToolNames(head)) {
       expect(offered).toContain(name);
     }
   });
 
-  test("the block comes before the environment appendix", async () => {
+  test("the default prompt comes before the environment appendix", async () => {
     const config = await load();
     const head = String((await firstRequest(config)).messages[0]?.content);
-    expect(head).toContain("</rules>\n\n<cwd>");
+    expect(head).toContain("reason only about the next step.\n\n<cwd>");
     expect(head.endsWith(`<platform>${process.platform}</platform>\n`)).toBe(true);
   });
 });
