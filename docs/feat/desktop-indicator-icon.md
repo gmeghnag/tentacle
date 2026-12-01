@@ -1,0 +1,94 @@
+# feat/desktop-indicator-icon — Menu-bar / tray icon: «anello del tempo»
+
+> **Status:** implementation (APPROVED 2026-12-01, owner delegated the details)
+> **Branch:** `feat/desktop-indicator-icon`
+> **Type:** feat · **Size:** S · **Blast:** contained · **Suited:** Sonnet exec, standard Review (a visual check on real screenshots is part of «done»)
+> **Changelog:** `changelog.d/desktop-indicator-icon.changed.md` — «The desktop indicator is now an icon: the tentacle mascot in a ring that empties with the lease time left (macOS menu bar and Windows tray), instead of the word "tentacle".»
+
+## Context
+
+*— claude-sonnet-5-5, 2026-12-01*
+
+The macOS menu-bar item still shows the TEXT placeholder «tentacle» (`native/desktop-mac/Sources/TentacleDesktop/StatusItem.swift:31,44`; the active title is `▶ tentacle · App · m:ss`, `StatusModel.swift:53,65`). D3 S5 built the behaviour before the owner's visual pick and nobody applied it. The Windows tray uses the stock `IDI_APPLICATION` icon (`native/desktop-win/src/tray.rs:80`).
+
+The pick (owner 30/11, `.tentacle/mockups/desktop-indicator/README.md:30`): **variant C «anello del tempo»** — icon only (~20 pt): the app's 9×9 mascot inside a ring that EMPTIES with the lease time left, a dot that ORBITS while acting; idle = mascot alone; stopped = mascot struck through (~10 s, then idle); app name and time ONLY in the menu (rows unchanged, `statusMenu`, `StatusModel.swift:77`). Constraints: template image (macOS tints it; the owner is colour-blind — never state by hue), crisp pixel art, redraw per second only while active, honour Reduce motion, no change to menu behaviour or stop paths (⌃⌥⎋, any input).
+
+**Repro (capability missing):** `StatusItem.swift:31` sets `button.title = "tentacle"`; no `button.image` anywhere. Owner 01/12 «sì lancialo».
+
+## Implementation
+
+*— claude-sonnet-5-5, 2026-12-01*
+
+### Load-bearing assumption
+
+The icon can be a pure function of what the indicator already knows plus two small additions: the lease SPAN (for the ring fraction) and a «stopped at» stamp. Facts:
+- `StatusView` is built by the pure `statusView(tokens, now:)` and only rendered by `StatusIndicator.render` (`StatusModel.swift:48`, `StatusItem.swift:42`); `DesktopControl.refresh()` calls it (`Control.swift:393-402`) and a 0.5 s `.common` timer already re-renders (`Control.swift:365`). So per-second repaint needs no new timer.
+- `ArmedToken` has only `expiresAt` (`Control.swift:65-78`) — no arm time, so no ring denominator: ADD `armedAt` (set in `arm`, `Control.swift:104`). An extend is a fresh arm from TS, so a re-arm resets the span (ring refills to full on «+10 min»; accepted, it is the new lease).
+- Windows mirrors it: `status::view` is pure (`status.rs:39`), fed from `state::view()` (`state.rs:130-143`); `latch::Armed` has `expires_at_ms` (`latch.rs:36`) and `arm(.., now_ms)` (`latch.rs:86`) — add `armed_at_ms`. The tray timer is 1 s (`tray.rs:69`) and `refresh()` already calls `NIM_MODIFY` (`tray.rs:99-105`).
+
+### Preconditions
+
+- Menu rows/stop paths untouched: `statusMenu` (`StatusModel.swift:77`), `menuActed`, hotkey, event tap are not edited (not an AGENTS §7 invariant; no protocol, wire or persistence change — the helper's wire `packages/tools/src/desktop-wire.ts` is unchanged).
+- The mask is the app's: `mascotMask()` (`apps/mobile/src/mascot-glyph.ts:9-13`) = `MASCOT_BITMAP` first 9 rows × 9 cols, filled except `.` and `E` (eyes are holes). No Swift/Rust access to the TS module, so the 81 cells are duplicated as a literal in each native side, pinned by a parity test (below).
+
+### Design
+
+**Pure frame description** (new, no AppKit/Win32; same shape in Swift and Rust):
+`IconFrame { ringFraction: Double /*0…1 remaining*/, showRing: Bool, orbitIndex: Int? /*0…7 or nil*/, struck: Bool }` and
+`iconFrame(tokens, now, stoppedAt, reduceMotion) -> IconFrame`:
+- idle: `showRing=false, orbit=nil, struck=false` (mascot alone);
+- active (soonest-expiring live token, as `statusView`): `ringFraction = clamp((expiresAt-now)/(expiresAt-armedAt), 0, 1)`, `orbit = reduceMotion ? nil : Int(now) mod 8`;
+- stopped: `now - stoppedAt < 10 s` and no live token → `struck=true`, no ring; afterwards idle. A new arm clears it.
+Ring is 12 o'clock clockwise-emptying: the arc that REMAINS is drawn, from 12 o'clock clockwise.
+
+**Rasteriser** (pure, also unit-tested): `iconPixels(frame, px) -> [UInt8]` alpha mask, square `px`×`px`, `px ∈ {16, 20, 24, 32, 40}`: integer cell scale = `max(1, floor(px*0.5/9))` (40 px → 2, i.e. the mascot is 18 px; 16–24 px → 1; ring annulus radius ≈ 0.46·px, 1–2 px thick; orbit dot 2×2 px on the ring; strike = a 2 px diagonal across the mascot). Per-pixel on/off, NO anti-aliasing (crisp). Colour = alpha only.
+
+**macOS** (`StatusItem.swift`, drawing thin): `NSImage` built from `NSBitmapImageRep`s — a 20 px (@1x) and 40 px (@2x) rep of one 20 pt image, `isTemplate = true`, `button.imagePosition = .imageOnly`, `button.title = ""`. Redraw in `render` only when the `IconFrame` changed (Equatable), so an idle bar never redraws. Reduce motion = `NSWorkspace.shared.accessibilityDisplayShouldReduceMotion`, read each render. `toolTip` and menu stay as today. The 10 s stopped window: `DesktopControl` stamps `stoppedAt` in `stopAll` (when tokens were cleared) and in the expiry sweep (`Control.swift:381-390`, `:188`); the existing 0.5 s tick clears it by re-rendering.
+
+**Windows** (`tray.rs`): `status.rs` gains the same `IconFrame` port; the same rasteriser (`icon.rs`, pure) feeds `CreateIconIndirect` (32-bit ARGB DIB + mask) at `GetSystemMetrics(SM_CXSMICON)` snapped to 16/20/24/32. Windows has no template tinting: ink = white on a dark taskbar, black on a light one, from `SystemUsesLightTheme` (luminance, never hue). `refresh()` swaps `data.hIcon` via `NIM_MODIFY` and `DestroyIcon`s the previous one (no leak at 1 Hz). Ring updates each second; the orbit uses the same `Int(now) mod 8` unless reduce-motion (`SPI_GETCLIENTAREAANIMATION` false → no orbit).
+
+### Orchestrator decisions (owner delegated; recommended option picked, none weakens an AGENTS §7 trust rule)
+
+1. **Orbit while «armed», not while «an op is in flight».** `StatusView` has no op-in-flight signal; an in-flight counter in `DesktopControl` is more code than the S budget. The orbit ticks once per second (8 positions) = «redraw per second». REJECTED: 4 Hz redraw (contradicts the owner's per-second rule).
+2. **Ring span = lease length at arm; extend refills it.** REJECTED: a fixed 10-min denominator (wrong for D4c's 240-min leases, `status.rs:5`).
+3. **Stopped state covers every stop** (kill switch, own input, menu, expiry), 10 s, then idle.
+4. **Windows colour by theme luminance**, not hue; no animation beyond ring + 1 Hz orbit.
+5. **Mask duplicated per native side + parity test** (REJECTED: generating Swift/Rust from TS — a build step for 81 cells).
+
+### Files
+
+1. `native/desktop-mac/Sources/TentacleDesktop/IconFrame.swift` (new: `IconFrame`, `iconFrame`, `iconPixels`, mask literal).
+2. `StatusModel.swift` (nothing but, if cleaner, `StatusView.frame`); `Control.swift` (`ArmedToken.armedAt`, `stoppedAt` stamp, pass `reduceMotion`); `StatusItem.swift` (image from pixels; drop title).
+3. `native/desktop-mac/Tests/TentacleDesktopTests/IconFrameTests.swift` (new).
+4. `native/desktop-win/src/icon.rs` (new, pure), `status.rs`, `latch.rs`, `state.rs`, `tray.rs`, `lib.rs`; `native/desktop-win/tests/pure.rs`.
+5. `scripts/test/desktop-mascot-parity.test.ts` (new: parse both literals, compare to `mascotMask()`).
+6. `changelog.d/desktop-indicator-icon.changed.md`; `TODO.md` item ticked at merge.
+
+### Failure modes
+
+- Clock steps / `expiresAt <= armedAt` → span clamped ≥ 1 s, fraction clamped 0…1 (no NaN, no crash).
+- Remaining > span (re-arm race) → fraction 1.
+- Several tokens → soonest expiring (same rule as `statusView`); stopping all while one is live shows no strike.
+- Menu open while repainting: the timer is `.common`, `button.image` swap does not touch the menu; menu rows still rebuilt as today.
+- Reduce motion toggled live → read per render; orbit disappears next second, ring continues.
+- Notch Mac / hidden item: icon-only is the narrowest form (20 pt) — better than the text it replaces.
+- Windows: `CreateIconIndirect` failure → keep the previous icon (no blank tray); every created HICON destroyed after `NIM_MODIFY`.
+- Lost frame (helper killed): a stale bar icon is the same exposure as the stale text today; unchanged.
+
+### Tests
+
+Red first (the symbols don't exist → assert RED on the first property, stub `iconFrame` returning idle to show an assertion failure, not a compile error):
+- **Swift** `IconFrameTests`: idle = no ring/orbit/strike; fraction = remaining/span at 0, 25, 50, 100 %, clamped; orbit = `now mod 8` and `nil` under reduce motion while the ring still updates; stopped strikes for < 10 s and is idle at 10 s; a new arm clears it; soonest token wins; rasteriser: for each px size the pixels of mask cells are set and the eye holes clear, ring pixel count decreases monotonically with the fraction, strike pixels set only when `struck`, no value other than 0/255 (crisp), symmetry-free golden of the 40 px idle frame.
+- **Rust** `pure.rs`: the same table against `icon.rs` / `status.rs` (16/20/24/32 px).
+- **Parity** (bun): both literals equal `mascotMask()`.
+- **Mutation** (§9): flip the ring direction, drop the clamp, and make reduce-motion ignored — each must fail one test; revert.
+- **Visual (mandatory for done):** real screenshots on this Mac of the menu bar (`screencapture`, crop of the right side) in light AND dark, idle / active (ring partly emptied, orbit) / stopped, attached in Execution; Windows: PC scripts in `.tentacle/tmp/desktop-control-d5/` (`sync.sh`, `cargo.sh`, PowerShell) build + test, plus a tray screenshot at 100 % and 150 % DPI if the PC allows. «Pixels unverified» = not done.
+- Gate: `swift test` in `native/desktop-mac`, the Windows `cargo test` via the PC scripts, then `bun run check`.
+
+## Execution
+
+*— (executor to sign)*
+
+## Review
+
+*— (reviewer to sign)*
