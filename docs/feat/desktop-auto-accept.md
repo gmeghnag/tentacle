@@ -435,3 +435,26 @@ person stop vs one-shot token (holds: T3b, revocation also drops the app); brows
 own first contact (holds); `autoApproves` still excludes `desktop_action` (holds, D6).
 **Executor:** honest drift comment on the flag (`hosted-session.ts:1057`) but did not re-prove the
 fail-closed property the set gave; shipped with lint red.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-01* (diff `6fa7542e..HEAD`)
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM left).
+
+- **#1 HIGH — fixed.** `ownerTurns` is marked only where the turn is accepted
+  (`hosted-session.ts` prompt/sendNow) and `desktopAuto` checks `activeTurnId ∈ ownerTurns`; enqueue no
+  longer marks. The round-1 repro now passes (`lent[1] === false`). Mutation (mark before `knownTurn` +
+  `size > 0`) ⇒ T10 red; reverted.
+- **#2 MEDIUM — fixed.** The auto-accept epoch is wired through daemon → worker/serve → wiring → `noteEpoch`.
+  Mutation (drop `noteEpoch`) ⇒ tools T11 red; reverted.
+- **#3 MEDIUM — partly fixed, still open.** `createLaunchTool` (`packages/tools/src/desktop.ts:1463`)
+  classifies `input.app` with `isTerminalApp`, which matches display NAMES only (`desktop-wire.ts:670-705`).
+  The tool's own description invites bundle ids (`"com.apple.Notes"`), so `launch com.apple.Terminal` /
+  `com.googlecode.iterm2` / `com.microsoft.VSCode` (or a `.app` path) is not flagged. One approval of
+  «Let tentacle control “com.apple.Terminal”» then lends every later launch of it with arbitrary `args`
+  — the same amend. 2 class. Fix: also classify terminal/IDE bundle ids (and `.app` paths), or require the
+  helper to resolve the app before deciding. Mutation of the name-path (drop the flag) ⇒ T12 red; reverted.
+- **#4 lint — fixed.** `bun run lint` clean (3040 files); typecheck clean.
+
+**Gate:** touched files + repro 173 pass / 0 fail; tree byte-identical after mutations (`git status` clean).
