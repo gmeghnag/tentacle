@@ -66,7 +66,7 @@ tentacle "summarise src/"                  # one-shot
 tentacle run --engine docker --image <ref> # the same agent, in a container
 ```
 
-In a local session, `/remote-control` lets a paired phone or `tentacle connect` follow and drive it; `/remote-control off` brings it back, and `/pair` pairs a phone without leaving the TUI. At launch: `tentacle --remote-control [--pair] [--continue] [--path <dir>]` ([remote guide](docs/guide/remote.md)).
+In a local session, `/remote-control` lets a paired phone or `tentacle attach` follow and drive it; `/remote-control off` brings it back, and `/pair` pairs a phone without leaving the TUI. At launch: `tentacle --remote-control [--pair] [--continue] [--path <dir>]` ([remote guide](docs/guide/remote.md)).
 
 ## Documentation
 

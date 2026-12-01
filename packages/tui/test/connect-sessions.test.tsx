@@ -347,14 +347,18 @@ describe("closed elsewhere → a fresh session", () => {
 });
 
 describe("/close and /clear", () => {
-  test("(f) RED: /close ends the session and quits", async () => {
+  test("D3 (f): /close answers one line — nothing closed, no exit", async () => {
+    // docs/eval/session-verbs.md D3: `/close` is gone, `/quit` ends. Mutation:
+    // register `/close` as a second name for quitting again → a.log has "close"
+    // and the TUI unmounts.
     const journal: string[] = [];
     const a = fake("A", journal);
     const { app, exits } = await mount([a], { detachOnQuit: true });
     await type(app.stdin, "/close");
     await delay(30);
-    expect(a.log).toContain("close");
-    expect(exits).toEqual(["unmounted"]);
+    expect(a.log).not.toContain("close");
+    expect(exits).toEqual([]);
+    expect(app.lastFrame() ?? "").toContain("/close is now /quit");
     app.unmount();
   });
 
@@ -449,20 +453,21 @@ describe("an in-flight switch is latched (Review R1)", () => {
     app.unmount();
   });
 
-  test("RED: /close during the switch is refused (nothing closed, no exit); allowed once it settled", async () => {
-    // Mutation: drop the latch check for commands → A.close while it is already detaching.
+  test("D3: /close is inert even mid-switch; /quit ends the session it leaves", async () => {
+    // Mutation: put `/close` back in SWITCH_GUARDED (a command that no longer
+    // acts) → the notice is replaced by the switch refusal.
     const journal: string[] = [];
     const { a, release } = gatedA(journal);
     const b = fake("B", journal);
     const { app, exits } = await startSwitch(new Map([["B", b]]), journal, a);
     await type(app.stdin, "/close");
-    expect(app.lastFrame() ?? "").toContain("A session switch is in progress");
+    expect(app.lastFrame() ?? "").toContain("/close is now /quit");
     expect(a.log).not.toContain("close");
     expect(exits).toEqual([]);
     release();
     await delay(60);
-    await type(app.stdin, "/close");
-    expect(b.log).toContain("close");
+    await type(app.stdin, "/quit");
+    await delay(40);
     expect(exits).toEqual(["unmounted"]);
     app.unmount();
   });
@@ -553,15 +558,15 @@ describe("an in-flight switch is latched (Review R1)", () => {
   });
 
   test("R2-4: a directory whose open throws clears the latch (notice + fresh session)", async () => {
-    // Mutation: drop the latch release in the throw branch → /close stays refused.
+    // Mutation: drop the latch release in the throw branch → /clear stays refused.
     const journal: string[] = [];
     const a = fake("A", journal);
-    const { app, exits } = await startSwitch(new Map(), journal, a); // no fake for B: open throws
+    const { app } = await startSwitch(new Map(), journal, a); // no fake for B: open throws
     await delay(40);
     expect(app.lastFrame() ?? "").toContain("could not open the session: no fake for B");
-    await type(app.stdin, "/close");
+    await type(app.stdin, "/clear");
     expect(app.lastFrame() ?? "").not.toContain("A session switch is in progress");
-    expect(exits).toEqual(["unmounted"]);
+    expect(a.log).toContain("clear");
     app.unmount();
   });
 

@@ -119,6 +119,19 @@ describe("T8: the shipped skills match the code", () => {
     expect(blocks["workflow-limits"]).toContain("`budget.max_step_runs`");
   });
 
+  test("no shipped skill teaches a retired command (docs/eval/session-verbs.md slice C)", () => {
+    // The skill a fresh agent reads must name the commands that EXIST: `connect`
+    // is refused with its migration line, so a copy of it here sends the agent
+    // into `exit 2` (review round 1, MEDIUM 4).
+    for (const file of skillMarkdownFiles()) {
+      const text = readFileSync(file, "utf8");
+      expect({ file, connect: text.includes("tentacle connect") }).toEqual({
+        file,
+        connect: false,
+      });
+    }
+  });
+
   test("every SKILL.md: no warnings, name = dir, ≤ 12 000 chars, a trigger description", () => {
     expect(manifests.map((file) => relative(SKILLS_DIR, file).split(sep)[0]).sort()).toEqual([
       ...BUILTIN_SKILL_NAMES,

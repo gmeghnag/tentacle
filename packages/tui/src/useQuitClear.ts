@@ -80,6 +80,12 @@ export interface QuitClearHost {
   readonly foreignRef: MutableRefObject<AbortController | null>;
   /** A quit asked for mid-turn: exit when the turn has settled (and was saved). */
   readonly exitPendingRef: MutableRefObject<boolean>;
+  /**
+   * This exit IS a typed quit: the App's exit wrapper ends a daemon-hosted
+   * session then (`closeOnQuit`, docs/eval/session-verbs.md D3). Set here, by
+   * the only place a `y`/a command decides to leave.
+   */
+  readonly quitExitRef: MutableRefObject<boolean>;
   /** A `/clear` of this TUI's is in flight; the wake gate reads it too. */
   readonly clearingRef: MutableRefObject<boolean>;
   /** How many of this TUI's cleared histories have not arrived yet (C6/L6a). */
@@ -139,6 +145,7 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
     abortRef,
     foreignRef,
     exitPendingRef,
+    quitExitRef,
     clearingRef,
     ownClearsRef,
     clearAfterTurnRef,
@@ -201,9 +208,14 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
         return;
       }
       if (step === "exit") {
+        // A typed quit: the App's exit wrapper ends a daemon-hosted session
+        // (`closeOnQuit`, docs/eval/session-verbs.md D3) before leaving.
+        quitExitRef.current = true;
         exit();
         return;
       }
+      // The same, for the exit the settle runs once the stopped turn is saved.
+      quitExitRef.current = true;
       exitPendingRef.current = true;
       pushNotice(
         "_Stopping the turn so it is saved before exiting — /exit or Ctrl+C again to quit now._",
@@ -223,6 +235,7 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
       schedulesRef,
       appsRef,
       pushNotice,
+      quitExitRef,
       runQuit,
       setQuitConfirm,
       stateRef,

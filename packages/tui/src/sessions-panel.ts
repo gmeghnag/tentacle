@@ -106,15 +106,15 @@ export const SWITCHING_PROMPT_NOTICE =
 
 /**
  * Commands refused while a `/sessions` switch is in flight (Review R1): each
- * would act on the old session, which is already detaching (`/close` and
- * `/clear` would only detach it, `/retry` / `/compact` / `/rename` hit a
- * session this view is leaving; `/sessions` would mark the detaching session
- * as current). `/exit` (quitting only detaches) and the read-only commands
- * stay allowed.
+ * would act on the old session, which is already detaching (`/clear` would only
+ * detach it, `/retry` / `/compact` / `/rename` hit a session this view is
+ * leaving; `/sessions` would mark the detaching session as current). `/quit`
+ * (ending the session this view is leaving, never the one it moves to) and the
+ * read-only commands stay allowed. `/close` is gone (docs/eval/session-verbs.md
+ * D3) and answers a notice wherever it is typed, so it needs no guard.
  */
 const SWITCH_GUARDED = new Set([
   "/clear",
-  "/close",
   "/retry",
   "/compact",
   "/rename",
@@ -397,9 +397,10 @@ export function deleteFailedNotice(error: unknown): string {
 export function switchRefusedNotice(id: string): string {
   // D5: a command a person copies carries the FULL id (a command never carries
   // a prefix), and `attach` needs its target: say the placeholder, not a guess.
-  // `/detach` (never `/quit`) leaves the session running for the next terminal
-  // (docs/eval/session-verbs.md Q1: `/quit` ENDS it).
-  return `_This daemon can't switch sessions on one connection — /detach here, then \`tentacle attach <url|name> --resume ${oneLine(id)}\` (the target you started with)._`;
+  // `/quit` is the command THIS TUI has (docs/eval/session-verbs.md Q1: it ENDS
+  // the session, archived daemon-side, and `--resume` reopens it — `/detach`,
+  // which would leave it running, is feat/tui-detach's and not merged here).
+  return `_This daemon can't switch sessions on one connection — /quit here, then \`tentacle attach <url|name> --resume ${oneLine(id)}\` (the target you started with)._`;
 }
 
 /** Why the session the view switched to could not be opened (a fresh one takes its place). */

@@ -222,7 +222,10 @@ describe("rule 5: a session id (>=4 hex) that fits exactly one live session", ()
     );
     expect(got.kind).toBe("error");
     if (got.kind !== "error") return;
-    expect(got.message).toContain("/detach");
+    // The hint must name a command THIS TUI has (`/remote-control` hands the
+    // session to a daemon); `/detach` is feat/tui-detach's, not merged here.
+    expect(got.message).toContain("/remote-control");
+    expect(got.message).not.toContain("/detach");
     expect(got.message).toContain("tentacle attach cccc1111");
   });
 

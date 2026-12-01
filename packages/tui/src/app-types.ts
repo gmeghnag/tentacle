@@ -881,11 +881,22 @@ export interface AppProps {
    */
   readonly daemonInPod?: boolean;
   /**
-   * Quitting only detaches (`connect`): the daemon keeps the session and any
-   * running turn, so `/exit` leaves at once even mid-turn. Default false (the
-   * worker and pods stop the turn first: their daemon dies with them).
+   * Quitting only detaches: the daemon keeps the session and any running turn,
+   * so `/exit` leaves at once even mid-turn. Default false (the worker and pods
+   * stop the turn first: their daemon dies with them). No runtime sets it now
+   * (docs/eval/session-verbs.md D3: `/quit` ENDS everywhere, `/detach` will be
+   * the one that leaves) — kept for the runtimes that still pass it.
    */
   readonly detachOnQuit?: boolean;
+  /**
+   * A daemon-hosted session (`attach <url|name>`, `connect`'s successor): the
+   * TYPED `/quit` ENDS it before leaving (docs/eval/session-verbs.md D3) — as
+   * `session/close{ifLast}`, so it is never ended under another attached device
+   * (`connect` passes `client.closeSession(id, {ifLast: true})`). Absent (a local
+   * runtime, a detached run): the runtime owns that itself. An implicit exit —
+   * a window close, SIGHUP, a crash, a hop's swap — never calls it (AGENTS §7).
+   */
+  readonly closeOnQuit?: () => void;
   /** The daemon's sessions (`/sessions`). Absent → "isn't available on this runtime". */
   readonly sessions?: SessionDirectory;
   /** A detached run's TUI: `/quit` closes the session for all, `closed` leaves. */

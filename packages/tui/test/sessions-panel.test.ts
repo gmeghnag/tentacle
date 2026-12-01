@@ -118,6 +118,10 @@ describe("sessionsByRef / sessionsArg (D7)", () => {
     const id = "abcdef01-0000-4000-8000-000000000001";
     const text = switchRefusedNotice(id);
     expect(text).toContain(`tentacle attach <url|name> --resume ${id}`);
+    // A command this TUI has: `/quit` (then `--resume` reopens the archived
+    // session). `/detach` is feat/tui-detach's, not merged here.
+    expect(text).toContain("/quit here");
+    expect(text).not.toContain("/detach");
   });
 });
 

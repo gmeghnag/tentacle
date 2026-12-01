@@ -46,7 +46,7 @@ interface Log {
 /**
  * A session whose turn HANGS until aborted (`hang*` prompts) or answers at once.
  */
-function rig(opts: { holdTurn?: boolean; clearHangs?: boolean } = {}) {
+function rig(opts: { holdTurn?: boolean; clearHangs?: boolean; closeOnQuit?: () => void } = {}) {
   const log: Log = { clears: [], closes: [], creates: 0 };
   let listener: ((a: SessionActivity) => void) | null = null;
   // `exit()` unmounts Ink's tree, which runs the notices effect's cleanup: the
@@ -97,6 +97,7 @@ function rig(opts: { holdTurn?: boolean; clearHangs?: boolean } = {}) {
       }}
       model="m"
       cwd="/tmp/work"
+      {...(opts.closeOnQuit ? { closeOnQuit: opts.closeOnQuit } : {})}
     />,
   );
   return { app, log, exited: () => gone, raise: (a: SessionActivity) => listener?.(a) };
@@ -108,6 +109,55 @@ async function type(stdin: { write(d: string): void }, text: string, settle = 60
   stdin.write(ENTER);
   await delay(settle);
 }
+
+describe("D3: a daemon-hosted session's `/quit` ENDS it (closeOnQuit)", () => {
+  // docs/eval/session-verbs.md D3: `/quit` means END everywhere, `connect`
+  // targets included — the App calls the runtime's `closeOnQuit` (which
+  // `connect` wires to `session/close{ifLast}`) before it leaves. An IMPLICIT
+  // exit (a window close, SIGHUP, a crash) never does (AGENTS §7).
+  function mounted(closed: string[]) {
+    return rig({ closeOnQuit: () => closed.push("close") });
+  }
+
+  test("a typed `/quit` closes it; unmounting alone does not", async () => {
+    // Mutation: `connect` back to `detachOnQuit: true` with no `closeOnQuit`
+    // (the pre-fix wiring) → `closed` stays empty.
+    const closed: string[] = [];
+    const quiet: string[] = [];
+    const left = mounted(quiet);
+    await delay(40);
+    left.app.unmount();
+    expect(quiet).toEqual([]);
+    const app = mounted(closed);
+    await delay(40);
+    await type(app.app.stdin, "/quit");
+    expect(closed).toEqual(["close"]);
+    expect(app.exited()).toBe(true);
+    app.app.unmount();
+    // Once: the exit ran, and the unmount added nothing.
+    expect(closed).toEqual(["close"]);
+  });
+
+  test("mid-turn: it closes from the turn's SETTLE (after the save), not before", async () => {
+    // Mutation: set `quitExitRef` only in the "exit" branch → the settle exits
+    // without closing, and the session outlives a `/quit` that stopped it.
+    const closed: string[] = [];
+    const app = rig({ holdTurn: true, closeOnQuit: () => closed.push("close") });
+    await delay(40);
+    app.app.stdin.write("hang");
+    await delay(20);
+    app.app.stdin.write(ENTER);
+    await delay(80);
+    await type(app.app.stdin, "/quit");
+    expect(strip(app.app.lastFrame())).toContain("Stopping the turn so it is saved");
+    // The exit came from the SETTLE (the notice above), and it closed the
+    // session on the way out; the unmount adds nothing.
+    await delay(120);
+    expect(closed).toEqual(["close"]);
+    expect(app.exited()).toBe(true);
+    app.app.unmount();
+  });
+});
 
 describe("S8: /quit executes through the hook (live refs, the same decision)", () => {
   test("mid-turn: the turn is stopped, the notice says so, and the turn's SETTLE exits", async () => {

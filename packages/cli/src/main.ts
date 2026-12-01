@@ -1121,7 +1121,9 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     flags: Map<string, string>,
     bools: Set<string>,
   ): Promise<AttachTarget> => {
-    const configDir = config.configDir;
+    // The config DIR only — never the loaded config: this runs BEFORE
+    // `loadConfig` for a daemon target (fix round 1, HIGH 1).
+    const configDir = configDirFromEnv();
     const daemonRead = readDaemonRecordsReport(configDir, {
       alive: processAlive,
       freshWithinMs: DEFAULT_STALE_AFTER_MS,
@@ -1292,6 +1294,43 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         err(`\n[pair error] ${error instanceof Error ? error.message : String(error)}\n`);
         return 1;
       }
+    }
+  }
+  // `attach`'s ROUTER runs BEFORE `loadConfig` (docs/eval/session-verbs.md D1,
+  // fix round 1 HIGH 1): a DAEMON target — a URL, a paired computer, an id a
+  // daemon serves — is served by ITS daemon (its model, its keys), exactly as
+  // `connect` was, so this laptop's model configuration (a broken `config.jsonc`,
+  // a failing `apiKeyCommand`) must not stop the dial. A WORKLOAD does run on
+  // this laptop's model, so it falls through to the attach body below, which
+  // needs the loaded config. Nothing is dialled for an error: one line, exit.
+  const attachRouted =
+    mode === "attach"
+      ? await routeAttachTarget(
+          parsed.positional[0] ?? "",
+          parsed.flags,
+          parsed.bools,
+        )
+      : undefined;
+  if (attachRouted !== undefined) {
+    if (attachRouted.kind === "error") {
+      err(`[error] ${attachRouted.message}\nusage: ${USAGE.attach}\n`);
+      return attachRouted.code;
+    }
+    if (attachRouted.kind === "url") {
+      return openDaemonUrl(
+        attachRouted.url,
+        parsed.flags,
+        parsed.bools,
+        attachRouted.id,
+      );
+    }
+    if (attachRouted.kind === "computer") {
+      return openDaemonComputer(
+        attachRouted.name,
+        parsed.flags,
+        parsed.bools,
+        attachRouted.id,
+      );
     }
   }
   if (mode === "pair" || mode === "devices") {
@@ -2459,7 +2498,9 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     // terminal on a live session wherever it lives. The router only decides
     // WHERE; every target opens through the path it already had.
     const arg = attachPos[0] ?? "";
-    const routed = await routeAttachTarget(arg, attachFlags, attachBools);
+    // Routed ONCE, before `loadConfig` (only a WORKLOAD reaches this body): the
+    // daemon targets were already opened or refused there, never re-dialled.
+    const routed = attachRouted ?? (await routeAttachTarget(arg, attachFlags, attachBools));
     if (routed.kind === "error") {
       err(`[error] ${routed.message}\nusage: ${USAGE.attach}\n`);
       return routed.code;

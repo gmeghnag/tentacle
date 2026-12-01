@@ -408,7 +408,18 @@ export async function connectTui(
       autoWakeOnJobExit: false,
       link: client,
       mcpStatus: () => client.mcpStatus(),
-      detachOnQuit: true,
+      // `/quit` ENDS the session, wherever it lives (docs/eval/session-verbs.md
+      // D3: one meaning for the word on every target). Not `detachOnQuit`: the
+      // daemon session is CLOSED, `ifLast` — a session another device is still on
+      // is left running (AGENTS §7, connect-sessions) — and a turn this TUI
+      // started is stopped and saved first, which is the same path a local
+      // session takes. `/detach` (feat/tui-detach) is the one that will leave.
+      closeOnQuit: () => {
+        const id = previousSession?.sessionId;
+        if (id !== undefined) {
+          void client.closeSession(id, { ifLast: true });
+        }
+      },
       theme,
       chartGlyphs,
       autoAccept,

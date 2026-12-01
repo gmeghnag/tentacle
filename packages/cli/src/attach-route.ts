@@ -183,7 +183,7 @@ function windowRefusal(session: PsSession, idx: AttachIndexes): AttachTarget {
       : ` (${terminal.tty !== undefined ? `${terminal.tty}, ` : ""}pid ${terminal.pid})`;
   const id = session.id;
   return error(
-    `${shortOf(id, idx)} is open in another terminal${where} — type /detach there (or /remote-control to keep that window), then: tentacle attach ${id}`,
+    `${shortOf(id, idx)} is open in another terminal${where} — type /remote-control there (or open it from that window), then: tentacle attach ${id}`,
   );
 }
 
