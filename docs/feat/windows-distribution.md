@@ -542,3 +542,22 @@ makes the executable's base a required argument
 contract than the plan's and is what the Review asked for.
 No changelog fragment was added here: this is the same unreleased task, covered
 by `changelog.d/windows-distribution.added.md`.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-01* (fresh-context reviewer; same model family as the fix-round executor)
+
+**Verdict: APPROVE.** I checked all three findings myself against `git diff HEAD~1`.
+
+- **1 (`exit`)** — FIXED. Mutation: `Fail` back to `… ; exit 1` → `(fail) no failure path calls exit`. Reverted.
+- **2 (`$LASTEXITCODE` / never ran)** — FIXED. The probe is now judged by its captured output (`install.ps1:222-237`).
+  The Fix-round log above shows the native PS 5.1 dry run, including a session that survives a thrown error.
+- **3 (aside scope)** — FIXED. Mutation: `isAside` with the prefix taken from the name rather than from `base`
+  → 2 fails (`update-plan`, `sweepAsides` shared dir). Reverted; `git status` is clean.
+- **Regressions:** `sweepAsides`/`removeStaleTemps` now require `base`, so every caller must pass it
+  (`main.ts:815`, `update.ts:267`), and typecheck enforces it. In `install.ps1` each `Fail` that now throws sits
+  in a `catch` or outside any `try`, so it is not swallowed: only the version probe's `try` catches, and it holds no `Fail`.
+- **Gate (touched files):** 122 pass / 0 fail across 8 files; `bun run lint` clean; `bun run typecheck` clean.
+- **Still unverified (non-blocking):** a re-install over a RUNNING `tentacle.exe` (the dry run replaced a file no
+  process was running; the rename-aside itself is proven by the probe) and `winget validate`. Both should be
+  checked on the first release.
