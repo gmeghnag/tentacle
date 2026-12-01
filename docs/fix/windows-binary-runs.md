@@ -187,3 +187,14 @@ So the entry IS evaluated, and `import.meta.main` is `false`. `Bun.main` uses fo
 - Step 5: `%TEMP%\tentacle-fix` was deleted on the PC (`Test-Path` → False).
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-01* (fresh context; same model family as the planner, different from the DeepSeek executor)
+
+**Verdict: APPROVE.** No HIGH/MEDIUM findings.
+
+- **Gate (narrow, per brief):** `smoke-binary` + `ci-workflow` + `pod-binary-build` tests → 53 pass / 0 fail; `bun run lint` clean (3078 files); `bun run typecheck` clean (all four tsc). Full `bun run test` left to the merge gate.
+- **Mutations (all reverted, `git status` clean):** `checkSmoke` reduced to exit-code-only → 3 checkSmoke tests red; `build.yml` Smoke step restored to `./dist/… --version` → the ci-workflow test red.
+- **Premises:** `BINARY_ENTRYPOINTS` = 3 entries in one dir (`pod-binary-build.ts:90-94`) TRUE; no non-test importer of `main.ts`/`@tentacle/cli` TRUE; `define` seam (`:131-143`) TRUE; `buildBinary` shared by `build.ts:49` and the pod cache (`:339`, which never smokes) TRUE.
+- **Attacks tried:** (1) flag leaking into worker/pdf-worker: Mac native compile has `if(import.meta.main||…())process.exit` exactly once; the PC's worker-path run ("rispondi solo ok") worked — holds. (2) Native smoke firing on unrunnable CI targets: darwin-x64 on arm64 `macos-latest`, windows-arm64/linux-arm64 on x64 runners all fail `nativeTarget` — holds. (3) Double `main()`: one `if` with `||` — holds. (4) E2E: `bun run compile` on the Mac → `smoke --version/--help ok`.
+- **Unverified (low):** the CI Smoke step's relative `./dist/….exe` through `Bun.spawnSync` on windows-latest has not run in CI yet; the Compile step's `build.ts` native smoke (absolute path) covers Windows anyway.
+- **Executor behaviour:** honest drift log (Mac cross-compile at 1.4.3 instead of PC native build, with the reason); red shown on the real v0.11.0 exe and on a define-removed mutation.
