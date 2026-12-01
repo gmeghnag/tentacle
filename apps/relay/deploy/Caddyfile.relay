@@ -24,6 +24,7 @@ relay.tentacle.so {
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		-Server
+		-Via # reverse_proxy names the proxy software; header_down cannot drop it (added after)
 	}
 
 	# Only the relay's four routes; everything else is a 404 here, so a path probe
@@ -40,7 +41,6 @@ relay.tentacle.so {
 		# but replacing also keeps a client's forged hop out of the journal-adjacent
 		# metadata entirely. `{remote_host}` is the address Caddy actually saw.
 		header_up X-Forwarded-For {remote_host}
-		header_down -Via # names the proxy software; nothing needs it
 
 		# A config RELOAD does not cut live sockets AT ONCE: without this, `caddy
 		# reload` would close every relayed session immediately (a phone dropping

@@ -26,11 +26,11 @@
 		# This name only: no includeSubDomains, no preload.
 		Strict-Transport-Security "max-age=31536000"
 		-Server
+		-Via # reverse_proxy names the proxy software; header_down cannot drop it (added after)
 	}
 	reverse_proxy 127.0.0.1:4200 {
 		# REPLACE the client's header: the process takes the right-most hop.
 		header_up X-Forwarded-For {remote_host}
-		header_down -Via # names the proxy software; nothing needs it
 		# Live apps stream (server-sent events, long responses): pass bytes on at once.
 		flush_interval -1
 	}
