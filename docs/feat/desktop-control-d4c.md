@@ -1,0 +1,140 @@
+# feat/desktop-control-d4c — The person picks the lease duration (10 min default, up to 4 h)
+
+> **Status:** implementation (APPROVED — orchestrator, under the owner's delegation of 2026-12-01)
+> **Branch:** `feat/desktop-control-d4c`
+> **Type:** feat · **Size:** M · **Blast:** load-bearing · **Suited:** Opus executes; mandatory fresh-context Opus review red-teaming the §7 single broker + pod-not-trusted + lease invariants
+> **Changelog:** `changelog.d/desktop-control-d4c.changed.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-01*
+
+Owner decision 2026-12-01 01:25, confirmed 01:35 («sì»): the person who grants
+desktop control may set the lease DURATION by hand — free minutes, default 10,
+hard cap 240 (4 h) — on the phone AND the PC TUI, next to D4b's three answers
+(Deny / Allow once / Allow … min). The phone banner's extend adds time the same
+way. Unchanged: a person only (never the model, never a tool input;
+`extendLease` keeps its `PersonOrigin` check), ONE window, and every D3/D4 end
+reason (Stop, kill switch, any physical input of the user, window closed, focus
+lost, turn end, detach). A pod-originated ask can never get a lease longer than
+the default (AGENTS §7 "a pod is not trusted"). Owner is colour-blind: the
+duration is always shown as text.
+
+Today the duration is a constant: `LEASE_MAX_MS = 10 * 60_000`
+(`packages/core/src/desktop-lease.ts:26`), `grantLease` takes no duration
+(`:238-254`, `expiresAt: ctx.now + LEASE_MAX_MS` at `:251`) and `extendLease`
+adds a fixed `LEASE_EXTEND_MS` (`:28`, `:300`). Neither wire answer carries a
+duration (`ResolvePermissionParamsSchema`, `packages/protocol/src/permission.ts:148-154`;
+`DesktopLeaseExtendParamsSchema`, `packages/protocol/src/desktop.ts:63-67`).
+
+**Repro** (2026-12-01, `.tentacle/tmp/desktop-control-d4c/repro.ts`, run with `bun repro.ts` from that folder):
+
+```ts
+import { LEASE_MAX_MS, decideDesktopAction, grantLease } from "@tentacle/core";
+import { DesktopLeaseExtendParamsSchema, ResolvePermissionParamsSchema } from "@tentacle/protocol";
+
+const ctx = { sessionId: "s", turnId: "t", now: 1_000, neverCapture: [] };
+const action = { op: "type" as const, window: { app: "Notes", id: "1", title: "n" } };
+const lease = grantLease(decideDesktopAction(null, action, ctx), action, ctx);
+console.log("grant minutes =", lease ? (lease.expiresAt - lease.grantedAt) / 60_000 : null,
+  "| LEASE_MAX_MS minutes =", LEASE_MAX_MS / 60_000, "| grantLease arity =", grantLease.length);
+const r = ResolvePermissionParamsSchema.parse({ sessionId: "s", requestId: "r", optionId: "desktop_lease", leaseMinutes: 60 });
+console.log("resolve_permission keeps leaseMinutes:", "leaseMinutes" in r);
+const e = DesktopLeaseExtendParamsSchema.parse({ sessionId: "s", leaseId: "l", seen: 0, minutes: 30 });
+console.log("desktop_lease_extend keeps minutes:", "minutes" in e);
+```
+
+```
+grant minutes = 10 | LEASE_MAX_MS minutes = 10 | grantLease arity = 3
+resolve_permission keeps leaseMinutes: false
+desktop_lease_extend keeps minutes: false
+```
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-01*
+
+**APPROVED** (orchestrator decisions below; none weakens a §7 trust rule).
+
+#### Orchestrator decisions
+
+- **OD1 — wire shape: two optional fields + a `protocol.d` note.** `session/resolve_permission` gains `leaseMinutes?: int 1..240`; `session/desktop_lease_extend` gains `minutes?: int 1..240`. Absent = the default 10. A field is "free" (§7), but an older daemon would silently DROP the person's choice (strip schema) and grant 10 — a silent drop (§8). Pre-public a bump costs nothing, so `protocol.d/desktop-control-d4c.md` makes a mixed pair fail at `initialize`. (Rejected: encoding minutes in the option id, `desktop_lease:60` — breaks the "offered option is the one source of truth" check, `permission-router.ts:361`, `hosted-session.ts:2057`.)
+- **OD2 — the pod rule is enforced ON THE LAPTOP by a new fail-closed trust bit `hostDesktop`** on `RemoteClientOptions`, set exactly where the existing host-daemon trust bits are (`connect.ts:311`, `WORKER_TRUST` `local-runtime.ts:1872`, `hop-targets.ts:380`, mobile `APP_CLIENT_OPTIONS` `apps/mobile/src/connection.ts:75`) and nowhere else (pod `run`/`attach`, the relay). Without it the client (a) shows the plain D4b «Allow 10 min» button — no field — and (b) never puts `leaseMinutes` on the wire, whatever a surface returned. A daemon-side check would be UX only (§7). (Rejected: reusing `daemonWakes` — a different trust question; coupling them would let a future change to one silently move the other.)
+- **OD3 — the cap bounds the time AHEAD, not the lease's lifetime.** A grant is `now + clamp(minutes)`; an extend is `min(expiresAt + clamp(minutes), now + 240 min)`. So no lease is ever more than 4 h from its end, and every extra hour is a fresh person's act — the same "unbounded only by repeated person clicks" D3/D4 already have, now with a ceiling on each step.
+- **OD4 — the PC side.** The TUI prompt gets the minutes field. The PC's *extend* is the native helper indicator (`desktop-leases.ts:291`, `onHelperEvent` → `INDICATOR`), not the TUI: it stays +10 (the default). Changing the Swift/Win32 indicator UI is out of scope (debt, below). The phone banner gets the minutes field for extend.
+- **OD5 — field UX.** Prefilled `10`; digits and Backspace edit it; valid = integer 1..240 (`parseLeaseMinutes`, one pure function in core shared by TUI and phone); invalid/empty → the lease answer is disabled and the caption says `1–240 min` (text, not colour). Label always spells the number: `Allow 45 min`. «Allow once» stays FIRST and pre-selected (D4b), and the lock-screen / Live Activity approve stays `allow_once` (`permission-map.ts:47-50`) — never a lease, never minutes.
+- **OD6 — `leaseMinutes` with any option other than `desktop_lease` is `InvalidParams`** and the ask stays pending (the same rule as a `message` with a non-reject option, `hosted-session.ts:2060-2063`). The repeat key of a settled answer includes it (`hosted-session.ts:2044`, `settled-answers.ts:47`), so a `keyed` re-send with different minutes is `PermissionNotPending`, not a silent success.
+
+### Load-bearing assumption
+
+**The duration the person chose reaches `grantLease` only through the laptop/phone client's answer frame, and the lease lives in the ASKING daemon's memory — so a laptop-side clamp is sufficient to bound what any daemon can be told.** Proof: the only approval that opens a lease is `choice === "lease"` (`packages/tools/src/desktop.ts:535`), set only from the `DESKTOP_LEASE_OPTION` outcome (`packages/daemon/src/permission-map.ts:214-216`), which arrives only via `session/resolve_permission` (`connection.ts:946-949` → `hosted-session.ts:2041`); the client builds that frame in ONE place (`remote-client.ts:5449-5455`) from the router's `send` (`permission-router.ts:356-385`). The lease is opened in-process by `DesktopLeases.open` (`desktop-leases.ts:189-201`), a store that exists only where a desktop link is probed locally — `serve` (`cli/src/serve.ts:677-680`) and the in-process worker (`cli/src/worker.ts:454-458`), never a pod daemon.
+
+### Preconditions
+
+- **Single broker** (§7): every desktop ask goes through the session's ONE broker (`desktop.ts:500-530`, `ask(request, …)`); this change adds no broker and no prompt path, only a field on the existing answer.
+- **Person-only extend**: `extendLease` refuses a non-`PersonOrigin` at runtime (`desktop-lease.ts:293-295`); the daemon names the person from the SOCKET's device, never the frame (`connection.ts:626-631`); the indicator origin is the helper's own click (`desktop-leases.ts:291`). No tool reaches `extend` (no tool input carries a duration — `DesktopAction`, `desktop-lease.ts:63-73`, has none, and none is added).
+- **Defence in depth on the grant**: a `lease` choice on an ask that grants nothing opens none (`desktop.ts:532-535`); the daemon refuses an option it did not offer (`hosted-session.ts:2057-2059`); the client refuses `unoffered` (`permission-router.ts:361-363`).
+- **End reasons are independent of duration**: `leaseStatus` checks `ended`, turn identity, then `expiresAt` (`desktop-lease.ts:149-168`); stop/close/user-input/focus/detach go through `endLease` (`:257-259`) and `DesktopLeases.close` — none reads the duration.
+- **Trust-bit pattern** exists and fails closed: `daemonWakes` / `sharedAutoAccept` (`remote-client.ts:624-645`), set only by host-daemon runtimes (sites in OD2).
+- **Client request shape**: `toPermissionRequest` sets `desktopLease` iff the update offered `DESKTOP_LEASE_OPTION` (`permission-router.ts:184-188`); the TUI and phone show the lease row iff `req.desktopLease === true` (`tui/src/permission-ui.ts:354-367`, `apps/mobile/src/permission-sheet.ts:348-355`).
+- **TUI key logic is pure**: `stepPermissionKey` (`tui/src/permission-reply.ts:124`) already runs a text-field mode for the reply; the minutes field is a second field mode there, not logic in `PermissionPrompt.tsx`.
+
+### Design
+
+1. **core** (`desktop-lease.ts`): rename `LEASE_MAX_MS` → `LEASE_DEFAULT_MS` (10 min); delete `LEASE_EXTEND_MS`; add `LEASE_DEFAULT_MINUTES = 10`, `LEASE_CAP_MINUTES = 240`, `LEASE_CAP_MS`. Add pure `leaseDurationMs(minutes?: number): number` (undefined / non-finite → default; else `Math.trunc`, clamped to [1, 240] min) and `parseLeaseMinutes(text: string): number | null` (`/^\d{1,3}$/`, 1..240, else `null`). `grantLease(decision, action, ctx, minutes?)` → `expiresAt = now + leaseDurationMs(minutes)`. `extendLease(lease, by, ctx, minutes?)` → `expiresAt = min(expiresAt + leaseDurationMs(minutes), ctx.now + LEASE_CAP_MS)`; still `not-live` / `not-a-person` checks first, unchanged order. `PermissionResponse` (`core/src/permission.ts:224`) gains `leaseMinutes?: number` (meaningful only with `choice: "lease"`); `PermissionRequest` (`:127`) gains laptop-internal `desktopLeaseMinutes?: true` — "this surface may offer the minutes field" (never on the wire).
+2. **protocol**: `leaseMinutes: z.number().int().min(1).max(240).optional()` on `ResolvePermissionParamsSchema`; `minutes` likewise on `DesktopLeaseExtendParamsSchema`; export `LEASE_CAP_MINUTES` is core's (protocol keeps its literal 240 with a test pinning equality). `protocol.d/desktop-control-d4c.md`. Doc comments at `desktop.ts:8-15, 58-62` updated ("up to the chosen minutes").
+3. **daemon**: `resolvePermission(requestId, optionId, message, leaseMinutes)` — OD6 check; carries `leaseMinutes` to the settle so `outcomeToResponse` + the gate get `{ allowed, choice: "lease", leaseMinutes }` (`hosted-session.ts:1781-1782`, same for `:1899`). `desktopExtend(leaseId, by, seen, minutes)` (`hosted-session.ts:4766-4768`, `connection.ts:626-631`). Option NAME stays «Allow 10 min» (`permission-map.ts:55-58`): it is the default a client without the field sends.
+4. **tools**: `gate` returns `{ lease: boolean; leaseMinutes?: number }` (`desktop.ts:535`, only when `lease`); `DesktopLeases.open(decision, action, ctx, minutes?)` → `grantLease(…, minutes)` (`desktop-leases.ts:189-197`, call site `desktop.ts:643`); `extend(sessionId, leaseId, by, seen?, minutes?)` (`desktop-leases.ts:154-160`) and the `extend` facade (`desktop.ts:1294-1295`). The helper `arm` already takes the new `expiresAt` (`armOf`, `desktop-leases.ts:317`).
+5. **client**: `RemoteClientOptions.hostDesktop?: boolean` (default false, doc comment like `daemonWakes`). `PermissionRouter` takes it (constructed at `remote-client.ts:1121`). `toPermissionRequest` adds `desktopLeaseMinutes: true` only when `desktopLease` AND `hostDesktop`. In the answer path (`permission-router.ts:360`): when `optionId === DESKTOP_LEASE_OPTION` and `hostDesktop`, `send.leaseMinutes = response.leaseMinutes` if it is an integer 1..240 (else omitted = default); without `hostDesktop` it is NEVER set. `remote-client.ts:5450-5455` forwards it. `desktopLeaseExtend(sessionId, leaseId, seen, minutes?)` (`remote-client.ts:1826-1832`, `remote-session.ts:1199-1200`) — sent only with `hostDesktop` (a pod has no device route anyway; this keeps one rule).
+6. **cli**: `hostDesktop: true` beside `daemonWakes` at the four OD2 sites (incl. `WORKER_TRUST`) and nowhere else.
+7. **tui**: `permission-ui.ts` — the lease choice carries `leaseMinutes` from the field; label `Allow ${n} min`; when `desktopLeaseMinutes` is absent the row is the fixed D4b «Allow 10 min». `permission-reply.ts` — `stepPermissionKey` gets a `minutes` field mode active while the lease row is selected (digits append up to 3, Backspace deletes, Enter answers only if `parseLeaseMinutes` is non-null). Caption (`permissionCaption`, `:244-247`): `${n} min = only this window, only this turn. Stop it from the PC.`; invalid → `Type 1–240 min.` `PermissionPrompt.tsx` only renders the precomputed label/field.
+8. **mobile**: `permission-sheet.ts` — the `desktop_lease` row carries a minutes field when `desktopLeaseMinutes`; `responseFor("desktop_lease", …, minutes)` → `{ allowed: true, scope: "once", choice: "lease", leaseMinutes }`; disabled + `1–240 min` text when invalid. `desktop-lease-view.ts:292-293` — `extend(shown, minutes)`; the banner's «+10 min» becomes «Add [10] min» with the same field. `connection.ts` `APP_CLIENT_OPTIONS.hostDesktop: true`. The banner keeps showing remaining time as text (`expiresInMs`).
+
+### Files
+
+1. `packages/core/src/desktop-lease.ts`, `packages/core/src/permission.ts`
+2. `packages/protocol/src/permission.ts`, `packages/protocol/src/desktop.ts`, `protocol.d/desktop-control-d4c.md`
+3. `packages/tools/src/desktop.ts`, `packages/tools/src/desktop-leases.ts`
+4. `packages/daemon/src/connection.ts`, `packages/daemon/src/hosted-session.ts`, `packages/daemon/src/permission-map.ts` (comment only), `packages/daemon/src/settled-answers.ts` (repeat key)
+5. `packages/client/src/permission-router.ts`, `packages/client/src/remote-client.ts`, `packages/client/src/remote-session.ts`
+6. `packages/cli/src/connect.ts`, `packages/cli/src/local-runtime.ts`, `packages/cli/src/hop-targets.ts`
+7. `packages/tui/src/permission-ui.ts`, `packages/tui/src/permission-reply.ts`, `packages/tui/src/components/PermissionPrompt.tsx`, `packages/tui/src/App.tsx` (wire the new step only)
+8. `apps/mobile/src/permission-sheet.ts`, `apps/mobile/src/desktop-lease-view.ts`, `apps/mobile/src/connection.ts`, the sheet/banner components that render the field
+9. `changelog.d/desktop-control-d4c.changed.md`; this doc. Every existing reference to `LEASE_MAX_MS` / `LEASE_EXTEND_MS` (tests listed under Tests).
+
+### Failure modes
+
+- **Hostile pod offers `desktop_lease` and hopes for 240 min:** the `run`/`attach` client has no `hostDesktop` → no field shown, `leaseMinutes` never sent; the pod gets the plain D4b answer (default). The pod holds no desktop anyway. Converges: ≤ default by construction on the laptop.
+- **Forged / out-of-range minutes from a trusted client** (0, 241, 1.5, "60"): schema `InvalidParams`, ask stays pending (never a denial, never a grant); core clamps again (`leaseDurationMs`) as defence in depth.
+- **`leaseMinutes` with `allow_once` / `reject_once` / on a hard ask:** `InvalidParams` (OD6) / `unoffered` client-side; `desktop.ts:535` still opens nothing on a non-grant ask.
+- **Re-send after a link drop with different minutes:** repeat key mismatch → `PermissionNotPending`; same minutes → idempotent success.
+- **Two devices answer at once:** first wins (unchanged synchronous settle, `hosted-session.ts:2030-2040`); the loser's minutes are not applied.
+- **Extend replayed / double tap / two phones:** `seen` stale check unchanged (`desktop-leases.ts:156-158`); a replay with other minutes is still one extend.
+- **Extend past the cap:** `min(…, now + 240 min)` — succeeds but may add less; the banner shows the real remaining time (no silent lie: `expiresInMs` is truth).
+- **Clock backwards:** `now < grantedAt` → not live (`desktop-lease.ts:164`); the cap uses `ctx.now`, so a backwards clock can't push `expiresAt` further than `grantedAt`-relative bounds already allow — tested.
+- **Long lease vs. end reasons:** Stop / kill switch / user input / window closed / focus lost / turn end / detach end it at any time (none reads the duration) — tested with a 240-min lease.
+- **Version skew:** `protocol.d` bump → `VersionMismatch` at `initialize`; no silent drop of the choice.
+- **Empty / invalid field:** lease answer disabled, caption text says why; Enter does nothing (TUI), button disabled (phone).
+- **Lock screen / Live Activity:** still `allow_once` (order pinned, unchanged).
+
+### Tests
+
+Red before green for each (§9); mutation-check the two trust tests.
+
+- `packages/core/test/desktop-lease.test.ts`: grant with 1/10/45/240/undefined/NaN/0/241/1.5 → exact `expiresAt`; extend adds the chosen minutes; extend capped at `now + 240 min`; extend still refuses non-person and not-live; a 240-min lease still ends on every `LeaseEndReason` and on turn mismatch; `parseLeaseMinutes` table ("", "0", "1", "240", "241", "007", "1.5", "abc", "9999").
+- `packages/protocol/test/desktop-wire-d4.test.ts` (+ permission schema test): `leaseMinutes` / `minutes` kept when 1..240, rejected otherwise; protocol literal 240 === `LEASE_CAP_MINUTES`.
+- **Pod rule (load-bearing, §7)** — `packages/client/test/desktop-action-permission.test.ts`: a `RemoteClient` WITHOUT `hostDesktop` against a fake daemon that offers `desktop_lease`; the surface answers `{choice:"lease", leaseMinutes: 240}` → the `session/resolve_permission` frame on the wire has NO `leaseMinutes`, and the `PermissionRequest` handed to the broker has no `desktopLeaseMinutes`. Same client WITH `hostDesktop` → frame carries 240. Mutation: drop the `hostDesktop` guard → test red. Plus a cli test pinning that pod `run`/`attach` runtimes never pass `hostDesktop` (alongside the existing trust-bit pins of `WORKER_TRUST`).
+- `packages/daemon/test/desktop-lease-choice-rpc.test.ts`: `leaseMinutes: 60` with `desktop_lease` → lease `expiresAt = now + 60 min`; with `allow_once` → `InvalidParams`, still pending; repeat with different minutes → `PermissionNotPending`.
+- `packages/daemon/test/desktop-lease-rpc.test.ts`: extend `minutes: 30` from a device → +30; capped; `seen` stale unchanged.
+- `packages/tools/test/desktop-actions.test.ts`: a grant ask answered with `leaseMinutes: 120` arms the helper with that expiry; a hard ask answered `lease`+minutes opens nothing.
+- **Single broker** (§7): `packages/cli/test/desktop-actions-e2e.test.ts` — the existing separate daemon-side broker spy still sees zero auto-approvals with the minutes path.
+- `packages/tui/test/desktop-action-choices.test.ts` + `permission-reply` tests: label `Allow 45 min` after typing; invalid disables Enter; without `desktopLeaseMinutes` the row is the fixed «Allow 10 min»; frame test (ink-testing-library) of the field row and caption text; row count stays exact (`app-layout.test.ts`).
+- `apps/mobile/test/permission-sheet-desktop.test.ts`, `desktop-lease-view.test.ts`: `responseFor` with minutes; disabled when invalid; banner extend forwards minutes.
+
+### Debt (deliberate)
+
+- The native helper indicator's extend stays +10 (OD4): giving it a minutes field means Swift + Win32 UI work; a follow-up item if the owner wants it.
+
+## Execution
+
+## Review
