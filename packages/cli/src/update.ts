@@ -10,7 +10,7 @@
  */
 import { constants, existsSync } from "node:fs";
 import { access, chown as fsChown, mkdir, readdir, rm, stat } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { POD_BINARY_TARGETS, configBinPath } from "./pod-binary-build.ts";
 import {
   type FetchLike,
@@ -108,7 +108,11 @@ const STALE_TEMP_MS = 60 * 60_000;
  * Remove staging temps left behind by a killed `update`, and (on Windows) the
  * executable images earlier replacements renamed aside — both best effort (D4).
  */
-async function removeStaleTemps(dirs: readonly string[], platform: string): Promise<void> {
+async function removeStaleTemps(
+  dirs: readonly string[],
+  platform: string,
+  exeBase: string,
+): Promise<void> {
   const cutoff = Date.now() - STALE_TEMP_MS;
   for (const dir of dirs) {
     let names: string[];
@@ -130,7 +134,7 @@ async function removeStaleTemps(dirs: readonly string[], platform: string): Prom
     if (platform === "win32") {
       // An aside cannot be unlinked while a process runs from it: `sweepAsides`
       // skips those, silently, and a later start gets them (D4).
-      await sweepAsides(dir);
+      await sweepAsides(dir, exeBase);
     }
   }
 }
@@ -260,7 +264,7 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
     const binDir = join(deps.configDir, "bin");
     const installDir = dirname(deps.execPath);
     if (!options.check) {
-      await removeStaleTemps([installDir, binDir], deps.platform);
+      await removeStaleTemps([installDir, binDir], deps.platform, basename(deps.execPath));
     }
     const pods = {} as Record<PodBinaryTarget, string | undefined>;
     for (const t of POD_BINARY_TARGETS) {

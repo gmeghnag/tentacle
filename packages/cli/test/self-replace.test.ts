@@ -158,7 +158,7 @@ describe("replaceExecutable", () => {
       await child.exited;
     }
     // The aside can only go once no process runs from it (probe step 5 → 8).
-    await sweepAsides(dirname(exe));
+    await sweepAsides(dirname(exe), basename(exe));
     expect(readdirSync(dir)).toEqual([basename(exe)]);
   }, 30_000);
 });
@@ -172,7 +172,7 @@ describe("sweepAsides", () => {
     for (const path of [held, free, temp, other]) {
       writeFileSync(path, "x");
     }
-    const removed = await sweepAsides(dir, {
+    const removed = await sweepAsides(dir, "tentacle.exe", {
       remove: async (path) => {
         if (path === held) {
           const error = new Error("EFAULT: the file is in use") as NodeJS.ErrnoException;
@@ -189,7 +189,7 @@ describe("sweepAsides", () => {
   });
 
   test("a directory that does not exist is not an error (nothing to sweep)", async () => {
-    expect(await sweepAsides(join(dir, "nope"))).toEqual([]);
+    expect(await sweepAsides(join(dir, "nope"), "tentacle.exe")).toEqual([]);
   });
 
   test("real fs: an aside is deleted, a temp and the binary are not", async () => {
@@ -198,10 +198,23 @@ describe("sweepAsides", () => {
     for (const path of [aside, join(dir, ".tentacle.exe.0123456789ab.tmp"), execPath]) {
       writeFileSync(path, "x");
     }
-    expect(await sweepAsides(dir)).toEqual([".tentacle.exe.0123456789ab.old"]);
+    expect(await sweepAsides(dir, "tentacle.exe")).toEqual([".tentacle.exe.0123456789ab.old"]);
     expect(existsSync(aside)).toBe(false);
     expect(readdirSync(dir).sort()).toEqual(
       [basename(execPath), ".tentacle.exe.0123456789ab.tmp"].sort(),
     );
+  });
+
+  test("another exe's look-alike aside in a SHARED dir is left alone", async () => {
+    mkdirSync(dir, { recursive: true });
+    // The sweep runs where the user keeps other tools too: only tentacle.exe's
+    // own asides may go.
+    const theirs = join(dir, ".other-tool.exe.0123456789ab.old");
+    const ours = join(dir, ".tentacle.exe.0123456789ab.old");
+    for (const path of [theirs, ours]) {
+      writeFileSync(path, "x");
+    }
+    expect(await sweepAsides(dir, "tentacle.exe")).toEqual([basename(ours)]);
+    expect(existsSync(theirs)).toBe(true);
   });
 });

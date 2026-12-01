@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 /**
  * CLI entry point (F1).
@@ -812,7 +812,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // Fire-and-forget: it never writes to the terminal Ink may own (§7), and a
   // failure (still held) is simply retried next time.
   if (process.platform === "win32" && APP_RELEASE_VERSION !== "dev") {
-    void sweepAsides(dirname(process.execPath)).catch(() => {});
+    void sweepAsides(dirname(process.execPath), basename(process.execPath)).catch(() => {});
   }
 
   // `--model` / `--profile` are flags of the session commands (parsed below with

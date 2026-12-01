@@ -1,4 +1,4 @@
-# tentacle installer — Windows (native, beta)
+# tentacle installer - Windows (native, beta)
 #
 #   irm https://tentacle.so/install.ps1 | iex
 #
@@ -8,7 +8,7 @@
 # the Linux binaries `tentacle run` / `tentacle attach` inject into pods.
 #
 # It needs Git for Windows (tentacle's shell is Git Bash): when Git is missing,
-# this script OFFERS `winget install Git.Git` — it never installs it silently.
+# this script OFFERS `winget install Git.Git` - it never installs it silently.
 # Once the manifests are published, `winget install tentacle` / `scoop install
 # tentacle` install the same asset.
 #
@@ -40,9 +40,12 @@ $ErrorActionPreference = "Stop"
 $Repo = "gmeghnag/tentacle"
 
 function Say($text) { Write-Host $text }
+# A failure THROWS and never calls `exit`: the documented entry point is
+# `irm ... | iex`, which runs this script IN the caller's own session, so `exit`
+# would close the user's PowerShell window and take the message with it. A throw
+# stops this script only; the error line is what the user reads and reports.
 function Fail($text) {
-  [Console]::Error.WriteLine("tentacle install: error: $text")
-  exit 1
+  throw "tentacle install: error: $text"
 }
 
 # A prompt is only offered when a person is watching: an `irm | iex` in CI, or a
@@ -129,7 +132,7 @@ function Install-Executable($staged, $target) {
 
 function Remove-OldAsides($installDir) {
   # Best-effort: an aside a running old tentacle still holds cannot be deleted
-  # yet and is skipped — the next install or `tentacle` start sweeps it.
+  # yet and is skipped - the next install or `tentacle` start sweeps it.
   Get-ChildItem -LiteralPath $installDir -Filter ".tentacle.exe.*.old" -File -ErrorAction SilentlyContinue |
     ForEach-Object { Remove-Item -LiteralPath $_.FullName -ErrorAction SilentlyContinue }
 }
@@ -175,7 +178,7 @@ function Assert-Path($installDir) {
   }
   $joined = ($userPath.TrimEnd(';') + ";" + $installDir).TrimStart(';')
   [Environment]::SetEnvironmentVariable("Path", $joined, "User")
-  Say "  ✓ $installDir added to your user PATH (open a new terminal)"
+  Say "  PATH: $installDir added to your user PATH (open a new terminal)"
 }
 
 function Main {
@@ -216,9 +219,18 @@ function Main {
     $got = (Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($got -ne $want) { Fail "checksum mismatch for $asset (expected $want, got $got)" }
 
+    # Judge the staged exe by what it PRINTS, never by `$LASTEXITCODE`: in a
+    # fresh session that variable is `$null` (so `-ne 0` is true) and a pipeline
+    # stopped early by `Select-Object -First 1` may never set it, which would
+    # wrongly refuse a good binary.
     $installed = $null
-    try { $installed = (& $staged --version 2>$null | Select-Object -First 1) } catch { $installed = $null }
-    if ($null -eq $installed -or $LASTEXITCODE -ne 0) {
+    try {
+      $lines = @(& $staged --version 2>$null)
+      if ($lines.Count -gt 0) { $installed = ([string]$lines[0]).Trim() }
+    } catch {
+      $installed = $null
+    }
+    if ([string]::IsNullOrEmpty($installed)) {
       Fail "the downloaded tentacle does not run on this machine"
     }
     if (-not $installed.StartsWith("tentacle ")) {
@@ -232,7 +244,7 @@ function Main {
 
     Install-Executable $staged $target
     Remove-OldAsides $installDir
-    Say "  ✓ $target ($installed)"
+    Say "  installed: $target ($installed)"
 
     # The Linux binaries tentacle injects into pods: the same code path as a
     # later `tentacle update` (checksums, version marker, atomic).

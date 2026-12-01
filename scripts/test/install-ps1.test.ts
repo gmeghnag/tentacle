@@ -50,6 +50,32 @@ describe("scripts/install.ps1 (D7)", () => {
     expect(SCRIPT).toContain("the old tentacle is at $aside");
   });
 
+  test("no failure path calls `exit`: under `irm … | iex` it closes the user's window", () => {
+    // `iex` runs this script in the CALLER's session, so `exit` closes the
+    // user's PowerShell window and takes the error message with it; `throw`
+    // aborts this script only and leaves the session alone.
+    const code = SCRIPT.split("\n")
+      .filter((line) => !line.trimStart().startsWith("#"))
+      .join("\n");
+    expect(code).not.toMatch(/(?:^|[\s;{])exit(?:\s|$)/m);
+    const fail = SCRIPT.slice(SCRIPT.indexOf("function Fail"), SCRIPT.indexOf("function Get-Arch"));
+    expect(fail).toContain("throw");
+  });
+
+  test("the staged exe is judged by what it PRINTS, not by $LASTEXITCODE", () => {
+    const start = SCRIPT.indexOf("$installed = $null");
+    const end = SCRIPT.indexOf("if (-not $installed.StartsWith");
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const probe = SCRIPT.slice(start, end);
+    // In a fresh session $LASTEXITCODE is $null (so `-ne 0` is true), and a
+    // pipeline cut short by `Select-Object -First 1` may never set it: a good
+    // binary would be refused. The captured output is the honest signal.
+    expect(probe).not.toContain("$LASTEXITCODE");
+    expect(probe).toContain("[string]::IsNullOrEmpty($installed)");
+    expect(probe).toContain("$installed = ([string]$lines[0]).Trim()");
+  });
+
   test("the Git offer is behind a prompt and names winget install Git.Git", () => {
     const git = SCRIPT.slice(SCRIPT.indexOf("function Assert-Git"));
     const prompt = git.indexOf("Read-Host");
@@ -71,6 +97,17 @@ describe("scripts/install.ps1 (D7)", () => {
     expect(SCRIPT).toContain("#Requires -Version 5.1");
     expect(SCRIPT).toContain("[Net.SecurityProtocolType]::Tls12");
     // `??`, `?:` and `-Parallel` are PowerShell 7 additions.
+    expect(SCRIPT).not.toContain("??");
+    expect(SCRIPT).not.toContain("-Parallel");
+  });
+
+  test("the file is pure ASCII (PS 5.1 reads it as ANSI when nothing says UTF-8)", () => {
+    // The Windows dry run caught this: PowerShell 5.1 decodes an undecorated
+    // file with the ANSI code page, and a UTF-8 `✓`/`—` then becomes other
+    // characters — a `'` among them, which broke the whole parse ("terminating
+    // character missing") before a single line ran.
+    const bad = [...SCRIPT].filter((ch) => ch.charCodeAt(0) > 127);
+    expect(bad).toEqual([]);
     expect(SCRIPT).not.toContain("??");
     expect(SCRIPT).not.toContain("-Parallel");
   });

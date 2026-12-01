@@ -76,12 +76,17 @@ export async function replaceExecutable(
 }
 
 /**
- * Delete the asides left in `dir` by earlier replacements (D4). Best effort and
- * silent: an aside another tentacle still runs from cannot be unlinked
- * (`EFAULT`/`EPERM`/`EBUSY`) and is skipped, to be swept by a later start.
- * Returns the names it removed.
+ * Delete the asides `base` (the executable's file name) left in `dir` by earlier
+ * replacements (D4). Best effort and silent: an aside another tentacle still
+ * runs from cannot be unlinked (`EFAULT`/`EPERM`/`EBUSY`) and is skipped, to be
+ * swept by a later start. Only THIS executable's asides are touched: `dir` is a
+ * shared user bin dir. Returns the names it removed.
  */
-export async function sweepAsides(dir: string, deps: SweepAsidesDeps = {}): Promise<string[]> {
+export async function sweepAsides(
+  dir: string,
+  base: string,
+  deps: SweepAsidesDeps = {},
+): Promise<string[]> {
   const remove = deps.remove ?? ((path: string) => rm(path, { force: true }));
   let names: string[];
   try {
@@ -90,7 +95,7 @@ export async function sweepAsides(dir: string, deps: SweepAsidesDeps = {}): Prom
     return []; // no such dir (yet): nothing to sweep
   }
   const removed: string[] = [];
-  for (const name of names.filter(isAside)) {
+  for (const name of names.filter((n) => isAside(n, base))) {
     try {
       await remove(join(dir, name));
       removed.push(name);

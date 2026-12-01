@@ -96,12 +96,20 @@ describe("asides (D3/D4)", () => {
   test("asideName's shape is exactly what isAside accepts", () => {
     const aside = asideName("tentacle.exe", "0123456789ab");
     expect(aside).toBe(".tentacle.exe.0123456789ab.old");
-    expect(isAside(aside)).toBe(true);
+    expect(isAside(aside, "tentacle.exe")).toBe(true);
     // The staging temp is NOT an aside (swept by TEMP_RE, update.ts).
-    expect(isAside(".tentacle-bun-windows-x64.0123456789ab.tmp.exe")).toBe(false);
-    expect(isAside(".tentacle-bun-linux-x64.0123456789ab.tmp")).toBe(false);
-    expect(isAside("tentacle.exe")).toBe(false);
-    expect(isAside(".tentacle.exe.0123.old")).toBe(false);
+    expect(isAside(".tentacle-bun-windows-x64.0123456789ab.tmp.exe", "tentacle.exe")).toBe(false);
+    expect(isAside(".tentacle-bun-linux-x64.0123456789ab.tmp", "tentacle.exe")).toBe(false);
+    expect(isAside("tentacle.exe", "tentacle.exe")).toBe(false);
+    expect(isAside(".tentacle.exe.0123.old", "tentacle.exe")).toBe(false);
+  });
+
+  test("an aside belongs to ONE base: another exe's look-alike is not ours", () => {
+    // The sweep runs in a SHARED user bin dir (`%USERPROFILE%\.local\bin`), so
+    // `.something.<12 hex>.old` there may be another tool's file, not ours.
+    const theirs = asideName("other-tool.exe", "0123456789ab");
+    expect(isAside(theirs, "tentacle.exe")).toBe(false);
+    expect(isAside(theirs, "other-tool.exe")).toBe(true);
   });
 });
 

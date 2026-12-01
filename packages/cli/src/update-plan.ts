@@ -122,11 +122,20 @@ export function asideName(base: string, hex: string): string {
   return `.${base}.${hex}.old`;
 }
 
-const ASIDE_RE = /^\..+\.[0-9a-f]{12}\.old$/;
+const HEX12 = /^[0-9a-f]{12}$/;
+const OLD_SUFFIX = ".old";
 
-/** Whether `name` is a swept-aside executable (`asideName`'s shape), not a temp. */
-export function isAside(name: string): boolean {
-  return ASIDE_RE.test(name);
+/**
+ * Whether `name` is an aside of THIS executable (`base`), not a temp and not
+ * another `.<x>.<12 hex>.old` file: the sweep runs in a SHARED user bin dir, so
+ * a bare pattern match could delete a file that is not ours.
+ */
+export function isAside(name: string, base: string): boolean {
+  const prefix = `.${base}.`;
+  if (!name.startsWith(prefix) || !name.endsWith(OLD_SUFFIX)) {
+    return false;
+  }
+  return HEX12.test(name.slice(prefix.length, name.length - OLD_SUFFIX.length));
 }
 
 export interface PlanInput {

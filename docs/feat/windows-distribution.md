@@ -453,3 +453,92 @@ is safe; via install.ps1 it is a narrow race, not reported); `--check` with a ma
 the release job's manifest step without `bun install` (it imports no deps, so it is OK); the D5 `.tmp.exe` against
 `TEMP_RE`/`ASIDE_RE` (they do not overlap). No §7 invariant is touched (no Ink output: the sweep is silent).
 **Executor:** followed the plan and was honest about the unverified native part.
+
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-01* (fix-round executor; the orchestrator's events
+log stamps the model for this step, correct it here if it differs)
+
+Both MEDIUMs fixed, the low fixed too, and the native dry run the Review
+demanded was finally RUN on the PC — it found a fourth defect the static tests
+could not see.
+
+**1. `Fail` no longer calls `exit` (MEDIUM → FIXED).** `scripts/install.ps1:43-49`
+writes no stderr line and `throw`s `"tentacle install: error: <text>"` instead:
+under the documented `irm ... | iex` entry the text is `iex`'d into the caller's
+own session, so `exit 1` closed the window and took the message with it.
+RED `scripts/test/install-ps1.test.ts` `no failure path calls exit ...` on the
+old script; GREEN after. Native proof on the PC (below), RED then GREEN.
+
+**2. The staged exe is judged by its output, not `$LASTEXITCODE` (MEDIUM →
+FIXED; the "has never run" half is now covered by a real PS 5.1 dry run).**
+`scripts/install.ps1:222-237`: the probe is
+`$lines = @(& $staged --version 2>$null)` then
+`$installed = ([string]$lines[0]).Trim()`, guarded by
+`[string]::IsNullOrEmpty($installed)`; no `-First 1`, no `$LASTEXITCODE`.
+RED: `... judged by what it PRINTS, not by $LASTEXITCODE` failed on the old
+block. Native RED (fresh PS 5.1 process, pre-fix script read as UTF-8): a stub
+printing `tentacle 0.3.0` and exiting 1 was refused with *"the downloaded
+tentacle does not run on this machine"*; the fixed script installs it.
+
+**3. `ASIDE_RE` was too broad (low → FIXED).** `isAside(name)` (any
+`.<x>.<12 hex>.old`) became `isAside(name, base)`
+(`packages/cli/src/update-plan.ts:128-139`), so a sweep only ever touches the
+updating executable's OWN asides — the dir is the shared `%USERPROFILE%\.local\bin`.
+`sweepAsides(dir, base, deps)` (`self-replace.ts:78-106`) makes the base
+mandatory at both call sites (`main.ts:815`, `update.ts:137`, via
+`removeStaleTemps(dirs, platform, exeBase)`). RED: both `... another exe's
+look-alike ... is not ours` / `... in a SHARED dir is left alone` fail on the
+broad pattern.
+
+**4. NEW (found by the dry run, not by the Review) — `install.ps1` was not pure
+ASCII (FIXED).** PowerShell 5.1 decodes a file nothing marks as UTF-8 with the
+ANSI code page: the `✓`, `—` and `…` became characters including a `'`, so
+`ParseFile` reported *"Terminating character missing in the string"* at the last
+`Say` and NOTHING ran — the whole script was unparseable on PS 5.1 for any
+reader that does not decode UTF-8 (`Get-Content -Raw`, `-File` from some hosts).
+The `irm | iex` path happens to decode UTF-8, which is why the static tests never
+saw it. The script is now ASCII-only (`installed:`, `PATH:` replace `✓`), pinned
+by `the file is pure ASCII` in `install-ps1.test.ts` (RED on the previous file,
+GREEN after). `install.sh` keeps its glyphs: it is never parsed by PS 5.1.
+
+**Native dry run on the PC (the Review's MEDIUM 2), now DONE.**
+`ssh giuli@192.168.1.2`, native Win11 AMD64, PowerShell 5.1.26100, Bun 1.4.5. A
+fake release served from a Bun static server on `127.0.0.1:18765`, a real
+`bun build --compile --target=bun-windows-x64` stand-in exe for the asset, each
+phase in its OWN fresh `powershell -NoProfile -File` process:
+
+- parse: fixed script `0` errors, pre-fix script `2` (the encoding defect above);
+- install from scratch: `installed: ...\tentacle.exe (tentacle 0.3.0)`, dir
+  holds only `tentacle.exe` — `--version` verified, checksum verified;
+- re-install OVER an existing exe: succeeds, aside created and swept, no `.old`
+  left;
+- the exit-1-but-good-output stub: installed (RED 3 above on the pre-fix script);
+- checksum mismatch: `CAUGHT: tentacle install: error: checksum mismatch ...`
+  and `AFTER: SESSION-ALIVE` (the pre-fix script: process exit 1, no line after
+  it — the window closing);
+- the installed exe runs: `tentacle 0.3.0`.
+Still NOT run: `winget validate --manifest`, and scoop (not installed on the PC);
+both need published manifests. The PC scratch was removed afterwards.
+
+**Mutations (each run, then reverted; every one restored to green).**
+M1 `Fail` back to `exit 1` → `(fail) no failure path calls exit` (1 of 9).
+M2 the old `-First 1` + `$LASTEXITCODE` probe back →
+`(fail) ... judged by what it PRINTS` (1 of 9).
+M4 `isAside` back to the broad regex →
+`(fail) ... an aside belongs to ONE base` + `(fail) ... in a SHARED dir is left
+alone` (2 of 24). The ASCII guard's RED was the real file, and its native
+counterpart is the parse phase above.
+
+**Gate:** run by the orchestrator's script after this round (not by me).
+Locally: touched files only — 63 pass / 0 fail across
+`update-plan.test.ts`, `self-replace.test.ts`, `update.test.ts`,
+`install-ps1.test.ts`; `bunx biome check` clean on the 8 changed files.
+
+**Drift from the Implementation (documented, not silent):** the Implementation
+l.181-193 names `isAside(name)` and `sweepAsides(dir, deps)`; the scoping fix
+makes the executable's base a required argument
+(`isAside(name, base)`, `sweepAsides(dir, base, deps)`), which is a stronger
+contract than the plan's and is what the Review asked for.
+No changelog fragment was added here: this is the same unreleased task, covered
+by `changelog.d/windows-distribution.added.md`.
