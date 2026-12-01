@@ -406,4 +406,32 @@ persistence) → **Implementation APPROVED.**
 
 ## Review
 
-*— pending*
+*— claude-opus-5-5, 2026-12-02* (fresh context; same model family as the plan's author, a different model from the executor)
+
+**Verdict: REQUEST-CHANGES.**
+
+**Gate:** `bun run typecheck` and `bun run lint` are clean. `bun run test`: **24000 pass · 16 skip · 17 fail**. All 17 fails come from this branch:
+
+1. **HIGH: D6 `›`→`❯` fallout was not fully fixed.** The executor searched with `rg "› "` and missed assertions on a bare `›`, along with the `draft()` helpers. These now read the user's echo `❯ /mcp` as if it were the input row:
+   - `harness-render.test.ts:128`
+   - `shell-panel-frames.test.tsx:452` (F8)
+   - `app-structural-matrix.test.tsx:225`, `:256` (S0b: draft = "/mcp")
+2. **HIGH: existing per-call tests broke because the calls now group.** Their frames show `❯ Ran 1 tool · 1 command`, and the tests were not adapted (no text between the calls, no expand):
+   - `job-rows.test.tsx`: 6 tests
+   - `app-shell-intent.test.tsx` and `app-shell-row-collapsed.test.tsx`: the `⎿ $ cmd` frames
+3. **HIGH: the mockup kit was not regenerated.** `bun run mockup-kit` was not run, so 5 fails follow:
+   - `scripts/test/mockup-kit.test.ts`: drift, `kit-data.json:2793` still has `› `
+   - the cells tests `transcriptRow user` and `groupOpen`/`groupClosed`/`groupExpanded`
+4. **HIGH: the phone slice (D4 *Phone*, Files 9–10) is missing.** There are no `apps/mobile` changes, no `53-tool-group.yaml`, and `29`/`38` are not adjusted. The task's Size/Suited line covers both surfaces ("phone + TUI"). Execution blamed missing mobile deps, but `apps/mobile/node_modules` exists in this worktree now and `tsc -p apps/mobile` passes. I did not run the e2e gate because there is no phone change to test.
+
+**Mutation:** I forced `doneNote` to `""` in `tool-group-items.ts`. The identity/doneNote test went red (`tool-group-items.test.ts:104`). I reverted it, and `git status` was clean.
+
+**Attacks tried:**
+- **(a) Single broker / trust.** `pendingCallId` is display-only state in `usePermissionBroker` (`permission-ui.ts:779`). No new broker is created and no effect is gated on it. Holds.
+- **(b) Blink.** It is still fed the ungrouped `jobItems` (`App.tsx:1187`). Holds.
+- **(c) Idle warm.** `useMemo` over `projectJobItems` (memoised `job-items.ts:127`) gives a stable identity, so no re-schedule storm. Holds.
+- **(d) Denied counts as an error.** Pinned by `tool-run-groups.test.ts:34`. Holds.
+
+**What holds:** the core rule, the TUI projection and the new tests (24/24 green).
+
+**Executor behaviour:** it declared the TUI slice done without running the full gate. Its D6 search was too narrow, and it reported phone/kit work as blocked instead of escalating.
