@@ -7,6 +7,7 @@
  * executes the returned action and `PermissionPrompt` only draws the view.
  */
 import type { AnswerLostCause, PermissionResponse } from "@tentacle/core";
+import { parseLeaseMinutes } from "@tentacle/core";
 import type { Key } from "ink";
 import {
   EMPTY_EDITOR,
@@ -26,11 +27,14 @@ import type { PermissionChoice } from "./permission-ui.ts";
 
 /**
  * The dialog's mode: the menu (with the field's draft, kept while the same
- * request is up), or the field open.
+ * request is up), the reply field open, or the lease's MINUTES field open
+ * (docs/feat/desktop-control-d4c.md D7) — that one has no cursor: it is the
+ * lease row's own label, and `text` is what has been typed into it.
  */
 export type ReplyMode =
   | { readonly mode: "menu"; readonly draft?: EditorState }
-  | { readonly mode: "reply"; readonly editor: EditorState };
+  | { readonly mode: "reply"; readonly editor: EditorState }
+  | { readonly mode: "minutes"; readonly text: string };
 
 export const MENU: ReplyMode = { mode: "menu" };
 
@@ -94,7 +98,19 @@ const NONE: DialogAction = { kind: "none" };
 
 /** The draft the dialog holds (menu or field), "" when none. */
 export function draftOf(state: ReplyMode): string {
-  return state.mode === "reply" ? state.editor.value : (state.draft?.value ?? "");
+  if (state.mode === "reply") {
+    return state.editor.value;
+  }
+  return state.mode === "menu" ? (state.draft?.value ?? "") : "";
+}
+
+/**
+ * The MINUTES field's live text ("" when it is not open). Read by the pure view
+ * (`buildPermissionChoices`, `permissionCaption`) so the label, the answer and
+ * the caption all say the same number (docs/feat/desktop-control-d4c.md D7).
+ */
+export function leaseMinutesOf(state: ReplyMode): string {
+  return state.mode === "minutes" ? state.text : "";
 }
 
 /** Insert `text` at the cursor, clipped so the field never exceeds `maxChars`. */
@@ -114,10 +130,12 @@ export function insertReply(state: ReplyMode, text: string, maxChars: number): R
 }
 
 function open(state: ReplyMode): ReplyMode {
-  return {
-    mode: "reply",
-    editor: state.mode === "menu" ? (state.draft ?? EMPTY_EDITOR) : state.editor,
-  };
+  if (state.mode === "reply") {
+    return { mode: "reply", editor: state.editor };
+  }
+  // Only the menu carries a draft; the minutes field never opens the reply field.
+  const draft = state.mode === "menu" ? state.draft : undefined;
+  return { mode: "reply", editor: draft ?? EMPTY_EDITOR };
 }
 
 /** One key while the dialog is up. */
@@ -132,6 +150,9 @@ export function stepPermissionKey(
   }
   if (state.mode === "reply") {
     return stepField(state, char, key, ctx);
+  }
+  if (state.mode === "minutes") {
+    return stepMinutes(state, char, key, ctx);
   }
   const { choices, selected } = ctx;
   const n = choices.length;
@@ -151,6 +172,12 @@ export function stepPermissionKey(
   }
   if (key.downArrow) {
     return { state, action: { kind: "select", index: (selected + 1) % n } };
+  }
+  // A digit on a row that carries the minutes field opens it
+  // (docs/feat/desktop-control-d4c.md D7): the lease's duration is typed into
+  // the row itself, so the menu never grows an option or a row for it.
+  if (choices[selected]?.minutesField === true && isMinuteDigit(char)) {
+    return { state: { mode: "minutes", text: char }, action: NONE };
   }
   if (key.return) {
     const choice = choices[selected];
@@ -180,6 +207,71 @@ export function stepPermissionKey(
   }
   if (char === "n" || key.escape) {
     return { state, action: { kind: "answer", response: { allowed: false } } };
+  }
+  return { state, action: NONE };
+}
+
+/** A digit a person could have typed into the minutes field. */
+function isMinuteDigit(char: string): boolean {
+  return char.length === 1 && char >= "0" && char <= "9";
+}
+
+/** At most three digits: no lease is longer than 240 minutes. */
+const MAX_MINUTES_DIGITS = 3;
+
+/**
+ * One key in the lease's MINUTES field (docs/feat/desktop-control-d4c.md D7).
+ * Digits append (up to three), Backspace deletes, and Enter answers the lease —
+ * but only for text `parseLeaseMinutes` accepts, so the value on the wire is
+ * always a real lease length (the daemon re-checks it anyway). Escape and the
+ * arrows leave the field: moving off the row must never keep typing hidden.
+ */
+function stepMinutes(
+  state: Extract<ReplyMode, { mode: "minutes" }>,
+  char: string,
+  key: Key,
+  ctx: DialogContext,
+): DialogStep {
+  if (key.escape) {
+    return { state: { mode: "menu" }, action: NONE };
+  }
+  if (key.upArrow || key.downArrow) {
+    const n = ctx.choices.length;
+    const delta = key.upArrow ? -1 : 1;
+    return {
+      state: { mode: "menu" },
+      action: { kind: "select", index: (ctx.selected + delta + n) % n },
+    };
+  }
+  if (key.backspace || key.delete) {
+    // Deleting the last digit closes the field: the row is back on its prefilled
+    // default (10), so the label never says a number Enter would not send.
+    const text = state.text.slice(0, -1);
+    return { state: text === "" ? { mode: "menu" } : { mode: "minutes", text }, action: NONE };
+  }
+  if (isMinuteDigit(char)) {
+    return {
+      state: {
+        mode: "minutes",
+        text: state.text.length >= MAX_MINUTES_DIGITS ? state.text : state.text + char,
+      },
+      action: NONE,
+    };
+  }
+  if (key.return) {
+    const minutes = parseLeaseMinutes(state.text);
+    // Invalid or empty: nothing is answered and the caption says why. A lease is
+    // an approval, so the arming window gates it like any other (quit-enter-ask).
+    if (minutes === null || !ctx.armed) {
+      return { state, action: NONE };
+    }
+    return {
+      state,
+      action: {
+        kind: "answer",
+        response: { allowed: true, scope: "once", choice: "lease", leaseMinutes: minutes },
+      },
+    };
   }
   return { state, action: NONE };
 }

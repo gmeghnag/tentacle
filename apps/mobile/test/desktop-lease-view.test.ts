@@ -39,6 +39,8 @@ function harness(frames: DesktopThumbnailResult[] = []) {
   // This phone's clock: five minutes off the computer's, which never matters.
   const clock = { at: 300_000 };
   const calls: unknown[][] = [];
+  /** The minutes each extend carried (d4c). */
+  const extendMinutes: (number | undefined)[] = [];
   const extendReply: { value: () => Promise<{ ok: boolean; reason?: string }> } = {
     value: async () => ({ ok: true }),
   };
@@ -47,7 +49,8 @@ function harness(frames: DesktopThumbnailResult[] = []) {
       calls.push(["stop", id]);
       return { ok: true };
     },
-    desktopLeaseExtend: (id, seen) => {
+    desktopLeaseExtend: (id, seen, minutes) => {
+      extendMinutes.push(minutes);
       calls.push(["extend", id, seen]);
       return extendReply.value();
     },
@@ -92,8 +95,66 @@ function harness(frames: DesktopThumbnailResult[] = []) {
   const settle = () => new Promise<void>((r) => setTimeout(r, 0));
   const thumbs = () => calls.filter((c) => c[0] === "thumb");
   const ticking = () => ticks !== null;
-  return { clock, calls, extendReply, banner, arrive, feed, pass, settle, thumbs, ticking };
+  return {
+    clock,
+    calls,
+    extendMinutes,
+    extendReply,
+    banner,
+    arrive,
+    feed,
+    pass,
+    settle,
+    thumbs,
+    ticking,
+  };
 }
+
+/** docs/feat/desktop-control-d4c.md: the banner's extend carries the typed minutes. */
+describe("the extend's minutes field (d4c)", () => {
+  test("prefilled 10: the label says so and a tap sends 10", async () => {
+    const h = harness();
+    h.feed({ lease: LEASE });
+    const view = h.banner.view();
+    expect(view?.kind === "live" ? [view.extendMinutes, view.extendLabel] : null).toEqual([
+      "10",
+      "Add 10 min",
+    ]);
+    await h.banner.extend({ leaseId: "L1", seen: 2 });
+    expect(h.extendMinutes).toEqual([10]);
+  });
+
+  test("typed minutes reach the extend; non-digits are dropped, at most three", async () => {
+    // Mutation: ignore the field in `extend` (send the fixed default) → red.
+    const h = harness();
+    h.feed({ lease: LEASE });
+    h.banner.setExtendMinutes("4a5");
+    const view = h.banner.view();
+    expect(view?.kind === "live" ? view.extendLabel : null).toBe("Add 45 min");
+    await h.banner.extend({ leaseId: "L1", seen: 2 });
+    expect(h.extendMinutes).toEqual([45]);
+    h.banner.setExtendMinutes("2400");
+    const capped = h.banner.view();
+    expect(capped?.kind === "live" ? capped.extendMinutes : null).toBe("240");
+  });
+
+  test("an invalid or empty field disables the button and sends nothing", async () => {
+    // Mutation: fall back to the default on invalid text → a silent 10 min the
+    // person did not type → red.
+    const h = harness();
+    h.feed({ lease: LEASE });
+    for (const text of ["", "0", "241"]) {
+      h.banner.setExtendMinutes(text);
+      const view = h.banner.view();
+      expect(view?.kind === "live" ? [view.canExtend, view.extendLabel] : null).toEqual([
+        false,
+        "Type 1–240 min",
+      ]);
+      await h.banner.extend({ leaseId: "L1", seen: 2 });
+    }
+    expect(h.extendMinutes).toEqual([]);
+  });
+});
 
 const FRAME: DesktopThumbnailResult = {
   ok: true,

@@ -9,6 +9,7 @@
  * once, never retried (O4).
  */
 import type { SessionDesktopLeaseNotice } from "@tentacle/client";
+import { LEASE_DEFAULT_MINUTES, parseLeaseMinutes } from "@tentacle/core";
 import type { DesktopThumbnailResult } from "@tentacle/protocol";
 import { sanitizeDisplay } from "./display-text.ts";
 
@@ -21,7 +22,11 @@ export const DESKTOP_ENDED_NOTE_MS = 5_000;
 /** The `RemoteSession` members the banner uses. */
 export interface DesktopBannerSession {
   desktopLeaseStop(leaseId: string): Promise<{ ok: boolean; reason?: string }>;
-  desktopLeaseExtend(leaseId: string, seen: number): Promise<{ ok: boolean; reason?: string }>;
+  desktopLeaseExtend(
+    leaseId: string,
+    seen: number,
+    minutes?: number,
+  ): Promise<{ ok: boolean; reason?: string }>;
   desktopThumbnail(
     of: { kind: "lease"; id: string },
     have?: string,
@@ -48,6 +53,10 @@ export type DesktopBannerView =
       readonly title: string;
       /** `m:ss`. */
       readonly left: string;
+      /** The extend's minutes field text (d4c), prefilled "10". */
+      readonly extendMinutes: string;
+      /** «Add n min», or what to type when the field is not 1..240 (text, not colour). */
+      readonly extendLabel: string;
       readonly canExtend: boolean;
       readonly canStop: boolean;
       readonly thumbnail: DesktopPicture | null;
@@ -118,7 +127,12 @@ export interface DesktopBanner {
   /** The banner's tap / chevron. View state only; a new lease starts compact. */
   toggle(): void;
   stop(leaseId: string): Promise<void>;
-  /** The +10 min button's `onPress`, and nothing else. */
+  /** The extend's minutes field (d4c): digits kept, at most three. */
+  setExtendMinutes(text: string): void;
+  /**
+   * The «Add n min» button's `onPress`, and nothing else: sends the field's
+   * minutes (docs/feat/desktop-control-d4c.md); an invalid field sends nothing.
+   */
   extend(shown: { readonly leaseId: string; readonly seen: number }): Promise<void>;
   /** The session detached: nothing it said stays on screen. */
   clear(): void;
@@ -145,6 +159,8 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
   let note: string | null = null;
   let endedUntil = 0;
   let expanded = false;
+  /** The extend's MINUTES field text (d4c), prefilled 10. */
+  let extendText = String(LEASE_DEFAULT_MINUTES);
 
   const lease = () => notice?.state.lease;
   // The picture is on screen only in the expanded banner.
@@ -269,7 +285,10 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
         app: clean(current.app),
         title: clean(current.title),
         left: formatLeft(leftMs),
-        canExtend: !acting && leftMs > 0,
+        extendMinutes: extendText,
+        extendLabel:
+          parseLeaseMinutes(extendText) === null ? "Type 1–240 min" : `Add ${extendText} min`,
+        canExtend: !acting && leftMs > 0 && parseLeaseMinutes(extendText) !== null,
         canStop: !acting,
         thumbnail:
           picture?.leaseId === current.leaseId
@@ -289,10 +308,19 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
     stop(leaseId) {
       return act((from) => from.desktopLeaseStop(leaseId));
     },
+    setExtendMinutes(text) {
+      extendText = text.replace(/\D/g, "").slice(0, 3);
+      deps.onChange();
+    },
     extend(shown) {
-      return act((from) => from.desktopLeaseExtend(shown.leaseId, shown.seen));
+      // An invalid field sends nothing (the button is disabled; a tap that slips
+      // through is a no-op, never a silent default).
+      const minutes = parseLeaseMinutes(extendText);
+      if (minutes === null) return Promise.resolve();
+      return act((from) => from.desktopLeaseExtend(shown.leaseId, shown.seen, minutes));
     },
     clear() {
+      extendText = String(LEASE_DEFAULT_MINUTES);
       session = null;
       notice = null;
       picture = null;

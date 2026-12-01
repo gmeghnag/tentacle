@@ -1,7 +1,7 @@
 /**
  * The desktop control banner (docs/feat/desktop-control-d4.md): a dumb renderer
  * of `desktop-lease-view.ts`. Compact (2A): one row, tap to open. Expanded (2B):
- * the window's live picture, +10 min and Stop. `onExtend` is bound to the
+ * the window's live picture, «Add n min» (its minutes typed, d4c) and Stop. `onExtend` is bound to the
  * button's `onPress` and nothing else.
  *
  * testIDs: `desktop-banner`, `desktop-banner-toggle`, `desktop-banner-thumb`,
@@ -15,7 +15,7 @@ import {
   pictureHeight,
 } from "../desktop-lease-view.ts";
 import { DENSE_FONT_SCALE, type Palette, radius, size, typography } from "../theme.ts";
-import { Text } from "../ui/Text.tsx";
+import { Text, TextInput } from "../ui/Text.tsx";
 
 /** The box's margin and padding, both sides: what the picture does not get. */
 const BOX_CHROME = 48;
@@ -24,7 +24,7 @@ const THUMB_MAX = 220;
 export interface DesktopLeaseBannerProps {
   readonly palette: Palette;
   readonly view: DesktopBannerView;
-  readonly actions: Pick<DesktopBanner, "toggle" | "stop" | "extend">;
+  readonly actions: Pick<DesktopBanner, "toggle" | "stop" | "extend" | "setExtendMinutes">;
 }
 
 export function DesktopLeaseBanner({
@@ -84,11 +84,28 @@ export function DesktopLeaseBanner({
               ]}
             />
           )}
+          <View style={styles.row}>
+            <Text style={[typography.subhead, { color: palette.label }]}>Add</Text>
+            <TextInput
+              testID="desktop-banner-minutes"
+              accessibilityLabel="Minutes to add, 1 to 240"
+              keyboardType="number-pad"
+              maxLength={3}
+              value={view.extendMinutes}
+              onChangeText={(text) => actions.setExtendMinutes(text)}
+              style={[
+                typography.body,
+                styles.minutes,
+                { color: palette.label, backgroundColor: palette.bg },
+              ]}
+            />
+            <Text style={[typography.subhead, { color: palette.label }]}>min</Text>
+          </View>
           <View style={styles.buttons}>
             <Pressable
               testID="desktop-banner-extend"
               accessibilityRole="button"
-              accessibilityLabel="Add 10 minutes"
+              accessibilityLabel={view.extendLabel}
               accessibilityState={{ disabled: !view.canExtend }}
               disabled={!view.canExtend}
               onPress={() => void actions.extend({ leaseId: view.leaseId, seen: view.seen })}
@@ -101,7 +118,7 @@ export function DesktopLeaseBanner({
                   { color: view.canExtend ? palette.label : palette.sec },
                 ]}
               >
-                +10 min
+                {view.extendLabel}
               </Text>
             </Pressable>
             <Pressable
@@ -132,6 +149,13 @@ const styles = StyleSheet.create({
   box: { marginHorizontal: 12, marginVertical: 4, borderRadius: radius.tile, padding: 12, gap: 8 },
   row: { flexDirection: "row", alignItems: "center", gap: 12 },
   thumb: { width: "100%" },
+  minutes: {
+    minWidth: 56,
+    borderRadius: radius.tile,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    textAlign: "center",
+  },
   buttons: { flexDirection: "row", gap: 12 },
   button: {
     flex: 1,

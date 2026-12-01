@@ -37,10 +37,12 @@ import type {
 } from "@tentacle/core";
 import {
   DISMISSED,
+  LEASE_DEFAULT_MINUTES,
   autoApproves,
   onceOnlyAsk,
   otherDevicesAsked,
   ownRequest,
+  parseLeaseMinutes,
 } from "@tentacle/core";
 import { stripAnsi } from "./ansi.ts";
 
@@ -145,6 +147,13 @@ export type SheetState =
        * `unpark()`; a swipe keeps it. Presentation only — it sends nothing.
        */
       readonly reviewed: boolean;
+      /**
+       * The lease's MINUTES field text (docs/feat/desktop-control-d4c.md OD5),
+       * prefilled "10": present ONLY when the ask offers the field
+       * (`desktopLeaseMinutes`, the laptop's trust bit — never for a pod's ask).
+       * Absent: the fixed «Allow 10 min» of D4b.
+       */
+      readonly leaseMinutes?: string;
     }
   | {
       /**
@@ -249,6 +258,8 @@ export interface PermissionSheet {
   ): "sent" | "typing" | "ignored";
   /** The refusal field's text (only while the reply option is open). */
   setReplyText(text: string): void;
+  /** The lease's minutes field text (only for an ask that offers it; digits kept, ≤ 3). */
+  setLeaseMinutes(text: string): void;
   /** Send the refusal with the person's words (`reject_once` + `message`). */
   sendReply(now?: number): "sent" | "ignored";
   /**
@@ -397,11 +408,34 @@ export function returnedNotice(cause: AnswerLostCause): string {
   }
 }
 
+/** The ask offers the lease's minutes field (d4c OD2: the laptop's trust bit, never a pod's). */
+export function leaseFieldOffered(req: PermissionRequest): boolean {
+  return req.desktopLease === true && req.desktopLeaseMinutes === true;
+}
+
+/**
+ * The response a tap sends, with the lease's typed minutes when its field is
+ * offered (docs/feat/desktop-control-d4c.md OD5): an invalid or empty field is
+ * `null` — the button is disabled, and a tap that slips through sends nothing.
+ */
+export function sheetResponse(
+  req: PermissionRequest,
+  optionId: SheetOptionId,
+  minutesText: string | undefined,
+): PermissionResponse | null {
+  if (optionId !== "desktop_lease" || !leaseFieldOffered(req)) {
+    return responseFor(optionId, "");
+  }
+  const minutes = parseLeaseMinutes(minutesText ?? String(LEASE_DEFAULT_MINUTES));
+  return minutes === null ? null : responseFor(optionId, "", req.kind, minutes);
+}
+
 /** The response an option sends: the bridge's own vocabulary, never a guess. */
 export function responseFor(
   optionId: SheetOptionId,
   text: string,
   kind?: PermissionRequest["kind"],
+  leaseMinutes?: number,
 ): PermissionResponse | null {
   switch (optionId) {
     case "allow_once":
@@ -411,7 +445,12 @@ export function responseFor(
     case "share_public":
       return { allowed: true, scope: "once", choice: "public" };
     case "desktop_lease":
-      return { allowed: true, scope: "once", choice: "lease" };
+      return {
+        allowed: true,
+        scope: "once",
+        choice: "lease",
+        ...(leaseMinutes === undefined ? {} : { leaseMinutes }),
+      };
     case "reject_once":
       return { allowed: false };
     case "reply":
@@ -529,6 +568,7 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
         entry.options?.requestId !== undefined &&
         deps.wasParked?.(entry.options.requestId) === true,
       reviewed: false,
+      ...(leaseFieldOffered(entry.req) ? { leaseMinutes: String(LEASE_DEFAULT_MINUTES) } : {}),
     });
     if (armMs > 0 && entry === current) {
       // The window's END is a state change, not a guess: the sheet says so once,
@@ -707,7 +747,7 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
         }
         return "typing";
       }
-      const response = responseFor(optionId, "");
+      const response = sheetResponse(entry.req, optionId, state.leaseMinutes);
       if (response === null) {
         return "ignored";
       }
@@ -744,7 +784,7 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
         return "ignored";
       }
       const offered = sheetOptions(entry.req).some((o) => o.optionId === optionId);
-      const response = offered ? responseFor(optionId, "") : null;
+      const response = offered ? sheetResponse(entry.req, optionId, state.leaseMinutes) : null;
       if (response === null) {
         return "ignored";
       }
@@ -756,6 +796,13 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
         return;
       }
       commit({ ...state, replyText: text });
+    },
+    setLeaseMinutes(text) {
+      // Only an ask that offers the field has one (no field is ever created here).
+      if (state.kind !== "asking" || state.leaseMinutes === undefined) {
+        return;
+      }
+      commit({ ...state, leaseMinutes: text.replace(/\D/g, "").slice(0, 3) });
     },
     sendReply(at) {
       const entry = current;

@@ -474,7 +474,8 @@ export function frameLayout(input: FrameInput) {
           permission.pending !== null && permissionShowsCwd(permission.pending),
           replyShown?.rows.length,
           permission.pendingAgent !== null,
-          permission.pending !== null && permissionCaption(permission.pending) !== null,
+          permission.pending !== null &&
+            permissionCaption(permission.pending, permission.leaseMinutes) !== null,
         ) + dockHeight
       : runningRows +
         (listView

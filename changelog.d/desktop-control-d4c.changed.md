@@ -1,0 +1,1 @@
+- **You choose how long desktop control lasts.** When you lend a window, the phone and the PC terminal now let you type the duration (10 minutes by default, up to 4 hours) next to «Allow once»; the phone's banner adds the minutes you type. Every way to end control early still works, and an ask from a pod always gets the 10-minute default.

@@ -17,12 +17,16 @@ export interface DesktopPort {
   watch(listener: (sessionId: string) => void): () => void;
   /** `false`: the session holds no lease with that id. */
   stop(sessionId: string, leaseId: string): boolean;
-  /** +10 min by a person; once per `seen` (O4). */
+  /**
+   * The person's chosen minutes, once per `seen` (O4); absent = the default 10
+   * (docs/feat/desktop-control-d4c.md).
+   */
   extend(
     sessionId: string,
     leaseId: string,
     by: PersonOrigin,
     seen: number,
+    minutes?: number,
   ): DesktopLeaseExtendResult;
   /** The leased window, small: the caller names a lease, never a window. */
   thumbnail(sessionId: string, leaseId: string, have?: string): Promise<DesktopThumbnailResult>;

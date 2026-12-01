@@ -194,12 +194,16 @@ async function fakeDaemon(
     { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
     { optionId: "reject_once", name: "Deny", kind: "reject_once" },
   ],
+  /** The TRUST bit under test (`RemoteClientOptions.hostDesktop`); default OFF. */
+  trust: { readonly hostDesktop?: boolean } = {},
 ) {
   const [daemonCh, clientCh] = createChannelPair();
   const resolves: unknown[] = [];
   const frames: string[] = [];
   /** Every prompt the broker actually ASKED about, in order (a held ask is not one). */
   const asked: string[] = [];
+  /** The requests themselves: what a SURFACE is given (never on the wire). */
+  const held: PermissionRequest[] = [];
   // Record what the CLIENT writes: "zero frames" is one of the assertions.
   const recording = {
     send: (data: string) => {
@@ -238,6 +242,7 @@ async function fakeDaemon(
     // auto-approve it, proving nothing).
     new PermissionBroker((req, opts) => {
       asked.push(req.detail ?? req.title);
+      held.push(req);
       return new Promise((resolve) => {
         opts?.signal?.addEventListener(
           "abort",
@@ -249,7 +254,7 @@ async function fakeDaemon(
       });
     }),
     undefined,
-    { onError: () => {} },
+    { onError: () => {}, ...(trust.hostDesktop === true ? { hostDesktop: true } : {}) },
   );
   await client.initialize();
   await client.openSession(undefined, undefined, "s1");
@@ -272,7 +277,7 @@ async function fakeDaemon(
     options,
     ...opts,
   });
-  return { client, resolves, frames, asked, push, ask, close: () => client.close() };
+  return { client, resolves, frames, asked, held, push, ask, close: () => client.close() };
 }
 
 const answerFrames = (frames: readonly string[]): unknown[] =>
@@ -658,5 +663,106 @@ describe("(i2) a failed send's meaning (pure)", () => {
       "failed",
     );
     expect(notificationAnswerOutcome(new Error("socket gone"))).toBe("failed");
+  });
+});
+
+/**
+ * docs/feat/desktop-control-d4c.md OD2 — the pod rule, enforced on the LAPTOP
+ * (AGENTS §7 "a pod is not trusted"): the frame that reaches a daemon carries
+ * `leaseMinutes` only where THIS client dials its own host's daemon, and the
+ * surface is never even offered the field otherwise.
+ */
+describe("the person's lease minutes are the laptop's to send (d4c)", () => {
+  const GRANT = [
+    { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+    { optionId: "desktop_lease", name: "Allow 10 min", kind: "allow_once" },
+    { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+  ];
+  const grantAsk = (r: Awaited<ReturnType<typeof fakeDaemon>>, requestId = "r1") =>
+    r.push(
+      r.ask(requestId, {
+        tool: "desktop_action",
+        title: "Type into “Notes”",
+        options: GRANT,
+      }),
+    );
+
+  // Mutation: drop the `hostDesktop` guard in the router → a pod's client sends
+  // the duration it was handed, and the pod's daemon grants 240 min → red.
+  test("without hostDesktop the frame carries NO duration, and no field is offered", async () => {
+    const r = await fakeDaemon(undefined, GRANT);
+    await grantAsk(r);
+    // The ask reached the surface as the plain d4b one: two/three answers, no field.
+    expect(r.held[0]?.desktopLease).toBe(true);
+    expect(r.held[0]?.desktopLeaseMinutes).toBeUndefined();
+    expect(
+      await r.client.answerPermission("s1", "r1", {
+        allowed: true,
+        scope: "once",
+        choice: "lease",
+        leaseMinutes: 240,
+      }),
+    ).toBe("sent");
+    const params = answerFrames(r.frames)[0] as Record<string, unknown>;
+    expect(params.optionId).toBe("desktop_lease");
+    expect("leaseMinutes" in params).toBe(false);
+    r.close();
+  });
+
+  // Mutation: build `leaseMinutes` regardless of the bit → red (the same test,
+  // trusted client, would still pass: this is the other half of the pair).
+  test("with hostDesktop both the field and the chosen duration travel", async () => {
+    const r = await fakeDaemon(undefined, GRANT, { hostDesktop: true });
+    await grantAsk(r);
+    expect(r.held[0]?.desktopLeaseMinutes).toBe(true);
+    expect(
+      await r.client.answerPermission("s1", "r1", {
+        allowed: true,
+        scope: "once",
+        choice: "lease",
+        leaseMinutes: 240,
+      }),
+    ).toBe("sent");
+    expect(answerFrames(r.frames)[0]).toMatchObject({
+      optionId: "desktop_lease",
+      leaseMinutes: 240,
+    });
+    r.close();
+  });
+
+  // A forged or out-of-range number from a surface is left OFF (= the default),
+  // never sent to be refused: the person still gets their lease, the narrowest.
+  test("an untrusted duration is dropped, not forwarded", async () => {
+    const r = await fakeDaemon(undefined, GRANT, { hostDesktop: true });
+    for (const [i, leaseMinutes] of [0, 241, 1.5, Number.NaN].entries()) {
+      const id = `r${i + 1}`;
+      await grantAsk(r, id);
+      expect(
+        await r.client.answerPermission("s1", id, {
+          allowed: true,
+          scope: "once",
+          choice: "lease",
+          leaseMinutes,
+        }),
+      ).toBe("sent");
+      const params = answerFrames(r.frames)[i] as Record<string, unknown>;
+      expect([leaseMinutes, "leaseMinutes" in params]).toEqual([leaseMinutes, false]);
+    }
+    r.close();
+  });
+
+  // The narrow answer never carries one, whatever the caller passed.
+  test("a non-lease answer drops the duration", async () => {
+    const r = await fakeDaemon(undefined, GRANT, { hostDesktop: true });
+    await grantAsk(r);
+    await r.client.answerPermission("s1", "r1", {
+      allowed: true,
+      scope: "once",
+      leaseMinutes: 60,
+    });
+    const params = answerFrames(r.frames)[0] as Record<string, unknown>;
+    expect(params.optionId).toBe("allow_once");
+    expect("leaseMinutes" in params).toBe(false);
+    r.close();
   });
 });

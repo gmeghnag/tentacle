@@ -9,13 +9,15 @@
  * mutation that makes it red (AGENTS §9); the executor ran them.
  */
 import { describe, expect, test } from "bun:test";
+import { DesktopLeaseExtendParamsSchema, ResolvePermissionParamsSchema } from "@tentacle/protocol";
 import {
   type DesktopAction,
   type DesktopContext,
   type DesktopLease,
   type DesktopWindow,
-  LEASE_EXTEND_MS,
-  LEASE_MAX_MS,
+  LEASE_CAP_MINUTES,
+  LEASE_CAP_MS,
+  LEASE_DEFAULT_MS,
   type LeaseEndReason,
   decideDesktopAction,
   desktopAskRequest,
@@ -23,9 +25,31 @@ import {
   extendLease,
   grantLease,
   isPersonOrigin,
+  leaseDurationMs,
   leaseStatus,
+  parseLeaseMinutes,
 } from "../src/desktop-lease.ts";
 import { DESKTOP_ACTION_TOOL } from "../src/permission.ts";
+
+describe("the wire's 240 is core's LEASE_CAP_MINUTES (d4c)", () => {
+  // protocol keeps its own literal (it does not depend on core): this pins the
+  // two together, so a cap moved on one side only is red here.
+  test("both schemas accept exactly the cap and refuse one more", () => {
+    const answer = (leaseMinutes: number) =>
+      ResolvePermissionParamsSchema.safeParse({
+        sessionId: "s",
+        requestId: "r",
+        optionId: "desktop_lease",
+        leaseMinutes,
+      }).success;
+    const extend = (minutes: number) =>
+      DesktopLeaseExtendParamsSchema.safeParse({ sessionId: "s", leaseId: "l", seen: 0, minutes })
+        .success;
+    expect(LEASE_CAP_MINUTES).toBe(240);
+    expect([answer(LEASE_CAP_MINUTES), answer(LEASE_CAP_MINUTES + 1)]).toEqual([true, false]);
+    expect([extend(LEASE_CAP_MINUTES), extend(LEASE_CAP_MINUTES + 1)]).toEqual([true, false]);
+  });
+});
 
 const T0 = 1_000_000;
 const notes: DesktopWindow = { app: "Notes", id: "w-notes", title: "Notes — scratch" };
@@ -51,7 +75,7 @@ const leaseOn = (window: DesktopWindow, over: Partial<DesktopLease> = {}): Deskt
   turnId: "t1",
   window,
   grantedAt: T0,
-  expiresAt: T0 + LEASE_MAX_MS,
+  expiresAt: T0 + LEASE_DEFAULT_MS,
   extensions: [],
   ...over,
 });
@@ -67,7 +91,7 @@ describe("leaseStatus", () => {
     const lease = leaseOn(notes);
     expect(leaseStatus(lease, ctx({ now: T0 + 1 }))).toEqual({
       live: true,
-      remainingMs: LEASE_MAX_MS - 1,
+      remainingMs: LEASE_DEFAULT_MS - 1,
     });
     expect(leaseStatus(lease, ctx({ now: lease.expiresAt - 1 }))).toEqual({
       live: true,
@@ -290,7 +314,7 @@ describe("grantLease", () => {
       turnId: "t1",
       window: notes,
       grantedAt: T0,
-      expiresAt: T0 + LEASE_MAX_MS,
+      expiresAt: T0 + LEASE_DEFAULT_MS,
       extensions: [],
     });
     expect(
@@ -325,7 +349,7 @@ describe("endLease", () => {
 });
 
 describe("extendLease", () => {
-  // Mutation: `now + LEASE_EXTEND_MS` instead of `expiresAt + …` → the label lies → red.
+  // Mutation: `now + LEASE_DEFAULT_MS` instead of `expiresAt + …` → the label lies → red.
   test("adds exactly 10 minutes to expiresAt, records the person, keeps the window", () => {
     const lease = leaseOn(notes);
     const by = { kind: "indicator" } as const;
@@ -334,17 +358,17 @@ describe("extendLease", () => {
     if (!result.ok) {
       return;
     }
-    expect(result.lease.expiresAt).toBe(T0 + LEASE_MAX_MS + LEASE_EXTEND_MS);
+    expect(result.lease.expiresAt).toBe(T0 + 2 * LEASE_DEFAULT_MS);
     expect(result.lease.extensions).toEqual([{ by, at: T0 + 60_000 }]);
     expect(result.lease.window).toEqual(notes);
     expect(result.lease.sessionId).toBe("s1");
     expect(result.lease.turnId).toBe("t1");
     // A second click adds ten more, still from the current expiry.
     const twice = extendLease(result.lease, { kind: "device", deviceId: "phone-1" }, ctx());
-    expect(twice.ok && twice.lease.expiresAt).toBe(T0 + LEASE_MAX_MS + 2 * LEASE_EXTEND_MS);
+    expect(twice.ok && twice.lease.expiresAt).toBe(T0 + 3 * LEASE_DEFAULT_MS);
     expect(twice.ok && twice.lease.extensions.length).toBe(2);
     // The input lease is untouched.
-    expect(lease.expiresAt).toBe(T0 + LEASE_MAX_MS);
+    expect(lease.expiresAt).toBe(T0 + LEASE_DEFAULT_MS);
   });
 
   // Mutation: accept any object → the model could extend its own lease → red.
@@ -536,6 +560,180 @@ describe("rule 5b: a terminal or an IDE is never leased (D3 O6)", () => {
       hard: true,
       reason: "use the browser tools",
       grants: false,
+    });
+  });
+});
+
+describe("leaseDurationMs: the person's minutes, clamped (d4c)", () => {
+  // Mutation: `return minutes * 60_000` without the clamp → a 0- or 241-min grant → red.
+  test("absent, NaN and Infinity are the default 10", () => {
+    for (const minutes of [undefined, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect([minutes, leaseDurationMs(minutes)]).toEqual([minutes, LEASE_DEFAULT_MS]);
+    }
+  });
+
+  test("a whole count is itself, a fraction truncates, anything out of range clamps", () => {
+    expect(leaseDurationMs(1)).toBe(60_000);
+    expect(leaseDurationMs(45)).toBe(45 * 60_000);
+    expect(leaseDurationMs(LEASE_CAP_MINUTES)).toBe(LEASE_CAP_MS);
+    expect(leaseDurationMs(1.5)).toBe(60_000);
+    expect(leaseDurationMs(0)).toBe(60_000);
+    expect(leaseDurationMs(-5)).toBe(60_000);
+    expect(leaseDurationMs(241)).toBe(LEASE_CAP_MS);
+    expect(leaseDurationMs(99_999)).toBe(LEASE_CAP_MS);
+  });
+});
+
+describe("parseLeaseMinutes: what a person may type (d4c OD5)", () => {
+  // Mutation: `Number(text)` alone → "1.5" or "abc" becomes a lease length → red.
+  test("digits 1..240 only, everything else null", () => {
+    const cases: readonly (readonly [string, number | null])[] = [
+      ["", null],
+      [" ", null],
+      ["0", null],
+      ["1", 1],
+      ["10", 10],
+      ["45", 45],
+      ["240", 240],
+      ["241", null],
+      ["007", 7],
+      ["1.5", null],
+      ["abc", null],
+      ["-1", null],
+      ["9999", null],
+      ["1 0", null],
+    ];
+    for (const [text, expected] of cases) {
+      expect([text, parseLeaseMinutes(text)]).toEqual([text, expected]);
+    }
+  });
+});
+
+describe("grantLease: the person's own duration (d4c)", () => {
+  // Mutation: `ctx.now + LEASE_DEFAULT_MS` always → every grant is ten minutes → red.
+  test("each chosen duration exactly, and the clamp on nonsense", () => {
+    const act = action("type", { window: notes });
+    const decision = decideDesktopAction(null, act, ctx());
+    const cases: readonly (readonly [number | undefined, number])[] = [
+      [undefined, LEASE_DEFAULT_MS],
+      [1, 60_000],
+      [10, LEASE_DEFAULT_MS],
+      [45, 45 * 60_000],
+      [240, LEASE_CAP_MS],
+      [Number.NaN, LEASE_DEFAULT_MS],
+      [0, 60_000],
+      [241, LEASE_CAP_MS],
+      [1.5, 60_000],
+    ];
+    for (const [minutes, expected] of cases) {
+      const lease = grantLease(decision, act, ctx(), minutes);
+      expect([minutes, lease?.expiresAt]).toEqual([minutes, T0 + expected]);
+      expect(lease?.grantedAt).toBe(T0);
+    }
+  });
+
+  // A duration never makes a hard ask grant one.
+  test("no duration grants a lease off an ask that grants nothing", () => {
+    const act = action("launch");
+    expect(grantLease(decideDesktopAction(null, act, ctx()), act, ctx(), 240)).toBeNull();
+  });
+});
+
+describe("extendLease: the person's minutes, capped at 4 h ahead (d4c OD3)", () => {
+  // Mutation: drop the `Math.min(…, ctx.now + LEASE_CAP_MS)` → one tap reaches past 4 h → red.
+  test("adds the chosen minutes to the current expiry", () => {
+    const lease = leaseOn(notes);
+    const at = ctx({ now: T0 + 60_000 });
+    const thirty = extendLease(lease, { kind: "device", deviceId: "phone-1" }, at, 30);
+    expect(thirty.ok && thirty.lease.expiresAt).toBe(T0 + LEASE_DEFAULT_MS + 30 * 60_000);
+    // Absent minutes: still the default 10.
+    const plain = extendLease(lease, { kind: "indicator" }, at);
+    expect(plain.ok && plain.lease.expiresAt).toBe(T0 + 2 * LEASE_DEFAULT_MS);
+  });
+
+  // The cap bounds the time AHEAD, never the lease's own life: a 240-min grant
+  // plus another 240 min of them at once still ends 241 min from `now`.
+  test("caps the result at now + 240 min", () => {
+    const big = leaseOn(notes, { expiresAt: T0 + LEASE_CAP_MS });
+    const now = T0 + 60_000;
+    const again = extendLease(big, { kind: "indicator" }, ctx({ now }), 240);
+    expect(again.ok && again.lease.expiresAt).toBe(now + LEASE_CAP_MS);
+    // Well inside the cap it adds everything the person asked for.
+    const roomy = leaseOn(notes, { expiresAt: T0 + 5 * 60_000 });
+    const added = extendLease(roomy, { kind: "indicator" }, ctx({ now }), 60);
+    expect(added.ok && added.lease.expiresAt).toBe(T0 + 65 * 60_000);
+  });
+
+  // Extending on every minute never gets further than 4 h from the clock: an
+  // hour of clicks adds nothing on top of an hour of hands.
+  test("repeated extends cannot add up past now + 240 min", () => {
+    let lease = leaseOn(notes, { expiresAt: T0 + LEASE_CAP_MS });
+    for (let minute = 1; minute <= 3; minute += 1) {
+      const now = T0 + minute * 60_000;
+      const step = extendLease(lease, { kind: "indicator" }, ctx({ now }), 240);
+      expect(step.ok).toBe(true);
+      if (step.ok) {
+        lease = step.lease;
+        expect(lease.expiresAt).toBe(now + LEASE_CAP_MS);
+      }
+    }
+  });
+
+  // Nothing about the duration weakens the two runtime refusals.
+  test("still refuses a non-person, an ended lease and another turn, with minutes", () => {
+    expect(extendLease(leaseOn(notes), { kind: "model" } as never, ctx(), 30)).toEqual({
+      ok: false,
+      reason: "not-a-person",
+    });
+    expect(
+      extendLease(endLease(leaseOn(notes), "stop", T0), { kind: "indicator" }, ctx(), 30),
+    ).toEqual({ ok: false, reason: "not-live" });
+    expect(extendLease(leaseOn(notes), { kind: "indicator" }, ctx({ turnId: "t2" }), 30)).toEqual({
+      ok: false,
+      reason: "not-live",
+    });
+  });
+});
+
+describe("a 240-minute lease ends exactly like a 10-minute one (d4c)", () => {
+  // Mutation: make any end reason read the duration → a long lease outlives its turn → red.
+  test("every end reason, and a turn mismatch, ends it whatever its length", () => {
+    const reasons: readonly LeaseEndReason[] = [
+      "expiry",
+      "stop",
+      "user-input",
+      "window-closed",
+      "focus-lost",
+      "turn-end",
+      "detach",
+    ];
+    for (const reason of reasons) {
+      const lease = grantLease(
+        decideDesktopAction(null, action("type", { window: notes }), ctx()),
+        action("type", { window: notes }),
+        ctx(),
+        240,
+      );
+      expect(lease?.expiresAt).toBe(T0 + LEASE_CAP_MS);
+      if (lease === null) {
+        return;
+      }
+      const ended = endLease(lease, reason, T0 + 1_000);
+      expect(leaseStatus(ended, ctx({ now: T0 + 1_000 }))).toEqual({ live: false, reason });
+    }
+    const long = leaseOn(notes, { expiresAt: T0 + LEASE_CAP_MS });
+    expect(leaseStatus(long, ctx({ now: T0 + 1_000, turnId: "t2" }))).toEqual({
+      live: false,
+      reason: "turn-end",
+    });
+    // ... and it stops covering actions the moment its turn is gone.
+    expect(
+      decideDesktopAction(long, action("type", { window: notes }), ctx({ turnId: "t2" })),
+    ).toEqual({
+      verdict: "ask",
+      hard: false,
+      reason: "no control lease on this window",
+      grants: true,
     });
   });
 });

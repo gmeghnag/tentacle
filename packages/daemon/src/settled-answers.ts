@@ -15,6 +15,12 @@
 export interface SettledAnswer {
   readonly optionId: string;
   readonly message?: string;
+  /**
+   * The lease duration that answer carried, in minutes (docs/feat/desktop-control-d4c.md):
+   * part of WHICH answer it was, so a `keyed` re-send with other minutes is a
+   * different answer — `PermissionNotPending`, never a silent success (OD6).
+   */
+  readonly leaseMinutes?: number;
 }
 
 /** Default window per session (each entry ≤ one reply, ≤ 2000 chars). */
@@ -28,7 +34,11 @@ export class SettledAnswers {
   /** `answer` settled `requestId`. */
   remember(requestId: string, answer: SettledAnswer): void {
     this.answers.delete(requestId);
-    this.answers.set(requestId, { optionId: answer.optionId, message: answer.message });
+    this.answers.set(requestId, {
+      optionId: answer.optionId,
+      message: answer.message,
+      leaseMinutes: answer.leaseMinutes,
+    });
     while (this.answers.size > this.limit) {
       const oldest = this.answers.keys().next();
       if (oldest.done) {
@@ -38,13 +48,14 @@ export class SettledAnswers {
     }
   }
 
-  /** `answer` is exactly the one that settled `requestId` (same option, same text). */
+  /** `answer` is exactly the one that settled `requestId` (same option, text and minutes). */
   isRepeat(requestId: string, answer: SettledAnswer): boolean {
     const settled = this.answers.get(requestId);
     return (
       settled !== undefined &&
       settled.optionId === answer.optionId &&
-      settled.message === answer.message
+      settled.message === answer.message &&
+      settled.leaseMinutes === answer.leaseMinutes
     );
   }
 }

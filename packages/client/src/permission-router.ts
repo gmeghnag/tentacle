@@ -102,6 +102,13 @@ export type RouterAction =
       readonly message?: string;
       /** A remote question's answer: sent as `session/answer_question` (C6). */
       readonly question?: true;
+      /**
+       * The lease duration the person chose, in minutes (docs/feat/
+       * desktop-control-d4c.md): present ONLY with the lease's own option, on the
+       * lease's own answer, and only where this daemon controls this laptop's
+       * desktop. Absent = the daemon's default 10.
+       */
+      readonly leaseMinutes?: number;
     }
   /** The user's answer maps to an option the request did not offer: not sent (report it). */
   | {
@@ -145,8 +152,13 @@ export type NotificationAnswerOutcome = PermissionAnswerOutcome | "unoffered" | 
 const is = (entry: Entry | null, sessionId: string, requestId: string): boolean =>
   entry !== null && entry.sessionId === sessionId && entry.update.requestId === requestId;
 
-/** The local request the daemon's gate built, rebuilt from the event. */
-export function toPermissionRequest(update: AskUpdate): PermissionRequest {
+/**
+ * The local request the daemon's gate built, rebuilt from the event.
+ * `hostDesktop`: this client's daemon controls the PERSON's own desktop, so the
+ * surface may offer the lease's minutes field (docs/feat/desktop-control-d4c.md
+ * OD2). A laptop-internal flag — never on the wire, and never true for a pod.
+ */
+export function toPermissionRequest(update: AskUpdate, hostDesktop = false): PermissionRequest {
   if (update.type === "question_request") {
     // A remote agent's question (docs/feat/a2a-client.md C6): a kind auto-accept
     // never answers; the answer is the reply text, bounded by `maxChars`.
@@ -185,7 +197,12 @@ export function toPermissionRequest(update: AskUpdate): PermissionRequest {
     // the one source of truth: a hard ask offers two, so it shows two.
     ...(update.tool === DESKTOP_ACTION_TOOL &&
     update.options.some((o) => o.optionId === DESKTOP_LEASE_OPTION)
-      ? { desktopLease: true as const }
+      ? {
+          desktopLease: true as const,
+          // ... and, only on a daemon that controls THIS laptop's desktop, that
+          // the surface may let the person type the duration (d4c OD2).
+          ...(hostDesktop ? { desktopLeaseMinutes: true as const } : {}),
+        }
       : {}),
     tool: update.tool,
     level: "ask",
@@ -200,6 +217,16 @@ export function toPermissionRequest(update: AskUpdate): PermissionRequest {
 export class PermissionRouter {
   private current: Entry | null = null;
   private queue: Entry[] = [];
+  /**
+   * This client's daemon controls the PERSON's own desktop (a §7 TRUST bit,
+   * `RemoteClientOptions.hostDesktop`): the one place a `leaseMinutes` may be
+   * built. Defaults to false, so a pod's client never sends one.
+   */
+  private readonly hostDesktop: boolean;
+
+  constructor(options: { readonly hostDesktop?: boolean } = {}) {
+    this.hostDesktop = options.hostDesktop === true;
+  }
   /** Per session: every request the daemon said is settled (replay dedupe). */
   private readonly resolvedIds = new Map<string, Set<string>>();
   /**
@@ -333,6 +360,7 @@ export class PermissionRouter {
     }
     let optionId: string;
     let message: string | null;
+    let leaseMinutes: number | undefined;
     const update = entry.update;
     if (update.type === "question_request") {
       // A remote question (docs/feat/a2a-client.md C6): `allowed` with a text is
@@ -363,6 +391,19 @@ export class PermissionRouter {
       if (!update.options.some((o) => o.optionId === optionId)) {
         return [{ kind: "unoffered", sessionId, requestId, optionId }];
       }
+      // The person's own duration, and ONLY where this daemon controls this
+      // laptop's desktop (d4c OD2): a pod-originated ask may never buy more than
+      // the default, so without the bit the field is not even offered and a
+      // surface that forged one changes nothing here. A non-integer, or one out
+      // of 1..240, is left off (= the default) rather than sent and refused.
+      leaseMinutes =
+        this.hostDesktop &&
+        optionId === DESKTOP_LEASE_OPTION &&
+        Number.isInteger(response.leaseMinutes) &&
+        (response.leaseMinutes as number) >= 1 &&
+        (response.leaseMinutes as number) <= 240
+          ? (response.leaseMinutes as number)
+          : undefined;
       // A reply goes only with a refusal (an approval's is ignored), and only
       // where the daemon said it takes one.
       const reply = update.reply;
@@ -392,6 +433,7 @@ export class PermissionRouter {
         requestId,
         optionId,
         ...(message !== null ? { message } : {}),
+        ...(leaseMinutes !== undefined ? { leaseMinutes } : {}),
         ...(update.type === "question_request" ? { question: true as const } : {}),
       },
     ];
@@ -470,7 +512,7 @@ export class PermissionRouter {
         kind: "prompt",
         sessionId: entry.sessionId,
         requestId: entry.update.requestId,
-        request: toPermissionRequest(entry.update),
+        request: toPermissionRequest(entry.update, this.hostDesktop),
         ...(entry.turnId !== null ? { turnId: entry.turnId } : {}),
         ...(entry.update.agent
           ? {

@@ -1355,6 +1355,11 @@
           "minLength": 1,
           "type": "string"
         },
+        "minutes": {
+          "maximum": 240,
+          "minimum": 1,
+          "type": "integer"
+        },
         "seen": {
           "minimum": 0,
           "type": "integer"
@@ -5649,6 +5654,11 @@
     "ResolvePermissionParams": {
       "additionalProperties": true,
       "properties": {
+        "leaseMinutes": {
+          "maximum": 240,
+          "minimum": 1,
+          "type": "integer"
+        },
         "message": {
           "$ref": "#/$defs/PermissionReplyText"
         },
@@ -9749,5 +9759,5 @@
     }
   },
   "title": "tentacle wire protocol",
-  "x-protocol-version": 33
+  "x-protocol-version": 34
 }

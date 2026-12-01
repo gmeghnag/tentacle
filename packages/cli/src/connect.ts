@@ -309,6 +309,11 @@ export async function connectTui(
     // sets it is the local worker (`WORKER_TRUST`, docs/feat/cron-tool.md D1); a
     // pod's `wake-` id stays foreign.
     daemonWakes: true,
+    // The third TRUST bit (docs/feat/desktop-control-d4c.md OD2, AGENTS §7): a
+    // `serve` on the user's own host is the daemon whose desktop leases live on
+    // THIS laptop, so the person may type their duration. A pod `run`/`attach`
+    // and the relay never say it, so a pod-originated ask stays at the default.
+    hostDesktop: true,
     // The other TRUST bit, and the same reasoning (AGENTS §7): a `serve` on the
     // user's own host shares the session's auto-accept, so this TUI reads and
     // sets it for every device on the session (docs/feat/session-auto-accept.md

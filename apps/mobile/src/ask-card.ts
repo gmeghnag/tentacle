@@ -8,6 +8,7 @@
  * origin's `kind`, never from the text.
  */
 import { type AskOrigin, originWords } from "@tentacle/client";
+import { LEASE_DEFAULT_MINUTES, parseLeaseMinutes } from "@tentacle/core";
 import { type CommandPreview, commandPreview } from "./command-preview.ts";
 import type { SheetOptionId, SheetState } from "./permission-sheet.ts";
 
@@ -40,6 +41,11 @@ export interface AskAction {
    * equally approving action means "not the deny one" no longer picks one out).
    */
   readonly primary: boolean;
+  /**
+   * The lease's minutes field is invalid or empty (docs/feat/desktop-control-d4c.md
+   * OD5): the button is drawn disabled, and the caption says why in words.
+   */
+  readonly disabled?: true;
 }
 
 export interface AskMenuItem {
@@ -72,6 +78,12 @@ export type AskCardView =
        * «asked every time»).
        */
       readonly caption: string | null;
+      /**
+       * The lease's MINUTES field (d4c OD5) beside «Allow n min»: its text and
+       * whether it is a lease length. `null` when the ask offers no field (a
+       * pod's ask, a hard ask, any other kind) — the fixed «Allow 10 min».
+       */
+      readonly leaseField: { readonly text: string; readonly valid: boolean } | null;
       /** The rare options behind `…`; null when there are none (no `…`). */
       readonly menu: readonly AskMenuItem[] | null;
       readonly alsoAsked: string | null;
@@ -141,8 +153,20 @@ export function askCard(state: SheetState, ctx: AskCtx): AskCardView | null {
           ? [{ optionId: "desktop_lease" as const, label: label("desktop_lease", "Allow 10 min") }]
           : []),
       ];
+  // d4c OD5: with the field, the lease row spells the typed number (always as
+  // text — the owner is colour-blind) and is disabled while it is not 1..240.
+  const fieldText = has("desktop_lease") ? state.leaseMinutes : undefined;
+  const fieldMinutes = fieldText === undefined ? null : parseLeaseMinutes(fieldText);
+  const leaseField =
+    fieldText === undefined ? null : { text: fieldText, valid: fieldMinutes !== null };
   const actions: AskAction[] = rawActions.map((action, i) => ({
     ...action,
+    ...(action.optionId === "desktop_lease" && leaseField !== null
+      ? {
+          label: `Allow ${leaseField.text === "" ? "…" : leaseField.text} min`,
+          ...(leaseField.valid ? {} : { disabled: true as const }),
+        }
+      : {}),
     primary: i === rawActions.length - 1,
   }));
   return {
@@ -161,8 +185,11 @@ export function askCard(state: SheetState, ctx: AskCtx): AskCardView | null {
     // The owner's own words for 1b (d4b D4): the phone HAS a Stop, so this one
     // says «from here». Only when the lease row is really there.
     caption: has("desktop_lease")
-      ? "10 min = only this window, only this turn. Stop it from here or the PC."
+      ? leaseField !== null && !leaseField.valid
+        ? "Type 1–240 min."
+        : `${fieldMinutes ?? LEASE_DEFAULT_MINUTES} min = only this window, only this turn. Stop it from here or the PC.`
       : null,
+    leaseField,
     menu: menu.length > 0 ? menu : null,
     alsoAsked: state.alsoAsked.length > 0 ? `Also asked on ${state.alsoAsked.join(", ")}` : null,
   };

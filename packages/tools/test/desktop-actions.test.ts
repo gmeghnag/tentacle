@@ -8,8 +8,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import {
-  LEASE_EXTEND_MS,
-  LEASE_MAX_MS,
+  LEASE_DEFAULT_MS,
   type PermissionRequest,
   type PermissionRequester,
   type Tool,
@@ -99,6 +98,12 @@ function harness(
      * surface, or a hostile frame, could send. The tool must open nothing.
      */
     forgedLease?: boolean;
+    /**
+     * The minutes the answering surface sends WITH its `lease` choice
+     * (docs/feat/desktop-control-d4c.md). Absent: the answer carries none, so
+     * the lease is the default 10.
+     */
+    minutes?: number;
     inputError?: unknown;
     armError?: unknown;
   } = {},
@@ -129,7 +134,10 @@ function harness(
       allowed,
       ...(allowed &&
       (over.forgedLease === true || (req.desktopLease === true && over.once !== true))
-        ? { choice: "lease" as const }
+        ? {
+            choice: "lease" as const,
+            ...(over.minutes !== undefined ? { leaseMinutes: over.minutes } : {}),
+          }
         : {}),
     } as never;
   };
@@ -264,7 +272,7 @@ describe("the lease (O1, O3)", () => {
       title: "Notes — scratch",
       session: "session-1",
       kind: "lease",
-      expiresInMs: LEASE_MAX_MS,
+      expiresInMs: LEASE_DEFAULT_MS,
     });
     // Listed, armed once, typed twice: the token stayed armed for the lease. The
     // one `shot` is the ask's preview (D4 O6); the covered call takes none.
@@ -431,7 +439,7 @@ describe("the lease (O1, O3)", () => {
       window: "w-notes",
       text: "hi",
       extend: true,
-      expiresInMs: LEASE_MAX_MS * 100,
+      expiresInMs: LEASE_DEFAULT_MS * 100,
     }) as { window: string; text: string; extend?: boolean };
     // The strip schema drops what no tool input may carry: no field extends.
     expect(Object.keys(parsed).toSorted()).toEqual(["text", "window"]);
@@ -440,12 +448,12 @@ describe("the lease (O1, O3)", () => {
 
     h.set.onHelperEvent({ event: "extend", token: "tok-1" });
     const extended = h.leases.lookup("session-1");
-    expect(extended?.expiresAt).toBe(LEASE_MAX_MS + LEASE_EXTEND_MS);
+    expect(extended?.expiresAt).toBe(LEASE_DEFAULT_MS * 2);
     expect(extended?.extensions.length).toBe(1);
     // Re-armed with the SAME token and the new expiry, so nothing is unlocked.
     expect(h.arms.length).toBe(2);
     expect(h.arms[1]?.token).toBe("tok-1");
-    expect(h.arms[1]?.expiresInMs).toBe(LEASE_MAX_MS + LEASE_EXTEND_MS);
+    expect(h.arms[1]?.expiresInMs).toBe(LEASE_DEFAULT_MS * 2);
 
     // A stale token (the lease is over) changes nothing.
     h.set.onHelperEvent({ event: "stopped", token: "tok-1", reason: "user-input" });
@@ -462,7 +470,7 @@ describe("the lease (O1, O3)", () => {
     const h = harness();
     await h.by("desktop_type").execute({ window: "w-notes", text: "hi" } as never, h.ctx("t1"));
     expect(h.leases.lookup("session-1")).not.toBeNull();
-    h.clock.t = LEASE_MAX_MS;
+    h.clock.t = LEASE_DEFAULT_MS;
     h.set.onHelperEvent({ event: "extend", token: "tok-1" });
     expect(h.leases.lookup("session-1")).toBeNull();
     expect(h.leases.lastEnd("session-1")?.reason).toBe("expiry");
@@ -803,5 +811,45 @@ describe("concurrency (O6)", () => {
     }
     // The read-only tools keep D1's per-window read keys.
     expect(typeof h.by("desktop_shot").concurrency).toBe("function");
+  });
+});
+
+/**
+ * docs/feat/desktop-control-d4c.md: the person picks the lease duration, and
+ * the ARMED expiry is what they chose — the helper is never told a duration the
+ * ask did not carry.
+ */
+describe("the lease duration the person chose (d4c)", () => {
+  // Mutation: `leases.open(decision, action, decided)` without `minutes` → the
+  // helper is armed with 10 min whatever the person typed → red.
+  test("the answer's minutes arm the helper with exactly that expiry", async () => {
+    const h = harness({ minutes: 120 });
+    const r = await h
+      .by("desktop_type")
+      .execute({ window: "w-notes", text: "hello" } as never, h.ctx("t1"));
+    expect(r?.isError).toBeUndefined();
+    expect(h.asked[0]?.desktopLease).toBe(true);
+    expect(h.arms.map((arm) => arm.kind)).toEqual(["lease"]);
+    expect(h.arms[0]?.expiresInMs).toBe(120 * 60_000);
+    expect(h.leases.lookup("session-1")?.expiresAt).toBe(120 * 60_000);
+    // Core clamps again on the way in: 999 is 240 min, never 999.
+    const clamped = harness({ minutes: 999 });
+    await clamped
+      .by("desktop_type")
+      .execute({ window: "w-notes", text: "hi" } as never, clamped.ctx("t1"));
+    expect(clamped.arms[0]?.expiresInMs).toBe(240 * 60_000);
+  });
+
+  // Mutation: read the answer's minutes whatever the choice → a «Allow once»
+  // with a forged duration opens a lease → red (it must open none).
+  test("a hard ask answered lease + minutes opens nothing at all", async () => {
+    const h = harness({ forgedLease: true, minutes: 240 });
+    const r = await h
+      .by("desktop_clipboard")
+      .execute({ action: "write", text: "one" } as never, h.ctx("t1"));
+    expect(r?.isError).toBeUndefined();
+    expect(h.asked[0]?.desktopLease).toBeUndefined();
+    expect(h.leases.lookup("session-1")).toBeNull();
+    expect(h.arms.map((arm) => arm.kind)).toEqual(["once"]);
   });
 });

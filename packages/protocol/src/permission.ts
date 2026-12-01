@@ -151,6 +151,14 @@ export const ResolvePermissionParamsSchema = z.object({
   optionId: z.string().min(1),
   /** The person's reply with a `reject_*` answer (only if the request offered `reply`). */
   message: PermissionReplyTextSchema.optional(),
+  /**
+   * The lease duration the person chose, in MINUTES, with the `desktop_lease`
+   * option only (docs/feat/desktop-control-d4c.md): 1..240, absent = the
+   * default 10. With any other option it is `InvalidParams` and the ask stays
+   * pending — never a silent drop of the person's choice (which is why the
+   * older peer fails at `initialize`, `protocol.d/desktop-control-d4c.md`).
+   */
+  leaseMinutes: z.number().int().min(1).max(240).optional(),
 });
 export type ResolvePermissionParams = z.infer<typeof ResolvePermissionParamsSchema>;
 

@@ -73,6 +73,11 @@ export const APP_CLIENT_OPTIONS = {
   // bit that gates all three (`remote-client.ts`), set by `connect` and the
   // worker already; a pod's daemon sets it nowhere and its claims are dropped.
   daemonWakes: true,
+  // And the third (docs/feat/desktop-control-d4c.md OD2): the daemon this phone
+  // reaches is the `serve` on the user's own host, so the lease it opens lives on
+  // that laptop and the person who granted it may type its duration. A pod is
+  // never reachable from here, and the bit fails closed anyway.
+  hostDesktop: true,
 } as const;
 
 export interface OpenComputerDeps {

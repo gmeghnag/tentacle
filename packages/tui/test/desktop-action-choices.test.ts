@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DESKTOP_ACTION_TOOL, type PermissionRequest } from "@tentacle/core";
+import { DESKTOP_ACTION_TOOL, PermissionBroker, type PermissionRequest } from "@tentacle/core";
 import { render } from "ink-testing-library";
 import { createElement } from "react";
 import { PermissionPrompt, permissionPromptRows } from "../src/components/PermissionPrompt.tsx";
@@ -9,7 +9,13 @@ import {
   replyView,
   stepPermissionKey,
 } from "../src/permission-reply.ts";
-import { buildPermissionChoices, permissionCaption, permissionView } from "../src/permission-ui.ts";
+import {
+  type PermissionController,
+  buildPermissionChoices,
+  permissionCaption,
+  permissionView,
+  usePermissionBroker,
+} from "../src/permission-ui.ts";
 import { NO_KEY } from "./key-snapshot.ts";
 
 // docs/feat/desktop-control.md, slice D0: the daemon offers a desktop action
@@ -21,8 +27,23 @@ import { NO_KEY } from "./key-snapshot.ts";
 
 const COLUMNS = 60;
 
-/** The ask's answer: a grant ask (`desktopLease`) or a hard one. */
-const desktopAsk = (lease: boolean, reply = false): PermissionRequest => ({
+/** Poll `condition`; THROWS on a timeout, so a wait can never pass vacuously (AGENTS §9). */
+async function until(condition: () => boolean, ms = 3000): Promise<void> {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > ms) {
+      throw new Error(`until: timed out waiting for ${String(condition)}`);
+    }
+    await new Promise((r) => setTimeout(r, 1));
+  }
+}
+
+/**
+ * The ask's answer: a grant ask (`desktopLease`) or a hard one; `field` is the
+ * laptop-only `desktopLeaseMinutes` bit (docs/feat/desktop-control-d4c.md D7) —
+ * absent on a pod-forwarded ask, which is what the fixed label pins.
+ */
+const desktopAsk = (lease: boolean, reply = false, field = false): PermissionRequest => ({
   kind: "desktop_action",
   tool: DESKTOP_ACTION_TOOL,
   level: "ask",
@@ -32,11 +53,12 @@ const desktopAsk = (lease: boolean, reply = false): PermissionRequest => ({
   detail: "Type into “Notes — scratch”",
   input: {},
   ...(lease ? { desktopLease: true as const } : {}),
+  ...(field ? { desktopLeaseMinutes: true as const } : {}),
   ...(reply ? { reply: { maxChars: 2000 } } : {}),
 });
 
-const ctx = (req: PermissionRequest, selected = 0): DialogContext => ({
-  choices: buildPermissionChoices(req),
+const ctx = (req: PermissionRequest, selected = 0, minutes = ""): DialogContext => ({
+  choices: buildPermissionChoices(req, minutes),
   selected,
   maxChars: 2000,
   armed: true,
@@ -45,8 +67,13 @@ const ctx = (req: PermissionRequest, selected = 0): DialogContext => ({
 
 const MENU_MODE: ReplyMode = { mode: "menu" };
 
-const frameOf = (req: PermissionRequest, selected = 0, reply?: ReplyMode): string[] => {
-  const choices = buildPermissionChoices(req);
+const frameOf = (
+  req: PermissionRequest,
+  selected = 0,
+  reply?: ReplyMode,
+  minutes = "",
+): string[] => {
+  const choices = buildPermissionChoices(req, minutes);
   const detailRows = permissionView(req, null, COLUMNS).detailRows.length;
   const replyShown =
     reply === undefined ? undefined : replyView(reply, COLUMNS, req.reply?.maxChars ?? 0);
@@ -57,6 +84,7 @@ const frameOf = (req: PermissionRequest, selected = 0, reply?: ReplyMode): strin
       selected,
       cwd: "/w",
       columns: COLUMNS,
+      leaseMinutes: minutes,
       ...(replyShown === undefined ? {} : { reply: replyShown }),
       replyable: choices.some((c) => c.reply === true),
     }),
@@ -193,5 +221,225 @@ describe("the dialog's height matches the layout's count", () => {
     const lines = frameOf(req, 0, reply);
     expect(lines.join("\n")).not.toContain("10 min =");
     expect(lines.length).toBe(permissionPromptRows(4, detailRows, true, rows));
+  });
+});
+
+// docs/feat/desktop-control-d4c.md D7: the person granting control picks the
+// lease's DURATION. The field is the selected lease row itself, so the answer
+// menu never grows a row; `desktopLeaseMinutes` is the laptop-only bit that
+// says a field may be offered at all (a pod-forwarded ask never carries it).
+const LEASE_ROW = 1;
+
+describe("the minutes field on the lease row", () => {
+  test("with the bit, the row and its response carry the typed minutes", () => {
+    const req = desktopAsk(true, false, true);
+    const choices = buildPermissionChoices(req, "45");
+    expect(choices.map((c) => c.label)).toEqual(["Allow once", "Allow 45 min", "Deny"]);
+    expect(choices[LEASE_ROW]?.response).toEqual({
+      allowed: true,
+      scope: "once",
+      choice: "lease",
+      leaseMinutes: 45,
+    });
+    // Nothing typed: the default, and NO `leaseMinutes` — the daemon's own
+    // default is that same 10 minutes, so the absent field says exactly it.
+    const empty = buildPermissionChoices(req, "");
+    expect(empty[LEASE_ROW]?.label).toBe("Allow 10 min");
+    expect(empty[LEASE_ROW]?.response).toEqual({
+      allowed: true,
+      scope: "once",
+      choice: "lease",
+    });
+  });
+
+  test("an invalid field value never reaches a response", () => {
+    // Defence in depth: `parseLeaseMinutes` is the one gate (AGENTS §7 — the
+    // daemon re-checks the number itself). Mutation: `Number(text)` unguarded →
+    // red here (`0` min would be sent and the daemon would refuse the answer).
+    for (const text of ["0", "241", "1.5", "abc"]) {
+      const choices = buildPermissionChoices(desktopAsk(true, false, true), text);
+      // Spelled as typed — never relabelled as the default it would not send.
+      expect(choices[LEASE_ROW]?.label).toBe(`Allow ${text} min`);
+      expect(choices[LEASE_ROW]?.response.leaseMinutes).toBeUndefined();
+    }
+  });
+
+  test("without `desktopLeaseMinutes` the row is the fixed «Allow 10 min»", () => {
+    // The pod rule at the TUI's own layer: a request the pod forwarded never
+    // offers a field, so no text can ever reach the wire. Mutation: label from
+    // the text alone → red.
+    const choices = buildPermissionChoices(desktopAsk(true), "45");
+    expect(choices.map((c) => c.label)).toEqual(["Allow once", "Allow 10 min", "Deny"]);
+    expect(choices[LEASE_ROW]?.response).toEqual({
+      allowed: true,
+      scope: "once",
+      choice: "lease",
+    });
+  });
+
+  test("the caption says the chosen minutes, and what to type when invalid", () => {
+    const req = desktopAsk(true, false, true);
+    const sentence = (n: number) =>
+      `${n} min = only this window, only this turn. Stop it from the PC.`;
+    expect(permissionCaption(req, "45")).toBe(sentence(45));
+    expect(permissionCaption(req, "")).toBe(sentence(10));
+    expect(permissionCaption(req, "0")).toBe("Type 1–240 min.");
+    expect(permissionCaption(req, "241")).toBe("Type 1–240 min.");
+    // No bit: the D4b sentence, whatever a stale field would say.
+    expect(permissionCaption(desktopAsk(true), "0")).toBe(sentence(10));
+  });
+});
+
+describe("the minutes field's keys", () => {
+  const field = (text: string): ReplyMode => ({ mode: "minutes", text });
+  const RETURN = { ...NO_KEY, return: true };
+  const BACKSPACE = { ...NO_KEY, backspace: true };
+
+  test("a digit on the lease row opens the field", () => {
+    // Mutation: open it on any row → a digit typed for the main input would be
+    // swallowed by the prompt.
+    const step = stepPermissionKey(
+      MENU_MODE,
+      "4",
+      NO_KEY,
+      ctx(desktopAsk(true, false, true), LEASE_ROW),
+    );
+    expect(step.state).toEqual({ mode: "minutes", text: "4" });
+    expect(step.action).toEqual({ kind: "none" });
+  });
+
+  test("no bit, no field: the same digit on the same row does nothing", () => {
+    // The pod rule once more: `Allow 10 min` is not editable.
+    const step = stepPermissionKey(MENU_MODE, "4", NO_KEY, ctx(desktopAsk(true), LEASE_ROW));
+    expect(step.state).toEqual(MENU_MODE);
+    expect(step.action).toEqual({ kind: "none" });
+  });
+
+  test("digits append up to three, Backspace deletes", () => {
+    const c = ctx(desktopAsk(true, false, true), LEASE_ROW, "12");
+    expect(stepPermissionKey(field("12"), "0", NO_KEY, c).state).toEqual({
+      mode: "minutes",
+      text: "120",
+    });
+    // A fourth digit is refused: no lease is longer than 240 minutes, so a
+    // four-digit value could never be valid (`parseLeaseMinutes`).
+    expect(stepPermissionKey(field("120"), "5", NO_KEY, c).state).toEqual({
+      mode: "minutes",
+      text: "120",
+    });
+    expect(stepPermissionKey(field("12"), "", BACKSPACE, c).state).toEqual({
+      mode: "minutes",
+      text: "1",
+    });
+    // The last digit deleted closes the field: the row is back on its default
+    // 10, so the label never names a number Enter would not send.
+    expect(stepPermissionKey(field("1"), "", BACKSPACE, c).state).toEqual({ mode: "menu" });
+  });
+
+  test("Enter answers the lease with the typed minutes", () => {
+    const step = stepPermissionKey(
+      field("45"),
+      "",
+      RETURN,
+      ctx(desktopAsk(true, false, true), LEASE_ROW, "45"),
+    );
+    expect(step.action).toEqual({
+      kind: "answer",
+      response: { allowed: true, scope: "once", choice: "lease", leaseMinutes: 45 },
+    });
+  });
+
+  test("Enter answers nothing on empty or invalid text", () => {
+    // Mutation: answer with `Number(text) || default` → `0`/`241` would lend a
+    // window the daemon then refuses, and the ask would stay pending.
+    for (const text of ["", "0", "241", "000"]) {
+      const step = stepPermissionKey(
+        field(text),
+        "",
+        RETURN,
+        ctx(desktopAsk(true, false, true), LEASE_ROW, text),
+      );
+      expect(step.action).toEqual({ kind: "none" });
+    }
+  });
+
+  test("the arming window still gates the lease answer", () => {
+    // A lease is an APPROVAL (docs/fix/quit-enter-ask.md): a key typed for the
+    // input underneath must not lend the window.
+    const c = { ...ctx(desktopAsk(true, false, true), LEASE_ROW, "45"), armed: false };
+    expect(stepPermissionKey(field("45"), "", RETURN, c).action).toEqual({ kind: "none" });
+  });
+
+  test("Escape leaves the field without answering", () => {
+    const step = stepPermissionKey(
+      field("45"),
+      "",
+      { ...NO_KEY, escape: true },
+      ctx(desktopAsk(true, false, true), LEASE_ROW, "45"),
+    );
+    expect(step.state).toEqual(MENU_MODE);
+    expect(step.action).toEqual({ kind: "none" });
+  });
+
+  test("the menu's own keys still answer the other rows", () => {
+    // `y` never lands on the lease: it is Allow once, field or no field.
+    const step = stepPermissionKey(
+      MENU_MODE,
+      "y",
+      NO_KEY,
+      ctx(desktopAsk(true, false, true), LEASE_ROW),
+    );
+    expect(step.action).toEqual({ kind: "answer", response: { allowed: true, scope: "once" } });
+  });
+});
+
+describe("the field's frame", () => {
+  test("the typed minutes show in the row and the caption; no row is added", () => {
+    const req = desktopAsk(true, false, true);
+    const detailRows = permissionView(req, null, COLUMNS).detailRows.length;
+    const lines = frameOf(req, LEASE_ROW, undefined, "45");
+    // Mutation: give the field its own row → the dialog is one row taller than
+    // `permissionPromptRows` says and the transcript viewport drifts.
+    expect(lines.length).toBe(permissionPromptRows(3, detailRows, true, undefined, false, true));
+    const text = lines.join("\n");
+    expect(text).toContain("Allow 45 min");
+    expect(text).toContain("45 min = only this window, only this turn.");
+  });
+
+  test("invalid text: the row spells it as typed, the caption says what to type", () => {
+    const req = desktopAsk(true, false, true);
+    const text = frameOf(req, LEASE_ROW, undefined, "241").join("\n");
+    expect(text).toContain("Allow 241 min");
+    expect(text).toContain("Type 1–240 min.");
+  });
+});
+
+describe("the controller hands the field to the dialog", () => {
+  test("the typed minutes reach the row's label and its answer", async () => {
+    // The wiring itself (AppView's `leaseMinutes`, `app-layout`'s caption row,
+    // `permission-ui.ts`'s `leaseMinutesOf(mode)`), through the REAL controller:
+    // because `stepMinutes` answers from the field's text, a controller that
+    // dropped the text would lend 45 min while the row promised 10.
+    // Held until the hook installs its requester: the default broker would
+    // `allowAll` the ask before the dialog ever shows.
+    const permissions = new PermissionBroker(undefined, { holdUntilSet: true });
+    const seen: { current: PermissionController | null } = { current: null };
+    const Host = (): null => {
+      seen.current = usePermissionBroker(permissions);
+      return null;
+    };
+    const { unmount } = render(createElement(Host));
+    try {
+      void permissions.request(desktopAsk(true, false, true));
+      await until(() => seen.current?.pending !== null && seen.current?.pending !== undefined);
+      expect(seen.current?.choices[LEASE_ROW]?.label).toBe("Allow 10 min");
+      seen.current?.setMode({ mode: "minutes", text: "45" });
+      await until(() => seen.current?.leaseMinutes === "45");
+      expect(seen.current?.leaseMinutes).toBe("45");
+      expect(seen.current?.choices[LEASE_ROW]?.label).toBe("Allow 45 min");
+      expect(seen.current?.choices[LEASE_ROW]?.response.leaseMinutes).toBe(45);
+    } finally {
+      unmount();
+    }
   });
 });

@@ -128,6 +128,7 @@ import {
   BLOCKING_UPDATE_TYPES,
   type BrowserStatusResult,
   type CompactResult,
+  DESKTOP_LEASE_OPTION,
   type HistoryCut,
   type JobOutputResult,
   type JobRow,
@@ -402,9 +403,15 @@ interface PendingAsk {
   /**
    * Resolve the gate's wait with this outcome (detaches the abort listener);
    * `reason`: nobody could answer (the gate tells the model why); `message`:
-   * the person's reply with a refusal.
+   * the person's reply with a refusal; `leaseMinutes`: the lease duration they
+   * chose (docs/feat/desktop-control-d4c.md).
    */
-  readonly settle: (outcome: PermissionOutcome, reason?: string, message?: string) => void;
+  readonly settle: (
+    outcome: PermissionOutcome,
+    reason?: string,
+    message?: string,
+    leaseMinutes?: number,
+  ) => void;
 }
 
 /**
@@ -1749,7 +1756,7 @@ export class HostedSession {
       }
       this.autoAnswer(requestId);
     });
-    return decided.then(async ({ outcome, reason, message }) => {
+    return decided.then(async ({ outcome, reason, message, leaseMinutes }) => {
       // `settle` already took this ask out of `asks`: write the record without
       // it. And without ANY carried entry: an answered ask means the resumed
       // group has begun (its head may run now), so a record still saying
@@ -1777,8 +1784,9 @@ export class HostedSession {
       if (reason !== undefined) {
         return { allowed: false, reason };
       }
-      // A message only ever comes with a reject (`resolvePermission` checked it).
-      const response = outcomeToResponse(outcome);
+      // A message only ever comes with a reject, and a duration only with the
+      // lease's own option (`resolvePermission` checked both).
+      const response = outcomeToResponse(outcome, leaseMinutes);
       return message !== undefined ? { ...response, message } : response;
     });
   }
@@ -1797,7 +1805,12 @@ export class HostedSession {
     req: PermissionRequest,
     turnId: string | undefined,
     reoffer?: AskUpdate,
-  ): Promise<{ outcome: PermissionOutcome; reason?: string; message?: string }> {
+  ): Promise<{
+    outcome: PermissionOutcome;
+    reason?: string;
+    message?: string;
+    leaseMinutes?: number;
+  }> {
     return new Promise((resolve) => {
       const onAbort = (): void => this.settle(requestId, { outcome: "cancelled" });
       this.asks.set(requestId, {
@@ -1821,12 +1834,13 @@ export class HostedSession {
         record,
         ...(reoffer ? { reoffer } : {}),
         shown: false,
-        settle: (outcome, reason, message) => {
+        settle: (outcome, reason, message, leaseMinutes) => {
           signal.removeEventListener("abort", onAbort);
           resolve({
             outcome,
             ...(reason !== undefined ? { reason } : {}),
             ...(message !== undefined ? { message } : {}),
+            ...(leaseMinutes !== undefined ? { leaseMinutes } : {}),
           });
         },
       });
@@ -1889,14 +1903,14 @@ export class HostedSession {
       this.reportTurnError(error);
     }
     this.autoAnswer(requestId);
-    return decided.then(({ outcome, reason, message }) => {
+    return decided.then(({ outcome, reason, message, leaseMinutes }) => {
       if (outcome.outcome === "cancelled" && options.withdraw?.aborted) {
         return DISMISSED;
       }
       if (reason !== undefined) {
         return { allowed: false, reason };
       }
-      const response = outcomeToResponse(outcome);
+      const response = outcomeToResponse(outcome, leaseMinutes);
       return message !== undefined ? { ...response, message } : response;
     });
   }
@@ -2037,11 +2051,21 @@ export class HostedSession {
    * one, or for an ask that did not offer `reply`. The SAME answer as the one
    * that settled it (a `keyed` re-send after a link drop) is a success with no
    * effect (`SettledAnswers`); a different one is `PermissionNotPending`.
+   * `leaseMinutes` is the lease duration the person chose, and it comes ONLY
+   * with the lease's own option (docs/feat/desktop-control-d4c.md OD6): with
+   * any other option it is `InvalidParams` and the ask STAYS pending — never a
+   * silent drop of the person's choice. It is part of WHICH answer this was,
+   * so a re-send with other minutes is `PermissionNotPending`.
    */
-  resolvePermission(requestId: string, optionId: string, message?: string): void {
+  resolvePermission(
+    requestId: string,
+    optionId: string,
+    message?: string,
+    leaseMinutes?: number,
+  ): void {
     const ask = this.asks.get(requestId);
     if (!ask) {
-      if (this.answered.isRepeat(requestId, { optionId, message })) {
+      if (this.answered.isRepeat(requestId, { optionId, message, leaseMinutes })) {
         return;
       }
       throw new RpcError(DomainErrorCode.PermissionNotPending, "permission request not pending");
@@ -2063,8 +2087,16 @@ export class HostedSession {
         "a reply comes only with a refusal of a request that offered one",
       );
     }
-    this.answered.remember(requestId, { optionId, message });
-    this.settle(requestId, { outcome: "selected", optionId }, undefined, message);
+    // OD6: a duration is the lease's own answer, and only its own. Anything else
+    // is a malformed answer — never a denial, never a silent grant of ten minutes.
+    if (leaseMinutes !== undefined && optionId !== DESKTOP_LEASE_OPTION) {
+      throw new RpcError(
+        JsonRpcErrorCode.InvalidParams,
+        "a lease duration comes only with the lease option",
+      );
+    }
+    this.answered.remember(requestId, { optionId, message, leaseMinutes });
+    this.settle(requestId, { outcome: "selected", optionId }, undefined, message, leaseMinutes);
   }
 
   /**
@@ -2107,6 +2139,7 @@ export class HostedSession {
     outcome: PermissionOutcome,
     reason?: string,
     message?: string,
+    leaseMinutes?: number,
   ): void {
     const ask = this.asks.get(requestId);
     if (!ask) {
@@ -2119,8 +2152,8 @@ export class HostedSession {
         this.emit({ type: "permission_resolved", requestId, outcome });
       }
     } finally {
-      // The text never rides `permission_resolved`: only the gate gets it.
-      ask.settle(outcome, reason, message);
+      // The text and the duration never ride `permission_resolved`: only the gate gets them.
+      ask.settle(outcome, reason, message, leaseMinutes);
     }
   }
 
@@ -4763,8 +4796,15 @@ export class HostedSession {
   }
 
   /** `by` is the caller's SOCKET principal (`Connection`), never a frame field. */
-  desktopExtend(leaseId: string, by: PersonOrigin, seen: number): DesktopLeaseExtendResult {
-    return this.desktop?.extend(this.id, leaseId, by, seen) ?? { ok: false, reason: "no-lease" };
+  desktopExtend(
+    leaseId: string,
+    by: PersonOrigin,
+    seen: number,
+    minutes?: number,
+  ): DesktopLeaseExtendResult {
+    return (
+      this.desktop?.extend(this.id, leaseId, by, seen, minutes) ?? { ok: false, reason: "no-lease" }
+    );
   }
 
   /** The live lease's window, or a PENDING ask's frozen picture (O6). */

@@ -127,6 +127,7 @@ export function PermissionSheetView({
           palette={palette}
           view={view}
           onAnswer={(optionId) => sheet.answer(optionId)}
+          onLeaseMinutes={(text) => sheet.setLeaseMinutes(text)}
           onMenu={(id) => {
             if (id === "auto_accept") {
               if (link !== null) {

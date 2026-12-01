@@ -646,6 +646,23 @@ export interface RemoteClientOptions {
    */
   readonly sharedAutoAccept?: boolean;
   /**
+   * This daemon controls the PERSON's own desktop — a desktop lease it opens
+   * lives on this laptop, where the person who granted it is (docs/feat/
+   * desktop-control-d4c.md OD2). Defaults to OFF, and must: this is a TRUST bit
+   * (AGENTS §7) of the same fail-closed kind as `daemonWakes`, never keyed on
+   * `daemonKind` (which defaults to `"serve"`). Set only by a client that dials
+   * its OWN host's daemon (`connect`, the worker's `WORKER_TRUST`, the hop to
+   * the project's `serve`, the phone); NEVER by a pod `run`/`attach` client or
+   * the relay, because a pod holds no desktop and a pod-originated ask may never
+   * buy a longer lease than the default.
+   *
+   * With it off the surface offers the plain «Allow 10 min» — no minutes field —
+   * and this client NEVER puts `leaseMinutes` on the wire, whatever a surface
+   * returned. Clamping on the laptop is the whole enforcement: the daemon side
+   * is UX, never security (§7 "a pod is not trusted").
+   */
+  readonly hostDesktop?: boolean;
+  /**
    * This machine's name, sent as `ClientInfo.host` when this client shares the
    * session's auto-accept (docs/feat/session-auto-accept.md D7): the daemon
    * echoes it as an ask's `askedOn` and an `auto_accept` update's `by`. A SEAM,
@@ -1118,7 +1135,7 @@ export class RemoteClient {
   private modelCalls = 0;
   private readonly modelIdleWaiters = new Set<() => void>();
   /** Which permission request is prompted / answered (pure; see its module). */
-  private readonly router = new PermissionRouter();
+  private readonly router: PermissionRouter;
   /** The on-screen prompt's abort handle, by `sessionId` + `requestId`. */
   private readonly prompts = new Map<string, AbortController>();
 
@@ -1159,6 +1176,8 @@ export class RemoteClient {
   private readonly daemonKind: DaemonKind;
   /** The daemon wakes on its own (`serve`, trusted): `RemoteSession.autoAcceptsTurn` reads it. */
   private readonly daemonWakes: boolean;
+  /** The daemon controls this laptop's desktop (a §7 TRUST bit; `RemoteClientOptions.hostDesktop`). */
+  private readonly hostDesktop: boolean;
   /** This daemon shares the session's auto-accept (`RemoteClientOptions.sharedAutoAccept`). */
   readonly sharedAutoAccept: boolean;
   /** This machine's name (`RemoteClientOptions.hostLabel`): `ClientInfo.host` when sharing. */
@@ -1233,6 +1252,10 @@ export class RemoteClient {
     }
     this.daemonKind = options.daemonKind ?? "serve";
     this.daemonWakes = options.daemonWakes === true;
+    this.hostDesktop = options.hostDesktop === true;
+    // The router decides what is OFFERED and what goes on the wire, so the trust
+    // bit is handed to it here, once (AGENTS §7: a pod's client never carries it).
+    this.router = new PermissionRouter({ hostDesktop: this.hostDesktop });
     this.sharedAutoAccept = options.sharedAutoAccept === true;
     this.hostLabel = options.hostLabel;
     // The handle is built in `RemoteSession`, not here: the listener API above
@@ -1822,13 +1845,24 @@ export class RemoteClient {
     return this.desktopRequest(sessionId, Method.DesktopLeaseStop, { sessionId, leaseId });
   }
 
-  /** Sent ONCE (never replayed on a reconnect): one tap is one +10 (O4). */
+  /**
+   * Sent ONCE (never replayed on a reconnect): one tap is one extend (O4).
+   * `minutes`: what the person typed, and only where this daemon controls THIS
+   * laptop's desktop — a pod's daemon is never told a duration of its choosing
+   * (docs/feat/desktop-control-d4c.md OD2).
+   */
   desktopLeaseExtend(
     sessionId: string,
     leaseId: string,
     seen: number,
+    minutes?: number,
   ): Promise<DesktopLeaseExtendResult> {
-    return this.desktopRequest(sessionId, Method.DesktopLeaseExtend, { sessionId, leaseId, seen });
+    return this.desktopRequest(sessionId, Method.DesktopLeaseExtend, {
+      sessionId,
+      leaseId,
+      seen,
+      ...(this.hostDesktop && minutes !== undefined ? { minutes } : {}),
+    });
   }
 
   desktopThumbnail(
@@ -5452,6 +5486,7 @@ export class RemoteClient {
         requestId: send.requestId,
         optionId: send.optionId,
         ...(send.message !== undefined ? { message: send.message } : {}),
+        ...(send.leaseMinutes !== undefined ? { leaseMinutes: send.leaseMinutes } : {}),
       },
       "keyed",
     );

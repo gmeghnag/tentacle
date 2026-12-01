@@ -10,6 +10,7 @@ import { Agent } from "@tentacle/agent";
 import { type ModelProvider, PermissionBroker, type StreamEvent } from "@tentacle/core";
 import {
   DomainErrorCode,
+  JsonRpcErrorCode,
   KNOWN_UPDATE_TYPES,
   type KnownSessionUpdateParams,
   Method,
@@ -313,5 +314,43 @@ describe("the ask's preview", () => {
       reason: "gone",
     });
     expect(r.port.thumbs).toEqual([]);
+  });
+});
+
+/**
+ * docs/feat/desktop-control-d4c.md: the phone's banner adds the minutes the
+ * person typed, and the daemon hands them to the ONE lease store.
+ */
+describe("the extend's minutes (d4c)", () => {
+  // Mutation: drop the 4th argument at the call site → the store always adds ten
+  // minutes → red.
+  test("the minutes the person typed reach the lease store", async () => {
+    const r = rig();
+    const phone = await r.connect({ kind: "device", id: "phone-1" });
+    await phone.open();
+    await phone.request(Method.DesktopLeaseExtend, { leaseId: "L1", seen: 0, minutes: 30 });
+    expect(r.port.extends).toEqual([["S", "L1", { kind: "device", deviceId: "phone-1" }, 0, 30]]);
+    // Absent: the store's own default, and the frame stays what it always was.
+    await phone.request(Method.DesktopLeaseExtend, { leaseId: "L1", seen: 1 });
+    expect(r.port.extends[1]).toEqual([
+      "S",
+      "L1",
+      { kind: "device", deviceId: "phone-1" },
+      1,
+      undefined,
+    ]);
+  });
+
+  // The schema is the first stop: a forged duration never reaches the store.
+  test("an out-of-range duration is refused before the store sees it", async () => {
+    const r = rig();
+    const phone = await r.connect({ kind: "device", id: "phone-1" });
+    await phone.open();
+    for (const minutes of [0, 241, 1.5, "30"]) {
+      await expect(
+        phone.request(Method.DesktopLeaseExtend, { leaseId: "L1", seen: 0, minutes }),
+      ).rejects.toMatchObject({ code: JsonRpcErrorCode.InvalidParams });
+    }
+    expect(r.port.extends).toEqual([]);
   });
 });

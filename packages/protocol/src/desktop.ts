@@ -7,10 +7,11 @@ import { z } from "zod";
 
 /**
  * The second approval of a `desktop_action` GRANT ask (docs/feat/desktop-control-d4b.md):
- * the person lends the window for up to ten minutes of this turn (`allow_once`
- * answers only the one action and opens no lease). Its own id, like the share's
- * two, so an answer of a fixed `allow_once` is always the narrow one. Wire kind
- * `allow_once`: the lease is turn-bound, never a session rule.
+ * the person lends the window for the minutes they chose of this turn — 10
+ * unless they typed another (1..240, docs/feat/desktop-control-d4c.md) — and
+ * `allow_once` answers only the one action and opens no lease. Its own id, like
+ * the share's two, so an answer of a fixed `allow_once` is always the narrow
+ * one. Wire kind `allow_once`: the lease is turn-bound, never a session rule.
  */
 export const DESKTOP_LEASE_OPTION = "desktop_lease";
 
@@ -58,12 +59,15 @@ export type DesktopLeaseStopResult = z.infer<typeof DesktopLeaseStopResultSchema
 /**
  * `session/desktop_lease_extend`: device only — a person's tap (the device is
  * named by the socket, never by a param). `seen` is the extension count the
- * banner showed, so one tap is one +10 even on a replayed frame (O4).
+ * banner showed, so one tap is one extend even on a replayed frame (O4).
+ * `minutes` is the person's own duration (1..240; absent = the default 10,
+ * docs/feat/desktop-control-d4c.md); the daemon caps the result at 4 h ahead.
  */
 export const DesktopLeaseExtendParamsSchema = z.object({
   sessionId: z.string().min(1),
   leaseId: z.string().min(1).max(128),
   seen: z.number().int().min(0),
+  minutes: z.number().int().min(1).max(240).optional(),
 });
 export type DesktopLeaseExtendParams = z.infer<typeof DesktopLeaseExtendParamsSchema>;
 
