@@ -430,3 +430,46 @@ packages/cli/test/desktop-helper-contract.test.ts` (9 pass / 9 skip),
 **Decision for the owner (unchanged):** (a) install a Rust toolchain on the PC, (b) re-scope so the TS work (OD13) is done here and the native helper is built only in CI, or (c) park D5.
 
 > **Orchestrator note (01/12 09:20, owner decision):** option (a) — the toolchain is now installed on `giuli@192.168.1.2`: `rustup` 1.29.3 with default `stable-x86_64-pc-windows-msvc` (`rustc 1.100.1`, `cargo 1.100.1`, in `%USERPROFILE%\.cargo\bin`) and Visual Studio Build Tools 2022 17.14 with the VCTools workload; ~9 GB free on C:. The PC's ssh shell is PowerShell 5.1 (use PS syntax, not cmd `&`). P9 now holds: execute the approved Implementation as written, building and testing the native helper on the PC. No Rust on the dev Mac stays true: pure-module `cargo test` runs on the PC.
+
+## Review
+
+*— claude-opus-5-5, 2026-12-01* (round 2, fresh context; same model family as the planner, but a different family from the executor (deepseek))
+
+**Verdict: REQUEST-CHANGES**
+
+**Findings**
+
+1. **HIGH: the low-level hook procs block, which breaks OD7, and Execution claims the opposite** (`native/desktop-win/src/controls.rs:136,149`, `state.rs:30-38,55-60`).
+   - On each event, `keyboard_hook` and `mouse_hook` call `state::any_armed()`, which takes the latch mutex.
+   - On a person's event they also call `state::stop_all`, which calls `emit`: it takes the stdout writer mutex and then does a blocking `writeln` + `flush` to the pipe.
+   - OD7 says the proc only tests the injected flag and posts a message. Round 3's file table says "post-and-return, never blocks". Both are contradicted by this code.
+   - The hotkey handler and `win_event` run on the same pump thread, so they inherit the same problem.
+   - Failure scenario: a lease is live and a multi-MB `shot` reply holds the writer mutex while TS drains the pipe (or the daemon's event loop stalls). The person moves the mouse, and the hook waits behind the writer. That stalls every input event on the system. Once the wait passes `LowLevelHooksTimeout`, Windows silently unhooks. From then on `TAP_LIVE` stays true, the probe keeps offering acting tools, and the person's own input no longer stops a lease.
+   - Fix: the hook sets an atomic, or calls `PostThreadMessage` to the pump thread or a stopper thread, and returns. `stop_all` and `emit` then run off the hook path. `any_armed` should be an `AtomicBool` that the latch keeps in sync.
+2. **MEDIUM: the gate is red because lint fails.** `bun run lint` reports 6 Biome format errors, in `packages/cli/src/desktop-cmd.ts`, `packages/core/src/desktop-keys.ts`, `packages/tools/src/desktop.ts`, `packages/cli/test/desktop-cmd.test.ts`, `packages/cli/test/desktop-actions-e2e.test.ts` and `packages/tools/test/desktop-actions.test.ts`. The baseline is clean. Fix with `biome check --write` on those files.
+
+**Gate**
+- Touched tests: 10 files, 175 pass / 9 skip / 0 fail. The skips are the opt-in real-helper contract.
+- `bun run typecheck` is clean.
+- `bun run lint` FAILS (finding 2).
+- The full `bun run test` was not run.
+
+**Mutations** (each one reverted; `git status` was clean afterwards):
+- Adding `ctrl+v` to `WIN32_LEASE_COVERED_CTRL` turns 3 tests red.
+- Dropping `os` from `decideDesktopKeys(input.keys, os)` in `desktop.ts` turns 1 test red.
+- Making `desktopKeysOsOf` always return darwin turns `desktop-link.test.ts` red.
+
+**Premises**
+- TRUE: `desktop.ts` maps shot pixels to coordinates from bounds alone, and `offerVerdict` and `controlsReady` behave as cited.
+- `serve.ts` and `worker.ts` only gain `os`, so no pod gets the desktop group (P7 holds).
+- No `protocol.d/` note is needed: the RPC protocol is untouched and the desktop helper protocol stays 2.
+
+**Attacks tried**
+1. **win32 chord table.** `shift+delete` and `shift+insert` cannot slip through: there is no `insert` key, and ⇧ with a named key is hard. `ctrl+alt+delete` parses as backspace, which is a hard ask and not refused, but it is harmless.
+2. **A token armed with no window used on any window** (`latch.rs` `take`). This is the same as macOS (`main.swift:248`), so it is not a regression.
+3. **Elevated target.** It fails closed: an unreadable integrity level gives `no_permission`.
+4. **Lock in the middle of a lease.** `probe::guard` runs `stop_all` before the op.
+5. **Installer helper step.** It is wrapped in try/catch, so it is never fatal.
+6. **Hook path.** This is finding 1.
+
+**Executor behaviour:** the TS slice is tight and well tested. The native side matches the plan except for the hook discipline, and Execution reports that part as compliant. Stop events were never exercised on the PC (Execution's unverified item (b)), which is exactly where finding 1 lives.
