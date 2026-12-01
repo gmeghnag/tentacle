@@ -437,6 +437,8 @@ export function createOps({
           return await pageOp(msg.tab, { kind: "click", ...msg });
         case "type":
           return await pageOp(msg.tab, { kind: "type", ...msg });
+        case "scroll":
+          return await pageOp(msg.tab, { kind: "scroll", ...msg });
         case "close":
           return await close(msg);
         case "net":

@@ -357,6 +357,20 @@ describe("browser extension ops: read-only tools (B4)", () => {
     expect(injected).toEqual([100]);
   });
 
+  // docs/feat/browser-act.md: the hub's `scroll` op reaches the page as a page
+  // op, and an old extension's `unknown op` stays a clean failure.
+  test("scroll routes to the page op; an unknown op is a clean failure", async () => {
+    const s = setup({ 5: { id: 5, url: "https://a.test/" } });
+    expect(
+      await s.ops.handle({ op: "scroll", sessionUid: "s1", tab: 5, to: "down" }),
+    ).toMatchObject({ ok: true });
+    expect(s.calls).toContain("msg 5 scroll");
+    expect(await s.ops.handle({ op: "nonsense", sessionUid: "s1" })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("unknown op"),
+    });
+  });
+
   test("body needs full tracing; a binary body is size + sha256, never bytes", async () => {
     const s = setup({ 5: { id: 5, url: "https://a.test/" } });
     expect(
