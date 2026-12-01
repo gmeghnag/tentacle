@@ -3,7 +3,7 @@
  * named by intent, consecutive reads folded, no `bg-N` / `sa-N`.
  */
 import { describe, expect, test } from "bun:test";
-import { type BackgroundJob, type ChatMessage, type JobLedger, wakeTimeText } from "@tentacle/core";
+import type { BackgroundJob, ChatMessage, JobLedger } from "@tentacle/core";
 import { PermissionBroker } from "@tentacle/core";
 import { render } from "ink-testing-library";
 import { App } from "../src/App.tsx";
@@ -130,8 +130,8 @@ describe("the App's job rows", () => {
   test("the repro transcript: intent rows, folded, collapsed, no ids", async () => {
     // The status read's child has no launch row: the live report names it.
     const t = mount(history(...REPRO), [], [{ id: "sa-1", description: "Map the auth flow" }]);
-    await t.shows(`● Read output · ${INTENT} ×2 · exited (code 0)`);
-    await t.shows("● Status · Map the auth flow · running");
+    await t.shows(`● Read output · job #2  ${INTENT} ×2 · exited (code 0)`);
+    await t.shows("● Status · agent #1  Map the auth flow · running");
     await t.exit({
       id: "bg-2",
       command: "./edgar.sh 8-K TTWO",
@@ -140,7 +140,7 @@ describe("the App's job rows", () => {
       status: "exited",
       exitCode: 0,
     });
-    await t.shows(`◇ background job · ${INTENT} · exited (code 0)`);
+    await t.shows(`◇ background job · job #2 · ${INTENT} · exited (code 0)`);
     // The TIMELINE only: the dock under the composer keeps its id column (D11).
     const frame = t.frame().split("───")[0] ?? "";
     for (const gone of ["bg-", "sa-", "BashOutput", "TTWO: exit 0", "MRVL: exit 0", "last 1"]) {
@@ -176,26 +176,26 @@ describe("the App's job rows", () => {
       ),
     );
     await t.shows("still going");
-    expect(t.heads().filter((l) => l === `● Read output · ${INTENT} · running`)).toHaveLength(2);
+    expect(
+      t.heads().filter((l) => l === `● Read output · job #2  ${INTENT} · running`),
+    ).toHaveLength(2);
     t.app.unmount();
   });
 
-  test("live: the report names a read with no launch row; duplicates get their start time", async () => {
-    const first = new Date(2026, 10, 29, 9, 5).getTime();
-    const second = new Date(2026, 10, 29, 14, 30).getTime();
-    const row = (id: string, startedAt: number) => ({
+  test("live: the report names a read with no launch row (the label is the id's, D6)", async () => {
+    const row = (id: string) => ({
       id,
       command: "watch x",
       description: "Watch the build",
-      startedAt,
+      startedAt: 1,
       status: "running",
     });
     const t = mount(
       history(read("c2", "bg-5", "running", "a"), read("c3", "bg-6", "running", "b")),
-      [row("bg-5", first), row("bg-6", second)],
+      [row("bg-5"), row("bg-6")],
     );
-    await t.shows(`● Read output · Watch the build · ${wakeTimeText(first, first)} · running`);
-    await t.shows(`● Read output · Watch the build · ${wakeTimeText(second, second)} · running`);
+    await t.shows("● Read output · job #5  Watch the build · running");
+    await t.shows("● Read output · job #6  Watch the build · running");
     t.app.unmount();
   });
 
@@ -212,7 +212,7 @@ describe("the App's job rows", () => {
       status: "killed",
       exitCode: null,
     });
-    await t.shows("◇ background job · Wait a bit · killed");
+    await t.shows("◇ background job · job #7 · Wait a bit · killed");
     t.app.unmount();
   });
 
@@ -220,7 +220,7 @@ describe("the App's job rows", () => {
     const t = mount(
       history(LAUNCH, ["c9", "shell_kill", { job_id: "bg-2" }, "killed background job bg-2"]),
     );
-    await t.shows(`● BashKill ${INTENT}`);
+    await t.shows("● BashKill job #2");
     expect(t.frame()).not.toContain("bg-2");
     t.app.unmount();
   });
@@ -260,7 +260,7 @@ describe("the adapter", () => {
       status: "exited",
       exitCode: 0,
     });
-    expect(exited.label).toBe("ls");
+    expect(exited.naming).toEqual({ label: "job #1", note: "ls" });
     expect(exited.state.ledger.get("bg-1")?.startedAt).toBe(5);
     expect(foldReports(exited.state, {}).ledger.size).toBe(0);
   });
