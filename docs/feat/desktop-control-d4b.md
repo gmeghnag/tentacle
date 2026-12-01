@@ -404,6 +404,35 @@ probe, `tsc --noEmit -p packages/tui/tsconfig.json`, reports only pre-existing
 artifacts of that per-package invocation (`@tentacle/protocol` has no `paths`
 entry there) and nothing in the four touched TUI files.
 
+### Gate follow-up (5 reds, all tests/generated, no production code)
+
+*— deepseek, 2026-12-01*
+
+The orchestrator's gate found five reds; none needed a source change — the
+Implementation above is what they pin.
+
+1. **Two stale d3b harnesses** (`packages/cli/test/desktop-actions-e2e.test.ts`,
+   `packages/cli/test/desktop-tools-wiring.test.ts`) answered a grant ask with a
+   bare `{allowed: true}` — the «Allow once» answer, which by design (Tools step
+   4) now lends nothing, so the lease cases went red (2nd type re-asked, only 1
+   arm, no `busy` for the other session, no change announced). Fixed exactly as
+   the plan's Tools test note says a harness must answer: take the lease when it
+   is offered (`req.desktopLease === true` → `choice: "lease"`), so those cases
+   keep their D3 meaning. Red shown first, then green.
+2. **One test read the helper's op log too early.** The `extend` event's re-arm
+   is a second round trip (the fake helper delivers the person's +10 min on the
+   first non-`arm` request), so `arms.length === 2` raced it: green alone, red in
+   the file. Now polls that very line with the file's existing `until` (AGENTS
+   §9 — never a fixed sleep).
+3. **`tools/mockup-kit/generated/kit-data.json` was stale** — `apps/mobile/src/ui/
+   AskCard.tsx` changed in this task, and the source-hash map is generated.
+   Regenerated with `bun run mockup-kit` (one hash line; `tokens.css` /
+   `tui-tokens.css` unchanged).
+
+Green after the fix: `cli/test/desktop-actions-e2e` 7 (3 consecutive runs),
+`cli/test/desktop-tools-wiring` 13, `scripts/test/mockup-kit` 42;
+`bunx biome check` clean on both test files.
+
 ## Review
 
 *— <model-id>, <date>*

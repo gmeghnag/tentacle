@@ -85,7 +85,14 @@ async function harness(mode: string, allowed = true) {
     maxImageBytes: 1024 * 1024,
     ask: async (req) => {
       asked.push(req);
-      return { allowed } as never;
+      // d4b: a GRANT ask now offers TWO approvals («Allow once» / «Allow 10
+      // min»). These cases are about the window being LENT for the rest of the
+      // turn, so the harness takes the lease whenever it is on offer — exactly
+      // as `tools/test/desktop-actions.test.ts` does. A decline is unaffected.
+      return {
+        allowed,
+        ...(allowed && req.desktopLease === true ? { choice: "lease" as const } : {}),
+      } as never;
     },
   });
   const by = (name: string): Tool<never> => tools.find((tool) => tool.name === name) as Tool<never>;
@@ -139,6 +146,13 @@ describe("one OK lends one window for the rest of the turn", () => {
   test("a person's +10 minutes re-arms the SAME token and keeps the window", async () => {
     const h = await harness("extend-after-arm");
     expect((await h.typeInto("s1", "one"))?.isError).toBeFalsy();
+    // The extend event reaches the store on the helper's own thread, so the
+    // re-arm is a second round trip: poll the very line the assertion reads
+    // (never a fixed sleep, AGENTS §9).
+    await until(
+      async () => (await h.ops()).filter((line) => line.startsWith("arm")).length >= 2,
+      "the +10 min re-arm on the helper",
+    );
     const arms = (await h.ops()).filter((line) => line.startsWith("arm"));
     // Two arms, the SAME token: the store re-armed, it did not mint a new lease.
     expect(arms.length).toBe(2);

@@ -373,8 +373,14 @@ describe("the acting seven and the turn hook (d3b)", () => {
     );
     const changed: string[] = [];
     const off = set.watch((sessionId) => changed.push(sessionId));
+    // d4b: only «Allow 10 min» (`choice: "lease"`) opens a lease — a bare
+    // approval is «Allow once» and lends nothing.
     const type = set
-      .tools({ maxEdge: 1568, maxImageBytes: 1_000_000, ask: async () => ({ allowed: true }) })
+      .tools({
+        maxEdge: 1568,
+        maxImageBytes: 1_000_000,
+        ask: async () => ({ allowed: true, choice: "lease" as const }),
+      })
       .find((t) => t.name === "desktop_type") as Tool<unknown>;
     const input = { window: "w-notes", text: "hi" } as never;
     await type.execute(input, { ...ctx(fakeStore().store), sessionId: "s-9", turnId: "t1" });
