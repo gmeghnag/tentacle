@@ -93,6 +93,27 @@ describe("replies", () => {
   });
 });
 
+describe("a window's host (a service-owned panel)", () => {
+  const raw = { id: "w", app: "Open and Save Panel Service (TextEdit)", bounds };
+
+  // Mutation: leave `host` off the schema → the strip schema drops it → red.
+  test("parses", () => {
+    expect(DesktopWindowInfo.parse({ ...raw, host: { app: "TextEdit" } }).host).toEqual({
+      app: "TextEdit",
+    });
+    expect(DesktopWindowInfo.parse(raw).host).toBeUndefined();
+  });
+
+  // Mutation: drop the `.catch` → one malformed `host` fails the whole list → red.
+  test("a malformed one is dropped and the window kept", () => {
+    for (const host of ["TextEdit", null, {}, { app: "" }, { app: 7 }, []]) {
+      const parsed = DesktopWindowsResult.parse({ windows: [{ ...raw, host }] });
+      expect(parsed.windows[0]?.id).toBe("w");
+      expect(parsed.windows[0]?.host).toBeUndefined();
+    }
+  });
+});
+
 describe("offerVerdict", () => {
   const probe = (over: Partial<DesktopProbeResult> = {}): DesktopProbeResult => ({
     protocol: DESKTOP_HELPER_PROTOCOL,

@@ -474,6 +474,63 @@ describe("desktopAskRequest", () => {
   });
 });
 
+// docs/fix/desktop-windows-usability.md: a panel is its own window (often its
+// own process), carrying more than one name.
+describe("panels and their names", () => {
+  const document: DesktopWindow = { app: "TextEdit", id: "w-doc", title: "Untitled" };
+  const panel: DesktopWindow = {
+    app: "Open and Save Panel Service (TextEdit)",
+    id: "w-panel",
+    title: "Open",
+    host: "TextEdit",
+    aliases: ["TextEdit"],
+  };
+
+  // Mutation: rule 1 matches `window.app` only → a panel of a never-capture app
+  // is asked, not refused → red.
+  test("rule 1 refuses on an alias, case-insensitively", () => {
+    const secret: DesktopWindow = {
+      app: "Open and Save Panel Service (1Password)",
+      id: "w-1p",
+      title: "Open",
+      aliases: ["1Password"],
+    };
+    expect(
+      decideDesktopAction(
+        null,
+        action("observe", { window: secret }),
+        ctx({ neverCapture: ["1password"] }),
+      ),
+    ).toEqual({ verdict: "refuse", reason: "this window is never captured or controlled" });
+  });
+
+  // OD1. Mutations: rule 7 compares the app only (the host-owned dialog), or
+  // lets the lease's app cover a window it HOSTS → the panel runs unasked → red.
+  test("a lease on the document does not cover its panel or its sheet", () => {
+    const sheet: DesktopWindow = { app: "TextEdit", id: "w-sheet", title: "Save" };
+    for (const window of [panel, sheet]) {
+      expect(decideDesktopAction(leaseOn(document), action("type", { window }), ctx())).toEqual({
+        verdict: "ask",
+        hard: true,
+        reason: "another window",
+        grants: false,
+      });
+    }
+  });
+
+  // Mutation: keep `app · id` → the person never sees whose panel it is → red.
+  test("the ask names the host and the raw process", () => {
+    const act = action("focus", { window: panel });
+    const decision = decideDesktopAction(null, act, ctx());
+    const req = desktopAskRequest(decision as never, act);
+    expect(req.detail).toBe("TextEdit (panel: Open and Save Panel Service (TextEdit)) · w-panel");
+    const plain = action("focus", { window: document });
+    expect(desktopAskRequest(decideDesktopAction(null, plain, ctx()) as never, plain).detail).toBe(
+      "TextEdit · w-doc",
+    );
+  });
+});
+
 // D1 (docs/feat/desktop-control-d1.md, orchestrator decision 1): listing every
 // open window discloses titles (mail subjects, document names), so it is a HARD
 // ask — every time, even inside a live lease, and it never grants one.

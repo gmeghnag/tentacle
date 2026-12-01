@@ -263,7 +263,17 @@ func actingWindow(
 /// Input only goes to the window the person is looking at: focus leaving it is
 /// one of the stop reasons (D3), and it clears every token on the way out.
 func requireFocus(_ fact: WindowFact, control: DesktopControl) throws {
-    guard let focused = CGWindowID(fact.id), focusedWindowID() == focused else {
+    let reached = CGWindowID(fact.id).map { window in
+        keyboardReaches(
+            window: window,
+            frame: fact.frame,
+            hostPid: fact.hostPid,
+            focused: focusedWindowID(),
+            frontPid: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            hostFocusedFrame: focusedWindowFrame
+        )
+    }
+    guard reached == true else {
         control.stopAll(reason: StopReason.focusLost)
         throw HelperError(code: FailureCode.stopped, message: "the window lost the focus")
     }
@@ -338,7 +348,10 @@ func inputResult(
     if payload.isTextual {
         let refusal = inputRefusal(
             secureInput: IsSecureEventInputEnabled(),
-            passwordField: focusedFieldIsPassword(fact.pid)
+            // A service-owned panel: the focused field may be known to either
+            // process, and either saying «password» refuses.
+            passwordField: [fact.pid, fact.hostPid].compactMap { $0 }
+                .contains(where: focusedFieldIsPassword)
         )
         if let refusal {
             throw HelperError(code: refusal.code, message: refusal.message)

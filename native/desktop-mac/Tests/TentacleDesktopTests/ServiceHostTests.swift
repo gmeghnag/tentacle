@@ -1,0 +1,119 @@
+import CoreGraphics
+import XCTest
+
+@testable import tentacle_desktop
+
+/// Which app a macOS system service's window belongs to, and whether the
+/// keyboard reaches a service-owned panel (docs/fix/desktop-windows-usability.md
+/// OD3). PURE: a wrong answer here shows a third-party window as another app's
+/// panel, or posts input to a window nobody verified.
+final class ServiceHostTests: XCTestCase {
+    private let textEdit = RunningAppFact(name: "TextEdit", pid: 100)
+    private let panel = "Open and Save Panel Service (TextEdit)"
+    private let appleBundle = "com.apple.appkit.xpc.openAndSavePanelService"
+    private let systemPath =
+        "/System/Library/Frameworks/AppKit.framework/Versions/C/XPCServices/panel.xpc"
+
+    private func host(
+        name: String? = nil,
+        bundleID: String? = nil,
+        path: String? = nil,
+        apps: [RunningAppFact]? = nil
+    ) -> RunningAppFact? {
+        serviceHost(
+            name: name ?? panel,
+            bundleID: bundleID ?? appleBundle,
+            bundlePath: path ?? systemPath,
+            regularApps: apps ?? [textEdit, RunningAppFact(name: "Safari", pid: 200)]
+        )
+    }
+
+    // Mutation: always return nil → red.
+    func testASystemServiceNamingOneRunningAppHasThatHost() {
+        XCTAssertEqual(host(), textEdit)
+    }
+
+    // A host whose own name has parentheses is still the one app that matches.
+    func testAHostNameWithParentheses() {
+        let beta = RunningAppFact(name: "Editor (Beta)", pid: 300)
+        XCTAssertEqual(host(name: "Open and Save Panel Service (Editor (Beta))", apps: [beta]), beta)
+    }
+
+    // Mutation: drop the `/System/` check → a third-party app is shown as
+    // TextEdit's panel → red.
+    func testANonSystemPathHasNoHost() {
+        XCTAssertNil(host(path: "/Applications/Evil.app"))
+        XCTAssertNil(host(path: "/Users/me/System/Evil.app"))
+    }
+
+    // Mutation: drop the `com.apple.` check → red.
+    func testANonAppleBundleHasNoHost() {
+        XCTAssertNil(host(bundleID: "com.evil.panel"))
+        XCTAssertNil(host(bundleID: "com.applesauce.panel"))
+    }
+
+    func testMissingFactsHaveNoHost() {
+        XCTAssertNil(
+            serviceHost(name: panel, bundleID: nil, bundlePath: systemPath, regularApps: [textEdit]))
+        XCTAssertNil(
+            serviceHost(name: panel, bundleID: appleBundle, bundlePath: nil, regularApps: [textEdit]))
+    }
+
+    func testNoSuffixHasNoHost() {
+        XCTAssertNil(host(name: "Open and Save Panel Service"))
+        XCTAssertNil(host(name: "(TextEdit)"))
+        XCTAssertNil(host(name: "Panel (TextEdit) Service"))
+        XCTAssertNil(host(name: "Panel (Mail)"))
+    }
+
+    // Mutation: take the first match → one of two same-named apps → red.
+    func testTwoRunningAppsWithTheNameHaveNoHost() {
+        XCTAssertNil(host(apps: [textEdit, RunningAppFact(name: "TextEdit", pid: 101)]))
+    }
+
+    // MARK: - the keyboard behind a service-owned panel
+
+    private let frame = CGRect(x: 10, y: 20, width: 600, height: 400)
+
+    private func reaches(
+        focused: CGWindowID? = nil,
+        hostPid: pid_t? = 100,
+        frontPid: pid_t? = 100,
+        hostFrame: CGRect? = nil
+    ) -> Bool {
+        keyboardReaches(
+            window: 7,
+            frame: frame,
+            hostPid: hostPid,
+            focused: focused,
+            frontPid: frontPid,
+            hostFocusedFrame: { _ in hostFrame }
+        )
+    }
+
+    func testTheFocusedWindowItselfIsReached() {
+        XCTAssertTrue(reaches(focused: 7, hostPid: nil))
+    }
+
+    func testAPanelWhoseHostFocusesItsFrameIsReached() {
+        XCTAssertTrue(reaches(focused: 99, hostFrame: frame))
+    }
+
+    // Mutation: skip the frame match → input goes to whatever the host app
+    // focuses (the document behind the panel) → red.
+    func testAnotherFrameInTheHostIsNotReached() {
+        XCTAssertFalse(reaches(focused: 99, hostFrame: frame.offsetBy(dx: 50, dy: 0)))
+        XCTAssertFalse(reaches(focused: 99, hostFrame: nil))
+    }
+
+    // Mutation: skip the frontmost check → red.
+    func testAHostThatIsNotFrontmostIsNotReached() {
+        XCTAssertFalse(reaches(frontPid: 200, hostFrame: frame))
+        XCTAssertFalse(reaches(frontPid: nil, hostFrame: frame))
+    }
+
+    func testAWindowWithNoHostNeedsItsOwnFocus() {
+        XCTAssertFalse(reaches(focused: 99, hostPid: nil, hostFrame: frame))
+        XCTAssertFalse(reaches(focused: nil, hostPid: nil, hostFrame: frame))
+    }
+}

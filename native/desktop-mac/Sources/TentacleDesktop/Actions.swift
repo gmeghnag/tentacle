@@ -21,6 +21,8 @@ struct WindowFact {
     var app: String
     var title: String
     var frame: CGRect
+    /// The app a service-owned panel works for (`serviceHost`), if any.
+    var hostPid: pid_t? = nil
 }
 
 /// The on-screen windows, front to back, layer 0 (ordinary app windows) only and
@@ -51,8 +53,34 @@ func windowFacts() -> [WindowFact] {
     }
 }
 
+/// The one window an op names, with its host (asked for that process only).
 func windowFact(_ id: String) -> WindowFact? {
-    windowFacts().first { $0.id == id }
+    guard var fact = windowFacts().first(where: { $0.id == id }) else { return nil }
+    fact.hostPid = hostOfProcess(fact.pid, regularApps: regularRunningApps())?.pid
+    return fact
+}
+
+/// A window's AX element: asked of its owner, then of the host app when a
+/// service owns it.
+func findWindowElement(
+    owner: pid_t,
+    host: pid_t?,
+    id: CGWindowID,
+    fallbackTitle: String,
+    fallbackFrame: CGRect
+) -> AXUIElement? {
+    for pid in [owner, host].compactMap({ $0 }) {
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, AX_MESSAGING_TIMEOUT_SECONDS)
+        let element = findWindowElement(
+            application,
+            id: id,
+            fallbackTitle: fallbackTitle,
+            fallbackFrame: fallbackFrame
+        )
+        if let element { return element }
+    }
+    return nil
 }
 
 /// The hit test's view of the screen: EVERY on-screen window, front to back —
@@ -108,14 +136,13 @@ func focusResult(window: String, expect: CGRect?) throws -> [String: Any] {
             message: "the window moved or resized since its screenshot"
         )
     }
-    let application = AXUIElementCreateApplication(fact.pid)
-    AXUIElementSetMessagingTimeout(application, AX_MESSAGING_TIMEOUT_SECONDS)
     guard let number = CGWindowID(fact.id) else {
         throw HelperError(code: FailureCode.noSuchWindow, message: "not a window id: \(window)")
     }
     guard
         let element = findWindowElement(
-            application,
+            owner: fact.pid,
+            host: fact.hostPid,
             id: number,
             fallbackTitle: fact.title,
             fallbackFrame: fact.frame
@@ -129,7 +156,8 @@ func focusResult(window: String, expect: CGRect?) throws -> [String: Any] {
         kAXMainAttribute as CFString,
         kCFBooleanTrue
     )
-    NSRunningApplication(processIdentifier: fact.pid)?.activate()
+    // Activating a view service does nothing: its host is the app to bring up.
+    NSRunningApplication(processIdentifier: fact.hostPid ?? fact.pid)?.activate()
     return ["window": fact.id, "app": fact.app]
 }
 
@@ -141,14 +169,13 @@ func closeResult(window: String) throws -> [String: Any] {
     guard let fact = windowFact(window) else {
         throw HelperError(code: FailureCode.noSuchWindow, message: "window \(window) is gone")
     }
-    let application = AXUIElementCreateApplication(fact.pid)
-    AXUIElementSetMessagingTimeout(application, AX_MESSAGING_TIMEOUT_SECONDS)
     guard let number = CGWindowID(fact.id) else {
         throw HelperError(code: FailureCode.noSuchWindow, message: "not a window id: \(window)")
     }
     guard
         let element = findWindowElement(
-            application,
+            owner: fact.pid,
+            host: fact.hostPid,
             id: number,
             fallbackTitle: fact.title,
             fallbackFrame: fact.frame

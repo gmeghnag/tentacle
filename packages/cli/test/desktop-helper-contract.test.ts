@@ -242,6 +242,33 @@ for (const target of TARGETS) {
       }
     });
 
+    // docs/fix/desktop-windows-usability.md: what the default list hands the
+    // model must resolve. Mutation: report an off-screen window as on screen, or
+    // lose a panel's AX window → `no_such_window` → red.
+    t("every on-screen window of a sensible size is resolvable by a read op", async () => {
+      const helper = start();
+      try {
+        helper.send(request(30, { op: "windows" }));
+        const windows = DesktopWindowsResult.parse(resultOf(await helper.reply()));
+        const never = new Set(DEFAULT_NEVER_CAPTURE.map((n) => n.trim().toLowerCase()));
+        const listable = windows.windows.filter(
+          (w) =>
+            !w.minimized &&
+            w.bounds.w >= 100 &&
+            w.bounds.h >= 100 &&
+            !never.has(w.app.trim().toLowerCase()),
+        );
+        expect(listable.length).toBeGreaterThan(0);
+        for (const [index, window] of listable.entries()) {
+          helper.send(request(31 + index, { op: "tree", window: window.id, maxNodes: 1 }));
+          const tree = DesktopTreeResult.parse(resultOf(await helper.reply()));
+          expect(tree.window).toBe(window.id);
+        }
+      } finally {
+        helper.kill();
+      }
+    });
+
     // Mutation: answer a closed or unknown window with an empty tree/shot → the
     // model is told a window exists that does not → red.
     t("a window that does not exist is no_such_window, for both ops", async () => {
