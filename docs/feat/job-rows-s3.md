@@ -587,3 +587,42 @@ validated by daemon, client, projection and dock (holds by reading; untested, fi
 Executor behaviour: the core projection is careful and well tested, but the gate was not
 run (typecheck and lint red), the plan's test list was largely skipped, and the
 `## Execution` section is empty: no as-built record and no drift noted.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-01* (fresh context; the reviewer of round 1)
+
+**Verdict: PASS (APPROVE).** Reviewed `483f47a7..HEAD` (fix round 1 + the gate commit).
+
+Gate: `bun run typecheck` green, including `apps/mobile`; `bun run lint` green
+(3084 files, 0 issues). The 21 touched/new test files pass: 642 pass, 0 fail. Full
+`bun run test` and the e2e gate were not run (that is the orchestrator's merge gate; flow
+27 is still unverified on a simulator).
+
+Round-1 findings, each re-checked:
+
+1. `emptyLedger` import → FIXED: `session-store.ts` uses its own `NO_JOBS` map, and
+   `job-rows.ts:81` is `views[index] ?? null`. Typecheck green.
+2. TUI launch row unreachable → FIXED: the launch branch now runs before `shell`
+   (`render-lines.ts:1012`). The round-1 repro now draws `● nap  Wait a bit 0.0s` /
+   `⎿ $ sleep 20`, and expanded it no longer shows the result text.
+   Mutation (skip the launch branch for `shell`) → 3 fails in `tui/test/job-rows.test.tsx`.
+3. Missing tests → FIXED: exec, tools (+ contract), protocol, daemon, client, cli,
+   core `item-name`, mobile `job-rows`, and the TUI named/unnamed/Ctrl+O cases are now
+   in the diff. Mutations: the daemon `jobMetaWire` and client `boundRow` name checks
+   forced to accept anything → 1 fail each; `listFacts` given the rows unprojected →
+   2 fails (`deriveSlices` settled/live).
+4. Memo miss → FIXED: `createJobLedgerMemo` keys on the `subagents`/`jobs` report
+   references. Mutation (never hit) → `the job ledger memo > an unchanged report keeps
+   the ledger's identity` fails.
+5. Changelog → FIXED: `changelog.d/job-rows-s3.added.md`, one bullet.
+
+Regressions looked for in the fix diff: `deriveSlices` gains an optional `ledgerOf`
+parameter whose default builds the ledger without caching. That is only the
+uncached default; the store passes its memo (`createSessionStore`). The render-order move
+affects only rows carrying `job.kind === "launch"`, which only background `shell` launches
+get. No new HIGH or MEDIUM findings. Every mutation was reverted from a backup, and
+`git status --porcelain` was empty afterwards.
+
+Executor behaviour: addressed all five findings with tests that fail when the fix is
+undone, and recorded fix round 1 under Execution.
