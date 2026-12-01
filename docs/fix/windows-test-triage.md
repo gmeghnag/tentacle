@@ -546,3 +546,13 @@ only; no `src/`, no changelog (`none`).
   (`desktop-link` 2, `desktop-actions-e2e` 1, `serve-resident` 2, `packages-cmd`
   1, `ws-server` 1). New in `after/` and not in the plan: `diagram-wiring` 1,
   `core/project-paths` 1 (not looked at).
+
+### Round 4 — **PASS**
+
+*— claude-opus-5-5, 2026-12-01* (reviewed `main...HEAD`, focus 778e27a4; tests/pins only, no `src/`)
+
+No HIGH/MEDIUM findings. R3 finding 2 closed: `worker-exit-net` test 1 is `posixOnly("os")` with its pin (`posix-only.test.ts`); the justification (D8 no win32 forward, fixture `pgrep`) matches the doc. `explore-search` now uses `shellEnv(shell, {PATH})` like `HostExecution`; the assertions are unchanged, so not loosened.
+
+Gate: 19 touched files 394 pass, 0 fail; `bun run lint` clean; `bun run typecheck` clean. No mobile change, e2e not run. Not verified by me: a full native re-run of the branch (expected 74 fails per Fix round 3).
+
+Attacks: marker-only edit covered by the pin test (red if marker/pin removed); `shellEnv` is the production env path (no weaker test env); no `src/` touched, so no §7 invariant. Same model family as the executor's plan author: shared blind spots possible.
