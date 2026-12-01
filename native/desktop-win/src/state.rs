@@ -7,8 +7,9 @@
 //! is that glue and holds no decision of its own.
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::fail::Failure;
 use crate::latch::{Latch, TakeRefusal};
@@ -22,21 +23,58 @@ pub fn now_ms() -> u64 {
     START.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
-fn writer() -> &'static Mutex<std::io::Stdout> {
-    static OUT: OnceLock<Mutex<std::io::Stdout>> = OnceLock::new();
-    OUT.get_or_init(|| Mutex::new(std::io::stdout()))
+/// What the writer thread is handed, in order.
+enum Out {
+    Line(String),
+    /// Answered once every line queued before it has been written.
+    Drain(Sender<()>),
 }
 
-/// One line on stdout, whole: replies and events never interleave mid-line
-/// (Design: "one mutexed stdout writer").
+/// The queue into the ONE thread that touches stdout. A write waits for as long
+/// as the pipe is full, so no other thread may make one — the controls pump
+/// above all: Windows delivers each LL hook call through its message loop (OD7).
+/// Unbounded on purpose: a full queue would make the sender wait again.
+fn writer() -> &'static Sender<Out> {
+    static OUT: OnceLock<Sender<Out>> = OnceLock::new();
+    OUT.get_or_init(|| {
+        let (queue, due) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("stdout-writer".to_string())
+            .spawn(move || write_lines(due))
+            // Fail closed: a helper that cannot speak must not stay up.
+            .expect("the stdout writer thread must start");
+        queue
+    })
+}
+
+fn write_lines(due: Receiver<Out>) {
+    let mut out = std::io::stdout();
+    for next in due {
+        match next {
+            Out::Line(line) => {
+                // A closed pipe means the link is gone; there is nobody left to
+                // tell.
+                let _ = writeln!(out, "{line}");
+                let _ = out.flush();
+            }
+            Out::Drain(done) => {
+                let _ = done.send(());
+            }
+        }
+    }
+}
+
+/// One line on stdout, whole and in order: replies and events never interleave
+/// mid-line. It only queues, so it never waits for the pipe.
 pub fn emit(line: String) {
-    let mut out = match writer().lock() {
-        Ok(out) => out,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    // A closed pipe means the link is gone; there is nobody left to tell.
-    let _ = writeln!(out, "{line}");
-    let _ = out.flush();
+    let _ = writer().send(Out::Line(line));
+}
+
+/// Wait, at most `timeout`, until every line emitted so far is written (the exit
+/// path: `process::exit` would cut the queue off). False if it is still due.
+pub fn drain(timeout: Duration) -> bool {
+    let (done, written) = mpsc::channel();
+    writer().send(Out::Drain(done)).is_ok() && written.recv_timeout(timeout).is_ok()
 }
 
 fn latches() -> &'static Mutex<Latch> {

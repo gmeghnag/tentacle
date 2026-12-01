@@ -1,5 +1,5 @@
 //! The wire loop and the ops (Windows build only; `main.rs` is the entry).
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -66,14 +66,16 @@ fn serve() {
             }
         }
     }
-    // Every reply that was already being built has been written before the exit:
-    // the writer is synchronous, so draining first is enough. Bounded, because
-    // "EOF → exit 0 promptly" outranks an op that never comes back.
+    // Every reply already being built is waited for, then every queued line:
+    // the writer is its own thread, and `exit` would cut its queue off. Bounded,
+    // because "EOF → exit 0 promptly" outranks an op (or a pipe) that never
+    // comes back.
     let deadline = Instant::now() + Duration::from_millis(2000);
     while IN_FLIGHT.load(Ordering::SeqCst) > 0 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
     }
-    let _ = std::io::stdout().flush();
+    let left = deadline.saturating_duration_since(Instant::now());
+    state::drain(left.max(Duration::from_millis(200)));
     std::process::exit(0);
 }
 

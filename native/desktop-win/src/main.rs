@@ -1,6 +1,7 @@
 // The wire loop (docs/feat/desktop-control-d5.md, Design): a stdin reader, the
-// ops on worker threads, one mutexed stdout writer, and the controls thread
-// (hotkey + LL hooks + WinEvent hooks + tray, one message loop).
+// ops on worker threads, one stdout writer thread fed by a queue, and the
+// controls thread (hotkey + LL hooks + WinEvent hooks + tray, one message
+// loop).
 //
 // The shape is deliberate: `transport`-style concurrency. A long `shot` must not
 // hold up an `arm`, and a `bad_request` line must not end the wire — the link has

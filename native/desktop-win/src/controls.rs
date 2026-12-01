@@ -5,8 +5,10 @@
 //! - the LL hook procs do almost nothing. Windows silently removes a low-level
 //!   hook whose callback is slow, and then the person's own input no longer
 //!   stops a lease — so a proc reads one ATOMIC, maybe defers a stop, and
-//!   returns. It never takes a lock and never writes: `stop_all` and its
-//!   `stopped` events run on the pump thread, woken by a posted message;
+//!   returns. It never takes a lock and never writes: `stop_all` runs on the
+//!   pump thread, woken by a posted message. The pump delivers the hook calls,
+//!   so it never writes either: `state::emit` only queues the `stopped` lines
+//!   for the writer thread;
 //! - an event we injected (`LL*HF_INJECTED`, our `dwExtraInfo` tag) is not the
 //!   person: acting must not stop the token it is acting under;
 //! - liveness is published only when the hotkey AND both hooks are installed:
@@ -233,7 +235,9 @@ unsafe extern "system" fn win_event(
 mod tests {
     use super::*;
     use crate::latch::{Armed as Token, Kind};
+    use std::sync::mpsc;
     use std::sync::MutexGuard;
+    use std::time::Duration;
 
     /// The latch, the writer and the pending stop are ONE set of globals: the
     /// tests below share the process, so they take turns.
@@ -336,6 +340,62 @@ mod tests {
         assert!(state::any_armed(), "the hook proc must not drop the token itself");
         assert_eq!(PENDING_STOP.swap(0, Ordering::SeqCst), STOP_CODE_USER_INPUT);
         state::stop_all(protocol::STOP_USER_INPUT);
+    }
+
+    /// Run `work` while stdout is stalled — the test holds its lock, which is
+    /// what a write waiting on a full pipe looks like to everyone else — and
+    /// say whether it returned anyway.
+    fn returns_while_stdout_is_stalled(work: impl FnOnce() + Send + 'static) -> bool {
+        let (done, returned) = mpsc::channel();
+        let stalled = std::io::stdout().lock();
+        let worker = std::thread::spawn(move || {
+            work();
+            done.send(()).ok();
+        });
+        let in_time = returned.recv_timeout(Duration::from_secs(5)).is_ok();
+        drop(stalled);
+        worker.join().ok();
+        in_time
+    }
+
+    /// Windows delivers every LL hook call through the pump thread's message
+    /// loop, so a pump waiting on the pipe is a hook that does not answer.
+    #[test]
+    fn the_pump_flush_does_not_wait_for_a_stalled_stdout() {
+        let _turn = serial();
+        arm_one();
+        let in_time = returns_while_stdout_is_stalled(|| {
+            request_stop(STOP_CODE_USER_INPUT);
+            flush_stop();
+        });
+        assert!(in_time, "the pump's flush must not wait for stdout");
+        assert!(!state::any_armed());
+    }
+
+    /// The pump's other writes (the hotkey's and the menu's stop, the menu's
+    /// `extend`) have the same duty.
+    #[test]
+    fn a_stop_or_an_event_from_the_pump_does_not_wait_for_a_stalled_stdout() {
+        let _turn = serial();
+        arm_one();
+        let in_time = returns_while_stdout_is_stalled(|| {
+            state::stop_all(protocol::STOP_HOTKEY);
+            state::emit(protocol::event_line("extend", "tok", None));
+        });
+        assert!(in_time, "a stop or an event must not wait for stdout");
+        assert!(!state::any_armed());
+    }
+
+    /// What the EOF exit relies on: `drain` says "written" only once it is.
+    #[test]
+    fn drain_waits_for_the_queued_lines() {
+        let _turn = serial();
+        let stalled = std::io::stdout().lock();
+        state::emit(protocol::event_line("extend", "tok", None));
+        let early = state::drain(Duration::from_millis(200));
+        drop(stalled);
+        assert!(!early, "a line still waiting for the pipe is not drained");
+        assert!(state::drain(Duration::from_secs(5)));
     }
 
     /// The cheap read the hook procs make has to follow the latch both ways, or

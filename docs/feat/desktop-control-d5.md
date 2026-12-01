@@ -472,6 +472,45 @@ the unit test calls the procs directly.
 the five desktop TS files 105 pass; `bunx biome check` clean on the six reformatted files. Whole-repo
 `bun run check` is the orchestrator's script.
 
+### Fix round 2
+
+*— claude-sonnet-5-5, 2026-12-01*
+
+**Status: PARTIAL — written, NOT COMPILED, NOT RUN.** The harness permission mode refused
+`sync.sh` / `cargo.sh` (the ssh path to the PC), and I did not try another route. I know of no Rust
+toolchain on the dev Mac. There is no red, no green and no mutation result for this round.
+
+**Review round 2, finding 2 (MEDIUM, the pump thread blocks in `emit`).** Cause: `emit` wrote and
+flushed on the caller's thread, so `flush_stop`, the hotkey, the tray menu and the exit path all
+waited for the pipe on the thread that delivers the LL hook calls.
+
+- `state.rs` — `emit` now only queues onto an unbounded channel; one `stdout-writer` thread is the
+  sole writer. This covers every pump-thread caller at once, so `controls.rs` and `tray.rs` logic is
+  unchanged. One FIFO queue keeps the old order (a `stopped` line before the failure reply of the
+  same op). New `drain(timeout)`.
+- `wire.rs` — the EOF path calls `drain` (what is left of the 2 s, at least 200 ms) in place of
+  `stdout().flush()`, which would also have waited without bound on a stalled pipe.
+- `controls.rs`, `main.rs` — comments; three tests: `the_pump_flush_does_not_wait_for_a_stalled_stdout`,
+  `a_stop_or_an_event_from_the_pump_does_not_wait_for_a_stalled_stdout` (both hold the stdout lock),
+  `drain_waits_for_the_queued_lines`.
+- Drift from Design: "one mutexed stdout writer" is now one writer thread fed by a queue.
+- Debt: a stalled pipe no longer blocks the workers, so queued lines are held in memory without bound
+  (before: one blocked thread per line).
+
+**To verify (on the PC, or CI's `windows-latest` `cargo test` / `cargo build --release`):**
+
+1. Green: `sync.sh`, then `cargo.sh test` and `cargo.sh "build --release"` (both scripts are in
+   `.tentacle/tmp/desktop-control-d5/`).
+2. Red: the new tests with the old `emit` body (mutex + `writeln` on the caller) — the two
+   `…stalled_stdout` tests must fail on their `in_time` assertion. `drain` must stay defined to
+   compile.
+3. Mutations, expected (predicted, not observed): inline write in `emit` → both `…stalled_stdout`
+   tests red; `drain` returns `true` at once → `drain_waits_for_the_queued_lines` red; no `drain` in
+   `serve` → a `probe` line piped into the built exe, then EOF, can lose its reply (a race, no unit
+   test).
+4. Round 2's own item 3 is still open: put `stop_all` back into `keyboard_hook` →
+   `a_person_s_key_does_not_stop_the_lease_in_the_hook` must fail.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-01* (fresh context; same model family as the planner, so we may share blind spots)
