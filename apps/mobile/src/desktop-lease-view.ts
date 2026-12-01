@@ -66,6 +66,20 @@ export function pictureOf(result: DesktopThumbnailResult): DesktopPicture | null
   return { uri: `data:${mimeType};base64,${data}`, width, height };
 }
 
+/**
+ * The height of a window picture drawn in a box `boxWidth` wide: the picture's
+ * own shape, capped at `max`. The box keeps the full width and the picture is
+ * contained in it (a style cap over an aspect ratio would narrow it instead).
+ */
+export function pictureHeight(
+  boxWidth: number,
+  picture: { readonly width: number; readonly height: number },
+  max: number,
+): number {
+  const shaped = (boxWidth * picture.height) / picture.width;
+  return Number.isFinite(shaped) && shaped > 0 ? Math.min(Math.round(shaped), max) : max;
+}
+
 export function formatLeft(ms: number): string {
   const seconds = Math.ceil(Math.max(0, ms) / 1000);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;

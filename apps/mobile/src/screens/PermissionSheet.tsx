@@ -26,6 +26,7 @@ import {
 } from "react-native";
 import { askCard } from "../ask-card.ts";
 import { askSurface } from "../ask-park.ts";
+import { pictureHeight } from "../desktop-lease-view.ts";
 import { type PermissionSheet, type SheetState, replyCopy } from "../permission-sheet.ts";
 import { DENSE_FONT_SCALE, type Palette, radius, size, typography } from "../theme.ts";
 import { AskCard, AskOrigin } from "../ui/AskCard.tsx";
@@ -38,6 +39,8 @@ const MONO_ADVANCE = 0.6;
 const MONO_SIZE = 14;
 /** Sheet padding (20 × 2) + the command box padding (12 × 2). */
 const CHROME_WIDTH = 64;
+/** The tallest the window picture is drawn: the card stays under it at L. */
+const PREVIEW_MAX = 280;
 
 export interface PermissionSheetViewProps {
   readonly sheet: PermissionSheet;
@@ -116,7 +119,7 @@ export function PermissionSheetView({
           accessibilityLabel="The window this ask is about"
           source={{ uri: asking.preview.uri }}
           resizeMode="contain"
-          style={[styles.preview, { aspectRatio: asking.preview.width / asking.preview.height }]}
+          style={[styles.preview, { height: pictureHeight(width, asking.preview, PREVIEW_MAX) }]}
         />
       )}
       {view !== null && view.kind === "asking" && asking !== null ? (
@@ -222,7 +225,7 @@ export function PermissionSheetView({
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  preview: { width: "100%", maxHeight: 220 },
+  preview: { width: "100%" },
   // 0–56: 12 pt under the grabber, then the 44 pt header row.
   band: { height: 56, paddingTop: 12, paddingHorizontal: 20, justifyContent: "center" },
   hairline: { height: StyleSheet.hairlineWidth },

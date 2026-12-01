@@ -443,6 +443,77 @@ base64 until BF5 (O1); a banner behind a pushed screen still counts as visible
 while expanded. `bun install --frozen-lockfile` was run in the worktree (mobile
 deps were missing).
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-01*
+
+**Finding 1 (HIGH, «Allow once» / «Allow 10 min» separate): NOT built here.** It
+is not in the approved Implementation, and the orchestrator's
+`.tentacle/tmp/orchestration/extras/desktop-control-d4b.txt` («Owner decision
+30/11 23:10»: three answers on the phone AND in the PC TUI, fresh-context Opus
+review) scopes it to `desktop-control-d4b`. Grants still behave as D3. The
+orchestrator must confirm that d4 may merge without it, and track d4b (O8 also
+uses that name).
+
+**Finding 2 (MEDIUM, S5 partial): simulator check done; mockups still unseen.**
+New flow `51-desktop-control` over the CLI tests' fake helper (a `desktop-helper`
+hook installs it and restarts `serve`): the `/tools` desktop band and note, the
+ask's thumbnail, compact → expanded banner, +10 min, Stop, light and dark, and
+the helper's op log (one `input`, `arm` twice on one token, `disarm`).
+
+It found two defects, both fixed:
+
+- **Deny / Allow once were below the screen edge** on a picture ask at the middle
+  detent: the tap on Allow once parked the ask. Such an ask now opens at L
+  (`sheet-plan.ts` `picture`, `routes.ts`, `App.tsx`, `SessionScreen.tsx`). A
+  remembered detent still wins.
+- **Neither picture was full width** (`maxHeight` over `aspectRatio` narrowed
+  it, left-aligned in the sheet). The height now comes from `pictureHeight`
+  (sheet cap 280, banner cap 220); mockup kit regenerated.
+
+**Drift:** the L detent and those four files are not in the Files list.
+
+**Red** (app built from ef531765 sources + the flow, run 1796081715271;
+`Assertion is false: id: desktop-banner is visible`):
+
+```
+51-desktop-control  FAIL    114      1
+GATE FAIL — 0 passed, 1 failed, 0 known-bug, 0 quarantined (of 1; 114 s)
+```
+
+**Green** (run 1796081995166):
+
+```
+51-desktop-control  PASS    118      1
+GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 118 s)
+```
+
+**Regression** (run 1796082521982: flows 08, 08b, 08c, 10, 50, 51, 35):
+`GATE PASS — 7 passed, 0 failed, 0 known-bug, 0 quarantined (of 7; 587 s)`.
+
+**Mutations (each red, then restored):**
+
+| Mutation | Result |
+|---|---|
+| F1 drop the `picture` rule in `initialDetent` | 1 fail (opens at L) |
+| F2 `pictureHeight` returns the cap | 1 fail (height) |
+| F3 `App.tsx` drops `route.params.picture` | 1 fail (wiring) |
+| F4 the screen drops the `picture` param | 1 fail (wiring) |
+| F5 `aspectRatio` back on the sheet picture | 1 fail (wiring) |
+| F6 `state` missing from the hook query keys (the first harness build) | 1 fail (`queryOf`) |
+
+**Narrow runs:** mobile tests + mockup kit + three desktop CLI files: 6333 pass,
+1 fail (kit drift); after `bun run mockup-kit` the kit and harness files: 44
+pass, 0 fail. `biome check apps/mobile packages/cli/test/fixtures tools` and
+`tsc -p apps/mobile` clean.
+
+**Not verified:** the look against mockups 1B/2A/2B (outside this agent's
+directories); a 667 pt phone and iOS 18; a picture ask queued behind an ask whose
+sheet is already up at M keeps that detent (the opening index applies at push);
+the full e2e gate. **Seen, not touched:** a short `--only` run that restarts
+`serve` prints the seeder's held turn failing («the daemon restarted»); the gate
+still passes. The banner's closed chevron (`⌄`) renders smaller than the open one.
+
 ## Review
 
 *— <model-id>, <date>*

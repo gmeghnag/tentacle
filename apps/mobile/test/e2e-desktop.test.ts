@@ -1,0 +1,55 @@
+/**
+ * Flow 51's harness (docs/feat/desktop-control-d4.md S5): the hooks it calls are
+ * served, and the fake helper it installs is found, probed and captured through
+ * the REAL desktop link, then gone once removed.
+ */
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createDesktopLink } from "../../../packages/cli/src/desktop-link.ts";
+import { desktopOps, setDesktopHelper } from "../e2e/desktop-fixture.ts";
+import { hookFor, queryOf } from "../e2e/hooks.ts";
+import { FLOWS } from "../e2e/run.ts";
+
+const REPO = join(import.meta.dir, "..", "..", "..");
+
+describe("flow 51's harness", () => {
+  test("the flow runs and its hooks are served", () => {
+    expect(FLOWS).toContain("51-desktop-control");
+    expect(hookFor("/desktop-helper")).toBe("desktop-helper");
+    expect(hookFor("/desktop-ops")).toBe("desktop-ops");
+    // The server passes only the keys it names: a dropped `state` is a 500.
+    expect(queryOf(new URL("http://h/desktop-helper?state=on"))).toEqual({ state: "on" });
+  });
+
+  test("the installed helper probes ok, captures the run's picture and is removable", async () => {
+    // A space in the path: the wrapper script quotes it.
+    const runDir = mkdtempSync(join(tmpdir(), "flow 51 "));
+    const configDir = join(runDir, "config");
+    const paths = { repo: REPO, runDir, configDir };
+    const link = () => createDesktopLink({ configDir, execPath: join(runDir, "bun") });
+    try {
+      setDesktopHelper(paths, true);
+      const live = link();
+      try {
+        expect(await live.ready()).toMatchObject({ offered: true, actions: true });
+        expect(await live.call("shot", { window: "w-notes", maxEdge: 320 })).toMatchObject({
+          app: "Notes",
+          width: 320,
+          height: 200,
+        });
+        await live.call("arm", { token: "t1", session: "s1" });
+        expect(desktopOps(runDir)).toEqual(["arm t1 s1"]);
+      } finally {
+        live.dispose();
+      }
+      setDesktopHelper(paths, false);
+      const gone = link();
+      expect(await gone.ready()).toEqual({ offered: false, reason: "no helper installed" });
+      gone.dispose();
+    } finally {
+      rmSync(runDir, { recursive: true, force: true });
+    }
+  });
+});

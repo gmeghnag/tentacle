@@ -1,0 +1,148 @@
+appId: so.tentacle.app
+onFlowComplete:
+  - runScript:
+      file: "51-desktop-off.js"
+---
+# 51-desktop-control (docs/feat/desktop-control-d4.md S5): desktop control from
+# the phone, over a FAKE helper on the harness's computer. The Tools sheet's
+# `desktop` band is switched on; the ask shows the window's thumbnail above the
+# card; Allow opens the lease; the banner is compact, expands to the live
+# thumbnail, +10 min adds ten minutes, Stop ends it. The helper's own op log is
+# the computer-side proof. Its own session (`DESKTOP_ID`). Each `_shot` name is
+# two screenshots (light, dark).
+- runScript:
+    file: "51-desktop-on.js"
+- runFlow: _pair.yaml
+- tapOn:
+    id: "computer-${output.computerId}"
+- assertVisible:
+    id: "sessions-list"
+- scrollUntilVisible:
+    element:
+      id: "session-${DESKTOP_ID}"
+    direction: DOWN
+- tapOn:
+    id: "session-${DESKTOP_ID}"
+- assertVisible:
+    id: "session-view"
+- extendedWaitUntil:
+    visible:
+      id: "floating-activity"
+    timeout: 30000
+# --- The /tools desktop row --------------------------------------------------
+- runFlow:
+    file: _hub-fan.yaml
+    env:
+      ITEM: "tools"
+- tapOn:
+    id: "hub-item-tools"
+- extendedWaitUntil:
+    visible:
+      id: "tools-sheet"
+    timeout: 10000
+- runFlow: _sheet-expand.yaml
+- tapOn:
+    id: "tools-segment-tool"
+- extendedWaitUntil:
+    visible:
+      id: "tools-bands"
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: "tools-tool:desktop-switch"
+    direction: DOWN
+    centerElement: true
+    timeout: 15000
+# The note is in the OPEN band, over its member tools.
+- tapOn:
+    id: "tools-tool:desktop"
+- scrollUntilVisible:
+    element:
+      text: "[\\s\\S]*every action asks you[\\s\\S]*"
+    direction: DOWN
+    timeout: 10000
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "51-tools-desktop"
+# Off by default: on, through the daemon.
+- scrollUntilVisible:
+    element:
+      id: "tools-tool:desktop-switch"
+    direction: UP
+    centerElement: true
+    timeout: 15000
+- tapOn:
+    id: "tools-tool:desktop-switch"
+- waitForAnimationToEnd
+- tapOn:
+    id: "tools-close"
+- extendedWaitUntil:
+    notVisible:
+      id: "tools-sheet"
+    timeout: 10000
+# --- The ask, with the window's thumbnail ------------------------------------
+- runScript:
+    file: "51-desktop-prompt.js"
+- extendedWaitUntil:
+    visible:
+      id: "perm-sheet"
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: "perm-preview"
+    timeout: 15000
+- assertVisible:
+    id: "perm-allow_once"
+- assertVisible:
+    id: "perm-reject_once"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "51-ask"
+- tapOn:
+    id: "perm-allow_once"
+# --- The banner: compact, then expanded --------------------------------------
+- extendedWaitUntil:
+    visible:
+      id: "desktop-banner"
+    timeout: 20000
+- assertNotVisible:
+    id: "desktop-banner-thumb"
+- assertNotVisible:
+    id: "desktop-banner-stop"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "51-banner-compact"
+- tapOn:
+    id: "desktop-banner-toggle"
+- extendedWaitUntil:
+    visible:
+      id: "desktop-banner-thumb"
+    timeout: 20000
+- assertVisible:
+    id: "desktop-banner-extend"
+- assertVisible:
+    id: "desktop-banner-stop"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "51-banner-expanded"
+# Under ten minutes left before the tap, over ten after it: one +10.
+- assertVisible:
+    text: "[\\s\\S]*Controlling Notes[\\s\\S]* [0-9]:[0-5][0-9] left[\\s\\S]*"
+- tapOn:
+    id: "desktop-banner-extend"
+- extendedWaitUntil:
+    visible:
+      text: "[\\s\\S]*Controlling Notes[\\s\\S]* 1[0-9]:[0-5][0-9] left[\\s\\S]*"
+    timeout: 15000
+- tapOn:
+    id: "desktop-banner-stop"
+- extendedWaitUntil:
+    notVisible:
+      id: "desktop-banner"
+    timeout: 15000
+- runScript:
+    file: "51-desktop-ops.js"

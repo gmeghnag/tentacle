@@ -10,8 +10,20 @@ import {
   type DesktopBannerSession,
   createDesktopBanner,
   formatLeft,
+  pictureHeight,
   pollPlan,
 } from "../src/desktop-lease-view.ts";
+
+describe("a window picture's height in a full-width box", () => {
+  test("follows the picture's shape, capped; a broken size takes the cap", () => {
+    // 320 × 200 across 440 pt: full width, nothing cut.
+    expect(pictureHeight(440, { width: 320, height: 200 }, 280)).toBe(275);
+    // A tall window is capped (the box stays full width; the picture is contained).
+    expect(pictureHeight(440, { width: 200, height: 320 }, 280)).toBe(280);
+    expect(pictureHeight(392, { width: 320, height: 200 }, 220)).toBe(220);
+    expect(pictureHeight(440, { width: 0, height: 200 }, 280)).toBe(280);
+  });
+});
 
 const LEASE = {
   leaseId: "L1",

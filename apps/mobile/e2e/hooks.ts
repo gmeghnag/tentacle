@@ -33,6 +33,8 @@ export type HookName =
   | "model-release"
   | "model-replies"
   | "edit-calls"
+  | "desktop-helper"
+  | "desktop-ops"
   | "queue-state"
   | "laptop-enqueue"
   | "laptop-cancel"
@@ -110,6 +112,8 @@ export interface HookQuery {
   readonly prompt?: string;
   readonly answer?: string;
   readonly file?: string;
+  /** `desktop-helper`: `on` or `off`. */
+  readonly state?: string;
   /** `laptop-enqueue`: the text the LAPTOP queues into the running turn. */
   readonly text?: string;
   /** `pair-start`'s window length (flow 07 needs a short one). */
@@ -289,6 +293,13 @@ export interface HookActions {
   readonly notifyPayload: () => Promise<{
     readonly payload: { readonly aps: unknown; readonly tp: unknown };
   }>;
+  /**
+   * Flow 51: install or remove the FAKE desktop helper and restart `serve`
+   * (it probes its helper once, at start-up).
+   */
+  readonly desktopHelper: (on: boolean) => Promise<void>;
+  /** The requests the fake desktop helper accepted: the daemon's side of flow 51. */
+  readonly desktopOps: () => readonly string[];
   /** The real pending asks on a session, oldest first (a flow names one). */
   readonly pendingAsk: (sessionId: string) => Promise<readonly string[]>;
   /**
@@ -338,6 +349,8 @@ export function hookFor(path: string): HookName | undefined {
     case "model-release":
     case "model-replies":
     case "edit-calls":
+    case "desktop-helper":
+    case "desktop-ops":
     // Handled below but never routed until the first gate run found flows 13–15
     // dying on `404 unknown hook` (docs/feat/mobile-e2e-gate.md).
     case "queue-state":
@@ -388,6 +401,7 @@ const HOOK_QUERY_KEYS = [
   "prompt",
   "answer",
   "file",
+  "state",
   "text",
   "ttlMs",
   "project",
@@ -518,6 +532,16 @@ export function startHooks(deps: { readonly actions: HookActions }): Hooks {
             return Response.json({ ok: true, hook, prompts: deps.actions.modelPrompts() });
           case "model-release":
             return Response.json({ ok: true, hook, released: deps.actions.modelRelease() });
+          case "desktop-helper": {
+            const state = required(query.state, "state");
+            if (state !== "on" && state !== "off") {
+              throw new Error("the state parameter must be on or off");
+            }
+            await deps.actions.desktopHelper(state === "on");
+            return Response.json({ ok: true, hook, state });
+          }
+          case "desktop-ops":
+            return Response.json({ ok: true, hook, ops: deps.actions.desktopOps() });
           case "model-replies":
             return Response.json({ ok: true, hook, replies: deps.actions.modelReplies() });
           case "edit-calls":

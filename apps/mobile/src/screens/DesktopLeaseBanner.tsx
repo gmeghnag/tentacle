@@ -8,10 +8,18 @@
  * `desktop-banner-extend`, `desktop-banner-stop`.
  */
 import type { JSX } from "react";
-import { Image, Pressable, StyleSheet, View } from "react-native";
-import type { DesktopBanner, DesktopBannerView } from "../desktop-lease-view.ts";
+import { Image, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
+import {
+  type DesktopBanner,
+  type DesktopBannerView,
+  pictureHeight,
+} from "../desktop-lease-view.ts";
 import { DENSE_FONT_SCALE, type Palette, radius, size, typography } from "../theme.ts";
 import { Text } from "../ui/Text.tsx";
+
+/** The box's margin and padding, both sides: what the picture does not get. */
+const BOX_CHROME = 48;
+const THUMB_MAX = 220;
 
 export interface DesktopLeaseBannerProps {
   readonly palette: Palette;
@@ -24,6 +32,7 @@ export function DesktopLeaseBanner({
   view,
   actions,
 }: DesktopLeaseBannerProps): JSX.Element {
+  const { width } = useWindowDimensions();
   if (view.kind === "ended") {
     return (
       <View testID="desktop-banner" style={[styles.box, { backgroundColor: palette.fill }]}>
@@ -69,7 +78,10 @@ export function DesktopLeaseBanner({
               accessibilityLabel={`The ${view.app} window now`}
               source={{ uri: view.thumbnail.uri }}
               resizeMode="contain"
-              style={[styles.thumb, { aspectRatio: view.thumbnail.width / view.thumbnail.height }]}
+              style={[
+                styles.thumb,
+                { height: pictureHeight(width - BOX_CHROME, view.thumbnail, THUMB_MAX) },
+              ]}
             />
           )}
           <View style={styles.buttons}>
@@ -119,7 +131,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   box: { marginHorizontal: 12, marginVertical: 4, borderRadius: radius.tile, padding: 12, gap: 8 },
   row: { flexDirection: "row", alignItems: "center", gap: 12 },
-  thumb: { width: "100%", maxHeight: 220 },
+  thumb: { width: "100%" },
   buttons: { flexDirection: "row", gap: 12 },
   button: {
     flex: 1,
