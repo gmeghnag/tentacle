@@ -233,4 +233,61 @@ worktree root, following *Execution protocol*:
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-sonnet-5-5, 2026-12-01* (the spawn brief asked for a
+`claude-opus-5-5` signature; the model that ran is `claude-sonnet-5-5`, the same
+one that signed the plan and Execution, so this is a fresh context only. The
+exec commit is labelled `deepseek`.)
+
+**APPROVE.** No HIGH or MEDIUM finding. The PENDING proof was run here.
+
+### Real build proof (`01-shell`, sim `0B43D716-…`, iOS 26)
+
+"Before" is this tree with the `run:ios` env temporarily set to plain `env`
+(restored once `xcodebuild` had started), run with `--no-app-cache`.
+
+| | before (base env) | after (branch) |
+|---|---|---|
+| gate | `GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 48 s)` | same line, `47 s` |
+| run id | `1796089892122` | `1796089423112` |
+| `ONLY_ACTIVE_ARCH` / `ARCHS` in raw log | `NO` / `arm64 x86_64` | `YES` (43 exports, no `NO`) / `arm64` |
+| arm64 targets 15.1 / 16.4 / 18.0 | 1896 / 302 / 28 | 1900 / 302 / 32 |
+| x86_64 targets 15.1 / 16.4 / 18.0 | 1900 / 302 / 32 | **0 / 0 / 0** |
+| `build-ios26.log` birth → mtime | 6 m 32 s | 5 m 54 s |
+
+The only `x86_64-apple` text after the fix is 4 lines listing the swiftmodule
+files of the prebuilt `ExpoModulesJSI.framework`. Times are one sample each and
+not like for like: "after" ran first, with no `ios/` or `.expo/`, at a higher
+load; "before" reused that tree. The gate passes both ways; the red is the arch
+rows. **Not verified:** `lipo` on the app and the appex (the command needed an
+approval); run `lipo -archs` on the `app: built` path.
+
+### Gate
+
+`e2e-sim-arch`, `e2e-gate`, `e2e-shard`, `e2e-remote`: 158 pass, 0 fail.
+`bun run lint`: 2998 files, clean. `bun run typecheck`: clean. The full suite was
+not run (brief: touched files).
+
+### Mutations (all killed; tree clean afterwards)
+
+env line dropped: 3 fail · inherited value wins: 1 · variable set on prebuild:
+2 · log made unconditional: 1 · prebuild failure ignored: 1 · extra
+`ARCHS = arm64` line: 1.
+
+### Premises
+
+TRUE: Context symptom (before column); `XcodeBuild.js:264-274`, `:277-316`,
+`:319`, `:489-501`; `run/ios/index.js:34-55`, `:87-100`; `run.ts` `maestroEnv`
+and the `resolveApp` build call; `parallel.ts:187`; `shard.ts:380`, `:419-425`;
+`remote-plan.ts:273-285`; `.gitignore:40`.
+
+### Attacks tried
+
+- Second build site: none (`run:ios` appears once; both callers use `resolveApp`).
+- Pods and extension escape the override: no `ONLY_ACTIVE_ARCH=NO` export left.
+- Device/release leak: the variable is only on the harness child, and the setting
+  is conditional on the simulator SDK.
+- Old universal or new arm64 cache entry: per-worktree cache; the Intel remote
+  case is the accepted, loud one in Failure modes.
+
+The executor stayed in scope, declared the missing proof honestly and did not
+start a second build while another chain was building.
