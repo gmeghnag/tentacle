@@ -890,24 +890,28 @@ describe("the seams a host drives (docs/feat/remote-access-pair.md S1.1)", () =>
 
   test("a signal aborted WHILE asking writes the decline and adds nothing", async () => {
     // Mutation: skip `refuse` on the abort path → a waiting daemon keeps the
-    // phone at `waiting` until the window expires.
+    // phone at `waiting` until the window expires. Mutation: drop
+    // `aborted.promise` from the race → the cancel is answered by the window
+    // instead, so `err` is the EXPIRY line (review round 1, finding 1): the
+    // short `ttlMs` below makes that mutant end within the test.
     const configDir = newDir();
     recordServing(configDir);
     const spy = spyWrites();
     const controller = new AbortController();
     const out: string[] = [];
+    const err: string[] = [];
     let asked = 0;
     const code = await pairCommand({
       projectDir: PROJECT_DIR,
       configDir,
       interfaces: LAN,
       workload: false,
-      ttlMs: 5_000,
+      ttlMs: 500,
       pollMs: PAIR_POLL_MS,
       signal: controller.signal,
       writes: spy.writes,
       out: (text) => out.push(text),
-      err: () => {},
+      err: (text) => err.push(text),
       ask: async () => {
         asked += 1;
         controller.abort(); // cancelled with the question on screen
@@ -931,6 +935,10 @@ describe("the seams a host drives (docs/feat/remote-access-pair.md S1.1)", () =>
     expect(code).toBe(1);
     expect(spy.decided).toEqual([false]);
     expect(spy.added).toEqual([]);
+    // The cancel ends the question NOW: the expiry line here would mean the
+    // window (not the cancel) answered it.
+    expect(err.at(-1)).toBe("[pair] cancelled.\n");
+    expect(err.some((line) => line.includes("expired before you answered"))).toBe(false);
   });
 
   test("`show` takes the QR, the payload and the facts; out/err get none of them", async () => {

@@ -520,6 +520,36 @@ Green after the fix (narrow runs only): the 11 structure/builtin-skills files, 8
 `pair-app` + `app-residue-structure`, 10 pass; `biome check` on the 14 changed files,
 clean. No behavioural test changed.
 
+### Fix round 1
+
+*— claude (this harness exposes no model id), 2026-12-01*
+
+Review round 1's one MEDIUM, fixed. No production code changed (the only edit is the
+test that was supposed to pin the property): `git diff --stat` after the round is
+`packages/cli/test/pair.test.ts | 14 +++++++++++---`.
+
+- **Finding 1 (MEDIUM) — `packages/cli/test/pair.test.ts:891` ("aborted WHILE
+  asking") did not catch its own mutation.** Drift: none in the code; the DEFECT was
+  in the test's oracle. With `aborted.promise` dropped from the race, the never-answered
+  `ask` runs to the window, and `expiredBeforeAnswer` writes the same `decide(false)`
+  and returns 1 — so `decided`/`code`/`added` matched either way. Changed the test to
+  capture `err` (`err: (text) => err.push(text)`) and assert the *cancel* line is the
+  last thing said (`err.at(-1)` = `"[pair] cancelled.\n"`, and no
+  `"expired before you answered"` line), plus `ttlMs` 5 000 → 500 so that mutant ENDS
+  inside the test instead of hanging on a long window. The property pinned is the one
+  the review named: a cancel ends the question NOW, not at the window's expiry.
+- Red before green: mutation A (`aborted.promise` removed from `Promise.race`,
+  `pair.ts:820`) → `expect(err.at(-1)).toBe("[pair] cancelled.\n")` red in 502 ms
+  (`Received: "[pair] the code expired before you answered, so the device was not
+  added."`), 33 pass / 1 fail. Mutation B (the test's own documented mutant: skip
+  `refuse(writes, false)` on the `answer === ABORTED` path) → red on
+  `expect(spy.decided).toEqual([false])`, 33 pass / 1 fail. Both reverted; `pair.ts`
+  is byte-identical to the branch (`git diff --stat` shows the test file only).
+- Green after: `bun test packages/cli/test/pair.test.ts` 34 pass, 0 fail; the
+  neighbouring pair files (`pair-offline`, `tui/pair-app`) 20 pass, 0 fail;
+  `bunx biome check` on the two files clean. Full `check` is the orchestrator's gate
+  after this round (AGENTS §4 delegation in the spawn brief).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-01* · fresh context. Same model family as the planner, different from the executor (DeepSeek).
