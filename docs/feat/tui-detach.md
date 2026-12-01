@@ -5,6 +5,12 @@
 > **Type:** feat · **Size:** M · **Blast:** load-bearing (session hand-over, writer class, TUI teardown) · **Suited:** Opus executes; mandatory fresh-context Review red-teaming "one session path", "single broker", "one writer class per session", the pod lifecycle `--rm` net
 > **Changelog:** `changelog.d/tui-detach.added.md`
 
+> **OWNER AMENDMENT (01/12 19:25 — in scope of THIS task):** «oggi con /remote-control se poi fai quit lo manda in bg il daemon, invece se faccio /quit devo uscire, solo /detach deve uscire mandando in bg».
+> - `/quit` ALWAYS means «end it»: in a local TUI that did `/remote-control` (session now hosted by the daemon), `/quit` must CLOSE the session (the daemon ends it → archived, as `session/close` does), not leave it running in the background as today. If another client is attached (the phone, a `connect`), ask once in the TUI («the phone is on this session — end it for everyone? y/N»); N = stay.
+> - `/detach` is the ONLY command that leaves the session running in the background and exits.
+> - On `connect`: `/quit` keeps today's meaning ONLY if the owner's nomenclature eval (docs/eval/session-verbs.md, running) does not change it — implement the local/remote-control case now; leave `connect` as is and note it in Notes/debt.
+> - Tests: red first for «remote-control then /quit → the daemon session is closed (archived)», and «… with the phone attached → asks; N keeps it».
+
 ## Context
 
 *— claude-opus-5-5, 2026-12-01*
