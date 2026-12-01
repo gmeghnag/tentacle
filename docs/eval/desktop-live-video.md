@@ -589,6 +589,14 @@ fallbacks that are not listed.
    hotel firewalls) or TURN-TLS on 5349 (free, fails behind strict
    firewalls)? *Recommend the second IPv4.*
 
+### Owner decisions and the photo test (2026-12-01, 23:55–00:10)
+
+- **E5: PASS.** The LG OLED48C2 browser, launched over SSAP, receives WebRTC H.264 1080p in a `<video>` and plays 25–30 fps. A **canvas** receiver decodes but paints NOTHING (black screen): it is dropped for this TV.
+- **Glass-to-glass on the LAN:** the owner took 3 photos of the Mac and TV clocks: 166, ~200 and 150 ms, **median ~166 ms**. Earlier rounds measured 370–430 ms. The sender was the owner's separate TV library, using a native VideoToolbox low-latency encoder and ScreenCaptureKit. The stream's own encoder-to-screen time was 26 ms (p95 44). The rest is capture plus the panel.
+- **Q1 (architecture): YES.** One WebRTC media plane for all three destinations, the helper as sender, signalling over Noise, TURN on the relay host.
+- **Order: B, the phone first.** LV0 → LV1 → LV2 → LV3, so the leased window is seen live on the phone instead of D4's 3 s thumbnail poll. The LAN TV (LV6) follows and reuses LV1 and LV2.
+- **Still binding:** the feature stays behind an experimental flag, off by default. No changelog fragment announces it until the owner has tested it.
+
 ### How this eval was done
 
 Reviewed in context only (an eval with no code). Real measurements on this
