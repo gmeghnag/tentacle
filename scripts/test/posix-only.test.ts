@@ -256,6 +256,9 @@ const PINNED_MODE_ASSERTS: readonly [string, number][] = [
 const PINNED_GATES: readonly [string, number][] = [
   ["packages/agent/test/session-store.test.ts", 1],
   ["packages/daemon/test/session-log-store-held.test.ts", 1],
+  // feat/windows-k8s T4: twin real-spawn tests — the win32 branch writes a .cmd and the
+  // POSIX one a #!/bin/sh script; BOTH assert the same outcome, nothing is skipped.
+  ["packages/k8s/test/exec-plugin.test.ts", 2],
   ["scripts/test/windows-probe.test.ts", 1],
 ];
 
