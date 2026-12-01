@@ -1,0 +1,261 @@
+# feat/browser-act — the browser group acts on the agent's own tabs (slice B5, delta)
+
+> **Status:** implementation (APPROVED — orchestrator decisions below, owner delegated 2026-12-01 18:20 «sì lancia»)
+> **Branch:** `feat/browser-act`
+> **Size:** M · **Blast:** load-bearing (the browser permission path + the closed-tab reopen gate) · **Suited:** strong model executes; mandatory fresh-context Review red-teaming the single-broker and pod-not-trusted rules
+> **Changelog:** `changelog.d/browser-act.added.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-01*
+
+**Why.** Owner, 01/12: on the phone (a `serve` session, local Qwen) the agent
+hit a cookie-consent wall on stooq.com and said «I can't click it». The TODO
+item asks for B5 of `docs/feat/browser-inspect.md`: click / type / scroll on the
+agent's own tabs, consequential actions through the single broker unless
+`/browser auto`, `browser_close`, reopen of an own tab the user closed, Mac/phone
+parity, never in a pod or a sub-agent.
+
+**What the code already has (verified on this branch, = `main` 9250b6ed).**
+Most of that scope was built in B5/B5b of `browser-inspect` and is on `main`:
+
+- `browser_click`, `browser_type`, `browser_close` exist
+  (`packages/tools/src/browser.ts:54-56`, probe → classify → ask → act at
+  `:676`, close at `:835`) and are members of the `browser` group
+  (`packages/core/src/tool-groups.ts:37-39`).
+- The classifier is a pure, tested module: `classifyAction`
+  (`packages/browser/src/classify.ts:121-149`) — form submit, destructive /
+  payment lexicon (payment = `hard`), new registrable domain, first action on a
+  handed-over tab, password / card typing (`hard`).
+- The ask goes through the session's ONE broker: `gate()` raises
+  `kind: "browser_action"` via the injected `ask` (`browser.ts:348-387`), wired
+  to `permissions.request` (`packages/cli/src/wiring.ts:1551`).
+- `/browser auto`: the daemon answers an eligible ask (`browserAuto`, never on
+  a `hard` verdict, `browser.ts:372`) only when the live switch says `auto`
+  (`packages/core/src/permission.ts:523-527`, used at
+  `packages/daemon/src/hosted-session.ts:2019`).
+- Parity / exclusions: the worker (`packages/cli/src/worker.ts:422`) and
+  `serve` (`packages/cli/src/serve.ts:677`) pass the same toolset to
+  `buildAgent`; a pod daemon passes none (`wiring.ts:1568-1570`); a child agent
+  never gets a browser tool (`packages/agent/src/subagent.ts:561`,
+  `BROWSER_TOOL_NAMES`, `browser.ts:59-69`).
+- A closed tab whose last URL is known is reopened (`onTab`,
+  `browser.ts:311-341`) — for own AND handed-over tabs alike.
+
+**What is actually missing (the delta this task builds).**
+1. **`browser_scroll`** — no tool, no hub op (`packages/browser/src/link-schema.ts:91-170`
+   has no `scroll`), no page op (`apps/browser-extension/src/page.js:525-528`).
+2. **Reopen rule.** Owner (this task): «a tab the user handed over and then
+   closed stays closed». Today `onTab` reopens any remembered tab
+   (`browser.ts:322-323`: the only conditions are a known URL and a closed-tab
+   error), so a handed-over tab the user closed is reopened (after an ask).
+
+**The stooq evidence does not point at a missing click tool.** Two facts:
+- The repro below shows the `browser` group already contains `browser_click`,
+  and consent buttons («Accept all», «Accetta tutto», «Consent») do not even
+  ask; only «Confirm choices / Conferma le scelte» asks (lexicon `confirm`).
+- The owner's phone profile in `~/.config/tentacle/config.jsonc:29` sets
+  `"tools": { "enabled": { "desktop": true } }` only; the browser group is
+  default-off unless `tools.enabled` names it
+  (`tool-groups.ts:66-71`, applied at `wiring.ts:1571-1577`). So in that
+  session NO browser tool was offered — the agent most likely looked through the
+  desktop tools. Separately, `docs/eval/browser-efficiency.md:288` measured that
+  today the model can click all of a consent wall's buttons on only 3/23 pages
+  (overlays / iframes: slice E6 there), which no tool added here fixes.
+  Both are reported to the owner (finding below); neither is code of this task.
+
+**Repro** (2026-12-01, run from the worktree root:
+`bun /Users/gmeghnag/tentacle/.tentacle/tmp/browser-act/repro.ts`):
+
+```ts
+import { classifyAction } from "@tentacle/browser";
+import { TOOL_GROUPS } from "@tentacle/core";
+
+const visited = new Set(["stooq.com"]);
+const names = ["Consent", "Accept all", "Accetta tutto", "Do not consent",
+  "Manage options", "Confirm choices", "Conferma le scelte"];
+for (const name of names) {
+  const v = classifyAction({ kind: "click",
+    facts: { tag: "button", name, submits: false } as never, visited });
+  console.log(JSON.stringify(name), v.ask ? `ASK ${v.reasons.join(";")}` : "no ask");
+}
+console.log("browser group:", (TOOL_GROUPS.browser ?? []).join(","));
+```
+
+```
+"Consent" no ask
+"Accept all" no ask
+"Accetta tutto" no ask
+"Do not consent" no ask
+"Manage options" no ask
+"Confirm choices" ASK control named “Confirm choices” (destructive / payment wording)
+"Conferma le scelte" ASK control named “Conferma le scelte” (destructive / payment wording)
+browser group: browser_tabs,browser_open,browser_read,browser_shot,browser_net,browser_console,browser_click,browser_type,browser_close
+```
+
+No `browser_scroll` in the group — the capability gap this task closes.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-01*
+
+**APPROVED** (orchestrator, on the owner's delegation). No choice below weakens
+an AGENTS §7 rule: scroll never asks and touches nothing outside the page's
+viewport; the reopen change only REMOVES a path (handed-over tabs).
+
+#### Orchestrator decisions
+
+- **OD1 — scope = the delta.** Build `browser_scroll` and the handed-over reopen
+  rule; do not rebuild click/type/close/auto (on `main`, cited above). Recommended
+  because re-doing built, reviewed code is pure risk.
+- **OD2 — scroll never asks**, on own or handed-over tabs, in any mode
+  (browser-inspect §5 «Never asks: … scrolling»). It is still a `write` on the
+  tab's resource key so it never interleaves with a click on the same tab.
+  The decision lives in the classifier (`kind: "scroll"` → `{ask:false}`), so
+  the policy has one tested home; the tool still calls `classifyAction` + `gate`
+  like every action (a future rule change is one line in a pure module).
+- **OD3 — "own" is structural, not a flag.** A tab is reopenable only if this
+  toolset saw it as the session's OWN: the tab id an `open` returned, a reopen's
+  fresh id, or a `browser_tabs` entry with `handedOver !== true`. A tab seen
+  handed over (a `tabs` entry or a click/type probe with `handedOver: true`) is
+  removed from that set for good. A tab this session never saw stays the hub's
+  refusal (unchanged). Recommended over trusting the closed-tab error text,
+  which does not say who owned the tab.
+- **OD4 — a closed handed-over tab is an ordinary error with a clear message**:
+  «tab N was handed over by the user and they closed it — it stays closed;
+  `browser_tabs` lists the current ones». Not reopened, no ask.
+- **OD5 — the stooq evidence goes back to the owner, not into code**: enabling
+  the browser group on the phone profile is the owner's config call
+  (`tools.enabled.browser`), and consent walls in overlays / iframes are
+  browser-efficiency E6. This task writes no config.
+- **OD6 — no protocol note.** `HubOp` is the browser link's schema
+  (`@tentacle/browser`), not `@tentacle/protocol`; no `session/update` or
+  permission-wire change.
+
+### Load-bearing assumption
+
+**A new browser tool added to `BROWSER_TOOL_NAMES` and the `browser` group is,
+with no further wiring, offered on the worker and `serve` alike, default-off,
+never to a child agent and never in a pod.** Proven:
+`wiring.ts:1545-1555` registers every tool `options.browser.tools(…)` returns,
+with the ONE broker's `ask`; `wiring.ts:1571-1577` turns the whole group off
+unless `tools.enabled` names it (`browserDefaultOff`, `tool-groups.ts:66-71`,
+which reads `TOOL_GROUPS.browser`); `subagent.ts:561` drops every name in
+`BROWSER_TOOL_NAMES`; a pod daemon passes no `options.browser`
+(`wiring.ts:1569-1570` comment; `serve.ts:677` / `worker.ts:422` are the only
+`browserToolsetOf` callers, `rg -n browserToolsetOf packages`). So scroll MUST
+be added to both lists — a test pins that they are equal.
+
+### Preconditions
+
+- The hub forwards any `HubOp` with a `tab` through its ownership check and
+  special-cases only `open` (adds the tab) and `click`/`type` (handed-over fact,
+  `markActed`) — `packages/cli/src/browser-host.ts:272-287`. `scroll` needs no
+  `markActed` (it never asks, OD2).
+- The extension dispatches page ops by `kind` to `page.js`
+  (`apps/browser-extension/src/ops.js:434-439` → `page.js:525-528`); an unknown
+  op is a clean failure (`ops.js:450`, `page.js:529`), so an old extension
+  answers `scroll` with «unknown op» / «unknown page op», never a crash.
+- `browser_tabs` already reports `handedOver` per tab (`ops.js:241`, read at
+  `browser.ts:405-409`); a click/type probe carries the hub's `handedOver`
+  (`browser-host.ts:282-283`).
+- Untrusted framing: every page-derived result goes through `clean(s, …)` / the
+  `NOT_FROM_USER` framing and the session's redactor (`browser.ts:257`, `:339`,
+  `:395`). Scroll's result is numbers + the masked URL only.
+
+### Design
+
+1. **Pure core** (`@tentacle/browser`):
+   - `link-schema.ts`: `HubOp` gains
+     `{op:"scroll", sessionUid, tab, to?: "down"|"up"|"top"|"bottom", pages?: number (0.1–10), ref?: string}`.
+   - `classify.ts`: `ActionInput` gains `kind: "scroll"`; `classifyAction`
+     returns `{ask:false, hard:false, reasons:[]}` for it, even on a
+     handed-over first action (OD2).
+2. **Extension**: `ops.js` routes `case "scroll"` to
+   `pageOp(msg.tab, {kind:"scroll", …msg})`; `page.js` `scroll(msg)`: with `ref`
+   → the ref's element `scrollIntoView({block:"center"})`; else
+   `document.scrollingElement.scrollBy` / `scrollTo` by `pages × innerHeight`
+   (default `to:"down"`, `pages:1`). Reply `{y, maxY, moved, atTop, atBottom}`.
+   `moved: 0` is reported honestly (an inner-scroller SPA: the tool says «the
+   page did not move — scroll to a `ref` inside the scrolled area»).
+3. **Tool** (`packages/tools/src/browser.ts`): `BROWSER_SCROLL_TOOL_NAME =
+   "browser_scroll"`, added to `BROWSER_TOOL_NAMES` and to
+   `TOOL_GROUPS.browser` (`tool-groups.ts`). `permission: "none"`,
+   concurrency `{mode:"write", resource:"browser:tab:<id>"}`, runs through
+   `onTab` (so an own closed tab is reopened, OD3), then `classifyAction` +
+   `gate` (a no-op by OD2). Result: «scrolled tab N to y/maxY (P%), at bottom»
+   — then `browser_read` to see it. An «unknown op scroll» / «unknown page op»
+   reply becomes «this extension predates browser_scroll — run `tentacle
+   browser install` and reload the extension».
+4. **Reopen rule** (`browser.ts`): a per-session `own` set (beside `lastUrls`,
+   `:263`): add on `open` reply tab, on the reopen's `fresh` id, on a `tabs`
+   entry with `handedOver !== true`; delete (and remember in `handed`) on a
+   `tabs` entry or probe with `handedOver: true`. `onTab` reopens only when
+   `own(s).has(current)`; a closed tab in `handed` returns OD4's message; the
+   rest of `onTab` (gate on an unvisited domain, alias, note) is unchanged.
+   `browser_close` on an own tab keeps today's behaviour (a later op reopens it;
+   owner B5 addition 2, no exceptions for own tabs).
+
+### Files (dependency order)
+
+1. `packages/browser/src/link-schema.ts` — `scroll` op.
+2. `packages/browser/src/classify.ts` — `kind: "scroll"`.
+3. `packages/core/src/tool-groups.ts` — `browser_scroll` in the group.
+4. `apps/browser-extension/src/ops.js`, `apps/browser-extension/src/page.js` — the op.
+5. `packages/tools/src/browser.ts` — the tool, `BROWSER_TOOL_NAMES`, the own/handed sets, `onTab` rule.
+6. `changelog.d/browser-act.added.md` — one bullet: `browser_scroll`, and a
+   tab the user handed over and then closed stays closed.
+
+No daemon / client / cli / tui / mobile file: no wire, ask kind or surface
+changes (the `browser_action` kind, its options and `/browser auto` are reused
+as-is). `cli/src/browser-host.ts` is unchanged unless the executor finds its
+ownership check does not cover a new op (then STOP and amend this plan).
+
+### Failure modes
+
+- **Old extension / old native host** (version skew): «unknown op» or a hub
+  `HubOp` parse refusal → the tool's reinstall message; nothing moves.
+- **Tab closed by the user, own** → reopened (ask only for an unvisited domain,
+  as today), then scrolled; the note says scroll state is lost.
+- **Tab closed by the user, handed over** → OD4 error, no reopen, no ask.
+- **Tab handed over, never seen as such by this toolset, then closed** → its URL
+  is unknown or it is not in `own` → not reopened (the hub's refusal stands).
+  Converges to "stays closed": the safe direction.
+- **Daemon restart**: `own` is in-memory like `lastUrls` → empty → nothing is
+  reopened until re-seen (as today).
+- **`ref` stale** (page changed) → the page op's existing unknown-ref error.
+- **Inner-scroller page** → `moved: 0`, said honestly (debt: no inner-scroller
+  pick).
+- **Concurrent click + scroll on one tab** → serialized by the `write` key.
+- **Sub-agent / pod**: excluded structurally (load-bearing assumption); pinned
+  by a test.
+
+### Tests (red first; each with its mutation)
+
+- `packages/browser/test/classify.test.ts`: scroll never asks, also with
+  `firstOnHandedOver: true` (red: kind unknown → falls through; mutation: scroll
+  returns `ask:true`).
+- `apps/browser-extension/test/page.test.ts`: scroll down/top/bottom/ref on the
+  fake DOM moves `scrollingElement` and reports `atBottom` / `moved` (red: unknown
+  page op; mutation: ignore `pages`).
+- `apps/browser-extension/test/ops.test.ts`: `scroll` routes to the page op.
+- `packages/tools/test/browser-actions.test.ts`:
+  - scroll sends `HubOp.parse`-valid `scroll` and never calls `ask` (spy) even on
+    a handed-over tab;
+  - an own tab closed → reopened then scrolled (note present);
+  - **a handed-over tab (seen via `tabs` with `handedOver:true`) closed → OD4
+    error, `open` never called, `ask` never called** (red on `main`: today it
+    reopens; mutation: drop the `own` check);
+  - a tab seen own then later reported handed over → not reopened;
+  - «unknown op scroll» reply → the reinstall message.
+- `packages/core` / `packages/tools` test: `TOOL_GROUPS.browser` equals
+  `BROWSER_TOOL_NAMES` as sets (mutation: drop scroll from one list).
+- `packages/cli/test/browser-tools-wiring.test.ts`: with the group enabled,
+  `browser_scroll` is registered and enabled; without it, it is off.
+- `packages/agent` subagent test: a child never receives `browser_scroll`.
+
+Gate: narrow files per slice, then `bun run check` (AGENTS §4).
+
+## Execution
+
+## Review
