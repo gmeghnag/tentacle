@@ -44,3 +44,22 @@ appId: so.tentacle.app
     timeout: 15000
 - assertVisible:
     id: "tools-mcp:demo"
+# docs/fix/mobile-builtin-bg-reload.md: background with the sheet open, come
+# back, and Built-in is listed. A SMOKE check only: the rows from before the
+# resume can satisfy the wait before the refresh lands, so the proof is
+# `test/session-info-resume.test.ts`. A RESUME, not a relaunch.
+- pressKey: Home
+- launchApp:
+    stopApp: false
+- extendedWaitUntil:
+    visible:
+      id: "tools-sheet"
+    timeout: 15000
+- tapOn:
+    id: "tools-segment-tool"
+# The FIRST band, so no scroll: it is above the fold at the middle detent.
+- extendedWaitUntil:
+    visible:
+      id: "tools-tool:fs_read"
+    timeout: 15000
+- assertNotVisible: "Couldn't load.*"
