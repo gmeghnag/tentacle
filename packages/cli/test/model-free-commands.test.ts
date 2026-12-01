@@ -88,7 +88,7 @@ async function run(args: string[]) {
 describe("a model-free command never runs an apiKeyCommand", () => {
   test("ps lists (a failing models.<n> command does not stop it)", async () => {
     await writeConfig(BAD_ENTRY);
-    const result = await run(["ps"]);
+    const result = await run(["ps", "--workloads"]);
     expect(result.err).not.toContain("config error");
     expect(result.code).toBe(0);
     expect(result.out).toContain("NAME");

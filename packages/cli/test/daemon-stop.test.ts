@@ -262,12 +262,53 @@ describe("daemonStopCommand (the IO around the plan)", () => {
     expect(r.killed).toEqual(["4242 SIGTERM"]);
   });
 
-  test("a daemon that does not answer the ask is still stopped (a fault is not a turn)", async () => {
+  test("a daemon that does not answer the ask: the turn state is UNKNOWN, so it is refused unasked", async () => {
+    // A fault (`not_responding`, `needs_token` on a loopback `--token` daemon,
+    // `too_old`) is exactly when the turn state cannot be read. Mutation: treat
+    // it as "no turn running" → a live turn is cut with nobody asked.
     const r = rig({
       list: async () => ({ kind: "fault", record: record(), fault: { kind: "not_responding" } }),
     });
-    expect(await daemonStopCommand({}, r.deps)).toBe(0);
+    expect(await daemonStopCommand({}, r.deps)).toBe(1);
+    expect(r.killed).toEqual([]);
+    expect(r.err.join("")).toContain(
+      "cannot tell whether a turn is running (not responding) — pass --yes to cut it",
+    );
+  });
+
+  test("an unknown turn state + `--yes` ⇒ signalled (the operator confirmed anyway)", async () => {
+    const r = rig({
+      list: async () => ({ kind: "fault", record: record(), fault: { kind: "needs_token" } }),
+    });
+    expect(await daemonStopCommand({ yes: true }, r.deps)).toBe(0);
     expect(r.killed).toEqual(["4242 SIGTERM"]);
+  });
+
+  test("an unknown turn state on a TTY: the same question decides", async () => {
+    const asked: string[] = [];
+    const fault = async () => ({
+      kind: "fault" as const,
+      record: record(),
+      fault: { kind: "not_responding" as const },
+    });
+    const no = rig({ list: fault });
+    expect(
+      await daemonStopCommand(
+        {},
+        {
+          ...no.deps,
+          ask: async (p) => {
+            asked.push(p);
+            return "n";
+          },
+        },
+      ),
+    ).toBe(1);
+    expect(no.killed).toEqual([]);
+    expect(asked[0]).toContain("stop it anyway?");
+    const yes = rig({ list: fault });
+    expect(await daemonStopCommand({}, { ...yes.deps, ask: async () => "y" })).toBe(0);
+    expect(yes.killed).toEqual(["4242 SIGTERM"]);
   });
 
   test("ESRCH between the read and the signal IS a stop (it went on its own)", async () => {

@@ -2547,8 +2547,9 @@ export const SessionListEntrySchema = z.object({
   /**
    * Who is attached, by the client's OWN declared `clientInfo.name` (its
    * self-declaration decides no permission — display only, docs/feat/tentacle-ps.md
-   * Design 3): `app` the phone, `terminal` the CLI, `other` anything else (an
-   * MCP/A2A attach declares no name, a `connect` from another laptop is neither).
+   * Design 3): `app` the phone (`tentacle-app`), `terminal` the CLI
+   * (`tentacle` — so a `connect` from another laptop counts as one), `other`
+   * anything else (an MCP/A2A attach declares no name).
    * The three sum to `attached`. Absent: an older daemon — a reader must then say
    * `N clients`, never guess a breakdown.
    */

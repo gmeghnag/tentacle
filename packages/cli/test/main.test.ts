@@ -2468,7 +2468,7 @@ describe("cli main: --engine", () => {
     test("ps / rm are commands, never a prompt; strict args", async () => {
       clear();
       await withEnv(unreachable, async () => {
-        const ps = await run(["ps"]);
+        const ps = await run(["ps", "--workloads"]);
         expect(ps).toEqual({
           code: 0,
           text: "",
@@ -2482,7 +2482,7 @@ describe("cli main: --engine", () => {
         const noName = await run(["rm"]);
         expect(noName.code).toBe(1);
         expect(noName.text).toContain("usage: tentacle rm");
-        const badEngine = await run(["ps", "--engine", "lxc"]);
+        const badEngine = await run(["ps", "--workloads", "--engine", "lxc"]);
         expect(badEngine.code).toBe(1);
         expect(badEngine.text).toContain('unknown engine "lxc"');
         const none = await run(["rm", "nope"]);
@@ -2507,7 +2507,7 @@ describe("cli main: --engine", () => {
       Reflect.deleteProperty(process.env, "NO_COLOR");
       try {
         await withEnv(unreachable, async () => {
-          const ps = await run(["ps"]);
+          const ps = await run(["ps", "--workloads"]);
           expect(ps.err).toContain("not reachable");
           expect(ps.err).not.toContain("\x1b");
         });
@@ -2535,7 +2535,7 @@ describe("cli main: --engine", () => {
         created: new Date().toISOString(),
       });
       await withEnv(unreachable, async () => {
-        const ps = await run(["ps"]);
+        const ps = await run(["ps", "--workloads"]);
         expect(ps.code).toBe(0);
         expect(ps.stdout).toMatch(/box +docker +local .* unreachable/);
         // the note is on STDERR, short, and names no socket path

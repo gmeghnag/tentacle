@@ -23,7 +23,7 @@ import {
 import { DEFAULT_STALE_AFTER_MS } from "./discovery.ts";
 import { projectRecordOf } from "./pair.ts";
 import { listDaemonSessions } from "./ps-cmd.ts";
-import type { DaemonFact } from "./ps-view.ts";
+import { type DaemonFact, faultState } from "./ps-view.ts";
 import { lockHolderOf } from "./serve-start.ts";
 import { daemonStoreDir } from "./serve.ts";
 import { untrustedText } from "./untrusted-text.ts";
@@ -91,6 +91,28 @@ export function stopPlan(input: {
     };
   }
   return { kind: "stop", record: picked };
+}
+
+/**
+ * What a stop would CUT, from the one bounded `session/list` ask: a running,
+ * unarchived turn, or — a fault — a turn state nobody could read. An unknown
+ * state is NOT "no turn running": a fault (`not_responding`, `needs_token` on a
+ * loopback `--token` daemon, `too_old`) is exactly when a live turn would be cut
+ * with nobody asked, so it is confirmed like a running one, and `--yes` is the
+ * way to cut it knowingly.
+ */
+export type TurnAtRisk =
+  | { readonly kind: "none" }
+  | { readonly kind: "running"; readonly sessionId: string }
+  /** The list failed: the turn state is unknown, and `why` says why (one line). */
+  | { readonly kind: "unknown"; readonly why: string };
+
+export function turnAtRisk(fact: DaemonFact): TurnAtRisk {
+  if (fact.kind !== "listed") {
+    return { kind: "unknown", why: faultState(fact.fault) };
+  }
+  const first = fact.entries.find((entry) => entry.running && !entry.archived);
+  return first === undefined ? { kind: "none" } : { kind: "running", sessionId: first.sessionId };
 }
 
 /** The record's heartbeat: its file's mtime within `withinMs`. */
@@ -175,27 +197,26 @@ export async function daemonStopCommand(
   }
   const { record } = plan;
   // A running turn is CUT by a stop and only closed at the next start: confirm it.
-  const fact = await (deps.list ?? ((r: DaemonRecord) => listDaemonSessions(r, deps)))(record);
-  const running =
-    fact.kind === "listed" ? fact.entries.filter((entry) => entry.running && !entry.archived) : [];
-  if (running.length > 0) {
-    const first = running[0];
-    if (first === undefined) {
-      // Unreachable: `running.length > 0`.
-    } else if (options.yes !== true) {
-      if (deps.ask === undefined) {
-        deps.err(
-          `[daemon stop] refused: a turn is running on session ${untrustedText(first.sessionId)} — pass --yes to cut it (it is closed at the next start)\n`,
-        );
-        return 1;
-      }
-      const answer = await deps.ask(
-        "stop it anyway? the running turn is cut and closed at the next start [y/N] ",
+  // An unreadable turn state is confirmed the same way (never assumed empty).
+  const list = deps.list ?? ((r: DaemonRecord) => listDaemonSessions(r, deps));
+  const risk = turnAtRisk(await list(record));
+  if (risk.kind !== "none" && options.yes !== true) {
+    const why =
+      risk.kind === "running"
+        ? `a turn is running on session ${untrustedText(risk.sessionId)}`
+        : `cannot tell whether a turn is running (${risk.why})`;
+    if (deps.ask === undefined) {
+      deps.err(
+        `[daemon stop] refused: ${why} — pass --yes to cut it (a cut turn is closed at the next start)\n`,
       );
-      if (!isYes(answer)) {
-        deps.err("[daemon stop] refused: nothing was signalled\n");
-        return 1;
-      }
+      return 1;
+    }
+    const answer = await deps.ask(
+      "stop it anyway? the running turn is cut and closed at the next start [y/N] ",
+    );
+    if (!isYes(answer)) {
+      deps.err("[daemon stop] refused: nothing was signalled\n");
+      return 1;
     }
   }
   const kill = deps.kill ?? ((pid: number, signal: NodeJS.Signals) => process.kill(pid, signal));

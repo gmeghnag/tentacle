@@ -144,7 +144,7 @@ function stateCell(entry: SessionListEntry, now: number): string {
   return `idle ${ageOf(now, entry.updatedAt)}`;
 }
 
-function faultState(fault: DaemonFault): string {
+export function faultState(fault: DaemonFault): string {
   switch (fault.kind) {
     case "not_responding":
       return "not responding";

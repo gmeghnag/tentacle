@@ -3,7 +3,7 @@
 > **Status:** implementation (APPROVED — orchestrator, delegated by the owner)
 > **Branch:** `feat/tentacle-ps`
 > **Size:** M · **Blast:** cross-module · **Suited:** Opus plan/review, DeepSeek exec (standard Review; the protocol part is one additive field)
-> **Changelog:** `changelog.d/tentacle-ps.changed.md` (`ps` now lists sessions; the workload table moves to `ps --workloads`) + `changelog.d/tentacle-ps.added.md` (`tentacle daemon stop [--path]`)
+> **Changelog:** `changelog.d/tentacle-ps.changed.md` (`ps` now lists sessions; the workload table moves to `ps --workloads`; `tentacle daemon stop [--path]` is new)
 
 ## Context
 
@@ -85,7 +85,7 @@ Expected today (from the code): `ps` prints the workload header `NAME …` only;
    - every daemon/pod-supplied string through `untrustedText` before it is rendered.
    - renderers: `renderPsTable(rows)` (the example's columns, widths from content), `renderPsVerbose(rows)` (block per row: full uid, title, where + full folder path, daemon `pid · port · log <daemonStoreDir>/daemon.log`, terminal pids), `renderPsQuiet(rows)` (short ids, one per line, rows without an id skipped).
 5. **CLI surface (`flags.ts`, `main.ts`):** `tentacle ps [-v|--verbose] [-q|--quiet]` = sessions. `tentacle ps --workloads [--engine e] [-a|--all] [-q] [-v]` = today's table, unchanged (`psCommand`). `--engine`/`--all` without `--workloads` → usage error naming `--workloads`. Exit 0 with notes (as today, `kept-cmd.ts:143`); 1 on usage errors.
-6. **`tentacle daemon stop [--path <dir>]`** (`daemon-stop.ts`; mode `daemon-stop` classified in `flags.ts` when `daemon` is followed by `stop`; `--path` resolved exactly as `daemon --path`, missing/non-dir refused). Pure `stopPlan({records, cwd, lockHolder, alive})` → `none` ("no tentacle daemon runs for <~dir>") · `refused` (record pid ≠ the store `.lock` holder, or stale heartbeat: "won't signal pid N: not proven to be the daemon") · `stop{record}` (newest fresh record of `projectKey(cwd)`, via the same `projectRecordOf` pickDaemon uses, AND `.lock` names that pid). Before signalling, the same bounded `session/list` ask: a running turn ⇒ on a TTY ask `stop it anyway? the running turn is cut and closed at the next start [y/N]`; without a TTY refuse unless `--yes`. Then ONE SIGTERM (never a second: it skips the session writes, `main.ts:1479-1480`), poll `alive(pid)` up to `DAEMON_STOP_WAIT_MS = 15_000`: gone → `stopped daemon pid N (~/dir) — its sessions are kept and reload at the next start`, exit 0; still alive → `still stopping (pid N): its session writes may be landing — check: tentacle ps`, exit 1. win32 → refused (`not on Windows yet`), exit 1 — no signal handler there, a kill would lose writes.
+6. **`tentacle daemon stop [--path <dir>]`** (`daemon-stop.ts`; mode `daemon-stop` classified in `flags.ts` when `daemon` is followed by `stop`; `--path` resolved exactly as `daemon --path`, missing/non-dir refused). Pure `stopPlan({records, cwd, lockHolder, alive})` → `none` ("no tentacle daemon runs for <~dir>") · `refused` (record pid ≠ the store `.lock` holder, or stale heartbeat: "won't signal pid N: not proven to be the daemon") · `stop{record}` (newest fresh record of `projectKey(cwd)`, via the same `projectRecordOf` pickDaemon uses, AND `.lock` names that pid). Before signalling, the same bounded `session/list` ask: a running turn — or an UNKNOWN turn state (the ask faulted: `not_responding`, `needs_token`, `too_old`; never treated as "no turn") — ⇒ on a TTY ask `stop it anyway? the running turn is cut and closed at the next start [y/N]`; without a TTY refuse unless `--yes` (`turnAtRisk`, pure). Then ONE SIGTERM (never a second: it skips the session writes, `main.ts:1479-1480`), poll `alive(pid)` up to `DAEMON_STOP_WAIT_MS = 15_000`: gone → `stopped daemon pid N (~/dir) — its sessions are kept and reload at the next start`, exit 0; still alive → `still stopping (pid N): its session writes may be landing — check: tentacle ps`, exit 1. win32 → refused (`not on Windows yet`), exit 1 — no signal handler there, a kill would lose writes.
 
 #### Orchestrator decisions
 
@@ -284,11 +284,12 @@ Per slice (the assertions, briefly):
   `holderAlive` really asks the OS), 0600/0700, one-line 80-char title, atomic rewrite, `since` only on a turn
   flip, `send` running→idle (ends AND throws), `sessionId` stays a getter, dead holder and stranger-pid swept,
   unknown `v` reported and untouched, `remove()` deletes and is idempotent, an unwritable dir never throws.
-- **T6 `packages/cli/test/daemon-stop.test.ts`** (16) — `stopPlan` none/stale/foreign-project/lock-mismatch/
+- **T6 `packages/cli/test/daemon-stop.test.ts`** (18) — `stopPlan` none/stale/foreign-project/lock-mismatch/
   newest-fresh; IO with an injected `kill`/`alive`/`sleep`/`now`: exactly one SIGTERM then exit 0, still alive
   at 15 s ⇒ exit 1 with no second signal, running turn without `--yes`/TTY ⇒ refused with no signal, `--yes`
-  and the TTY `y`/`n` paths, an archived running entry does not count, a fault is not a turn, ESRCH is a stop,
-  another signal error ⇒ exit 1, win32 ⇒ refused.
+  and the TTY `y`/`n` paths, an archived running entry does not count, ESRCH is a stop,
+  another signal error ⇒ exit 1, win32 ⇒ refused; and (fix round 1) a faulted ask is an UNKNOWN turn
+  state, refused unasked without `--yes`/TTY and cut knowingly with it.
 - **T7 `packages/cli/test/ps-dispatch.test.ts`** (9) — `ps` ⇒ the session header (no `ENGINE` column),
   `ps --workloads` ⇒ the workload header, `-q`/`-v` print nothing when nothing is live, `ps --engine docker`
   and `ps -a` are usage errors naming `--workloads`, `daemon stop` on nothing exits 0, `--path <missing>` is
@@ -310,6 +311,84 @@ The per-package `tsc` runs still report PRE-EXISTING errors elsewhere (e.g. `age
 `cli/src/session-auto-accept.ts`) because a single package's tsconfig does not carry the root project's
 resolution; filtered to the files this task touched, the output is empty. The full `bun run check` is the
 orchestrator's at merge (§10) — this run's budget allowed only the narrow form.
+
+### Fix round 1
+
+*— deepseek-v4.1-flash (executor), 2026-12-01*
+
+Review's HIGH and MEDIUM, both red before green.
+
+**HIGH — the 9 existing tests the branch broke.** Red, before any edit (the review's list reproduced
+exactly):
+
+```
+bun test packages/cli/test/main.test.ts packages/cli/test/output-streams.test.ts \
+  packages/cli/test/model-free-commands.test.ts packages/daemon/test/session-list.test.ts \
+  packages/cli/test/builtin-skills.test.ts scripts/test/posix-only.test.ts
+→ 197 pass · 9 fail
+```
+
+What each one got, and why it was the right edit (not a weakened assertion):
+
+- `packages/cli/test/main.test.ts` ×3 (slice E): the workload slice now asks for it — `run(["ps",
+  "--workloads"])`; `--engine lxc` keeps its `unknown engine "lxc"` assertion, reached through
+  `["ps","--workloads","--engine","lxc"]` (on plain `ps` the same flag is the documented usage error,
+  which T7 pins).
+- `packages/cli/test/output-streams.test.ts`: `["ps","--workloads"]` / `["ps","--workloads","-q"]` — the
+  kept-index note and the `NAME` header are the workload table's, so the file still tests what it names.
+- `packages/cli/test/model-free-commands.test.ts`: same, for the `NAME` assertion. The second
+  apiKeyCommand test (`MAIN_FAILS`) was already green on plain `ps` and stays there — it now also runs the
+  new default path.
+- `packages/daemon/test/session-list.test.ts` H1: `clients: { app: 0, other: 1, terminal: 0 }` on the
+  ATTACHED row only. `summary` (`hosted-session.ts:2557-2560`) emits `clients` only when
+  `attachments.size > 0`, and the test's client declares no name, so `other` — the `idle` row correctly
+  stays without the field, which the same `toEqual` pins.
+- `packages/cli/test/builtin-skills.test.ts` T8: `bun run skills:gen` (the USAGE change: `ps
+  [--workloads]`, `daemon stop`).
+- `scripts/test/posix-only.test.ts` ×2: pinned the new contributors —
+  `mode: ["packages/cli/test/tui-presence.test.ts", 1]`, `PINNED_MODE_ASSERTS: [… , 2]`. The pins are a
+  decision taken with the Windows baseline (D7); the markers themselves were already there.
+
+Green: the same 6 files → `206 pass · 0 fail`.
+
+**MEDIUM — `daemon stop` cut a live turn unasked when the list faulted.** The old
+`daemonStopCommand` read `fact.kind === "listed" ? … : []`, and the old test T6 pinned it ("a fault is not
+a turn"). Fix: `turnAtRisk(fact)` (pure, `packages/cli/src/daemon-stop.ts:96-118`) — `none` / `running
+{sessionId}` / `unknown {why}` (a fault, worded by `faultState`, now exported from `ps-view.ts`). An
+`unknown` is confirmed exactly like a running turn: no TTY and no `--yes` ⇒ `refused: cannot tell whether
+a turn is running (not responding) — pass --yes to cut it (a cut turn is closed at the next start)`,
+exit 1, no signal; a TTY ⇒ the same `stop it anyway?` question; `--yes` ⇒ signalled. The old T6 test was
+replaced by three (fault refused unasked, fault + `--yes` signalled, fault on a TTY `y`/`n`) — the
+`--yes` one was green on the buggy code on purpose: it guards the opposite error (over-refusing).
+
+Red before the fix (the two new assertions): `16 pass · 2 fail`. After: `18 pass · 0 fail`.
+
+**Mutation (non-vacuity), pasted.** `turnAtRisk`'s fault branch forced back to `{ kind: "none" }`:
+
+```
+(fail) … a daemon that does not answer the ask: the turn state is UNKNOWN, so it is refused unasked
+(fail) … an unknown turn state on a TTY: the same question decides
+ → 16 pass · 2 fail
+```
+
+Reverted (byte-identical to the fixed file): `18 pass · 0 fail`.
+
+**Also fixed (Review's low #2, a one-line comment, no behaviour):** `packages/protocol/src/session.ts`
+said a `connect` from another laptop is "neither"; `clientBreakdown` classifies by declared name, and the
+CLI's is `tentacle` = `TERMINAL_CLIENT_NAME`, so it counts as `terminal`. The comment now says so (it
+does not reach `protocol.json`: `protocol/test/json-schema.test.ts` green).
+
+**Not fixed (Review's other lows, deliberately):** the presence record's `exit`-listener removal (the next
+read sweeps it — the documented drift D-list), and two pod-presence rows sharing a uid. Both are
+cosmetic/self-healing; neither is silent data loss.
+
+**Commands used:** the 6 files above; `bun test packages/cli/test/daemon-stop.test.ts
+packages/cli/test/ps-view.test.ts packages/cli/test/ps-dispatch.test.ts packages/cli/test/kept-cmd.test.ts
+packages/cli/test/{main,output-streams,model-free-commands}.test.ts packages/daemon/test/session-list.test.ts
+packages/cli/test/builtin-skills.test.ts scripts/test/posix-only.test.ts
+packages/protocol/test/json-schema.test.ts` → all green; `bunx biome check --write` on the 9 changed files
+then `bunx biome check <the same>` → clean; `bunx tsc -p packages/cli --noEmit` / `-p packages/daemon`
+filtered to the touched files → no error. The full gate is the orchestrator's (§10).
 
 ## Review
 

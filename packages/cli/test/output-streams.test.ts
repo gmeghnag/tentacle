@@ -250,13 +250,16 @@ describe("ps (data on stdout only)", () => {
     await mkdir(kept, { recursive: true });
     await writeFile(join(kept, "broken.json"), "{not json");
     try {
-      for (const args of [["ps"], ["ps", "-q"]]) {
+      for (const args of [
+        ["ps", "--workloads"],
+        ["ps", "--workloads", "-q"],
+      ]) {
         const r = await capture(args);
         expect(r.code).toBe(0);
         expect(r.out).not.toContain("kept index");
         expect(r.err).toContain("kept index:");
       }
-      const table = await capture(["ps"]);
+      const table = await capture(["ps", "--workloads"]);
       expect(table.out.split("\n")[0]).toMatch(/^NAME/);
     } finally {
       await rm(kept, { recursive: true, force: true });
