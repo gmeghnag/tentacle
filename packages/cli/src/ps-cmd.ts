@@ -1,0 +1,271 @@
+/**
+ * `tentacle ps` — one row per live session on this Mac (docs/feat/tentacle-ps.md):
+ * a thin IO shell over `ps-view.ts` (every row and every string) and
+ * `tui-presence.ts` (the terminals). This Mac only, no network beyond loopback:
+ * a live daemon is ASKED for `session/list` (a read: it attaches nothing and
+ * moves no TTL clock), a kept run is read from its laptop files (`relayRow`,
+ * never an engine call). Every daemon is asked IN PARALLEL inside one bound, so
+ * a hung daemon costs the whole listing `PS_DAEMON_TIMEOUT_MS` and nothing else
+ * (OD5); its channel is CLOSED on the way out, or its socket would outlive `ps`.
+ */
+import { ChannelError, type ConnectOptions, webSocketChannelFactory } from "@tentacle/client";
+import { type DaemonRecord, processAlive, readDaemonRecordsReport } from "@tentacle/daemon";
+import {
+  DomainErrorCode,
+  JsonRpcErrorCode,
+  PROTOCOL_VERSION,
+  type SessionListEntry,
+  type SessionListResult,
+} from "@tentacle/protocol";
+import { type DuplexChannel, RpcError, RpcPeer } from "@tentacle/transport";
+import { DEFAULT_STALE_AFTER_MS } from "./discovery.ts";
+import { relayRow } from "./kept-cmd.ts";
+import { keptDir, readKept } from "./kept-index.ts";
+import type { KeptEntry } from "./kept.ts";
+import type { ProcOf } from "./pod-resident.ts";
+import {
+  type DaemonFact,
+  type DaemonFault,
+  type PsFacts,
+  type RunFact,
+  psRows,
+  renderPsQuiet,
+  renderPsTable,
+  renderPsVerbose,
+} from "./ps-view.ts";
+import { laptopProc } from "./run-state.ts";
+import { classifyDaemonRecord } from "./serve-pick.ts";
+import { readPresence } from "./tui-presence.ts";
+import { untrustedText } from "./untrusted-text.ts";
+import { CLIENT_INFO } from "./version.ts";
+
+/** One daemon's whole exchange (dial, `initialize`, every page) is bounded (OD5). */
+export const PS_DAEMON_TIMEOUT_MS = 1_500;
+/** A listing this long is pathological; stop rather than page forever. */
+const MAX_LIST_PAGES = 50;
+
+/** How a channel is opened: the WebSocket factory by default, a fake in tests. */
+export type PsDial = (url: string, options?: ConnectOptions) => () => Promise<DuplexChannel>;
+
+export interface PsDeps {
+  /** `<configDir>`: the daemon records and the terminals live under it. */
+  readonly configDir: string;
+  /** `<configDir>/kept`: the kept index (a detached run's laptop files). */
+  readonly keptDir?: string;
+  /** STDOUT: the data only — the table, the short ids, the blocks. */
+  readonly out: (text: string) => void;
+  /** STDERR: the notes (a broken record, a cut listing, idle kept workloads). */
+  readonly err: (text: string) => void;
+  readonly now: () => number;
+  readonly home: string;
+  readonly dim: (text: string) => string;
+  readonly procOf?: ProcOf;
+  readonly timeoutMs?: number;
+  readonly dial?: PsDial;
+  readonly alive?: (pid: number) => boolean;
+}
+
+/** The bound fired: the daemon took the connection and then never answered. */
+class DaemonTimeout extends Error {}
+
+/**
+ * `bounded` (kept-cmd) with an error a caller can RECOGNISE — a timeout is
+ * `not responding`, not a failure with a sentence. Same one bound around the
+ * whole exchange (dial + initialize + every page): a hung daemon costs 1.5 s.
+ */
+async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new DaemonTimeout(`no answer within ${ms / 1000}s`)), ms);
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Why one daemon's list is missing, from what the exchange threw. */
+function faultOf(error: unknown): DaemonFault {
+  if (error instanceof DaemonTimeout) {
+    return { kind: "not_responding" };
+  }
+  if (error instanceof ChannelError && error.kind === "unauthorized") {
+    return { kind: "needs_token" };
+  }
+  if (error instanceof RpcError && error.code === DomainErrorCode.VersionMismatch) {
+    return { kind: "other_version" };
+  }
+  if (error instanceof RpcError && error.code === JsonRpcErrorCode.MethodNotFound) {
+    return { kind: "too_old" };
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return { kind: "failed", reason: message };
+}
+
+/** One live daemon, asked for its sessions. Never throws, never blocks past the bound. */
+async function listOne(
+  record: DaemonRecord,
+  deps: Pick<PsDeps, "timeoutMs" | "dial">,
+): Promise<DaemonFact> {
+  const classified = classifyDaemonRecord(record);
+  if (classified.kind === "refused") {
+    return {
+      kind: "fault",
+      record,
+      fault: classified.reason === "tls" ? { kind: "tls" } : { kind: "needs_token" },
+    };
+  }
+  const pages: SessionListEntry[] = [];
+  let channel: DuplexChannel | undefined;
+  let peer: RpcPeer | undefined;
+  // The socket must go whatever happened: a WebSocket left open keeps the
+  // process alive past `ps`'s answer (the T4 assertion).
+  const release = (): void => {
+    try {
+      peer?.close();
+    } catch {
+      // Already closed: nothing to release.
+    }
+    try {
+      void channel?.close();
+    } catch {
+      // Same.
+    }
+  };
+  const exchange = async (): Promise<"cut" | "done"> => {
+    channel = await (deps.dial ?? webSocketChannelFactory)(classified.url)();
+    peer = new RpcPeer(channel, {
+      onNotification: () => {},
+      onRequest: async (method) => {
+        // `ps` serves no client-side method: it never attaches.
+        throw new Error(`ps does not serve ${method}`);
+      },
+    });
+    await peer.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      clientCapabilities: { streaming: true },
+      clientInfo: CLIENT_INFO,
+    });
+    let cursor: string | undefined;
+    for (let page = 0; page < MAX_LIST_PAGES; page++) {
+      const result = (await peer.request(
+        "session/list",
+        cursor === undefined ? {} : { cursor },
+      )) as SessionListResult;
+      pages.push(...result.sessions);
+      const next = result.cursor;
+      if (next === undefined || next === "" || result.sessions.length === 0) {
+        return "done";
+      }
+      cursor = next;
+    }
+    return "cut";
+  };
+  try {
+    const outcome = await withTimeout(exchange(), deps.timeoutMs ?? PS_DAEMON_TIMEOUT_MS);
+    release();
+    return { kind: "listed", record, entries: pages, ...(outcome === "cut" ? { cut: true } : {}) };
+  } catch (error) {
+    release();
+    // Pages that arrived before the bound fired are still rows (never a silent loss).
+    if (pages.length > 0) {
+      return { kind: "listed", record, entries: pages, cut: true };
+    }
+    return { kind: "fault", record, fault: faultOf(error) };
+  }
+}
+
+/**
+ * The bounded, read-only `session/list` of one daemon (`ps` and `daemon stop`
+ * both ask): `listed` or the fault that says why not. Never throws.
+ */
+export async function listDaemonSessions(
+  record: DaemonRecord,
+  deps: Pick<PsDeps, "timeoutMs" | "dial"> = {},
+): Promise<DaemonFact> {
+  return listOne(record, deps);
+}
+
+/** A kept run as `ps` shows it: its laptop record, or nothing (never dialled). */
+function runFactOf(entry: KeptEntry, deps: PsDeps, now: number): RunFact | undefined {
+  const relay = relayRow(
+    entry,
+    {
+      dir: deps.keptDir ?? keptDir(deps.configDir),
+      ...(deps.procOf ? { procOf: deps.procOf } : {}),
+    },
+    now,
+  );
+  if (relay === undefined) {
+    return undefined;
+  }
+  return {
+    name: entry.name,
+    engine: entry.engine,
+    state: relay.text,
+    attached: relay.attached ?? [],
+    ...(relay.sessionId !== undefined ? { sessionId: relay.sessionId } : {}),
+  };
+}
+
+/**
+ * `tentacle ps [-v|--verbose] [-q|--quiet]`: the sessions of this Mac — the
+ * daemons' (asked in parallel, bounded), the local terminals (presence files),
+ * the pod runs (their laptop files). Exit 0 with notes (a listing is
+ * informational, like `ps --workloads`); a broken record is named, never fatal.
+ */
+export async function psSessionsCommand(
+  options: { readonly verbose?: boolean; readonly quiet?: boolean },
+  deps: PsDeps,
+): Promise<number> {
+  const now = deps.now();
+  const procOf = deps.procOf ?? laptopProc;
+  const alive = deps.alive ?? processAlive;
+  const daemonRead = readDaemonRecordsReport(deps.configDir, {
+    alive,
+    freshWithinMs: DEFAULT_STALE_AFTER_MS,
+  });
+  const presence = readPresence(deps.configDir, procOf);
+  const index = readKept(deps.keptDir ?? keptDir(deps.configDir));
+  const runs: RunFact[] = [];
+  let keptIdle = 0;
+  for (const { entry } of index.entries) {
+    const run = runFactOf(entry, deps, now);
+    if (run === undefined) {
+      keptIdle++;
+    } else {
+      runs.push(run);
+    }
+  }
+  const daemons = await Promise.all(daemonRead.records.map((record) => listOne(record, deps)));
+  const facts: PsFacts = {
+    daemons,
+    presence: presence.live,
+    runs,
+    problems: [
+      ...daemonRead.problems.map(
+        (p) => `daemon record ${untrustedText(p.path)}: ${untrustedText(p.reason)} — not read`,
+      ),
+      ...presence.problems.map(
+        (p) => `terminal record ${untrustedText(p.path)}: ${untrustedText(p.reason)} — not read`,
+      ),
+      ...index.problems.map((problem) => `kept index: ${untrustedText(problem)} — left untouched`),
+    ],
+    keptIdle,
+  };
+  const view = psRows(facts, now, deps.home);
+  const lines = options.quiet
+    ? renderPsQuiet(view.rows)
+    : options.verbose
+      ? renderPsVerbose(view.rows, deps.home)
+      : renderPsTable(view.rows);
+  // Nothing to show: the table keeps its header (`docker ps`), `-v`/`-q` print nothing.
+  if (lines.length > 0) {
+    deps.out(`${lines.join("\n")}\n`);
+  }
+  for (const note of view.notes) {
+    deps.err(`${deps.dim(note)}\n`);
+  }
+  return 0;
+}

@@ -22,6 +22,39 @@ import {
 import { RpcError } from "@tentacle/transport";
 import { wireLine } from "./mapping.ts";
 
+/** The client names the breakdown reads (a client's OWN declaration, display only). */
+export const APP_CLIENT_NAME = "tentacle-app";
+export const TERMINAL_CLIENT_NAME = "tentacle";
+
+/** Who is attached, by declared client name (docs/feat/tentacle-ps.md Design 3). */
+export interface ClientBreakdown {
+  readonly app: number;
+  readonly terminal: number;
+  readonly other: number;
+}
+
+/**
+ * The `clients` breakdown of `session/list` from the attachments' declared
+ * names: the phone, the CLI, and everything else (an MCP/A2A attach declares no
+ * name at all). Pure, and it counts only what it is given — the caller passes
+ * one name per attachment, so the three always sum to `attached`.
+ */
+export function clientBreakdown(names: Iterable<string | undefined>): ClientBreakdown {
+  let app = 0;
+  let terminal = 0;
+  let other = 0;
+  for (const name of names) {
+    if (name === APP_CLIENT_NAME) {
+      app++;
+    } else if (name === TERMINAL_CLIENT_NAME) {
+      terminal++;
+    } else {
+      other++;
+    }
+  }
+  return { app, terminal, other };
+}
+
 /** What the registry knows of one session (`HostedSession.summary`, or an archived entry). */
 export interface SessionSummary {
   readonly id: string;
@@ -57,6 +90,11 @@ export interface SessionSummary {
   readonly workflows?: number;
   /** When it was pinned (`session/pin`); absent = not pinned. */
   readonly pinnedAt?: number;
+  /**
+   * Who is attached, by declared client name (`clientBreakdown`). Absent: an
+   * archived entry, or a session nobody is attached to.
+   */
+  readonly clients?: ClientBreakdown;
 }
 
 /** A position in the order: the sort key of one entry. */
@@ -131,6 +169,7 @@ export function toSessionList(
       ...(s.asks !== undefined ? { asks: s.asks } : {}),
       ...(s.workflows !== undefined ? { workflows: s.workflows } : {}),
       ...(s.pinnedAt !== undefined ? { pinned: true as const } : {}),
+      ...(s.clients !== undefined ? { clients: s.clients } : {}),
     };
     if (after === undefined || compare(entry, after) > 0) {
       entries.push(entry);

@@ -268,6 +268,13 @@ export class Connection {
    */
   private clientHost: string | undefined;
   /**
+   * This client's declared name (`clientInfo.name`), read once at `initialize`
+   * and stamped on every Attachment: `session/list`'s `clients` is a count of
+   * these (docs/feat/tentacle-ps.md Design 3). Display only — a self-declared
+   * name decides no permission.
+   */
+  private clientName: string | undefined;
+  /**
    * This client's IANA time zone (`initialize` `clientCapabilities.timeZone`,
    * docs/fix/prompt-current-date.md): the clock the model's date stamp is
    * rendered in. Per connection, like `hop` — a pod daemon serves several
@@ -1018,6 +1025,7 @@ export class Connection {
     // cannot claim another device's name.
     this.autoAcceptBy = params.clientInfo?.host ?? params.clientInfo?.name;
     this.clientHost = params.clientInfo?.host;
+    this.clientName = params.clientInfo?.name;
     // The laptop's clock for the model's date stamp (prompt-current-date):
     // absent from an older client, which then gets this daemon host's zone.
     this.timeZone = params.clientCapabilities.timeZone;
@@ -1272,6 +1280,7 @@ export class Connection {
       ...(this.hop ? { hop: true } : {}),
       ...(this.servesModel ? { model: this } : {}),
       ...(this.clientHost !== undefined ? { host: this.clientHost } : {}),
+      ...(this.clientName !== undefined ? { client: this.clientName } : {}),
       ...(this.timeZone !== undefined ? { timeZone: this.timeZone } : {}),
       // The socket's own principal names the device (never a frame's claim): the
       // push rules exclude a device attached to this session — it is showing the

@@ -65,6 +65,7 @@ import { connectComputer, forgetComputer, pairLaptop, routeConnect } from "./con
 import { type KeyStores, defaultKeyStores } from "./connect-keys.ts";
 import { connectTui } from "./connect.ts";
 import { logDaemonError } from "./daemon-log.ts";
+import { daemonStopCommand } from "./daemon-stop.ts";
 import "./pdf-worker-url.ts";
 import { BROWSER_HOST_SUBCOMMAND } from "@tentacle/browser";
 import { browserHostMain } from "./browser-host.ts";
@@ -162,6 +163,7 @@ import { pairCommand } from "./pair.ts";
 import { POD_DAEMON_MODES, renamedServe, runResidentMode } from "./pod-resident.ts";
 import { selfCommand } from "./pod-resident.ts";
 import { failedLine, notListedLine } from "./pod-stderr-log.ts";
+import { psSessionsCommand } from "./ps-cmd.ts";
 import { launchRelay, relayMain, type spawnRelayProcess } from "./relay.ts";
 import { AnswerSplit } from "./render.ts";
 import { openHosted, openOnDaemon } from "./resume-hosted.ts";
@@ -200,6 +202,7 @@ import {
 } from "./session-projects.ts";
 import { NOT_A_TERMINAL, dimIf, termOf } from "./streams.ts";
 import { startTerminal } from "./terminal.ts";
+import { type PresencePlace, trackPresence, withPresence } from "./tui-presence.ts";
 import {
   type TuiSessions,
   openTuiSessions,
@@ -761,6 +764,20 @@ function configPromptHint(positional: readonly string[], args: readonly string[]
   return `\n${promptHint(promptWords(args))}\n`;
 }
 
+/**
+ * The hop's place as the presence record words it (docs/feat/tentacle-ps.md
+ * Design 2): a workload is a `pod` — where a `run`/`attach` session lives.
+ */
+function presencePlace(place: HopPlace): PresencePlace {
+  if (place.kind === "daemon") {
+    return { kind: "daemon" };
+  }
+  if (place.kind === "local") {
+    return { kind: "local" };
+  }
+  return { kind: "pod", name: place.name, engine: place.engine };
+}
+
 export async function main(argv: readonly string[], io: CliIO = {}): Promise<number> {
   // Two sinks (docs/fix/cli-output-streams.md): `out` = data only (stdout),
   // `err` = everything else (stderr). Every styled line is an `err` line, so
@@ -860,7 +877,13 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   const mode = cliMode(args);
   let parsed: ParsedFlags = { positional: [], flags: new Map(), bools: new Set() };
   if (mode !== "prompt" && mode !== "empty") {
-    const own = mode === "tui" || mode === "plain" ? args : args.slice(1);
+    // `daemon stop` is TWO words of command (docs/feat/tentacle-ps.md Design 6).
+    const own =
+      mode === "tui" || mode === "plain"
+        ? args
+        : mode === "daemon-stop"
+          ? args.slice(2)
+          : args.slice(1);
     const result = parseArgs(own, ARGS[mode]);
     if (!result.ok) {
       // `--help` / `--version` after other options (`--model X --version`).
@@ -890,9 +913,11 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // BEFORE config, model or daemon; then `--path` is exactly `cd <dir>` — the
   // launch folder is read once, by `loadConfig` below, and every other reader
   // takes `process.cwd()` at call time (the plan's S2 load-bearing check).
+  // `daemon stop` resolves `--path` the SAME way `daemon` does (Design 6).
+  const launchMode = mode === "daemon-stop" ? "daemon" : mode;
   const launch =
-    mode === "tui" || mode === "daemon"
-      ? launchPlan(mode, parsed, {
+    launchMode === "tui" || launchMode === "daemon"
+      ? launchPlan(launchMode, parsed, {
           cwd: process.cwd(),
           canAsk,
           canPick: pick !== undefined,
@@ -900,7 +925,9 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         })
       : undefined;
   if (launch !== undefined && !launch.ok) {
-    err(`[error] ${launch.error}\nusage: ${USAGE[mode as "tui" | "daemon"]}\n`);
+    const usageLine =
+      mode === "daemon-stop" ? USAGE["daemon-stop"] : USAGE[launchMode as "tui" | "daemon"];
+    err(`[error] ${launch.error}\nusage: ${usageLine}\n`);
     return 1;
   }
   if (launch?.path !== undefined) {
@@ -1226,6 +1253,24 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     );
   }
 
+  // `tentacle daemon stop [--path <dir>]` (docs/feat/tentacle-ps.md Design 6):
+  // this folder's daemon, PROVEN by its fresh record AND by the store lock's pid,
+  // stopped with ONE SIGTERM so its session writes land. No model, no TUI.
+  if (mode === "daemon-stop") {
+    const askStop = io.ask ?? (canAsk ? askStdin : undefined);
+    return daemonStopCommand(
+      { yes: parsed.bools.has("yes") },
+      {
+        configDir: config.configDir,
+        cwd: config.cwd,
+        out,
+        err,
+        dim: (text) => dimIf(text, colour),
+        ...(askStop ? { ask: askStop } : {}),
+      },
+    );
+  }
+
   // `tentacle logs [<uid>] …` (docs/feat/logs-cmd.md): the session log files on
   // this laptop, read-only. Like `ps` it needs no model and starts nothing — it
   // reaches here only after `loadConfig` has resolved `configDir`/`cwd` (with
@@ -1292,8 +1337,33 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     );
   }
 
-  // `tentacle ps` / `rm <name>` (docs/feat/engine-ps-rm.md): the laptop's kept
-  // index, verified against each engine. No TUI, plain output, no model.
+  // `tentacle ps` = one row per live SESSION (docs/feat/tentacle-ps.md OD1). The
+  // engine-verified workload table stays, unchanged, under `--workloads`.
+  if (mode === "ps" && !parsed.bools.has("workloads")) {
+    // `--engine`/`--all` filter WORKLOADS: silently ignoring them would lie.
+    if (parsed.flags.has("engine") || parsed.bools.has("all")) {
+      err(
+        `[error] --engine and --all filter workloads: use tentacle ps --workloads\nusage: ${USAGE.ps}\n`,
+      );
+      return 1;
+    }
+    return psSessionsCommand(
+      { verbose: parsed.bools.has("verbose"), quiet: parsed.bools.has("quiet") },
+      {
+        configDir: config.configDir,
+        keptDir: keptDir(config.configDir),
+        out,
+        err,
+        now: Date.now,
+        home: homedir(),
+        // The dim lines are `err`'s, like `ps --workloads`.
+        dim: (text) => dimIf(text, colour),
+      },
+    );
+  }
+
+  // `tentacle ps --workloads` / `rm <name>` (docs/feat/engine-ps-rm.md): the
+  // laptop's kept index, verified against each engine. No TUI, plain output.
   if (mode === "ps" || mode === "rm") {
     const engineFlag = parsed.flags.get("engine");
     let engine: EngineKind | undefined;
@@ -2727,8 +2797,18 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         hopPromptFacts({ config, host: (engine) => hopEngineHost(engine) }, spec, place.current),
     });
     hopStatus = hopView.status;
+    // Presence (docs/feat/tentacle-ps.md OD2): `ps` sees this terminal only from
+    // the file it writes — the session lock is per WRITE, so an open idle session
+    // and a closed one look alike. Display only: it gates nothing, and a failed
+    // write costs this terminal its row, never the TUI.
+    const presence = trackPresence({
+      configDir: config.configDir,
+      cwd: config.cwd,
+      place: presencePlace(place.current),
+    });
     const offTarget = facade.onTarget((view) => {
       place.current = view.place;
+      presence.update({ place: presencePlace(view.place) });
     });
     // The session's auto-accept, shared by every device on it (docs/feat/
     // session-auto-accept.md D5): a routing feed, because a hop moves the TUI
@@ -2771,12 +2851,18 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             // …and with its MCP/skill switches (docs/feat/session-capabilities.md, owner Q5).
             seedCapabilitiesOf(last.controller);
             const controller = created();
+            // The session this TUI is on now (`/clear` forks a new one, and `ps`
+            // must follow): named first, then wrapped so a turn reads `running`.
+            presence.update({
+              sessionId: controller.sessionId,
+              place: presencePlace(place.current),
+            });
             // The session this TUI is on now: the feed adopts its value and
             // listens for another device's flips. A controller with no shared
             // link (a pod target) leaves the feed on this laptop's value.
             autoAcceptFeed.use(autoAcceptOf(controller));
             last.controller = controller;
-            return controller;
+            return withPresence(controller, presence);
           },
           link: facade.link,
           mcpStatus: facade.mcpStatus,
@@ -2796,6 +2882,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           ...sessionOptions,
         }),
       teardown: async () => {
+        presence.remove();
         offTarget();
         await facade.dispose();
       },

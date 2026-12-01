@@ -196,8 +196,16 @@ export async function psCommand(
   return 0;
 }
 
-/** A detached run's row of `ps`; absent with no run dir (no lock: no process is looked at). */
-function relayRow(entry: KeptEntry, deps: KeptDeps, now: number): KeptRelay | undefined {
+/**
+ * A detached run's row of `ps`; absent with no run dir (no lock: no process is
+ * looked at). Laptop files only, so `ps` can use it without an engine (or its
+ * deps): exported for docs/feat/tentacle-ps.md.
+ */
+export function relayRow(
+  entry: KeptEntry,
+  deps: Pick<KeptDeps, "dir" | "procOf">,
+  now: number,
+): KeptRelay | undefined {
   const dir = runDirIn(deps.dir, entry);
   const holder = lockHolder(dir, deps.procOf ?? laptopProc);
   const read = readOwner(dir);

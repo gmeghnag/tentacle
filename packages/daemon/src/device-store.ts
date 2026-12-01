@@ -1453,6 +1453,36 @@ export function readDaemonRecords(
     readonly now?: number;
   } = {},
 ): DaemonRecord[] {
+  return scanDaemonRecords(configDir, options, () => {});
+}
+
+/**
+ * One record file that was NOT used because it could not be read (or was written
+ * by a version this build does not know). `path` and `reason` are for a message:
+ * the file is never rewritten or deleted by a reader (docs/feat/tentacle-ps.md
+ * OD6 — refused loudly, left untouched).
+ */
+export interface DaemonRecordProblem {
+  readonly path: string;
+  readonly reason: string;
+}
+
+/** `readDaemonRecordsReport`'s answer: the records, plus what could not be read. */
+export interface DaemonRecordsReport {
+  readonly records: readonly DaemonRecord[];
+  readonly problems: readonly DaemonRecordProblem[];
+}
+
+/** The scan both readers share; `onProblem` is what tells them apart. */
+function scanDaemonRecords(
+  configDir: string,
+  options: {
+    readonly alive?: (pid: number) => boolean;
+    readonly freshWithinMs?: number;
+    readonly now?: number;
+  },
+  onProblem: (problem: DaemonRecordProblem) => void,
+): DaemonRecord[] {
   const alive = options.alive ?? processAlive;
   const now = options.now ?? Date.now();
   const dir = daemonsDir(configDir);
@@ -1476,23 +1506,57 @@ export function readDaemonRecords(
     if (options.freshWithinMs !== undefined && !fresh(path, now, options.freshWithinMs)) {
       continue;
     }
-    const record = parseDaemonRecord(path, pid);
-    if (record !== undefined) {
-      records.push(record);
+    const parsed = parseDaemonRecord(path, pid);
+    if (parsed === undefined) {
+      continue;
+    }
+    if ("record" in parsed) {
+      records.push(parsed.record);
+    } else {
+      onProblem({ path, reason: parsed.reason });
     }
   }
   return records.sort((a, b) => a.startedAt - b.startedAt || a.pid - b.pid);
 }
 
-/** The record in `path` if it is a v1 record of `pid`; else `undefined`. */
-function parseDaemonRecord(path: string, pid: number): DaemonRecord | undefined {
+/**
+ * Like `readDaemonRecords`, but ALSO says which live daemon's record was not
+ * used and why (`ps` shows a broken record rather than hiding a daemon,
+ * docs/feat/tentacle-ps.md OD6). A file that vanished between the scan and the
+ * read is not a problem: `serve`'s stop removes it, which is normal.
+ */
+export function readDaemonRecordsReport(
+  configDir: string,
+  options: {
+    readonly alive?: (pid: number) => boolean;
+    readonly freshWithinMs?: number;
+    readonly now?: number;
+  } = {},
+): DaemonRecordsReport {
+  const problems: DaemonRecordProblem[] = [];
+  const records = scanDaemonRecords(configDir, options, (problem) => problems.push(problem));
+  return { records, problems };
+}
+
+/** The record in `path` if it is a v1 record of `pid`; else why it is not. */
+type ParsedRecord = { readonly record: DaemonRecord } | { readonly reason: string };
+
+function parseDaemonRecord(path: string, pid: number): ParsedRecord | undefined {
   const read = readJson(path);
-  if (read.kind !== "value" || !isObject(read.value)) {
+  if (read.kind === "absent") {
     return undefined;
   }
+  if (read.kind === "unreadable") {
+    return { reason: read.failure.reason };
+  }
+  if (!isObject(read.value)) {
+    return { reason: "not an object" };
+  }
   const value = read.value;
+  if (value.v !== DAEMON_RECORD_VERSION) {
+    return { reason: `unknown version ${String(value.v)}` };
+  }
   if (
-    value.v !== DAEMON_RECORD_VERSION ||
     value.pid !== pid ||
     typeof value.host !== "string" ||
     typeof value.port !== "number" ||
@@ -1501,23 +1565,25 @@ function parseDaemonRecord(path: string, pid: number): DaemonRecord | undefined 
     typeof value.cwd !== "string" ||
     !isStamp(value.startedAt)
   ) {
-    return undefined;
+    return { reason: `not a daemon record of pid ${pid}` };
   }
   const addresses = recordAddresses(
     Array.isArray(value.addresses) ? value.addresses.filter((a) => typeof a === "string") : [],
   );
   return {
-    pid,
-    host: value.host,
-    port: value.port,
-    tls: value.tls,
-    cwd: value.cwd,
-    startedAt: value.startedAt,
-    ...(addresses.length > 0 ? { addresses } : {}),
-    // A planted junk id is dropped (bare `/e2e`), never refused with the record.
-    ...(typeof value.serveId === "string" && SERVE_ID_RE.test(value.serveId)
-      ? { serveId: value.serveId }
-      : {}),
+    record: {
+      pid,
+      host: value.host,
+      port: value.port,
+      tls: value.tls,
+      cwd: value.cwd,
+      startedAt: value.startedAt,
+      ...(addresses.length > 0 ? { addresses } : {}),
+      // A planted junk id is dropped (bare `/e2e`), never refused with the record.
+      ...(typeof value.serveId === "string" && SERVE_ID_RE.test(value.serveId)
+        ? { serveId: value.serveId }
+        : {}),
+    },
   };
 }
 
@@ -1633,10 +1699,11 @@ function pidReused(
     if (check.now - before.mtimeMs <= check.freshWithinMs) {
       return false;
     }
-    const record = parseDaemonRecord(path, pid);
-    if (record === undefined) {
+    const parsed = parseDaemonRecord(path, pid);
+    if (parsed === undefined || !("record" in parsed)) {
       return false;
     }
+    const record = parsed.record;
     const started = check.startedAtOf(pid);
     if (started === undefined || started <= record.startedAt + REUSE_TOLERANCE_MS) {
       return false;

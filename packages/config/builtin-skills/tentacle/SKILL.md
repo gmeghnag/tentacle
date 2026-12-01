@@ -23,9 +23,10 @@ the commands below; do not guess flags.
 <!-- generated:cli-commands -->
 - `tentacle connect ws(s)://host:port [--token T|--token-command CMD] [--ca-cert PEM|--insecure-skip-tls-verify] [--resume [id]|--continue] | connect <name> [--resume [id]|--continue] | connect --pair <line|-> | connect --forget <name>`
 - `tentacle daemon [--host H] [--port P] [--token T|--token-command CMD] [--model <id>] [--profile <name>] [--path <dir>] [--pair] [--resume [uid]|--continue] [...] (see tentacle --help)`
+- `tentacle daemon stop [--path <dir>] [-y|--yes]`
 - `tentacle run --image <ref> [--engine kubernetes|docker|podman] [--network <name|none>] [-n|--namespace <ns>] [--context <ctx>] [--insecure-docker-tcp] [--no-mount] [--confirm-mount] [--rm[=true|false]] [--bin-dir <dir>] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--name <n>] [-d|--detach] [--auto-accept[=true|false]] [--prompt <text|->] ["<prompt>"]`
 - `tentacle attach <name> [--engine kubernetes|docker|podman] [-n|--namespace <ns>] [-c|--container <c>] [--context <ctx>] [--insecure-docker-tcp] [--bin-dir <dir>] [--resume [uid]|--continue] [--model <id>] [--profile <name>]`
-- `tentacle ps [--engine kubernetes|docker|podman] [-a|--all] [-q|--quiet] [-v|--verbose]`
+- `tentacle ps [-v|--verbose] [-q|--quiet] | tentacle ps --workloads [--engine kubernetes|docker|podman] [-a|--all] [-q|--quiet] [-v|--verbose]`
 - `tentacle rm [--engine kubernetes|docker|podman] [-f|--force] <name>...`
 - `tentacle --plain [--model <id>] [--profile <name>]`
 - `tentacle hooks trust --list | --revoke <folder>`

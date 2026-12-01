@@ -494,6 +494,10 @@ describe("SessionHost.list over the wire", () => {
         updatedAt: 25,
         running: true,
         attached: 1,
+        // Who is attached, and as what (docs/feat/tentacle-ps.md Design 3): `a`
+        // declares no client kind, so it is counted as `other`. Present only
+        // with an attachment, so the `idle` row below has none.
+        clients: { app: 0, other: 1, terminal: 0 },
         archived: false,
         jobs: 0,
         asks: 0,

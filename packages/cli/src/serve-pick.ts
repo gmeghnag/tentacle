@@ -38,6 +38,31 @@ function plainUrl(record: DaemonRecord): string {
   return `ws://${record.host === "::1" ? "[::1]" : record.host}:${record.port}`;
 }
 
+/**
+ * How a daemon record classifies, for a dial: `found` (a plain loopback URL) or
+ * the refusal that keeps a client from authenticating. ONE rule, two users —
+ * `pickDaemon` (a hop) and `ps`/`daemon stop` (a listing).
+ */
+export type DaemonClass =
+  | { readonly kind: "found"; readonly url: string }
+  | { readonly kind: "refused"; readonly reason: "token" | "tls"; readonly text: string };
+
+export function classifyDaemonRecord(record: DaemonRecord): DaemonClass {
+  if (!isLoopbackHost(record.host)) {
+    // D7: the record carries no token FACT, and the daemon's own loopback rule is
+    // this exact set — a `127.example.org` is not loopback, whatever it starts
+    // with (D9).
+    return { kind: "refused", reason: "token", text: DAEMON_TOKEN_REFUSAL };
+  }
+  if (record.tls) {
+    // D8: dialling `wss` unverified would weaken TLS, and the laptop has no CA.
+    return { kind: "refused", reason: "tls", text: DAEMON_TLS_REFUSAL };
+  }
+  // A loopback daemon started WITH `--token` looks identical here (D7): it is
+  // found, and the dial's 401 becomes `DAEMON_TOKEN_REFUSAL`.
+  return { kind: "found", url: plainUrl(record) };
+}
+
 export function pickDaemon(input: {
   readonly records: readonly DaemonRecord[];
   readonly cwd: string;
@@ -55,18 +80,10 @@ export function pickDaemon(input: {
   }
   // Exactly ONE record is classified, and there is NO fall-back to an older twin:
   // a refused newest means the project's daemon is unusable, not that an old
-  // record (whose store lock nobody holds) becomes the target.
-  if (!isLoopbackHost(record.host)) {
-    // D7: the record carries no token FACT, and the daemon's own loopback rule is
-    // this exact set — a `127.example.org` is not loopback, whatever it starts
-    // with (D9).
-    return { kind: "refused", reason: "token", text: DAEMON_TOKEN_REFUSAL };
-  }
-  if (record.tls) {
-    // D8: dialling `wss` unverified would weaken TLS, and the laptop has no CA.
-    return { kind: "refused", reason: "tls", text: DAEMON_TLS_REFUSAL };
-  }
-  // A loopback daemon started WITH `--token` looks identical here (D7): it is
-  // found, and RA3′ turns the dial's 401 into `DAEMON_TOKEN_REFUSAL`.
-  return { kind: "found", record, url: plainUrl(record) };
+  // record (whose store lock nobody holds) becomes the target. The rule itself
+  // lives in `classifyDaemonRecord` — `ps` and `daemon stop` read it too.
+  const classified = classifyDaemonRecord(record);
+  return classified.kind === "refused"
+    ? classified
+    : { kind: "found", record, url: classified.url };
 }
