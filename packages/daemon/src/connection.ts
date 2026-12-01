@@ -123,6 +123,11 @@ import {
   type WorkflowStepParams,
   isWakeTurnId,
 } from "@tentacle/protocol";
+import type {
+  DesktopLeaseExtendParams,
+  DesktopLeaseStopParams,
+  DesktopThumbnailParams,
+} from "@tentacle/protocol";
 import {
   DomainErrorCode,
   type DuplexChannel,
@@ -599,6 +604,31 @@ export class Connection {
         this.requirePreviewOwner();
         return hosted.stopPreview(previewId);
       }
+      case Method.DesktopLeaseStop: {
+        const { sessionId, leaseId } = params as DesktopLeaseStopParams;
+        const hosted = this.lookup(sessionId);
+        // Stopping is always safe: any owner client.
+        if (this.principal.kind !== "device" && this.principal.kind !== "token") {
+          throw new RpcError(
+            DomainErrorCode.Unauthorized,
+            "only the owner's own clients may stop desktop control",
+          );
+        }
+        return hosted.desktopStop(leaseId);
+      }
+      case Method.DesktopLeaseExtend: {
+        const { sessionId, leaseId, seen } = params as DesktopLeaseExtendParams;
+        const hosted = this.lookup(sessionId);
+        // The person: the SOCKET's device, never a frame's claim (D4 O3).
+        const deviceId = this.requireDesktopDevice("extend desktop control");
+        return hosted.desktopExtend(leaseId, { kind: "device", deviceId }, seen);
+      }
+      case Method.DesktopThumbnail: {
+        const { sessionId, of, have } = params as DesktopThumbnailParams;
+        const hosted = this.lookup(sessionId);
+        this.requireDesktopDevice("see the computer's windows");
+        return hosted.desktopThumbnail(of, have);
+      }
       case Method.PreviewLink: {
         const { sessionId, previewId } = params as PreviewLinkParams;
         const hosted = this.lookup(sessionId);
@@ -1053,6 +1083,18 @@ export class Connection {
       DomainErrorCode.UnknownSession,
       `unknown session: ${sessionId} (not open on this connection)`,
     );
+  }
+
+  /**
+   * Extend and thumbnails are a paired device's alone: a `token` socket is
+   * reachable by a shell command running as the user — potentially the model's.
+   * Returns the device's id, from the socket's principal.
+   */
+  private requireDesktopDevice(what: string): string {
+    if (this.principal.kind !== "device") {
+      throw new RpcError(DomainErrorCode.Unauthorized, `only a paired device may ${what}`);
+    }
+    return this.principal.id;
   }
 
   /** Previews are viewed by paired devices only (OD5): a token client answers the ask, no more. */

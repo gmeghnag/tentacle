@@ -797,6 +797,35 @@ const FIXTURES: Record<string, Json[]> = {
   // feat/session-apps-container-ports: the owner's link of a shared port.
   "methods/session~1preview_link/params": [{ sessionId: "s", previewId: "0a1b" }],
   "methods/session~1preview_link/result": [{ url: "https://aaaa.apps.example.so/" }],
+  // feat/desktop-control-d4.
+  "methods/session~1desktop_lease_stop/params": [{ sessionId: "s", leaseId: "l" }],
+  "methods/session~1desktop_lease_stop/result": [{ ok: true }, { ok: false, reason: "no-lease" }],
+  "methods/session~1desktop_lease_extend/params": [{ sessionId: "s", leaseId: "l", seen: 0 }],
+  "methods/session~1desktop_lease_extend/result": [
+    { ok: true },
+    {
+      ok: false,
+      reason: "stale",
+      lease: {
+        leaseId: "l",
+        holder: "p",
+        app: "Notes",
+        title: "t",
+        windowId: "w1",
+        expiresInMs: 1000,
+        extensions: 1,
+      },
+    },
+  ],
+  "methods/session~1desktop_thumbnail/params": [
+    { sessionId: "s", of: { kind: "lease", id: "l" }, have: "h" },
+    { sessionId: "s", of: { kind: "ask", id: "r" } },
+  ],
+  "methods/session~1desktop_thumbnail/result": [
+    { ok: true, mimeType: "image/png", data: "aGk=", width: 1, height: 1, hash: "h" },
+    { ok: true, unchanged: true },
+    { ok: false, reason: "gone" },
+  ],
   "notifications/preview~1data/params": [{ tunnelId: "t-1", data: "aGk=" }],
   "notifications/preview~1ack/params": [{ tunnelId: "t-1", bytes: 2 }],
   "notifications/preview~1close/params": [{ tunnelId: "t-1" }, { tunnelId: "t-1", reason: "end" }],

@@ -752,6 +752,7 @@
   --m-markdown-header-cell-font-weight: 600;
   --m-markdown-body-cell-border-top-width: 0.3333px;
   --m-permission-sheet-flex-flex: 1;
+  --m-permission-sheet-preview-width: 100%;
   --m-permission-sheet-band-height: 56px;
   --m-permission-sheet-band-padding-top: 12px;
   --m-permission-sheet-band-padding-horizontal: 20px;
@@ -774,6 +775,7 @@
   --m-permission-sheet-k-mono-advance: 0.6;
   --m-permission-sheet-k-mono-size: 14;
   --m-permission-sheet-k-chrome-width: 64;
+  --m-permission-sheet-k-preview-max: 280;
   --m-ask-card-card-padding-horizontal: 20px;
   --m-ask-card-card-padding-top: 14px;
   --m-ask-card-card-padding-bottom: 32px;

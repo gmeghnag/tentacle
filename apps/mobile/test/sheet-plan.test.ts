@@ -450,6 +450,20 @@ describe("detent memory — per identity, bounded", () => {
     rememberDetent(SHEET_DETENTS, "tools", null, 2);
     expect(sheetDetentContext("tools", null, 1)).toEqual({ fontScale: 1, detent: 2 });
   });
+
+  // desktop-control-d4: the window's picture above the card pushes Deny and
+  // Allow once below the middle detent (flow 51's first run: the tap missed).
+  test("an ask with a picture opens at L, so its buttons are on screen", () => {
+    const withPicture = sheetDetentContext("permission", "ask-p", 1, false, true);
+    expect(initialDetent("permission", withPicture)).toBe(2);
+    expect(initialDetent("permission", sheetDetentContext("permission", "ask-q", 1))).toBe(1);
+    // The picture is the ask's alone.
+    expect(sheetDetentContext("tools", "other", 1, false, true)).not.toHaveProperty("picture");
+    // Where the person left THIS ask still wins.
+    rememberDetent(SHEET_DETENTS, "permission", "ask-p", 0);
+    const again = sheetDetentContext("permission", "ask-p", 1, false, true);
+    expect(sheetOptions("permission", again).sheetInitialDetentIndex).toBe(0);
+  });
 });
 
 describe("afterDismiss — intents that need the sheet gone first", () => {

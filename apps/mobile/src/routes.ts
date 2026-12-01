@@ -102,6 +102,11 @@ export interface SheetRouteParam {
    */
   readonly askId?: string;
   /**
+   * The ask carries a window picture (Permission only, desktop-control-d4): it
+   * opens at the LARGEST detent (`initialDetent`).
+   */
+  readonly picture?: boolean;
+  /**
    * The ask on this route is still UNANSWERED (D5). It rides the params because
    * the navigator resolves a route's options before its screen mounts, and
    * `gestureEnabled` is an option: the sheet must be un-swipeable from the very

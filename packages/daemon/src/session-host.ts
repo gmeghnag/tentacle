@@ -89,6 +89,7 @@ import {
 } from "./hosted-session.ts";
 
 export type { BrowserHostPort } from "./hosted-session.ts";
+import type { DesktopPort } from "./desktop-port.ts";
 import { forgetLiveRegistration, writeLiveRegistration } from "./live-store.ts";
 import { fromWireCapabilities, toSessionSkills, toSessionTools } from "./mapping.ts";
 import {
@@ -513,6 +514,12 @@ export interface SessionHostOptions extends TurnErrorPolicy {
    * Absent: nothing is shared on the internet.
    */
   readonly shares?: ShareStarter;
+  /**
+   * `serve` with the desktop tools (docs/feat/desktop-control-d4.md): the lease
+   * banner, a device's Stop / +10 and the thumbnails. Absent (the worker, a pod
+   * daemon): no `desktop_lease` is ever sent.
+   */
+  readonly desktop?: DesktopPort;
 }
 
 /**
@@ -2021,6 +2028,7 @@ export class SessionHost {
       this.opts.apps,
       this.opts.previews,
       this.opts.shares,
+      this.opts.desktop,
     );
     bound.hosted = hosted;
     if (modelSwitch) {

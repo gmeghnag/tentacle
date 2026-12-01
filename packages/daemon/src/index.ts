@@ -14,6 +14,7 @@ export * from "./session-apps.ts";
 export * from "./attachment-store.ts";
 export * from "./prompt-documents.ts";
 export * from "./device-store.ts";
+export type { DesktopPort } from "./desktop-port.ts";
 export * from "./push-store.ts";
 export * from "./live-store.ts";
 export * from "./live-activity-rules.ts";

@@ -73,6 +73,8 @@ export type RouterAction =
        * surface's OWN label: `otherDevicesAsked` drops it.
        */
       readonly askedOn?: readonly string[];
+      /** A thumbnail of the ask's window can be pulled (desktop-control-d4 O6). */
+      readonly preview?: { readonly width: number; readonly height: number };
       /**
        * The workflow step / run / schedule approval it belongs to (the update's
        * `workflow`). Display only, bounded and sanitized here (a pod could forge
@@ -486,6 +488,9 @@ export class PermissionRouter {
                 .map((label) => progressText(label))
                 .filter((l) => l !== ""),
             }
+          : {}),
+        ...(entry.update.type === "permission_request" && entry.update.preview !== undefined
+          ? { preview: entry.update.preview }
           : {}),
       },
     ];

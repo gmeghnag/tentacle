@@ -23,6 +23,14 @@ import {
   SessionTtlParamsSchema,
   SessionTtlResultSchema,
 } from "./daemon.ts";
+import {
+  DesktopLeaseExtendParamsSchema,
+  DesktopLeaseExtendResultSchema,
+  DesktopLeaseStopParamsSchema,
+  DesktopLeaseStopResultSchema,
+  DesktopThumbnailParamsSchema,
+  DesktopThumbnailResultSchema,
+} from "./desktop.ts";
 import { DevicePairParamsSchema, DevicePairResultSchema } from "./device.ts";
 import { HooksTrustParamsSchema, HooksTrustResultSchema } from "./hooks.ts";
 import {
@@ -351,6 +359,14 @@ export const Method = {
   /** An owner takes one preview down (and its tunnels, and its public link). */
   PreviewStop: "session/preview_stop",
   /**
+   * Desktop control from a paired client (docs/feat/desktop-control-d4.md).
+   * Stop: a device or a token. Extend and thumbnail: DEVICE ONLY. An older
+   * daemon answers `MethodNotFound`.
+   */
+  DesktopLeaseStop: "session/desktop_lease_stop",
+  DesktopLeaseExtend: "session/desktop_lease_extend",
+  DesktopThumbnail: "session/desktop_thumbnail",
+  /**
    * An owner reads the link of a shared preview, secret included
    * (docs/feat/session-apps-container-ports.md). An older daemon answers
    * `MethodNotFound`.
@@ -529,6 +545,18 @@ export const RequestSchemas: Readonly<Record<MethodName, RequestSchema>> = {
     result: PreviewConnectResultSchema,
   },
   [Method.PreviewStop]: { params: PreviewStopParamsSchema, result: PreviewStopResultSchema },
+  [Method.DesktopLeaseStop]: {
+    params: DesktopLeaseStopParamsSchema,
+    result: DesktopLeaseStopResultSchema,
+  },
+  [Method.DesktopLeaseExtend]: {
+    params: DesktopLeaseExtendParamsSchema,
+    result: DesktopLeaseExtendResultSchema,
+  },
+  [Method.DesktopThumbnail]: {
+    params: DesktopThumbnailParamsSchema,
+    result: DesktopThumbnailResultSchema,
+  },
   [Method.PreviewLink]: { params: PreviewLinkParamsSchema, result: PreviewLinkResultSchema },
 };
 

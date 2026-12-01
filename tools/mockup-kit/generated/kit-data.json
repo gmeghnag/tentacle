@@ -3,7 +3,7 @@
     "apps/mobile/src/chat-header.ts": "9e509a71b3801a4486a838b353c31c96270fedcb",
     "apps/mobile/src/motion.ts": "7bb35679f8db59f5feccbc4fe5621c9c6fe0c5d5",
     "apps/mobile/src/screens/ComputersScreen.tsx": "ac1fe5dee031bc713182ae3cee279af4ebed1daf",
-    "apps/mobile/src/screens/PermissionSheet.tsx": "60c252a25c282cbd19ecd8ea9cf350e33e096d96",
+    "apps/mobile/src/screens/PermissionSheet.tsx": "c8f4001d66e6bba14e5d34d8dbf078fdaaf788b6",
     "apps/mobile/src/screens/SessionsDrawer.tsx": "32084b81ebf112ae65e1d2c347ed4feeb04e0296",
     "apps/mobile/src/screens/transcript/Markdown.tsx": "4acc16969f29573f6f292b0c1fdcc6ce6fa61efa",
     "apps/mobile/src/screens/transcript/TranscriptRow.tsx": "e908e4b44a9f3a6b14b3c80924c32c7b1944e6bf",
@@ -1721,6 +1721,9 @@
         "flex": {
           "flex": 1
         },
+        "preview": {
+          "width": "100%"
+        },
         "band": {
           "height": 56,
           "paddingTop": 12,
@@ -1767,7 +1770,8 @@
       "consts": {
         "MONO_ADVANCE": 0.6,
         "MONO_SIZE": 14,
-        "CHROME_WIDTH": 64
+        "CHROME_WIDTH": 64,
+        "PREVIEW_MAX": 280
       }
     },
     "ask-card": {

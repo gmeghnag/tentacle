@@ -1587,6 +1587,8 @@ export function SessionScreen({
   // requester had none. Recomputed only when the presented ask changes.
   const askingSheet = sheetsSlice.sheet.kind === "asking" ? sheetsSlice.sheet : null;
   const askId = askingSheet === null ? null : askRouteId(askingSheet.requestId, askingSheet.seq);
+  // A desktop ask's window picture (desktop-control-d4): its route opens at L.
+  const askPicture = askingSheet?.preview !== undefined;
   // The detent the ask's sheet is at, fed by the route's `sheetDetentChange`
   // (App.tsx): the content draws the one-row form at the peek, the card above it.
   const askDetent = useSyncExternalStore(ASK_DETENT.subscribe, ASK_DETENT.get);
@@ -1738,6 +1740,7 @@ export function SessionScreen({
       ...(step.kind === "permission" && askId !== null
         ? { askId, ...(sheetsSlice.sheet.kind === "asking" ? { asking: true } : {}) }
         : {}),
+      ...(step.kind === "permission" && askPicture ? { picture: true } : {}),
     });
   }, [
     hidden,
@@ -1748,6 +1751,7 @@ export function SessionScreen({
     navigation,
     revealWanted,
     askId,
+    askPicture,
     sheetsSlice.sheet.kind,
   ]);
   // The ask SETTLED while its route is up (D5): the sheet must be swipeable again

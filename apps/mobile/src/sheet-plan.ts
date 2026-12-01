@@ -104,6 +104,11 @@ export interface DetentContext {
   readonly fontScale: number;
   /** Session info opened with a reveal (a section to land on): the list needs room. */
   readonly reveal?: boolean;
+  /**
+   * The ask carries a window picture (docs/feat/desktop-control-d4.md): drawn
+   * above the card, it needs the room for Deny and Allow once to be on screen.
+   */
+  readonly picture?: boolean;
   /** A remembered detent (`openingDetent`): wins over the spec's. */
   readonly detent?: number;
 }
@@ -117,7 +122,7 @@ export interface DetentContext {
 export function initialDetent(kind: SheetKind, ctx: DetentContext): number {
   const spec = SHEET_SPEC[kind];
   const largest = lastDetent(spec);
-  if (kind === "info" && ctx.reveal === true) {
+  if ((kind === "info" && ctx.reveal === true) || (kind === "permission" && ctx.picture === true)) {
     return largest;
   }
   const dense = Number.isFinite(ctx.fontScale) && ctx.fontScale >= DENSE_FONT_SCALE;
@@ -426,11 +431,13 @@ export function sheetDetentContext(
   identity: string | null,
   fontScale: number,
   reveal = false,
+  picture = false,
 ): DetentContext {
   const remembered = rememberedDetent(SHEET_DETENTS, kind, identity);
   return {
     fontScale,
     ...(kind === "info" && reveal ? { reveal: true } : {}),
+    ...(kind === "permission" && picture ? { picture: true } : {}),
     ...(remembered === null ? {} : { detent: remembered }),
   };
 }

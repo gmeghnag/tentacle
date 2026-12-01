@@ -1,4 +1,4 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { DESKTOP_HELPER_PROTOCOL } from "@tentacle/tools";
 
 const PNG =
@@ -8,6 +8,19 @@ const PNG =
 const WINDOWS: Readonly<Record<string, string>> = {
   "w-notes": "Notes",
   "w-chrome": "Google Chrome",
+};
+
+/** The picture a `shot` answers: `FAKE_DESKTOP_SHOT` (a PNG file), else one pixel. */
+const picture = (): { data: string; width: number; height: number } => {
+  const path = process.env.FAKE_DESKTOP_SHOT;
+  if (path === undefined || path === "") return { data: PNG, width: 1, height: 1 };
+  const bytes = readFileSync(path);
+  // A PNG's IHDR: width and height at bytes 16 and 20.
+  return {
+    data: bytes.toString("base64"),
+    width: bytes.readUInt32BE(16),
+    height: bytes.readUInt32BE(20),
+  };
 };
 
 const mode = process.env.FAKE_DESKTOP ?? "ok";
@@ -208,7 +221,7 @@ function handle(line: string): boolean {
         });
         break;
       }
-      ok({ window: asked, app: askedApp, data: PNG, width: 1, height: 1 });
+      ok({ window: asked, app: askedApp, ...picture() });
       break;
     case "tree":
       if (askedApp === undefined) {

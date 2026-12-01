@@ -50,6 +50,11 @@ import {
   type ClientInfo,
   type CompactResult,
   type DaemonDiscovery,
+  type DesktopLeaseExtendResult,
+  type DesktopLeaseState,
+  type DesktopLeaseStopResult,
+  type DesktopThumbnailParams,
+  type DesktopThumbnailResult,
   type DevicePushRegisterParams,
   type DevicePushRegisterResult,
   type DocumentContent,
@@ -481,6 +486,20 @@ export interface SessionPreviewsNotice {
   readonly rows: readonly PreviewRow[];
 }
 
+/**
+ * A session's desktop control lease (docs/feat/desktop-control-d4.md), read only
+ * by a client that trusts its daemon. `receivedAt` is THIS client's clock when
+ * the state arrived: the deadline is it plus `expiresInMs` (O5).
+ */
+export interface SessionDesktopLeaseNotice {
+  readonly sessionId: string;
+  readonly state: DesktopLeaseState;
+  readonly receivedAt: number;
+}
+
+/** What a daemon without the desktop methods (`MethodNotFound`) reads as. */
+export const DESKTOP_OLD_DAEMON = "update tentacle on the computer";
+
 /** What asking for a shared port's link came to. */
 export type PreviewLinkOutcome =
   | { readonly ok: true; readonly url: string }
@@ -851,6 +870,8 @@ interface Snap {
   readonly apps?: readonly AppRow[];
   /** The container previews at the cut (absent: not reported — none are possible there). */
   readonly previews?: readonly PreviewRow[];
+  /** The desktop lease at the snapshot (absent: not reported). */
+  readonly desktopLease?: DesktopLeaseState;
   /** The workflow runs at the cut (absent: an older daemon, or a pod daemon). */
   readonly workflows?: readonly WorkflowRow[];
   /**
@@ -934,6 +955,8 @@ interface SessionEntry {
   apps: readonly AppRow[] | undefined;
   /** The daemon's last reported container previews; undefined until it reports a list. */
   previews: readonly PreviewRow[] | undefined;
+  /** The daemon's last reported desktop lease; undefined until it reports one. */
+  desktopLease: SessionDesktopLeaseNotice | undefined;
   /** The daemon's last reported workflow runs; undefined until it reports one. */
   workflows: readonly WorkflowRow[] | undefined;
   /** The session's newest settings report (an open's, an own sync's, a `session_settings`). */
@@ -1065,6 +1088,7 @@ export class RemoteClient {
   private readonly scheduleListeners = new Set<(notice: SessionSchedulesNotice) => void>();
   private readonly appListeners = new Set<(notice: SessionAppsNotice) => void>();
   private readonly previewListeners = new Set<(notice: SessionPreviewsNotice) => void>();
+  private readonly desktopLeaseListeners = new Set<(notice: SessionDesktopLeaseNotice) => void>();
   private readonly workflowListeners = new Set<(notice: SessionWorkflowsNotice) => void>();
   private readonly subagentNotifyListeners = new Set<
     (notice: SessionSubagentNotifyNotice) => void
@@ -1768,6 +1792,67 @@ export class RemoteClient {
         }
         if (error instanceof RpcError && error.code === DomainErrorCode.PreviewGone) {
           return { ok: false, reason: "it is no longer shared" };
+        }
+        throw error;
+      },
+    );
+  }
+
+  /** Subscribe to desktop-lease changes across all sessions. */
+  onSessionDesktopLease(listener: (notice: SessionDesktopLeaseNotice) => void): () => void {
+    this.desktopLeaseListeners.add(listener);
+    return () => this.desktopLeaseListeners.delete(listener);
+  }
+
+  /** The session's desktop lease as last reported; undefined if never reported. */
+  desktopLeaseOf(sessionId: string): SessionDesktopLeaseNotice | undefined {
+    return this.sessions.get(sessionId)?.desktopLease;
+  }
+
+  /** The lease now (a `desktop_lease` update, or a resync's snapshot). */
+  private desktopLeaseChanged(entry: SessionEntry, state: DesktopLeaseState): void {
+    const notice = { sessionId: entry.id, state, receivedAt: Date.now() };
+    entry.desktopLease = notice;
+    for (const listener of this.desktopLeaseListeners) {
+      listener(notice);
+    }
+  }
+
+  desktopLeaseStop(sessionId: string, leaseId: string): Promise<DesktopLeaseStopResult> {
+    return this.desktopRequest(sessionId, Method.DesktopLeaseStop, { sessionId, leaseId });
+  }
+
+  /** Sent ONCE (never replayed on a reconnect): one tap is one +10 (O4). */
+  desktopLeaseExtend(
+    sessionId: string,
+    leaseId: string,
+    seen: number,
+  ): Promise<DesktopLeaseExtendResult> {
+    return this.desktopRequest(sessionId, Method.DesktopLeaseExtend, { sessionId, leaseId, seen });
+  }
+
+  desktopThumbnail(
+    sessionId: string,
+    of: DesktopThumbnailParams["of"],
+    have?: string,
+  ): Promise<DesktopThumbnailResult> {
+    return this.desktopRequest(sessionId, Method.DesktopThumbnail, {
+      sessionId,
+      of,
+      ...(have !== undefined ? { have } : {}),
+    });
+  }
+
+  private desktopRequest<T>(
+    sessionId: string,
+    method: string,
+    params: unknown,
+  ): Promise<T | { ok: false; reason: string }> {
+    return this.sessionCall(sessionId, method, params, "once").then(
+      (result) => result as T,
+      (error: unknown) => {
+        if (error instanceof RpcError && error.code === JsonRpcErrorCode.MethodNotFound) {
+          return { ok: false as const, reason: DESKTOP_OLD_DAEMON };
         }
         throw error;
       },
@@ -4105,6 +4190,7 @@ export class RemoteClient {
       schedules: undefined,
       apps: undefined,
       previews: undefined,
+      desktopLease: undefined,
       workflows: undefined,
       settings: undefined,
       unflushedExits: 0,
@@ -4644,6 +4730,11 @@ export class RemoteClient {
     if (snap.previews && this.daemonWakes) {
       this.previewsChanged(entry, snap.previews);
     }
+    // A daemon that reports no lease any more (restarted without the desktop
+    // tools) clears a banner it showed before.
+    if ((snap.desktopLease || entry.desktopLease) && this.daemonWakes) {
+      this.desktopLeaseChanged(entry, snap.desktopLease ?? {});
+    }
     // The runs at the cut: the same fold, under the SAME trust bit the live frame
     // is (`daemonWakes`) — a pod's list is a pod-supplied claim about the
     // laptop's runs, whose approve steps the laptop would be asked to answer.
@@ -4848,6 +4939,13 @@ export class RemoteClient {
         if (this.daemonWakes) {
           this.previewsChanged(entry, update.previews);
         }
+      } else if (update.type === "desktop_lease") {
+        // Dropped without the trust bit: a pod controls no desktop of the
+        // laptop's (AGENTS §7).
+        if (this.daemonWakes) {
+          const { type: _type, ...state } = update;
+          this.desktopLeaseChanged(entry, state);
+        }
       } else if (update.type === "apps") {
         // Not turn-scoped, and DROPPED without the trust bit: a pod publishes no
         // page of the laptop's (AGENTS §7).
@@ -5047,6 +5145,7 @@ export class RemoteClient {
       ...(first?.schedules ? { schedules: first.schedules } : {}),
       ...(first?.apps ? { apps: first.apps } : {}),
       ...(first?.previews ? { previews: first.previews } : {}),
+      ...(first?.desktopLease ? { desktopLease: first.desktopLease } : {}),
       ...(first?.workflows ? { workflows: first.workflows } : {}),
     };
   }
@@ -5411,6 +5510,10 @@ export class RemoteClient {
             ...(action.agent !== undefined ? { agent: action.agent } : {}),
             ...(action.workflow !== undefined ? { workflow: action.workflow } : {}),
             ...(action.requestId !== undefined ? { requestId: action.requestId } : {}),
+            // A trusted daemon's only: a pod's marker pulls nothing (AGENTS §7).
+            ...(action.preview !== undefined && this.daemonWakes
+              ? { preview: action.preview }
+              : {}),
           })
           .then(answered, (error: unknown) => {
             this.onError?.(error instanceof Error ? error : new Error(String(error)));

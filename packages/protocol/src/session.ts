@@ -18,6 +18,7 @@ import {
   MAX_ATTACHMENTS_PER_MESSAGE,
 } from "./attachment.ts";
 import { ContentBlockSchema, PromptContentBlockSchema } from "./content.ts";
+import { DesktopLeaseStateSchema } from "./desktop.ts";
 import { ModelNameSchema, ReasoningRecordSchema } from "./model.ts";
 import { PermissionReplyTextSchema } from "./permission-reply.ts";
 import { PreviewRowSchema } from "./preview.ts";
@@ -1646,6 +1647,11 @@ export const SnapshotResultSchema = z.object({
    * off, or a pod), never "none".
    */
   previews: z.array(PreviewRowSchema).optional(),
+  /**
+   * The session's desktop control lease at the cut (first page only). Absent
+   * means "this daemon does not report it" (older, no desktop tools, or a pod).
+   */
+  desktopLease: DesktopLeaseStateSchema.optional(),
   /**
    * The session's workflow runs at the cut — the current one + the last few
    * ended (docs/feat/agent-workflows.md D5; first page only). Absent from an

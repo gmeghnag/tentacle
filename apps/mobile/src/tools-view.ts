@@ -241,6 +241,9 @@ function groupSubtitle(group: BuiltinGroup, off: readonly ToolListEntry[]): stri
   return `Partly off · ${named.join(", ")}${off.length > 2 ? ` +${off.length - 2}` : ""}`;
 }
 
+/** What the `desktop` group is, under its row (docs/feat/desktop-control-d4.md). */
+const DESKTOP_BAND_NOTE = "Your computer's windows · every action asks you";
+
 /** A built-in group's band; `memberHit`: the search found a tool, not the group. */
 function builtinBand(
   group: BuiltinGroup,
@@ -279,7 +282,8 @@ function builtinBand(
       value: `~${tokensText(group.members.reduce((sum, member) => sum + member.tokens, 0))}`,
       ...(switchRow === undefined ? {} : { switch: switchRow }),
       dim: allOff || facts.link === "down",
-      detail: null,
+      // The one group whose reach is outside the project says so (D4).
+      detail: group.name === "desktop" ? DESKTOP_BAND_NOTE : null,
       tools: { names: group.members.map((member) => sanitizeDisplay(member.name)), more: 0 },
       expanded: open.has(key) || memberHit,
       toolsDim: allOff,

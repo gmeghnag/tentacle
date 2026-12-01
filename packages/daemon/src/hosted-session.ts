@@ -65,7 +65,7 @@ import {
   workflowWaitNote,
   workflowWaitWakeDue,
 } from "@tentacle/agent";
-import type { AppsLink, PreviewResolver, PreviewsLink } from "@tentacle/core";
+import type { AppsLink, PersonOrigin, PreviewResolver, PreviewsLink } from "@tentacle/core";
 import {
   AGENT_MESSAGE_MAX_CHARS,
   type AgentJob,
@@ -202,11 +202,18 @@ import {
   clientSupportsUpdate,
   watchAccepts,
 } from "@tentacle/protocol";
+import type {
+  DesktopLeaseExtendResult,
+  DesktopLeaseStopResult,
+  DesktopThumbnailParams,
+  DesktopThumbnailResult,
+} from "@tentacle/protocol";
 import { DomainErrorCode, RpcError } from "@tentacle/transport";
 import type { AppRecord } from "./apps-records.ts";
 import { ArtifactBudget, ArtifactStore } from "./artifact-store.ts";
 import { AttachmentStore, UploadBudget } from "./attachment-store.ts";
 import type { ModelLink } from "./connection.ts";
+import type { DesktopPort } from "./desktop-port.ts";
 import { JOB_CALL_ID_MAX, jobMetaWire, jobRows, sameJobs } from "./jobs-view.ts";
 import {
   contentToText,
@@ -1270,6 +1277,9 @@ export class HostedSession {
   private previews: SessionPreviews | undefined;
   /** The last `previews` list emitted: what the cut records. */
   private lastPreviews: readonly PreviewRow[] = [];
+  /** Desktop control (`serve` with the desktop tools only); never persisted. */
+  private readonly desktop: DesktopPort | undefined;
+  private unwatchDesktop: (() => void) | undefined;
   /**
    * The ONE user-wait timer (docs/feat/workflow-run-awareness.md S6): the wait
    * key it was armed for, its run, and when that wait began (the note's `since`).
@@ -1330,8 +1340,10 @@ export class HostedSession {
     apps?: AppsService,
     previews?: PreviewResolver,
     shares?: ShareStarter,
+    desktop?: DesktopPort,
   ) {
     this.id = id;
+    this.desktop = desktop;
     this.uploads = uploads;
     this.artifacts = artifacts;
     this.now = now;
@@ -1432,6 +1444,9 @@ export class HostedSession {
     if (previews !== undefined) {
       this.previews = new SessionPreviews(previews, () => this.previewsChanged(), now, shares);
     }
+    this.unwatchDesktop = desktop?.watch((sessionId) => {
+      if (sessionId === this.id) this.desktopChanged();
+    });
     // The published apps a restart or a reopen brings back (session apps D8):
     // each renews at once. Their timers fire after this constructor returns.
     if (apps !== undefined) {
@@ -2611,6 +2626,11 @@ export class HostedSession {
     // A pending background ask goes out again BEFORE the replay is computed, so
     // its frame is in it (the cut may have moved past the first one).
     this.reofferBackgroundAsks();
+    // A replayed `desktop_lease` frame carries the time left as of ITS send: a
+    // fresh one goes last, so the attacher's deadline is right (D4 O5).
+    if (this.desktop?.leaseView(this.id).lease !== undefined) {
+      this.desktopChanged();
+    }
     const covered = since !== undefined ? this.replayFrom(since) : undefined;
     let replay: readonly KnownSessionUpdateParams[];
     if (covered !== undefined && "replay" in covered) {
@@ -2712,6 +2732,10 @@ export class HostedSession {
       ...(cursor === undefined && this.apps ? { apps: [...cut.apps] } : {}),
       // Only where the session previews containers (a `serve` with previews on).
       ...(cursor === undefined && this.previews ? { previews: [...cut.previews] } : {}),
+      // Measured NOW, not at the cut: it carries a time left (D4 O5).
+      ...(cursor === undefined && this.desktop
+        ? { desktopLease: this.desktop.leaseView(this.id) }
+        : {}),
       // Only where the session runs workflows (a tunnelled session has no driver).
       ...(cursor === undefined && this.workflows ? { workflows: [...cut.workflows] } : {}),
     };
@@ -4705,6 +4729,60 @@ export class HostedSession {
       : { ok: false, reason: "no such preview" };
   }
 
+  // --- desktop control (docs/feat/desktop-control-d4.md) ----------------------
+
+  /** The lease changed: the full state, never a write (as the previews). */
+  private desktopChanged(): void {
+    if (this.closed || this.desktop === undefined) {
+      return;
+    }
+    try {
+      this.emit({ type: "desktop_lease", ...this.desktop.leaseView(this.id) });
+    } catch (error) {
+      this.reportTurnError(error);
+    }
+    if (this.controller === null) {
+      this.recordCut(null);
+    }
+  }
+
+  desktopStop(leaseId: string): DesktopLeaseStopResult {
+    return this.desktop?.stop(this.id, leaseId) ? { ok: true } : { ok: false, reason: "no-lease" };
+  }
+
+  /** `by` is the caller's SOCKET principal (`Connection`), never a frame field. */
+  desktopExtend(leaseId: string, by: PersonOrigin, seen: number): DesktopLeaseExtendResult {
+    return this.desktop?.extend(this.id, leaseId, by, seen) ?? { ok: false, reason: "no-lease" };
+  }
+
+  /** The live lease's window, or a PENDING ask's frozen picture (O6). */
+  async desktopThumbnail(
+    of: DesktopThumbnailParams["of"],
+    have?: string,
+  ): Promise<DesktopThumbnailResult> {
+    const gone = { ok: false, reason: "gone" };
+    if (of.kind === "lease") {
+      return this.desktop?.thumbnail(this.id, of.id, have) ?? gone;
+    }
+    const preview = this.asks.get(of.id)?.req.preview;
+    if (preview === undefined) {
+      return gone;
+    }
+    const hash = createHash("sha256").update(preview.data).digest("hex").slice(0, 32);
+    if (have === hash) {
+      return { ok: true, unchanged: true };
+    }
+    return {
+      ok: true,
+      mimeType: preview.mimeType,
+      data: Buffer.from(preview.data).toString("base64"),
+      width: preview.width,
+      height: preview.height,
+      hash,
+      capturedAt: preview.capturedAt,
+    };
+  }
+
   /** The previews changed: the list, never a write (OD6: not persisted). */
   private previewsChanged(): void {
     if (this.closed || this.previews === undefined) {
@@ -5617,6 +5695,7 @@ export class HostedSession {
     // And the previews: every tunnel closes now (`preview/close` "session"); the
     // cut forgets them.
     this.previews?.close();
+    this.unwatchDesktop?.();
     this.lastPreviews = [];
     this.cut = { ...this.cut, previews: [] };
     if (this.activeTurnId !== null) {

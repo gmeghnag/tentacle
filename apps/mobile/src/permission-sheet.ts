@@ -122,6 +122,17 @@ export type SheetState =
        */
       readonly parked: boolean;
       /**
+       * The picture of the window a desktop ask is about
+       * (docs/feat/desktop-control-d4.md O6): its size from the daemon's
+       * marker, `uri` once pulled (`null` before, or when it could not be).
+       * Absent: the daemon offered none.
+       */
+      readonly preview?: {
+        readonly width: number;
+        readonly height: number;
+        readonly uri: string | null;
+      };
+      /**
        * The person brought this ask up from a banner
        * (docs/fix/mobile-workflows-landing-v2.md D1): over the Workflows landing
        * only such an ask is a sheet (`askPresentable`). Born false, set by
@@ -193,6 +204,12 @@ export interface PermissionSheetDeps {
    * (docs/fix/mobile-ask-surfaces.md, Review S4–S7b finding 1).
    */
   readonly onSettled?: (requestId: string) => void;
+  /**
+   * Pull a desktop ask's window picture (`session/desktop_thumbnail {ask}`),
+   * as a `data:` URI. Called ONCE per ask that carries the marker; a failure
+   * leaves the ask as it is.
+   */
+  readonly pullPreview?: (requestId: string) => Promise<string | null>;
 }
 
 /**
@@ -409,6 +426,31 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
   let replyOpen = false;
   /** The words of the answer that came back (its `onAnswerLost`). */
   let lostText = "";
+  /** The pulled window pictures by ask id (`null`: asked, none yet). Bounded. */
+  const pictures = new Map<string, string | null>();
+
+  /** The ask's picture as the state carries it, pulling it once. */
+  function previewOf(entry: Pending): Extract<SheetState, { kind: "asking" }>["preview"] {
+    const marker = entry.options?.preview;
+    const id = entry.options?.requestId;
+    const pull = deps.pullPreview;
+    if (marker === undefined || id === undefined || pull === undefined) return undefined;
+    if (!pictures.has(id)) {
+      pictures.set(id, null);
+      const oldest = pictures.keys().next().value;
+      if (pictures.size > 8 && oldest !== undefined) pictures.delete(oldest);
+      void pull(id).then(
+        (uri) => {
+          pictures.set(id, uri);
+          // Only onto the SAME ask: a late picture never lands under another.
+          if (uri === null || state.kind !== "asking" || state.requestId !== id) return;
+          commit({ ...state, preview: { width: marker.width, height: marker.height, uri } });
+        },
+        () => {},
+      );
+    }
+    return { width: marker.width, height: marker.height, uri: pictures.get(id) ?? null };
+  }
 
   const now = (at?: number): number => at ?? deps.now();
 
@@ -429,7 +471,9 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
     }
     armedAt = now();
     seq += 1;
+    const preview = previewOf(entry);
     commit({
+      ...(preview === undefined ? {} : { preview }),
       kind: "asking",
       seq,
       requestId: entry.options?.requestId ?? null,

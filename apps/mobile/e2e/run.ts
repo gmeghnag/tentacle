@@ -27,6 +27,7 @@ import { $, type Subprocess } from "bun";
 import { createApnsClient } from "../../relay/src/apns-client.ts";
 import type { ApnsJwtSource } from "../../relay/src/apns.ts";
 import { PTRACE } from "../src/perf-trace.ts";
+import { desktopOps, setDesktopHelper } from "./desktop-fixture.ts";
 import { type ProbeListener, escapeFixture, startProbeListener } from "./escape-probes.ts";
 import {
   type AttemptStatus,
@@ -836,6 +837,15 @@ async function main(): Promise<number> {
         laptopCancel: (session) => laptop.cancel(session),
         laptopDetach: (session) => laptop.detach(session),
         fileExists: (file) => fileExists({ cwd: runDir }, file),
+        desktopHelper: async (on) => {
+          setDesktopHelper({ repo: REPO, runDir, configDir: join(runDir, "config") }, on);
+          serving.kill();
+          await serving.exited;
+          children.delete(serving);
+          serving = startServe();
+          await waitForServe(serving, daemonPort);
+        },
+        desktopOps: () => desktopOps(runDir),
         modelPrompts: () => mock.prompts,
         modelRelease: () => {
           const waiting = mock.gated();
@@ -2000,6 +2010,10 @@ export const FLOWS: readonly string[] = [
   // group switched off and on through the daemon), a skill expanded, the banded
   // sheet heads, the permission sheet and Settings' toggles, light + dark.
   "50-tool-toggles-shots",
+  // docs/feat/desktop-control-d4.md S5: the desktop band, the ask's window
+  // thumbnail and the lease banner (+10 min, Stop) over a FAKE helper, light +
+  // dark. Restarts `serve` with the helper, and again without it.
+  "51-desktop-control",
   "35-gallery-shots",
   // docs/feat/mobile-theme-beta.md: the Figtree try-out, OFF vs ON, light + dark.
   "36-theme-beta-shots",
@@ -2143,6 +2157,7 @@ const COMPOSE_SESSION_VARS: Readonly<Record<string, string>> = {
   "42-native-sheets-shots": "NATIVESHEETS_ID",
   "43-native-sheets-lock": "SHEETLOCK_ID",
   "50-tool-toggles-shots": "TOOLTOGGLES_ID",
+  "51-desktop-control": "DESKTOP_ID",
   // docs/feat/mobile-gallery-polish.md: the gallery's six chart kinds + a page.
   "35-gallery-shots": "GALLERY_ID",
   // docs/feat/mobile-theme-beta.md: the try-out's chat + gallery.

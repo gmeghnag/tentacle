@@ -136,6 +136,19 @@ export interface PermissionRequest {
    * refusal carries no `message` — a frontend does not offer one.
    */
   readonly reply?: { readonly maxChars: number };
+  /**
+   * A picture of what this ask acts on (a `desktop_action`'s window, captured
+   * at ask time — docs/feat/desktop-control-d4.md O6). PROCESS-INTERNAL, never
+   * on the wire, in the log or in the sidecar: the daemon keeps it beside the
+   * pending ask, the `permission_request` frame carries only its dimensions.
+   */
+  readonly preview?: {
+    readonly mimeType: string;
+    readonly data: Uint8Array;
+    readonly width: number;
+    readonly height: number;
+    readonly capturedAt: number;
+  };
 }
 
 /** What an ask is about (`PermissionRequest.kind`; absent there = `"tool"`). */
@@ -262,6 +275,12 @@ export interface PermissionRequestOptions {
    * own label (see `otherDevicesAsked`). Absent: the daemon named nobody.
    */
   readonly askedOn?: readonly string[];
+  /**
+   * A remote ask has a picture of its window, pulled by `requestId` with
+   * `session/desktop_thumbnail` while it is pending (desktop-control-d4 O6).
+   * The dimensions only.
+   */
+  readonly preview?: { readonly width: number; readonly height: number };
   /**
    * The remote turn the request was raised in, by the stream's brackets
    * (laptop-internal, never on the wire, like `signal`). A frontend tells its

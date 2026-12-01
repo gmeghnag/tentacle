@@ -1,0 +1,162 @@
+/**
+ * Desktop control in the client (docs/feat/desktop-control-d4.md): the lease
+ * state reaches its own listeners (never a turn's stream, never
+ * `unsupported`), the snapshot seeds it, an untrusted daemon's is dropped, and
+ * an older daemon's missing methods read as "update the computer".
+ */
+import { describe, expect, test } from "bun:test";
+import { PermissionBroker } from "@tentacle/core";
+import { Method, Notification, PROTOCOL_VERSION } from "@tentacle/protocol";
+import { RpcError, RpcPeer, createChannelPair } from "@tentacle/transport";
+import { updateToEvent } from "../src/mapping.ts";
+import {
+  DESKTOP_OLD_DAEMON,
+  RemoteClient,
+  type SessionDesktopLeaseNotice,
+} from "../src/remote-client.ts";
+import { until } from "./support/fakes.ts";
+
+const LEASE = {
+  leaseId: "L1",
+  holder: "proj · s1",
+  app: "Notes",
+  title: "Scratch",
+  windowId: "w1",
+  expiresInMs: 540_000,
+  extensions: 0,
+};
+
+function fakeDaemon(
+  snapshot: Record<string, unknown> = {},
+  handlers: Record<string, (params: unknown) => unknown> = {},
+) {
+  const [daemonCh, clientCh] = createChannelPair();
+  const sent: { method: string; params: unknown }[] = [];
+  let seq = 0;
+  const peer = new RpcPeer(daemonCh, {
+    onRequest: async (method: string, params: unknown) => {
+      sent.push({ method, params });
+      if (method === Method.Initialize) {
+        return {
+          protocolVersion: PROTOCOL_VERSION,
+          agentCapabilities: { tools: true, permissions: true },
+        };
+      }
+      // A `resync` open is what makes the client read the snapshot.
+      const resync = Object.keys(snapshot).length > 0;
+      const cut = resync ? { since: { epoch: "e", seq: 0 } } : {};
+      if (method === Method.Open) {
+        return { sessionId: "s1", epoch: "e", created: !resync, resync, ...cut };
+      }
+      if (method === Method.Snapshot) return { messages: [], ...cut, ...snapshot };
+      const handler = handlers[method];
+      if (handler) return handler(params);
+      const { JsonRpcErrorCode } = await import("@tentacle/protocol");
+      throw new RpcError(JsonRpcErrorCode.MethodNotFound, method);
+    },
+  });
+  const notify = (update: unknown): void => {
+    peer.notify(Notification.SessionUpdate, { sessionId: "s1", seq: ++seq, update });
+  };
+  return { sent, notify, clientCh };
+}
+
+async function attach(d: ReturnType<typeof fakeDaemon>, daemonWakes = true) {
+  const client = new RemoteClient(d.clientCh, new PermissionBroker(), undefined, {
+    channelFactory: async () => {
+      throw new Error("unused");
+    },
+    random: () => 0,
+    daemonWakes,
+  });
+  await client.initialize();
+  const notices: SessionDesktopLeaseNotice[] = [];
+  client.onSessionDesktopLease((n) => notices.push(n));
+  const session = client.newSession(undefined, "s1", undefined, { attach: {} });
+  await session.open();
+  return { client, session, notices };
+}
+
+describe("the lease in the client", () => {
+  test("`desktop_lease` is never a stream event", () => {
+    expect(updateToEvent({ type: "desktop_lease" }, new Map())).toBeNull();
+  });
+
+  test("an update reaches both listeners, stamped with this client's clock", async () => {
+    const d = fakeDaemon();
+    const { client, session } = await attach(d);
+    const seen: SessionDesktopLeaseNotice[] = [];
+    const before = Date.now();
+    session.onDesktopLease((n) => seen.push(n));
+    d.notify({ type: "desktop_lease", lease: LEASE });
+    await until(() => seen.length === 1);
+    expect(seen[0]?.state).toEqual({ lease: LEASE });
+    expect(seen[0]?.receivedAt).toBeGreaterThanOrEqual(before);
+    d.notify({ type: "desktop_lease", ended: "stop" });
+    await until(() => seen.length === 2);
+    expect(seen[1]?.state).toEqual({ ended: "stop" });
+    // A late subscriber gets the state with its ORIGINAL receipt time.
+    const late: SessionDesktopLeaseNotice[] = [];
+    session.onDesktopLease((n) => late.push(n));
+    expect(late).toEqual([seen[1] as SessionDesktopLeaseNotice]);
+    client.close();
+  });
+
+  test("the snapshot seeds it on open", async () => {
+    const d = fakeDaemon({ desktopLease: { lease: LEASE } });
+    const { client, session, notices } = await attach(d);
+    await until(() => notices.length > 0);
+    expect(session.desktopLease?.state).toEqual({ lease: LEASE });
+    client.close();
+  });
+
+  test("an untrusted daemon's lease is dropped, and nothing is sent to it", async () => {
+    const d = fakeDaemon({ desktopLease: { lease: LEASE } });
+    const { client, session, notices } = await attach(d, false);
+    d.notify({ type: "desktop_lease", lease: LEASE });
+    d.notify({ type: "session_title", title: "x", source: "auto" });
+    await Bun.sleep(0);
+    expect(notices).toEqual([]);
+    expect(session.desktopLease).toBeUndefined();
+    expect(await session.desktopLeaseExtend("L1", 0)).toMatchObject({ ok: false });
+    expect(d.sent.some((s) => s.method === Method.DesktopLeaseExtend)).toBe(false);
+    client.close();
+  });
+
+  test("the three calls carry only ids; an extend is sent once", async () => {
+    const d = fakeDaemon(
+      {},
+      {
+        [Method.DesktopLeaseStop]: () => ({ ok: true }),
+        [Method.DesktopLeaseExtend]: () => ({ ok: false, reason: "stale", lease: LEASE }),
+        [Method.DesktopThumbnail]: () => ({ ok: true, unchanged: true }),
+      },
+    );
+    const { client, session } = await attach(d);
+    expect(await session.desktopLeaseStop("L1")).toEqual({ ok: true });
+    expect(await session.desktopLeaseExtend("L1", 2)).toMatchObject({ reason: "stale" });
+    expect(await session.desktopThumbnail({ kind: "ask", id: "r1" }, "h")).toEqual({
+      ok: true,
+      unchanged: true,
+    });
+    expect(d.sent.filter((s) => s.method.startsWith("session/desktop"))).toEqual([
+      { method: Method.DesktopLeaseStop, params: { sessionId: "s1", leaseId: "L1" } },
+      { method: Method.DesktopLeaseExtend, params: { sessionId: "s1", leaseId: "L1", seen: 2 } },
+      {
+        method: Method.DesktopThumbnail,
+        params: { sessionId: "s1", of: { kind: "ask", id: "r1" }, have: "h" },
+      },
+    ]);
+    client.close();
+  });
+
+  test("an older daemon (MethodNotFound) → a reason, never a throw", async () => {
+    const d = fakeDaemon();
+    const { client, session } = await attach(d);
+    const refused = { ok: false, reason: DESKTOP_OLD_DAEMON };
+    expect(await session.desktopLeaseStop("L1")).toEqual(refused);
+    expect(await session.desktopLeaseExtend("L1", 0)).toEqual(refused);
+    expect(await session.desktopThumbnail({ kind: "lease", id: "L1" })).toEqual(refused);
+    client.close();
+  });
+});

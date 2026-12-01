@@ -474,6 +474,24 @@ describe("S4 — Session info opens at L when it was opened with a reveal", () =
   });
 });
 
+describe("desktop-control-d4 — an ask with a window picture opens at L", () => {
+  test("the screen states the picture, and the route resolves the detent", () => {
+    expect(SCREEN).toContain(
+      '...(step.kind === "permission" && askPicture ? { picture: true } : {})',
+    );
+    expect(code(APP)).toContain("route.params.picture === true,");
+  });
+
+  test("both pictures take their height from `pictureHeight`, never `maxHeight`", () => {
+    // A `maxHeight` over an `aspectRatio` narrows the image and leaves it left.
+    for (const file of ["PermissionSheet.tsx", "DesktopLeaseBanner.tsx"]) {
+      const source = code(read("src", "screens", file));
+      expect(source).toContain("pictureHeight(");
+      expect(source).not.toContain("aspectRatio:");
+    }
+  });
+});
+
 describe("S4 — Session info's Artifacts row waits for the route to go (F6b)", () => {
   test("it is QUEUED, and never opens the gallery under the sheet", () => {
     // The gallery is a `push` — a second presentation while the sheet is up

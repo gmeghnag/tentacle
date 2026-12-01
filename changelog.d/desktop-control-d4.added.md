@@ -1,0 +1,1 @@
+- **Desktop control from the phone.** When tentacle asks to act on a window of your computer, the phone's ask card shows a thumbnail of that window. While tentacle controls a window, the session shows a banner with the time left; open it for that window's live thumbnail, Stop and +10 min — the same controls as the menu-bar item on the computer.

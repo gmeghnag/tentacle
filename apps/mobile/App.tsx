@@ -4062,6 +4062,8 @@ function AppShell({ theme }: { readonly theme: AppTheme }): JSX.Element {
                   // Session info opened on a section (`openScheduled`) scrolls
                   // inside the sheet, so it opens at L (D3).
                   route.params.reveal === true,
+                  // An ask with a window picture opens at L too (desktop-control-d4).
+                  route.params.picture === true,
                 ),
                 // D5: an unanswered ask cannot be swiped away — it rides the
                 // params because options resolve before the screen mounts, so

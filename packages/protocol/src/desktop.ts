@@ -1,0 +1,110 @@
+/**
+ * Desktop control as a client sees it (docs/feat/desktop-control-d4.md): the
+ * banner's state for a session's live control lease, and the three methods a
+ * paired device uses on it. Full state in an update/snapshot, never a delta.
+ */
+import { z } from "zod";
+
+/** A live lease, as the banner shows it. The helper token never leaves the daemon. */
+export const DesktopLeaseViewSchema = z.object({
+  /** Minted per lease by the daemon; what stop/extend/thumbnail name. */
+  leaseId: z.string().min(1).max(128),
+  /** Who holds control ("project · the session's title"). */
+  holder: z.string(),
+  app: z.string(),
+  /** The window's own title: untrusted text, a client sanitizes what it shows. */
+  title: z.string(),
+  windowId: z.string(),
+  /**
+   * Time left, measured by the daemon at send (O5): a client's deadline is its
+   * own receipt time plus this, never the computer's wall clock.
+   */
+  expiresInMs: z.number().int().min(0),
+  /** How many times a person extended it: what an extend echoes back as `seen`. */
+  extensions: z.number().int().min(0),
+});
+export type DesktopLeaseView = z.infer<typeof DesktopLeaseViewSchema>;
+
+/** The banner's whole state: the live lease or none, and why the last one ended. */
+export const DesktopLeaseStateSchema = z.object({
+  lease: DesktopLeaseViewSchema.optional(),
+  /** Why the session's last lease ended (a `LeaseEndReason`; open: newer daemons). */
+  ended: z.string().optional(),
+});
+export type DesktopLeaseState = z.infer<typeof DesktopLeaseStateSchema>;
+
+/** `session/desktop_lease_stop`: an owner (a device or a token). */
+export const DesktopLeaseStopParamsSchema = z.object({
+  sessionId: z.string().min(1),
+  leaseId: z.string().min(1).max(128),
+});
+export type DesktopLeaseStopParams = z.infer<typeof DesktopLeaseStopParamsSchema>;
+
+export const DesktopLeaseStopResultSchema = z.object({
+  ok: z.boolean(),
+  reason: z.string().optional(),
+});
+export type DesktopLeaseStopResult = z.infer<typeof DesktopLeaseStopResultSchema>;
+
+/**
+ * `session/desktop_lease_extend`: device only — a person's tap (the device is
+ * named by the socket, never by a param). `seen` is the extension count the
+ * banner showed, so one tap is one +10 even on a replayed frame (O4).
+ */
+export const DesktopLeaseExtendParamsSchema = z.object({
+  sessionId: z.string().min(1),
+  leaseId: z.string().min(1).max(128),
+  seen: z.number().int().min(0),
+});
+export type DesktopLeaseExtendParams = z.infer<typeof DesktopLeaseExtendParamsSchema>;
+
+export const DesktopLeaseExtendResultSchema = z.object({
+  ok: z.boolean(),
+  /** `no-lease` | `stale` | `not-live` | `not-a-person` when refused. */
+  reason: z.string().optional(),
+  /** The lease as it is now (on success, and with `stale`). */
+  lease: DesktopLeaseViewSchema.optional(),
+});
+export type DesktopLeaseExtendResult = z.infer<typeof DesktopLeaseExtendResultSchema>;
+
+/** Decoded size ceiling of one thumbnail (O1/O7). */
+export const DESKTOP_THUMBNAIL_MAX_BYTES = 256 * 1024;
+/** Its longest edge, in pixels. */
+export const DESKTOP_THUMBNAIL_MAX_EDGE = 320;
+
+/**
+ * `session/desktop_thumbnail`: device only. It names a live lease or a pending
+ * ask, NEVER a window: a client cannot point the capture anywhere (O7).
+ */
+export const DesktopThumbnailParamsSchema = z.object({
+  sessionId: z.string().min(1),
+  of: z.discriminatedUnion("kind", [
+    /** `id` is the live lease's `leaseId`. */
+    z.object({ kind: z.literal("lease"), id: z.string().min(1).max(128) }),
+    /** `id` is a pending ask's `requestId`. */
+    z.object({ kind: z.literal("ask"), id: z.string().min(1).max(256) }),
+  ]),
+  /** The hash of the frame the client already holds. */
+  have: z.string().max(128).optional(),
+});
+export type DesktopThumbnailParams = z.infer<typeof DesktopThumbnailParamsSchema>;
+
+export const DesktopThumbnailResultSchema = z.object({
+  ok: z.boolean(),
+  /** The frame is the one named by `have`: no bytes follow. */
+  unchanged: z.boolean().optional(),
+  mimeType: z.string().max(64).optional(),
+  /** Base64 (O1: moves to a byte stream when BF5 lands). */
+  data: z
+    .string()
+    .max(Math.ceil(DESKTOP_THUMBNAIL_MAX_BYTES / 3) * 4)
+    .optional(),
+  width: z.number().int().min(1).optional(),
+  height: z.number().int().min(1).optional(),
+  hash: z.string().max(128).optional(),
+  /** The computer's clock when the frame was captured (display only). */
+  capturedAt: z.number().int().optional(),
+  /** `gone` | `window changed` | `busy` | `too large` when refused. */
+  reason: z.string().optional(),
+});
+export type DesktopThumbnailResult = z.infer<typeof DesktopThumbnailResultSchema>;

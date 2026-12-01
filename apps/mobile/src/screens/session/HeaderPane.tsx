@@ -22,6 +22,7 @@ import type { IconName } from "../../ui/Icon.tsx";
 import { ScreenHeader } from "../../ui/ScreenHeader.tsx";
 import { Text } from "../../ui/Text.tsx";
 import { useSlice } from "../../use-slice.ts";
+import { DesktopLeaseBanner } from "../DesktopLeaseBanner.tsx";
 import type { PaneActionsRef } from "./actions.ts";
 
 /** How each banner kind LOOKS (its text and its actions are `session-view.ts`'s). */
@@ -177,6 +178,13 @@ export const HeaderPane = memo(function HeaderPane({
           )
         }
       />
+      {slice.desktop === null ? null : (
+        <DesktopLeaseBanner
+          palette={palette}
+          view={slice.desktop}
+          actions={actions.current.controller.desktop}
+        />
+      )}
       {ask === null ? null : (
         // The parked ask (docs/fix/mobile-ask-surfaces.md): the sheet is down, the
         // ask is still pending. A tap brings it back (the person's intent).
