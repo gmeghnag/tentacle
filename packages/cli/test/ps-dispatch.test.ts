@@ -55,11 +55,13 @@ async function run(args: string[]) {
   return { code, out: out.join(""), err: err.join("") };
 }
 
-describe("tentacle ps = SESSIONS · DAEMONS · WORKLOADS", () => {
+describe("tentacle ps = TUIS · DAEMONS · WORKLOADS", () => {
   test("`ps` with nothing at all says so, exit 0", async () => {
     const { code, out, err } = await run(["ps"]);
     expect(code).toBe(0);
-    expect(out).toBe("No sessions, daemons or workloads.\n");
+    expect(out).toBe(
+      "No TUIs, daemons or workloads.\nstart one: tentacle  ·  keep one running for your phone: tentacle daemon --pair\n",
+    );
     expect(err).toBe("");
   });
 
@@ -77,7 +79,9 @@ describe("tentacle ps = SESSIONS · DAEMONS · WORKLOADS", () => {
     try {
       const { code, out, err } = await run(["ps"]);
       expect(code).toBe(0);
-      expect(out).toMatch(/^WORKLOADS\nNAME +ENGINE .*\nbox +docker +local .* unreachable\n$/);
+      expect(out).toMatch(
+        /^WORKLOADS\nNAME +ENGINE .*\nbox +docker +local .* unreachable +start Docker Desktop\n$/,
+      );
       expect(err).toBe("docker local: not reachable — is Docker Desktop running?\n");
     } finally {
       rmSync(kept, { recursive: true, force: true });
@@ -118,7 +122,7 @@ describe("tentacle ps = SESSIONS · DAEMONS · WORKLOADS", () => {
         expect(err).toBe(
           'kubernetes x/agents: not reachable — exec credential plugin "sh" failed: no answer within 1.3s\n',
         );
-        expect(out).toMatch(/\npod-a +kubernetes +x\/agents .* unreachable\n$/);
+        expect(out).toMatch(/\npod-a +kubernetes +x\/agents .* unreachable +—\n$/);
         expect(code).toBe(0);
       } finally {
         process.env.KUBECONFIG = before;
@@ -130,8 +134,8 @@ describe("tentacle ps = SESSIONS · DAEMONS · WORKLOADS", () => {
 
   test("each filter prints only its own bare table (OD3)", async () => {
     const headers = {
-      "--sessions": "ID   SESSION   WHERE   STATE   CLIENTS\n",
-      "--daemons": "FOLDER   PID   PORT   SESSIONS   RELAY   STATE\n",
+      "--sessions": "ID   WHAT   STATE   HOW TO OPEN IT\n",
+      "--daemons": "FOLDER   NAME   PID   PORT   PHONES   SESSIONS   HOW TO OPEN IT\n",
       "--workloads": "NAME   ENGINE   WHERE   MOUNT   AGE   STATUS\n",
     };
     for (const [flag, header] of Object.entries(headers)) {

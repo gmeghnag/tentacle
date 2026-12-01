@@ -434,7 +434,73 @@ Pure tests use plain fact objects like the repro (no IO).
 
 ## Execution
 
-*— (pending)*
+*— claude-sonnet-5-5, 2026-12-01*
+
+**PARTIAL — STOPPED.** The two OWNER AMENDMENTs (`bab70a43` 18:55,
+`a491981f` 18:57) landed while the approved variant-A Implementation was being
+built. Amendment 2 overrides its layout; **it is NOT implemented**. The tree
+holds variant A, green on its own tests, uncommitted. Do not merge it as is.
+
+**Load-bearing check (holds, by reading):** `psRows` drops archived entries,
+`readPresence` sweeps dead holders (`tui-presence.ts`), a run is live by
+`KeptRelay.pid` (`kept.ts`); `ps` reads no session log (`gatherPsFacts`).
+**Repro:** the Context's; its output was not re-run on untouched code.
+
+**Handoff — survives amendment 2:**
+- `kept.ts`: `unreachableFix` (D4), `workloadCells` / `WORKLOAD_HEADER`.
+- `ps-how.ts` (new): `howOf`, `howWorkload`, `shellFolder`, `pairedNameOf`,
+  `connectHint`, `hintable`.
+- `ps-view.ts`: `psRows` → `{ tuis, daemons (+served), workloadSessions, notes }`,
+  `liveSessions`, `--sessions` / `-v` / `-q` renderers (D7/D8).
+- `ps-cmd.ts`: `gatherPsFacts`, `ttysOfPids`, paired records,
+  `explainConnectTarget`, `columns`.
+- `connect-device.ts` (`explainMissing`, `MissingComputerError`,
+  `connectErrorText`), `main.ts` wiring and usage text.
+
+**Handoff — to replace:** `ps-sections.ts` (sections, wide/compact/blocks,
+footnotes, `--daemons` table), `ps-sections.test.ts`, the DAEMONS-table
+assertions in `ps-cmd` / `ps-dispatch` tests; `PsDeps.columns` if unused.
+
+**To do:** amendment 2 (one table `NAME ENGINE WHERE STATE SESSIONS`, one
+`open:` line, `-o wide`) — it has no Files/Tests plan yet, and leaves open what
+`--daemons` / `--sessions` / `-v` print beside it; changelog fragment (not
+written: its words depend on the layout); `tentacle-ps-sections.md` pointer.
+
+**Drift from variant A:**
+- The connect prefix is `[connect error] `, not D6's `[error] `, and `main`
+  flattened the message to one line: only `MissingComputerError` keeps its
+  lines, each cleaned.
+- `connectHint` takes `{sessions, shorts, daemons, home, cwd}`; an absolute
+  folder argument is shown as `~/…` (the shell expands a typed `~`).
+- New module `ps-sections.ts`; compact shortens two cells (mockup «A 80»);
+  footnotes wrap to the width.
+
+**Existing expectations changed:** empty text; `--sessions` header →
+`ID WHAT STATE HOW TO OPEN IT`; `--daemons` header → `FOLDER NAME PID PORT
+PHONES SESSIONS HOW TO OPEN IT`; TLS cell → `hidden ¹` + footnote; HOW appended
+to workload line matches; `-v` is blocks per TUI / daemon / run;
+`ps-view.test.ts` rewritten (fixtures in `test/support/ps-facts.ts`): a fault is
+no longer a session row, a TUI with no session is not in `--sessions`, two
+terminals are two TUI rows.
+
+**Mutations (each reverted):**
+- `psRows` keeps only `place.kind === "local"` TUIs → 37 pass, 2 fail (T1 «a
+  daemon-place and a pod-place presence each get a TUIS row»; «a TUI on a daemon
+  ps cannot read…»).
+- `connectComputer` ignores `explainMissing` → 5 pass, 3 fail (the hint, the
+  fallback, `main`'s wiring).
+- Red-before-green against `main`'s code: **not done**.
+
+**Gate:** 11 touched/covering test files 218 pass, 0 fail; `biome check
+packages/cli/src packages/cli/test` clean. Full suite / typecheck not run
+(`tsc -p packages/cli` alone reports errors in files not changed here).
+
+**For review (unverified):** D2 prints `tentacle attach <name>` for a TUI on a
+pod that is in no kept index (a plain `run --rm`); `attach` may not resolve it.
+
+**Git state:** part of the work is STAGED (not by this executor) and is older
+than the working tree; `ps-how.ts`, `ps-sections.ts` and the new tests are
+untracked. Commit with all of `packages/cli` added, never the index alone.
 
 ## Review
 

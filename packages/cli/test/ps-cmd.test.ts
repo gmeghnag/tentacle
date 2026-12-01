@@ -24,6 +24,7 @@ import { webSocketChannelFactory } from "@tentacle/client";
 import { PROTOCOL_VERSION, type SessionListEntry } from "@tentacle/protocol";
 import { type DuplexChannel, RpcPeer, createChannelPair } from "@tentacle/transport";
 import { until } from "../../client/test/support/fakes.ts";
+import { createRecord } from "../src/connect-store.ts";
 import type { EngineHost, WorkloadFacts } from "../src/engine-host.ts";
 import { keptDir, recordKept } from "../src/kept-index.ts";
 import type { ProcOf } from "../src/pod-resident.ts";
@@ -33,7 +34,9 @@ import {
   type PsDeps,
   type PsDial,
   psSessionsCommand,
+  ttysOfPids,
 } from "../src/ps-cmd.ts";
+import { trackPresence } from "../src/tui-presence.ts";
 
 const HOME = "/Users/me";
 const CWD = "/work";
@@ -206,13 +209,16 @@ describe("ps asks every daemon in parallel, each inside one bound", () => {
   }, 20_000);
 });
 
+const EMPTY =
+  "No TUIs, daemons or workloads.\nstart one: tentacle  ·  keep one running for your phone: tentacle daemon --pair\n";
+
 describe("ps's surface: nothing live, and the two other renderers", () => {
   test("an empty config says there is nothing, exit 0", async () => {
     const configDir = scratch();
     const out: string[] = [];
     const err: string[] = [];
     expect(await psSessionsCommand({}, depsOf(configDir, out, err))).toBe(0);
-    expect(out.join("")).toBe("No sessions, daemons or workloads.\n");
+    expect(out.join("")).toBe(EMPTY);
     expect(err).toEqual([]);
   });
 
@@ -223,8 +229,8 @@ describe("ps's surface: nothing live, and the two other renderers", () => {
     await psSessionsCommand({ only: "sessions" }, depsOf(configDir, out, err));
     await psSessionsCommand({ only: "daemons" }, depsOf(configDir, out, err));
     expect(out).toEqual([
-      "ID   SESSION   WHERE   STATE   CLIENTS\n",
-      "FOLDER   PID   PORT   SESSIONS   RELAY   STATE\n",
+      "ID   WHAT   STATE   HOW TO OPEN IT\n",
+      "FOLDER   NAME   PID   PORT   PHONES   SESSIONS   HOW TO OPEN IT\n",
     ]);
     expect(err).toEqual([]);
   });
@@ -247,7 +253,7 @@ describe("ps's surface: nothing live, and the two other renderers", () => {
     expect(code).toBe(0);
     expect(err.join("")).toContain("daemon record");
     expect(err.join("")).toContain("not valid JSON — not read");
-    expect(out.join("")).toBe("No sessions, daemons or workloads.\n");
+    expect(out.join("")).toBe(EMPTY);
   });
 
   test("a TLS record is not dialled: the row says so (and no socket is opened)", async () => {
@@ -277,7 +283,8 @@ describe("ps's surface: nothing live, and the two other renderers", () => {
       }),
     );
     expect(dialled).toBe(0);
-    expect(out.join("")).toContain("TLS — not asked");
+    expect(out.join("")).toContain("hidden ¹");
+    expect(out.join("")).toContain("serves TLS: ps does not dial it");
   });
 });
 
@@ -309,7 +316,7 @@ describe("a daemon that did not list is never silently absent from a session vie
   test("`--sessions`, `-q`, `--sessions -q`: one note per unlisted daemon on STDERR", async () => {
     // Mutation: drop the notes → STDERR is empty and the daemon vanishes.
     const table = await ask({ only: "sessions" });
-    expect(table.out).toMatch(/^ID +SESSION .*\nbeef01 .*\n$/);
+    expect(table.out).toMatch(/^ID +WHAT .*\nbeef01 .*\n$/);
     expect(table.err).toEqual([NOTE]);
     for (const options of [{ quiet: true }, { only: "sessions", quiet: true } as const]) {
       const quiet = await ask(options);
@@ -392,8 +399,8 @@ describe("plain ps: the workloads, in parallel with the daemons, under a short b
     const text = out.join("");
     expect(text).toContain("from the slow daemon");
     expect(text).not.toContain("not responding");
-    expect(text).toMatch(/^SESSIONS\n[\s\S]*\n\nDAEMONS\n[\s\S]*\n\nWORKLOADS\nNAME +ENGINE/);
-    expect(text).toMatch(/\nbox +docker +local .* running\n$/);
+    expect(text).toMatch(/^DAEMONS\n[\s\S]*\n\nWORKLOADS\nNAME +ENGINE/);
+    expect(text).toMatch(/\nbox +docker +local .* running +tentacle attach box\n$/);
     expect(err).toEqual([]);
   }, 20_000);
 
@@ -422,7 +429,7 @@ describe("plain ps: the workloads, in parallel with the daemons, under a short b
       });
       expect(await psSessionsCommand({}, deps)).toBe(0);
       expect(out.join("")).toContain("from the slow daemon");
-      expect(out.join("")).toMatch(/\nbox +docker +local .* unreachable\n$/);
+      expect(out.join("")).toMatch(/\nbox +docker +local .* unreachable +—\n$/);
       expect(err).toEqual(["docker local: not reachable — no answer within 0.05s\n"]);
     }, 5_000);
   }
@@ -466,7 +473,7 @@ describe("plain ps: the workloads, in parallel with the daemons, under a short b
     const gone = engines(async () => null);
     await psSessionsCommand({}, depsOf(configDir, out, err, { workloads: gone.workloads }));
     expect(gone.calls).toEqual(["vanished"]);
-    expect(out.join("")).toBe("No sessions, daemons or workloads.\n");
+    expect(out.join("")).toBe(EMPTY);
     kept(configDir, "other", 120_000);
     out.length = 0;
     const dead = engines(async () => {
@@ -505,14 +512,113 @@ describe("plain ps: the workloads, in parallel with the daemons, under a short b
       return out.join("");
     };
     expect(await text({ quiet: true })).toBe("beef01\n");
-    expect(await text({ verbose: true })).toContain("daemon    pid 503 · port 6558");
-    expect(await text({ only: "sessions" })).toMatch(/^ID +SESSION .*\nbeef01 .*\n$/);
+    expect(await text({ verbose: true })).toContain(
+      "pid 503 · /work\n  name      —\n  port      6558",
+    );
+    expect(await text({ only: "sessions" })).toMatch(/^ID +WHAT .*\nbeef01 .*\n$/);
     expect(await text({ only: "sessions", quiet: true })).toBe("beef01\n");
-    expect(await text({ only: "daemons" })).toMatch(/^FOLDER +PID .*\n\/work +503 .* ok\n$/);
+    expect(await text({ only: "daemons" })).toMatch(
+      /^FOLDER +NAME +PID .*\n\/work +— +503 .*\n {2}beef01 .*\n$/,
+    );
     expect(await text({ only: "daemons", quiet: true })).toBe("503\n");
     expect(await text({ only: "daemons", verbose: true })).toStartWith("pid 503 · /work\n");
     expect(engine.calls).toEqual([]);
     // `--sessions` and `-q` still ask the daemons: they hold the sessions.
     expect(daemon.seen.filter((m) => m === "session/list")).toHaveLength(7);
+  });
+});
+
+describe("`ps` gathers the tty, the paired names and the width (T7)", () => {
+  const TUI = "6d821d00-0000-4000-8000-000000000003";
+
+  /** `ps` over a live terminal (pid 95199) and a paired local daemon on /work. */
+  async function ps(
+    over: Partial<PsDeps>,
+    options: Parameters<typeof psSessionsCommand>[0] = {},
+  ): Promise<string> {
+    const configDir = scratch();
+    writeFileSync(
+      join(configDir, "daemons", "503.json"),
+      JSON.stringify({
+        v: 1,
+        pid: 503,
+        host: "127.0.0.1",
+        port: 6560,
+        tls: false,
+        cwd: CWD,
+        startedAt: Date.now() - 1000,
+        serveId: "SERVE1",
+      }),
+    );
+    createRecord(
+      configDir,
+      {
+        id: "ab".repeat(16),
+        computer: "workstation",
+        computerKey: Buffer.alloc(32, 7).toString("base64url"),
+        deviceId: "0123456789abcdef",
+        addresses: ["wss://relay.example/d/SERVE1/e2e"],
+        keyStore: "file",
+      },
+      "blog",
+    );
+    const procOf: ProcOf = (pid) => (pid === 95199 ? { state: "S", start: "1" } : undefined);
+    trackPresence({
+      configDir,
+      cwd: CWD,
+      place: { kind: "local" },
+      pid: 95199,
+      start: "1",
+      procOf,
+      sessionId: TUI,
+    });
+    const out: string[] = [];
+    const deps = depsOf(configDir, out, [], {
+      procOf,
+      dial: slowDaemon([entry()], 0).dial,
+      ...over,
+    });
+    expect(await psSessionsCommand(options, deps)).toBe(0);
+    return out.join("");
+  }
+
+  test("TERMINAL shows the tty of the presence pids; the daemon shows its paired name", async () => {
+    // Mutation: gather no `ttys` / no `computers` → `pid` alone / NAME `—`.
+    const asked: number[][] = [];
+    const text = await ps({
+      ttysOf: (pids) => {
+        asked.push([...pids]);
+        return new Map([[95199, "ttys007"]]);
+      },
+    });
+    expect(asked).toEqual([[95199]]);
+    expect(text).toContain("ttys007 · pid 95199");
+    expect(text).toMatch(/\n\/work +blog +503 +6560 +no +1 +tentacle connect blog\n/);
+    expect(text).toContain("tentacle connect blog --resume beef01");
+  });
+
+  test("a tty read that throws is `pid N`, never a failed listing", async () => {
+    // Mutation: drop the try around `ttysOf` → the command rejects.
+    const text = await ps({
+      ttysOf: () => {
+        throw new Error("no ps here");
+      },
+    });
+    expect(text).toMatch(/ pid 95199 /);
+    expect(text).not.toContain("· pid");
+  });
+
+  test("`columns` picks the layout: narrow is blocks", async () => {
+    const text = await ps({ columns: 50, ttysOf: () => new Map() });
+    expect(text).toContain("\n  → tentacle connect blog\n");
+  });
+
+  test("`--sessions -q`: the daemon's, then the terminal's short ids", async () => {
+    expect(await ps({}, { only: "sessions", quiet: true })).toBe("beef01\n6d821d\n");
+  });
+
+  test("the default tty read never throws: no pids, or a pid that is nobody's", () => {
+    expect(ttysOfPids([])).toEqual(new Map());
+    expect(ttysOfPids([2_147_483_000]).size).toBe(0);
   });
 });

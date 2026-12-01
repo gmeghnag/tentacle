@@ -63,7 +63,13 @@ import {
   unknownTypeModelWarnings,
   withRunModel,
 } from "./config.ts";
-import { connectComputer, forgetComputer, pairLaptop, routeConnect } from "./connect-device.ts";
+import {
+  connectComputer,
+  connectErrorText,
+  forgetComputer,
+  pairLaptop,
+  routeConnect,
+} from "./connect-device.ts";
 import { type KeyStores, defaultKeyStores } from "./connect-keys.ts";
 import { connectTui } from "./connect.ts";
 import { logDaemonError } from "./daemon-log.ts";
@@ -166,7 +172,7 @@ import { pairCommand } from "./pair.ts";
 import { POD_DAEMON_MODES, renamedServe, runResidentMode } from "./pod-resident.ts";
 import { selfCommand } from "./pod-resident.ts";
 import { failedLine, notListedLine } from "./pod-stderr-log.ts";
-import { PS_ENGINE_TIMEOUT_MS, psSessionsCommand } from "./ps-cmd.ts";
+import { PS_ENGINE_TIMEOUT_MS, explainConnectTarget, psSessionsCommand } from "./ps-cmd.ts";
 import { launchRelay, relayMain, type spawnRelayProcess } from "./relay.ts";
 import { AnswerSplit } from "./render.ts";
 import { openHosted, openOnDaemon } from "./resume-hosted.ts";
@@ -381,9 +387,10 @@ Usage:
                                 on it (y/N when others are attached), a running turn
                                 stops; on a run made with --rm it removes the workload if
                                 no other session is in use. Ctrl+C idle leaves alone
-  tentacle ps [-q] [-v]         the live sessions, the daemons and the pods/containers
-                                run kept, one section each (an engine that does not
-                                answer quickly is one note); -q session ids, -v
+  tentacle ps [-q] [-v]         open TUIs, running daemons with the sessions they
+                                serve, kept workloads: one section each, every row
+                                with the command that opens it (an engine that does
+                                not answer quickly is one note); -q session ids, -v
                                 session details (neither asks an engine)
   tentacle ps --sessions|--daemons|--workloads [-q] [-v]
                                 one table only. --workloads checks each kept one
@@ -1015,6 +1022,22 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           write: err,
           startTui,
           ...(pick ? { pick } : {}),
+          explainMissing: (arg) =>
+            explainConnectTarget(arg, {
+              configDir,
+              // The hint never asks an engine (`gatherPsFacts(…, false)`).
+              workloads: {
+                hostFor: async () => {
+                  throw new Error("not asked");
+                },
+              },
+              out: () => {},
+              err: () => {},
+              now: Date.now,
+              home: homedir(),
+              dim: (text) => text,
+              cwd: process.cwd(),
+            }),
         });
         return 0;
       }
@@ -1043,9 +1066,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       );
       return 0;
     } catch (error) {
-      err(
-        `\n[connect error] ${untrustedText(error instanceof Error ? error.message : String(error))}\n`,
-      );
+      err(`\n[connect error] ${connectErrorText(error)}\n`);
       return 1;
     }
   }
@@ -1435,6 +1456,8 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         err,
         now: Date.now,
         home: homedir(),
+        // Piped (no tty): every column.
+        columns: io.columns ?? (process.stdout.isTTY ? process.stdout.columns : undefined),
         // The dim lines are `err`'s, like `ps --workloads`.
         dim: (text) => dimIf(text, colour),
       },

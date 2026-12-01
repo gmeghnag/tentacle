@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 /**
  * `tentacle ps` — the sessions, daemons and kept workloads of this Mac
  * (docs/feat/tentacle-ps.md, tentacle-ps-sections.md): a thin IO shell over
@@ -19,24 +20,27 @@ import {
   type SessionListResult,
 } from "@tentacle/protocol";
 import { type DuplexChannel, RpcError, RpcPeer } from "@tentacle/transport";
+import { listRecordNames, readRecord } from "./connect-store.ts";
 import { DEFAULT_STALE_AFTER_MS } from "./discovery.ts";
 import { type KeptDeps, relayRow, verifyKept } from "./kept-cmd.ts";
 import { keptDir, readKept } from "./kept-index.ts";
-import { type KeptEntry, renderTable } from "./kept.ts";
+import type { KeptEntry } from "./kept.ts";
 import type { ProcOf } from "./pod-resident.ts";
+import { type PairedComputer, connectHint, hintable } from "./ps-how.ts";
+import { psSections, renderDaemonsOnly, renderPsOverview } from "./ps-sections.ts";
 import {
   type DaemonFact,
   type DaemonFault,
   type PsFacts,
   type RunFact,
+  liveSessions,
   psRows,
   renderDaemonQuiet,
-  renderDaemonTable,
   renderDaemonVerbose,
-  renderPsOverview,
   renderPsQuiet,
   renderPsTable,
   renderPsVerbose,
+  shortIds,
   unlistedNotes,
 } from "./ps-view.ts";
 import { laptopProc } from "./run-state.ts";
@@ -76,6 +80,10 @@ export interface PsDeps {
   readonly timeoutMs?: number;
   readonly dial?: PsDial;
   readonly alive?: (pid: number) => boolean;
+  /** Terminal width; `undefined` (piped) prints every column. */
+  readonly columns?: number | undefined;
+  /** pid → tty of the live terminals (default: one `ps -o pid=,tty=`). */
+  readonly ttysOf?: (pids: readonly number[]) => ReadonlyMap<number, string>;
 }
 
 /** The bound fired: the daemon took the connection and then never answered. */
@@ -218,26 +226,24 @@ function runFactOf(entry: KeptEntry, deps: PsDeps, now: number): RunFact | undef
     engine: entry.engine,
     state: relay.text,
     attached: relay.attached ?? [],
+    live: relay.pid !== undefined,
     ...(relay.sessionId !== undefined ? { sessionId: relay.sessionId } : {}),
   };
 }
 
 /**
- * `tentacle ps [--sessions|--daemons] [-v|--verbose] [-q|--quiet]`: the sessions
- * of this Mac — the daemons' (asked in parallel, bounded), the local terminals
- * (presence files), the pod runs (their laptop files) — and its daemons. Plain
- * `ps` (no filter, no `-q`/`-v`) also asks the engines about the kept workloads,
- * in parallel with the daemons; no other view touches an engine. Exit 0 with
- * notes (a listing is informational); a broken record is named, never fatal.
+ * Every fact `ps` and the `connect` hint are built from, asked in parallel and
+ * bounded (docs/feat/ps-how-to-reach.md D7). `withWorkloads`: also ask the engines
+ * about the kept workloads (plain `ps` only).
  */
-export async function psSessionsCommand(
-  options: {
-    readonly only?: "sessions" | "daemons" | undefined;
-    readonly verbose?: boolean;
-    readonly quiet?: boolean;
-  },
+export async function gatherPsFacts(
   deps: PsDeps,
-): Promise<number> {
+  withWorkloads: boolean,
+): Promise<{
+  readonly facts: PsFacts;
+  readonly kept: Awaited<ReturnType<typeof verifyKept>> | undefined;
+  readonly now: number;
+}> {
   const now = deps.now();
   const procOf = deps.procOf ?? laptopProc;
   const alive = deps.alive ?? processAlive;
@@ -255,10 +261,9 @@ export async function psSessionsCommand(
       runs.push(run);
     }
   }
-  const plain = options.only === undefined && !options.quiet && !options.verbose;
   const [daemons, kept] = await Promise.all([
     Promise.all(daemonRead.records.map((record) => listOne(record, deps))),
-    plain
+    withWorkloads
       ? verifyKept(
           index.entries.map(({ entry }) => entry),
           { all: false },
@@ -272,10 +277,18 @@ export async function psSessionsCommand(
         )
       : undefined,
   ]);
+  let ttys: ReadonlyMap<number, string> = new Map();
+  try {
+    ttys = (deps.ttysOf ?? ttysOfPids)(presence.live.map((p) => p.pid));
+  } catch {
+    // No tty is shown: `pid N` alone, never a failed `ps`.
+  }
   const facts: PsFacts = {
     daemons,
     presence: presence.live,
     runs,
+    ttys,
+    computers: pairedComputers(deps.configDir),
     problems: [
       ...daemonRead.problems.map(
         (p) => `daemon record ${untrustedText(p.path)}: ${untrustedText(p.reason)} — not read`,
@@ -286,25 +299,113 @@ export async function psSessionsCommand(
       ...index.problems.map((problem) => `kept index: ${untrustedText(problem)} — left untouched`),
     ],
   };
+  return { facts, kept, now };
+}
+
+/** The laptop's paired computers (an unreadable record is skipped: `connect` names it). */
+function pairedComputers(configDir: string): PairedComputer[] {
+  const out: PairedComputer[] = [];
+  for (const name of listRecordNames(configDir)) {
+    const read = readRecord(configDir, name);
+    if (read.ok) {
+      out.push({ name: read.record.name, addresses: read.record.addresses });
+    }
+  }
+  return out;
+}
+
+/**
+ * pid → tty, from ONE `ps -o pid=,tty= -p …` (`LC_ALL=C`): `??`/`?` and any
+ * failure mean no tty. Never throws, never touches the network.
+ */
+export function ttysOfPids(pids: readonly number[]): Map<number, string> {
+  const out = new Map<number, string>();
+  if (pids.length === 0) {
+    return out;
+  }
+  try {
+    const result = spawnSync("ps", ["-o", "pid=,tty=", "-p", pids.join(",")], {
+      env: { ...process.env, LC_ALL: "C" },
+      encoding: "utf8",
+    });
+    for (const line of (result.stdout ?? "").split("\n")) {
+      const [pid, tty] = line.trim().split(/\s+/);
+      if (pid !== undefined && tty !== undefined && !/^\?+$/.test(tty) && tty !== "-") {
+        out.set(Number(pid), tty);
+      }
+    }
+  } catch {
+    // Same: no tty.
+  }
+  return out;
+}
+
+/**
+ * What `tentacle connect <arg>` says for an `arg` that is no paired computer: the
+ * command that works for a session id or a folder (docs/feat/ps-how-to-reach.md
+ * D6), or `undefined` (nothing matches, or the gather failed). Dials daemons
+ * only for an id- or path-shaped argument, inside the same bound as `ps`.
+ */
+export async function explainConnectTarget(
+  arg: string,
+  deps: PsDeps & { readonly cwd: string },
+): Promise<string | undefined> {
+  if (!hintable(arg)) {
+    return undefined;
+  }
+  try {
+    const { facts, now } = await gatherPsFacts(deps, false);
+    const view = psRows(facts, now, deps.home);
+    return connectHint(arg, {
+      sessions: liveSessions(view),
+      shorts: shortIds(view),
+      daemons: view.daemons.map((daemon) => daemon.opener),
+      home: deps.home,
+      cwd: deps.cwd,
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * `tentacle ps [--sessions|--daemons] [-v|--verbose] [-q|--quiet]`: the live
+ * things of this Mac — open TUIs (presence files), running daemons with the
+ * sessions they serve (asked in parallel, bounded) and kept workloads (their
+ * laptop files; plain `ps` also asks the engines, in parallel with the daemons).
+ * `--sessions` is the flat scripting view of every live session. Exit 0 with
+ * notes (a listing is informational); a broken record is named, never fatal.
+ */
+export async function psSessionsCommand(
+  options: {
+    readonly only?: "sessions" | "daemons" | undefined;
+    readonly verbose?: boolean;
+    readonly quiet?: boolean;
+  },
+  deps: PsDeps,
+): Promise<number> {
+  const plain = options.only === undefined && !options.quiet && !options.verbose;
+  const { facts, kept, now } = await gatherPsFacts(deps, plain);
   const view = psRows(facts, now, deps.home);
+  const columns = deps.columns;
   const lines =
     kept !== undefined
-      ? renderPsOverview({
-          sessions: view.rows,
-          daemons: view.daemons,
-          workloads: kept.rows.length > 0 ? renderTable(kept.rows, now, deps.home, kept.kube) : [],
-        })
+      ? renderPsOverview(
+          psSections(view, now, deps.home, { rows: kept.rows, kube: kept.kube }),
+          columns,
+          deps.dim,
+        )
       : options.only === "daemons"
         ? options.quiet
           ? renderDaemonQuiet(view.daemons)
           : options.verbose
-            ? renderDaemonVerbose(view.daemons)
-            : renderDaemonTable(view.daemons)
+            ? renderDaemonVerbose(view, deps.home)
+            : renderDaemonsOnly(view, deps.home, columns)
         : options.quiet
-          ? renderPsQuiet(view.rows)
+          ? renderPsQuiet(view)
           : options.verbose
-            ? renderPsVerbose(view.rows, deps.home)
-            : renderPsTable(view.rows);
+            ? renderPsVerbose(view, deps.home)
+            : renderPsTable(view, deps.home);
   // Nothing to show: a table keeps its header (`docker ps`), `-v`/`-q` print nothing.
   if (lines.length > 0) {
     deps.out(`${lines.join("\n")}\n`);
