@@ -85,6 +85,8 @@ function rig(
 ) {
   const log = { sends: [] as string[], marked: 0, left: 0 };
   let listener: ((a: SessionActivity) => void) | null = null;
+  /** The held turn's own end: the fake model finishes, so its `turn_end` follows. */
+  let finishTurn: (() => void) | null = null;
   /** Ink unmounted: the ONE probe for "the TUI exited" (`app-quit-clear-layer`). */
   let gone = false;
   const controllers: SessionController[] = [];
@@ -96,8 +98,10 @@ function rig(
       yield { type: "text", delta: `reply to ${prompt}` };
       if (opts.hold === true) {
         await new Promise<void>((resolve) => {
+          finishTurn = resolve;
           signal?.addEventListener("abort", () => resolve());
         });
+        finishTurn = null;
         yield { type: "turn_end", reason: "cancelled" };
         return;
       }
@@ -170,6 +174,8 @@ function rig(
       }
     },
     raise: (a: SessionActivity) => listener?.(a),
+    /** End the held turn from the fake model's own side (not by an abort). */
+    endTurn: () => finishTurn?.(),
   };
 }
 
@@ -208,7 +214,7 @@ describe("T5 `/detach` rides the hop's machine and EXITS when it lands", () => {
     await type(r.app.stdin, "/detach", 40);
     expect(frame(r.app)).toContain("Detaching after this turn");
     expect(r.hop.specs).toEqual([]); // nothing started mid-turn
-    r.raise({ kind: "turn_end", reason: "cancelled" } as SessionActivity);
+    r.endTurn();
     await delay(120);
     expect(r.hop.specs).toEqual([{ target: "daemon", keep: true, detach: true }]);
     r.hop.settle({ moved: r.second, view: DAEMON });
@@ -230,7 +236,7 @@ describe("T5 `/detach` rides the hop's machine and EXITS when it lands", () => {
     expect(r.hop.specs).toEqual([]);
     await type(r.app.stdin, "/detach cancel", 60);
     expect(frame(r.app)).toContain("Detach cancelled");
-    r.raise({ kind: "turn_end", reason: "cancelled" } as SessionActivity);
+    r.endTurn();
     await delay(120);
     expect(r.hop.specs).toEqual([]); // never started
     expect(r.exited()).toBe(false);
