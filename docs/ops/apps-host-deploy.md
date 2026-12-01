@@ -2,8 +2,7 @@
 
 **Deploy is the owner's step, never an executor's.** Nothing here was applied by
 the task that wrote it (`docs/feat/session-apps-host.md`). The box is
-`142.132.169.22`, which also serves `tentacle.so`, the relay and
-`gestionale.farci.to`.
+`<host>`, which also serves `tentacle.so` and the relay.
 
 What runs: `tentacle-apps-host` (`apps/apps-host`) on `127.0.0.1:4200`, behind
 the Caddy container, with its own user, unit and limits.
@@ -14,7 +13,7 @@ All of these are owner items; none is optional:
 
 1. The DNS host of `tentacle.so` and an **API token** for it, scoped as narrowly
    as the provider allows (the wildcard certificate is issued by DNS-01 only).
-2. `A` records `apps.tentacle.so` and `*.apps.tentacle.so` → `142.132.169.22`
+2. `A` records `apps.tentacle.so` and `*.apps.tentacle.so` → `<host>`
    (`dig +short apps.tentacle.so`, `dig +short x.apps.tentacle.so`).
 3. A mailbox that is read: the `--abuse-email` of the unit.
 4. A terms page and a privacy page on `tentacle.so`: the `--terms-url` of the
@@ -34,7 +33,7 @@ bun install --frozen-lockfile --filter '!@tentacle/mobile'
 bun apps/apps-host/deploy/build.ts        # → dist/tentacle-apps-host (linux-x64)
 shasum -a 256 dist/tentacle-apps-host
 scp dist/tentacle-apps-host apps/apps-host/deploy/apps-host.service \
-    apps/apps-host/deploy/Caddyfile.apps root@142.132.169.22:/root/apps-host/
+    apps/apps-host/deploy/Caddyfile.apps root@<host>:/root/apps-host/
 ```
 
 ## 2. Install on the host
@@ -48,7 +47,7 @@ install -o root -g root -m 0755 tentacle-apps-host /opt/tentacle-apps-host/tenta
 install -d -o tentacle-apps -g tentacle-apps -m 0700 /var/lib/tentacle-apps
 install -d -o root -g root -m 0755 /etc/tentacle-apps
 install -o root -g root -m 0644 /dev/null /etc/tentacle-apps/takedowns
-restorecon -Rv /opt/tentacle-apps-host      # Rocky: SELinux contexts
+restorecon -Rv /opt/tentacle-apps-host      # SELinux hosts: contexts
 ```
 
 Both operator files must stay **world-readable** (`0644`): the service reads them
@@ -75,13 +74,7 @@ logs `status-off EADDRINUSE` and runs without it.
 
 ## 4. Caddy with a DNS module
 
-> **DONE on the tentacle.so box, 2026-11-26 (owner OK):** Caddy 2.8.4 → **2.11.9** built with
-> `github.com/caddy-dns/hetzner/v2` (Hetzner Cloud DNS API; requires Caddy ≥ 2.11.2) as image
-> `localhost/caddy-hetzner:2.11.9` from a binary cross-compiled with `xcaddy` (GOARCH=amd64); token from
-> the new Hetzner Console in `/root/caddy.env` (mode 600) → container env `HETZNER_API_TOKEN`; the
-> `*.apps.tentacle.so` wildcard certificate is issued (it needed `propagation_delay 90s`). Rollback:
-> the stopped container `caddy-2.8.4-old` + `/root/Caddyfile.bak-2611`. Steps 1–4 below are kept as
-> the generic procedure; for this box only steps 5+ (the apps-host process) remain.
+> **Done on the tentacle.so host (2026-11-26):** Caddy runs a build with a DNS-provider module; the exact build, token location and rollback are in the operator's private notes (not in the repo). Steps 1–4 below are kept as the generic procedure.
 
 The running `caddy:2.8.4` image has **no DNS provider module**, so it must be
 replaced by one built with it. This touches every site on the box: do it in a
@@ -124,7 +117,7 @@ quiet window, and keep the old image for rollback.
 
 5. `podman logs --since 5m caddy` until the wildcard certificate is obtained;
    check `https://tentacle.so`, the relay's `/healthz` and
-   `gestionale.farci.to` still answer.
+   every other site on the host still answers.
 
 Fallback when the DNS host has no API: delegate
 `_acme-challenge.apps.tentacle.so` by `CNAME` to an acme-dns instance and use
@@ -412,6 +405,4 @@ already has 5 live apps».
 
 ## Deploy log
 
-*(nothing deployed yet)*
-- 2026-11-26 ~13:55 (owner OK): first deploy on the tentacle.so box — main e3210260-era binary `dist/tentacle-apps-host` (91 MB) as systemd `apps-host` on 127.0.0.1:4200; Caddy 2.11.9 + caddy-dns/hetzner v2, `import /etc/caddy/apps.tentacle.so.caddy`; wildcard + apex certificates issued by DNS-01; terms/privacy at https://tentacle.so/terms and /privacy; abuse@tentacle.so forwarded by Forward Email (paid plan, delivery test accepted); kill switch held on `publish` until then, LIFTED at go-live. Smoke: `/healthz` 200, robots `Disallow: /`, HSTS, no Server/Set-Cookie; signed publish → 201 `https://oxuuzdlswp3qnepn.apps.tentacle.so/` (warning page, CSP `default-src none`; lease 5 min, left to expire). Browser checks (Safari/Chrome steps 1–7) still to do by hand.
-- 2026-11-27 ~07:55 (owner «deploya app e configura caddy»): main dc05e5a3 binary (live apps P5 + `/__status` on 127.0.0.1:4201), `.prev` kept; Caddy apps block replaced (no `Set-Cookie` strip, `flush_interval -1`), old block in `/etc/caddy/apps.tentacle.so.caddy.bak-2711`; validate + reload OK. Smoke from the laptop with the serve's own share code and a fresh key: first direct visit → warning page; same-origin without the secret → 403; secret link → 303 + `__Host-tentacle-cap`; then the local page through the tunnel (200); after stop → 410.
+Kept in the operator's private notes (not in the repo).

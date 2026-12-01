@@ -426,7 +426,7 @@ the NSE and actions).**
 | **P9** | App: `expo-notifications` dep + plugin + entitlements; push key (Keychain, shared access group); pure `push-registration.ts`; adapter; permission ask after first pairing; Settings row | `apps/mobile/package.json`, `apps/mobile/app.json`, `apps/mobile/src/push-registration.ts` (new), `apps/mobile/src/push-key.ts` (new), `apps/mobile/src/push-expo.ts` (new adapter), `apps/mobile/src/computer-store.ts` (last-registered hash), `apps/mobile/src/screens/SettingsScreen.tsx`, pairing-success hook in `apps/mobile/src/pairing-flow.ts`, tests `apps/mobile/test/push-registration.test.ts` | M | contained | P2 |
 | **P10** | E2E + runbook: Maestro flow (pair → notifications allowed → `xcrun simctl push` with an envelope captured from P8's fake APNs → placeholder banner shown, tap opens the app); runbook additions to task 15's R7 (APNs key on host: systemd `LoadCredential`, file 0400, flags, rotation, rollback) | `apps/mobile/e2e/flows/push-placeholder.yaml` (new), `apps/mobile/e2e/run.ts`, `apps/relay/deploy/relay.service`, `docs/ops/relay-deploy.md` | S | contained | P8, P9 |
 | **D2a** | **Owner, Apple Developer console** (not an executor slice): create the APNs Auth Key (.p8, key id), enable Push Notifications + Time Sensitive + keychain sharing for `so.tentacle.app`, regenerate profiles | none | — | account | before P9's device build |
-| **D2** | **Owner-approved deploy**: install the `.p8` on 142.132.169.22 per P10's runbook, restart the relay with the APNs flags, smoke test | none in repo | — | production | task 15's D done, P0–P10 merged, owner OK |
+| **D2** | **Owner-approved deploy**: install the `.p8` on <host> per P10's runbook, restart the relay with the APNs flags, smoke test | none in repo | — | production | task 15's D done, P0–P10 merged, owner OK |
 
 Recommended serial order: P0 → P1 → P2 → P3 → P4 → P5 → P6 → P7 → P8 → P9 → P10.
 P1, P2, P5 and P6 have no code dependency on task 15 and may run before it
@@ -604,7 +604,7 @@ Execution with dates):
    after the first successful pairing, with a Settings toggle?** **Rec: yes.**
 8. **D2a/D2 are owner-only:** the Apple console steps (APNs key, Push / Time
    Sensitive / keychain-sharing capabilities) and installing the `.p8` on
-   142.132.169.22. They happen after task 15's D and this task's merge, before
+   <host>. They happen after task 15's D and this task's merge, before
    the first TestFlight build. **Rec: yes.** No executor touches Apple's
    console or the server.
 

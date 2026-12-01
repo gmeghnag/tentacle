@@ -57,11 +57,11 @@ how a live container port can be exposed the same way.
   the serve getting its own certificate via DNS-01 through a relay-side endpoint).
   `feat/a2a` (the serve's A2A route, `packages/cli/src/serve-a2a.ts`,
   `packages/daemon/src/a2a/http.ts:26`) is merged.
-- **Hosting:** one box, `142.132.169.22` (`docs/ops/relay-deploy.md:15`), Caddy
-  2.8.4 in podman, sole owner of :80/:443, certificates by HTTP-01 per name
+- **Hosting:** one box, `<host>` (`docs/ops/relay-deploy.md:15`), Caddy
+  in podman, sole owner of :80/:443, certificates by HTTP-01 per name
   (`.tentacle/site/Caddyfile`, gitignored; header comment). The same box serves
-  `tentacle.so` (static + `install` script), `relay.tentacle.so`, AND an unrelated
-  business app (`gestionale.farci.to`). No wildcard certificate, no DNS-provider
+  `tentacle.so` (static + `install` script), `relay.tentacle.so`, AND other unrelated
+  services. No wildcard certificate, no DNS-provider
   module in the stock Caddy image (not verified on the host — it runs the stock
   image per the owner's notes).
 - **Session lifetime on `serve`:** a session ends by `session/close`, the idle
@@ -436,7 +436,7 @@ l'anteprima PRIVATA sul telefono (nessun URL pubblico).
    with an API, submitted to the PSL; never `apps.tentacle.so`.*
 2. **Where the apps host runs:** a new small VPS (own IP), object storage + CDN,
    or the current box? — *Recommendation: a new small VPS; not the box with
-   `tentacle.so`, the relay and `gestionale.farci.to`.*
+   `tentacle.so`, the relay and other services.*
 3. **Network inside apps:** off (as `present`), or allow an allowlist of origins
    per app? — *Recommendation: off in v1; a per-app allowlist shown in the
    prompt later, if a real app needs it.*

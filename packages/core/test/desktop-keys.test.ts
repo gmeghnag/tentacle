@@ -5,7 +5,8 @@
  * classes and names the mutation that makes each block red (AGENTS §9).
  */
 import { describe, expect, test } from "bun:test";
-import { decideDesktopKeys, spellChord } from "../src/desktop-keys.ts";
+import { readFileSync } from "node:fs";
+import { DESKTOP_NAMED_KEYS, decideDesktopKeys, spellChord } from "../src/desktop-keys.ts";
 
 const keys = (text: string) => {
   const decision = decideDesktopKeys(text);
@@ -179,6 +180,132 @@ describe("system chords (refused, never sent)", () => {
   // posted, because a half-sent sequence is a different action.
   test("one system chord refuses the whole sequence", () => {
     expect(decideDesktopKeys("a cmd+tab").verdict).toBe("refuse");
+  });
+});
+
+/**
+ * Windows (feat d5, OD13): the primary modifier is Ctrl, not ⌘ — so the darwin
+ * table would let paste/copy ride a lease and refuse word navigation. The win32
+ * table restores O10 with its own ALLOWLIST; `cmd` is the Windows key here.
+ */
+describe("win32 chords (feat d5, OD13)", () => {
+  const win = (text: string) => decideDesktopKeys(text, "win32");
+  const winKeys = (text: string): { keys: string; hard: boolean } => {
+    const decision = win(text);
+    if (decision.verdict !== "keys") throw new Error(`expected keys, got ${decision.verdict}`);
+    return { keys: decision.keys, hard: decision.hard };
+  };
+
+  // Mutation: leave the win32 path on the darwin allowlist → a lease pastes the
+  // clipboard with ⌃V, unasked (the exact hole the eval found) → red.
+  test("paste/copy/cut are a HARD ask on Windows", () => {
+    for (const text of ["ctrl+v", "ctrl+c", "ctrl+x", "ctrl+p", "ctrl+k"]) {
+      expect([text, winKeys(text).hard]).toEqual([text, true]);
+    }
+  });
+
+  // Mutation: keep ⌘Q/⌘W as the close chords on win32 → alt+f4 is posted as a
+  // keystroke inside a lease instead of being the asked close op → red.
+  test("alt+f4, ctrl+w and ctrl+f4 alone are the close op", () => {
+    for (const [text, spelled] of [
+      ["alt+f4", "alt+f4"],
+      ["ctrl+w", "ctrl+w"],
+      ["ctrl+f4", "ctrl+f4"],
+    ] as const) {
+      const decision = win(text);
+      expect(decision.verdict).toBe("close");
+      if (decision.verdict === "close") expect(spellChord(decision.chord)).toBe(spelled);
+    }
+    // Never half a sequence: a close chord must be pressed on its own.
+    expect(win("ctrl+a ctrl+w").verdict).toBe("refuse");
+  });
+
+  // Mutation: drop a row → that chord is posted at the person's window. `cmd` is
+  // the Windows key: Win+L locks the PC, Win+R opens Run, Win+arrow snaps.
+  test("every chord Windows itself acts on is refused", () => {
+    for (const text of [
+      "cmd+l",
+      "cmd+r",
+      "cmd+d",
+      "cmd+left",
+      "ctrl+alt+del",
+      "ctrl+alt+end",
+      "alt+tab",
+      "alt+esc",
+      "ctrl+esc",
+      "ctrl+shift+esc",
+      "fn+f3",
+    ]) {
+      expect([text, win(text).verdict]).toEqual([text, "refuse"]);
+    }
+  });
+
+  // Mutation: refuse ⌃+arrow on win32 (the darwin rule) → word navigation needs a
+  // prompt per keypress → red.
+  test("word/selection navigation stays lease-covered", () => {
+    for (const text of [
+      "enter",
+      "a",
+      "down down enter",
+      "ctrl+left",
+      "ctrl+right",
+      "ctrl+shift+right",
+      "shift+home",
+      "ctrl+a",
+      "ctrl+z",
+      "ctrl+y",
+      "ctrl+shift+z",
+      "ctrl+s",
+      "ctrl+f",
+      "ctrl+g",
+      "ctrl+shift+g",
+    ]) {
+      expect([text, winKeys(text).hard]).toEqual([text, false]);
+    }
+  });
+
+  // Any alt combo, any ⌃⌥ combo and every F-key is a hard ask (allowlist only).
+  test("alt combos, ctrl+alt combos and F-keys are a HARD ask", () => {
+    for (const text of ["alt+left", "alt+space", "ctrl+alt+t", "f5", "ctrl+f7", "shift+f1"]) {
+      expect([text, winKeys(text).hard]).toEqual([text, true]);
+    }
+  });
+
+  // The default stays darwin, byte for byte: no argument means the macOS table.
+  test("darwin is the default and is unchanged", () => {
+    for (const text of ["ctrl+v", "cmd+w", "ctrl+left", "cmd+a", "alt+f4"]) {
+      expect(decideDesktopKeys(text, "darwin")).toEqual(decideDesktopKeys(text));
+    }
+    // The very chords the win32 table flips, to prove the tables are really apart.
+    expect(winKeys("ctrl+v").hard).toBe(true);
+    expect(decideDesktopKeys("ctrl+left").verdict).toBe("refuse");
+  });
+});
+
+/**
+ * The Windows helper's key table must know every name this table can spell
+ * (feat d5, OD2). The fixture is what `cargo test` walks; this pins it to the
+ * source, so ADDING a named key here without a VK in `keys.rs` is a red bun test
+ * BEFORE it is a red Rust one.
+ */
+describe("the Windows helper's key fixture (feat d5)", () => {
+  const fixture = (): { protocol: number; namedKeys: string[] } =>
+    JSON.parse(
+      readFileSync(
+        new URL("../../../native/desktop-win/tests/fixtures/named-keys.json", import.meta.url),
+        "utf8",
+      ),
+    ) as { protocol: number; namedKeys: string[] };
+
+  // Mutation: add a key to NAMED_KEYS without regenerating the fixture → red.
+  test("the fixture names exactly the canonical named keys", () => {
+    expect(fixture().namedKeys.toSorted()).toEqual([...DESKTOP_NAMED_KEYS].toSorted());
+  });
+
+  // The fixture carries the protocol number so one file holds both halves of
+  // "the helper and tentacle agree".
+  test("the fixture's protocol number is the helper's", () => {
+    expect(fixture().protocol).toBe(2);
   });
 });
 

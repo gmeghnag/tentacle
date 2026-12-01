@@ -61,7 +61,7 @@ priority, timing, three size buckets) and can drop or junk-start activities.
 **Deploy is NOT part of execution.** Relay changes ship with the next relay
 deploy, which is the owner's step **D4** (planned in L12's runbook delta, never
 done by an executor). Apple console steps are **D4a**. No executor touches the
-server (142.132.169.22 / `relay.tentacle.so`), Apple's console, DNS or Caddy.
+server (<host> / `relay.tentacle.so`), Apple's console, DNS or Caddy.
 
 **Repro (2026-11-14): the capability is missing.** On the base this branch was
 cut from (`88f5a8f9`), a search for
@@ -324,7 +324,7 @@ a token beyond 8 chars or any payload.
 | **L11** | App JS: registration, reconcile, background token report, action decide → task 17 coordinator, Settings row, adapter, wiring at connect and cold start | `apps/mobile/src/live-activity-registration.ts`, `apps/mobile/src/live-activity-reconcile.ts`, `apps/mobile/src/live-activity-action.ts`, `apps/mobile/src/live-activity-expo.ts` (adapter) (all new), `apps/mobile/src/computer-store.ts`, `apps/mobile/index.ts`, `apps/mobile/App.tsx`, `apps/mobile/src/screens/SettingsScreen.tsx`, tests `apps/mobile/test/live-activity-{registration,reconcile,action}.test.ts` | M | contained | L10, task 17 N6 |
 | **L12** | E2E + checklist + runbook delta + changelog: Maestro flows, hook `seal-activity` (seal + `simctl push`), real-iPhone checklist lines, `docs/ops/relay-deploy.md` "deploy relay with LA" section (not applied) | `apps/mobile/e2e/flows/23-la-*.yaml`/`.js`, `apps/mobile/e2e/hooks.ts`, `apps/mobile/e2e/run.ts`, `apps/mobile/e2e/README.md`, `apps/mobile/test/e2e-flows.test.ts`, `docs/ops/relay-deploy.md`, `changelog.d/mobile-live-activity.added.md` | S | contained | L8, L11 |
 | **D4a** | **Owner, Apple console**: App ID for the widget extension, keychain sharing group on it, regenerate profiles | none | — | account | before L10's device build |
-| **D4** | **Owner-approved deploy**: the relay build with L4 to 142.132.169.22 per L12's runbook (APNs key already there from task 16's D2), restart, smoke test, rollback ready | none in repo | — | production | merged, owner OK |
+| **D4** | **Owner-approved deploy**: the relay build with L4 to <host> per L12's runbook (APNs key already there from task 16's D2), restart, smoke test, rollback ready | none in repo | — | production | merged, owner OK |
 | **D5** | **Owner, real device**: the checklist below | none | — | read-only | D4 |
 
 Serial order: L0 → L1 → L2 → L3 → L4 → L5 → L6 → L7 → L8 → L9 → L10 → L11 → L12.
@@ -489,7 +489,7 @@ model sleeping) rolls over without a gap; dismiss → no restart; airplane mode
    **Rec: yes.**
 9. **Sequencing and owner steps: start after task 17 merges; D4a (Apple
    console: widget App ID, keychain group, profiles), D4 (deploy the relay with
-   LA support to 142.132.169.22, owner-approved) and D5 (real-device
+   LA support to <host>, owner-approved) and D5 (real-device
    checklist) are owner-only?** **Rec: yes** — no executor touches Apple's
    console or the server.
 

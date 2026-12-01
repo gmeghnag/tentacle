@@ -117,6 +117,10 @@ interface Target {
   readonly name: string;
   readonly cmd?: readonly string[];
   readonly env?: Record<string, string>;
+  /** The OS this helper reports: the fake claims darwin; the real one its own host. */
+  readonly os: DesktopProbeResult["os"];
+  /** TCC grants exist on macOS only, so `grants` is asserted on darwin and absent elsewhere. */
+  readonly grants: boolean;
   /** The real helper needs both grants; the fake answers `ok` by construction. */
   readonly why?: string;
 }
@@ -126,10 +130,23 @@ const TARGETS: readonly Target[] = [
     name: "the fake helper (always)",
     cmd: [process.execPath, FIXTURE],
     env: { FAKE_DESKTOP: "ok" },
+    os: "darwin",
+    grants: true,
   },
   REAL === undefined
-    ? { name: "the real helper (TENTACLE_DESKTOP_HELPER not set)" }
-    : { name: `the real helper at ${REAL}`, cmd: [REAL] },
+    ? {
+        name: "the real helper (TENTACLE_DESKTOP_HELPER not set)",
+        // A helper exists only where the wire's three OSes run: this host's own.
+        os: process.platform as DesktopProbeResult["os"],
+        grants: process.platform === "darwin",
+      }
+    : {
+        name: `the real helper at ${REAL}`,
+        cmd: [REAL],
+        // Windows has no TCC: the helper reports its own host and no grants.
+        os: process.platform as DesktopProbeResult["os"],
+        grants: process.platform === "darwin",
+      },
 ];
 
 for (const target of TARGETS) {
@@ -142,15 +159,21 @@ for (const target of TARGETS) {
   describe(`wire contract — ${target.name}`, () => {
     // Mutation: make `grants` required on the TS side → this table cannot serve
     // both helpers; make `ok` accept one grant → a half-broken group → red.
-    t("probe: this protocol, darwin, ok, both grants", async () => {
+    // OS-aware: the fake claims darwin, the real helper its own host, and TCC
+    // grants only exist on macOS — Windows has none to report.
+    t("probe: this protocol, this OS, ok (both grants on darwin)", async () => {
       const helper = start();
       try {
         helper.send(request(1, { op: "probe", protocol: DESKTOP_HELPER_PROTOCOL }));
         const probe = DesktopProbeResult.parse(resultOf(await helper.reply()));
         expect(probe.protocol).toBe(DESKTOP_HELPER_PROTOCOL);
-        expect(probe.os).toBe("darwin");
+        expect(probe.os).toBe(target.os);
         expect(probe.state).toBe("ok");
-        expect(probe.grants).toEqual({ screenRecording: true, accessibility: true });
+        if (target.grants) {
+          expect(probe.grants).toEqual({ screenRecording: true, accessibility: true });
+        } else {
+          expect(probe.grants).toBeUndefined();
+        }
       } finally {
         helper.kill();
       }

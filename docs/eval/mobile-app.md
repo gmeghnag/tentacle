@@ -162,7 +162,7 @@ the "a new target adds only a transport" shape, AGENTS §7).
 9. **Relay hosting: the tentacle.so server for now; the domain is never
    hard-coded** (owner, 2026-10-23: a different domain, e.g. `tntcl.so`, may
    come later).
-   - Runs on the site's box (142.132.169.22) behind Caddy, as the subdomain
+   - Runs on the site's box (<host>) behind Caddy, as the subdomain
      `relay.tentacle.so` so it can move to its own box with a DNS change.
    - The default relay URL is ONE value, overridable in the daemon's config
      (and by a custom relay). The app hard-codes no domain: it learns

@@ -22,7 +22,7 @@ Binding decisions (linked, not copied):
   splices phone ↔ daemon bytes"; "the link addresses, it never authorises";
   E2E (Noise) on every path; the app tries direct first, relay as fallback; the
   same service later carries APNs push (task 16).
-- **Decision 9** — hosted on the site's box (142.132.169.22) behind Caddy as
+- **Decision 9** — hosted on the site's box (<host>) behind Caddy as
   `relay.tentacle.so`; the default URL is **ONE value**, overridable in the
   daemon's config; **the app hard-codes no domain** (it learns addresses from
   pairing and the daemon's announcement); dev and tests run the relay locally.
@@ -334,7 +334,7 @@ persistence, no secret, config by flags/env (`--host`, `--port`, limits).
 | **R5b** | `pair` QR includes record `addresses` (direct first, relay last; cap = refusal); `devices reset` deletes `relay.json` files + its message | `packages/cli/src/pair.ts`, `packages/cli/src/pair-addresses.ts`, `packages/cli/src/devices-cmd.ts`, tests in `packages/cli/test/pair*.test.ts`, `packages/cli/test/devices-cmd.test.ts` | S | cross-module | R5a |
 | **R6** | App: staggered race in `address-dial.ts` (+ its caller), diagnosis text; Maestro flow "relay only" (loopback `serve` + local relay ⇒ QR carries only the relay address) | `apps/mobile/src/address-dial.ts`, `apps/mobile/src/connection.ts`, `apps/mobile/src/link-diagnosis.ts`, `apps/mobile/test/address-dial.test.ts`, `apps/mobile/e2e/flows/relay-only.yaml` (new), `apps/mobile/e2e/run.ts` (start the local relay) | M | contained | R2, R5b |
 | **R7** | Deploy artefacts + runbook, **not applied**: compile script, systemd unit, Caddy site block, runbook with rollback | `apps/relay/deploy/{relay.service,Caddyfile.relay,build.ts}`, `docs/ops/relay-deploy.md` (new) | S | contained | R2 |
-| **D** | **Owner-approved deploy** (not an executor slice): run R7's runbook on 142.132.169.22 | none in repo | — | production | R0–R7 merged + owner OK |
+| **D** | **Owner-approved deploy** (not an executor slice): run R7's runbook on <host> | none in repo | — | production | R0–R7 merged + owner OK |
 
 R3 has no code dependency on R1/R2 and may run right after R0; the table order
 is the recommended serial order: R0 → R1 → R2 → R3 → R4 → R5a → R5b → R6 → R7.
@@ -346,7 +346,7 @@ system user, binary at `/opt/tentacle-relay/`, systemd unit listening on
 `MemoryMax=512M`). Caddy: `relay.tentacle.so { reverse_proxy 127.0.0.1:4100 {
 stream_close_delay 5m } }` — without `stream_close_delay` every Caddy reload
 cuts every relay socket. DNS: an `A` record `relay.tentacle.so →
-142.132.169.22` (a later move = a DNS change, decision 9). Smoke test:
+<host>` (a later move = a DNS change, decision 9). Smoke test:
 `curl https://relay.tentacle.so/healthz`, then a real `serve --relay
 wss://relay.tentacle.so` + phone over cellular. Rollback: stop the unit — daemons
 back off, direct paths unaffected. The owner performs or explicitly authorises

@@ -1,0 +1,392 @@
+//! The pure half of the Windows helper (docs/feat/desktop-control-d5.md, Tests):
+//! latch (busy, one-shot, expiry, no cap), protocol (bad line → `bad_request`,
+//! id echo, an event has no id), status (`h:mm:ss`, `canExtend` lease-only), the
+//! probe-verdict table, and the keys map against the fixture TS exports so the
+//! two tables cannot drift.
+//!
+//! Every block names the mutation that makes it red (AGENTS §9).
+use serde_json::json;
+use tentacle_desktop::keys::{parse_chord, vk_for, Vk};
+use tentacle_desktop::latch::{ArmRefusal, Armed, Kind, Latch, TakeRefusal};
+use tentacle_desktop::probe_verdict::{verdict, Facts, State};
+use tentacle_desktop::protocol::{
+    self, ArmSpec, Input, MouseAction, ParseError, Request, BAD_REQUEST, PROTOCOL,
+};
+use tentacle_desktop::status::{clock_text, view, Mode};
+
+fn spec(token: &str, session: &str, lease: bool, expires_at_ms: u64) -> Armed {
+    Armed {
+        token: token.to_string(),
+        window: Some(42),
+        pid: Some(7),
+        app: "Notes".to_string(),
+        title: "scratch".to_string(),
+        session: session.to_string(),
+        kind: if lease { Kind::Lease } else { Kind::Once },
+        armed_at_ms: 0,
+        expires_at_ms,
+    }
+}
+
+// ---- protocol ---------------------------------------------------------------
+
+#[test]
+fn the_protocol_number_is_two() {
+    // Mutation: bump here alone → the daemon's offer refuses every helper → red.
+    assert_eq!(PROTOCOL, 2);
+}
+
+#[test]
+fn a_bad_line_is_bad_request_and_keeps_its_id() {
+    // Mutation: drop the id from the failure → the link's pending entry hangs
+    // until its deadline instead of failing at once → red.
+    let error: ParseError = protocol::parse("not json").unwrap_err();
+    assert_eq!(error.id, None);
+    assert!(error.message.contains("not JSON"));
+    let line = protocol::bad_request_line(&error);
+    assert!(line.contains("\"code\":\"bad_request\""));
+    assert!(line.contains("\"id\":0"));
+
+    let error = protocol::parse("{\"id\":3,\"op\":\"nonsense\"}").unwrap_err();
+    assert_eq!(error.id, Some(3));
+    assert!(protocol::bad_request_line(&error).contains("\"id\":3"));
+}
+
+#[test]
+fn a_reply_echoes_its_id_and_an_event_never_carries_one() {
+    let ok = protocol::ok_line(9, &json!({ "windows": [] }));
+    assert!(ok.contains("\"id\":9"));
+    assert!(ok.contains("\"ok\":true"));
+    let err = protocol::error_line(9, BAD_REQUEST, "nope");
+    assert!(err.contains("\"ok\":false"));
+    assert!(err.contains(BAD_REQUEST));
+
+    // The link parses events FIRST and a non-reply line kills the child, so an
+    // event carrying an id would be a disaster. Mutation: add the id → red.
+    let event = protocol::event_line("stopped", "tok-1", Some(protocol::STOP_HOTKEY));
+    assert!(!event.contains("\"id\""));
+    assert!(event.contains("\"event\":\"stopped\""));
+    assert!(event.contains("\"reason\":\"hotkey\""));
+}
+
+#[test]
+fn every_op_the_daemon_sends_parses() {
+    let cases: Vec<(&str, Request)> = vec![
+        (
+            r#"{"id":1,"op":"probe","protocol":2}"#,
+            Request::Probe { protocol: 2 },
+        ),
+        (r#"{"id":2,"op":"windows"}"#, Request::Windows),
+        (
+            r#"{"id":3,"op":"shot","window":"64","maxEdge":768}"#,
+            Request::Shot { window: 64, max_edge: 768 },
+        ),
+        (
+            r#"{"id":4,"op":"tree","window":"64","maxNodes":800}"#,
+            Request::Tree { window: 64, max_nodes: 800 },
+        ),
+        (
+            r#"{"id":5,"op":"disarm","token":"tok-1"}"#,
+            Request::Disarm { token: "tok-1".to_string() },
+        ),
+        (
+            r#"{"id":6,"op":"input","token":"tok-1","window":"64","input":{"kind":"type","text":"hi"}}"#,
+            Request::Input {
+                token: "tok-1".to_string(),
+                window: 64,
+                expect: None,
+                input: Input::Type { text: "hi".to_string() },
+            },
+        ),
+        (
+            r#"{"id":7,"op":"input","token":"tok-1","window":"64","input":{"kind":"keys","chords":["ctrl+s"]}}"#,
+            Request::Input {
+                token: "tok-1".to_string(),
+                window: 64,
+                expect: None,
+                input: Input::Keys { chords: vec!["ctrl+s".to_string()] },
+            },
+        ),
+        (
+            r#"{"id":8,"op":"input","token":"tok-1","window":"64","input":{"kind":"mouse","action":"drag","x":1,"y":2,"toX":3,"toY":4}}"#,
+            Request::Input {
+                token: "tok-1".to_string(),
+                window: 64,
+                expect: None,
+                input: Input::Mouse {
+                    action: MouseAction::Drag,
+                    x: 1.0,
+                    y: 2.0,
+                    to: Some((3.0, 4.0)),
+                    delta: None,
+                },
+            },
+        ),
+        (
+            r#"{"id":9,"op":"launch","token":"tok-1","app":"notepad.exe","args":["a.txt"]}"#,
+            Request::Launch {
+                token: "tok-1".to_string(),
+                app: "notepad.exe".to_string(),
+                args: vec!["a.txt".to_string()],
+            },
+        ),
+        (
+            r#"{"id":10,"op":"clipboard_write","token":"tok-1","text":"x"}"#,
+            Request::ClipboardWrite { token: "tok-1".to_string(), text: "x".to_string() },
+        ),
+        (
+            r#"{"id":11,"op":"clipboard_read","token":"tok-1"}"#,
+            Request::ClipboardRead { token: "tok-1".to_string() },
+        ),
+        (
+            r#"{"id":12,"op":"focus","token":"tok-1","window":"64","expect":{"x":0,"y":0,"w":10,"h":10}}"#,
+            Request::Focus {
+                token: "tok-1".to_string(),
+                window: 64,
+                expect: Some(protocol::Rect { x: 0.0, y: 0.0, w: 10.0, h: 10.0 }),
+            },
+        ),
+        (
+            r#"{"id":13,"op":"close","token":"tok-1","window":"64"}"#,
+            Request::Close { token: "tok-1".to_string(), window: 64 },
+        ),
+    ];
+    for (line, expected) in cases {
+        let parsed = protocol::parse(line).unwrap_or_else(|error| panic!("{line}: {error:?}"));
+        assert_eq!(parsed.request, expected, "{line}");
+    }
+}
+
+#[test]
+fn arm_takes_the_expiry_as_given_and_an_unknown_field_is_dropped() {
+    let parsed = protocol::parse(
+        r#"{"id":14,"op":"arm","token":"tok-1","window":"64","app":"Notes","session":"s1","kind":"lease","expiresInMs":14400000,"extra":"dropped"}"#,
+    )
+    .expect("arm parses");
+    // D4c: 240 minutes is TS's decision — the helper never caps it.
+    let Request::Arm(armed) = parsed.request else { panic!("not an arm") };
+    assert_eq!(
+        armed,
+        ArmSpec {
+            token: "tok-1".to_string(),
+            window: Some(64),
+            app: "Notes".to_string(),
+            title: String::new(),
+            session: "s1".to_string(),
+            lease: true,
+            expires_in_ms: 14_400_000,
+            pid: None,
+        }
+    );
+}
+
+#[test]
+fn a_malformed_payload_is_bad_request_not_a_guess() {
+    for line in [
+        r#"{"id":1,"op":"input","token":"t","window":"64"}"#,
+        r#"{"id":1,"op":"input","token":"t","window":"64","input":{"kind":"keys","chords":[]}}"#,
+        r#"{"id":1,"op":"input","token":"t","window":"64","input":{"kind":"mouse","action":"drag","x":1,"y":2}}"#,
+        r#"{"id":1,"op":"shot","window":"not-a-hwnd"}"#,
+        r#"{"id":1,"op":"launch","token":"t"}"#,
+    ] {
+        let error = protocol::parse(line).unwrap_err();
+        assert!(error.message.len() > 3, "{line} → {error:?}");
+    }
+    // A missing protocol number is not fatal: the offer compares it, and 0 never
+    // matches 2 — so an old helper is refused by the OFFER, not by a parse error.
+    let parsed = protocol::parse(r#"{"id":1,"op":"probe"}"#).expect("probe without protocol");
+    assert_eq!(parsed.request, Request::Probe { protocol: 0 });
+}
+
+// ---- latch ------------------------------------------------------------------
+
+#[test]
+fn one_session_at_a_time_and_a_lease_survives_many_ops() {
+    let mut latch = Latch::new();
+    latch.arm(spec("tok-1", "s1", true, 10_000), true, 0).expect("first arm");
+    // Mutation: drop the session check → two people's windows share a helper → red.
+    assert_eq!(
+        latch.arm(spec("tok-2", "s2", true, 10_000), true, 10),
+        Err(ArmRefusal::Busy)
+    );
+    // The SAME session may re-arm (TS's +10 min re-arm is exactly this).
+    latch.arm(spec("tok-3", "s1", true, 20_000), true, 20).expect("same session");
+
+    for _ in 0..3 {
+        let armed = latch.take("tok-1", Some(42), 30).expect("lease is live");
+        assert_eq!(armed.kind, Kind::Lease);
+    }
+}
+
+#[test]
+fn a_once_token_dies_with_its_one_op() {
+    let mut latch = Latch::new();
+    latch.arm(spec("tok-1", "s1", false, 10_000), true, 0).expect("arm");
+    assert!(latch.take("tok-1", Some(42), 10).is_ok());
+    // Mutation: keep a `once` token after its op → the second click is unasked → red.
+    assert_eq!(latch.take("tok-1", Some(42), 11), Err(TakeRefusal::NotArmed));
+    assert!(latch.is_empty());
+}
+
+#[test]
+fn an_expired_token_is_stopped_and_named() {
+    let mut latch = Latch::new();
+    latch.arm(spec("tok-1", "s1", true, 10_000), true, 0).expect("arm");
+    assert_eq!(latch.take("tok-1", Some(42), 10_000), Err(TakeRefusal::Expired));
+    latch.arm(spec("tok-2", "s1", true, 20_000), true, 15_000).expect("arm again");
+    // The backstop: the timer path names what it dropped.
+    assert_eq!(latch.expire(20_000), vec!["tok-2".to_string()]);
+    assert!(latch.is_empty());
+}
+
+#[test]
+fn a_token_armed_for_one_window_never_acts_on_another() {
+    let mut latch = Latch::new();
+    latch.arm(spec("tok-1", "s1", true, 10_000), true, 0).expect("arm");
+    // Mutation: ignore the window in `take` → a token for Notes types into
+    // whatever window the model names → red.
+    assert_eq!(latch.take("tok-1", Some(43), 10), Err(TakeRefusal::NotArmed));
+    assert!(latch.take("tok-1", Some(42), 10).is_ok());
+}
+
+#[test]
+fn nothing_is_armed_without_live_controls_or_a_deadline() {
+    let mut latch = Latch::new();
+    // O13: a token nothing can stop must never exist.
+    assert_eq!(latch.arm(spec("tok-1", "s1", true, 10_000), false, 0), Err(ArmRefusal::ControlsLost));
+    assert_eq!(latch.arm(spec("tok-1", "s1", true, 0), true, 0), Err(ArmRefusal::NoExpiry));
+    assert!(latch.is_empty());
+}
+
+#[test]
+fn stop_all_clears_every_token_and_names_them() {
+    let mut latch = Latch::new();
+    latch.arm(spec("tok-1", "s1", true, 10_000), true, 0).expect("one");
+    latch.arm(spec("tok-2", "s1", false, 10_000), true, 1).expect("two");
+    let mut stopped = latch.stop_all();
+    stopped.sort();
+    assert_eq!(stopped, vec!["tok-1".to_string(), "tok-2".to_string()]);
+    assert!(latch.is_empty());
+}
+
+// ---- status -----------------------------------------------------------------
+
+#[test]
+fn the_clock_is_m_ss_under_an_hour_and_h_mm_ss_after() {
+    // Mutation: always `m:ss` → a 240-min lease reads `240:00` → red.
+    assert_eq!(clock_text(0), "0:00");
+    assert_eq!(clock_text(9_000), "0:09");
+    assert_eq!(clock_text(298_000), "4:58");
+    assert_eq!(clock_text(3_599_000), "59:59");
+    assert_eq!(clock_text(3_600_000), "1:00:00");
+    assert_eq!(clock_text(14_400_000), "4:00:00");
+}
+
+#[test]
+fn the_indicator_is_text_and_plus_ten_only_for_a_lease() {
+    assert_eq!(view(&Mode::Idle).text, "tentacle");
+    let lease = view(&Mode::Active {
+        app: "Notes".to_string(),
+        remaining_ms: 298_000,
+        lease: true,
+    });
+    assert_eq!(lease.text, "▶ tentacle · Notes · 4:58");
+    assert!(lease.can_extend);
+    // Mutation: canExtend for a one-shot token → a menu item that re-arms
+    // nothing (the helper never extends itself, d4c OD4) → red.
+    let once = view(&Mode::Active {
+        app: String::new(),
+        remaining_ms: 1_000,
+        lease: false,
+    });
+    assert_eq!(once.text, "▶ tentacle · a window · 0:01");
+    assert!(!once.can_extend);
+}
+
+// ---- probe verdict ----------------------------------------------------------
+
+fn facts() -> Facts {
+    Facts {
+        session_id: 3,
+        window_station: "WinSta0".to_string(),
+        connect_state: 0,
+        locked: false,
+        input_desktop: Some("Default".to_string()),
+    }
+}
+
+#[test]
+fn the_probe_verdict_table() {
+    assert_eq!(verdict(&facts()).0, State::Ok);
+
+    // Lesson 1 of the eval: an ssh session (or a service) has no desktop.
+    let service = Facts { session_id: 0, ..facts() };
+    assert_eq!(verdict(&service).0, State::NoDesktop);
+    let other_station = Facts { window_station: "Service-0x0-3e7$".to_string(), ..facts() };
+    assert_eq!(verdict(&other_station).0, State::NoDesktop);
+
+    // RDP-out: WTSConnectState is not active.
+    let disconnected = Facts { connect_state: 4, ..facts() };
+    let (state, detail) = verdict(&disconnected);
+    assert_eq!(state, State::NoDesktop);
+    assert_eq!(detail.as_deref(), Some("disconnected"));
+
+    // A lock mid-lease (OD6 re-probes before EVERY acting op).
+    let locked = Facts { locked: true, ..facts() };
+    assert_eq!(verdict(&locked).0, State::Locked);
+
+    // UAC / a credential prompt: the input desktop is not Default, or unopenable.
+    let uac = Facts { input_desktop: None, ..facts() };
+    assert_eq!(verdict(&uac).0, State::SecureDesktop);
+    let logon = Facts { input_desktop: Some("Winlogon".to_string()), ..facts() };
+    assert_eq!(verdict(&logon).0, State::SecureDesktop);
+
+    // The wire spells the codes `desktop-wire.ts` parses, never its own words.
+    assert_eq!(State::Ok.code(), "ok");
+    assert_eq!(State::NoDesktop.code(), "no_desktop");
+    assert_eq!(State::Locked.code(), "locked");
+    assert_eq!(State::SecureDesktop.code(), "secure_desktop");
+}
+
+// ---- keys -------------------------------------------------------------------
+
+#[test]
+fn every_canonical_key_ts_can_spell_has_a_virtual_key() {
+    // The fixture is generated from `NAMED_KEYS` in
+    // `packages/core/src/desktop-keys.ts` and kept level by that package's own
+    // test: a key added on the TS side without a VK here is red on BOTH sides.
+    let fixture: serde_json::Value = serde_json::from_str(
+        include_str!("fixtures/named-keys.json"),
+    )
+    .expect("the fixture is valid JSON");
+    let names = fixture["namedKeys"].as_array().expect("namedKeys");
+    assert!(names.len() >= 34, "the table looks truncated: {}", names.len());
+    for name in names {
+        let name = name.as_str().expect("a string");
+        assert!(
+            matches!(vk_for(name), Some(Vk::Code(_))),
+            "no virtual key for {name}"
+        );
+    }
+    assert_eq!(fixture["protocol"].as_i64(), Some(PROTOCOL));
+}
+
+#[test]
+fn a_chord_parses_and_the_windows_key_never_does() {
+    let chord = parse_chord("ctrl+shift+t").expect("a postable chord");
+    assert!(chord.ctrl && chord.shift && !chord.alt && !chord.win);
+    assert_eq!(chord.key, "t");
+    assert_eq!(vk_for("enter"), Some(Vk::Code(0x0D)));
+    assert_eq!(vk_for("f20"), Some(Vk::Code(0x83)));
+    assert_eq!(vk_for("a"), Some(Vk::Char('a')));
+
+    // Mutation: accept `cmd+…` → Win+L reaches SendInput and locks the PC → red.
+    assert_eq!(parse_chord("cmd+l"), None);
+    // An unknown name is refused, never guessed into another key.
+    assert_eq!(parse_chord("ctrl+banana"), None);
+    assert_eq!(parse_chord("hyper+a"), None);
+    assert_eq!(parse_chord("f21"), None);
+    assert_eq!(parse_chord("ctrl+"), None);
+    // A non-ASCII character is not a key name (the helper types text separately).
+    assert_eq!(parse_chord("日"), None);
+}

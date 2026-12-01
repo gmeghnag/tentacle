@@ -12,6 +12,13 @@
  * Table-tested in `packages/core/test/desktop-keys.test.ts`.
  */
 
+/**
+ * Which OS's chord table applies (feat d5, OD13). The primary modifier differs:
+ * `cmd` on darwin, and on Windows `cmd` is the Windows KEY (the OS's own), while
+ * ⌃ is the everyday modifier. The tables never share a row except by accident.
+ */
+export type DesktopKeysOs = "darwin" | "win32";
+
 /** The modifiers, in the one canonical order every chord is reported in. */
 export const DESKTOP_MODIFIERS = ["cmd", "ctrl", "alt", "shift", "fn"] as const;
 
@@ -82,6 +89,14 @@ const NAMED_KEYS: Readonly<Record<string, readonly string[]>> = {
   ),
 };
 
+/**
+ * The canonical named keys, as a list (feat d5, OD2): the Windows helper's
+ * `keys.rs` must have a virtual key for every one, and it proves that against
+ * `native/desktop-win/tests/fixtures/named-keys.json` — a fixture this table is
+ * pinned to (`test/desktop-keys.test.ts`), so the two sides cannot drift.
+ */
+export const DESKTOP_NAMED_KEYS: readonly string[] = Object.keys(NAMED_KEYS);
+
 /** An arrow key: ⌃ + one of these belongs to the OS (spaces, Mission Control). */
 const ARROWS: readonly string[] = ["up", "down", "left", "right"];
 
@@ -98,7 +113,7 @@ const KEY_ALIASES: Readonly<Map<string, string>> = new Map(
  * sequence must be postable; one system chord refuses the whole string, so a
  * sequence is never half-sent.
  */
-export function decideDesktopKeys(keys: string): DesktopKeysDecision {
+export function decideDesktopKeys(keys: string, os: DesktopKeysOs = "darwin"): DesktopKeysDecision {
   const tokens = keys
     .trim()
     .split(/\s+/)
@@ -112,13 +127,13 @@ export function decideDesktopKeys(keys: string): DesktopKeysDecision {
     if (chord.kind === "unknown") {
       return { verdict: "refuse", reason: chord.reason };
     }
-    const system = systemReason(chord.chord);
+    const system = systemReason(chord.chord, os);
     if (system !== undefined) {
       return { verdict: "refuse", reason: system };
     }
     chords.push(chord.chord);
   }
-  const closing = chords.find((chord) => isCloseChord(chord));
+  const closing = chords.find((chord) => isCloseChord(chord, os));
   if (closing !== undefined) {
     // Closing is its own op (asked every time): a sequence that ends in ⌘W must
     // not silently drop the chords before it, and must not post them either.
@@ -134,7 +149,7 @@ export function decideDesktopKeys(keys: string): DesktopKeysDecision {
     verdict: "keys",
     chords,
     keys: chords.map(spellChord).join(" "),
-    hard: chords.some((chord) => !isLeaseCoveredChord(chord)),
+    hard: chords.some((chord) => !isLeaseCoveredChord(chord, os)),
   };
 }
 
@@ -175,7 +190,8 @@ const NAVIGATION_KEYS: ReadonlySet<string> = new Set([
  * O12 (d3b): an F-key is never covered either, with any modifiers — F11 is Show
  * Desktop, ⌃F7 turns on keyboard navigation: an OS action, not typing.
  */
-export function isLeaseCoveredChord(chord: DesktopChord): boolean {
+export function isLeaseCoveredChord(chord: DesktopChord, os: DesktopKeysOs = "darwin"): boolean {
+  if (os === "win32") return isLeaseCoveredWin32(chord);
   if (isFunctionKey(chord.key)) return false;
   const modifiers = new Set(chord.modifiers);
   if (modifiers.has("cmd")) {
@@ -184,6 +200,50 @@ export function isLeaseCoveredChord(chord: DesktopChord): boolean {
   }
   if (modifiers.has("ctrl") && modifiers.has("alt")) return false;
   return true;
+}
+
+/**
+ * The ⌃ chords a lease still covers on Windows (feat d5, OD13): the same intent
+ * as the darwin allowlist (look, edit, save, find, go to), spelled with ⌃ —
+ * because ⌃ is the everyday modifier there. ⌃V/⌃C/⌃X (the clipboard, O10) and
+ * everything unlisted are hard asks.
+ */
+const WIN32_LEASE_COVERED_CTRL: ReadonlySet<string> = new Set([
+  "ctrl+a",
+  "ctrl+z",
+  "ctrl+y",
+  "ctrl+shift+z",
+  "ctrl+s",
+  "ctrl+f",
+  "ctrl+g",
+  "ctrl+shift+g",
+]);
+
+/** Windows' own close chords: the `close` op, asked every time, never a keystroke. */
+const WIN32_CLOSE_CHORDS: ReadonlySet<string> = new Set(["alt+f4", "ctrl+w", "ctrl+f4"]);
+
+/**
+ * Does a lease cover this chord on Windows (OD13)? Allowlist, like darwin: plain
+ * typing, navigation alone or with ⌃/⇧ (word and selection moves), ⇧+a printable
+ * character, and `WIN32_LEASE_COVERED_CTRL`. Everything else — the clipboard's
+ * ⌃V/⌃C/⌃X, any alt combo, any ⌃⌥ combo, an F-key, the Windows key — is a hard
+ * ask. Mutation: drop the ⌃V row from the hard class → a lease pastes the
+ * clipboard unasked → the win32 table test goes red.
+ */
+function isLeaseCoveredWin32(chord: DesktopChord): boolean {
+  if (isFunctionKey(chord.key)) return false;
+  const mods = new Set(chord.modifiers);
+  if (mods.has("cmd") || mods.has("alt") || mods.has("fn")) return false;
+  const navigation = NAVIGATION_KEYS.has(chord.key);
+  if (mods.size === 0) return true;
+  if ([...mods].every((modifier) => modifier === "ctrl" || modifier === "shift")) {
+    if (navigation) return true;
+    if (mods.has("ctrl")) return WIN32_LEASE_COVERED_CTRL.has(spellChord(chord));
+    // ⇧ alone: typing an uppercase character. ⇧+Delete is CUT on Windows, so a
+    // named key with ⇧ is never covered.
+    return isPrintableKey(chord.key) && chord.key !== " ";
+  }
+  return false;
 }
 
 /** `f1`…`f20`: the machine's keys, never a window's (O12). */
@@ -236,7 +296,8 @@ function isPrintableKey(key: string): boolean {
 }
 
 /** Why the OS (not the window) acts on this chord — `undefined` when it does not. */
-function systemReason(chord: DesktopChord): string | undefined {
+function systemReason(chord: DesktopChord, os: DesktopKeysOs): string | undefined {
+  if (os === "win32") return systemReasonWin32(chord);
   const mods = new Set(chord.modifiers);
   const key = chord.key;
   if (mods.has("fn")) {
@@ -272,8 +333,40 @@ function systemReason(chord: DesktopChord): string | undefined {
   return undefined;
 }
 
-/** ⌘Q/⌘W alone: the `close` op, asked every time and never covered by a lease. */
-function isCloseChord(chord: DesktopChord): boolean {
+/** Windows' own chords (OD13): `cmd` is the Windows key — the OS's, never a window's. */
+function systemReasonWin32(chord: DesktopChord): string | undefined {
+  const mods = new Set(chord.modifiers);
+  const key = chord.key;
+  if (mods.has("fn")) {
+    return "fn/globe keys belong to the system, never to a window";
+  }
+  if (mods.has("cmd")) {
+    return "the Windows key belongs to Windows (Start, Run, lock, snap), never to a window";
+  }
+  if (mods.has("alt") && key === "tab") {
+    return "alt+tab switches apps";
+  }
+  if (mods.has("alt") && key === "esc") {
+    return "alt+esc cycles through windows";
+  }
+  if (mods.has("ctrl") && key === "esc") {
+    return "ctrl+esc opens the Start menu";
+  }
+  if (mods.has("ctrl") && mods.has("shift") && key === "esc") {
+    return "ctrl+shift+esc opens Task Manager";
+  }
+  if (mods.has("ctrl") && mods.has("alt") && key === "forwarddelete") {
+    return "ctrl+alt+del is the system's secure attention sequence";
+  }
+  if (mods.has("ctrl") && mods.has("alt") && key === "end") {
+    return "ctrl+alt+end is tentacle's own stop chord";
+  }
+  return undefined;
+}
+
+/** ⌘Q/⌘W alone (darwin) and alt+f4/⌃W/⌃F4 alone (win32): the asked close op. */
+function isCloseChord(chord: DesktopChord, os: DesktopKeysOs): boolean {
+  if (os === "win32") return WIN32_CLOSE_CHORDS.has(spellChord(chord));
   return (
     chord.modifiers.length === 1 &&
     chord.modifiers[0] === "cmd" &&

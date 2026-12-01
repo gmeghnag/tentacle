@@ -1,0 +1,357 @@
+//! The window facts (OD3/OD4): what the list, the shot echo and the tree all
+//! report, in ONE coordinate space — physical virtual-screen pixels.
+//!
+//! `tentacle-desktop` is per-monitor-v2 (manifest + `SetProcessDpiAwarenessContext`
+//! at start), so `GetWindowRect`/`MONITORINFO`/`WindowFromPoint` are already
+//! physical: no scaling is applied anywhere in this file, and none must be.
+use crate::fail::{Answer, Failure};
+use crate::protocol::{self, Rect};
+use crate::sys::Rect as SysRect;
+use crate::sys::*;
+
+/// `DWMWA_EXTENDED_FRAME_BOUNDS` / `DWMWA_CLOAKED` (`Win32::Graphics::Dwm`).
+const DWMWA_EXTENDED_FRAME_BOUNDS: u32 = 9;
+const DWMWA_CLOAKED: u32 = 14;
+
+/// One window, as the wire's `DesktopWindowInfo` wants it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Info {
+    pub hwnd: u64,
+    pub pid: u32,
+    pub app: String,
+    pub title: String,
+    pub bounds: Rect,
+    pub focused: bool,
+    pub minimized: bool,
+    pub display: Option<String>,
+}
+
+/// One display: `\\.\DISPLAY1` → `DISPLAY1`, its physical bounds and its DPI.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Display {
+    pub id: String,
+    pub bounds: Rect,
+    pub scale: f64,
+}
+
+pub fn hwnd_of(id: u64) -> Hwnd {
+    id as usize as Hwnd
+}
+
+/// The list (OD4): visible, non-cloaked, non-tool, top-level, real bounds.
+pub fn list() -> Vec<Info> {
+    let mut raw: Vec<u64> = Vec::new();
+    unsafe {
+        EnumWindows(Some(collect), &mut raw as *mut Vec<u64> as isize);
+    }
+    let names = Displays::new();
+    let foreground = foreground();
+    raw.into_iter()
+        .filter(|hwnd| keep(*hwnd))
+        .filter_map(|hwnd| describe(hwnd, &names, foreground).ok())
+        .collect()
+}
+
+unsafe extern "system" fn collect(hwnd: Hwnd, param: isize) -> Bool {
+    let out = &mut *(param as *mut Vec<u64>);
+    out.push(hwnd as usize as u64);
+    TRUE
+}
+
+fn keep(id: u64) -> bool {
+    let hwnd = hwnd_of(id);
+    unsafe {
+        if IsWindowVisible(hwnd) == 0 {
+            return false;
+        }
+        if cloaked(hwnd) {
+            return false;
+        }
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        if (style as u32) & WS_CHILD != 0 {
+            return false;
+        }
+        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if (ex_style as u32) & WS_EX_TOOLWINDOW != 0 {
+            return false;
+        }
+    }
+    match bounds_of(id) {
+        Some(bounds) => bounds.w > 0.0 && bounds.h > 0.0,
+        None => false,
+    }
+}
+
+/// A cloaked window is a live HWND nobody may see (a UWP frame, another
+/// virtual desktop): reporting it would offer the model a window it cannot
+/// touch.
+fn cloaked(hwnd: Hwnd) -> bool {
+    let mut value: u32 = 0;
+    let result = unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            &mut value as *mut u32 as *mut std::ffi::c_void,
+            std::mem::size_of::<u32>() as u32,
+        )
+    };
+    result == 0 && value != 0
+}
+
+/// One window's facts. `no_such_window` when the HWND is gone.
+pub fn info(id: u64) -> Answer<Info> {
+    let hwnd = hwnd_of(id);
+    if unsafe { IsWindow(hwnd) } == 0 {
+        return Err(Failure::new(protocol::NO_SUCH_WINDOW, "that window is gone"));
+    }
+    let names = Displays::new();
+    describe(id, &names, foreground())
+}
+
+fn describe(id: u64, displays: &Displays, foreground: u64) -> Answer<Info> {
+    let hwnd = hwnd_of(id);
+    let bounds = bounds_of(id)
+        .ok_or_else(|| Failure::new(protocol::NO_SUCH_WINDOW, "that window has no bounds"))?;
+    let mut pid: u32 = 0;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, &mut pid);
+    }
+    Ok(Info {
+        hwnd: id,
+        pid,
+        app: app_of(pid),
+        title: title_of(id),
+        bounds,
+        focused: id == foreground,
+        minimized: unsafe { IsIconic(hwnd) } != 0,
+        display: displays.at(bounds),
+    })
+}
+
+/// `DWMWA_EXTENDED_FRAME_BOUNDS` first (OD3): the visible frame without the
+/// invisible resize border `GetWindowRect` includes on Windows 10/11.
+pub fn bounds_of(id: u64) -> Option<Rect> {
+    let hwnd = hwnd_of(id);
+    let mut rect = SysRect::default();
+    let result = unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut rect as *mut SysRect as *mut std::ffi::c_void,
+            std::mem::size_of::<Rect>() as u32,
+        )
+    };
+    if result == 0 {
+        return Some(Rect {
+            x: rect.left as f64,
+            y: rect.top as f64,
+            w: (rect.right - rect.left) as f64,
+            h: (rect.bottom - rect.top) as f64,
+        });
+    }
+    let mut fallback = SysRect::default();
+    if unsafe { GetWindowRect(hwnd, &mut fallback) } == 0 {
+        return None;
+    }
+    Some(Rect {
+        x: fallback.left as f64,
+        y: fallback.top as f64,
+        w: (fallback.right - fallback.left) as f64,
+        h: (fallback.bottom - fallback.top) as f64,
+    })
+}
+
+pub fn title_of(id: u64) -> String {
+    let hwnd = hwnd_of(id);
+    let length = unsafe { GetWindowTextLengthW(hwnd) };
+    if length <= 0 {
+        return String::new();
+    }
+    let mut buffer = vec![0u16; length as usize + 1];
+    let written = unsafe { GetWindowTextW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32) };
+    if written <= 0 {
+        return String::new();
+    }
+    from_wide(&buffer[..written as usize])
+}
+
+/// The process image file stem (OD4): `chrome.exe` → `chrome`.
+pub fn app_of(pid: u32) -> String {
+    if pid == 0 {
+        return String::new();
+    }
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return String::new();
+    }
+    let mut buffer = vec![0u16; 1024];
+    let mut size = buffer.len() as u32;
+    let ok = unsafe { QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut size) };
+    unsafe {
+        CloseHandle(process);
+    }
+    if ok == 0 {
+        return String::new();
+    }
+    let path = from_wide(&buffer[..size as usize]);
+    let file = path.rsplit(['\\', '/']).next().unwrap_or(&path);
+    let stem = file.strip_suffix(".exe").unwrap_or(file);
+    stem.to_string()
+}
+
+pub fn pid_of(id: u64) -> u32 {
+    let mut pid: u32 = 0;
+    unsafe {
+        GetWindowThreadProcessId(hwnd_of(id), &mut pid);
+    }
+    pid
+}
+
+/// OD4's re-check: the HWND is still the same process's window. A recycled
+/// HWND (the window closed, the OS reused the id) fails here, and that is the
+/// one fact a token must never survive.
+pub fn still_ours(id: u64, pid: Option<u32>) -> bool {
+    let hwnd = hwnd_of(id);
+    if unsafe { IsWindow(hwnd) } == 0 {
+        return false;
+    }
+    match pid {
+        None => true,
+        Some(expected) => pid_of(id) == expected,
+    }
+}
+
+/// The foreground window's ROOT (a browser's page is a child of its frame).
+pub fn foreground() -> u64 {
+    let front = unsafe { GetForegroundWindow() };
+    if front.is_null() {
+        return 0;
+    }
+    let root = unsafe { GetAncestor(front, GA_ROOT) };
+    if root.is_null() {
+        front as usize as u64
+    } else {
+        root as usize as u64
+    }
+}
+
+/// `true` when `id` (or the root it belongs to) holds the keyboard.
+pub fn has_keyboard(id: u64) -> bool {
+    foreground() == id
+}
+
+pub fn exhibits_keyboard() -> bool {
+    !unsafe { GetForegroundWindow() }.is_null()
+}
+
+/// Every monitor, physical bounds + effective DPI.
+pub fn displays() -> Vec<Display> {
+    Displays::new().all
+}
+
+struct Displays {
+    all: Vec<Display>,
+}
+
+impl Displays {
+    fn new() -> Self {
+        let mut raw: Vec<(Hmonitor, MonitorInfoExW)> = Vec::new();
+        unsafe {
+            EnumDisplayMonitors(
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                Some(monitor),
+                &mut raw as *mut _ as isize,
+            );
+        }
+        let all = raw
+            .into_iter()
+            .map(|(handle, info)| {
+                let mut dpi_x: u32 = 96;
+                let mut dpi_y: u32 = 96;
+                unsafe {
+                    GetDpiForMonitor(
+                        handle,
+                        MDT_EFFECTIVE_DPI,
+                        &mut dpi_x,
+                        &mut dpi_y,
+                    );
+                }
+                Display {
+                    id: from_wide(&info.szDevice).trim_start_matches("\\\\.").to_string(),
+                    bounds: Rect {
+                        x: info.monitorInfo.rcMonitor.left as f64,
+                        y: info.monitorInfo.rcMonitor.top as f64,
+                        w: (info.monitorInfo.rcMonitor.right - info.monitorInfo.rcMonitor.left) as f64,
+                        h: (info.monitorInfo.rcMonitor.bottom - info.monitorInfo.rcMonitor.top) as f64,
+                    },
+                    scale: (dpi_x as f64 / 96.0 * 100.0).round() / 100.0,
+                }
+            })
+            .collect();
+        Self { all }
+    }
+
+    /// The display a window mostly sits on (its largest overlap).
+    fn at(&self, bounds: Rect) -> Option<String> {
+        let mut best: Option<(&Display, f64)> = None;
+        for display in &self.all {
+            let overlap = intersect(bounds, display.bounds);
+            if overlap <= 0.0 {
+                continue;
+            }
+            if best.map(|(_, area)| overlap > area).unwrap_or(true) {
+                best = Some((display, overlap));
+            }
+        }
+        best.map(|(display, _)| display.id.clone())
+            .or_else(|| self.all.first().map(|display| display.id.clone()))
+    }
+}
+
+unsafe extern "system" fn monitor(
+    handle: Hmonitor,
+    _dc: Hdc,
+    _rect: *mut SysRect,
+    param: isize,
+) -> Bool {
+    let out = &mut *(param as *mut Vec<(Hmonitor, MonitorInfoExW)>);
+    let mut info = MonitorInfoExW::default();
+    if GetMonitorInfoW(handle, &mut info) != 0 {
+        out.push((handle, info));
+    }
+    TRUE
+}
+
+fn intersect(one: Rect, other: Rect) -> f64 {
+    let left = one.x.max(other.x);
+    let top = one.y.max(other.y);
+    let right = (one.x + one.w).min(other.x + other.w);
+    let bottom = (one.y + one.h).min(other.y + other.h);
+    if right <= left || bottom <= top {
+        0.0
+    } else {
+        (right - left) * (bottom - top)
+    }
+}
+
+/// The virtual screen in physical pixels (`WindowFromPoint`'s space) — used to
+/// turn a global point into `SendInput`'s normalized 0…65535.
+pub fn virtual_screen() -> Rect {
+    unsafe {
+        Rect {
+            x: GetSystemMetrics(SM_XVIRTUALSCREEN) as f64,
+            y: GetSystemMetrics(SM_YVIRTUALSCREEN) as f64,
+            w: GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1) as f64,
+            h: GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1) as f64,
+        }
+    }
+}
+
+/// Per-monitor-v2, belt and braces (OD3): the manifest should have won, and a
+/// failure here means it already did.
+pub fn declare_dpi_aware() {
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}

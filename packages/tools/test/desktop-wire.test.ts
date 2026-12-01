@@ -109,6 +109,7 @@ describe("offerVerdict", () => {
     expect(offerVerdict({ kind: "probe", probe: probe() })).toEqual({
       offered: true,
       actions: false,
+      os: "darwin",
       actionsReason: "kill switch unavailable (hotkey, event tap)",
     });
     expect(offerVerdict({ kind: "probe", probe: probe({ state: "locked" }) })).toEqual({
@@ -310,22 +311,29 @@ describe("the offer says whether it can ACT (O4, d3b)", () => {
   // Mutation: report `actions: true` whenever the helper is offered → the seven
   // acting tools are registered on a helper with no kill switch → red.
   test("actions only with BOTH controls, and off names which one is missing", () => {
-    expect(offered({ hotkey: true, inputTap: true })).toEqual({ offered: true, actions: true });
+    expect(offered({ hotkey: true, inputTap: true })).toEqual({
+      offered: true,
+      actions: true,
+      os: "darwin",
+    });
     // Absent `controls` (a D2 helper, or a v2 one from before S4) is the same as
     // both false: the read-only three, never silence about why.
     expect(offered()).toEqual({
       offered: true,
       actions: false,
+      os: "darwin",
       actionsReason: "kill switch unavailable (hotkey, event tap)",
     });
     expect(offered({ hotkey: true, inputTap: false })).toEqual({
       offered: true,
       actions: false,
+      os: "darwin",
       actionsReason: "kill switch unavailable (event tap)",
     });
     expect(offered({ hotkey: false, inputTap: true })).toEqual({
       offered: true,
       actions: false,
+      os: "darwin",
       actionsReason: "kill switch unavailable (hotkey)",
     });
   });

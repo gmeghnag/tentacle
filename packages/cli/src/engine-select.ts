@@ -36,6 +36,7 @@ import {
   type KubeClientOptions,
   contextNamespace,
   currentKubeContext,
+  kubeconfigPath,
   loadKubeClientOptions,
   loadKubeClientOptionsAsync,
   parseKubeconfig,
@@ -541,14 +542,6 @@ function nodeCaseFs(): CaseFs {
  */
 export type KubeNamespace = HopNamespace;
 
-/** The kubeconfig path `@tentacle/k8s` would read (KUBECONFIG's first entry, else `~/.kube/config`). */
-function kubeconfigPath(env: EngineHostIO["env"], homeDir: string): string {
-  const fromEnv = env.KUBECONFIG;
-  return fromEnv !== undefined && fromEnv.length > 0
-    ? (fromEnv.split(":")[0] as string)
-    : join(homeDir, ".kube", "config");
-}
-
 /**
  * THE namespace rule for kubernetes (docs/feat/session-hop-ux OD2): explicit >
  * `TENTACLE_POD_NAMESPACE` > (`TENTACLE_K8S_SERVER` ? `"default"` : the context's,
@@ -579,7 +572,7 @@ export function kubeNamespace(
   if (server !== undefined) {
     return { namespace: "default", source: "server" };
   }
-  const path = kubeconfigPath(io.env, io.homeDir);
+  const path = kubeconfigPath(io.env, io.homeDir, io.platform);
   const text = io.readFile(path);
   if (text === undefined) {
     // The message `contextNamespace` itself throws, plus the path: a hop and
