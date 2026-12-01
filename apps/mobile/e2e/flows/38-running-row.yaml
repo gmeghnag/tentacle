@@ -4,8 +4,9 @@ appId: so.tentacle.app
 # `shell` call — the WHOLE sentence (ellipsized at the row's width, no clipped
 # glyph), the running node a blinking dot (not a turning ring) — the live
 # `Thinking` footer, and the tap detail WITHOUT the folded reasoning. Twice:
-# default theme with compactShell off, then the Figtree beta theme with
-# compactShell on. Each shot light + dark (`_shot`). Its own session (`RUNROW_ID`).
+# the defaults (Figtree + petrol, compactShell ON — docs/feat/mobile-beta-defaults.md),
+# then with compactShell switched OFF. Each shot light + dark (`_shot`). Its own
+# session (`RUNROW_ID`).
 - runFlow: _pair.yaml
 - tapOn:
     id: "computer-${output.computerId}"
@@ -23,7 +24,7 @@ appId: so.tentacle.app
     file: _runrow-turn.yaml
     env:
       PHASE: "38-default"
-# --- beta: Figtree theme + compactShell --------------------------------------
+# --- compactShell switched OFF -----------------------------------------------
 - launchApp
 - runFlow: _unlock.yaml
 - assertVisible:
@@ -32,22 +33,19 @@ appId: so.tentacle.app
     id: "open-settings"
 - scrollUntilVisible:
     element:
-      id: "beta-theme-figtree"
-    direction: DOWN
-- tapOn:
-    id: "beta-theme-figtree"
-- assertVisible:
-    id: "beta-theme-figtree"
-    checked: true
-- scrollUntilVisible:
-    element:
       id: "beta-compact-shell"
     direction: DOWN
+- assertNotVisible:
+    id: "beta-theme-figtree"
+# The default is ON (the first phase ran compact); turn it OFF.
+- assertVisible:
+    id: "beta-compact-shell"
+    checked: true
 - tapOn:
     id: "beta-compact-shell"
 - assertVisible:
     id: "beta-compact-shell"
-    checked: true
+    checked: false
 - scrollUntilVisible:
     element:
       id: "settings-back"
@@ -67,4 +65,4 @@ appId: so.tentacle.app
 - runFlow:
     file: _runrow-turn.yaml
     env:
-      PHASE: "38-beta"
+      PHASE: "38-compact-off"

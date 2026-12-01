@@ -345,7 +345,7 @@ sentence is an attributed footnote.
 - `compact` flows `App.tsx` → `SessionScreen` → `StepProps.compactShell`
   (`TranscriptRow.tsx:116-124`) → `stepRowView`.
 
-**7. Phone Beta switch `Compact shell rows`** (default OFF): its OWN record
+**7. Phone Beta switch `Compact shell rows`** (default OFF; *superseded 2026-12-01 by `docs/feat/mobile-beta-defaults.md`: the phone default is now ON, an explicit stored pick still wins*): its OWN record
 `tentacle.shell-rows` `{v:1, compactShell}` in a new
 `apps/mobile/src/shell-rows-store.ts` copying `theme-settings-store.ts`'s
 fail-safe rules (missing/unreadable/unknown `v` → OFF; unknown `v` never

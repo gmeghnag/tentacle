@@ -78,7 +78,22 @@ Red before green on each (run on current `main` code first):
 
 ## Execution
 
-*— (executor to fill)*
+*— claude-sonnet-5-5, 2026-12-01*
+
+**Load-bearing check:** held. `Text`/`TextInput` already fall back to `RNText` on a `null` font (`ui/Text.tsx`, `AppFontContext`); `loadFigtree()` is async and its rejection is now handled in `useAppTheme`. Worktree had no mobile deps: ran `bun install --frozen-lockfile` first (the first "red" run failed on a missing `@noble/hashes`, not on assertions; the real red run came after).
+
+**As built (in order):**
+1. Tests first, RED on old code (5 assertion failures: `shell-rows-store` ×3, `theme-beta` ×2): `test/shell-rows-store.test.ts` (default ON, explicit stored false/true wins, unreadable/unknown → ON + writable:false, holder before load ON), `test/theme-beta.test.ts` (`themeFor(scheme, fontReady)`: dark=petrol, light/null/undefined=light, font null until ready), `test/settings-beta.test.ts` (Figtree block replaced by absence + unconditional-load + log + compact-switch-kept assertions), `test/pairing-guards.test.ts` (adapter list lost `theme-settings-expo.ts`).
+2. `src/theme-beta.ts`: dropped `ThemeBeta`/`DEFAULT_THEME_BETA`, `themeFor(scheme, fontReady)`. `src/shell-rows-store.ts`: default `true` + comments. `SessionScreen.tsx` prop default `true`. `SettingsScreen.tsx`: Figtree row, `theme-error` Banner, 3 props, import removed. `App.tsx`: `useAppTheme(): Theme` = one mount effect `loadFigtree()`, failure → `APP_LOG.log("warn","client-error",{source:"font",…})` once; `AppShell` takes `Theme`; props removed. Deleted `theme-settings-store.ts`, `theme-settings-expo.ts`, its test.
+3. Docs: superseded notes in `mobile-theme-beta.md`, `shell-intent-line.md` §7; `assets/fonts/README.md` line 1 (no `NOTICE` file exists). Mockup kit: `phone()` default font `figtree`, `dark` renders the `petrol` tokens, checkbox + `petrol` theme entry dropped from `index.html`; `bun run mockup-kit` regenerated (only `kit-data.json` changed). Changelog fragment `changelog.d/mobile-beta-defaults.changed.md`.
+4. E2E: `36-theme-beta-shots` rewritten (no taps; `assertNotVisible beta-theme-figtree`, compact `checked: true`; shot ids `36-default-*`; relaunch/OFF half removed). `38-running-row`: phase `38-default` untouched flow, second phase asserts compact `checked: true`, taps it OFF, asserts `false`, phase `38-compact-off`. `run.ts` comments only (keys unchanged).
+
+**Drift from plan:** (a) log kind: `AppLogKind` has no `"font"`, so `"client-error"` with `source:"font"` is used (no new kind); (b) `paletteFor` kept — still used by `theme.ts` consumers/tests (`artifact-card-render.test.ts`); (c) plan's 38 «assert `checked:false` first» contradicts default ON — asserts `true` first, then OFF; (d) no extra «settled shell row» shot was added to 38 (existing detail shots cover it); (e) a separate «settled `$ cmd`» assertion was not added.
+
+**Mutations (reverted, re-green):** `DEFAULT_SHELL_ROWS` → false: 3 fails in `shell-rows-store`. `themeFor` dark → graphite `darkPalette`: 1 fail in `theme-beta`.
+
+**Evidence:** `bun test` (settings-beta, theme-beta, shell-rows-store, pairing-guards, theme-fonts, theme, mockup-kit) green; `tsc -p apps/mobile` clean; biome clean on touched files. E2E: `GATE PASS — 1 passed` for `36-theme-beta-shots` (run 1796159309078) and for `38-running-row` (run 1796159710503), iOS 26 sim 0B43D716.
+**Unverified:** e2e RED on main was not run (needs a second iOS build); the red is carried by the unit assertions. Other flows that may assume compact OFF (shell `$ cmd` rows) were not run — the full gate will show them. Full `bun run check` left to the orchestrator.
 
 ## Review
 

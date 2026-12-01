@@ -1,13 +1,13 @@
 /**
  * The `Compact shell rows` Beta switch, remembered on this device
  * (docs/feat/shell-intent-line.md §7): a versioned record `{v:1, compactShell}`
- * behind the `SecureKV` port — `theme-settings-store.ts`'s shape and fail-safe
- * rules, so this module has no native import (`shell-rows-expo.ts` is the
- * wiring). Its OWN record (`tentacle.shell-rows`): a build that ships one
- * Beta switch must not have to read another's.
+ * behind the `SecureKV` port, so this module has no native import
+ * (`shell-rows-expo.ts` is the wiring). Its OWN record (`tentacle.shell-rows`):
+ * a build that ships one Beta switch must not have to read another's.
+ * ON by default (docs/feat/mobile-beta-defaults.md); a stored record is always
+ * an explicit pick and wins.
  *
- * - an unreadable, missing or unknown-version record reads OFF: a broken store
- *   never turns the beta on;
+ * - an unreadable, missing or unknown-version record reads the default (ON);
  * - an unknown `v` (or bytes that are not the record) is left untouched: a write
  *   over it is refused (`ShellRowsPreserved`), the switch still works this run;
  * - a write failure rejects — the holder keeps the pick in memory for this run.
@@ -21,7 +21,7 @@ export interface ShellRowsSettings {
   readonly compactShell: boolean;
 }
 
-export const DEFAULT_SHELL_ROWS: ShellRowsSettings = { compactShell: false };
+export const DEFAULT_SHELL_ROWS: ShellRowsSettings = { compactShell: true };
 
 export interface ShellRowsRead {
   readonly settings: ShellRowsSettings;
@@ -54,7 +54,7 @@ function parse(raw: string | null): ShellRowsRead {
 }
 
 export interface ShellRowsStore {
-  /** Never rejects: a read error reads OFF (and refuses later writes). */
+  /** Never rejects: a read error reads the default, ON (and refuses later writes). */
   read(): Promise<ShellRowsRead>;
   /** Rejects on a write error, or with `ShellRowsPreserved` over an unreadable record. */
   write(settings: ShellRowsSettings): Promise<void>;

@@ -68,11 +68,12 @@ function statusBar() {
 
 /** The device frame around `children`; `bare` drops the bezel (calibration). */
 export function phone(
-  { theme = "light", font = "system", bare = false, reduceMotion = false } = {},
+  { theme = "light", font = "figtree", bare = false, reduceMotion = false } = {},
   children = [],
 ) {
+  // The app's dark IS petrol (docs/feat/mobile-beta-defaults.md): `dark` renders its tokens.
   const attrs = [
-    `data-theme="${esc(theme)}"`,
+    `data-theme="${esc(theme === "dark" ? "petrol" : theme)}"`,
     font === "figtree" ? 'data-font="figtree"' : "",
     bare ? "data-bare" : "",
     reduceMotion ? "data-reduce-motion" : "",

@@ -2036,7 +2036,7 @@ export const FLOWS: readonly string[] = [
   // dark. Restarts `serve` with the helper, and again without it.
   "51-desktop-control",
   "35-gallery-shots",
-  // docs/feat/mobile-theme-beta.md: the Figtree try-out, OFF vs ON, light + dark.
+  // docs/feat/mobile-beta-defaults.md: Figtree + petrol as the default look, light + dark.
   "36-theme-beta-shots",
   // docs/fix/mobile-transcript-type.md: the transcript's type (prose, a Bash
   // step, a Thought row, a bold list), light + dark — on a session of its own.
@@ -2065,7 +2065,8 @@ export const FLOWS: readonly string[] = [
   "36-preview-cards",
   // docs/fix/mobile-running-row.md: the live running row (a described shell's
   // sentence, the blinking node, the Thinking footer) and its tap detail, with
-  // the beta theme and compactShell off and on — on a session of its own.
+  // the defaults (Figtree + petrol, compactShell ON) and compactShell switched
+  // off — on a session of its own.
   "38-running-row",
   // docs/feat/mobile-ui-fluidity-s0.md: the perf gate — a long session, a fast
   // reasoning stream and 4 hub opens; the app's `ptrace` lines are the verdict.
@@ -2182,7 +2183,7 @@ const COMPOSE_SESSION_VARS: Readonly<Record<string, string>> = {
   "51-desktop-control": "DESKTOP_ID",
   // docs/feat/mobile-gallery-polish.md: the gallery's six chart kinds + a page.
   "35-gallery-shots": "GALLERY_ID",
-  // docs/feat/mobile-theme-beta.md: the try-out's chat + gallery.
+  // docs/feat/mobile-beta-defaults.md: the default look's chat + gallery.
   "36-theme-beta-shots": "THEMEBETA_ID",
   "36-preview-cards": "PREVIEW_ID",
   "38-running-row": "RUNROW_ID",
