@@ -218,6 +218,72 @@ describe("serve persistence (end to end, real disk)", () => {
     expect(after.archivedAt).toBeUndefined();
   });
 
+  test("OD9 `reopen: id` (daemon --continue) brings THAT archived session back live; another stays archived", async () => {
+    // docs/feat/remote-access-pair.md OD9. Mutation: ignore `options.reopen` →
+    // `s-arch` is listed archived and its sidecar keeps the stamp.
+    const first = await serve();
+    const a = await client(first.url);
+    for (const id of ["s-arch", "s-other"]) {
+      await a.request("session/open", { sessionId: id, messages: seed });
+      await a.request("session/close", { sessionId: id });
+    }
+    a.ws.close();
+    await first.stop();
+    expect((await stateOf("s-arch")).archivedAt).toEqual(expect.any(Number));
+
+    const second = await startDaemon(config, {
+      host: "127.0.0.1",
+      port: 0,
+      onNotice: () => {},
+      reopen: "s-arch",
+    });
+    try {
+      const b = await client(second.url);
+      const listed = SessionListResultSchema.parse(
+        (await b.request("session/list", {}))?.result,
+      ).sessions;
+      const byId = Object.fromEntries(listed.map((s) => [s.sessionId, s.archived]));
+      expect(byId).toEqual({ "s-arch": false, "s-other": true });
+      // Live: a plain open attaches (no `reopen` needed), with its history.
+      const opened = await b.request("session/open", { sessionId: "s-arch" });
+      expect(opened?.error).toBeUndefined();
+      const snap = (await b.request("session/snapshot", { sessionId: "s-arch" }))?.result as {
+        messages: unknown[];
+      };
+      expect(snap.messages).toEqual(seed);
+      b.ws.close();
+    } finally {
+      await second.stop();
+    }
+    expect((await stateOf("s-arch")).archivedAt).toBeUndefined();
+    expect((await stateOf("s-other")).archivedAt).toEqual(expect.any(Number));
+  });
+
+  test("OD9 `reopen` of a LAPTOP session (no sidecar) leaves its bytes untouched and never lists it", async () => {
+    // §7: the daemon never loads a laptop session. Mutation: let `reopen` bypass
+    // `reloadDecision` → a sidecar appears / it is listed.
+    await laptopWrites("laptop-r");
+    const before = await readFile(logPath("laptop-r"), "utf8");
+    const daemon = await startDaemon(config, {
+      host: "127.0.0.1",
+      port: 0,
+      onNotice: () => {},
+      reopen: "laptop-r",
+    });
+    try {
+      const c = await client(daemon.url);
+      const listed = SessionListResultSchema.parse(
+        (await c.request("session/list", {}))?.result,
+      ).sessions;
+      expect(listed).toEqual([]);
+      c.ws.close();
+    } finally {
+      await daemon.stop();
+    }
+    expect(await readFile(logPath("laptop-r"), "utf8")).toBe(before);
+    expect(await readdir(storeDir())).not.toContain("laptop-r.state.json");
+  });
+
   test("S2 (FM 23) a legacy `<uid>.json` record is ignored silently and left byte-identical", async () => {
     // Owner: no conversion, no back-compat. Mutation: scan `*.json` → a notice / a restore.
     const record = {

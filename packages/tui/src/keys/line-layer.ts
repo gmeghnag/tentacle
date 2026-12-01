@@ -1,7 +1,7 @@
 /**
  * The line-editing tail (docs/feat/app-decomposition.md S12): what a chunk that
  * every layer above PASSED does to the input line, as effects — data, run
- * through the same `executeEffects`/`KeyHost` as the 13 pure layers.
+ * through the same `executeEffects`/`KeyHost` as the 16 pure layers.
  *
  * It is not an entry in `PURE_LAYERS`: it runs after the mouse layer (the
  * router's continuation, `layers.ts`), and only when the mouse layer passed —

@@ -25,6 +25,7 @@ import { command as help } from "./help.ts";
 import { command as mcp } from "./mcp.ts";
 import { command as model } from "./model.ts";
 import { command as move } from "./move.ts";
+import { command as pair } from "./pair.ts";
 import { command as previews } from "./previews.ts";
 import { command as remoteControl } from "./remote-control.ts";
 import { command as rename } from "./rename.ts";
@@ -64,6 +65,7 @@ export const BUILT_INS: readonly Command[] = [
   model,
   move,
   remoteControl,
+  pair,
   retry,
   attach,
   copy,

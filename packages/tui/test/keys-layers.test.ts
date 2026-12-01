@@ -76,6 +76,7 @@ function snap(over: Partial<KeySnapshot> = {}, char = "", key: Partial<Key> = {}
     detachOnQuit: false,
     voice: () => "idle",
     voiceKey: () => "ctrl+r",
+    pair: () => null,
     ...over,
   } as KeySnapshot;
 }

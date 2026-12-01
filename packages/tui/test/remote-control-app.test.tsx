@@ -11,6 +11,7 @@ import {
   type HopFeed,
   type HopRun,
   type HopTargetView,
+  type PairFeed,
   type SessionController,
 } from "../src/App.tsx";
 import type { SessionActivity } from "../src/turn-feed.ts";
@@ -116,6 +117,10 @@ function rig(
     place?: HopTargetView;
     /** The turn never ends by itself: the test aborts it (`esc`). */
     hold?: boolean;
+    /** `/pair`'s feed (remote-access-pair S1): absent where the TUI is not the host. */
+    pair?: PairFeed;
+    /** `tentacle --remote-control` / `--pair` (remote-access-pair OD5/OD6). */
+    initialCommands?: readonly string[];
   } = {},
 ) {
   const log = { sends: [] as string[], clears: 0 };
@@ -159,6 +164,8 @@ function rig(
       cwd="/tmp/work"
       hop={hop.feed}
       targetFeed={target.feed}
+      {...(opts.pair === undefined ? {} : { pair: opts.pair })}
+      {...(opts.initialCommands === undefined ? {} : { initialCommands: opts.initialCommands })}
       columns={80}
     />,
   );
@@ -175,6 +182,74 @@ function rig(
 /** The status row's badge, as painted (`⇄ remote · …`). */
 const statusRow = (frame: string | undefined): string =>
   rows(frame).find((row) => row.includes("ctx")) ?? "";
+
+describe("RA5b `/pair` next to a hop (remote-access-pair OD4)", () => {
+  test("while a hop is in flight `/pair` waits: one line, and no window is opened", async () => {
+    // Mutation: `hopBusy: () => false` → the window opens and the offline window
+    // would take the lock `ensureDaemon` needs (P5).
+    let windows = 0;
+    const pair: PairFeed = {
+      start() {
+        windows += 1;
+        return { cancel: () => {}, done: new Promise<number>(() => {}) };
+      },
+    };
+    const r = rig({ pair });
+    await delay(40);
+    await type(r.app.stdin, "/remote-control", 40); // started, never settled
+    await type(r.app.stdin, "/pair", 60);
+    const frame = strip(r.app.lastFrame());
+    expect(frame).toContain("/pair waits for the move to finish");
+    expect(windows).toBe(0);
+    r.app.unmount();
+  });
+});
+
+describe("startup commands (remote-access-pair OD5/OD6: `--remote-control --pair`)", () => {
+  function countingPair() {
+    let windows = 0;
+    const pair: PairFeed = {
+      start() {
+        windows += 1;
+        return { cancel: () => {}, done: new Promise<number>(() => {}) };
+      },
+    };
+    return { pair, windows: () => windows };
+  }
+
+  test("`/remote-control` at mount = a typed one (one hop, its echo); `/pair` only after it settles", async () => {
+    // Mutation: dispatch the whole queue at once (ignore `hopBusy`) → the
+    // window opens while the hop runs (`windows` is 1 before the settle).
+    const p = countingPair();
+    const r = rig({
+      pairedPhones: () => 0,
+      pair: p.pair,
+      initialCommands: ["/remote-control", "/pair"],
+    });
+    await delay(60);
+    expect(r.hop.started).toEqual(["daemon"]);
+    expect(strip(r.app.lastFrame())).toContain("› /remote-control");
+    expect(p.windows()).toBe(0);
+    r.hop.settle({ moved: r.second, view: DAEMON });
+    r.target.announce(DAEMON);
+    await delay(90);
+    expect(p.windows()).toBe(1);
+    expect(r.hop.started).toEqual(["daemon"]);
+    r.app.unmount();
+  });
+
+  test("a `/remote-control` that starts no hop does not stall `/pair`", async () => {
+    // A refused `/remote-control` (a bad word) is a notice: no hop state changes.
+    // Mutation: drop the tick → the effect never re-runs and no window opens.
+    const p = countingPair();
+    const r = rig({ pair: p.pair, initialCommands: ["/remote-control bogus", "/pair"] });
+    await delay(90);
+    expect(r.hop.started).toEqual([]);
+    expect(strip(r.app.lastFrame())).toContain("› /remote-control bogus");
+    expect(p.windows()).toBe(1);
+    r.app.unmount();
+  });
+});
 
 describe("RA5 the App: `/remote-control` on the hop's machine", () => {
   test("a: idle `/remote-control` moves to the daemon: echo above, ring line, `⇄ remote`", async () => {
@@ -199,9 +274,9 @@ describe("RA5 the App: `/remote-control` on the hop's machine", () => {
     r.app.unmount();
   });
 
-  test("b (OD1): no phone yet says so, and NOTHING may name `/pair`", async () => {
-    // The property is the ABSENCE: RA5 has no `/pair`, so a hint at it would be a
-    // command that does not exist. Mutation: RA5b's constant without the command.
+  test("b (OD1): no phone yet says so, and names `/pair` (RA5b)", async () => {
+    // The property is the PRESENCE now that the command exists: the hint must
+    // point at the word that runs. Mutation: `(no phone yet)` without `/pair`.
     const r = rig({ pairedPhones: () => 0 });
     await delay(40);
     await type(r.app.stdin, "/remote-control", 40);
@@ -209,8 +284,7 @@ describe("RA5 the App: `/remote-control` on the hop's machine", () => {
     r.target.announce(DAEMON);
     await delay(90);
     const frame = strip(r.app.lastFrame());
-    expect(frame).toContain("○ remote control on · (no phone yet)");
-    expect(frame).not.toContain("/pair");
+    expect(frame).toContain("○ remote control on · (no phone yet: /pair)");
     r.app.unmount();
   });
 

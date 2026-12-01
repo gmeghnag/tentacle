@@ -200,6 +200,13 @@ export interface ServeOptions extends ServeLimits {
    * bearer token (never the WebSocket or A2A token). Absent = off.
    */
   readonly mcp?: ServeMcpOptions;
+  /**
+   * `tentacle daemon --continue|--resume <id>` (docs/feat/remote-access-pair.md
+   * OD9): this ARCHIVED daemon-owned session is reloaded live at start, as an
+   * explicit `session/open{reopen}` would (auto-accept OFF, owner Q3). A
+   * laptop-owned or unreadable id is untouched: the reload's own rules apply.
+   */
+  readonly reopen?: string;
 }
 
 /** A running `serve`: `stop` waits for every session write, then releases the store. */
@@ -1102,7 +1109,11 @@ async function reloadedHost(
       notice(`skipped ${files}: ${state.reason} (left as is)`);
       continue;
     }
-    if (state.meta.archivedAt !== undefined) {
+    // `daemon --continue|--resume` named this archived session: it falls through
+    // to the live reload, as a reopen (OD9). Its first live write has no
+    // `archivedAt` (`capture` stamps only an archive), so it leaves the archive.
+    const reopening = state.meta.archivedAt !== undefined && options.reopen === id;
+    if (state.meta.archivedAt !== undefined && !reopening) {
       sessionHost.addArchived(state.meta);
       archived++;
       continue;
@@ -1111,6 +1122,13 @@ async function reloadedHost(
     if (!loaded.ok) {
       persister.block(id);
       notice(`skipped ${files}: ${loaded.reason} (left as is)`);
+      continue;
+    }
+    if (reopening) {
+      // A reopen of an ARCHIVED session starts auto-accept OFF (owner Q3), as
+      // `SessionHost.open{reopen}` does: an old switch never silently comes back.
+      sessionHost.restore({ ...loaded.record, autoAccept: undefined });
+      restored++;
       continue;
     }
     if (!loaded.record.paired) {

@@ -1051,3 +1051,24 @@ describe("RA5 the daemon place's badge: `⇄ remote`, and no badge back on local
     await rig.facade.dispose();
   });
 });
+
+describe("P4 a FRESH worker session (no message) hopped to the daemon", () => {
+  test("it does NOT move: `handToDaemon` refuses a log with no entry", async () => {
+    // The load-bearing check Step 0 of docs/feat/remote-access-pair.md asks for,
+    // pinned so S2.2's fallback (`--remote-control` starts ON the daemon) stays
+    // justified: a brand-new session has no log file, and the flip refuses it.
+    // Mutation: `handToDaemon` accepting an empty log → this goes `moved`.
+    const rig = await setup();
+    const tui = rig.facade.createSession();
+    const uid = tui.sessionId;
+    if (!uid) throw new Error("no uid");
+    expect(await filesIn()).toEqual([]); // nothing persisted yet
+    const outcome = await rig.facade.hop(DAEMON, uid);
+    expect(outcome.kind).toBe("failed");
+    // Nothing was handed over: no marker, no daemon copy, no laptop file.
+    expect(await rig.store.ownerOf(uid)).not.toBe("daemon");
+    expect(rig.target.host.list({}).sessions.map((s) => s.sessionId)).not.toContain(uid);
+    expect(await filesIn()).toEqual([]);
+    await rig.facade.dispose();
+  });
+});

@@ -53,6 +53,7 @@ import { QUIT_CONFIRM_ROWS } from "./components/QuitConfirm.tsx";
 import { VOICE_STRIP_ROWS } from "./components/VoiceStrip.tsx";
 import { inputRowCount } from "./input-view.ts";
 import type { LinkIndicator } from "./link-status.ts";
+import { type PairState, pairLines } from "./pair-view.ts";
 import type { OpenPanel } from "./panel.ts";
 import { panelView } from "./panel.ts";
 import { replyView } from "./permission-reply.ts";
@@ -136,6 +137,12 @@ export interface FrameInput {
   /** `dockFinishedRef.current`: when the last child finished (for the pill). */
   readonly dockFinished: { readonly id: string; readonly at: number } | null;
   readonly quitConfirm: QuitConfirmFacts | null;
+  /**
+   * `/pair`'s open window (docs/feat/remote-access-pair.md OD1): a MODAL block
+   * above the input that takes the rows it needs — the QR alone needs 28–36 rows
+   * by 55–71 columns, which the panel slot cannot give. `null` = no window.
+   */
+  readonly pair?: PairState | null;
   /** The artifact open confirm (model-artifacts D8): the quit dialog's slot. */
   readonly artifactConfirm: ArtifactConfirmView | null;
   readonly panel: OpenPanel | null;
@@ -224,6 +231,7 @@ export function frameLayout(input: FrameInput) {
     jobOutput: jobOutputMap,
     dockFinished,
     quitConfirm,
+    pair = null,
     artifactConfirm,
     panel,
     sessionId,
@@ -255,7 +263,9 @@ export function frameLayout(input: FrameInput) {
   const termRows = Math.max(8, sizeRows);
   // Slash-command autocomplete: open only while idle and typing a `/command`.
   const paletteCommands =
-    !permission.pending && !st.running && !panel ? matchCommands(field.value, skills) : [];
+    !permission.pending && !st.running && !panel && pair === null
+      ? matchCommands(field.value, skills)
+      : [];
   const paletteOpen = paletteCommands.length > 0;
   // The quit dialog OR the artifact open confirm: one row in the same slot, and
   // either one owns the screen the same way (the dock and drawer step aside).
@@ -285,6 +295,11 @@ export function frameLayout(input: FrameInput) {
   const listView = panel
     ? panelView(panel, columns, panelMaxBody(termRows), sessionId, capsPhase, sessionOpened)
     : null;
+  // `/pair`'s block (OD1): the QR whole or the note, the paste line and the
+  // window's facts — `pair-view.ts` decides every cell; this only budgets the
+  // rows it takes above the input, so the frame never overflows the terminal.
+  const pairBlock =
+    pair === null ? null : pairLines(pair, columns, Math.max(1, termRows - RESERVED_ROWS), now);
   // The status-line marker while something is off (owner Q2): null otherwise.
   const liveCaps = capsPhase?.kind === "on" ? capsPhase.caps : undefined;
   // The published apps ride the same suffix («2 apps», «app down»), before it.
@@ -323,7 +338,12 @@ export function frameLayout(input: FrameInput) {
    * the rail any room beside the transcript's floor.
    */
   const workflowRail = workflowRailLines(workflowRun, columns, workflowNow ?? now, {
-    slotTaken: listView !== null || paletteOpen || confirmShown || permission.pending !== null,
+    slotTaken:
+      listView !== null ||
+      paletteOpen ||
+      confirmShown ||
+      permission.pending !== null ||
+      pairBlock !== null,
     termRows,
     runningRows,
     inputBoxRows,
@@ -350,7 +370,10 @@ export function frameLayout(input: FrameInput) {
   // and its row says `⚠ needs your permission` — hiding the list there made that
   // row unreachable (Review M1).
   const dockListVisible =
-    dock.focus.kind === "list" && listVisible(subagents, jobRows, scheduleRows) && !confirmShown;
+    dock.focus.kind === "list" &&
+    listVisible(subagents, jobRows, scheduleRows) &&
+    !confirmShown &&
+    pairBlock === null;
   const dockView = dockListVisible
     ? backgroundListView({
         rows: subagentsRef.current,
@@ -448,7 +471,11 @@ export function frameLayout(input: FrameInput) {
           permission.pendingAgent !== null,
         ) + dockHeight
       : runningRows +
-        (listView ? panelHeight(listView) : inputBoxRows + paletteRows.length) +
+        (listView
+          ? panelHeight(listView)
+          : pairBlock !== null
+            ? pairBlock.length
+            : inputBoxRows + paletteRows.length) +
         workflowHeight +
         dockHeight;
   const viewport = Math.max(3, termRows - (RESERVED_ROWS - 1 + activeRows));
@@ -468,7 +495,7 @@ export function frameLayout(input: FrameInput) {
    * `activeRows`).
    */
   const dockTop =
-    dockHeight === 0 || listView || paletteOpen || confirmShown || permission.pending
+    dockHeight === 0 || listView || paletteOpen || confirmShown || permission.pending || pairBlock
       ? null
       : viewport + 1 + workflowHeight + runningRows + 1;
   /**
@@ -481,7 +508,14 @@ export function frameLayout(input: FrameInput) {
    * re-derive either (AGENTS §7: one source of truth — the component paints and
    * reports, it decides nothing), which is why the arithmetic lives here, once.
    */
-  const statusRowY = viewport + 1 + workflowHeight + runningRows + dockHeight + inputBoxRows + 1;
+  const statusRowY =
+    viewport +
+    1 +
+    workflowHeight +
+    runningRows +
+    dockHeight +
+    (pairBlock !== null ? pairBlock.length : inputBoxRows) +
+    1;
 
   return {
     tokensShown,
@@ -499,6 +533,7 @@ export function frameLayout(input: FrameInput) {
     voiceGhost,
     voiceRows,
     inputBoxRows,
+    pairBlock,
     listView,
     capsShown,
     browserSign,

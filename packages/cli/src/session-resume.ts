@@ -73,11 +73,21 @@ export interface ResumeResolution {
   readonly hosted?: string;
 }
 
+export interface ResumeOptions {
+  /**
+   * The no-picker "newest" also weighs the daemon-owned sessions: a newer one
+   * resolves as `hosted` (attach). Only for a caller that ATTACHES (the TUI, the
+   * daemon flags); `run`/`attach` never set it (docs/feat/remote-access-pair.md OD7).
+   */
+  readonly includeHosted?: boolean;
+}
+
 export async function resolveResume(
   store: ResumeStore,
   uid: string | undefined,
   scope?: ResumeScope,
   pick?: SessionPick,
+  opts: ResumeOptions = {},
 ): Promise<ResumeResolution> {
   // A prefix is expanded at the EDGE, so everything below sees a full id.
   const wanted = uid === undefined ? undefined : await expandIfRef(store, uid, scope);
@@ -128,8 +138,10 @@ export async function resolveResume(
   const { records, skipped } = await store.list();
   // D3: the pre-mount picker is the one "`/sessions`", and it lists the
   // sessions the daemon holds too (read-only: a summary, never a load). Only
-  // when someone will be shown the list: `--continue` stays laptop-only (D4).
-  const onDaemon = pick ? await hostedChoices(store) : [];
+  // when someone will be shown the list, or when the caller attaches to a
+  // daemon-owned winner (`includeHosted`, docs/feat/remote-access-pair.md OD7:
+  // `--continue` over the unified store). A pod caller never sets it (RA6′ D5).
+  const onDaemon = pick || opts.includeHosted === true ? await hostedChoices(store) : [];
   const warning =
     skipped.length > 0
       ? [
@@ -160,6 +172,10 @@ export async function resolveResume(
     return loadChosen(store, chosen, warning);
   }
   const newest = records[0];
+  const newestHosted = opts.includeHosted === true ? onDaemon[0] : undefined;
+  if (newestHosted && (!newest || newestHosted.updatedAt > newest.updatedAt)) {
+    return hosted(newestHosted.id, warning);
+  }
   if (!newest) {
     return {
       record: null,

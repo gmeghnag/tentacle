@@ -266,3 +266,56 @@ describe("resolveResume of a session handed to the daemon", () => {
     expect(latest.record?.id).toBe("laptop1");
   });
 });
+
+// docs/feat/remote-access-pair.md OD7: `--continue` over the unified store, only
+// for a caller that attaches (`includeHosted`); a pod caller stays laptop-only.
+describe("resolveResume includeHosted (the newest across laptop and daemon)", () => {
+  const ID = "ab12cd34-0000-4000-8000-000000000002";
+
+  async function both(name: string, laptopAt: number): Promise<LogSessionStore> {
+    const store = new LogSessionStore(join(dir, name), { laptop: true });
+    await saveFixture(store, rec(ID, 5));
+    await store.handToDaemon(ID);
+    await saveFixture(store, rec("laptop1", laptopAt));
+    return store;
+  }
+
+  test("a daemon-owned session newer than the laptop's resolves hosted", async () => {
+    // Mutation: ignore `includeHosted` in the newest path → the laptop record.
+    const store = await both("inc-newer", 1);
+    const result = await resolveResume(store, undefined, undefined, undefined, {
+      includeHosted: true,
+    });
+    expect(result.hosted).toBe(ID);
+    expect(result.record).toBeNull();
+    expect(result.fatal).toBe(false);
+  });
+
+  test("an older daemon-owned session loses to the laptop's newest", async () => {
+    // Mutation: prefer any hosted session → `hosted` here.
+    const store = await both("inc-older", Date.now() + 10 ** 9);
+    const result = await resolveResume(store, undefined, undefined, undefined, {
+      includeHosted: true,
+    });
+    expect(result.hosted).toBeUndefined();
+    expect(result.record?.id).toBe("laptop1");
+  });
+
+  test("a daemon-owned session alone, with includeHosted, is hosted", async () => {
+    const store = new LogSessionStore(join(dir, "inc-alone"), { laptop: true });
+    await saveFixture(store, rec(ID, 5));
+    await store.handToDaemon(ID);
+    const result = await resolveResume(store, undefined, undefined, undefined, {
+      includeHosted: true,
+    });
+    expect(result.hosted).toBe(ID);
+  });
+
+  test("without includeHosted the newest stays the laptop's (the run --continue guard)", async () => {
+    // Mutation: default `includeHosted` on → `hosted` here.
+    const store = await both("inc-off", 1);
+    const result = await resolveResume(store, undefined);
+    expect(result.hosted).toBeUndefined();
+    expect(result.record?.id).toBe("laptop1");
+  });
+});

@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -41,6 +42,7 @@ import {
   VOICE_DEFAULTS,
   pickSession,
   startTui,
+  startupCommands,
 } from "@tentacle/tui";
 import { attachFailureNotice, unflushedExitsNotice } from "./attach-notice.ts";
 import { type AttachPlan, plainResumeUid, planAttach } from "./attach-plan.ts";
@@ -150,17 +152,19 @@ import {
   keptMetadata,
   placeText,
 } from "./kept.ts";
+import { launchPlan, resolveDaemonSession } from "./launch-flags.ts";
 import { type LocalRuntime, startWorkerRuntime, workerStartFailureText } from "./local-runtime.ts";
 import { LOG_TAIL_DEFAULT, parseOnly } from "./log-events.ts";
 import { logsCommand } from "./logs-cmd.ts";
 import { packagesCommand, spawnGit } from "./packages-cmd.ts";
+import { createPairFeed } from "./pair-feed.ts";
 import { pairCommand } from "./pair.ts";
 import { POD_DAEMON_MODES, renamedServe, runResidentMode } from "./pod-resident.ts";
 import { selfCommand } from "./pod-resident.ts";
 import { failedLine, notListedLine } from "./pod-stderr-log.ts";
 import { launchRelay, relayMain, type spawnRelayProcess } from "./relay.ts";
 import { AnswerSplit } from "./render.ts";
-import { openHosted } from "./resume-hosted.ts";
+import { openHosted, openOnDaemon } from "./resume-hosted.ts";
 import { runModelPlan } from "./run-model.ts";
 import {
   RELAY_SUBCOMMAND,
@@ -188,7 +192,12 @@ import { ensureDaemon } from "./serve-start.ts";
 import { startDaemon, startStdioDaemon } from "./serve.ts";
 import { autoAcceptOf, routingAutoAccept, seedAutoAcceptOf } from "./session-auto-accept.ts";
 import { seedCapabilitiesOf } from "./session-capabilities.ts";
-import { expandRefInProject } from "./session-projects.ts";
+import { laptopSessionStore } from "./session-dirs.ts";
+import {
+  expandRefInProject,
+  findInOtherProjects,
+  findRefInOtherProjects,
+} from "./session-projects.ts";
 import { NOT_A_TERMINAL, dimIf, termOf } from "./streams.ts";
 import { startTerminal } from "./terminal.ts";
 import {
@@ -326,6 +335,11 @@ Usage:
   tentacle --resume [uid]  resume a saved session of this folder (pick one if no uid;
                           a uid PREFIX of 4+ characters works)
   tentacle --continue      resume this folder's most recent session
+  tentacle --path <dir>    start in <dir>, exactly as \`cd <dir> && tentacle\`
+  tentacle --remote-control  start the session on this computer's daemon at once
+                          (what /remote-control does); --pair pairs a phone
+                          in the TUI (what /pair does) — with both, /pair runs
+                          after the hop settles
   tentacle run --image <ref> [--engine kubernetes|docker|podman] [--network <name|none>] [--rm[=true|false]] [--no-mount] [--confirm-mount] [-n|--namespace <ns>] [--bin-dir <dir>] [--resume [uid]|--continue] [--name <n>] [--auto-accept[=true|false]] ["<prompt>" | --prompt <text>]
                                 run the agent inside a new Kubernetes pod or Docker/Podman
                                 container (sandbox), local TUI (--name is its name; random
@@ -405,7 +419,14 @@ Usage:
                            (repeatable) adds a URL this host's interfaces
                            cannot show (a tailnet name, a tunnel): paired
                            phones and this computer's other daemons are told
-                           it. A daemon also announces its live siblings
+                           it. A daemon also announces its live siblings.
+                           --path <dir> starts it in <dir>; --resume [uid] /
+                           --continue makes a session live on it at start (a
+                           laptop session is refused: expose it from a TUI
+                           with tentacle --resume <id> --remote-control);
+                           --pair pairs a phone with this daemon once it listens
+                           (needs a terminal); --remote-control is a TUI
+                           flag, refused here
   tentacle connect <url|name> [--resume [id]|--continue]
                            drive a remote daemon with the TUI (a ws(s) URL, or
                            a computer paired with connect --pair); quitting
@@ -675,6 +696,17 @@ export interface CliIO {
   logsHostFor?: (entry: KeptEntry) => EngineHost;
   /** Test seam: where `connect <name>` keeps its keys (a test never touches the Keychain). */
   connectKeys?: (configDir: string) => KeyStores;
+  /**
+   * Test seam: `--path <dir>`'s `cd` (docs/feat/remote-access-pair.md OD8), so a
+   * test never moves the runner's cwd. Default `process.chdir` + `PWD`.
+   */
+  chdir?: (dir: string) => void;
+}
+
+/** `cd <dir>`: the process cwd and `PWD`, as a shell's `cd` sets both. */
+function defaultChdir(dir: string): void {
+  process.chdir(dir);
+  process.env.PWD = dir;
 }
 
 /**
@@ -853,6 +885,33 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       return 1;
     }
     parsed = result;
+  }
+  // The launch flags (docs/feat/remote-access-pair.md OD8/OD9): every refusal
+  // BEFORE config, model or daemon; then `--path` is exactly `cd <dir>` — the
+  // launch folder is read once, by `loadConfig` below, and every other reader
+  // takes `process.cwd()` at call time (the plan's S2 load-bearing check).
+  const launch =
+    mode === "tui" || mode === "daemon"
+      ? launchPlan(mode, parsed, {
+          cwd: process.cwd(),
+          canAsk,
+          canPick: pick !== undefined,
+          stat: statSync,
+        })
+      : undefined;
+  if (launch !== undefined && !launch.ok) {
+    err(`[error] ${launch.error}\nusage: ${USAGE[mode as "tui" | "daemon"]}\n`);
+    return 1;
+  }
+  if (launch?.path !== undefined) {
+    try {
+      (io.chdir ?? defaultChdir)(launch.path);
+    } catch (error) {
+      err(
+        `[error] --path ${launch.path}: cannot be entered: ${error instanceof Error ? error.message : String(error)}\n`,
+      );
+      return 1;
+    }
   }
   // The model and profile this command names (a prompt's came off argv above).
   const profileFlag = session.profile ?? parsed.flags.get("profile");
@@ -1332,6 +1391,33 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         return 1;
       }
     }
+    // `daemon --continue|--resume` (docs/feat/remote-access-pair.md OD9): the
+    // session to make live is decided BEFORE start, over the laptop view of the
+    // store (reads only); only a daemon-owned one is ever taken.
+    let reopen: string | undefined;
+    const select = launch?.ok === true ? launch.daemon?.select : undefined;
+    if (select !== undefined) {
+      const root = join(config.configDir, "sessions");
+      const key = projectKey(config.cwd);
+      const chosen = await resolveDaemonSession(
+        select,
+        laptopSessionStore(join(root, key)),
+        {
+          cwd: config.cwd,
+          key,
+          elsewhere: (uid) => findInOtherProjects(root, key, uid),
+          matchElsewhere: (ref) => findRefInOtherProjects(root, key, ref),
+        },
+        pick ? (choices) => pick(choices, { theme: config.tui?.theme ?? "auto" }) : undefined,
+      );
+      for (const line of chosen.lines) {
+        err(line);
+      }
+      if ("exit" in chosen) {
+        return chosen.exit;
+      }
+      reopen = chosen.reopen;
+    }
     let token: string | undefined;
     let limits: ServeLimits;
     let a2a: ServeA2AOptions | undefined;
@@ -1385,14 +1471,20 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         ...(a2a ? { a2a } : {}),
         ...(mcp ? { mcp } : {}),
         ...(tls ? { tls } : {}),
+        ...(reopen !== undefined ? { reopen } : {}),
         onAudit: (line) => err(`[daemon] ${line}\n`),
         onError: (error) => err(`[daemon] error: ${error.message}\n`),
         onNotice: (line) => err(`[daemon] ${line}\n`),
       });
       // First Ctrl+C (or SIGTERM / SIGHUP): stop, let the session writes land,
       // release the store lock. A second one exits at once. Installed before the
-      // listening line, so whoever waits for it can signal at once.
-      const shutdown = awaitServeShutdown(process, () => server.stop());
+      // listening line, so whoever waits for it can signal at once. A `--pair`
+      // window is aborted first (its decline written, its window closed: OD9).
+      const pairAbort = new AbortController();
+      const shutdown = awaitServeShutdown(process, () => {
+        pairAbort.abort();
+        return server.stop();
+      });
       err(`daemon listening on ${server.url}\n`);
       if (a2a) {
         err(
@@ -1412,6 +1504,33 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       const modelNotice = serveModelNotice(config);
       if (modelNotice) {
         err(`[daemon] ${modelNotice}\n`);
+      }
+      // `daemon --pair` (OD9): pair in-process on the LIVE path — this daemon's
+      // own record (`requireLive`: never the offline path, whose lock this very
+      // daemon holds). The `[y/N]` is on this terminal (no Ink here). The
+      // daemon keeps running after any outcome; an `exit`-only net, because the
+      // daemon owns its signals (W4).
+      if (launch?.ok === true && launch.daemon?.pair === true) {
+        void pairCommand({
+          configDir: config.configDir,
+          projectDir: config.cwd,
+          ...(config.relay !== undefined ? { relay: config.relay } : {}),
+          qr: terminal.stdout,
+          out,
+          err,
+          ask: io.ask ?? askStdin,
+          requireLive: true,
+          signal: pairAbort.signal,
+          exitHooks: (cleanup) => {
+            const onExit = (): void => cleanup();
+            process.once("exit", onExit);
+            return () => {
+              process.removeListener("exit", onExit);
+            };
+          },
+        }).catch((error: unknown) => {
+          err(`[pair] ${error instanceof Error ? error.message : String(error)}\n`);
+        });
       }
       await shutdown.done;
       shutdown.dispose();
@@ -2474,6 +2593,8 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     // start is an error said here, pre-mount, and an exit 1.
     let runtime: LocalRuntime;
     let startup: HopTargetView;
+    // S2.2's pre-mount start on the daemon was tried and failed (stays local).
+    let freshRemoteTried = false;
     if (sessions.hosted !== undefined) {
       // RA6′ D1: the session is the DAEMON's. Start where it lives — the same
       // target factory a `/remote-control` build uses, attached to the uid —
@@ -2498,28 +2619,57 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       runtime = opened.runtime;
       startup = opened.startup;
     } else {
-      try {
-        runtime = await (io.startWorkerRuntime ?? startWorkerRuntime)(
-          config,
-          {
-            permissions,
-            saver,
-            resume: resumeRecord,
-            // D11: the worker keeps nothing, so a resumed session's artifacts come
-            // back from the copy THIS main thread keeps beside its log. Only this
-            // runtime reads it: a pod's artifacts are pod-supplied.
-            artifactsDir: sessions.store.directory,
-          },
-          err,
-        );
-      } catch (error) {
-        // Pre-mount (P2), so stderr is still ours. Nothing was written: the
-        // session lock is taken per write, and `openSessions` only loads (P1).
-        err(`${workerStartFailureText(error, logDaemonError(config.configDir, error))}\n`);
-        await saver.drain({ onSlow: (ids) => err(`[session] still saving ${ids.join(", ")}…\n`) });
-        return 1;
+      // S2.2 (docs/feat/remote-access-pair.md; Step 0: a session with no log
+      // cannot be handed over): a FRESH `--remote-control` STARTS on the daemon,
+      // through the same factory. A failure stays local, said inside the TUI.
+      const onDaemon =
+        launch?.ok === true && launch.startup.remoteControl && resumeRecord === null
+          ? await openOnDaemon({
+              build: hopBuilder(hopDeps),
+              shared: { permissions, saver },
+              status: (line) => {
+                if (line !== null) {
+                  err(`[remote] ${untrustedText(line)}\n`);
+                }
+              },
+            })
+          : undefined;
+      if (onDaemon?.kind === "failed") {
+        // The startup `/remote-control` is NOT dispatched after this: a hop of a
+        // session with no log fails by Step 0's P4 check — one line is enough.
+        freshRemoteTried = true;
+        sessions.notices.notify(onDaemon.line);
       }
-      startup = { place: { kind: "local" }, daemonInPod: false };
+      if (onDaemon?.kind === "opened") {
+        runtime = onDaemon.runtime;
+        startup = onDaemon.startup;
+        err("[remote] session on the daemon\n");
+      } else {
+        try {
+          runtime = await (io.startWorkerRuntime ?? startWorkerRuntime)(
+            config,
+            {
+              permissions,
+              saver,
+              resume: resumeRecord,
+              // D11: the worker keeps nothing, so a resumed session's artifacts come
+              // back from the copy THIS main thread keeps beside its log. Only this
+              // runtime reads it: a pod's artifacts are pod-supplied.
+              artifactsDir: sessions.store.directory,
+            },
+            err,
+          );
+        } catch (error) {
+          // Pre-mount (P2), so stderr is still ours. Nothing was written: the
+          // session lock is taken per write, and `openSessions` only loads (P1).
+          err(`${workerStartFailureText(error, logDaemonError(config.configDir, error))}\n`);
+          await saver.drain({
+            onSlow: (ids) => err(`[session] still saving ${ids.join(", ")}…\n`),
+          });
+          return 1;
+        }
+        startup = { place: { kind: "local" }, daemonInPod: false };
+      }
     }
     // Where the TUI starts: this laptop, or — a hosted resume — the daemon.
     const place: { current: HopPlace } = { current: startup.place };
@@ -2631,6 +2781,17 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           link: facade.link,
           mcpStatus: facade.mcpStatus,
           hop: hopView.hop,
+          pair: createPairFeed({ config }),
+          // `--remote-control` / `--pair` (OD5/OD6): the TUI's own commands at
+          // mount; a session that started on the daemon needs no hop.
+          ...(launch?.ok === true
+            ? {
+                initialCommands: startupCommands(
+                  launch.startup,
+                  startup.place.kind === "daemon" || freshRemoteTried ? "daemon" : "worker",
+                ),
+              }
+            : {}),
           targetFeed: hopView.targetFeed,
           ...sessionOptions,
         }),

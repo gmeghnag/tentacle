@@ -35,6 +35,7 @@ import type { HopNamespace, HopSpec } from "./hop-command.ts";
 import type { LinkFeed } from "./link-status.ts";
 import type { McpServerView } from "./mcp-panel.ts";
 import type { ArtifactOpener, LinkOpener } from "./os-open.ts";
+import type { PairWindowView } from "./pair-view.ts";
 import type { DocumentMode } from "./pdf-attach.ts";
 import type { AutoAcceptFeed, AutoAcceptSharedFeed } from "./permission-ui.ts";
 import type { DaemonQueue, QueuedMessage, ReturnedCause, UnqueueAnswer } from "./queued.ts";
@@ -681,6 +682,40 @@ export interface HopFeed {
 }
 
 /**
+ * `/pair` (docs/feat/remote-access-pair.md S1.2): pair a phone from INSIDE the
+ * TUI. The host drives the CLI's `pairCommand` through its injected I/O and this
+ * seam is the only thing the App knows about it — every security decision (the
+ * one-time code, the window, the claim watch, the registry-first write) stays
+ * inside `pairCommand`, and the App never reaches into it.
+ */
+export interface PairFeed {
+  /** Open one window; the App shows what the sink reports until `done` settles. */
+  start(sink: PairSink): PairRun;
+}
+
+/** What `pair` says to the host while a window is open. */
+export interface PairSink {
+  /** The QR, the paste line and the window's facts, as DATA (never a write). */
+  show(view: PairWindowView): void;
+  /** One notice line: an error, the outcome, the offline hint. */
+  line(text: string): void;
+  /**
+   * The SAS question, worded by `pair` itself (the App prints the text
+   * verbatim). Resolves true = `y`. It is NOT a broker request (OD3/P2): only a
+   * key on THIS computer can answer it.
+   */
+  ask(prompt: string): Promise<boolean>;
+}
+
+/** One started window. */
+export interface PairRun {
+  /** Esc, the TUI unmounting, the daemon shutting down: `pair` cancels itself. */
+  cancel(): void;
+  /** Settles with `pair`'s exit code (0 paired). Never rejects. */
+  readonly done: Promise<number>;
+}
+
+/**
  * What a turn's end decided about a proposal, as the App needs it (structurally
  * the cli's `HopProposalOutcome`, which is where the decision is made).
  */
@@ -865,6 +900,19 @@ export interface AppProps {
    * target. Absent → `/move` says it is not available here (D8).
    */
   readonly hop?: HopFeed;
+  /**
+   * `/pair` (docs/feat/remote-access-pair.md OD2): this TUI can pair a phone for
+   * the project it hosts. Absent (`connect`, `run`/`attach`) → `/pair` says where
+   * to run the real command instead of pairing THIS machine.
+   */
+  readonly pair?: PairFeed;
+  /**
+   * Commands dispatched ONCE at mount, in order, through the same
+   * `dispatchCommand` a typed line uses (docs/feat/remote-access-pair.md OD5):
+   * `--remote-control`, then `--pair` after the hop settles. Sent once, like
+   * `initialPrompt`.
+   */
+  readonly initialCommands?: readonly string[];
   /**
    * Where the session is, live (`docs/feat/session-hop.md` D2/D3): the badge and
    * `daemonInPod` follow a hop. Absent → the static `target`/`daemonInPod` props.

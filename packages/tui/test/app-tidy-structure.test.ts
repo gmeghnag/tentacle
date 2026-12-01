@@ -8,11 +8,11 @@
  *      behind, and `tsc` cannot see them (`noUnusedLocals` is off, `biome.json`
  *      does not enable `noUnusedImports`), so the scan has to. A mention in a
  *      COMMENT is not a use — four of the 32 were only that.
- *   2. **No stale effect count.** `App` declares 22 effects (the original 20 plus
+ *   2. **No stale effect count.** `App` declares 24 effects (the original 20 plus
  *      session-hop's two — `targetFeed`'s subscription and the idle
- *      `hopIfQueued`), while the source comments and the structure tests' titles
- *      still said 20. A comment that names the wrong count is how an effect-order
- *      argument goes wrong in the next slice.
+ *      `hopIfQueued` — plus `/pair`'s unmount cancel and the startup-commands queue), while the source comments
+ *      and the structure tests' titles still said 20. A comment that names the
+ *      wrong count is how an effect-order argument goes wrong in the next slice.
  *   3. **No orphaned move-fragment.** One sentence fragment survived a move.
  *
  * Non-vacuity: (1) re-add an unused import → red; (2) write "the 20 below" back
@@ -256,9 +256,9 @@ describe("S14: no source or test names the wrong effect count", () => {
       .filter((f) => f.endsWith(".ts") || f.endsWith(".tsx"))
       .map((f) => join(dir, f));
 
-  test("App declares 22 effects, and nothing claims 20", () => {
+  test("App declares 24 effects, and nothing claims 20", () => {
     const app = readSrc("App.tsx");
-    expect([...app.matchAll(/^\s*useEffect\(/gm)].length).toBe(22);
+    expect([...app.matchAll(/^\s*useEffect\(/gm)].length).toBe(24);
 
     const offenders: string[] = [];
     for (const path of [...files(SRC), ...files(join(import.meta.dir))]) {

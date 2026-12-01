@@ -6,9 +6,8 @@
  *
  * The lines carry no glyph: they are harness notices and the `○` ring is painted
  * from `NoticeItem.mark` (`state.ts`/`render-lines.ts`), the same way a `◇` is.
- * Nothing here names `/pair`: this build has no such command, and a hint at a
- * command that does not exist is a bug (OD1). `NO_PHONE_YET` is the ONE constant
- * RA5b edits when `/pair` lands.
+ * `NO_PHONE_YET` names `/pair` (RA5b): the command exists on the worker TUI, so
+ * the hint points at a command that really runs (docs/feat/remote-access-pair.md).
  */
 import { oneLine } from "./commands.ts";
 import type { HopSpec } from "./hop-command.ts";
@@ -16,8 +15,8 @@ import type { HopSpec } from "./hop-command.ts";
 /** The two commands that ride the hop's machine; only their words differ. */
 export type HopCommandKind = "move" | "remote-control";
 
-/** The one word RA5b changes to `(no phone yet: /pair)` (OD1). */
-export const NO_PHONE_YET = "(no phone yet)";
+/** The one word RA5b changed to name the command that pairs a phone (OD1). */
+export const NO_PHONE_YET = "(no phone yet: /pair)";
 
 /** Which side a settled spec put the session on, or `null` for a plain `/move`. */
 export function remoteSide(spec: HopSpec): "on" | "off" | null {

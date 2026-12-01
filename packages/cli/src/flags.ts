@@ -147,6 +147,8 @@ export const ARGS = {
       "mcp-token": {},
       "mcp-token-command": {},
       "mcp-asks": {},
+      // `--path <dir>` = `cd <dir> && tentacle daemon` (docs/feat/remote-access-pair.md OD8).
+      path: {},
       ...SESSION_MODEL,
     },
     // `serve --address <url>`, repeatable: a LIST, as `pair`'s is (one value
@@ -165,10 +167,18 @@ export const ARGS = {
       resident: {},
       "resident-status": {},
       "resident-stop": {},
+      // docs/feat/remote-access-pair.md OD9: `--pair` pairs in-process after the
+      // daemon listens, `--continue`/`--resume` make a session live at start.
+      // `--remote-control` is accepted here only so it is REFUSED with a
+      // sentence (a no-op flag silently accepted is what cli-strict-args bans).
+      pair: {},
+      "remote-control": {},
+      ...CONTINUE,
     },
+    optional: RESUME,
     // `--relay` and `--no-relay` say opposite things: refuse both rather than
     // pick one (a script that sets one and a user who opts out).
-    conflicts: [["relay", "no-relay"]],
+    conflicts: [["relay", "no-relay"], ...RESUME_CONFLICTS],
     positional: { min: 0, max: 0 },
   },
   run: {
@@ -211,8 +221,11 @@ export const ARGS = {
     positional: { min: 1, max: 1 },
   },
   tui: {
-    values: SESSION_MODEL,
-    bools: { interactive: { short: "i" }, ...CONTINUE },
+    // `--path <dir>` = `cd <dir> && tentacle` (docs/feat/remote-access-pair.md OD8).
+    values: { ...SESSION_MODEL, path: {} },
+    // `--remote-control` = `/remote-control` once at mount, `--pair` = `/pair`
+    // (OD5/OD6): both are the TUI's own commands, so both are launch flags here.
+    bools: { interactive: { short: "i" }, "remote-control": {}, pair: {}, ...CONTINUE },
     optional: RESUME,
     conflicts: RESUME_CONFLICTS,
     positional: { min: 0, max: 0 },
@@ -978,7 +991,7 @@ export const USAGE: Readonly<Record<Exclude<CliMode, "prompt" | "empty">, string
   connect:
     "tentacle connect ws(s)://host:port [--token T|--token-command CMD] [--ca-cert PEM|--insecure-skip-tls-verify] [--resume [id]|--continue] | connect <name> [--resume [id]|--continue] | connect --pair <line|-> | connect --forget <name>",
   daemon:
-    "tentacle daemon [--host H] [--port P] [--token T|--token-command CMD] [--model <id>] [--profile <name>] [...] (see tentacle --help)",
+    "tentacle daemon [--host H] [--port P] [--token T|--token-command CMD] [--model <id>] [--profile <name>] [--path <dir>] [--pair] [--resume [uid]|--continue] [...] (see tentacle --help)",
   run: 'tentacle run --image <ref> [--engine kubernetes|docker|podman] [--network <name|none>] [-n|--namespace <ns>] [--context <ctx>] [--insecure-docker-tcp] [--no-mount] [--confirm-mount] [--rm[=true|false]] [--bin-dir <dir>] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--name <n>] [-d|--detach] [--auto-accept[=true|false]] [--prompt <text|->] ["<prompt>"]',
   attach:
     "tentacle attach <name> [--engine kubernetes|docker|podman] [-n|--namespace <ns>] [-c|--container <c>] [--context <ctx>] [--insecure-docker-tcp] [--bin-dir <dir>] [--resume [uid]|--continue] [--model <id>] [--profile <name>]",
@@ -998,5 +1011,5 @@ export const USAGE: Readonly<Record<Exclude<CliMode, "prompt" | "empty">, string
   desktop: "tentacle desktop setup | status",
   browser: "tentacle browser install | status | uninstall",
   logs: "tentacle logs [<uid>|<run-name>] [--tail N] [--only ask,error,tool] [--json] [--summary] [--usage] [-f|--follow] [--connect ws(s)://host:port [--token T] [--ca-cert FILE|--insecure-skip-tls-verify]]",
-  tui: "tentacle [-i] [--resume [uid]|--continue] [--model <id>] [--profile <name>]",
+  tui: "tentacle [-i] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--path <dir>] [--remote-control] [--pair]",
 };

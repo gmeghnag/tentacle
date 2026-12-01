@@ -107,6 +107,16 @@ export interface CommandContext {
   /** `/move`'s machinery: an App-level driver (it owns the hop's turn-boundary refs). */
   readonly requestHop: (raw: string, kind?: HopCommandKind) => void;
   /**
+   * `/pair` (docs/feat/remote-access-pair.md S1.2/OD2): a `PairFeed` exists on
+   * THIS TUI. Absent on `connect` and on a pod place, where pairing here would
+   * pair this machine — the command says where the real one runs instead.
+   */
+  readonly pairAvailable: boolean;
+  /** A hop is in flight or queued (OD4: `/pair` waits — an offline window holds the lock). */
+  readonly hopBusy: () => boolean;
+  /** `/pair`'s machinery: an App-level driver (it owns the window's state and refs). */
+  readonly requestPair: () => void;
+  /**
    * The `› /cmd` echo (docs/feat/remote-access-ra5.md OD2/OD3): every command the
    * person runs leaves one prompt-like row, BEFORE its outcome. Display only —
    * never a `user` item, so `/retry` and the turn scope never see it.

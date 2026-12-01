@@ -71,6 +71,27 @@ import { isYes } from "./workspace-mount.ts";
 /** How often the window is checked for a claim: fast enough to feel instant, cheap enough to leave running. */
 export const PAIR_POLL_MS = 250;
 
+/**
+ * What a `pair` window IS, as data (docs/feat/remote-access-pair.md S1.1): the
+ * payload line, its QR (empty when the caller asked for none), and the facts the
+ * two instruction lines carry. A host paints it; `pair` decides nothing about
+ * how (AGENTS §7).
+ */
+export interface PairShow {
+  /** The paste line, verbatim (`formatPairingPayload`). */
+  readonly payload: string;
+  /** `renderUnicodeCompact` of the payload, or `""` (a pipe, `qr: false`). */
+  readonly qr: string;
+  /** The project's label (`p=`), what the phone shows before the human answers. */
+  readonly label: string;
+  /** The project's folder. */
+  readonly cwd: string;
+  /** When the window closes (epoch ms). */
+  readonly expiresAt: number;
+  /** The offline path's relay URL: a future daemon there must use the same one. */
+  readonly offlineRelay?: string;
+}
+
 export interface PairOptions {
   /** `<configDir>` — the store lives in `<configDir>/devices`. */
   readonly configDir: string;
@@ -103,6 +124,29 @@ export interface PairOptions {
   readonly err: (text: string) => void;
   /** The `[y/N]`, when there is a terminal. Absent = nobody can confirm, so the claim is declined. */
   readonly ask?: (prompt: string) => Promise<string>;
+  /**
+   * Cancel the window from outside (docs/feat/remote-access-pair.md S1.1): a
+   * TUI the person leaves, or a daemon shutting down. Checked while waiting for
+   * a claim and raced against the `[y/N]`. The `finally` still closes the
+   * window, stops the responder and releases the lock — the caller cancels, it
+   * never cleans up.
+   */
+  readonly signal?: AbortSignal;
+  /**
+   * Hand the QR, the paste line and the window's facts over as DATA instead of
+   * writing them to `out`/`err` (docs/feat/remote-access-pair.md S1.1). A TUI
+   * must never write to the terminal it does not own (AGENTS §7). Errors, the
+   * question and the outcome stay on `err`/`out`/`ask`: one-liners a host shows
+   * as notices. Absent (the CLI) → byte-identical output.
+   */
+  readonly show?: (view: PairShow) => void;
+  /**
+   * Refuse when this project has no live daemon record instead of taking the
+   * OFFLINE path (docs/feat/remote-access-pair.md S1.1). `daemon --pair` sets
+   * it: the offline path would take the store lock the very daemon holding it
+   * owns.
+   */
+  readonly requireLive?: boolean;
   /**
    * The config file's `relay` section, for the OFFLINE path: `relayChoice` decides
    * whether `pair` may carry the relay address, and refuses a URL it cannot use.
@@ -503,6 +547,14 @@ export async function pairCommand(options: PairOptions): Promise<number> {
     }
     addresses = found.addresses;
   } else {
+    if (options.requireLive === true) {
+      // `daemon --pair` (S1.1): the offline path would take the store lock this
+      // daemon already holds, so it must refuse instead of guessing.
+      err(
+        "[error] this daemon's record is not readable — pair from another terminal: tentacle pair\n",
+      );
+      return 1;
+    }
     const prepared = openOfflinePairing({
       configDir,
       dir: target.dir,
@@ -564,21 +616,35 @@ export async function pairCommand(options: PairOptions): Promise<number> {
     });
     // The QR is the phone's path in; the line below it is the paste form (an
     // app that cannot scan, a terminal that cannot draw).
-    if (options.qr) {
-      err(`${renderUnicodeCompact(payload)}\n`);
-    }
-    out(`${payload}\n`);
-    err(
-      `[pair] project ${untrustedText(label)} (${untrustedText(project.cwd)}): scan the code, or paste the line above into the app. It expires in ${Math.round(
-        (session.expiresAt - now) / 60_000,
-      )} minute(s).\n`,
-    );
-    if (offline !== undefined) {
-      // Named, not hidden: a daemon later started with another `--relay` URL
-      // has a different address, and the phone would only find it by discovery.
+    const qr = options.qr ? renderUnicodeCompact(payload) : "";
+    if (options.show !== undefined) {
+      // A host paints the window (S1.1): the QR, the line and the two facts go
+      // over as DATA, and nothing touches `out`/`err` here.
+      options.show({
+        payload,
+        qr,
+        label,
+        cwd: project.cwd,
+        expiresAt: session.expiresAt,
+        ...(offline !== undefined ? { offlineRelay: offline.relayUrl } : {}),
+      });
+    } else {
+      if (qr !== "") {
+        err(`${qr}\n`);
+      }
+      out(`${payload}\n`);
       err(
-        `[pair] no daemon is running in ${untrustedText(project.cwd)}: the phone reaches this project through the relay ${untrustedText(offline.relayUrl)} once one runs there.\n`,
+        `[pair] project ${untrustedText(label)} (${untrustedText(project.cwd)}): scan the code, or paste the line above into the app. It expires in ${Math.round(
+          (session.expiresAt - now) / 60_000,
+        )} minute(s).\n`,
       );
+      if (offline !== undefined) {
+        // Named, not hidden: a daemon later started with another `--relay` URL
+        // has a different address, and the phone would only find it by discovery.
+        err(
+          `[pair] no daemon is running in ${untrustedText(project.cwd)}: the phone reaches this project through the relay ${untrustedText(offline.relayUrl)} once one runs there.\n`,
+        );
+      }
     }
 
     const verdict = await waitForClaim(session.sid, session.expiresAt, {
@@ -592,6 +658,7 @@ export async function pairCommand(options: PairOptions): Promise<number> {
       ...(options.writes !== undefined ? { writes: options.writes } : {}),
       now: Date.now,
       ...(options.ask !== undefined ? { ask: options.ask } : {}),
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
       out,
       err,
     });
@@ -617,6 +684,47 @@ export async function pairCommand(options: PairOptions): Promise<number> {
 /** One claim's outcome, as `pair` reports it. */
 type Verdict = 0 | 1;
 
+/** The sentinel an aborted window resolves with: whoever cancelled, nothing paired. */
+const ABORTED = Symbol("pair-cancelled");
+
+/**
+ * `signal` as something to RACE the `[y/N]` against (S1.1), plus the disposer
+ * that detaches the listener: without it a cancelled window leaves one behind on
+ * a signal the host keeps (the TUI's, the daemon's).
+ */
+function abortRace(signal: AbortSignal | undefined): {
+  readonly promise: Promise<typeof ABORTED>;
+  readonly cancel: () => void;
+} {
+  let listener: (() => void) | undefined;
+  let settled = false;
+  const promise = new Promise<typeof ABORTED>((resolve) => {
+    if (signal === undefined) {
+      return;
+    }
+    if (signal.aborted) {
+      resolve(ABORTED);
+      return;
+    }
+    listener = () => {
+      if (!settled) {
+        settled = true;
+        resolve(ABORTED);
+      }
+    };
+    signal.addEventListener("abort", listener, { once: true });
+  });
+  return {
+    promise,
+    cancel: () => {
+      settled = true;
+      if (signal !== undefined && listener !== undefined) {
+        signal.removeEventListener("abort", listener);
+      }
+    },
+  };
+}
+
 /**
  * Watch the window until a phone claims it, the human answers, or it expires.
  * The claim file is the daemon's (9c writes it exclusively, taking the key from
@@ -638,12 +746,19 @@ async function waitForClaim(
     readonly writes?: PairWrites;
     readonly now: () => number;
     readonly ask?: (prompt: string) => Promise<string>;
+    readonly signal?: AbortSignal;
     readonly out: (text: string) => void;
     readonly err: (text: string) => void;
   },
 ): Promise<Verdict> {
   const pollMs = io.pollMs ?? PAIR_POLL_MS;
   for (;;) {
+    // Cancelled from outside (S1.1): a claim that arrived in the same tick is
+    // NOT answered — the person closed the window, so nothing pairs.
+    if (io.signal?.aborted === true) {
+      io.err("[pair] cancelled.\n");
+      return 1;
+    }
     const claim = readClaim(io.configDir, sid);
     if (claim !== undefined) {
       return answerClaim(sid, claim, expiresAt, io);
@@ -670,6 +785,7 @@ async function answerClaim(
     readonly writes?: PairWrites;
     readonly now: () => number;
     readonly ask?: (prompt: string) => Promise<string>;
+    readonly signal?: AbortSignal;
     readonly out: (text: string) => void;
     readonly err: (text: string) => void;
   },
@@ -685,15 +801,33 @@ async function answerClaim(
     refuse(writes, false);
     return 1;
   }
+  if (io.signal?.aborted === true) {
+    // Already cancelled: never even put the question up (S1.1).
+    io.err("[pair] cancelled.\n");
+    refuse(writes, false);
+    return 1;
+  }
   // The question is bounded by the window: a prompt nobody answers must not
   // hold `pair` past the expiry (the F-table's "N / timeout / Ctrl+C →
   // declined"), while the daemon has already told the phone `timeout`.
   const deadline = io.timer(Math.max(0, expiresAt - io.now()));
+  // The window timer AND the host's cancel race the question (S1.1): neither may
+  // hold `pair` past its own end.
+  const aborted = abortRace(io.signal);
   const answer = await Promise.race([
     io.ask(pairPrompt(claim.name, claim.sas, io.label)),
     deadline.elapsed,
+    aborted.promise,
   ]);
   deadline.cancel();
+  aborted.cancel();
+  if (answer === ABORTED) {
+    // Cancelled while asking: the decline is WRITTEN (a waiting daemon stops
+    // now, not at expiry) and nothing is added to the registry.
+    io.err("[pair] cancelled.\n");
+    refuse(writes, false);
+    return 1;
+  }
   // Checked AFTER the human's answer, not only before it: a `y` typed after the
   // window closed must not pair the phone the daemon already told `timeout`
   // (review round 1, finding 2 — the registry would then hold a device the

@@ -37,9 +37,9 @@ describe("RA5 `remoteLine`: the owner's four lines, without the glyph", () => {
     expect(remoteLine({ kind: "on" })).toBe("remote control on");
   });
 
-  test("no phone line never hints at a command this build does not have", () => {
-    // Mutation: `NO_PHONE_YET = "(no phone yet: /pair)"` (RA5b's constant) → fails.
-    expect(remoteLine({ kind: "on" }, 0)).not.toContain("/pair");
+  test("no phone line names the command that pairs one (RA5b)", () => {
+    // Mutation: back to `(no phone yet)` — the hint would stop saying how.
+    expect(remoteLine({ kind: "on" }, 0)).toContain("/pair");
   });
 
   test("off, queued, cancelled: one line each, exactly the owner's words", () => {

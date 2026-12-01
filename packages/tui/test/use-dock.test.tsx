@@ -8,8 +8,8 @@
  * unit test. So what is new here is only what the MOVE could break, and there
  * are exactly two things:
  *
- * 1. **No effect moved (Fable H1 / owner Q7 (a)).** App keeps its 22 effects (the
- *    original 20 + session-hop's 2), in
+ * 1. **No effect moved (Fable H1 / owner Q7 (a)).** App keeps its 24 effects (the
+ *    original 20 + session-hop's 2 + pair's 2), in
  *    today's order; the dock's four (the `jobs.onExit` subscription, the id-key
  *    reconcile, the timed output read, the last read at an exit) stay where they
  *    were. `useDock` declares NONE. A hook that grew an effect would silently
@@ -50,10 +50,10 @@ describe("S5 structure: the dock owns no effect, so App's order cannot move", ()
     expect(src).not.toMatch(/import \{[^}]*\buseEffect\b[^}]*\} from "react";/);
   });
 
-  test("App keeps 22 effects (20 + session-hop's 2), and the dock's four keep their order", () => {
+  test("App keeps 24 effects (20 + session-hop's 2 + pair's 2), and the dock's four keep their order", () => {
     const src = readSrc("App.tsx");
     const at = [...src.matchAll(/^\s*useEffect\(/gm)].map((m) => m.index ?? 0);
-    expect(at.length).toBe(22);
+    expect(at.length).toBe(24);
     // 1-based positions of the four effects this slice left in place: the
     // `jobs.onExit` subscription, the id-key reconcile, the timed output read,
     // and the one last read when the open job's exit is seen.

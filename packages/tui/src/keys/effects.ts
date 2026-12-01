@@ -25,6 +25,12 @@ import type { TreeAction } from "../tree-panel.ts";
 /** The permission answer's "stop everything" (`App` aborts, no deny goes out). */
 export type KeyEffect =
   /** Shift+Tab: auto-accept on/off (granting the ask already on screen). */
+  /** `c` in a `/pair` window: copy the paste line to the clipboard. */
+  | { readonly kind: "pairCopy" }
+  /** The SAS question was answered (`pair` writes the decline or the registry). */
+  | { readonly kind: "pairAnswer"; readonly yes: boolean }
+  /** Esc before any claim: the window is closed, nothing is paired. */
+  | { readonly kind: "pairCancel" }
   | { readonly kind: "toggleAutoAccept" }
   /** Raise or drop the `/quit` confirmation dialog. */
   | { readonly kind: "setQuitConfirm"; readonly facts: QuitConfirmFacts | null }

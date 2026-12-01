@@ -3124,3 +3124,75 @@ describe("cli main: `tentacle daemon` is the command (docs/feat/serve-to-daemon.
     }
   });
 });
+
+describe("cli main: `--path <dir>` is `cd <dir>` before config (docs/feat/remote-access-pair.md OD8)", () => {
+  async function runDaemon(configDir: string, args: string[]) {
+    const saved = process.env.TENTACLE_CONFIG_DIR;
+    process.env.TENTACLE_CONFIG_DIR = configDir;
+    const launch = process.cwd();
+    const err: string[] = [];
+    const chdirs: string[] = [];
+    const configCwds: string[] = [];
+    try {
+      const code = await main(["bun", "cli", ...args], {
+        out: () => {},
+        err: (t) => err.push(t),
+        terminal: NO_TERMINAL,
+        chdir: (dir) => {
+          chdirs.push(dir);
+          process.chdir(dir);
+        },
+        startDaemon: async (config) => {
+          configCwds.push(config.cwd);
+          throw new Error("spy: not starting");
+        },
+      });
+      return { code, err: err.join(""), chdirs, configCwds };
+    } finally {
+      process.chdir(launch);
+      if (saved === undefined) Reflect.deleteProperty(process.env, "TENTACLE_CONFIG_DIR");
+      else process.env.TENTACLE_CONFIG_DIR = saved;
+    }
+  }
+
+  test("`daemon --path <dir>`: chdir runs first, and the config is loaded IN <dir>", async () => {
+    // Mutation: drop the chdir (or run it after `loadConfig`) → config.cwd is the launch folder.
+    const parent = await mkdtemp(join(tmpdir(), "path-flag-"));
+    const target = join(parent, "proj");
+    await mkdir(target);
+    try {
+      const r = await runDaemon(join(parent, "config"), [
+        "daemon",
+        "--path",
+        target,
+        "--port",
+        "0",
+      ]);
+      expect(r.chdirs).toEqual([target]);
+      expect(r.configCwds).toEqual([realpathSync(target)]);
+      expect(r.err).toContain("[daemon error] spy: not starting");
+    } finally {
+      await rm(parent, { recursive: true, force: true });
+    }
+  });
+
+  test("`--path /nope`: exit 1, one line, nothing entered, nothing started, no config written", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "path-flag-"));
+    const configDir = join(parent, "never-created");
+    try {
+      for (const args of [
+        ["daemon", "--path", "/nope-remote-access-pair"],
+        ["--path", "/nope-remote-access-pair"],
+      ]) {
+        const r = await runDaemon(configDir, args);
+        expect(r.code).toBe(1);
+        expect(r.err).toStartWith("[error] --path /nope-remote-access-pair: no such directory\n");
+        expect(r.chdirs).toEqual([]);
+        expect(r.configCwds).toEqual([]);
+        expect(existsSync(configDir)).toBe(false);
+      }
+    } finally {
+      await rm(parent, { recursive: true, force: true });
+    }
+  });
+});

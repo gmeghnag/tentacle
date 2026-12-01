@@ -138,6 +138,7 @@ describe("S2 registry: the ONE list, and the vocabulary derived from it", () => 
       "/model",
       "/move",
       "/remote-control",
+      "/pair",
       "/retry",
       "/attach",
       "/copy",
