@@ -12,6 +12,7 @@
 import { isValidSessionId } from "@tentacle/agent";
 import { tildeForm } from "@tentacle/core";
 import type { Kubeconfig } from "@tentacle/k8s";
+import { padColumns } from "./cli-text.ts";
 import type { EngineKind } from "./engine-host.ts";
 import { untrustedText } from "./untrusted-text.ts";
 import { WORKSPACE_LABELS } from "./workspace-mount.ts";
@@ -393,21 +394,8 @@ export function statusCell(row: KeptRow): string {
   return `${word} · ${row.relay.text}`;
 }
 
-/**
- * `ps`'s columns: every cell but the last padded to its column's widest plus a
- * 3-space gap. The one padding rule of the three tables.
- */
-export function padColumns(lines: readonly (readonly string[])[]): string[] {
-  const widths = (lines[0] ?? []).map((_, i) =>
-    Math.max(...lines.map((line) => (line[i] ?? "").length)),
-  );
-  return lines.map((line) =>
-    line
-      .map((cell, i) => (i === line.length - 1 ? cell : cell.padEnd((widths[i] ?? 0) + 3)))
-      .join("")
-      .trimEnd(),
-  );
-}
+// `ps`'s columns, the one padding rule of the three tables.
+export { padColumns };
 
 const HEADER = ["NAME", "ENGINE", "WHERE", "MOUNT", "AGE", "STATUS"] as const;
 

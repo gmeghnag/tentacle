@@ -345,3 +345,13 @@ pasted into Execution.
 - HIGH (stale generated `cli-commands` block in `tentacle/SKILL.md`): ran `bun run skills:gen`; the hand-edited `tentacle status` line was replaced by the generated `- \`tentacle status\`` (after `browser`, as in `USAGE`). Red: `bun test packages/cli/test/builtin-skills.test.ts` → T8 fail (stale); green after regen: 10/10. Mutation: the test itself is the mutation check (hand-edit = the red run above).
 - Low (`voice remove` wipes a user-set `voice.modelsDir`): not changed, matches the plan (D5); left to the owner.
 - `worker-exit-net.test.ts` env failure: not touched, unverified on main.
+
+### Fix round 2 (orchestrator gate)
+
+*— claude-sonnet-5-5, 2026-12-01*
+
+- Real-worker tests failed: the worker never answered. Chain: `worker.ts` → `browser-status.ts` → `browser-install.ts` → (new here) `setup-status-view.ts` → `kept.ts` / `workspace-mount.ts`. This also covers the `worker-exit-net` failure that round 1 left as "env".
+- Evidence: `worker-version-marker.test.ts` hung for 60 s; with the `browser-install` import stubbed, 2/2 pass in 142 ms; with only `workspace-mount.ts` still imported, it hangs again. Why Bun hangs on that module in a worker is **not** established.
+- Fix (drift from Files): new leaf `cli/src/cli-text.ts` holds `isYes` + `padColumns`; `setup-status-view.ts` imports only it; `kept.ts` / `workspace-mount.ts` re-export. The existing real-worker tests are the regression test (red → green).
+- `ssh-dialer.test.ts`: 24/24 alone before the fix; the branch does not touch docker (likely load from the hung workers, unproven).
+- Tests: 5 failing files + 3 doctor files 71/71; kept/ps/workspace/browser/desktop/voice 422/422; biome clean on changed files.

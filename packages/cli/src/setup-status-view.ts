@@ -6,9 +6,8 @@
  * status` read the SAME facts.
  */
 import { DESKTOP_HELPER_PROTOCOL, offerVerdict } from "@tentacle/tools";
+import { isYes, padColumns } from "./cli-text.ts";
 import type { ProbeReport } from "./desktop-cmd.ts";
-import { padColumns } from "./kept.ts";
-import { isYes } from "./workspace-mount.ts";
 
 export type Health = "ready" | "missing" | "absent" | "unsupported" | "broken";
 
