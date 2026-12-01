@@ -425,3 +425,29 @@ filtered to the touched files → no error. The full gate is the orchestrator's 
 **Executor:** the drift (D1–D9) is documented honestly. The "script gate failures" commit did not leave the full gate green.
 
 **Mobile e2e:** not run — the diff touches no `apps/mobile` code (one additive optional list field, strip-parsed).
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-01*
+
+**Verdict: APPROVE.** Commit 70c3ed08 fixes both findings.
+
+**Gate:**
+- `bun run test`: 23180 pass · 15 skip · **0 fail**. The skips are pre-existing: the diff adds no skip.
+- `bun run lint`: clean.
+- `bun run typecheck`: clean.
+
+**Finding 1 (HIGH, the 9 failing tests):** fixed.
+- The old `ps` tests now call `--workloads`.
+- H1 expects the `clients` field.
+- `SKILL.md` was regenerated.
+- The `tui-presence` posix sites are pinned.
+
+**Finding 2 (MEDIUM, `daemon stop` and an unknown turn state):** fixed. `turnAtRisk` (`packages/cli/src/daemon-stop.ts:110`) treats a failed list as `unknown`, which is confirmed the same way as a running turn.
+- Mutation: `unknown` → `none` makes 2 new tests fail ("refused unasked", "the same question decides"). Reverted; tree clean.
+
+**No regressions found in the diff.**
+
+**Nit:** on a TTY, the question still says "the running turn is cut" when the turn state is only unknown.
+
+The round-1 lows remain, as accepted debt.
