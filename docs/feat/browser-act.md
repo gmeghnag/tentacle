@@ -185,8 +185,10 @@ be added to both lists — a test pins that they are equal.
    `onTab` (so an own closed tab is reopened, OD3), then `classifyAction` +
    `gate` (a no-op by OD2). Result: «scrolled tab N to y/maxY (P%), at bottom»
    — then `browser_read` to see it. An «unknown op scroll» / «unknown page op»
-   reply becomes «this extension predates browser_scroll — run `tentacle
-   browser install` and reload the extension».
+   reply becomes «this extension predates browser_scroll — run `tentacle browser
+   setup` and reload the extension». *(Corrected during Execution (D1): the
+   plan first said `browser install`; the real verb is `browser setup`,
+   `packages/cli/src/browser-install.ts:433`.)*
 4. **Reopen rule** (`browser.ts`): a per-session `own` set (beside `lastUrls`,
    `:263`): add on `open` reply tab, on the reopen's `fresh` id, on a `tabs`
    entry with `handedOver !== true`; delete (and remember in `handed`) on a
@@ -257,5 +259,97 @@ ownership check does not cover a new op (then STOP and amend this plan).
 Gate: narrow files per slice, then `bun run check` (AGENTS §4).
 
 ## Execution
+
+*— claude (exact model id not exposed by this harness), 2026-12-01*
+
+**Repro re-run before any edit** (`bun .tentacle/tmp/browser-act/repro.ts`): same
+output as Context — `"Confirm choices"` / `"Conferma le scelte"` are the only
+askers, and `browser group:` lists nine tools, **no `browser_scroll`**. The
+capability gap is real, so the task is not stale.
+
+**Load-bearing assumption re-verified**: `rg -n browserToolsetOf packages` →
+only `cli/src/serve.ts:677` and `cli/src/worker.ts:422`; `wiring.ts` registers
+every tool the set returns and applies `browserDefaultOff`, which reads
+`TOOL_GROUPS.browser`; `subagent.ts:561` drops `BROWSER_TOOL_NAMES`. So the name
+must be in BOTH lists — now pinned by tests in `browser-actions.test.ts`,
+`browser-tools-wiring.test.ts`, `subagent-browser.test.ts`.
+
+### As built, in order (red before green at each slice)
+
+1. `packages/browser/src/classify.ts` — `kind: "scroll"` returns
+   `{ask: false, hard: false, reasons: []}` as an early return (comment cites
+   OD2). Red first: with `firstOnHandedOver: true` the old code answered
+   `ask: true, reasons: ["first action on a tab the user handed over"]`.
+2. `packages/browser/src/link-schema.ts` — `HubOp` gains
+   `{op: "scroll", sessionUid, tab, to?: down|up|top|bottom, pages?: 0.1–10,
+   ref?}`.
+3. `apps/browser-extension/src/page.js` — `scroll(msg)`: `ref` →
+   `scrollIntoView({block:"center", inline:"nearest"})`; else `scrollTo` on
+   `document.scrollingElement` by `pages × innerHeight` (target clamped to
+   `[0, max]`, default `down`/`1`). Reply `{y, maxY, moved, atTop, atBottom}`,
+   rounded, from `scrollTop`/`scrollHeight`/`innerHeight`; no DOM at all → a
+   clean `error`. `ops.js` — `case "scroll": return pageOp(msg.tab,
+   {kind:"scroll", ...msg})`. Red first: 3 failing (unknown page op).
+4. `packages/tools/src/browser.ts` — `BROWSER_SCROLL_TOOL_NAME`, in
+   `BROWSER_TOOL_NAMES` (before `browser_close`); `createScrollTool`:
+   `permission: "none"`, concurrency `tabKey("write")`, runs through `onTab` →
+   `classifyAction({kind:"scroll"})` + `gate` (a no-op) → the op; the reply is
+   `scrolled tab N to y/maxY (P%)` + `· at top/at bottom` + a `browser_read`
+   pointer; `moved: 0` with no `ref` says the page did not move (an inner
+   scroller). `own`/`handed` sets beside `lastUrls`, marked on `open`'s reply,
+   on the reopen's fresh id, on `tabs` entries and on click/type PROBES; `onTab`
+   reopens only when `own(current)`, and a `handed` tab gets OD4's message.
+5. `packages/core/src/tool-groups.ts` — `browser_scroll` added at the same
+   position (the equality test compares order, not sets).
+
+### Drift from the Implementation
+
+- **D1** — the reinstall message says `tentacle browser setup`
+  (`packages/cli/src/browser-install.ts:433`), not the plan's `browser install`.
+  Plan text corrected above.
+- **D2** — one file outside the plan's list:
+  `packages/client/test/browser-status-view.test.ts:29` hardcoded the nine tool
+  names as «every browser tool off»; `browser_scroll` made `browserOffered`'s
+  all-off case still `true` (1 failing test). Added the name — fixture only, no
+  production code, no daemon/client behaviour changed.
+- **D3** — `handed`/`own` are marked by the click/type PROBE too, not only by
+  `browser_tabs`, which is what OD3 asks ("a click/type probe with
+  `handedOver: true`"). It has its own test; a mutation proves it.
+- **D4 (limit, not fixed)** — the plan's failure mode «hub `HubOp` parse
+  refusal → the tool's reinstall message» is not reachable: an old hub destroys
+  the socket (`browser-host.ts:415`) instead of answering. The tool maps the
+  extension-side skew (`unknown op scroll` / `unknown page op scroll`), which is
+  the realistic one (host and daemon ship in the same binary). An old host shows
+  as a plain link error; nothing moves either way.
+- `apps/mobile/test` cannot run in this worktree (`Cannot find module
+  '@tentacle/core'` — the mobile workspace is not installed here, pre-existing).
+
+### Mutations (each applied to the narrow test file, then restored; every one killed a test)
+
+| mutation | failing test(s) |
+| --- | --- |
+| drop the `own` check in `onTab` | handed-over-closed stays closed; seen own then handed over |
+| `classifyAction` scroll → `ask: true` | scroll never asks; handed-over-closed |
+| drop `browser_scroll` from `TOOL_GROUPS.browser` | the group has the ten tools |
+| drop the version-skew branch | the reinstall message |
+| `tabs` path marks a handed-over tab `own` | handed-over-closed; seen own then handed over |
+| probe marks a handed-over tab `own` | a tab a probe reported handed over, then closed |
+| extension `pages` forced to `1` | page.test: pages scales the step |
+
+### Narrow runs (the gate is the orchestrator's)
+
+- `bun test packages/tools/test/browser-actions.test.ts
+  packages/tools/test/browser.test.ts packages/browser/test
+  packages/cli/test/browser-tools-wiring.test.ts
+  packages/cli/test/browser-install.test.ts
+  packages/agent/test/subagent-browser.test.ts apps/browser-extension/test`
+  → **218 pass, 0 fail**.
+- `bunx biome check` on every touched file → clean.
+- `bunx tsc --noEmit -p packages/{tools,browser,core}/tsconfig.json` → no error
+  from this change (only the packages/tools config's pre-existing TS2307
+  `@tentacle/protocol` resolution noise).
+- Changelog: `changelog.d/browser-act.added.md`. No `protocol.d/` note (OD6:
+  `HubOp` is not the wire schema) and `protocol.json` needs no regeneration —
+  no `@tentacle/protocol` schema changed.
 
 ## Review

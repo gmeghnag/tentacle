@@ -94,7 +94,7 @@ export function registrableDomain(hostOrUrl: string): string {
 }
 
 export type ActionInput = {
-  kind: "click" | "type" | "open";
+  kind: "click" | "type" | "open" | "scroll";
   facts?: ElementFacts;
   /** `browser_type{submit:true}` */
   submit?: boolean;
@@ -119,6 +119,11 @@ export function isSensitiveField(f: ElementFacts | undefined): boolean {
 }
 
 export function classifyAction(a: ActionInput): ActionVerdict {
+  // Scrolling moves only the page's own viewport: it touches nothing of the
+  // user's and asks in no mode, not even as the first action on a handed-over
+  // tab (docs/feat/browser-act.md OD2 — the tool still calls this + `gate`, so
+  // a future rule change lives here, in one tested place).
+  if (a.kind === "scroll") return { ask: false, hard: false, reasons: [] };
   const reasons: string[] = [];
   let hard = false;
   const f = a.facts;

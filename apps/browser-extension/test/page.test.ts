@@ -835,6 +835,75 @@ describe("E1 design 7: a result cap is flagged, a cut label says …", () => {
   });
 });
 
+// docs/feat/browser-act.md design 2: `scroll` moves THIS page's viewport and
+// reports where it landed, honestly (`moved: 0` when nothing moved). Mutation:
+// ignore `pages` (always one screen) → red; drop the clamp → red.
+describe("browser-act: page scroll", () => {
+  /** A document whose page scroller is a plain object with `scrollTo`. */
+  function scrolled(opts: { top?: number; height?: number; inner?: number; items?: Any[] } = {}) {
+    const d = docOf(opts.items ?? [el("button", {}, { text: "ok" })]);
+    const max = (opts.height ?? 5000) - (opts.inner ?? 600);
+    const se: Any = {
+      scrollTop: opts.top ?? 0,
+      scrollHeight: opts.height ?? 5000,
+      scrollTo: (o: Any) => {
+        se.scrollTop = Math.max(0, Math.min(max, Number(o.top ?? 0)));
+      },
+    };
+    d.scrollingElement = se;
+    d.defaultView.innerHeight = opts.inner ?? 600;
+    return { d, se, max };
+  }
+
+  test("down (default) moves one viewport; pages scales it; both ends are clamped", () => {
+    const { d, se, max } = scrolled();
+    const p = create(d);
+    expect(p.handle({ kind: "scroll" }).value).toEqual({
+      y: 600,
+      maxY: max,
+      moved: 600,
+      atTop: false,
+      atBottom: false,
+    });
+    expect(p.handle({ kind: "scroll", pages: 2 }).value).toMatchObject({ y: 1800, moved: 1200 });
+    // Half a screen is allowed (min 0.1) and rounded to whole px.
+    expect(p.handle({ kind: "scroll", pages: 0.5 }).value).toMatchObject({ y: 2100, moved: 300 });
+    expect(p.handle({ kind: "scroll", to: "bottom" }).value).toMatchObject({
+      y: max,
+      moved: max - 2100,
+      atBottom: true,
+    });
+    // Already at the bottom: it moves nowhere and says so (never a fake move).
+    expect(p.handle({ kind: "scroll" }).value).toMatchObject({ y: max, moved: 0, atBottom: true });
+    expect(p.handle({ kind: "scroll", to: "top" }).value).toMatchObject({
+      y: 0,
+      moved: -max,
+      atTop: true,
+    });
+    expect(p.handle({ kind: "scroll", to: "up" }).value).toMatchObject({
+      y: 0,
+      moved: 0,
+      atTop: true,
+    });
+    expect(se.scrollTop).toBe(0);
+  });
+
+  test("a ref scrolls THAT element into view; the page position is still reported", () => {
+    const target = el("button", {}, { text: "far down" });
+    let into: Any;
+    target.scrollIntoView = (o: Any) => {
+      into = o;
+    };
+    const { d, max } = scrolled({ items: [target] });
+    const p = create(d);
+    const ref = refOfLine(outlineOf(p), "far down");
+    const r = p.handle({ kind: "scroll", ref }).value;
+    expect(into).toEqual({ block: "center", inline: "nearest" });
+    expect(r).toMatchObject({ y: 0, maxY: max, moved: 0, atTop: true });
+    expect(p.handle({ kind: "scroll", ref: "e999" }).error).toContain("unknown");
+  });
+});
+
 describe("E1 design 6: events from a shadow field are composed", () => {
   test("input is composed (so the component's outer listeners hear it); change is not", () => {
     const field = el("input", { type: "text" }, { value: "" });

@@ -44,6 +44,9 @@ const never = browserToolsetOf({ call: () => Promise.reject(new Error("never")) 
 describe("browser tools: where they are offered, and off by default", () => {
   test("worker with the toolset: all six registered, all six switched off", async () => {
     const agent = built(workerAgentFactory(await configIn(), {}, { browser: never }).agent);
+    // Named explicitly (browser-act): a member missing from the group table would
+    // still be registered, but never switched off by `browserDefaultOff`.
+    expect(agent.config.tools.get("browser_scroll")).toBeDefined();
     for (const name of BROWSER_TOOL_NAMES) {
       expect(agent.config.tools.get(name)).toBeDefined();
       expect(agent.capabilities().disabledTools).toContain(name);

@@ -77,7 +77,7 @@ function page(facts: Record<string, unknown>, handedOver = false) {
 }
 
 describe("browser action tools (B5)", () => {
-  test("the group has the nine tools; none asks statically (the tools ask themselves)", () => {
+  test("the group has the ten tools; none asks statically (the tools ask themselves)", () => {
     const { list } = tools(fakeBackend(() => ({})).backend);
     expect(TOOL_GROUPS.browser).toEqual([...BROWSER_TOOL_NAMES]);
     expect(list.map((t) => t.name)).toEqual([...BROWSER_TOOL_NAMES]);
@@ -204,6 +204,150 @@ describe("browser action tools (B5)", () => {
     const r = await no.exec("browser_open", { url: "https://b.test/" });
     expect(r.isError).toBe(true);
     expect(denied.ops.filter((o) => o.op === "open")).toHaveLength(0);
+  });
+
+  // docs/feat/browser-act.md OD2: a scroll never asks — not even as the first
+  // action on a handed-over tab — and it is a `write` on the tab (so it cannot
+  // interleave with a click there) although its level is "none". Mutation:
+  // return `ask: true` from the classifier's scroll branch → red.
+  test("scroll never asks, even on a handed-over tab, and sends a HubOp-valid scroll", async () => {
+    const { backend, ops } = fakeBackend((op) => {
+      if (op.op === "tabs")
+        return { tabs: [{ id: 9, title: "T", url: "https://a.test/", handedOver: true }] };
+      if (op.op === "scroll")
+        return { y: 600, maxY: 4400, moved: 600, atTop: false, atBottom: false };
+      return {};
+    });
+    const spy = spyAsk();
+    const t = tools(backend, spy.ask);
+    const key = t.by("browser_scroll").concurrency;
+    expect(typeof key === "function" ? key({ tab: 9 }) : key).toEqual([
+      { mode: "write", resource: "browser:tab:9" },
+    ]);
+    const r = await t.exec("browser_scroll", { tab: 9, to: "bottom", pages: 2 });
+    expect(r.isError).toBeUndefined();
+    expect(spy.asked).toHaveLength(0);
+    const sent = ops.filter((o) => o.op === "scroll");
+    expect(sent).toHaveLength(1);
+    expect(HubOp.parse(sent[0])).toMatchObject({ op: "scroll", tab: 9, to: "bottom", pages: 2 });
+    expect(r.content).toContain("scrolled tab 9 to 600/4400 (14%)");
+  });
+
+  test("scroll: an inner-scroller page that did not move is said honestly", async () => {
+    const { backend } = fakeBackend((op) => {
+      if (op.op === "scroll") return { y: 0, maxY: 0, moved: 0, atTop: true, atBottom: true };
+      return {};
+    });
+    const r = await tools(backend, spyAsk().ask).exec("browser_scroll", { tab: 9 });
+    expect(r.isError).toBeUndefined();
+    expect(r.content).toContain("did not move");
+  });
+
+  // Version skew: the extension predates `browser_scroll`. Mutation: drop the
+  // message mapping → red (the raw "unknown page op" would reach the model).
+  test("an extension older than browser_scroll gets a reinstall message", async () => {
+    const { backend } = fakeBackend((op) => {
+      if (op.op === "scroll") throw new Error("unknown page op scroll");
+      return {};
+    });
+    const r = await tools(backend, spyAsk().ask).exec("browser_scroll", { tab: 9 });
+    expect(r.isError).toBe(true);
+    expect(r.content).toContain("tentacle browser setup");
+    expect(r.content).toContain("predates browser_scroll");
+  });
+
+  // docs/feat/browser-act.md OD3/OD4, the delta: a tab the user HANDED OVER and
+  // then closed stays closed (no reopen, no ask). Red on main: it was reopened.
+  test("a handed-over tab the user closed stays closed: no open, no ask", async () => {
+    const { backend, ops } = fakeBackend((op) => {
+      if (op.op === "tabs")
+        return { tabs: [{ id: 5, title: "T", url: "https://a.test/", handedOver: true }] };
+      if (op.op === "open") return { tab: 6, url: op.url, title: "A" };
+      if (op.op === "read") throw CLOSED(5);
+      return {};
+    });
+    const spy = spyAsk();
+    const t = tools(backend, spy.ask);
+    await t.exec("browser_tabs", {});
+    spy.asked.length = 0;
+    const r = await t.exec("browser_read", { tab: 5 });
+    expect(r.isError).toBe(true);
+    expect(r.content).toContain("handed over by the user");
+    expect(r.content).toContain("stays closed");
+    expect(ops.filter((o) => o.op === "open")).toHaveLength(0);
+    expect(spy.asked).toHaveLength(0);
+  });
+
+  // OD3: "own" is structural — a tab this toolset saw as the session's own and
+  // later reported handed over is out of the set for good. Mutation: drop the
+  // `handed` delete in the tabs/probe path → red.
+  test("a tab seen own and later reported handed over is not reopened", async () => {
+    let handed = false;
+    const { backend, ops } = fakeBackend((op) => {
+      if (op.op === "open") return { tab: 5, url: op.url, title: "A" };
+      if (op.op === "tabs")
+        return { tabs: [{ id: 5, title: "T", url: "https://a.test/", handedOver: handed }] };
+      if (op.op === "read") throw CLOSED(5);
+      return {};
+    });
+    const t = tools(backend, spyAsk().ask);
+    await t.exec("browser_open", { url: "https://a.test/" }); // tab 5, own
+    handed = true;
+    await t.exec("browser_tabs", {}); // the user took it back
+    const r = await t.exec("browser_read", { tab: 5 });
+    expect(r.isError).toBe(true);
+    expect(r.content).toContain("stays closed");
+    expect(ops.filter((o) => o.op === "open")).toHaveLength(1);
+  });
+
+  // OD3: a PROBE that says `handedOver: true` is as authoritative as a `tabs`
+  // entry. Mutation: mark own instead of handed in `probe` → red (it reopens).
+  test("a tab a probe reported handed over, then closed, stays closed", async () => {
+    const facts = { tag: "a", name: "Docs" };
+    const { backend, ops } = fakeBackend((op) => {
+      if (op.op === "open") return { tab: 5, url: op.url, title: "A" };
+      if (op.op === "click" && op.probe === true) return { facts, handedOver: true };
+      if (op.op === "click") return { facts, clicked: true };
+      if (op.op === "read") throw CLOSED(5);
+      return {};
+    });
+    const spy = spyAsk();
+    const t = tools(backend, spy.ask);
+    await t.exec("browser_open", { url: "https://a.test/" }); // tab 5, own
+    spy.asked.length = 0;
+    await t.exec("browser_click", { tab: 5, ref: "e1" }); // the hub says: handed over
+    const r = await t.exec("browser_read", { tab: 5 });
+    expect(r.isError).toBe(true);
+    expect(r.content).toContain("stays closed");
+    expect(ops.filter((o) => o.op === "open")).toHaveLength(1);
+  });
+
+  test("a closed OWN tab is reopened, then scrolled; the note says what was lost", async () => {
+    let next = 5;
+    const { backend, ops } = fakeBackend((op) => {
+      if (op.op === "open") {
+        const tab = next++;
+        return { tab, url: op.url, title: "A" };
+      }
+      if (op.op === "scroll") {
+        if (op.tab !== 6) throw CLOSED(op.tab);
+        return { y: 600, maxY: 4400, moved: 600, atTop: false, atBottom: false };
+      }
+      return {};
+    });
+    const spy = spyAsk();
+    const t = tools(backend, spy.ask);
+    await t.exec("browser_open", { url: "https://a.test/" });
+    spy.asked.length = 0;
+    const r = await t.exec("browser_scroll", { tab: 5 });
+    expect(r.isError).toBeUndefined();
+    expect(r.content).toContain("tab 5 was closed; reopened https://a.test/ as tab 6");
+    expect(r.content).toContain("scrolled tab 6");
+    expect(spy.asked).toHaveLength(0);
+    // The act on the closed tab failed, then ran again on the fresh one.
+    expect(ops.filter((o) => o.op === "scroll").map((o) => (o as { tab: number }).tab)).toEqual([
+      5, 6,
+    ]);
   });
 
   test("close: an own tab is closed; one already closed is not an error", async () => {

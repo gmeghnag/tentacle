@@ -36,6 +36,9 @@ export const TOOL_GROUPS: Readonly<Record<string, readonly string[]>> = {
     // B5: acting (each asks the user itself when the action is consequential).
     "browser_click",
     "browser_type",
+    // docs/feat/browser-act.md OD2: never asks (a scroll touches only the page's
+    // own viewport), and it lives in the classifier like every other action.
+    "browser_scroll",
     "browser_close",
   ],
   // The person's own desktop, READ ONLY (docs/feat/desktop-control.md §3, slice

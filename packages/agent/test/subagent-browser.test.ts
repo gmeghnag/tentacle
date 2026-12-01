@@ -54,6 +54,9 @@ describe("browser-inspect B4: a child agent is never offered the browser tools",
     });
     await run({ description: "d", prompt: "go", type: "general" });
     for (const name of BROWSER_TOOL_NAMES) expect(offered[0]).not.toContain(name);
+    // Named explicitly: the loop is only as good as the list (browser-act).
+    expect(BROWSER_TOOL_NAMES).toContain("browser_scroll");
+    expect(offered[0]).not.toContain("browser_scroll");
     // Non-vacuity: another parent tool IS offered.
     expect(offered[0]).toContain("fs_read");
   });
