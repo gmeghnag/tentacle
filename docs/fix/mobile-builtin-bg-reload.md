@@ -398,3 +398,54 @@ the real-screen test. The full e2e gate was not run.
   starts without a `catch`. That file is unchanged. Not checked on `main`.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-01.* Fresh context. The signature is the one the
+brief assigned; this session's runtime reports `claude-sonnet-5-5`, the same
+model that wrote the plan, so shared blind spots are possible.
+
+**Verdict: APPROVE.** No HIGH or MEDIUM finding.
+
+**Gate:** `bun run test` 23434 pass / 15 skip / 0 fail (1605 files). The diff
+adds no skip; the 15 were not compared with `main` (§6 names five opt-ins).
+Lint clean, typecheck clean. The two touched test files: 64 pass / 0 fail.
+
+**E2E, `--only 34-hub-tools`** (full gate not run). RED = the three source files
+written back to their `main` content, branch flow and tests kept; then restored
+(`git status` clean).
+
+```
+RED   run 1796115491164
+34-hub-tools  FAIL    71       1
+GATE FAIL — 0 passed, 1 failed, 0 known-bug, 0 quarantined (of 1; 71 s)
+GREEN run 1796115409342
+34-hub-tools  PASS    56       1
+GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 56 s)
+```
+
+The RED screenshot shows the reported symptom ("Couldn't load built-in tools",
+no Skills count). The flow stays a smoke check; the real-screen test is the
+proof.
+
+**Mutations** (each made a test fail, then reverted): the wait removed from
+each of the four reads; `browserStatus` immediate rejection removed;
+`isOffline` peer match off; `"peer is closed"` alone dropped; no
+`reattached()` call; no `watching` guard; `refresh()` instead of `open()`.
+
+**Premises:** TRUE for `peer.ts:148,254`, the daemon `lookup` refusal
+(`connection.ts:856-870,1089-1098`), `up` emitted before `recover`, and
+`whenLive`'s resolve condition. The `main` symptom was re-proved by the e2e RED;
+`repro.test.ts` was not re-run.
+
+**Attacks tried:**
+- §7 "Don't serialize the peer": the wait is client-side, per read. Holds.
+- Deadlock: `recover`, `openOn` and the reducer path read above await none of
+  the four reads. `kick()` runs on step, link up and stop. Nothing found.
+- TUI callers: link-down still rejects at once; `SkillsSync.settle` keeps its
+  2 s bound. `browserStatus` now rejects instead of queueing. Nothing found.
+- Sheet closed, or screen left: `info.close()` clears `watching`; `resync` uses
+  `controller.leave`, so the open sheet stays watched. Holds.
+- Old answers after `reattached()`: dropped by the generation bump. The flash
+  and `onPullError` entries before the new attach remain, as documented.
+
+**Executor:** the as-built matches the diff. It disclosed the plan's miss, the
+flow change, the unpaired earlier RED run and the untested retry path.
