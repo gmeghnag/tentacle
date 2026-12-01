@@ -626,3 +626,49 @@ get. No new HIGH or MEDIUM findings. Every mutation was reverted from a backup, 
 
 Executor behaviour: addressed all five findings with tests that fail when the fix is
 undone, and recorded fix round 1 under Execution.
+
+### Round 3
+
+*— claude-opus-5-5, 2026-12-01* (fresh context; same model family as the planner and the round 1–2 reviewer, so shared blind spots are possible)
+
+**Verdict: REQUEST-CHANGES.** Reviewed `git diff main...HEAD`.
+
+Gate: `bun run typecheck` green (apps included); `bun run lint` green (3084 files, 0
+issues); the 21 touched test files pass: 629 pass, 0 fail. **e2e:**
+`scripts/e2e-gate.sh 0B43D716-… --only 27-activity` →
+`GATE FAIL — 0 passed, 1 failed` (run `1796163258845`, `Assertion is false: "Read
+output, nap.*" is visible`). Red-before-green on main does not apply: the step does
+not exist there.
+
+1. **HIGH — flow 27's new step never passes; it is the mock's fault.**
+   `apps/mobile/e2e/mock-model.ts:710` takes the FIRST `started background job
+   (bg-\d+)` in the whole request body. Flow 27's earlier `SHELLJOB27` step already
+   launched `bg-1` (`sleep 30`), so the two reads target `bg-1` instead of `nap`
+   (`bg-2`). The screenshot (`…/27-activity/screenshots/step-097-…png`) shows
+   `nap  Wait a bit / $ sleep 5`, then `Read output · job #1  sleep 30  ×2 · exited
+   (code 0)`. The product projects this correctly; the gate is still red. Fix: take
+   the LAST match (or the id from the tool result of this turn), then re-run the gate.
+2. **MEDIUM — a resumed session relabels an older job.**
+   `packages/core/src/job-reads.ts:387,451` (label) and `:392,423-425` (note). Label and note are
+   now resolved AFTER the forward pass from the final `launches` map, so when an id
+   recurs, every earlier row takes the later launch's name and intent. That happens
+   whenever a resumed TUI starts a new worker, because `bg-N` restarts at 1 (D12).
+   Main resolved per position, inside the loop. Repro (`.tentacle/tmp/job-rows-s3/reuse.ts`):
+   the launches `bg-1 (name: nap)` "Wait a bit" (`sleep 9`) and later `bg-1 (name:
+   build)` "Run the build". Both launch rows AND the first job's read come out as
+   `build · Run the build`. Main gives `Wait a bit` for the first read. This breaks the
+   plan's own "never two rows reading alike". Fix: snapshot the launch (name + intent)
+   into each `Found` during the pass, and add a test.
+3. **MEDIUM — the TUI read header overflows by 2 columns when the label is cut.**
+   `packages/tui/src/render-lines.ts:1078`. The budget no longer counts the ` · `
+   that `:1079` prepends. Repro (`width.ts`) with label `map-auth-service-x12` and
+   `×12 · exited (code 137)`: width 40→42, 50→52, 55→57 cells, so the header wraps
+   to a second row. Main's formula included ` · `.
+
+Mutation: dropping `SHELL_LAUNCH`'s name group → 4 fails (core `job-reads` + tools
+contract). Reverted from a backup; `git status --porcelain` empty.
+Attacks that found nothing: pod-supplied names are validated by every reader (daemon
+`jobMetaWire`, client `boundRow`/`gateExitMeta`, core labeller, TUI dock, phone
+Activity). Over RPC the `applyEvent` `background_exit` path is skipped
+(`remote-session.ts:2887`), so the name-less `jobNaming({command})` is not reached
+there. The phone live slot is kept (the last read of a group is the drawn one).
