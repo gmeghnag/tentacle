@@ -170,3 +170,22 @@ Red before green for each (§9); mutation-check the two trust tests.
 **Not verified here.** `apps/mobile` is not installed in this worktree (`@tentacle/client` does not resolve), so the mobile tests (`permission-sheet-desktop.test.ts`, `desktop-lease-view.test.ts`, new cases written), `tsc -p apps/mobile` and `scripts/e2e-gate.sh … --only 51-desktop-control` (fails at module resolution) could not run. The orchestrator's gate, run with mobile installed, has to verify them.
 
 ## Review
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM test gap; the code itself holds).
+
+**Findings.**
+1. **MEDIUM — the planned repeat-key test is missing; its mutation survives.** Implementation › Tests / OD6 require "repeat with different minutes → `PermissionNotPending`" in `packages/daemon/test/desktop-lease-choice-rpc.test.ts`; there is no such test anywhere (grep). Mutation: drop `settled.leaseMinutes === answer.leaseMinutes` from `packages/daemon/src/settled-answers.ts:58` → the 56 daemon/core desktop-lease tests stay green. Failure scenario this leaves unpinned: a `keyed` re-send after a link drop with other minutes would be a silent success (the person thinks 240 was taken, 10 was granted). Fix: add the test (same minutes → `{}`; different minutes → `PermissionNotPending`), show it red under the mutation.
+
+**Gate (narrow).** 12 touched files incl. mobile + json-schema: **231 pass, 0 fail**. `bun run lint`: clean. `bun run typecheck` (incl. `tsc -p apps/mobile`): clean. Full `bun run test` not run by this reviewer.
+
+**Mobile e2e** `--only 51-desktop-control`: **GATE FAIL ×2, both `maestro.DeviceUnreachableException … viewHierarchy`** (runs 1796096809502, 1796097210895; 28 s / 16 s, before the lease steps). Looks like simulator trouble, but an app crash would show up the same way, so this run neither passes nor fails the code. Stopped after two tries (AGENTS §0). Needs a re-run on a working simulator before merge.
+
+**Mutations (all reverted, `git status` clean):** drop `this.hostDesktop &&` in `permission-router.ts` → pod-rule test RED ✓; drop the cap in `extendLease` → 2 core tests RED ✓; disable OD6 check in `hosted-session.ts` → RED ✓; settled-answers key → **survives** (finding 1).
+
+**Attacks tried.** (a) Pod path: `hostDesktop` set only at `connect.ts`, `hop-targets.ts:383`, `WORKER_TRUST` and mobile `APP_CLIENT_OPTIONS`. A cli test pins that no other `cli/src` site sets it. With the bit off the router never sends minutes and the extend never sends `minutes` → holds. (b) Single broker: no new broker or prompt path; minutes ride the existing `PermissionResponse` → holds. (c) Forged minutes: schema int 1..240, the router re-checks it, core `leaseDurationMs` clamps it again, and `desktop.ts` opens a lease only on `grants && choice==="lease"` → holds. (d) TUI stale field across requests: `setMode(MENU)` on every new request and on answer → holds. (e) Lock screen still sends `allow_once` → unchanged.
+
+**Premises spot-checked TRUE:** `desktop.ts` gate/lease choice, `permission-map.ts` lease option, `settled-answers.ts` key, `desktop-leases.ts` extend/open. Execution's "mobile not verifiable" is stale: the mobile tests ran green here.
+
+**Executor behaviour:** followed the plan closely, with good trust-bit pinning. It skipped one planned test, and its Execution section doesn't say so.
+
+*— claude-opus-5-5, 2026-12-01 (same model family as the planner; executor was deepseek)*
