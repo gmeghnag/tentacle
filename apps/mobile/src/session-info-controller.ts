@@ -234,6 +234,12 @@ export interface SessionInfoController {
   /** Re-run every pull (pull-to-refresh, a Retry row). */
   refresh(): Promise<void>;
   /**
+   * The screen attached again (a resync, a retried attach). An OPEN sheet opens
+   * again: only `open()` re-follows the feeds on the new handle, and the reads on
+   * the old one were refused. A no-op while the sheet is closed.
+   */
+  reattached(): Promise<void>;
+  /**
    * Pull ONLY `session/context`, for the header's bar. The TUI asks it at attach
    * (`useSessionLink`: `askContext`), because a session attached after its turns
    * has no `agent_usage` to measure from — without this the bar would stay absent
@@ -735,6 +741,9 @@ export function createSessionInfo(port: InfoPort): SessionInfoController {
           emit();
         }) ?? null;
       await run();
+    },
+    reattached() {
+      return watching ? this.open() : Promise.resolve();
     },
     refresh() {
       // A refresh is a NEW attempt: the wake feed is re-installed too, so

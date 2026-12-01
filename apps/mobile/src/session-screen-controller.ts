@@ -1686,6 +1686,9 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
     // The header's context bar needs a figure NOW: a session attached after its
     // turns has no `agent_usage` to measure from (the TUI asks at attach too).
     if (info !== null) {
+      // An open sheet reloads and re-follows on THIS handle: after a resync its
+      // own `up` reads went to the one just left (fix/mobile-builtin-bg-reload).
+      void info.reattached().catch(() => {});
       void info.loadContext().catch(() => {});
     }
     // The header's folder, when the route brought none (a push, a new session).

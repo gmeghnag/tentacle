@@ -1,6 +1,6 @@
 # fix/mobile-builtin-bg-reload — The Tools sheet reloads itself after a link drop
 
-> **Status:** execution STOPPED. The approved slices are in, but **the bug still reproduces in the app**. The amendment below needs approval.
+> **Status:** executed, with Amendment 1. Flow 34 is green on the simulator. Review pending.
 > **Branch:** `fix/mobile-builtin-bg-reload`
 > **Type:** fix · **Size:** S · **Blast:** cross-module · **Suited:** Sonnet, standard Review
 > **Changelog:** `changelog.d/mobile-builtin-bg-reload.fixed.md`
@@ -330,5 +330,71 @@ after: skills=error/error builtins=error/error
 
 With one change made from outside (the `trace` hook calls `screen.openInfo()`
 after `resync kept`): `after: skills=ready builtins=ready`.
+
+### Amendment 1 — as built
+
+*— claude-sonnet-5-5, 2026-12-01.* This supersedes "the fragment's claim is not
+true" and the RED e2e result above.
+
+**Load-bearing re-check:** `repro.test.ts` 4 pass. `repro-screen.test.ts`: the
+three reads get `-32003` before the re-attach, and an `openInfo()` after the
+resync ends `ready`.
+
+**As built:**
+- `session-info-controller.ts`: `reattached()` runs `open()` only while
+  `watching`.
+- `session-screen-controller.ts` `attach()`: calls it on success, before
+  `loadContext()`. With the sheet open, context is read twice. This is harmless.
+- `session-info-resume.test.ts`: one real daemon + `createSessionScreen` test.
+- `session-info-controller.test.ts`: two fake-port tests. The first checks that
+  a switch on the NEW handle repaints and the old listener is gone. The second
+  checks the no-op when never opened or after `close()`. The repaint check is
+  here, not in the real-daemon test.
+- Drift: flow 34 now waits for the first band, `tools-tool:fs_read`.
+  `scrollUntilVisible tools-tool:shell` failed with the fix in (run
+  `1796114342486`): the screen showed Skills 4 and Built-in 14, `shell` was in
+  the hierarchy, and the list had not scrolled. So the earlier RED run
+  `1796113690564` is not the pair for the green run below.
+
+**Red:** screen test, before the source edit: 7 pass / 1 fail,
+`skills`/`builtins` `error:error`. The two fake-port tests were red only on the
+missing method; M5 and M6 prove them.
+
+**Mutations** (each reverted; the two files then 64 pass / 0 fail):
+
+| Mutation | Result (63 pass / 1 fail each) |
+|---|---|
+| M4 `attach()` does not call `reattached()` | the real-screen test fails |
+| M5 no `watching` guard | the closed-sheet no-op test fails |
+| M6 `refresh()` instead of `open()` | the new-handle repaint test fails |
+
+**Green:** 64 covering test files, 1218 pass / 0 fail. `biome check` on the 5
+changed TS files is clean. No schema or protocol change. The full gate was not
+run (the orchestrator's).
+
+**E2E, final flow.** RED is this tree minus the `reattached()` call, which
+behaves as `57b4fb23` does. `main` itself was not run. The failure screenshot
+shows "Couldn't load built-in tools" and no Skills or Built-in count.
+
+```
+RED   run 1796114732674
+34-hub-tools  FAIL    71       1
+GATE FAIL — 0 passed, 1 failed, 0 known-bug, 0 quarantined (of 1; 71 s)
+GREEN run 1796114637384
+34-hub-tools  PASS    56       1
+GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 56 s)
+```
+
+The flow is still a smoke check (old rows can satisfy the wait). The proof is
+the real-screen test. The full e2e gate was not run.
+
+**Left as is:**
+- The reads on the old handle are still sent to `onPullError`. A brief error
+  flash is possible; it was not measured.
+- A failed resync followed by the retry on `up` goes through the same
+  `attach()`. It has no test of its own.
+- The green run printed an `RpcError: connection closed` stack at teardown. From
+  reading the code, it is the held `HOLD Charlie` turn, which `e2e/seed.ts:97-101`
+  starts without a `catch`. That file is unchanged. Not checked on `main`.
 
 ## Review

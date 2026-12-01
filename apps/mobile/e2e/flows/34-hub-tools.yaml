@@ -57,9 +57,9 @@ appId: so.tentacle.app
     timeout: 15000
 - tapOn:
     id: "tools-segment-tool"
-- scrollUntilVisible:
-    element:
-      id: "tools-tool:shell"
-    direction: DOWN
+# The FIRST band, so no scroll: it is above the fold at the middle detent.
+- extendedWaitUntil:
+    visible:
+      id: "tools-tool:fs_read"
     timeout: 15000
 - assertNotVisible: "Couldn't load.*"

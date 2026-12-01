@@ -481,6 +481,58 @@ describe("MCP/skill switches (docs/feat/session-capabilities.md S5)", () => {
       .sections.find((s) => s.id === "mcp")
       ?.rows.find((row) => row.title === "k8s");
 
+  // docs/fix/mobile-builtin-bg-reload.md, Amendment 1.
+  test("`reattached` moves an open sheet to the new handle: its switches repaint", async () => {
+    const before = fakeCaps();
+    const after = fakeCaps();
+    let live = before;
+    let asked = 0;
+    const info = createSessionInfo(
+      withCaps(before, {
+        session: () => ({
+          skills: () => {
+            asked += 1;
+            return Promise.resolve(emptySkills);
+          },
+          context: () => Promise.resolve({ used: 1, exact: true }),
+          capabilities: live,
+        }),
+      }),
+    );
+    await info.open();
+    live = after;
+    await info.reattached();
+    expect(asked).toBe(2);
+    expect(before.listeners.size).toBe(0);
+    after.push(after.applied({ kind: "mcp", name: "k8s", enabled: false }), "laptop");
+    expect(k8s(info.state())?.switch?.on).toBe(false);
+  });
+
+  test("`reattached` does nothing while the sheet is closed (never opened, or closed)", async () => {
+    const caps = fakeCaps();
+    let asked = 0;
+    const info = createSessionInfo(
+      withCaps(caps, {
+        session: () => ({
+          skills: () => {
+            asked += 1;
+            return Promise.resolve(emptySkills);
+          },
+          context: () => Promise.resolve({ used: 1, exact: true }),
+          capabilities: caps,
+        }),
+      }),
+    );
+    await info.reattached();
+    expect(asked).toBe(0);
+    expect(caps.listeners.size).toBe(0);
+    await info.open();
+    info.close();
+    await info.reattached();
+    expect(asked).toBe(1);
+    expect(caps.listeners.size).toBe(0);
+  });
+
   test("a tap sends ONE set; the row flips only on the daemon's echo (not optimistic)", async () => {
     const caps = fakeCaps();
     const gate = deferred<void>();

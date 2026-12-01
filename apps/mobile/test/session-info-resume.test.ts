@@ -18,7 +18,13 @@ import { DomainErrorCode } from "@tentacle/protocol";
 import { ToolRegistry } from "@tentacle/tools";
 import { type DuplexChannel, createChannelPair } from "@tentacle/transport";
 import { createForegroundGate } from "../src/foreground-gate.ts";
-import { type SessionInfoController, createSessionInfo } from "../src/session-info-controller.ts";
+import { createSessionController } from "../src/session-controller.ts";
+import {
+  type InfoPort,
+  type SessionInfoController,
+  createSessionInfo,
+} from "../src/session-info-controller.ts";
+import { type SendableHandle, createSessionScreen } from "../src/session-screen-controller.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -57,8 +63,7 @@ function daemon(): SessionHost {
 }
 
 /** A client with one live session, dialling through the app's foreground gate. */
-async function dial() {
-  const host = daemon();
+async function dial(host: SessionHost = daemon(), join?: string) {
   const connect = (): DuplexChannel => {
     const [server, client] = createChannelPair();
     let connection: Connection | null = null;
@@ -84,12 +89,15 @@ async function dial() {
     onError: () => {},
   });
   await client.initialize();
-  const sid = crypto.randomUUID();
+  const sid = join ?? crypto.randomUUID();
+  // `join`: the session already runs on `host`, and the screen makes its own attach.
   const handle = client.newSession(undefined, sid);
-  for await (const _event of handle.send("hi")) {
-    // drain: the session is open on the daemon
+  if (join === undefined) {
+    for await (const _event of handle.send("hi")) {
+      // drain: the session is open on the daemon
+    }
   }
-  return { client, gate, sid, handle };
+  return { host, client, gate, sid, handle };
 }
 
 /** The controller, wired like `App.tsx` wires it, with every session pull counted. */
@@ -188,6 +196,91 @@ describe("the Tools sheet across a link drop", () => {
     expect(s.info.state().link).toBe("up");
     expect(s.reported).toEqual([]);
     s.stop();
+  });
+});
+
+/**
+ * Amendment 1: the REAL screen. After a background it resyncs on `up` (leaves the
+ * session and attaches again), so the sheet's reads on the old handle are refused.
+ */
+describe("the Tools sheet on the real screen", () => {
+  test("background with the sheet open, resume → the resync's attach reloads it", async () => {
+    const laptop = await dial();
+    const phone = await dial(laptop.host, laptop.sid);
+    const trace: string[] = [];
+    const screen = createSessionScreen({
+      sessionId: phone.sid,
+      archived: false,
+      title: "t",
+      project: "p",
+      controller: createSessionController<SendableHandle>({
+        newSession: (id) =>
+          phone.client.newSession(undefined, id, undefined, {
+            attach: {},
+          }) as unknown as SendableHandle,
+      }),
+      broker: new PermissionBroker(),
+      now: () => Date.now(),
+      trace: (event) => {
+        if (event.kind === "attach" || event.kind === "resync") {
+          trace.push(`${event.kind} ${event.state}`);
+        }
+      },
+      info: (handle): InfoPort => ({
+        daemon: () => phone.client.daemonInfo(),
+        now: () => Date.now(),
+        computerName: () => "mac",
+        title: () => "t",
+        phase: () => (handle() === null ? "failed" : "open"),
+        sessionId: phone.sid,
+        mcpStatus: () => phone.client.mcpStatus(),
+        sessionList: () => phone.client.sessionList({ limit: 200 }),
+        session: () => {
+          const live = handle() as unknown as typeof phone.handle | null;
+          return live === null
+            ? null
+            : {
+                skills: () => live.skills(),
+                tools: () => live.tools(),
+                context: () => live.context(),
+              };
+        },
+        onLink: (listener) =>
+          phone.client.onLinkStatus((s) => listener(s.state === "up" ? "up" : "down")),
+      }),
+    });
+    const off = phone.client.onLinkStatus((s) => screen.link(s.state === "up"));
+    const kinds = () => {
+      const info = screen.state().info;
+      const kind = (p: { readonly state: string; readonly kind?: string } | undefined) =>
+        p?.state === "error" ? `error:${p.kind}` : p?.state;
+      return {
+        mcp: kind(info?.tools.mcp),
+        skills: kind(info?.tools.skills),
+        builtins: kind(info?.tools.builtins),
+        context: (info?.openContext ?? null) === null ? "none" : "ready",
+      };
+    };
+    screen.appState("active");
+    await screen.open();
+    await screen.openInfo();
+    expect(kinds()).toEqual(allReady);
+
+    screen.appState("background");
+    phone.gate.suspend();
+    await until("link down", () => screen.state().info?.link === "down");
+    screen.appState("active");
+    phone.gate.resume();
+    await until("the resync ended", () =>
+      trace.some((line) => line === "resync kept" || line === "resync done"),
+    );
+    await until("sheet settled", () => !Object.values(kinds()).includes("loading"));
+    expect(kinds()).toEqual(allReady);
+
+    off();
+    screen.dispose();
+    laptop.client.close();
+    phone.client.close();
   });
 });
 
