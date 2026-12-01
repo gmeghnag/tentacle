@@ -21,7 +21,7 @@ function winHost(env: Record<string, string | undefined> = {}): ShellHost {
     env: {
       ProgramW6432: "C:\\Program Files",
       ProgramFiles: "C:\\Program Files",
-      LOCALAPPDATA: "C:\\Users\\giuli\\AppData\\Local",
+      LOCALAPPDATA: "C:\\Users\\alice\\AppData\\Local",
       SystemRoot: "C:\\Windows",
       ...env,
     },
@@ -70,13 +70,13 @@ describe("resolveShell on win32 (docs/feat/windows-shell.md D2)", () => {
   test("winget's USER scope (%LOCALAPPDATA%\\Programs\\Git) is probed last", () => {
     const host = winHost({ ProgramW6432: undefined, ProgramFiles: undefined });
     const shell = resolveShell(
-      (path) => path === "C:\\Users\\giuli\\AppData\\Local\\Programs\\Git\\usr\\bin\\bash.exe",
+      (path) => path === "C:\\Users\\alice\\AppData\\Local\\Programs\\Git\\usr\\bin\\bash.exe",
       host,
     );
     expect(shell).toEqual({
-      path: "C:\\Users\\giuli\\AppData\\Local\\Programs\\Git\\usr\\bin\\bash.exe",
+      path: "C:\\Users\\alice\\AppData\\Local\\Programs\\Git\\usr\\bin\\bash.exe",
       kind: "bash",
-      gitRoot: "C:\\Users\\giuli\\AppData\\Local\\Programs\\Git",
+      gitRoot: "C:\\Users\\alice\\AppData\\Local\\Programs\\Git",
     });
   });
 

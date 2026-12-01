@@ -85,7 +85,7 @@ B5 non-vacuity: an earlier run with a short (non-overflowing) transcript gave
 under test).
 
 **Windows run: NOT YET DONE.** This planner session's permission mode denied
-`ssh` to 192.168.1.2 (`This command requires approval`), so the Windows column of
+`ssh` to <win-pc> (`This command requires approval`), so the Windows column of
 the table is empty. Running it is step S0 of Execution (below); the fix set is
 decided by its result.
 
@@ -144,7 +144,7 @@ clicks vanish while letters and arrows (synthesized by the reader) still work. A
 **S0 — run the probe on Windows (executor, first, before any edit).**
 
 1. Mac: `git -C <worktree> bundle create /Users/gmeghnag/tentacle/.tentacle/tmp/windows-terminal-tui/branch.bundle feat/windows-terminal-tui`.
-2. `scp -i ~/.ssh/win-pc-key` the bundle to `giuli@192.168.1.2:` and the two
+2. `scp -i ~/.ssh/<key>` the bundle to `<user>@<win-pc>:` and the two
    target-side scripts (`stdin-hex.ts`, `tui-harness.ts`; `driver.ts` and
    `pty-bridge.py` stay on the Mac) to `tentacle-w2/.tentacle/tmp/windows-terminal-tui/`
    (create it).
@@ -297,7 +297,7 @@ What was attempted, each refused with a "requires approval" message:
 
 | Attempt | Result |
 |---|---|
-| `ssh -o BatchMode=yes … giuli@192.168.1.2` (read-only: `git log`, `git status`, `Test-Path node_modules`, `bun --version` in `tentacle-w2`) | `This command requires approval` |
+| `ssh -o BatchMode=yes … <user>@<win-pc>` (read-only: `git log`, `git status`, `Test-Path node_modules`, `bun --version` in `tentacle-w2`) | `This command requires approval` |
 | Mac baseline re-run: `bun driver.ts A mac && bun driver.ts B mac` | `This Bash command contains multiple operations. The following parts require approval: …` |
 | `python3 -I` comparison of the scratch scripts with the Appendix | `This command requires approval` |
 
@@ -308,20 +308,20 @@ reproduces. The Preconditions' `file:line` claims were not re-checked either.
 
 **To resume** (from a session or shell allowed to `ssh`/`scp`). On the Mac, with
 `S=/Users/gmeghnag/tentacle/.tentacle/tmp/windows-terminal-tui` and
-`K=~/.ssh/win-pc-key`, from the worktree:
+`K=~/.ssh/<key>`, from the worktree:
 
 ```sh
 git bundle create "$S/branch.bundle" feat/windows-terminal-tui
-scp -i $K "$S/branch.bundle" giuli@192.168.1.2:
-ssh -i $K giuli@192.168.1.2 'New-Item -ItemType Directory -Force tentacle-w2\.tentacle\tmp\windows-terminal-tui; cd tentacle-w2; git status --short'
+scp -i $K "$S/branch.bundle" <user>@<win-pc>:
+ssh -i $K <user>@<win-pc> 'New-Item -ItemType Directory -Force tentacle-w2\.tentacle\tmp\windows-terminal-tui; cd tentacle-w2; git status --short'
 ```
 
 `tentacle-w2` is relative to `%USERPROFILE%`. Check that `git status` output
 before the `reset --hard` below, which discards tracked changes in that clone.
 
 ```sh
-scp -i $K "$S/stdin-hex.ts" "$S/tui-harness.ts" giuli@192.168.1.2:tentacle-w2/.tentacle/tmp/windows-terminal-tui/
-ssh -i $K giuli@192.168.1.2 'cd tentacle-w2; git fetch $env:USERPROFILE\branch.bundle feat/windows-terminal-tui; git reset --hard FETCH_HEAD'
+scp -i $K "$S/stdin-hex.ts" "$S/tui-harness.ts" <user>@<win-pc>:tentacle-w2/.tentacle/tmp/windows-terminal-tui/
+ssh -i $K <user>@<win-pc> 'cd tentacle-w2; git fetch $env:USERPROFILE\branch.bundle feat/windows-terminal-tui; git reset --hard FETCH_HEAD'
 cd "$S" && bun driver.ts A win && bun driver.ts B win
 ```
 
@@ -356,7 +356,7 @@ trigger has fired.
 | 3 MEDIUM, QuickEdit left off | **PARTIAL**: row VT amended (A3); no code or test; unverified |
 | 4 MEDIUM, B1/B6 probe artefact | **PARTIAL**: driver fixed and tested on the Mac; not run through ConPTY |
 
-**1.** The read-only `ssh … giuli@192.168.1.2 'cd tentacle-w2; git status
+**1.** The read-only `ssh … <user>@<win-pc> 'cd tentacle-w2; git status
 --short; …'` returned `This command requires approval`. No retry and no other
 route. The resume commands above still apply. It needs a shell or session
 allowed to `ssh` and `scp`, then the owner checklist. **W10 is not done.**
@@ -446,7 +446,7 @@ fragment changed: no VT or CB trigger has fired.
 I tried S0's read-only preflight once:
 
 ```sh
-ssh -o BatchMode=yes -o ConnectTimeout=10 -i ~/.ssh/win-pc-key giuli@192.168.1.2 \
+ssh -o BatchMode=yes -o ConnectTimeout=10 -i ~/.ssh/<key> <user>@<win-pc> \
   'cd tentacle-w2; git status --short; git log --oneline -1; Test-Path node_modules; bun --version'
 ```
 
@@ -685,8 +685,8 @@ import { join } from "node:path";
 const [layer = "A", target = "mac"] = process.argv.slice(2);
 const here = import.meta.dir;
 const script = layer === "A" ? "stdin-hex.ts" : "tui-harness.ts";
-const WIN = "giuli@192.168.1.2";
-const KEY = `${process.env.HOME}/.ssh/win-pc-key`;
+const WIN = "<user>@<win-pc>";
+const KEY = `${process.env.HOME}/.ssh/<key>`;
 const argv =
   target === "win"
     ? ["ssh", "-tt", "-i", KEY, WIN,

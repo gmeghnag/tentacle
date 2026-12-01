@@ -316,7 +316,7 @@ needed). Green = after, on macOS AND natively. No new skip on macOS/Linux
 executor has no PC credential either; the exact native close, and which part the
 win32 kill-unit unit tests now cover off-Windows, is under "Fix round 1"
 below.) This session could not reach the
-PC: every `ssh … giuli@192.168.1.2` needed an approval the session did not
+PC: every `ssh … <user>@<win-pc>` needed an approval the session did not
 have. DeepSeek's probe scripts are in `.tentacle/tmp/windows-shell/`
 (`probe0-3.ts`, `probe3.ps1`, `dbg.ts`; `probe1.ts` = create job → spawn Git
 Bash `sleep & sleep` → assign → `TerminateJobObject` → CIM count), but their
@@ -440,7 +440,7 @@ POSIX — red on the old `void`).
   accepting a bare pid — win32-only, so they belong to finding 1's native list.
 
 **Finding 1 — still open, and I could not close it: no credential.**
-`ssh -o BatchMode=yes giuli@192.168.1.2 'echo SSH_OK'` →
+`ssh -o BatchMode=yes <user>@<win-pc> 'echo SSH_OK'` →
 `Permission denied (publickey,password,keyboard-interactive)`; no key of this
 host is authorised and no password is available (an interactive prompt would
 hang the run). Recorded fact, not an attempt to hide it: **nothing has been run
@@ -493,8 +493,8 @@ full gate is the orchestrator's.
 *— claude-code_2-1-332_agent (AI_AGENT env; the exact model id is not surfaced to the executor), 2026-11-30*
 
 Responds to Review round 2. **Finding 1 (HIGH) CLOSED** — the PC was reachable
-this time: the key the task scope names (`ssh -i ~/.ssh/win-pc-key
-giuli@192.168.1.2`, PowerShell 5.1, bun 1.4.5) works, and the clone
+this time: the key the task scope names (`ssh -i ~/.ssh/<key>
+<user>@<win-pc>`, PowerShell 5.1, bun 1.4.5) works, and the clone
 `%USERPROFILE%\tentacle-w2` (at `e6270f95`, the paths-2 + TUI-glyph main) was
 given the branch from a local `git bundle`. **The native green was NOT green**:
 13 real win32 failures. All are fixed below.

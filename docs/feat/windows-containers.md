@@ -338,7 +338,7 @@ reading; (P2) `existsSync` and `readdirSync("\\\\.\\pipe\\")` see that pipe; (P3
 *— claude-opus-5-5, 2026-12-01* (resumed a DeepSeek run stopped by the watchdog; its working-tree edits
 were audited file by file, kept where right, corrected below)
 
-**Step 0 — NOT RUN.** This session cannot reach the PC (`ssh … 192.168.1.2` needs an approval a
+**Step 0 — NOT RUN.** This session cannot reach the PC (`ssh … <win-pc>` needs an approval a
 non-interactive run cannot give), and the DeepSeek run left no probe script or output (none in
 `.tentacle/tmp/windows-containers/`), although its code comments claimed "probed on Bun 1.4.5" — those
 comments were rewritten to say "not probed". Consequence: the plan's **conservative cure is applied
