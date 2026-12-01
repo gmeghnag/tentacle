@@ -313,4 +313,36 @@ orchestrator's at merge (§10) — this run's budget allowed only the narrow for
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-opus-5-5, 2026-12-01* (fresh context; same model family as the planner, different from the executor)
+
+**Verdict: REQUEST-CHANGES.**
+
+**Gate:** touched files 119 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Full `bun run test`: 23165 pass · 15 skip · 13–15 fail. **9 fail deterministically on this branch** (they still fail when their files run alone); ssh-dialer + e2e-remote fail only under parallel load (timeouts) and pass alone.
+
+1. **HIGH — the gate is red: 9 existing tests break, and none were updated.**
+   - `packages/cli/test/main.test.ts` ×3 (`ps / rm … slice E`), `output-streams.test.ts` (`ps (data on stdout only)`), `model-free-commands.test.ts` (`ps lists`): they still run plain `ps`, which now prints the session table. They need `ps --workloads`.
+   - `packages/daemon/test/session-list.test.ts` H1: a `toEqual` does not expect the new `clients` field.
+   - `packages/cli/test/builtin-skills.test.ts` T8: `tentacle/SKILL.md` is stale after the USAGE change (`bun run skills:gen`).
+   - `scripts/test/posix-only.test.ts` ×2: the new `expectPosixMode` sites in `packages/cli/test/tui-presence.test.ts` are not pinned.
+2. **MEDIUM — `daemon stop` skips the running-turn confirmation when the list fails** (`packages/cli/src/daemon-stop.ts:179-180`).
+   - When the list returns a fault (`needs_token` from a loopback `--token` daemon, `not_responding`, `too_old`), `running` is treated as `[]` and SIGTERM goes out with no question and no `--yes`. So when the turn state is unknown, a live turn can be cut without being asked.
+   - Fix: treat an unknown turn state like a running turn (ask on a TTY; without a TTY, refuse unless `--yes`), and add a test.
+
+**Mutations (each failed the test, then reverted; tree byte-identical):**
+- `clientBreakdown` counting app as terminal → T3 ×3 fail.
+- `stopPlan` lock-holder check dropped → T6 ×2 fail.
+- `withPresence`'s `finally` marking `running` → T5 ×2 fail.
+
+**Attacks tried:**
+- Real CLI `ps` against a TCP server that accepts but never answers the WebSocket upgrade (a real SIGSTOPped daemon, which T4 does not model — its server completes the upgrade): exit 0 in 1.87 s, row `not responding`. Holds, because `main` calls `process.exit`; the pending dial is never closed (low).
+- Proxy `this` hazard in `withPresence`: there are no `#private` fields on the controller path. Holds.
+- `attachments` is a `Set` (`hosted-session.ts:1162`), so the breakdown sums to `attached`. Holds.
+
+**Low (not blocking):**
+- The plan's `exit`-listener removal of the presence record is absent (the next read sweeps it anyway).
+- The protocol comment says a `connect` from another laptop is "neither". It declares `tentacle`, so it is counted as `terminal`.
+- Two pod-presence rows can share one uid.
+
+**Executor:** the drift (D1–D9) is documented honestly. The "script gate failures" commit did not leave the full gate green.
+
+**Mobile e2e:** not run — the diff touches no `apps/mobile` code (one additive optional list field, strip-parsed).
