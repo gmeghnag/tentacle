@@ -30,6 +30,7 @@
 	reverse_proxy 127.0.0.1:4200 {
 		# REPLACE the client's header: the process takes the right-most hop.
 		header_up X-Forwarded-For {remote_host}
+		header_down -Via # names the proxy software; nothing needs it
 		# Live apps stream (server-sent events, long responses): pass bytes on at once.
 		flush_interval -1
 	}
