@@ -9,28 +9,63 @@
  * `-REVEAL`; `at > 0` → `at !== undefined` (a `0` would read 1970).
  */
 import { describe, expect, test } from "bun:test";
-import { REVEAL, SLOP, claimsPan, revealOffset, timeLabel } from "../src/row-swipe.ts";
+import { REVEAL, SLOP, canScrollOn, claimsPan, revealOffset, timeLabel } from "../src/row-swipe.ts";
 
 describe("claimsPan: a clearly horizontal LEFTWARD move, on a row that has a time", () => {
   test("a long leftward horizontal move is ours", () => {
-    expect(claimsPan({ dx: -40, dy: 2 }, true)).toBe(true);
+    expect(claimsPan({ dx: -40, dy: 2 }, true, false)).toBe(true);
   });
 
   test("vertical (a scroll), diagonal, rightward (the back-swipe) and sub-slop are not", () => {
-    expect(claimsPan({ dx: -40, dy: 40 }, true)).toBe(false); // 1:1
-    expect(claimsPan({ dx: -30, dy: 20 }, true)).toBe(false); // 1.5:1
-    expect(claimsPan({ dx: 40, dy: 2 }, true)).toBe(false); // rightward: native back
-    expect(claimsPan({ dx: -SLOP, dy: 0 }, true)).toBe(false); // not PAST the slop
-    expect(claimsPan({ dx: -SLOP - 1, dy: 1 }, true)).toBe(true);
+    expect(claimsPan({ dx: -40, dy: 40 }, true, false)).toBe(false); // 1:1
+    expect(claimsPan({ dx: -30, dy: 20 }, true, false)).toBe(false); // 1.5:1
+    expect(claimsPan({ dx: 40, dy: 2 }, true, false)).toBe(false); // rightward: native back
+    expect(claimsPan({ dx: -SLOP, dy: 0 }, true, false)).toBe(false); // not PAST the slop
+    expect(claimsPan({ dx: -SLOP - 1, dy: 1 }, true, false)).toBe(true);
   });
 
   test("a row with no time never claims: no dead gesture", () => {
-    expect(claimsPan({ dx: -200, dy: 0 }, false)).toBe(false);
+    expect(claimsPan({ dx: -200, dy: 0 }, false, false)).toBe(false);
   });
 
   test("exactly 2:1 is still ours (the ratio is a floor, not a bound)", () => {
-    expect(claimsPan({ dx: -24, dy: 12 }, true)).toBe(true);
-    expect(claimsPan({ dx: -24, dy: 13 }, true)).toBe(false);
+    expect(claimsPan({ dx: -24, dy: 12 }, true, false)).toBe(true);
+    expect(claimsPan({ dx: -24, dy: 13 }, true, false)).toBe(false);
+  });
+});
+
+describe("a block that can still scroll owns the pan", () => {
+  const at = (offset: number, viewport = 300, content = 800) =>
+    canScrollOn({ offset, viewport, content });
+
+  test("canScrollOn: content left past the trailing edge", () => {
+    expect(at(0)).toBe(true);
+    expect(at(250)).toBe(true);
+    expect(at(498)).toBe(true);
+  });
+
+  test("canScrollOn: at the end (within 1 pt) or past it, no", () => {
+    expect(at(500)).toBe(false);
+    expect(at(499)).toBe(false); // the slack for a fractional layout
+    expect(at(530)).toBe(false); // the right bounce
+  });
+
+  test("canScrollOn: fitting or unmeasured content never owns", () => {
+    expect(at(0, 300, 300)).toBe(false);
+    expect(at(0, 300, 200)).toBe(false);
+    expect(at(0, 0, 800)).toBe(false);
+    expect(at(0, 300, 0)).toBe(false);
+    expect(at(0, 0, 0)).toBe(false);
+  });
+
+  test("canScrollOn: the left bounce with overflow still has somewhere to go", () => {
+    expect(at(-20)).toBe(true);
+  });
+
+  test("claimsPan: a pan a block owns is never the row's", () => {
+    expect(claimsPan({ dx: -40, dy: 2 }, true, true)).toBe(false);
+    expect(claimsPan({ dx: 40, dy: 2 }, true, true)).toBe(false);
+    expect(claimsPan({ dx: -40, dy: 40 }, true, true)).toBe(false);
   });
 });
 

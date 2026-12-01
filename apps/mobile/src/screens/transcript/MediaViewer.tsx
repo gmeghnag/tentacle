@@ -25,6 +25,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { type ViewerItem, viewerPageAt } from "../../media-layout.ts";
 import { DENSE_FONT_SCALE, type Palette, radius, space, typography } from "../../theme.ts";
+import { HScrollBlock, HScrollPress } from "../../ui/HScrollBlock.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Text } from "../../ui/Text.tsx";
 
@@ -106,40 +107,42 @@ export function MediaViewer({
             <Icon name="xmark" color={palette.label} size={16} />
           </Pressable>
         </View>
-        <ScrollView
-          horizontal
-          pagingEnabled
-          showsHorizontalScrollIndicator={false}
-          // The tap's own page: the pager starts where the person pointed.
-          contentOffset={{ x: Math.max(0, index) * width, y: 0 }}
-          // The resting page drives the count and Share (`viewerPageAt`, pure).
-          onMomentumScrollEnd={(event) =>
-            setPage(viewerPageAt(event.nativeEvent.contentOffset.x, width, items.length))
-          }
-          onLayout={(event) => setPageHeight(event.nativeEvent.layout.height)}
-          style={styles.pager}
-        >
-          {items.map((item, position) => (
-            <ScrollView
-              // iOS's own pinch: a page twice the screen's size is reachable.
-              key={item.uri}
-              maximumZoomScale={4}
-              minimumZoomScale={1}
-              centerContent
-              style={{ width, height: pageHeight }}
-              contentContainerStyle={styles.page}
-            >
-              <Image
-                testID={`media-viewer-photo-${position}`}
-                source={{ uri: item.uri }}
+        {/* The row's long-press is not the pager's: no Pressable inside it. */}
+        <HScrollPress.Provider value={null}>
+          <HScrollBlock
+            pagingEnabled
+            showsHorizontalScrollIndicator={false}
+            // The tap's own page: the pager starts where the person pointed.
+            contentOffset={{ x: Math.max(0, index) * width, y: 0 }}
+            // The resting page drives the count and Share (`viewerPageAt`, pure).
+            onMomentumScrollEnd={(event) =>
+              setPage(viewerPageAt(event.nativeEvent.contentOffset.x, width, items.length))
+            }
+            onLayout={(event) => setPageHeight(event.nativeEvent.layout.height)}
+            style={styles.pager}
+          >
+            {items.map((item, position) => (
+              <ScrollView
+                // iOS's own pinch: a page twice the screen's size is reachable.
+                key={item.uri}
+                maximumZoomScale={4}
+                minimumZoomScale={1}
+                centerContent
                 style={{ width, height: pageHeight }}
-                resizeMode="contain"
-                accessibilityIgnoresInvertColors
-                accessibilityLabel={item.label}
-              />
-            </ScrollView>
-          ))}
-        </ScrollView>
+                contentContainerStyle={styles.page}
+              >
+                <Image
+                  testID={`media-viewer-photo-${position}`}
+                  source={{ uri: item.uri }}
+                  style={{ width, height: pageHeight }}
+                  resizeMode="contain"
+                  accessibilityIgnoresInvertColors
+                  accessibilityLabel={item.label}
+                />
+              </ScrollView>
+            ))}
+          </HScrollBlock>
+        </HScrollPress.Provider>
         <View style={styles.bar}>
           <Text
             numberOfLines={2}
