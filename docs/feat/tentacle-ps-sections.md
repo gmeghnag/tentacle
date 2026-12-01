@@ -294,3 +294,27 @@ kubernetes x/agents: not reachable — exec credential plugin "sh" failed: no an
 `62559135` touches only `ssh-dialer.test.ts` (waits for the `101` instead of 2 s of sleeps): outside the task's feature, test-only; passes here. No new HIGH/MEDIUM.
 
 **Gate:** 12 test files: 352 pass, 0 fail; `bun run typecheck` and `bun run lint` clean. Full suite not run. Tree clean before this section.
+
+## Review
+
+*— claude-sonnet-5-5, 2026-12-01* (round 3, fresh context). The spawn prompt asked for the signature `claude-opus-5-5`; the session reports `claude-sonnet-5-5`, so that is what is signed. Same model as planner and executor: shared blind spots are possible.
+
+**Verdict: PASS** (`main...a48ecf7d`; no new HIGH/MEDIUM)
+
+**Gate:** the touched test files plus `daemon-stop` and `packages/config/test`: 903 pass, 0 fail (52 files); `bun run typecheck` and `bun run lint` clean. Full suite not run.
+
+**Mutations** (`.tentacle/tmp/tentacle-ps-sections/r3-mut.ts`, file restored after each; 14/14 killed): fault-only SESSIONS section; archived counted; no `serveId` → `off`; fault rows in the table; raw folder; streams awaited after kill; server override loads the kubeconfig; context dropped; build outside the bound; long exec timeout; filter conflict removed; `-q` asks engines; filtered view asks engines; `gone` shown.
+
+**Real CLI process** (`r3-e2e.ts`, temp config and HOME, local fake API):
+
+| Case | Result |
+|---|---|
+| nothing | the nothing line, exit 0 |
+| plugin `sleep 8`, grandchild holds the pipe, 3 entries | exit at 1.6 s, one note |
+| plugin exits 0, background child holds stdout | exit at 1.8 s, `unreachable` |
+| 8 entries, 0.6 s plugin, plain `ps` | all answered (`gone`, hidden) |
+| same, `--workloads -a` | all 8 answered, none `unreachable` |
+
+**§7:** WHERE still comes from the laptop index (`hostOptionsFor(entry)`); engine and plugin text is sanitised; no secret in argv; no new pod-to-laptop effect.
+
+**Not covered:** a plugin prompting on `/dev/tty` and killed at 1.3 s was not tried. Plugins slower than about 1.3 s read `unreachable` in plain `ps` (documented debt).
