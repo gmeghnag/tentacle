@@ -63,3 +63,25 @@ This is an in-context review, which is enough for an S task with a contained
 blast.
 
 *— claude-opus-5-5, 2026-12-01*
+
+## Execution — round 2: ssh-dialer (01/12 16:40)
+
+The second `bun run release 0.11.0 --dry-run` passed the gate (23649 pass,
+0 fail) but failed its coverage pass on «sshDialer: process-group kill on close»
+`[8018 ms]`: the grandchild never wrote its pid within the 8 s `pidDeadline`.
+Every bound in `packages/docker/test/ssh-dialer.test.ts` that waits on a
+condition is now load-proof:
+- `pidDeadline` goes from 8 s to 20 s, and the group-kill deadline from 5 s to
+  15 s (the grandchild is long-lived, `setInterval`, so a missed kill still
+  fails);
+- the engine-start loop goes from 100 to 500 tries, and the drain loop from 100
+  to 400;
+- the 16 MiB end-event deadline goes from 8 s to 20 s;
+- the `runExec` `timeoutMs` goes from 8 s to 30 s;
+- every per-test limit is now 60 s.
+
+The file alone under 24 `yes` processes with `--coverage` passes both before and
+after (24/24), so the red is only the release's coverage pass inside the full
+parallel run. The real check is that pass, re-run after the merge.
+
+*— claude-opus-5-5, 2026-12-01*

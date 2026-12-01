@@ -55,7 +55,7 @@ const fakeEngine = join(import.meta.dir, "fake-engine.ts");
 // fine time out ("the fake ssh never wrote its stderr"). Same reasoning as
 // `scripts/test/release.test.ts`: give the machine time, keep the assertion
 // event-driven (a real hang still fails, just later).
-setDefaultTimeout(30_000);
+setDefaultTimeout(60_000);
 
 type Seen = { argv: string[]; env: Record<string, string>; options: Record<string, unknown> };
 
@@ -117,7 +117,7 @@ beforeAll(async () => {
     stdout: "ignore",
     stderr: "ignore",
   });
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 500; i++) {
     try {
       const s = await Bun.connect({
         unix: socketPath,
@@ -338,7 +338,7 @@ describe("sshDialer: the client only ever sees a Dialer (real request + exec hij
     expect(got).toEqual(['{"id":1}', '{"id":2}']);
     channel.close();
     await closed; // the engine ends the stream (stdin EOF) → the channel closes
-  }, 20_000);
+  }, 60_000);
 });
 
 describe("sshDialer: process-group kill on close", () => {
@@ -369,7 +369,7 @@ setInterval(() => {}, 1000);`,
     // generous dead-man switch, not the assertion: under a loaded gate bun's own
     // boot (the ssh child, then the grandchild) is what takes the time, so
     // waiting on a fixed short duration made this test fail by scheduling luck.
-    const pidDeadline = Date.now() + 8_000;
+    const pidDeadline = Date.now() + 20_000;
     let childPid = 0;
     while (childPid === 0 && Date.now() < pidDeadline) {
       await Bun.sleep(20);
@@ -391,7 +391,7 @@ setInterval(() => {}, 1000);`,
     expect(alive(childPid)).toBe(true); // the grandchild is running before close()
     duplex.close();
     // SIGTERM → SIGKILL (KILL_GRACE_MS = 2000). Poll until the grandchild is gone.
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + 15_000;
     let stillAlive = true;
     for (;;) {
       await Bun.sleep(100);
@@ -400,7 +400,7 @@ setInterval(() => {}, 1000);`,
       if (Date.now() > deadline) break;
     }
     expect(stillAlive).toBe(false); // the group kill reached the grandchild
-  }, 30_000);
+  }, 60_000);
 });
 
 describe("sshDialer: early-exit classification", () => {
@@ -525,11 +525,11 @@ describe("sshDialer: how the stream ends (exit 0 after the response = a normal c
       { dial: async () => await dial(), apiPath: async () => "/v1.52" },
       { container: "n", command: ["cat"] },
       new TextEncoder().encode("hello"),
-      { timeoutMs: 8000 },
+      { timeoutMs: 30_000 },
     );
     expect(result.stdout).toBe("hello");
     expect(result.exitCode).toBe(0);
-  }, 15_000);
+  }, 60_000);
 });
 
 describe("sshDialer: a broken pipe", () => {
@@ -553,7 +553,7 @@ describe("sshDialer: a broken pipe", () => {
       // Wait on the EVENT (the child died and every pending write failed), never on
       // a duration: 16 MiB of writes to a dead child take however long the machine
       // takes, so a fixed 1 s fence failed by scheduling luck under a loaded gate.
-      const deadline = Date.now() + 8_000;
+      const deadline = Date.now() + 20_000;
       while ((ends === 0 || duplex.buffered !== 0) && Date.now() < deadline) {
         await Bun.sleep(20);
       }
@@ -563,7 +563,7 @@ describe("sshDialer: a broken pipe", () => {
     } finally {
       process.off("unhandledRejection", onUnhandled);
     }
-  }, 10_000);
+  }, 60_000);
 });
 
 describe("sshDialer: backpressure (the FileSink Promise is the drain signal)", () => {
@@ -587,7 +587,7 @@ describe("sshDialer: backpressure (the FileSink Promise is the drain signal)", (
       duplex.write(new Uint8Array(total).fill(1));
       expect(duplex.buffered).toBeGreaterThan(0); // the reader is asleep: the write is pending
       const ended = new Promise<Error | undefined>((resolve) => duplex.setOnEnd(resolve));
-      for (let i = 0; i < 100 && drains === 0; i++) {
+      for (let i = 0; i < 400 && drains === 0; i++) {
         await Bun.sleep(50);
       }
       expect(drains).toBeGreaterThan(0);
@@ -596,7 +596,7 @@ describe("sshDialer: backpressure (the FileSink Promise is the drain signal)", (
       expect(await ended).toBeUndefined();
       expect(got).toBe(total);
     },
-    20_000,
+    60_000,
   );
 });
 
@@ -645,5 +645,5 @@ describe("sshDialer: half-close (end() = the child's stdin EOF; reading continue
     duplex.end();
     expect(await ended).toBeUndefined();
     expect(chunks.join("")).toContain("ping");
-  }, 10_000);
+  }, 60_000);
 });
