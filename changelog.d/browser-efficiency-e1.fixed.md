@@ -1,0 +1,1 @@
+- **Browser reads are honest.** The Chrome extension lists only visible controls, reads text and controls inside open shadow DOM, and says when a read is cut. Update or reload the extension to get it.

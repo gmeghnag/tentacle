@@ -8,12 +8,15 @@
   const FLAG = "__tentacleConsoleHook";
   if (globalThis[FLAG]) return;
   Object.defineProperty(globalThis, FLAG, { value: true, enumerable: false });
+  // Cut here, ending in `…`: this side sliced first, so page.js's own clip never
+  // saw an over-length entry and a cut string looked complete (Review 4).
+  const cut = (s, max) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
   const emit = (level, text, stack) => {
     try {
       const detail = JSON.stringify({
         level,
-        text: String(text).slice(0, 2000),
-        ...(stack ? { stack: String(stack).slice(0, 4000) } : {}),
+        text: cut(String(text), 2000),
+        ...(stack ? { stack: cut(String(stack), 4000) } : {}),
       });
       document.dispatchEvent(new CustomEvent("__tentacle_console", { detail }));
     } catch {
