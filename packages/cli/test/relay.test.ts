@@ -29,7 +29,7 @@ import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { planAttach } from "../src/attach-plan.ts";
 import { type JoinDeps, joinRun } from "../src/attach-run.ts";
 import type { TentacleConfig } from "../src/config.ts";
-import { dialControl } from "../src/control-socket.ts";
+import { dialControl, readControlToken } from "../src/control-socket.ts";
 import type { EngineHost } from "../src/engine-host.ts";
 import type { attachEngineRuntime } from "../src/engine-runtime.ts";
 import { keptDir, keptFileName, readKept, recordKept } from "../src/kept-index.ts";
@@ -3079,5 +3079,50 @@ describe("9d + H1: one writer for the run's job count (docs/feat/shell-jobs-pane
     clock.t += 1000;
     await waitFor(() => owner(dir)?.state === "idle", "the poll's end");
     expect(await afterGrace(exit)).toBe(0);
+  });
+});
+
+describe("win32: the control socket's token, and `stop` (docs/feat/windows-local-ipc.md)", () => {
+  const short = (): string => join(mkdtempSync(join(tmpdir(), "ctlw-")), "c.sock");
+
+  test("`stop` is the signal's path: the turn is cancelled, saved, exit 0", async () => {
+    // Mutation: make `stop` a no-op → the ask stays, exit never comes.
+    const pod = resident(new Scripted([SHELL_CALL]));
+    const path = short();
+    const { dir, store, start } = rig({}, { controlPath: () => path });
+    const exit = start(pod.attach);
+    await waitFor(() => owner(dir)?.state === "waiting-permission", "the ask");
+    const conn = await dialControl(path);
+    if (conn === null) throw new Error("no control socket");
+    expect(await conn.send({ op: "stop" })).toEqual({ ok: true });
+    expect(await afterGrace(exit)).toBe(0);
+    expect(pod.execs).toEqual([]);
+    const { records } = await store.loadAll();
+    expect(records[0]?.messages.map((m) => m.role)).toContain("user");
+  });
+
+  test("win32: the token file is written before the listen and goes with the relay", async () => {
+    // Mutation: serve without the token → the bare dial below is served.
+    const pod = resident(new Scripted([SHELL_CALL]));
+    const path = short();
+    const { dir, start } = rig({}, { controlPath: () => path, platform: "win32" });
+    const exit = start(pod.attach);
+    await waitFor(() => readControlToken(dir) !== undefined, "the token file");
+    const token = readControlToken(dir);
+    if (token === undefined) throw new Error("no token");
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
+    await waitFor(() => owner(dir)?.state === "waiting-permission", "the ask");
+    // A dialler with no token is not served: it never reaches `onControl`.
+    const bare = await dialControl(path);
+    expect(bare).not.toBeNull();
+    await expect(bare?.send({ op: "stop" })).rejects.toThrow();
+    bare?.close();
+    expect(owner(dir)?.state).toBe("waiting-permission");
+    const conn = await dialControl(path, { token });
+    if (conn === null) throw new Error("the authenticated dial was refused");
+    expect(await conn.send({ op: "stop" })).toEqual({ ok: true });
+    expect(await afterGrace(exit)).toBe(0);
+    expect(readControlToken(dir)).toBeUndefined(); // close() took it
+    expect(pod.execs).toEqual([]);
   });
 });

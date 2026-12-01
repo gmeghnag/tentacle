@@ -10,7 +10,7 @@ import { linkState } from "@tentacle/browser";
 import type { BrowserHostPort } from "@tentacle/daemon";
 import type { BrowserStatusResult } from "@tentacle/protocol";
 import type { BrowserToolset } from "@tentacle/tools";
-import { hubSocketPath, probeSocket } from "./browser-host.ts";
+import { probeHub } from "./browser-host.ts";
 import { type BrowserInstallEnv, chromeManaged, nativeHostInstalled } from "./browser-install.ts";
 import type { BrowserLink } from "./browser-link.ts";
 
@@ -43,7 +43,7 @@ export function defaultBrowserLinkProbes(
 ): BrowserLinkProbes {
   return {
     manifestOk: () => nativeHostInstalled(env),
-    hubAnswers: () => probeSocket(hubSocketPath(env.configDir)),
+    hubAnswers: () => probeHub(env.configDir, process.platform),
     chromeRunning: chromeRunningDarwin,
     managed: () => chromeManaged(env),
   };

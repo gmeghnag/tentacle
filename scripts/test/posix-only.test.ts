@@ -197,6 +197,8 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     ["packages/exec/test/confinement.test.ts", 9],
   ],
   os: [
+    // The two real-process `serve --resident` cases: the pod resident is Linux-only.
+    ["packages/cli/test/serve-resident.test.ts", 2],
     // The three delivery cases (SIGTERM/SIGHUP/SIGINT) are one inline marker in a
     // loop over the signal list — win32 has no way to deliver any of them.
     ["packages/cli/test/serve-signal-record.test.ts", 1],

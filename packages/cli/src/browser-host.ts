@@ -12,7 +12,15 @@
  * The extension's own events (`tab_closed`, `detached`, `handover`) arrive on
  * the same stream; the hub applies the ownership effect and broadcasts.
  */
-import { chmodSync, lstatSync, mkdirSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { type Server, type Socket, createConnection, createServer } from "node:net";
 import { join } from "node:path";
 import {
@@ -31,9 +39,13 @@ import {
   encodeNative,
 } from "@tentacle/browser";
 import { ByteFramer } from "@tentacle/transport";
+import { acceptAuth, requestAuth } from "./local-auth.ts";
+import { endpointAuth, newToken, pipeName } from "./local-endpoint.ts";
 
 /** macOS `sun_path` is 104 bytes, the terminating NUL included. */
 const SUN_PATH_MAX = 103;
+/** The hub record's own on-disk version (`<configDir>/browser/hub.json`). */
+const HUB_RECORD_VERSION = 1;
 export const CHROME_CLOSED_MESSAGE =
   "Chrome closed during the action — it may or may not have happened";
 export { NO_EXTENSION_MESSAGE } from "@tentacle/browser";
@@ -44,6 +56,77 @@ export function browserDir(configDir: string): string {
 }
 export function hubSocketPath(configDir: string): string {
   return join(browserDir(configDir), "hub.sock");
+}
+
+export function hubRecordPath(configDir: string): string {
+  return join(browserDir(configDir), "hub.json");
+}
+
+/**
+ * Where the hub answers. POSIX: `<configDir>/browser/hub.sock`, guarded by its
+ * file mode. win32: a random named pipe (a pipe has no mode and its default
+ * DACL lets Everyone read), guarded by a token, both recorded for our own
+ * daemons in `hub.json` (docs/feat/windows-local-ipc.md D1/D3).
+ */
+export type HubEndpoint =
+  | { readonly kind: "socket"; readonly path: string }
+  | { readonly kind: "pipe"; readonly pipe: string; readonly token: string };
+
+/** The recorded win32 endpoint; `null` when there is none, or it is unreadable. */
+export function readHubRecord(configDir: string): HubEndpoint | null {
+  let text: string;
+  try {
+    text = readFileSync(hubRecordPath(configDir), "utf8");
+  } catch {
+    return null; // no record: no hub (a retry happens on the next connect)
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null; // a half-written record reads as "no hub", never as a dial
+  }
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const r = parsed as Record<string, unknown>;
+  if (
+    r.schemaVersion !== HUB_RECORD_VERSION ||
+    typeof r.pipe !== "string" ||
+    r.pipe === "" ||
+    typeof r.token !== "string" ||
+    r.token === ""
+  ) {
+    return null;
+  }
+  return { kind: "pipe", pipe: r.pipe, token: r.token };
+}
+
+/** Write the record atomically (temp + rename): a reader never sees half a JSON. */
+export function writeHubRecord(
+  configDir: string,
+  endpoint: Extract<HubEndpoint, { kind: "pipe" }>,
+): void {
+  const target = hubRecordPath(configDir);
+  const temp = `${target}.${process.pid}.tmp`;
+  writeFileSync(
+    temp,
+    `${JSON.stringify(
+      { schemaVersion: HUB_RECORD_VERSION, pipe: endpoint.pipe, token: endpoint.token },
+      null,
+      2,
+    )}\n`,
+    { mode: 0o600 },
+  );
+  renameSync(temp, target);
+}
+
+/** The hub's endpoint on this platform; `null`: a win32 host with no record yet. */
+export function hubEndpoint(
+  configDir: string,
+  platform: string = process.platform,
+): HubEndpoint | null {
+  return endpointAuth(platform) === "token"
+    ? readHubRecord(configDir)
+    : { kind: "socket", path: hubSocketPath(configDir) };
 }
 
 /**
@@ -69,6 +152,34 @@ export function probeSocket(path: string): Promise<boolean> {
   });
 }
 
+/**
+ * True when the pipe answers behind its token: a squatter on a stale name, or a
+ * hub whose record was replaced, proves nothing and is not a live hub.
+ */
+export function probePipe(endpoint: Extract<HubEndpoint, { kind: "pipe" }>): Promise<boolean> {
+  return new Promise((resolve) => {
+    const s = createConnection(endpoint.pipe);
+    s.once("error", () => resolve(false));
+    s.once("connect", () => {
+      void requestAuth(s, { token: endpoint.token, kind: "hub" }).then((authed) => {
+        if (authed === null) {
+          resolve(false);
+          return;
+        }
+        s.destroy();
+        resolve(true);
+      });
+    });
+  });
+}
+
+/** Does a live hub answer where this platform keeps it? (`browser status`, the host's start.) */
+export function probeHub(configDir: string, platform: string = process.platform): Promise<boolean> {
+  const endpoint = hubEndpoint(configDir, platform);
+  if (endpoint === null) return Promise.resolve(false);
+  return endpoint.kind === "socket" ? probeSocket(endpoint.path) : probePipe(endpoint);
+}
+
 interface Pending {
   readonly conn: Conn;
   readonly reqId: number;
@@ -88,6 +199,10 @@ export interface HubOptions {
   /** An op the extension never answers fails after this (default 30 s). */
   readonly opTimeoutMs?: number;
   readonly littleEndian?: boolean;
+  /** Default this process's platform: it decides how the hub is guarded. */
+  readonly platform?: string;
+  /** win32 (tests on POSIX too): mint the endpoint instead of `pipeName` + `newToken`. */
+  readonly mint?: () => Extract<HubEndpoint, { kind: "pipe" }>;
 }
 
 export interface Hub {
@@ -102,7 +217,11 @@ export interface Hub {
 }
 
 export function createHub(options: HubOptions): Hub {
-  const sock = hubSocketPath(options.configDir);
+  const platform = options.platform ?? process.platform;
+  /** win32: the pipe has no mode, so every peer proves the record's token first. */
+  const piped = endpointAuth(platform) === "token";
+  /** What `start()` bound to; `null` until then. */
+  let bound: HubEndpoint | null = null;
   const timeoutMs = options.opTimeoutMs ?? 30_000;
   const ownership = new Ownership();
   // Traced traffic per tab (2 000 entries / 8 MiB each): pulled by the owner
@@ -266,7 +385,7 @@ export function createHub(options: HubOptions): Hub {
     }
   }
 
-  function onConnection(socket: Socket): void {
+  function serveConn(socket: Socket): (chunk: Uint8Array) => void {
     const conn: Conn = { socket, daemonId: undefined };
     conns.add(conn);
     const framer = new ByteFramer(
@@ -301,7 +420,6 @@ export function createHub(options: HubOptions): Hub {
       },
       HUB_MAX_LINE_BYTES,
     );
-    socket.on("data", (d) => framer.push(new Uint8Array(d)));
     socket.on("error", () => {});
     socket.on("close", () => {
       conns.delete(conn);
@@ -317,30 +435,90 @@ export function createHub(options: HubOptions): Hub {
         }
       }
     });
+    return (chunk) => framer.push(chunk);
+  }
+
+  /**
+   * One connection: on win32 nothing is parsed until the peer proved it holds
+   * the token — a rogue client could drive the browser, a rogue hub could feed
+   * forged page content to the model, so both directions are guarded.
+   */
+  function onConnection(socket: Socket): void {
+    if (!piped) {
+      const feed = serveConn(socket);
+      socket.on("data", feed);
+      return;
+    }
+    const endpoint = bound;
+    if (endpoint === null || endpoint.kind !== "pipe") {
+      socket.destroy();
+      return;
+    }
+    void acceptAuth(socket, { token: endpoint.token, kind: "hub" }).then((authed) => {
+      if (authed === null) {
+        return; // not ours: destroyed, and no frame was ever parsed
+      }
+      const feed = serveConn(socket);
+      authed.attach(feed);
+    });
+  }
+
+  /** Bind the endpoint (a socket, or a fresh pipe + token on win32); false = a live hub. */
+  async function bind(): Promise<boolean> {
+    const dir = browserDir(options.configDir);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    chmodSync(dir, 0o700);
+    if (piped) {
+      // A LIVE hub (the one its record names) owns this browser: another Chrome
+      // profile exits here, as it does on POSIX.
+      const live = readHubRecord(options.configDir);
+      if (live !== null && live.kind === "pipe" && (await probePipe(live))) return false;
+      const minted = options.mint?.() ?? {
+        kind: "pipe" as const,
+        pipe: pipeName("hub"),
+        token: newToken(),
+      };
+      writeHubRecord(options.configDir, minted);
+      const s = createServer(onConnection);
+      server = s;
+      // EADDRINUSE throws: a live pipe name cannot be listened twice.
+      await new Promise<void>((resolve, reject) => {
+        s.once("error", reject);
+        s.listen(minted.pipe, () => resolve());
+      });
+      // Two hosts can both find no live hub and both mint: the later record
+      // wins, and the loser closes so exactly one hub is reachable.
+      const now = readHubRecord(options.configDir);
+      if (now === null || now.kind !== "pipe" || now.pipe !== minted.pipe) {
+        await new Promise<void>((resolve) => s.close(() => resolve()));
+        server = undefined;
+        return false;
+      }
+      bound = minted;
+      return true;
+    }
+    const sock = hubSocketPath(options.configDir);
+    if (sock.length > SUN_PATH_MAX) {
+      throw new Error(`hub socket path is too long (${sock.length} > ${SUN_PATH_MAX}): ${sock}`);
+    }
+    if (lstatSync(sock, { throwIfNoEntry: false }) !== undefined) {
+      if (await probeSocket(sock)) return false;
+      rmSync(sock, { force: true });
+    }
+    const s = createServer(onConnection);
+    server = s;
+    await new Promise<void>((resolve, reject) => {
+      s.once("error", reject);
+      s.listen(sock, () => resolve());
+    });
+    chmodSync(sock, 0o600);
+    bound = { kind: "socket", path: sock };
+    return true;
   }
 
   const hubApi: Hub = {
     ownership,
-    async start() {
-      const dir = browserDir(options.configDir);
-      if (sock.length > SUN_PATH_MAX) {
-        throw new Error(`hub socket path is too long (${sock.length} > ${SUN_PATH_MAX}): ${sock}`);
-      }
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
-      chmodSync(dir, 0o700);
-      if (lstatSync(sock, { throwIfNoEntry: false }) !== undefined) {
-        if (await probeSocket(sock)) return false;
-        rmSync(sock, { force: true });
-      }
-      const s = createServer(onConnection);
-      server = s;
-      await new Promise<void>((resolve, reject) => {
-        s.once("error", reject);
-        s.listen(sock, () => resolve());
-      });
-      chmodSync(sock, 0o600);
-      return true;
-    },
+    start: bind,
     fromChrome(chunk) {
       decoder.push(chunk);
     },
@@ -359,9 +537,19 @@ export function createHub(options: HubOptions): Hub {
       const s = server;
       server = undefined;
       for (const c of conns) c.socket.end();
+      const at = bound;
+      bound = null;
       if (s !== undefined) {
         await new Promise<void>((resolve) => s.close(() => resolve()));
-        rmSync(sock, { force: true });
+        if (at !== null && at.kind === "socket") {
+          rmSync(at.path, { force: true });
+        } else if (at !== null && at.kind === "pipe") {
+          // Only OUR record: a hub that took the name over keeps its own.
+          const now = readHubRecord(options.configDir);
+          if (now !== null && now.kind === "pipe" && now.pipe === at.pipe) {
+            rmSync(hubRecordPath(options.configDir), { force: true });
+          }
+        }
       }
     },
   };

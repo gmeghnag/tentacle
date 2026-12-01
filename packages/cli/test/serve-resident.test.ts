@@ -516,44 +516,54 @@ describe("the resident (`serve --resident`)", () => {
       }
     }
 
-    test("SIGTERM the moment the lock exists (no handler yet): the next resident starts", async () => {
-      const { base, dir, socket } = realDir();
-      const first = start(base);
-      await until(() => generations(dir).length > 0, 10_000);
-      first.child.kill("SIGTERM");
-      await first.exited;
-      const next = start(base);
-      try {
-        await until(() => generations(dir)[0] === ".lock.2", 10_000);
-        await serving(socket);
-      } finally {
-        next.child.kill("SIGTERM");
-        await next.exited;
-      }
-      expect(generations(dir)).toEqual([".lock.2"]);
-      expect(readFileSync(join(dir, ".lock.2"), "utf8")).toBe("");
-    }, 30_000);
+    // The pod resident is Linux-only (docs/feat/windows-local-ipc.md D6): both
+    // real-process tests are skipped on win32.
+    posixOnly("os")(
+      "SIGTERM the moment the lock exists (no handler yet): the next resident starts",
+      async () => {
+        const { base, dir, socket } = realDir();
+        const first = start(base);
+        await until(() => generations(dir).length > 0, 10_000);
+        first.child.kill("SIGTERM");
+        await first.exited;
+        const next = start(base);
+        try {
+          await until(() => generations(dir)[0] === ".lock.2", 10_000);
+          await serving(socket);
+        } finally {
+          next.child.kill("SIGTERM");
+          await next.exited;
+        }
+        expect(generations(dir)).toEqual([".lock.2"]);
+        expect(readFileSync(join(dir, ".lock.2"), "utf8")).toBe("");
+      },
+      30_000,
+    );
 
-    test("four racing on a stale lock: exactly one is left serving", async () => {
-      const { base, dir, socket } = realDir();
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, ".lock.1"), "999999");
-      const racers = [start(base), start(base), start(base), start(base)];
-      let lost = 0;
-      for (const r of racers) {
-        void r.exited.then((code) => {
-          if (code === 1) lost++;
-        });
-      }
-      try {
-        await until(() => lost === 3, 20_000);
-        await serving(socket);
-        expect(lost).toBe(3);
-      } finally {
-        for (const r of racers) r.child.kill("SIGTERM");
-        await Promise.all(racers.map((r) => r.exited));
-      }
-    }, 30_000);
+    posixOnly("os")(
+      "four racing on a stale lock: exactly one is left serving",
+      async () => {
+        const { base, dir, socket } = realDir();
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, ".lock.1"), "999999");
+        const racers = [start(base), start(base), start(base), start(base)];
+        let lost = 0;
+        for (const r of racers) {
+          void r.exited.then((code) => {
+            if (code === 1) lost++;
+          });
+        }
+        try {
+          await until(() => lost === 3, 20_000);
+          await serving(socket);
+          expect(lost).toBe(3);
+        } finally {
+          for (const r of racers) r.child.kill("SIGTERM");
+          await Promise.all(racers.map((r) => r.exited));
+        }
+      },
+      30_000,
+    );
   });
 
   test("a stale socket file and a dead pid's lock (the resident crashed) → taken over", async () => {

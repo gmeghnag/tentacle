@@ -33,7 +33,9 @@ import {
   type ControlRequest,
   type ControlServer,
   controlSocketPath,
+  controlTokenPath,
   serveControl,
+  writeControlToken,
 } from "./control-socket.ts";
 import type { EngineHost } from "./engine-host.ts";
 import { armExitNet, attachEngineRuntime } from "./engine-runtime.ts";
@@ -42,6 +44,7 @@ import { type KeepAwakeOptions, createKeepAwake } from "./keep-awake.ts";
 import { type KeptRemoval, bounded, removalFate, removeVerifiedKept } from "./kept-cmd.ts";
 import { keptDir, keptFileName, readKept } from "./kept-index.ts";
 import type { KeptEntry } from "./kept.ts";
+import { endpointAuth, newToken } from "./local-endpoint.ts";
 import { FLUSH_ON_EXIT_TIMEOUT_MS, type LocalRuntime } from "./local-runtime.ts";
 import { type ProcOf, acquireResidentLock, selfCommand } from "./pod-resident.ts";
 import { relayPolicy } from "./relay-policy.ts";
@@ -147,6 +150,8 @@ export interface RelayDeps {
   readonly keepAwake?: Partial<Pick<KeepAwakeOptions, "platform" | "spawn">>;
   /** Where the control socket goes; default `controlSocketPath` (`null`: no socket). */
   readonly controlPath?: (dir: string, stem: string) => string | null;
+  /** Default this process's platform: it decides how a local socket is guarded. */
+  readonly platform?: string;
   /** How long a prepared hand-over may wait for its `commit`. */
   readonly leaseMs?: number;
   /** How long the relay drains the model calls it serves after a hand-over. */
@@ -192,11 +197,18 @@ export async function runRelay(deps: RelayDeps): Promise<number> {
   });
   // The hand-over's socket (docs/feat/detached-handover.md); off its usual
   // path it is recorded, so an `attach` finds it.
+  const platform = deps.platform ?? process.platform;
   const controlAt = (
     deps.controlPath ??
     ((d: string, stem: string) =>
-      controlSocketPath(d, stem, { tmp: tmpdir(), uid: process.getuid?.() ?? 0 }))
+      controlSocketPath(d, stem, { tmp: tmpdir(), uid: process.getuid?.() ?? 0, platform }))
   )(dir, spec.stem);
+  /**
+   * win32: a pipe has no file mode, so the guard is the token in
+   * `<runDir>/control.token` (docs/feat/windows-local-ipc.md D1/D5). POSIX
+   * keeps 0600 and its wire byte-for-byte (D2).
+   */
+  const controlToken = endpointAuth(platform) === "token" ? newToken() : undefined;
   let model = initialRelay;
   let written = "";
   // The current turn's id, minted here and in every record from the first: a
@@ -274,7 +286,12 @@ export async function runRelay(deps: RelayDeps): Promise<number> {
   let abortHandover = (_why: string): void => {};
 
   const stopSignal = new AbortController();
-  const offStop = (deps.onStop ?? stopOnSignals)(() => {
+  /**
+   * The ONE stop path: a signal, or (win32, where SIGTERM is TerminateProcess)
+   * the control `stop` op. Cancel the turn, hand back its wake, let the exit
+   * plan and the net decide (docs/feat/windows-local-ipc.md D4).
+   */
+  function requestStop(): void {
     if (committing || model.handover === "done") {
       // Handed over: the turn is the TUIs' (P2: aborting `send` would cancel
       // it); only the drain is cut short.
@@ -289,7 +306,8 @@ export async function runRelay(deps: RelayDeps): Promise<number> {
     emit({ type: "stop" });
     abortHandover("the relay was stopped");
     stopSignal.abort();
-  });
+  }
+  const offStop = (deps.onStop ?? stopOnSignals)(requestStop);
   let disarmNet = (): void => {};
   /**
    * The net's save check (docs/fix/detach-live.md R6, owner 2026-11-02): a crash
@@ -499,6 +517,15 @@ export async function runRelay(deps: RelayDeps): Promise<number> {
     log(`hand-over aborted: ${why}`);
   };
   const onControl = async (request: ControlRequest, peer: ControlPeer): Promise<ControlReply> => {
+    // The graceful stop (win32, D4): the SAME path a signal takes, so the turn
+    // is cancelled and saved and the exit net decides (a later relay of this
+    // run answers `invalid` to `stop`: the caller then stops it hard).
+    if (request.op === "stop") {
+      if (!leaving) {
+        requestStop();
+      }
+      return { ok: true };
+    }
     if (request.op === "prepare") {
       if (model.stopping) {
         return { ok: false, reason: "stopped" };
@@ -555,14 +582,23 @@ export async function runRelay(deps: RelayDeps): Promise<number> {
   };
   if (controlAt !== null && !stopSignal.signal.aborted) {
     try {
-      control = await serveControl(controlAt, {
-        onRequest: onControl,
-        onClose: (peer) => {
-          if (peer === preparer) {
-            abortHandover("the attacher went away");
-          }
+      // BEFORE the listen: a CRASHed relay leaves a stale token the next one
+      // overwrites, and an attacher never dials a pipe with no token.
+      if (controlToken !== undefined) {
+        writeControlToken(dir, controlToken);
+      }
+      control = await serveControl(
+        controlAt,
+        {
+          onRequest: onControl,
+          onClose: (peer) => {
+            if (peer === preparer) {
+              abortHandover("the attacher went away");
+            }
+          },
         },
-      });
+        controlToken === undefined ? {} : { token: controlToken, tokenFile: controlTokenPath(dir) },
+      );
     } catch (error) {
       log(`no control socket: ${error instanceof Error ? error.message : String(error)}`);
     }

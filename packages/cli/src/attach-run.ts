@@ -21,7 +21,12 @@ import { PermissionBroker } from "@tentacle/core";
 import type { RunQuit } from "@tentacle/tui";
 import type { AttachPlan, QuitPlan } from "./attach-plan.ts";
 import { quitPlan } from "./attach-plan.ts";
-import { type ControlConn, dialControl } from "./control-socket.ts";
+import {
+  type ControlConn,
+  dialControl,
+  readControlToken,
+  stopDetachedRun,
+} from "./control-socket.ts";
 import type { EngineHost } from "./engine-host.ts";
 import type { EngineRuntime } from "./engine-runtime.ts";
 import {
@@ -32,8 +37,9 @@ import {
   removeVerifiedKept,
 } from "./kept-cmd.ts";
 import type { KeptEntry } from "./kept.ts";
+import { isPipePath } from "./local-endpoint.ts";
 import type { LocalRuntime } from "./local-runtime.ts";
-import { type ProcOf, acquireResidentLock, lockHolder, residentStop } from "./pod-resident.ts";
+import { type ProcOf, acquireResidentLock, lockHolder } from "./pod-resident.ts";
 import type { ResidentUse } from "./relay-state.ts";
 import {
   type OwnerRecord,
@@ -116,7 +122,7 @@ export interface JoinDeps {
   ) => () => void;
   /** Default `lockHolder(dir, procOf)`. */
   readonly lockOf?: (dir: string) => { readonly pid: number } | null;
-  /** `residentStop` of the run dir's lock holder (a draining relay). */
+  /** `stopDetachedRun` of the run dir's lock holder (a draining relay). */
   readonly stopHolder?: (dir: string) => Promise<unknown>;
   /** "Closing": how long to wait for a closing run's lock; default `RM_STOP_GRACE_MS`. */
   readonly closingWaitMs?: number;
@@ -155,13 +161,32 @@ const controlPathOf = (deps: JoinDeps): string =>
   deps.owner.control ?? join(deps.dir, "control.sock");
 
 /**
+ * Dial the run's control socket. On win32 the address is a pipe, guarded by the
+ * relay's token: a missing token is NO dial (never an unauthenticated one), so
+ * the caller's existing "no socket" refusal and liveness logic apply
+ * (docs/feat/windows-local-ipc.md). POSIX dials exactly as before.
+ */
+function dialPointer(deps: JoinDeps): (path: string) => Promise<ControlConn | null> {
+  if (deps.dial !== undefined) {
+    return deps.dial;
+  }
+  return (path) => {
+    if (!isPipePath(path)) {
+      return dialControl(path);
+    }
+    const token = readControlToken(deps.dir);
+    return token === undefined ? Promise.resolve(null) : dialControl(path, { token });
+  };
+}
+
+/**
  * Is the run's lock held by a relay draining after its hand-over? It answers
  * its socket `handed_over`, with no effect on it; a TUI closing the run has no
  * socket. Under a TUI record this is the one way to tell the two apart.
  */
 async function relayDraining(deps: JoinDeps): Promise<boolean> {
   const times = { ...HANDOVER_TIMES, ...deps.handoverTimes };
-  const conn = await (deps.dial ?? dialControl)(controlPathOf(deps)).catch(() => null);
+  const conn = await dialPointer(deps)(controlPathOf(deps)).catch(() => null);
   if (conn === null) {
     return false;
   }
@@ -179,7 +204,7 @@ async function prepareHandover(
 ): Promise<Prepared> {
   const times = { ...HANDOVER_TIMES, ...deps.handoverTimes };
   const now = deps.now ?? Date.now;
-  const dial = deps.dial ?? dialControl;
+  const dial = dialPointer(deps);
   const path = controlPathOf(deps);
   const start = now();
   let toldBusy = false;
@@ -598,7 +623,7 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
           spared = true;
           deleting = false;
         } else {
-          await (deps.stopHolder ?? ((d) => residentStop(d, RELAY_STOP_GRACE_MS, deps.procOf)))(
+          await (deps.stopHolder ?? ((d) => stopDetachedRun(d, RELAY_STOP_GRACE_MS, deps.procOf)))(
             dir,
           );
         }

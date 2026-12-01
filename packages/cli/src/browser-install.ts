@@ -16,7 +16,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { isAbsolute, join } from "node:path";
 import { BROWSER_HOST_NAME, BROWSER_HOST_SUBCOMMAND, browserExtensionIds } from "@tentacle/browser";
 import { EXTENSION_ASSETS } from "./browser-extension-assets.ts";
-import { browserDir, hubSocketPath, probeSocket } from "./browser-host.ts";
+import { browserDir, probeHub } from "./browser-host.ts";
 
 export interface BrowserInstallEnv {
   readonly configDir: string;
@@ -299,7 +299,7 @@ export async function statusBrowser(env: BrowserInstallEnv): Promise<string[]> {
           `native host: not installed — ${noBrowserFound(targets)}`
         : "native host: not installed (or stale) — run `tentacle browser install`",
   );
-  const linked = await probeSocket(hubSocketPath(env.configDir));
+  const linked = await probeHub(env.configDir, platform);
   const link = linked
     ? "chrome link: connected (extension running)"
     : "chrome link: not running (Chrome closed, or the tentacle extension is not enabled)";
