@@ -145,7 +145,9 @@ export const ctrlCLayer: KeyLayer = {
     }
     // No abort handle (the turn is already settling) → nothing to stop: quit.
     if (step === "exit" || !snap.abortable()) {
-      return consumed({ kind: "quitRequest" });
+      // With another terminal attached a Ctrl+C only DETACHES: no dialog, and
+      // never a close-for-all (the typed `/quit` path would ask).
+      return consumed({ kind: others > 0 ? "exit" : "quitRequest" });
     }
     return consumed({ kind: "abortTurn" });
   },
