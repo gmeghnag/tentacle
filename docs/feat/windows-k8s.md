@@ -1,0 +1,304 @@
+# feat/windows-k8s — k8s from native Windows (slice W9)
+
+> **Status:** implementation (APPROVED — orchestrator decisions below, owner-delegated)
+> **Branch:** `feat/windows-k8s`
+> **Size:** S · **Blast:** cross-module · **Suited:** Sonnet plan/review, DeepSeek exec
+> **Changelog:** `changelog.d/windows-k8s.fixed.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-01*
+
+Slice W9 of `docs/eval/windows-support.md:365` (owner 2026-12-01 «Sì procedi»):
+`run`/`attach` against a cluster from a native Windows laptop. Pods stay Linux:
+nothing changes inside the pod. tentacle talks to the API server itself (Bun
+`fetch`/`WebSocket` with per-call `tls`, AGENTS §7 "Bun TLS + k8s"), so nothing
+needs installing on the PC. Three laptop-side facts decide whether it works:
+
+1. **`KUBECONFIG` is split on `:` — wrong on Windows.** The list separator there
+   is `;`, and every absolute path contains a `:` (`C:\…`). Two copies of the
+   rule: `packages/k8s/src/kube-auth.ts:77-84` (`fromEnv.split(":")[0]`, used by
+   `currentKubeContext` `:91`, `readKubeconfig` `:103`, `loadKubeClientOptions`
+   `:117`) and `packages/cli/src/engine-select.ts:539-545` (`kubeNamespace` `:577`,
+   with a host `join`). With `KUBECONFIG=C:\Users\u\.kube\config` both read the
+   relative file `C` → "no kubeconfig" / ENOENT. The default
+   (`join(homedir(), ".kube", "config")`) is already right on win32:
+   `homedir()` is `%USERPROFILE%`.
+2. **Exec-credential plugins are spawned as `Bun.spawnSync([exec.command, …args])`**
+   (`kube-auth.ts:59-75`, called at `:129-130`). On Windows the common plugins
+   are `kubelogin.exe`, `gke-gcloud-auth-plugin.exe`, `aws.exe`, and `.cmd`
+   shims (npm-installed tools, `gcloud.cmd`). Whether Bun 1.4.3 resolves a bare
+   name through `PATHEXT`, and whether it can start a `.cmd`/`.bat` at all
+   (Node refuses since CVE-2024-27980), is **not verified** — the PC was not
+   reachable from this planning session (ssh needed an approval it lacked).
+   The design below does not depend on either answer (OD2).
+3. **Pod-binary paths: no change needed.** The pod binary is picked by the POD's
+   arch (`packages/cli/src/pod-binary.ts:41-56`); a release reads
+   `<configDir>\bin\tentacle-bun-linux-<arch>` via `resolve`
+   (`packages/cli/src/pod-binary-build.ts:229-232`, `:340-347`) — filled on
+   win32 by `tentacle update`/`install.ps1` since W11 (merged e69232bf,
+   `update-plan.ts:84-94` names the win32 asset). In-pod paths are POSIX string
+   literals (`POD_BIN_PATH` `pod-binary.ts:33`, the stage command `:329`), never
+   a host `join`. W9 only re-runs the pod-binary tests natively (Execution 0).
+
+The 3 native fails the triage gave W9 (`cli/engine-select`, TRIAGE row 17) were
+test-side and already fixed by `windows-test-triage` (b00967e5: the test now
+builds `HOME_KUBECONFIG` with host `join`, `engine-select.test.ts:22`) — but it
+injects `platform: "linux"` (`:105-115`), so no test covers a win32 kubeconfig.
+
+**Repro** (to run on the PC, Execution step 0 — not run by the planner, ssh
+blocked): the script below is `.tentacle/tmp/windows-k8s/probe.ts` (copy it to
+`%USERPROFILE%\wk8s-tmp\probe.ts`; run
+`& "$env:USERPROFILE\.bun\bin\bun.exe" "$env:USERPROFILE\wk8s-tmp\probe.ts"`).
+It records how Bun spawns a bare `.exe`, a bare/absolute `.cmd`, a `%Path%`
+argument, and the `cmd.exe /d /s /c` verbatim form OD1 relies on. The `KUBECONFIG`
+half needs no PC: `"C:\\Users\\u\\.kube\\config".split(":")[0] === "C"`.
+
+```ts
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const dir = join(import.meta.dir, "bin");
+mkdirSync(dir, { recursive: true });
+const cmdFile = join(dir, "plugcmd.cmd");
+writeFileSync(cmdFile, "@echo off\r\necho ARGS=[%*]\r\necho ONE=[%~1]\r\n");
+const pathWith = `${dir};${process.env.Path ?? process.env.PATH ?? ""}`;
+const env = { ...process.env, Path: pathWith, PATH: pathWith } as Record<string, string>;
+const cmdExe = `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\cmd.exe`;
+function run(label: string, argv: string[], extra: Record<string, unknown> = {}): void {
+  try {
+    const p = Bun.spawnSync(argv, { env, stdout: "pipe", stderr: "pipe", ...extra });
+    console.log(`${label}: ok=${p.success} code=${p.exitCode} out=${JSON.stringify(p.stdout.toString().trim())} err=${JSON.stringify(p.stderr.toString().trim().slice(0, 200))}`);
+  } catch (e) { console.log(`${label}: THROW ${(e as Error).message}`); }
+}
+console.log(`bun ${Bun.version} which(whoami)=${Bun.which("whoami")} which(plugcmd,PATH)=${Bun.which("plugcmd", { PATH: pathWith })}`);
+run("1 bare .exe via PATH", ["whoami"]);
+run("2 bare .cmd via PATH", ["plugcmd", "a b", "c"]);
+run("3 absolute .cmd", [cmdFile, "a b", "c"]);
+run("4 absolute .cmd, %Path% arg", [cmdFile, "%Path%"]);
+run("5 cmd.exe /d /s /c verbatim", [cmdExe, "/d", "/s", "/c", `""${cmdFile}" "a b" "c""`], { windowsVerbatimArguments: true });
+```
+
+Output: *(to be pasted by the executor at step 0)*. Expected by OD1: line 5
+prints `ARGS=["a b" "c"]` and `ONE=[a b]`.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-01*
+
+### Load-bearing assumption
+
+**Every Windows-specific decision can be made by a pure function of
+`(platform, env, isFile)`, so it is unit-testable on any host with an injected
+win32 host, and the only native-only fact left is Bun's `windowsVerbatimArguments`
+handing a verbatim command line to `cmd.exe`.** Proven for the first half:
+kubeconfig resolution reads only `process.env.KUBECONFIG` + `homedir()`
+(`kube-auth.ts:77-84`), and the cli copy already takes an injected
+`EngineHostIO{env, platform, homeDir}` (`engine-select.ts:232-253`, `:577`); the
+plugin spawn reads only `process.env` + `exec` (`kube-auth.ts:59-68`). The second
+half: `windowsVerbatimArguments?: boolean` is a `Bun.spawnSync` option
+(`bun-types@1.1.37/bun.d.ts:5048`); its runtime effect on win32 is verified by
+the native test T4 (red/green on the PC) and probe line 5 — if it does not hand
+`""C:\…\x.cmd" "a b""` through intact, **STOP** and re-plan OD1.
+
+### Preconditions
+
+- cli already depends on `@tentacle/k8s` (`engine-select.ts:34-41`), which
+  re-exports `kube-auth.ts` (`packages/k8s/src/index.ts:15`): one shared rule is
+  possible without a new dependency.
+- `KubeExecConfig` = `{command, args?, env?, apiVersion?}` (`packages/k8s/src/kubeconfig.ts:22-27`).
+- W3's rule for a system binary on win32 is an absolute `%SystemRoot%\System32\…`
+  path, never a `PATH` lookup (`packages/exec/src/win-job.ts:284-285`,
+  `packages/exec/src/shell.ts:119-129`); OD1 reuses it for `cmd.exe`.
+- W2's platform-path pattern: `pathOf(platform)` → `win32 | posix`
+  (`packages/tui/src/os-open.ts:149`).
+- The test env guard points `KUBECONFIG` at `/nonexistent-tentacle-test-guard/kubeconfig`
+  and `HOME`/`USERPROFILE` at a scratch dir (`scripts/test-env-guard.ts:43`, `:67`,
+  `:73-74`), so no test reads a real kubeconfig on either OS.
+- §7 trust: the kubeconfig and its plugin are the laptop user's own (identity
+  side); the plugin already runs on the laptop today. No pod input reaches this
+  code; no new pod→laptop capability. No protocol, persistence or lifecycle path
+  is touched.
+
+### Design
+
+**D1 — one kubeconfig-path rule, in `@tentacle/k8s`.** Export from `kube-auth.ts`:
+
+```ts
+export function kubeconfigPath(
+  env: Readonly<Record<string, string | undefined>>,
+  homeDir: string,
+  platform: string,
+): string
+```
+
+`KUBECONFIG` split on `platform === "win32" ? ";" : ":"`; the first NON-EMPTY
+entry wins (kubectl ignores empty entries; first-entry-wins is today's rule, OD3);
+none → `pathOf(platform).join(homeDir, ".kube", "config")` (`win32`/`posix` from
+`node:path`). `defaultKubeconfigPath()` becomes
+`kubeconfigPath(process.env, homedir(), process.platform)`.
+`engine-select.ts` deletes its private copy (`:539-545`) and calls
+`kubeconfigPath(io.env, io.homeDir, io.platform)` at `:577`.
+
+**D2 — resolve the plugin command ourselves on win32 (OD2).** New pure function
+in `kube-auth.ts`:
+
+```ts
+export interface ExecPluginHost {
+  readonly platform: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly isFile: (path: string) => boolean;
+}
+export interface ExecPluginSpawn {
+  readonly argv: readonly string[];
+  readonly windowsVerbatimArguments?: true;
+}
+export function execPluginSpawn(exec: KubeExecConfig, host: ExecPluginHost): ExecPluginSpawn
+```
+
+- Not win32 → `{ argv: [exec.command, ...(exec.args ?? [])] }`, no `isFile` call
+  (POSIX byte-identical).
+- win32, mirroring Go's `exec.LookPath` (what kubectl does): extensions =
+  `PATHEXT` (env key looked up case-insensitively; unset/empty → `.COM;.EXE;.BAT;.CMD`).
+  Candidates: the name as-is if it already ends with one of them, else the name +
+  each extension in order. A command containing `\` or `/` is checked as given
+  (no `PATH` search); a bare name is searched in each `PATH` dir (key `Path`/`PATH`,
+  case-insensitive; empty entries skipped). **No current-directory search**
+  (Go ≥ 1.19 behaviour; CreateProcess's CWD-first lookup is a hijack vector).
+  None found → throw `exec credential plugin "<command>" not found (searched PATH
+  with <exts>)`.
+- Resolved `.exe`/`.com`/other → `{ argv: [resolved, ...args] }`.
+- Resolved `.cmd`/`.bat` (case-insensitive) → OD1:
+  `{ argv: [<SystemRoot>\System32\cmd.exe, "/d", "/s", "/c", `"${tokens}"`],
+  windowsVerbatimArguments: true }` where `tokens` = the resolved path and each
+  arg, each wrapped in `"…"`, joined by spaces. Any token containing `"`, `%`,
+  `!`, CR, LF or NUL → throw `exec credential plugin "<command>": argument <n>
+  contains <char>, which cmd.exe would reinterpret — not run` (never run it
+  half-escaped). `SystemRoot` from `host.env` (case-insensitive), default
+  `C:\Windows`.
+
+`runExecPlugin(exec, host = defaultExecPluginHost())` (`:59`) builds the env as
+today, then spawns `execPluginSpawn(...)` with
+`...(s.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {})`;
+error and JSON handling unchanged. `runExecPlugin` is exported (for T4) but
+`loadKubeClientOptions` keeps calling it with the default host.
+`defaultExecPluginHost()` = `{ platform: process.platform, env: process.env,
+isFile: (p) => statSync(p, {throwIfNoEntry: false})?.isFile() === true }`.
+
+**D3 — pod binary: no code change** (Context 3). Execution step 0 runs the
+pod-binary test files natively to confirm.
+
+#### Orchestrator decisions
+
+- **OD1 — `.cmd`/`.bat` plugins: run through `%SystemRoot%\System32\cmd.exe /d /s /c`
+  with verbatim, fully-quoted args, refusing `" % !` CR LF NUL** (recommended,
+  taken). Alternatives: (b) through W3's `hostShell()` (Git Bash/pwsh quoting, a
+  second quoting dialect, and Git Bash may be absent); (c) refuse `.cmd` outright
+  (breaks npm-shim plugins). (a) is Node's own `shell:true` shape on win32 and
+  fails closed on the BatBadBut characters.
+- **OD2 — own `PATH`×`PATHEXT` resolver, injected `isFile`** (taken), not
+  `Bun.which` / Bun's argv0 search: their win32 semantics are unverified here and
+  a pure resolver is testable on the Mac gate. An absolute `.exe` path spawns on
+  any Bun.
+- **OD3 — `KUBECONFIG`: first non-empty entry, no merge** (taken). Merging the
+  list (kubectl semantics) is pre-existing on every OS and out of W9.
+- **OD4 — home = `homedir()` (`%USERPROFILE%`)** (taken), not client-go's
+  `HOME`→`HOMEDRIVE+HOMEPATH`→`USERPROFILE` probe: matches the slice
+  (`%USERPROFILE%\.kube\config`) and every other tentacle path on win32. Debt below.
+- **OD5 — no live cluster needed** (taken): the change is resolution + spawn,
+  fully exercised by fakes and the native T4; the API traffic path (fetch/WS
+  with per-call `tls`) is unchanged. The plan does not stand on a LAN kind cluster.
+
+### Files
+
+1. `packages/k8s/src/kube-auth.ts` — `kubeconfigPath`, `execPluginSpawn`,
+   `ExecPluginHost`, `defaultExecPluginHost`, `runExecPlugin` exported + host param.
+2. `packages/k8s/test/kubeconfig-path.test.ts` (new) — T1.
+3. `packages/k8s/test/exec-plugin.test.ts` (new) — T3, T4.
+4. `packages/cli/src/engine-select.ts` — drop `kubeconfigPath` copy, import it.
+5. `packages/cli/test/engine-select.test.ts` — T2.
+6. `changelog.d/windows-k8s.fixed.md` — one bullet: `- **Kubernetes from native
+   Windows.** \`KUBECONFIG\` lists use \`;\`, and exec-credential plugins that are
+   \`.exe\`, \`.cmd\` or \`.bat\` are found on \`PATH\` and run.`
+
+### Failure modes
+
+- `KUBECONFIG` unset, `""`, or only separators (`;;`) → the home default (T1).
+- `KUBECONFIG` first entry missing → `readFileSync` throws ENOENT naming the
+  now-correct path (unchanged behaviour, right file); `kubeNamespace` keeps its
+  "no kubeconfig at <path>" error (`engine-select.ts:583-585`).
+- A POSIX `KUBECONFIG` with a leading `:` (`:/a`) → `/a` (today: `""` → ENOENT on
+  `""`); a strict improvement, pinned by T1.
+- Plugin not on `PATH` (win32) → a named "not found" error instead of an opaque
+  Bun ENOENT; POSIX keeps today's Bun error (no resolution there).
+- `PATHEXT` unset, `Path` vs `PATH` key casing, empty `PATH` entries → T3.
+- Explicit extension (`kubelogin.exe`) → not re-suffixed; `x.EXE` vs `.exe`
+  case-insensitive (T3).
+- `.cmd` arg with `%`/`"`/`!`/newline → refused before any spawn, nothing runs
+  (T3); a `.cmd` path containing one (e.g. `C:\100%\x.cmd`) → same refusal.
+- Plugin exits non-zero / prints non-JSON → unchanged (`kube-auth.ts:69-74`).
+- `cmd.exe` exit code: `/c` returns the batch file's exit code → non-zero still
+  surfaces as "failed" (T4 checks a failing `.cmd` → error with its stderr).
+- Version skew / persistence / protocol: none (laptop-local resolution only).
+
+### Tests
+
+Red before green on the **assertion**, not an import error: the executor first
+adds `kubeconfigPath` and `execPluginSpawn` with TODAY's behaviour
+(`split(":")` + host `join`; `[command, ...args]`), runs the tests → red, then
+implements. Repo style: no `!`, double quotes; no new skip on any host (a
+win32-native test runs its POSIX twin on Mac/Linux, like
+`packages/agent/test/session-store.test.ts:72`).
+
+- **T1 `kubeconfigPath`** (any host): win32 `C:\a\k;D:\b\k` → `C:\a\k`
+  (red today: `C`); win32 `;C:\k` → `C:\k`; posix `/a:/b` → `/a`, `:/a` → `/a`;
+  unset/`""`/`";;"` → `C:\Users\u\.kube\config` (win32) and
+  `/home/u/.kube/config` (linux) — exact strings, not host `join`.
+- **T2 `kubeNamespace`** (any host): `io` with `platform: "win32"`,
+  `homeDir: "C:\\Users\\u"`, `KUBECONFIG: "C:\\k\\config;C:\\other"`, `readFile`
+  answering only `C:\k\config` → namespace from that file and
+  `kubeconfig: "C:\\k\\config"` (red today: reads `C`). Mutation: restore the
+  local `split(":")` copy → T2 fails.
+- **T3 `execPluginSpawn`** (any host, injected win32 host): bare `kubelogin`,
+  `Path` = `C:\a;;C:\b`, `isFile` true only for `C:\b\kubelogin.EXE` → argv
+  `["C:\\b\\kubelogin.EXE", ...args]` (red today: `["kubelogin", …]`);
+  `PATHEXT` unset → `.COM;.EXE;.BAT;.CMD` order (a `.com` and `.exe` both present
+  → `.com`); `kubelogin.exe` not re-suffixed; bare `plug` → `plug.cmd` →
+  `[C:\Windows\System32\cmd.exe, "/d", "/s", "/c", "\"\"C:\\b\\plug.cmd\" \"a b\" \"c\"\""]`
+  + `windowsVerbatimArguments: true`; `SystemRoot: "D:\\Win"` honoured; arg
+  `%Path%` / `a"b` / `x\ny` → throws, `isFile`-only (no spawn seam called); not
+  found → throws naming the command; a command with `\` is not searched on
+  `PATH`; linux host → `[command, ...args]` and `isFile` never called.
+- **T4 native `runExecPlugin`** (real spawn): writes a plugin into a temp dir
+  (from `mkdtempSync(tmpdir())`) that prints an `ExecCredential` with
+  `status.token` = its first argument, and calls `runExecPlugin` with a host whose
+  env `PATH` = that dir. win32: `plug.cmd`, bare command `plug`, arg `a b` →
+  token `a b`; a second `.cmd` that `exit /b 3` with stderr → throws "failed:
+  <stderr>". POSIX twin: an executable `/bin/sh` script by absolute path, same
+  assertions. **Red natively** on today's code is expected for the `.cmd` case
+  (if Bun already runs it, record that in Execution — the red then stands on T3).
+- Mutation for OD1: drop `windowsVerbatimArguments` → T4 must fail on the PC.
+
+## Execution
+
+*(executor)*
+
+Step 0 (before any edit, on the PC): refresh `%USERPROFILE%\tentacle-w2` from a
+bundle of this branch (`.tentacle/tmp/windows-recount/step0.ps1` lines 3-8
+pattern, own ref), run the Repro probe and paste its output above; run natively
+`packages/k8s/test/kubeconfig.test.ts`, `packages/cli/test/engine-select.test.ts`,
+`packages/cli/test/pod-binary*.test.ts`, `packages/cli/test/kept-cmd.test.ts`
+and record pass/fail. Then T1–T4 red (Mac + PC), implement, green (Mac + PC),
+`bun run check` on the Mac.
+
+## Review
+
+*(reviewer)*
+
+## Appendix — debt / not in W9
+
+- `KUBECONFIG` merge semantics (kubectl merges every listed file) — all OSes.
+- Relative `certificate-authority` / `client-certificate` / exec `command` paths
+  are resolved against the cwd, not the kubeconfig's directory as kubectl does
+  (`kube-auth.ts:41-48`) — all OSes.
+- client-go's `HOME`-first home probe on Windows (OD4).
+- `installHint` / `KUBERNETES_EXEC_INFO` for exec plugins — not parsed/sent today.
