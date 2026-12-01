@@ -307,6 +307,37 @@ describe("tentacle ps", () => {
     expect(s.errText()).toContain("not reachable — no answer within 0.05s");
   });
 
+  test("a synchronous builder: `describe` starts in the same tick, so a LATER blocking build costs an earlier entry nothing", async () => {
+    // Mutation: `await` the host whatever its type → the first `describe` runs
+    // after the second build; its bound has passed → `unreachable`.
+    const events: string[] = [];
+    const s = setup([entry("a"), entry("b", { created: new Date(NOW - 2 * H).toISOString() })]);
+    let builds = 0;
+    const hostFor = (e: KeptEntry): EngineHost => {
+      events.push(`build ${e.name}`);
+      builds++;
+      if (builds === 2) {
+        // A slow exec plugin (`spawnSync`): the loop is blocked past the 50 ms bound.
+        Bun.sleepSync(200);
+      }
+      return {
+        describe: (name: string) => {
+          events.push(`describe ${name}`);
+          return new Promise<WorkloadFacts>((resolve) => setTimeout(() => resolve(running()), 10));
+        },
+      } as unknown as EngineHost;
+    };
+    expect(await psCommand({}, s.deps({ hostFor }))).toBe(0);
+    expect(s.errText()).toBe("");
+    expect(s.text()).toMatch(/\na +docker .* running\nb +docker .* running\n$/);
+    expect(events.map((event) => event.split(" ")[0])).toEqual([
+      "build",
+      "describe",
+      "build",
+      "describe",
+    ]);
+  });
+
   test("two entries on one dead location → one note, even with two causes", async () => {
     const hung = new FakeEngine();
     hung.set("a", new Error("first cause"));

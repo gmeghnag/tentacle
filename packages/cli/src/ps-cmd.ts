@@ -37,6 +37,7 @@ import {
   renderPsQuiet,
   renderPsTable,
   renderPsVerbose,
+  unlistedNotes,
 } from "./ps-view.ts";
 import { laptopProc } from "./run-state.ts";
 import { classifyDaemonRecord } from "./serve-pick.ts";
@@ -308,8 +309,12 @@ export async function psSessionsCommand(
   if (lines.length > 0) {
     deps.out(`${lines.join("\n")}\n`);
   }
+  // `--sessions` and `-q` print no row for a daemon that did not list: say so.
+  const hidesFaults =
+    !plain && options.only !== "daemons" && (options.quiet === true || !options.verbose);
+  const unlisted = hidesFaults ? unlistedNotes(view.daemons) : [];
   // The engine notes first: they sit under WORKLOADS.
-  for (const note of [...(kept?.notes ?? []), ...view.notes]) {
+  for (const note of [...(kept?.notes ?? []), ...view.notes, ...unlisted]) {
     deps.err(`${deps.dim(note)}\n`);
   }
   return 0;

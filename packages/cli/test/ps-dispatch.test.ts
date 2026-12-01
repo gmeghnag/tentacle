@@ -9,9 +9,10 @@
  * `flags.ts`'s mode list → it is an extra positional again.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { main } from "../src/index.ts";
 import { recordKept } from "../src/kept-index.ts";
 
@@ -82,6 +83,50 @@ describe("tentacle ps = SESSIONS · DAEMONS · WORKLOADS", () => {
       rmSync(kept, { recursive: true, force: true });
     }
   });
+
+  posixOnly("bin")(
+    "`ps` kills a slow kubeconfig exec plugin at its bound (the async host builder is wired)",
+    async () => {
+      // Mutation: `main`'s plain-`ps` `hostFor` back to the synchronous
+      // `buildEngineHost` → the plugin is waited for (8 s), another note.
+      const config = join(dir, "kubeconfig");
+      writeFileSync(
+        config,
+        JSON.stringify({
+          apiVersion: "v1",
+          kind: "Config",
+          "current-context": "c",
+          contexts: [{ name: "c", context: { cluster: "x", user: "u" } }],
+          clusters: [{ name: "x", cluster: { server: "https://127.0.0.1:1" } }],
+          users: [{ name: "u", user: { exec: { command: "sh", args: ["-c", "exec sleep 8"] } } }],
+        }),
+      );
+      const kept = join(dir, "config", "kept");
+      recordKept(kept, {
+        schemaVersion: 1,
+        name: "pod-a",
+        engine: "kubernetes",
+        context: "c",
+        namespace: "agents",
+        model: "m",
+        created: new Date().toISOString(),
+      });
+      const before = process.env.KUBECONFIG;
+      process.env.KUBECONFIG = config;
+      try {
+        const { code, out, err } = await run(["ps"]);
+        expect(err).toBe(
+          'kubernetes x/agents: not reachable — exec credential plugin "sh" failed: no answer within 1.3s\n',
+        );
+        expect(out).toMatch(/\npod-a +kubernetes +x\/agents .* unreachable\n$/);
+        expect(code).toBe(0);
+      } finally {
+        process.env.KUBECONFIG = before;
+        rmSync(kept, { recursive: true, force: true });
+      }
+    },
+    20_000,
+  );
 
   test("each filter prints only its own bare table (OD3)", async () => {
     const headers = {

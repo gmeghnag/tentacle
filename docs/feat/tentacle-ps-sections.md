@@ -220,6 +220,32 @@ kubernetes x/agents: not reachable — exec credential plugin "sh" failed: no an
 
 **Gate:** touched and covering test files, 26 files: 607 pass, 1 skip, 0 fail; `biome check` on `packages/cli`, `packages/k8s` (src/test) and `posix-only.test.ts`: clean. Full suite, typecheck and repo lint are the orchestrator's; not run here.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-01* (review round 1)
+
+| # | Fix | Red before |
+|---|---|---|
+| 1 HIGH | `kept-cmd.ts` `verify`: a ready host is `describe`d in the same tick; only a promise from `hostFor` is awaited. New `kept-cmd` test: a synchronous builder that blocks past the bound on the second entry | `a … unreachable — no answer within 0.05s` |
+| 2 MEDIUM | `ps-view.ts` `unlistedNotes`; `ps-cmd.ts` writes one STDERR note per unlisted daemon in `--sessions`, `-q`, `--sessions -q` only (plain, `-v`, `--daemons*` already show the fault). `running.md` says so | STDERR `[]` |
+| 3 MEDIUM | `ps-dispatch` test: kept k8s entry, plugin `exec sleep 8`, plain `ps` → the 1.3 s note. No production change; `posix-only.test.ts` pins its win32 skip | wiring already right: red by mutation only |
+
+**Drift from Implementation:** the stderr note of finding 2 is not in the Design; it closes the silent drop the review found.
+
+**Mutations** (applied by hand, test file run, reverted by hand)
+
+| Mutation | Result |
+|---|---|
+| `verify` awaits every host | `a synchronous builder: …` fail (62 pass, 1 fail) |
+| no unlisted notes | `--sessions, -q, --sessions -q: one note…` fail (15/1) |
+| note every view | `a view that SHOWS the daemon's fault gets no note` + the parallel-daemons test fail (14/2) |
+| listed daemons noted too | `…one note per unlisted daemon` fail (15/1) |
+| plain-`ps` `hostFor` = sync `buildEngineHost` | `ps kills a slow kubeconfig exec plugin…` fail, `JSON Parse error` after 8054 ms (11/1) |
+
+**Review repro** (`review-slow.ts`, real `psCommand` + exec plugin): 6 entries at 0.8 s: main 6/6, branch 6/6 answered; 2 entries at 4 s: main 2/2, branch 2/2.
+
+**Gate:** 10 test files (`kept-cmd`, `ps-cmd`, `ps-dispatch`, `ps-view`, `kept-where`, `main`, `engine-select`, `daemon-stop`, `posix-only`, `kube-auth`): 308 pass, 0 fail; `biome check packages/cli/src packages/cli/test scripts/test/posix-only.test.ts`: clean. Full suite, typecheck and repo lint not run here.
+
 ## Review
 
 *— claude-sonnet-5-5, 2026-12-01* (fresh context). The spawn prompt asked for the signature `claude-opus-5-5`; the session reports `claude-sonnet-5-5`, so that is what is signed. Same model as planner and executor: shared blind spots are possible.

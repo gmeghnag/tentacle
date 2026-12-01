@@ -407,6 +407,16 @@ export function renderDaemonVerbose(daemons: readonly PsDaemonRow[]): string[] {
   ]);
 }
 
+/**
+ * One note per daemon that did not list, for the views that show neither DAEMONS
+ * nor the fault blocks (`--sessions`, `-q`): its sessions are never silently gone.
+ */
+export function unlistedNotes(daemons: readonly PsDaemonRow[]): string[] {
+  return daemons
+    .filter((d) => d.state !== "ok")
+    .map((d) => `sessions of daemon ${d.folder} (pid ${d.pid}) not listed: ${d.state}`);
+}
+
 /** `ps --daemons -q`: the pids, one per line. */
 export function renderDaemonQuiet(daemons: readonly PsDaemonRow[]): string[] {
   return daemons.map((d) => String(d.pid));

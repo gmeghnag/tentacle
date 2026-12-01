@@ -106,16 +106,24 @@ export function bounded<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 /**
  * Ask the engine about one entry: building its host and `describe` sit under ONE
- * bound. A synchronous builder runs before the timer starts. Never throws.
+ * bound. A synchronous builder runs before the timer starts, and its `describe`
+ * starts in the SAME tick: with entries verified in parallel, a later entry's
+ * blocking build (a `spawnSync` exec plugin) must not run before an earlier
+ * entry's request is under way, its timer already ticking. Never throws.
  */
 async function verify(
   entry: KeptEntry,
   deps: Pick<KeptDeps, "hostFor" | "timeoutMs">,
 ): Promise<{ status: KeptStatus; host?: EngineHost | undefined }> {
   let host: EngineHost | undefined;
-  const ask = async () => {
-    host = await deps.hostFor(entry);
-    return host.describe(entry.name);
+  const describeOn = (built: EngineHost) => {
+    host = built;
+    return built.describe(entry.name);
+  };
+  const ask = () => {
+    const built = deps.hostFor(entry);
+    // No `await` on a ready host: it would yield to the next entry's build.
+    return built instanceof Promise ? built.then(describeOn) : describeOn(built);
   };
   try {
     const facts = await bounded(ask(), deps.timeoutMs ?? VERIFY_TIMEOUT_MS);

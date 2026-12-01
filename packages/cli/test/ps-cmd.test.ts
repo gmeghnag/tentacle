@@ -281,6 +281,58 @@ describe("ps's surface: nothing live, and the two other renderers", () => {
   });
 });
 
+describe("a daemon that did not list is never silently absent from a session view", () => {
+  /** One TLS daemon (never dialled: a fault) and one that lists a session. */
+  async function ask(options: Parameters<typeof psSessionsCommand>[0]) {
+    const configDir = scratch();
+    writeFileSync(
+      join(configDir, "daemons", "405.json"),
+      JSON.stringify({
+        v: 1,
+        pid: 405,
+        host: "127.0.0.1",
+        port: 1,
+        tls: true,
+        cwd: "/secure",
+        startedAt: Date.now() - 1000,
+      }),
+    );
+    record(configDir, 406, 6559);
+    const out: string[] = [];
+    const err: string[] = [];
+    const deps = depsOf(configDir, out, err, { dial: slowDaemon([entry()], 0).dial });
+    expect(await psSessionsCommand(options, deps)).toBe(0);
+    return { out: out.join(""), err };
+  }
+  const NOTE = "sessions of daemon /secure (pid 405) not listed: TLS — not asked\n";
+
+  test("`--sessions`, `-q`, `--sessions -q`: one note per unlisted daemon on STDERR", async () => {
+    // Mutation: drop the notes → STDERR is empty and the daemon vanishes.
+    const table = await ask({ only: "sessions" });
+    expect(table.out).toMatch(/^ID +SESSION .*\nbeef01 .*\n$/);
+    expect(table.err).toEqual([NOTE]);
+    for (const options of [{ quiet: true }, { only: "sessions", quiet: true } as const]) {
+      const quiet = await ask(options);
+      expect(quiet.out).toBe("beef01\n");
+      expect(quiet.err).toEqual([NOTE]);
+    }
+  });
+
+  test("a view that SHOWS the daemon's fault gets no note: plain, `-v`, `--daemons`", async () => {
+    // Mutation: note every view → STDERR repeats what STDOUT already says.
+    for (const options of [
+      {},
+      { verbose: true },
+      { only: "sessions", verbose: true } as const,
+      { only: "daemons" } as const,
+      { only: "daemons", quiet: true } as const,
+      { only: "daemons", verbose: true } as const,
+    ]) {
+      expect((await ask(options)).err).toEqual([]);
+    }
+  });
+});
+
 /** A kept docker workload in this config's index. */
 function kept(configDir: string, name: string, ageMs = 60_000): void {
   recordKept(keptDir(configDir), {

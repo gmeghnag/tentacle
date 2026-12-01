@@ -212,7 +212,8 @@ not listed. The engines are asked in parallel with the daemons: one that does no
 answer within 1.5 s is one dim note (on stderr), never an error. `-q` prints
 session ids and `-v` session details; neither asks an engine. `--sessions`,
 `--daemons` and `--workloads` print that one table (one at a time; `--daemons -q`
-prints pids).
+prints pids). `--sessions` and `-q` name each daemon whose sessions they could
+not list on stderr.
 
 **Kept pods and containers: `ps` → `attach <name>` → `rm`.** Every kept `run`
 is recorded on your machine (`<configDir>/kept/`, where it was created — no

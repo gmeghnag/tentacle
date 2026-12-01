@@ -167,6 +167,8 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     ["packages/agent/test/harness-process.test.ts", 1],
     ["packages/cli/test/kept-cmd.test.ts", 6],
     ["packages/cli/test/pod-install-dir.test.ts", 6],
+    // The slow kubeconfig exec plugin `ps` kills is `sh -c` (tentacle-ps-sections).
+    ["packages/cli/test/ps-dispatch.test.ts", 1],
     ["packages/cli/test/serve-resident.test.ts", 1],
     ["packages/cli/test/update.test.ts", 1],
     // The looped pair: a real job found and killed with `pgrep`/`pkill`.
