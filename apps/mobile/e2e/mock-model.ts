@@ -274,6 +274,24 @@ export const RUNROW_FAIL_SENTENCE = "Controllo il container del resolver";
  * (a retried flow must still write a NEW file: `new file`).
  */
 export const FILEVIEW_PROMPT = "FILEVIEW41";
+/**
+ * Flow 52's answer (docs/fix/mobile-hscroll-vs-time-swipe.md): a plain
+ * sentence, a table much wider than a phone and a fenced block with one very
+ * long line — short enough for all three to be on screen at once.
+ */
+export const HSCROLL_PROMPT = "HSCROLL52";
+export const HSCROLL_ANSWER = [
+  "Swipe the table, then the code block.",
+  "",
+  "| Resolver | Region | Median latency | Worst latency | Queries sent | Queries lost | Last checked |",
+  "|---|---|---|---|---|---|---|",
+  "| primary-resolver | europe-south | 12 milliseconds | 48 milliseconds | 50 queries | 0 queries | this morning |",
+  "| backup-resolver | europe-north | 19 milliseconds | 77 milliseconds | 50 queries | 1 query | this morning |",
+  "",
+  "```sh",
+  "dig @resolver.example.internal service.cluster.example.internal +short +time=2 +tries=1 +noall +answer +stats",
+  "```",
+].join("\n");
 /** A child's prompt: `CHILDSTEPS <n>` — it calls `fs_read` n times, one per round, then reports. */
 export const CHILD_MARK = "CHILDSTEPS";
 /** The spacing of a child's rounds (ms): slow enough for a flow to see its steps advance. */
@@ -536,6 +554,14 @@ function stream(
           send(frame({ content: "`missing-dir` is not there, and no browser tool is set up." }));
           send(frame({}, "stop"));
         }
+        send(DONE_FRAME);
+        controller.close();
+        return;
+      }
+      // Flow 52: a wide table and a long code line, in one answer.
+      if (promptLine(prompt, HSCROLL_PROMPT)) {
+        send(frame({ content: HSCROLL_ANSWER }));
+        send(frame({}, "stop"));
         send(DONE_FRAME);
         controller.close();
         return;

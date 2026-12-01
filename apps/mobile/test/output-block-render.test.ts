@@ -16,7 +16,7 @@ const read = (...p: string[]): string =>
 describe("OutputBlock: the output as a terminal block", () => {
   test("one horizontal ScrollView around ONE Text; the edge fades like CodeBlock", () => {
     const src = read("ui", "OutputBlock.tsx");
-    expect(src).toMatch(/<ScrollView\s+horizontal/);
+    expect(src).toMatch(/<HScrollBlock\b/);
     expect(src).toContain("trailingFade(");
     expect(src.match(/<Text\b/g)?.length).toBeGreaterThanOrEqual(2); // body + footer
     expect(src).not.toContain("numberOfLines");

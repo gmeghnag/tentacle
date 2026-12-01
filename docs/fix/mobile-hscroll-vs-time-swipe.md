@@ -261,6 +261,28 @@ None of these touches an AGENTS §7 trust rule, so there are no owner questions.
 
 ## Execution
 
+*— claude-sonnet-5-5, 2026-12-01*
+
+**Load-bearing check:** held. Static repro `claimsPan.length` = 2, `true`; the RN 0.88.0 lines cited (`ReactFabric-prod.js:11689-11702`, `RCTViewComponentView.mm:728-731`, `RCTScrollViewComponentView.mm:573-589`, `:738-743`) are as described.
+
+**Step 0 (simulator, iOS 26).**
+1. Observables only (marks, `HSCROLL52`, flow 52), old rule: `GATE FAIL — 0 passed, 1 failed` (run 1796145484480), `Assertion is false: id: row-r5-time-claimed is not visible` — the row took the pan inside the table.
+2. `claimsPan` forced to `false`: `GATE FAIL` (run 1796145587785), `Assertion is false: id: table-mdb1-scrolled is visible`; screenshot: the table did not move. So a `Pressable` ancestor (`CopyPress`) blocked the native scroll — plan item 4 triggered.
+
+**Drift (fallback applied, as the plan allows).** `CopyPress` is now a `View` (same `row-<key>-copy` testID, a11y action) that provides its long-press through `HScrollPress`. `HScrollBlock` wraps its scroller content in a `Pressable` with it; `PressArea` does the same for `Markdown` paragraphs/headings, so long-press copy still works on text. Not covered: the 10 pt gaps between blocks, list bullets, inline code chips outside a paragraph's `Text` do not long-press. `FileBody`'s outer `Pressable` became a `View` with three `Pressable {...tap}` (header, lines inside the scroller, "more" line). `MediaViewer` resets `HScrollPress` to null (a pager must not be wrapped). Tests adapted: `message-copy-render` reads the long-press from the provider value (`pressOf`); new `test/hooks-shim.ts` (inert dispatcher) so the walker tests can render `PressArea`; three source pins (`code-block`, `output-block-render`, `file-body-render`) follow the renamed props.
+
+**As built.** `row-swipe.ts` (`canScrollOn`, `claimsPan(…, blockOwns)`), new `ui/HScrollBlock.tsx` (context, `HScrollBlock`, `PressArea`), `SwipeTime.tsx` (ref, provider, first-finger capture reset, `-time-claimed` mark), the six scrollers use `HScrollBlock`, `e2e/mock-model.ts` `HSCROLL52`, `e2e/flows/52-hscroll-swipe.yaml`, `e2e/run.ts` (FLOWS + `HSCROLL_ID`), README row, changelog fragment. Flow ids read from the first run: the swiped assistant row is `r5`, the user row `r4`.
+
+**Red → green.** Unit/source tests: 10 new tests red on their assertions against a stub `canScrollOn`/old wiring, then green. E2E: red runs above; green `GATE PASS — 1 passed, 0 failed` (flow 52, run 1796146271038). Regression flows `06-session-open, 24-ui-shots, 29-tool-rows, 41-file-view-shots`: `GATE PASS — 4 passed, 0 failed` (run 1796146563729).
+
+**Mutations (each turned a test red, then reverted):** remove the capture reset → `a new FIRST finger resets the report` fails; revert the table to a bare `ScrollView` → `every sideways scroller is HScrollBlock` fails; ignore `blockOwns` → `claimsPan: a pan a block owns is never the row's` fails.
+
+**Checks run:** `bun test apps/mobile/test` 6315 pass / 0 fail; `tsc -p apps/mobile` clean; `biome check apps/mobile` clean. Full gate left to the orchestrator.
+
+**Unverified:** the feel at the right edge on a real device (see Notes); long-press copy on a real finger (only unit-tested; flow 06/24 do not long-press).
+
+## Review
+
 *— <model-id>, <YYYY-MM-DD>*
 
 ## Review

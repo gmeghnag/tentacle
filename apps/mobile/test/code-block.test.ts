@@ -92,7 +92,7 @@ describe("CodeBlock.tsx wiring (B6)", () => {
   );
 
   test("the lines sit in a HORIZONTAL ScrollView", () => {
-    expect(source).toMatch(/<ScrollView[^>]*\bhorizontal\b/);
+    expect(source).toMatch(/<HScrollBlock\b/);
   });
 
   test("it draws codeBlockView's lines, one Text each, never wrapping (no flexShrink/flexWrap on a line)", () => {

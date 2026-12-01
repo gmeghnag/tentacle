@@ -10,9 +10,10 @@
  * it without opening it); opening is presentation state, like a tool's output.
  */
 import { type JSX, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import type { DiffLine, DiffView as DiffModel } from "../../diff-view.ts";
 import { DENSE_FONT_SCALE, type Palette, radius, typography } from "../../theme.ts";
+import { HScrollBlock } from "../../ui/HScrollBlock.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Text } from "../../ui/Text.tsx";
 import { animateNextLayout } from "../../ui/animate.ts";
@@ -76,7 +77,7 @@ export function DiffView({ view, palette, callId, initiallyOpen }: DiffViewProps
         <Icon name={open ? "chevron.down" : "chevron.right"} color={palette.sec} size={13} />
       </Pressable>
       {open ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <HScrollBlock showsHorizontalScrollIndicator={false}>
           <View style={styles.body}>
             {view.hunks.map((hunk) => (
               // A hunk's heading is unique within a patch (`@@ -a,b +c,d @@`), and its
@@ -127,7 +128,7 @@ export function DiffView({ view, palette, callId, initiallyOpen }: DiffViewProps
               </Text>
             ) : null}
           </View>
-        </ScrollView>
+        </HScrollBlock>
       ) : null}
     </View>
   );
