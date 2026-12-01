@@ -794,3 +794,46 @@ by a test, and nothing outside the findings was touched.
     session with no warning.
 - **Executor:** it fixed (a) and (b) cleanly, with red-first tests. It skipped
   (c), (d) and MEDIUM 2, and its Fix-round note does not say so.
+
+### Round 3
+
+*— claude-opus-5-5, 2026-12-01 (fresh context; on `fbef9e21`; reviewed diff `HEAD~2..HEAD`)*
+
+**Verdict: REQUEST-CHANGES.**
+
+- **Gate:**
+  - `bun run typecheck` is clean; `bun run lint` is clean (3081 files).
+  - The 6 changed or related test files: 182 pass / 0 fail.
+- **Fixed, each verified by mutation, then reverted; `git status` is clean:**
+  - `forAll = confirmed` → FAILS «a `y` to agent-working is NOT close for all».
+  - Probing again only while the ref is null → FAILS «re-probed on EACH /quit».
+  - The Ctrl+C layer back to `exit` → FAILS 2 tests (keys-layers, quit-clear layer).
+  - Dropping the `quitIds` branch in `connect.ts` → FAILS «/quit says ARCHIVED».
+- **MEDIUM 1 — «close for all» can still come from a dialog that never said it:**
+  - The path: the Ctrl+C layer's own sub-agent/jobs dialog
+    (`layer-dialog.ts:140-143`, facts `others: 0`) sets the dialog without
+    probing. Its `y` → `requestQuit(true)` → `useQuitClear.ts:217` derives
+    `forAll` from `othersProbeRef`, which still holds an older probe's count.
+  - Reproduced with a temporary App test, then deleted:
+    - `/quit` with a phone attached → «1 other terminal attached … close the
+      session for all?» → `n`.
+    - Ctrl+C → «1 background sub-agent (agent #1) will be lost — quit?» → `y`.
+    - `closeOnQuit` was called with `true`, so `session/close{}` ended the
+      phone's session after a dialog that never mentioned it.
+  - Fix: take `forAll` from the facts of the dialog that was answered
+    (`layer-precedence.ts:56` already computes `closeForAll: facts.others > 0`;
+    pass it to `requestQuit` rather than re-deriving it from the ref).
+- **MEDIUM 2 — the local exit line is unconditional and pinned by no test:**
+  - `main.ts:3312` prints «ended and archived» whenever `closeOnQuit` ran. But
+    `quitSession` is fire-and-forget `ifLast` with errors swallowed
+    (`local-runtime.ts:1822`).
+  - Failure: the probe fails, so the count reads 0 while a phone is attached.
+    The close with `ifLast` is refused, the session keeps running on the
+    phone, and the line says it ended.
+  - `connect.ts` checks `liveSessionIds()` first; do the same.
+  - Mutation: disabling the `main.ts` line → 0 failures, so no test pins it.
+- **Not a finding (LOW):** with `runQuit` others > 0, Ctrl+C only detaches
+  (`layer-dialog.ts:150`) rather than asking like `/quit`. It is the safe
+  direction, and the run TUI already behaved this way.
+- **Executor:** it addressed every round-2 item, with a mutation note for each
+  test. It missed the second `forAll` source, the Ctrl+C dialog.
