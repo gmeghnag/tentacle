@@ -78,7 +78,11 @@ async function harness(mode: string, allowed = true) {
   opened.push(link);
   const offer = await link.ready();
   // One store per LINK (one helper), as the daemon builds it.
-  const toolset = desktopToolsetOf(link, [], { actions: true, cwd: "/work/notes-project", os: "darwin" });
+  const toolset = desktopToolsetOf(link, [], {
+    actions: true,
+    cwd: "/work/notes-project",
+    os: "darwin",
+  });
   const asked: PermissionRequest[] = [];
   const tools = toolset.tools({
     maxEdge: 768,

@@ -391,6 +391,7 @@ extern "system" {
     pub fn SetForegroundWindow(hwnd: Hwnd) -> Bool;
     pub fn ShowWindow(hwnd: Hwnd, cmd: i32) -> Bool;
     pub fn PostMessageW(hwnd: Hwnd, message: u32, wParam: usize, lParam: isize) -> Bool;
+    pub fn PostThreadMessageW(thread: u32, message: u32, wParam: usize, lParam: isize) -> Bool;
     pub fn SendInput(count: u32, inputs: *const Input, size: i32) -> u32;
     pub fn RegisterHotKey(hwnd: Hwnd, id: i32, modifiers: u32, key: u32) -> Bool;
     pub fn UnregisterHotKey(hwnd: Hwnd, id: i32) -> Bool;
@@ -482,6 +483,7 @@ extern "system" {
 #[link(name = "kernel32")]
 extern "system" {
     pub fn GetCurrentProcessId() -> u32;
+    pub fn GetCurrentThreadId() -> u32;
     pub fn GetCurrentProcess() -> Handle;
     pub fn OpenProcess(access: u32, inherit: Bool, pid: u32) -> Handle;
     pub fn QueryFullProcessImageNameW(

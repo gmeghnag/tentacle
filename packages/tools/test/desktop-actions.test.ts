@@ -644,7 +644,9 @@ describe("the host's OS picks the chord table (feat d5)", () => {
     }
     expect(h.asked.length).toBe(2);
     // The Windows key is the OS's: refused before any helper op.
-    const win = await h.by("desktop_keys").execute({ window: "w-notes", keys: "cmd+l" } as never, ctx);
+    const win = await h
+      .by("desktop_keys")
+      .execute({ window: "w-notes", keys: "cmd+l" } as never, ctx);
     expect(win?.isError).toBe(true);
     expect(h.asked.length).toBe(2);
   });

@@ -190,10 +190,7 @@ const NAVIGATION_KEYS: ReadonlySet<string> = new Set([
  * O12 (d3b): an F-key is never covered either, with any modifiers — F11 is Show
  * Desktop, ⌃F7 turns on keyboard navigation: an OS action, not typing.
  */
-export function isLeaseCoveredChord(
-  chord: DesktopChord,
-  os: DesktopKeysOs = "darwin",
-): boolean {
+export function isLeaseCoveredChord(chord: DesktopChord, os: DesktopKeysOs = "darwin"): boolean {
   if (os === "win32") return isLeaseCoveredWin32(chord);
   if (isFunctionKey(chord.key)) return false;
   const modifiers = new Set(chord.modifiers);

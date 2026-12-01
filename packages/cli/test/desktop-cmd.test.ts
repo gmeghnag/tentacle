@@ -63,7 +63,12 @@ describe("Windows (feat d5, OD14)", () => {
   // Mutation: refuse win32 as before → a Windows user has no way to set the
   // helper up at all → red.
   test("setup prints the logon task and the Startup alternative, exit 0 when the probe is ok", async () => {
-    const { deps: d, out, err, runHelper } = deps({ platform: "win32", cwd: "/work/notes" }, winProbe());
+    const {
+      deps: d,
+      out,
+      err,
+      runHelper,
+    } = deps({ platform: "win32", cwd: "/work/notes" }, winProbe());
     expect(await desktopCommand(["setup"], d)).toBe(0);
     const text = out.join("");
     expect(text).toContain("-AllowStartIfOnBatteries");

@@ -404,6 +404,74 @@ packages/cli/test/desktop-helper-contract.test.ts` (9 pass / 9 skip),
 `bun test scripts/test/install-ps1.test.ts` (9 pass); `bunx biome check` on the three TS files and
 `package.json`. Whole-repo `bun run check` is the orchestrator's.
 
+### Fix round 1
+
+*— claude (Claude Code harness, `AI_AGENT=claude-code_2-1-332_agent`; the harness exposes no exact model id), 2026-12-02*
+
+Round 2's two findings, one slice each. No design change, no wire change, no new file.
+
+**HIGH (hook procs block) — FIXED.** Root cause in one sentence: the LL hook procs called
+`state::stop_all`, which takes the latch mutex and then does a blocking `writeln`+`flush` on the
+stdout pipe, so the system's input path waited behind the writer and Windows would silently unhook
+us (pre-fix `controls.rs:136,149` → `state.rs:57` → `state.rs:31`).
+
+- `state.rs` — `any_armed()` is now an `AtomicBool` mirror, stored by `with_latch` (the only way into
+  the latch, so the one place that can keep it true). The hook path takes no lock at all.
+- `controls.rs` — a hook may now only `request_stop(code)`: one `AtomicU32` store plus a
+  `PostThreadMessageW(pump, WM_APP_STOP, …)` wakeup, no allocation, no write. `flush_stop()` runs the
+  actual `stop_all`+`stopped` events **on the pump thread**, at the top of every message-loop turn, so
+  a post lost in a race is still run by the next message (the tray's 1 s timer guarantees one).
+  `win_event` (focus-lost / window-closed) uses the same deferral; the hotkey path is unchanged (it
+  already ran on the pump thread). `PUMP_THREAD` is set before the hooks are installed and cleared at
+  exit, where `stop_all(controls-lost)` clears everything anyway.
+- `sys.rs` — two declarations the fix needs: `PostThreadMessageW` (user32), `GetCurrentThreadId`
+  (kernel32).
+- Round 3's table said "post-and-return, never blocks"; that was false then and is true now. Recorded
+  as a correction, not a drift.
+- Deliberately left: `win_event` still reads the latch (`armed_window`) — a bounded mutex, never the
+  writer, and out-of-context WinEvents are postal, so no hook timeout applies. And a stop posted
+  while the tray's menu is modal (`TrackPopupMenu`) is run when it closes — harmless, because the
+  click that opens the menu is itself posted first and flushed before the menu starts.
+
+**MEDIUM (lint red) — FIXED.** `bunx biome check --write` on the six files named (formatting only:
+20 insertions, 12 deletions; four long template literals and three `await …execute(…)` calls). The
+six files are clean now.
+
+**Tests (red → green, on the PC).** Six new unit tests in `controls.rs` (`#[cfg(test)] mod tests`,
+serialised by a `SERIAL` mutex — they share the process's real latch and writer). Red first, on the
+property's own assertion: with the fix's tests added but `stop_all` still inline in `keyboard_hook`,
+the run was `1 failed`:
+
+```
+test controls::tests::a_person_s_key_does_not_stop_the_lease_in_the_hook ... FAILED
+{"event":"stopped","reason":"user-input","token":"tok"}
+panicked at src\controls.rs:233:9: the hook proc must not drop the token itself
+test result: FAILED. 2 passed; 1 failed
+```
+
+The emitted `stopped` line is the bug itself: a pipe write inside the hook. Green after the fix:
+`controls::tests` 6/6, `tests/pure.rs` 17/17 — `cargo test` 23 passed, `cargo build --release` ok
+(the only warning is the pre-existing unused `serde` dependency).
+
+**Mutations** (each applied, run, reverted; `git status` shows only my three files):
+
+| mutation | red tests |
+| --- | --- |
+| M1 `keyboard_hook` stops inline again | `a_person_s_key_does_not_stop_the_lease_in_the_hook`, `…_leaves_the_reason_for_the_pump` |
+| M2 `mouse_hook` stops inline again (only) | `a_person_s_mouse_move_does_not_stop_the_lease_in_the_hook` |
+| M3 `with_latch` stops keeping the mirror | all six (an armed lease becomes invisible to the tap) |
+| M4 `request_stop` records nothing | `…_leaves_the_reason_…`, `…_mouse_move_…`, `the_pump_flush_runs_the_deferred_stop` |
+| M5 `flush_stop` returns early | `the_pump_flush_runs_the_deferred_stop` |
+
+**Not verified (one line each):** on the real desktop — that the deferral's latency is invisible in
+practice (the ops-as-the-person path): drive an armed lease on the PC, move the physical mouse, expect
+`stopped{user-input}` within one message turn; the harness cannot inject a *non*-injected event, so
+the unit test calls the procs directly.
+
+**Gate status (this round):** `cargo test` 23 pass / `cargo build --release` on the PC; `bun test` on
+the five desktop TS files 105 pass; `bunx biome check` clean on the six reformatted files. Whole-repo
+`bun run check` is the orchestrator's script.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-01* (fresh context; same model family as the planner, so we may share blind spots)

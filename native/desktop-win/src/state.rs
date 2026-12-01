@@ -6,6 +6,7 @@
 //! the stdin dispatcher, the controls pump and the tray timer. Everything here
 //! is that glue and holds no decision of its own.
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -43,13 +44,21 @@ fn latches() -> &'static Mutex<Latch> {
     LATCH.get_or_init(|| Mutex::new(Latch::new()))
 }
 
+/// `!latch.is_empty()`, mirrored, because the LL hook procs read it on EVERY
+/// input event and must not take a lock there (OD7: a hook that blocks is a
+/// hook Windows deletes). `with_latch` is the ONLY way in, so it is the one
+/// place that keeps the mirror true.
+static ANY_ARMED: AtomicBool = AtomicBool::new(false);
+
 /// The latch, locked. `f` sees it alone; nothing else in the process touches it.
 pub fn with_latch<R>(f: impl FnOnce(&mut Latch) -> R) -> R {
     let mut guard: MutexGuard<Latch> = match latches().lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
     };
-    f(&mut guard)
+    let out = f(&mut guard);
+    ANY_ARMED.store(!guard.is_empty(), Ordering::SeqCst);
+    out
 }
 
 /// The kill switch and the person's own input (P4/O13): every armed token is
@@ -96,9 +105,9 @@ pub fn view() -> status::View {
 }
 
 /// The cheapest possible latch read: the hook procs call it on EVERY input
-/// event, so it must not allocate or clone anything.
+/// event, so it must not allocate, clone or lock anything.
 pub fn any_armed() -> bool {
-    with_latch(|latch| !latch.is_empty())
+    ANY_ARMED.load(Ordering::SeqCst)
 }
 
 /// The window the live token may act on, if one is armed for a window.

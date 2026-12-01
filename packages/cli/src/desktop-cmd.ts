@@ -250,7 +250,9 @@ export async function desktopCommand(
 
   if (verb === "setup" && windows) {
     // OD14: nothing to ask the helper for — the guide IS the setup.
-    deps.out(`${windowsLogonGuide({ exePath: deps.execPath, cwd: deps.cwd ?? process.cwd() }).join("\n")}\n`);
+    deps.out(
+      `${windowsLogonGuide({ exePath: deps.execPath, cwd: deps.cwd ?? process.cwd() }).join("\n")}\n`,
+    );
   } else if (verb === "setup") {
     // Inherited stdio, and the helper's own exit code decides: it is the process
     // the person sees the prompts of (decision 1/4).
