@@ -443,3 +443,58 @@ with a line.
 
 **Executor:** the code is clean and well-tested where it went, but it
 silently skipped D3's daemon-side `/quit` and Slice C.
+
+## Review
+
+*— claude-opus-5-5, 2026-12-01 (fresh context; review round 2, on `cca9df3a` — the WIP fix round)*
+
+**Verdict: REQUEST-CHANGES.** The gate is red, and the binding owner decisions
+are not implemented yet.
+
+1. **HIGH — the gate is red.** `bun run typecheck`: `connect.ts:417`
+   `closeOnQuit` is not in `TuiOptions`. `connect.ts:420` passes `string|null`
+   to `closeSession`. `connect.test.ts:482,502,530` fail the same way.
+   `bun run lint`: `main.ts:1306` is not formatted. Touched tests: 378 pass /
+   2 fail. One of them fails every run:
+   `connect-sessions.test.tsx:569` R2-4 (`a.log` has no `"clear"`: the
+   rewritten test never reaches a clear).
+2. **HIGH — round-1 HIGH 2 is still open: `/quit` does not end a daemon
+   session.** `closeOnQuit` exists only on `AppProps` (`app-types.ts:899`).
+   `tui/src/run.tsx` has no `closeOnQuit` (rg: none), so
+   `startTui(…{closeOnQuit})` drops it. `App` gets `undefined`, and
+   `quitExit` (`App.tsx:290`) closes nothing. `connect.ts` also stopped passing
+   `detachOnQuit: true`, so `/quit` now waits for the turn to stop, then leaves
+   with the session still open. That is neither the old meaning nor D3. No test
+   drives `/quit` end to end through `startTui`, so none catches this.
+3. **HIGH — the owner decisions (01/12 20:05) are not done.**
+   (a) `connect` must be a HIDDEN alias that prints the deprecation line through
+   the StatusLine and then RUNS. Instead `attach-route.ts:328-333` +
+   `main.ts:921-923` refuse it with `[error]` and exit 2.
+   (b) The `/attach` → `/attachment` rename is missing: `commands/attach.ts:7`
+   still has `/attach`, and no `/attach is now /attachment` answer exists.
+   (c) The `⇄ daemon` badge is missing: `target-view.ts:13,28` and
+   `glyphs.ts:25` still have `remote`.
+   (d) The branch is NOT rebased onto `main` after `feat/tui-detach` merged
+   (`bf09bbbe`; the base is `1befca9b`). `main` changed `App.tsx`,
+   `app-types.ts`, `useHop.ts`, `connect.ts`, `main.ts` and `registry.ts`, all
+   of which this branch also edits. Its `/detach` is missing here, so the
+   `/detach` hints (`attach-route.ts:183`, `sessions-panel.ts`) still name a
+   command that does not exist on this branch (round-1 MEDIUM 3).
+4. **MEDIUM — the exit line still says `[connect] left session …`**
+   (`connect.ts:464`). The command it prints is `attach`, but the prefix names
+   the retired verb.
+
+**Fixed since round 1 (as far as checked):** HIGH 1 — the `attach` router and
+the daemon/computer dial now run before `loadConfig`
+(`model-free-commands.test.ts`). Slice C — `SKILL.md`, `README.md` and
+`ARCHITECTURE.md` now say `attach`, pinned by `builtin-skills.test.ts`.
+
+**Not done (the gate is red, so nothing to attack yet):** the mutation
+re-runs and the mobile e2e (no phone-facing change). The §7 checks from
+round 1 still hold for the router: WHERE to dial comes only from laptop
+indexes, `attach` creates or deletes nothing, there is no auto-start, and
+there is no wire change.
+
+**Executor:** the round was stopped mid-way by the orchestrator, and it shows.
+Its new contract (`closeOnQuit`) was never connected, and it rewrote one test
+into a failing one.
