@@ -88,4 +88,13 @@ In a local session, `/remote-control` lets a paired phone or `tentacle connect` 
 
 ## License
 
-[Apache-2.0](LICENSE).
+[Apache-2.0](LICENSE). tentacle is provided "as is", without warranties or
+conditions of any kind: you run it, and what the agent does on your machines,
+at your own risk (sections 7 and 8 of the license).
+
+## Trademarks
+
+macOS, Linux, Windows, Docker, Kubernetes, Podman and the other names and logos
+shown here are trademarks of their respective owners. They appear only to say
+what tentacle runs on: tentacle is not affiliated with, sponsored by or endorsed
+by any of them.
