@@ -20,6 +20,7 @@ import {
 } from "@tentacle/core";
 import {
   DESKTOP_LEASE_OPTION,
+  DomainErrorCode,
   JsonRpcErrorCode,
   KNOWN_UPDATE_TYPES,
   type KnownSessionUpdateParams,
@@ -273,21 +274,42 @@ describe("the lease duration on the answer (d4c)", () => {
       choice: "lease",
       leaseMinutes: 1,
     });
-    // The SAME answer again is the idempotent re-send a link drop produces...
+    void phone.request("session/close");
+  });
+
+  // The repeat key is WHICH answer settled the request, minutes included (OD6):
+  // the same answer twice is the idempotent re-send a link drop produces, and
+  // other minutes are a DIFFERENT answer — never a silent success (the person
+  // thinks 120 was taken, the default 10 was granted).
+  // Mutation: drop `settled.leaseMinutes === answer.leaseMinutes` from
+  // `SettledAnswers.isRepeat` → the 120 min re-send resolves → red.
+  test("a keyed re-send with OTHER minutes is PermissionNotPending, never a silent success", async () => {
+    const r = rig();
+    const phone = await r.connect();
+    const ask = await phone.asking();
     await phone.request("session/resolve_permission", {
       requestId: ask.requestId,
       optionId: DESKTOP_LEASE_OPTION,
-      leaseMinutes: 1,
+      leaseMinutes: 10,
     });
-    // ... but other minutes are a DIFFERENT answer: never a silent success.
+    await until(() => r.answers.length === 1);
+    // The SAME answer again is the re-send a link drop produces: a success.
+    await phone.request("session/resolve_permission", {
+      requestId: ask.requestId,
+      optionId: DESKTOP_LEASE_OPTION,
+      leaseMinutes: 10,
+    });
+    // Other minutes are a DIFFERENT answer: refused, nothing reaches the tool.
     await expect(
       phone.request("session/resolve_permission", {
         requestId: ask.requestId,
         optionId: DESKTOP_LEASE_OPTION,
         leaseMinutes: 120,
       }),
-    ).rejects.toThrow(/permission request not pending/);
-    expect(r.answers.length).toBe(1);
+    ).rejects.toMatchObject({ code: DomainErrorCode.PermissionNotPending });
+    expect(r.answers).toEqual([
+      { allowed: true, scope: "once", choice: "lease", leaseMinutes: 10 },
+    ]);
     void phone.request("session/close");
   });
 

@@ -169,6 +169,65 @@ Red before green for each (§9); mutation-check the two trust tests.
 
 **Not verified here.** `apps/mobile` is not installed in this worktree (`@tentacle/client` does not resolve), so the mobile tests (`permission-sheet-desktop.test.ts`, `desktop-lease-view.test.ts`, new cases written), `tsc -p apps/mobile` and `scripts/e2e-gate.sh … --only 51-desktop-control` (fails at module resolution) could not run. The orchestrator's gate, run with mobile installed, has to verify them.
 
+### Fix round 1
+
+*— deepseek, 2026-12-01 (executor of fix round 1; model id from the launching process: `tentacle --model deepseek`)*
+
+**F1 (MEDIUM, repeat-key test) — FIXED, and the finding's premise was false.**
+The property was already pinned, but *inside* the OD6 test: the tail of
+`packages/daemon/test/desktop-lease-choice-rpc.test.ts` › "`leaseMinutes` with
+`allow_once` is InvalidParams…" re-sent the same answer (success) and then the
+same option with other minutes, expecting `/permission request not pending/`.
+So the reviewer's mutation did **not** survive — re-run verbatim on the reviewed
+tree (only `settled.leaseMinutes === answer.leaseMinutes` removed from
+`isRepeat`, `settled-answers.ts:58`):
+
+```
+(fail) the lease duration on the answer (d4c) > `leaseMinutes` with `allow_once`
+       is InvalidParams, and the ask stays pending
+  error: expect(received).rejects.toThrow(expected)
+  Expected promise that rejects
+  Received promise that resolved: Promise { <resolved> }
+ 6 pass / 1 fail
+```
+
+What was genuinely missing is legibility: no test was *named* for the repeat key,
+which is why a grep for it found nothing and why its failure mode would surface
+under a test about the OD6 invalid-params rule. Extracted into its own test —
+"a keyed re-send with OTHER minutes is PermissionNotPending, never a silent
+success" (same describe) — asserting both halves and the sharper property: same
+minutes twice = success, other minutes = `DomainErrorCode.PermissionNotPending`,
+and `r.answers` still exactly the one answer at 10 min (nothing reached the
+tool). No production code changed; `git diff --stat` = that test file only.
+
+**Mutation checks (each applied, shown red, reverted).**
+
+| Mutation | Result |
+|---|---|
+| `isRepeat`: drop `settled.leaseMinutes === answer.leaseMinutes` | `(fail) a keyed re-send with OTHER minutes is PermissionNotPending…` — "Expected promise that rejects / Received promise that resolved"; 7 pass / 1 fail |
+| `remember`: stop storing `leaseMinutes` | same test red (the *same*-minutes re-send now refuses too); 7 pass / 1 fail |
+| reverted | 8 pass / 0 fail, 19 expect() calls; `bunx biome check` on both files clean |
+
+**Mobile e2e — NOT RUN, blocked by a concurrent gate (evidence, not a guess).**
+`--only 51-desktop-control` could not be started: the Mac already had an official
+post-merge gate in flight on **both** simulators including mine —
+`bun apps/mobile/e2e/run.ts --udid 0B43D716-…,0FA4B51F-…` (main-ro worktree,
+runId 1796096712740), with `51-desktop-control` in its own shard's flow list. AGENTS §7 /
+the owner's one-build-at-a-time rule forbids a second run, so I waited ~25 min
+for it and stopped (it was still on flow `34-hub-new`). Two runs on one simulator
+is also the most likely cause of the reviewer's two `DeviceUnreachableException`
+failures: that pair (1796096809502 / 1796097210895) started *after* 1796096712740
+on the same UDID. So the code is neither blamed nor cleared by them; it needs one
+quiet-Mac run, which the orchestrator (or fix round 2) can do.
+What I could verify without the simulator — the JS the flow drives — is green:
+`bun test apps/mobile/test/permission-sheet-desktop.test.ts apps/mobile/test/desktop-lease-view.test.ts`
+→ **38 pass, 0 fail**.
+
+**Tests run (narrow).** `packages/daemon/test/desktop-lease-choice-rpc.test.ts`
+(8 pass); with its siblings `desktop-lease-rpc.test.ts` + `permission-events.test.ts`
+→ **40 pass, 0 fail**; the two mobile desktop test files → **38 pass, 0 fail**.
+Full gate not run here (the orchestrator's script does it).
+
 ## Review
 
 **Verdict: REQUEST-CHANGES** (one MEDIUM test gap; the code itself holds).
