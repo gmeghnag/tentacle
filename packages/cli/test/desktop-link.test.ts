@@ -114,12 +114,16 @@ describe("the host's OS (feat d5, OD15)", () => {
     expect(offer).toEqual({ offered: true, actions: true, os: "win32" });
     if (!offer.offered) return;
     const limits = { maxEdge: 768, maxImageBytes: 1_000_000 };
-    const keysOf = (os: "darwin" | "win32") =>
+    // The toolset's own `os` type: the wire's OS, narrowed to a chord table there.
+    const keysOf = (os: Parameters<typeof desktopToolsetOf>[2]["os"]) =>
       desktopToolsetOf(win, [], { actions: true, cwd: "/work/notes", os })
         .tools(limits)
         .find((tool) => tool.name === "desktop_keys")?.description ?? "";
     expect(keysOf(offer.os)).toContain("ctrl+V");
     expect(keysOf("darwin")).not.toContain("ctrl+V");
+    // A linux helper (none ships) takes the ⌃ table too: the darwin one would
+    // cover ⌃V through a lease. Mutation: map linux → darwin → red.
+    expect(keysOf("linux")).toContain("ctrl+V");
   });
 });
 

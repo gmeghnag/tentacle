@@ -118,7 +118,7 @@ interface Target {
   readonly cmd?: readonly string[];
   readonly env?: Record<string, string>;
   /** The OS this helper reports: the fake claims darwin; the real one its own host. */
-  readonly os: string;
+  readonly os: DesktopProbeResult["os"];
   /** TCC grants exist on macOS only, so `grants` is asserted on darwin and absent elsewhere. */
   readonly grants: boolean;
   /** The real helper needs both grants; the fake answers `ok` by construction. */
@@ -136,14 +136,15 @@ const TARGETS: readonly Target[] = [
   REAL === undefined
     ? {
         name: "the real helper (TENTACLE_DESKTOP_HELPER not set)",
-        os: process.platform,
+        // A helper exists only where the wire's three OSes run: this host's own.
+        os: process.platform as DesktopProbeResult["os"],
         grants: process.platform === "darwin",
       }
     : {
         name: `the real helper at ${REAL}`,
         cmd: [REAL],
         // Windows has no TCC: the helper reports its own host and no grants.
-        os: process.platform,
+        os: process.platform as DesktopProbeResult["os"],
         grants: process.platform === "darwin",
       },
 ];

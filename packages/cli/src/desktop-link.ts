@@ -60,6 +60,16 @@ export const DESKTOP_CALL_TIMEOUT_MS = 5000;
 export const DESKTOP_SHOT_TIMEOUT_MS = 10_000;
 
 /**
+ * The chord table an OS gets (OD13): the wire names three OSes, the policy has
+ * two tables. No linux helper ships; if one ever does, ⌃ is its everyday
+ * modifier, so it takes the win32 allowlist — the darwin table would cover ⌃V
+ * through a lease (a clipboard read nobody asked for).
+ */
+export function desktopKeysOsOf(os: DesktopProbeResult["os"]): DesktopKeysOs {
+  return os === "darwin" ? "darwin" : "win32";
+}
+
+/**
  * The daemon's ONE desktop toolset over its link (the `browserToolsetOf` shape):
  * the generic `redactText` net runs last on every text the tools return,
  * whatever `tools.redactSecrets` says.
@@ -72,7 +82,12 @@ export const DESKTOP_SHOT_TIMEOUT_MS = 10_000;
 export function desktopToolsetOf(
   link: Pick<DesktopLink, "call" | "onEvent" | "onExit">,
   neverCapture: readonly string[],
-  input: { readonly actions: boolean; readonly cwd: string; readonly os: DesktopKeysOs },
+  input: {
+    readonly actions: boolean;
+    readonly cwd: string;
+    /** The probe's OS, as the wire reports it (narrowed by `desktopKeysOsOf`). */
+    readonly os: DesktopProbeResult["os"];
+  },
 ): DesktopToolset {
   const now = (): number => Date.now();
   const leases = new DesktopLeases({
@@ -105,7 +120,7 @@ export function desktopToolsetOf(
     textNet: (text) => redactText(text),
     leases,
     actions: input.actions,
-    os: input.os,
+    os: desktopKeysOsOf(input.os),
     now,
   });
   link.onEvent((event) => toolset.onHelperEvent(event));
