@@ -421,6 +421,40 @@ handle, the exhausted-budget row (c) and the probe's win32 branch still need the
 PC (`bun test packages/daemon/test/session-log-store-held.test.ts
 packages/daemon/test/process-alive.test.ts` + `bun scripts/windows-probe.ts`).
 
+### Fix round 2 — the D7 pin refused the new win32 gate
+
+*— deepseek, 2026-12-01*
+
+**Finding (gate):** `scripts/test/posix-only.test.ts` — "no test writes a win32 skip of its
+own, outside the helper" was RED after fix round 1. The pin's scan found one unpinned gate:
+
+```
+@@ -6,2 +6,6 @@
+    [
++     "packages/daemon/test/session-log-store-held.test.ts",
++     1,
++   ],
+```
+
+`session-log-store-held.test.ts:171` (`test (c)`) branches on `process.platform === "win32"`:
+the win32 row asserts the exhausted-budget `EPERM` (old bytes kept, no temp), the POSIX row
+asserts the write lands at once. That is the INVERSE of a marker — one branch per platform,
+both asserting, nothing skipped — the same shape `PINNED_GATES` already carries for
+`session-store.test.ts` and `windows-probe.test.ts`. It was added without the pin entry.
+
+**Decision:** pin the site (a count of one, with the reason it cannot hide a win32 red), NOT
+rename or restructure it to dodge the scan — the pin exists so the set of win32 conditionals
+is a decision, and hiding the branch behind a differently-named helper would be exactly the
+bypass it refuses. `PINNED_GATES` gains
+`["packages/daemon/test/session-log-store-held.test.ts", 1]`, and both the file header and the
+list's docstring now say the pinned shapes are inverses (three, not two).
+
+**Red → green:** `bun test scripts/test/posix-only.test.ts` — before: `6 pass / 1 fail` (the
+diff above); after: `7 pass / 0 fail`. The pin stays exact-count per file, so a second gate in
+the held test, or a gate anywhere else, is still red. Production code untouched (the test is
+deliberate and its win32 row is the owner's native red). `bunx biome check
+scripts/test/posix-only.test.ts` clean.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-01* (fresh context; same model as the planner, a different
