@@ -17,7 +17,7 @@
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { SessionRecord } from "@tentacle/agent";
-import { PermissionBroker, isPipePath } from "@tentacle/core";
+import { PermissionBroker } from "@tentacle/core";
 import type { RunQuit } from "@tentacle/tui";
 import type { AttachPlan, QuitPlan } from "./attach-plan.ts";
 import { quitPlan } from "./attach-plan.ts";
@@ -37,6 +37,7 @@ import {
   removeVerifiedKept,
 } from "./kept-cmd.ts";
 import type { KeptEntry } from "./kept.ts";
+import { isPipePath } from "./local-endpoint.ts";
 import type { LocalRuntime } from "./local-runtime.ts";
 import { type ProcOf, acquireResidentLock, lockHolder } from "./pod-resident.ts";
 import type { ResidentUse } from "./relay-state.ts";

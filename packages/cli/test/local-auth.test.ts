@@ -13,8 +13,8 @@ import { mkdtempSync } from "node:fs";
 import { type Server, type Socket, createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { proof } from "@tentacle/core";
 import { AUTH_MAX_LINE_BYTES, type Authed, acceptAuth, requestAuth } from "../src/local-auth.ts";
+import { proof } from "../src/local-endpoint.ts";
 
 const TOKEN = "aa".repeat(32);
 

@@ -38,9 +38,9 @@ import {
   browserExtensionIds,
   encodeNative,
 } from "@tentacle/browser";
-import { endpointAuth, newToken, pipeName } from "@tentacle/core";
 import { ByteFramer } from "@tentacle/transport";
 import { acceptAuth, requestAuth } from "./local-auth.ts";
+import { endpointAuth, newToken, pipeName } from "./local-endpoint.ts";
 
 /** macOS `sun_path` is 104 bytes, the terminating NUL included. */
 const SUN_PATH_MAX = 103;

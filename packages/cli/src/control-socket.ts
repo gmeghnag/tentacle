@@ -22,8 +22,8 @@
 import { chmodSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { type Server, type Socket, createConnection, createServer } from "node:net";
 import { join } from "node:path";
-import { endpointAuth, isPipePath, pipeName } from "@tentacle/core";
 import { acceptAuth, requestAuth } from "./local-auth.ts";
+import { endpointAuth, isPipePath, pipeName } from "./local-endpoint.ts";
 import { type ProcOf, lockHolder, procStat, residentStop } from "./pod-resident.ts";
 import { readOwner } from "./run-state.ts";
 

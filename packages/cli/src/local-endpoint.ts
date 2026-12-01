@@ -14,9 +14,10 @@
  * that lives in the user's own config dir, which only the user (and the
  * root-equivalents who could read the session logs beside it) can read.
  *
- * Node-free apart from `node:crypto` (no `process`, no fs): `platform` is a
+ * Pure apart from `node:crypto` (no `process`, no fs): `platform` is a
  * PARAMETER, so every row is testable on any host and POSIX stays byte-for-byte
- * today's behaviour.
+ * today's behaviour. It lives in the CLI, its only consumer: the phone bundles
+ * `@tentacle/core`, whose sources may import no Node built-in.
  */
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 

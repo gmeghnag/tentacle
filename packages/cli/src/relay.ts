@@ -25,7 +25,7 @@ import { closeSync, openSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, withRunModel } from "@tentacle/config";
-import { PermissionBroker, endpointAuth, newToken } from "@tentacle/core";
+import { PermissionBroker } from "@tentacle/core";
 import { DomainErrorCode } from "@tentacle/protocol";
 import {
   type ControlPeer,
@@ -44,6 +44,7 @@ import { type KeepAwakeOptions, createKeepAwake } from "./keep-awake.ts";
 import { type KeptRemoval, bounded, removalFate, removeVerifiedKept } from "./kept-cmd.ts";
 import { keptDir, keptFileName, readKept } from "./kept-index.ts";
 import type { KeptEntry } from "./kept.ts";
+import { endpointAuth, newToken } from "./local-endpoint.ts";
 import { FLUSH_ON_EXIT_TIMEOUT_MS, type LocalRuntime } from "./local-runtime.ts";
 import { type ProcOf, acquireResidentLock, selfCommand } from "./pod-resident.ts";
 import { relayPolicy } from "./relay-policy.ts";

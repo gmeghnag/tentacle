@@ -3,7 +3,7 @@
  * file modes (docs/feat/windows-local-ipc.md): win32 named pipes, whose default
  * DACL lets Everyone and Anonymous connect for read. Mutual, and the token
  * itself never travels — each side proves it holds it with an HMAC over both
- * nonces (see `platform/local-endpoint.ts`):
+ * nonces (see `local-endpoint.ts`):
  *
  *   1. client → `{"auth":1,"nonce":cn}`
  *   2. server → `{"auth":1,"nonce":sn,"proof":proof(server)}`
@@ -16,10 +16,10 @@
  * A same-principal guarantee, exactly what POSIX 0600-in-0700 gives: whoever can
  * read the user's config dir (the user, SYSTEM, elevated administrators ≈ root)
  * can dial; nobody else, local or over SMB. Thin `node:net` glue: the decisions
- * are `platform/local-endpoint.ts`'s.
+ * are `local-endpoint.ts`'s.
  */
 import type { Socket } from "node:net";
-import { type LocalIpcKind, newToken, proof, proofOk } from "@tentacle/core";
+import { type LocalIpcKind, newToken, proof, proofOk } from "./local-endpoint.ts";
 
 /** A handshake line is never longer: a peer that sends more is cut off. */
 export const AUTH_MAX_LINE_BYTES = 512;

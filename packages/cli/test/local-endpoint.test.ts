@@ -15,7 +15,7 @@ import {
   pipeName,
   proof,
   proofOk,
-} from "../src/platform/local-endpoint.ts";
+} from "../src/local-endpoint.ts";
 
 describe("endpointAuth: POSIX keeps its file mode, win32 has none", () => {
   test("only win32 needs the token", () => {

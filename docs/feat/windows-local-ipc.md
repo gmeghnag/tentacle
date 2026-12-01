@@ -376,6 +376,18 @@ The first execution (`ec28f110`, `b506cc73`) left no record here.
 - **Not run:** the Design's native win32 runs and the `icacls` record (D5). To
   verify, use the `.tentacle/tmp/windows-recount/` method on the PC.
 
+### Gate fix
+
+*— claude-sonnet-5-5, 2026-12-01*
+
+- The gate failed `bundle-node-free` and `node-builtins-guard`: the seam put
+  `node:crypto` in `@tentacle/core`, which the phone bundles. A subpath export
+  fixes only the first: the second scans every file in `core/src`.
+- **Drift from the Design and Files 1:** the seam is now
+  `packages/cli/src/local-endpoint.ts` (its only consumer), its test
+  `packages/cli/test/local-endpoint.test.ts`; the `core/src/index.ts` export is
+  gone. Only imports and comments changed. The guards are unchanged.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-01* (fresh context; SAME model as the planner, a different model executed — shared planner blind spots possible)
