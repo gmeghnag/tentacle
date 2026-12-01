@@ -105,6 +105,12 @@ Red first (the symbols don't exist → assert RED on the first property, stub `i
 
 **Visual check: NOT DONE.** Launching the helper and `screencapture` were refused by the permission layer; no screenshots of the menu bar (light/dark, idle/active/stopped) or of the Windows tray exist. Pixels are unverified on screen, so per the plan the task is NOT done until that is run.
 
+### Fix round 1
+
+Review round 1 has no HIGH/MEDIUM finding (APPROVE), so no production code or test was changed. The two LOW items are left as they are: a TS-side `disarm` shows no strike, and one HICON stays in `LAST_ICON` after `NIM_DELETE`. The mutation run the reviewer marked "not done" was already done in Execution: ring direction flipped (150 failures), clamp dropped (2), reduce motion ignored (1), all reverted. Still open from Execution: the Windows build and test, and the screenshot check. Neither could be run from here.
+
+*— claude-sonnet-5-5, 2026-12-01*
+
 ## Review
 
 *— (reviewer to sign)*
