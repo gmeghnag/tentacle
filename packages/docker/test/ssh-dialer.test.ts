@@ -1,4 +1,12 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  setDefaultTimeout,
+  test,
+} from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,6 +48,15 @@ const dir = mkdtempSync(join(tmpdir(), "tdk-ssh-"));
 const socketPath = join(dir, "engine.sock");
 const fakeEngine = join(import.meta.dir, "fake-engine.ts");
 
+// Every test here drives REAL children (a fake `ssh` script + a bridge process)
+// and waits on an event — the child's exit, the engine's echo — never on a
+// duration. Bun's 5 s default is not a behaviour budget: on a loaded parallel
+// gate a stalled scheduler made event-driven tests whose own assertions are
+// fine time out ("the fake ssh never wrote its stderr"). Same reasoning as
+// `scripts/test/release.test.ts`: give the machine time, keep the assertion
+// event-driven (a real hang still fails, just later).
+setDefaultTimeout(30_000);
+
 type Seen = { argv: string[]; env: Record<string, string>; options: Record<string, unknown> };
 
 const EP: SshEndpoint = {
@@ -70,11 +87,27 @@ const LABEL = endpointLabel(EP);
  * the next test.
  */
 const duplexes: ByteDuplex[] = [];
+/** Every fake `ssh` child the file spawned, reaped after EVERY test (see above). */
+const children: Subprocess<"pipe", "pipe", "pipe">[] = [];
 
-afterEach(() => {
+afterEach(async () => {
   for (const duplex of duplexes.splice(0)) {
     duplex.close();
   }
+  // `close()` SIGTERMs and fires the end, but it does NOT wait for the child to
+  // go away, so its three pipes stay open in this process into the next test —
+  // and it is the *live piped children* (not the duplex object) that make Bun's
+  // next `spawn` stall. Reap for real: kill, then await the exit, so the count
+  // at each test's start is zero.
+  const procs = children.splice(0);
+  for (const proc of procs) {
+    try {
+      proc.kill("SIGKILL");
+    } catch {
+      // already gone
+    }
+  }
+  await Promise.all(procs.map((proc) => proc.exited));
 });
 
 let engine: Subprocess | undefined;
@@ -132,11 +165,13 @@ function withFakeSsh(
   writeFileSync(sshPath, script);
   const spawner: SshSpawner = (cmd, env, options) => {
     records.push({ argv: [...cmd], env: { ...env }, options: { ...options } });
-    return Bun.spawn([process.execPath, sshPath, ...cmd.slice(1)], {
+    const proc = Bun.spawn([process.execPath, sshPath, ...cmd.slice(1)], {
       env,
       ...options,
       ...({ detached: true } as object),
     }) as Subprocess<"pipe", "pipe", "pipe">;
+    children.push(proc);
+    return proc;
   };
   const dialer = sshDialer(ep, {
     spawner,

@@ -258,6 +258,79 @@ surfaces in the next test). Red before: 4 fail / 20 pass / 3 unhandled + "killed
 production file changed, so nothing to re-verify beyond the file itself;
 `bunx biome check` on the changed files is clean.
 
+### Fix round 2 — review 2: the `ssh-dialer` flake
+
+Round-2's MEDIUM: `packages/docker/test/ssh-dialer.test.ts` was still unstable
+after `8ff178e2`; the review measured fail / pass / fail on three serial runs.
+Test-only work again — no production file changed (`packages/docker/src` is
+byte-identical to `main`).
+
+**Red before (the `8ff178e2` tree).** Six serial runs of
+`bun test packages/docker/test/ssh-dialer.test.ts`: **3 red, 3 green** —
+run 1: 21 pass / 3 fail, run 3: 22/2, run 5: 23/1. Two shapes, one cause:
+(a) event-driven tests timing out at Bun's 5 s default (e.g. "exit 0 BEFORE any
+response …" at 5000.76 ms, `duplex.setOnEnd` never called); (b) the fake `ssh`
+child dying before it relayed anything —
+`ssh to remote.example failed … last stderr: 45 | return applyHandlers(handlers, emitter, args), !0; 46 | } 47 | let er;`,
+i.e. a crash inside Bun's own event code, `received === 0`.
+
+**Root cause (one sentence).** `8ff178e2`'s `afterEach` `close()`d the duplex —
+which SIGTERMs the child and fires the end — but never waited for the process to
+exit, so three live piped children per test accumulated in the test process,
+Bun's next `spawn` stalled (round 1 measured: 3 leaked → 2.4 s, 5 → never), and
+because every assertion here is event-driven against Bun's 5 s default, a stall
+was reported as a behaviour failure.
+
+**Fixes (`packages/docker/test/ssh-dialer.test.ts`, test-only).**
+1. `withFakeSsh`'s spawner records each `Subprocess` in `children`; `afterEach`
+   is `async`, SIGKILLs them and `await`s `exited` — the count at each test's
+   start is now zero.
+2. `setDefaultTimeout(30_000)`, with the comment and the precedent of
+   `scripts/test/release.test.ts:18`: real children + event-driven assertions
+   means the 5 s default is not a behaviour budget (a real hang still fails,
+   just later).
+
+**Green after.** 8/8 serial runs green (24 pass, 0 fail each, ~34 s); the whole
+`packages/docker/test/` — 15 files in parallel, the gate's shape for this
+package — **3/3 green, 206 pass / 0 fail** (and 3/3 again with the drift below
+reverted).
+
+**Mutation check (honest).** Reap disabled, timeout kept → 4/4 green. Timeout
+removed, reap kept → 6/6 green. Both absent (the `8ff178e2` tree) → 3/6 red. So
+these are two complementary mitigations of ONE mechanism, not two independent
+bugs: each alone sufficed in every run, so neither is individually *proven
+necessary*; I kept both because the reap removes the actual leak and the budget
+stops a stalled scheduler from being read as a behaviour change. Recording the
+weakness rather than claiming two fixes.
+
+**Drift — tried and dropped.** One fresh fake engine per test (a `Bun.listen`
+unix server dies if it lives the whole file): observed ONCE in
+`.tentacle/tmp/desktop-control-d4c/bridge-probe3.ts` — 8 bridges per round,
+rounds 8-11 (≈64 connections) all `saw101=false` with a clean exit 0; a second
+run of the same probe was clean 96/96, and a third probe (300 sequential
+`/_ping`s to one engine) never failed. Whole-`packages/docker/test` runs were 3/3
+green both with and without the per-test engine, at 24 more spawns, so I
+reverted it. The long-lived-listener death stays an unproven hypothesis — debt,
+not a fix.
+
+**Mobile e2e flow 51 — still blocked by the simulator, not by the code.**
+GATE FAIL ×2 this round: `DeviceUnreachableException: Device became unreachable
+during viewHierarchy`, at the flow's first `viewHierarchy`, 22 s, runs
+1796102946442 and 1796103014348 (the second after shutting down a second booted
+simulator — two devices were Booted, the only environmental lever available).
+There is **no app crash report** (`~/Library/Logs/DiagnosticReports`' newest
+entry is an unrelated Chrome crash), so this is the Maestro iOS driver losing
+the device, not an app crash — the same signature as round 1's two runs (4
+identical failures now). Stopped there per AGENTS §0. **Unverified:** that the
+flow passes on a healthy driver; it needs the owner's machine or a fresh Maestro
+driver.
+
+**Gate.** Not run here (the orchestrator's script runs it after this round).
+`bunx biome check packages/docker/test/ssh-dialer.test.ts`: clean.
+`git status`: only that file, plus this doc.
+
+*— deepseek, 2026-12-01*
+
 ## Review
 
 **Verdict: REQUEST-CHANGES** (one MEDIUM test gap; the code itself holds).
