@@ -436,13 +436,13 @@ describe("win32: the hub is a pipe behind a token (docs/feat/windows-local-ipc.m
     });
     await new Promise<void>((r) => bare.once("connect", () => r()));
     bare.write(`${JSON.stringify({ version: BROWSER_LINK_VERSION, daemonId: "d1" })}\n`);
-    await until(() => bare.destroyed, "the bare socket's refusal");
+    await until(() => bare.destroyed);
     expect(answered).toBe("");
     // The daemon's link proves the record's token, then says hello as before.
     const l = createBrowserLink({ configDir: dir, daemonId: "d1", platform: "win32" });
     links.push(l);
     void l.call({ op: "claim", sessionUid: "s1", title: "t" }).catch(() => {});
-    await until(() => l.status().state === "connected", "the authenticated link");
+    await until(() => l.status().state === "connected");
     // A record carrying the wrong token: the link cannot connect at all.
     writeFileSync(
       join(browserDir(dir), "hub.json"),
@@ -456,7 +456,7 @@ describe("win32: the hub is a pipe behind a token (docs/feat/windows-local-ipc.m
     });
     links.push(bad);
     const refused = bad.call({ op: "claim", sessionUid: "s2", title: "t" }).catch(() => null);
-    await until(() => bad.status().state === "unavailable", "the refusal");
+    await until(() => bad.status().state === "unavailable");
     expect(await refused).toBeNull();
   });
 });

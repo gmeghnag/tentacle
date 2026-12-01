@@ -91,7 +91,8 @@ function machine(socket: Socket, onLine: (line: string) => void, onViolation: ()
       else held.push(chunk);
       return;
     }
-    buffer = buffer.length === 0 ? Buffer.from(chunk) : Buffer.concat([buffer, chunk]);
+    buffer =
+      buffer.length === 0 ? Buffer.from(chunk) : Buffer.concat([new Uint8Array(buffer), chunk]);
     for (let at = buffer.indexOf(NEWLINE); at >= 0; at = buffer.indexOf(NEWLINE)) {
       const line = buffer.subarray(0, at).toString("utf8");
       buffer = buffer.subarray(at + 1);
@@ -104,7 +105,7 @@ function machine(socket: Socket, onLine: (line: string) => void, onViolation: ()
   });
   return {
     accept: () => {
-      leftover = buffer;
+      leftover = new Uint8Array(buffer);
       buffer = Buffer.alloc(0);
       done = true;
     },

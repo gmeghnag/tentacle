@@ -16,7 +16,7 @@ import {
   stopDetachedRun,
   writeControlToken,
 } from "../src/control-socket.ts";
-import { RUN_STATE_VERSION, writeOwner } from "../src/run-state.ts";
+import { type OwnerRecord, RUN_STATE_VERSION, writeOwner } from "../src/run-state.ts";
 
 const V = { schemaVersion: 1 };
 const UID = "11111111-1111-4111-8111-111111111111";
@@ -245,7 +245,7 @@ describe("win32: a pipe name instead of a mode, and a token on the wire (docs/fe
 });
 
 describe("stopDetachedRun: the graceful stop first, the kill only past the grace", () => {
-  const relayRecord = (pid: number, control: string) => ({
+  const relayRecord = (pid: number, control: string): OwnerRecord => ({
     schemaVersion: RUN_STATE_VERSION,
     kind: "relay" as const,
     pid,

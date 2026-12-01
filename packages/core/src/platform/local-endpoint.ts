@@ -87,5 +87,5 @@ export function proof(
 export function proofOk(given: string, expected: string): boolean {
   const a = Buffer.from(given, "utf8");
   const b = Buffer.from(expected, "utf8");
-  return a.length === b.length && timingSafeEqual(a, b);
+  return a.length === b.length && timingSafeEqual(new Uint8Array(a), new Uint8Array(b));
 }

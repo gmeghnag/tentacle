@@ -215,7 +215,8 @@ export function readControlToken(runDir: string): string | undefined {
 function frameReader(socket: Socket, onLine: (line: string) => void): (chunk: Uint8Array) => void {
   let buffer = Buffer.alloc(0);
   return (chunk) => {
-    buffer = buffer.length === 0 ? Buffer.from(chunk) : Buffer.concat([buffer, chunk]);
+    buffer =
+      buffer.length === 0 ? Buffer.from(chunk) : Buffer.concat([new Uint8Array(buffer), chunk]);
     for (let at = buffer.indexOf(NEWLINE); at >= 0; at = buffer.indexOf(NEWLINE)) {
       const line = buffer.subarray(0, at).toString("utf8");
       buffer = buffer.subarray(at + 1);

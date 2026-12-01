@@ -10,7 +10,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
-import { type Server, createConnection, createServer } from "node:net";
+import { type Server, type Socket, createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { proof } from "@tentacle/core";
