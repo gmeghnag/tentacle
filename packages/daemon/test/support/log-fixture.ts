@@ -73,7 +73,7 @@ export class FakeLog {
     return this.next({ type: "call_started", callId });
   }
   /** A background sub-agent marker (docs/feat/subagent-ledger-log.md; non-critical). */
-  subagentBackground(agentId: string, callId = `c-${agentId}`): KnownLogEntry {
+  subagentBackground(agentId: string, callId = `c-${agentId}`, name?: string): KnownLogEntry {
     return this.next({
       type: "subagent_background",
       critical: false,
@@ -81,6 +81,7 @@ export class FakeLog {
       callId,
       agentType: "explore",
       description: "map the repo",
+      ...(name !== undefined ? { name } : {}),
     });
   }
   subagentEnd(agentId: string, report?: string): KnownLogEntry {

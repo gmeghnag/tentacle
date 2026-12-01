@@ -727,6 +727,25 @@ export type QueueState = z.infer<typeof QueueStateSchema>;
 // Lenient by design, like `tool_progress`: a pod's daemon is not trusted (§7), so
 // no member is bounded here — the client cuts the row count and the labels.
 
+/**
+ * The longest sub-agent NAME: the slug the model chose for a child with
+ * `agent_task{name}` (docs/feat/subagent-slug-model.md).
+ */
+export const SUBAGENT_NAME_MAX = 20;
+
+/**
+ * Whether a string may BE a sub-agent's name — one grammar for every reader
+ * (the daemon's ledger, `agent_control`, the client, both UIs), so a label can
+ * never mean two things in two places. Lowercase letters, digits and `-`,
+ * starting with a letter, at most {@link SUBAGENT_NAME_MAX}; and never
+ * id-shaped (`sa-3`, `bg-1`, `sc-2`), because a label that reads like an id
+ * would let it impersonate another item's key. No coercion: an invalid name is
+ * simply unused.
+ */
+export function isSubagentName(value: string): boolean {
+  return /^[a-z][a-z0-9-]{0,19}$/.test(value) && !/^(?:sa|bg|sc)-\d+$/.test(value);
+}
+
 /** One running (or just-started) background sub-agent, as the daemon reports it. */
 export const SubagentRowSchema = z.object({
   /** Its `sa-N` id: what `agent_control` takes and a note names. */
@@ -762,6 +781,15 @@ export const SubagentRowSchema = z.object({
    * the drawer then keeps today's `read before its next step`. Display-only.
    */
   userRead: z.number().int().nonnegative().optional(),
+  /**
+   * The slug the model named this child (D6: the daemon's ledger is the
+   * authority). Lenient, like its siblings — a pod's bad name must not cost the
+   * whole `subagents` frame — so every reader validates it with
+   * {@link isSubagentName} and treats a failure as absent. Display-only: the
+   * `id` stays the key everywhere; a client that does not know this field drops
+   * it and shows `sa-N`.
+   */
+  name: z.string().optional(),
 });
 export type SubagentRow = z.infer<typeof SubagentRowSchema>;
 

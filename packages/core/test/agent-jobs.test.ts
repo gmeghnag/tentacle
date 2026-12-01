@@ -33,7 +33,7 @@ function rig(cap = 2) {
     launched: (s) => {
       n += 1;
       log.push(`launched:${s.description}`);
-      return `sa-${n}`;
+      return { agentId: `sa-${n}` };
     },
     ended: (id, stopReason, report) => log.push(`ended:${id}:${stopReason}:${report.length}`),
   };
@@ -161,7 +161,7 @@ describe("AgentJobs.start", () => {
       const log: string[] = [];
       let ends = 0;
       jobs.bind({
-        launched: () => "sa-1",
+        launched: () => ({ agentId: "sa-1" }),
         ended: () => {
           ends += 1;
           if (ends === 1) {
@@ -679,7 +679,7 @@ describe("AgentJobs.acquire: the slot's inbox and adopt (T6)", () => {
       { toolUses: 0, tokens: 0, tail: [] },
       async () => gate.promise,
     );
-    expect(id).toBe("sa-1");
+    expect(id).toEqual({ agentId: "sa-1" });
     expect(jobs.message("sa-1", "after the move", "agent")).toEqual({ ok: true, index: 1 });
     expect(slot.inbox.drain()).toEqual(["[message from the parent agent] after the move"]);
     gate.resolve(result());
@@ -707,7 +707,7 @@ describe("AgentJobs.acquire: the slot's inbox and adopt (T6)", () => {
       { toolUses: 0, tokens: 0, tail: [] },
       async () => gate.promise,
     );
-    expect(id).toBe("sa-1");
+    expect(id).toEqual({ agentId: "sa-1" });
     // The parent's message text, not a hint about a tool this child lacks.
     expect(jobs.message("sa-1", "after the move", "agent")).toEqual({ ok: true, index: 1 });
     expect(slot.inbox.drain()).toEqual(["[message from the parent agent] after the move"]);
@@ -813,7 +813,7 @@ describe("AgentJobs: the recently-ended record (C)", () => {
     let n = 0;
     let clock = 1_000;
     const jobs = new AgentJobs(1);
-    jobs.bind({ launched: () => `sa-${++n}`, ended: () => {}, now: () => clock });
+    jobs.bind({ launched: () => ({ agentId: `sa-${++n}` }), ended: () => {}, now: () => clock });
     return {
       jobs,
       tickClock: (by = 1_000) => {

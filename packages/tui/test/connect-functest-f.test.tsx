@@ -33,9 +33,9 @@ afterEach(async () => {
   cleanup = null;
 });
 
-/** The open drawer's head line (the `─ sa-… ─` rule). */
+/** The open drawer's head line (the `─ agent #… ─` rule). */
 function drawerHead(frame: string): string {
-  return frame.split("\n").find((line) => line.includes("─ sa-")) ?? "(no drawer head)";
+  return frame.split("\n").find((line) => line.includes("─ agent #")) ?? "(no drawer head)";
 }
 
 /** Its right-hand figure (`running · 0 tools · 3s`, `✓ finished · …`, `✗ stopped`). */

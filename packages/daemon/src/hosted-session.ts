@@ -1562,11 +1562,11 @@ export class HostedSession {
       // host"): the daemon's own `now`, so a test's clock reaches the wire.
       now: () => this.now(),
       launched: (spec) => {
-        const agentId = this.backgroundAgent(spec);
+        const started = this.backgroundAgent(spec);
         if (this.activeTurnId !== null) {
-          this.spawnTurns.set(agentId, this.activeTurnId);
+          this.spawnTurns.set(started.agentId, this.activeTurnId);
         }
-        return agentId;
+        return started;
       },
       ended: (agentId, stopReason, report) => {
         this.spawnTurns.delete(agentId);
@@ -2953,22 +2953,26 @@ export class HostedSession {
   }
 
   /**
-   * 6a's seam: a child started in the background. Returns its id (`sa-N`) for
-   * the tool result; the marker is logged at once (synchronously, no `await`),
-   * and the next persist makes it durable. The counter is seeded from the
-   * history, so an id the model has seen is never handed out again.
+   * 6a's seam: a child started in the background. Returns its id (`sa-N`) and
+   * the NAME the ledger gave it (D6: absent when none was asked for, or when the
+   * ask was invalid or already taken) for the tool result and the rows; the
+   * marker is logged at once (synchronously, no `await`), and the next persist
+   * makes it durable. The counter (and every name the model has seen) is seeded
+   * from the history, so neither is ever handed out again.
    */
   backgroundAgent(job: {
     readonly callId: string;
     readonly agentType: string;
     readonly description: string;
-  }): string {
+    readonly requestedName?: string;
+  }): { readonly agentId: string; readonly name?: string } {
     const agentId = this.agentJobs.nextId();
     const body: SubagentBackgroundBody | null = this.agentJobs.background({
       agentId,
       callId: job.callId,
       agentType: job.agentType,
       description: job.description,
+      ...(job.requestedName !== undefined ? { requestedName: job.requestedName } : {}),
     });
     if (body !== null) {
       this.log.subagentBackground(body);
@@ -2978,7 +2982,8 @@ export class HostedSession {
       // commits must not lose the fact the child exists (review M2, FM 1).
       this.persist();
     }
-    return agentId;
+    const name = body?.name;
+    return name !== undefined ? { agentId, name } : { agentId };
   }
 
   /**

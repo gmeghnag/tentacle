@@ -580,3 +580,42 @@ describe("the view: untrusted labels are sanitized, and rows compare cheaply", (
     expect(sameRows([], [])).toBe(true);
   });
 });
+
+// docs/feat/subagent-slug-model.md — the NAME the model chose rides the row, and
+// a frame whose only change is the name is a real change. A pod's daemon is not
+// trusted (§7): the client validates the slug again, so this is display only.
+// MUTATION: delete `name: wireLine(...)` → the first case goes red; delete the
+// `row.name === other.name` comparison → the second goes red.
+describe("the sub-agent NAME rides the row", () => {
+  const base = {
+    id: "sa-1",
+    callId: "c1",
+    agentType: "general",
+    description: "d",
+    state: "running",
+    toolUses: 1,
+    tokens: 2,
+    startedAt: 3,
+    tail: [],
+    userRead: 0,
+  };
+
+  test("a named row carries it, one line and bounded; an unnamed row has no field", () => {
+    expect(subagentRows([{ ...base, name: "fix-tests" }])[0]?.name).toBe("fix-tests");
+    expect(subagentRows([base])[0]).not.toHaveProperty("name");
+    expect(subagentRows([{ ...base, name: "a\nb" }])[0]?.name).toBe("a b");
+    expect(subagentRows([{ ...base, name: "x".repeat(80) }])[0]?.name.length).toBe(64);
+  });
+
+  test("a name alone makes a frame necessary", () => {
+    expect(sameRows(subagentRows([base]), subagentRows([{ ...base, name: "fix-tests" }]))).toBe(
+      false,
+    );
+    expect(
+      sameRows(
+        subagentRows([{ ...base, name: "fix-tests" }]),
+        subagentRows([{ ...base, name: "fix-tests" }]),
+      ),
+    ).toBe(true);
+  });
+});

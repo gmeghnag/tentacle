@@ -51,6 +51,9 @@ export function subagentRows(
       // (docs/fix/autoaccept-wake-turns.md, part B). A number, display only.
       userRead: row.userRead,
       ...(model !== undefined ? { model: wireLine(model, 64) } : {}),
+      // The slug the model chose (docs/feat/subagent-slug-model.md): a display
+      // label the CLIENT validates again — no key, no method ever takes it.
+      ...(row.name !== undefined ? { name: wireLine(row.name, 64) } : {}),
     };
   });
 }
@@ -97,7 +100,10 @@ export function sameRows(a: readonly SubagentRow[], b: readonly SubagentRow[]): 
       // drawer would keep saying "read before its next step" forever
       // (docs/fix/autoaccept-wake-turns.md B3; the mutation T8 names).
       row.userRead === other.userRead &&
-      row.model === other.model
+      row.model === other.model &&
+      // A frame whose only change is the NAME is a real change (a pod daemon
+      // could send one): without this the row would keep the old label.
+      row.name === other.name
     );
   });
 }

@@ -17,6 +17,8 @@ Owner decisions (01/12):
 2. **The model names a sub-agent.** `agent_task` gets an optional `name` (slug: lowercase `a-z0-9` and `-`, ≤ 20 chars, starts with a letter). The slug is what the person SEES and how they ADDRESS it (the list, the `→ <slug> · enter sends…` rule, sending it a message). `sa-N` stays the stable key (session log, wire ids, persistence). Missing/invalid → `sa-N`, never an error to the model. Duplicate in the session → `<slug>-2`, `-3`, …
 3. **Wire:** optional additive fields (no `PROTOCOL_VERSION` bump; strip schemas). The phone shows the slug when present, `sa-N` otherwise. The `subagent_background` log marker gains the optional field (additive; NOT a new critical type).
 
+> **OWNER AMENDMENT 4 (01/12 18:10, after the plan — overrides the plan wherever it says the person SEES `sa-N`):** the FALLBACK label is **`agent #N`** (the N of `sa-N`), never `sa-N`. It is shown whenever there is no valid name: list rows, the `→ agent #1 · enter sends to agent #1` rule, notices, the phone. It matches the status pill «3 agents». The person can ADDRESS a sub-agent by `#N` or by its slug; `sa-N` stays internal only (log, wire ids, tool results to the MODEL may keep `sa-N`). Tests pin `agent #N` where they pin the paint of an unnamed child.
+
 Scope: TUI + agent tool + protocol + client bounding + mobile + persistence round-trip (a reload shows the slug). Phone/Mac parity.
 
 **Repro** (2026-12-01, on `eb07459d`; `.tentacle/tmp/subagent-slug-model/repro.ts`, run from the worktree root with `bun <path>`):
@@ -141,7 +143,44 @@ Red before green for each (write, show it failing on the pre-change code on the 
 
 ## Execution
 
-*— (executor), (date)*
+*— claude-opus-5-5, 2026-12-01* (resumed DeepSeek's partial tree after its watchdog stop; its protocol/core/tools/daemon/client/TUI edits kept after review, fixes below)
+
+**Load-bearing check (holds):** every key is still the wire id. The unchanged frame tests that assert what is SENT still pass on `sa-N` while the paint is the label: `api.messages` `[{ agentId: "sa-1", … }]` and `api.killSubagents ["sa-1"]` (`packages/tui/test/subagent-panel-frames.test.tsx`, `dock-type-through-frames.test.tsx`); `agent_control` resolves a name to the id before any action (`packages/tools/src/agent-control.ts`, `AgentJobs.resolveAgentId`).
+
+**Repro after** (same script, `mainModel: "opus"` added — the view now requires it):
+```
+A) all inherited:
+"  ● agent #1  map the repo   opus   3 tools · 1.2k · 1m 0s"
+"  ● agent #2  fix tests      opus   3 tools · 1.2k · 1m 0s"
+B) one on another model:
+"  ● agent #1  map the repo   opus   3 tools · 1.2k · 1m 0s"
+"  ● agent #2  fix tests      qwen   3 tools · 1.2k · 1m 0s"
+C) wire row keeps name? true
+```
+(D, the log marker, is pinned by `packages/protocol/test/subagent-name.test.ts`.)
+
+As built, in plan order:
+1. **protocol** — `SUBAGENT_NAME_MAX`, `isSubagentName`, `SubagentRow.name`, marker `name` (≤ 64). `protocol.json` regenerated (`bun run schema:export`, +7 lines). No `protocol.d/` note (D11).
+2. **core** — ledger `assignName` (D6), `names` never released, `fromHistory` reserves `(name: x)`, `segmentFacts`/`subagentLoadNotes` carry it, `agentRef`/`subjectOf` (D7). `adopt` (D10): fixed DeepSeek's version, which kept an un-assignable name unchecked — it now drops it. `AgentJobs`: spec `requestedName`, `launched` returns `{agentId, name?}`, rows/exit carry `name`, `resolveAgentId` (D8); removed a duplicated doc comment DeepSeek left.
+3. **tools** — `agent_task{name}` only with `background`, results via `agentRef`, the one-sentence "not used" note (not `isError`); `agent_control` alias.
+4. **daemon** — `backgroundAgent` returns `{agentId, name?}`; `subagentRows` emits `name`, `sameRows` compares it.
+5. **client** — `boundRow` keeps a name only if `isSubagentName`; `@tentacle/client` re-exports `isSubagentName`/`SUBAGENT_NAME_MAX` (drift: the TUI has no runtime dep on `@tentacle/protocol`, so `agentLabel` imports the grammar through the client).
+6. **TUI** — `agentLabel`/`unnamedLabel` (now validating with `isSubagentName`, D5), model on every agent row with `mainModel = shownModel` (dim inherited / normal different, selection-independent, blank for jobs, gone below 60 cells), labels in the list, armed meta, drawer head, `→ <label>` rule, notices, quit names, permission line. **Drift (amendment 4, "never `sa-N` to the person"):** also the pill's `▲ <label> asks` / `✓ <label> done` and the `not sent to <label>` refusal notices (`app-layout.ts`, `useDock.ts`) — not in D9's list but visible paints. ~30 existing frame tests re-pinned from `sa-N` to `agent #N` (paint only; key assertions untouched); `app-frames` inline snapshots updated (diff = exactly the label + model column).
+7. **mobile** — new pure `apps/mobile/src/subagent-label.ts`; `ActivityRowView` / `SubagentDetailView` gain `label` + `metaParts` (`meta` stays the joined string); the live model part is always present (`main model` with no header model); placeholder `Message <label>…`, `Stop <label>?`, the row Stop's a11y label. Components paint a non-dim part with `palette.label` over the `palette.sec` caption (luminance only, no new colour). The header model reaches the sheet through the hub slice (`session-store.ts`: `view.headerModel` → `["header", "hub"]`). A finished child's detail keeps today's "model only when it differs" (no live main to compare).
+8. `changelog.d/subagent-slug-model.added.md`.
+
+**Tests added:** `packages/protocol/test/subagent-name.test.ts`; ledger/jobs/tools/daemon/client cases (DeepSeek's, reviewed); `packages/tui/test/subagent-slug-model.test.ts` (12); one Ink frame test in `subagent-panel-frames.test.tsx`; `apps/mobile/test/subagent-slug-model.test.ts` (6).
+
+**Runs** (narrow, per slice): core+protocol+daemon+client+agent+cli selection 2322 pass / 0 fail; tools+TUI dir+persistence 4642 pass after the schema refresh; TUI dir 3497 pass / 0 fail; mobile (activity, subagent-detail, new file) 61 pass / 0 fail.
+
+**Mutations (each red, then reverted and green):**
+- ledger: drop `!isSubagentName(candidate)` in `assignName` → `a base whose every suffix is id-shaped gets no name at all` fails.
+- daemon: `sameRows` without `row.name === other.name` → `a name alone makes a frame necessary` fails.
+- client: `boundRow` without `isSubagentName` → 2 fails (escape/id-shaped/over-long dropped; snapshot bounded).
+- TUI: inherited model tone `normal` → 2 fails (tone; selection-independent tone).
+- mobile: inherited model part `dim: false` → 3 fails.
+
+**Unverified here (environment):** this worktree has no `apps/mobile/node_modules`, so `tsc -p apps/mobile` and the React-dependent mobile tests could not run; the touched mobile modules + tests were typechecked with a scratch tsconfig (paths → worktree packages; only 3 unrelated missing-dep errors) and run with `bun test --tsconfig-override`. The `.tsx` component edits (`ActivityRow.tsx`, `SubagentDetail.tsx`, `SessionScreen.tsx`) are verified by the gate's `tsc -p apps/mobile` only. Red-on-base for the new TUI file could not be run (linking `node_modules` into a scratch copy needs approval); non-vacuity is shown by the mutations above. The full `bun run check` is the orchestrator's gate.
 
 ## Review
 

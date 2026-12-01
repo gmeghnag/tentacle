@@ -68,7 +68,7 @@ export const SLICE_FACTS = {
   commands: ["hub", "sheets"],
   "view.title": ["header"],
   "view.project": ["header"],
-  "view.headerModel": ["header"],
+  "view.headerModel": ["header", "hub"],
   "view.headerFolder": ["header"],
   "view.headerContext": ["header"],
   "view.state": ["header", "tail"],

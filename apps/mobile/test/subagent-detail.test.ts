@@ -57,7 +57,9 @@ describe("detailView — a running child", () => {
     // 9 tool uses, 5 shown → 4 earlier (not tail.length − 5).
     expect(v.earlier).toBe("… 4 earlier");
     expect(v.title).toBe("task sa-2");
-    expect(v.meta).toBe("running · sa-2 · explore · 9 steps · 1m 05s · 12.3k tokens");
+    expect(v.meta).toBe(
+      "running · agent #2 · explore · main model · 9 steps · 1m 05s · 12.3k tokens",
+    );
   });
 
   test("no 'earlier' when every step is shown; a short tail is shown whole", () => {
@@ -69,7 +71,7 @@ describe("detailView — a running child", () => {
   test("actions: message + stop, no copy/show; the field names the child", () => {
     const v = detailView({ kind: "live", row: child("sa-2") }, [], 0);
     expect(v.actions).toEqual({ message: true, stop: true, copy: false, show: false });
-    expect(v.placeholder).toBe("Message sa-2…");
+    expect(v.placeholder).toBe("Message agent #2…");
     expect(v.running).toBe(true);
   });
 

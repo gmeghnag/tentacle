@@ -375,7 +375,7 @@ describe("autonomous wake on job-exit", () => {
     fire({ agentId: "sa-1", text: "found X", wake: false });
     await delay(60);
     // The notice shows; a non-waking note starts nothing.
-    expect(lastFrame() ?? "").toContain("sa-1 → agent: found X");
+    expect(lastFrame() ?? "").toContain("agent #1 → agent: found X");
     expect(turns).toBe(0);
     fire({ agentId: "sa-1", text: "wake up", wake: true });
     await delay(80);
@@ -406,7 +406,7 @@ describe("autonomous wake on job-exit", () => {
     await delay(50);
     fire({ agentId: "sa-1", text: "found X", wake: true });
     await delay(80);
-    expect(lastFrame() ?? "").toContain("sa-1 → agent: found X");
+    expect(lastFrame() ?? "").toContain("agent #1 → agent: found X");
     expect(turns).toBe(0);
     unmount();
   });

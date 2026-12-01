@@ -111,7 +111,14 @@ export function SubagentDetail({
         maxFontSizeMultiplier={DENSE_FONT_SCALE}
         style={[typography.footnote, { color: palette.sec }]}
       >
-        {view.meta}
+        {/* Dimmed caption; a model that differs from the main one in full ink
+            (luminance only: docs/feat/subagent-slug-model.md D1/D2). */}
+        {view.metaParts.map((part, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the parts are positional
+          <Text key={i} style={part.dim ? null : { color: palette.label }}>
+            {i === 0 ? part.text : ` · ${part.text}`}
+          </Text>
+        ))}
       </Text>
       {view.running ? (
         <ScrollView testID="activity-steps" contentContainerStyle={styles.body}>
