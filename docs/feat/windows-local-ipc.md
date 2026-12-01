@@ -405,3 +405,18 @@ Mutations (each reverted, tree clean afterwards): server skips the client-proof 
 Attacks tried: reflection or cross-role (refused by the role in the MAC), cross-kind (refused by the kind in the MAC), coalesced bytes (buffered, not lost), a squatter on a stale name (only the nonce is ever sent to it), a draining relay (finding 1).
 Holds: the handshake design, the POSIX wire unchanged, the token never sent and no unauthenticated dial.
 Executor: the code is clean and well commented, but it left out plan items in finding 2 and wrote no Execution record.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-01* (fresh context; same model as round 1)
+
+**Verdict: APPROVE**
+
+Reviewed every change since round 1: `9fc74a4d` (the fixes) and `ac3efb41` (the gate fix, which moves `local-endpoint.ts` from `@tentacle/core` into `packages/cli/src/`, because core must import no Node built-in for the phone bundle).
+
+- **Finding 1, fixed.** `stopDetachedRun` now targets the lock holder (`control-socket.ts:460-464`). It reads `owner.json` only for the pipe address. A new test covers it: a draining relay whose `owner.json` is the TUI's is asked to `stop`, then killed. Mutation (bring back the `kind !== "relay"` early return) ⇒ that test fails. The removed `alive()` pre-check is covered by `lockHolder`'s own liveness check.
+- **Finding 2, fixed.** `browser-install.ts:302` now uses `probeHub(configDir, platform)`, with a new `browser status` test. Mutation (force `"linux"`) ⇒ that test fails. The changelog fragment is added. D6 is done: both real-process `serve-resident` tests are `posixOnly("os")`, and the pinned count in `scripts/test/posix-only.test.ts` is updated. The Execution section is written.
+- **Regressions:** none found. The module move leaves no stale import (typecheck is clean).
+- Gate: 9 touched files, 325 pass / 0 fail. `bun run lint` is clean and `bun run typecheck` is clean. I did not run the full suite.
+- Both mutations were reverted; the tree is clean.
+- The round-1 low findings (the two-hub race window, the server-side check pinned only by the replay test) are still open and do not block.
