@@ -1,178 +1,120 @@
 /**
- * `tentacle ps`'s rows and lines (docs/feat/tentacle-ps.md Design 4, T1).
- *
- * The module under test is PURE: facts in, rows and strings out. Every block
- * names the mutation that would fake its property (AGENTS §9) — the module
- * already existed when these were written, so non-vacuity was proven by
- * breaking the code and watching the block fail (see the doc's Execution).
+ * `ps-view.ts`, pure: the rows of the LIVE things and the scripting views
+ * (docs/feat/tentacle-ps.md, ps-how-to-reach.md D7/D8). Plain `ps`'s sections
+ * is in `ps-table-cells.test.ts`. Every test names the mutation that must turn it
+ * red.
  */
 import { describe, expect, test } from "bun:test";
 import type { DaemonRecord } from "@tentacle/daemon";
-import type { SessionListEntry } from "@tentacle/protocol";
 import {
   type DaemonFact,
   type DaemonFault,
-  type PsFacts,
+  type PsView,
   type RunFact,
+  liveSessions,
   psRows,
   renderDaemonQuiet,
-  renderDaemonTable,
   renderDaemonVerbose,
-  renderPsOverview,
   renderPsQuiet,
   renderPsTable,
   renderPsVerbose,
   shortIds,
 } from "../src/ps-view.ts";
-import type { Presence } from "../src/tui-presence.ts";
+import {
+  HOME,
+  MIN,
+  NOW,
+  assistant,
+  cells,
+  entry,
+  facts,
+  failed,
+  listed,
+  presence,
+  record,
+  three,
+} from "./support/ps-facts.ts";
 
-const HOME = "/Users/me";
-const NOW = 1_700_000_000_000;
-const MIN = 60_000;
+const view = (over: Parameters<typeof facts>[0] = {}): PsView => psRows(facts(over), NOW, HOME);
 
-const record = (over: Partial<DaemonRecord> = {}): DaemonRecord => ({
-  pid: 4242,
-  host: "127.0.0.1",
-  port: 7300,
-  tls: false,
-  cwd: "/Users/me/tentacle",
-  startedAt: NOW - 3 * MIN,
+const HEADER_LINE = "ID   WHAT   STATE   HOW TO OPEN IT";
+
+const run = (over: Partial<RunFact> = {}): RunFact => ({
+  name: "tnt-a1b2",
+  engine: "podman",
+  state: "running",
+  attached: [],
+  live: true,
   ...over,
 });
 
-const entry = (over: Partial<SessionListEntry> = {}): SessionListEntry => ({
-  sessionId: "a3f9c2aa-1111-4a45-9051-8a957fa31811",
-  title: "fix login bug",
-  cwd: "/Users/me/tentacle",
-  createdAt: NOW - 60 * MIN,
-  updatedAt: NOW - 1000,
-  running: false,
-  attached: 0,
-  archived: false,
-  ...over,
-});
-
-const listed = (entries: SessionListEntry[], over: Partial<DaemonRecord> = {}): DaemonFact => ({
-  kind: "listed",
-  record: record(over),
-  entries,
-});
-
-const presence = (over: Partial<Presence> = {}): Presence => ({
-  pid: 9120,
-  sessionId: null,
-  cwd: "/Users/me/tentacle",
-  place: { kind: "local" },
-  turn: "idle",
-  since: NOW - 3 * MIN,
-  ...over,
-});
-
-const facts = (over: Partial<PsFacts> = {}): PsFacts => ({
-  daemons: [],
-  presence: [],
-  runs: [],
-  problems: [],
-  ...over,
-});
-
-/** A rendered line, as its cells: two or more spaces separate columns. */
-const cells = (line: string): string[] => line.trim().split(/ {2,}/);
-
-const header = ["ID", "SESSION", "WHERE", "STATE", "CLIENTS"];
-
-describe("the owner's example table, built from facts", () => {
+describe("`--sessions`: the flat table of every live session, built from facts", () => {
   test("four sessions: daemon running, daemon idle, local term, pod run", () => {
-    // Mutation: any state/clients/where word changed, or a row dropped → red.
-    const view = psRows(
-      facts({
-        daemons: [
-          listed([
-            entry({
-              sessionId: "a3f9c2aa-1111-4a45-9051-8a957fa31811",
-              title: "fix login bug",
-              running: true,
-              attached: 2,
-              clients: { app: 1, terminal: 1, other: 0 },
-            }),
-            entry({
-              sessionId: "7be104bb-2222-4a45-9051-8a957fa31811",
-              title: "refactor parser",
-              updatedAt: NOW - 12 * MIN,
-            }),
-          ]),
-        ],
-        presence: [
-          presence({
-            sessionId: "51aa07cc-3333-4a45-9051-8a957fa31811",
-            title: "tests cleanup",
+    // Mutation: any what/state/how word changed, or a row dropped → red.
+    const v = view({
+      daemons: [
+        listed([
+          entry({ sessionId: "a3f9c2aa-1111-4a45-9051-8a957fa31811", running: true }),
+          entry({
+            sessionId: "7be104bb-2222-4a45-9051-8a957fa31811",
+            updatedAt: NOW - 12 * MIN,
           }),
-        ],
-        runs: [
-          {
-            name: "tnt-a1b2",
-            engine: "podman",
-            state: "running",
-            attached: [1234],
-            sessionId: "e8f310dd-4444-4a45-9051-8a957fa31811",
-          },
-        ],
-      }),
-      NOW,
-      HOME,
-    );
-    const table = renderPsTable(view.rows);
-    expect(cells(table[0] ?? "")).toEqual(header);
+        ]),
+      ],
+      presence: [presence({ sessionId: "51aa07cc-3333-4a45-9051-8a957fa31811" })],
+      runs: [run({ attached: [1234], sessionId: "e8f310dd-4444-4a45-9051-8a957fa31811" })],
+    });
+    const table = renderPsTable(v, HOME);
+    expect(cells(table[0] ?? "")).toEqual(["ID", "WHAT", "STATE", "HOW TO OPEN IT"]);
     expect(table.slice(1).map(cells)).toEqual([
-      ["a3f9c2", "fix login bug", "daemon ~/tentacle", "turn running", "phone, 1 term"],
-      ["7be104", "refactor parser", "daemon ~/tentacle", "idle 12m", "—"],
-      ["51aa07", "tests cleanup", "local ~/tentacle", "idle 3m", "1 term (pid 9120)"],
-      // The pod row names the terminal it carries (Design §4: the attachers are
-      // its terms), where the owner's sketch showed the count alone.
-      ["e8f310", "(pod) tnt-a1b2", "podman", "running", "1 term (pid 1234)"],
+      [
+        "a3f9c2",
+        "on daemon ~/tentacle",
+        "turn running",
+        "cd ~/tentacle && tentacle --resume a3f9c2",
+      ],
+      ["7be104", "on daemon ~/tentacle", "idle 12m", "cd ~/tentacle && tentacle --resume 7be104"],
+      ["51aa07", "only in this terminal", "idle 3m", "from that window (or /remote-control there)"],
+      ["e8f310", "in podman tnt-a1b2", "running", "tentacle attach tnt-a1b2"],
     ]);
-    expect(view.notes).toEqual([]);
+    expect(v.notes).toEqual([]);
   });
 
   test("order: daemon (updatedAt desc) → local (since desc) → pod (name asc)", () => {
-    const view = psRows(
-      facts({
-        daemons: [
-          listed([
-            entry({ sessionId: "old-1", updatedAt: NOW - 10 * MIN }),
-            entry({ sessionId: "new-1", updatedAt: NOW - MIN }),
-          ]),
-        ],
-        presence: [
-          presence({ pid: 11, sessionId: "loc-old", since: NOW - 10 * MIN }),
-          presence({ pid: 12, sessionId: "loc-new", since: NOW - MIN }),
-        ],
-        runs: [
-          { name: "b-run", engine: "docker", state: "running", attached: [] },
-          { name: "a-run", engine: "docker", state: "running", attached: [] },
-        ],
-      }),
-      NOW,
-      HOME,
-    );
-    expect(view.rows.map((row) => row.id ?? row.session)).toEqual([
+    const v = view({
+      daemons: [
+        listed([
+          entry({ sessionId: "old-1", updatedAt: NOW - 10 * MIN }),
+          entry({ sessionId: "new-1", updatedAt: NOW - MIN }),
+        ]),
+      ],
+      presence: [
+        presence({ pid: 11, sessionId: "loc-old", since: NOW - 10 * MIN }),
+        presence({ pid: 12, sessionId: "loc-new", since: NOW - MIN }),
+      ],
+      runs: [
+        run({ name: "b-run", sessionId: "run-b" }),
+        run({ name: "a-run", sessionId: "run-a" }),
+      ],
+    });
+    expect(liveSessions(v).map((s) => s.id)).toEqual([
       "new-1",
       "old-1",
       "loc-new",
       "loc-old",
-      "(pod) a-run",
-      "(pod) b-run",
+      "run-a",
+      "run-b",
     ]);
   });
 });
 
-describe("a daemon that did not list: ONE row that says why", () => {
-  const fault = (f: DaemonFault, over: Partial<DaemonRecord> = {}) =>
-    psRows(facts({ daemons: [{ kind: "fault", record: record(over), fault: f }] }), NOW, HOME).rows;
+describe("a daemon that did not list: no session of it, and it says why", () => {
+  const fault = (f: DaemonFault, over: Partial<DaemonRecord> = {}): PsView =>
+    view({ daemons: [failed(f, over)] });
 
   test("not responding / needs a token / TLS / other version / too old / failed", () => {
     // Mutation: any fault word changed (e.g. `needs_token` → `failed`) → red.
-    const state = (f: DaemonFault): string => fault(f)[0]?.state ?? "(no row)";
+    const state = (f: DaemonFault): string => fault(f).daemons[0]?.state ?? "(no row)";
     expect(state({ kind: "not_responding" })).toBe("not responding");
     expect(state({ kind: "needs_token" })).toBe("needs a token");
     expect(state({ kind: "tls" })).toBe("TLS — not asked");
@@ -185,60 +127,35 @@ describe("a daemon that did not list: ONE row that says why", () => {
     );
   });
 
-  test("a fault row describes a DAEMON: not in the session table, still in `-v` (OD1)", () => {
-    // Mutation: `renderPsTable` keeps fault rows → the table has two lines.
-    const rows = fault({ kind: "not_responding" });
-    expect(rows[0]?.fault).toBe(true);
-    expect(renderPsTable(rows)).toEqual(["ID   SESSION   WHERE   STATE   CLIENTS"]);
-    expect(renderPsVerbose(rows, HOME).join("\n")).toContain("state     not responding");
+  test("it is a DAEMON: not a session row, still a block in `-v` (OD1)", () => {
+    // Mutation: a fault becomes a session → the table has two lines.
+    const v = fault({ kind: "not_responding" });
+    expect(renderPsTable(v, HOME)).toEqual([HEADER_LINE]);
+    expect(renderPsVerbose(v, HOME).join("\n")).toContain("state     not responding");
+    expect(renderPsQuiet(v)).toEqual([]);
   });
 
-  test("the fault row has no uid, no title, CLIENTS `?`, and the daemon's WHERE", () => {
-    const row = fault({ kind: "not_responding" })[0];
-    expect(row).toMatchObject({
-      id: null,
-      session: "—",
-      where: "daemon ~/tentacle",
-      clients: "?",
-    });
-    if (row === undefined) throw new Error("no fault row");
-    // `-q` skips it: no id to print.
-    expect(renderPsQuiet([row])).toEqual([]);
+  test("only token and TLS are `refused`: their HOW is to pair", () => {
+    // Mutation: every fault refused → a hung daemon asks to be paired.
+    const how = (f: DaemonFault): string | undefined => renderDaemonVerbose(fault(f), HOME).at(-1);
+    expect(how({ kind: "needs_token" })).toBe(
+      "  how       pair it: cd ~/tentacle && tentacle pair",
+    );
+    expect(how({ kind: "tls" })).toBe("  how       pair it: cd ~/tentacle && tentacle pair");
+    expect(how({ kind: "not_responding" })).toBe("  how       cd ~/tentacle && tentacle --resume");
   });
 });
 
 /** The DAEMONS rows of these daemons. */
-const daemonsOf = (...daemons: DaemonFact[]) => psRows(facts({ daemons }), NOW, HOME).daemons;
-
-const failed = (fault: DaemonFault, over: Partial<DaemonRecord> = {}): DaemonFact => ({
-  kind: "fault",
-  record: record(over),
-  fault,
-});
-
-const assistant: Partial<DaemonRecord> = {
-  pid: 41210,
-  port: 4001,
-  cwd: "/Users/me/assistant",
-  serveId: "abc",
-  addresses: ["ws://host:4001/s/abc/e2e", "wss://relay.example/d/abc/e2e"],
-};
-
-const three = [
-  entry({ sessionId: "11111111-1111-4a45-9051-8a957fa31811" }),
-  entry({ sessionId: "22222222-1111-4a45-9051-8a957fa31811" }),
-  entry({ sessionId: "33333333-1111-4a45-9051-8a957fa31811" }),
-  entry({ sessionId: "44444444-1111-4a45-9051-8a957fa31811", archived: true }),
-];
+const daemonsOf = (...daemons: DaemonFact[]) => view({ daemons }).daemons;
 
 describe("DAEMONS: one row per daemon record, in record order", () => {
-  test("the owner's row; an archived session is not counted; a token daemon's count is `?`", () => {
+  test("an archived session is not counted; a token daemon's count is `?`", () => {
     // Mutation: count archived entries → 4; guess a count for a fault → not `?`.
     const rows = daemonsOf(listed(three, assistant), failed({ kind: "needs_token" }, assistant));
-    expect(renderDaemonTable(rows)).toEqual([
-      "FOLDER        PID     PORT   SESSIONS   RELAY   STATE",
-      "~/assistant   41210   4001   3          on      ok",
-      "~/assistant   41210   4001   ?          on      needs a token",
+    expect(rows.map((r) => [r.folder, r.pid, r.port, r.sessions, r.relay, r.state])).toEqual([
+      ["~/assistant", 41210, 4001, "3", "on", "ok"],
+      ["~/assistant", 41210, 4001, "?", "on", "needs a token"],
     ]);
   });
 
@@ -270,296 +187,201 @@ describe("DAEMONS: one row per daemon record, in record order", () => {
   });
 
   test("control characters in a folder or a fault never reach the terminal", () => {
-    const rows = daemonsOf(
-      failed({ kind: "failed", reason: "boom\u001b[31m" }, { cwd: "/x\u001b]0;pwned\u0007" }),
-    );
-    const text = [...renderDaemonTable(rows), ...renderDaemonVerbose(rows)].join("");
-    expect(rows).toHaveLength(1);
+    const v = view({
+      daemons: [
+        failed({ kind: "failed", reason: "boom\u001b[31m" }, { cwd: "/x\u001b]0;pwned\u0007" }),
+      ],
+    });
+    const text = renderDaemonVerbose(v, HOME).join("");
+    expect(v.daemons).toHaveLength(1);
     expect(text).toContain("boom");
     expect(text).not.toContain("\u001b");
     expect(text).not.toContain("\u0007");
   });
 
-  test("`--daemons -q` prints pids, `-v` one block per daemon; none ⇒ header / nothing", () => {
-    const rows = daemonsOf(listed(three, assistant));
-    expect(renderDaemonQuiet(rows)).toEqual(["41210"]);
-    expect(renderDaemonVerbose(rows)).toEqual([
+  test("`--daemons -q` prints pids, `-v` one block per daemon with NAME and HOW", () => {
+    const v = view({
+      daemons: [listed(three, assistant)],
+      computers: [{ name: "assistant", addresses: ["wss://relay.example/d/abc/e2e"] }],
+    });
+    expect(renderDaemonQuiet(v.daemons)).toEqual(["41210"]);
+    expect(renderDaemonVerbose(v, HOME)).toEqual([
       "pid 41210 · ~/assistant",
+      "  name      assistant",
       "  port      4001",
       "  sessions  3",
       "  relay     on",
       "  state     ok",
+      "  how       tentacle connect assistant",
     ]);
-    expect(renderDaemonTable([])).toEqual(["FOLDER   PID   PORT   SESSIONS   RELAY   STATE"]);
-    expect(renderDaemonVerbose([])).toEqual([]);
+    expect(renderDaemonVerbose(view(), HOME)).toEqual([]);
     expect(renderDaemonQuiet([])).toEqual([]);
-  });
-});
-
-describe("the plain view: SESSIONS · DAEMONS · WORKLOADS", () => {
-  const sessions = psRows(
-    facts({
-      runs: [
-        {
-          name: "ssa",
-          engine: "docker",
-          state: "idle",
-          attached: [],
-          sessionId: "dcc0ce11-4444-4a45-9051-8a957fa31811",
-        },
-      ],
-    }),
-    NOW,
-    HOME,
-  ).rows;
-  const daemons = () => daemonsOf(listed(three, assistant));
-  const workloads = [
-    "NAME                ENGINE   WHERE   MOUNT        AGE   STATUS",
-    "tentacle-c219402f   podman   local   ~/tentacle   25d   unreachable",
-  ];
-  const sessionBlock = [
-    "SESSIONS",
-    "ID       SESSION     WHERE    STATE   CLIENTS",
-    "dcc0ce   (pod) ssa   docker   idle    —",
-  ];
-  const daemonBlock = [
-    "DAEMONS",
-    "FOLDER        PID     PORT   SESSIONS   RELAY   STATE",
-    "~/assistant   41210   4001   3          on      ok",
-  ];
-  const workloadBlock = ["WORKLOADS", ...workloads];
-
-  test("all 8 combinations: only non-empty sections, titled, one blank line between", () => {
-    // Mutation: always print a section, or no blank line → red.
-    for (const s of [false, true]) {
-      for (const d of [false, true]) {
-        for (const w of [false, true]) {
-          const blocks = [
-            ...(s ? [sessionBlock] : []),
-            ...(d ? [daemonBlock] : []),
-            ...(w ? [workloadBlock] : []),
-          ];
-          const expected =
-            blocks.length === 0
-              ? ["No sessions, daemons or workloads."]
-              : blocks.flatMap((block, i) => (i === 0 ? block : ["", ...block]));
-          expect(
-            renderPsOverview({
-              sessions: s ? sessions : [],
-              daemons: d ? daemons() : [],
-              workloads: w ? workloads : [],
-            }),
-          ).toEqual(expected);
-        }
-      }
-    }
-  });
-
-  test("a daemon with only a fault yields no SESSIONS section", () => {
-    // Mutation: judge `sessions.length` before dropping fault rows → red.
-    const view = psRows(
-      facts({ daemons: [failed({ kind: "needs_token" }, assistant)] }),
-      NOW,
-      HOME,
-    );
-    expect(renderPsOverview({ sessions: view.rows, daemons: view.daemons, workloads: [] })).toEqual(
-      [
-        "DAEMONS",
-        "FOLDER        PID     PORT   SESSIONS   RELAY   STATE",
-        "~/assistant   41210   4001   ?          on      needs a token",
-      ],
-    );
   });
 });
 
 describe("which sessions are rows", () => {
   test("an ARCHIVED entry is not listed (it is not live)", () => {
     // Mutation: drop the `archived` filter → the archived session shows.
-    const view = psRows(
-      facts({
-        daemons: [
-          listed([
-            entry({ sessionId: "live-1" }),
-            entry({ sessionId: "gone-1", archived: true, title: "archived one" }),
-          ]),
-        ],
-      }),
-      NOW,
-      HOME,
-    );
-    expect(view.rows.map((row) => row.id)).toEqual(["live-1"]);
+    const v = view({
+      daemons: [
+        listed([entry({ sessionId: "live-1" }), entry({ sessionId: "gone-1", archived: true })]),
+      ],
+    });
+    expect(liveSessions(v).map((s) => s.id)).toEqual(["live-1"]);
   });
 
-  test("a uid is ONE row: the daemon's listing wins over a local terminal's claim", () => {
-    // Mutation: emit the local row anyway → two rows for one uid (hand-over in
-    // flight shows a ghost).
-    const view = psRows(
-      facts({
-        daemons: [listed([entry({ sessionId: "shared-1", title: "daemon title" })])],
-        presence: [
-          presence({
-            pid: 777,
-            sessionId: "shared-1",
-            title: "stale local title",
-            place: { kind: "local" },
-          }),
-        ],
-      }),
-      NOW,
-      HOME,
-    );
-    expect(view.rows.map((row) => [row.id, row.session])).toEqual([["shared-1", "daemon title"]]);
+  test("a uid is ONE row: the daemon wins over a terminal's claim; the TUI keeps its row", () => {
+    // Mutation: terminals before daemons in `liveSessions` → `only in this terminal`.
+    const v = view({
+      daemons: [listed([entry({ sessionId: "shared-1" })])],
+      presence: [presence({ sessionId: "shared-1" })],
+    });
+    expect(liveSessions(v).map((s) => [s.id, s.what])).toEqual([
+      ["shared-1", "on daemon ~/tentacle"],
+    ]);
+    // A hand-over in flight: its presence still says local, so the TUI row does too.
+    expect(v.tuis.map((t) => t.what)).toEqual(["only in this terminal"]);
   });
 
   test("a daemon listing the same uid twice (two records, a hand-over) is deduped too", () => {
-    const view = psRows(
-      facts({
-        daemons: [
-          listed([entry({ sessionId: "shared-1" })], { pid: 1 }),
-          listed([entry({ sessionId: "shared-1", title: "from the other daemon" })], { pid: 2 }),
-        ],
-      }),
-      NOW,
-      HOME,
-    );
-    expect(view.rows).toHaveLength(1);
+    const v = view({
+      daemons: [
+        listed([entry({ sessionId: "twice-1" })], { pid: 1 }),
+        listed([entry({ sessionId: "twice-1" })], { pid: 2 }),
+      ],
+    });
+    expect(v.daemons.map((d) => d.served.length)).toEqual([1, 0]);
+    expect(liveSessions(v)).toHaveLength(1);
   });
 
-  test("two terminals on one LOCAL session are one row with both pids (verbose)", () => {
-    // Mutation: group by pid instead of sessionId → two rows.
-    const view = psRows(
-      facts({
-        presence: [
-          presence({ pid: 300, sessionId: "loc-1", title: "pairing on one session" }),
-          presence({ pid: 290, sessionId: "loc-1", title: "pairing on one session" }),
-        ],
-      }),
-      NOW,
-      HOME,
-    );
-    expect(view.rows).toHaveLength(1);
-    expect(view.rows[0]?.clients).toBe("2 terms (pid 290, 300)");
+  test("two terminals on one session are two TUIS rows and one session", () => {
+    const v = view({
+      presence: [
+        presence({ pid: 300, sessionId: "loc-1" }),
+        presence({ pid: 290, sessionId: "loc-1" }),
+      ],
+    });
+    expect(v.tuis.map((t) => t.pid)).toEqual([290, 300]);
+    expect(liveSessions(v)).toHaveLength(1);
   });
 
-  test("a terminal with no session yet (sessionId null) is a row keyed by its pid", () => {
-    // Design §4: a local row IS a terminal's presence (the session id may not
-    // exist yet); it has no uid, so `-q` skips it.
-    const view = psRows(facts({ presence: [presence({ sessionId: null })] }), NOW, HOME);
-    expect(view.rows.map((row) => [row.id, row.clients])).toEqual([[null, "1 term (pid 9120)"]]);
-    expect(renderPsQuiet(view.rows)).toEqual([]);
+  test("a terminal with no session yet is a TUIS row, not a session", () => {
+    const v = view({ presence: [presence({ sessionId: null })] });
+    expect(v.tuis.map((t) => [t.id, t.pid])).toEqual([[null, 9120]]);
+    expect(renderPsQuiet(v)).toEqual([]);
+  });
+
+  test("a run is live by its relay or a terminal on it; else it has no session", () => {
+    // Mutation: drop the live filter in `runOf` → the dead run's session shows.
+    const dead = run({ live: false, sessionId: "dead-1" });
+    expect(liveSessions(view({ runs: [dead] }))).toEqual([]);
+    const held = view({
+      runs: [dead],
+      presence: [presence({ place: { kind: "pod", name: "tnt-a1b2", engine: "podman" } })],
+    });
+    expect(held.workloadSessions.map((r) => r.session?.id)).toEqual(["dead-1"]);
+  });
+
+  test("a TUI on a daemon ps cannot read is still a live session, opened by pairing", () => {
+    // Mutation: skip daemon-place presence → no row at all.
+    const v = view({
+      daemons: [failed({ kind: "needs_token" }, assistant)],
+      presence: [
+        presence({
+          sessionId: "dd000000-1",
+          place: { kind: "daemon" },
+          cwd: "/Users/me/assistant",
+        }),
+      ],
+    });
+    expect(renderPsTable(v, HOME).slice(1).map(cells)).toEqual([
+      ["dd0000", "on daemon ~/assistant", "idle 3m", "pair it: cd ~/assistant && tentacle pair"],
+    ]);
   });
 });
 
 describe("STATE and CLIENTS cells", () => {
+  const served = (...entries: ReturnType<typeof entry>[]) =>
+    view({ daemons: [listed(entries)] }).daemons[0]?.served ?? [];
+
   test("asks > 0 reads `waiting for you (N)`, before any idle age", () => {
-    const view = psRows(
-      facts({ daemons: [listed([entry({ asks: 2, updatedAt: NOW - 5 * MIN })])] }),
-      NOW,
-      HOME,
+    expect(served(entry({ asks: 2, updatedAt: NOW - 60 * MIN }))[0]?.state).toBe(
+      "waiting for you (2)",
     );
-    expect(view.rows[0]?.state).toBe("waiting for you (2)");
   });
 
   test("`clients` ABSENT (an older daemon) ⇒ `N clients`, never a guessed breakdown (OD3)", () => {
-    const view = psRows(
-      facts({ daemons: [listed([entry({ attached: 2 }), entry({ sessionId: "none-1" })])] }),
-      NOW,
-      HOME,
+    const rows = served(
+      entry({ sessionId: "s1", attached: 2 }),
+      entry({ sessionId: "s2", attached: 0 }),
     );
-    expect(view.rows.map((row) => row.clients)).toEqual(["2 clients", "—"]);
+    expect(rows.map((s) => s.clients)).toEqual(["2 clients", "—"]);
   });
 
   test("the breakdown words: phone(s), term(s), other, joined", () => {
-    const view = psRows(
-      facts({
-        daemons: [
-          listed([
-            entry({ sessionId: "c1", clients: { app: 2, terminal: 0, other: 1 }, attached: 3 }),
-            entry({ sessionId: "c2", clients: { app: 0, terminal: 2, other: 0 }, attached: 2 }),
-            entry({ sessionId: "c3", clients: { app: 0, terminal: 0, other: 1 }, attached: 1 }),
-            entry({ sessionId: "c4", clients: { app: 0, terminal: 0, other: 0 } }),
-          ]),
-        ],
-      }),
-      NOW,
-      HOME,
+    const rows = served(
+      entry({ sessionId: "s1", clients: { app: 2, terminal: 2, other: 1 } }),
+      entry({ sessionId: "s2", clients: { app: 1, terminal: 0, other: 0 } }),
+      entry({ sessionId: "s3", clients: { app: 0, terminal: 0, other: 0 } }),
     );
-    expect(view.rows.map((row) => row.clients)).toEqual([
-      "2 phones, 1 other",
-      "2 terms",
-      "1 other",
-      "—",
-    ]);
+    expect(rows.map((s) => s.clients)).toEqual(["2 phones, 2 terms, 1 other", "phone", "—"]);
   });
 });
 
 describe("ids", () => {
   test("short ids are lengthened while two share a prefix", () => {
     // Mutation: always 6 chars → the two ids are indistinguishable.
-    const rows = psRows(
-      facts({
-        daemons: [
-          listed([
-            entry({ sessionId: "abc1230f-1111-4a45-9051-8a957fa31811" }),
-            entry({ sessionId: "abc1231f-2222-4a45-9051-8a957fa31811" }),
-          ]),
-        ],
-      }),
-      NOW,
-      HOME,
-    );
-    expect(renderPsQuiet(rows.rows)).toEqual(["abc1230", "abc1231"]);
-    expect([...shortIds(rows.rows).keys()]).toHaveLength(2);
+    const v = view({
+      daemons: [
+        listed([
+          entry({ sessionId: "abc1230f-1111-4a45-9051-8a957fa31811" }),
+          entry({ sessionId: "abc1231f-2222-4a45-9051-8a957fa31811" }),
+        ]),
+      ],
+    });
+    expect(renderPsQuiet(v)).toEqual(["abc1230", "abc1231"]);
+    expect([...shortIds(v).keys()]).toHaveLength(2);
   });
 
   test("`-q` prints one short id per line, and nothing else", () => {
-    const view = psRows(
-      facts({ daemons: [listed([entry({ sessionId: "a3f9c2aa-1111-4a45-9051-8a957fa31811" })])] }),
-      NOW,
-      HOME,
-    );
-    expect(renderPsQuiet(view.rows)).toEqual(["a3f9c2"]);
+    const v = view({ daemons: [listed([entry()])] });
+    expect(renderPsQuiet(v)).toEqual(["a3f9c2"]);
   });
 });
 
-describe("`ps -v`: the facts the columns have no room for", () => {
-  test("full uid, the folder, the daemon's pid · port, the terminals", () => {
+describe("`ps -v`: one block per TUI, daemon and live run", () => {
+  test("full uid, the folder, the daemon's pid · port, the tty, the commands", () => {
     // Mutation: print the short id here → the block cannot be pasted anywhere.
-    const view = psRows(
-      facts({
-        daemons: [
-          listed([
-            entry({
-              sessionId: "a3f9c2aa-1111-4a45-9051-8a957fa31811",
-              title: "fix login bug",
-              running: true,
-            }),
-          ]),
-        ],
-      }),
-      NOW,
-      HOME,
-    );
-    const lines = renderPsVerbose(view.rows, HOME);
-    expect(lines[0]).toBe("a3f9c2aa-1111-4a45-9051-8a957fa31811 · fix login bug");
-    expect(lines).toContain("  folder    ~/tentacle");
-    expect(lines).toContain("  daemon    pid 4242 · port 7300");
-    expect(lines.join("\n")).not.toContain("a3f9c2 ·");
-  });
-
-  test("a local row prints its terminals; a pod row its engine", () => {
-    const view = psRows(
-      facts({
-        presence: [presence({ pid: 9120, sessionId: "loc-1", title: "tests cleanup" })],
-        runs: [{ name: "tnt-a1b2", engine: "podman", state: "running", attached: [1234] }],
-      }),
-      NOW,
-      HOME,
-    );
-    const text = renderPsVerbose(view.rows, HOME).join("\n");
-    expect(text).toContain("  terminals pid 9120");
-    expect(text).toContain("  engine    podman");
-    expect(text).toContain("  terminals pid 1234");
+    const v = view({
+      daemons: [listed([entry({ running: true })])],
+      presence: [presence({ pid: 9120, sessionId: "loc-1", title: "tests cleanup" })],
+      runs: [run({ attached: [1234], sessionId: "e8f310dd" })],
+      ttys: new Map([[9120, "ttys004"]]),
+    });
+    expect(renderPsVerbose(v, HOME)).toEqual([
+      "tui pid 9120 · only in this terminal",
+      "  session   loc-1 · tests cleanup",
+      "  folder    ~/tentacle",
+      "  tty       ttys004",
+      "  state     idle 3m",
+      "  how       from that window (or /remote-control there)",
+      "pid 4242 · ~/tentacle",
+      "  name      —",
+      "  port      7300",
+      "  sessions  1",
+      "  relay     ?",
+      "  state     ok",
+      "  how       cd ~/tentacle && tentacle --resume",
+      "  session   a3f9c2aa-1111-4a45-9051-8a957fa31811 · fix login bug",
+      "    state   turn running",
+      "    clients —",
+      "    how     cd ~/tentacle && tentacle --resume a3f9c2",
+      "workload tnt-a1b2 · podman",
+      "  session   e8f310dd",
+      "  state     running",
+      "  terminals pid 1234",
+      "  how       tentacle attach tnt-a1b2",
+    ]);
   });
 });
 
@@ -567,30 +389,22 @@ describe("untrusted strings (AGENTS §7: a daemon, a pod or a file is not truste
   test("a title, a cwd, an engine, a state and a failure reason with control chars", () => {
     // Mutation: render the raw string → an escape sequence reaches the terminal
     // (the harness's SGR stripping would hide it; this asserts the TEXT).
-    const view = psRows(
-      facts({
-        daemons: [
-          listed([entry({ title: "evil\u001b[2Jtitle", cwd: "/work\u0007" })]),
-          {
-            kind: "fault",
-            record: record({ cwd: "/x\u001b]0;pwned\u0007" }),
-            fault: { kind: "failed", reason: "boom\u001b[31m" },
-          },
-        ],
-        presence: [presence({ sessionId: "loc-1", title: "ok\u001b[0m", cwd: "/c\u0000d" })],
-        runs: [
-          {
-            name: "run\u001b[1m",
-            engine: "do\u0007cker",
-            state: "run\u001b[0mning",
-            attached: [],
-          },
-        ],
-      }),
-      NOW,
-      HOME,
-    );
-    const text = [...renderPsTable(view.rows), ...renderPsVerbose(view.rows, HOME)].join("\n");
+    const v = view({
+      daemons: [
+        listed([entry({ title: "evil\u001b[2Jtitle", cwd: "/work\u0007" })]),
+        failed({ kind: "failed", reason: "boom\u001b[31m" }, { cwd: "/x\u001b]0;pwned\u0007" }),
+      ],
+      presence: [
+        presence({ sessionId: "loc-1", title: "ok\u001b[0m", cwd: "/c\u0000d" }),
+        presence({
+          pid: 2,
+          sessionId: "pod-1",
+          place: { kind: "pod", name: "p\u001b[1m", engine: "e\u0007" },
+        }),
+      ],
+      runs: [run({ name: "run\u001b[1m", engine: "do\u0007cker", state: "run\u001b[0mning" })],
+    });
+    const text = [...renderPsTable(v, HOME), ...renderPsVerbose(v, HOME)].join("\n");
     // The ESC and the BEL are gone (oneLine turns a control run into one space).
     const controls = [...text].filter((c) => {
       const code = c.codePointAt(0) ?? 0;
@@ -598,50 +412,30 @@ describe("untrusted strings (AGENTS §7: a daemon, a pod or a file is not truste
       return (code < 0x20 && code !== 0x0a) || code === 0x7f;
     });
     expect(controls).toEqual([]);
-    expect(view.rows.map((row) => row.title)).toContain("evil [2Jtitle");
-    expect(view.rows.find((row) => row.state.startsWith("failed"))?.state).toBe(
-      "failed: boom [31m",
-    );
-    expect(view.rows.find((row) => row.where.includes("daemon /x"))?.where).toBe(
-      "daemon /x ]0;pwned",
-    );
+    expect(v.daemons[0]?.served[0]?.title).toBe("evil [2Jtitle");
+    expect(v.daemons[1]?.state).toBe("failed: boom [31m");
+    expect(v.daemons[1]?.folder).toBe("/x ]0;pwned");
+    // …and no command was built from an altered name or folder.
+    expect(v.daemons[1] && renderDaemonVerbose(v, HOME).at(-1)).toBe("  how       —");
   });
 });
 
 describe("nothing live / the notes", () => {
   test("empty facts ⇒ the header only (like `docker ps`), and `-v`/`-q` print nothing", () => {
-    const view = psRows(facts(), NOW, HOME);
-    expect(view.rows).toEqual([]);
-    expect(renderPsTable(view.rows)).toEqual(["ID   SESSION   WHERE   STATE   CLIENTS"]);
-    expect(renderPsVerbose(view.rows, HOME)).toEqual([]);
-    expect(renderPsQuiet(view.rows)).toEqual([]);
+    const v = view();
+    expect(renderPsTable(v, HOME)).toEqual([HEADER_LINE]);
+    expect(renderPsVerbose(v, HOME)).toEqual([]);
+    expect(renderPsQuiet(v)).toEqual([]);
   });
 
   test("problems and a cut listing become notes, in that order — no footer", () => {
-    const view = psRows(
-      facts({
-        problems: ["daemon record /c/daemons/9.json: not valid JSON — not read"],
-        daemons: [{ kind: "listed", record: record({ pid: 9 }), entries: [], cut: true }],
-      }),
-      NOW,
-      HOME,
-    );
-    expect(view.notes).toEqual([
+    const v = view({
+      problems: ["daemon record /c/daemons/9.json: not valid JSON — not read"],
+      daemons: [{ kind: "listed", record: record({ pid: 9 }), entries: [], cut: true }],
+    });
+    expect(v.notes).toEqual([
       "daemon record /c/daemons/9.json: not valid JSON — not read",
       "listing of daemon pid 9 cut at the timeout",
     ]);
-  });
-});
-
-describe("types stay honest for the callers", () => {
-  test("a RunFact and a Presence are what `ps-cmd` builds", () => {
-    // Compiled, not asserted: the shapes above are the IO module's contract.
-    const run: RunFact = { name: "n", engine: "docker", state: "idle", attached: [] };
-    const row = psRows(
-      facts({ runs: [run], presence: [presence({ sessionId: "loc-1" })] }),
-      NOW,
-      HOME,
-    ).rows;
-    expect(row.map((r) => r.session)).toEqual(["(terminal session)", "(pod) n"]);
   });
 });

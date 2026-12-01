@@ -397,7 +397,24 @@ export function statusCell(row: KeptRow): string {
 // `ps`'s columns, the one padding rule of the three tables.
 export { padColumns };
 
-const HEADER = ["NAME", "ENGINE", "WHERE", "MOUNT", "AGE", "STATUS"] as const;
+export const WORKLOAD_HEADER = ["NAME", "ENGINE", "WHERE", "MOUNT", "AGE", "STATUS"] as const;
+
+/** One row's cells, under `WORKLOAD_HEADER` (`ps --workloads` and plain `ps`). */
+export function workloadCells(
+  row: KeptRow,
+  nowMs: number,
+  home: string,
+  kube?: Kubeconfig,
+): string[] {
+  return [
+    untrustedText(row.entry.name),
+    row.entry.engine,
+    untrustedText(whereOf(row.entry, kube)),
+    untrustedText(formatMount(row.entry.mount, home)),
+    formatAge(nowMs, row.entry.created),
+    statusCell(row),
+  ];
+}
 
 /** The table (header + one line per row, already sorted by the caller). */
 export function renderTable(
@@ -406,15 +423,8 @@ export function renderTable(
   home: string,
   kube?: Kubeconfig,
 ): string[] {
-  const cells = rows.map((row) => [
-    untrustedText(row.entry.name),
-    row.entry.engine,
-    untrustedText(whereOf(row.entry, kube)),
-    untrustedText(formatMount(row.entry.mount, home)),
-    formatAge(nowMs, row.entry.created),
-    statusCell(row),
-  ]);
-  return padColumns([HEADER, ...cells]);
+  const cells = rows.map((row) => workloadCells(row, nowMs, home, kube));
+  return padColumns([WORKLOAD_HEADER, ...cells]);
 }
 
 /** `ps -v`: one block per workload. */
@@ -532,16 +542,32 @@ export function removedLine(entry: KeptEntry, home: string, kube?: Kubeconfig): 
  */
 export function unreachableNote(engine: EngineKind, where: string, reason: string): string {
   const head = `${engine} ${where}: not reachable — `;
+  const fix = unreachableFix(engine, reason);
+  if (fix !== undefined) {
+    return `${head}${fix.note}`;
+  }
+  return `${head}${truncate(reason.split("\n")[0] ?? "", REASON_MAX)}`;
+}
+
+/**
+ * The known fix for an engine that did not answer: `note` is the words of `ps`'s
+ * stderr line, `how` the imperative of the workload's HOW TO OPEN IT cell (one
+ * source of the two). `undefined`: no fix is known — the reason is all there is.
+ */
+export function unreachableFix(
+  engine: EngineKind,
+  reason: string,
+): { readonly note: string; readonly how: string } | undefined {
   // `dialError`'s ENOENT text (docker's byte-duplex): a missing socket path is noise here.
   if (reason.startsWith("Docker engine socket not found at")) {
     if (engine === "podman") {
-      return `${head}run podman machine start`;
+      return { note: "run podman machine start", how: "podman machine start" };
     }
     if (engine === "docker") {
-      return `${head}is Docker Desktop running?`;
+      return { note: "is Docker Desktop running?", how: "start Docker Desktop" };
     }
   }
-  return `${head}${truncate(reason.split("\n")[0] ?? "", REASON_MAX)}`;
+  return undefined;
 }
 
 /** Longest cause shown in the `ps` note, in characters. */
