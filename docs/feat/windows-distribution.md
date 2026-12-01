@@ -425,4 +425,31 @@ Also unverified: arm64 (`smoke: false`) is built and checksummed, never run.
 
 ## Review
 
-*(empty until reviewed)*
+*— claude-opus-5-5, 2026-12-01* (fresh context; same model as the planner, different from the DeepSeek executor)
+
+**Verdict: REQUEST-CHANGES.**
+
+1. **MEDIUM — `scripts/install.ps1:43-46` `Fail` calls `exit 1` under the documented `irm … | iex` entry.**
+   `iex` runs the script in the caller's own session, so `exit` closes the user's
+   PowerShell window on ANY failure (checksum mismatch, unsupported arch,
+   download error, a non-`tentacle` file), and the error message closes with it. Fix: `throw`
+   (or a function-scoped `return` from `Main`) and leave the session alone; pin
+   "no `exit`" in `install-ps1.test.ts`.
+2. **MEDIUM — `install.ps1` has never run** (Execution l.418-423: static test only; the
+   planned native dry run, the re-install over a running exe and `winget validate` were all skipped). One
+   concrete risk is l.~219: `$LASTEXITCODE` is read after `& $staged --version 2>$null | Select-Object -First 1`.
+   In a fresh session `$LASTEXITCODE` is `$null` (so `-ne 0` is true), and a pipeline stopped early by `-First 1`
+   may never set it, which would wrongly refuse a good binary. The plan's acceptance needs that dry run on the PC
+   before merge.
+3. low — `update-plan.ts` `ASIDE_RE` matches any `.<x>.<12hex>.old`, not only
+   `.<basename(execPath)>.…`. Every win32 start (`main.ts:814`) deletes such files in a SHARED
+   dir (`%USERPROFILE%\.local\bin`). Scope it to the exe's own base.
+
+**Gate (touched files only):** 117 pass / 0 fail across 8 files; `bun run lint` clean; `bun run typecheck` clean.
+**Mutation:** forcing the POSIX path in `replaceExecutable` broke 5 tests (update + self-replace), and
+`installManager` → null broke the winget test. Both were reverted and `git status` is clean.
+**Attacks tried:** a concurrent sweep of an in-flight aside (it is held by the updating process itself, so it
+is safe; via install.ps1 it is a narrow race, not reported); `--check` with a managed install (exit 10 is kept);
+the release job's manifest step without `bun install` (it imports no deps, so it is OK); the D5 `.tmp.exe` against
+`TEMP_RE`/`ASIDE_RE` (they do not overlap). No §7 invariant is touched (no Ink output: the sweep is silent).
+**Executor:** followed the plan and was honest about the unverified native part.
