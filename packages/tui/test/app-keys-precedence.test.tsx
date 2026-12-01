@@ -330,8 +330,10 @@ describe("S0 key precedence: the first claiming layer wins, later ones never see
     await t.keys(UP);
     expect(inputRow(t.frame())).not.toContain("first prompt");
     // Up wrapped to the LAST command; Tab completes the highlighted name.
+    // `/quit` is the primary name since docs/feat/session-verbs.md D3 (`/exit`
+    // is its alias and no longer gets its own palette row).
     await t.keys(TAB);
-    expect(inputRow(t.frame())).toBe("❯ /exit");
+    expect(inputRow(t.frame())).toBe("❯ /quit");
     t.app.unmount();
   });
 

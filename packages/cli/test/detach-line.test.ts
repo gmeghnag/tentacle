@@ -9,17 +9,19 @@ import { detachedLine } from "../src/detach-line.ts";
 
 describe("detachedLine: the daemon form (D6)", () => {
   test("names the session, the folder, the pid, and the way back", () => {
-    // Mutation: dropping the `--resume` hint → the person cannot come back, and
-    // this row (the whole point of the line) goes red.
+    // Mutation: dropping the `attach` hint → the person cannot come back, and
+    // this row (the whole point of the line) goes red. ONE verb
+    // (docs/feat/session-verbs.md D1): the way back to a daemon-held session is
+    // `tentacle attach <id>`, `--resume` staying a working synonym.
     expect(detachedLine({ kind: "daemon", uid: "abc12345", cwd: "~/work", pid: 4711 })).toBe(
-      "detached · session abc12345 runs in the daemon for ~/work (pid 4711) · back: tentacle --resume abc12345",
+      "detached · session abc12345 runs in the daemon for ~/work (pid 4711) · back: tentacle attach abc12345",
     );
   });
 
   test("a pid that is not found is OMITTED, never invented", () => {
     // Mutation: printing `(pid undefined)` → an unreadable exit line.
     expect(detachedLine({ kind: "daemon", uid: "abc12345", cwd: "/srv/app" })).toBe(
-      "detached · session abc12345 runs in the daemon for /srv/app · back: tentacle --resume abc12345",
+      "detached · session abc12345 runs in the daemon for /srv/app · back: tentacle attach abc12345",
     );
   });
 

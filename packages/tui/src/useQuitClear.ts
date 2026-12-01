@@ -34,7 +34,7 @@ import type { AppRow } from "@tentacle/protocol";
  *
  * This hook declares NO effect, so `App`'s effect list is untouched (H1).
  */
-import { type MutableRefObject, useCallback, useRef } from "react";
+import { type MutableRefObject, useCallback } from "react";
 import type { SessionController } from "./app-types.ts";
 import { liveAppCount } from "./apps-view.ts";
 import type { DockJobRow } from "./background-list.ts";
@@ -128,6 +128,12 @@ export interface QuitClearHost {
    * (docs/feat/tui-detach.md's owner amendment). Absent → nothing is asked.
    */
   readonly othersOnSession?: () => Promise<number>;
+  /**
+   * That ONE answer, once it lands: null until it does. A PORT field like every
+   * other ref here (S8's H1/M2): a latch created in this hook would be a second
+   * source for a fact the App already owns the refs of.
+   */
+  readonly othersProbeRef: MutableRefObject<number | null>;
   /** `level: "warn"` marks a harness line the person should notice (docs/feat/harness-notices.md S2). */
   readonly pushNotice: (text: string, level?: "warn") => void;
   readonly wakeIfPending: () => void;
@@ -176,14 +182,12 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
     detachOnQuit,
     closeOnQuit,
     othersOnSession,
+    othersProbeRef,
     pushNotice,
     clearHopPending,
     wakeIfPending,
     exit,
   } = host;
-
-  /** `othersOnSession`'s answer for this quit: null until the probe answers. */
-  const othersProbeRef = useRef<number | null>(null);
 
   /**
    * `/quit` and `/exit`: the decision is `quitCommandStep`'s (A1); `confirmed`
@@ -262,6 +266,7 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
       exitPendingRef,
       foreignRef,
       jobRowsRef,
+      othersProbeRef,
       pushNotice,
       quitExitRef,
       quitForAllRef,
@@ -297,7 +302,7 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
       }
       decideQuit(confirmed);
     },
-    [decideQuit, othersOnSession],
+    [decideQuit, othersOnSession, othersProbeRef],
   );
 
   /**

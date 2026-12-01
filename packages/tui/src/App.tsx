@@ -293,6 +293,10 @@ export function App({
   // Whether that quit answered `y` to «close it for all»: what `closeOnQuit`
   // is told, so an unconfirmed close stays `ifLast` (app-types `closeOnQuit`).
   const quitForAllRef = useRef(false);
+  // The daemon's answer to «how many OTHER clients are on this session?», asked
+  // once by `useQuitClear` before a `/quit`: null until it lands. App's ref, like
+  // the two above (§7: the hook owns no state and no ref of its own).
+  const othersProbeRef = useRef<number | null>(null);
   const quitExit = useCallback(() => {
     if (quitExitRef.current) {
       closeOnQuit?.(quitForAllRef.current);
@@ -1993,6 +1997,7 @@ export function App({
     detachOnQuit,
     closeOnQuit,
     othersOnSession,
+    othersProbeRef,
     pushNotice,
     wakeIfPending,
     quitExitRef,

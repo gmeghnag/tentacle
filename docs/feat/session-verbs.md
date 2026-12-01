@@ -433,6 +433,20 @@ revert.
 which is what made it visible. Nothing else in `src` was touched (the
 `connect-device.ts` edit is a comment).
 
+**Drift from the Implementation (round 3, gate fix):** the round-1 latch for
+`othersOnSession` was a `useRef` created INSIDE `useQuitClear.ts`, which breaks
+the S8 contract of `docs/feat/app-decomposition.md` ("the hook owns no state and
+no ref: every ref is a port field", pinned by
+`app-quit-clear-structure.test.ts`'s M2 row). It is now the App's
+`othersProbeRef`, declared beside `quitExitRef`/`quitForAllRef` and passed in as
+`QuitClearHost.othersProbeRef` — same behaviour, the invariant restored instead
+of the test relaxed. Six tests of the merged branches still asserted the OLD
+words and are updated to the Final vocabulary above (they are not new
+specification): `cli/test/{detach-line,ps-table-cells,args,pair-dispatch,main}`
+(`tentacle attach <id>`, `attach [<url|folder|name|id>]`, `attach` positional
+`min 0`, `pair` positional `max 1`) and `tui/test/{app-keys-precedence,app-frames}`
+(`/quit` is the palette's last row; `/close`'s one-line answer).
+
 **Gate:** run by the orchestrator (not run here, per the brief). Touched files:
 592 pass / 0 fail (30 branch-touched test files + the new one). Lint on the 10
 changed files: clean.
