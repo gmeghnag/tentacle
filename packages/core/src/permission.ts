@@ -116,6 +116,15 @@ export interface PermissionRequest {
    * browser ask; `toPermissionRequest` never yields it (B5b).
    */
   readonly browserAuto?: true;
+  /**
+   * Slack (laptop-internal, never on the wire): this `desktop_action` ask
+   * offers the 10-minute lease as a SECOND answer, so a surface shows «Allow
+   * once» and «Allow 10 min» beside «Deny» (docs/feat/desktop-control-d4b.md).
+   * Set iff the decision `grants` (the daemon's `desktopAskRequest`) — and on
+   * the client iff the update OFFERED `DESKTOP_LEASE_OPTION`, the offered
+   * option being the one source of truth (`toPermissionRequest`).
+   */
+  readonly desktopLease?: true;
   readonly tool: string;
   readonly level: PermissionLevel;
   /** Human-readable action, e.g. "Run a shell command". */
@@ -204,11 +213,15 @@ export interface PermissionResponse {
   readonly allowed: boolean;
   readonly scope?: PermissionScope;
   /**
-   * A `container_share` approval the person made PUBLIC: anyone with the
-   * address. Only their explicit choice sets it; an approval without it is the
-   * secret link (docs/feat/session-apps-container-ports.md, owner answer 2).
+   * The person's explicit choice among approvals that differ in more than
+   * `scope`. `public`: a `container_share` meant for anyone with the address —
+   * an approval without it is the secret link
+   * (docs/feat/session-apps-container-ports.md, owner answer 2). `lease`: a
+   * `desktop_action` grant ask's «Allow 10 min» — the only approval that opens
+   * the control lease; an approval without it is «Allow once», this action
+   * only (docs/feat/desktop-control-d4b.md).
    */
-  readonly choice?: "public";
+  readonly choice?: "public" | "lease";
   /**
    * No human decision was made: the prompt was withdrawn (its signal aborted)
    * or torn down (the TUI unmounted). A gate treats it as `allowed: false`; an

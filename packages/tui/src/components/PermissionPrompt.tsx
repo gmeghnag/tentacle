@@ -4,14 +4,21 @@ import type { ReactElement } from "react";
 import { type ApprovalScroll, NO_APPROVAL_SCROLL } from "../approval-scroll.ts";
 import { glyphs } from "../glyphs.ts";
 import { MENU_FOOTER, MENU_FOOTER_REPLY, type ReplyView } from "../permission-reply.ts";
-import { permissionCwdLine, permissionShowsCwd, permissionView } from "../permission-ui.ts";
+import {
+  permissionCaption,
+  permissionCwdLine,
+  permissionShowsCwd,
+  permissionView,
+} from "../permission-ui.ts";
 import { dimProps, palette } from "../theme.ts";
 
 /**
  * Fixed row count of the dialog for a given option / detail-row count (App
  * sizes the viewport). `replyRows`: the reply field is open with that many
  * field rows — its prompt row + the field replace the options. `agentRow`: a
- * sub-agent asks, so its row is drawn.
+ * sub-agent asks, so its row is drawn. `captionRow`: one more row, the lease
+ * caption under the options (`permissionCaption`, docs/feat/desktop-control-
+ * d4b.md D4) — never in reply mode, where the options are not drawn.
  */
 export function permissionPromptRows(
   optionCount: number,
@@ -19,9 +26,10 @@ export function permissionPromptRows(
   cwdRow = true,
   replyRows?: number,
   agentRow = false,
+  captionRow = false,
 ): number {
   // title + agent (a sub-agent's ask) + subject rows + cwd (tool calls only) + options (or prompt + field) + footer
-  const body = replyRows === undefined ? optionCount : 1 + replyRows;
+  const body = replyRows === undefined ? optionCount + (captionRow ? 1 : 0) : 1 + replyRows;
   return 2 + (agentRow ? 1 : 0) + detailRows + (cwdRow ? 1 : 0) + body;
 }
 
@@ -61,6 +69,9 @@ export function PermissionPrompt({
   // The same view the layout counts rows from (`app-layout.ts`). No sentence
   // yet: the ask's own call id is not on the request (Design §5 ⚠, `askedFor`).
   const view = permissionView(req, null, columns, approvalScroll);
+  // The same one row the layout budgets (`app-layout.ts`): a desktop ask that
+  // offers the lease, and only that one.
+  const caption = permissionCaption(req);
 
   return (
     <Box flexDirection="column">
@@ -100,6 +111,13 @@ export function PermissionPrompt({
               </Text>
             );
           })}
+          {caption === null ? null : (
+            // ONE row whatever the width: `truncate-end` cuts, never wraps, so
+            // the row budget above stays exact on a narrow terminal.
+            <Text {...dim} wrap="truncate-end">
+              {` ${caption}`}
+            </Text>
+          )}
           <Text {...dim}>{replyable ? MENU_FOOTER_REPLY : MENU_FOOTER}</Text>
         </>
       )}

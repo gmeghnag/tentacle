@@ -11,6 +11,7 @@ import {
   onceOnlyAsk,
 } from "@tentacle/core";
 import {
+  DESKTOP_LEASE_OPTION,
   MAX_PERMISSION_REPLY_CHARS,
   MAX_QUESTION_ANSWER_CHARS,
   type PermissionOption,
@@ -39,6 +40,26 @@ export function permissionOptions(req: PermissionRequest): PermissionOption[] {
         name: "Share PUBLICLY: anyone with the address",
         kind: "allow_once",
       },
+      { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+    ];
+  }
+  // A keystroke / click on the person's OWN desktop that a live lease may cover
+  // (docs/feat/desktop-control-d4b.md): two approvals — this one action, or the
+  // window for up to ten minutes of this turn — plus Deny. `allow_once` stays
+  // FIRST on purpose: the Live Activity's Approve is the first `allow_once`-kind
+  // option, so a lock screen can only ever allow the one action.
+  if (req.kind === "desktop_action") {
+    return [
+      { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+      ...(req.desktopLease === true
+        ? [
+            {
+              optionId: DESKTOP_LEASE_OPTION,
+              name: "Allow 10 min",
+              kind: "allow_once" as const,
+            },
+          ]
+        : []),
       { optionId: "reject_once", name: "Deny", kind: "reject_once" },
     ];
   }
@@ -189,6 +210,10 @@ export function outcomeToResponse(outcome: PermissionOutcome): PermissionRespons
     // Offered only by a `container_share` ask: the person chose public.
     case SHARE_PUBLIC_OPTION:
       return { allowed: true, scope: "once", choice: "public" };
+    // Offered only by a desktop GRANT ask: the person lent the window for up to
+    // ten minutes of this turn, never a session rule.
+    case DESKTOP_LEASE_OPTION:
+      return { allowed: true, scope: "once", choice: "lease" };
     case "allow_always":
       return { allowed: true, scope: "session" };
     default:

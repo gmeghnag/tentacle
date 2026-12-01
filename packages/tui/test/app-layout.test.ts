@@ -15,6 +15,7 @@
  * a measured/absent context fill.
  */
 import { describe, expect, test } from "bun:test";
+import { DESKTOP_ACTION_TOOL } from "@tentacle/core";
 import { type FrameInput, frameLayout } from "../src/app-layout.ts";
 import { NO_APPROVAL_SCROLL } from "../src/approval-scroll.ts";
 import type { DockState } from "../src/background-focus.ts";
@@ -169,6 +170,37 @@ describe("S10 app-layout: the frame's geometry, as the inline code computed it",
     expect(asked.dockTop).toBe(null);
     // …and the prompt's own rows are what `activeRows` sums.
     expect(asked.activeRows).toBeGreaterThanOrEqual(1);
+  });
+
+  // A desktop GRANT ask draws one more row than a hard one — the lease caption
+  // under the options (docs/feat/desktop-control-d4b.md D4). The two asks are
+  // otherwise identical (same option count), so the delta IS that row.
+  test("a desktop grant ask's caption row is inside the layout's count", () => {
+    const CHOICES = [
+      { label: "Allow once", response: { allowed: true, scope: "once" } },
+      { label: "Allow 10 min", response: { allowed: true, scope: "once", choice: "lease" } },
+      { label: "Deny", response: { allowed: false } },
+    ] as never;
+    const ask = (lease: boolean) =>
+      frameLayout(
+        base({
+          permission: noPermission({
+            pending: {
+              kind: "desktop_action",
+              tool: DESKTOP_ACTION_TOOL,
+              level: "ask",
+              title: "Type into “Notes — scratch”",
+              detail: "Type into “Notes — scratch”",
+              input: {},
+              ...(lease ? { desktopLease: true } : {}),
+            } as never,
+            choices: CHOICES,
+          }),
+        }),
+      );
+    // Mutation: `app-layout.ts` stops passing `captionRow` → the delta is 0 and
+    // the dialog is one row taller than the viewport budgeted.
+    expect(ask(true).activeRows - ask(false).activeRows).toBe(1);
   });
 
   test("a quit confirm owns the screen: its row count, no dock row", () => {

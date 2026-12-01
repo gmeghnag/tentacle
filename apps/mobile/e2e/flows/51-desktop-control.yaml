@@ -3,13 +3,16 @@ onFlowComplete:
   - runScript:
       file: "51-desktop-off.js"
 ---
-# 51-desktop-control (docs/feat/desktop-control-d4.md S5): desktop control from
-# the phone, over a FAKE helper on the harness's computer. The Tools sheet's
-# `desktop` band is switched on; the ask shows the window's thumbnail above the
-# card; Allow opens the lease; the banner is compact, expands to the live
-# thumbnail, +10 min adds ten minutes, Stop ends it. The helper's own op log is
-# the computer-side proof. Its own session (`DESKTOP_ID`). Each `_shot` name is
-# two screenshots (light, dark).
+# 51-desktop-control (docs/feat/desktop-control-d4.md S5 +
+# docs/feat/desktop-control-d4b.md): desktop control from the phone, over a FAKE
+# helper on the harness's computer. The Tools sheet's `desktop` band is switched
+# on; the ask shows the window's thumbnail above the card and BOTH approvals
+# («Allow once», «Allow 10 min») plus the caption that says what the ten minutes
+# buy. «Allow once» runs that ONE action and opens NO lease (no banner, and the
+# next desktop action asks again — d4b Tools step 4); «Allow 10 min» opens the
+# lease, whose banner is compact, expands to the live thumbnail, +10 min adds ten
+# minutes, Stop ends it. The helper's own op log is the computer-side proof. Its
+# own session (`DESKTOP_ID`). Each `_shot` name is two screenshots (light, dark).
 - runScript:
     file: "51-desktop-on.js"
 - runFlow: _pair.yaml
@@ -82,8 +85,9 @@ onFlowComplete:
       id: "tools-sheet"
     timeout: 10000
 # --- The ask, with the window's thumbnail ------------------------------------
+# The FIRST ask, answered «Allow once» (a turn of its own: that answer ends it).
 - runScript:
-    file: "51-desktop-prompt.js"
+    file: "51-desktop-once.js"
 - extendedWaitUntil:
     visible:
       id: "perm-sheet"
@@ -92,16 +96,41 @@ onFlowComplete:
     visible:
       id: "perm-preview"
     timeout: 15000
+# Both answers are on offer, and the caption says what «Allow 10 min» buys.
 - assertVisible:
     id: "perm-allow_once"
 - assertVisible:
+    id: "perm-desktop_lease"
+- assertVisible:
     id: "perm-reject_once"
+- assertVisible:
+    id: "perm-caption"
 - runFlow:
     file: _shot.yaml
     env:
       SHOT: "51-ask"
 - tapOn:
     id: "perm-allow_once"
+# The action ran and the turn ended: NO lease, so no banner anywhere (d4b: a
+# «once» approval lends nothing — the one-shot token dies with the op).
+- extendedWaitUntil:
+    visible:
+      id: "turn-idle"
+    timeout: 30000
+- assertNotVisible:
+    id: "desktop-banner"
+# --- The second ask: «Allow 10 min» is the only answer that opens the lease ---
+- runScript:
+    file: "51-desktop-prompt.js"
+- extendedWaitUntil:
+    visible:
+      id: "perm-sheet"
+    timeout: 30000
+# Asked AGAIN, though the first action was approved: that is what "once" means.
+- assertVisible:
+    id: "perm-desktop_lease"
+- tapOn:
+    id: "perm-desktop_lease"
 # --- The banner: compact, then expanded --------------------------------------
 - extendedWaitUntil:
     visible:

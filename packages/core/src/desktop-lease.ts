@@ -305,11 +305,16 @@ export function extendLease(
 
 /**
  * The ask D3 raises on the one broker: `desktop_action` (once-only, owner-only),
- * naming the op and the window, and — for a grant ask — the scope an approval
- * hands over. A hard ask says it is asked every time, so nobody thinks one
- * approval covered the rest of the turn. `payload` is WHAT will be sent for an
- * input op (the text, capped and redacted by the caller, or the chords): a
- * person approving "type into Notes" must see the text (O6).
+ * naming the op and the window, and — for a grant ask — that this approval MAY
+ * open the scope it offers (`desktopLease`). A hard ask says it is asked every
+ * time, so nobody thinks one approval covered the rest of the turn. `payload`
+ * is WHAT will be sent for an input op (the text, capped and redacted by the
+ * caller, or the chords): a person approving "type into Notes" must see the
+ * text (O6).
+ *
+ * The grant title does NOT promise ten minutes: an approval now has two forms
+ * (this action only, or the lease), so the promise belongs to the answer the
+ * surface offers, not to the question (docs/feat/desktop-control-d4b.md).
  */
 export function desktopAskRequest(
   decision: DesktopAsk,
@@ -320,9 +325,7 @@ export function desktopAskRequest(
     action.window !== undefined
       ? `${OP_LABEL[action.op]} “${action.window.title}”`
       : OP_LABEL[action.op];
-  const title = decision.grants
-    ? `${base} — control this window for up to 10 minutes, this turn only`
-    : `${base} — asked every time: ${decision.reason}`;
+  const title = decision.grants ? base : `${base} — asked every time: ${decision.reason}`;
   const detail = [
     action.window !== undefined ? `${action.window.app} · ${action.window.id}` : "",
     payload?.trim() ?? "",
@@ -332,6 +335,9 @@ export function desktopAskRequest(
     tool: DESKTOP_ACTION_TOOL,
     level: "ask",
     title,
+    // Only a grant ask may open the lease; a surface shows the second approval
+    // (and the daemon offers its option) exactly when this is set.
+    ...(decision.grants ? { desktopLease: true as const } : {}),
     detail: detail.length > 0 ? detail.join(" · ") : undefined,
     input: action,
   };

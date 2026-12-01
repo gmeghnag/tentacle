@@ -27,9 +27,19 @@ export interface AskCtx {
 }
 
 export interface AskAction {
-  /** `reply` only for a remote question, whose answer IS the reply (a2a-client C10). */
-  readonly optionId: "reject_once" | "allow_once" | "reply";
+  /**
+   * `reply` only for a remote question, whose answer IS the reply (a2a-client C10);
+   * `desktop_lease` for a desktop action that may lend its window for 10 minutes
+   * (docs/feat/desktop-control-d4b.md).
+   */
+  readonly optionId: "reject_once" | "allow_once" | "desktop_lease" | "reply";
   readonly label: string;
+  /**
+   * The accent capsule — the LAST action, never Deny/Skip. The view-model decides
+   * it here rather than the component guessing from an option id (d4b: a third,
+   * equally approving action means "not the deny one" no longer picks one out).
+   */
+  readonly primary: boolean;
 }
 
 export interface AskMenuItem {
@@ -52,8 +62,16 @@ export type AskCardView =
       /**
        * Deny first, Allow once last (Deny is never the primary look). A remote
        * question: Skip, then «Answer…» when a reply is bound (else Skip alone).
+       * A desktop action that offers the lease: Deny · Allow once · Allow 10 min
+       * (the owner's 1b order).
        */
       readonly actions: readonly AskAction[];
+      /**
+       * One dim line under the actions (a desktop ask's lease, d4b); `null` when
+       * there is nothing to explain. Never for a hard ask (its title says
+       * «asked every time»).
+       */
+      readonly caption: string | null;
       /** The rare options behind `…`; null when there are none (no `…`). */
       readonly menu: readonly AskMenuItem[] | null;
       readonly alsoAsked: string | null;
@@ -109,6 +127,24 @@ export function askCard(state: SheetState, ctx: AskCtx): AskCardView | null {
   }
   const words = originWords(ctx.origin);
   const detail = state.request.detail;
+  // The actions, then ONE primary (the last: the approving one, or a question's
+  // «Answer…») — decided here, so the component never guesses.
+  const rawActions: readonly Omit<AskAction, "primary">[] = question
+    ? [
+        { optionId: "reject_once", label: label("reject_once", "Skip") },
+        ...(has("reply") ? [{ optionId: "reply" as const, label: label("reply", "Answer…") }] : []),
+      ]
+    : [
+        { optionId: "reject_once", label: label("reject_once", "Deny") },
+        { optionId: "allow_once", label: label("allow_once", "Allow once") },
+        ...(has("desktop_lease")
+          ? [{ optionId: "desktop_lease" as const, label: label("desktop_lease", "Allow 10 min") }]
+          : []),
+      ];
+  const actions: AskAction[] = rawActions.map((action, i) => ({
+    ...action,
+    primary: i === rawActions.length - 1,
+  }));
   return {
     kind: "asking",
     origin: {
@@ -121,17 +157,12 @@ export function askCard(state: SheetState, ctx: AskCtx): AskCardView | null {
     preview:
       detail === undefined || detail === "" ? null : commandPreview(detail, { cols: ctx.cols }),
     armed: state.armed,
-    actions: question
-      ? [
-          { optionId: "reject_once", label: label("reject_once", "Skip") },
-          ...(has("reply")
-            ? [{ optionId: "reply" as const, label: label("reply", "Answer…") }]
-            : []),
-        ]
-      : [
-          { optionId: "reject_once", label: label("reject_once", "Deny") },
-          { optionId: "allow_once", label: label("allow_once", "Allow once") },
-        ],
+    actions,
+    // The owner's own words for 1b (d4b D4): the phone HAS a Stop, so this one
+    // says «from here». Only when the lease row is really there.
+    caption: has("desktop_lease")
+      ? "10 min = only this window, only this turn. Stop it from here or the PC."
+      : null,
     menu: menu.length > 0 ? menu : null,
     alsoAsked: state.alsoAsked.length > 0 ? `Also asked on ${state.alsoAsked.join(", ")}` : null,
   };

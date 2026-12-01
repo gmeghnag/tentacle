@@ -58,7 +58,13 @@ export type SheetOptionId =
   | "reject_once"
   | "reply"
   /** A `container_share` made PUBLIC; its secret link is `allow_once`. */
-  | "share_public";
+  | "share_public"
+  /**
+   * A desktop action's 10-minute lease of ONE window, this turn
+   * (docs/feat/desktop-control-d4b.md): offered only when the ask says it can
+   * open one (`req.desktopLease`).
+   */
+  | "desktop_lease";
 
 export interface SheetOption {
   readonly optionId: SheetOptionId;
@@ -336,6 +342,22 @@ export function sheetOptions(req: PermissionRequest): readonly SheetOption[] {
         : []),
     ];
   }
+  // A desktop action (docs/feat/desktop-control-d4b.md): one action now, or the
+  // 10-minute lease of that ONE window — offered only when the daemon says it
+  // can open one. Allow once stays FIRST: the Live Activity's Approve is that
+  // row's option (`permission-map.ts`), so a lock screen never lends a lease.
+  if (req.kind === "desktop_action") {
+    return [
+      { optionId: "allow_once", label: "Allow once", kind: "allow" },
+      ...(req.desktopLease === true
+        ? ([{ optionId: "desktop_lease", label: "Allow 10 min", kind: "allow" }] as const)
+        : []),
+      { optionId: "reject_once", label: "Deny", kind: "deny" },
+      ...(req.reply !== undefined
+        ? ([{ optionId: "reply", label: "No, let's talk about it", kind: "reply" }] as const)
+        : []),
+    ];
+  }
   const always =
     req.suggestion !== undefined
       ? `Allow \`${req.suggestion.prefix}\` commands for this session`
@@ -388,6 +410,8 @@ export function responseFor(
       return { allowed: true, scope: "session" };
     case "share_public":
       return { allowed: true, scope: "once", choice: "public" };
+    case "desktop_lease":
+      return { allowed: true, scope: "once", choice: "lease" };
     case "reject_once":
       return { allowed: false };
     case "reply":

@@ -27,6 +27,7 @@ import {
   WORKFLOW_APPROVE_TOOL,
 } from "@tentacle/core";
 import {
+  DESKTOP_LEASE_OPTION,
   type PermissionRequestUpdate,
   QUESTION_ANSWER_OPTION,
   QUESTION_SKIP_OPTION,
@@ -179,6 +180,13 @@ export function toPermissionRequest(update: AskUpdate): PermissionRequest {
     // (docs/feat/desktop-control.md, D0): same rule, and more so — the session's
     // auto-accept never answers it and no surface offers "always".
     ...(update.tool === DESKTOP_ACTION_TOOL ? { kind: "desktop_action" as const } : {}),
+    // ... and, only where the daemon OFFERED the lease, that this ask has a
+    // second approval (docs/feat/desktop-control-d4b.md). The offered option is
+    // the one source of truth: a hard ask offers two, so it shows two.
+    ...(update.tool === DESKTOP_ACTION_TOOL &&
+    update.options.some((o) => o.optionId === DESKTOP_LEASE_OPTION)
+      ? { desktopLease: true as const }
+      : {}),
     tool: update.tool,
     level: "ask",
     title: update.title,
@@ -345,6 +353,12 @@ export class PermissionRouter {
       // person chose public.
       if (update.tool === CONTAINER_SHARE_TOOL && response.allowed) {
         optionId = response.choice === "public" ? SHARE_PUBLIC_OPTION : SHARE_LINK_OPTION;
+      }
+      // A desktop grant ask's two approvals too (d4b): «Allow 10 min» is the
+      // lease's own option, and any other approval is the narrow one. On a hard
+      // ask the offer check below refuses it (nothing is sent).
+      if (update.tool === DESKTOP_ACTION_TOOL && response.allowed && response.choice === "lease") {
+        optionId = DESKTOP_LEASE_OPTION;
       }
       if (!update.options.some((o) => o.optionId === optionId)) {
         return [{ kind: "unoffered", sessionId, requestId, optionId }];

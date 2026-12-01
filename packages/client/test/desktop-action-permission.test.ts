@@ -1,15 +1,29 @@
 /**
  * docs/feat/desktop-control.md, slice D0: a `desktop_action` ask is read off the
  * wire tool (like `browser_action`), never auto-accepted and once-only.
- * Mutations: drop the spread in `toPermissionRequest` → the kind is `tool` and
- * auto-accept answers a keystroke on the person's desktop → red.
+ * docs/feat/desktop-control-d4b.md adds its two approvals: the OFFERED option
+ * (`desktop_lease`) is the one source of truth for the request's `desktopLease`
+ * flag, and a `choice:"lease"` approval becomes that option id — never on an ask
+ * that did not offer it.
+ *
+ * Mutations, each proven red: drop the spread in `toPermissionRequest` → the kind
+ * is `tool` and auto-accept answers a keystroke on the person's desktop; drop the
+ * offer test → a planted field or another tool decides; drop the `decide`
+ * mapping → «Allow 10 min» is sent as `allow_once` and opens no lease.
  */
 import { describe, expect, test } from "bun:test";
 import { DESKTOP_ACTION_TOOL, autoApproves, onceOnlyAsk } from "@tentacle/core";
-import type { PermissionRequestUpdate } from "@tentacle/protocol";
-import { toPermissionRequest } from "../src/permission-router.ts";
+import { DESKTOP_LEASE_OPTION, type PermissionRequestUpdate } from "@tentacle/protocol";
+import {
+  PermissionRouter,
+  type RouterAction,
+  toPermissionRequest,
+} from "../src/permission-router.ts";
 
-const update = (tool: string): PermissionRequestUpdate => ({
+const update = (
+  tool: string,
+  over: Partial<PermissionRequestUpdate> = {},
+): PermissionRequestUpdate => ({
   type: "permission_request",
   requestId: "r1",
   toolCallId: "c1",
@@ -19,7 +33,23 @@ const update = (tool: string): PermissionRequestUpdate => ({
     { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
     { optionId: "reject_once", name: "Deny", kind: "reject_once" },
   ],
+  ...over,
 });
+
+/** The grant ask's three options, as the daemon offers them (d4b). */
+const GRANT = [
+  { optionId: "allow_once", name: "Allow once", kind: "allow_once" as const },
+  { optionId: DESKTOP_LEASE_OPTION, name: "Allow 10 min", kind: "allow_once" as const },
+  { optionId: "reject_once", name: "Deny", kind: "reject_once" as const },
+];
+
+/** Actions, compacted to what a test reads (`send S/r1 allow_once`, `unoffered S/r1`). */
+const show = (actions: readonly RouterAction[]): string[] =>
+  actions.map((a) =>
+    a.kind === "send"
+      ? `send ${a.sessionId}/${a.requestId} ${a.optionId}`
+      : `${a.kind} ${a.sessionId}/${a.requestId}`,
+  );
 
 describe("desktop_action on the client", () => {
   test("maps to kind desktop_action, which auto-accept refuses and which is once-only", () => {
@@ -50,5 +80,77 @@ describe("desktop_action on the client", () => {
     expect(req.kind).toBeUndefined();
     expect(autoApproves(req, true)).toBe(true);
     expect(onceOnlyAsk(req)).toBe(false);
+  });
+});
+
+describe("the desktop lease offer comes from the OFFERED options (d4b)", () => {
+  // Mutation: set the flag from the tool alone → a hard ask (two options) would
+  // show «Allow 10 min» and the daemon would refuse the answer → red.
+  test("desktopLease iff the desktop tool AND its option is offered", () => {
+    expect(toPermissionRequest(update(DESKTOP_ACTION_TOOL, { options: GRANT })).desktopLease).toBe(
+      true,
+    );
+    // The same tool, offered only the two (a hard ask): no third answer.
+    expect(toPermissionRequest(update(DESKTOP_ACTION_TOOL)).desktopLease).toBeUndefined();
+  });
+
+  // Mutation: read the flag off ANY tool's update → another tool could borrow the
+  // desktop lease's wording → red.
+  test("another tool offering the id gets no desktopLease", () => {
+    const req = toPermissionRequest(update("shell", { options: GRANT }));
+    expect(req.kind).toBeUndefined();
+    expect(req.desktopLease).toBeUndefined();
+  });
+
+  // A daemon cannot talk the client into the third answer for a hard ask: the
+  // flag is the offered option's, never a field of its own (allowlist, §7).
+  test("a planted desktopLease field does not survive when the option is not offered", () => {
+    const planted = { ...update(DESKTOP_ACTION_TOOL), desktopLease: true };
+    expect(toPermissionRequest(planted as PermissionRequestUpdate).desktopLease).toBeUndefined();
+  });
+});
+
+describe("decide: the two desktop approvals", () => {
+  // Mutation: drop the mapping → «Allow 10 min» goes out as `allow_once` and the
+  // tool opens a one-shot instead of the lease → red.
+  test("choice:lease is sent as desktop_lease where it is offered", () => {
+    const r = new PermissionRouter();
+    r.request("S", update(DESKTOP_ACTION_TOOL, { options: GRANT }));
+    expect(show(r.answered("S", "r1", { allowed: true, scope: "once", choice: "lease" }))).toEqual([
+      "send S/r1 desktop_lease",
+    ]);
+  });
+
+  // The narrow answer: no choice (a quick key, a notification, a Live Activity)
+  // is «Allow once» — never the lease.
+  test("an approval with no choice stays allow_once", () => {
+    const r = new PermissionRouter();
+    r.request("S", update(DESKTOP_ACTION_TOOL, { options: GRANT }));
+    expect(show(r.answered("S", "r1", { allowed: true, scope: "once" }))).toEqual([
+      "send S/r1 allow_once",
+    ]);
+    // A lock-screen approve (`answerById`, `{allowed, once}`, no choice) too.
+    const byId = new PermissionRouter();
+    byId.request("S", update(DESKTOP_ACTION_TOOL, { options: GRANT }));
+    expect(show(byId.answerById("S", "r1", { allowed: true, scope: "once" }))).toEqual([
+      "abort S/r1",
+      "send S/r1 allow_once",
+    ]);
+  });
+
+  // Failure mode "hard ask answered lease": the third stop (§7 — the client
+  // refuses what was not offered), nothing sent, the ask stays answerable.
+  // Mutation: map the choice without the offer check → red.
+  test("choice:lease on a hard ask is unoffered, and nothing is sent", () => {
+    const r = new PermissionRouter();
+    r.request("S", update(DESKTOP_ACTION_TOOL));
+    expect(
+      show(r.answerById("S", "r1", { allowed: true, scope: "once", choice: "lease" })),
+    ).toEqual(["unoffered S/r1"]);
+    // Still pending: the two real answers work (`answerById` keeps it held).
+    expect(show(r.answerById("S", "r1", { allowed: true, scope: "once" }))).toEqual([
+      "abort S/r1",
+      "send S/r1 allow_once",
+    ]);
   });
 });
