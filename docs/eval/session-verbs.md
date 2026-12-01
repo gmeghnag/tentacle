@@ -381,3 +381,57 @@ the index entry should be added with the promotion.
 - **O2 — badge `⇄ remote` → `⇄ daemon`?** *Recommend: yes* — `ps`, the hop line and
   the command all say `daemon`, and the place is this computer, not a remote one.
   Default if unanswered: keep `⇄ remote` (your earlier pick).
+
+## Review
+
+*— claude-opus-5-5, 2026-12-01 (fresh context; same model as the plan's author, different from the executor)*
+
+**Verdict: REQUEST-CHANGES.**
+
+1. **HIGH — `attach <url|name>` now needs the local model config.**
+   `main.ts:2456` dispatches the daemon targets AFTER `loadConfig`
+   (`main.ts:1327`, `attach` is `USES_MODEL: true`, `flags.ts:973`), so
+   `apiKeyCommand`s run and a broken `config.jsonc` blocks the dial.
+   Repro (`.tentacle/tmp/session-verbs/repro.ts`, broken config,
+   `attach ws://127.0.0.1:1 --token x`): `exit 1 [config error] Failed to
+   parse …config.jsonc`. On `main`, `connect` returned before `loadConfig`.
+   The comment at `main.ts:1018-1021` ("both run before `loadConfig`") is
+   false.
+2. **HIGH — no TUI command ends a daemon session any more.** `/close`
+   (`close.ts:13-16`) is now a notice. `/quit` → `requestQuit` →
+   `exit()` (`useQuitClear.ts:166-205`) only detaches when `detachOnQuit` is
+   set. D3 ("/quit ends everywhere incl. connect targets") is not implemented,
+   so the plan's own test contract is missing.
+3. **MEDIUM — the new hints name `/detach`, which does not exist here.**
+   `attach-route.ts:183` and `sessions-panel.ts:402` (the latter replaced a
+   working `/exit`) send users to "unknown command" until feat/tui-detach
+   merges.
+4. **MEDIUM — Slice C is not done.**
+   `packages/config/builtin-skills/tentacle/SKILL.md` (4×), `README.md`,
+   `docs/guide/{remote,relay}.md` still say `tentacle connect`, which now
+   exits 2. The shipped skill teaches a refused command.
+5. Low/process: the doc is still `docs/eval/` on branch `eval/session-verbs`
+   (§10: the promotion is a `git mv` to `docs/feat/`). TODO.md entry still
+   missing.
+
+**Gate:** 13 touched test files, 252 pass / 0 fail; `bun run lint` clean;
+`bun run typecheck` clean. I did not run the full `bun run check` or the
+mobile e2e (no phone-facing change).
+
+**Mutations** (each reverted; tree clean, `git status` empty):
+- rule 4 skipped for id-shaped names → `'cafe' wins over a session id` FAILS;
+- window refusal → fall-through → `session open in another terminal is
+  REFUSED` FAILS.
+
+**Holds:** the router is pure. WHERE to dial comes only from the kept index,
+`connect-store`, the daemon records or `ps`'s laptop-side gather (pod
+opener names come from the run/kept records, `ps-view.ts:362-417`). There is
+no daemon auto-start, no create/delete on `attach`, and no wire change.
+`connect` refuses before argv echo.
+
+**Attacks without findings:** name/id collision; non-plain argv
+(refused, exit 2); a wrong-kind flag on each kind; `pair --forget` together
+with a line.
+
+**Executor:** the code is clean and well-tested where it went, but it
+silently skipped D3's daemon-side `/quit` and Slice C.
