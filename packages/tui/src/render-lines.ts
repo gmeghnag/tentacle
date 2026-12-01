@@ -12,8 +12,10 @@ import {
   type ShellRowParts,
   type ToolResultDetail,
   type ToolResultSpill,
+  argsLine,
   artifactCard,
   readTarget,
+  scheduleSubtitle,
   shellExitCode,
   shellRowParts,
   stripReadHead,
@@ -807,8 +809,14 @@ function toolSubtitle(
         str("path") ??
         ""
       );
+    // A schedule call reads as a sentence (docs/fix/tui-schedule-row.md); an
+    // unrecognisable (streaming) call keeps its raw args.
+    case "schedule_create":
+    case "schedule_control":
+      return scheduleSubtitle(tool.name, tool.args) ?? tool.args;
     default:
-      return tool.args;
+      // MCP rows stay raw on purpose; built-ins read as one flattened line.
+      return tool.name.startsWith("mcp__") ? tool.args : argsLine(tool.args);
   }
 }
 

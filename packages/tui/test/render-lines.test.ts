@@ -1352,6 +1352,27 @@ describe("toolTitle labels", () => {
     );
   });
 
+  // docs/fix/tui-schedule-row.md: a schedule call reads as a sentence, never JSON.
+  test("schedule_create / schedule_control read as a sentence", () => {
+    expect(
+      toolTitle(tool("schedule_create", '{"workflow":"rassegna-mattina","daily":"07:30"}')),
+    ).toEqual({ label: "Schedule", subtitle: "daily 07:30 · workflow rassegna-mattina" });
+    expect(toolTitle(tool("schedule_control", '{"action":"delete","id":"sc-3"}')).subtitle).toBe(
+      "delete sc-3",
+    );
+    // Unparseable (streaming) args: the raw text, never an empty row.
+    expect(toolTitle(tool("schedule_create", '{"workflow":"x"')).subtitle).toBe('{"workflow":"x"');
+  });
+
+  test("built-in tools without a case read flattened; MCP stays raw", () => {
+    expect(toolTitle(tool("browser_open", '{"url":"https://a.b/c"}')).subtitle).toBe(
+      "https://a.b/c",
+    );
+    expect(toolTitle(tool("mcp__x__y", '{"url":"https://a.b/c"}')).subtitle).toBe(
+      '{"url":"https://a.b/c"}',
+    );
+  });
+
   // docs/feat/image-region-png.md T8: a zoom says so, after the detail.
   test("image_view marks a region", () => {
     const region = '"region":{"left":0,"top":0,"width":0.5,"height":0.5}';
