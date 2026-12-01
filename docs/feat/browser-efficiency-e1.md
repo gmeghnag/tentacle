@@ -403,6 +403,42 @@ The names listed on the rerun are outside the diff (ssh-dialer, quit/D11, instal
 **Executor:** followed the file list and red/green honestly; missed the design 4
 recursion, reported no drift, and read past the glued text in its own live check.
 
+### Round 2
+
+*— claude-sonnet-5-5, 2026-12-01* (the round 1 reviewer's context, and the same
+model as fix round 1: shared blind spots are possible)
+
+**Verdict: REQUEST-CHANGES.** Diff `HEAD~1`. Evidence: headless Chrome on `HEAD`
+and `main` (`.tentacle/tmp/browser-efficiency-e1/review/live2.{html,ts}`).
+
+**Round 1 findings: all fixed.** Chrome names `Delete account` / `trash Delete`
+(`ask:true`) and `… here · Delete` (`ask:true`); `<br>`, `text-transform`, spacing
+are right, video fallback and closed details are gone. Mutations on a scratch copy
+(baseline 35/0): F1a, F1b, F2, F2b, F3a, F3b, F4, F5a–F5f and `SKIP_TAGS` each fail
+1–2 tests. Survivor (nit): the `textOf` `display:contents` guard.
+
+1. **HIGH, new — the facts name is unbounded for every element** (`page.js:269-287`).
+   `main` cut it at 80; now an x,y click on a docs container, with no shadow DOM
+   involved, gives a **136912-char** name, `ask:true hard:true` (one «pay» deep in
+   the page; `main`: 80 chars, `ask:false`). Auto mode cannot answer a hard ask, and
+   `classify.ts` puts the whole name into the ask `detail` (136960 chars). By code,
+   any text change in that container between probe and act also trips `sameFacts`.
+   Breaks «Light-DOM page: same facts as today». My round 1 wording («do not cut the
+   joined name») invited this. Fix: keep `ownName(...).slice(0, 80)`, then append
+   the host labels (each ≤ 80) with **no** cut on the joined result. Pin both: a
+   light 120-char button is named by 80 chars; a long shadow button keeps `· Delete`.
+2. **MEDIUM — `<pre>` indentation is still lost** (`page.js:232-239`). `tidy` runs
+   over the whole composed text, including the `innerText` subtrees: with one
+   unrelated widget Chrome reads `const b = 2;` where `main` reads `  const b = 2;`.
+   Fix round note (b) says walked paths only; it is the whole page (Decision 4).
+   Fix: do not trim or collapse inside text returned by `textIn`.
+
+Nit: a `display:block` shadow host returns before the block rule (`page.js:227`), so
+Chrome reads `card-body after-card` on one line.
+
+**Gate:** touched files 107 pass / 0 fail; `typecheck` and `lint` clean. Full suite
+not rerun this round.
+
 Focus for the reviewer: attack Design 5 (a ref click on a shadow control that gets fewer asks than the x,y click on its host), and light-DOM regressions in `textOf`.
 
 Known debt: closed shadow roots; `x,y` stops at the shadow host; JS-only navigation from a delegated handler stays invisible to facts (as today); no paging (E2).
