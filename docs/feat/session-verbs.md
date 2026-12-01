@@ -930,3 +930,26 @@ by a test, and nothing outside the findings was touched.
   - A name shadowed by an id: names are checked before ids (`attach-route.ts:255-280`), and a collision refuses. Holds.
   - Text that cannot go into a command: `plain()` is checked at `attach-route.ts:232`. Holds.
 - **Not re-done in this round:** mutation runs (Round 3 has them on this same code) and the e2e simulator gate (the diff does not touch `apps/mobile`).
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-02 (fresh context; reviewed `git diff HEAD~2..HEAD`: the fix in `0fb07cc1` and the gate fix in `30dffe56`).*
+
+**Verdict: PASS.** Both Round 4 MEDIUMs are fixed. No HIGH or MEDIUM finding remains.
+
+- **Gate:**
+  - `bun run typecheck`: clean.
+  - `bun run lint`: clean (3083 files).
+  - The 6 touched test files: 260 pass, 0 fail.
+- **M1 (stale «close for all») — fixed.**
+  - Ctrl+C's confirm now goes through `quitRequest` (`layer-dialog.ts:148`), which probes first. The answered dialog's `closeForAll` then reaches the hook (`execute.ts:168` → `useQuitClear.ts:219`).
+  - Mutation: putting back the unprobed `setQuitConfirm{others:0}` makes «Ctrl+C's dialog re-probes … NAMES the phone» FAIL.
+- **M2 (claimed «ended and archived») — fixed.**
+  - `closeSession` now resolves the daemon's own `closed` (`remote-client.ts:2572`). `main.ts:3315` awaits it with a 1 s bound (`settledQuitClose`), and the exit line comes from `quitExitLine`.
+  - Mutation: forcing `closeSession` to return `true` makes the `remote.test.ts` «resolves the daemon's own answer» test FAIL.
+- **LOW, not blocking:**
+  - (a) The mutation `forAll = confirmed && (closeForAll || seen > 0)` SURVIVES in the App tests. The hook's own half of M1 is pinned only by the plumbing assertion in `keys-execute`. The case it guards is narrow: a run TUI whose `othersOnSession()` changes while the dialog is open.
+  - (b) The `main.ts:3315` wiring is unpinned: forcing `true` gives 0 failures, though the pure helper is pinned.
+  - (c) A timeout or a link-down close prints «stays open for the other client» when there may be no other client. The wording is wrong, but nothing is lost.
+- **Mutations:** all reverted. `git status` is clean after them.
+- **Executor:** it fixed both findings at their root (it took the dialog's answer and the daemon's answer, rather than guessing). It also removed the second dialog source that Round 3 named. Each change carries a mutation note.
