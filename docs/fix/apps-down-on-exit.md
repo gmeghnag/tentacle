@@ -343,3 +343,17 @@ Green: the new test, `signal-owner`, `apps-exit`, `main`, `serve-signal-record`,
 **Holds:** the load-bearing host premise (`offline` = `retire("expired")`, revive with the same key, `403` for another key). The single broker is untouched (the S4 ask goes through `permissions.request`). Nothing is written to the terminal during the signal wait. The protocol changes are additive.
 
 **Executor behaviour:** a thorough job with honest notes on debt and on drift. The process-group preemption it found was real, but its fix (the hold) is exactly what creates finding 1.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-01*
+
+**Verdict: PASS.** Finding 1 is fixed. `main.ts` now holds the signals once per mount (`owningSignals`) and releases them when the mount settles, so the quit teardown is no longer deaf to SIGTERM/SIGHUP.
+
+**Mutation checks** (each reverted afterwards; the tree is clean):
+- Holding the signals for the whole run makes the 2 "quit teardown … exits" cases of `signal-owner-main.test.ts` fail.
+- Taking no hold at all makes the 2 "while mounted: apps offline before exit" cases fail.
+
+With the fix in place, `signal-owner-main` + `signal-owner` + `main.test` pass 142/0. Typecheck is clean, and lint is clean (3044 files).
+
+**LOW, not blocking:** the hold starts slightly before `startTui` installs its handler (its pre-mount setup). In that window a signal on a second or later mount is held off by the same mechanism as finding 1, but the window is only that setup step.
