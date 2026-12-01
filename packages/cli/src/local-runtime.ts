@@ -1251,6 +1251,14 @@ export interface LocalRuntimeDeps {
    */
   readonly daemonWakes?: boolean;
   /**
+   * This daemon controls the PERSON's own desktop — the one whose leases live on
+   * this laptop — so a surface may ask them for the lease's duration
+   * (docs/feat/desktop-control-d4c.md OD2). A TRUST bit (AGENTS §7), so it fails
+   * closed: set by the worker path alone (`WORKER_TRUST`) and by the hop to the
+   * project's own `serve`; a pod `run`/`attach` and the relay NEVER say it.
+   */
+  readonly hostDesktop?: boolean;
+  /**
    * This client can put a `move_session` proposal to its owner (docs/feat/session-hop.md
    * D8/D9): declared in `initialize` as `clientCapabilities.hop`, so a POD daemon
    * offers the tool to the sessions it creates. Set by a hop target's own runtime
@@ -1321,6 +1329,7 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
     ...(deps.daemonKind ? { daemonKind: deps.daemonKind } : {}),
     ...(deps.sharedAutoAccept ? { sharedAutoAccept: true } : {}),
     ...(deps.daemonWakes ? { daemonWakes: true } : {}),
+    ...(deps.hostDesktop ? { hostDesktop: true } : {}),
     // The label a shared session's asks and flips carry (`ClientInfo.host`,
     // docs/feat/session-auto-accept.md D7). `node:os` lives HERE, not in
     // `@tentacle/client`: that package is in the phone's bundle, where a Node
@@ -1869,7 +1878,11 @@ export function workerStartFailureText(error: unknown, logPath: string): string 
  * the session's own (docs/feat/cron-tool.md D1). Exported so a test pins it; a
  * pod `run`/`attach` and the relay never pass either.
  */
-export const WORKER_TRUST = { sharedAutoAccept: true, daemonWakes: true } as const;
+export const WORKER_TRUST = {
+  sharedAutoAccept: true,
+  daemonWakes: true,
+  hostDesktop: true,
+} as const;
 
 export async function startWorkerRuntime(
   config: TentacleConfig,

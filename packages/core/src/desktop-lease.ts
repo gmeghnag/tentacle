@@ -22,10 +22,17 @@
  */
 import { DESKTOP_ACTION_TOOL, type PermissionRequest } from "./permission.ts";
 
-/** How long one grant lasts (the owner's "≤ 10 min"). */
-export const LEASE_MAX_MS = 10 * 60_000;
-/** How much one person's "extend" adds. */
-export const LEASE_EXTEND_MS = 10 * 60_000;
+/** The default a person gets when they do not choose a duration (the owner's "≤ 10 min"). */
+export const LEASE_DEFAULT_MINUTES = 10;
+export const LEASE_DEFAULT_MS = LEASE_DEFAULT_MINUTES * 60_000;
+/**
+ * The hard cap on ONE person's step (owner decision, docs/feat/desktop-control-d4c.md):
+ * free minutes, 1..240 (4 h). It bounds the time AHEAD, not a lease's life
+ * (OD3): a grant is `now + minutes`, an extend `min(expiresAt + minutes, now + 240 min)`,
+ * so every extra hour is a fresh person's act.
+ */
+export const LEASE_CAP_MINUTES = 240;
+export const LEASE_CAP_MS = LEASE_CAP_MINUTES * 60_000;
 
 /**
  * A window the desktop helper reports. `browser`: a browser window (never
@@ -234,11 +241,41 @@ export function decideDesktopAction(
   return { verdict: "ask", hard: false, reason: "no control lease on this window", grants: true };
 }
 
+/**
+ * How long a step of `minutes` is: the person's own choice, clamped to
+ * [1, 240] minutes. Absent or not a finite number → the default (10). Clamped
+ * AGAIN here, whatever the schema allowed: a lease length is never taken on
+ * trust from a caller, let alone from a frame (defence in depth, AGENTS §7).
+ */
+export function leaseDurationMs(minutes?: number): number {
+  if (minutes === undefined || !Number.isFinite(minutes)) {
+    return LEASE_DEFAULT_MS;
+  }
+  const wanted = Math.trunc(minutes);
+  const bounded = Math.min(LEASE_CAP_MINUTES, Math.max(1, wanted));
+  return bounded * 60_000;
+}
+
+/**
+ * The minutes field's text → its number, or `null` (invalid). ONE pure function
+ * for both surfaces (the TUI's field, the phone's), so "what a person may type"
+ * is decided in one place (docs/feat/desktop-control-d4c.md OD5).
+ */
+export function parseLeaseMinutes(text: string): number | null {
+  const trimmed = text.trim();
+  if (!/^\d{1,3}$/.test(trimmed)) {
+    return null;
+  }
+  const minutes = Number(trimmed);
+  return minutes >= 1 && minutes <= LEASE_CAP_MINUTES ? minutes : null;
+}
+
 /** The lease a `grants: true` decision opens — D3 calls it only AFTER an approval. */
 export function grantLease(
   decision: DesktopDecision,
   action: DesktopAction,
   ctx: DesktopContext,
+  minutes?: number,
 ): DesktopLease | null {
   if (decision.verdict !== "ask" || !decision.grants || action.window === undefined) {
     return null;
@@ -248,7 +285,7 @@ export function grantLease(
     turnId: ctx.turnId,
     window: action.window,
     grantedAt: ctx.now,
-    expiresAt: ctx.now + LEASE_MAX_MS,
+    expiresAt: ctx.now + leaseDurationMs(minutes),
     extensions: [],
   };
 }
@@ -275,15 +312,17 @@ export function isPersonOrigin(by: unknown): by is PersonOrigin {
 }
 
 /**
- * Extend a live lease by one person's click: `expiresAt + LEASE_EXTEND_MS` (the
- * literal "+10 min" the person chose — never reset to `now + 10`). Only a
- * person's two channels reach this (D3's indicator, D4's device RPC); no tool
+ * Extend a live lease by one person's click: `expiresAt + leaseDurationMs(minutes)`
+ * (the minutes that person chose — never reset to `now + n`), capped at
+ * `now + LEASE_CAP_MS` so no single step reaches more than 4 h ahead (OD3). Only
+ * a person's two channels reach this (D3's indicator, D4's device RPC); no tool
  * path does, which is what makes "never by the model" structural.
  */
 export function extendLease(
   lease: DesktopLease,
   by: PersonOrigin,
   ctx: DesktopContext,
+  minutes?: number,
 ):
   | { readonly ok: true; readonly lease: DesktopLease }
   | { readonly ok: false; readonly reason: "not-live" | "not-a-person" } {
@@ -297,7 +336,7 @@ export function extendLease(
     ok: true,
     lease: {
       ...lease,
-      expiresAt: lease.expiresAt + LEASE_EXTEND_MS,
+      expiresAt: Math.min(lease.expiresAt + leaseDurationMs(minutes), ctx.now + LEASE_CAP_MS),
       extensions: [...lease.extensions, { by, at: ctx.now }],
     },
   };

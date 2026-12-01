@@ -125,6 +125,16 @@ export interface PermissionRequest {
    * option being the one source of truth (`toPermissionRequest`).
    */
   readonly desktopLease?: true;
+  /**
+   * Slack (laptop-internal, never on the wire): this surface may offer the
+   * MINUTES FIELD beside the lease approval — the same trust bit as the client's
+   * `hostDesktop` (`RemoteClientOptions`), which sets it only where the daemon
+   * is the person's own `serve`/worker. A pod `run`/`attach` client never sets
+   * it, so a pod-originated grant ask can only ever get the default duration
+   * (AGENTS §7 "a pod is not trusted", docs/feat/desktop-control-d4c.md OD2).
+   * Absent with `desktopLease: true`: the fixed «Allow 10 min» of D4b.
+   */
+  readonly desktopLeaseMinutes?: true;
   readonly tool: string;
   readonly level: PermissionLevel;
   /** Human-readable action, e.g. "Run a shell command". */
@@ -222,6 +232,14 @@ export interface PermissionResponse {
    * only (docs/feat/desktop-control-d4b.md).
    */
   readonly choice?: "public" | "lease";
+  /**
+   * The lease duration the person chose, in minutes (1..240), meaningful only
+   * with `choice: "lease"`. Absent = the default 10 (docs/feat/desktop-control-d4c.md).
+   * A surface may set it only where the request offered the field
+   * (`desktopLeaseMinutes`); the client drops it otherwise, and core clamps it
+   * again (`leaseDurationMs`).
+   */
+  readonly leaseMinutes?: number;
   /**
    * No human decision was made: the prompt was withdrawn (its signal aborted)
    * or torn down (the TUI unmounted). A gate treats it as `allowed: false`; an

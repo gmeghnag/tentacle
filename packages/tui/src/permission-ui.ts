@@ -15,12 +15,14 @@
  */
 import {
   DISMISSED,
+  LEASE_DEFAULT_MINUTES,
   type PermissionBroker,
   type PermissionRequest,
   type PermissionResponse,
   autoApproves,
   onceOnlyAsk,
   ownRequest,
+  parseLeaseMinutes,
 } from "@tentacle/core";
 import {
   type Dispatch,
@@ -37,7 +39,13 @@ import {
   approvalRows,
 } from "./approval-scroll.ts";
 import { cellWidth, graphemes, truncateCells } from "./cells.ts";
-import { MENU, type OrphanCause, type ReplyMode, draftOf } from "./permission-reply.ts";
+import {
+  MENU,
+  type OrphanCause,
+  type ReplyMode,
+  draftOf,
+  leaseMinutesOf,
+} from "./permission-reply.ts";
 
 /** The sub-agent a request comes from. */
 export interface PermissionAgent {
@@ -52,6 +60,13 @@ export interface PermissionChoice {
   readonly response: PermissionResponse;
   /** "No, let's talk about it": opens the reply field instead of answering. */
   readonly reply?: true;
+  /**
+   * This row carries the minutes FIELD (docs/feat/desktop-control-d4c.md D7):
+   * typing a digit on it opens `ReplyMode`'s `minutes` mode. Set only when the
+   * ask says `desktopLeaseMinutes` — the laptop-only bit, so a pod-forwarded
+   * ask has no editable duration at all.
+   */
+  readonly minutesField?: true;
 }
 
 /*
@@ -233,18 +248,31 @@ export function permissionView(
 
 /**
  * The line under a desktop ask's options (docs/feat/desktop-control-d4b.md D4):
- * what «Allow 10 min» lends, in one row. `null` — no row at all — for any other
+ * what «Allow N min» lends, in one row. `null` — no row at all — for any other
  * ask AND for a HARD desktop ask, whose own title already says «asked every
  * time: <reason>» (D5): explaining a button that is not drawn would be worse
  * than silent.
  *
  * It says «from the PC», never «from here»: the phone's banner can stop a live
  * lease, a terminal has no Stop (desktop-control-d4 D4 O9).
+ *
+ * `minutes` is the minutes field's live text (D7): the sentence names the
+ * number the answer would lend, and a value that is not a lease length says
+ * what to type instead of guessing (`parseLeaseMinutes` is the one gate, so a
+ * half-typed «4» is INVALID here — never silently the default). Without the ask's
+ * `desktopLeaseMinutes` bit there is no field, and the row is D4b's fixed one.
  */
-export function permissionCaption(req: PermissionRequest): string | null {
-  return req.kind === "desktop_action" && req.desktopLease === true
-    ? "10 min = only this window, only this turn. Stop it from the PC."
-    : null;
+export function permissionCaption(req: PermissionRequest, minutes = ""): string | null {
+  if (req.kind !== "desktop_action" || req.desktopLease !== true) {
+    return null;
+  }
+  const editable = req.desktopLeaseMinutes === true;
+  const parsed = editable ? parseLeaseMinutes(minutes) : null;
+  if (editable && minutes.trim() !== "" && parsed === null) {
+    return "Type 1–240 min.";
+  }
+  const n = parsed ?? LEASE_DEFAULT_MINUTES;
+  return `${n} min = only this window, only this turn. Stop it from the PC.`;
 }
 
 /** The trust menu: 4 choices when the laptop stores decisions, else this session only. */
@@ -284,8 +312,18 @@ function hopChoices(req: PermissionRequest): PermissionChoice[] {
   ];
 }
 
-/** The arrow-menu options for a request: once / always (scoped) / deny. */
-export function buildPermissionChoices(req: PermissionRequest): PermissionChoice[] {
+/**
+ * The arrow-menu options for a request: once / always (scoped) / deny.
+ *
+ * `leaseMinutes` is the minutes field's live text, meaningful only for a
+ * desktop ask that offers the field (D7): the lease row's label and its answer
+ * then carry it. Absent/invalid ⇒ the default 10 minutes, and the answer omits
+ * `leaseMinutes` entirely (the daemon's own default is the same number).
+ */
+export function buildPermissionChoices(
+  req: PermissionRequest,
+  leaseMinutes = "",
+): PermissionChoice[] {
   if (req.kind === "hooks_trust") {
     return hooksTrustChoices(req);
   }
@@ -355,13 +393,28 @@ export function buildPermissionChoices(req: PermissionRequest): PermissionChoice
   // omits it when it can open none), then Deny. Otherwise allow-once / deny,
   // like the workflow approval below.
   if (req.kind === "desktop_action") {
+    // D7: the duration is the person's, typed into the lease row itself when the
+    // laptop says a field may be offered. The label is the ONE place it shows —
+    // the menu never grows a row for it (`permissionPromptRows` stays exact).
+    const editable = req.desktopLeaseMinutes === true;
+    const parsed = editable ? parseLeaseMinutes(leaseMinutes) : null;
+    // An invalid text («0», «999») is spelled as typed — never relabelled as the
+    // default — while the caption says what to type and Enter answers nothing.
+    const typed = editable ? leaseMinutes.trim() : "";
+    const minutes = parsed ?? (typed !== "" ? typed : LEASE_DEFAULT_MINUTES);
     return [
       { label: "Allow once", response: { allowed: true, scope: "once" } },
       ...(req.desktopLease === true
         ? [
             {
-              label: "Allow 10 min",
-              response: { allowed: true, scope: "once" as const, choice: "lease" as const },
+              label: `Allow ${minutes} min`,
+              response: {
+                allowed: true,
+                scope: "once" as const,
+                choice: "lease" as const,
+                ...(parsed === null ? {} : { leaseMinutes: parsed }),
+              },
+              ...(editable ? { minutesField: true as const } : {}),
             },
           ]
         : []),
@@ -428,6 +481,12 @@ export interface PermissionController {
   readonly pendingAgent: PermissionAgent | null;
   /** The menu options for `pending` (empty when idle). */
   readonly choices: PermissionChoice[];
+  /**
+   * The lease's minutes field, live ("" when no field is open,
+   * docs/feat/desktop-control-d4c.md D7): what the caption and the layout's row
+   * count read, so both stay on the number the answer would carry.
+   */
+  readonly leaseMinutes: string;
   /** Highlighted option index. */
   readonly selected: number;
   readonly setSelected: Dispatch<SetStateAction<number>>;
@@ -726,11 +785,12 @@ export function usePermissionBroker(
     }
   }, [pending]);
 
-  const choices = pending ? buildPermissionChoices(pending) : [];
+  const choices = pending ? buildPermissionChoices(pending, leaseMinutesOf(mode)) : [];
   return {
     pending,
     pendingAgent: pending ? pendingAgent : null,
     choices,
+    leaseMinutes: leaseMinutesOf(mode),
     selected,
     setSelected,
     answer,

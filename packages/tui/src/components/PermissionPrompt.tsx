@@ -48,6 +48,7 @@ export function PermissionPrompt({
   approvalScroll = NO_APPROVAL_SCROLL,
   reply,
   replyable = false,
+  leaseMinutes = "",
   agentLine,
 }: {
   req: PermissionRequest;
@@ -59,6 +60,8 @@ export function PermissionPrompt({
   approvalScroll?: ApprovalScroll;
   reply?: ReplyView;
   replyable?: boolean;
+  /** The lease's live minutes text (D4c D7); "" when its field is empty. */
+  leaseMinutes?: string;
   /** The asking sub-agent's row (`permissionAgentLine`); absent for a call's own ask. */
   agentLine?: string;
 }): ReactElement {
@@ -71,7 +74,7 @@ export function PermissionPrompt({
   const view = permissionView(req, null, columns, approvalScroll);
   // The same one row the layout budgets (`app-layout.ts`): a desktop ask that
   // offers the lease, and only that one.
-  const caption = permissionCaption(req);
+  const caption = permissionCaption(req, leaseMinutes);
 
   return (
     <Box flexDirection="column">

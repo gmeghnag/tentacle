@@ -219,3 +219,93 @@ describe("a hard ask cannot be answered with the lease", () => {
     void phone.request("session/close");
   });
 });
+
+/**
+ * docs/feat/desktop-control-d4c.md: the person's chosen duration rides the same
+ * keyed answer, and only the lease's own option may carry one.
+ */
+describe("the lease duration on the answer (d4c)", () => {
+  // Mutation: drop `leaseMinutes` from the settle → the tool always gets the
+  // default ten minutes → red.
+  test("`leaseMinutes: 60` reaches the tool as the lease's own duration", async () => {
+    const r = rig();
+    const phone = await r.connect();
+    const ask = await phone.asking();
+    await phone.request("session/resolve_permission", {
+      requestId: ask.requestId,
+      optionId: DESKTOP_LEASE_OPTION,
+      leaseMinutes: 60,
+    });
+    await until(() => r.answers.length === 1);
+    expect(r.answers[0]).toEqual({
+      allowed: true,
+      scope: "once",
+      choice: "lease",
+      leaseMinutes: 60,
+    });
+    void phone.request("session/close");
+  });
+
+  // Mutation: accept the field with any option → a «Allow once» with a forged
+  // duration could still open a lease → red. OD6: InvalidParams, still pending.
+  test("`leaseMinutes` with `allow_once` is InvalidParams, and the ask stays pending", async () => {
+    const r = rig();
+    const phone = await r.connect();
+    const ask = await phone.asking();
+    await expect(
+      phone.request("session/resolve_permission", {
+        requestId: ask.requestId,
+        optionId: "allow_once",
+        leaseMinutes: 60,
+      }),
+    ).rejects.toMatchObject({ code: JsonRpcErrorCode.InvalidParams });
+    expect(r.answers).toEqual([]);
+    // ... and the same ask still takes a real answer afterwards.
+    await phone.request("session/resolve_permission", {
+      requestId: ask.requestId,
+      optionId: DESKTOP_LEASE_OPTION,
+      leaseMinutes: 1,
+    });
+    await until(() => r.answers.length === 1);
+    expect(r.answers[0]).toEqual({
+      allowed: true,
+      scope: "once",
+      choice: "lease",
+      leaseMinutes: 1,
+    });
+    // The SAME answer again is the idempotent re-send a link drop produces...
+    await phone.request("session/resolve_permission", {
+      requestId: ask.requestId,
+      optionId: DESKTOP_LEASE_OPTION,
+      leaseMinutes: 1,
+    });
+    // ... but other minutes are a DIFFERENT answer: never a silent success.
+    await expect(
+      phone.request("session/resolve_permission", {
+        requestId: ask.requestId,
+        optionId: DESKTOP_LEASE_OPTION,
+        leaseMinutes: 120,
+      }),
+    ).rejects.toThrow(/permission request not pending/);
+    expect(r.answers.length).toBe(1);
+    void phone.request("session/close");
+  });
+
+  // The schema is the first stop for a range the daemon would have to clamp.
+  test("an out-of-range duration never reaches the tool", async () => {
+    const r = rig();
+    const phone = await r.connect();
+    const ask = await phone.asking();
+    for (const leaseMinutes of [0, 241, 1.5]) {
+      await expect(
+        phone.request("session/resolve_permission", {
+          requestId: ask.requestId,
+          optionId: DESKTOP_LEASE_OPTION,
+          leaseMinutes,
+        }),
+      ).rejects.toMatchObject({ code: JsonRpcErrorCode.InvalidParams });
+    }
+    expect(r.answers).toEqual([]);
+    void phone.request("session/close");
+  });
+});

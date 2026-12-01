@@ -624,11 +624,11 @@ export class Connection {
         return hosted.desktopStop(leaseId);
       }
       case Method.DesktopLeaseExtend: {
-        const { sessionId, leaseId, seen } = params as DesktopLeaseExtendParams;
+        const { sessionId, leaseId, seen, minutes } = params as DesktopLeaseExtendParams;
         const hosted = this.lookup(sessionId);
         // The person: the SOCKET's device, never a frame's claim (D4 O3).
         const deviceId = this.requireDesktopDevice("extend desktop control");
-        return hosted.desktopExtend(leaseId, { kind: "device", deviceId }, seen);
+        return hosted.desktopExtend(leaseId, { kind: "device", deviceId }, seen, minutes);
       }
       case Method.DesktopThumbnail: {
         const { sessionId, of, have } = params as DesktopThumbnailParams;
@@ -945,7 +945,12 @@ export class Connection {
   // `PermissionNotPending` and learns the outcome from `permission_resolved`.
   private resolvePermission(params: ResolvePermissionParams): ResolvePermissionResult {
     const hosted = this.lookup(params.sessionId);
-    hosted.resolvePermission(params.requestId, params.optionId, params.message);
+    hosted.resolvePermission(
+      params.requestId,
+      params.optionId,
+      params.message,
+      params.leaseMinutes,
+    );
     return {};
   }
 

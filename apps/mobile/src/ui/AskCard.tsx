@@ -18,7 +18,7 @@ import type { AskAction, AskCardView, AskMenuItem } from "../ask-card.ts";
 import { DENSE_FONT_SCALE, type Palette, size as SIZE, radius, typography } from "../theme.ts";
 import { Icon } from "./Icon.tsx";
 import { MascotGlyph } from "./MascotGlyph.tsx";
-import { Text } from "./Text.tsx";
+import { Text, TextInput } from "./Text.tsx";
 
 type Asking = Extract<AskCardView, { kind: "asking" }>;
 
@@ -27,6 +27,8 @@ export interface AskCardProps {
   readonly view: Asking;
   readonly onAnswer: (optionId: AskAction["optionId"]) => void;
   readonly onMenu: (id: AskMenuItem["id"]) => void;
+  /** The lease's minutes field changed (d4c OD5); drawn only when `view.leaseField`. */
+  readonly onLeaseMinutes?: (text: string) => void;
   /** Extra rows under the command (the reply field, the auto-accept switch). */
   readonly children?: ReactNode;
 }
@@ -65,7 +67,14 @@ export function AskOrigin({
   );
 }
 
-export function AskCard({ palette, view, onAnswer, onMenu, children }: AskCardProps): JSX.Element {
+export function AskCard({
+  palette,
+  view,
+  onAnswer,
+  onMenu,
+  onLeaseMinutes,
+  children,
+}: AskCardProps): JSX.Element {
   const [expanded, setExpanded] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const preview = view.preview;
@@ -134,6 +143,27 @@ export function AskCard({ palette, view, onAnswer, onMenu, children }: AskCardPr
           Hold on…
         </Text>
       )}
+      {view.leaseField === null || onLeaseMinutes === undefined ? null : (
+        // The lease's duration, typed (docs/feat/desktop-control-d4c.md OD5):
+        // prefilled 10; the button and the caption say the number in words.
+        <View style={styles.minutesRow}>
+          <Text style={[typography.subhead, { color: palette.label }]}>Lend for</Text>
+          <TextInput
+            testID="perm-lease-minutes"
+            accessibilityLabel="Lease minutes, 1 to 240"
+            keyboardType="number-pad"
+            maxLength={3}
+            value={view.leaseField.text}
+            onChangeText={onLeaseMinutes}
+            style={[
+              typography.body,
+              styles.minutes,
+              { color: palette.label, backgroundColor: palette.fill },
+            ]}
+          />
+          <Text style={[typography.subhead, { color: palette.label }]}>min</Text>
+        </View>
+      )}
       <View style={styles.actions}>
         {view.menu === null ? (
           <View style={styles.flex} />
@@ -153,21 +183,23 @@ export function AskCard({ palette, view, onAnswer, onMenu, children }: AskCardPr
           // once, a question's «Answer…», or a desktop ask's «Allow 10 min»;
           // never Deny/Skip).
           const allow = action.primary;
+          // The age guard, or (a lease) a minutes field that is not 1..240.
+          const off = !view.armed || action.disabled === true;
           return (
             <Pressable
               key={action.optionId}
               testID={`perm-${action.optionId}`}
               accessibilityRole="button"
               accessibilityLabel={action.label.replaceAll("`", "")}
-              accessibilityState={{ disabled: !view.armed }}
+              accessibilityState={{ disabled: off }}
               // The age guard's own decision, read at the tap: `answer` ignores
               // what is too early, and the look says so.
-              disabled={!view.armed}
+              disabled={off}
               onPress={() => onAnswer(action.optionId)}
               style={({ pressed }) => [
                 styles.capsule,
                 { backgroundColor: allow ? palette.accentFill : palette.fill },
-                view.armed ? undefined : styles.dimmed,
+                off ? styles.dimmed : undefined,
                 pressed ? { opacity: 0.7 } : undefined,
               ]}
             >
@@ -218,4 +250,12 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   dimmed: { opacity: 0.4 },
+  minutesRow: { flexDirection: "row", alignItems: "center", gap: 8, justifyContent: "flex-end" },
+  minutes: {
+    minWidth: 56,
+    borderRadius: radius.tile,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    textAlign: "center",
+  },
 });

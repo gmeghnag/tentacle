@@ -537,7 +537,7 @@ export interface SessionScreenController {
    */
   appState(state: AppStateName): boolean;
   /** The desktop banner's chevron and buttons (+10 min is a tap's alone). */
-  readonly desktop: Pick<DesktopBanner, "toggle" | "stop" | "extend">;
+  readonly desktop: Pick<DesktopBanner, "toggle" | "stop" | "extend" | "setExtendMinutes">;
   /** Session info opened: start every pull (F1–F5 live in the controller). */
   openInfo(): Promise<void>;
   /** The sheet closed: drop in-flight answers and stop following the link (F5). */

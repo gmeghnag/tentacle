@@ -137,4 +137,36 @@ Red before green for each (§9); mutation-check the two trust tests.
 
 ## Execution
 
+*— claude-opus-5-5, 2026-12-01 (resumed after a DeepSeek run stopped by the watchdog; its partial edits were reviewed and kept where correct)*
+
+**Load-bearing check.** Re-verified: the only lease-opening path is `choice === "lease"` → `gate` (`tools/src/desktop.ts` `gate`) ← `outcomeToResponse(DESKTOP_LEASE_OPTION)` ← `HostedSession.resolvePermission` ← the ONE client frame in `remote-client.ts` built from `PermissionRouter.answer`. The laptop clamp (`hostDesktop`) therefore bounds every daemon. Holds.
+
+**As built, in plan order.**
+1. core — `LEASE_DEFAULT_MINUTES/_MS`, `LEASE_CAP_MINUTES/_MS`, `leaseDurationMs`, `parseLeaseMinutes`; `grantLease(…, minutes?)`, `extendLease(…, minutes?)` capped at `now + 240 min`; `PermissionResponse.leaseMinutes`, `PermissionRequest.desktopLeaseMinutes`. `LEASE_MAX_MS`/`LEASE_EXTEND_MS` removed (no references left).
+2. protocol — `leaseMinutes` / `minutes` (int 1..240, optional); `protocol.d/desktop-control-d4c.md`; `protocol.json` regenerated (`json-schema.test.ts` green).
+3. tools / daemon — minutes threaded `resolvePermission → settle → outcomeToResponse → gate → armFor → DesktopLeases.open → grantLease`, and `desktopExtend → DesktopPort.extend → DesktopLeases.extend → extendLease`. OD6 `InvalidParams` check; `SettledAnswers` repeat key includes `leaseMinutes`.
+4. client / cli — `RemoteClientOptions.hostDesktop` → `PermissionRouter({hostDesktop})`: `desktopLeaseMinutes` only with the bit; `leaseMinutes` put on the wire only with the bit, the lease option, and an integer 1..240; `desktopLeaseExtend` forwards `minutes` only with the bit. Set at `connect.ts`, `WORKER_TRUST`, `hop-targets.ts` daemon target, mobile `APP_CLIENT_OPTIONS`; nowhere else (pinned by `worker-daemon-wakes.test.ts`).
+5. tui — `ReplyMode` gains `minutes`; `stepPermissionKey` opens it on a digit typed on the lease row (only when the row has `minutesField`); Enter answers only for `parseLeaseMinutes` ≠ null and armed. Label `Allow ${n} min`, caption `${n} min = …` / `Type 1–240 min.`.
+6. mobile — sheet state `leaseMinutes?` (present only with `desktopLeaseMinutes`, prefilled "10"), `setLeaseMinutes`, `sheetResponse` (invalid → `null` → tap ignored); `askCard` `leaseField`, `disabled`, caption; `AskCard.tsx` renders the field (`perm-lease-minutes`); banner `setExtendMinutes`, `extendMinutes`/`extendLabel` («Add n min»), `extend` sends the typed minutes and nothing when invalid; `DesktopLeaseBanner.tsx` field (`desktop-banner-minutes`). The e2e test IDs are unchanged.
+
+**Drift from Implementation (and why).**
+- OD5 "prefilled 10, digits and Backspace edit it" (TUI): the row shows `Allow 10 min` and a digit REPLACES the prefill (opens the field with that digit); Backspace on the last digit closes the field (back to the default), so the label never names a number Enter would not send. Invalid text is spelled as typed (`Allow 0 min`) with the `Type 1–240 min.` caption and Enter inert, never relabelled as the default.
+- The pod-rule client test lives in `packages/client/test/remote-client-answer.test.ts` (not a new `desktop-action-permission.test.ts`); the protocol↔core cap equality is pinned in `packages/core/test/desktop-lease.test.ts` (protocol does not depend on core).
+- `App.tsx` needed no change: the key layer already passes the mode through `stepPermissionKey`.
+- The TUI controller test used fixed sleeps and a default (`allowAll`) broker, so it never saw the ask; fixed with `holdUntilSet` and a throwing `until` (AGENTS §9).
+
+**Mutation checks (each reverted, then green again).**
+| Mutation | Red test |
+|---|---|
+| router: drop `this.hostDesktop &&` on `leaseMinutes` | `without hostDesktop the frame carries NO duration…` |
+| router: `desktopLeaseMinutes` always set | same test |
+| core: extend without the `now + 240 min` cap | `caps the result at now + 240 min`, `repeated extends cannot add up past…` |
+| daemon: OD6 check disabled | `leaseMinutes with allow_once is InvalidParams…` |
+| daemon: repeat key ignores `leaseMinutes` | same test (`permission request not pending` assertion) |
+| tools: `leases.open` without minutes | `the answer's minutes arm the helper with exactly that expiry` |
+
+**Tests run (narrow).** core desktop-lease, protocol desktop-wire-d4 + json-schema, tools desktop-actions + desktop, daemon desktop-lease-choice-rpc + desktop-lease-rpc, client remote-client-answer, cli worker-daemon-wakes + desktop-actions-e2e (single broker), tui desktop-action-choices + app-layout: **223 pass, 0 fail**. Biome on every changed file: clean.
+
+**Not verified here.** `apps/mobile` is not installed in this worktree (`@tentacle/client` does not resolve), so the mobile tests (`permission-sheet-desktop.test.ts`, `desktop-lease-view.test.ts`, new cases written), `tsc -p apps/mobile` and `scripts/e2e-gate.sh … --only 51-desktop-control` (fails at module resolution) could not run. The orchestrator's gate, run with mobile installed, has to verify them.
+
 ## Review

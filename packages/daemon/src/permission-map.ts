@@ -45,9 +45,11 @@ export function permissionOptions(req: PermissionRequest): PermissionOption[] {
   }
   // A keystroke / click on the person's OWN desktop that a live lease may cover
   // (docs/feat/desktop-control-d4b.md): two approvals — this one action, or the
-  // window for up to ten minutes of this turn — plus Deny. `allow_once` stays
+  // window for the minutes the person chooses of this turn (10 unless they type
+  // another, docs/feat/desktop-control-d4c.md) — plus Deny. `allow_once` stays
   // FIRST on purpose: the Live Activity's Approve is the first `allow_once`-kind
-  // option, so a lock screen can only ever allow the one action.
+  // option, so a lock screen can only ever allow the one action. The NAME stays
+  // «Allow 10 min»: it is the default a client without the minutes field sends.
   if (req.kind === "desktop_action") {
     return [
       { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
@@ -196,7 +198,15 @@ export function toAskUpdate(
 /** The internal options a question settles with (`answerQuestion`). */
 export const QUESTION_OPTIONS: readonly string[] = [QUESTION_ANSWER_OPTION, QUESTION_SKIP_OPTION];
 
-export function outcomeToResponse(outcome: PermissionOutcome): PermissionResponse {
+/**
+ * The gate's answer for one settled ask. `leaseMinutes`: the duration the
+ * person chose with `desktop_lease` (docs/feat/desktop-control-d4c.md), absent
+ * = the default 10; it rides only the lease's own option.
+ */
+export function outcomeToResponse(
+  outcome: PermissionOutcome,
+  leaseMinutes?: number,
+): PermissionResponse {
   if (outcome.outcome === "cancelled") {
     return { allowed: false };
   }
@@ -210,10 +220,15 @@ export function outcomeToResponse(outcome: PermissionOutcome): PermissionRespons
     // Offered only by a `container_share` ask: the person chose public.
     case SHARE_PUBLIC_OPTION:
       return { allowed: true, scope: "once", choice: "public" };
-    // Offered only by a desktop GRANT ask: the person lent the window for up to
-    // ten minutes of this turn, never a session rule.
+    // Offered only by a desktop GRANT ask: the person lent the window for the
+    // minutes they chose of this turn, never a session rule.
     case DESKTOP_LEASE_OPTION:
-      return { allowed: true, scope: "once", choice: "lease" };
+      return {
+        allowed: true,
+        scope: "once",
+        choice: "lease",
+        ...(leaseMinutes !== undefined ? { leaseMinutes } : {}),
+      };
     case "allow_always":
       return { allowed: true, scope: "session" };
     default:

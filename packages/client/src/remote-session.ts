@@ -1195,9 +1195,13 @@ export class RemoteSession implements SessionStreamListener {
     return this.desktopCall((id) => this.client.desktopLeaseStop(id, leaseId));
   }
 
-  /** One tap, one call: `seen` is the extension count the person was shown. */
-  desktopLeaseExtend(leaseId: string, seen: number): Promise<DesktopLeaseExtendResult> {
-    return this.desktopCall((id) => this.client.desktopLeaseExtend(id, leaseId, seen));
+  /** One tap, one call: `seen` is the extension count the person was shown; `minutes` what they typed (default 10). */
+  desktopLeaseExtend(
+    leaseId: string,
+    seen: number,
+    minutes?: number,
+  ): Promise<DesktopLeaseExtendResult> {
+    return this.desktopCall((id) => this.client.desktopLeaseExtend(id, leaseId, seen, minutes));
   }
 
   desktopThumbnail(

@@ -286,8 +286,10 @@ async function workerTarget(deps: HopTargetDeps, _sessionId: string): Promise<Ho
  * RA3′ design 6: the project's `serve` daemon, dialled as one of its own clients.
  * NOT a pod: that daemon runs on THIS host with ITS config (so no
  * `modelProvider`), reads THIS host's hooks-trust file (asked, never stored) and
- * never offers `move_session` (no `hop`). Two trust bits, exactly as `connect`
- * gives a host daemon (AGENTS §7): `daemonWakes`, `sharedAutoAccept`. Nothing is
+ * never offers `move_session` (no `hop`). Three trust bits, exactly as `connect`
+ * gives a host daemon (AGENTS §7): `daemonWakes`, `sharedAutoAccept` and
+ * `hostDesktop` (the person's own lease minutes, docs/feat/desktop-control-d4c.md
+ * OD2). Nothing is
  * saved by this runtime (`persist: false`, design 2) — the daemon owns the file.
  *
  * Its rollback DETACHES, never closes (D3): after an adopt a close would
@@ -378,6 +380,7 @@ async function daemonTarget(deps: HopTargetDeps, _sessionId: string): Promise<Ho
       daemonKind: "serve",
       sharedAutoAccept: true,
       daemonWakes: true,
+      hostDesktop: true,
       modelScope: "daemon",
       notify: (text) => deps.notify(untrustedText(text)),
       onPeerError: (error) =>

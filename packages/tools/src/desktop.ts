@@ -204,8 +204,18 @@ export interface DesktopToolset {
   leaseView(sessionId: string): DesktopBannerState;
   /** A person's Stop on the lease they saw. `false`: not that lease. */
   stop(sessionId: string, leaseId: string): boolean;
-  /** +10 min by a person (`by` is validated at runtime), once per `seen`. */
-  extend(sessionId: string, leaseId: string, by: PersonOrigin, seen: number): DesktopDeviceExtend;
+  /**
+   * The person's own minutes (`minutes`, absent = the default 10) by a person
+   * (`by` is validated at runtime), once per `seen`; the cap is the pure
+   * module's (docs/feat/desktop-control-d4c.md).
+   */
+  extend(
+    sessionId: string,
+    leaseId: string,
+    by: PersonOrigin,
+    seen: number,
+    minutes?: number,
+  ): DesktopDeviceExtend;
   /** The live lease's window, small. Never any other window (O7). */
   thumbnail(sessionId: string, leaseId: string, have?: string): Promise<DesktopThumbnail>;
   /** Lease changes, for the banner. Returns the unsubscribe. */
@@ -495,7 +505,13 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
    * call arms the control lease for the window — or the `error` to return, in
    * which case NOTHING was done.
    */
-  type GateResult = { readonly error: ToolResult } | { readonly lease: boolean };
+  type GateResult =
+    | { readonly error: ToolResult }
+    /**
+     * `lease`: the person chose «Allow n min» — `leaseMinutes` is the duration
+     * they typed (absent = the default 10, docs/feat/desktop-control-d4c.md).
+     */
+    | { readonly lease: boolean; readonly leaseMinutes?: number };
 
   /**
    * Ask through the session's ONE broker (`kind: "desktop_action"`, once-only,
@@ -530,9 +546,16 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     });
     if (answer.allowed) {
       // Defence in depth: only a grant ask can hand over the lease, and only the
-      // person's explicit «Allow 10 min» does — a `lease` choice on an ask that
-      // grants nothing (a forged frame, a buggy surface) opens none.
-      return { lease: askable.grants && answer.choice === "lease" };
+      // person's explicit «Allow n min» does — a `lease` choice on an ask that
+      // grants nothing (a forged frame, a buggy surface) opens none. The minutes
+      // ride along only with that choice; core clamps them, never trusts them.
+      const lease = askable.grants && answer.choice === "lease";
+      return {
+        lease,
+        ...(lease && answer.leaseMinutes !== undefined
+          ? { leaseMinutes: answer.leaseMinutes }
+          : {}),
+      };
     }
     if (answer.reason !== undefined) {
       return { error: fail(`not done: no one could be asked (${answer.reason})`) };
@@ -574,6 +597,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
      * window-scoped one-shot and the next one asks again.
      */
     readonly lease: boolean;
+    /** The minutes the person typed with that choice (absent = the default 10). */
+    readonly leaseMinutes?: number;
   }
 
   /**
@@ -600,12 +625,22 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const decision = decideDesktopAction(live, action, decided);
     if (decision.verdict === "refuse") return { error: fail(`not done: ${decision.reason}`) };
     let leaseChoice = false;
+    let leaseMinutes: number | undefined;
     if (decision.verdict === "ask") {
       const gated = await gate(ctx, decision, action, ask, payload);
       if ("error" in gated) return { error: gated.error };
       leaseChoice = gated.lease;
+      leaseMinutes = gated.leaseMinutes;
     }
-    return { info, window, action, decision, decided, lease: leaseChoice };
+    return {
+      info,
+      window,
+      action,
+      decision,
+      decided,
+      lease: leaseChoice,
+      ...(leaseMinutes !== undefined ? { leaseMinutes } : {}),
+    };
   }
 
   /**
@@ -627,6 +662,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     decided: DesktopContext,
     window: DesktopWindow | undefined,
     lease: boolean,
+    minutes?: number,
   ): Promise<
     { readonly token: string; readonly oneShot: boolean } | { readonly error: ToolResult }
   > {
@@ -640,7 +676,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       return { token, oneShot: false };
     }
     if (decision.verdict === "ask" && decision.grants && lease && decided.turnId !== "") {
-      const opened = await leases.open(decision, action, decided);
+      const opened = await leases.open(decision, action, decided, minutes);
       if (opened !== null) return { token: opened.token, oneShot: false };
     }
     if (window === undefined) {
@@ -654,7 +690,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
 
   /** `armFor` for a call that already listed and decided its window. */
   const armedFor = (ctx: ToolContext, t: Targeted) =>
-    armFor(ctx, t.action, t.decision, t.decided, t.window, t.lease);
+    armFor(ctx, t.action, t.decision, t.decided, t.window, t.lease, t.leaseMinutes);
 
   /** Disarm a one-shot token, whether the op worked or not. */
   const done = (armed: { readonly token: string; readonly oneShot: boolean }): void => {
@@ -1291,8 +1327,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     stop(sessionId, leaseId) {
       return options.leases?.stop(sessionId, leaseId) ?? false;
     },
-    extend(sessionId, leaseId, by, seen) {
-      const result = options.leases?.extend(sessionId, leaseId, by, seen) ?? {
+    extend(sessionId, leaseId, by, seen, minutes) {
+      const result = options.leases?.extend(sessionId, leaseId, by, seen, minutes) ?? {
         ok: false as const,
         reason: "no-lease" as const,
       };

@@ -94,3 +94,45 @@ describe("desktop control wire", () => {
     expect(parsed.preview).toEqual({ width: 320, height: 200 });
   });
 });
+
+/**
+ * docs/feat/desktop-control-d4c.md: the person's chosen duration rides the two
+ * answers. Free fields by themselves, but a silent drop would grant ten minutes
+ * instead of the minutes they typed — hence `protocol.d/desktop-control-d4c.md`.
+ */
+describe("the chosen lease duration on the wire (d4c)", () => {
+  const resolve = (leaseMinutes?: unknown) => ({
+    sessionId: "s",
+    requestId: "r1",
+    optionId: "desktop_lease",
+    ...(leaseMinutes !== undefined ? { leaseMinutes } : {}),
+  });
+
+  test("session/resolve_permission keeps 1..240 and refuses anything else", () => {
+    expect(P.ResolvePermissionParamsSchema.parse(resolve(60)).leaseMinutes).toBe(60);
+    expect(P.ResolvePermissionParamsSchema.parse(resolve()).leaseMinutes).toBeUndefined();
+    for (const bad of [0, 241, 1.5, "60", Number.NaN]) {
+      expect([bad, P.ResolvePermissionParamsSchema.safeParse(resolve(bad)).success]).toEqual([
+        bad,
+        false,
+      ]);
+    }
+  });
+
+  test("session/desktop_lease_extend keeps 1..240 and refuses anything else", () => {
+    const extend = (minutes?: unknown) => ({
+      sessionId: "s",
+      leaseId: "L1",
+      seen: 0,
+      ...(minutes !== undefined ? { minutes } : {}),
+    });
+    expect(P.DesktopLeaseExtendParamsSchema.parse(extend(30)).minutes).toBe(30);
+    expect(P.DesktopLeaseExtendParamsSchema.parse(extend()).minutes).toBeUndefined();
+    for (const bad of [0, 241, 1.5, "30", Number.NaN]) {
+      expect([bad, P.DesktopLeaseExtendParamsSchema.safeParse(extend(bad)).success]).toEqual([
+        bad,
+        false,
+      ]);
+    }
+  });
+});

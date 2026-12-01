@@ -134,3 +134,103 @@ describe("askCard's actions for a desktop ask", () => {
     expect(view.caption).toBeNull();
   });
 });
+
+/**
+ * docs/feat/desktop-control-d4c.md OD5: with the laptop's `desktopLeaseMinutes`
+ * bit the lease row carries a minutes field, prefilled 10; without it (a pod's
+ * ask) the row is D4b's fixed «Allow 10 min».
+ */
+const fieldAsk = (): PermissionRequest => ({
+  ...desktopAsk(true),
+  desktopLeaseMinutes: true as const,
+});
+
+/** An ARMED sheet with `req` on screen, and what it resolved with. */
+async function armedSheet(req: PermissionRequest) {
+  const sheet = createPermissionSheet({ now: () => 1000, onChange: () => {}, armMs: 0 });
+  const answered = sheet.requester(req, { signal: new AbortController().signal });
+  await Promise.resolve();
+  return { sheet, answered };
+}
+
+describe("the lease's minutes field (d4c)", () => {
+  test("only an ask with the bit gets a field, prefilled 10", async () => {
+    // Mutation: create the field for every lease ask → a pod-forwarded ask
+    // could be given a typed duration → red.
+    expect((await stateOf(fieldAsk())).kind === "asking").toBe(true);
+    const withBit = await stateOf(fieldAsk());
+    const without = await stateOf(desktopAsk(true));
+    expect(withBit.kind === "asking" ? withBit.leaseMinutes : "x").toBe("10");
+    expect(without.kind === "asking" ? without.leaseMinutes : "x").toBeUndefined();
+  });
+
+  test("the typed minutes ride the lease answer", async () => {
+    // Mutation: `responseFor(optionId, "")` in `answer` (drop the field) → red.
+    const { sheet, answered } = await armedSheet(fieldAsk());
+    sheet.setLeaseMinutes("45");
+    expect(sheet.answer("desktop_lease")).toBe("sent");
+    expect(await answered).toEqual({
+      allowed: true,
+      scope: "once",
+      choice: "lease",
+      leaseMinutes: 45,
+    });
+  });
+
+  test("an invalid or empty field sends nothing; the ask stays", async () => {
+    for (const text of ["", "0", "241"]) {
+      const { sheet } = await armedSheet(fieldAsk());
+      sheet.setLeaseMinutes(text);
+      expect(sheet.answer("desktop_lease")).toBe("ignored");
+      expect(sheet.view().kind).toBe("asking");
+    }
+  });
+
+  test("without the bit the lease answer carries no minutes, whatever was typed", async () => {
+    const { sheet, answered } = await armedSheet(desktopAsk(true));
+    sheet.setLeaseMinutes("200");
+    expect(sheet.answer("desktop_lease")).toBe("sent");
+    expect(await answered).toEqual({ allowed: true, scope: "once", choice: "lease" });
+  });
+
+  test("Allow once never carries minutes", async () => {
+    const { sheet, answered } = await armedSheet(fieldAsk());
+    sheet.setLeaseMinutes("60");
+    expect(sheet.answer("allow_once")).toBe("sent");
+    expect(await answered).toEqual({ allowed: true, scope: "once" });
+  });
+
+  test("the card spells the number, disables the button and says why when invalid", async () => {
+    const { sheet } = await armedSheet(fieldAsk());
+    sheet.setLeaseMinutes("45");
+    const ok = askCard(sheet.view(), ctx);
+    if (ok?.kind !== "asking") {
+      throw new Error("expected an asking card");
+    }
+    const lease = ok.actions.find((a) => a.optionId === "desktop_lease");
+    expect([lease?.label, lease?.disabled, ok.leaseField]).toEqual([
+      "Allow 45 min",
+      undefined,
+      { text: "45", valid: true },
+    ]);
+    expect(ok.caption).toBe(
+      "45 min = only this window, only this turn. Stop it from here or the PC.",
+    );
+    sheet.setLeaseMinutes("0");
+    const bad = askCard(sheet.view(), ctx);
+    if (bad?.kind !== "asking") {
+      throw new Error("expected an asking card");
+    }
+    expect(bad.actions.find((a) => a.optionId === "desktop_lease")?.disabled).toBe(true);
+    expect(bad.caption).toBe("Type 1–240 min.");
+  });
+
+  test("without the bit the card has no field and the fixed label", async () => {
+    const view = askCard(await stateOf(desktopAsk(true)), ctx);
+    if (view?.kind !== "asking") {
+      throw new Error("expected an asking card");
+    }
+    expect(view.leaseField).toBeNull();
+    expect(view.actions.map((a) => a.label)).toEqual(["Deny", "Allow once", "Allow 10 min"]);
+  });
+});

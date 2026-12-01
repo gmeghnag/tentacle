@@ -12,7 +12,7 @@
  * foreign: a pod can never dress a turn up as the session's own (AGENTS §7).
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent } from "@tentacle/agent";
@@ -83,7 +83,11 @@ async function runtimeWith(daemonWakes: boolean | undefined) {
 describe("cron-tool D1: the worker's fired wakes are the session's own", () => {
   test("the worker call site's trust bits include daemonWakes (and still sharedAutoAccept)", () => {
     // Mutation: drop `daemonWakes` from WORKER_TRUST → red.
-    expect(WORKER_TRUST).toEqual({ sharedAutoAccept: true, daemonWakes: true });
+    expect(WORKER_TRUST).toEqual({
+      sharedAutoAccept: true,
+      daemonWakes: true,
+      hostDesktop: true,
+    });
   });
 
   test("with daemonWakes: the controller auto-accepts a `wake-` turn and its own; not a foreign id", async () => {
@@ -111,5 +115,42 @@ describe("cron-tool D1: the worker's fired wakes are the session's own", () => {
         await r.close();
       }
     }
+  });
+});
+
+/**
+ * docs/feat/desktop-control-d4c.md OD2 — the third TRUST bit, pinned the same
+ * way: the laptop's own paths set `hostDesktop`, and nothing else does, so a pod
+ * `run`/`attach` (or the relay) can never be told the person's minutes.
+ */
+describe("desktop-control d4c: only the laptop's own paths trust its desktop", () => {
+  test("the worker's trust bits carry hostDesktop too", () => {
+    // Mutation: drop `hostDesktop` from WORKER_TRUST → the worker's TUI offers no
+    // minutes field and the worker runtime never sends one → red.
+    expect(WORKER_TRUST).toEqual({
+      sharedAutoAccept: true,
+      daemonWakes: true,
+      hostDesktop: true,
+    });
+  });
+
+  // A source guard, because the property is an ABSENCE: the pod's runtime
+  // (`engine-runtime.ts`, both `run` and `attach`) and everything else under
+  // `cli/src` must never name the bit. Mutation: pass `hostDesktop: true` in
+  // `engine-runtime.ts` (or add a fourth file) → red.
+  test("no pod / relay path names hostDesktop: the three laptop sites and no others", async () => {
+    const dir = join(import.meta.dir, "..", "src");
+    const allowed = new Set(["connect.ts", "local-runtime.ts", "hop-targets.ts"]);
+    const named: string[] = [];
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".ts")) {
+        continue;
+      }
+      const text = await readFile(join(dir, entry.name), "utf8");
+      if (/\bhostDesktop\b/.test(text)) {
+        named.push(entry.name);
+      }
+    }
+    expect(named.sort()).toEqual([...allowed].sort());
   });
 });

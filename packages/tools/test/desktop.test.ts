@@ -9,7 +9,7 @@ import { describe, expect, test } from "bun:test";
 import {
   type DesktopAsk,
   type DesktopLease,
-  LEASE_MAX_MS,
+  LEASE_DEFAULT_MS,
   type PermissionRequest,
   type PermissionRequester,
   type Tool,
@@ -145,7 +145,7 @@ const leaseOn = (over: Partial<DesktopLease> = {}): DesktopLease => ({
   turnId: "t1",
   window: { app: "Notes", id: "w-notes", title: "Notes — scratch" },
   grantedAt: 0,
-  expiresAt: LEASE_MAX_MS,
+  expiresAt: LEASE_DEFAULT_MS,
   extensions: [],
   ...over,
 });

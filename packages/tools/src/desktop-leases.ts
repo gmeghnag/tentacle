@@ -147,17 +147,25 @@ export class DesktopLeases {
 
   /**
    * +10 min by ONE person (`by` is validated at runtime by `extendLease`), on
-   * the lease named `leaseId`. `seen` is the extension count that person was
+   * the lease named `leaseId`. `minutes` is the duration that person chose
+   * (absent = the default 10, docs/feat/desktop-control-d4c.md); the pure
+   * module caps it at 4 h ahead. `seen` is the extension count that person was
    * looking at: a replay, a double tap or a second phone is `stale`, so one tap
-   * is one +10 (D4 O4). Re-arms the helper with the new expiry.
+   * is one extend (D4 O4). Re-arms the helper with the new expiry.
    */
-  extend(sessionId: string, leaseId: string, by: PersonOrigin, seen?: number): DesktopExtendResult {
+  extend(
+    sessionId: string,
+    leaseId: string,
+    by: PersonOrigin,
+    seen?: number,
+    minutes?: number,
+  ): DesktopExtendResult {
     const row = this.held.get(sessionId);
     if (row === undefined || row.id !== leaseId) return { ok: false, reason: "no-lease" };
     if (seen !== undefined && seen !== row.lease.extensions.length) {
       return { ok: false, reason: "stale" };
     }
-    const extended = extendLease(row.lease, by, this.contextOf(row.lease));
+    const extended = extendLease(row.lease, by, this.contextOf(row.lease), minutes);
     if (!extended.ok) {
       // Over (expired or already ended): nothing extends it. A caller that is
       // not a person ends nothing.
@@ -185,6 +193,8 @@ export class DesktopLeases {
   /**
    * An approved grant ask: remember the lease and ARM it on the helper. Returns
    * `null` when this decision opens no lease (`grants: false`, no window).
+   * `minutes` is the duration the person chose (absent = the default 10,
+   * docs/feat/desktop-control-d4c.md); `grantLease` clamps it again.
    *
    * The arm is awaited BEFORE the caller acts: a refusal (another session,
    * `busy`) propagates and NOTHING is stored, so nothing is ever acted on.
@@ -193,8 +203,9 @@ export class DesktopLeases {
     decision: DesktopDecision,
     action: DesktopAction,
     ctx: DesktopContext,
+    minutes?: number,
   ): Promise<DesktopLeaseRecord | null> {
-    const lease = grantLease(decision, action, ctx);
+    const lease = grantLease(decision, action, ctx, minutes);
     if (lease === null) return null;
     const token = this.mint();
     try {
