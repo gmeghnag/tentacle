@@ -356,3 +356,36 @@ written, must change with 2–4); scope (only this task).
 `exec (deepseek)`, the section is signed Sonnet: fix the attribution.
 `before/RUN.txt` (00:35, main c1fd25d5) exists with no logs: step 0 may have
 been started elsewhere; check before re-running.
+
+### Round 2 — **REQUEST-CHANGES**
+
+*— claude-sonnet-5-5, 2026-12-01* (same model as plan and fix round)
+
+**Plan findings 2–7: closed.** Finding 1 stays **open (HIGH)**: 9b1ae04c edits
+this doc only; no test or pin change, no branch native run.
+
+Step 0 has since landed in `.tentacle/tmp/windows-test-triage/before/`
+(`SUMMARY.txt`, main c1fd25d5): `files=1197 pass=16477 fail=112 skip=97
+timeouts=0`.
+
+| # | Native log (c1fd25d5) | macOS mutation (reverted) |
+|---|---|---|
+| 2 | 9 fails; `:197` prints "links outside", `:232` undefined | `isInside` with `\`: `:232` red. `:197` stays green here (never shows the refusal on macOS); the native log is its proof |
+| 3 | `\\?\` paths in the chown list | — |
+| 4 | `:201` fails | `O_NOFOLLOW` removed → `:201` red |
+| 5, 6 | 7 fails = `:42 :50 :59 :86 :95 :126 :151`; `:95` receives refs `[1,2,3]`, as O3 predicts | — (win32 branch; the rewrite is unexecuted) |
+| 7 | — | T13c trusted → red `:317`; entry published, assertion moved first → red `:2153` |
+
+For Execution (no plan block):
+
+- 112 = 38 a + **60** b + 4 env + 10 open: `skills-builtin` (W7) did not fail in
+  this run (treat as flaky). Expected after the edits ≈ 74 still holds.
+- **LOW:** after O3, `:95` cannot catch a registered bad pgid on win32 (it
+  compares pgids with opaque refs); `expect(tracked).toEqual([])` would.
+- **Nit:** `:197` will still need a `mode` marker once W8 is fixed (`chmod`).
+
+**Gate:** `bun run typecheck` and `bun run lint` clean; `posix-only`,
+`serve-hooks-trust`, `relay`, `workspace-io`, `heic-convert`: 147 pass, 0 fail.
+Full suite and e2e not run (doc-only diff). Mutations reverted.
+
+**Next:** Execution steps 1–4 from the `before/` logs; step 4 needs `ssh`.
