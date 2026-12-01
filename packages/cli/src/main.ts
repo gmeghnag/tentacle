@@ -2997,6 +2997,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     // `/quit` ENDED the session this TUI sat on (docs/feat/session-verbs.md D3):
     // then it stays nowhere, so neither exit line may promise a `--resume`.
     let quitEndedSession = false;
+    let quitEndedId: string | null = null;
     const hopDeps: Omit<HopTargetDeps, "shared"> = {
       config,
       // D6: the engine's lines go to the hop's sinks — never a raw write
@@ -3284,6 +3285,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
                 return;
               }
               quitEndedSession = true;
+              quitEndedId = id;
               facade.current().quitSession(id, { forAll });
             },
             // Who else is on it (the phone, a `connect`): asked once, so the
@@ -3306,6 +3308,12 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       },
       write: err,
     });
+    // `/quit` ENDED it: archived on the daemon, reopened by id (D3, owner decision 2).
+    if (quitEndedSession && quitEndedId !== null) {
+      err(
+        `[remote] session ${quitEndedId} ended and archived — reopen: tentacle attach --resume ${quitEndedId} (or /sessions)\n`,
+      );
+    }
     // RA6′ D7: quitting at the daemon place only DETACHES (the facade's dispose
     // releases), so say how to come back — with the full uid, which is what
     // `--resume` wants. After Ink unmounts, so a plain line is safe.

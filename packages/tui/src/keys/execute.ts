@@ -204,6 +204,9 @@ export function executeEffect(effect: KeyEffect, host: KeyHost): void {
     case "exit":
       host.exit();
       return;
+    case "quitRequest":
+      host.requestQuit(false);
+      return;
     case "abortTurn":
       host.stopTurn();
       return;

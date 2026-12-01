@@ -97,6 +97,7 @@ const TABLE: readonly (readonly [KeyEffect, string])[] = [
   [{ kind: "permissionStop" }, "permissionStop()"],
   [{ kind: "pasteReply" }, "pasteReply()"],
   [{ kind: "exit" }, "exit()"],
+  [{ kind: "quitRequest" }, "requestQuit(false)"],
   // The one a mis-wire turns into a silent send.
   [{ kind: "abortTurn" }, "stopTurn()"],
   [{ kind: "routeAttach", text: "x.png" }, 'routeAttach("x.png")'],

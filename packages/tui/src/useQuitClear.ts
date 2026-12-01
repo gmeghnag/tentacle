@@ -210,9 +210,11 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
       // A published app goes offline with its session (session apps D9).
       const apps = detachOnQuit ? 0 : liveAppCount(appsRef.current);
       // The daemon's other clients (`othersOnSession`, and a run TUI's own count).
-      const others = confirmed
-        ? 0
-        : Math.max(runQuit?.othersOnSession() ?? 0, othersProbeRef.current ?? 0);
+      const seen = Math.max(runQuit?.othersOnSession() ?? 0, othersProbeRef.current ?? 0);
+      const others = confirmed ? 0 : seen;
+      // «Close for all» is ONLY a `y` to a dialog that said another client was
+      // attached; a `y` to «agent working» / «jobs lost» closes `ifLast`.
+      const forAll = confirmed && seen > 0;
       const step = quitCommandStep({
         running: stateRef.current.running,
         exitPending: exitPendingRef.current,
@@ -242,13 +244,13 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
         // A typed quit: the App's exit wrapper ends a daemon-hosted session
         // (`closeOnQuit`, docs/feat/session-verbs.md D3) before leaving.
         quitExitRef.current = true;
-        quitForAllRef.current = confirmed;
+        quitForAllRef.current = forAll;
         exit();
         return;
       }
       // The same, for the exit the settle runs once the stopped turn is saved.
       quitExitRef.current = true;
-      quitForAllRef.current = confirmed;
+      quitForAllRef.current = forAll;
       exitPendingRef.current = true;
       pushNotice(
         "_Stopping the turn so it is saved before exiting — /quit or Ctrl+C again to quit now._",
@@ -288,7 +290,8 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
    */
   const requestQuit = useCallback(
     (confirmed: boolean): void => {
-      if (!confirmed && othersOnSession !== undefined && othersProbeRef.current === null) {
+      // Probed on EVERY unconfirmed request: a phone may attach after the last one.
+      if (!confirmed && othersOnSession !== undefined) {
         void othersOnSession().then(
           (count) => {
             othersProbeRef.current = Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0;

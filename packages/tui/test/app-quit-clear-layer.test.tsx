@@ -161,6 +161,63 @@ describe("D3: a daemon-hosted session's `/quit` ENDS it (closeOnQuit)", () => {
     r.app.unmount();
   });
 
+  test("a `y` to «agent still working» (no other client) is NOT «close for all»", async () => {
+    // Mutation: `quitForAllRef.current = confirmed` (any `y`) → [true].
+    const forAll: boolean[] = [];
+    const r = rig({
+      holdTurn: true,
+      closeOnQuit: (all) => forAll.push(all),
+      othersOnSession: async () => 0,
+    });
+    await delay(40);
+    r.app.stdin.write("hang");
+    await delay(20);
+    r.app.stdin.write(ENTER);
+    await delay(80);
+    await type(r.app.stdin, "/quit");
+    expect(strip(r.app.lastFrame())).toContain("the agent is still working — end it?");
+    r.app.stdin.write("y");
+    await delay(200);
+    expect(forAll).toEqual([false]);
+    r.app.unmount();
+  });
+
+  test("the other-clients count is re-probed on EACH /quit (a phone attaches later)", async () => {
+    // Mutation: probe only while `othersProbeRef.current === null` → the second
+    // `/quit` never mentions the phone.
+    let others = 0;
+    const forAll: boolean[] = [];
+    const r = rig({
+      closeOnQuit: (all) => forAll.push(all),
+      othersOnSession: async () => others,
+    });
+    await delay(40);
+    // The first `/quit` latches 1 (dialog, `n`); the count then grows to 2.
+    others = 1;
+    await type(r.app.stdin, "/quit");
+    expect(strip(r.app.lastFrame())).toContain("1 other terminal attached");
+    r.app.stdin.write("n");
+    await delay(60);
+    others = 2;
+    await type(r.app.stdin, "/quit");
+    expect(strip(r.app.lastFrame())).toContain("2 other terminals attached");
+    r.app.unmount();
+  });
+
+  test("Ctrl+C's leaving press is /quit: it ENDS the session and asks about another client", async () => {
+    // Mutation: the ctrlC layer back to `{ kind: "exit" }` → closeOnQuit never called.
+    const forAll: boolean[] = [];
+    const r = rig({ closeOnQuit: (all) => forAll.push(all), othersOnSession: async () => 1 });
+    await delay(40);
+    r.app.stdin.write("\x03");
+    await delay(150);
+    expect(strip(r.app.lastFrame())).toContain("1 other terminal attached");
+    r.app.stdin.write("y");
+    await delay(120);
+    expect(forAll).toEqual([true]);
+    r.app.unmount();
+  });
+
   test("mid-turn: it closes from the turn's SETTLE (after the save), not before", async () => {
     // Mutation: set `quitExitRef` only in the "exit" branch → the settle exits
     // without closing, and the session outlives a `/quit` that stopped it.

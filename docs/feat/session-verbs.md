@@ -468,6 +468,29 @@ specification): `cli/test/{detach-line,ps-table-cells,args,pair-dispatch,main}`
 592 pass / 0 fail (30 branch-touched test files + the new one). Lint on the 10
 changed files: clean.
 
+### Fix round 2 (answering review Round 4 and Round 2 of `1bdd98c8`)
+
+*— claude-sonnet-5-5, 2026-12-01*
+
+- **HIGH 1(c) FIXED:** `connect.ts` (`quitIds`, the exit loop) prints `[attach] session X
+  ended and archived — reopen: tentacle attach <url> --resume <id> (or /sessions)`;
+  `main.ts` (after `startTui`) prints the same for a local / `/remote-control` quit
+  (`tentacle attach --resume <id>`). Test: `connect.test.ts` (mutation: drop
+  `quitIds.add` → FAIL). The `main.ts` line has NO test (unverified; needs the
+  hop harness — verify by `/quit` after `/remote-control`).
+- **HIGH 1(d) FIXED:** Ctrl+C's leaving press now emits the new effect `quitRequest`
+  (`layer-dialog.ts`, `effects.ts`, `execute.ts`) = `requestQuit(false)`, the typed
+  `/quit` path (ends the session, same questions). Tests: `keys-layers`,
+  `keys-execute`, `app-quit-clear-layer` (Ctrl+C with another client → dialog → `y`
+  → `closeOnQuit(true)`). Mutation (layer back to `exit`) → 2 FAIL.
+- **MEDIUM 2 FIXED:** `useQuitClear.ts`: `forAll = confirmed && seen > 0` (only a
+  dialog that named another client); the probe runs on EVERY unconfirmed request.
+  Tests: a `y` to «agent still working» → `closeOnQuit(false)`; second `/quit`
+  sees the later count. Mutations: `forAll = confirmed` → FAIL; probe-once → FAIL.
+- Lint on changed files clean; `tsc --noEmit` clean; touched test files green
+  (app-quit-clear-layer 14, keys-layers+execute 89, connect+remote-control-hop 67).
+  Mobile e2e not run (nothing changes on the phone).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-01*

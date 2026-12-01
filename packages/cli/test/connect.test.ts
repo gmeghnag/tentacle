@@ -664,6 +664,28 @@ describe("connect: quit detaches, resume attaches", () => {
     ]);
   });
 
+  test("a typed /quit says the session is ARCHIVED and how to reopen it, not «left»", async () => {
+    // Mutation: drop the `quitIds` branch → the line is absent (or says «left»).
+    const g = gatedHost();
+    const [daemonCh, clientCh] = createChannelPair();
+    new Connection(daemonCh, g.host);
+    const written: string[] = [];
+    let id = "";
+    await connectTui({ url: "ws://h:1" }, (l) => written.push(l), {
+      dial: () => async () => clientCh,
+      startTui: async (_agent, options) => {
+        const used = options.createSession?.();
+        await drain(used?.send("hi") ?? []);
+        id = used?.sessionId ?? "";
+        options.closeOnQuit?.(true);
+      },
+    });
+    expect(written.join("")).toContain(
+      `[attach] session ${id.slice(0, 6)} ended and archived — reopen: tentacle attach ws://h:1 --resume ${id} (or /sessions)\n`,
+    );
+    expect(written.join("")).not.toContain("left session");
+  });
+
   test("QN2: my rows still queued at the quit are said to stay on the daemon", async () => {
     const g = gatedHost();
     const [daemonCh, clientCh] = createChannelPair();

@@ -145,7 +145,7 @@ export const ctrlCLayer: KeyLayer = {
     }
     // No abort handle (the turn is already settling) → nothing to stop: quit.
     if (step === "exit" || !snap.abortable()) {
-      return consumed({ kind: "exit" });
+      return consumed({ kind: "quitRequest" });
     }
     return consumed({ kind: "abortTurn" });
   },

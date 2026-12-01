@@ -280,6 +280,8 @@ export async function connectTui(
   // Before Ink mounts: a failure here (a bad token, nothing listening) is the
   // plain error the caller prints.
   let channel: DuplexChannel;
+  /** Sessions a typed `/quit` asked the daemon to END (docs/feat/session-verbs.md D3). */
+  const quitIds = new Set<string>();
   try {
     channel = await dial();
   } catch (error) {
@@ -417,6 +419,7 @@ export async function connectTui(
       closeOnQuit: (forAll) => {
         const id = previousSession?.sessionId;
         if (typeof id === "string") {
+          quitIds.add(id);
           void client.closeSession(id, forAll ? {} : { ifLast: true });
         }
       },
@@ -470,13 +473,20 @@ export async function connectTui(
     // (`/clear`, `/close`, a delete) is closed — awaited here, bounded, so a
     // close issued right before quitting still reaches the daemon.
     await client.drain();
-    const left = client.liveSessionIds().map((id) => ({
+    const live = client.liveSessionIds();
+    const archived = [...quitIds].filter((id) => !live.includes(id));
+    const left = live.map((id) => ({
       id,
       staying: handed.get(id)?.stayingRows() ?? 0,
     }));
     client.close();
     sink.flush(write);
     // After Ink unmounted (AGENTS §7): what was left running, and how to come back.
+    for (const id of archived) {
+      write(
+        `[attach] session ${shortId(id)} ended and archived — reopen: tentacle attach ${oneLine(options.url)} --resume ${oneLine(id)} (or /sessions)\n`,
+      );
+    }
     for (const { id, staying } of left) {
       write(
         `[attach] left session ${shortId(id)} on the daemon — resume: tentacle attach ${oneLine(options.url)} --resume ${oneLine(id)}\n`,

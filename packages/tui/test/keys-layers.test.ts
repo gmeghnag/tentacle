@@ -211,9 +211,9 @@ describe("Ctrl+C", () => {
     expect(r.effects).toEqual([{ kind: "abortTurn" }]);
   });
 
-  test("no abort handle means nothing to stop: exit (the inline rule)", () => {
+  test("no abort handle means nothing to stop: the /quit path (owner decision 2: Ctrl+C's leaving press is /quit)", () => {
     const r = route(snap({ running: () => true, abortable: () => false }, "c", { ctrl: true }));
-    expect(r.effects).toEqual([{ kind: "exit" }]);
+    expect(r.effects).toEqual([{ kind: "quitRequest" }]);
   });
 
   test("a `connect` detach loses no job, so a running job alone does not ask", () => {

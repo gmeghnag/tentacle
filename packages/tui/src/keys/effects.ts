@@ -58,6 +58,8 @@ export type KeyEffect =
   | { readonly kind: "pasteReply" }
   /** Leave the TUI (Ink unmounts). */
   | { readonly kind: "exit" }
+  /** Ctrl+C's leaving press: the SAME path as a typed `/quit` (ends the session, same questions). */
+  | { readonly kind: "quitRequest" }
   /** Abort the running turn, marking it stopped here (`stoppedHereRef`). */
   | { readonly kind: "abortTurn" }
   /** Route text through `routeAttach` (prose → insert, image paths → chips). */
