@@ -26,10 +26,10 @@ describe("howOf: every row kind (T2)", () => {
     expect(howOf({ kind: "window" }, undefined, HOME)).toBe(
       "from that window (or /remote-control there)",
     );
-    expect(howOf(paired, "a41f9c", HOME)).toBe("tentacle connect blog --resume a41f9c");
-    expect(howOf(paired, undefined, HOME)).toBe("tentacle connect blog");
-    expect(howOf(loopback, "9b07e1", HOME)).toBe("cd ~/work && tentacle --resume 9b07e1");
-    expect(howOf(loopback, undefined, HOME)).toBe("cd ~/work && tentacle --resume");
+    expect(howOf(paired, "a41f9c", HOME)).toBe("tentacle attach blog --resume a41f9c");
+    expect(howOf(paired, undefined, HOME)).toBe("tentacle attach blog");
+    expect(howOf(loopback, "9b07e1", HOME)).toBe("tentacle attach 9b07e1");
+    expect(howOf(loopback, undefined, HOME)).toBe("tentacle attach ~/work");
     expect(howOf(refused, undefined, HOME)).toBe("pair it: cd ~/assistant && tentacle pair");
     expect(howOf({ kind: "pod", name: "ssa" }, "dcc0ce", HOME)).toBe("tentacle attach ssa");
     expect(howOf({ kind: "none" }, undefined, HOME)).toBe("—");
@@ -37,7 +37,7 @@ describe("howOf: every row kind (T2)", () => {
 
   test("a paired name wins over the loopback / pair command", () => {
     expect(howOf({ ...refused, name: "assistant" }, undefined, HOME)).toBe(
-      "tentacle connect assistant",
+      "tentacle attach assistant",
     );
   });
 
@@ -48,7 +48,7 @@ describe("howOf: every row kind (T2)", () => {
     expect(shellFolder(HOME, HOME)).toBe("~");
     expect(shellFolder(`${HOME}/ok-1_x.y`, HOME)).toBe("~/ok-1_x.y");
     expect(howOf({ kind: "daemon", cwd: `${HOME}/a b` }, undefined, HOME)).toBe(
-      "cd ~/'a b' && tentacle --resume",
+      "tentacle attach ~/'a b'",
     );
   });
 
@@ -60,7 +60,7 @@ describe("howOf: every row kind (T2)", () => {
     expect(howOf({ kind: "daemon", cwd: `${HOME}/ok` }, "zz; rm", HOME)).toBe("—");
     // A paired name with a space is not a word: falls to the loopback command.
     expect(howOf({ kind: "daemon", cwd: `${HOME}/ok`, name: "a b" }, undefined, HOME)).toBe(
-      "cd ~/ok && tentacle --resume",
+      "tentacle attach ~/ok",
     );
   });
 
@@ -149,7 +149,7 @@ describe("connectHint: the frames of D6 (T8)", () => {
       "dcc0ce is a session in the docker container ssa, not a paired computer\n        open it with: tentacle attach ssa",
     );
     expect(connectHint("a41f9c", ctx)).toBe(
-      "a41f9c is a session on daemon ~/blog, not a paired computer\n        open it with: tentacle connect blog --resume a41f9c",
+      "a41f9c is a session on daemon ~/blog, not a paired computer\n        open it with: tentacle attach blog --resume a41f9c",
     );
     expect(connectHint("6d821d", ctx)).toBe(
       "6d821d is open in another terminal (ttys000, pid 95199)\n        open it from that window, or type /remote-control there to reach it\n        from here and from your phone",
@@ -164,16 +164,16 @@ describe("connectHint: the frames of D6 (T8)", () => {
 
   test("a folder: paired, unpaired, TLS/token (pair it), no daemon", () => {
     expect(connectHint("~/assistant", ctx)).toBe(
-      "~/assistant is a folder; its daemon is paired as 'assistant'\n        open it with: tentacle connect assistant",
+      "~/assistant is a folder; its daemon is paired as 'assistant'\n        open it with: tentacle attach assistant",
     );
     expect(connectHint("~/work", ctx)).toBe(
-      "~/work is a folder; its daemon is not paired with this computer\n        open it with: cd ~/work && tentacle --resume",
+      "~/work is a folder; its daemon is not paired with this computer\n        open it with: tentacle attach ~/work",
     );
     expect(connectHint("~/locked", ctx)).toContain(
       "open it with: pair it: cd ~/locked && tentacle pair",
     );
     expect(connectHint("~/empty", ctx)).toBe(
-      "~/empty is a folder with no daemon running\n        open it with: cd ~/empty && tentacle",
+      "~/empty is a folder with no daemon running\n        start one: cd ~/empty && tentacle daemon, then: tentacle attach ~/empty",
     );
     // Relative to the cwd.
     expect(connectHint("../work", ctx)).toContain("its daemon is not paired");

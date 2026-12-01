@@ -396,8 +396,10 @@ export function deleteFailedNotice(error: unknown): string {
 /** A switch the daemon cannot do (its detach failed: an older daemon answers `MethodNotFound`). */
 export function switchRefusedNotice(id: string): string {
   // D5: a command a person copies carries the FULL id (a command never carries
-  // a prefix), and `connect` needs its target: say the placeholder, not a guess.
-  return `_This daemon can't switch sessions on one connection — /exit, then \`tentacle connect <url|name> --resume ${oneLine(id)}\` (the target you started with)._`;
+  // a prefix), and `attach` needs its target: say the placeholder, not a guess.
+  // `/detach` (never `/quit`) leaves the session running for the next terminal
+  // (docs/eval/session-verbs.md Q1: `/quit` ENDS it).
+  return `_This daemon can't switch sessions on one connection — /detach here, then \`tentacle attach <url|name> --resume ${oneLine(id)}\` (the target you started with)._`;
 }
 
 /** Why the session the view switched to could not be opened (a fresh one takes its place). */

@@ -177,9 +177,9 @@ export function paletteStep(i: number, n: number, dir: -1 | 1): number {
 // the same session (both mutate its messages/steering) and clobber the abort
 // handle; `/clear` swaps the session under a live turn. The App rejects these
 // while a turn is running. (`/compact` guards itself with a tailored message.)
-// `/close` ends the session for every device; `/sessions` only opens a panel
+// `/clear` ends the session for every device; `/sessions` only opens a panel
 // (the switch itself is refused mid-turn by `sessionsChoose`).
-const SESSION_MUTATING = new Set(["/retry", "/clear", "/close"]);
+const SESSION_MUTATING = new Set(["/retry", "/clear"]);
 
 /** Whether `command` (the leading token, e.g. "/retry") must wait for an idle turn. */
 export function isSessionMutating(command: string): boolean {

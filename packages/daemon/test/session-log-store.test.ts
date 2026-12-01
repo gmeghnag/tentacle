@@ -1217,7 +1217,7 @@ describe("the laptop view: owner = the sidecar (docs/feat/remote-access-u0b.md)"
     // never silently attached to a session this terminal does not own.
     const refused = await laptop.load("owned");
     expect(refused.status).toBe("unreadable");
-    expect(refused.status === "unreadable" ? refused.reason : "").toMatch(/tentacle connect/);
+    expect(refused.status === "unreadable" ? refused.reason : "").toMatch(/tentacle attach/);
     expect(await laptop.load("mine")).toMatchObject({ status: "ok" });
 
     // The DEFAULT (the daemon's own store) sees all three: the view is the option.

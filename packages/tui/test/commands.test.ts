@@ -193,12 +193,14 @@ describe("D1 quitCommandStep (docs/fix/detach-live.md A1)", () => {
   });
 });
 
-describe("/sessions and /close (docs/feat/connect-sessions.md)", () => {
-  test("both are built-ins; /close waits for an idle turn, /sessions (a read) does not", () => {
+describe("/sessions and /close (docs/feat/connect-sessions.md, session-verbs D3)", () => {
+  test("/sessions is a read; /close is kept only to ANSWER that it is now /quit", () => {
     const names = SLASH_COMMANDS.map((c) => c.name);
     expect(names).toContain("/sessions");
     expect(names).toContain("/close");
-    expect(isSessionMutating("/close")).toBe(true);
+    // It mutates nothing any more, so it is not gated as a session-mutating
+    // command: it must answer mid-turn too.
+    expect(isSessionMutating("/close")).toBe(false);
     expect(isSessionMutating("/sessions")).toBe(false);
   });
 });

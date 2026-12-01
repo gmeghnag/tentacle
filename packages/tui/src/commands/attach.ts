@@ -5,6 +5,6 @@ type Ctx = Pick<CommandContext, "attachCommand">;
 
 export const command = {
   name: "/attach",
-  description: "attach an image (or drag its file into the terminal)",
+  description: "attach a file (image, PDF) to your next message",
   run: (ctx: Ctx, raw: string): void => ctx.attachCommand(raw),
 };

@@ -15,6 +15,7 @@ import {
   forgetComputer,
 } from "../src/connect-device.ts";
 import { defaultKeyStores } from "../src/connect-keys.ts";
+import { USAGE } from "../src/flags.ts";
 import { computersDir } from "../src/connect-store.ts";
 import { main } from "../src/main.ts";
 import { type PsDeps, type PsDial, explainConnectTarget } from "../src/ps-cmd.ts";
@@ -30,7 +31,7 @@ afterEach(() => {
 });
 
 const PLAIN =
-  "no paired computer named 'dcc0ce' — none yet: run `tentacle pair` on the host, then `tentacle connect --pair '<line>'`";
+  "no paired computer named 'dcc0ce' — none yet: run `tentacle pair` on the host, then `tentacle pair '<line>'` here";
 const SEE = "\n        see what you can open: tentacle ps";
 
 async function failure(
@@ -161,7 +162,7 @@ describe("explainConnectTarget: ps's bounded facts (OD5)", () => {
     const deps = psDeps(configDir, daemon.dial);
     expect(await explainConnectTarget("dcc0ce", deps)).toBeUndefined();
     expect(await explainConnectTarget("~/work", deps)).toBe(
-      "~/work is a folder; its daemon is not paired with this computer\n        open it with: cd ~/work && tentacle --resume",
+      "~/work is a folder; its daemon is not paired with this computer\n        open it with: tentacle attach ~/work",
     );
     expect(daemon.dialled()).toBe(2);
   });
@@ -175,15 +176,15 @@ describe("explainConnectTarget: ps's bounded facts (OD5)", () => {
   });
 });
 
-describe("`main connect <x>` is wired to the hint", () => {
-  async function connect(arg: string): Promise<{ code: number; err: string }> {
+describe("`main attach <x>` names what to do", () => {
+  async function attach(arg: string): Promise<{ code: number; err: string }> {
     const configDir = tempDir();
     const envKey = "TENTACLE_CONFIG_DIR";
     const saved = process.env[envKey];
     process.env[envKey] = configDir;
     let err = "";
     try {
-      const code = await main(["bun", "tentacle", "connect", arg], {
+      const code = await main(["bun", "tentacle", "attach", arg], {
         out: () => {},
         err: (text: string) => {
           err += text;
@@ -197,14 +198,19 @@ describe("`main connect <x>` is wired to the hint", () => {
   }
 
   test("a folder with no daemon names the command; an unknown id points at `ps`", async () => {
-    // Mutation: `main` passes no `explainMissing` → neither text appears; print
-    // the message through `untrustedText` whole → one flattened line.
-    const folder = await connect("/nonexistent/place");
+    // Mutation: return the picked daemon's URL for a folder with no record →
+    // nothing names `tentacle daemon`; make rule 6 an error → the unknown id is
+    // refused instead of reaching the workload attach.
+    const folder = await attach("/nonexistent/place");
     expect(folder).toEqual({
       code: 1,
-      err: "\n[connect error] /nonexistent/place is a folder with no daemon running\n        open it with: cd /nonexistent/place && tentacle\n",
+      err: `[error] /nonexistent/place has no daemon running — start one: cd /nonexistent/place && tentacle daemon, then retry\nusage: ${USAGE.attach}\n`,
     });
-    expect(await connect("dcc0ce")).toEqual({ code: 1, err: `\n[connect error] ${PLAIN}${SEE}\n` });
+    // An id that fits nothing falls to rule 6, the workload attach — never the
+    // daemon refusal a folder-shaped word gets.
+    const id = await attach("dcc0ce");
+    expect(id.code).toBe(1);
+    expect(id.err).not.toContain("has no daemon running");
   });
 
   test("only our own message keeps its lines; each is still cleaned", () => {

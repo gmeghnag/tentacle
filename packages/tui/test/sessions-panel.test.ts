@@ -117,7 +117,7 @@ describe("sessionsByRef / sessionsArg (D7)", () => {
   test("the refused-switch hint carries the FULL id, --resume and a target placeholder (D5)", () => {
     const id = "abcdef01-0000-4000-8000-000000000001";
     const text = switchRefusedNotice(id);
-    expect(text).toContain(`tentacle connect <url|name> --resume ${id}`);
+    expect(text).toContain(`tentacle attach <url|name> --resume ${id}`);
   });
 });
 

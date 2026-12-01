@@ -207,6 +207,12 @@ export const ARGS = {
     conflicts: RESUME_CONFLICTS,
     positional: { min: 0, max: 1 },
   },
+  // `tentacle attach <x>` — ONE verb for "put this terminal on a live session"
+  // (docs/eval/session-verbs.md D1): a daemon (a URL, a folder, this folder, a
+  // paired computer, a session id) or a workload. It takes the union of both
+  // kinds' flags; the ROUTER refuses the wrong kind with one line (`attach-route`),
+  // because only it knows which kind the target is. No argument = this folder's
+  // daemon (D4) — attach never starts one.
   attach: {
     values: {
       ...ENGINE,
@@ -214,11 +220,13 @@ export const ARGS = {
       container: { short: "c" },
       "bin-dir": {},
       ...SESSION_MODEL,
+      ...TOKEN,
+      "ca-cert": {},
     },
-    bools: { ...CONTINUE, ...ENGINE_BOOLS },
+    bools: { ...CONTINUE, ...ENGINE_BOOLS, "insecure-skip-tls-verify": {} },
     optional: RESUME_YIELDS,
     conflicts: RESUME_CONFLICTS,
-    positional: { min: 1, max: 1 },
+    positional: { min: 0, max: 1 },
   },
   tui: {
     // `--path <dir>` = `cd <dir> && tentacle` (docs/feat/remote-access-pair.md OD8).
@@ -289,10 +297,14 @@ export const ARGS = {
   // is `repeated` — one value per name in `flags` would silently keep the last.
   // `--project <dir>` (docs/feat/mobile-projects.md §5, Owner Q6): pair the serve
   // of another folder than the current one.
+  // Both sides of pairing, one verb (docs/eval/session-verbs.md D2): `pair` with
+  // no positional prints a code (the host side), with a `tentacle://pair?...`
+  // line (`-` reads stdin) it is the laptop side (`connect --pair`), and
+  // `--forget <name>` drops a paired computer (`connect --forget`).
   pair: {
-    values: { name: {}, project: {} },
+    values: { name: {}, project: {}, forget: {} },
     repeated: ["address"],
-    positional: { min: 0, max: 0 },
+    positional: { min: 0, max: 1 },
   },
   // `tentacle devices [revoke <name|id-prefix> | reset]`. The words are the
   // sub-command and its subject, so a permissions-shifted value is refused here
@@ -1022,13 +1034,13 @@ export function cliMode(args: readonly string[]): CliMode {
 /** The usage line printed with an argument error. */
 export const USAGE: Readonly<Record<Exclude<CliMode, "prompt" | "empty">, string>> = {
   connect:
-    "tentacle connect ws(s)://host:port [--token T|--token-command CMD] [--ca-cert PEM|--insecure-skip-tls-verify] [--resume [id]|--continue] | connect <name> [--resume [id]|--continue] | connect --pair <line|-> | connect --forget <name>",
+    "tentacle connect ... is now `tentacle attach` (same arguments; `--pair` / `--forget` moved to `tentacle pair`)",
   daemon:
     "tentacle daemon [--host H] [--port P] [--token T|--token-command CMD] [--model <id>] [--profile <name>] [--path <dir>] [--pair] [--resume [uid]|--continue] [...] (see tentacle --help)",
   "daemon-stop": "tentacle daemon stop [--path <dir>] [-y|--yes]",
   run: 'tentacle run --image <ref> [--engine kubernetes|docker|podman] [--network <name|none>] [-n|--namespace <ns>] [--context <ctx>] [--insecure-docker-tcp] [--no-mount] [--confirm-mount] [--rm[=true|false]] [--bin-dir <dir>] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--name <n>] [-d|--detach] [--auto-accept[=true|false]] [--prompt <text|->] ["<prompt>"]',
   attach:
-    "tentacle attach <name> [--engine kubernetes|docker|podman] [-n|--namespace <ns>] [-c|--container <c>] [--context <ctx>] [--insecure-docker-tcp] [--bin-dir <dir>] [--resume [uid]|--continue] [--model <id>] [--profile <name>]",
+    "tentacle attach [<url|folder|name|id>] [--resume [uid]|--continue] [--token T|--token-command CMD|--ca-cert PEM|--insecure-skip-tls-verify] [--engine kubernetes|docker|podman] [-n|--namespace <ns>] [-c|--container <c>] [--context <ctx>] [--insecure-docker-tcp] [--bin-dir <dir>] [--model <id>] [--profile <name>]",
   ps: "tentacle ps [--sessions|--daemons|--workloads] [-o|--output wide] [-q|--quiet] [-v|--verbose] [--engine kubernetes|docker|podman] [-a|--all] (--engine/--all need --workloads)",
   rm: "tentacle rm [--engine kubernetes|docker|podman] [-f|--force] <name>...",
   plain: "tentacle --plain [--model <id>] [--profile <name>]",
@@ -1038,7 +1050,8 @@ export const USAGE: Readonly<Record<Exclude<CliMode, "prompt" | "empty">, string
   config:
     "tentacle config set <key> <value> | <key>=<value> | unset <key> | get <key> | list [--set] | path [--profile <name>] [--json] [--yes]",
   update: "tentacle update [--check] [--version vX.Y.Z]",
-  pair: "tentacle pair [--project <dir>] [--address ws(s)://host:port/e2e]... [--name <name>]",
+  pair:
+    "tentacle pair ['<tentacle://pair?…>'|-] [--project <dir>] [--address ws(s)://host:port/e2e]... [--name <name>] | pair --forget <name>",
   devices:
     "tentacle devices | revoke <name|id-prefix> [--project <dir> | --all-projects] | reset [--yes]",
   voice: "tentacle voice setup [--yes] | status | remove [--yes]",

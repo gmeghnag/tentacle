@@ -156,18 +156,18 @@ describe("S2 registry: the ONE list, and the vocabulary derived from it", () => 
       "/workflow",
       "/agents",
       "/settings",
-      "/exit",
+      "/quit",
     ]);
   });
 
-  test("/quit is an ALIAS of /exit, not a row: one implementation, two spellings", () => {
-    expect(canonicalName("/quit")).toBe("/exit");
-    expect(canonicalName("/exit")).toBe("/exit");
+  test("/exit is an ALIAS of /quit, not a row: one implementation, two spellings", () => {
+    expect(canonicalName("/exit")).toBe("/quit");
+    expect(canonicalName("/quit")).toBe("/quit");
     expect(canonicalName("/help")).toBe("/help");
-    expect(findCommand("/quit")?.name).toBe("/exit");
-    expect(findCommand("/exit")?.name).toBe("/exit");
+    expect(findCommand("/exit")?.name).toBe("/quit");
+    expect(findCommand("/quit")?.name).toBe("/quit");
     // Not a palette row, but owned: a skill may not take either name.
-    expect(BUILT_INS.map((c) => c.name)).not.toContain("/quit");
+    expect(BUILT_INS.map((c) => c.name)).not.toContain("/exit");
     expect(BUILT_IN_NAMES.has("/quit")).toBe(true);
     expect(BUILT_IN_NAMES.has("/exit")).toBe(true);
   });
@@ -247,7 +247,8 @@ describe("S2 dispatchCommand: the guards around a command", () => {
   });
 
   test("the session-mutating set is refused mid-turn; a read-only command is not", () => {
-    for (const cmd of ["/retry", "/close"]) {
+    // `/close` is not in it any more: it only answers that it is now `/quit`.
+    for (const cmd of ["/retry"]) {
       const { ctx, rec } = fakeCtx({ running: true });
       dispatchCommand(ctx, cmd);
       expect(rec.notices).toEqual([
@@ -274,7 +275,7 @@ describe("S2 dispatchCommand: the guards around a command", () => {
   test("a built-in with arguments keeps the whole line, and an alias runs the canonical row", () => {
     const { ctx, rec } = fakeCtx({ running: false });
     dispatchCommand(ctx, "/quit");
-    expect(rec.quit).toEqual([false]); // /exit's body, the alias resolved
+    expect(rec.quit).toEqual([false]); // /quit's body, the alias resolved
     const attach = fakeCtx();
     dispatchCommand(attach.ctx, "/attach /tmp/a.png");
     expect(attach.rec.ran).toEqual(["attach /attach /tmp/a.png"]);

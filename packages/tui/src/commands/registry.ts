@@ -53,7 +53,7 @@ export interface Command {
 
 /**
  * Every built-in, in the order `/help` and the palette list them. `/quit` is
- * `/exit`'s alias (not a row of its own: see `ALIASES`).
+ * `/quit`'s alias (not a row of its own: see `ALIASES`).
  */
 export const BUILT_INS: readonly Command[] = [
   help,
@@ -88,7 +88,7 @@ export const BUILT_INS: readonly Command[] = [
 
 /** Names the built-ins own, spelled as the user types them (`/quit` is `/exit`). */
 export const ALIASES: Readonly<Record<string, string>> = {
-  "/quit": "/exit",
+  "/exit": "/quit",
   "/schedules": "/schedule",
   "/workflows": "/workflow",
 };

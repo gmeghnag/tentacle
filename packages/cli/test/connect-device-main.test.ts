@@ -1,7 +1,8 @@
 /**
- * `tentacle connect` through `main` (docs/feat/connect-via-relay.md D8): the
- * routing, the stores and the device dial as wired. The key store is a test seam
- * (a file store, as on Linux): the real Keychain is never touched.
+ * `tentacle attach` through `main` (docs/eval/session-verbs.md D1): the routing,
+ * the stores and the device dial as wired, and the pairing words `connect` used
+ * to carry (D2). The key store is a test seam (a file store, as on Linux): the
+ * real Keychain is never touched.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
@@ -76,47 +77,38 @@ const LINE = formatPairingPayload({
   addresses: ["ws://127.0.0.1:1/e2e"],
 });
 
-describe("connect through main", () => {
-  test("--pair with a name is a usage error", async () => {
-    const { code, text } = await run(["connect", "--pair", LINE, "app"]);
-    expect(code).toBe(1);
-    expect(text).toContain("--pair takes no name and no other flag");
-    expect(text).toContain("usage:");
-    expect(keyFiles()).toEqual([]);
+describe("attach through main", () => {
+  test("`connect` is now `attach`: one line, exit 2, nothing dialled", async () => {
+    const { code, text } = await run(["connect", "app"]);
+    expect(code).toBe(2);
+    expect(text).toContain("`tentacle connect` is now `tentacle attach`");
+    expect(text).toContain("`tentacle pair`");
   });
 
-  test("no target is a usage error", async () => {
-    const { code, text } = await run(["connect"]);
+  test("no target = this folder's daemon; with none running, say how to start one", async () => {
+    const { code, text } = await run(["attach"]);
     expect(code).toBe(1);
-    expect(text).toContain("missing argument");
-    expect(text).toContain("usage:");
+    expect(text).toContain("no daemon runs for this folder");
+    expect(text).toContain("tentacle daemon");
   });
 
-  test("a name with a token flag is refused", async () => {
+  test("a name with a token flag is refused, one line, nothing dialled", async () => {
     await addRecord("app");
-    const { code, text } = await run(["connect", "app", "--token", "t"]);
-    expect(code).toBe(1);
+    const { code, text } = await run(["attach", "app", "--token", "t"]);
+    expect(code).toBe(2);
     expect(text).toContain("--token does not apply to a paired computer");
   });
 
   test("a ws(s):// target is still the token path", async () => {
-    const { code, text } = await run(["connect", "ws://127.0.0.1:1", "--token", "t"]);
+    const { code, text } = await run(["attach", "ws://127.0.0.1:1", "--token", "t"]);
     expect(code).toBe(1);
-    expect(text).toContain("[connect error]");
+    expect(text).toContain("[attach error]");
     expect(text).not.toContain("paired");
-  });
-
-  test("an unknown name prints the known ones", async () => {
-    await addRecord("app");
-    await addRecord("web", "cd".repeat(16));
-    const { code, text } = await run(["connect", "nope"]);
-    expect(code).toBe(1);
-    expect(text).toContain("no paired computer named 'nope' — paired: app, web");
   });
 
   test("a known name dials its record's address, with the device hint", async () => {
     await addRecord("app");
-    const { code, text } = await run(["connect", "app"]);
+    const { code, text } = await run(["attach", "app"]);
     expect(code).toBe(1);
     expect(text).toContain("app: no address answered — is `tentacle daemon` running there?");
   });
@@ -124,14 +116,14 @@ describe("connect through main", () => {
   test("a missing key says to pair again (F2)", async () => {
     const record = await addRecord("app");
     await defaultKeyStores(configDir, "linux").file.remove(record.id);
-    const { code, text } = await run(["connect", "app"]);
+    const { code, text } = await run(["attach", "app"]);
     expect(code).toBe(1);
     expect(text).toContain("key for 'app' unavailable (file) — pair again");
   });
 
-  test("--pair - reads the line from stdin", async () => {
+  test("`pair -` reads the line from stdin", async () => {
     let reads = 0;
-    const { code, text } = await run(["connect", "--pair", "-"], {
+    const { code, text } = await run(["pair", "-"], {
       readStdin: async () => {
         reads++;
         return `${LINE}\n`;
@@ -145,20 +137,21 @@ describe("connect through main", () => {
     expect(listRecordNames(configDir)).toEqual([]);
   });
 
-  test("--forget removes the record and key, and names the revoke command", async () => {
+  test("`pair --forget` removes the record and key, and names the revoke command", async () => {
     await addRecord("app");
-    const { code, text } = await run(["connect", "--forget", "app"]);
+    const { code, text } = await run(["pair", "--forget", "app"]);
     expect(code).toBe(0);
     expect(text).toContain("tentacle devices revoke 0123456789abcdef");
     expect(listRecordNames(configDir)).toEqual([]);
     expect(keyFiles()).toEqual([]);
   });
 
-  test("--help names the device forms and the no-code fallback (D10)", async () => {
-    const { text } = await run(["--help"]);
-    expect(text).toContain("tentacle connect --pair '<tentacle://pair?");
-    expect(text).toContain("tentacle connect <name>");
-    expect(text).toContain("tailnet");
-    expect(text).toContain("connect ws://<tailnet-name>");
+  test("`pair --forget` takes no pairing line", async () => {
+    await addRecord("app");
+    const { code, text } = await run(["pair", "--forget", "app", LINE]);
+    expect(code).toBe(2);
+    expect(text).toContain("--forget takes no pairing line");
+    expect(listRecordNames(configDir)).toEqual(["app"]);
   });
 });
+

@@ -1,5 +1,5 @@
 /**
- * `tentacle connect <url>` — launch the Ink TUI against a remote daemon.
+ * `tentacle attach <url>` — launch the Ink TUI against a remote daemon.
  * The TUI is unchanged: it consumes a `RemoteSession` exactly like a local one,
  * and the same `PermissionBroker` carries approval prompts back over the wire.
  *
@@ -450,7 +450,7 @@ export async function connectTui(
     // After Ink unmounted (AGENTS §7): what was left running, and how to come back.
     for (const { id, staying } of left) {
       write(
-        `[connect] left session ${shortId(id)} on the daemon — resume: tentacle connect ${oneLine(options.url)} --resume ${oneLine(id)}\n`,
+        `[connect] left session ${shortId(id)} on the daemon — resume: tentacle attach ${oneLine(options.url)} --resume ${oneLine(id)}\n`,
       );
       if (staying > 0) {
         write(
