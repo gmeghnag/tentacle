@@ -285,3 +285,29 @@ Mine (the full gate is the orchestrator's script): the covering files, parallel,
 ## Review
 
 *(empty — fresh-context Opus review per slice group)*
+
+### Review round 1 — S1–S5 (fresh context)
+
+*— claude-opus-5-5, 2026-12-01* (same model family as the planner; a different context from the executor)
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM).
+
+**Findings**
+1. **MEDIUM — the held shell-job net swallows SIGTERM/SIGHUP once the TUI's own handler is gone.** `packages/cli/src/main.ts:2866` holds the signals for the whole `runSessionTui`, including `facade.dispose()` after Ink unmounted (and between mounts), but the TUI's handler (`installTerminalRestore`) is removed in `startTui`'s `finally`. `netExit` (`packages/exec/src/process-group.ts:186`) then sees `holds > 0 && listenerCount > 1` because of Ink's `restore-cursor` → `signal-exit` listener, which never exits while another listener exists. Repro (`.tentacle/tmp/apps-down-on-exit/hold-repro.ts`: a signal-exit listener + `trackGroup` + SIGTERM to self): without the hold `exit 143`; with the hold `SURVIVED SIGTERM`. Effect: a SIGTERM or a closed window during the quit teardown is ignored, and a stalled dispose cannot be killed by SIGTERM/SIGHUP any more (it could on `main`). Fix idea: tie the hold to the TUI handler's own lifetime (take it in `installTerminalRestore` when `beforeExit` is given, release it in its teardown), or have the net check for a registered *owner* handler instead of "any other listener". Add a test with a third-party listener present.
+
+**Gate:** `bun run typecheck` clean; `bun run lint` clean (3043 files). `bun run test`, two runs: 23690 pass / 2 fail, then 23683 pass / 9 fail. Every failure is in `apps/mobile/test/e2e-remote.test.ts` (real `sh`) or `packages/docker` `sshDialer` (real processes, 4–20 s timeouts). Neither file is touched by this diff, and each passes alone (48/0, 224/0), so these are load flakes. There are 16 skips, and the diff adds no `skip`. Touched signal/sync files: 34/0. Simulator e2e was not run: no flow publishes an app, so the phone buttons are still unseen.
+
+**Mutations (mine, each reverted, tree clean afterwards):** laptop writes `apps` entries for any runtime (`local-runtime.ts` filter) → `apps-resume` red (1). `SessionHost` takes `open{apps}` on any host (`acceptsAppsSeed` gate dropped) → `apps-session` "every other host ignores it" red (1).
+
+**Attacks tried**
+- The tombstones that offline leaves behind no longer count toward the 5-app cap. Holds: `host-core.ts:762` counts only `live` records.
+- A pod or `connect` runtime sends or writes `apps` records. Blocked on the laptop at both ends: the `keepArtifacts` filter and seed, plus the daemon's `acceptsAppsSeed`.
+- `app_republish` from a non-owner principal is refused (`connection.ts`, device/token only), and republish never creates a new app: `putAgain` uses only `update`.
+- An offline row that gets a failed update or republish never arms a renew (`leaseStep` offline → stop; `update` guard).
+- `serve` stop: `stopApps` is awaited before `stopShares`/`persister.stop`, with one shared 3 s bound.
+- Superseded segments: `lastApps` reads only the current segment, so an app that was stopped and then compacted is not brought back.
+- Held signals: finding 1.
+
+**Holds:** the load-bearing host premise (`offline` = `retire("expired")`, revive with the same key, `403` for another key). The single broker is untouched (the S4 ask goes through `permissions.request`). Nothing is written to the terminal during the signal wait. The protocol changes are additive.
+
+**Executor behaviour:** a thorough job with honest notes on debt and on drift. The process-group preemption it found was real, but its fix (the hold) is exactly what creates finding 1.
