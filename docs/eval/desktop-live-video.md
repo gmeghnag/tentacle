@@ -18,7 +18,7 @@ Live, low-latency video of the computer's **whole screen** or **one window** to:
    O1/O2; D4 is not merged yet, its review round 1 is `ef531765`);
 2. **a TV on the same LAN as the computer**, with no pairing — today the
    owner's Go library streams MPEG-TS over HTTP to the TV's DLNA renderer
-   (`home-assistant-mcp/docs/streaming.md`, recommendation (a), measured
+   (the owner's separate TV library (not part of this repo), recommendation (a), measured
    expectation 1.5–3 s because of the TV player's buffer);
 3. **above all, a TV in another home** (friends', parents', sometimes a hotel):
    the owner mirrors his home computer to that TV with low latency, the
@@ -41,7 +41,7 @@ input, security and cost — **one architecture per destination, or one for all*
 | The helper holds a lease **latch** with its own expiry backstop; `neverCapture` is refused before any ask on the TS side and the shot echoes the window so the tool re-checks it. | `Control.swift:6,86-173`; `packages/core/src/desktop-lease.ts:177-179` (cited in D4 doc); `Shot.swift:11-13` |
 | The lease is for the **model's** control: ≤ 10 min, one window, extended only by a person (`extendLease` refuses non-person origins); D4 makes extend + thumbnail **device-only** (O3). | `docs/feat/desktop-control.md:262-265`; D4 doc `:75-96,169` |
 | `realtime-media` already chose WebRTC for live media at the edge and "live vision: pull by default"; it left video push out of scope. | `docs/eval/realtime-media.md:106-107,426-473` |
-| The owner's LG C2 (webOS 22): DLNA `http-get` only (MPEG-TS/MP4, no HLS, no RTP), AirPlay 2 receiver present (asks a code), **no Google Cast**; a webOS browser page needs SSAP `system.launcher/open` (the `client-key` is already obtained). | `home-assistant-mcp/docs/streaming.md` (probes of 2026-12-01) |
+| The owner's LG C2 (webOS 22): DLNA `http-get` only (MPEG-TS/MP4, no HLS, no RTP), AirPlay 2 receiver present (asks a code), Google Cast built in (corrected after a later probe); a webOS browser page needs SSAP `system.launcher/open` (the `client-key` is already obtained). | the owner's separate TV library (not part of this repo) (probes of 2026-12-01) |
 
 ### 3. Constraints any answer must keep (AGENTS §7 + desktop-control rules)
 
@@ -386,7 +386,7 @@ paid in a release asset we already ship.
 *— claude-opus-5-5, 2026-12-01*
 
 The owner's LG C2 is **already SSAP-paired** (`client-key` obtained,
-`home-assistant-mcp/docs/streaming.md` §(d)), so the TV agent's option is open:
+the owner's separate TV library (not part of this repo) §(d)), so the TV agent's option is open:
 SSAP `system.launcher/open` with a URL starts the TV browser on our receiver
 page, no prompt.
 
