@@ -455,3 +455,14 @@ probe made a handed-over tab own and a user close reopened it (OD3/OD4).
 **Gate:** the 7 touched test files: 113 pass / 0 fail; `bun run lint` clean (3057 files); `bun run typecheck` clean. Full `bun run test` and e2e were not run: the diff touches no mobile file.
 **Mutation:** not re-run this round (the harness blocked the temporary edit); round 55 had shown the OD3 test red when the code was reverted.
 **Attacks tried:** (a) restart then probe re-owns the tab: still FOUND (#1). (b) extension `tabs` flag after a service-worker restart: `!s?.tabs.has(id)` ⇒ `handedOver:true`, which fails safe: holds. (c) single broker: scroll uses the same `limits.ask` through `gate`: holds. (d) sub-agent/pod: `TOOL_GROUPS.browser` = `BROWSER_TOOL_NAMES`, pinned by a test: holds.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-01* (fresh context; same model family as the planner; executor deepseek)
+
+**Verdict: PASS**
+
+- Round-56 MEDIUM **fixed**: `packages/tools/src/browser.ts:747`. A probe now only ever calls `markHanded`; ownership comes only from `open`, a reopen or a `tabs` entry. Both earlier repros now pass (`repro-restart`, `repro-acted`).
+- **Mutation:** with `else if (!handed(s).has(op.tab)) markOwn(s, op.tab)` restored, the new test (`browser-actions.test.ts:365`) FAILS (22 pass / 1 fail). With it reverted, `git status` is clean.
+- **Regression check:** an own tab seen before a daemon restart is no longer reopened until `browser_open` / `browser_tabs` sees it again. That is the plan's "stays closed" direction (Failure modes: daemon restart), not a regression. No other path called `markOwn` from a probe.
+- **Gate:** the 7 touched test files: 114 pass / 0 fail; `bun run lint` clean (3057 files); `bun run typecheck` clean. Full `bun run test` not run.
