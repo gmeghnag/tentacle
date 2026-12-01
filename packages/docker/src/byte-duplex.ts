@@ -5,13 +5,16 @@
  * `ssh … docker system dial-stdio` child's stdio are three dialers of ONE code
  * path. Nothing above this file knows which one it is riding.
  *
- * `socketDialer` is the `Bun.connect` implementation (unix + tcp/TLS). Probed
- * behaviour it is built on (docs/feat/docker-engine-client.md, Execution):
- * `write` may accept fewer bytes than given (always 0 before the TLS handshake)
- * → the rest is queued and flushed on `drain`; `shutdown()` sends a FIN and
- * keeps reading (half-close) over TCP, TLS and unix; a TLS verification failure
+ * `socketDialer` is the `Bun.connect` implementation (unix, Windows named pipe
+ * and tcp/TLS). Probed behaviour it is built on (docs/feat/docker-engine-client.md,
+ * Execution): `write` may accept fewer bytes than given (always 0 before the TLS
+ * handshake) → the rest is queued and flushed on `drain`; `shutdown()` sends a FIN
+ * and keeps reading (half-close) over TCP, TLS and unix; a TLS verification failure
  * arrives in `handshake(…, false, error)` after `Bun.connect` has resolved — so
- * a TLS dial resolves only after a successful handshake.
+ * a TLS dial resolves only after a successful handshake. A NAMED PIPE has no
+ * half-close (no FIN), and what `shutdown()` does on a Bun pipe client is not
+ * probed yet (docs/feat/windows-containers, load-bearing assumption) — so its
+ * `end()` only flushes, never shuts down, and `close()` is the peer's EOF.
  */
 import type { Socket } from "bun";
 import type { EngineEndpoint } from "./engine-endpoint.ts";
@@ -35,28 +38,69 @@ export interface ByteDuplex {
 
 export type Dialer = (signal?: AbortSignal) => Promise<ByteDuplex>;
 
-export type SocketEndpoint = Extract<EngineEndpoint, { kind: "unix" | "tcp" }>;
+export type SocketEndpoint = Extract<EngineEndpoint, { kind: "unix" | "npipe" | "tcp" }>;
 
 export interface SocketDialerOptions {
   /** Give up connecting (incl. the TLS handshake) after this long. Default 10 s. */
   readonly connectTimeoutMs?: number;
   /** TCP keepalive initial delay; dead TCP links are detected by the kernel. Default 30 s. */
   readonly keepAliveMs?: number;
+  /**
+   * The host platform (`process.platform`): it decides two MESSAGES only — a
+   * win32 `unix` dial gives `ECONNREFUSED` for a plain file. Absent → the POSIX row.
+   */
+  readonly platform?: string;
 }
 
 export const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
 const DEFAULT_KEEPALIVE_MS = 30_000;
 
 function where(ep: SocketEndpoint): string {
-  return ep.kind === "unix" ? ep.path : `${ep.host}:${ep.port}`;
+  return ep.kind === "tcp" ? `${ep.host}:${ep.port}` : ep.path;
 }
 
-/** Translate a dial/handshake failure into an actionable message naming the endpoint. */
-export function dialError(ep: SocketEndpoint, error: unknown): Error {
+/** The `cert.pem` hint: an engine that wants a client certificate, said once. */
+function certHint(ep: SocketEndpoint, dir: string | undefined): string {
+  return `${where(ep)} (${ep.source}) closed the TLS connection without responding — if it requires a client certificate, provide cert.pem/key.pem${dir ? ` in ${dir}` : ""}`;
+}
+
+/**
+ * Translate a dial/handshake failure into an actionable message naming the endpoint.
+ * `platform` only picks the WORDING (a win32 unix dial to a plain file is refused,
+ * not unsupported), never the rule.
+ */
+export function dialError(ep: SocketEndpoint, error: unknown, platform?: string): Error {
   const err = error as { code?: unknown; message?: unknown } | undefined;
   const code = typeof err?.code === "string" ? err.code : "";
   const detail = typeof err?.message === "string" ? err.message : String(error);
   const at = `${where(ep)} (${ep.source})`;
+  // A mTLS rejection can arrive as an ERROR rather than a clean close (Bun on
+  // win32: `…TLSV1_ALERT_CERTIFICATE_REQUIRED`), so the hint follows the code
+  // and the message too — on every OS.
+  if (ep.kind === "tcp" && /CERTIFICATE_REQUIRED/i.test(`${code} ${detail}`)) {
+    return new Error(
+      `${certHint(ep, ep.tls?.dir)} (${code || detail}) — check cert.pem/key.pem${ep.tls?.dir ? ` in ${ep.tls.dir}` : ""}`,
+    );
+  }
+  if (ep.kind === "npipe") {
+    switch (code) {
+      case "ENOENT":
+      case "ENOTDIR":
+        return new Error(
+          `no engine pipe at ${at} — is Docker Desktop running / \`podman machine start\`?`,
+        );
+      case "EACCES":
+      case "EPERM":
+        return new Error(
+          `permission denied on the engine pipe ${at} — is your user in the \`docker-users\` group?`,
+        );
+      case "EBUSY":
+        return new Error(`the engine pipe ${at} is busy — retry`);
+    }
+    return new Error(
+      `cannot connect to the Docker engine at ${at}: ${code ? `${code}: ` : ""}${detail}`,
+    );
+  }
   if (ep.kind === "unix") {
     switch (code) {
       case "ENOENT":
@@ -65,7 +109,9 @@ export function dialError(ep: SocketEndpoint, error: unknown): Error {
         );
       case "ECONNREFUSED":
         return new Error(
-          `nothing is listening on ${at} — the engine is not running${ep.path.includes("podman") ? " (start it with `podman machine start`)" : ""}`,
+          platform === "win32"
+            ? `nothing is listening on ${at} (or it is not a socket) — the engine is not running`
+            : `nothing is listening on ${at} — the engine is not running${ep.path.includes("podman") ? " (start it with `podman machine start`)" : ""}`,
         );
       case "ENOTSOCK":
         return new Error(`${at} is not a socket — check the Docker host / context endpoint`);
@@ -102,11 +148,52 @@ export function dialError(ep: SocketEndpoint, error: unknown): Error {
   );
 }
 
+/** The mTLS handshake's context: what decides whether a close/error IS the refusal. */
+export interface MtlsContext {
+  /** The endpoint asked for TLS. */
+  readonly useTls: boolean;
+  /** The endpoint carries a client certificate (then a refusal is not ours to explain). */
+  readonly hasClientCert: boolean;
+  /** Bytes the engine sent before the close: the refusal is silent. */
+  readonly received: number;
+  readonly dir?: string | undefined;
+}
+
+/**
+ * The client-certificate refusal's hint, or `undefined` when this close/error is
+ * something else. Two shapes reach us: POSIX reports a CLEAN close before any
+ * byte, while Bun on win32 reports the TLS alert as an ERROR
+ * (`…TLSV1_ALERT_CERTIFICATE_REQUIRED`) — the reason the hint used to be lost
+ * there (docs/feat/windows-containers OD11). Both are accepted now.
+ */
+export function mtlsHint(
+  ep: SocketEndpoint,
+  error: Error | undefined,
+  at: MtlsContext,
+): Error | undefined {
+  if (at.useTls && !at.hasClientCert && at.received === 0 && isCertRefusal(error)) {
+    return new Error(certHint(ep, at.dir));
+  }
+  return undefined;
+}
+
+const isCertRefusal = (error: Error | undefined): boolean =>
+  error === undefined ||
+  /CERTIFICATE_REQUIRED/i.test(
+    `${String((error as { code?: unknown }).code ?? "")} ${error.message}`,
+  );
+
 /** A `ByteDuplex` over one `Bun.connect` socket. */
 class SocketDuplex implements ByteDuplex {
   socket: Socket<undefined> | undefined;
   /** Bytes received so far (an mTLS rejection shows up as a close before any). */
   received = 0;
+  /**
+   * `end()` may send a FIN and keep reading. False on a Windows named pipe,
+   * which has no half-close: there `shutdown()` could be a FULL close that also
+   * drops the read side, so it is never called (the plan's conservative cure).
+   */
+  private readonly canHalfClose: boolean;
   private readonly pending: Uint8Array[] = [];
   private pendingBytes = 0;
   private endRequested = false;
@@ -118,6 +205,10 @@ class SocketDuplex implements ByteDuplex {
   private onData: ((bytes: Uint8Array) => void) | undefined;
   private onDrain: (() => void) | undefined;
   private onEnd: ((error?: Error) => void) | undefined;
+
+  constructor(canHalfClose = true) {
+    this.canHalfClose = canHalfClose;
+  }
 
   get buffered(): number {
     return this.pendingBytes;
@@ -163,6 +254,9 @@ class SocketDuplex implements ByteDuplex {
   }
 
   private maybeShutdown(): void {
+    if (!this.canHalfClose) {
+      return; // a named pipe never gets a FIN: `close()` is the peer's EOF
+    }
     if (this.endRequested && !this.shutDown && this.pending.length === 0 && this.socket) {
       this.shutDown = true;
       this.socket.shutdown();
@@ -194,6 +288,10 @@ class SocketDuplex implements ByteDuplex {
       return;
     }
     this.endRequested = true;
+    if (!this.canHalfClose) {
+      this.flush(); // deliver what is queued; reading continues until close()
+      return;
+    }
     this.maybeShutdown();
   }
 
@@ -252,9 +350,13 @@ class SocketDuplex implements ByteDuplex {
 export function socketDialer(ep: SocketEndpoint, options: SocketDialerOptions = {}): Dialer {
   const timeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
   const keepAliveMs = options.keepAliveMs ?? DEFAULT_KEEPALIVE_MS;
+  const platform = options.platform;
   const tls = ep.kind === "tcp" ? ep.tls : undefined;
   const useTls = tls !== undefined;
   const verify = ep.kind === "tcp" && !ep.insecure;
+  const mtls = { useTls, hasClientCert: tls?.cert !== undefined, dir: tls?.dir };
+  // Every failure is worded once: the endpoint, the platform's wording.
+  const dialFail = (error: unknown): Error => dialError(ep, error, platform);
 
   return (signal) =>
     new Promise<ByteDuplex>((resolve, reject) => {
@@ -262,7 +364,7 @@ export function socketDialer(ep: SocketEndpoint, options: SocketDialerOptions = 
         reject(new DOMException("aborted", "AbortError"));
         return;
       }
-      const duplex = new SocketDuplex();
+      const duplex = new SocketDuplex(ep.kind !== "npipe");
       let settled = false;
       let usable = false;
       const timer = setTimeout(() => {
@@ -310,7 +412,7 @@ export function socketDialer(ep: SocketEndpoint, options: SocketDialerOptions = 
           if (success || !verify) {
             ready();
           } else {
-            fail(dialError(ep, error));
+            fail(dialFail(error));
           }
         },
         data(_socket: Socket<undefined>, bytes: Uint8Array): void {
@@ -325,37 +427,32 @@ export function socketDialer(ep: SocketEndpoint, options: SocketDialerOptions = 
         close(_socket: Socket<undefined>, error?: Error): void {
           if (!settled) {
             fail(
-              dialError(
-                ep,
+              dialFail(
                 error ?? Object.assign(new Error("connection closed"), { code: "ECONNRESET" }),
               ),
             );
             return;
           }
-          if (error === undefined && useTls && !tls?.cert && duplex.received === 0) {
-            duplex.fireEnd(
-              new Error(
-                `${where(ep)} (${ep.source}) closed the TLS connection without responding — if it requires a client certificate, provide cert.pem/key.pem${tls?.dir ? ` in ${tls.dir}` : ""}`,
-              ),
-            );
-            return;
-          }
-          duplex.fireEnd(error);
+          // mTLS: either a clean close before a single byte, or the ERROR Bun
+          // raises for it on win32 (`…TLSV1_ALERT_CERTIFICATE_REQUIRED`).
+          duplex.fireEnd(mtlsHint(ep, error, { ...mtls, received: duplex.received }) ?? error);
         },
         error(_socket: Socket<undefined>, error: Error): void {
           if (!settled) {
-            fail(dialError(ep, error));
+            fail(dialFail(error));
             return;
           }
-          duplex.fireEnd(error);
+          duplex.fireEnd(mtlsHint(ep, error, { ...mtls, received: duplex.received }) ?? error);
         },
         connectError(_socket: Socket<undefined>, error: Error): void {
-          fail(dialError(ep, error));
+          fail(dialFail(error));
         },
       };
 
+      // A named pipe IS `unix` to Bun (`Bun.connect({unix: "\\.\pipe\\x"})` —
+      // probe `bun-connect-pipe` PASS on the PC, docs/feat/windows-ci.md).
       const connectOptions =
-        ep.kind === "unix"
+        ep.kind === "unix" || ep.kind === "npipe"
           ? { unix: ep.path, socket: handlers }
           : {
               hostname: ep.host,
@@ -384,7 +481,7 @@ export function socketDialer(ep: SocketEndpoint, options: SocketDialerOptions = 
             socket.setKeepAlive?.(true, keepAliveMs);
           }
         },
-        (error: unknown) => fail(dialError(ep, error)),
+        (error: unknown) => fail(dialFail(error)),
       );
     });
 }

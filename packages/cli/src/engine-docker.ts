@@ -39,6 +39,7 @@ import {
   WORKSPACE_LABELS,
   type WorkspaceMount,
   engineFacts,
+  workspaceBindSource,
   workspaceEngineOptions,
   workspaceLabels,
   workspaceMounts,
@@ -79,6 +80,11 @@ export interface ContainerBodyOptions {
   /** The laptop folder (slice D): one structured bind + the M5b masks. */
   readonly workspace?: WorkspaceMount;
   /**
+   * OD6: the engine's own spelling of `workspace.source` (`workspaceBindSource`
+   * — a Windows path for Docker Desktop). Absent: the source, verbatim.
+   */
+  readonly bindSource?: string;
+  /**
    * The engine network (feat/run-network): `HostConfig.NetworkMode`, verbatim.
    * Absent: no `NetworkMode` key at all — the engine's own default (D4).
    */
@@ -108,7 +114,7 @@ export function containerBody(
     HostConfig: {
       Privileged: false,
       ...(network ? { NetworkMode: network } : {}),
-      ...(workspace ? { Mounts: workspaceMounts(workspace) } : {}),
+      ...(workspace ? { Mounts: workspaceMounts(workspace, options.bindSource) } : {}),
       ...(options.securityOpt ? { SecurityOpt: [...options.securityOpt] } : {}),
     },
     Labels: { ...options.labels, ...workspaceLabels(workspace, options.user) },
@@ -176,16 +182,24 @@ export function dockerEngineHost(options: DockerEngineHostOptions): EngineHost {
     async create(name, image, createOptions) {
       const workspace = createOptions?.workspace;
       const network = createOptions?.network;
-      // Engine facts only matter for a mount; unknown (info failed) → no
-      // mapping and no SecurityOpt — the probe still catches an unusable mount.
-      const engineOptions: ReturnType<typeof workspaceEngineOptions> = workspace
+      // Engine facts matter for a mount twice over: the SecurityOpt / Tmpfs
+      // options AND the engine's bind SOURCE (OD6) — Desktop translates a
+      // Windows path, a WSL-VM engine needs `/mnt/<drive>/…`. Unknown (info
+      // failed) → `{}` options and the Windows path; the probe still decides.
+      const facts = workspace
         ? await client.info().then(
-            (info) => workspaceEngineOptions(engineFacts(info), { kind, ...laptop }),
-            () => ({}),
+            (info) => engineFacts(info),
+            () => undefined,
           )
-        : {};
+        : undefined;
+      const engineOptions: ReturnType<typeof workspaceEngineOptions> =
+        workspace && facts !== undefined ? workspaceEngineOptions(facts, { kind, ...laptop }) : {};
+      const bindSource = workspace
+        ? workspaceBindSource(workspace.source, facts, laptop.platform)
+        : undefined;
       const body = containerBody(image, {
         ...(workspace ? { workspace } : {}),
+        ...(bindSource !== undefined ? { bindSource } : {}),
         ...(network ? { network } : {}),
         ...engineOptions,
         ...(createOptions?.labels || createOptions?.annotations

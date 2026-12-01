@@ -41,7 +41,7 @@ function fs(
 const resolve = (
   env: Record<string, string>,
   readFile = fs(),
-  extra: { context?: string; allowInsecureTcp?: boolean } = {},
+  extra: { context?: string; allowInsecureTcp?: boolean; platform?: string } = {},
 ) => resolveEngineEndpoint({ env: { HOME, ...env }, readFile, ...extra });
 
 const TLS = { "ca.pem": "CA", "cert.pem": "CERT", "key.pem": "KEY" };
@@ -231,18 +231,91 @@ describe("resolveEngineEndpoint: ssh and unsupported schemes", () => {
     expect(() => resolve({ DOCKER_HOST: "ssh://u@h/path" })).toThrow(/a path is not supported/);
   });
 
-  test("npipe / fd / http are unsupported; a relative unix path is invalid", () => {
-    expect(() => resolve({ DOCKER_HOST: "npipe:////./pipe/docker_engine" })).toThrow(
-      /unsupported Docker host scheme/,
-    );
+  test("fd / http are unsupported; a relative unix path is invalid", () => {
     expect(() => resolve({ DOCKER_HOST: "fd://" })).toThrow(/unsupported Docker host scheme/);
     expect(() => resolve({ DOCKER_HOST: "https://h" })).toThrow(/unsupported Docker host scheme/);
     expect(() => resolve({ DOCKER_HOST: "unix://rel.sock" })).toThrow(/must be absolute/);
   });
 
-  test("only unix is local", () => {
+  test("only unix and a local npipe are local", () => {
     expect(resolve({}).local).toBe(true);
+    expect(resolve({ DOCKER_HOST: "npipe:////./pipe/docker_engine" }).local).toBe(true);
     expect(resolve({ DOCKER_HOST: "ssh://h" }).local).toBe(false);
     expect(resolve({ DOCKER_HOST: "tcp://h" }, fs(), { allowInsecureTcp: true }).local).toBe(false);
+  });
+});
+
+// A Windows named pipe is Windows' local endpoint, exactly as a unix socket is
+// the POSIX one (docs/feat/windows-containers OD1): its own kind, so the label,
+// the kept URL and the dial errors stay honest.
+describe("resolveEngineEndpoint: the npipe endpoint (native Windows)", () => {
+  test("npipe:////./pipe/<name> and npipe://\\\\.\\pipe\\<name> both parse", () => {
+    expect(resolve({ DOCKER_HOST: "npipe:////./pipe/docker_engine" })).toEqual({
+      kind: "npipe",
+      path: "\\\\.\\pipe\\docker_engine",
+      local: true,
+      source: "DOCKER_HOST",
+    });
+    expect(resolve({ DOCKER_HOST: "npipe://\\\\.\\pipe\\dockerDesktopLinuxEngine" })).toMatchObject(
+      { kind: "npipe", path: "\\\\.\\pipe\\dockerDesktopLinuxEngine" },
+    );
+  });
+
+  test("a Docker Desktop context's Host: npipe://… resolves to the pipe", () => {
+    const ep = resolve(
+      { DOCKER_CONTEXT: "desktop-linux" },
+      fs({ contexts: { "desktop-linux": { host: "npipe:////./pipe/dockerDesktopLinuxEngine" } } }),
+    );
+    expect(ep).toEqual({
+      kind: "npipe",
+      path: "\\\\.\\pipe\\dockerDesktopLinuxEngine",
+      local: true,
+      source: 'context "desktop-linux" (DOCKER_CONTEXT)',
+    });
+  });
+
+  test("a REMOTE pipe namespace and an empty name are refused, before any dial", () => {
+    expect(() => resolve({ DOCKER_HOST: "npipe:////server/pipe/x" })).toThrow(
+      /an npipe host must name a local pipe, e.g. npipe:\/\/\/\/\.\/pipe\/docker_engine/,
+    );
+    expect(() => resolve({ DOCKER_HOST: "npipe://\\\\server\\pipe\\x" })).toThrow(
+      /must name a local pipe/,
+    );
+    expect(() => resolve({ DOCKER_HOST: "npipe:////./pipe/" })).toThrow(/must name a local pipe/);
+    expect(() => resolve({ DOCKER_HOST: "npipe://" })).toThrow(/must name a local pipe/);
+  });
+
+  test("the default context is the platform's: Docker Desktop's pipe on win32, /var/run elsewhere", () => {
+    expect(resolve({}, fs(), { platform: "win32" })).toEqual({
+      kind: "npipe",
+      path: "\\\\.\\pipe\\docker_engine",
+      local: true,
+      source: 'context "default"',
+    });
+    for (const platform of ["linux", "darwin", undefined]) {
+      expect(resolve({}, fs(), { platform })).toEqual({
+        kind: "unix",
+        path: "/var/run/docker.sock",
+        local: true,
+        source: 'context "default"',
+      });
+    }
+    // DOCKER_HOST still wins over the platform's default.
+    expect(resolve({ DOCKER_HOST: "unix:///h.sock" }, fs(), { platform: "win32" })).toMatchObject({
+      kind: "unix",
+      path: "/h.sock",
+    });
+  });
+
+  test("on win32 a relative unix:// host points at npipe:// instead", () => {
+    expect(() => resolve({ DOCKER_HOST: "unix://rel.sock" }, fs(), { platform: "win32" })).toThrow(
+      /a unix socket path must be absolute — on Windows the engine listens on a named pipe: use npipe:\/\//,
+    );
+  });
+
+  test("the label is the URL form, and it re-resolves to the same pipe (kept index round-trip)", () => {
+    const ep = resolve({ DOCKER_HOST: "npipe:////./pipe/docker_engine" });
+    expect(endpointLabel(ep)).toBe("npipe:////./pipe/docker_engine");
+    expect(resolve({ DOCKER_HOST: endpointLabel(ep) })).toEqual(ep);
   });
 });

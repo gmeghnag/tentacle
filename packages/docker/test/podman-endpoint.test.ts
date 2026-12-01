@@ -47,6 +47,20 @@ describe("podmanSocketCandidates", () => {
     ]);
   });
 
+  test("win32: the podman machine pipes, most specific first", () => {
+    const list = podmanSocketCandidates(
+      input({
+        platform: "win32",
+        dirs: { "\\\\.\\pipe\\": ["podman-b", "gvproxy", "podman-machine-default", "podman-a"] },
+      }),
+    );
+    expect(list).toEqual([
+      "\\\\.\\pipe\\podman-machine-default",
+      "\\\\.\\pipe\\podman-a",
+      "\\\\.\\pipe\\podman-b",
+    ]);
+  });
+
   test("Linux: rootless XDG_RUNTIME_DIR, then /run/user/<uid>, then rootful", () => {
     expect(
       podmanSocketCandidates(input({ env: { XDG_RUNTIME_DIR: "/run/user/1000" }, uid: 1000 })),
@@ -149,6 +163,52 @@ describe("resolvePodmanEndpoint", () => {
       path: "/ctx/podman.sock",
       source: 'context "podman"',
     });
+  });
+
+  test("win32: the discovered machine pipe, as an npipe endpoint", () => {
+    const ep = resolvePodmanEndpoint(
+      input({
+        platform: "win32",
+        files: ["\\\\.\\pipe\\podman-machine-default"],
+        dirs: { "\\\\.\\pipe\\": ["podman-machine-default", "docker_engine"] },
+      }),
+    );
+    expect(ep).toEqual({
+      kind: "npipe",
+      path: "\\\\.\\pipe\\podman-machine-default",
+      local: true,
+      source: "podman socket (auto-discovered)",
+    });
+  });
+
+  test("win32: no pipe → the error names `podman machine start` and CONTAINER_HOST=npipe://…", () => {
+    expect(() => resolvePodmanEndpoint(input({ platform: "win32", uid: 1000 }))).toThrow(
+      "no Podman pipe found (looked in: \\\\.\\pipe\\podman-machine-default) — start it with `podman machine start`, or set CONTAINER_HOST=npipe:////./pipe/podman-machine-default",
+    );
+  });
+
+  test("win32: CONTAINER_HOST=npipe://… is honoured as an npipe endpoint", () => {
+    expect(
+      resolvePodmanEndpoint(
+        input({ platform: "win32", env: { CONTAINER_HOST: "npipe:////./pipe/podman-other" } }),
+      ),
+    ).toEqual({
+      kind: "npipe",
+      path: "\\\\.\\pipe\\podman-other",
+      local: true,
+      source: "CONTAINER_HOST",
+    });
+  });
+
+  test("win32: DOCKER_HOST is still IGNORED (it names Docker's engine)", () => {
+    const ep = resolvePodmanEndpoint(
+      input({
+        platform: "win32",
+        env: { DOCKER_HOST: "npipe:////./pipe/docker_engine" },
+        files: ["\\\\.\\pipe\\podman-machine-default"],
+      }),
+    );
+    expect(ep).toMatchObject({ kind: "npipe", path: "\\\\.\\pipe\\podman-machine-default" });
   });
 
   test("no socket anywhere → the exact actionable error, listing where it looked", () => {

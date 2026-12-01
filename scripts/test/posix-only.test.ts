@@ -172,7 +172,8 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     // The looped pair: a real job found and killed with `pgrep`/`pkill`.
     ["packages/cli/test/worker-exit-net.test.ts", 1],
     ["packages/cli/test/workspace-io.test.ts", 1],
-    ["packages/cli/test/workspace-mount.test.ts", 1],
+    // +1 (feat/windows-containers T-B4): the probe's `c:` rows run the script with `sh`.
+    ["packages/cli/test/workspace-mount.test.ts", 2],
     ["packages/daemon/test/device-store.test.ts", 1],
     ["packages/daemon/test/integration.test.ts", 1],
     ["packages/daemon/test/session-reaper.test.ts", 1],
@@ -193,7 +194,9 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     ["packages/cli/test/relay.test.ts", 2],
     ["packages/cli/test/session-hop.test.ts", 2],
     ["packages/cli/test/tui-presence.test.ts", 1],
-    ["packages/cli/test/workspace-io.test.ts", 1],
+    // +2 (feat/windows-containers): the two `chmod 000` rows of `.tentacle/hide`
+    // were W8's native fails once the gate accepted `C:\…`; NTFS denies nothing.
+    ["packages/cli/test/workspace-io.test.ts", 3],
     ["packages/daemon/test/apps-key.test.ts", 1],
     ["packages/daemon/test/device-store.test.ts", 1],
     ["packages/exec/test/confinement.test.ts", 9],
@@ -255,6 +258,9 @@ const PINNED_MODE_ASSERTS: readonly [string, number][] = [
  */
 const PINNED_GATES: readonly [string, number][] = [
   ["packages/agent/test/session-store.test.ts", 1],
+  // feat/windows-containers T-B3: ADDS win32-only real-IO tests (a junction, the 8.3
+  // spelling, `realpathSync.native`) that a POSIX host cannot produce; nothing is skipped.
+  ["packages/cli/test/workspace-io.test.ts", 1],
   ["packages/daemon/test/session-log-store-held.test.ts", 1],
   // feat/windows-k8s T4: twin real-spawn tests — the win32 branch writes a .cmd and the
   // POSIX one a #!/bin/sh script; BOTH assert the same outcome, nothing is skipped.

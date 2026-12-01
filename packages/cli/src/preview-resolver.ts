@@ -35,7 +35,7 @@ function defaultPreviewEngineIO(): PreviewEngineIO {
     ...defaultEngineHostIO(),
     inspect: (endpoint, id) =>
       new DockerClient({
-        dial: dialerFor(endpoint),
+        dial: dialerFor(endpoint, { platform: process.platform }),
         endpointLabel: endpointLabel(endpoint),
       }).inspectContainer(id, AbortSignal.timeout(INSPECT_TIMEOUT_MS)),
   };
@@ -46,7 +46,12 @@ const message = (error: unknown): string =>
 
 function endpointOf(io: PreviewEngineIO, engine: PreviewEngine): EngineEndpoint {
   if (engine === "docker") {
-    return resolveEngineEndpoint({ env: io.env, homeDir: io.homeDir, readFile: io.readFile });
+    return resolveEngineEndpoint({
+      env: io.env,
+      platform: io.platform,
+      homeDir: io.homeDir,
+      readFile: io.readFile,
+    });
   }
   return resolvePodmanEndpoint({
     env: io.env,

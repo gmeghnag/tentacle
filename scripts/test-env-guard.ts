@@ -42,9 +42,22 @@ const DOCKER_CLIENT_ENV = [
 
 export const NONEXISTENT = "/nonexistent-tentacle-test-guard";
 
+/**
+ * The guard's endpoint for an engine: the platform's own LOCAL transport, at a
+ * name nothing serves. On win32 that is a named pipe — a `unix://C:\…` host is
+ * not `/`-absolute there, so the RESOLVER would refuse it and every CLI test
+ * would fail before any dial (docs/feat/windows-containers OD11).
+ */
+export function guardedEngineUrl(platform: string, engine: "docker" | "podman"): string {
+  return platform === "win32"
+    ? "npipe:////./pipe/tentacle-test-guard-nonexistent"
+    : `unix://${NONEXISTENT}/${engine}.sock`;
+}
+
 export function applyTestEnvGuard(
   env: Env,
   scratch: string = mkdtempSync(join(tmpdir(), "tentacle-test-home-")),
+  platform: string = process.platform,
 ): void {
   const keep = new Set<string>();
   if (env.TENTACLE_K8S_SERVER) {
@@ -67,8 +80,8 @@ export function applyTestEnvGuard(
   env.KUBECONFIG = `${NONEXISTENT}/kubeconfig`;
   if (!liveDocker) {
     for (const key of DOCKER_CLIENT_ENV) delete env[key];
-    env.DOCKER_HOST = `unix://${NONEXISTENT}/docker.sock`;
-    env.CONTAINER_HOST = `unix://${NONEXISTENT}/podman.sock`;
+    env.DOCKER_HOST = guardedEngineUrl(platform, "docker");
+    env.CONTAINER_HOST = guardedEngineUrl(platform, "podman");
     env.DOCKER_CONFIG = join(scratch, "docker");
     env.HOME = scratch;
     env.USERPROFILE = scratch;

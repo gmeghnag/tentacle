@@ -1998,8 +1998,11 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
               configDir: config.configDir,
               binDir: binDir ?? "/usr/local/bin",
               // Every key file: the main one AND each `models` entry's (models-map).
-              hide: hideList(config.mount, keyCommandsOf(config)),
-              keyFileUnknown: keyFileUnknownOwners(config),
+              // `process.platform` decides the vocabulary (W8): a `~/.ssh` mask, a
+              // `C:\…` path and a case-folded comparison on Windows.
+              hide: hideList(config.mount, keyCommandsOf(config), process.platform),
+              keyFileUnknown: keyFileUnknownOwners(config, process.platform),
+              platform: process.platform,
             }),
           );
     if (wsPlan.kind === "refuse") {
@@ -2659,6 +2662,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       // typed `/move`'s build resolves it once here, a proposal's at its
       // turn's end (`pinNamespace`) — never a fresh read at build time.
       host: (engine, where) => hopEngineHost(engine, where),
+      platform: process.platform,
       defaultImage: () => process.env.TENTACLE_POD_IMAGE,
       // D7(a): a workload a laptop detached run owns is not a hop's to join.
       detachedRun: (workload) => hopDetachedRun(workload),

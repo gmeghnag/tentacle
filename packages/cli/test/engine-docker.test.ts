@@ -935,6 +935,35 @@ describe("the workspace mount on a Docker engine (slice D)", () => {
     expect(hostConfig.SecurityOpt).toBeUndefined();
   });
 
+  test("win32 laptop (W8 OD6): the bind Source follows /info — Desktop or unknown → C:\\…, else /mnt/c/…", async () => {
+    const winMount: WorkspaceMount = {
+      source: "C:\\Users\\u\\proj",
+      target: "/mnt/c/Users/u/proj",
+      masks: [{ path: "/mnt/c/Users/u/proj/.ssh", file: false, label: "~/.ssh" }],
+      caseInsensitive: true,
+    };
+    const winLaptop = { platform: "win32" };
+    const bindOf = async (info: FakeDockerClient["infoResult"]): Promise<unknown> => {
+      const client = new FakeDockerClient(new ScriptedProvider([]));
+      client.infoResult = info;
+      await hostFor(client, [], winLaptop).create("w6", "img", { workspace: winMount });
+      const mounts = (client.bodies[0]?.HostConfig as { Mounts?: Record<string, unknown>[] })
+        .Mounts;
+      return mounts?.[0];
+    };
+    const bind = (source: string) => ({
+      Type: "bind",
+      Source: source,
+      Target: "/mnt/c/Users/u/proj",
+      ReadOnly: false,
+    });
+    expect(await bindOf({ OperatingSystem: "Docker Desktop" })).toEqual(bind("C:\\Users\\u\\proj"));
+    expect(await bindOf(new Error("info refused"))).toEqual(bind("C:\\Users\\u\\proj"));
+    expect(await bindOf({ OperatingSystem: "Fedora CoreOS 41" })).toEqual(
+      bind("/mnt/c/Users/u/proj"),
+    );
+  });
+
   test("a visible mask → the HOST removes the container, even when kept (no --rm), and never says kept", async () => {
     const client = new FakeDockerClient(new ScriptedProvider([]));
     client.execResults = [

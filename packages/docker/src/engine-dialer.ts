@@ -4,10 +4,11 @@
  * wiring (slice C) and the exit-net child (`container-cleanup.ts`), so both
  * reach the engine through the same code path.
  */
-import { type Dialer, socketDialer } from "./byte-duplex.ts";
+import { type Dialer, type SocketDialerOptions, socketDialer } from "./byte-duplex.ts";
 import type { EngineEndpoint } from "./engine-endpoint.ts";
 import { sshDialer } from "./ssh-dialer.ts";
 
-export function dialerFor(ep: EngineEndpoint): Dialer {
-  return ep.kind === "ssh" ? sshDialer(ep) : socketDialer(ep);
+/** `options` reaches `socketDialer` (the platform's WORDING of a dial error). */
+export function dialerFor(ep: EngineEndpoint, options: SocketDialerOptions = {}): Dialer {
+  return ep.kind === "ssh" ? sshDialer(ep) : socketDialer(ep, options);
 }

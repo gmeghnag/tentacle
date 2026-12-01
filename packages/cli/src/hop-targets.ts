@@ -115,6 +115,8 @@ export interface HopTargetDeps {
   readonly defaultImage?: () => string | undefined;
   /** Whether a mount may be planned at all (a test turns it off; `run --no-mount`). */
   readonly mount?: boolean;
+  /** The laptop's path vocabulary for the mount gate (W8); defaults to this process. */
+  readonly platform?: string;
   /**
    * D7(a): does a laptop DETACHED RUN own this workload? `detached-run-of.ts` in
    * production (`detachedRunOf` ≠ null). That run's relay and TUIs own the
@@ -436,6 +438,7 @@ function containerPlan(deps: {
   readonly mount?: boolean;
   readonly engine: EngineKind;
   readonly target: HopEngineHost;
+  readonly platform: string;
 }): {
   readonly engine: "docker" | "podman";
   readonly plan: ReturnType<typeof planWorkspace>;
@@ -456,6 +459,7 @@ function containerPlan(deps: {
       // A key file in the cwd is the dangerous thing to expose (D6's warnings);
       // the hop has no `run` flags to mask anything else.
       hide: [],
+      platform: deps.platform,
     }),
   );
   return {
@@ -520,6 +524,7 @@ async function containerTarget(
     ...(deps.mount === false ? { mount: false } : {}),
     engine,
     target,
+    platform: deps.platform ?? process.platform,
   });
   if (computed === null) {
     return { kind: "failed", notice: "not moved: no docker or podman engine is set" };
@@ -843,7 +848,7 @@ function namespaceSource(namespace: KubeNamespace): string {
  * which is exactly what the prompt must then show (never an invented path).
  */
 export function hopPromptFacts(
-  deps: Pick<HopTargetDeps, "config" | "host" | "mount">,
+  deps: Pick<HopTargetDeps, "config" | "host" | "mount" | "platform">,
   spec: HopSpec,
   current: HopPlace,
 ): HopPromptFacts {
@@ -870,6 +875,7 @@ export function hopPromptFacts(
       ...(deps.mount === false ? { mount: false } : {}),
       engine,
       target: deps.host(engine),
+      platform: deps.platform ?? process.platform,
     });
     if (computed === null) {
       return facts;

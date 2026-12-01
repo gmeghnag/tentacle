@@ -5,7 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { laptopWorkspaceInput } from "../src/engine-select.ts";
-import { HIDE_FILE_MAX_BYTES, hideList, planWorkspace } from "../src/workspace-mount.ts";
+import {
+  HIDE_FILE_MAX_BYTES,
+  hideList,
+  planWorkspace,
+  workspaceTargetFor,
+} from "../src/workspace-mount.ts";
 
 // The IO half of the workspace mount (docs/feat/docker-workspace-mount.md):
 // `laptopWorkspaceInput` resolves every compared path to its realpath, so a
@@ -192,17 +197,26 @@ describe("laptopWorkspaceInput", () => {
     });
 
     // R2-2 / R2-4: anything but "absent" is loud (the planner refuses).
-    const asUser = process.getuid?.() !== 0;
+    // root reads through `chmod 000` too: those rows have nothing to deny there.
+    const asRoot = process.getuid?.() === 0;
 
-    test.if(asUser)("an UNREADABLE .tentacle/hide (EACCES) refuses — never 'no file'", async () => {
-      const r = await withHide("secrets/\n", async () => {
-        await write("secrets/a");
-        await chmod(join(proj, ".tentacle", "hide"), 0o000);
-      });
-      await chmod(join(proj, ".tentacle", "hide"), 0o644);
-      expect(r.hideProblem).toContain(".tentacle/hide could not be read (EACCES)");
-      expect(planWorkspace(r).kind).toBe("refuse");
-    });
+    // A mode-based row: NTFS has no POSIX bits, so `chmod 000` denies nothing
+    // there (slice W8: it ran on Windows and could not fail).
+    posixOnly("mode")(
+      "an UNREADABLE .tentacle/hide (EACCES) refuses — never 'no file'",
+      async () => {
+        if (asRoot) {
+          return;
+        }
+        const r = await withHide("secrets/\n", async () => {
+          await write("secrets/a");
+          await chmod(join(proj, ".tentacle", "hide"), 0o000);
+        });
+        await chmod(join(proj, ".tentacle", "hide"), 0o644);
+        expect(r.hideProblem).toContain(".tentacle/hide could not be read (EACCES)");
+        expect(planWorkspace(r).kind).toBe("refuse");
+      },
+    );
 
     // `mkfifo` is the fixture: a POSIX tool by design.
     posixOnly("bin")(
@@ -229,7 +243,10 @@ describe("laptopWorkspaceInput", () => {
       expect(out.hideProblem).toContain("links outside the mounted folder");
     });
 
-    test.if(asUser)("an unreadable subdir → a warning naming it", async () => {
+    posixOnly("mode")("an unreadable subdir → a warning naming it", async () => {
+      if (asRoot) {
+        return;
+      }
       const r = await withHide("*.pem\n", async () => {
         await write("locked/k.pem");
         await chmod(join(proj, "locked"), 0o000);
@@ -322,3 +339,87 @@ describe("laptopWorkspaceInput", () => {
     },
   );
 });
+
+// ---- slice W8: laptopWorkspaceInput on real Windows paths ----
+//
+// Host-native (the PC): a junction, the 8.3 short spelling and the canonical
+// case are exactly what `realpathSync.native` is for, and a POSIX host cannot
+// produce them. Expected container paths come from `workspaceTargetFor`, never
+// from a relaxed matcher.
+if (process.platform === "win32") {
+  /** The engine's own short spelling of a folder, when the volume reports one. */
+  const shortName = (path: string): string | undefined => {
+    const out = Bun.spawnSync([
+      "powershell",
+      "-NoProfile",
+      "-Command",
+      `(New-Object -ComObject Scripting.FileSystemObject).GetFolder('${path}').ShortPath`,
+    ]);
+    const text = out.stdout.toString().trim();
+    return text === "" || text.toLowerCase() === path.toLowerCase() ? undefined : text;
+  };
+
+  const winInput = (cwd: string, extra: { hide?: string[]; apiKeyCommand?: string } = {}) =>
+    laptopWorkspaceInput({
+      kind: "docker",
+      endpoint,
+      noMount: false,
+      cwd,
+      configDir: config,
+      binDir: "/usr/local/bin",
+      homeDir: home,
+      hide: hideList(
+        extra.hide ? { hide: extra.hide } : undefined,
+        extra.apiKeyCommand,
+        process.platform,
+      ),
+    });
+
+  describe("win32: realpath, junctions, spelling (W8)", () => {
+    test("a junction in the cwd resolves to the target's realpath and is masked THERE", async () => {
+      const proj = join(home, "junction-proj");
+      await mkdir(join(proj, "real-secrets"), { recursive: true });
+      await writeFile(join(proj, "real-secrets", "a"), "x");
+      await symlink(join(proj, "real-secrets"), join(proj, "link"), "junction");
+      await mkdir(join(proj, ".tentacle"), { recursive: true });
+      await writeFile(join(proj, ".tentacle", "hide"), "link\n");
+      const r = winInput(proj);
+      const real = realpathSync.native(join(proj, "real-secrets"));
+      expect(r.hide.at(-1)).toEqual({
+        label: ".tentacle/hide",
+        path: real,
+        file: false,
+        fromFile: true,
+      });
+      const p = planWorkspace(r);
+      const target = workspaceTargetFor(realpathSync.native(proj), "win32");
+      expect(p.kind === "mount" ? p.mount.target : null).toBe(target as string);
+      expect(p.kind === "mount" ? p.mount.masks.map((m) => m.path) : []).toEqual([
+        `${target as string}/real-secrets`,
+      ]);
+      expect(p.kind === "mount" ? p.mount.caseInsensitive : null).toBe(true);
+    });
+
+    test("a case-variant and the 8.3 spelling of the cwd plan the SAME container path", async () => {
+      const proj = join(home, "Spelling-Proj");
+      await mkdir(join(proj, "Sub"), { recursive: true });
+      const canonical = realpathSync.native(proj);
+      const target = workspaceTargetFor(canonical, "win32") as string;
+      const short = shortName(canonical);
+      for (const spelling of [canonical.toUpperCase(), ...(short ? [short] : [])]) {
+        const p = planWorkspace(winInput(spelling));
+        expect(p.kind === "mount" ? p.mount.target : null).toBe(target);
+      }
+    });
+
+    test("the hidden key FILE inside the cwd is case-reachable → the plan REFUSES (OD7)", async () => {
+      const proj = join(home, "Key-Proj");
+      await mkdir(join(proj, "Keys"), { recursive: true });
+      const key = join(proj, "Keys", "k.txt");
+      await writeFile(key, "sk-secret");
+      const r = winInput(proj, { apiKeyCommand: `cat "${key}"` });
+      expect(r.caseAliased).toEqual([realpathSync.native(key)]);
+      expect(planWorkspace(r).kind).toBe("refuse");
+    });
+  });
+}

@@ -23,6 +23,13 @@ export interface EngineTls {
 export type EngineEndpoint =
   | { readonly kind: "unix"; readonly path: string; readonly local: true; readonly source: string }
   | {
+      /** A Windows named pipe: `\\.\pipe\docker_engine` (only the LOCAL namespace). */
+      readonly kind: "npipe";
+      readonly path: string;
+      readonly local: true;
+      readonly source: string;
+    }
+  | {
       readonly kind: "tcp";
       readonly host: string;
       readonly port: number;
@@ -51,11 +58,56 @@ export interface ResolveEndpointInput {
   readonly configDir?: string;
   /** Home directory fallback when `env.HOME` is unset. */
   readonly homeDir?: string;
+  /**
+   * The host platform (`process.platform`): win32's `default` context is a named
+   * pipe, not `/var/run/docker.sock`. Absent → the POSIX row (W2's rule: platform
+   * is a parameter, never a read of `process`).
+   */
+  readonly platform?: string;
   /** Read a file's text; `undefined` when it does not exist. */
   readonly readFile: (path: string) => string | undefined;
 }
 
 export const DEFAULT_UNIX_SOCKET = "/var/run/docker.sock";
+
+/** Docker Desktop's pipe in the local pipe namespace (its `default` context on win32). */
+export const DEFAULT_WINDOWS_PIPE = "\\\\.\\pipe\\docker_engine";
+/**
+ * The local pipe NAMESPACE's prefix (`\\.\pipe\`), derived from the default
+ * pipe so there is exactly ONE spelling of it in the package (the podman
+ * discovery lists this directory and prefixes its findings with it).
+ */
+export const NPIPE_DIR = DEFAULT_WINDOWS_PIPE.slice(0, -"docker_engine".length);
+
+/** The local pipe namespace's URL prefix (`npipe:////./pipe/<name>`). */
+const NPIPE_URL = "npipe:////./pipe/";
+
+/**
+ * A pipe path as the URL `hostEndpoint` parses back: `\\.\pipe\x` →
+ * `npipe:////./pipe/x`. The kept index stores THIS (`endpointUrl`), so a
+ * re-attach re-dials the same pipe.
+ */
+export function npipeUrl(path: string): string {
+  return `${NPIPE_URL}${path.slice(path.lastIndexOf("\\") + 1)}`;
+}
+
+/**
+ * `npipe:` host → the local pipe path. `/` and `\` are both accepted (Docker
+ * Desktop's contexts write `npipe:////./pipe/x`); only the LOCAL namespace is
+ * accepted — `\\server\pipe\x` would name another machine's pipe.
+ */
+function npipePath(host: string, source: string): string {
+  const invalid = (why: string): Error =>
+    new Error(
+      `invalid npipe Docker host ${host} (${source}): ${why} — an npipe host must name a local pipe, e.g. npipe:////./pipe/docker_engine`,
+    );
+  const raw = host.slice("npipe:".length).replaceAll("/", "\\");
+  const path = raw.replace(/^\\+/, "\\\\");
+  if (!/^\\\\\.\\pipe\\[^\\]+$/i.test(path)) {
+    throw invalid("it is not a local pipe name");
+  }
+  return path;
+}
 
 /** `<configDir>/contexts/{meta,tls}/<sha256hex(name)>` — the docker CLI's context store key. */
 export function contextStoreKey(name: string): string {
@@ -119,11 +171,19 @@ function nonEmpty(value: string | undefined): string | undefined {
   return value === undefined || value === "" ? undefined : value;
 }
 
-/** The `default` context: `DOCKER_HOST`, else the standard unix socket. */
+/** The `default` context: `DOCKER_HOST`, else the platform's standard endpoint. */
 function defaultContext(input: ResolveEndpointInput, configDir: string): EngineEndpoint {
   const host = nonEmpty(input.env.DOCKER_HOST);
   if (host !== undefined) {
     return hostEndpoint(input, host, "DOCKER_HOST", envTls(input, configDir));
+  }
+  if (input.platform === "win32") {
+    return {
+      kind: "npipe",
+      path: DEFAULT_WINDOWS_PIPE,
+      local: true,
+      source: 'context "default"',
+    };
   }
   return { kind: "unix", path: DEFAULT_UNIX_SOCKET, local: true, source: 'context "default"' };
 }
@@ -233,18 +293,24 @@ function hostEndpoint(
       const path = host.slice("unix://".length);
       if (!path.startsWith("/")) {
         throw new Error(
-          `invalid Docker host ${host} (${source}): a unix socket path must be absolute`,
+          `invalid Docker host ${host} (${source}): a unix socket path must be absolute${
+            input.platform === "win32"
+              ? " — on Windows the engine listens on a named pipe: use npipe:////./pipe/docker_engine"
+              : ""
+          }`,
         );
       }
       return { kind: "unix", path, local: true, source };
     }
+    case "npipe":
+      return { kind: "npipe", path: npipePath(host, source), local: true, source };
     case "tcp":
       return tcpEndpoint(input, host, source, tlsChoice);
     case "ssh":
       return sshEndpoint(host, source);
     default:
       throw new Error(
-        `unsupported Docker host scheme in ${host} (${source}): use unix://, tcp:// (TLS) or ssh://`,
+        `unsupported Docker host scheme in ${host} (${source}): use unix://, npipe://, tcp:// (TLS) or ssh://`,
       );
   }
 }
@@ -329,6 +395,8 @@ export function endpointLabel(ep: EngineEndpoint): string {
   switch (ep.kind) {
     case "unix":
       return `unix://${ep.path}`;
+    case "npipe":
+      return npipeUrl(ep.path);
     case "tcp":
       return `tcp://${ep.host}:${ep.port}${ep.tls && !ep.insecure ? " (TLS)" : ""}`;
     case "ssh":

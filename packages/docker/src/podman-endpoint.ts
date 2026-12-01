@@ -12,6 +12,7 @@
  */
 import {
   type EngineEndpoint,
+  NPIPE_DIR,
   resolveEngineEndpoint,
   resolveHostEndpoint,
 } from "./engine-endpoint.ts";
@@ -40,6 +41,9 @@ export interface PodmanEndpointInput {
 const SOURCE = "podman socket (auto-discovered)";
 const MACHINE_SOCKET = "podman-machine-default-api.sock";
 
+/** The Windows pipe namespace, and the default machine's pipe name in it. */
+const WIN_MACHINE_PIPE = "podman-machine-default";
+
 function join(dir: string, ...parts: string[]): string {
   return [dir.replace(/\/+$/, ""), ...parts].join("/");
 }
@@ -53,6 +57,19 @@ export function podmanSocketCandidates(input: PodmanEndpointInput): string[] {
       out.push(path);
     }
   };
+  if (input.platform === "win32") {
+    // A podman machine on Windows serves `\\.\pipe\podman-<machine>` (its own
+    // `CONTAINER_HOST` says so): the default machine first, then every other
+    // podman pipe the namespace lists, sorted — the same shape as the darwin row
+    // (no spawn of `podman machine inspect`: discovery stays pure).
+    add(`${NPIPE_DIR}${WIN_MACHINE_PIPE}`);
+    for (const entry of [...input.listDir(NPIPE_DIR)].sort()) {
+      if (entry.startsWith("podman-") && entry !== WIN_MACHINE_PIPE) {
+        add(`${NPIPE_DIR}${entry}`);
+      }
+    }
+    return out;
+  }
   if (input.platform === "darwin") {
     // podman 5: the machine's API socket under $TMPDIR/podman (the default
     // machine first, then any other machine's); podman 4: under ~/.local/share.
@@ -105,8 +122,13 @@ export function resolvePodmanEndpoint(input: PodmanEndpointInput): EngineEndpoin
   const found = candidates.find((path) => input.exists(path));
   if (found === undefined) {
     throw new Error(
-      `no Podman socket found (looked in: ${candidates.join(", ")}) — start it with \`podman machine start\` (macOS) or \`systemctl --user enable --now podman.socket\` (Linux), or set CONTAINER_HOST`,
+      input.platform === "win32"
+        ? `no Podman pipe found (looked in: ${candidates.join(", ")}) — start it with \`podman machine start\`, or set CONTAINER_HOST=npipe:////./pipe/${WIN_MACHINE_PIPE}`
+        : `no Podman socket found (looked in: ${candidates.join(", ")}) — start it with \`podman machine start\` (macOS) or \`systemctl --user enable --now podman.socket\` (Linux), or set CONTAINER_HOST`,
     );
   }
-  return { kind: "unix", path: found, local: true, source: SOURCE };
+  // Every win32 candidate is a pipe in the local namespace; elsewhere a socket path.
+  return input.platform === "win32"
+    ? { kind: "npipe", path: found, local: true, source: SOURCE }
+    : { kind: "unix", path: found, local: true, source: SOURCE };
 }

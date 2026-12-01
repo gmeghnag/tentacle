@@ -335,7 +335,73 @@ reading; (P2) `existsSync` and `readdirSync("\\\\.\\pipe\\")` see that pipe; (P3
 
 ## Execution
 
-*(empty — executor)*
+*— claude-opus-5-5, 2026-12-01* (resumed a DeepSeek run stopped by the watchdog; its working-tree edits
+were audited file by file, kept where right, corrected below)
+
+**Step 0 — NOT RUN.** This session cannot reach the PC (`ssh … 192.168.1.2` needs an approval a
+non-interactive run cannot give), and the DeepSeek run left no probe script or output (none in
+`.tentacle/tmp/windows-containers/`), although its code comments claimed "probed on Bun 1.4.5" — those
+comments were rewritten to say "not probed". Consequence: the plan's **conservative cure is applied
+up-front** (drift 1), so the STOP condition ("`end()` drops queued bytes") cannot bite; P1–P4 remain to be
+run natively (see "Unverified").
+
+**Repro after** (`.tentacle/tmp/windows-containers/after.ts`, the Context inputs with `platform: "win32"`):
+```
+1 {"kind":"mount","mount":{"source":"C:\\Users\\u\\proj","target":"/mnt/c/Users/u/proj","masks":[],"probeEntry":"a.txt","caseInsensitive":true},…}
+4 {"kind":"npipe","path":"\\\\.\\pipe\\docker_engine","local":true,"source":"context \"default\""}
+7 ["C:\\Users\\u\\proj\\Key"]          (isStrictlyInside, the new engine-select filter)
+```
+(Context rows 2/3/5/6 now give the npipe endpoints, the pipe candidate list and the aliased key file.)
+
+**As built** (plan order): A — `engine-endpoint.ts` (`npipe` kind, `npipePath` local-only, win32 default
+context, `npipeUrl` = label = kept URL), `podman-endpoint.ts` (win32 pipe list, `npipe` result, error text),
+`byte-duplex.ts` (OD11 texts, `mtlsHint` for both mTLS shapes, `SocketDuplex(canHalfClose)`),
+`engine-dialer.ts`. B — `workspace-mount.ts` (platform field; `workspaceTargetFor`, `workspaceBindSource`,
+`exactRel` refusal, win32 system dirs, OD7 `caseAliasedFiles`, OD8 `c:` probe args, OD9 `i` flag, OD10
+regexes, `attachCwdWarning` win32). B-IO — `engine-select.ts` (`realpathSync.native` on win32,
+`isStrictlyInside` filter, platform into the endpoint resolver), `engine-docker.ts` (bind source from the
+`/info` facts), `engine-runtime.ts`, `main.ts`, `hop-targets.ts`, `preview-resolver.ts`. C —
+`scripts/test-env-guard.ts` (`guardedEngineUrl`). Docs: `docs/guide/running.md` "On native Windows";
+`changelog.d/windows-containers.added.md`.
+
+**Drift from Implementation:**
+1. `end()` on `npipe` = flush, never `shutdown()`; `close()` is the EOF (the plan's named cure, applied
+   without step 0's evidence — safe either way: no queued byte is dropped by `end()`).
+2. `dialerFor(ep, options?)` gained an optional `SocketDialerOptions` (plan: "unchanged") — the only way
+   the OD11 win32 wording gets the platform; both production sites pass `process.platform` (added by me:
+   DeepSeek had left them unwired).
+3. `planWorkspace` drops a `\\?\` / `\\?\UNC\` prefix from EVERY compared input path (`withoutLongPrefixes`,
+   added by me): DeepSeek normalised only the target, so a `\\?\C:\…` source refused its own masks
+   ("cannot place the mask") and missed `\\?\C:\Windows` as a system dir. Test shown RED first.
+4. `posixOnly` pins (`scripts/test/posix-only.test.ts`, DeepSeek left it RED): `workspace-io` `mode` 1→3
+   (the two `chmod 000` `.tentacle/hide` rows — among W8's 10 native fails, but their remaining cause is
+   NTFS modes, not the gate); `workspace-mount` `bin` 1→2 (T-B4 runs the probe script with `sh`); a pinned
+   GATE for `workspace-io`'s win32-only block (it ADDS native tests, skips nothing). DeepSeek had dropped
+   the `asUser` guard on the two chmod rows — restored as an in-body return (root reads through 000).
+5. T-B5 `create` test added by me (`engine-docker.test.ts`: Desktop / `/info` failure → `C:\…`, other
+   engine → `/mnt/c/…`) — no test covered `containerBody` receiving the bind source.
+
+**Mutations** (each reverted; the target test went red, nothing else):
+| # | mutation | red test |
+|---|---|---|
+| M1 | `workspaceMounts(workspace)` (drop `bindSource`) | engine-docker "win32 laptop (W8 OD6)…" |
+| M2 | `exactRel` on folded paths (mask at the folded rel) | "a mask inside only by case/spelling is REFUSED…" |
+| M3 | skip the OD7 win32 branch in `caseAliasedFiles` | "every lettered / non-ASCII name is flagged, with NO filesystem call" |
+| M4 | drop the `c:` probe args | "one `c:` arg per DIR mask…" |
+| M5 | `SocketDuplex(true)` for npipe | "a pipe's end() keeps reading… no FIN sent" |
+| M7 | no `withoutLongPrefixes` (pre-fix code) | "a `\\?\` realpath is the SAME gate…" |
+| M6 | restore the `startsWith(\`${source}/\`)` filter | **not verifiable on the Mac**: macOS `realpath` (JS and native) canonicalises case and uses `/`, so both filters agree on every Mac input; the catching test is the win32-only T-B3 "hidden key FILE … REFUSES" |
+
+**Tests** (Mac, narrow): the 17 covering files (`docker/test/{byte-duplex,engine-endpoint,podman-endpoint,
+npipe-engine,container-cleanup}`, `cli/test/{workspace-mount,workspace-io,engine-docker,engine-select,
+engine-runtime,hop-prompt-facts,preview-resolver,session-hop-targets}`, `scripts/test/{env-guard,
+posix-only,changelog-guard,changelog}`) → **479 pass, 0 fail**. `biome check` on every touched file: clean.
+Full `bun run check`: left to the orchestrator's gate (owner budget rule).
+
+**Unverified (state in Review):** step 0 P1–P4 and the native gate on the PC (T-A1 over a real pipe, T-B3's
+junction / 8.3 / key-file rows, M6, the 36 W8 fails gone) — run `bun test` on the plan's native file list
+in `%USERPROFILE%\tentacle-w2` at this branch; the live Docker Desktop / Podman smoke (OD6, OD8) as the
+plan says.
 
 ## Review
 
