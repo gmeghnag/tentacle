@@ -8,8 +8,11 @@ import { type RenameDeps, renameReplacing } from "../src/fs-atomic.ts";
 // docs/feat/windows-persistence-fs.md: the effect half of the atomic replace.
 // A fake `rename` and a fake clock, so every row is deterministic on any host.
 
-const errno = (code: string) =>
-  Object.assign(new Error(`${code}: rename`, { code }), { code }) as NodeJS.ErrnoException;
+const errno = (code: string): NodeJS.ErrnoException => {
+  const error: NodeJS.ErrnoException = new Error(`${code}: rename`);
+  error.code = code;
+  return error;
+};
 
 interface Run {
   /** The calls the helper made, in order. */
