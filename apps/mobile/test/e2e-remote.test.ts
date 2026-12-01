@@ -325,6 +325,15 @@ describe("the lock script (real sh, temp HOME)", () => {
 });
 
 describe("the run wrapper (real sh, fake run.ts)", () => {
+  /**
+   * A deadline for the CHILD to START, never a speed assertion: the wrapper
+   * spawns `bun` itself, and on a loaded Mac (the serial gate ran beside an iOS
+   * e2e suite) that start was measured past 4 s — all six tests below failed on
+   * a 4 s poll while the wrapper was healthy. Generous on purpose: a real hang
+   * still fails, just later.
+   */
+  const WAIT_MS = 30_000;
+  const TEST_MS = 120_000;
   // `bash`: the remote is a Mac, whose `sh` is bash. Linux's dash has no job
   // control without a tty.
   const wrapper = (args: readonly string[], vars: Record<string, string>) =>
@@ -346,15 +355,19 @@ describe("the run wrapper (real sh, fake run.ts)", () => {
       ),
     );
   }
-  async function childPid(dir: string): Promise<number> {
+  async function childPid(dir: string, ms = WAIT_MS): Promise<number> {
     const file = join(dir, "pid");
-    await until("the child", () => existsSync(file) && readFileSync(file, "utf8").endsWith("\n"));
+    await until(
+      "the child",
+      () => existsSync(file) && readFileSync(file, "utf8").endsWith("\n"),
+      ms,
+    );
     return Number(readFileSync(file, "utf8"));
   }
   /** The child must be gone; a failing test never leaves it behind either. */
   async function expectGone(pid: number): Promise<void> {
     try {
-      await until("the child to die", () => !alive(pid), 1000);
+      await until("the child to die", () => !alive(pid), WAIT_MS);
     } finally {
       if (alive(pid)) {
         process.kill(pid, "SIGKILL");
@@ -374,39 +387,48 @@ describe("the run wrapper (real sh, fake run.ts)", () => {
     async () => {
       const dir = fakeRepo("console.log(process.argv.slice(2).join('|')); process.exit(7);");
       const run = wrapper([dir, "--udid", "a b"], env());
-      await until("the exit", () => run.state.code !== undefined);
+      await until("the exit", () => run.state.code !== undefined, WAIT_MS);
       expect(run.state.code).toBe(7);
       expect(run.state.out).toContain("--udid|a b");
     },
+    TEST_MS,
   );
 
-  posixOnly("bin")("closing stdin TERMs the run", async () => {
-    const dir = fakeRepo(
-      [
-        "import { writeFileSync } from 'node:fs';",
-        "process.on('SIGTERM', () => { writeFileSync('termed', '1'); process.exit(143); });",
-        "console.log('ready');",
-        "setInterval(() => {}, 1000);",
-        "setTimeout(() => process.exit(0), 20000);",
-      ].join("\n"),
-    );
-    const run = wrapper([dir], env());
-    await until("ready", () => run.state.out.includes("ready"));
-    run.proc.stdin?.end();
-    await until("the exit", () => run.state.code !== undefined);
-    expect(run.state.code).toBe(143);
-    expect(existsSync(join(dir, "termed"))).toBe(true);
-  });
+  posixOnly("bin")(
+    "closing stdin TERMs the run",
+    async () => {
+      const dir = fakeRepo(
+        [
+          "import { writeFileSync } from 'node:fs';",
+          "process.on('SIGTERM', () => { writeFileSync('termed', '1'); process.exit(143); });",
+          "console.log('ready');",
+          "setInterval(() => {}, 1000);",
+          "setTimeout(() => process.exit(0), 20000);",
+        ].join("\n"),
+      );
+      const run = wrapper([dir], env());
+      await until("ready", () => run.state.out.includes("ready"), WAIT_MS);
+      run.proc.stdin?.end();
+      await until("the exit", () => run.state.code !== undefined, WAIT_MS);
+      expect(run.state.code).toBe(143);
+      expect(existsSync(join(dir, "termed"))).toBe(true);
+    },
+    TEST_MS,
+  );
 
-  posixOnly("bin")("sources the host's env.sh", async () => {
-    const dir = fakeRepo("console.log(`v=${process.env.FROM_HOST}`);");
-    const base = env();
-    mkdirSync(join(base.HOME, ".tentacle-e2e"));
-    writeFileSync(join(base.HOME, ".tentacle-e2e", "env.sh"), "export FROM_HOST=yes\n");
-    const run = wrapper([dir], base);
-    await until("the exit", () => run.state.code !== undefined);
-    expect(run.state.out).toContain("v=yes");
-  });
+  posixOnly("bin")(
+    "sources the host's env.sh",
+    async () => {
+      const dir = fakeRepo("console.log(`v=${process.env.FROM_HOST}`);");
+      const base = env();
+      mkdirSync(join(base.HOME, ".tentacle-e2e"));
+      writeFileSync(join(base.HOME, ".tentacle-e2e", "env.sh"), "export FROM_HOST=yes\n");
+      const run = wrapper([dir], base);
+      await until("the exit", () => run.state.code !== undefined, WAIT_MS);
+      expect(run.state.out).toContain("v=yes");
+    },
+    TEST_MS,
+  );
 
   posixOnly("bin")(
     "closing stdin takes the run's children too, with no handler in the run",
@@ -415,10 +437,11 @@ describe("the run wrapper (real sh, fake run.ts)", () => {
       const run = wrapper([dir], env());
       const pid = await childPid(dir);
       run.proc.stdin?.end();
-      await until("the exit", () => run.state.code !== undefined);
+      await until("the exit", () => run.state.code !== undefined, WAIT_MS);
       expect(run.state.code).toBe(143);
       await expectGone(pid);
     },
+    TEST_MS,
   );
 
   posixOnly("bin")(
@@ -428,10 +451,10 @@ describe("the run wrapper (real sh, fake run.ts)", () => {
       const run = wrapper([dir], env());
       const pid = await childPid(dir);
       run.proc.stdin?.end();
-      await until("the exit", () => run.state.code !== undefined, 10_000);
+      await until("the exit", () => run.state.code !== undefined, WAIT_MS);
       await expectGone(pid);
     },
-    20_000,
+    TEST_MS,
   );
 
   posixOnly("bin")(
@@ -443,10 +466,11 @@ describe("the run wrapper (real sh, fake run.ts)", () => {
       );
       const run = wrapper([dir], env());
       const pid = await childPid(dir);
-      await until("the exit", () => run.state.code !== undefined);
+      await until("the exit", () => run.state.code !== undefined, WAIT_MS);
       expect(run.state.code).toBe(5);
       await expectGone(pid);
     },
+    TEST_MS,
   );
 });
 

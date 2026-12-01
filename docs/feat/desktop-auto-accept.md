@@ -341,6 +341,40 @@ old behaviour, then reverting) and GREEN after:
 Deliberately not taken: `desktop_close` of a terminal window is still lent by D1's row 3 (closing
 runs no command); only `launch` is amend. 2's ask-every-time class.
 
+### Gate fix 2 — the run wrapper's poll deadlines (not this feature's code)
+
+*— deepseek, 2026-12-01*
+
+The gate after fix round 1 failed six tests in `apps/mobile/test/e2e-remote.test.ts` ("the run
+wrapper (real sh, fake run.ts)"), every one of them at ~4010 ms on `until`'s 4 s default. Nothing in
+this branch touches `apps/mobile/e2e/remote-plan.ts` or that file: the tests pass alone (serial and
+`--parallel`), and in `bun test apps/mobile`.
+
+**Root cause: the deadline, not the wrapper.** Those tests spawn `bash` → `bun apps/mobile/e2e/run.ts`,
+and the `bun` start is the slow part on a loaded Mac (the gate's `bun test …` ran beside a full iOS
+e2e run: two simulators, maestro/JVM, Xcode). A real hang and a 4 s-slow start were indistinguishable.
+
+**Repro** (`.tentacle/tmp/desktop-auto-accept/slow-start.ts`, not committed — a `bun` shim on PATH that
+sleeps 5 s, then `exec` the real bun, the wrapper's own `RUN_SCRIPT`):
+
+```
+{"code":7,"ms":5260,"out":"--udid|a b"}   → exit code and args correct, 5.26 s
+RED: the old 4 s deadline throws here, though the wrapper did its job
+```
+
+**Red/green on the real file** (same mutation twice — the shim prepended to the test's `PATH`, then
+only the deadline flipped):
+
+- `"../…/shim:…"` on `env().PATH` + old 4 s default → **6 fail**, `4005–4008 ms`,
+  `timed out waiting for the child / the exit / ready` — the gate's signature, reproduced;
+- the same shim + `WAIT_MS = 30_000` → **6 pass**;
+- shim removed, `WAIT_MS = 30_000` → **48 pass / 0 fail** (19.9 s).
+
+The fix is a deadline, not a speed assertion: `WAIT_MS = 30_000` for every poll in that block
+(`childPid`/`expectGone` too — `expectGone`'s 1 s was as tight), `TEST_MS = 120_000` as the per-test
+timeout, with the reasoning in a comment at the block's head. A genuinely hung wrapper still fails;
+it just fails later. No production code touched.
+
 
 ## Review
 
