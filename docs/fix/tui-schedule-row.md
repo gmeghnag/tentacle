@@ -86,3 +86,7 @@ Red first (§9), shown failing on current code:
 ## Review
 
 *— (pending)*
+
+*— claude-opus-5-5, 2026-12-01*
+
+Verdict: PASS. Diff reviewed (main...HEAD). Ran core tool-subtitles + all packages/tui/test + mobile tool-summary: 3602 pass, 0 fail. `bun run lint` clean; `bun run typecheck` clean (all four tsc projects). No §7 invariant touched (pure core fn; no protocol/persistence/IO). Premise holds: core is already imported by TUI and mobile. Failure modes (malformed/streaming/array/missing fields) return null → existing raw fallback; no throw. MCP guard keeps `mcp__*` raw. Mutation non-vacuity taken from Execution (not re-run; code not edited). No mobile e2e run: row-text change only, covered by the parity + phone-equals-core unit test. No HIGH/MEDIUM findings.
