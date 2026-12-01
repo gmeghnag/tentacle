@@ -5,9 +5,9 @@
  * client cert/key) via Bun's per-call `tls` option — so the client trusts a
  * self-signed cluster CA and does mTLS without any global state or `kubectl`.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, posix, win32 } from "node:path";
 import type { KubeClientOptions } from "./client.ts";
 import type { WebSocketLike } from "./exec-channel.ts";
 import {
@@ -56,15 +56,24 @@ interface ExecCredentialStatus {
 }
 
 /** Run an exec credential plugin and return the token / client cert it yields. */
-function runExecPlugin(exec: KubeExecConfig): ExecCredentialStatus {
-  const env: Record<string, string> = { ...process.env } as Record<string, string>;
+export function runExecPlugin(
+  exec: KubeExecConfig,
+  host: ExecPluginHost = defaultExecPluginHost(),
+): ExecCredentialStatus {
+  // The plugin's own `env` entries are overrides on BOTH worlds: the process it
+  // gets (as today) and the env its command is resolved in (so a kubeconfig that
+  // puts a tool's directory on `PATH` is honoured).
+  const overrides: Record<string, string> = {};
   for (const entry of exec.env ?? []) {
-    env[entry.name] = entry.value;
+    overrides[entry.name] = entry.value;
   }
-  const proc = Bun.spawnSync([exec.command, ...(exec.args ?? [])], {
+  const env = { ...process.env, ...overrides } as Record<string, string>;
+  const spawn = execPluginSpawn(exec, { ...host, env: { ...host.env, ...overrides } });
+  const proc = Bun.spawnSync([...spawn.argv], {
     env,
     stdout: "pipe",
     stderr: "pipe",
+    ...(spawn.windowsVerbatimArguments === true ? { windowsVerbatimArguments: true } : {}),
   });
   if (!proc.success) {
     const stderr = proc.stderr.toString("utf8").trim();
@@ -74,13 +83,172 @@ function runExecPlugin(exec: KubeExecConfig): ExecCredentialStatus {
   return parsed.status ?? {};
 }
 
-function defaultKubeconfigPath(): string {
-  const fromEnv = process.env.KUBECONFIG;
-  if (fromEnv && fromEnv.length > 0) {
-    // KUBECONFIG may be a path list; the first entry wins for our purposes.
-    return fromEnv.split(":")[0] as string;
+/**
+ * WHICH kubeconfig file to read (docs/feat/windows-k8s D1): `KUBECONFIG`'s path
+ * list, split on the platform's separator (`;` on win32 — a `:` there is inside
+ * every absolute path), first NON-EMPTY entry (kubectl ignores empty entries);
+ * else `~/.kube/config`. A pure function of `(env, homeDir, platform)`, so the
+ * win32 rule is testable on any host.
+ */
+export function kubeconfigPath(
+  env: Readonly<Record<string, string | undefined>>,
+  homeDir: string,
+  platform: string,
+): string {
+  const fromEnv = env.KUBECONFIG;
+  if (fromEnv !== undefined && fromEnv.length > 0) {
+    const first = fromEnv.split(platform === "win32" ? ";" : ":").find((entry) => entry.length > 0);
+    if (first !== undefined) {
+      return first;
+    }
   }
-  return join(homedir(), ".kube", "config");
+  return pathOf(platform).join(homeDir, ".kube", "config");
+}
+
+/** A platform's path rules from its name alone (`packages/tui/src/os-open.ts`'s `pathOf` shape). */
+function pathOf(platform: string): typeof posix {
+  return platform === "win32" ? win32 : posix;
+}
+
+/** The host an exec-credential-plugin spawn is decided from (injectable for tests). */
+export interface ExecPluginHost {
+  readonly platform: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly isFile: (path: string) => boolean;
+}
+
+/** What to spawn for an exec credential plugin: argv, and cmd.exe's verbatim flag. */
+export interface ExecPluginSpawn {
+  readonly argv: readonly string[];
+  readonly windowsVerbatimArguments?: true;
+}
+
+/** `PATHEXT`'s default when the variable is unset or empty (cmd.exe's own list). */
+const DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD";
+
+/**
+ * What `cmd.exe` would reinterpret in a nominally-quoted argument (the BatBadBut
+ * class): `"` ends our quoting, `%`/`!` expand even inside quotes, CR/LF/NUL end
+ * a command line. Refused outright — never run half-escaped.
+ */
+const CMD_UNSAFE: readonly (readonly [string, string])[] = [
+  ['"', '"'],
+  ["%", "%"],
+  ["!", "!"],
+  ["\r", "CR"],
+  ["\n", "LF"],
+  ["\0", "NUL"],
+];
+
+/** An env entry by case-insensitive name (win32 env keys are not case-sensitive). */
+function envValue(
+  env: Readonly<Record<string, string | undefined>>,
+  name: string,
+): string | undefined {
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === name) {
+      const value = env[key];
+      if (value !== undefined && value.length > 0) {
+        return value;
+      }
+    }
+  }
+  return undefined;
+}
+
+/** `PATHEXT` as candidate suffixes, in its own order; unset/empty ⇒ cmd.exe's default list. */
+function pluginExtensions(env: Readonly<Record<string, string | undefined>>): readonly string[] {
+  const raw = envValue(env, "PATHEXT");
+  const exts = (raw ?? DEFAULT_PATHEXT)
+    .split(";")
+    .map((ext) => ext.trim())
+    .filter((ext) => ext.length > 0);
+  return exts.length > 0 ? exts : DEFAULT_PATHEXT.split(";");
+}
+
+/** The `PATH` directories to search, in order, empty entries skipped. */
+function pluginPathDirs(env: Readonly<Record<string, string | undefined>>): readonly string[] {
+  return (envValue(env, "PATH") ?? "")
+    .split(";")
+    .map((dir) => dir.trim().replace(/^"(.*)"$/, "$1"))
+    .filter((dir) => dir.length > 0);
+}
+
+/**
+ * Resolve the plugin's command the way kubectl does (Go's `exec.LookPath`): an
+ * explicit extension is taken as given, else each `PATHEXT` suffix is tried in
+ * order; a name with a separator is checked as given and never searched on
+ * `PATH`, and the current directory is never searched (CreateProcess's CWD-first
+ * lookup is a hijack vector).
+ */
+function resolvePlugin(command: string, exts: readonly string[], host: ExecPluginHost): string {
+  const upper = command.toUpperCase();
+  const hasExt = exts.some((ext) => upper.endsWith(ext.toUpperCase()));
+  const candidates = hasExt ? [command] : exts.map((ext) => `${command}${ext}`);
+  const dirs = /[\\/]/.test(command) ? [""] : pluginPathDirs(host.env);
+  for (const dir of dirs) {
+    for (const candidate of candidates) {
+      const full = dir === "" ? candidate : win32.join(dir, candidate);
+      if (host.isFile(full)) {
+        return full;
+      }
+    }
+  }
+  throw new Error(
+    `exec credential plugin "${command}" not found (searched PATH with ${exts.join(" ")})`,
+  );
+}
+
+/**
+ * The argv to spawn for an exec credential plugin (docs/feat/windows-k8s D2).
+ * POSIX is byte-identical to today. On win32 the command is resolved here, and a
+ * `.cmd`/`.bat` (a plugin's npm shim) runs through `%SystemRoot%\System32\cmd.exe
+ * /d /s /c` with the whole command line handed over verbatim (OD1) — one quoting
+ * dialect, and no character `cmd.exe` would reinterpret.
+ */
+export function execPluginSpawn(exec: KubeExecConfig, host: ExecPluginHost): ExecPluginSpawn {
+  const args = exec.args ?? [];
+  if (host.platform !== "win32") {
+    return { argv: [exec.command, ...args] };
+  }
+  const resolved = resolvePlugin(exec.command, pluginExtensions(host.env), host);
+  if (!/\.(cmd|bat)$/i.test(resolved)) {
+    return { argv: [resolved, ...args] };
+  }
+  const tokens = [resolved, ...args];
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index] as string;
+    for (const [char, label] of CMD_UNSAFE) {
+      if (token.includes(char)) {
+        const what =
+          index === 0
+            ? `path "${resolved}" contains ${label}`
+            : `argument ${index} contains ${label}`;
+        throw new Error(
+          `exec credential plugin "${exec.command}": ${what}, which cmd.exe would reinterpret — not run`,
+        );
+      }
+    }
+  }
+  const systemRoot = envValue(host.env, "SYSTEMROOT") ?? "C:\\Windows";
+  const line = tokens.map((token) => `"${token}"`).join(" ");
+  return {
+    argv: [win32.join(systemRoot, "System32", "cmd.exe"), "/d", "/s", "/c", `"${line}"`],
+    windowsVerbatimArguments: true,
+  };
+}
+
+/** The real host: this process's platform and env, and `stat` for `isFile`. */
+export function defaultExecPluginHost(): ExecPluginHost {
+  return {
+    platform: process.platform,
+    env: process.env,
+    isFile: (path) => statSync(path, { throwIfNoEntry: false })?.isFile() === true,
+  };
+}
+
+function defaultKubeconfigPath(): string {
+  return kubeconfigPath(process.env, homedir(), process.platform);
 }
 
 /**

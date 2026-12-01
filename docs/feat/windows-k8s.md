@@ -280,15 +280,106 @@ win32-native test runs its POSIX twin on Mac/Linux, like
 
 ## Execution
 
-*(executor)*
+*— DeepSeek V4.1 Flash (exec), 2026-12-01*
 
-Step 0 (before any edit, on the PC): refresh `%USERPROFILE%\tentacle-w2` from a
-bundle of this branch (`.tentacle/tmp/windows-recount/step0.ps1` lines 3-8
-pattern, own ref), run the Repro probe and paste its output above; run natively
-`packages/k8s/test/kubeconfig.test.ts`, `packages/cli/test/engine-select.test.ts`,
-`packages/cli/test/pod-binary*.test.ts`, `packages/cli/test/kept-cmd.test.ts`
-and record pass/fail. Then T1–T4 red (Mac + PC), implement, green (Mac + PC),
-`bun run check` on the Mac.
+**Step 0 — the load-bearing check, on the PC** (`ssh -i ~/.ssh/win-pc-key
+giuli@192.168.1.2`, bun 1.4.5; the planning session had no ssh, this one did).
+
+Probe (`%USERPROFILE%\wk8s-tmp\probe.ts`, the Context's script + a line 5b):
+
+```
+bun 1.4.5 systemRoot=C:\WINDOWS which(whoami)=C:\WINDOWS\system32\whoami.exe which(plugcmd,PATH)=C:\Users\giuli\wk8s-tmp\bin\plugcmd.cmd
+1 bare .exe via PATH: ok=true code=0 out="laptop-8pji0g6s\\giuli" err=""
+2 bare .cmd via PATH: ok=true code=0 out="ARGS=[\"a b\" c]\r\nONE=[a b]" err=""
+3 absolute .cmd: ok=true code=0 out="ARGS=[\"a b\" c]\r\nONE=[a b]" err=""
+4 absolute .cmd, %Path% arg: THROW The argument 'args[1]' contains a cmd.exe special character and cannot be safely passed to a .bat/.cmd file. Received "%Path%"
+5 cmd.exe /d /s /c verbatim: ok=true code=0 out="ARGS=[\"a b\" \"c\"]\r\nONE=[a b]" err=""
+5b same WITHOUT windowsVerbatimArguments: ok=false code=1 out="" err="Impossibile trovare il percorso di rete."
+```
+
+Line 5 is exactly OD1's expectation (`ARGS=["a b" "c"]`, `ONE=[a b]`) ⇒ the
+assumption HOLDS: `windowsVerbatimArguments: true` hands the whole line to
+`cmd.exe` intact, and 5b shows it is load-bearing, not decoration. Two facts the
+plan did not know, both recorded rather than re-planned: Bun 1.4.5 **does** start
+a bare and an absolute `.cmd` (lines 2-3), so T4's `.cmd` case is NOT red on
+today's code; and Bun's own route throws on a `%` argument (line 4) — the reason
+the `.cmd` path is ours (OD2) with an explicit refusal, not Bun's escaping.
+`PATHEXT` on this box is `.COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC;.CPL`,
+so the resolver's default list applies only when it is unset.
+
+**Step 0 — native baseline** (PC checkout `C:\Users\giuli\tentacle-w2` @ 778e27a4,
+an ancestor of this branch with no diff in the files touched here):
+`bun test` on `k8s/test/kubeconfig.test.ts`, `cli/test/engine-select.test.ts`,
+`cli/test/pod-binary.test.ts`, `cli/test/pod-binary-build.test.ts`,
+`cli/test/kept-cmd.test.ts` → **141 pass, 9 skip (pre-existing, kept-cmd), 0 fail**
+⇒ D3 confirmed: the pod-binary path needs no change on win32.
+
+**Red before green.** `kubeconfigPath` and `execPluginSpawn` were first added
+with today's behaviour (`split(":")`, host `join`, `[command, ...args]`) and the
+new tests written against the plan's assertions: **16 fail / 19 pass** across
+`k8s/test/kubeconfig-path.test.ts`, `k8s/test/exec-plugin.test.ts` and
+`cli/test/engine-select.test.ts`. Sample reds: `kubeconfigPath` win32 →
+`"C"`; posix `:/a` → `""`; win32 default → `"C:\Users\u/.kube/config"` (host
+`join`); T2 → `kubeconfig has no current-context … no kubeconfig at C`;
+`execPluginSpawn` win32 → `["kubelogin", …]` unchanged. T4 passed on POSIX at
+that point (a script by absolute path spawns the same either way) — see the
+`.cmd` note above for why its native twin was not red either. **The red stands on
+T1/T2/T3, which are the resolution assertions.**
+
+**Implemented** in the plan's order: D1 `kubeconfigPath(env, homeDir, platform)`
++ `pathOf` in `packages/k8s/src/kube-auth.ts`; `defaultKubeconfigPath()` now
+delegates to it; `packages/cli/src/engine-select.ts` deletes its private copy and
+calls `kubeconfigPath(io.env, io.homeDir, io.platform)`. D2 `ExecPluginHost` /
+`ExecPluginSpawn` / `execPluginSpawn` / `defaultExecPluginHost`, `runExecPlugin`
+exported with an injectable host, spawning `execPluginSpawn(...)`'s argv with
+`windowsVerbatimArguments` only when the spawn asks for it. D3 nothing.
+
+**Drift from the Implementation (2 items, both found natively, both kept in the
+doc rather than forced):**
+
+1. **The resolver's env** is `{ ...host.env, ...execOverrides }`, and the
+   process's env stays `{ ...process.env, ...execOverrides }` (today's, byte for
+   byte). The Implementation said only "builds the env as today, then spawns";
+   the first cut passed that same `process.env`-derived object to the resolver,
+   which **wiped the injected `PATH`** and made native T4 fail
+   (`exec credential plugin "plug" not found (searched PATH with .COM .EXE …)`).
+   A kubeconfig's own `env` entries must override in both worlds, and the host
+   supplies the substrate — the injectable seam the whole design rests on.
+2. **`cli/test/engine-select.test.ts`'s `HOME_KUBECONFIG`** was `join("/home/u",
+   ".kube", "config")` (host `join`, a `windows-test-triage` leftover). Its `io`
+   fixtures inject `platform: "linux"`, and the rule now follows the INJECTED
+   platform — so on the PC three pre-existing `kubeNamespace` tests failed on the
+   backslash path. The fixture is the POSIX literal `/home/u/.kube/config` now,
+   which is T1's own rule ("exact strings, not host `join`"); nothing else in
+   that file changed.
+
+**Green.** Mac: `kubeconfig-path.test.ts` + `exec-plugin.test.ts` +
+`engine-select.test.ts` + `kubeconfig.test.ts` → **42 pass, 0 fail**. PC (the
+same files, plus `pod-binary.test.ts`, `pod-binary-build.test.ts`,
+`kept-cmd.test.ts`) → **158 pass, 9 pre-existing skips, 0 fail**, including both
+win32 T4 real spawns (`plug.cmd` → token `a b`; a `.cmd` that `exit /b 3` →
+`failed: boom`). `bunx tsc -p packages/k8s` clean; `bunx tsc -p packages/cli`
+reports only its 162 pre-existing standalone-config errors (none in
+`engine-select.ts` — the root config is the gate's authority); `bunx biome check`
+clean on all five changed files. The full gate is the orchestrator's, not run
+here.
+
+**Mutation checks (paste).**
+
+- *T2, restore the local `split(":")` copy* (`engine-select.ts`):
+  `(fail) kubeNamespace > a win32 host splits KUBECONFIG on ;` — 18 pass, 1
+  fail; reverted → 19 pass, 0 fail.
+- *OD1, drop `windowsVerbatimArguments` on the PC*: both T4 win32 tests fail —
+  `exec credential plugin "plug" failed: Impossibile trovare il percorso di rete.`
+  and `'""C:\…\boom.CMD""' non è riconosciuto come comando interno o esterno`
+  ("`""…""`" is not recognized as an internal or external command) — 0 pass, 2
+  fail; restored → 2 pass, 0 fail.
+- *The stub phase itself* is the third mutation: today's two implementations ⇒ 16
+  reds, as above.
+
+**Per slice:** T1 DONE · T2 DONE · T3 DONE · T4 DONE (Mac + PC) · D1 DONE · D2
+DONE · D3 DONE (no change needed, re-confirmed natively) · changelog DONE ·
+Review PARTIAL (left to the reviewer).
 
 ## Review
 
