@@ -1,1 +1,0 @@
-- **iPhone: built-in tool switches.** The Tools sheet gains a «Built-in» segment (a switch per tool group, with its ~token cost); skills expand to their description; every switch uses the app's accent; sheets and the permission sheet get a centred header band.

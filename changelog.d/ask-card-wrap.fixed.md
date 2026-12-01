@@ -1,1 +1,0 @@
-- **The permission sheet fits narrow iPhones.** A desktop ask's four actions wrap to a second line instead of pushing «Allow 10 min» off screen.

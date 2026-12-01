@@ -20,8 +20,8 @@
   <img alt="Podman" src="art/badges/podman.svg">
   <img alt="x64 · arm64" src="https://img.shields.io/badge/x64%20%C2%B7%20arm64-555">
 <!-- quality-badges:start -->
-  <img alt="coverage 86%" src="https://img.shields.io/badge/coverage-86%25-green">
-  <img alt="tests: 22,240 passing" src="https://img.shields.io/badge/tests-22%2C240%20passing-brightgreen">
+  <img alt="coverage 87%" src="https://img.shields.io/badge/coverage-87%25-green">
+  <img alt="tests: 23,649 passing" src="https://img.shields.io/badge/tests-23%2C649%20passing-brightgreen">
 <!-- quality-badges:end -->
 </p>
 

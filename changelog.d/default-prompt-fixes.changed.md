@@ -1,1 +1,0 @@
-- **The default system prompt covers editing and working efficiently.** It adds rules for throwaway scripts and targeted file edits, and a "Working efficiently" section. A `PROMPT.md` left unedited since an earlier version gets the new default without the file being rewritten; an edited file or an explicit `systemPromptFile` is used as before.

@@ -1,1 +1,0 @@
-- **Kubernetes from native Windows.** `KUBECONFIG` lists are split on `;` there (a `:` is inside every `C:\…` path), and exec-credential plugins that are `.exe`, `.cmd` or `.bat` are found on `PATH` through `PATHEXT` and run — a `.cmd` shim through `cmd.exe` with its arguments handed over verbatim.
