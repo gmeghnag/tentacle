@@ -32,6 +32,7 @@ import {
   type DaemonFact,
   type DaemonFault,
   type PsFacts,
+  type PsSession,
   type RunFact,
   liveSessions,
   psRows,
@@ -340,11 +341,24 @@ export function ttysOfPids(pids: readonly number[]): Map<number, string> {
 }
 
 /**
- * What `tentacle connect <arg>` says for an `arg` that is no paired computer: the
+ * What the attach hint says for an `arg` that is no paired computer: the
  * command that works for a session id or a folder (docs/feat/ps-how-to-reach.md
  * D6), or `undefined` (nothing matches, or the gather failed). Dials daemons
  * only for an id- or path-shaped argument, inside the same bound as `ps`.
  */
+/**
+ * The live sessions `attach <id>` may resolve to, and their short ids: `ps`'s own
+ * gather, bounded and read-only (it never attaches). `attach` asks this only for
+ * an id-shaped argument (`needsSessions`).
+ */
+export async function liveSessionIndex(
+  deps: PsDeps,
+): Promise<{ sessions: readonly PsSession[]; shorts: ReadonlyMap<string, string> }> {
+  const { facts, now } = await gatherPsFacts(deps, false);
+  const view = psRows(facts, now, deps.home);
+  return { sessions: liveSessions(view), shorts: shortIds(view) };
+}
+
 export async function explainConnectTarget(
   arg: string,
   deps: PsDeps & { readonly cwd: string },

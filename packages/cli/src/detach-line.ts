@@ -48,7 +48,7 @@ export type DetachLineInput =
   | {
       /** The local worker's session now lives in the project's daemon. */
       readonly kind: "daemon";
-      /** The session's uid: what `--resume` wants, in full. */
+      /** The session's uid: what `attach` wants, in full (docs/feat/session-verbs.md D1). */
       readonly uid: string;
       /** The project folder, already written `~`-relative by the caller. */
       readonly cwd: string;
@@ -72,8 +72,9 @@ export type DetachLineInput =
 
 /**
  * The line. One wording, three facts: WHERE the session is, WHAT it is, and the
- * ONE command that brings it back — the plain `--resume`/`attach` (RA6), never
- * a `/remote-control` or a URL.
+ * ONE command that brings it back — `tentacle attach <uid|name>`
+ * (docs/feat/session-verbs.md: ONE verb for "get into a live session"), never a
+ * `/remote-control` or a URL.
  */
 export function detachedLine(input: DetachLineInput): string {
   if (input.kind === "workload") {
@@ -90,5 +91,5 @@ export function detachedLine(input: DetachLineInput): string {
   }
   const pid = input.pid === undefined ? "" : ` (pid ${input.pid})`;
   const relay = input.relay === true ? " · paired phones can follow it" : "";
-  return `detached · session ${input.uid} runs in the daemon for ${input.cwd}${pid} · back: tentacle --resume ${input.uid}${relay}`;
+  return `detached · session ${input.uid} runs in the daemon for ${input.cwd}${pid} · back: tentacle attach ${input.uid}${relay}`;
 }

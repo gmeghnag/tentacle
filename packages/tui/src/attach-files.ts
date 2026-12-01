@@ -389,7 +389,7 @@ export async function collectAttachments(
  * - `refused` — images were found and NONE could be attached: an over-cap PNG,
  *   a HEIC, a re-dropped duplicate, a failed `/attach`. Show every refusal and
  *   do NOT insert the text: putting a path back into the prompt after a failed
- *   `/attach /nope.png` would hand the literal command to the model.
+ *   `/attachment /nope.png` would hand the literal command to the model.
  */
 export type AttachmentDecision =
   | {
@@ -406,7 +406,7 @@ export type AttachmentDecision =
 /** Options for `attachPaths`/`decideAttachment`. */
 export interface DecideOptions extends CollectOptions {
   /**
-   * The user SAID "a file" (`/attach <path…>`): then every failure is a
+   * The user SAID "a file" (`/attachment <path…>`): then every failure is a
    * refusal the TUI shows. Absent, a candidate whose BYTES are not an image
    * means the paste was never an attachment (owner Q3 (a)).
    */
@@ -425,7 +425,7 @@ export interface DecideOptions extends CollectOptions {
  * refusal the caller shows beside the images that did pass — so a pasted
  * `shot.png` + `IMG.HEIC` attaches the PNG and says why the HEIC did not.
  *
- * `explicit` (`/attach <path…>`) shows EVERY failure: there the user said "a
+ * `explicit` (`/attachment <path…>`) shows EVERY failure: there the user said "a
  * file", so a missing one is an error worth a sentence.
  */
 export async function attachPaths(

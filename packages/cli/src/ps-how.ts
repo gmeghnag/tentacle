@@ -108,15 +108,18 @@ export function howOf(opener: Opener, short: string | undefined, home: string): 
         return NO_HOW;
       }
       if (opener.name !== undefined && plain(opener.name)) {
-        return `tentacle connect ${opener.name}${short !== undefined ? ` --resume ${short}` : ""}`;
+        return `tentacle attach ${opener.name}${short !== undefined ? ` --resume ${short}` : ""}`;
       }
       const folder = shellFolder(opener.cwd, home);
       if (folder === undefined) {
         return NO_HOW;
       }
-      return opener.refused === true
-        ? `pair it: cd ${folder} && tentacle pair`
-        : `cd ${folder} && tentacle --resume${short !== undefined ? ` ${short}` : ""}`;
+      if (opener.refused === true) {
+        return `pair it: cd ${folder} && tentacle pair`;
+      }
+      // ONE verb (docs/eval/session-verbs.md): an id opens that session from
+      // anywhere; a daemon row opens as the folder it serves.
+      return short !== undefined ? `tentacle attach ${short}` : `tentacle attach ${folder}`;
     }
   }
 }
@@ -150,8 +153,8 @@ export function howWorkload(w: WorkloadHow): string {
 const INDENT = "        ";
 
 /**
- * What `tentacle connect <arg>` says when `arg` names no paired computer, or
- * `undefined` when it matches nothing `ps` knows. `sessions` is `liveSessions`
+ * What the `attach`/pairing hints say for an `arg` that names no paired
+ * computer, or `undefined` when it matches nothing `ps` knows. `sessions` is `liveSessions`
  * (one per uid), `shorts` their short ids as `ps` prints them, `daemons` the
  * openers of the running daemons.
  */
@@ -190,7 +193,7 @@ export function connectHint(
       const folder = shellFolder(target, ctx.home);
       return folder === undefined
         ? undefined
-        : `${said} is a folder with no daemon running\n${INDENT}open it with: cd ${folder} && tentacle`;
+        : `${said} is a folder with no daemon running\n${INDENT}start one: cd ${folder} && tentacle daemon, then: tentacle attach ${folder}`;
     }
     const paired =
       daemon.name !== undefined && plain(daemon.name)
@@ -203,9 +206,9 @@ export function connectHint(
 }
 
 /** A ≥4-character hex prefix: a `ps` ID. */
-const isIdArg = (arg: string): boolean => /^[0-9a-f]{4,}$/i.test(arg);
+export const isIdArg = (arg: string): boolean => /^[0-9a-f]{4,}$/i.test(arg);
 /** A folder as typed: it holds a `/` or starts with `~` or `.`. */
-const isPathArg = (arg: string): boolean => arg.includes("/") || /^[~.]/.test(arg);
+export const isPathArg = (arg: string): boolean => arg.includes("/") || /^[~.]/.test(arg);
 
 /** Only an id- or path-shaped argument is worth asking the daemons about (OD5). */
 export const hintable = (arg: string): boolean => isIdArg(arg) || isPathArg(arg);

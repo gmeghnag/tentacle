@@ -146,7 +146,7 @@ export interface CommandContext {
   readonly mcpStatus: AppProps["mcpStatus"];
   /** The dock's Ctrl+T toggle (`/agents`: the key and the command cannot disagree). */
   readonly toggleAgents: () => void;
-  /** `/attach <path>`'s body (the attachments own it). */
+  /** `/attachment <path>`'s body (the attachments own it). */
   readonly attachCommand: (raw: string) => void;
   /** Write a text to the clipboard. */
   readonly clipboard: (text: string) => Promise<void>;

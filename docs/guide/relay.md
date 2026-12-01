@@ -44,8 +44,8 @@ compare the 6-digit code on both screens and confirm on the computer.
 
 ```sh
 tentacle pair                                         # on the daemon host
-tentacle connect --pair '<tentacle://pair?…>'         # once, on the laptop: answer y on the host
-tentacle connect <name>                               # from then on, from anywhere
+tentacle pair '<tentacle://pair?…>'                   # once, on the laptop: answer y on the host
+tentacle attach <name>                                # from then on, from anywhere
 ```
 
 The laptop's key is kept in the macOS Keychain (else a `0600` file).
@@ -58,7 +58,7 @@ tentacle devices revoke <name|id-prefix>   # cut one off (--project, --all-proje
 tentacle devices reset [--yes]             # forget every device: they must pair again
 ```
 
-On the laptop, `tentacle connect --forget <name>` drops a pairing.
+On the laptop, `tentacle pair --forget <name>` drops a pairing.
 
 ## Configure
 

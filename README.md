@@ -66,7 +66,7 @@ tentacle "summarise src/"                  # one-shot
 tentacle run --engine docker --image <ref> # the same agent, in a container
 ```
 
-In a local session, `/remote-control` lets a paired phone or `tentacle connect` follow and drive it; `/remote-control off` brings it back, and `/pair` pairs a phone without leaving the TUI. At launch: `tentacle --remote-control [--pair] [--continue] [--path <dir>]` ([remote guide](docs/guide/remote.md)).
+In a local session, `/remote-control` lets a paired phone or `tentacle attach` follow and drive it; `/remote-control off` brings it back, and `/pair` pairs a phone without leaving the TUI. At launch: `tentacle --remote-control [--pair] [--continue] [--path <dir>]` ([remote guide](docs/guide/remote.md)).
 
 ## Documentation
 
@@ -74,7 +74,7 @@ In a local session, `/remote-control` lets a paired phone or `tentacle connect` 
 | --- | --- |
 | Install and first run | [INSTALL.md](INSTALL.md) |
 | Ways to run: local, Docker, Podman, Kubernetes, kept workloads, logs | [docs/guide/running.md](docs/guide/running.md) |
-| Remote: `daemon` / `connect` | [docs/guide/remote.md](docs/guide/remote.md) |
+| Remote: `daemon` / `attach` | [docs/guide/remote.md](docs/guide/remote.md) |
 | MCP: servers in tentacle, tentacle as an MCP server | [docs/guide/mcp.md](docs/guide/mcp.md) |
 | A2A: other agents call tentacle, tentacle calls them | [docs/guide/a2a.md](docs/guide/a2a.md) |
 | Relay: reach a daemon with no open port, pair a phone or a laptop | [docs/guide/relay.md](docs/guide/relay.md) |

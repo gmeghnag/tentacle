@@ -173,7 +173,7 @@ export async function storeKey(
       return "keychain";
     } catch (error) {
       notice(
-        `[connect] ${error instanceof Error ? error.message : String(error)} — keeping it in a 0600 file instead\n`,
+        `[attach] ${error instanceof Error ? error.message : String(error)} — keeping it in a 0600 file instead\n`,
       );
     }
   }

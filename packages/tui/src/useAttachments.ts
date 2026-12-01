@@ -109,7 +109,7 @@ export interface AttachLayer {
   restoreDocuments(documents: readonly AttachedDocument[] | undefined): void;
   /** A pasted/dropped text: prose inserts, attachment paths become chips, a refusal is said. */
   routeAttach(text: string): void;
-  /** `/attach <path…>`, the explicit form (every failure a refusal). */
+  /** `/attachment <path…>`, the explicit form (every failure a refusal). */
   attachCommand(raw: string): void;
   /** An unbracketed drop + Enter: paths become chips and NOTHING is sent (decision 5). */
   convertToChips(text: string): void;
@@ -246,14 +246,14 @@ export function useAttachments(host: AttachHost): AttachLayer {
     ],
   );
   /**
-   * `/attach <path…>`: the explicit form (every failure a refusal). A relative
+   * `/attachment <path…>`: the explicit form (every failure a refusal). A relative
    * path resolves against the LAPTOP's cwd, never the `cwd` prop (P15).
    */
   const attachCommand = useCallback(
     (raw: string): void => {
       const parsed = parseAttachCommand(raw, home !== undefined ? { home } : {});
       if (parsed === null) {
-        pushNotice("_Usage: `/attach <path>` (a path may be dragged into the terminal)_");
+        pushNotice("_Usage: `/attachment <path>` (a path may be dragged into the terminal)_");
         return;
       }
       const paths = parsed.paths.map((path) => resolve(localCwd, path));

@@ -67,13 +67,8 @@ describe("`--sessions`: the flat table of every live session, built from facts",
     const table = renderPsTable(v, HOME);
     expect(cells(table[0] ?? "")).toEqual(["ID", "WHAT", "STATE", "HOW TO OPEN IT"]);
     expect(table.slice(1).map(cells)).toEqual([
-      [
-        "a3f9c2",
-        "on daemon ~/tentacle",
-        "turn running",
-        "cd ~/tentacle && tentacle --resume a3f9c2",
-      ],
-      ["7be104", "on daemon ~/tentacle", "idle 12m", "cd ~/tentacle && tentacle --resume 7be104"],
+      ["a3f9c2", "on daemon ~/tentacle", "turn running", "tentacle attach a3f9c2"],
+      ["7be104", "on daemon ~/tentacle", "idle 12m", "tentacle attach 7be104"],
       ["51aa07", "only in this terminal", "idle 3m", "from that window (or /remote-control there)"],
       ["e8f310", "in podman tnt-a1b2", "running", "tentacle attach tnt-a1b2"],
     ]);
@@ -142,7 +137,7 @@ describe("a daemon that did not list: no session of it, and it says why", () => 
       "  how       pair it: cd ~/tentacle && tentacle pair",
     );
     expect(how({ kind: "tls" })).toBe("  how       pair it: cd ~/tentacle && tentacle pair");
-    expect(how({ kind: "not_responding" })).toBe("  how       cd ~/tentacle && tentacle --resume");
+    expect(how({ kind: "not_responding" })).toBe("  how       tentacle attach ~/tentacle");
   });
 });
 
@@ -212,7 +207,7 @@ describe("DAEMONS: one row per daemon record, in record order", () => {
       "  sessions  3",
       "  relay     on",
       "  state     ok",
-      "  how       tentacle connect assistant",
+      "  how       tentacle attach assistant",
     ]);
     expect(renderDaemonVerbose(view(), HOME)).toEqual([]);
     expect(renderDaemonQuiet([])).toEqual([]);
@@ -371,11 +366,11 @@ describe("`ps -v`: one block per TUI, daemon and live run", () => {
       "  sessions  1",
       "  relay     ?",
       "  state     ok",
-      "  how       cd ~/tentacle && tentacle --resume",
+      "  how       tentacle attach ~/tentacle",
       "  session   a3f9c2aa-1111-4a45-9051-8a957fa31811 · fix login bug",
       "    state   turn running",
       "    clients —",
-      "    how     cd ~/tentacle && tentacle --resume a3f9c2",
+      "    how     tentacle attach a3f9c2",
       "workload tnt-a1b2 · podman",
       "  session   e8f310dd",
       "  state     running",

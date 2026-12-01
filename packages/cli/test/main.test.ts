@@ -170,7 +170,10 @@ describe("cli main (end-to-end)", () => {
     expect(out).toEqual([]);
   });
 
-  test("attach without a pod name prints usage and exits non-zero", async () => {
+  test("attach with no target is this folder's daemon, and says so when none runs", async () => {
+    // docs/feat/session-verbs.md D4: no argument = this folder's daemon, and
+    // `attach` NEVER starts one — so with none running it fails, names the
+    // command that would start it, and prints the usage line.
     const out: string[] = [];
     const err: string[] = [];
     const code = await main(["bun", "cli", "attach"], {
@@ -178,7 +181,8 @@ describe("cli main (end-to-end)", () => {
       err: (t) => err.push(t),
     });
     expect(code).toBe(1);
-    expect(err.join("")).toContain("usage: tentacle attach <name>");
+    expect(err.join("")).toContain("no daemon runs for this folder");
+    expect(err.join("")).toContain("usage: tentacle attach [<url|folder|name|id>]");
     expect(out).toEqual([]);
   });
 

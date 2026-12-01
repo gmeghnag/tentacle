@@ -2021,6 +2021,31 @@ describe("closing sessions (sessions outlive connections)", () => {
     other.close();
   });
 
+  test("closeSession(ifLast) resolves the daemon's own answer: false when it only detached, true when it ended", async () => {
+    // The truth a quitting TUI's exit line needs (docs/feat/session-verbs.md D3,
+    // review round 4 MEDIUM 2): `closeSession` resolved `undefined`, so a caller
+    // could only ASSUME the session was gone — and printed «ended and archived»
+    // for an `ifLast` close the daemon had refused.
+    // Mutation: `closeSession` back to `.then(() => undefined)` → this fails.
+    const host = makeHost(slow(1), noopEnv);
+    const other = await connected(host);
+    const x = await other.openSession(undefined, undefined, "X");
+    const client = await connected(host);
+    await client.openSession(x, undefined, "X");
+    expect(host.get(x)?.attachedCount).toBe(2);
+    // Another client is attached: the daemon detaches this one and closes nothing.
+    expect(await client.closeSession(x, { ifLast: true })).toBe(false);
+    expect(host.get(x)?.attachedCount).toBe(1);
+    // The last one out: this request ENDED the live session.
+    expect(await other.closeSession(x, { ifLast: true })).toBe(true);
+    expect(host.get(x)).toBeUndefined();
+    // Not `ifLast`: always a real close, so an unknown id (already closed above) is
+    // a no-op success that ended nothing.
+    expect(await client.closeSession(x)).toBe(false);
+    client.close();
+    other.close();
+  });
+
   test("closeSessions() is bounded: a daemon that never answers does not block the exit", async () => {
     const [daemonCh, clientCh] = createChannelPair();
     new RpcPeer(daemonCh, {

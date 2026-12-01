@@ -235,6 +235,11 @@ describe("D2 /quit on a run TUI with others on the session", () => {
     await delay(40);
     await type(app.stdin, "/quit");
     expect(app.lastFrame() ?? "").not.toContain("close the session for all");
+    expect(app.lastFrame() ?? "").toContain(
+      "the agent is still working — end it? (/detach leaves it running) (y/N)",
+    );
+    expect(s.log.cancels).toEqual([]);
+    await type(app.stdin, "y");
     expect(s.log.cancels).toEqual(["F1"]);
     expect(probe.exited()).toBe(false);
     f.push({ type: "turn_end", reason: "cancelled" });

@@ -97,6 +97,7 @@ const TABLE: readonly (readonly [KeyEffect, string])[] = [
   [{ kind: "permissionStop" }, "permissionStop()"],
   [{ kind: "pasteReply" }, "pasteReply()"],
   [{ kind: "exit" }, "exit()"],
+  [{ kind: "quitRequest" }, "requestQuit(false)"],
   // The one a mis-wire turns into a silent send.
   [{ kind: "abortTurn" }, "stopTurn()"],
   [{ kind: "routeAttach", text: "x.png" }, 'routeAttach("x.png")'],
@@ -163,13 +164,17 @@ describe("executeEffects", () => {
       host,
     );
     // `quit` closes for all FIRST, then asks — the order the inline handler used.
-    expect(calls).toEqual(["setQuitConfirm(null)", "closeForAll()", "requestQuit(true)"]);
+    // The dialog's own answer travels WITH the confirmation (review round 4 M1):
+    // the hook never re-derives «close for all» from a count of its own.
+    expect(calls).toEqual(["setQuitConfirm(null)", "closeForAll()", "requestQuit(true,true)"]);
   });
 
-  test("a quit that does not close for all still asks", () => {
+  test("a quit that does not close for all still asks, and says it does not", () => {
     const { host, calls } = spyHost();
     executeEffect({ kind: "quit", closeForAll: false }, host);
-    expect(calls).toEqual(["requestQuit(true)"]);
+    // Mutation: `host.requestQuit(true)` (dropping the answer) → the hook would
+    // fall back to its own count and could end another client's session.
+    expect(calls).toEqual(["requestQuit(true,false)"]);
   });
 
   test("no effects means no calls", () => {

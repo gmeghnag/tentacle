@@ -42,7 +42,7 @@ export interface KeyHost {
   // --- input / dialogs
   toggleAutoApprove(): void;
   setQuitConfirm(facts: QuitConfirmFacts | null): void;
-  requestQuit(confirmed: boolean): void;
+  requestQuit(confirmed: boolean, closeForAll?: boolean): void;
   closeForAll(): void;
   setChord(state: ChordState): void;
   sendNow(): void;
@@ -163,7 +163,9 @@ export function executeEffect(effect: KeyEffect, host: KeyHost): void {
       if (effect.closeForAll) {
         host.closeForAll();
       }
-      host.requestQuit(true);
+      // The dialog's own answer travels WITH the confirmation: the hook never
+      // re-derives «close for all» from a count of its own (review round 4 M1).
+      host.requestQuit(true, effect.closeForAll);
       return;
     case "setChord":
       host.setChord(effect.state);
@@ -203,6 +205,9 @@ export function executeEffect(effect: KeyEffect, host: KeyHost): void {
       return;
     case "exit":
       host.exit();
+      return;
+    case "quitRequest":
+      host.requestQuit(false);
       return;
     case "abortTurn":
       host.stopTurn();

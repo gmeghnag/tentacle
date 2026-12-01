@@ -281,11 +281,11 @@ export function placeView(place: HopPlace, daemonInPod: boolean): HopTargetView 
 
 /** The badge a place paints (D3: `local` has none, as today). */
 function badgeOf(place: HopPlace): TargetBadge | null {
-  // RA5: the daemon's own badge is `⇄ remote` — the PLACE is the whole fact, so
+  // RA5: the daemon's own badge is `⇄ daemon` — the PLACE is the whole fact, so
   // the badge carries no field for it. A WORKLOAD still names its engine and
   // name; `local` has none, as today.
   if (place.kind === "daemon") {
-    return { remote: true };
+    return { daemon: true };
   }
   return place.kind !== "workload"
     ? null

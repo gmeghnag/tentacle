@@ -187,7 +187,7 @@ function defaultHome(): string | undefined {
     return undefined;
   }
 }
-/** The laptop process's cwd: what a relative `/attach` path means (P15). */
+/** The laptop process's cwd: what a relative `/attachment` path means (P15). */
 function defaultLocalCwd(): string {
   try {
     return process.cwd();
@@ -264,6 +264,8 @@ export function App({
   pair,
   daemonInPod = false,
   detachOnQuit = false,
+  closeOnQuit,
+  othersOnSession,
   sessions,
   runQuit,
   autoAccept,
@@ -281,6 +283,26 @@ export function App({
   hostPlatform,
 }: AppProps): ReactElement {
   const { exit } = useApp();
+  // The TYPED `/quit` (`/exit`) of a daemon-hosted session ENDS it
+  // (docs/eval/session-verbs.md D3): `useQuitClear` sets `quitExitRef` when its
+  // decision is to leave, and the two exits the quit path reaches — at once, or
+  // after the turn it stopped has settled (`useTurnDriver`) — go through this
+  // wrapper. Every other exit (a hop's swap, a command's) is untouched, and an
+  // implicit one never reaches here at all.
+  const quitExitRef = useRef(false);
+  // Whether that quit answered `y` to «close it for all»: what `closeOnQuit`
+  // is told, so an unconfirmed close stays `ifLast` (app-types `closeOnQuit`).
+  const quitForAllRef = useRef(false);
+  // The daemon's answer to «how many OTHER clients are on this session?», asked
+  // once by `useQuitClear` before a `/quit`: null until it lands. App's ref, like
+  // the two above (§7: the hook owns no state and no ref of its own).
+  const othersProbeRef = useRef<number | null>(null);
+  const quitExit = useCallback(() => {
+    if (quitExitRef.current) {
+      closeOnQuit?.(quitForAllRef.current);
+    }
+    exit();
+  }, [closeOnQuit, exit]);
   const { stdout } = useStdout();
   // The host platform the key routing reads, resolved ONCE: a console's byte
   // meanings are the host's, and a test supplies them as data
@@ -1796,7 +1818,7 @@ export function App({
       joinCards,
       askContext,
       wakeIfPending,
-      exit,
+      exit: quitExit,
       runRef,
       // The hop's view of this TUI's turns (D9/H5): absent where no `hop` prop is,
       // i.e. exactly the origins where the model is not offered the tool (D8).
@@ -1973,9 +1995,14 @@ export function App({
     setQuitConfirm,
     runQuit,
     detachOnQuit,
+    closeOnQuit,
+    othersOnSession,
+    othersProbeRef,
     pushNotice,
     wakeIfPending,
-    exit,
+    quitExitRef,
+    quitForAllRef,
+    exit: quitExit,
     // OD6: a `/clear` drops the pending hop fact with the conversation it belonged
     // to (`hop?.clearPending`, a ref read at call time — no dep cycle).
     clearHopPending: () => hopTurnPort.clearPending?.(),

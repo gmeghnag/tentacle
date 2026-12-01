@@ -152,7 +152,9 @@ describe("parseArgs: nothing is silently ignored", () => {
   });
 
   test("positional counts are enforced", () => {
-    expect(error([], ARGS.attach)).toBe("missing argument");
+    // `attach` takes NO argument (this folder's daemon) or exactly one target
+    // (docs/feat/session-verbs.md D4) — never two.
+    expect(ok([], ARGS.attach).positional).toEqual([]);
     expect(error(["a", "b"], ARGS.attach)).toBe('unexpected argument "b"');
     expect(error(["--image", "x", "a", "b"], ARGS.run)).toBe('unexpected argument "b"');
     expect(error(["extra"], ARGS.daemon)).toBe('unexpected argument "extra"');

@@ -255,7 +255,7 @@ describe("openHosted (`--resume` of a daemon session)", () => {
       await openHosted({ build: rig.build, shared: rig.shared, uid: UID, status: () => {} }),
     );
     expect(result.startup.place).toEqual({ kind: "daemon" });
-    expect(result.startup.badge).toEqual({ remote: true });
+    expect(result.startup.badge).toEqual({ daemon: true });
     expect(result.startup.daemonInPod).toBe(false);
     const controller = result.runtime.createSession();
     expect(controller.sessionId).toBe(UID);

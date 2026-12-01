@@ -71,7 +71,7 @@ function fakeHop() {
 const LOCAL: HopTargetView = { place: { kind: "local" }, daemonInPod: false };
 const DAEMON: HopTargetView = {
   place: { kind: "daemon" },
-  badge: { remote: true },
+  badge: { daemon: true },
   daemonInPod: false,
 };
 

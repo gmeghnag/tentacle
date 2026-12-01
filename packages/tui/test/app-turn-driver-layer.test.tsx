@@ -167,7 +167,7 @@ describe("S9a: a turn streams, and the settle is the one place its fate is decid
     await delay(40);
     await type(app.stdin, "hold", 80);
     expect(strip(app.lastFrame())).toContain("Working…");
-    await type(app.stdin, "/exit");
+    await type(app.stdin, "/quit");
     // Stop first, exit from the settle: the tree unmounted (the notices feed's
     // cleanup is the only in-harness proof that the TUI really left).
     await delay(150);

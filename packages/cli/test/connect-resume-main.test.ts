@@ -19,7 +19,7 @@ import { startDaemon } from "../src/serve.ts";
  * `connectTui`. A picker closure in `main` that read `config` was therefore
  * outside its temporal scope: `let config` is declared BELOW the `connect`
  * branch, so the picker threw `ReferenceError` the moment the daemon had two
- * sessions to offer, and `main` printed `[connect error] …` instead of a picker.
+ * sessions to offer, and `main` printed `[attach error] …` instead of a picker.
  *
  * This runs the REAL command through `main` against a real `serve` daemon; the
  * injected picker cancels (`null`), so nothing mounts and the run exits 0.
@@ -130,10 +130,10 @@ describe("connect --resume <prefix> over the wire (docs/feat/session-short-id.md
 describe("connect --resume reaches the picker (the setting, not a ReferenceError)", () => {
   test("a terminal with two sessions: the picker is asked, with the file's `light`", async () => {
     // Mutation: the picker closure reads `config` (declared below this branch) →
-    // ReferenceError, `[connect error] …`, exit 1, and no pick at all.
+    // ReferenceError, `[attach error] …`, exit 1, and no pick at all.
     const out: string[] = [];
     const picks: { choices: readonly SessionChoice[]; theme: string | undefined }[] = [];
-    const code = await main(["bun", "cli", "connect", daemon.url, "--resume"], {
+    const code = await main(["bun", "cli", "attach", daemon.url, "--resume"], {
       err: (t) => out.push(t),
       out: () => {},
       terminal: { stdin: true, stdout: true },
@@ -147,7 +147,7 @@ describe("connect --resume reaches the picker (the setting, not a ReferenceError
       }) as unknown as typeof import("@tentacle/tui").pickSession,
     });
     const text = out.join("");
-    expect(text).not.toContain("[connect error]");
+    expect(text).not.toContain("[attach error]");
     expect(code).toBe(0);
     expect(picks).toHaveLength(1);
     expect(picks[0]?.choices.length).toBeGreaterThanOrEqual(2);
