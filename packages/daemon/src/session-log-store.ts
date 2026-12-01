@@ -34,7 +34,7 @@
  * is off: the daemon itself writes both files and is the owner it means.
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, readdir, rename, rm, stat, truncate } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, rm, stat, truncate } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type LoadResult,
@@ -59,6 +59,8 @@ import {
   encodeOwnerMarker,
   parseStateFile,
 } from "./daemon-state-file.ts";
+import { type RenameHold, renameHold, renameReplacing } from "./fs-atomic.ts";
+import { processAlive } from "./process-alive.ts";
 import { ARTIFACT_DIR_SUFFIX, SessionArtifacts } from "./session-artifacts.ts";
 import { BLOB_DIR_SUFFIX, SessionBlobs } from "./session-blobs.ts";
 import {
@@ -147,14 +149,28 @@ export interface LogAsideInfo {
 
 /** The writes the store makes; injectable so tests can count or fail one. */
 export interface LogStoreIo {
-  /** Append `data` to `path` (created if absent) in one write, then fsync. */
-  append(path: string, data: string): Promise<void>;
-  /** Write `data` to a NEW file at `path` and fsync it. */
-  writeDurable(path: string, data: string): Promise<void>;
+  /**
+   * Append `data` to `path` (created if absent) in one write, then fsync.
+   * Optional (default: the real file) so a test may inject just ONE seam.
+   */
+  append?(path: string, data: string): Promise<void>;
+  /** Write `data` to a NEW file at `path` and fsync it. Optional, as `append`. */
+  writeDurable?(path: string, data: string): Promise<void>;
+  /**
+   * Read a file for a replace (default `readFile(path, "utf8")`). Optional so
+   * the existing test `io` objects stay valid; injectable to fail a read.
+   */
+  read?(path: string): Promise<string>;
+  /**
+   * Replace `to` with `from` (default `renameReplacing`, the win32 retry), the
+   * lock hold's shared budget passed through. Optional so the existing `io`
+   * objects stay valid; injectable to count the attempts a replace cost.
+   */
+  rename?(from: string, to: string, hold?: RenameHold): Promise<void>;
 }
 
-const defaultIo: LogStoreIo = {
-  async append(path, data) {
+const defaultIo = {
+  async append(path: string, data: string): Promise<void> {
     const handle = await open(path, "a", 0o600);
     try {
       await handle.write(data);
@@ -163,7 +179,7 @@ const defaultIo: LogStoreIo = {
       await handle.close();
     }
   },
-  async writeDurable(path, data) {
+  async writeDurable(path: string, data: string): Promise<void> {
     const handle = await open(path, "w", 0o600);
     try {
       await handle.writeFile(data);
@@ -172,7 +188,7 @@ const defaultIo: LogStoreIo = {
       await handle.close();
     }
   },
-};
+} satisfies LogStoreIo;
 
 export interface LogSessionStoreOptions {
   /** Keep superseded segments (compaction, `context_reset`) in the file. Default `false`. */
@@ -258,15 +274,6 @@ function describeFsError(error: unknown): string {
     return `${FS_ERRORS[code] ?? "error"} (${code})`;
   }
   return error instanceof Error ? error.message : String(error);
-}
-
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as { code?: unknown }).code === "EPERM";
-  }
 }
 
 /** `.<uid>.jsonl.tmp-<pid>-<hex>`: a replace's temp; `.<uid>.state.json.tmp-…`: a state file's. */
@@ -707,6 +714,10 @@ export class LogSessionStore {
         await this.sweep();
       }
       const release = await this.lock(id);
+      // ONE budget for every rename of this hold (docs/feat/windows-persistence-fs.md
+      // F8): a second writer of this uid waits `lockWaitMs`, so the hold's
+      // replaces must not add up past it.
+      const hold = renameHold();
       try {
         // A LAPTOP view re-reads the sidecar UNDER the lock (docs/feat/
         // remote-access-u0b.md): the owner a flip made is the one this write
@@ -718,17 +729,17 @@ export class LogSessionStore {
           // A fork still pending (it failed before) goes first: it fails this save too.
           const pending = this.writers.get(id);
           if (pending?.forks) await this.writeForks(id, pending);
-          await this.writeLocked(id, op.update);
+          await this.writeLocked(id, op.update, hold);
           if (op.update.sidecar !== undefined) {
-            await this.writeStateLocked(id, op.update.sidecar);
+            await this.writeStateLocked(id, op.update.sidecar, hold);
           }
-        } else if (op.kind === "state") await this.writeStateLocked(id, op.data);
-        else if (op.kind === "aside") await this.asideLocked(id, op.reason);
+        } else if (op.kind === "state") await this.writeStateLocked(id, op.data, hold);
+        else if (op.kind === "aside") await this.asideLocked(id, op.reason, hold);
         else if (op.kind === "dropState") await rm(this.stateFile(id), { force: true });
         else if (op.kind === "forget") this.writers.delete(id);
-        else if (op.kind === "handToDaemon") return await this.handOverLocked(id);
-        else if (op.kind === "takeBack") await this.takeBackLocked(id, op.head);
-        else if (op.kind === "claim") await this.claimLocked(id, op.expect, op.sidecar);
+        else if (op.kind === "handToDaemon") return await this.handOverLocked(id, hold);
+        else if (op.kind === "takeBack") await this.takeBackLocked(id, op.head, hold);
+        else if (op.kind === "claim") await this.claimLocked(id, op.expect, op.sidecar, hold);
         else if (op.kind === "blob") {
           await this.blobs.write(id, op.blobId, op.bytes, op.tool === true ? { tool: true } : {});
         } else if (op.kind === "dropBlobs") await this.blobs.removeAll(id);
@@ -797,6 +808,7 @@ export class LogSessionStore {
     }
     try {
       const release = await this.lock(id);
+      const hold = renameHold(); // one budget for this hold's renames (F8)
       try {
         // Its NEW id's sidecar, under its lock: a laptop view never forks a
         // chat into a session the daemon owns (docs/feat/remote-access-u0b.md).
@@ -807,8 +819,8 @@ export class LogSessionStore {
           return;
         }
         this.advance(id, update);
-        await this.writeLocked(id, update);
-        if (update.sidecar !== undefined) await this.writeStateLocked(id, update.sidecar);
+        await this.writeLocked(id, update, hold);
+        if (update.sidecar !== undefined) await this.writeStateLocked(id, update.sidecar, hold);
         await this.linkForkBlobs(sourceId, update);
         await this.linkForkArtifacts(sourceId, update);
       } finally {
@@ -849,10 +861,10 @@ export class LogSessionStore {
   }
 
   /** The state file, atomically (temp + fsync + rename): the old one or the new one. */
-  private async writeStateLocked(id: string, data: string): Promise<void> {
+  private async writeStateLocked(id: string, data: string, hold: RenameHold): Promise<void> {
     const path = this.stateFile(id);
     try {
-      await this.writeWhole(path, data);
+      await this.writeWhole(path, data, hold);
     } catch (error) {
       throw new StateWriteError(`couldn't write ${path}: ${describeFsError(error)}`, {
         cause: error,
@@ -861,7 +873,7 @@ export class LogSessionStore {
   }
 
   /** The log moved aside whole (its bytes kept), the id free again. */
-  private async asideLocked(id: string, reason: string): Promise<void> {
+  private async asideLocked(id: string, reason: string, hold: RenameHold): Promise<void> {
     const path = this.file(id);
     let text: string;
     try {
@@ -870,7 +882,7 @@ export class LogSessionStore {
       if ((error as { code?: unknown }).code === "ENOENT") return;
       throw error;
     }
-    await this.asideRaw(id, text, reason);
+    await this.asideRaw(id, text, reason, hold);
     await rm(path, { force: true });
     this.writers.delete(id);
   }
@@ -902,7 +914,7 @@ export class LogSessionStore {
     this.writers.set(id, state);
   }
 
-  private async writeLocked(id: string, update: LogWrite): Promise<void> {
+  private async writeLocked(id: string, update: LogWrite, hold: RenameHold): Promise<void> {
     const state = this.writers.get(id);
     if (!state || state.segment.length === 0 || state.segment[0]?.type !== "base") {
       // No complete segment to write from (a linear read with nothing held).
@@ -943,6 +955,7 @@ export class LogSessionStore {
             state,
             update.read.head,
             tail,
+            hold,
           );
           return;
         }
@@ -963,7 +976,16 @@ export class LogSessionStore {
         return;
       }
     }
-    await this.replace(id, update.meta, update.messages, segment, state, update.read.head, tail);
+    await this.replace(
+      id,
+      update.meta,
+      update.messages,
+      segment,
+      state,
+      update.read.head,
+      tail,
+      hold,
+    );
   }
 
   private remember(state: WriterState, lastDiskHead: string | undefined, from: LogCursor): void {
@@ -980,7 +1002,10 @@ export class LogSessionStore {
     if (tail.contentEnd < tail.size) {
       await truncate(path, tail.contentEnd);
     }
-    await this.io.append(path, entryLines(entries));
+    // `?.(...)` keeps `this` on an injected class instance's method; the
+    // default runs only when no seam is injected.
+    await (this.io.append?.(path, entryLines(entries)) ??
+      defaultIo.append(path, entryLines(entries)));
   }
 
   /**
@@ -995,11 +1020,12 @@ export class LogSessionStore {
     state: WriterState,
     head: LogCursor,
     tail: Tail,
+    hold: RenameHold,
   ): Promise<void> {
     const path = this.file(id);
     let text: string | null = null;
     if (tail.kind !== "absent") {
-      text = await readFile(path, "utf8").catch(() => null);
+      text = await this.readForReplace(path);
     }
     const mine = segment[0] as Extract<KnownLogEntry, { type: "base" }>;
     let kept = "";
@@ -1009,7 +1035,7 @@ export class LogSessionStore {
       if (!parsed.ok) {
         // Unreadable (corrupt, a newer version, an unknown critical entry):
         // its bytes go aside first, never overwritten silently (FM 14).
-        await this.asideRaw(id, text, parsed.reason);
+        await this.asideRaw(id, text, parsed.reason, hold);
       } else {
         headerMeta = {
           cwd: parsed.header.cwd,
@@ -1056,10 +1082,15 @@ export class LogSessionStore {
         // it off stops keeping NEW superseded history, it never erases the old.
         const carried = parsed.segments.slice(0, -1).map((s) => text.slice(s.start, s.end));
         kept =
-          carried.join("") + (await this.settleLast(id, text, parsed, last, mine, messages, state));
+          carried.join("") +
+          (await this.settleLast(id, text, parsed, last, mine, messages, state, hold));
       }
     }
-    await this.writeWhole(path, headerLine({ id, ...headerMeta }) + kept + entryLines(segment));
+    await this.writeWhole(
+      path,
+      headerLine({ id, ...headerMeta }) + kept + entryLines(segment),
+      hold,
+    );
     this.remember(state, segment.at(-1)?.id, head);
   }
 
@@ -1076,6 +1107,7 @@ export class LogSessionStore {
     mine: Extract<KnownLogEntry, { type: "base" }>,
     messages: readonly ChatMessage[],
     state: WriterState,
+    hold: RenameHold,
   ): Promise<string> {
     const sameInc = last.base.inc === mine.inc && last.base.id !== mine.id;
     const superseding = mine.reason === "compact" || mine.reason === "context_reset";
@@ -1115,6 +1147,7 @@ export class LogSessionStore {
       last.unknown > 0
         ? "the file held entries this build does not know"
         : "the file held a history this copy does not contain",
+      hold,
     );
     return "";
   }
@@ -1144,28 +1177,63 @@ export class LogSessionStore {
     await this.artifactStore.removeAll(id);
   }
 
+  /**
+   * The file's text before a replace. Only `ENOENT` reads as `null` (it went
+   * away after `readTail` saw it, the same as absent): any other error is
+   * rethrown, so the save fails loudly with the file untouched instead of
+   * rewriting it from this writer's segment alone and DROPPING what it did not
+   * read, with no aside — a §7 breach POSIX rarely reaches and win32 can
+   * (docs/feat/windows-persistence-fs.md F6).
+   */
+  private async readForReplace(path: string): Promise<string | null> {
+    try {
+      return await (this.io.read?.(path) ?? readFile(path, "utf8"));
+    } catch (error) {
+      if ((error as { code?: unknown }).code === "ENOENT") {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The replace itself: through an injected `io.rename` when one is, else the
+   * win32 retry — always under the hold's shared budget (F8).
+   */
+  private replaceFile(from: string, to: string, hold?: RenameHold): Promise<void> {
+    return (
+      this.io.rename?.(from, to, hold) ??
+      renameReplacing(from, to, hold === undefined ? {} : { hold })
+    );
+  }
+
+  /** `data` in a NEW durable file at `path` (the real one unless a seam is injected). */
+  private writeDurable(path: string, data: string): Promise<void> {
+    return this.io.writeDurable?.(path, data) ?? defaultIo.writeDurable(path, data);
+  }
+
   /** temp + fsync + rename: the old file or the new one, never half of one. */
-  private async writeWhole(path: string, data: string): Promise<void> {
+  private async writeWhole(path: string, data: string, hold?: RenameHold): Promise<void> {
     const temp = join(
       this.dir,
       `.${path.slice(this.dir.length + 1)}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`,
     );
     try {
-      await this.io.writeDurable(temp, data);
-      await rename(temp, path);
+      await this.writeDurable(temp, data);
+      await this.replaceFile(temp, path, hold);
     } catch (error) {
       await rm(temp, { force: true }).catch(() => {});
       throw error;
     }
   }
 
-  private async writeAside(id: string, data: string): Promise<string> {
+  private async writeAside(id: string, data: string, hold?: RenameHold): Promise<string> {
     const suffix = randomUUID().slice(0, 8);
     const destination = join(this.dir, `${id}.stale-${Date.now()}-${suffix}.aside`);
     const temp = join(this.dir, `.${id}.jsonl.tmp-${process.pid}-${suffix}`);
     try {
-      await this.io.writeDurable(temp, data);
-      await rename(temp, destination);
+      await this.writeDurable(temp, data);
+      await this.replaceFile(temp, destination, hold);
       return destination;
     } catch (error) {
       await rm(temp, { force: true }).catch(() => {});
@@ -1174,8 +1242,13 @@ export class LogSessionStore {
   }
 
   /** Set `data` aside (durable BEFORE the main file changes) and say so. */
-  private async asideRaw(id: string, data: string, reason: string): Promise<void> {
-    const file = await this.writeAside(id, data);
+  private async asideRaw(
+    id: string,
+    data: string,
+    reason: string,
+    hold?: RenameHold,
+  ): Promise<void> {
+    const file = await this.writeAside(id, data, hold);
     try {
       this.options.onAside?.({ id, file, reason });
     } catch {
@@ -1452,7 +1525,7 @@ export class LogSessionStore {
    * are `OwnerRefusedError`s — one category for "nothing was written, and here
    * is why", so a caller never mistakes a refusal for a failed I/O write.
    */
-  private async handOverLocked(id: string): Promise<LogCursor> {
+  private async handOverLocked(id: string, hold: RenameHold): Promise<LogCursor> {
     const file = this.file(id);
     const short = id.slice(0, 8);
     const pending = this.writers.get(id)?.forks;
@@ -1482,13 +1555,13 @@ export class LogSessionStore {
       );
     }
     const head: LogCursor = { seq: tip.seq, id: tip.id };
-    await this.writeStateLocked(id, encodeOwnerMarker({ id, host: "daemon", logHead: head }));
+    await this.writeStateLocked(id, encodeOwnerMarker({ id, host: "daemon", logHead: head }), hold);
     this.writers.delete(id);
     return head;
   }
 
   /** `takeBack`, under the lock: the laptop marker again, only while the daemon's is still the one we pinned. */
-  private async takeBackLocked(id: string, head: LogCursor): Promise<void> {
+  private async takeBackLocked(id: string, head: LogCursor, hold: RenameHold): Promise<void> {
     const marker = await this.markerLocked(id);
     if (
       marker === null ||
@@ -1503,6 +1576,7 @@ export class LogSessionStore {
     await this.writeStateLocked(
       id,
       encodeOwnerMarker({ id, host: "laptop", logHead: { seq: head.seq, id: head.id } }),
+      hold,
     );
     // `handOverLocked` dropped this view's writer state. The session is the
     // laptop's again and its client never restarted, so the next save is a
@@ -1536,7 +1610,12 @@ export class LogSessionStore {
   }
 
   /** `claim`, under the lock: the marker the loader read becomes the daemon's unit, only if it is still that marker. */
-  private async claimLocked(id: string, expect: LogCursor, sidecar: string): Promise<void> {
+  private async claimLocked(
+    id: string,
+    expect: LogCursor,
+    sidecar: string,
+    hold: RenameHold,
+  ): Promise<void> {
     const marker = await this.markerLocked(id);
     if (
       marker === null ||
@@ -1548,7 +1627,7 @@ export class LogSessionStore {
       // CAS owns the session, and it is not us. Nothing is written.
       throw new OwnerRefusedError(`taken back by the laptop (session ${id.slice(0, 8)})`);
     }
-    await this.writeStateLocked(id, sidecar);
+    await this.writeStateLocked(id, sidecar, hold);
   }
 
   /**

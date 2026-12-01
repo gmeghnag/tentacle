@@ -14,7 +14,9 @@
  * - Any other win32 conditional — `test.skipIf(process.platform === "win32")`,
  *   `test.if(process.platform !== "win32")`, a `skipIf(IS_WIN)` flag, or a bare
  *   `if (process.platform === "win32")` guard — is a bypass: offline the gate
- *   runs on POSIX, so only this file can see it.
+ *   runs on POSIX, so only this file can see it. The few that are the INVERSE
+ *   of a marker (both branches assert; nothing is skipped) are pinned one by
+ *   one in `PINNED_GATES`, each with the reason it cannot hide a win32 red.
  *
  * Non-vacuity: the Execution record of the fix round shows three such skips
  * added with the old pin still green, and this pin red on all three.
@@ -242,14 +244,18 @@ const PINNED_MODE_ASSERTS: readonly [string, number][] = [
 ];
 
 /**
- * The win32 conditionals that exist on purpose, out of the helper's reach — both
- * are the INVERSE of a marker, so neither hides a Windows failure:
+ * The win32 conditionals that exist on purpose, out of the helper's reach — all
+ * three are the INVERSE of a marker, so none hides a Windows failure:
  * `windows-probe.test.ts` ADDS a win32-only test (a plain `if`, and its comment
  * says why it is not a `skipIf`), `session-store.test.ts` guards the POSIX
- * goldens (`projectKey` may not move for them) while the rest of that test runs.
+ * goldens (`projectKey` may not move for them) while the rest of that test runs,
+ * and `session-log-store-held.test.ts` (c) asserts the win32 `EPERM` row and the
+ * POSIX `lands at once` row from ONE test — one branch per platform, both
+ * asserting, so no failure is skipped (`windows-persistence-fs.md` D4).
  */
 const PINNED_GATES: readonly [string, number][] = [
   ["packages/agent/test/session-store.test.ts", 1],
+  ["packages/daemon/test/session-log-store-held.test.ts", 1],
   ["scripts/test/windows-probe.test.ts", 1],
 ];
 

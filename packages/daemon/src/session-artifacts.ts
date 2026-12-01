@@ -19,9 +19,10 @@
  */
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdir, open, readFile, readdir, rename, rm } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { ATTACHMENT_ID_RE, type ArtifactMeta, ArtifactMetaSchema } from "@tentacle/protocol";
+import { renameReplacing } from "./fs-atomic.ts";
 import { SessionBlobs, type SessionBlobsIo } from "./session-blobs.ts";
 
 export const ARTIFACT_DIR_SUFFIX = ".artifacts";
@@ -202,7 +203,7 @@ export class SessionArtifacts {
       } finally {
         await handle.close();
       }
-      await rename(temp, this.manifestPath(uid));
+      await renameReplacing(temp, this.manifestPath(uid));
     } catch (error) {
       await rm(temp, { force: true }).catch(() => {});
       throw error;

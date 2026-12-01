@@ -48,6 +48,7 @@ import type {
   DaemonSessionRecord,
   DaemonSessionState,
 } from "./persisted-session.ts";
+import { processAlive } from "./process-alive.ts";
 import { forkWrite } from "./session-fork.ts";
 import { type LogFileHeader, parseHeaderLine, parseLogFile } from "./session-log-file.ts";
 import {
@@ -783,15 +784,6 @@ export class SessionPersister {
 export interface StoreLock {
   readonly path: string;
   release(): void;
-}
-
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as { code?: unknown }).code === "EPERM";
-  }
 }
 
 /** The pid a lock file names: `undefined` when it is gone, empty or unreadable. */

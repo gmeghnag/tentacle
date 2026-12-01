@@ -14,10 +14,12 @@
  */
 import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { copyFile, link, mkdir, open, readFile, readdir, rename, rm, stat } from "node:fs/promises";
+import { copyFile, link, mkdir, open, readFile, readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { isValidSessionId } from "@tentacle/agent";
 import { ATTACHMENT_ID_RE } from "@tentacle/protocol";
+import { renameReplacing } from "./fs-atomic.ts";
+import { processAlive } from "./process-alive.ts";
 
 export const BLOB_DIR_SUFFIX = ".attachments";
 
@@ -58,15 +60,6 @@ const defaultIo: SessionBlobsIo = {
 const NO_LINK = new Set(["EXDEV", "EPERM", "ENOTSUP", "EOPNOTSUPP", "EMLINK"]);
 
 const codeOf = (error: unknown): unknown => (error as { code?: unknown } | null)?.code;
-
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return codeOf(error) === "EPERM";
-  }
-}
 
 export class SessionBlobs {
   private readonly io: SessionBlobsIo;
@@ -216,7 +209,7 @@ export class SessionBlobs {
     const temp = join(dir, `.${id}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`);
     try {
       await this.io.writeDurable(temp, bytes);
-      await rename(temp, path);
+      await renameReplacing(temp, path);
     } catch (error) {
       await rm(temp, { force: true }).catch(() => {});
       throw error;
@@ -253,7 +246,7 @@ export class SessionBlobs {
         const temp = join(targetDir, `.${id}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`);
         try {
           await this.io.copy(from, temp);
-          await rename(temp, to);
+          await renameReplacing(temp, to);
         } catch (copyError) {
           await rm(temp, { force: true }).catch(() => {});
           throw copyError;

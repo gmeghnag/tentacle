@@ -1225,3 +1225,82 @@ describe("the laptop view: owner = the sidecar (docs/feat/remote-access-u0b.md)"
     expect(plain.records.map((r) => r.id).sort()).toEqual(["broken", "mine", "owned"]);
   });
 });
+
+describe("a read error before a rewrite never reads as an absent file (W7 F6)", () => {
+  // docs/feat/windows-persistence-fs.md: `replace` used to do
+  // `readFile(path, "utf8").catch(() => null)` after `readTail` had seen the
+  // file, so any error other than ENOENT — on win32 a transient sharing
+  // violation, an antivirus scan — looked like "no file". The rewrite then wrote
+  // this writer's segment ALONE, dropping the file's other segment with no
+  // aside: a §7 breach. Only ENOENT is "absent"; anything else is rethrown.
+
+  /** An io whose `read` fails `failures` times with EBUSY, then reads for real. */
+  function busyReadIo(failures: number) {
+    const control = { left: failures, reads: 0 };
+    const io: LogStoreIo = {
+      append: async (path, data) => {
+        await appendFile(path, data, { mode: 0o600 });
+      },
+      writeDurable: async (path, data) => {
+        await writeFile(path, data, { mode: 0o600 });
+      },
+      read: async (path) => {
+        control.reads++;
+        if (control.left > 0) {
+          control.left--;
+          throw Object.assign(new Error("EBUSY: resource busy or locked, open"), {
+            code: "EBUSY",
+          });
+        }
+        return readFile(path, "utf8");
+      },
+    };
+    return { io, control };
+  }
+
+  test("a stuck read rejects the save and leaves the file untouched; the next save keeps its content", async () => {
+    const where = fresh();
+    const asides: LogAsideInfo[] = [];
+    const { io, control } = busyReadIo(1);
+    const store = new LogSessionStore(where, { onAside: (i) => asides.push(i), io });
+    const d1 = new FakeLog("D1");
+    const chat = [user("a"), asst("b"), user("c"), asst("d")];
+    await store.write(new FakeReader("s").read(d1.base(chat), "cold"));
+    const before = await readFile(store.file("s"), "utf8");
+
+    // A divergent copy (another incarnation's): a REPLACE, whose read now fails.
+    const d2 = new FakeLog("D2");
+    const divergent = new FakeReader("s").read(d2.base([user("a"), asst("b")]), "cold");
+    // The store wraps an fs error with its path; the CODE survives in the message.
+    await expect(store.write(divergent)).rejects.toThrow(/EBUSY/);
+    expect(control.reads).toBe(1);
+    // The file is byte-identical: nothing was dropped, nothing half-written.
+    expect(await readFile(store.file("s"), "utf8")).toBe(before);
+    expect(asides).toEqual([]);
+    expect(await load(store, "s")).toEqual(chat);
+
+    // The next save reads again and the containment rule applies: the old chat
+    // is set aside (kept), never lost.
+    await store.write(divergent);
+    expect(asides).toHaveLength(1);
+    const kept = parseLogFile(await readFile(asides[0]?.file ?? "", "utf8"), "s");
+    expect(kept.ok && currentSegment(kept).messages).toEqual(chat);
+    expect(await load(store, "s")).toEqual([user("a"), asst("b")]);
+  });
+
+  test("ENOENT is still 'absent': the file that vanished after readTail is written fresh", async () => {
+    const where = fresh();
+    const { io, control } = busyReadIo(0);
+    io.read = async () => {
+      control.reads++;
+      throw Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" });
+    };
+    const store = new LogSessionStore(where, { io });
+    const d1 = new FakeLog("D1");
+    await store.write(new FakeReader("s").read(d1.base([user("a")]), "cold"));
+    // The file is there (readTail sees it) but the read says ENOENT: no throw.
+    expect(await load(store, "s")).toEqual([user("a")]);
+    await store.write(new FakeReader("s").read(d1.base([user("b")]), "cold"));
+    expect(await load(store, "s")).toEqual([user("b")]);
+  });
+});

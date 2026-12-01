@@ -271,6 +271,13 @@ async function probeKill0Dead(ctx: ProbeContext): Promise<string> {
   throw new Error(`process.kill(${pid}, 0) on an exited child did not throw`);
 }
 
+/**
+ * `rename` over a file another process holds open — the platform truth the
+ * persistence layer's bounded retry rests on (docs/feat/windows-persistence-fs.md):
+ * POSIX renames over the open file at once; win32 refuses (`EPERM`) while the
+ * handle is open, leaves the target UNCHANGED and the staged temp in place, and
+ * the SAME rename lands once the holder is gone.
+ */
 async function probeRenameOverOpen(ctx: ProbeContext): Promise<string> {
   const dir = tempDir(ctx, "rename");
   const target = join(dir, "target.txt");
@@ -282,14 +289,50 @@ async function probeRenameOverOpen(ctx: ProbeContext): Promise<string> {
   await waitFor("holder open", () => existsSync(ready));
   const staged = join(dir, "staged.txt");
   writeFileSync(staged, "new content");
+  let failure: unknown = null;
   try {
     renameSync(staged, target);
   } catch (error) {
-    throw new Error(`rename over an open file threw: ${messageOf(error)}`);
+    failure = error;
   }
+  const win32 = process.platform === "win32";
+  if (!win32) {
+    if (failure !== null) {
+      throw new Error(`POSIX must rename over an open file, but it threw: ${messageOf(failure)}`);
+    }
+    const body = readFileSync(target, "utf8");
+    if (body !== "new content") throw new Error(`after the rename the target reads ${body}`);
+    return `POSIX renames over an open file at once, target reads ${body}`;
+  }
+  if (failure === null) {
+    throw new Error("win32 renamed over a file another process holds open");
+  }
+  const code = (failure as NodeJS.ErrnoException).code;
+  if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") {
+    throw new Error(`expected EPERM from a rename over a held file, got ${String(code)}`);
+  }
+  const kept = readFileSync(target, "utf8");
+  if (kept !== "old content") {
+    throw new Error(`a failed rename CHANGED the target: it reads ${kept}`);
+  }
+  if (!existsSync(staged)) throw new Error("a failed rename consumed the staged temp");
+  // The holder goes; the same rename then lands — a bounded retry is a clean
+  // re-attempt with no partial state (the retry itself is `renameReplacing`).
+  holder.kill("SIGKILL");
+  await exited(holder);
+  let landed = false;
+  for (let attempt = 0; attempt < 100 && !landed; attempt++) {
+    try {
+      renameSync(staged, target);
+      landed = true;
+    } catch {
+      await delay(10);
+    }
+  }
+  if (!landed) throw new Error("the rename never landed after the holder closed");
   const body = readFileSync(target, "utf8");
-  if (body !== "new content") throw new Error(`after the rename the target reads ${body}`);
-  return `rename over an open file succeeded, target reads ${body}`;
+  if (body !== "new content") throw new Error(`after the retry the target reads ${body}`);
+  return `win32 refuses with ${String(code)} while held (target unchanged), and the same rename lands once the holder closes`;
 }
 
 async function probeSpawnDetached(ctx: ProbeContext): Promise<string> {
