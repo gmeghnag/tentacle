@@ -1,0 +1,277 @@
+# fix/relay-resource-bounds — Bounded relay resources
+
+> **Status:** implementation (APPROVED — orchestrator decisions below)
+> **Branch:** `fix/relay-resource-bounds`
+> **Type:** fix · **Size:** M · **Blast:** load-bearing · **Suited:** Opus executes; mandatory fresh-context Review (relay availability path)
+> **Changelog:** `changelog.d/relay-resource-bounds.fixed.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-01*
+
+The relay (`apps/relay`) is a public, unauthenticated splice service. Two of its
+resource statements are not true today (owner relay review, 2026-12-01):
+
+**(A) Buffered bytes are bounded only per leg, not in total.** Every data leg
+may queue up to `RELAY_CONTROL_LIMITS.backpressureBytes` = 16 MiB of outbound
+backpressure (`packages/protocol/src/relay.ts:106-107`, applied as Bun's
+`backpressureLimit` + `closeOnBackpressureLimit` at `apps/relay/src/server.ts:170-171`).
+Nothing sums the legs, and the only total bound is the unit's last-resort
+`MemoryMax=512M` (`apps/relay/deploy/relay.service:101-105`), whose own comment
+says the per-IP / per-id limits are "the real bound" — they bound sockets, not
+bytes. A leg whose reader stops reading pins memory up to the per-leg ceiling
+and is never closed below it; reaching the unit cap kills every stream.
+
+**(B) Per-client gauges are lost on table eviction.** `ipState`
+(`apps/relay/src/relay-core.ts:1023-1045`) evicts the oldest `IpState` past
+`maxTrackedIps` (4096, `:74`). `IpState` holds rate windows AND live gauges
+(`open`, `registered`, `pending`, `:302-311`). The comment (`:41-43`,
+`:1037-1038`) calls eviction "a fairness reset, never a bypass"; for the gauges
+it is false: an evicted entry's live counts restart at 0, and the later
+`releaseIp` / `releaseRegistered` / `releasePending` (`:991-1012`) decrement a
+fresh entry (or nothing). The existing test pins the old belief
+(`apps/relay/test/relay-core.test.ts:428-441`); `docs/fix/relay-hardening.md:373`
+accepted it as a low "fairness reset".
+
+**Repro** (2026-12-01, on `main` @ `7f8e6ce2`; scripts and full output kept in
+the gitignored `.tentacle/tmp/relay-resource-bounds/` and the owner's private
+review — this public doc stays neutral by owner decision):
+- `core.test.ts` (pure `RelayCore`, no sockets): one key fills its
+  `concurrentPerIp` / `pendingPerIp` gauge, is refused at the limit, then the
+  table churns past `maxTrackedIps`; the same key is then admitted the FULL
+  limit again while its first sockets are still open. Observed: `extra = 16`
+  (concurrent), `extra = 128` (pending) — both should be 0.
+- `backpressure.test.ts` (relay in a child process, RSS from `/__status`):
+  streams whose accept leg never reads, each fed just under the per-leg ceiling.
+  Observed: RSS grows by ≈ the per-leg ceiling per stuck stream, linearly, and
+  the relay closes **none** of them.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-01*
+
+### Load-bearing assumption
+
+**Bun 1.4.3's `ServerWebSocket` cannot pause reading a socket**, so the relay
+cannot turn a slow reader into TCP backpressure on the sender; the only tools
+are `getBufferedAmount()`, `send()`'s return code, the `drain` handler and
+closing. Proven by probe (`.tentacle/tmp/relay-resource-bounds/probe-api.ts`,
+2026-12-01): the prototype's methods are
+`binaryType,close,cork,data,getBufferedAmount,isSubscribed,ping,pong,publish,publishBinary,publishText,readyState,remoteAddress,send,sendBinary,sendText,subscribe,subscriptions,terminate,unsubscribe`
+— no `pause`/`resume`. Therefore the design is **accounted budgets + clean
+close**, not read-pausing (see Orchestrator decision D1).
+
+### Preconditions
+
+- A spliced frame is forwarded synchronously in `relayFrame`
+  (`server.ts:339-342`) from `forward` / `join` (`:359-397`); this is the one
+  place bytes enter a leg's outbound buffer (control frames go through `send`,
+  `:291-297`, tiny JSON). The pre-accept buffer is app memory, already capped at
+  64 KiB per phone (`:368-383`, `relay.ts:105`).
+- Every leg close funnels through the `close(ws)` handler (`server.ts:511-533`),
+  so per-leg accounting can be released in one place.
+- A sweep tick already runs every `DEFAULT_SWEEP_MS` = 250 ms (`server.ts:57`,
+  `:759-768`): a re-read of recorded buffers rides it, no new timer.
+- `RelayServerOptions.limits: Partial<RelayLimits>` (`server.ts:65`) is the
+  existing injection seam; tests shorten limits through it.
+- `trustProxy` + `X-Forwarded-For` from a loopback peer gives a test distinct
+  client keys on one machine (`server.ts:419-425`, `client-ip.ts`).
+- Legitimate bursts exist: the daemon's replay ring is 4 MiB
+  (`packages/daemon/src/hosted-session.ts:421`, `DEFAULT_RING_BYTES`), and the
+  relay design names a "frozen phone, 4 MiB replay burst" case
+  (`docs/feat/mobile-relay.md:376`, F18). Uploads are windowed
+  (`packages/client/src/upload-window.ts:20`); daemon→phone RPC is not paced
+  end-to-end (`docs/eval/rpc-flow-control.md:192-211`).
+- No client interprets the relay's refusal close code: `4429` /
+  `RELAY_CLOSE_REFUSED` (`relay-core.ts:108`) appears nowhere in `packages/` or
+  `apps/mobile/src` (rg, 2026-12-01). A data leg closed with it just detaches
+  and resyncs (F18). ⇒ reusing it is not a wire change; **no `protocol.d/` note**.
+- AGENTS §7 "relay is not trusted" (`server.ts:18-20`) is untouched: this is an
+  availability policy, it authorises nothing and sees no plaintext.
+- Gauge release sites store the key they charged (`relay-core.ts:261`, `:450`,
+  `:886`, `:930`, `:973`), so exact accounting is possible without eviction.
+
+### Orchestrator decisions
+
+Owner delegated the details; none of these weakens an AGENTS §7 trust rule.
+
+- **D1 — No read-pausing; accounted budgets with a clean close.** The owner's
+  "pause the reading side" is not available on Bun 1.4.3 (load-bearing
+  assumption). The relay keeps buffering only what Bun already queues per leg,
+  accounts it, and closes the offending STREAM (both legs, `closeBoth`, code
+  `RELAY_CLOSE_REFUSED`) when a budget is crossed. The relay never adds an
+  app-level queue. *Rejected:* hand-rolled RFC 6455 on raw `Bun.listen` TCP
+  (L-size rewrite of the splice, new attack surface).
+- **D2 — Per-leg cap 8 MiB, not ~1 MiB.** Without read-pausing, a cap below a
+  legitimate burst CLOSES legit streams to slow phones: a full 4 MiB replay
+  (Preconditions) on a mobile link would loop detach→resync. Memory safety comes
+  from D3's global budget, not from the per-leg number. 8 MiB = 2× the ring,
+  half of today. **Gate:** Execution step 0 measures the wire size of a
+  full-ring replay; if it exceeds 6 MiB, STOP and report (the cap must keep
+  ≥ 1.33× headroom). Recommended alternative recorded: 1 MiB is right only
+  after end-to-end flow control exists (Notes/debt).
+- **D3 — Global budget 128 MiB, per-client share 16 MiB.** Global ≈ ¼ of
+  `MemoryMax=512M`, leaving room for kernel socket buffers, JS heap and GC
+  headroom (baseline RSS ~30 MiB). Share = 2 legs at the cap. All three are
+  `RelayLimits` fields (flag-tunable like the others, `relay-core.ts:37-40`).
+- **D4 — Charge the reader's key.** Buffered bytes belong to the leg that is not
+  reading; they are charged to THAT leg's limiter key (`SocketData.ip`).
+- **D5 — On a global overrun, close the largest buffering stream**, not the
+  sender of the frame that crossed the line. A stream whose reader keeps up
+  (buffer ≈ 0) is then never the one closed while a stuck one exists. Ties →
+  the stream that crossed. Cost: an O(buffering legs) scan only on an overrun,
+  each of which frees ≥ budget/n bytes.
+- **D6 — Gauges move to an exact map; only rate windows are evicted.**
+  `IpState` splits into `rates` (`dials`, `hellos`; bounded by `maxTrackedIps`,
+  oldest-first eviction — a true fairness reset, as a key's own window is all
+  it loses) and `gauges` (`open`, `registered`, `pending`; created on first
+  increment, DELETED when all three are 0, never evicted). The gauges map is
+  bounded by live sockets + registered ids, which are already bounded.
+  *Not done:* /56 aggregation of IPv6 gauges — no longer needed to bound the
+  table, and it risks refusing distinct subscribers of a carrier pool; left as
+  a separate policy question (Notes/debt).
+
+### Design
+
+**A — `apps/relay/src/buffer-budget.ts` (new, pure, no Bun):**
+```ts
+export type BufferVerdict =
+  | { ok: true }
+  | { ok: false; scope: "leg" | "client" | "global"; close: string }; // close = a leg key
+export class BufferBudget {
+  constructor(limits: { legBytes: number; clientBytes: number; globalBytes: number });
+  /** Record a leg's current outbound buffer (absolute bytes, from getBufferedAmount). */
+  observe(leg: string, client: string, bytes: number): BufferVerdict;
+  /** The leg closed: its bytes leave the leg, client and global totals. */
+  release(leg: string): void;
+  get totalBytes(): number;            // for /__status
+  legsWithBytes(): Iterable<string>;   // for the sweep re-read
+}
+```
+`observe` replaces the leg's previous value (delta into client + global sums);
+per-client sums are deleted at 0 (same exact rule as D6). Order of checks:
+leg > `legBytes` → close that leg; client sum > `clientBytes` → close that leg;
+global > `globalBytes` → close the leg with the largest recorded bytes (D5).
+Recorded values may be stale-HIGH between observations (a buffer only shrinks
+silently) — conservative, and corrected by `drain` and the sweep.
+
+**A — `server.ts` wiring (thin):**
+- `relaySocketOptions` takes the per-leg cap from limits:
+  `backpressureLimit: limits.legBufferBytes`, `closeOnBackpressureLimit: true`
+  stays as Bun's native backstop.
+- `relayFrame(socket, frame)` → after `socket.send`, `budget.observe(key, ip,
+  socket.getBufferedAmount())`; a refusal → `log("buffer-close <scope> <prefix>")`
+  + `closeBoth(verdict.close, RELAY_CLOSE_REFUSED)`. Also from `join`'s flush.
+- New `drain(ws)` handler → `observe(ws.data.key, ws.data.ip, ws.getBufferedAmount())`.
+- `sweep` → for each `legsWithBytes()` re-read `getBufferedAmount()` (fixes a
+  stale value if `drain` did not fire at 0).
+- `close(ws)` → `budget.release(key)` before the existing logic.
+- `sample()` gains `bufferedBytes: budget.totalBytes`; `relay-counters.ts`
+  maps `buffer-close` to a new counter `refusedBuffer` (additive in `/__status`).
+
+**B — `relay-core.ts`:** `ips: Map<string, IpState>` → `rates` +
+`gauges` (D6). `ipState(ip, at)` becomes `rateState` (evicting, as today) and
+`gaugeState(ip)` (never evicts); the three `release*` decrement and delete the
+entry when `open + registered + pending === 0`. Rewrite the `:37-44` and
+`:1036-1038` comments to what is now true. `RELAY_LIMITS` gains
+`legBufferBytes: 8 MiB`, `clientBufferBytes: 16 MiB`,
+`globalBufferBytes: 128 MiB`; `RELAY_CONTROL_LIMITS.backpressureBytes` is
+removed from `@tentacle/protocol` (only the relay and two pin tests read it:
+`server.ts:170`, `server.test.ts:196`, `protocol/test/relay.test.ts:382`) so
+the relay owns one source of truth. Not a wire change. Expose a read-only
+`trackedGaugeCount` getter for tests (as `streamCount` is).
+
+`main.ts` maps one flag per operator limit (`apps/relay/src/main.ts:73-80`):
+add `--max-buffer-mib <n>` (global budget) in the same pattern, with its
+`main.test.ts` parse case; the per-leg and per-client values stay code
+defaults (injectable in tests).
+
+### Files
+
+1. `packages/protocol/src/relay.ts` — drop `backpressureBytes` (+ comment);
+   `packages/protocol/test/relay.test.ts:382` pin removed.
+2. `apps/relay/src/relay-core.ts` — limits, `rates`/`gauges` split, comments.
+3. `apps/relay/src/buffer-budget.ts` — new pure module.
+4. `apps/relay/src/server.ts` — options, `relayFrame`, `join`, `drain`, `sweep`,
+   `close`, `sample`, header comments (`:22-24`, `:155-160`).
+5. `apps/relay/src/relay-counters.ts` — `buffer-close` → `refusedBuffer`;
+   `apps/relay/src/main.ts` — `--max-buffer-mib` (+ `apps/relay/test/main.test.ts`).
+6. Tests: `apps/relay/test/relay-core.test.ts`, `apps/relay/test/buffer-budget.test.ts`
+   (new), `apps/relay/test/server-backpressure.test.ts` (new),
+   `apps/relay/test/server.test.ts:196`.
+7. Docs: `apps/relay/deploy/relay.service:101-104` comment;
+   `docs/feat/mobile-relay.md:250`, `:376` (F18), `:1005-1006`;
+   `docs/fix/relay-hardening.md:373` (row → "fixed by fix/relay-resource-bounds").
+   Neutral wording: "bounded relay resources"; no takedown arithmetic.
+8. `changelog.d/relay-resource-bounds.fixed.md` — one bullet:
+   `- **Relay resources are bounded.** The relay now caps the data it buffers per stream, per client and in total, and keeps per-client limits exact however many clients it tracks.`
+
+### Failure modes
+
+- **Legit slow phone + replay burst** → stays under 8 MiB (D2 gate); if a phone
+  is truly frozen past it, closed → detach → resync, as F18 today.
+- **`drain` not firing at 0 / stale-high records** → conservative (closes
+  early, never late); the sweep re-reads within 250 ms. Test pins that a
+  drained leg's bytes return to the totals.
+- **Leg closes between `send` and `observe`** → `close` released it; a late
+  `observe` on a released key must not resurrect it: `observe` on a socket with
+  `data.done` is skipped (server), and `release` is idempotent (module).
+- **Overrun while closing** (`closeBoth` → `close` handlers run later) → the
+  closed legs' bytes stay counted until `close(ws)` fires; a second overrun in
+  that gap picks the largest NOT-already-closing leg (module tracks a closing
+  set; a leg is never chosen twice).
+- **Global overrun with a legit stream largest** → it is closed and resyncs;
+  memory stays bounded (the property), availability degrades only under load.
+- **Gauge release with no entry** (should be impossible now) → still a no-op,
+  never below zero; a test asserts the map returns to empty after full churn.
+- **Rate-window eviction** → a key gets a fresh minute only when > 4096 keys
+  churn: unchanged and documented as fairness (true now: no gauges inside).
+- **Version skew** → none: no wire field, frame or close code added.
+
+### Tests
+
+Red on `main` first (assertion on the property, not an import/type error —
+`bun test` does not typecheck, so injected new limit keys are simply ignored on
+`main`), then green; confirm non-vacuity by mutation (§9).
+
+- `relay-core.test.ts` (from `core.test.ts` F1/F1b, inverted):
+  - one key at `concurrentPerIp`, then > `maxTrackedIps` other keys churn → that
+    key is admitted **0** more (red on main: 16).
+  - same for `pendingPerIp` with `maxTrackedIps: 4` (red on main: 128).
+  - release is exact after churn: close the key's sockets → exactly the limit
+    is admitted again, then refused; `trackedGaugeCount` returns to 0 after all
+    close.
+  - rewrite `:428-441` to pin the true contract (rates bounded; gauges kept).
+  - mutation: re-add eviction to `gauges` → the first two fail.
+- `buffer-budget.test.ts` (pure): leg cap, client share (two legs of one key),
+  global overrun closes the LARGEST leg not the crossing one (D5), stale value
+  replaced by a later `observe`, `release` idempotent, sums return to 0.
+- `server-backpressure.test.ts` (in-process `startRelay`, raw `node:net`
+  accept leg that stops reading, from `backpressure.test.ts`; `trustProxy` +
+  `X-Forwarded-For` for distinct keys; polls with a throwing timeout, no fixed
+  sleep sync, §9):
+  - default limits: one stuck stream fed past 8 MiB → its phone leg is closed
+    `4429` (red on main: no close within the deadline).
+  - injected small limits (leg 256 KiB, client 512 KiB, global 1 MiB): one key
+    with 3 stuck streams → a close once its share is crossed; 6 keys × 1 stuck
+    stream → closes keep `budget` total ≤ global, and a concurrently spliced
+    stream whose reader keeps up completes its transfer intact (red on main:
+    no closes).
+- **Throughput gate (Execution, not in the suite):** a local bulk transfer of
+  64 MiB through `startRelay`, reader keeping up, before vs after: after ≥ 90 %
+  of before MB/s. Plus step-0 replay-size measurement for D2. Both outputs
+  pasted into Execution.
+- Full `bun run check` green against the §6 baseline.
+
+### Notes/debt
+
+- 1 MiB per leg (the owner's number) becomes safe only with end-to-end flow
+  control on daemon→phone RPC (`docs/eval/rpc-flow-control.md`), or a runtime
+  with read-pausing on server WebSockets.
+- IPv6 /56 aggregate gauge limits: separate policy question (D6).
+- Pre-accept buffers (≤ 64 KiB per phone, app memory) are not in the budget;
+  already bounded per socket.
+
+## Execution
+
+## Review
