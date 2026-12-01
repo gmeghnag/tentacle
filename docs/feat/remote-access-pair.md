@@ -584,3 +584,12 @@ test that was supposed to pin the property): `git diff --stat` after the round i
 - A chord-opened panel would hide the window while `pair` still owns the keys.
 
 **Executor:** the plan was followed closely, and the drift is recorded (S2.2 was taken on Step 0's evidence). The gate miss was stale pins only, fixed by the orchestrator.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-01* · **Verdict: PASS.**
+
+- **Finding 1 is fixed** (`packages/cli/test/pair.test.ts:891`). The test now checks that the last `err` line is `[pair] cancelled.` and that no expiry line appeared. It also uses `ttlMs: 500`.
+  - Mutation: drop `aborted.promise` from the race (`pair.ts:820`) → the test goes red (it receives the expiry line). Reverted; `git status` is clean.
+- **Regression check:** the latest commit changes only this test and the doc, no `src`. `pair.test.ts` was run 5 times in a row (`--rerun-each 5`): 170 pass, 0 fail, so the shorter 500 ms window did not make it flaky. `bun run typecheck` and `bun run lint` are both clean.
+- **Round-1 LOW items** are left as recorded (not blocking).
