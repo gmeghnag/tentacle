@@ -352,6 +352,39 @@ must be in BOTH lists — now pinned by tests in `browser-actions.test.ts`,
   `HubOp` is not the wire schema) and `protocol.json` needs no regeneration —
   no `@tentacle/protocol` schema changed.
 
+### Fix round 1
+
+*— deepseek (DeepSeek-V4.1-Flash), 2026-12-01*
+
+Review finding #1 (HIGH) FIXED. Root cause: `probe` treated the hub's probe flag
+as a lasting ownership fact in BOTH directions, but the flag is "handed over AND
+not yet acted on" (`Ownership.markActed` spends it), so the second action's
+`handedOver:false` put an acted-on handed-over tab back in `own` and a user close
+reopened it.
+
+- `packages/tools/src/browser.ts:739-746` — the flag is now authoritative one
+  way only: `true` → `markHanded`; `false` → `markOwn` ONLY if the tab is not
+  already in `handed` (the set is a one-way ratchet, OD3 "out of `own` for
+  good"). No other code path touched; the hub (`ownership.ts`) is unchanged —
+  the alternative fix (a second, lasting hub fact) would have changed the wire
+  and `browser-host.ts` for the same result.
+- `packages/tools/test/browser-actions.test.ts:326-358` — new regression test,
+  "a handed-over tab acted on twice stays closed when the user closes it": the
+  fake hub models `markActed` (probe `true`, then `false`); read learns the URL
+  (so a reopen is possible at all), click #1 asks and acts, click #2 probes
+  `false`, then the user closes → **opens 1 where 0 expected** on the old code
+  (the red run, on the property, not on an import), 0 after the fix.
+- Mutations (each applied, narrow file run, then restored from
+  `.tentacle/tmp/browser-act/browser.ts.fixed`): `else if (!handed(s).has(…))`
+  → `else markOwn(…)` (i.e. the pre-fix line) → the new test is the only failure
+  (21 pass / 1 fail). Both sides of the new branch are exercised: `true` by the
+  existing probe test, `false`+not-handed by every probe on an opened tab.
+- Narrow runs after the fix: `browser-actions` + `browser` + `browser-switches`
+  + `cli/test/browser-host` + `packages/browser/test` → **138 pass, 0 fail**;
+  `browser-tools-wiring` + `browser-install` + `subagent-browser` +
+  `apps/browser-extension/test` → **115 pass, 0 fail**; `bunx biome check` on the
+  two files → clean. The full gate is the orchestrator's (not run here).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-01* (fresh context; same model family as the planner, different from the executor)

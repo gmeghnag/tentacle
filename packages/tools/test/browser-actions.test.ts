@@ -322,6 +322,41 @@ describe("browser action tools (B5)", () => {
     expect(ops.filter((o) => o.op === "open")).toHaveLength(1);
   });
 
+  // Review round 1, HIGH: the hub's probe flag means "handed over AND NOT YET
+  // ACTED ON" (`Ownership.markActed` spends it, cli/src/browser-host.ts:285), so
+  // a later probe says `false` — which proves nothing about ownership. A second
+  // action on a handed-over tab must not make it own again, or the user's close
+  // reopens it (OD3/OD4). Mutation: `else markOwn(s, op.tab)` in `probe` → red.
+  test("a handed-over tab acted on twice stays closed when the user closes it", async () => {
+    const facts = { tag: "a", name: "Docs" };
+    let handed = true; // the hub's flag: the first act spends it
+    let closed = false;
+    const { backend, ops } = fakeBackend((op) => {
+      if (op.op === "read") {
+        if (closed && op.tab === 5) throw CLOSED(5);
+        return { title: "A", url: "https://a.test/", text: "hello" };
+      }
+      if (op.op === "click" && op.probe === true) return { facts, handedOver: handed };
+      if (op.op === "click") {
+        handed = false; // Ownership.markActed
+        return { facts, clicked: true };
+      }
+      if (op.op === "open") return { tab: 6, url: op.url, title: "A" };
+      return {};
+    });
+    const spy = spyAsk();
+    const t = tools(backend, spy.ask);
+    await t.exec("browser_read", { tab: 5 }); // learns the URL: the tab is the user's
+    await t.exec("browser_click", { tab: 5, ref: "e1" }); // probe: handed over → asks
+    expect(spy.asked).toHaveLength(1);
+    await t.exec("browser_click", { tab: 5, ref: "e1" }); // probe now says `false`
+    closed = true; // the user takes the tab back and closes it
+    const r = await t.exec("browser_read", { tab: 5 });
+    expect(ops.filter((o) => o.op === "open")).toHaveLength(0);
+    expect(r.isError).toBe(true);
+    expect(r.content).toContain("stays closed");
+  });
+
   test("a closed OWN tab is reopened, then scrolled; the note says what was lost", async () => {
     let next = 5;
     const { backend, ops } = fakeBackend((op) => {
