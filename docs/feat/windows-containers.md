@@ -405,4 +405,41 @@ plan says.
 
 ## Review
 
-*(empty — fresh-context reviewer, mandatory: load-bearing)*
+*— claude-opus-5-5, 2026-12-01* (fresh context; SAME model as the planner, different from the
+DeepSeek executor — shared plan blind spots may survive)
+
+**Verdict: APPROVE-WITH-NITS** (no HIGH/MEDIUM).
+
+**Gate (Mac, this branch):** `bun run typecheck` clean · `bun run lint` clean (3033 files) ·
+`bun run test` 23515 pass / 15 skip / 0 fail (no new skip in the diff: `posixOnly` runs on POSIX).
+Touched files: 414 pass / 1 opt-in skip / 0 fail.
+
+**Mutations (each reverted, tree byte-identical, `git status` empty):**
+1. `exactRel` guesses a folded rel instead of refusing → "a mask inside only by case/spelling is
+   REFUSED" FAILS. 2. `caseAliasedFiles` win32 → `false` → "every lettered / non-ASCII name is
+   flagged" FAILS. 3. probe drops the `c:` args → "one `c:` arg per DIR mask" FAILS. 4. npipe `end()`
+   sends a FIN (`shutdown()`) → "a pipe's end() keeps reading … no FIN sent" FAILS.
+   (Plan's T-B2 mutation — restore the `startsWith` filter — is vacuous on a POSIX host, where both
+   filters agree; it only bites on the PC.)
+
+**Attacks tried:** (a) POSIX drift: `isInside`→`isStrictlyInside(…, "linux")` equals the old rule
+for every realpath (differs only on a trailing-`/` parent, which realpath never yields) — holds.
+(b) Mask at a guessed path: refused by exact-prefix `exactRel`, pinned by mutation 1 — holds.
+(c) Remote/odd pipes: `npipe:////server/pipe/x`, nested names refused by the local-namespace regex;
+`endpointUrl`↔`hostEndpoint` round-trip — holds. (d) Long-path prefixes: `withoutLongPrefixes`
+drops `\\?\` from every compared field incl. `caseAliased` — consistent. (e) Key file inside the
+folder on win32: always aliased (OD7) → non-overridable refuse — holds.
+
+**Nits (LOW):**
+- N1 `workspace-mount.ts:1194` / `swapAsciiCase`: a dir mask whose name has no ASCII letter
+  (e.g. Cyrillic-only `.tentacle/hide` entry) gets no `c:` canary, while OD7 treats non-ASCII files
+  as case-bearing. Only matters when EVERY dir mask is such a name; fails open there.
+- N2 the canary checks one swapped spelling of the LAST component; it is a share-is-case-insensitive
+  detector, not a per-spelling proof — fine while the masked dir is non-empty, blind when empty.
+
+**Not verified (needs the PC / Surface live smoke in Tests):** Docker Desktop translating a Windows
+`Mounts[].Source` (OD6); whether Desktop's share makes `.SSH` resolve to the real dir (then every run
+with a non-empty in-folder dir mask exits 7 — fail-closed but a usability risk); `end()` on a real
+pipe engine.
+
+**Executor:** stayed within the plan's files; tests are property-level and non-vacuous.
