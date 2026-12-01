@@ -140,6 +140,9 @@ export async function openTuiSessions(
       matchElsewhere: (ref) => findRefInOtherProjects(where.root, key, ref),
     },
     guarded,
+    // OD7 (docs/feat/remote-access-pair.md): `--continue` over the unified store
+    // only where a daemon-owned winner is attached, never for a pod run (RA6′ D5).
+    { includeHosted: opts.hosted === "attach" },
   );
   if (pickFailed) {
     const { error } = pickFailed;

@@ -80,6 +80,7 @@ import { linkOpenError, linkOpenStep } from "./links.ts";
 import { localSession } from "./local-session.ts";
 import { pickPalette } from "./mascot.ts";
 import { type SwitchedModel, screenContextTokens, viewModel } from "./model-switch.ts";
+import type { PairState, PairWindowView } from "./pair-view.ts";
 import { type OpenPanel, panelClick, panelNoSwitchNotice, panelSwitchOp } from "./panel.ts";
 import { pasteTarget, sanitizePasted } from "./paste.ts";
 import { insertReply, orphanNotice } from "./permission-reply.ts";
@@ -91,6 +92,7 @@ import {
   usePermissionBroker,
 } from "./permission-ui.ts";
 import type { ScheduleDockRow } from "./schedule-view.ts";
+import { nextStartup } from "./startup-commands.ts";
 import { useAttachments } from "./useAttachments.ts";
 import { useBrowserStatus } from "./useBrowserStatus.ts";
 import { useCatalogue } from "./useCatalogue.ts";
@@ -142,7 +144,7 @@ import { type SessionActivity, warmFailureNotice } from "./turn-feed.ts";
 // `AppProps`/`SessionController`/`HopTargetView` are used here; the rest are
 // re-exported below so every existing importer (`../src/App.tsx`) keeps working —
 // a `from` re-export publishes the module's export, not this import.
-import type { AppProps, HopTargetView, SessionController } from "./app-types.ts";
+import type { AppProps, HopTargetView, PairRun, SessionController } from "./app-types.ts";
 
 export type {
   AppProps,
@@ -151,6 +153,8 @@ export type {
   HopTargetView,
   HopPlaceView,
   NoticeFeed,
+  PairFeed,
+  PairSink,
   SessionController,
   SessionDirectory,
   SettingsNoticeLine,
@@ -254,6 +258,8 @@ export function App({
   linkOpener,
   initialItems,
   initialPrompt,
+  initialCommands,
+  pair,
   daemonInPod = false,
   detachOnQuit = false,
   sessions,
@@ -1053,6 +1059,20 @@ export function App({
     onStatus: followBrowser,
   });
 
+  // --- /pair's state (docs/feat/remote-access-pair.md S1) ------------------
+  // Declared ABOVE `frameLayout`, which budgets the window's rows and paints
+  // them. The state machine and every word are `pair-view.ts`'s.
+  const [pairState, setPairStateShown] = useState<PairState | null>(null);
+  const pairStateRef = useRef<PairState | null>(null);
+  const setPairState = useCallback((next: PairState | null) => {
+    pairStateRef.current = next;
+    setPairStateShown(next);
+  }, []);
+  // Live reads for `/pair`'s own guards: a stable `handleCommand` must not be
+  // rebuilt when a hop starts or the feed's identity changes (a ref read, the
+  // App's pattern for anything the key path consults mid-tick).
+  const pairAvailableRef = useRef(false);
+  const hopBusyRef = useRef(false);
   const view = frameLayout({
     state: st,
     permission,
@@ -1071,6 +1091,7 @@ export function App({
     dockFinished: dockFinishedRef.current,
     quitConfirm,
     artifactConfirm,
+    pair: pairState,
     panel,
     sessionId: sessionRef.current?.sessionId ?? null,
     capsPhase: sessionCapsPhase(sessionRef.current, caps),
@@ -1975,6 +1996,10 @@ export function App({
     sendWake: () => runRef.current?.(HOP_WAKE_TEXT, { hopWake: true }),
     wakeAfterHopRef,
   });
+  // The two live facts `/pair`'s own guards read (remote-access-pair OD2/OD4):
+  // assigned every render, read at call time by the stable `handleCommand`.
+  hopBusyRef.current = hopRun !== null || hopQueued !== null;
+  pairAvailableRef.current = pair !== undefined;
   // A `/move` that waited for a boundary (D4) starts at the first TRUE idle: the
   // own turn over, the daemon's queue empty. This ONE effect is the whole
   // mechanism — every fact D4 names is a dependency, so the render that makes
@@ -2027,6 +2052,9 @@ export function App({
           startCompaction,
           requestClear,
           requestHop,
+          pairAvailable: pairAvailableRef.current,
+          hopBusy: () => hopBusyRef.current,
+          requestPair,
           reResolve: (line: string) => handleCommandRef.current?.(line, true),
           exit,
           switchTo,
@@ -2244,6 +2272,102 @@ export function App({
   openArtifactRef.current = (artifact) =>
     runArtifact(artifact, artifactStep(artifact, artifactOrigin, "open"));
 
+  // --- /pair (docs/feat/remote-access-pair.md S1) --------------------------
+  // The SAS question's resolver and the run handle live here (below
+  // `frameLayout`, which only needs the STATE, declared above it). NOTHING here
+  // writes to the terminal: `pair`'s output arrives through the feed's sink as
+  // data (P1), so a stray `process.stdout.write` cannot corrupt an Ink frame.
+  /** `/pair`: open one window. `pair` is absent where this TUI is not the host. */
+  const pairViewRef = useRef<PairWindowView | null>(null);
+  const pairRunRef = useRef<PairRun | null>(null);
+  const pairAnswerRef = useRef<((yes: boolean) => void) | null>(null);
+  const requestPair = useCallback(() => {
+    if (pair === undefined || pairRunRef.current !== null) {
+      return;
+    }
+    pairViewRef.current = null;
+    setPairState({ kind: "opening" });
+    const run = pair.start({
+      show: (view) => {
+        pairViewRef.current = view;
+        setPairState({ kind: "showing", view });
+      },
+      // `pair`'s one-liners (an error, the outcome, the offline hint) are
+      // notices: they reach Ink's state, never `err` (P1).
+      line: (text) => pushNoticeRef.current(oneLine(text)),
+      ask: (prompt) =>
+        new Promise<boolean>((resolve) => {
+          pairAnswerRef.current = resolve;
+          const showing = pairViewRef.current;
+          if (showing !== null) {
+            setPairState({ kind: "asking", view: showing, prompt });
+          }
+        }),
+    });
+    pairRunRef.current = run;
+    void run.done.then(() => {
+      // The run is over whatever the outcome: the outcome itself was a `line`.
+      pairRunRef.current = null;
+      pairAnswerRef.current = null;
+      pairViewRef.current = null;
+      setPairState(null);
+    });
+  }, [pair, setPairState]);
+  /** `y` / `n` (or Enter, Esc) on the SAS question: only a key on THIS computer. */
+  const answerPair = useCallback(
+    (yes: boolean) => {
+      const resolve = pairAnswerRef.current;
+      pairAnswerRef.current = null;
+      const showing = pairViewRef.current;
+      if (showing !== null) {
+        setPairState({ kind: "showing", view: showing });
+      }
+      resolve?.(yes);
+    },
+    [setPairState],
+  );
+  /** Esc before a claim: the window is cancelled, nothing is paired. */
+  const cancelPair = useCallback(() => {
+    pairAnswerRef.current = null;
+    pairRunRef.current?.cancel();
+  }, []);
+  /** `c`: copy the paste line — an Ink-wrapped line copies with hard newlines. */
+  const copyPairLine = useCallback(() => {
+    const shown = pairViewRef.current;
+    if (shown === null) {
+      return;
+    }
+    void clipboard(shown.payload).then(
+      () => pushNoticeRef.current("_Pairing line copied._"),
+      () => pushNoticeRef.current("_Clipboard unavailable._"),
+    );
+  }, [clipboard]);
+  // Never leave a window open behind the TUI (failure mode S1): the unmount
+  // cancels the run, and the feed's `exit` hook is the net if the process
+  // leaves before `done` settles.
+  useEffect(() => () => pairRunRef.current?.cancel(), []);
+
+  // `tentacle --remote-control` / `--pair` (remote-access-pair OD5/OD6): the
+  // queue's head goes through the SAME `handleCommand` a typed line does (P3),
+  // and only when `nextStartup` says so — `/pair` after the hop settles. The
+  // tick re-runs this effect after each dispatch, so a command that changed no
+  // state (a refused `/remote-control`) does not stall the queue.
+  const startupQueueRef = useRef<string[]>([...(initialCommands ?? [])]);
+  const [startupTick, setStartupTick] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the BODY reads refs; these deps ARE the trigger
+  useEffect(() => {
+    const next = nextStartup(startupQueueRef.current, {
+      hopBusy: hopBusyRef.current,
+      pairOpen: pairStateRef.current !== null,
+    });
+    if (next === null) {
+      return;
+    }
+    startupQueueRef.current = startupQueueRef.current.slice(1);
+    handleCommandRef.current?.(next);
+    setStartupTick((t) => t + 1);
+  }, [hopRun, hopQueued, pairState, startupTick]);
+
   // --- the key router's executor port (S3) ---------------------------------
   // The ONE place a routing decision becomes a call into the App. Every field is
   // an existing stable callback (the App's own `useCallback`s) or a decision
@@ -2270,6 +2394,9 @@ export function App({
     approvalScroll: permission.setApprovalScroll,
     permissionSelect: permission.setSelected,
     permissionAnswer: permission.answer,
+    pairAnswer: answerPair,
+    pairCancel: cancelPair,
+    pairCopy: copyPairLine,
     permissionStop: () => {
       // "Stop everything", not "I refuse this command": no deny goes out (over RPC
       // it would race the cancel and show a false "denied" on every device); the
@@ -2481,7 +2608,7 @@ export function App({
     // chunk (`ink/build/hooks/use-input.js:89` — `handleData` returns nothing
     // anyone consumes, so there is no stop-propagation), which is why precedence
     // can only be ONE ordered decision inside one handler. `routeKey` walks the
-    // 13 pure layers of `keys/layers.ts` in precedence order, collecting every
+    // 16 pure layers of `keys/layers.ts` in precedence order, collecting every
     // passing layer's effects and stopping at the first `consumed`;
     // `executeEffects` then applies them through the narrow port below. The
     // SNAPSHOT is built here, at the event, so a chunk's decision reads the frame
@@ -2529,6 +2656,7 @@ export function App({
         // Live reads: the phase can move between two chunks in one tick.
         voice: () => voicePhaseRef.current,
         voiceKey: () => voiceConfig.key,
+        pair: () => pairStateRef.current,
       },
       PURE_LAYERS,
     );
@@ -2563,7 +2691,7 @@ export function App({
     }
 
     // The LINE-EDITING tail (S12): the terminal consumer, reached only when the
-    // 13 pure layers and the mouse layer all passed. Its decisions (history
+    // 16 pure layers and the mouse layer all passed. Its decisions (history
     // recall and its no-op guard, DOWN's walk into the dock, Backspace's chip
     // rule) are `keys/line-layer.ts`'s, pure; here we only read the sources the
     // inline tail read, at the same moment, and execute them through the port.

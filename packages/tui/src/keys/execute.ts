@@ -88,6 +88,12 @@ export interface KeyHost {
   previewArtifact(artifact: ArtifactMeta | null): void;
   /** The artifact open confirm's answer (`y` opens; anything else drops it). */
   answerArtifactConfirm(yes: boolean): void;
+  /** `/pair`: the SAS answer (`y` yes; `n`/Enter/Esc no). Never a broker request. */
+  pairAnswer(yes: boolean): void;
+  /** `/pair`: Esc before a claim closes the window. */
+  pairCancel(): void;
+  /** `/pair`: `c` copies the paste line. */
+  pairCopy(): void;
   switchTo(id: string, reopen: boolean): void;
   sessionsDelete(id: string, startedGen: number): void;
   killJob(id: string): void;
@@ -135,6 +141,15 @@ export function executeEffect(effect: KeyEffect, host: KeyHost): void {
   switch (effect.kind) {
     case "toggleAutoAccept":
       host.toggleAutoApprove();
+      return;
+    case "pairAnswer":
+      host.pairAnswer(effect.yes);
+      return;
+    case "pairCancel":
+      host.pairCancel();
+      return;
+    case "pairCopy":
+      host.pairCopy();
       return;
     case "setQuitConfirm":
       host.setQuitConfirm(effect.facts);

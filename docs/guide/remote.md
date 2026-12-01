@@ -26,6 +26,31 @@ project; its key is kept in the macOS Keychain, else a `0600` file. `connect
 --forget <name>` drops it here; revoke it on the host with `tentacle devices
 revoke`.
 
+**`/pair` and the launch flags.** In a local TUI, `/pair` is `tentacle pair`
+without leaving it: the QR (whole, or a note to enlarge the terminal), the
+pasteable line (`c` copies it), and the 6-digit code to compare; `y` adds the
+phone, `n`/Enter/Esc declines, Esc before a claim cancels. The answer is a key
+on this computer only — auto-accept never answers it. It is not offered in
+`connect` or in a pod (`run`/`attach`): pair on the host with `tentacle pair`.
+The same actions exist at launch, and combine:
+
+```sh
+tentacle --remote-control            # start a fresh session on the daemon
+tentacle --continue --remote-control # resume the newest session, then expose it
+tentacle --remote-control --pair     # /pair runs after the session has moved
+tentacle --path ~/proj               # exactly `cd ~/proj && tentacle`
+tentacle daemon --continue --pair    # host the newest daemon session; pair in-process
+```
+
+`--continue` takes the newest session of the folder, the laptop's or the
+daemon's. On `tentacle daemon`, `--continue`/`--resume [id]` make a
+**daemon-owned** session live at start (an ended one is reopened); a session the
+laptop owns is refused with the TUI command that exposes it (`tentacle --resume
+<id> --remote-control`), because a daemon cannot know a terminal is not still
+using it. `daemon --pair` needs a terminal for the `[y/N]` and leaves the daemon
+running whatever the outcome. `daemon --remote-control` is refused (it is a TUI
+flag), and none of these flags combine with a pod daemon (`--stdio`, …).
+
 A non-loopback `--host` requires a token. TLS: `--tls-cert`/`--tls-key` on
 `daemon`; `--ca-cert FILE` on `connect` for a private CA. Details:
 [`docs/architecture/F3-remote-control.md`](../architecture/F3-remote-control.md).

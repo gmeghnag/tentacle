@@ -26,7 +26,7 @@ import type { HopRuntimeDeps } from "../src/hop-runtime.ts";
 import { createHopRuntime, placeView } from "../src/hop-runtime.ts";
 import { createHopTargets } from "../src/hop-targets.ts";
 import { type LocalRuntime, createLocalRuntime } from "../src/local-runtime.ts";
-import { openHosted } from "../src/resume-hosted.ts";
+import { openHosted, openOnDaemon } from "../src/resume-hosted.ts";
 import type { HopBuild } from "../src/session-hop.ts";
 import { SessionSaver } from "../src/session-saver.ts";
 
@@ -417,4 +417,38 @@ test("grep-guard: `main` routes a hosted resume to the daemon place and says the
   expect(main).toContain(
     "`[remote] session ${staying} stays on the daemon — resume: tentacle --resume ${staying}\\n`",
   );
+});
+
+// docs/feat/remote-access-pair.md S2.2: a FRESH `tentacle --remote-control`
+// starts ON the daemon (Step 0: a session with no log cannot be handed over).
+describe("openOnDaemon (a fresh `--remote-control`)", () => {
+  test("opens on the daemon place; the TUI's first session is created there, the daemon's own", async () => {
+    // Mutation: attach to a uid (as `openHosted` does) → the fresh id is unknown and it fails.
+    const rig = await setup();
+    const result = await openOnDaemon({ build: rig.build, shared: rig.shared, status: () => {} });
+    if (result.kind !== "opened") throw new Error(`not opened: ${result.line}`);
+    expect(result.startup.place).toEqual({ kind: "daemon" });
+    const controller = result.runtime.createSession();
+    const id = controller.sessionId;
+    expect(typeof id).toBe("string");
+    await drain(controller.send("HELLO"));
+    expect(rig.model.seen.at(-1)?.join("|")).toContain("user:HELLO");
+    // Written by the DAEMON (its sidecar), never a laptop copy.
+    await untilAsync(
+      async () =>
+        (await readFile(join(sessionsDir(), `${id}.state.json`), "utf8").catch(() => null)) !==
+        null,
+    );
+    expect(await rig.store.ownerOf(String(id))).toBe("daemon");
+    await result.runtime.release();
+  });
+
+  test("no daemon and no way to start one: one line, nothing opened", async () => {
+    const rig = await setup({ records: async () => [] });
+    const result = await openOnDaemon({ build: rig.build, shared: rig.shared, status: () => {} });
+    expect(result.kind).toBe("failed");
+    if (result.kind !== "failed") throw new Error("expected failed");
+    expect(result.line).toStartWith("remote control is off — the daemon could not be reached: ");
+    expect(result.line).toContain("tentacle daemon");
+  });
 });

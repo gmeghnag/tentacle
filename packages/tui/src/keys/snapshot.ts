@@ -52,6 +52,7 @@ import type { DockJobRow } from "../background-list.ts";
 import type { BackgroundAgentRow } from "../background-view.ts";
 import type { ChordState } from "../chord.ts";
 import type { QuitConfirmFacts } from "../commands.ts";
+import type { PairState } from "../pair-view.ts";
 import type { OpenPanel } from "../panel.ts";
 import type { ReplyMode } from "../permission-reply.ts";
 import type { PermissionChoice } from "../permission-ui.ts";
@@ -133,6 +134,12 @@ export interface KeySnapshot {
    * what the voice layer decides Esc/Enter/the key from (F6/F7).
    */
   voice(): VoicePhase;
+  /**
+   * An open `/pair` window, read live (docs/feat/remote-access-pair.md S1.4): a
+   * key that arrives in the same tick the sink opened the question must see
+   * the question, not the frame before it. `null` = no window.
+   */
+  pair(): PairState | null;
   /** The configured voice key (`voice.key`), a render value. */
   voiceKey(): string;
 }

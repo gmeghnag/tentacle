@@ -86,6 +86,36 @@ export async function openHosted(deps: HostedOpenDeps): Promise<HostedOpen> {
 }
 
 /**
+ * A FRESH `tentacle --remote-control` (docs/feat/remote-access-pair.md S2.2):
+ * a session with no log yet cannot be handed over (Step 0's P4 check), so it
+ * STARTS on the daemon — the same factory, with no attach: the TUI's
+ * `createSession` mints the uid there, and the daemon creates it as its own.
+ * A failure is one line (the factory's reason); the caller stays local.
+ */
+export async function openOnDaemon(deps: Omit<HostedOpenDeps, "uid">): Promise<HostedOpen> {
+  deps.status("starting the session on the daemon");
+  try {
+    const built = await deps.build(DAEMON, deps.shared, "", {});
+    if (built.kind === "failed") {
+      const why = built.notice.startsWith("not moved: ")
+        ? built.notice.slice("not moved: ".length)
+        : built.notice;
+      return {
+        kind: "failed",
+        line: `remote control is off — the daemon could not be reached: ${untrustedText(why)}`,
+      };
+    }
+    return {
+      kind: "opened",
+      runtime: built.built.runtime,
+      startup: placeView({ kind: "daemon" }, built.built.daemonInPod),
+    };
+  } finally {
+    deps.status(null);
+  }
+}
+
+/**
  * One pre-mount line. The factory's notice is written for a HOP (`not moved:
  * …`), which is not what a resume did: only its reason is reused, so a missing
  * daemon still names `tentacle daemon`.

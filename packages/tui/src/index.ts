@@ -20,6 +20,7 @@ export {
 export * from "./scroll.ts";
 export * from "./commands.ts";
 export * from "./link-status.ts";
+export { type StartupPlace, nextStartup, startupCommands } from "./startup-commands.ts";
 export {
   HOP_ATTACH_USAGE,
   HOP_ENGINES,
@@ -65,6 +66,9 @@ export type {
   HopRun,
   HopTargetView,
   NoticeFeed,
+  PairFeed,
+  PairRun,
+  PairSink,
   SessionController,
   SessionDirectory,
   TargetFeed,

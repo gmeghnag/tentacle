@@ -28,6 +28,7 @@ import {
   expandAllLayer,
   paletteLayer,
 } from "./layer-dock.ts";
+import { pairLayer } from "./layer-pair.ts";
 import { sessionsLayer, treeLayer } from "./layer-panels.ts";
 import {
   artifactConfirmLayer,
@@ -41,7 +42,7 @@ import { voiceKeyLayer } from "./layer-voice.ts";
 export type MouseRun = (snap: KeySnapshot) => "consumed" | "pass";
 
 /**
- * The fifteen PURE layers, in precedence order (1–15 of 16). This array IS the
+ * The sixteen PURE layers, in precedence order (1–16 of 17). This array IS the
  * precedence: `routeKey` walks it in order and stops at the first `consumed`.
  */
 export const PURE_LAYERS: readonly KeyLayer[] = [
@@ -51,6 +52,7 @@ export const PURE_LAYERS: readonly KeyLayer[] = [
   chordLayer,
   permissionLayer,
   ctrlCLayer,
+  pairLayer,
   pasteLayer,
   voiceKeyLayer,
   sessionsLayer,
@@ -63,7 +65,7 @@ export const PURE_LAYERS: readonly KeyLayer[] = [
 ];
 
 /**
- * The documented order of all 16 layers, as names: what a review reads and what
+ * The documented order of all 17 layers, as names: what a review reads and what
  * `route.test.ts` pins (a test asserts `PURE_LAYERS` is this list minus the last
  * entry, so the two can never drift apart).
  */
@@ -74,6 +76,7 @@ export const LAYER_ORDER: readonly KeyLayerName[] = [
   "chord",
   "permission",
   "ctrlC",
+  "pair",
   "paste",
   "voice",
   "sessions",

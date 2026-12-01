@@ -301,7 +301,197 @@ None. Every choice above keeps the §7 trust rules as they are. OD10 is the one 
 
 ## Execution
 
-*— (executor), YYYY-MM-DD*
+*— deepseek-v4.1-flash, 2026-12-02*
+
+### Step 0 — the load-bearing checks
+
+**The Repro, run from the worktree root** (`.tentacle/tmp/remote-access-pair/repro.sh`). One
+drift: the plan's script calls `packages/cli/src/index.ts`, which exports the library and
+has no `import.meta.main` guard, so every line printed nothing. Pointed at the real entry
+(`packages/cli/src/main.ts`, `:2713`), the output is exactly the plan's expectation:
+
+```
+$ tentacle --pair            → [error] unknown option --pair            + usage: tentacle [-i] …
+$ tentacle --remote-control  → [error] unknown option --remote-control  + usage
+$ tentacle --path .          → [error] unknown option --path            + usage
+$ tentacle daemon --pair     → [error] unknown option --pair            + usage: tentacle daemon …
+$ tentacle daemon --continue → [error] unknown option --continue        + usage
+$ tentacle daemon --path .   → [error] unknown option --path            + usage
+grep -rn '"/pair"' packages/tui/src → (none)
+```
+
+**P4 (does `toDaemon` accept a session with no log file yet?) — NO.** A fresh worker
+session (a controller, no message sent) hopped to a real daemon ends `failed`: the freeze
+runs, then `handToDaemon` throws on the absent/empty log (`ENOENT … not handed over`), the
+target is rolled back and NOTHING is written (no log, no daemon sidecar, no marker). Pinned
+as a test in `packages/cli/test/remote-control-hop.test.ts` ("P4 …"), so a later change to
+that step goes red here. **⇒ S2.2 is taken**: a fresh `tentacle --remote-control` starts ON
+the daemon before mount.
+
+### S1 — `/pair` in the TUI (DONE)
+
+As built, in the plan's order:
+- `cli/src/pair.ts`: `PairShow` (exported) + `signal?`, `show?`, `requireLive?`. `signal`
+  is checked at the top of `waitForClaim`'s loop and raced in `answerClaim`'s `ask`
+  (a sentinel `ABORTED`, listener removed after the race); aborted ⇒ `[pair] cancelled.`,
+  the decline written when a claim was already being asked, exit 1. With `show` the QR,
+  the payload and the two fact lines go over as DATA and `out`/`err` see none of them —
+  without it the CLI path is byte-identical (the existing 34 `pair.test.ts` expectations
+  still pass). `requireLive` refuses with `this daemon's record is not readable — pair from
+  another terminal: tentacle pair` instead of the offline path.
+- `cli/src/pair-feed.ts` (new): `createPairFeed({config})`, `out`/`err` split into
+  `sink.line`s, `ask` = `sink.ask` → `"y"`/`"n"`, `signal` from `cancel`, and an
+  **`exit`-only** hook (P1: no SIGINT/SIGTERM handler, so W4 is untouched).
+- `tui/src/pair-view.ts` (new, pure): `PairState`, `pairLines` (the QR WHOLE or the note
+  with the real size, the payload, the project line, the offline line, the prompt verbatim),
+  `pairKey`, `pairRequestStep` + the two OD2/OD4 lines.
+- `tui/src/keys/layer-pair.ts` (new) between `ctrlC` and `paste`; `KeySnapshot.pair`,
+  `KeyEffect.pairAnswer|pairCancel|pairCopy`, the executor's three cases, `LAYER_ORDER`
+  17 (walk 16).
+- `tui/src/commands/pair.ts` (new) + the registry line; `CommandContext.pairAvailable`
+  (a value), `hopBusy()` and `requestPair()`.
+- `tui/src/app-layout.ts`: `FrameInput.pair`, `pairBlock` (rows = `pairLines(...)`), the
+  input box's rows replaced while it is open, palette/dock/rail suppressed, `statusRowY`
+  follows; `AppView` paints `<PairView>` where the input box would be.
+- `tui/src/App.tsx`: pair state above `frameLayout` (it budgets the rows), the three
+  drivers, the unmount `cancel()`, the key-host cases, `PairFeed` passed in `run.tsx`, and
+  `pair: createPairFeed({ config })` in the worker TUI of `main.ts` only (never `connect`,
+  never `runEngineTui`).
+- `remote-control-view.ts`: `NO_PHONE_YET = "(no phone yet: /pair)"`, its header, and the
+  two RA5 pins flipped.
+
+Drift from the Implementation (each deliberate):
+1. `PairView.tsx` is `components/PairView.tsx` — every other component of this tree lives
+   in that folder.
+2. `pairKey(state, char, key)` — the snapshot carries `char` and Ink's `key` separately;
+   the plan's one-argument signature would have had to re-derive them.
+3. `pairLines(state, columns, rows, now = Date.now())` — the "expires in N min" cell needs
+   a clock, and a pure module must not read one; the default keeps the plan's call shape.
+4. OD2's line says "in the project's folder" where the plan had `<folder>`: a `connect`/pod
+   TUI does not know the host's folder, and naming this machine's would be a lie.
+5. The App's unmount cancel is a 23rd `useEffect`; `app-tidy-structure.test.ts`'s pin moved
+   22 → 23 (the test exists for exactly this).
+6. **No 2 s await of `done` on exit.** The plan wanted the TUI's exit to await the run,
+   bounded at 2 s; nothing in `run.tsx` holds the handle, and the run is created inside
+   `App`. The net is the feed's `exit`-only hook (`pair.ts`'s `finally` closes the window),
+   plus the unmount `cancel()`; a SIGKILL leaves only what the pid check and the sweep
+   already refuse (`pair.ts:142-144`). Named as debt, not proved by a test.
+7. `hopBusy`/`pairAvailable` reach `handleCommand` through live refs: `useHop`'s values
+   change every render, and `biome`'s `useExhaustiveDependencies` (rightly) refuses them in
+   a `useCallback` that must stay stable.
+
+Tests, and the mutation that turns each red (all run; results pasted from the runs):
+
+| test | mutation | red? |
+|---|---|---|
+| `pair.test.ts` "a signal aborted during the wait cancels" | the `signal` check in `waitForClaim` made unreachable | ✓ |
+| `pair.test.ts` "aborted WHILE asking writes the decline" | `refuse(writes, false)` dropped on the abort path | ✓ |
+| `pair.test.ts` "`show` takes the QR … out/err get none" | the payload also written to `err` in the `show` branch | ✓ |
+| `pair.test.ts` "`requireLive` with no live record refuses" | `requireLive` branch made unreachable | ✓ |
+| `pair-view.test.ts` "`y` answers yes ONLY while the question is up" | `y` accepted in `showing` | ✓ |
+| `pair-view.test.ts` "no feed: the one line naming `tentacle pair`" | the `!hasFeed` refusal removed | ✓ |
+| `pair-app.test.tsx` "NOTHING is written to the terminal" | the sink's `line` → `process.stderr.write` | ✓ |
+| `remote-control-app.test.tsx` "while a hop is in flight `/pair` waits" | `hopBusy: () => false` | ✓ |
+
+`pair-app.test.tsx`'s other cases (the echo + payload + QR on screen, `y` → the sink's
+`ask` resolves `true`, the type-ahead swallow, `Esc` → `cancel`, auto-accept ON still
+waiting for `n`, no feed, the hop wait) are the S1 acceptance cases; they are green and
+the three mutations above cover their load-bearing parts. The RA5b flips
+(`remote-control-view.test.ts`, `remote-control-app.test.tsx`) are green with the constant
+and would be red without it.
+
+### S1 fix-ups, and S2 — the flags (DONE)
+
+*— claude-opus-5-5, 2026-12-01* (resumed after the DeepSeek run was stopped by the
+watchdog; S1 above is DeepSeek's, S2 below is mine; DeepSeek had left only the flag
+tables and the help text of S2).
+
+S1 fix-ups found on the resume (each would have failed the gate):
+- `App.tsx` imported `pairLines` unused (`app-tidy-structure` S14 red) → dropped.
+- `PairSink` was not re-exported from `App.tsx` and `pair-app.test.tsx`'s session stub had
+  no `send` (two `tsc` errors) → re-exported; the stub got a one-event `send`.
+- the help line said "in-process" (`args.test.ts` forbids the word) → reworded.
+- `ARGS.daemon` had `path` under `optional` (no `accepts`: a type error) → moved to `values`.
+
+S2, as built, in dependency order:
+- `serve.ts`: `ServeOptions.reopen`. In the reload loop an archived sidecar whose id is
+  `reopen` falls through to `load` + `restore({...record, autoAccept: undefined})` (the
+  host's own reopen rule, owner Q3). Checked: the first live write clears `archivedAt`
+  (`capture` stamps it only for an archive) — pinned by the test, no explicit un-archive.
+  A laptop id goes through `reloadDecision` first, so `reopen` never touches it.
+- `session-resume.ts`: `resolveResume(…, opts: {includeHosted})`; the no-picker newest
+  compares `records[0]` with the newest `hostedChoices` (strictly newer wins; also when
+  the laptop has none). `tui-sessions.ts` passes it only for `hosted === "attach"`.
+- `launch-flags.ts` (new): `launchPlan` (every OD8/OD9 refusal, `stat` injected) and
+  `resolveDaemonSession` (OD9's outcomes over an injected store and picker).
+- `resume-hosted.ts`: `openOnDaemon` — S2.2 (Step 0 said NO): the same `build` with no
+  attach; the TUI's `createSession` mints the uid ON the daemon.
+- `main.ts`: (a) `launchPlan` right after the parse, then `(io.chdir ?? defaultChdir)` —
+  before `isStdioDaemon`/`loadConfig`; (b) TUI: a fresh `--remote-control` (no resumed
+  record) → `openOnDaemon`, `[remote] session on the daemon`; on failure the session stays
+  local with one in-TUI notice and the startup `/remote-control` is NOT dispatched (it
+  would fail again on P4); `initialCommands: startupCommands(launch.startup, place)`;
+  (c) daemon: `resolveDaemonSession` before start → `reopen`; `--pair` after the
+  listening line (`requireLive`, `askStdin`, an `exit`-only hook, `signal`); the shutdown
+  lambda aborts it first. `awaitServeShutdown` untouched (W4).
+- `tui`: `startup-commands.ts` (new, pure), exported; `App.tsx` one effect (24th; the
+  tidy pin moved 23 → 24): it dispatches the queue head through `handleCommandRef` (the
+  same `dispatchCommand`, echo included) when `nextStartup` allows, with a tick state so a
+  command that changes no state (a refused `/remote-control`) does not stall `/pair`.
+- docs: `README.md`, `docs/guide/remote.md` (a `/pair` + flags paragraph),
+  `changelog.d/remote-access-pair.added.md`.
+
+Drift from the Implementation (each deliberate):
+1. `--path` hands `chdir` the RESOLVED path (`resolve(cwd, dir)`, logical, as `cd` keeps
+   `PWD`), not its realpath; the test asserts `config.cwd === realpath(dir)` — what
+   `process.cwd()` returns after the `cd`.
+2. `resolveDaemonSession` lives in `launch-flags.ts` (testable with a real temp store),
+   not inline in `main.ts`: `main` has no seam to drive OD9's branches through.
+3. `daemon --resume <id>` of an id that does not exist is REFUSED (`[error] no session
+   "<id>" in <cwd>`, exit 1). `resolveResume` treats it as "starting fresh", which for a
+   daemon would silently start with nothing for a typo — the cli-strict-args class.
+4. `daemon --resume` (picker) wraps the picker to show the daemon's sessions only; with
+   none, `[daemon] no daemon session to resume in <cwd>` and the daemon starts. With ONE
+   session in all, `resolveResume` never calls the picker: the newest rule applies (a
+   lone laptop session is then refused with the TUI command).
+5. The App test of "`/remote-control` that starts no hop" uses `/remote-control bogus`
+   (a parse refusal): with `place: DAEMON` the target feed is read after mount, so a hop
+   still starts in the rig — that case is covered in production by `startupCommands`
+   dropping `/remote-control` for a daemon start.
+6. `--path` is NOT re-checked for `daemon --stdio`-style modes at the stat: the pod-mode
+   refusal runs first, so a pod daemon never touches the filesystem (pinned: the stat
+   throws in that test).
+
+Not done: the plan's live check (phone scan) is the orchestrator's; a real-entry smoke of
+the refusals (`bun packages/cli/src/main.ts --path /nope`) needed a permission this run
+did not have — the same code path is covered by `main.test.ts`.
+
+Tests (all run here, green), and the mutation that turned each red:
+
+| test | mutation | red? |
+|---|---|---|
+| `session-resume.test.ts` "a daemon-owned session newer … resolves hosted" (+ "alone") | the `includeHosted` newest branch made unreachable | ✓ (2 fail) |
+| `session-resume.test.ts` "without includeHosted … the run --continue guard" | `opts` defaulted to `{includeHosted: true}` | ✓ |
+| `serve-persistence.test.ts` "OD9 `reopen: id` …" | `options.reopen === id` never true | ✓ |
+| `launch-flags.test.ts` "each new flag × each pod-daemon mode" | the pod check made unreachable | ✓ |
+| `launch-flags.test.ts` "--continue, the newest is laptop-owned → refused" | the laptop-record refusal made unreachable | ✓ |
+| `main.test.ts` "`daemon --path <dir>`: chdir runs first, config loaded IN <dir>" | the `chdir` call skipped | ✓ |
+| `remote-control-app.test.tsx` "`/remote-control` at mount = a typed one; `/pair` only after it settles" | `hopBusy` forced false in the effect | ✓ |
+| `remote-control-app.test.tsx` "a `/remote-control` that starts no hop does not stall `/pair`" | the tick not advanced (`t + 0`) | ✓ |
+
+Also green, no mutation (pins/boundaries): the `launchPlan` refusal and acceptance table,
+`resolveDaemonSession`'s hosted/none/unknown-id/picker cases, `--path /nope` (exit 1, no
+chdir, no config dir created), `reopen` of a laptop id (bytes untouched, not listed),
+`startup-commands.test.ts`, `openOnDaemon` opened/failed (`resume-hosted.test.ts`).
+
+Narrow runs: cli — `launch-flags`, `session-resume`, `pair`, `remote-control-hop`,
+`resume-hosted`, `serve-persistence`, `main`, `args`, `serve-limits` + `scripts/test/
+changelog*`: all pass. tui — `pair-app`, `pair-view`, `remote-control-app`,
+`remote-control-view`, `startup-commands`, `keys-layers`, `keys-route`,
+`commands-registry`, `app-commands`, `app-tidy-structure`: 149 pass, 0 fail. `biome
+check` on the 46 changed `.ts/.tsx` files: clean. `tsc -p packages/cli|tui` shows no error
+in a changed file (the per-package configs have pre-existing resolution noise; the root
+`bun run typecheck` is the gate's). Full gate: the orchestrator's script.
 
 ## Review
 

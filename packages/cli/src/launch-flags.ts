@@ -1,0 +1,192 @@
+/**
+ * The launch flags of `tentacle` (the TUI) and `tentacle daemon`
+ * (docs/feat/remote-access-pair.md OD5–OD9), decided in ONE pure table: what
+ * each flag means on each command, and every combination refused loudly
+ * BEFORE config, model or daemon. `stat` is injected, so the table test needs
+ * no filesystem. `main` applies the plan: `chdir` first, then the rest.
+ */
+import { resolve } from "node:path";
+import { recordTitleText } from "@tentacle/agent";
+import { shortSessionId } from "@tentacle/core";
+import type { SessionPick } from "@tentacle/tui";
+import { POD_DAEMON_MODES } from "./pod-resident.ts";
+import { type ResumeScope, type ResumeStore, resolveResume } from "./session-resume.ts";
+import { untrustedText } from "./untrusted-text.ts";
+
+/** What the TUI dispatches at mount, through its own command path (OD5/OD6). */
+export interface StartupFlags {
+  readonly remoteControl: boolean;
+  readonly pair: boolean;
+}
+
+/** Which session `daemon --continue|--resume` makes live at start (OD9). */
+export type DaemonSelect =
+  | { readonly latest: true }
+  | { readonly id: string }
+  | { readonly pick: true };
+
+export type LaunchPlan =
+  | { readonly ok: false; readonly error: string }
+  | {
+      readonly ok: true;
+      /** `--path <dir>`, absolute (resolved against the launch cwd): `cd` there. */
+      readonly path?: string;
+      readonly startup: StartupFlags;
+      readonly daemon?: { readonly pair: boolean; readonly select?: DaemonSelect };
+    };
+
+export interface LaunchEnv {
+  /** The launch cwd `--path` is resolved against. */
+  readonly cwd: string;
+  /** The `[y/N]` can be asked: stdin AND stderr are terminals (`canAsk`). */
+  readonly canAsk: boolean;
+  /** The pre-start picker can run: stdin AND stdout are terminals. */
+  readonly canPick: boolean;
+  /** `fs.statSync`: throws an errno error (`ENOENT`, `EACCES`, …). */
+  readonly stat: (path: string) => { isDirectory(): boolean };
+}
+
+/** The flags this plan owns: each is refused with a pod-daemon mode (OD9). */
+const LAUNCH_FLAGS = ["path", "pair", "remote-control", "continue", "resume"] as const;
+
+export function launchPlan(
+  mode: "tui" | "daemon",
+  parsed: { readonly bools: ReadonlySet<string>; readonly flags: ReadonlyMap<string, string> },
+  env: LaunchEnv,
+): LaunchPlan {
+  const { bools, flags } = parsed;
+  const given = (flag: string) => bools.has(flag) || flags.has(flag);
+  if (mode === "daemon") {
+    const pod = POD_DAEMON_MODES.find((m) => bools.has(m));
+    const extra = LAUNCH_FLAGS.find(given);
+    if (pod !== undefined && extra !== undefined) {
+      return { ok: false, error: `--${extra} is not for a pod daemon` };
+    }
+    if (bools.has("remote-control")) {
+      return {
+        ok: false,
+        error:
+          "--remote-control is a TUI flag — the daemon IS what remote control connects to; to expose a session: tentacle --remote-control",
+      };
+    }
+    if (bools.has("pair") && !env.canAsk) {
+      return { ok: false, error: "--pair needs a terminal to confirm the phone" };
+    }
+    if (bools.has("resume") && !flags.has("resume") && !env.canPick) {
+      return { ok: false, error: "--resume needs an id here" };
+    }
+  }
+  const dir = flags.get("path");
+  let path: string | undefined;
+  if (dir !== undefined) {
+    const checked = checkDir(dir, env);
+    if (!checked.ok) return checked;
+    path = checked.path;
+  }
+  const startup: StartupFlags =
+    mode === "tui"
+      ? { remoteControl: bools.has("remote-control"), pair: bools.has("pair") }
+      : { remoteControl: false, pair: false };
+  const base = { ok: true as const, startup, ...(path !== undefined ? { path } : {}) };
+  if (mode === "tui") return base;
+  const id = flags.get("resume");
+  const select: DaemonSelect | undefined =
+    id !== undefined
+      ? { id }
+      : bools.has("resume")
+        ? { pick: true }
+        : bools.has("continue")
+          ? { latest: true }
+          : undefined;
+  return { ...base, daemon: { pair: bools.has("pair"), ...(select ? { select } : {}) } };
+}
+
+/** What `daemon --continue|--resume` decided, before the daemon starts (OD9). */
+export type DaemonSession =
+  /** Don't start: these lines on stderr, this exit code. */
+  | { readonly exit: number; readonly lines: readonly string[] }
+  /** Start; `reopen` is the daemon-owned session to make live (absent: none). */
+  | { readonly reopen?: string; readonly lines: readonly string[] };
+
+/**
+ * `select` resolved over the LAPTOP view of the project's store, with
+ * `includeHosted` (OD7). Only a DAEMON-owned session is ever made live: a
+ * laptop-owned one is refused (P6/OD10 — a headless process cannot know a
+ * terminal is not using it). The picker lists the daemon's sessions only.
+ */
+export async function resolveDaemonSession(
+  select: DaemonSelect,
+  store: ResumeStore,
+  scope: ResumeScope,
+  pick: SessionPick | undefined,
+): Promise<DaemonSession> {
+  let noneToPick = false;
+  const daemonOnly: SessionPick | undefined =
+    "pick" in select && pick
+      ? async (choices) => {
+          const onDaemon = choices.filter((c) => c.hosted === true);
+          if (onDaemon.length === 0) {
+            noneToPick = true;
+            return null;
+          }
+          return pick(onDaemon);
+        }
+      : undefined;
+  const resolved = await resolveResume(
+    store,
+    "id" in select ? select.id : undefined,
+    scope,
+    daemonOnly,
+    { includeHosted: true },
+  );
+  if (resolved.fatal) return { exit: 1, lines: resolved.lines };
+  if (resolved.cancelled) {
+    return noneToPick
+      ? { lines: [`[daemon] no daemon session to resume in ${scope.cwd}\n`] }
+      : { exit: 0, lines: [] };
+  }
+  if (resolved.hosted !== undefined) {
+    const id = resolved.hosted;
+    const summary = await store.summarize(id);
+    const title =
+      summary.status === "ok" ? ` · ${untrustedText(recordTitleText(summary.summary))}` : "";
+    return {
+      reopen: id,
+      lines: [...resolved.lines, `[daemon] hosting session ${shortSessionId(id)}${title}\n`],
+    };
+  }
+  if (resolved.record !== null) {
+    const short = shortSessionId(resolved.record.id);
+    return {
+      exit: 1,
+      lines: [
+        `[error] session ${short} is a local session — a daemon never takes a session a terminal may still have open; expose it from a TUI: tentacle --resume ${short} --remote-control\n`,
+      ],
+    };
+  }
+  if ("id" in select) {
+    // The user named THAT session: an unknown id is not "start with nothing".
+    return { exit: 1, lines: [`[error] no session "${select.id}" in ${scope.cwd}\n`] };
+  }
+  return { lines: [`[daemon] no session to continue in ${scope.cwd}\n`] };
+}
+
+/** `--path <dir>` resolved and checked: a directory, or one of OD8's refusals. */
+function checkDir(
+  dir: string,
+  env: LaunchEnv,
+): { readonly ok: true; readonly path: string } | { readonly ok: false; readonly error: string } {
+  const path = resolve(env.cwd, dir);
+  try {
+    if (!env.stat(path).isDirectory()) {
+      return { ok: false, error: `--path ${dir}: is not a directory` };
+    }
+  } catch (error) {
+    const code = (error as { code?: unknown }).code;
+    if (code === "ENOENT") return { ok: false, error: `--path ${dir}: no such directory` };
+    if (code === "ENOTDIR") return { ok: false, error: `--path ${dir}: is not a directory` };
+    const reason = error instanceof Error ? error.message : String(error);
+    return { ok: false, error: `--path ${dir}: cannot be entered: ${reason}` };
+  }
+  return { ok: true, path };
+}

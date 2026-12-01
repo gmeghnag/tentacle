@@ -64,6 +64,7 @@ export type KeyLayerName =
   | "chord"
   | "permission"
   | "ctrlC"
+  | "pair"
   | "paste"
   | "voice"
   | "sessions"

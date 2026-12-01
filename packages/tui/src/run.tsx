@@ -7,6 +7,7 @@ import {
   type AutoAcceptSharedFeed,
   type HopFeed,
   type NoticeFeed,
+  type PairFeed,
   type RunQuit,
   type SessionController,
   type SessionDirectory,
@@ -103,6 +104,10 @@ export interface TuiOptions {
   readonly hop?: HopFeed;
   /** Where the session is, live (the badge and `daemonInPod` follow a hop). */
   readonly targetFeed?: TargetFeed;
+  /** `/pair` (docs/feat/remote-access-pair.md OD2): absent where this TUI is not the host. */
+  readonly pair?: PairFeed;
+  /** Commands dispatched once at mount, through the same `dispatchCommand` (OD5). */
+  readonly initialCommands?: readonly string[];
   /** `run "<prompt>"`: sent once at mount as the first message, raw text (never a `/command`). */
   readonly initialPrompt?: string;
   /**
@@ -217,6 +222,10 @@ export async function startTui(agent: Agent | null, options: TuiOptions): Promis
         {...(options.autoAccept ? { autoAccept: options.autoAccept } : {})}
         {...(options.autoAcceptShared ? { autoAcceptShared: options.autoAcceptShared } : {})}
         {...(options.hop ? { hop: options.hop } : {})}
+        {...(options.pair ? { pair: options.pair } : {})}
+        {...(options.initialCommands !== undefined
+          ? { initialCommands: options.initialCommands }
+          : {})}
         {...(options.targetFeed ? { targetFeed: options.targetFeed } : {})}
         chartGlyphs={options.chartGlyphs ?? "braille"}
         {...(options.initialPrompt !== undefined ? { initialPrompt: options.initialPrompt } : {})}

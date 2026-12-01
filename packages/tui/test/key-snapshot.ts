@@ -76,6 +76,7 @@ export function snap(
     detachOnQuit: false,
     voice: () => "idle",
     voiceKey: () => "ctrl+r",
+    pair: () => null,
     ...over,
   } as KeySnapshot;
 }

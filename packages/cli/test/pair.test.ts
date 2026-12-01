@@ -53,6 +53,7 @@ import { pairingSas } from "@tentacle/transport/noise";
 import type { InterfaceEntry } from "../src/pair-addresses.ts";
 import {
   PAIR_POLL_MS,
+  type PairShow,
   type PairTimer,
   type PairWrites,
   newPairingCode,
@@ -829,6 +830,170 @@ describe("the write ORDER (F3; review round 1, finding 3)", () => {
     // The property, not just the call order: at the moment the decision is
     // written, the key it accepts is already authorised.
     expect(registryAtDecision).toEqual([deviceIdOf(deviceKey)]);
+  });
+});
+
+describe("the seams a host drives (docs/feat/remote-access-pair.md S1.1)", () => {
+  /** A `writes` spy: what a cancelled window wrote (and what it did not). */
+  const spyWrites = () => {
+    const added: string[] = [];
+    const decided: boolean[] = [];
+    const writes: PairWrites = {
+      add: (device) => {
+        added.push(device.name);
+        return { ok: false, path: "/dev/null", reason: "the spy adds nothing" };
+      },
+      decide: (accepted) => {
+        decided.push(accepted);
+        return { ok: true };
+      },
+    };
+    return { writes, added, decided };
+  };
+
+  test("a signal aborted during the wait cancels: exit 1, the window is gone, nothing paired", async () => {
+    // Mutation: ignore `signal` → the wait runs to the window's expiry and the
+    // answer is the expiry line (`the code expired without being used`).
+    const configDir = newDir();
+    recordServing(configDir);
+    const out: string[] = [];
+    const err: string[] = [];
+    const controller = new AbortController();
+    controller.abort();
+    const exitHooksCalls: number[] = [];
+    const code = await pairCommand({
+      projectDir: PROJECT_DIR,
+      configDir,
+      interfaces: LAN,
+      workload: false,
+      ttlMs: 300,
+      pollMs: 5,
+      signal: controller.signal,
+      out: (text) => out.push(text),
+      err: (text) => err.push(text),
+      ask: async () => "y",
+      exitHooks: (cleanup) => {
+        exitHooksCalls.push(1);
+        return () => {};
+      },
+      sleep: async () => {
+        await Bun.sleep(5);
+      },
+    });
+    expect(code).toBe(1);
+    expect(err.join("")).toContain("[pair] cancelled.");
+    expect(err.join("")).not.toContain("expired");
+    // The `finally` still did its job: nothing of the window survives.
+    expect(pairingFiles(configDir)).toEqual([]);
+    expect(exitHooksCalls).toHaveLength(1);
+  });
+
+  test("a signal aborted WHILE asking writes the decline and adds nothing", async () => {
+    // Mutation: skip `refuse` on the abort path → a waiting daemon keeps the
+    // phone at `waiting` until the window expires.
+    const configDir = newDir();
+    recordServing(configDir);
+    const spy = spyWrites();
+    const controller = new AbortController();
+    const out: string[] = [];
+    let asked = 0;
+    const code = await pairCommand({
+      projectDir: PROJECT_DIR,
+      configDir,
+      interfaces: LAN,
+      workload: false,
+      ttlMs: 5_000,
+      pollMs: PAIR_POLL_MS,
+      signal: controller.signal,
+      writes: spy.writes,
+      out: (text) => out.push(text),
+      err: () => {},
+      ask: async () => {
+        asked += 1;
+        controller.abort(); // cancelled with the question on screen
+        return await new Promise<string>(() => {}); // the human never answers
+      },
+      sleep: async () => {
+        const sid = findPairing(configDir, {
+          project: PROJECT_KEY,
+          code: payloadCode(out[0] ?? ""),
+        })?.sid;
+        if (sid === undefined) return;
+        claimPairing(configDir, {
+          project: PROJECT_KEY,
+          sid,
+          deviceKey: key32(9),
+          name: "iPhone",
+        });
+      },
+    });
+    expect(asked).toBe(1);
+    expect(code).toBe(1);
+    expect(spy.decided).toEqual([false]);
+    expect(spy.added).toEqual([]);
+  });
+
+  test("`show` takes the QR, the payload and the facts; out/err get none of them", async () => {
+    // Mutation: also write the payload to `out`/`err` → a TUI writes into a
+    // terminal Ink owns (AGENTS §7), and the frame is corrupted.
+    const configDir = newDir();
+    recordServing(configDir);
+    const shown: PairShow[] = [];
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await pairCommand({
+      projectDir: PROJECT_DIR,
+      configDir,
+      interfaces: LAN,
+      workload: false,
+      ttlMs: 5,
+      pollMs: 5,
+      qr: true,
+      show: (view) => shown.push(view),
+      out: (text) => out.push(text),
+      err: (text) => err.push(text),
+      sleep: async () => {
+        await Bun.sleep(5);
+      },
+    });
+    expect(code).toBe(1); // it expired: nobody claimed it
+    expect(shown).toHaveLength(1);
+    const view = shown[0];
+    if (view === undefined) throw new Error("no view");
+    expect(view.payload).toContain("tentacle://");
+    expect(view.qr).toContain("\u2588"); // the QR really was rendered
+    expect(view.label).toBe("elsewhere");
+    expect(view.cwd).toBe(resolve(PROJECT_DIR));
+    expect(view.expiresAt).toBeGreaterThan(Date.now() - 1_000);
+    // No QR, no payload, no instruction line reached the terminal's writers.
+    const written = [...out, ...err].join("");
+    expect(written).not.toContain(view.payload);
+    expect(written).not.toContain("\u2588");
+    expect(written).not.toContain("scan the code");
+  });
+
+  test("`requireLive` with no live record refuses and takes no store lock", async () => {
+    // Mutation: fall through to the offline path → the daemon that holds
+    // `storeDir`'s lock would find it taken by its own `--pair`.
+    const configDir = newDir();
+    const storeDir = newDir();
+    const err: string[] = [];
+    const code = await pairCommand({
+      projectDir: PROJECT_DIR,
+      configDir,
+      interfaces: LAN,
+      workload: false,
+      requireLive: true,
+      relay: { enabled: true, url: "wss://relay.example/e2e" },
+      storeDir,
+      out: () => {},
+      err: (text) => err.push(text),
+    });
+    expect(code).toBe(1);
+    expect(err.join("")).toContain("this daemon's record is not readable");
+    expect(err.join("")).toContain("tentacle pair");
+    expect(readdirSync(storeDir)).toEqual([]); // no `.lock`, no `relay.json`
+    expect(pairingFiles(configDir)).toEqual([]);
   });
 });
 

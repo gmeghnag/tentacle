@@ -18,7 +18,7 @@ import { NO_KEY, snap } from "./key-snapshot.ts";
 const route = (s: KeySnapshot) => routeKey(s, PURE_LAYERS);
 
 describe("the layer list", () => {
-  test("is the documented 16, in the documented order, and the walk is its first 15", () => {
+  test("is the documented 17, in the documented order, and the walk is its first 16", () => {
     // The order IS the safety property (AGENTS §7): a reordering must be red
     // here, not a subtle behaviour change in a frame diff.
     expect(LAYER_ORDER).toEqual([
@@ -31,6 +31,10 @@ describe("the layer list", () => {
       "chord",
       "permission",
       "ctrlC",
+      // `/pair`'s window (remote-access-pair S1.4) owns every key but Ctrl+C
+      // while it is open: a `y` typed before the SAS question appears must never
+      // answer it, and a paste must not reach the hidden input.
+      "pair",
       "paste",
       // `voice` sits after `paste` and BEFORE the Esc pair: while a dictation is
       // running Esc must cancel it, not abort the agent's turn

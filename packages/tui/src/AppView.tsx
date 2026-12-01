@@ -34,6 +34,7 @@ import { BackgroundList, JobDrawer, SubagentDrawer } from "./components/Backgrou
 import { CommandPalette } from "./components/CommandPalette.tsx";
 import { LineInput } from "./components/LineInput.tsx";
 import { ListPanel } from "./components/ListPanel.tsx";
+import { PairView } from "./components/PairView.tsx";
 import { PermissionPrompt } from "./components/PermissionPrompt.tsx";
 import { QueuedMessages } from "./components/QueuedMessages.tsx";
 import { QuitConfirm } from "./components/QuitConfirm.tsx";
@@ -82,6 +83,7 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
     paletteWin,
     paletteRows,
     listView,
+    pairBlock,
     capsShown,
     browserSign,
     workflowRail,
@@ -188,6 +190,12 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
             )}
             {listView ? (
               <ListPanel view={listView} columns={columns} />
+            ) : pairBlock !== null ? (
+              /* `/pair`'s modal block (docs/feat/remote-access-pair.md OD1): it
+                 owns the bottom area while its window is open. Every row is
+                 `pair-view.ts`'s; the rows were reserved in `activeRows`, so the
+                 status bar and the frame's height do not move. */
+              <PairView lines={pairBlock} columns={columns} />
             ) : (
               <>
                 {paletteOpen ? (
