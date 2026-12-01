@@ -74,7 +74,14 @@ Red first (§9), shown failing on current code:
 
 ## Execution
 
-*— (pending)*
+*— claude-sonnet-5-5, 2026-12-01*
+
+- Load-bearing check holds: `@tentacle/core` is imported by the TUI (`render-lines.ts`) and by mobile (`transcript.ts`).
+- RED (before any code): `bun test packages/tui/test/render-lines.test.ts -t "schedule_create|built-in tools without"` → 2 fail: schedule row received raw `{"workflow":…}`; `browser_open` received `{"url":"https://a.b/c"}` instead of `https://a.b/c`.
+- Built: `packages/core/src/tool-subtitles.ts` (`argsLine` = mobile's `mcpRowArgs` moved verbatim; `scheduleSubtitle`), exported from `core/src/index.ts`; TUI `toolSubtitle` two cases + `default` (MCP raw, built-ins `argsLine`); mobile `subtitleOf` cases, `SUMMARISED_TOOLS`, `ROW_SAYS_ALL`, `mcpRowArgs` now an alias of `argsLine`; fragment `changelog.d/tui-schedule-row.fixed.md`.
+- GREEN: core `tool-subtitles.test.ts` + TUI `render-lines.test.ts` + mobile `tool-summary.test.ts` (incl. parity guard and phone-equals-core test) pass; `bun test packages/tui/test` + those = 3602 pass, 0 fail. Biome clean on changed files.
+- Mutations: (1) schedule case returns `tool.args` → schedule test fails; (2) `default` always `argsLine` (no `mcp__` guard) → the new MCP assertion AND existing "unlabelled (MCP) tool keeps raw args" fail. Reverted.
+- Drift/env: no drift from the plan. This worktree has no `apps/mobile/node_modules`, so mobile tests could not resolve `@tentacle/core` (pre-existing: `transcript.test.ts` fails the same); I created an untracked, gitignored symlink `apps/mobile/node_modules/@tentacle/core → packages/core` to run them. Whole-repo typecheck/lint/suite NOT run (orchestrator's gate); `tsc` shows no errors in the touched files (mobile third-party module errors are the missing install).
 
 ## Review
 

@@ -8,6 +8,7 @@
  * bundle never imports `@tentacle/tui` (plan P8); the rule is mirrored here and
  * pinned to the TUI's by `test/tool-summary.test.ts`'s parity cases.
  */
+import { argsLine, scheduleSubtitle } from "@tentacle/core";
 import { stripAnsi } from "./ansi.ts";
 import { formatClock } from "./clock.ts";
 import type { SubProgress, ToolRow } from "./transcript-rows.ts";
@@ -69,6 +70,10 @@ export const SUMMARISED_TOOLS: readonly string[] = [
   // The model looks at a kept picture: its ref, never the raw args
   // (docs/feat/image-view.md D10).
   "image_view",
+  // A schedule call reads as a sentence (docs/fix/tui-schedule-row.md) — the
+  // TUI's case, from the one core function.
+  "schedule_create",
+  "schedule_control",
 ];
 
 /** The TUI's `toolSubtitle`, case for case. */
@@ -130,6 +135,11 @@ function subtitleOf(name: string, raw: string): string {
       const region = typeof args.region === "object" && args.region !== null ? " · region" : "";
       return `${ref}${high}${region}`;
     }
+    // A schedule call reads as a sentence — the core rule the TUI uses too
+    // (docs/fix/tui-schedule-row.md); unrecognisable args fall to the raw text.
+    case "schedule_create":
+    case "schedule_control":
+      return scheduleSubtitle(name, raw) ?? raw;
     default:
       return raw;
   }
@@ -230,6 +240,7 @@ const ROW_SAYS_ALL: ReadonlySet<string> = new Set([
   "agent_message",
   "agent_status",
   "skill",
+  "schedule_control",
 ]);
 
 export interface ToolNameParts {
@@ -283,56 +294,11 @@ function basename(path: string): string {
   return parts.at(-1) ?? path;
 }
 
-/** The order a primary target is looked for in MCP / unknown args. */
-const PRIMARY_KEYS = [
-  "url",
-  "path",
-  "filename",
-  "file",
-  "query",
-  "command",
-  "selector",
-  "text",
-  "name",
-  "element",
-] as const;
-const PATH_KEYS: ReadonlySet<string> = new Set(["path", "filename", "file"]);
-
 /**
- * An MCP / unknown tool's args as ONE line (Owner Q6), never raw JSON:
- * 1. not a JSON object → the raw text flattened;
- * 2. numeric width + height → `W × H`;
- * 3. the first non-empty string under a primary key (a path as its basename);
- * 4. `key value` pairs joined by ` · ` (`true` → the key, `false`/`null`
- *    dropped, nested → `key …`); `{}` → "".
+ * An MCP / unknown tool's args as ONE line (Owner Q6), never raw JSON — the
+ * one shared rule in `@tentacle/core` (`argsLine`), also used by the TUI.
  */
-export function mcpRowArgs(raw: string): string {
-  const args = objectOf(raw);
-  if (args === null) {
-    return flatten(raw);
-  }
-  if (typeof args.width === "number" && typeof args.height === "number") {
-    return `${args.width} × ${args.height}`;
-  }
-  for (const key of PRIMARY_KEYS) {
-    const value = args[key];
-    if (typeof value === "string" && value.trim() !== "") {
-      return flatten(PATH_KEYS.has(key) ? basename(value) : value);
-    }
-  }
-  const pairs: string[] = [];
-  for (const [key, value] of Object.entries(args)) {
-    if (value === true) {
-      pairs.push(key);
-    } else if (typeof value === "string" || typeof value === "number") {
-      pairs.push(`${key} ${flatten(String(value))}`);
-    } else if (value !== null && typeof value === "object") {
-      pairs.push(`${key} …`);
-    }
-    // false / null (and anything else) say nothing.
-  }
-  return pairs.join(" · ");
-}
+export const mcpRowArgs: (raw: string) => string = argsLine;
 
 /** A positive integer, or undefined. */
 function lineNo(value: unknown): number | undefined {
