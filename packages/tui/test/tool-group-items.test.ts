@@ -34,7 +34,7 @@ const base: GroupProjectOptions = {
   stepSince: new Map(),
 };
 const plain = (items: readonly ShownItem[], width = 80): string[] =>
-  transcriptLines(items, { width }).map((l) => stripAnsi(l).trimEnd());
+  transcriptLines(items, { expandAll: false, width }).map((l) => stripAnsi(l).trimEnd());
 
 const nine: DisplayItem[] = [
   { kind: "user", text: "go" },
@@ -99,13 +99,13 @@ describe("projectToolGroups", () => {
     const o = { ...base, running: true, stepSince: new Map([["b", 0]]) };
     const x1 = projectToolGroups(items, { ...o, now: 1000 });
     const x2 = projectToolGroups(items, { ...o, now: 2000 });
-    expect(x2[0]).toBe(x1[0]);
+    expect(x2[0]).toBe(x1[0] as ShownItem);
     const x3 = projectToolGroups(items, { ...o, now: 6000 });
-    expect(x3[0]).not.toBe(x1[0]);
+    expect(x3[0]).not.toBe(x1[0] as ShownItem);
     expect(x3[0]?.kind === "group" ? x3[0].doneNote : "").toBe("· 1 done");
     // the expanded view keeps its own slot: asking for it does not evict the shown one
     projectToolGroups(items, { ...o, now: 6000, expandAll: true });
-    expect(projectToolGroups(items, { ...o, now: 6001 })[0]).toBe(x3[0]);
+    expect(projectToolGroups(items, { ...o, now: 6001 })[0]).toBe(x3[0] as ShownItem);
   });
 });
 
@@ -137,13 +137,13 @@ describe("group rows", () => {
       "⎿ $ sleep 9",
     ]);
     // byte-identical to the member's own rows
-    const own = transcriptLines([running[4] as DisplayItem], { width: 80 });
-    expect(transcriptLines(out.slice(1), { width: 80 })).toEqual(own);
+    const own = transcriptLines([running[4] as DisplayItem], { expandAll: false, width: 80 });
+    expect(transcriptLines(out.slice(1), { expandAll: false, width: 80 })).toEqual(own);
   });
   test("closed: `❯ Ran …`, dim, no ctrl+o hint, no ✗", () => {
     const closed = [...running.slice(0, 4), tool("c4", "shell", { command: "x" }), text("ok")];
     const out = projectToolGroups(closed, { ...base });
-    const lines = transcriptLines(out, { width: 80 });
+    const lines = transcriptLines(out, { expandAll: false, width: 80 });
     expect(plain(out)[2]).toBe("❯ Ran 2 tools · 2 commands · 1 error");
     expect(plain(out).join("\n")).not.toContain("ctrl+o");
     expect(plain(out).join("\n")).not.toContain("✗");
@@ -164,13 +164,13 @@ describe("group rows", () => {
   test("parity: transcriptLines ≡ layoutTranscript rows, ids and toggleRows", () => {
     for (const o of [{}, { expandedIds: ["group:t0"] }, { expandAll: true }]) {
       const items = projectToolGroups(nine, { ...base, ...o });
-      const opts = { width: 60, expandedIds: [], ...o };
+      const opts = { expandAll: false, width: 60, ...o };
       const layout = layoutTranscript(items, opts);
       const rows = sliceLaid(layout.laid, 0, layout.total).map((l) => stripAnsi(l).trimEnd());
       const logical = transcriptLines(items, opts).map((l) => stripAnsi(l).trimEnd());
       expect(rows).toEqual(logical);
     }
-    const layout = layoutTranscript(projectToolGroups(nine, base), { width: 60 });
+    const layout = layoutTranscript(projectToolGroups(nine, base), { expandAll: false, width: 60 });
     const g = layout.laid.find((l) => l.id === "group:t0");
     expect(g?.toggleRows).toBe(1);
   });
