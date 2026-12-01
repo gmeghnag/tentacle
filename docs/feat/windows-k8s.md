@@ -383,7 +383,21 @@ Review PARTIAL (left to the reviewer).
 
 ## Review
 
-*(reviewer)*
+*— claude-opus-5-5, 2026-12-01* (fresh context; same model as the planner, different family from the DeepSeek executor)
+
+**Verdict: REQUEST-CHANGES** (1 MEDIUM).
+
+1. **MEDIUM — a kubeconfig `env: PATH` override is ignored on win32** (`packages/k8s/src/kube-auth.ts:71`, `:144-157`). Windows' real env key is `Path`; a kubeconfig writes `PATH`. `{ ...host.env, ...overrides }` keeps BOTH keys, and `envValue` returns the FIRST case-insensitive match → the inherited `Path`. Execution drift 1 claims the override "must override in both worlds"; it does not. Trace (`.tentacle/tmp/windows-k8s/override.ts`): host `{Path:"C:\\Windows\\System32"}` + override `{PATH:"C:\\tools"}`, file `C:\tools\kubelogin.EXE` → `ERR exec credential plugin "kubelogin" not found`. Fix: merge the overrides case-insensitively on win32 (drop any host key equal ignoring case, for both the resolver env and the spawn env), plus a T3 case with `Path` on the host and `PATH` in `exec.env`.
+
+**Gate:** touched files 35 pass / 0 fail (`exec-plugin`, `kubeconfig-path`, `engine-select`); `bun run lint` clean; `bun run typecheck` clean. The full `bun run check` was not run (scope: the touched files only).
+
+**Mutation (reverted; tree byte-identical, `git status` clean):** win32 split `";"`→`":"` ⇒ T1×3 + T2 fail; `%` dropped from `CMD_UNSAFE` ⇒ the refusal test fails; separator commands searched on PATH + cwd ⇒ the separator test fails. Dropping `windowsVerbatimArguments` is pinned only natively (T4 on the PC), as planned.
+
+**Premises:** D1 cli copy removed, one rule (`engine-select.ts:570`) TRUE; `KUBECONFIG` read only via `kubeconfigPath` (grep) TRUE; POSIX argv byte-identical, no `isFile` call TRUE (test + code).
+
+**Attacks tried:** other `KUBECONFIG` split sites (none) · cmd metacharacters `& | ^ < >` inside the quoted tokens (literal in cmd, fine) · a relative `PATH` entry (`.`) still resolves from the cwd (LOW: Go rejects this with `ErrDot`; not default on Windows) · a trailing `\` in an arg reaches an npm shim's `node` as `\"` (LOW: garbles, no injection) · env override casing (finding 1).
+
+**Executor:** followed the plan, recorded both drifts honestly; drift 1's fix is incomplete on the exact platform it targets.
 
 ## Appendix — debt / not in W9
 
