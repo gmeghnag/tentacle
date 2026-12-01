@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { join } from "node:path";
 import { type EngineEndpoint, contextStoreKey } from "@tentacle/docker";
 import type { KubeClientOptions } from "@tentacle/k8s";
 import type { DockerClientLike } from "../src/engine-docker.ts";
@@ -18,8 +17,8 @@ import {
   setupFailureLine,
 } from "../src/engine-select.ts";
 
-/** The default kubeconfig under the fake home, as the source builds it (host `join`). */
-const HOME_KUBECONFIG = join("/home/u", ".kube", "config");
+/** The default kubeconfig under the fake home: the POSIX rule the `linux` fixtures inject. */
+const HOME_KUBECONFIG = "/home/u/.kube/config";
 
 // Engine selection (docs/feat/docker-engine-cli.md): the owner's precedence
 // flag > TENTACLE_ENGINE > profile/user config > kubernetes, loud on an unknown
@@ -175,6 +174,23 @@ users:
       namespace: "fromother",
       source: "context",
       context: "other",
+    });
+  });
+
+  test("a win32 host splits KUBECONFIG on `;` (feat/windows-k8s T2)", () => {
+    // Mutation: restore the local `split(\":\")` copy ⇒ this reads the relative file
+    // `C` and throws. The host is injected, so the rule is pinned on any OS.
+    const winIo: EngineHostIO = {
+      ...io({ KUBECONFIG: "C:\\k\\config;C:\\other" }, kc("n9")),
+      platform: "win32",
+      homeDir: "C:\\Users\\u",
+      readFile: (path) => (path === "C:\\k\\config" ? kc("n9") : undefined),
+    };
+    expect(kubeNamespace({}, winIo)).toEqual({
+      namespace: "n9",
+      source: "context",
+      kubeconfig: "C:\\k\\config",
+      context: "c",
     });
   });
 
