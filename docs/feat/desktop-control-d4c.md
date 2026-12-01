@@ -228,6 +228,36 @@ What I could verify without the simulator — the JS the flow drives — is gree
 → **40 pass, 0 fail**; the two mobile desktop test files → **38 pass, 0 fail**.
 Full gate not run here (the orchestrator's script does it).
 
+### Fix round 2 — the orchestrator's gate failures
+
+Two failures, both real, neither in the feature's production code.
+
+**1. `drift: committed tools/mockup-kit/generated/* === regenerated from source`.**
+The kit was never regenerated after this branch's two mobile edits
+(`apps/mobile/src/ui/AskCard.tsx`, `apps/mobile/src/screens/PermissionSheet.tsx`),
+so the committed tokens/`kit-data` described the old AskCard. Red:
+`committed «--m-ask-slim-row-gap: 10px;» ≠ source «--m-ask-card-minutes-row-gap: 8px;»`.
+Fix = `bun run mockup-kit` (its own instruction): `tokens.css` +5
+`--m-ask-card-minutes-*` lines, `kit-data.json` + the two styles and the two
+`sha`s. Green: `bun test scripts/test/mockup-kit.test.ts` → 42 pass, 0 fail.
+
+**2. `sshDialer: …` (4 fails + 3 "Unhandled error between tests") in
+`packages/docker/test/ssh-dialer.test.ts` — a leaked-child hang, not a feature
+regression** (`packages/docker` is byte-identical to `main`). Every argv/env test
+calls `await dial()` and nothing else: the fake `ssh` child stays alive with its
+stdio piped in the test process, and Bun 1.4.3's `spawn` then stalls — measured
+in `.tentacle/tmp/desktop-control-d4c/probe4.test.ts`: 0 leaks → the next child
+runs in 1.2 s, 3 detached leaks → 2.4 s, 5 → it never runs at all (its marker
+file stays empty, `exitCode` null). That is exactly the observed shape: the
+"failing ssh" test's child was SIGTERMed by bun's dangling-process cleanup
+before writing its stderr (exit 143, empty stderr), and the bridge children died
+at `Bun.connect`. Fix, test-only: `withFakeSsh` records the duplexes it hands
+out, `afterEach` `close()`s them (idempotent; fires the end cleanly, so nothing
+surfaces in the next test). Red before: 4 fail / 20 pass / 3 unhandled + "killed
+6 dangling processes"; green after: **24 pass, 0 fail, 0 dangling**. No
+production file changed, so nothing to re-verify beyond the file itself;
+`bunx biome check` on the changed files is clean.
+
 ## Review
 
 **Verdict: REQUEST-CHANGES** (one MEDIUM test gap; the code itself holds).

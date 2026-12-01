@@ -799,6 +799,11 @@
   --m-ask-card-capsule-border-radius: 17px;
   --m-ask-card-capsule-padding-horizontal: 18px;
   --m-ask-card-dimmed-opacity: 0.4;
+  --m-ask-card-minutes-row-gap: 8px;
+  --m-ask-card-minutes-min-width: 56px;
+  --m-ask-card-minutes-border-radius: 14px;
+  --m-ask-card-minutes-padding-horizontal: 10px;
+  --m-ask-card-minutes-padding-vertical: 6px;
   --m-ask-slim-row-gap: 10px;
   --m-ask-slim-row-min-height: 56px;
   --m-ask-slim-row-padding-horizontal: 16px;

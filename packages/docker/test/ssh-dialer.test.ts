@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,6 +57,25 @@ const EP_NOOPT: SshEndpoint = {
   source: "DOCKER_HOST",
 };
 const LABEL = endpointLabel(EP);
+
+/**
+ * Duplexes `withFakeSsh` handed out, closed after EVERY test. A live fake ssh
+ * keeps its stdio piped in this process, and Bun 1.4.3's `spawn` then stalls
+ * once ~4 are alive at once: the NEXT test's child never runs at all (measured
+ * in .tentacle/tmp/desktop-control-d4c: 3 leaked → the next spawn takes 2.4 s,
+ * 5 leaked → it never starts), which is exactly the shape of the gate's
+ * sshDialer failures ("the fake ssh never wrote its stderr", "Bun.connect … at
+ * line 2"). `close()` is idempotent and fires the end cleanly ("the child's
+ * exit is ours"), so a closing after the assertions cannot surface an error in
+ * the next test.
+ */
+const duplexes: ByteDuplex[] = [];
+
+afterEach(() => {
+  for (const duplex of duplexes.splice(0)) {
+    duplex.close();
+  }
+});
 
 let engine: Subprocess | undefined;
 beforeAll(async () => {
@@ -124,7 +143,14 @@ function withFakeSsh(
     env: baseEnv,
     envOverride: { PATH: dir, FAKE_ENGINE_SOCKET: socketPath },
   });
-  return { dial: () => dialer(), records };
+  return {
+    dial: async (signal?: AbortSignal) => {
+      const duplex = await dialer(signal);
+      duplexes.push(duplex);
+      return duplex;
+    },
+    records,
+  };
 }
 
 describe("sshDialer: the exact argv (the `--` guard)", () => {

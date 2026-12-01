@@ -3,7 +3,7 @@
     "apps/mobile/src/chat-header.ts": "9e509a71b3801a4486a838b353c31c96270fedcb",
     "apps/mobile/src/motion.ts": "7bb35679f8db59f5feccbc4fe5621c9c6fe0c5d5",
     "apps/mobile/src/screens/ComputersScreen.tsx": "ac1fe5dee031bc713182ae3cee279af4ebed1daf",
-    "apps/mobile/src/screens/PermissionSheet.tsx": "c8f4001d66e6bba14e5d34d8dbf078fdaaf788b6",
+    "apps/mobile/src/screens/PermissionSheet.tsx": "c4b86419472a066070f2d8e80a5a0538588770ae",
     "apps/mobile/src/screens/SessionsDrawer.tsx": "32084b81ebf112ae65e1d2c347ed4feeb04e0296",
     "apps/mobile/src/screens/transcript/Markdown.tsx": "4acc16969f29573f6f292b0c1fdcc6ce6fa61efa",
     "apps/mobile/src/screens/transcript/TranscriptRow.tsx": "e908e4b44a9f3a6b14b3c80924c32c7b1944e6bf",
@@ -12,7 +12,7 @@
     "apps/mobile/src/theme.ts": "61272af6520f7f5a3e01d1844fd434fe95ef4df8",
     "apps/mobile/src/thinking-motion.ts": "27506f08c10c3a33f2c94d49b67d1b4c26d8cc81",
     "apps/mobile/src/tool-steps.ts": "5c09e723b7cc00d597c7c26ac076e4b19e085fef",
-    "apps/mobile/src/ui/AskCard.tsx": "bcd9d5b8fcb02d20396c9884d21e430ebc66b460",
+    "apps/mobile/src/ui/AskCard.tsx": "14543c3b3d07aa243bb0cf6da806f83adfa4ef62",
     "apps/mobile/src/ui/AskSlim.tsx": "c0e6dcafb1866037f5afc597564affc6d628171a",
     "apps/mobile/src/ui/BandSection.tsx": "7b65870db2faa7a51663560d2641476973ed7b2a",
     "apps/mobile/src/ui/CodeBlock.tsx": "a67a398ac01da1192d82b650be380221c15806f0",
@@ -1834,6 +1834,19 @@
         },
         "dimmed": {
           "opacity": 0.4
+        },
+        "minutesRow": {
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 8,
+          "justifyContent": "flex-end"
+        },
+        "minutes": {
+          "minWidth": 56,
+          "borderRadius": 14,
+          "paddingHorizontal": 10,
+          "paddingVertical": 6,
+          "textAlign": "center"
         }
       },
       "consts": {}
