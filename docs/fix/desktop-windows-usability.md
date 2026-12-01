@@ -226,4 +226,38 @@ TS: **rule 7 compares app only** (plan target); rule 7 lets an app cover what it
 
 ## Review
 
-*— pending*
+*— claude-opus-5-5, 2026-12-01* (fresh context; a different model from the DeepSeek executor, but the same model as the planner, so blind spots in the plan can survive this review)
+
+**Verdict: APPROVE-WITH-NITS. It may merge once the orchestrator has run step 0 live (see F1).**
+
+**Gate (only the touched files):** 8 TS test files: 204 pass, 10 skip (the opt-in real-helper contract tests), 0 fail. `swift test` (scratch build dir): 61 tests, 0 failures. `bun run lint` is clean and `bun run typecheck` is clean. The full `bun run test` was not run here; the merge gate runs it.
+
+**Mutations.** I ran 11, each through a script that reverts the file afterwards; every one made a test fail, and `git status` was clean after:
+- rule 1 without the aliases: 1 fail
+- rule 7 matching on the app only: 2 fail
+- terminal checked on the raw name only: 1 fail
+- the refusal message including the title: 2 fail
+- an OD6 line carrying the title: 3 fail
+- no parsing of the «(Host)» suffix: 5 fail
+- the window memory kept after the helper exits: 1 fail
+- no picker note: 1 fail
+- the aliases dropped: 1 fail
+- no OD7 retarget: 3 fail
+- no default filter: 9 fail
+
+**Findings**
+1. MEDIUM. `packages/cli/test/desktop-helper-contract.test.ts:248`: the new contract test resolves each listed id with `tree`. `tree` reads SC with `onScreenWindowsOnly:false` (`Tree.swift:51`), not the acting lookup (`windowFacts`, CG layer 0, on screen), which is what the load-bearing assumption needs. So a window that SC calls on screen but CG does not lists fine, passes this test, and still answers «no such window» to focus or type. This is the weaker correlate that §2 warns about. Step 0 is still not done (Execution), so the load-bearing assumption and the `requireFocus` host branch are both unverified on a real Mac. The orchestrator's live check must cover them before merge.
+2. LOW. On Windows, `DESKTOP_GUI_ONLY` still mentions osascript and the menu bar. The shot and tree post-checks (`desktop.ts:407,1058`) match never-capture on the raw name only. That is safe, because rule 1 has already refused through the host alias. `memory` has no per-session cleanup, the same as the toolset's other per-session state.
+
+**Attacks tried (none found a bug)**
+- A third-party app named «X (Terminal)» that tries to become laxer: the suffix only ever adds browser, terminal or never-capture, which only make a window stricter (`desktop-lease.ts:212-222`).
+- A spoofed `host`: OD3 requires both `com.apple.` and a path under `/System/`, and two apps that share the host's name give no host.
+- A lease on a document followed by its panel: rule 7 still checks `app`+`id`.
+- A title leaking through OD6, a refusal or a retarget: covered by M4 and M5.
+- The Swift `hosts[pid] = host` cache holding nil: it stores `.some(nil)`, so nothing is wrong.
+- `keyboardReaches` fails closed: input goes to the HID tap, but only when the frontmost app is the host and that host's AX focused frame matches the panel to within 2 pt.
+- The password check now asks both processes, which is stricter.
+
+**Premises.** `desktop-lease.ts:228-239` and `desktop-wire.ts` (strip schema, additive field) are TRUE. The panel being an on-screen layer-0 window is UNVERIFIED (step 0).
+
+**Executor.** It followed the plan, recorded honestly that step 0 was skipped and the timing was not measured, and wrote tests that are meaningful.
