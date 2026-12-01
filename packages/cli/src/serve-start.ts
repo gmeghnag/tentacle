@@ -151,8 +151,8 @@ export function spawnDaemonProcess(input: SpawnDaemonInput): DaemonChild {
   };
 }
 
-/** The pid a lock file names, if any. */
-function lockHolderOf(dir: string): number | undefined {
+/** The pid a lock file names, if any. Exported: `daemon stop` proves identity with it. */
+export function lockHolderOf(dir: string): number | undefined {
   try {
     const pid = Number(readFileSync(join(dir, ".lock"), "utf8").trim());
     return Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;

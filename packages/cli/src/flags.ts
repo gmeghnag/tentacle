@@ -237,11 +237,25 @@ export const ARGS = {
     conflicts: [["list", "revoke"]],
     positional: { min: 1, max: 1 },
   },
-  // Kept workloads (docs/feat/engine-ps-rm.md).
+  // Sessions (docs/feat/tentacle-ps.md OD1), plus today's workload table under
+  // `--workloads` (unchanged: `psCommand`).
   ps: {
     values: { engine: {} },
-    bools: { quiet: { short: "q" }, verbose: { short: "v" }, all: { short: "a" } },
-    conflicts: [["quiet", "verbose"]],
+    bools: {
+      quiet: { short: "q" },
+      verbose: { short: "v" },
+      all: { short: "a" },
+      workloads: {},
+    },
+    conflicts: [
+      ["quiet", "verbose"],
+    ],
+    positional: { min: 0, max: 0 },
+  },
+  // `tentacle daemon stop [--path <dir>]` (docs/feat/tentacle-ps.md Design 6).
+  "daemon-stop": {
+    values: { path: {} },
+    bools: { yes: { short: "y" } },
     positional: { min: 0, max: 0 },
   },
   rm: {
@@ -872,6 +886,7 @@ export function infoRequest(parseError: string): "help" | "version" | undefined 
 export type CliMode =
   | "connect"
   | "daemon"
+  | "daemon-stop"
   | "run"
   | "attach"
   | "ps"
@@ -905,6 +920,7 @@ const USES_MODEL: Readonly<Record<CliMode, boolean>> = {
   // These never call a model. `ps`/`rm` read the laptop's kept index and an
   // engine; `hooks trust` a trust store; `package` git and package dirs.
   ps: false,
+  "daemon-stop": false,
   rm: false,
   hooks: false,
   package: false,
@@ -955,6 +971,10 @@ export function cliMode(args: readonly string[]): CliMode {
     return "empty";
   }
   // `serve` is only the pod daemon here: `main` refused every other use first.
+  // `daemon stop` is its own mode (docs/feat/tentacle-ps.md Design 6).
+  if (first === "daemon" && args[1] === "stop") {
+    return "daemon-stop";
+  }
   if (first === "daemon" || first === "serve") {
     return "daemon";
   }
@@ -992,10 +1012,11 @@ export const USAGE: Readonly<Record<Exclude<CliMode, "prompt" | "empty">, string
     "tentacle connect ws(s)://host:port [--token T|--token-command CMD] [--ca-cert PEM|--insecure-skip-tls-verify] [--resume [id]|--continue] | connect <name> [--resume [id]|--continue] | connect --pair <line|-> | connect --forget <name>",
   daemon:
     "tentacle daemon [--host H] [--port P] [--token T|--token-command CMD] [--model <id>] [--profile <name>] [--path <dir>] [--pair] [--resume [uid]|--continue] [...] (see tentacle --help)",
+  "daemon-stop": "tentacle daemon stop [--path <dir>] [-y|--yes]",
   run: 'tentacle run --image <ref> [--engine kubernetes|docker|podman] [--network <name|none>] [-n|--namespace <ns>] [--context <ctx>] [--insecure-docker-tcp] [--no-mount] [--confirm-mount] [--rm[=true|false]] [--bin-dir <dir>] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--name <n>] [-d|--detach] [--auto-accept[=true|false]] [--prompt <text|->] ["<prompt>"]',
   attach:
     "tentacle attach <name> [--engine kubernetes|docker|podman] [-n|--namespace <ns>] [-c|--container <c>] [--context <ctx>] [--insecure-docker-tcp] [--bin-dir <dir>] [--resume [uid]|--continue] [--model <id>] [--profile <name>]",
-  ps: "tentacle ps [--engine kubernetes|docker|podman] [-a|--all] [-q|--quiet] [-v|--verbose]",
+  ps: "tentacle ps [-v|--verbose] [-q|--quiet] | tentacle ps --workloads [--engine kubernetes|docker|podman] [-a|--all] [-q|--quiet] [-v|--verbose]",
   rm: "tentacle rm [--engine kubernetes|docker|podman] [-f|--force] <name>...",
   plain: "tentacle --plain [--model <id>] [--profile <name>]",
   hooks: "tentacle hooks trust --list | --revoke <folder>",

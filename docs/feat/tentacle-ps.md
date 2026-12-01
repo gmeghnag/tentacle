@@ -144,7 +144,172 @@ Red before green for each (the feature does not exist ⇒ assert the property, n
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+*— deepseek-v4.1-flash, 2026-12-01*
+
+### Repro, before any edit (real entry file)
+
+The plan's script used `packages/cli/src/index.ts`, which is the LIBRARY entry (imports nothing that
+runs) — it prints nothing. The real entry is `packages/cli/src/main.ts`:
+
+```sh
+REPO=<worktree>; H=<repo>/.tentacle/tmp/tentacle-ps/home; mkdir -p "$H"; cd "$REPO"
+HOME="$H" XDG_CONFIG_HOME="$H/.config" bun packages/cli/src/main.ts ps; echo "exit=$?"
+HOME="$H" XDG_CONFIG_HOME="$H/.config" bun packages/cli/src/main.ts daemon stop; echo "exit=$?"
+```
+
+Before:
+
+```
+NAME ENGINE WHERE MOUNT MODEL AGE STATUS          # the workload table: no session anywhere
+exit=0
+[error] unexpected argument "stop"
+exit=1
+```
+
+After the build: `ps` prints the session header only on an empty config; a SIGSTOPped daemon faults as
+`not responding`; `daemon stop` with nothing running exits 0 with `no tentacle daemon runs for <dir>`;
+`daemon stop --path /nope` is refused (exit 1); `ps --engine docker` is a usage error (exit 1).
+
+### The load-bearing assumption, proven empirically
+
+A real `tentacle daemon --port 0` (temp `HOME` `.tentacle/tmp/tentacle-ps/home`) answered a one-shot
+`initialize` + `session/list` from `listDaemonSessions` — fact `{kind:"listed",entries:[]}` — the daemon
+log showed the connection open and close and nothing was left behind (no attach, no session, no timer).
+With that daemon SIGSTOPped, `ps` printed one row in 2.3 s TOTAL (bound 1.5 s):
+
+```
+—  —  daemon <path>  not responding  ?
+```
+
+So the bound — not the dial — is what keeps `ps` from blocking, and the closed channel is what lets the
+process end. T4 pins both, and the "channel closed" half was proven non-vacuous by mutation (M2 below).
+
+### As built, in dependency order (§8's order, all of it on the branch)
+
+1. **protocol** — `SessionListEntrySchema.clients?: {app,terminal,other}` (ints ≥ 0, additive + optional,
+   so no `protocol.d/` note); `packages/protocol/schema/protocol.json` regenerated with
+   `bun run protocol:bump` (no notes ⇒ schema refresh only).
+2. **daemon** — `device-store.ts`: `readDaemonRecordsReport(configDir, opts) -> {records, problems}` plus
+   `DaemonRecordProblem`/`DaemonRecordsReport`, both readers sharing `scanDaemonRecords(…, onProblem)`
+   (`readDaemonRecords` keeps its signature); `session-list.ts`: `clientBreakdown(names)`, `APP_CLIENT_NAME`,
+   `TERMINAL_CLIENT_NAME`, `SessionSummary.clients?` → entry; `hosted-session.ts`: `Attachment.client?` and
+   the breakdown emitted only when `attachments.size > 0`; `connection.ts`: `clientName` read once at
+   `initialize` and put on the built `Attachment`.
+3. **cli seams** — `serve-pick.ts`: exported `classifyDaemonRecord` (`pickDaemon` calls it);
+   `serve-start.ts`: exported `lockHolderOf`; `kept-cmd.ts`: exported `relayRow` (deps narrowed to
+   `Pick<KeptDeps,"dir"|"procOf">`).
+4. **`tui-presence.ts`** (new) — `<configDir>/terminals/<pid>-<start>.json`, 0600 in a 0700 dir, atomic
+   temp+rename, `PRESENCE_VERSION = 1`; `readPresence` (dead/foreign holders swept, unknown `v` reported and
+   untouched), `trackPresence` (never throws), `withPresence` (a Proxy: `send` marks running→idle including
+   on throw; `sessionId` stays a getter).
+5. **`ps-view.ts`** (new, pure) — `DaemonFault`/`DaemonFact`/`RunFact`/`PsFacts`/`PsRow`/`PsView`, `psRows`,
+   `shortIds`, `renderPsTable|renderPsVerbose|renderPsQuiet`.
+6. **`ps-cmd.ts`** (new, IO) — `PS_DAEMON_TIMEOUT_MS = 1_500`; `listDaemonSessions(record, {timeoutMs,dial})`
+   with ONE bound around dial + `initialize` + every `session/list` page, and the channel + peer closed on
+   every path; `psSessionsCommand` gathers daemons (parallel), presence and kept runs, then renders.
+7. **`daemon-stop.ts`** (new) — pure `stopPlan` (`none` / `refused` / `stop{record}`) and
+   `daemonStopCommand` (win32 refused; one SIGTERM; `DAEMON_STOP_WAIT_MS = 15_000`; a running turn asks on
+   a TTY else needs `--yes`).
+8. **`flags.ts` / `main.ts`** — mode `daemon-stop` (+ spec, USAGE, `USES_MODEL` false), `ps` spec gains
+   `workloads`; `ps` without it is the session list (`--engine`/`--all` refused with a usage error naming
+   `--workloads`), `ps --workloads`/`rm` keep the old block; `daemon stop` dispatched before the `logs`
+   block with `--path` resolved by `launchPlan("daemon", …)`; the local TUI path (`main.ts` ~2745) creates a
+   `trackPresence`, updates the place in `facade.onTarget` and the id in `createSession`, returns
+   `withPresence(controller, presence)` and removes the record in `teardown`.
+9. **`changelog.d/tentacle-ps.changed.md`** — see the drift list, D7.
+
+### Drift from the Implementation (all deliberate, code kept as built)
+
+- **D1 — presence is written by the LOCAL TUI path only.** `run`/`attach` write no presence record: their
+  pod rows already come from the run's own laptop files (`relayRow` + its attachers), so no row is lost, and
+  a load-bearing path (`main.ts:1742`) gains no new seam.
+- **D2 — `title` in a presence record is written once, never updated.** The TUI exposes no title-change
+  seam; adding one would touch the session path for a display field.
+- **D3 — the timeout is a typed local `withTimeout`** in `ps-cmd.ts` rather than `bounded()` from
+  `kept-cmd.ts`: the error must be RECOGNISABLE, or a hung daemon would read `failed: no answer within 1.5s`
+  instead of `not responding`.
+- **D4 — `-v` shows the daemon's `pid · port` and the folder**, not `daemon.log`'s path (one less path to
+  keep true; the log is found from the pid).
+- **D5 — an empty-but-live daemon emits no row** (Design §4: a row is a session), and `daemon stop` on
+  nothing exits 0.
+- **D6 — the plan's repro named `packages/cli/src/index.ts`**, the library entry; the real one is `main.ts`
+  (see above).
+- **D7 — ONE changelog fragment, not the two the metadata asks for** (the owner's token-budget instruction
+  for this run): `changelog.d/tentacle-ps.changed.md` carries both user-visible changes, `ps` (sessions, and
+  the workload table now under `--workloads`) and `tentacle daemon stop`. A `.added.md` was NOT written; the
+  `daemon stop` addition is folded into that one bullet — if the release notes want it under `Added`, split
+  it there rather than shipping a second fragment for one task.
+- **D8 — T7 lives in `packages/cli/test/ps-dispatch.test.ts`**, not `main.test.ts`: that file is a 3 200-line
+  engine harness (a fake model server, Ink, a silent terminal) and this slice needs none of it. Same style as
+  `explain-main.test.ts`/`config-main.test.ts` (`main([...], {out,err,terminal})`, a temp `TENTACLE_CONFIG_DIR`).
+- **D9 — `ps-view.ts` changed during Execution:** `renderPsVerbose` printed `row.engine` raw, so an engine
+  string with a control char reached the terminal (T1 caught it). The engine is now cleaned where the row is
+  built, like every other daemon/pod-supplied string.
+
+### Tests (T1–T7), and the mutations that prove they are not vacuous
+
+All seven files exist; `bun test` on the seven ⇒ **119 pass, 0 fail, 356 assertions, ~1.9 s**. The modules
+existed before the tests, so non-vacuity is proven by MUTATION: break the code, see the named test fail,
+restore byte-for-byte (`cmp` clean after each):
+
+| # | Mutation applied | Test result |
+|---|---|---|
+| M1 | `hosted-session.summary`: count `attachments.size` into `terminal` | T3 fails 2 (`phone + CLI ⇒ {app:1,terminal:1,other:0}`, `no clientInfo ⇒ other`) |
+| M2 | `ps-cmd.listOne`: drop `release()` on the timeout path | T4 fails: `until: timed out after 2000 ms waiting for () => closed === 1` (the socket outlives `ps`) |
+| M3 | `ps-view`: drop the `!entry.archived` filter | T1 fails: `an ARCHIVED entry is not listed` |
+| M4 | `device-store`: never call `onProblem` | T2 fails 2: live-pid malformed reported, unknown `v` reported |
+| M5 | `tui-presence.withPresence`: no `idle` mark in the `finally` | T5 fails 2: ends idle, throws idle |
+| M6 | `daemon-stop.stopPlan`: drop the store-lock check | T6 fails 2: lock-holder mismatch refused, IO refuses with no signal |
+| M7 | `main.ts`: accept `--engine` on plain `ps` | T7 fails 2: `--engine docker`, `--all` usage errors |
+
+Per slice (the assertions, briefly):
+
+- **T1 `packages/cli/test/ps-view.test.ts`** (21 tests) — the owner's example table reproduced from facts
+  (its pod row names its terminal's pid: `1 term (pid 1234)`), the five fault rows, archived excluded, uid
+  dedupe daemon-over-local, short ids lengthened on a shared prefix, `clients` absent ⇒ `N clients`,
+  `-q`/`-v`, a title/cwd/engine/state/reason with control chars neutralised, empty ⇒ header only.
+- **T2 `packages/daemon/test/device-store.test.ts`** (+5 tests, appended) — a live pid's malformed file and an
+  unknown-`v` file are reported with their path and left byte-for-byte untouched; a dead pid's malformed file
+  is skipped silently; a record that vanished between the scan and the read is not a problem; a fresh
+  well-formed record still equals what `readDaemonRecords` returns.
+- **T3 `packages/daemon/test/session-list-clients.test.ts`** (new, 4) — `clientBreakdown` (pure), and over a
+  REAL `Connection`/`SessionHost`: two attachments (`tentacle-app` + `tentacle`) ⇒ `{app:1,terminal:1,other:0}`
+  summing to `attached`; an attach with no `clientInfo` ⇒ `other`; zero attachments ⇒ `clients` ABSENT.
+- **T4 `packages/cli/test/ps-cmd.test.ts`** (5) — a real WebSocket server bound on port 0 that completes the
+  upgrade and never answers: `psSessionsCommand` resolves within `PS_DAEMON_TIMEOUT_MS + 500` with
+  `not responding`, AND the server sees the socket close (`until`, no fixed sleep); a second, slow (1 s)
+  answering daemon in the same run is still listed (parallel teaching: serial would be 2.5 s); a token/TLS
+  record is never dialled; a `failed:` row is one line.
+- **T5 `packages/cli/test/tui-presence.test.ts`** (15) — write→read round-trip (this process's real pid, so
+  `holderAlive` really asks the OS), 0600/0700, one-line 80-char title, atomic rewrite, `since` only on a turn
+  flip, `send` running→idle (ends AND throws), `sessionId` stays a getter, dead holder and stranger-pid swept,
+  unknown `v` reported and untouched, `remove()` deletes and is idempotent, an unwritable dir never throws.
+- **T6 `packages/cli/test/daemon-stop.test.ts`** (16) — `stopPlan` none/stale/foreign-project/lock-mismatch/
+  newest-fresh; IO with an injected `kill`/`alive`/`sleep`/`now`: exactly one SIGTERM then exit 0, still alive
+  at 15 s ⇒ exit 1 with no second signal, running turn without `--yes`/TTY ⇒ refused with no signal, `--yes`
+  and the TTY `y`/`n` paths, an archived running entry does not count, a fault is not a turn, ESRCH is a stop,
+  another signal error ⇒ exit 1, win32 ⇒ refused.
+- **T7 `packages/cli/test/ps-dispatch.test.ts`** (9) — `ps` ⇒ the session header (no `ENGINE` column),
+  `ps --workloads` ⇒ the workload header, `-q`/`-v` print nothing when nothing is live, `ps --engine docker`
+  and `ps -a` are usage errors naming `--workloads`, `daemon stop` on nothing exits 0, `--path <missing>` is
+  refused, `daemon stop extra` is refused.
+
+### Commands used
+
+```sh
+timeout 900 bun test packages/cli/test/ps-view.test.ts packages/cli/test/ps-cmd.test.ts \
+  packages/cli/test/tui-presence.test.ts packages/cli/test/daemon-stop.test.ts \
+  packages/cli/test/ps-dispatch.test.ts packages/daemon/test/session-list-clients.test.ts \
+  packages/daemon/test/device-store.test.ts            # 119 pass, 0 fail
+bunx biome check --write <the 8 touched files> && bunx biome check <the same>   # clean
+bunx tsc -p packages/cli --noEmit && bunx tsc -p packages/daemon --noEmit        # no error in a touched file
+bun run protocol:bump                                  # schema refresh only, no protocol.d note
+```
+
+The per-package `tsc` runs still report PRE-EXISTING errors elsewhere (e.g. `agent/src/harness/a2a-map.ts`,
+`cli/src/session-auto-accept.ts`) because a single package's tsconfig does not carry the root project's
+resolution; filtered to the files this task touched, the output is empty. The full `bun run check` is the
+orchestrator's at merge (§10) — this run's budget allowed only the narrow form.
 
 ## Review
 

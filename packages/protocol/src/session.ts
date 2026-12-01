@@ -2544,6 +2544,21 @@ export const SessionListEntrySchema = z.object({
   workflows: z.number().int().nonnegative().optional(),
   /** Pinned (`session/pin`). Absent: not pinned, or an older daemon. */
   pinned: z.literal(true).optional(),
+  /**
+   * Who is attached, by the client's OWN declared `clientInfo.name` (its
+   * self-declaration decides no permission — display only, docs/feat/tentacle-ps.md
+   * Design 3): `app` the phone, `terminal` the CLI, `other` anything else (an
+   * MCP/A2A attach declares no name, a `connect` from another laptop is neither).
+   * The three sum to `attached`. Absent: an older daemon — a reader must then say
+   * `N clients`, never guess a breakdown.
+   */
+  clients: z
+    .object({
+      app: z.number().int().nonnegative(),
+      terminal: z.number().int().nonnegative(),
+      other: z.number().int().nonnegative(),
+    })
+    .optional(),
 });
 export type SessionListEntry = z.infer<typeof SessionListEntrySchema>;
 

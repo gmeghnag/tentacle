@@ -250,7 +250,7 @@ import {
 import { APPS_CLOSE_WAIT_MS, type AppsService, type SessionApps } from "./session-apps.ts";
 import { forkableMessages } from "./session-fork.ts";
 import type { ImagePolicy, WorkloadShellsLike } from "./session-host.ts";
-import { type SessionSummary, liveRunCount } from "./session-list.ts";
+import { type SessionSummary, clientBreakdown, liveRunCount } from "./session-list.ts";
 import { type LogBase, SessionLog, replayFromBase } from "./session-log.ts";
 import type { SessionPersister } from "./session-persister.ts";
 import {
@@ -346,6 +346,13 @@ export interface Attachment {
    * pod's UTC. Absent → this daemon host's own zone.
    */
   readonly timeZone?: string;
+  /**
+   * Its client's declared name (`initialize` `clientInfo.name`), read once by the
+   * connection. `session/list`'s `clients` counts it (`clientBreakdown`) —
+   * display only: a self-declared name decides no permission (§7). Absent when
+   * the client declared none (an MCP/A2A attach).
+   */
+  readonly client?: string;
 }
 
 /**
@@ -2547,6 +2554,11 @@ export class HostedSession {
       // Unanswered asks right now (docs/fix/mobile-ask-surfaces.md D5): the
       // drawer's `hand.raised`. Always a number on a live session — 0 is a fact.
       asks: this.asks.size,
+      // Who is attached, and as what (docs/feat/tentacle-ps.md Design 3): one
+      // name per attachment, so the counts always sum to `attached`.
+      ...(this.attachments.size > 0
+        ? { clients: clientBreakdown([...this.attachments].map((a) => a.client)) }
+        : {}),
       // Runs live or waiting on the user; absent where this host runs none.
       ...(this.workflows ? { workflows: liveRunCount(this.lastWorkflows) } : {}),
       ...(this.pinnedAt !== undefined ? { pinnedAt: this.pinnedAt } : {}),

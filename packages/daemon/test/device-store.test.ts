@@ -48,6 +48,7 @@ import {
   processStartedAt,
   readClaim,
   readDaemonRecords,
+  readDaemonRecordsReport,
   readIdentity,
   readPairingDecision,
   readRegistry,
@@ -850,6 +851,84 @@ describe("process start time (`ps -o etime=`)", () => {
       expect(processStartedAt(gone.pid)).toBeUndefined();
     },
   );
+});
+
+// `readDaemonRecordsReport` (docs/feat/tentacle-ps.md OD6): the same scan as
+// `readDaemonRecords`, but a record it could not USE is named instead of
+// silently dropped — `ps` shows a broken daemon, never hides it. The file is
+// left byte-for-byte untouched (a listing reads; it never repairs).
+describe("daemon records: the report names what it could not read (ps)", () => {
+  const recordFile = (configDir: string, pid: number) => join(configDir, "daemons", `${pid}.json`);
+
+  test("a live pid's malformed file is reported with its path and left untouched", () => {
+    // Mutation: swallow the problem (return only `records`) → the list is short
+    // by one daemon and nobody is told why.
+    const configDir = scratch();
+    writeDaemonRecord(configDir, {
+      pid: process.pid,
+      host: "127.0.0.1",
+      port: 4001,
+      tls: false,
+      cwd: "/work",
+      startedAt: 7,
+    });
+    const broken = recordFile(configDir, process.pid + 1);
+    writeFileSync(broken, "{not json");
+    const report = readDaemonRecordsReport(configDir, { alive: () => true });
+    expect(report.records.map((r) => r.port)).toEqual([4001]);
+    expect(report.problems).toHaveLength(1);
+    expect(report.problems[0]?.path).toBe(broken);
+    expect(report.problems[0]?.reason).toBe("not valid JSON");
+    // Untouched: the bytes are what the writer left.
+    expect(readFileSync(broken, "utf8")).toBe("{not json");
+  });
+
+  test("an unknown `v` is reported (not reinterpreted) and never rewritten", () => {
+    const configDir = scratch();
+    const path = recordFile(configDir, process.pid + 2);
+    mkdirSync(join(configDir, "daemons"), { recursive: true });
+    const body = JSON.stringify({ v: 99, pid: process.pid + 2, port: 4002 });
+    writeFileSync(path, body);
+    const report = readDaemonRecordsReport(configDir, { alive: () => true });
+    expect(report.records).toEqual([]);
+    expect(report.problems.map((p) => p.reason)).toEqual(["unknown version 99"]);
+    expect(readFileSync(path, "utf8")).toBe(body);
+  });
+
+  test("a dead pid's malformed file is skipped SILENTLY (nothing live to report)", () => {
+    // Mutation: report it → every stale file of a crashed serve is a `ps` note
+    // forever.
+    const configDir = scratch();
+    mkdirSync(join(configDir, "daemons"), { recursive: true });
+    writeFileSync(recordFile(configDir, 999_999), "{not json");
+    const report = readDaemonRecordsReport(configDir, { alive: () => false });
+    expect(report).toEqual({ records: [], problems: [] });
+  });
+
+  test("a record that vanished between the scan and the read is not a problem", () => {
+    // `serve`'s stop removes its record: a normal race, not a broken file.
+    const configDir = scratch();
+    mkdirSync(join(configDir, "daemons"), { recursive: true });
+    const report = readDaemonRecordsReport(configDir, { alive: () => true });
+    expect(report).toEqual({ records: [], problems: [] });
+  });
+
+  test("a fresh, well-formed record is a record (no problem), like `readDaemonRecords`", () => {
+    const configDir = scratch();
+    writeDaemonRecord(configDir, {
+      pid: process.pid,
+      host: "127.0.0.1",
+      port: 4001,
+      tls: false,
+      cwd: "/work",
+      startedAt: 7,
+    });
+    const report = readDaemonRecordsReport(configDir, { alive: () => true, freshWithinMs: 30_000 });
+    expect(report.problems).toEqual([]);
+    expect(report.records).toEqual(
+      readDaemonRecords(configDir, { alive: () => true, freshWithinMs: 30_000 }),
+    );
+  });
 });
 
 // Cleanup: a scratch dir per test keeps failures diagnosable; the suite removes them at the end.

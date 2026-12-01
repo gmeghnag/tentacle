@@ -6168,6 +6168,25 @@
           "minimum": 0,
           "type": "integer"
         },
+        "clients": {
+          "additionalProperties": true,
+          "properties": {
+            "app": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "other": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "terminal": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": ["app", "other", "terminal"],
+          "type": "object"
+        },
         "createdAt": {
           "minimum": 0,
           "type": "integer"
