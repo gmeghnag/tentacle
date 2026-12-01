@@ -1,0 +1,323 @@
+# feat/windows-distribution — Windows `.exe` releases, `install.ps1`, scoop/winget, self-update
+
+> **Status:** implementation (APPROVED — orchestrator decisions below, owner-delegated)
+> **Branch:** `feat/windows-distribution`
+> **Size:** M · **Blast:** cross-module · **Suited:** Opus plan/review, DeepSeek exec; native red/green on the Windows PC
+> **Changelog:** `changelog.d/windows-distribution.added.md`
+
+Type: feat · Size: M · Blast: cross-module · Suited: Opus plan/review
+
+## Context
+
+*— claude-opus-5-5, 2026-12-01*
+
+Slice W11 of `docs/eval/windows-support.md:367` (owner 2026-12-01): native
+Windows needs a way to be installed and updated. Today there is none:
+
+- `laptopAsset` refuses win32 (`packages/cli/src/update-plan.ts:81-88`), so
+  `tentacle update` cannot run on Windows (it throws at `update.ts:236`).
+- `build.yml` builds only linux/darwin (`.github/workflows/build.yml:38-43`) and
+  the release checksum loop demands only those assets (`build.yml:181-186`). The
+  Windows compile exists only as a CI smoke in `test.yml:81-98`, never released.
+- There is no `install.ps1` (only `scripts/install.sh`, POSIX, refusing any OS
+  but Darwin/Linux at `install.sh:200`).
+- `update` commits the new CLI with a plain `rename(temp, execPath)`
+  (`update.ts:400-402` → `commitDownload`, `pod-binary-download.ts:205-207`).
+  On Windows that **fails** on the running image (probe below, step 1: `EPERM`).
+
+Constraints: nothing is published or pushed (release wiring + local dry runs
+only). Owner decisions already taken: Git Bash is the shell, and `install.ps1`
+**offers** `winget install Git.Git` when Git is missing — asked, never silent
+(`windows-support.md:309-310`); code signing: unsigned beta, Azure Trusted
+Signing or an OV cert before a public Windows release (`windows-support.md:316-318`).
+The config dir stays `%USERPROFILE%\.config\tentacle` (`windows-support.md:311-313`).
+
+Also W11's share of the native baseline (`.tentacle/tmp/windows-recount/TRIAGE.md:35`):
+3 fails — `cli/pod-binary-build` ×2 (a host build without target writes
+`<outfile>.exe` on win32; the test reads `<outfile>`,
+`packages/cli/test/pod-binary-build.test.ts:344-345,355-356`) and `cli/update` ×1.
+
+**Repro** (2026-12-01, worktree at `f09166a2`, macOS; `.tentacle/tmp/windows-distribution/repro.ts`):
+
+```ts
+import { existsSync, readFileSync } from "node:fs";
+import { laptopAsset } from "../../worktrees/windows-distribution/packages/cli/src/update-plan.ts";
+const WT = "../../worktrees/windows-distribution";
+try { console.log(laptopAsset("win32", "x64")); } catch (e) { console.log("laptopAsset:", (e as Error).message); }
+const yml = readFileSync(`${WT}/.github/workflows/build.yml`, "utf8");
+console.log("build.yml windows target:", /bun-windows/.test(yml));
+console.log("install.ps1 exists:", existsSync(`${WT}/scripts/install.ps1`));
+```
+
+```
+laptopAsset: no tentacle release for win32/x64 (darwin|linux × x64|arm64)
+build.yml windows target: false
+install.ps1 exists: false
+```
+
+**Native probe** (orchestrator, 2026-12-01 07:58, Win11 AMD64, Bun 1.4.5,
+PowerShell 5.1.26100; `rename-probe.ts` copies `bun.exe` to `t.exe` and
+`new.tmp`, spawns `t.exe` sleeping 20 s, then; output verbatim from
+`.tentacle/tmp/windows-distribution/probe-output.txt`):
+
+```
+1 rename new.tmp OVER running t.exe: EPERM
+2 unlink running t.exe: EFAULT
+3 rename running t.exe ASIDE to .t.exe.old: OK
+4 rename new.tmp INTO t.exe: OK
+5 unlink aside .old while running: EFAULT
+6 new t.exe runs: 1.4.5
+7 child alive after swap: true
+8 unlink aside .old after exit: OK
+9 aside gone: true
+winget: True · scoop: False · git: True · arch: AMD64
+```
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-01*
+
+**APPROVED** (owner delegated the details; every choice is the recommended
+option under *Orchestrator decisions*; none weakens an AGENTS §7 rule —
+distribution touches no pod, broker, session or protocol path).
+
+### Load-bearing assumption
+
+**A running `.exe` can be renamed aside and a new file renamed into its name,
+and the running process survives** — probe steps 3, 4, 6, 7 OK; the direct
+rename over it fails (step 1 EPERM), which is exactly what `update.ts:401`
+does today. The aside cannot be deleted while any process runs from it
+(step 5) but can after (step 8). Everything below stands on these five lines.
+
+### Preconditions
+
+- `update` is already staged-then-commit: every temp is verified (SHA-256) and
+  the new CLI must answer `--version` with the target before any rename
+  (`update.ts:367-385`); the CLI is renamed LAST (`update.ts:387-403`); temps
+  are removed on any failure (`update.ts:411-415`). The Windows change only
+  replaces the last rename.
+- The new CLI is staged **next to** `execPath` (`update.ts:247,370`), so the
+  aside and the commit are same-volume renames.
+- `execPath` is `process.execPath` (`main.ts:1036`); the marker guard refuses to
+  overwrite anything that is not this tentacle (`update.ts:289-296`) — kept.
+- Stale temps are swept by `TEMP_RE` (`update.ts:93,102-122`); the asset name
+  is the only input to the temp name (`pod-binary-download.ts:145`).
+- A Windows-target compile writes `<outfile>.exe` (`scripts/binary-outfile.ts:14-17`);
+  `bun run compile` with `TARGET=bun-windows-*` works on `windows-latest`
+  (`test.yml:81-98`, green in CI per `docs/feat/windows-ci.md`).
+- `defaultSudoOwner` is `null` on win32 (`process.getuid` undefined, `update.ts:84`).
+- Release checksums are `sha256sum tentacle-*` (`build.yml:186`), parsed by
+  `parseSha256Sums` (`pod-binary-download.ts:40-56`) — a `.exe` name is fine.
+- `ci-workflow.test.ts:223-240` already pins build.yml's asset loop for the
+  desktop helper: the same pattern pins the Windows assets.
+
+### Orchestrator decisions
+
+- **D1 Asset names:** `tentacle-bun-windows-x64.exe`, `tentacle-bun-windows-arm64.exe`
+  (the existing `tentacle-<bun target>` scheme + `.exe`, which winget
+  `portable` and scoop `bin` expect). Rejected: a `.zip` (one more extract step,
+  no benefit for a single file).
+- **D2 Build on `windows-latest`**, both arches, x64 smoked natively (`smoke: true`),
+  arm64 not (`smoke: false`); compile step `shell: bash`. Rejected: cross-compile
+  on ubuntu (no native smoke of the shipped file).
+- **D3 Rename-aside** in a new pure-ish module `packages/cli/src/self-replace.ts`:
+  on win32 → rename `execPath` to a UNIQUE aside `.<base>.<12 hex>.old` in the same
+  dir, rename the temp in; if the second rename fails, rename the aside back
+  (rollback); if THAT fails, the error names both paths and the one-line restore
+  command. POSIX keeps the single rename (unchanged behaviour). Unique names, so
+  an aside still held by another running old tentacle never blocks the next update.
+- **D4 Aside sweep:** best-effort, silent, at the start of `update` (with
+  `removeStaleTemps`) and at every win32 CLI start of a compiled build (fire and
+  forget, no output — §7 "never write raw to the terminal"). An aside in use
+  fails to unlink (`EFAULT`/`EPERM`/`EBUSY`) and is skipped. Rejected: sweep only
+  in `update` (a ~100 MB file would stay until the next update).
+- **D5 Win32 temp names end in `.exe`:** `.<asset>.<hex>.tmp` would be spawned by
+  `runVersion` (`update.ts:374`) with a `.tmp` extension; whether libuv/CreateProcess
+  run it is unproven (the probe spawned only after the rename). Stage as
+  `.<asset-without-.exe>.<hex>.tmp.exe` on win32 (an optional `tempSuffix` in
+  `DownloadAssetOptions`); `TEMP_RE` accepts both shapes.
+- **D6 Package-managed installs:** a pure `installManager(execPath)` →
+  `"scoop" | "winget" | null` (case-insensitive path segments `\scoop\apps\`,
+  `\WinGet\Packages\`, `\WinGet\Links\`). When managed and the plan moves the CLI:
+  the CLI is NOT replaced; `update` prints `tentacle is managed by <m>: run
+  <scoop update tentacle | winget upgrade tentacle>` on stderr and still fills the
+  pod binaries at the CURRENT version (re-plan with `target = current`). `--check`
+  keeps its exit 10 (informative). Rationale: a package manager owns its file;
+  overwriting it desyncs its records.
+- **D7 `install.ps1`** (PowerShell 5.1-compatible, `scripts/install.ps1`), mirroring
+  `install.sh`'s contract and env vars: `TENTACLE_VERSION`, `TENTACLE_INSTALL_DIR`
+  (default `%USERPROFILE%\.local\bin`, same as install.sh — one doc),
+  `TENTACLE_DOWNLOAD_BASE`, `TENTACLE_NO_POD_BINARIES`. Steps: TLS 1.2; arch from
+  `PROCESSOR_ARCHITEW6432 ?? PROCESSOR_ARCHITECTURE` (AMD64→x64, ARM64→arm64, else
+  refuse); download `SHA256SUMS` + the asset to `.tentacle.install.<pid>.exe` in the
+  install dir; `Get-FileHash` verify; run `--version`, prefix `tentacle `, exact
+  version when pinned, refuse < 0.1.0; commit with the D3 rename-aside (rollback),
+  sweep old asides; hand-off `tentacle.exe update --version v<installed>` for the
+  pod binaries (same as `install.sh:271-276`). Git: if neither `git` nor Git Bash is
+  found, ASK `Install Git for Windows now with 'winget install Git.Git'? [y/N]`
+  (only interactive; non-interactive or no winget → print the command/URL, never
+  install). PATH: if the dir is not on the user PATH, ASK to add it to the USER
+  PATH ([y/N]); non-interactive → print the command only. Shipped also as release
+  asset `install.ps1` (listed in SHA256SUMS: a version-pinned URL with no domain).
+- **D8 Manifests generated, not published:** `scripts/windows-manifests.ts`
+  (`bun run windows:manifests --version vX.Y.Z --sums <SHA256SUMS> --out <dir>`),
+  pure generators `scoopManifest(...)` / `wingetManifests(...)` → scoop
+  `tentacle.json` (`architecture.64bit`/`arm64` url+hash, `bin: tentacle.exe`,
+  `checkver: github`, `autoupdate`) and winget 1.9.0 multi-file
+  (`gmeghnag.tentacle.yaml`, `.installer.yaml` with `InstallerType: portable`,
+  `Commands: [tentacle]`, both arches, `.locale.en-US.yaml`). The release job
+  generates them and uploads them as a **workflow artifact only** (not a release
+  asset, not pushed anywhere).
+- **D9 Signing:** unsigned for the beta (owner Q5). The plan for later is written
+  here (below), no signing step is wired.
+- **D10 Win32 unwritable hint:** the D5 hint at `update.ts:299-301` names `sudo`;
+  on win32 it says to re-run from a terminal with write access to the dir (or
+  reinstall with `install.ps1` to the default user dir). No elevation is attempted.
+
+### Design
+
+1. **`update-plan.ts`**: `laptopAsset("win32", x64|arm64)` →
+   `tentacle-bun-windows-<arch>.exe`; new pure `installManager(execPath)` (D6),
+   `asideName(base, hex)` and `isAside(name)` (D3/D4).
+2. **`pod-binary-download.ts`**: optional `tempSuffix` on `downloadVerifiedAsset`
+   (default `""`, so every existing caller is byte-identical) (D5).
+3. **`self-replace.ts`** (new): `replaceExecutable(temp, execPath, deps)` with
+   `deps = { platform, rename, randomHex }`, and `sweepAsides(dir, deps)`. The
+   seams make the Windows semantics testable on any host with a fake `rename`
+   that throws `EPERM` when the destination "is running".
+4. **`update.ts`**: `TEMP_RE` accepts `.tmp.exe`; `stage` passes the win32 suffix;
+   the CLI commit (`update.ts:400-403`) calls `replaceExecutable`; `removeStaleTemps`
+   also calls `sweepAsides(installDir)`; D6 re-plan; D10 hint. The `deps.rename`
+   seam keeps working (it is what `replaceExecutable` uses).
+5. **`main.ts`**: on win32 with a compiled build (`APP_RELEASE_VERSION !== "dev"`),
+   `void sweepAsides(dirname(process.execPath)).catch(() => {})` at start (D4).
+6. **`scripts/install.ps1`** (new, D7). **`scripts/windows-manifests.ts`** (new, D8)
+   + `package.json` script `windows:manifests`.
+7. **`build.yml`**: matrix `+{target: bun-windows-x64, os: windows-latest, smoke: true, ext: .exe}`,
+   `+{bun-windows-arm64, windows-latest, smoke: false, ext: .exe}` (others `ext: ""`);
+   compile step `shell: bash`, `mv "dist/tentacle${EXT}" "dist/tentacle-${TARGET}${EXT}"`;
+   smoke/upload use the `ext`; release job: copy `scripts/install.ps1` into `release/`,
+   checksum loop adds the two `.exe` + `install.ps1`, a step runs
+   `bun scripts/windows-manifests.ts` (needs setup-bun) into `manifests/` and an
+   `upload-artifact` `windows-manifests`. Header comment updated.
+8. **Docs**: `INSTALL.md` gets a "Windows (native, beta)" section (`irm … | iex`,
+   scoop/winget once published, SmartScreen "unsigned" note, `update` behaviour).
+9. **Test fix-ups**: `pod-binary-build.test.ts:344-356` read
+   `binaryOutfile(outfile, undefined, process.platform)`; the third native
+   `cli/update` fail is triaged on the PC (expected: fixed by D1; if not, the
+   cause goes into Execution).
+
+**Signing plan (for later; needs the owner):**
+- Pick ONE: **Azure Trusted Signing** (recommended: cheapest, cloud HSM, no
+  token to ship; needs an Azure subscription, a Trusted Signing account,
+  identity validation of the owner as individual or org — availability depends
+  on country/entity — a certificate profile, and a GitHub OIDC federated
+  credential on an Entra app) or an **OV code-signing cert** from a CA (on a
+  cloud HSM/KMS, since CA/B rules forbid exportable keys).
+- Wiring (a later task): in the `windows-latest` build job, after compile and
+  BEFORE upload/checksum, sign with `azure/trusted-signing-action` (or `signtool`),
+  then `signtool verify /pa` and re-run `--version` (unverified: that Bun's
+  compiled PE stays runnable once signed — check on the first signed build).
+- Owner actions: the Azure (or CA) account and validation; repo secrets/OIDC;
+  a `gmeghnag/scoop-tentacle` bucket repo; the winget-pkgs PR under their GitHub
+  account (first submission needs Microsoft review); a `tentacle.so/install.ps1`
+  route. SmartScreen reputation accrues per cert, so even signed builds may warn
+  at first.
+
+### Files
+
+1. `packages/cli/src/update-plan.ts` (+ `packages/cli/test/update-plan.test.ts`)
+2. `packages/cli/src/pod-binary-download.ts` (+ its test)
+3. `packages/cli/src/self-replace.ts` (new) + `packages/cli/test/self-replace.test.ts` (new)
+4. `packages/cli/src/update.ts` (+ `packages/cli/test/update.test.ts`)
+5. `packages/cli/src/main.ts` (one fire-and-forget line)
+6. `packages/cli/test/pod-binary-build.test.ts` (the 2 native fails)
+7. `scripts/install.ps1` (new), `scripts/windows-manifests.ts` (new) +
+   `scripts/test/windows-manifests.test.ts` (new), `scripts/test/install-ps1.test.ts` (new), `package.json`
+8. `.github/workflows/build.yml` + `scripts/test/ci-workflow.test.ts`
+9. `INSTALL.md`, `changelog.d/windows-distribution.added.md`
+
+### Failure modes
+
+- **Aside OK, commit rename fails** → rollback renames the aside back; the old
+  CLI is intact; temp removed by `finally`. Rollback also fails → error names
+  `execPath` and the aside, with `move "<aside>" "<execPath>"`; exit 1. Never silent.
+- **Crash between aside and commit** → no `tentacle.exe`, an aside + a temp on
+  disk. Converge: the error-free path is `install.ps1` (re-installs); the aside is
+  a working old CLI the user can rename back. Documented in INSTALL.md. (The window
+  is two same-dir renames.)
+- **Aside held by a running old tentacle** (another terminal, the daemon) → its
+  unlink fails, skipped; swept at a later start/update. Unique names: a held aside
+  never blocks a new one.
+- **Two `update`s at once** → each stages its own temp; each aside is unique; the
+  later commit wins, same as POSIX today. No lock added (unchanged contract).
+- **Package-managed install** → never replaced (D6), pods still converge.
+- **`--version` spawn of a `.tmp`** → designed out (D5).
+- **Antivirus holds the new file briefly** (`EBUSY`/`EPERM` on the commit rename)
+  → rollback path above; the message suggests retrying. No retry loop in this
+  task (W7's `fs-atomic` retry is for persistence; reusing it here is debt).
+- **install.ps1 non-interactive (`irm | iex` in CI)** → no prompt blocks: Git and
+  PATH are printed, never acted on.
+- **install.ps1 over a running `tentacle.exe`** → same rename-aside (probe step 1
+  would fail a plain `Move-Item -Force`).
+- **arm64 asset unsmoked** → it is listed and checksummed; a broken arm64 build is
+  caught by `install.ps1`/`update`'s own `--version` check before commit.
+- **Manifests vs release drift** → generated from the release's own SHA256SUMS in
+  the same job; a missing asset fails the generator (no manifest with a hole).
+
+### Tests
+
+Red before green for each (§9); native red/green on the PC where the property is
+Windows-only.
+
+- `update-plan.test.ts`: `laptopAsset("win32","x64"|"arm64")` names the `.exe`
+  (red: today it throws, line 55 flips); `installManager` cases (scoop user/global,
+  winget Packages/Links, mixed case, plain dir → null); `isAside`.
+- `self-replace.test.ts`:
+  - **Fake Windows fs** (all hosts): a fake `rename` that throws `EPERM` when the
+    target is the "running" path → `replaceExecutable` succeeds with exactly
+    [aside, commit] renames. Red: the current commit (`rename(temp, execPath)`)
+    against the same fake throws — prove it by calling the old shape through the
+    same seam in `update.test.ts` (the "update available" test with the Windows
+    fake fs, platform `win32`, fails on current code with EPERM).
+  - Commit fails → aside renamed back, original content at `execPath`; both fail →
+    error names both paths.
+  - **Real running exe** (all hosts, no skip): copy `process.execPath` to
+    `t[.exe]`, spawn it sleeping, `replaceExecutable(copy2, t)` → new content in
+    place, child alive; after the child exits `sweepAsides` removes the aside. On
+    win32 this is the native red (a plain rename gives EPERM, mutation: swap in
+    `commitDownload`) / green.
+  - `sweepAsides` skips an aside whose unlink throws, removes the others, ignores
+    non-aside names.
+- `update.test.ts`: win32 platform + managed `execPath` → CLI not replaced, hint
+  on stderr, pods filled at current; `TEMP_RE` sweeps a stale `.tmp.exe`; win32
+  unwritable hint has no `sudo`; the temp handed to `runVersion` ends in `.exe` on win32.
+- `pod-binary-download` test: `tempSuffix` default leaves names unchanged; with
+  `.exe` the temp ends `.tmp.exe`.
+- `windows-manifests.test.ts`: from a fixture SHA256SUMS, scoop JSON has both arch
+  URLs/hashes matching, winget installer YAML has both arches + `portable` +
+  `Commands`; a SHA256SUMS missing an asset throws.
+- `ci-workflow.test.ts`: build.yml has both windows matrix entries on
+  `windows-latest`; the checksum loop demands `laptopAsset("win32", x64|arm64)`
+  (imported — one truth) and `install.ps1`; the release job uploads
+  `windows-manifests`. Mutation: drop one name from the loop → red.
+- `install-ps1.test.ts` — static, runs everywhere (no skip, so no new skip on the
+  gate): the asset names it builds equal `laptopAsset(...)`, it honours the four env
+  vars, it contains no `Move-Item -Force` onto the target (aside instead), the Git
+  offer is behind a prompt (`Read-Host`) and names `winget install Git.Git`.
+- **Native dry run on the PC** (pasted in Execution): `install.ps1` against a local
+  fake release (`Bun.serve` + `TENTACLE_DOWNLOAD_BASE`, asset = a `bun run compile`
+  `tentacle.exe`, `TENTACLE_NO_POD_BINARIES=1`) installs; re-run while that
+  `tentacle.exe` runs → rename-aside path, old process alive; `winget validate
+  --manifest <dir>` on the generated winget manifests. Scoop is not installed on
+  the PC (probe): its JSON is pinned by the unit test only; a `scoop install
+  <manifest>` dry run needs the orchestrator to install scoop there (optional).
+- Native recount of the 3 W11 fails → 0.
+
+## Execution
+
+*(empty until executed)*
+
+## Review
+
+*(empty until reviewed)*
