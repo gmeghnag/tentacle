@@ -23,7 +23,7 @@ import { PermissionBroker } from "@tentacle/core";
 import { writePushRegistration as daemonWritePushRegistration } from "@tentacle/daemon";
 import { encodeBase64Url } from "@tentacle/protocol";
 import { publicKeyOf } from "@tentacle/transport/noise";
-import { $, type Subprocess } from "bun";
+import { $, type BunFile, type Subprocess } from "bun";
 import { createApnsClient } from "../../relay/src/apns-client.ts";
 import type { ApnsJwtSource } from "../../relay/src/apns.ts";
 import { PTRACE } from "../src/perf-trace.ts";
@@ -1474,8 +1474,14 @@ async function storeApp(options: {
   }
 }
 
+/** What `buildAndInstall` spawns its two children with (`Bun.spawn`; a fake in tests). */
+export type BuildSpawn = (
+  argv: string[],
+  options: { cwd: string; env: Record<string, string>; stdout: BunFile; stderr: BunFile },
+) => unknown;
+
 /**
- * Build the app Release and install it on `device` — the SHIPPABLE build: no
+ * Build the app Release and install it on `device`— the SHIPPABLE build: no
  * `EXPO_PUBLIC_TENTACLE_*` exists any more (11b.1 deleted the dev source, and a
  * guard test pins that the app's sources never read one), so the phone is paired
  * at RUN time by a flow, not baked in at build time.
@@ -1483,7 +1489,12 @@ async function storeApp(options: {
  * `--no-bundler` and the workspace's own `expo` binary: Release bundles the JS
  * itself, and `bunx expo` would fetch an out-of-tree copy (seen in Step 0).
  */
-async function buildAndInstall(device: string, runDir: string, major: IosMajor): Promise<number> {
+export async function buildAndInstall(
+  device: string,
+  runDir: string,
+  major: IosMajor,
+  spawn: BuildSpawn = (argv, options) => Bun.spawn(argv, options),
+): Promise<number> {
   const env: Record<string, string> = {
     ...maestroEnv(),
     CI: "1",
@@ -1491,7 +1502,7 @@ async function buildAndInstall(device: string, runDir: string, major: IosMajor):
   // `ios/` is generated (CNG) and gitignored, so a fresh checkout has none, and
   // a stale one carries the OLD bundle id and deployment target: prebuild first,
   // every run. It is idempotent and writes only the config `app.json` names.
-  const prebuild = Bun.spawn(
+  const prebuild = spawn(
     ["./node_modules/.bin/expo", "prebuild", "--platform", "ios", "--no-install"],
     {
       cwd: join(REPO, "apps", "mobile"),
@@ -1506,7 +1517,13 @@ async function buildAndInstall(device: string, runDir: string, major: IosMajor):
   if (prebuildCode !== 0) {
     return prebuildCode;
   }
-  const child = Bun.spawn(
+  // Nothing runs the other simulator slice (docs/fix/e2e-sim-arm64.md). An
+  // xcconfig file is the one lever `expo run:ios` passes on to xcodebuild.
+  const xcconfig = join(REPO, "apps", "mobile", "e2e", "sim-arch.xcconfig");
+  if (env.XCODE_XCCONFIG_FILE !== undefined && env.XCODE_XCCONFIG_FILE !== xcconfig) {
+    console.log(`app: replacing XCODE_XCCONFIG_FILE=${env.XCODE_XCCONFIG_FILE} for the e2e build`);
+  }
+  const child = spawn(
     [
       "./node_modules/.bin/expo",
       "run:ios",
@@ -1518,7 +1535,7 @@ async function buildAndInstall(device: string, runDir: string, major: IosMajor):
     ],
     {
       cwd: join(REPO, "apps", "mobile"),
-      env,
+      env: { ...env, XCODE_XCCONFIG_FILE: xcconfig },
       stdout: Bun.file(join(runDir, `build-ios${major}.log`)),
       stderr: Bun.file(join(runDir, `build-ios${major}.err.log`)),
     },
