@@ -382,7 +382,27 @@ persistence) → **Implementation APPROVED.**
 
 ## Execution
 
-*— pending*
+*— claude-sonnet-5-5, 2026-12-02*
+
+**Repro re-run on `7c0c2678`** (script above): output identical to the Context
+(4 rows, `› ` prefix) → the capability is missing; load-bearing check holds
+(grouping needs only items + `running` + the asked call id).
+
+**Done (core + TUI):**
+1. `packages/core/src/tool-run-groups.ts` (+ export, `core/test/tool-run-groups.test.ts`, 11 tests). Mutation: drop the `solo` check → 2 tests red (`solo…`, `open only…`); reverted → 11 green.
+2. TUI: `glyphs.ts` (`expanded`), `message-row.ts` (D6, `glyphs().pointer`), new `tool-group-items.ts` (`projectToolGroups`, `stampRunning`), `render-lines.ts` (`ShownItem`, `groupLines`, `withPhase`, `LaidItem.id/toggleRows`), `harness-group.ts` (types), `App.tsx` (projection, `stepSinceRef`), `idle-warm.ts` + `permission-ui.ts`.
+3. Tests: `tool-group-items.test.ts` (12: identity, expanded, ask-solo, doneNote cache, rows byte-identical to the member's, dim exact string, ⌄/v/>, parity `transcriptLines` ≡ `layoutTranscript`, narrow), `tool-group-app.test.tsx` (SGR click expands, click on `⌄` collapses, ctrl+o opens, user row `❯`), `message-row.test.ts` (ASCII `> `). Mutations: drop `askedCallId` → ask test red; collapse the two-slot group cache to one → identity test red; both reverted.
+4. D6 fallout: `› ` → `❯ ` in 20 TUI test files; where `›` was the only thing telling a transcript row from the input box / a queued row, the assertion now looks at the transcript part (`frame.split(/\n─{4,}/)[0]`) or `queuedRow` got a `(?<!─\n)` lookbehind (`queued-row.ts`); the dock dropdown's selection marker stays `› ● agent` (not a user prefix). Tests that had two consecutive calls and test per-call rows (`app.test.tsx` blink ×2, click ×3) got a text between the calls; the idle-warm threshold went 12 → 6 (the shown view is one group row).
+
+**Drift from Implementation:**
+- **D3**: `toolCallId` is on `PermissionRequestOptions`, not on `PermissionRequest` (`core/permission.ts:296-335`). The TUI controller now keeps it: `PermissionController.pendingCallId` (set at `permission-ui.ts` requester next to `pendingAgent`); `App.tsx` feeds it as `askedCallId`.
+- **Idle warm**: `IdleWarmState.items` is now the OTHER view's projection (`useMemo` in `App.tsx`), since groups differ per Ctrl+O view; `ToolGroupItem` cache has one slot per view so the warm never evicts the shown group.
+- Solo names are literals (`agent_task`, `chart`, `diagram`, `present`) + `item.sub`: a failed chart is solo too (simpler than re-deciding what `chartRow` draws).
+
+**NOT done (blocked by the environment, not by the plan):**
+- **Phone** (`tool-steps.ts`, `transcript-cell.ts`, `TranscriptRow.tsx`, e2e `53-tool-group.yaml`, `29`/`38`) — not started: this worktree has no `apps/mobile` dependencies (`bun test apps/mobile/test/tool-steps.test.ts` → `Cannot find module 'highlight.js/lib/core'`; before my `node_modules/@tentacle/*` symlinks also `@tentacle/core`). Code without a runnable test would break the red-before-green rule. Needs `bun install` for mobile here (or the main checkout's `apps/mobile/node_modules`), then the phone slice per D4.
+- **`bun run mockup-kit`** not regenerated (same cause: `apps/mobile/src/compact-slot.ts` → `@tentacle/client`); `tui-cases.ts` already has `groupOpen/groupClosed/groupExpanded`. The kit still bakes `› ` until regenerated, so `scripts/test/mockup-kit.test.ts` will fail drift until `bun run mockup-kit` is run.
+- Full gate not run (owner rule); `protocol.json` untouched (no schema change).
 
 ## Review
 

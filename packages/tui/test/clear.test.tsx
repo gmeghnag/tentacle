@@ -89,16 +89,16 @@ describe("/clear (docs/feat/clear-keeps-jobs.md)", () => {
     const r = rig();
     await delay(30);
     await type(r.app.stdin, "hello");
-    expect(strip(r.app.lastFrame())).toContain("› hello");
+    expect(strip(r.app.lastFrame())).toContain("❯ hello");
     await type(r.app.stdin, "/clear");
     expect(r.log.clears).toBe(1);
     // The transcript is replaced by the history activity, not by the command.
-    expect(strip(r.app.lastFrame())).toContain("› hello");
+    expect(strip(r.app.lastFrame())).toContain("❯ hello");
     r.raise({ kind: "history", messages: [NOTE], reason: "clear" });
     await delay(60);
     const frame = strip(r.app.lastFrame());
     expect(frame).toContain("bg-1");
-    expect(frame).not.toContain("› hello");
+    expect(frame).not.toContain("❯ hello");
     // Our own clear: no "on another device" notice.
     expect(frame).not.toContain("cleared on another device");
     expect(r.log.closes).toBe(0);
@@ -116,7 +116,7 @@ describe("/clear (docs/feat/clear-keeps-jobs.md)", () => {
     await type(r.app.stdin, "/clear");
     await delay(40);
     const frame = strip(r.app.lastFrame());
-    expect(frame).toContain("› hello");
+    expect(frame).toContain("❯ hello");
     expect(frame).toContain("/clear failed: a turn is already running");
     expect(r.log.closes).toBe(0);
     // The latch is released: a second /clear asks again.
@@ -176,7 +176,7 @@ describe("/clear (docs/feat/clear-keeps-jobs.md)", () => {
     r.raise({ kind: "history", messages: [NOTE], reason: "clear" });
     await delay(60);
     const frame = strip(r.app.lastFrame());
-    expect(frame).not.toContain("› hello");
+    expect(frame).not.toContain("❯ hello");
     expect(frame).toContain("bg-1");
     expect(frame).toContain("cleared on another device");
     r.app.unmount();

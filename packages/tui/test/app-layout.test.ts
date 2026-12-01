@@ -56,6 +56,7 @@ const noPermission = (over: Partial<PermissionController> = {}): PermissionContr
   ({
     pending: null,
     pendingAgent: null,
+    pendingCallId: null,
     choices: [],
     selected: 0,
     setSelected: () => {},

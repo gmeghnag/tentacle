@@ -494,6 +494,8 @@ export interface PermissionController {
   readonly pending: PermissionRequest | null;
   /** The sub-agent that asks `pending`, or null (the session's own call). */
   readonly pendingAgent: PermissionAgent | null;
+  /** The call the pending ask is for (its own, or the parent `agent_task` of a sub-agent), or null. */
+  readonly pendingCallId: string | null;
   /** The menu options for `pending` (empty when idle). */
   readonly choices: PermissionChoice[];
   /**
@@ -596,6 +598,7 @@ export function usePermissionBroker(
 ): PermissionController {
   const [pending, setPending] = useState<PermissionRequest | null>(null);
   const [pendingAgent, setPendingAgent] = useState<PermissionAgent | null>(null);
+  const [pendingCallId, setPendingCallId] = useState<string | null>(null);
   const [selected, setSelected] = useState(0);
   const [autoApprove, setAutoApprove] = useState(() => feed?.current() ?? false);
   const [mode, setModeState] = useState<ReplyMode>(MENU);
@@ -776,6 +779,7 @@ export function usePermissionBroker(
         setSelected(0);
         setMode(MENU);
         setPendingAgent(options?.agent ?? null);
+        setPendingCallId(options?.toolCallId ?? null);
         setPending(req);
       });
     });
@@ -804,6 +808,7 @@ export function usePermissionBroker(
   return {
     pending,
     pendingAgent: pending ? pendingAgent : null,
+    pendingCallId: pending ? pendingCallId : null,
     choices,
     leaseMinutes: leaseMinutesOf(mode),
     selected,

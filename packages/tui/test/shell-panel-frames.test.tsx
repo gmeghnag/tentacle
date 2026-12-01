@@ -449,12 +449,12 @@ describe("F8: the 5-row window with 4 children + 3 jobs", () => {
       app.stdin.write(DOWN);
       await delay(30);
     }
-    expect(frame()).toContain("› ◆ job #1");
+    expect(frame()).toContain("❯ ◆ job #1");
     // One more: the window follows the selection (it never jumps under the user).
     app.stdin.write(DOWN);
     await delay(40);
     const moved = frame();
-    expect(moved).toContain("› ◆ job #2");
+    expect(moved).toContain("❯ ◆ job #2");
     expect(moved).toContain("↑1");
     app.unmount();
   });

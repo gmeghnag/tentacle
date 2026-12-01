@@ -27,7 +27,7 @@ interface Recorded {
   readonly restored: readonly string[];
   readonly quit: readonly boolean[];
   readonly ran: readonly string[];
-  /** Every `› /cmd` echo, in order (docs/feat/remote-access-ra5.md OD3). */
+  /** Every `❯ /cmd` echo, in order (docs/feat/remote-access-ra5.md OD3). */
   readonly echoed: readonly string[];
 }
 
@@ -302,7 +302,7 @@ describe("S2 dispatchCommand: the transcript helpers still answer", () => {
   });
 });
 
-describe("RA5 (OD3): the `› /cmd` echo — every command, once, before its outcome", () => {
+describe("RA5 (OD3): the `❯ /cmd` echo — every command, once, before its outcome", () => {
   test("a built-in, an unknown word and a refused command each echo their OWN line", () => {
     // Mutation: echo after the guards only → a refused command leaves no `›`.
     expect(fakeCtx().rec.echoed).toEqual([]);

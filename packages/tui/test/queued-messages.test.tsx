@@ -20,7 +20,7 @@ describe("QueuedMessages", () => {
     for (const l of built) {
       expect([...strip(l)].length).toBe(30);
     }
-    expect(strip(lines[0] ?? "").startsWith("› one")).toBe(true);
+    expect(strip(lines[0] ?? "").startsWith("❯ one")).toBe(true);
     expect(ARC.frames.some((f) => first.includes(f))).toBe(false);
     await delay(ARC.intervalMs * 2 + 30);
     expect(lastFrame()).toBe(first);
@@ -34,8 +34,8 @@ describe("QueuedMessages", () => {
     );
     const lines = (lastFrame() ?? "").split("\n");
     expect(lines).toHaveLength(3);
-    expect(strip(lines[0] ?? "").trim()).toBe("› one");
-    expect(strip(lines[1] ?? "").trim()).toBe("› two");
+    expect(strip(lines[0] ?? "").trim()).toBe("❯ one");
+    expect(strip(lines[1] ?? "").trim()).toBe("❯ two");
     expect(strip(lines[2] ?? "")).toBe(`  ${hint}`);
     unmount();
     const narrow = render(<QueuedMessages queued={["x".repeat(200)]} hint={hint} columns={60} />);

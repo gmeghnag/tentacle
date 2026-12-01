@@ -14,7 +14,7 @@ import type {
   WorkflowRow,
 } from "@tentacle/protocol";
 import { useApp, useInput, useStdout } from "ink";
-import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppView } from "./AppView.tsx";
 import { frameLayout } from "./app-layout.ts";
 import {
@@ -94,6 +94,7 @@ import {
 } from "./permission-ui.ts";
 import type { ScheduleDockRow } from "./schedule-view.ts";
 import { nextStartup } from "./startup-commands.ts";
+import { projectToolGroups, stampRunning } from "./tool-group-items.ts";
 import { useAttachments } from "./useAttachments.ts";
 import { useBrowserStatus } from "./useBrowserStatus.ts";
 import { useCatalogue } from "./useCatalogue.ts";
@@ -717,6 +718,8 @@ export function App({
   }
   // What the wire said about each background job: what names its rows.
   const jobLedgerRef = useRef(emptyLedger(sessionRef.current));
+  // When each call was first seen running: the group row's `· N done` clock (tool-group D4).
+  const stepSinceRef = useRef<ReadonlyMap<string, number>>(new Map());
   const { label: shownModel, contextWindow } = viewModel(
     { label: startLabel, contextWindow: startWindow },
     switched,
@@ -1168,8 +1171,20 @@ export function App({
     jobRowsRef.current,
     subagentsRef.current,
   );
-  const shownItems = projectJobItems(st.items, jobLedgerRef.current.ledger);
-  const blink = blinkState(shownItems, st.running);
+  const jobItems = projectJobItems(st.items, jobLedgerRef.current.ledger);
+  // Consecutive calls collapse into one group row (docs/feat/tool-group.md). The
+  // blink gate keeps the UNGROUPED list: it counts the calls themselves.
+  const groupNow = Date.now();
+  stepSinceRef.current = stampRunning(stepSinceRef.current, jobItems, groupNow);
+  const shownItems = projectToolGroups(jobItems, {
+    running: st.running,
+    askedCallId: permission.pendingCallId ?? undefined,
+    expandedIds,
+    expandAll,
+    now: groupNow,
+    stepSince: stepSinceRef.current,
+  });
+  const blink = blinkState(jobItems, st.running);
   const layout = layoutTranscript(shownItems, {
     expandAll,
     width: columns,
@@ -1209,7 +1224,20 @@ export function App({
   // small chunks (idle-warm.ts) so the first toggle is a hit. Any change to the
   // deps (new items, a turn starting, a resize commit, Ctrl+O) cleans up and
   // reschedules; a resize in flight cancels it (onResize).
-  const idleItems = st.items;
+  // The OTHER Ctrl+O view's projection (groups differ per view); idle, so no clock is read.
+  const askedId = permission.pendingCallId ?? undefined;
+  const idleItems = useMemo(
+    () =>
+      projectToolGroups(jobItems, {
+        running: false,
+        askedCallId: askedId,
+        expandedIds,
+        expandAll: !expandAll,
+        now: 0,
+        stepSince: new Map(),
+      }),
+    [jobItems, askedId, expandedIds, expandAll],
+  );
   const idleRunning = st.running || permission.pending !== null;
   const idleBusy = loading !== null || warmingRef.current;
   useEffect(() => {

@@ -165,7 +165,7 @@ describe("foreign turns in the TUI", () => {
     f.push({ type: "user_message", text: "theirs" }, { type: "text", delta: "streamed by them" });
     await delay(60);
     const frame = app.lastFrame() ?? "";
-    expect(frame).toContain("› theirs");
+    expect(frame).toContain("❯ theirs");
     expect(frame).toContain("streamed by them");
     expect(frame).toContain("Working…");
     f.push({ type: "turn_end", reason: "end_turn" });
@@ -276,12 +276,12 @@ describe("foreign turns in the TUI", () => {
     await type(app.stdin, "mine-lost");
     await delay(60);
     const frame = app.lastFrame() ?? "";
-    expect(frame).not.toContain("› mine-lost");
+    expect(frame.split(/\n─{4,}/)[0]).not.toContain("❯ mine-lost"); // transcript part: not a bubble
     expect(frame).toContain("❯ mine-lost");
     expect(frame).toContain("another device started a turn");
-    expect(frame).toContain("› theirs");
+    expect(frame).toContain("❯ theirs");
     expect(frame).toContain("their answer");
-    expect(frame.indexOf("another device started a turn")).toBeLessThan(frame.indexOf("› theirs"));
+    expect(frame.indexOf("another device started a turn")).toBeLessThan(frame.indexOf("❯ theirs"));
     f.push({ type: "turn_end", reason: "end_turn" });
     f.end();
     app.unmount();
@@ -399,7 +399,7 @@ describe("foreign turns in the TUI", () => {
     settle(rpcError(-32010, "compaction cancelled"));
     await delay(60);
     const frame = app.lastFrame() ?? "";
-    expect(frame).toContain("› their now");
+    expect(frame).toContain("❯ their now");
     expect(frame).toContain("❯ row A");
     expect(s.log.sends).toEqual([]); // the rows were never sent by themselves
     app.unmount();
@@ -433,7 +433,7 @@ describe("foreign turns in the TUI", () => {
     });
     await delay(30);
     let frame = app.lastFrame() ?? "";
-    expect(frame).toContain("› hello");
+    expect(frame).toContain("❯ hello");
     expect(rules(frame)).toBe(1);
     expect(frame).not.toContain("compacted on another device");
     await type(app.stdin, "/compact");
@@ -447,7 +447,7 @@ describe("foreign turns in the TUI", () => {
     // Ours, then theirs: exactly one each — a leaked own-compaction count would
     // swallow theirs (the notice this test was written for), not add one.
     expect(rules(frame)).toBe(2);
-    expect(frame).toContain("› hello");
+    expect(frame).toContain("❯ hello");
     s.raise({
       kind: "history",
       messages: [{ role: "user", content: "the daemon's" }],
@@ -455,8 +455,8 @@ describe("foreign turns in the TUI", () => {
     });
     await delay(30);
     frame = app.lastFrame() ?? "";
-    expect(frame).toContain("› the daemon's");
-    expect(frame).not.toContain("› hello");
+    expect(frame).toContain("❯ the daemon's");
+    expect(frame.split(/\n─{4,}/)[0]).not.toContain("❯ hello");
     expect(rules(frame)).toBe(0);
     app.unmount();
   });
@@ -526,7 +526,7 @@ describe("a context reset in the TUI", () => {
     expect(
       inOrder(
         frame,
-        "› theirs",
+        "❯ theirs",
         "before the reset",
         "── ↻ context reset by the model ──",
         "restart prompt",
@@ -549,7 +549,7 @@ describe("a context reset in the TUI", () => {
     expect(
       inOrder(
         frame,
-        "› hello",
+        "❯ hello",
         "reply to hello",
         "↻ context reset by the model",
         "continue with step 3",
