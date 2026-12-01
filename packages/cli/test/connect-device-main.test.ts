@@ -154,4 +154,3 @@ describe("attach through main", () => {
     expect(listRecordNames(configDir)).toEqual(["app"]);
   });
 });
-

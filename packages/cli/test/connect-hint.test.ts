@@ -15,8 +15,8 @@ import {
   forgetComputer,
 } from "../src/connect-device.ts";
 import { defaultKeyStores } from "../src/connect-keys.ts";
-import { USAGE } from "../src/flags.ts";
 import { computersDir } from "../src/connect-store.ts";
+import { USAGE } from "../src/flags.ts";
 import { main } from "../src/main.ts";
 import { type PsDeps, type PsDial, explainConnectTarget } from "../src/ps-cmd.ts";
 

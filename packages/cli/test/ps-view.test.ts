@@ -67,12 +67,7 @@ describe("`--sessions`: the flat table of every live session, built from facts",
     const table = renderPsTable(v, HOME);
     expect(cells(table[0] ?? "")).toEqual(["ID", "WHAT", "STATE", "HOW TO OPEN IT"]);
     expect(table.slice(1).map(cells)).toEqual([
-      [
-        "a3f9c2",
-        "on daemon ~/tentacle",
-        "turn running",
-        "tentacle attach a3f9c2",
-      ],
+      ["a3f9c2", "on daemon ~/tentacle", "turn running", "tentacle attach a3f9c2"],
       ["7be104", "on daemon ~/tentacle", "idle 12m", "tentacle attach 7be104"],
       ["51aa07", "only in this terminal", "idle 3m", "from that window (or /remote-control there)"],
       ["e8f310", "in podman tnt-a1b2", "running", "tentacle attach tnt-a1b2"],
