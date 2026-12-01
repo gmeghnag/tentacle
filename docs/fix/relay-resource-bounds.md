@@ -274,4 +274,171 @@ Red on `main` first (assertion on the property, not an import/type error —
 
 ## Execution
 
+*— claude-opus-5-5, 2026-12-01*
+
+As-built, in the order it was done. Every scratch script lives in the gitignored
+`.tentacle/tmp/relay-resource-bounds/`; output pasted verbatim below.
+
+**Step 0a — load-bearing assumption (D1), re-measured on this checkout.**
+`probe-api.ts`:
+
+```
+HAS_PAUSE: false HAS_RESUME: false HAS_GETBUFFERED: true
+```
+
+No read-pausing on Bun 1.4.3's `ServerWebSocket` ⇒ accounted budgets + clean
+close, as approved.
+
+**Step 0b — D2 gate (per-leg cap 8 MiB).** `replay-size.ts` over the real
+session logs on this machine (126 logs, 23 540 entries), projecting a full 4 MiB
+`DEFAULT_RING_BYTES` replay onto the wire:
+
+```
+entries=23540 mean=1161.4B p10=192 p50=424 p90=2917
+log-entry proxy: unit=1161.3832625318607B updates=3611 wire=4.24 MiB ratio=1.060
+p10 (worst case): unit=192B updates=21845 wire=5.46 MiB ratio=1.365
+p50: unit=424B updates=9892 wire=4.66 MiB ratio=1.165
+```
+
+Worst case 5.46 MiB ≤ the 6 MiB gate; the 8 MiB cap keeps 8/5.46 = **1.47×**
+headroom (≥ the required 1.33×). Gate PASSES — no STOP.
+
+**Step 0c — throughput gate (≥ 90 % of before).** `throughput.ts`, 64 MiB
+through `startRelay` with the reader keeping up, early-exit off:
+BEFORE (main's `server.ts`) **1480.6 MiB/s**; AFTER **1642.8 MiB/s**, re-measured
+after the final formatting pass **1680.4 MiB/s** ⇒ 1.11–1.13× the baseline.
+Gate PASSES.
+
+**1. Protocol.** `packages/protocol/src/relay.ts`: `RELAY_CONTROL_LIMITS.backpressureBytes`
+dropped (with its comment) — the relay now owns one source of truth for its
+buffered-byte limits. Its pin at `packages/protocol/test/relay.test.ts:382`
+removed. No wire field, frame, method or close code changed, so `protocol.json`
+is untouched, `PROTOCOL_VERSION` is unchanged and **no `protocol.d/` note** is
+needed (the removed symbol is a source constant, never serialised).
+
+**2. `apps/relay/src/relay-core.ts`.** `RELAY_LIMITS` gains `legBufferBytes`
+(8 MiB), `clientBufferBytes` (16 MiB), `globalBufferBytes` (128 MiB) with the
+D2/D3 rationale (`:85-89`). `IpState` split: `RateState` (`rates` Map,
+oldest-first eviction at `maxTrackedIps`, a true fairness reset) and
+`GaugeState` (`gauges` Map, created on first charge, **never evicted**, deleted
+when `open + registered + pending === 0`). `ipState` → `rateState` (`:1079`) +
+`gaugeState` (`:1103`) + `dropIfEmpty` / `releaseGauge`; read-only
+`trackedGaugeCount` (`:444`) for tests. The `:37-44` and eviction comments now
+state what is true.
+
+**3. `apps/relay/src/buffer-budget.ts` (new, pure, no Bun).** `BufferBudget`
+(`:44`) as designed: `observe(leg, client, bytes)` is an absolute re-read
+(previous value replaced; deltas into the per-client and global sums; a client
+sum is deleted at 0), checks **leg > client > global**, a leg is chosen for
+closing at most once via the `closing` set (`:50`), and a global overrun closes
+the LARGEST leg not already closing, ties → the crossing leg (`:149-160`).
+`release` is idempotent, plus `totalBytes` and `legsWithBytes()`.
+
+**4. `apps/relay/src/server.ts`.** Budget built in `startRelay` from
+`limits: RelayLimits = { ...RELAY_LIMITS, ...options.limits }` (`:306-308`).
+`chargeBuffer(socket)` (`:378`) observes after every `send` in `relayFrame`
+(`:369`), from a new `drain` handler (`:497`) and from `sweep` for each
+`budget.legsWithBytes()` re-read (`:824-827`); a refusal logs
+`buffer-close <scope> <prefix>` (`:389`) and closes both legs with
+`RELAY_CLOSE_REFUSED`; `close(ws)` calls `budget.release(key)` first (`:573`);
+`sample()` reports `bufferedBytes: budget.totalBytes` (`:401`).
+`RELAY_LIMIT_FLAGS` gains `max-buffer-mib` → `globalBufferBytes`
+(`:901`, `:935-938`). Header comments (`:26`, `:162`) and the `RelaySocket`
+interface (`getBufferedAmount`, `:245`) updated.
+
+**5. `relay-counters.ts` / `main.ts`.** New `refusedBuffer` counter
+(`relay-counters.ts:23`) mapped from `buffer-close` (`:53-54`) — additive in
+`/__status`. `--max-buffer-mib <n>` usage text (`main.ts:82-83`), `LIMIT_ENV`
+`TENTACLE_RELAY_MAX_BUFFER_MIB` (`:118`) and the env list line (`:100`).
+
+**6. Tests.** Details and mutation results below.
+
+**7. Docs.** `apps/relay/deploy/relay.service:101-105` comment rewritten
+(buffered bytes bounded per stream/client/total; the per-IP limits bound
+sockets/ids; `MemoryMax` is the last resort — the pinned `Service/MemoryMax`
+value is untouched, `deploy.test.ts` green). `docs/feat/mobile-relay.md`: the
+splice bullet (~`:250`), F18 (`:376`) and the `relaySocketOptions` /
+`limitsFromFlags` paragraph (`:1005-1006`) now describe the budget and the six
+deploy flags. `docs/fix/relay-hardening.md:373` row → "**Fixed by
+`fix/relay-resource-bounds`**". Neutral wording throughout.
+
+**8.** `changelog.d/relay-resource-bounds.fixed.md` — the one approved bullet.
+`CHANGELOG.md` untouched.
+
+### Drift from Implementation (and why)
+
+1. **`backpressureLimit` is a 1.25× backstop, not the per-leg cap.**
+   Implementation said `backpressureLimit: limits.legBufferBytes`. As built,
+   `server.ts:201-202` `nativeBackpressureLimit(legBufferBytes) = floor(leg * 5 / 4)`
+   and `relaySocketOptions` takes `Pick<RelayServerOptions, "idleTimeoutSec" | "limits">`
+   (`:170`, `:181`). Reason: Bun's own limit and the budget would otherwise
+   trip at the *same* number, so which of the two closes — and with which code —
+   would be a race. Keeping Bun's native close ABOVE the budget makes the
+   budget's `4429` the bound that fires, with Bun's as a backstop if accounting
+   ever misses. Same property, one deterministic actor.
+2. **Server-level red-before-green was shown by mutation, not by a run on
+   `main`.** The new `server-backpressure.test.ts` drives budgets through the
+   limit injection the branch adds; on `main` there is no budget to observe, so
+   a literal "new test on old code" is a missing-symbol situation, not an
+   assertion. Restoring main's behaviour instead — `chargeBuffer` returning
+   immediately after `send` — is the faithful red: **all 3 tests fail** (the
+   default-limits one on the close code, the other two on `timed out waiting
+   for a client-share close` / `... a global-budget close`), then green again
+   after revert. The core and budget tests WERE also shown red on the branch's
+   own pre-fix state (see mutations).
+3. **One extra test fix, found by this pass:** the usage-text assertion added
+   with the new flag (`main.test.ts:532`) expected the full
+   `TENTACLE_RELAY_MAX_BUFFER_MIB`, but the help text abbreviates env names
+   after the first (`_MAX_BUFFER_MIB`, the existing style). RED on the first
+   full-directory run, changed to the abbreviated form on the model of the
+   neighbouring assertions; the env *parsing* is separately pinned by the
+   `parseRelayArgs` cases at `:406-411`.
+
+No other deviation: no protocol bump, no wire field, no new timer, no app-level
+queue, `RELAY_CLOSE_REFUSED`/`4429` reused.
+
+### Test evidence
+
+Commands (narrow, per §4):
+
+```
+bun test apps/relay/test/relay-core.test.ts          # new gauge-exactness tests
+bun test apps/relay/test/buffer-budget.test.ts       # new pure module
+bun test apps/relay/test/server-backpressure.test.ts # new, real sockets
+bun test apps/relay/test                            # whole relay dir
+bun test packages/protocol/test/relay.test.ts
+bunx biome check <the 13 changed files>
+```
+
+Results: `apps/relay/test` **302 pass / 0 fail** (14 files, 1333 expect, 16.1 s);
+`packages/protocol/test/relay.test.ts` **48 pass**;
+`buffer-budget.test.ts` **11 pass**; `server-backpressure.test.ts` **3 pass** in
+0.33 s; `deploy.test.ts` **35 pass**; biome on the changed files **clean**.
+
+- **`relay-core.test.ts`** — 3 new tests, all RED first (concurrent gauge extra
+  `+14`, pending admitted where it must be refused, registration admitted), now
+  green: a key at `concurrentPerIp` gains **0** extra slots after
+  `maxTrackedIps` churn; same for `pendingPerIp`; after all its sockets close
+  exactly the limit is admitted again and then refused, and
+  `trackedGaugeCount` returns to 0. Mutation M: re-add gauge eviction → 3 fail.
+- **`buffer-budget.test.ts`** — leg cap, client share across two legs, global
+  overrun closes the largest (D5), stale value replaced, `release` idempotent,
+  sums return to 0. Mutations (all reverted): M1 `observe` adds instead of
+  replaces → 3 fail; M2 close the crossing leg instead of the largest → 4 fail;
+  M3 keep the client sum on release → 2 fail; M4 drop the `closing` set → 2 fail.
+- **`server-backpressure.test.ts`** — in-process `startRelay`, raw
+  `node:net` accept leg that handshakes then pauses reading, `trustProxy` +
+  `X-Forwarded-For` for distinct keys, polled with throwing timeouts (no fixed
+  sleep). Covers: default limits → the stuck leg is closed `4429`; injected
+  leg 256 KiB / client 512 KiB → a client-share close; 6 keys × 1 stuck stream
+  with a 1 MiB global → global-budget closes keep the reported total within it
+  while a concurrently spliced healthy stream completes intact. Mutation =
+  main's behaviour (drift 2) → all 3 RED.
+- **`server.test.ts` / `server-status.test.ts`** — `relaySocketOptions`
+  (backstop = 1.25× the leg cap) and `limitsFromFlags`
+  (`--max-buffer-mib` → `globalBufferBytes`) cases; `bufferedBytes: 0` added to
+  the two `/__status` snapshots.
+
+Not run here (the orchestrator runs the gate): full `bun run check`.
+
 ## Review

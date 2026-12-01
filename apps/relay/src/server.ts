@@ -21,7 +21,10 @@
  *
  * Shape (Owner Q3): one control socket per daemon, one data socket per phone
  * stream — no multiplexing, so backpressure, close and size limits are per stream
- * and come from Bun (R0(a) proved frames splice 1:1 and a close cascades).
+ * (R0(a) proved frames splice 1:1 and a close cascades). Bun's own per-leg
+ * backpressure ceiling is a last-resort backstop: the relay ACCOUNTS every leg's
+ * buffered bytes itself (`buffer-budget.ts`) and closes a stream before the total
+ * can reach the unit's `MemoryMax` (fix/relay-resource-bounds D1-D5).
  */
 import {
   RELAY_CLOSE_UNREGISTERED,
@@ -37,10 +40,12 @@ import {
 } from "@tentacle/protocol";
 import type { ApnsClient } from "./apns-client.ts";
 import { type ApnsJwtSource, apnsPayloadBytesOf, liveActivityPayloadOf } from "./apns.ts";
+import { BufferBudget } from "./buffer-budget.ts";
 import { clientIpOf, limiterKeyOf } from "./client-ip.ts";
 import { createLogLimiter } from "./log-limit.ts";
 import {
   RELAY_CLOSE_REFUSED,
+  RELAY_LIMITS,
   RelayCore,
   type RelayEffect,
   type RelayLimits,
@@ -153,12 +158,18 @@ export function relayRoute(pathname: string): RelayRoute {
 }
 
 /**
- * The socket options, the `serve` policy verbatim (`packages/daemon/src/ws-server.ts`
- * `socketOptions`): pings on, an idle leg closed, and a leg that stops reading
- * closed at the backpressure ceiling rather than silently skipping frames — a
- * closed leg detaches the phone, which resyncs when it returns (F18).
+ * The socket options: `serve`'s keepalive and payload policy, with the per-leg
+ * outbound ceiling from the relay's OWN limits (`buffer-budget.ts`).
+ *
+ * `backpressureLimit` is deliberately ABOVE the budgeted per-leg cap
+ * (`limit * 5 / 4`): Bun closing a leg is a LAST-RESORT backstop for accounting
+ * that failed, and a tie would race the budget's own `4429` close — the stream
+ * close the design owns (D1). Bun's limit is a hard byte ceiling either way, so
+ * an unaccounted leg still cannot grow past 1.25× the cap.
  */
-export function relaySocketOptions(options: Pick<RelayServerOptions, "idleTimeoutSec">): {
+export function relaySocketOptions(
+  options: Pick<RelayServerOptions, "idleTimeoutSec" | "limits">,
+): {
   backpressureLimit: number;
   closeOnBackpressureLimit: true;
   idleTimeout: number;
@@ -167,7 +178,7 @@ export function relaySocketOptions(options: Pick<RelayServerOptions, "idleTimeou
   perMessageDeflate: false;
 } {
   return {
-    backpressureLimit: RELAY_CONTROL_LIMITS.backpressureBytes,
+    backpressureLimit: nativeBackpressureLimit(options.limits?.legBufferBytes),
     closeOnBackpressureLimit: true,
     idleTimeout: options.idleTimeoutSec ?? DEFAULT_RELAY_IDLE_TIMEOUT_SEC,
     sendPings: true,
@@ -184,6 +195,11 @@ export function relaySocketOptions(options: Pick<RelayServerOptions, "idleTimeou
     // bounded payload can still expand, and nothing here compresses.
     perMessageDeflate: false,
   };
+}
+
+/** Bun's own per-leg ceiling: the budget's cap, plus a quarter of margin (a backstop). */
+export function nativeBackpressureLimit(legBufferBytes = RELAY_LIMITS.legBufferBytes): number {
+  return Math.floor((legBufferBytes * 5) / 4);
 }
 
 /** The 8-character prefix a log line may carry (a token or id is never logged whole). */
@@ -225,6 +241,8 @@ interface RelaySocket {
   readonly data: SocketData;
   send(data: DataFrame): number;
   close(code?: number, reason?: string): void;
+  /** Bytes queued for this leg that the peer has not taken yet (Bun's own figure). */
+  getBufferedAmount(): number;
 }
 
 /**
@@ -279,6 +297,15 @@ export function startRelay(options: RelayServerOptions = {}): RunningRelay {
     // `"push"` / `"liveactivity"` are announced only when the delivery path
     // exists: a daemon sends such a frame only to a relay that said so (C1).
     features: options.features ?? (options.apns === undefined ? [] : ["push", "liveactivity"]),
+  });
+
+  // The operator's numbers in ONE place: the core charges dials, ids and sockets,
+  // the budget charges BYTES (fix/relay-resource-bounds D3).
+  const limits: RelayLimits = { ...RELAY_LIMITS, ...options.limits };
+  const budget = new BufferBudget({
+    legBytes: limits.legBufferBytes,
+    clientBytes: limits.clientBufferBytes,
+    globalBytes: limits.globalBufferBytes,
   });
 
   let counter = 0;
@@ -339,6 +366,28 @@ export function startRelay(options: RelayServerOptions = {}): RunningRelay {
   const relayFrame = (socket: RelaySocket, frame: DataFrame): void => {
     socket.send(frame);
     stats.add("bytesRelayed", Buffer.byteLength(frame));
+    chargeBuffer(socket);
+  };
+
+  /**
+   * Record a leg's outbound buffer and close its stream when a budget is crossed
+   * (D1: accounted budgets + a clean close, never an app-level queue). The bytes
+   * are charged to the leg's OWN limiter key (D4): they belong to the reader that
+   * is not reading.
+   */
+  const chargeBuffer = (socket: RelaySocket): void => {
+    if (socket.data.done) {
+      // `close` already released it: a late observation must not resurrect it.
+      return;
+    }
+    const verdict = budget.observe(socket.data.key, socket.data.ip, socket.getBufferedAmount());
+    if (verdict.ok) {
+      return;
+    }
+    // Its stream goes, both legs, `4429`: the phone detaches and resyncs (F18),
+    // and no client interprets the code — it is the dial-refusal one already.
+    log(`buffer-close ${verdict.scope} ${logPrefix(socket.data.key)}`);
+    closeBoth(verdict.close, RELAY_CLOSE_REFUSED);
   };
 
   /** The live gauges: recorded into the current minute, and returned for the body. */
@@ -348,6 +397,8 @@ export function startRelay(options: RelayServerOptions = {}): RunningRelay {
       deviceLegs: core.heldCount + core.streamCount,
       // `peers` is symmetric: two entries per spliced stream.
       splicedPairs: peers.size / 2,
+      // What the legs have queued outbound, summed: the relay's own memory bound.
+      bufferedBytes: budget.totalBytes,
     };
     for (const [name, value] of Object.entries(gauges)) {
       stats.set(name, value);
@@ -438,6 +489,13 @@ export function startRelay(options: RelayServerOptions = {}): RunningRelay {
     },
     websocket: {
       ...relaySocketOptions(options),
+      /**
+       * The peer took what was queued: re-read the leg, so a drained buffer leaves
+       * the totals at once instead of waiting for the 250 ms sweep.
+       */
+      drain(ws) {
+        chargeBuffer(ws as unknown as RelaySocket);
+      },
       open(ws) {
         sockets.set(ws.data.key, ws as unknown as RelaySocket);
         if (ws.data.role !== "phone") {
@@ -510,6 +568,9 @@ export function startRelay(options: RelayServerOptions = {}): RunningRelay {
       },
       close(ws) {
         const key = ws.data.key;
+        // Its bytes leave the leg, its client and the totals in one place: every
+        // leg close funnels through here.
+        budget.release(key);
         sockets.delete(key);
         buffered.delete(key);
         if (ws.data.role === "control") {
@@ -758,6 +819,14 @@ export function startRelay(options: RelayServerOptions = {}): RunningRelay {
 
   const sweep = (): void => {
     apply(core.sweep());
+    // Re-read every leg still holding bytes: a buffer that drained to 0 without a
+    // `drain` handler leaves a stale-high figure, and this rides the existing tick.
+    for (const key of budget.legsWithBytes()) {
+      const socket = sockets.get(key);
+      if (socket !== undefined) {
+        chargeBuffer(socket);
+      }
+    }
     // What the log limiter hid is never silent: one line per kind, per window.
     for (const line of logLimiter.flush()) {
       log(line);
@@ -829,6 +898,7 @@ export const RELAY_LIMIT_FLAGS = [
   "max-hellos-per-minute",
   "max-pushes-per-minute",
   "max-pushes-per-token-per-minute",
+  "max-buffer-mib",
 ] as const;
 
 export type RelayLimitFlag = (typeof RELAY_LIMIT_FLAGS)[number];
@@ -861,6 +931,11 @@ export function limitsFromFlags(
   }
   if (flags["max-pushes-per-token-per-minute"] !== undefined) {
     limits.pushesPerMinutePerToken = flags["max-pushes-per-token-per-minute"];
+  }
+  if (flags["max-buffer-mib"] !== undefined) {
+    // The one flag in MiB, because it is the only one an operator reasons about in
+    // megabytes: the total the relay may have queued across every leg.
+    limits.globalBufferBytes = flags["max-buffer-mib"] * 1024 * 1024;
   }
   return limits;
 }

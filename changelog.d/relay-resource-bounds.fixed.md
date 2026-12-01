@@ -1,0 +1,1 @@
+- **Relay resources are bounded.** The relay now caps the data it buffers per stream, per client and in total, and keeps per-client limits exact however many clients it tracks.

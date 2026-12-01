@@ -162,7 +162,12 @@ describe("the status listener", () => {
     expect(server.statusPort).not.toBe(server.port);
     const body = await status(server);
     expect(body.service).toBe("relay");
-    expect(body.now).toEqual({ registeredDaemons: 0, deviceLegs: 0, splicedPairs: 0 });
+    expect(body.now).toEqual({
+      registeredDaemons: 0,
+      deviceLegs: 0,
+      splicedPairs: 0,
+      bufferedBytes: 0,
+    });
     expect(body.memory.rssBytes).toBeGreaterThan(0);
     expect(body.totals.dials).toBe(0);
     expect(body.lastMinute.bytesRelayed).toBe(0);
@@ -252,7 +257,13 @@ describe("what the relay counts", () => {
     expect(await phone.next()).toBe("€");
 
     const body = await status(server);
-    expect(body.now).toEqual({ registeredDaemons: 1, deviceLegs: 1, splicedPairs: 1 });
+    expect(body.now).toEqual({
+      registeredDaemons: 1,
+      deviceLegs: 1,
+      splicedPairs: 1,
+      // Both readers keep up, so nothing stays queued (fix/relay-resource-bounds).
+      bufferedBytes: 0,
+    });
     expect(body.totals.registrations).toBe(1);
     expect(body.totals.dials).toBe(1);
     expect(body.totals.bytesRelayed).toBe(6 + 7 + 11 + 3);

@@ -100,8 +100,9 @@ UMask=0077
 # of hardening that looks good in a unit and breaks the service on the host only.
 
 # One process, bounded: a hostile flood costs the relay's own memory, never the
-# host's (the per-IP and per-id limits are the real bound — `relay-core.ts`; this
-# is the last resort).
+# host's. Buffered bytes are bounded per stream, per client and in total
+# (`apps/relay/src/buffer-budget.ts`), and sockets/ids per IP per minute
+# (`relay-core.ts`); this cap is the last resort.
 MemoryMax=512M
 TasksMax=512
 
