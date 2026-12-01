@@ -405,3 +405,42 @@ typecheck is unverified until the gate.
 
 **Executor:** followed the plan's file list and tests. Mutation comments in the tests
 are accurate.
+
+## Review
+
+*— claude-opus-5-5, 2026-12-01* (fresh context, round 2; same model family as the planner and round 1, different from the executor: shared blind spots possible)
+
+**Verdict: REQUEST-CHANGES.**
+
+**Gate (touched files):** 11 test files, 341 pass / 0 fail; `bun run lint` clean
+(3063 files); `bun run typecheck` clean. Full `bun run check` not re-run.
+
+**Mutations (each reverted, `git status` clean):** `serve-start.ts` `--no-relay`
+condition flipped → `serve-start.test.ts` 1 fail; `detachStep` daemon-place `leave`
+→ notice → `detach-command`/`detach-app` 2 fail.
+
+**Finding 1 (MEDIUM) — false premise: a pod `/detach` mid-turn CANCELS the turn.**
+Failure mode row "Pod leave mid-turn: the resident keeps the turn" is FALSE.
+The pod daemon gets the model only through the laptop (`--model-proxy`). On release,
+`daemon/src/connection.ts:363-365` calls `hosted.cancel()` when no serving client is
+left (also `docs/feat/detached-runs.md:654`: "last model link gone → turn
+cancelled"). The `leave` mode (`detach-command.ts:784-790`, `main.ts:1951-1965`) is not
+queued to the turn boundary, unlike the local hop. So in `run`/`attach`, or in the
+TUI of a detached run whose relay already handed over, a `/detach` typed during a
+turn exits at once and cuts the turn. The exit line says
+`… keeps running`, and the command says "leave this session working in the
+background", which is wrong here. That contradicts Decision 1 ("the turn is never cut")
+and the guide/changelog. Fix: in `leave` mode on a model-proxy (pod) host, either
+queue to the boundary or refuse mid-turn. Also reword the pod line and the guide:
+the workload stays, but nothing runs without a TUI. Add a test that is red today.
+
+**Attacks tried:** single broker / one session path (no new runtime or broker;
+the hop reuses `startHopRef`): holds. Writer class: the hand-over is the hop's own,
+and the exit releases at the daemon place: holds. `--rm` net (plain and detached
+`rm:true` refuse; `finish(…, true)` disarms, never deletes): holds. `connect`/daemon-place
+mid-turn leave (the daemon serves its own model, so nothing is cancelled): holds.
+Pod mid-turn leave: Finding 1.
+
+Round-1 nits (relay suffix from config, `/move` wording on refusals and cancel) still apply.
+
+**Executor:** clean, plan-faithful. Finding 1 is a plan error that the executor carried through.
