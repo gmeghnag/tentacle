@@ -592,6 +592,48 @@ describe("E1 design 4: text is composed in place", () => {
     }).value;
     expect(r.text).toBe("visible");
   });
+
+  // Review 3: tokens were restored one index at a time, so the end of one token,
+  // a walked digit and the start of the next read as another token.
+  test("a walked digit between two innerText subtrees reads as itself", () => {
+    const span = (text: string) => el("span", {}, { text });
+    const widget = shadowHost("my-widget", {}, [span("widget")]);
+    const items = [widget, span("alpha"), span("bravo"), span("Showing"), txt("1"), span("result")];
+    const r = create(docOf(items)).handle({ kind: "read", mode: "text" }).value;
+    expect(r.text).toBe("widget alphabravoShowing1result");
+  });
+
+  test("the same digit does not eat «Delete» from a button's name", () => {
+    const b = (text: string) => el("b", {}, { text });
+    const button = el("button");
+    append(button, shadowHost("x-ic", {}, [el("svg")]), b("Open"), txt(" "), b("or"));
+    append(button, txt(" "), b("Delete "), txt("1"), b(" account"));
+    const p = create(docOf([button]));
+    outlineOf(p);
+    expect(p.handle({ kind: "click", ref: "e1", probe: true }).value.facts.name).toBe(
+      "Open or Delete 1 account",
+    );
+  });
+
+  // Review 3: one pass over the walked text; what was put back is not read again
+  // (the per-index loop was quadratic and expanded tokens inside restored text).
+  test("restored innerText is never scanned for tokens again", () => {
+    const host = shadowHost("x-w", {}, [
+      el("span", {}, { text: "x\u00001\u0000y" }),
+      el("span", {}, { text: "beta" }),
+    ]);
+    const r = create(docOf([host])).handle({ kind: "read", mode: "text" }).value;
+    expect(r.text).toBe("x\u00001\u0000ybeta");
+  });
+
+  test("a walked text node cannot forge a token", () => {
+    const host = shadowHost("x-f", {}, [
+      el("span", {}, { text: "alpha" }),
+      txt(" a\u00000\u0000b c\u000099\u0000d"),
+    ]);
+    const r = create(docOf([host])).handle({ kind: "read", mode: "text" }).value;
+    expect(r.text).toBe("alpha a0b c99d");
+  });
 });
 
 describe("E1 design 5: facts cross a shadow/slot boundary", () => {

@@ -204,7 +204,10 @@
         // Whitespace is KEPT (as one space): it is the separator between inline
         // siblings — dropping it glued «Delete» + «account» into `Deleteaccount`
         // and lost a destructive ask (Review 1).
-        return String(node.textContent ?? "").replace(/\s+/g, " ");
+        // NUL is the protector's delimiter: page text must not forge a token.
+        return String(node.textContent ?? "")
+          .replaceAll("\u0000", "")
+          .replace(/\s+/g, " ");
       }
       if (typeof node?.tagName !== "string") return "";
       const tag = String(node.tagName).toUpperCase();
@@ -254,10 +257,13 @@
           kept.push(text);
           return `\u0000${kept.length - 1}\u0000`;
         },
+        /**
+         * ONE pass: one token at a time was quadratic, and a walked digit
+         * between two tokens read as a third one (Review 3).
+         */
         restore(text) {
-          let out = text;
-          for (let i = 0; i < kept.length; i++) out = out.split(`\u0000${i}\u0000`).join(kept[i]);
-          return out;
+          // biome-ignore lint/suspicious/noControlCharactersInRegex: the token delimiter
+          return text.replace(/\u0000(\d+)\u0000/g, (_, i) => kept[i]);
         },
       };
     }

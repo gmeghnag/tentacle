@@ -386,6 +386,48 @@ on the two changed files → clean.
 navigation from a delegated handler invisible to facts; no paging (E2). A facts name is now
 bounded at `80 + N·(3 + 80)` — one part per crossed shadow host.
 
+### Fix round 1 (chain restart; answers Review round 3)
+
+*— claude-sonnet-5-5, 2026-12-01*
+
+Code: `apps/browser-extension/src/page.js`, `test/page.test.ts`.
+
+**F1 + F2 (HIGH, corrupt text/names; quadratic read).** `restore` is one regex pass over the
+walked text, so a walked digit between two tokens cannot read as a third one, restored text is
+never rescanned, and the cost is linear. Walked text nodes drop `\u0000`, so page text cannot
+forge a token. Drift from the Review's suggestion: `textIn` is **not** stripped — its output is
+only ever stored in `kept` (never rescanned) or returned by the non-walk path, which stays
+byte-identical to today.
+
+**F3 (LOW, inline `<svg>` source text on a walked path)**: not fixed (round scope is
+HIGH/MEDIUM); still visible in live3 below.
+
+**Red before green** (4 new tests, pre-fix `page.js`): `37 pass, 4 fail` — the name read
+`"Open or  2or3 "`, restored text `"xbetaybeta"`, the forged token `"alpha aalphab c 99 d"`.
+After: `41 pass, 0 fail`.
+
+**Live Chrome** (`.tentacle/tmp/browser-efficiency-e1/fix3/live.ts`, the Review's pages):
+
+```
+live3 {"text":"widget\nalpha bravo charlie\n\nShowing1result\n\n    icon-title\n    .zz{fill:red}\n    svg-text\n","ms":{"2000":10,"8000":33,"24000":93}}
+live4 {"text":"widget alpha bravo charlie Showing1result\nOpen or Delete 1 account","name":"Open or Delete 1 account","today":"Open or Delete 1 account"}
+```
+
+Read time was 46 / 624 / 4869 ms (Review round 3). No timing test in the gate; the one-pass
+shape is pinned by the rescan test.
+
+**Mutation checks** (`fix3/mutate.ts`; source restored, sha256 verified):
+
+```
+M1 per-index split/join restore       exit 1  38 pass 3 fail  (digit text, digit name, rescan)
+M2 NUL not stripped from walked text  exit 1  40 pass 1 fail  (forged token)
+```
+
+**Verification run here:** `bun test apps/browser-extension
+packages/cli/test/browser-install.test.ts scripts/test/browser-extension-pack.test.ts` →
+**113 pass, 0 fail** (6 files); `bunx biome check` on the two changed files → clean. The
+whole-repo gate is the orchestrator's.
+
 ## Review
 
 *— claude-sonnet-5-5, 2026-12-01* (the brief asked for a `claude-opus-5-5`
