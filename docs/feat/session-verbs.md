@@ -504,3 +504,42 @@ there is no wire change.
 **Executor:** the round was stopped mid-way by the orchestrator, and it shows.
 Its new contract (`closeOnQuit`) was never connected, and it rewrote one test
 into a failing one.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-01 (fresh context; on `6b96555a`, rebased onto `bf09bbbe`)*
+
+**Verdict: REQUEST-CHANGES.** The code fixes are now in place, but the gate is
+still red. The fix for the round-1 HIGH 2 bug is not pinned by any test.
+
+- **Fixed:**
+  - `bun run typecheck` and `bun run lint` are clean.
+  - `closeOnQuit` is passed through `run.tsx:88,248`. It is
+    `session/close{ifLast}` unless «close for all» was confirmed
+    (`connect.ts:417-421`).
+  - `connect` is a hidden alias: it prints a `[deprecated]` line and then
+    runs as `attach`, or as `pair` for `--pair`/`--forget`
+    (`main.ts:927-941`).
+  - `/attach` answers «/attach is now /attachment».
+  - The badge says `⇄ daemon` (`target-view.ts:39`).
+  - The exit line starts with `[attach] left session` (`connect.ts:482`).
+  - The branch is rebased onto `feat/tui-detach`, so `/detach` exists.
+- **HIGH — tests are stale; the gate is red.** Touched files: 293 pass / 4 fail.
+  - `target-view.test.ts:159,166,181` still expect `remote` / `<> remote`.
+  - `connect-device-main.test.ts:81` still expects `connect` to exit 2 with
+    nothing dialled. That is the opposite of the owner's alias decision.
+  - No passing test pins the alias, i.e. that `connect <x>` runs `attach <x>`
+    and that `connect --pair` runs `pair`.
+- **MEDIUM — the `/quit` close is not pinned end to end (mutation survivors).**
+  - M1: dropping `closeOnQuit` from `run.tsx:248` (the exact round-1 HIGH 2
+    bug) → `connect`, `app-quit-clear-layer`, `connect-sessions` and
+    `detach-app`: 86 pass / 0 fail. Nothing drives `startTui → App`.
+  - M2: `App.tsx:298` always passing `false` → 45 pass / 0 fail.
+  - M3: `connect.ts:420` always `{ifLast: true}` → 41 pass / 0 fail.
+  - So a confirmed «close for all» could silently leave the session running,
+    and no test would catch it.
+  - All three mutations were reverted; `git status` is clean.
+
+**Still to do:** update the 4 stale tests. Add a `main` test for the `connect`
+alias (attach, and `--pair` → pair). Add one test through `startTui` and one
+for `forAll` → `session/close` with no `ifLast`.
