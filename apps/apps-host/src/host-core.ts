@@ -492,6 +492,35 @@ export class HostCore {
     };
   }
 
+  /**
+   * Take an app offline now, as if its lease had lapsed (the publisher's process
+   * is leaving): the id stays reserved and the same key's `PUT` revives it.
+   * Already offline or unpublished: nothing to do.
+   */
+  offline(input: { readonly key: string; readonly id: string }):
+    | { readonly ok: true; readonly effects: Effect[] }
+    | CoreRefusal {
+    const current = this.owned(input.key, input.id);
+    if ("ok" in current) {
+      return current;
+    }
+    const { id } = current;
+    if (this.inFlight.has(id)) {
+      return refuse("conflict", "another write to this app is in progress");
+    }
+    if (current.state !== "live") {
+      return { ok: true, effects: [] };
+    }
+    const record = this.retire(current, "expired", undefined);
+    return {
+      ok: true,
+      effects: [
+        { type: "removeContent", id, sha256: record.sha256 },
+        { type: "writeRecord", id, record },
+      ],
+    };
+  }
+
   // ── visitors ───────────────────────────────────────────────────────────────
 
   view(id: string): View {

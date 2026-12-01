@@ -19,10 +19,21 @@ export const APPS_API_VERSION = 1 as const;
  */
 export const APPS_MAX_APP_BYTES_DEFAULT = 10 * 1024 * 1024;
 
+/**
+ * How long a leaving process waits for the host to be told its apps are offline
+ * (a `session/close` or `session/apps_offline` reply, a `serve` stop). One bound
+ * for both ends: past it the lease takes the page down.
+ */
+export const APPS_CLOSE_WAIT_MS = 3000;
+/** What the asking end waits: the daemon's bound plus the reply's margin. */
+export const APPS_EXIT_WAIT_MS = APPS_CLOSE_WAIT_MS + 500;
+
 /** An app id's length: 16 lowercase base32 characters = 80 bits. */
 export const APP_ID_LENGTH = 16;
 
-const APP_ID_RE = new RegExp(`^[a-z2-7]{${APP_ID_LENGTH}}$`);
+export const APP_ID_RE = new RegExp(`^[a-z2-7]{${APP_ID_LENGTH}}$`);
+/** An app's address starts with its id: `https://<id>.`. */
+export const APP_URL_RE = new RegExp(`^https://[a-z2-7]{${APP_ID_LENGTH}}\\.`);
 
 /** `true` iff `value` is a well-formed app id (also the app's DNS label). */
 export function isAppId(value: string): boolean {

@@ -70,6 +70,7 @@ import {
   currentSegment,
   entryLines,
   headerLine,
+  lastApps,
   lastCapabilities,
   parseLogFile,
   segmentFromMessages,
@@ -1402,6 +1403,8 @@ export class LogSessionStore {
     // The switches (docs/feat/session-capabilities.md S3b): the current
     // segment's last `capabilities` entry — a superseded segment's never apply.
     const capabilities = lastCapabilities(segment.entries);
+    // The published apps' records, likewise (docs/fix/apps-down-on-exit.md).
+    const apps = lastApps(segment.entries);
     return {
       status: "ok",
       record: {
@@ -1413,6 +1416,7 @@ export class LogSessionStore {
         title: titleOf(segment.title, messages),
         messages,
         ...(capabilities !== undefined ? { capabilities } : {}),
+        ...(apps !== undefined && apps.length > 0 ? { apps } : {}),
       },
     };
   }

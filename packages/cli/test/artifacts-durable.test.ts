@@ -27,9 +27,9 @@ import { ToolRegistry, presentTool } from "@tentacle/tools";
 import { createChannelPair } from "@tentacle/transport";
 import { loadConfig } from "../src/config.ts";
 import { artifactsToKeep, laptopArtifactSeed } from "../src/laptop-artifacts.ts";
+import { storeSeedFrom as laptopSeedFrom } from "../src/laptop-artifacts.ts";
 import { LaptopArtifacts, createLocalRuntime, startWorkerRuntime } from "../src/local-runtime.ts";
 import { SessionSaver } from "../src/session-saver.ts";
-import { laptopSeedFrom } from "../src/worker.ts";
 
 const noopEnv: ExecutionEnvironment = {
   id: "noop",

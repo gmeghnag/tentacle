@@ -44,8 +44,8 @@ export const APPS_LIMITS = {
   maxUploadsPerIp: 2,
   /** How long a body may take to arrive. */
   uploadTimeoutMs: 2 * MINUTE,
-  leaseMs: 5 * MINUTE,
-  renewAfterMs: MINUTE,
+  leaseMs: 2 * MINUTE,
+  renewAfterMs: 30 * SECOND,
   skewMs: 5 * MINUTE,
   tombstoneMs: 30 * DAY,
   reportRetentionMs: 30 * DAY,

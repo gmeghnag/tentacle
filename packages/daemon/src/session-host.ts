@@ -31,6 +31,7 @@ import type {
   ToolImageStore,
 } from "@tentacle/core";
 import {
+  APPS_CLOSE_WAIT_MS,
   type DaemonDiscovery,
   type DeviceLiveActivityEndedParams,
   type DeviceLiveActivityEndedResult,
@@ -397,6 +398,13 @@ export interface SessionHostOptions extends TurnErrorPolicy {
    * trusted").
    */
   readonly sharedAutoAccept?: boolean;
+  /**
+   * A TRUST bit: `session/open{apps}` seeds the published-app records of a
+   * session it creates (docs/fix/apps-down-on-exit.md). Set by the in-process
+   * WORKER alone, whose only client is this laptop's own TUI. A `serve` keeps
+   * its own records; a pod publishes nothing.
+   */
+  readonly acceptsAppsSeed?: true;
   /**
    * A TRUST bit: this daemon ANSWERS an auto-accepted ask itself, so a session
    * with auto-accept on keeps running with nobody attached
@@ -1385,6 +1393,10 @@ export class SessionHost {
     if (params.capabilities !== undefined) {
       host.seedCapabilities(fromWireCapabilities(params.capabilities));
     }
+    // The published apps of a resumed laptop session: the worker's host only.
+    if (this.opts.acceptsAppsSeed && params.apps !== undefined) {
+      host.seedApps(params.apps);
+    }
     const { epoch } = host.attach(attachment);
     return { hosted: host, created: true, resync: false, epoch };
   }
@@ -1805,7 +1817,7 @@ export class SessionHost {
       // Its scheduled wakes too, restart and reopen alike (D6): re-armed, an
       // overdue one fires once (catch-up).
       ...(record.schedules !== undefined ? { schedules: record.schedules } : {}),
-      // And its published apps (session apps D8): each renews at once.
+      // And its published apps (session apps D8): offline until republished.
       ...(record.apps !== undefined ? { apps: record.apps } : {}),
       // And its switches, from the log (docs/feat/session-capabilities.md S3b):
       // a restart and an archive reopen alike — the same session's choice.
@@ -2058,11 +2070,12 @@ export class SessionHost {
   }
 
   /**
-   * The daemon is stopping (not its sessions ending): the apps publisher's timers
-   * stop and nothing is deleted (docs/feat/session-apps-publish.md D9).
+   * The daemon is stopping: every published app goes offline before the process
+   * leaves (docs/fix/apps-down-on-exit.md), the rows' state still to be saved.
+   * One bound for all sessions; never rejects.
    */
-  stopApps(): void {
-    this.opts.apps?.stop();
+  async stopApps(): Promise<void> {
+    await this.opts.apps?.takeOffline(APPS_CLOSE_WAIT_MS);
   }
 
   /**

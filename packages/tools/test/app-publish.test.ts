@@ -116,6 +116,9 @@ class Link implements AppsLink {
   list() {
     return [ROW];
   }
+  async onNewVersion() {
+    return null;
+  }
 }
 
 class Broker {

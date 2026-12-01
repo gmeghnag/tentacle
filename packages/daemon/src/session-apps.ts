@@ -10,8 +10,19 @@
  */
 import { createHash } from "node:crypto";
 import { findSecrets } from "@tentacle/agent";
-import type { AppPublishRequest, AppRefusal, AppsLink, PreparedPublish } from "@tentacle/core";
-import { APPS_MAX_APP_BYTES_DEFAULT, type AppRow, type ArtifactMeta } from "@tentacle/protocol";
+import type {
+  AppPublishRequest,
+  AppRefusal,
+  AppsLink,
+  NewVersion,
+  PreparedPublish,
+} from "@tentacle/core";
+import {
+  APPS_MAX_APP_BYTES_DEFAULT,
+  type AppRepublishResult,
+  type AppRow,
+  type ArtifactMeta,
+} from "@tentacle/protocol";
 import { type AppsApi, AppsClient, type AppsFailure } from "./apps-client.ts";
 import { loadOrCreateAppsKey, readAppsKey } from "./apps-key.ts";
 import {
@@ -19,6 +30,7 @@ import {
   type LeaseRow,
   lapsesAt,
   leaseStep,
+  offlineRow,
   unconfirmedLease,
 } from "./apps-lease.ts";
 import type { AppRecord } from "./apps-records.ts";
@@ -56,6 +68,8 @@ export interface SessionAppsDeps {
   readonly artifacts: AppArtifacts;
   /** The rows or the records changed. */
   readonly onChange: (rows: readonly AppRow[]) => void;
+  /** These exact bytes are now published: keep them where a republish finds them. */
+  readonly keep?: (meta: ArtifactMeta, bytes: Uint8Array) => void;
 }
 
 const defaultSetTimeout = (fn: () => void, ms: number): unknown => {
@@ -128,12 +142,28 @@ export class AppsService {
   }
 
   /**
-   * The daemon is stopping (`serve`): every timer goes, NOTHING is deleted — the
-   * sessions are not over, and the next start renews them.
+   * The daemon is stopping (`serve`): every session's apps go offline, closed
+   * sessions still draining included. ONE bound for the whole daemon — resolves
+   * when the host answered them all, at the latest after `maxMs`; never rejects.
    */
-  stop(): void {
-    for (const apps of [...this.sessions]) apps.dispose();
-    this.sessions.clear();
+  takeOffline(maxMs: number): Promise<void> {
+    const sessions = [...this.sessions];
+    const drains = sessions.map((apps) => apps.takeOffline());
+    return sessions.some((apps) => apps.draining)
+      ? this.within(Promise.all(drains), maxMs)
+      : Promise.resolve();
+  }
+
+  /** Resolves with `work`, at the latest after `maxMs`. */
+  within(work: Promise<unknown>, maxMs: number): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = (this.opts.setTimeout ?? defaultSetTimeout)(resolve, maxMs);
+      const done = (): void => {
+        (this.opts.clearTimeout ?? defaultClearTimeout)(timer);
+        resolve();
+      };
+      void work.then(done, done);
+    });
   }
 }
 
@@ -147,6 +177,10 @@ interface Entry {
   timer: unknown;
   /** The ONE operation in flight for this app. */
   op: AbortController | null;
+  /** The `offline` sent at restore: nothing is uploaded before it answered. */
+  settling?: Promise<void>;
+  /** The owner's republish under way: a second one waits for it. */
+  republishing?: Promise<AppRepublishResult>;
 }
 
 const refuse = (reason: string): AppRefusal => ({ ok: false, reason });
@@ -158,9 +192,9 @@ const quote = (text: string, cap = 200): string =>
     .trim()
     .slice(0, cap);
 
-const WITHIN_A_LEASE = "the page goes offline within 5 minutes";
-/** How long a `session/close` reply waits for the end's `DELETE`s (D9). */
-export const APPS_CLOSE_WAIT_MS = 3000;
+const WITHIN_A_LEASE = "the page goes offline within 2 minutes";
+/** What an app's row says once its process left. */
+export const APPS_OFFLINE_REASON = "the session's process stopped — Republish from /apps";
 
 /** A refused publish, in words for the model and the user. */
 export function publishErrorText(failure: AppsFailure, kind: "create" | "update"): string {
@@ -169,7 +203,7 @@ export function publishErrorText(failure: AppsFailure, kind: "create" | "update"
     case "network":
     case "timeout":
       return kind === "create"
-        ? `the host did not answer; if it received the page it goes offline within 5 minutes (${quote(failure.message)})`
+        ? `the host did not answer; if it received the page it goes offline within 2 minutes (${quote(failure.message)})`
         : `the host did not answer: the page may show the previous version or the new one (${quote(failure.message)})`;
     case "too_large":
       return "the page is larger than the apps host accepts";
@@ -192,11 +226,12 @@ export function publishErrorText(failure: AppsFailure, kind: "create" | "update"
 
 export class SessionApps implements AppsLink {
   private readonly entries = new Map<string, Entry>();
-  /** Creates in flight: a session ending waits for each, to take it down. */
+  /** Creates in flight: a session leaving waits for each, to take it down. */
   private readonly creating = new Set<Promise<unknown>>();
+  /** Taken offline: the session publishes nothing more. */
   private ended = false;
   private drain: Promise<void> = Promise.resolve();
-  /** How many calls `drain` waits for. */
+  /** How many calls `drain` still waits for. */
   private pending = 0;
 
   constructor(
@@ -213,7 +248,11 @@ export class SessionApps implements AppsLink {
     return [...this.entries.values()].map((e) => e.record);
   }
 
-  /** The apps a restart or a reopen brings back: each renews at once. */
+  /**
+   * The apps a restart or a reopen brings back: OFFLINE, never renewed or
+   * revived by themselves. One best-effort `offline` per app takes down what a
+   * killed process left up.
+   */
   restore(records: readonly AppRecord[]): void {
     if (this.ended) return;
     for (const record of records) {
@@ -224,13 +263,13 @@ export class SessionApps implements AppsLink {
       const now = this.service.now();
       const entry: Entry = {
         record,
-        lease: unconfirmedLease(now),
-        renewAt: now,
+        lease: offlineRow(unconfirmedLease(now), APPS_OFFLINE_REASON, now),
+        renewAt: Number.POSITIVE_INFINITY,
         timer: null,
         op: null,
       };
       this.entries.set(record.app, entry);
-      this.arm(entry);
+      entry.settling = this.goOffline(record.app);
     }
   }
 
@@ -278,8 +317,36 @@ export class SessionApps implements AppsLink {
     };
   }
 
+  /**
+   * A new version was presented (docs/fix/apps-down-on-exit.md S4): only a LIVE
+   * app of the same artifact, in this session, with other bytes. An offline one
+   * is never published by itself.
+   */
+  async onNewVersion(meta: ArtifactMeta): Promise<NewVersion | AppRefusal | null> {
+    if (this.ended) return null;
+    const entry = this.appOf(meta.artifactId);
+    const state = entry?.lease.state;
+    if (!entry || (state !== "up" && state !== "renewing")) return null;
+    if (entry.record.sha256 === meta.sha256) return null;
+    const prepared = await this.prepare({ artifact: meta.artifactId, version: meta.version });
+    if (!prepared.ok) return prepared;
+    return { ok: true, prepared, sync: entry.record.sync === true };
+  }
+
+  /** The owner stops keeping an app updated. */
+  async stopSync(app: string): Promise<{ readonly ok: boolean; readonly reason?: string }> {
+    if (this.ended) return { ok: false, reason: "the session ended" };
+    const entry = this.entries.get(app);
+    if (!entry) return { ok: false, reason: `no app "${quote(app, 64)}" in this session` };
+    const { sync: _sync, ...record } = entry.record;
+    entry.record = record;
+    this.changed();
+    return { ok: true };
+  }
+
   async publish(
     prepared: PreparedPublish,
+    options: { readonly sync?: boolean } = {},
   ): Promise<{ readonly ok: true; readonly row: AppRow } | AppRefusal> {
     if (this.ended) return refuse("the session ended: nothing was published");
     // Exactly the bytes the ask named, or nothing.
@@ -287,8 +354,9 @@ export class SessionApps implements AppsLink {
       return refuse("the page changed since it was approved: nothing was published");
     }
     const bytes = prepared.bytes.slice();
-    if (prepared.kind === "update") return this.update(prepared, bytes);
-    const job = this.create(prepared.meta, bytes);
+    const sync = options.sync === true;
+    if (prepared.kind === "update") return this.update(prepared, bytes, sync);
+    const job = this.create(prepared.meta, bytes, sync);
     this.creating.add(job);
     try {
       return await job;
@@ -297,7 +365,31 @@ export class SessionApps implements AppsLink {
     }
   }
 
+  /**
+   * The owner publishes an offline app again (docs/fix/apps-down-on-exit.md):
+   * the recorded bytes, at the recorded address, or nothing — never a new app.
+   * The request is the owner's one confirmation; those bytes were approved.
+   */
+  async republish(app: string): Promise<AppRepublishResult> {
+    if (this.ended) return { ok: false, reason: "the session ended" };
+    const entry = this.entries.get(app);
+    if (!entry) return { ok: false, reason: `no app "${quote(app, 64)}" in this session` };
+    // One at a time: a second tap hears what the first one did.
+    if (entry.republishing) {
+      await entry.republishing;
+      return this.republish(app);
+    }
+    const job = this.putAgain(entry);
+    entry.republishing = job;
+    try {
+      return await job;
+    } finally {
+      entry.republishing = undefined;
+    }
+  }
+
   async unpublish(app: string): Promise<{ readonly ok: boolean; readonly reason?: string }> {
+    if (this.ended) return { ok: false, reason: "the session ended" };
     const entry = this.entries.get(app);
     if (!entry) return { ok: false, reason: `no app "${quote(app, 64)}" in this session` };
     this.drop(entry);
@@ -310,48 +402,49 @@ export class SessionApps implements AppsLink {
   }
 
   /**
-   * The session ends: every row goes NOW, a `DELETE` per app is fired. Resolves
-   * once they (and any create still in flight) settled; never rejects.
+   * The publishing process is leaving this session (its close, `session/apps_offline`,
+   * the daemon's stop): every app goes offline NOW, still recorded, so the same
+   * key can revive it. Resolves once the host answered (and any create still in
+   * flight settled); never rejects. The session publishes nothing afterwards.
    */
-  endAll(): Promise<void> {
+  takeOffline(): Promise<void> {
     if (this.ended) return this.drain;
-    this.ended = true;
-    const removes = [...this.entries.values()].map((entry) => {
-      this.drop(entry);
-      return this.remove(entry.record.app);
-    });
-    this.service.forget(this);
-    this.pending = removes.length + this.creating.size;
-    this.drain = Promise.allSettled([...removes, ...this.creating]).then(() => {});
-    return this.drain;
-  }
-
-  /**
-   * After `endAll`: resolves when its `DELETE`s settled, at the latest after
-   * `maxMs`. `undefined` = it had nothing to take down (nothing to wait for).
-   */
-  drained(maxMs: number): Promise<void> | undefined {
-    if (this.pending === 0) return undefined;
-    return new Promise((resolve) => {
-      const timer = (this.service.opts.setTimeout ?? defaultSetTimeout)(resolve, maxMs);
-      void this.drain.then(() => {
-        (this.service.opts.clearTimeout ?? defaultClearTimeout)(timer);
-        resolve();
-      });
-    });
-  }
-
-  /** The daemon stops: timers and calls go, the apps stay recorded, nothing is deleted. */
-  dispose(): void {
-    if (this.ended) return;
-    this.ended = true;
+    const now = this.service.now();
+    const calls: Promise<unknown>[] = [];
     for (const entry of this.entries.values()) {
       this.disarm(entry);
       entry.op?.abort();
       entry.op = null;
-      this.service.release(entry.record.app, this.sessionId);
+      entry.renewAt = Number.POSITIVE_INFINITY;
+      if (entry.settling) calls.push(entry.settling);
+      // The host no longer serves a removed app: nothing to say, its words stay.
+      if (entry.lease.state === "removed") continue;
+      entry.lease = offlineRow(entry.lease, APPS_OFFLINE_REASON, now);
+      calls.push(this.goOffline(entry.record.app));
     }
-    this.service.forget(this);
+    if (this.entries.size > 0) this.changed();
+    this.ended = true;
+    for (const app of this.entries.keys()) this.service.release(app, this.sessionId);
+    calls.push(...this.creating);
+    this.pending = calls.length;
+    this.drain = Promise.allSettled(calls).then(() => {
+      this.pending = 0;
+      this.service.forget(this);
+    });
+    return this.drain;
+  }
+
+  /** After `takeOffline`: whether the host has not answered yet. */
+  get draining(): boolean {
+    return this.pending > 0;
+  }
+
+  /**
+   * After `takeOffline`: resolves when its calls settled, at the latest after
+   * `maxMs`. `undefined` = there is nothing (left) to wait for.
+   */
+  drained(maxMs: number): Promise<void> | undefined {
+    return this.draining ? this.service.within(this.drain, maxMs) : undefined;
   }
 
   /** The app `artifactId` is published as, if the host still knows it. */
@@ -364,6 +457,7 @@ export class SessionApps implements AppsLink {
   private async create(
     meta: ArtifactMeta,
     bytes: Uint8Array,
+    sync: boolean,
   ): Promise<{ readonly ok: true; readonly row: AppRow } | AppRefusal> {
     if (this.appOf(meta.artifactId)) {
       return refuse("this artifact was published meanwhile: try again");
@@ -381,7 +475,7 @@ export class SessionApps implements AppsLink {
     }
     const { id, url } = outcome.lease;
     if (this.ended) {
-      await host.api.remove(id);
+      await this.goOffline(id);
       return refuse("the session ended: the page was taken down again");
     }
     if (!this.service.claim(id, this.sessionId)) {
@@ -392,7 +486,7 @@ export class SessionApps implements AppsLink {
       if (old.record.artifactId === meta.artifactId) this.drop(old);
     }
     const entry: Entry = {
-      record: recordOf(id, url, meta, sentAt),
+      record: recordOf(id, url, meta, sentAt, sync),
       lease: unconfirmedLease(sentAt),
       bytes,
       renewAt: sentAt,
@@ -400,6 +494,7 @@ export class SessionApps implements AppsLink {
       op: null,
     };
     this.entries.set(id, entry);
+    this.deps.keep?.(meta, bytes);
     this.service.log(`create ${id} session ${this.sessionId}`);
     this.apply(entry, { type: "renewed", lease: outcome.lease, sentAt });
     this.changed();
@@ -409,6 +504,7 @@ export class SessionApps implements AppsLink {
   private async update(
     prepared: PreparedPublish,
     bytes: Uint8Array,
+    sync: boolean,
   ): Promise<{ readonly ok: true; readonly row: AppRow } | AppRefusal> {
     const stopped = "the app was stopped meanwhile: nothing was published";
     const entry = prepared.app === undefined ? undefined : this.entries.get(prepared.app);
@@ -416,6 +512,8 @@ export class SessionApps implements AppsLink {
     // The new content supersedes a renew in flight.
     const op = this.begin(entry);
     const host = await this.service.api(false);
+    // The `offline` sent at restore must not land after this upload.
+    await entry.settling;
     if (!this.current(entry, op)) return refuse(stopped);
     const sentAt = this.service.now();
     const outcome = host.ok ? await host.api.update(entry.record.app, bytes, op.signal) : undefined;
@@ -426,7 +524,8 @@ export class SessionApps implements AppsLink {
       // the lease as it was and renews at once.
       if (outcome && !outcome.ok && FINAL.has(outcome.code)) {
         this.apply(entry, this.failed(outcome, false));
-      } else {
+      } else if (entry.lease.state !== "offline") {
+        // An offline app arms nothing: a renew would publish it again by itself.
         entry.renewAt = this.service.now();
         this.arm(entry);
       }
@@ -435,8 +534,16 @@ export class SessionApps implements AppsLink {
         outcome && !outcome.ok ? publishErrorText(outcome, "update") : "nothing was published",
       );
     }
-    entry.record = recordOf(entry.record.app, outcome.lease.url, prepared.meta, sentAt);
+    // «Keep updated» stays until the owner stops it.
+    entry.record = recordOf(
+      entry.record.app,
+      outcome.lease.url,
+      prepared.meta,
+      sentAt,
+      sync || entry.record.sync === true,
+    );
     entry.bytes = bytes;
+    this.deps.keep?.(prepared.meta, bytes);
     this.service.log(`update ${entry.record.app} session ${this.sessionId}`);
     this.apply(entry, { type: "renewed", lease: outcome.lease, sentAt });
     this.changed();
@@ -484,6 +591,48 @@ export class SessionApps implements AppsLink {
     } else {
       this.apply(entry, { ...this.failed(outcome, bytes !== undefined), revival: true });
     }
+  }
+
+  private async putAgain(entry: Entry): Promise<AppRepublishResult> {
+    const no = (reason: string): AppRepublishResult => ({ ok: false, reason });
+    const { app, url } = entry.record;
+    const stopped = "the app changed meanwhile: nothing was published";
+    if (entry.lease.state === "up" || entry.lease.state === "renewing") {
+      return no(`already live at ${url}`);
+    }
+    if (entry.op !== null) return no("this app is already being published");
+    const op = this.begin(entry);
+    const bytes = await this.held(entry);
+    const host = await this.service.api(false);
+    // The `offline` sent at restore must not land after this upload.
+    await entry.settling;
+    if (!this.current(entry, op)) return no(stopped);
+    if (!bytes || !host.ok) {
+      entry.op = null;
+      if (!host.ok) return no(host.reason);
+      return no("the page's content is no longer kept here: present it again and publish");
+    }
+    const sentAt = this.service.now();
+    const outcome = await host.api.update(app, bytes, op.signal);
+    if (!this.current(entry, op)) return no(stopped);
+    entry.op = null;
+    if (!outcome.ok) {
+      this.service.log(`republish ${app}: ${outcome.code}`);
+      // A final answer changes the row; anything else leaves it offline.
+      if (FINAL.has(outcome.code)) this.apply(entry, this.failed(outcome, false));
+      return no(
+        outcome.code === "not_found" || outcome.code === "deleted"
+          ? "the address is gone: ask to publish the page again"
+          : publishErrorText(outcome, "update"),
+      );
+    }
+    // The address is the host's answer: a new apps domain moves the record.
+    entry.record = { ...entry.record, url: outcome.lease.url };
+    entry.bytes = bytes;
+    this.service.log(`republish ${app} session ${this.sessionId}`);
+    this.apply(entry, { type: "renewed", lease: outcome.lease, sentAt });
+    this.changed();
+    return { ok: true, row: rowOf(entry) };
   }
 
   /** The published bytes, when they are still held and still the approved ones. */
@@ -584,6 +733,20 @@ export class SessionApps implements AppsLink {
     this.service.release(entry.record.app, this.sessionId);
   }
 
+  /** Take a page offline, revivable by this key. Best effort: never rejects. */
+  private async goOffline(app: string): Promise<void> {
+    try {
+      const host = await this.service.api(false);
+      if (!host.ok) return;
+      const outcome = await host.api.offline(app);
+      if (!outcome.ok && outcome.code !== "deleted" && outcome.code !== "not_found") {
+        this.service.log(`offline ${app}: ${outcome.code}`);
+      }
+    } catch (error) {
+      this.service.log(`offline ${app}: ${quote((error as Error).message)}`);
+    }
+  }
+
   /** `DELETE`, best effort: `undefined` when the page is gone, else why it may not be. */
   private async remove(app: string): Promise<string | undefined> {
     try {
@@ -619,9 +782,16 @@ const FINAL: ReadonlySet<string> = new Set([
   "forbidden",
 ]);
 
-function recordOf(app: string, url: string, meta: ArtifactMeta, publishedAt: number): AppRecord {
+function recordOf(
+  app: string,
+  url: string,
+  meta: ArtifactMeta,
+  publishedAt: number,
+  sync: boolean,
+): AppRecord {
   const { artifactId, version, sha256, title } = meta;
-  return { app, url, artifactId, version, sha256, title, publishedAt };
+  const record = { app, url, artifactId, version, sha256, title, publishedAt };
+  return sync ? { ...record, sync } : record;
 }
 
 function rowOf({ record, lease }: Entry): AppRow {

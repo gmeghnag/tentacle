@@ -355,6 +355,16 @@ export function buildPermissionChoices(
   if (req.kind === "app_publish") {
     return [
       { label: "Publish once", response: { allowed: true, scope: "once" } },
+      // A FIRST publish only (docs/fix/apps-down-on-exit.md S4): never
+      // pre-selected, and no quick key picks it.
+      ...(req.appSync === true
+        ? [
+            {
+              label: "Allow & keep updated",
+              response: { allowed: true, scope: "once", choice: "sync" } as const,
+            },
+          ]
+        : []),
       { label: "No", response: { allowed: false } },
       ...(req.reply
         ? [{ label: "No, let's talk about it", response: { allowed: false }, reply: true as const }]

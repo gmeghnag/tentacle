@@ -11,11 +11,14 @@ import {
   type AppsLink,
   type PermissionRequest,
   type PermissionRequester,
+  type PermissionResponse,
   type PreparedPublish,
   type ResourceKey,
   type Tool,
+  type ToolContext,
   type ToolResult,
 } from "@tentacle/core";
+import type { ArtifactMeta } from "@tentacle/protocol";
 import { z } from "zod";
 
 export interface AppPublishDeps {
@@ -75,6 +78,74 @@ export function appPublishAsk(prepared: PreparedPublish): PermissionRequest {
     title,
     detail,
     input: { artifact: meta.artifactId, version: meta.version, sha256: meta.sha256 },
+    // Only the FIRST publish offers to keep the app updated.
+    ...(prepared.kind === "create" ? { appSync: true as const } : {}),
+  };
+}
+
+/** Why an ask ended in no, in words for the model. */
+function declined(answer: PermissionResponse): string {
+  if (answer.reason !== undefined) return `no one could be asked (${answer.reason})`;
+  const reply = answer.message ? ` — they said: ${line(answer.message, 1000)}` : "";
+  return `the user declined${reply}`;
+}
+
+/**
+ * After `present` stored a new version (docs/fix/apps-down-on-exit.md S4): bring
+ * its LIVE app up to date — without asking only where the owner chose «keep
+ * updated» and nothing in it looks secret, else through the same `app_publish`
+ * ask. `null`: no live app shows this artifact.
+ */
+async function followNewVersion(
+  deps: AppPublishDeps,
+  meta: ArtifactMeta,
+  ctx: ToolContext,
+): Promise<string | null> {
+  const link = deps.link();
+  const next = link ? await link.onNewVersion(meta) : null;
+  if (!link || next === null) return null;
+  if (!next.ok) return `The published app was not updated: ${next.reason}`;
+  const { prepared, sync } = next;
+  if (!sync || prepared.findings.length > 0) {
+    const answer = await deps.ask(appPublishAsk(prepared), {
+      ...(ctx.toolCallId !== undefined ? { toolCallId: ctx.toolCallId } : {}),
+      origin: "call",
+      signal: ctx.signal,
+    });
+    if (!answer.allowed) {
+      return `The published app still shows the previous version: ${declined(answer)}`;
+    }
+  }
+  const result = await link.publish(prepared);
+  return result.ok
+    ? `updated app ${result.row.url}`
+    : `The published app was not updated: ${result.reason}`;
+}
+
+/**
+ * `present`, for a host that publishes apps: the same tool, which then keeps a
+ * published app current. A present that failed does nothing more.
+ */
+export function followingPresent<I>(base: Tool<I>, deps: AppPublishDeps): Tool<I> {
+  const concurrency = base.concurrency;
+  return {
+    ...base,
+    // Behind any other publish or stop of this session.
+    ...(typeof concurrency !== "function"
+      ? {}
+      : {
+          concurrency: (input: unknown) => {
+            const keys = concurrency(input);
+            return keys === "exclusive" ? keys : [...keys, ...appsKey()];
+          },
+        }),
+    async execute(input: I, ctx: ToolContext): Promise<ToolResult> {
+      const result = await base.execute(input, ctx);
+      const meta = (result.details as { artifact?: ArtifactMeta } | undefined)?.artifact;
+      if (result.isError || !meta) return result;
+      const note = await followNewVersion(deps, meta, ctx);
+      return note === null ? result : { ...result, content: `${result.content}\n${note}` };
+    },
   };
 }
 
@@ -123,14 +194,11 @@ export function createAppPublishTool(deps: AppPublishDeps): Tool<PublishInput> {
         origin: "call",
         signal: ctx.signal,
       });
-      if (!answer.allowed) {
-        if (answer.reason !== undefined) {
-          return notPublished(`no one could be asked (${answer.reason})`);
-        }
-        const reply = answer.message ? ` — they said: ${line(answer.message, 1000)}` : "";
-        return notPublished(`the user declined${reply}`);
-      }
-      const result = await link.publish(prepared);
+      if (!answer.allowed) return notPublished(declined(answer));
+      const result = await link.publish(
+        prepared,
+        answer.choice === "sync" ? { sync: true } : undefined,
+      );
       if (!result.ok) return notPublished(result.reason);
       return {
         content: `Published "${line(result.row.title, 120)}" at ${result.row.url} — live while this session is open`,

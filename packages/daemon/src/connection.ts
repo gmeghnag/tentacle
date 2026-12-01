@@ -13,7 +13,10 @@ import {
   type AgentKillParams,
   type AnswerQuestionParams,
   type AnswerQuestionResult,
+  type AppRepublishParams,
+  type AppSyncParams,
   type AppUnpublishParams,
+  type AppsOfflineParams,
   type ArtifactListParams,
   type ArtifactReadParams,
   type BlobCloseParams,
@@ -601,6 +604,28 @@ export class Connection {
         // awaits the host's `DELETE` (§7 "don't serialize the peer").
         const { sessionId, app } = params as AppUnpublishParams;
         return this.lookup(sessionId).unpublishApp(app);
+      }
+      case Method.AppSync: {
+        // It only stops: any client with the session open here.
+        const { sessionId, app } = params as AppSyncParams;
+        return this.lookup(sessionId).stopAppSync(app);
+      }
+      case Method.AppRepublish: {
+        // It PUBLISHES: the owner's own clients only. Only this request awaits.
+        const { sessionId, app } = params as AppRepublishParams;
+        const hosted = this.lookup(sessionId);
+        if (this.principal.kind !== "device" && this.principal.kind !== "token") {
+          throw new RpcError(
+            DomainErrorCode.Unauthorized,
+            "only the owner's own clients may publish an app again",
+          );
+        }
+        return hosted.republishApp(app);
+      }
+      case Method.AppsOffline: {
+        // Like the stop above: only this request waits for the host.
+        const { sessionId } = params as AppsOfflineParams;
+        return this.lookup(sessionId).appsOffline();
       }
       case Method.PreviewConnect:
         return this.connectPreview(params as PreviewConnectParams);

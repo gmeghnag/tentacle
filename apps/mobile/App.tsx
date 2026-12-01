@@ -724,6 +724,8 @@ function infoWiring(
                 onChange: (listener: Parameters<RemoteSession["onApps"]>[0]) =>
                   remote.onApps(listener),
                 stop: (app: string) => remote.unpublishApp(app),
+                republish: (app: string) => remote.republishApp(app),
+                stopSync: (app: string) => remote.stopAppSync(app),
               },
             }),
         // The MCP/skill switches (docs/feat/session-capabilities.md S5) and the

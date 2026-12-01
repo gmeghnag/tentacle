@@ -161,6 +161,36 @@ function killAll(): void {
   }
 }
 
+/** Callers that own the stop signals right now (`holdSignalExit`). */
+let signalHolds = 0;
+
+/**
+ * Whoever holds this owns SIGHUP/SIGTERM: while held, and while the holder (or
+ * anyone) listens too, the net below does not exit on them — the owner must
+ * finish its own work (a `serve` stop, a TUI taking its apps offline) and then
+ * exit, which still runs the `exit` net. With no other listener the net exits
+ * as ever. Returns the release (idempotent).
+ */
+export function holdSignalExit(): () => void {
+  signalHolds += 1;
+  let held = true;
+  return () => {
+    if (held) {
+      held = false;
+      signalHolds -= 1;
+    }
+  };
+}
+
+function netExit(signal: NodeJS.Signals, code: number): () => void {
+  return () => {
+    if (signalHolds > 0 && process.listenerCount(signal) > 1) {
+      return;
+    }
+    process.exit(code);
+  };
+}
+
 function installNet(): void {
   if (netInstalled) {
     return;
@@ -176,10 +206,10 @@ function installNet(): void {
   }
   // SIGINT is left alone: every mode already routes it to `process.exit`.
   if (!hupIgnored) {
-    process.on("SIGHUP", () => process.exit(129));
+    process.on("SIGHUP", netExit("SIGHUP", 129));
   }
   if (!termIgnored) {
-    process.on("SIGTERM", () => process.exit(143));
+    process.on("SIGTERM", netExit("SIGTERM", 143));
   }
 }
 

@@ -13,6 +13,7 @@
 import type { PermissionResponse } from "@tentacle/core";
 import type { ArtifactMeta, PreviewRow } from "@tentacle/protocol";
 import type { ApprovalScroll } from "../approval-scroll.ts";
+import type { AppsConfirm } from "../apps-view.ts";
 import type { ArtifactIntent } from "../artifact-open.ts";
 import type { DockState } from "../background-focus.ts";
 import type { ChordState } from "../chord.ts";
@@ -102,6 +103,9 @@ export interface KeyHost {
   deleteSchedule(id: string): void;
   /** Take one published app offline (`s` in `/apps`). */
   unpublishApp(app: string): void;
+  republishApp(app: string): void;
+  stopAppSync(app: string): void;
+  setAppsConfirm(confirm: AppsConfirm | undefined): void;
   copyPreviewLink(row: PreviewRow): void;
   stopPreview(row: PreviewRow): void;
   /** Write the `/schedule` panel's own state (its arm/answer). */
@@ -259,6 +263,15 @@ export function executeEffect(effect: KeyEffect, host: KeyHost): void {
       return;
     case "stopPreview":
       host.stopPreview(effect.row);
+      return;
+    case "stopAppSync":
+      host.stopAppSync(effect.app);
+      return;
+    case "republishApp":
+      host.republishApp(effect.app);
+      return;
+    case "setAppsConfirm":
+      host.setAppsConfirm(effect.confirm);
       return;
     case "unpublishApp":
       host.unpublishApp(effect.app);

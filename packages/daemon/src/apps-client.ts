@@ -58,6 +58,8 @@ export interface AppsApi {
   update(id: string, bytes: Uint8Array, signal?: AbortSignal): Promise<AppsLeaseOutcome>;
   renew(id: string, signal?: AbortSignal): Promise<AppsLeaseOutcome>;
   remove(id: string): Promise<AppsRemoveOutcome>;
+  /** Take the page offline, revivable by this key at the same URL. */
+  offline(id: string): Promise<AppsRemoveOutcome>;
 }
 
 export interface AppsClientOptions {
@@ -90,7 +92,8 @@ function failure(code: AppsFailureCode, message: string, extra: Partial<AppsFail
 
 type Answer =
   | { readonly ok: true; readonly status: number; readonly body: unknown }
-  | (AppsFailure & { readonly serverTime?: number });
+  /** `status`: of an answer that is not the API's own error body. */
+  | (AppsFailure & { readonly serverTime?: number; readonly status?: number });
 
 export class AppsClient implements AppsApi, LiveAppsApi {
   private readonly domain: string;
@@ -142,6 +145,19 @@ export class AppsClient implements AppsApi, LiveAppsApi {
   async remove(id: string): Promise<AppsRemoveOutcome> {
     const answer = await this.send("DELETE", `/v1/apps/${id}`);
     return answer.ok ? { ok: true } : answer;
+  }
+
+  /**
+   * Offline, revivable by this key. A host that does not know the route (or the
+   * app) gets a `DELETE` instead: taking the page down beats keeping its address.
+   */
+  async offline(id: string): Promise<AppsRemoveOutcome> {
+    const answer = await this.send("POST", `/v1/apps/${id}/offline`);
+    if (answer.ok) {
+      return { ok: true };
+    }
+    const unknown = answer.code === "not_found" || answer.status === 404 || answer.status === 405;
+    return unknown ? this.remove(id) : answer;
   }
 
   /** A call answering with a lease, its id and URL checked against what we asked. */
@@ -260,7 +276,10 @@ export class AppsClient implements AppsApi, LiveAppsApi {
       }
       const error = AppsErrorSchema.safeParse(body);
       if (!error.success) {
-        return failure("internal", `the apps host answered ${response.status}`);
+        return {
+          ...failure("internal", `the apps host answered ${response.status}`),
+          status: response.status,
+        };
       }
       const { message, retryAfterMs, reason, serverTime } = error.data;
       return {

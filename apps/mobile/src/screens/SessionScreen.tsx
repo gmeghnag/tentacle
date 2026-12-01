@@ -1980,6 +1980,16 @@ export function SessionScreen({
     },
     focusActivity,
     confirmStop,
+    confirmApp: (ask, send) => {
+      Alert.alert(ask.confirm.title, ask.confirm.message, [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: ask.confirm.confirm,
+          style: ask.kind === "remove" ? "destructive" : "default",
+          onPress: send,
+        },
+      ]);
+    },
     stopRow,
     activityScheduled: () => {
       // One sheet at a time: leave Activity, then the ONE path into

@@ -154,7 +154,6 @@ export function createLive(options: LiveOptions) {
       upgrade: websocket,
       origin: `https://${id}.${domain}`,
     });
-    if (gate === "warning") return pageResponse(pages.liveWarning(id, target));
     if (gate === "forbidden") return text("forbidden", 403);
     const rate = core.admitLive(limiterKeyOf(ip));
     if (!rate.ok) {

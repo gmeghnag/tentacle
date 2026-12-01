@@ -121,6 +121,13 @@ export interface TuiOptions {
    * `braille` (default) or `blocks` for a font without braille. LAPTOP-ONLY.
    */
   readonly chartGlyphs?: ChartGlyphs;
+  /**
+   * Run on the first stop signal (SIGHUP/SIGTERM/…) while the process is still
+   * alive, before the terminal is restored and the process exits — the published
+   * apps going offline (docs/fix/apps-down-on-exit.md). Bounded; must write
+   * nothing to the terminal.
+   */
+  readonly onStopSignal?: () => Promise<void>;
 }
 
 /**
@@ -154,7 +161,13 @@ export async function startTui(agent: Agent | null, options: TuiOptions): Promis
   // the alt-screen and mouse reporting on — and skip every workload net (§7's
   // `--rm` delete-on-exit child is an `exit` handler). A win32 console close
   // raises SIGHUP, Ctrl+Break raises SIGBREAK. Removed in the `finally` below.
-  const uninstallRestore = installTerminalRestore(process as unknown as ProcessLike, restore);
+  const uninstallRestore = installTerminalRestore(
+    process as unknown as ProcessLike,
+    restore,
+    process.platform,
+    options.onStopSignal,
+    { terminal: [process.stdin, process.stdout, process.stderr] },
+  );
   // A timed-out probe left the tty raw and a reply may still arrive: guard Ink's
   // input, or the reply is parsed as keystrokes. Otherwise Ink gets the real stdin.
   const stdin = themeProbeWasLate() ? lateGuard(process.stdin) : process.stdin;

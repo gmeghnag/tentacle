@@ -209,7 +209,9 @@ daemon`; pod daemons keep the internal `serve --stdio` word.
   (passed into `session/open`) so `--resume` keeps the file. Persist only the
   conversation — `ChatMessage`s and the log's typed facts about them
   (turn/call markers, title, checkpoints, sub-agent lifecycle markers with a
-  finished sub-agent's report) — never rendering-only events (e.g.
+  finished sub-agent's report, and the published-app records of a WORKER
+  session — the non-critical `apps` entry, which the laptop writes from its own
+  worker runtime only) — never rendering-only events (e.g.
   `steer`). A
   `serve` daemon additionally writes each session it hosts into the SAME
   per-project directory as the laptop, `<configDir>/sessions/<projectKey(cwd)>/`,

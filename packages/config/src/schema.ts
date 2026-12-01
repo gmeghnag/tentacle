@@ -612,7 +612,7 @@ const settingsShape = {
     .object({
       /** Default: disabled. */
       enabled: z.boolean().optional(),
-      /** The apps domain, a bare hostname; default `apps.tentacle.so`. */
+      /** The apps domain, a bare hostname; default `tntcl.dev`. */
       domain: z
         .string()
         .max(200)

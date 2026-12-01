@@ -22,6 +22,7 @@
  * without a real TTY or real signals.
  */
 
+import { APPS_EXIT_WAIT_MS } from "@tentacle/client";
 import { SIGNAL_EXIT_CODE, stopSignals } from "@tentacle/core";
 
 // Enter: alternate screen + SGR mouse reporting + bracketed paste. 1000 = button
@@ -37,6 +38,12 @@ export interface ProcessLike {
   on(event: string, listener: (...args: unknown[]) => void): unknown;
   off(event: string, listener: (...args: unknown[]) => void): unknown;
   exit(code?: number): void;
+}
+
+/** A stream of the terminal: the slice `installTerminalRestore` listens to. */
+export interface TerminalStream {
+  on(event: "error", listener: (error: Error) => void): unknown;
+  off(event: "error", listener: (error: Error) => void): unknown;
 }
 
 /**
@@ -79,11 +86,23 @@ export function restoreTerminalOnExit(
  * most once however the process ends. On a signal it runs, then the process
  * exits `128 + signum` — which is what makes the `exit` nets run. Returns a
  * teardown that removes every listener this installed.
+ *
+ * `beforeExit` (docs/fix/apps-down-on-exit.md): what must happen while the
+ * process is still alive — the published apps going offline. The FIRST signal
+ * starts it and waits at most `waitMs`, the terminal still the TUI's (it must
+ * write nothing to it, AGENTS §7), then restores and exits; a second signal
+ * restores and exits at once.
  */
 export function installTerminalRestore(
   proc: ProcessLike,
   restore: () => void,
   platform: string = process.platform,
+  beforeExit?: () => Promise<void>,
+  options: {
+    readonly waitMs?: number;
+    /** The terminal's streams: their errors mean it is gone (a closed window). */
+    readonly terminal?: readonly TerminalStream[];
+  } = {},
 ): () => void {
   let restored = false;
   const runOnce = (): void => {
@@ -93,24 +112,67 @@ export function installTerminalRestore(
     }
   };
   const onExit = (): void => runOnce();
+  let leaving = false;
+  let signalled = false;
+  let gone = false;
+  let bound: ReturnType<typeof setTimeout> | undefined;
+  const leave = (code: number): void => {
+    gone = true;
+    clearTimeout(bound);
+    runOnce();
+    proc.exit(code);
+  };
+  /** Start the work once; leave when it settles, or at the bound. */
+  const leaveAfter = (work: () => Promise<void>, code: number): void => {
+    if (leaving) return;
+    leaving = true;
+    // Whichever is first; nothing after a forced leave.
+    const done = (): void => {
+      if (!gone) leave(code);
+    };
+    bound = setTimeout(done, options.waitMs ?? APPS_EXIT_WAIT_MS);
+    try {
+      void work().then(done, done);
+    } catch {
+      done();
+    }
+  };
   const makeSignalHandler =
     (code: number): (() => void) =>
     () => {
-      runOnce();
-      proc.exit(code);
+      if (beforeExit === undefined || signalled) {
+        // No work to wait for, or a second signal: leave now.
+        leave(code);
+        return;
+      }
+      signalled = true;
+      leaveAfter(beforeExit, code);
     };
   const signalHandlers = stopSignals(platform).map(
     (signal) => [signal, makeSignalHandler(SIGNAL_EXIT_CODE[signal])] as const,
   );
+  // A closed window fails the writes still painting it: with no listener that
+  // error ENDS the process, the work with it. It is a hang-up (its own SIGHUP,
+  // before or after, is the same one and never counts as a second signal).
+  const onTerminalError = (): void => {
+    if (beforeExit !== undefined) leaveAfter(beforeExit, SIGNAL_EXIT_CODE.SIGHUP);
+  };
+  const terminal = beforeExit === undefined ? [] : (options.terminal ?? []);
 
   proc.on("exit", onExit);
   for (const [signal, handler] of signalHandlers) {
     proc.on(signal, handler);
   }
+  for (const stream of terminal) {
+    stream.on("error", onTerminalError);
+  }
   return () => {
     proc.off("exit", onExit);
     for (const [signal, handler] of signalHandlers) {
       proc.off(signal, handler);
+    }
+    for (const stream of terminal) {
+      stream.off("error", onTerminalError);
     }
   };
 }

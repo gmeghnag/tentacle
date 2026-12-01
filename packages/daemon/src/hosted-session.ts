@@ -122,8 +122,12 @@ import {
   zoneOrDefault,
 } from "@tentacle/core";
 import {
+  APPS_CLOSE_WAIT_MS,
+  type AppRepublishResult,
   type AppRow,
+  type AppSyncResult,
   type AppUnpublishResult,
+  type AppsOfflineResult,
   type AttachmentRef,
   BLOCKING_UPDATE_TYPES,
   type BrowserStatusResult,
@@ -210,7 +214,7 @@ import type {
   DesktopThumbnailResult,
 } from "@tentacle/protocol";
 import { DomainErrorCode, RpcError } from "@tentacle/transport";
-import type { AppRecord } from "./apps-records.ts";
+import { type AppRecord, parseAppRecords } from "./apps-records.ts";
 import { ArtifactBudget, ArtifactStore } from "./artifact-store.ts";
 import { AttachmentStore, UploadBudget } from "./attachment-store.ts";
 import type { ModelLink } from "./connection.ts";
@@ -248,7 +252,7 @@ import {
   scheduleRows,
   scheduleSeqSeed,
 } from "./schedules-view.ts";
-import { APPS_CLOSE_WAIT_MS, type AppsService, type SessionApps } from "./session-apps.ts";
+import type { AppsService, SessionApps } from "./session-apps.ts";
 import { forkableMessages } from "./session-fork.ts";
 import type { ImagePolicy, WorkloadShellsLike } from "./session-host.ts";
 import { type SessionSummary, clientBreakdown, liveRunCount } from "./session-list.ts";
@@ -487,7 +491,7 @@ export interface RestoredSessionState {
   readonly schedules?: readonly ScheduledJob[];
   /**
    * The apps the session publishes (`DaemonSessionRecord.apps`,
-   * docs/feat/session-apps-publish.md D8): each renews at once. Absent → none.
+   * docs/feat/session-apps-publish.md D8): they come back offline. Absent → none.
    */
   readonly apps?: readonly AppRecord[];
   /** When the session was pinned (`DaemonSessionRecord.pinnedAt`): a restart and a reopen keep it. */
@@ -1285,6 +1289,8 @@ export class HostedSession {
    * runtime publishes none (a pod daemon, or `apps.enabled` off).
    */
   private apps: SessionApps | undefined;
+  /** The records the log last said (`apps` entry); none yet = an empty list. */
+  private loggedApps = "[]";
   /** The last `apps` list emitted (or the restored one): what the cut records. */
   private lastApps: readonly AppRow[] = [];
   /** The session's container previews; absent where this runtime previews nothing. */
@@ -1462,9 +1468,13 @@ export class HostedSession {
       if (sessionId === this.id) this.desktopChanged();
     });
     // The published apps a restart or a reopen brings back (session apps D8):
-    // each renews at once. Their timers fire after this constructor returns.
+    // offline, never published again by themselves.
     if (apps !== undefined) {
-      this.apps = apps.session(id, { artifacts, onChange: () => this.appsChanged() });
+      this.apps = apps.session(id, {
+        artifacts,
+        onChange: () => this.appsChanged(),
+        keep: (meta, bytes) => this.persister?.keepArtifact(this.id, meta, bytes),
+      });
       this.apps.restore(restored?.apps ?? []);
       this.lastApps = this.apps.list();
       this.cut = { ...this.cut, apps: this.lastApps };
@@ -2859,6 +2869,12 @@ export class HostedSession {
     // Everything on logs nothing — the fold's default.
     if (hasDisabled(this.caps)) {
       this.log.capabilities(this.caps);
+    }
+    // The published apps' records, likewise self-contained.
+    const apps = this.apps?.records() ?? [];
+    if (apps.length > 0) {
+      this.loggedApps = JSON.stringify(apps);
+      this.log.apps(apps);
     }
     for (const fact of this.agentJobs.segmentFacts()) {
       if ("stopReason" in fact) {
@@ -4869,9 +4885,44 @@ export class HostedSession {
       : Promise.resolve({ ok: false, reason: "this session publishes no apps" });
   }
 
+  /** `session/app_sync`: the owner stops keeping an app updated. */
+  stopAppSync(app: string): Promise<AppSyncResult> {
+    return this.apps && !this.closed
+      ? this.apps.stopSync(app)
+      : Promise.resolve({ ok: false, reason: "this session publishes no apps" });
+  }
+
+  /** `session/app_republish`: the owner publishes an offline app again. */
+  republishApp(app: string): Promise<AppRepublishResult> {
+    return this.apps && !this.closed
+      ? this.apps.republish(app)
+      : Promise.resolve({ ok: false, reason: "this session publishes no apps" });
+  }
+
   /**
-   * After a close: resolves once its `DELETE`s settled, never later than
-   * `APPS_CLOSE_WAIT_MS`; `undefined` = there was nothing to take down.
+   * The records `session/open{apps}` gave a session it CREATED (the worker's
+   * resume): offline rows, logged so the laptop keeps them.
+   */
+  seedApps(records: readonly AppRecord[]): void {
+    const parsed = parseAppRecords(records);
+    if (this.apps === undefined || parsed === null || parsed.length === 0) return;
+    this.apps.restore(parsed);
+    this.appsChanged();
+  }
+
+  /**
+   * `session/apps_offline`: the publisher is leaving, the session stays. Its apps
+   * go offline now; the reply waits for the host, never past the bound.
+   */
+  async appsOffline(): Promise<AppsOfflineResult> {
+    void this.apps?.takeOffline();
+    await this.appsDrained();
+    return {};
+  }
+
+  /**
+   * After `takeOffline`: resolves once the host answered, never later than
+   * `APPS_CLOSE_WAIT_MS`; `undefined` = there is nothing to wait for.
    */
   appsDrained(): Promise<void> | undefined {
     return this.apps?.drained(APPS_CLOSE_WAIT_MS);
@@ -4886,6 +4937,13 @@ export class HostedSession {
   private appsChanged(): void {
     if (this.closed || this.apps === undefined) {
       return;
+    }
+    // The records, when they changed (a state change alone says nothing new).
+    const records = this.apps.records();
+    const key = JSON.stringify(records);
+    if (key !== this.loggedApps) {
+      this.loggedApps = key;
+      this.log.apps(records);
     }
     this.persist();
     this.lastApps = this.apps.list();
@@ -5741,9 +5799,9 @@ export class HostedSession {
     this.disarmWorkflowWait();
     // The table itself stays (an archive keeps it frozen, D6); only the timer goes.
     this.disarmSchedules();
-    // Every end takes the apps offline (session apps D9): the rows go now, the
-    // `DELETE`s are fired and never awaited here.
-    void this.apps?.endAll();
+    // Every end takes the apps offline (docs/fix/apps-down-on-exit.md): they stay
+    // recorded; the host is told now and never awaited here.
+    void this.apps?.takeOffline();
     // And the previews: every tunnel closes now (`preview/close` "session"); the
     // cut forgets them.
     this.previews?.close();

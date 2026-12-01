@@ -71,7 +71,7 @@ describe("every end of a session takes its apps down", () => {
     ],
     ["delete", async (r: Rig, _client: Client) => void r.host.delete("S")],
   ] as const) {
-    test(`${name}: one DELETE, the link gone, no timer left`, async () => {
+    test(`${name}: one offline, the link gone, no timer left`, async () => {
       const store = new SpyDaemonStore();
       const r = appsRig({ store });
       const client = await r.connect();
@@ -82,14 +82,14 @@ describe("every end of a session takes its apps down", () => {
       await end(r, client);
       await settle();
       await r.persister?.flush("S");
-      expect(r.api.calls).toEqual(["create", `remove ${row.app}`]);
+      expect(r.api.calls).toEqual(["create", `offline ${row.app}`]);
       expect(r.contexts[0]?.apps?.()).toBeNull();
       await r.clock.advance(600_000);
       expect(r.api.calls).toHaveLength(2);
-      // The archived record has none (v1 again); a deleted one has no file.
+      // The archive keeps the record (it can be republished); a deleted one has no file.
       if (name !== "delete") {
-        expect(sidecar(store).apps).toBeUndefined();
-        expect(sidecar(store).schemaVersion).toBe(1);
+        expect(sidecar(store).apps?.map((a) => a.app)).toEqual([row.app]);
+        expect(sidecar(store).schemaVersion).toBe(DAEMON_STATE_VERSION_APPS);
       }
       await r.persister?.stop();
     });
@@ -108,7 +108,7 @@ describe("every end of a session takes its apps down", () => {
     await b.open();
     await settle();
     expect(r.host.get("S")).toBeUndefined();
-    expect(r.api.calls).toContain(`remove ${row.app}`);
+    expect(r.api.calls).toContain(`offline ${row.app}`);
     await r.persister?.stop();
   });
 
@@ -185,11 +185,11 @@ describe("the sidecar (v5)", () => {
     await r.persister?.stop();
   });
 
-  test("a restart renews at once and keeps the same app; the daemon stop deleted nothing", async () => {
+  test("daemon stop takes the app offline; the restart shows it offline, never renewed", async () => {
     const { store, r, row } = await saved();
+    await r.host.stopApps();
     await r.persister?.stop();
-    r.service.stop();
-    expect(r.api.calls).toEqual(["create"]);
+    expect(r.api.calls).toEqual(["create", `offline ${row.app}`]);
     const record = store.durable.get("S");
     if (!record) throw new Error("not saved");
     expect(record.apps?.map((a) => a.app)).toEqual([row.app]);
@@ -197,25 +197,42 @@ describe("the sidecar (v5)", () => {
     next.host.restore(record);
     const client = await next.connect();
     await client.open({});
-    await next.clock.advance(0);
-    expect(next.api.calls).toEqual([`renew ${row.app}`]);
-    expect((await client.snapshot()).apps?.[0]).toMatchObject({ app: row.app, state: "up" });
+    await next.clock.advance(600_000);
+    expect(next.api.calls).toEqual([`offline ${row.app}`]);
+    expect((await client.snapshot()).apps?.[0]).toMatchObject({
+      app: row.app,
+      url: row.url,
+      state: "offline",
+    });
     await next.persister?.stop();
   });
 
-  test("longer than a lease away: the page is gone with the memory, «publish again»", async () => {
+  test("a killed daemon's leftovers: offline again at the restart, no renew, no revive", async () => {
     const { store, r } = await saved();
     await r.persister?.stop();
-    r.service.stop();
+    // SIGKILL: nothing told the host. The restart is what takes the page down.
     const record = store.durable.get("S");
     if (!record) throw new Error("not saved");
     const next = appsRig({ store, clock: r.clock });
     next.api.onRenew = () => refused("expired");
     next.host.restore(record);
-    await next.clock.advance(0);
+    await next.clock.advance(600_000);
     const hosted = next.host.get("S");
-    expect(hosted?.appsLink()?.list()[0]).toMatchObject({ app: appId(0), state: "down" });
-    expect(next.api.calls).toEqual([`renew ${appId(0)}`]);
+    expect(hosted?.appsLink()?.list()[0]).toMatchObject({ app: appId(0), state: "offline" });
+    expect(next.api.calls).toEqual([`offline ${appId(0)}`]);
     await next.persister?.stop();
+  });
+
+  test("a close then a reopen brings the app back offline, never up by itself", async () => {
+    const { store, r, row } = await saved();
+    r.host.close("S");
+    await settle();
+    await r.persister?.flush("S");
+    const again = await r.connect();
+    await again.open({ reopen: true });
+    await r.clock.advance(600_000);
+    expect(r.api.calls).toEqual(["create", `offline ${row.app}`, `offline ${row.app}`]);
+    expect((await again.snapshot()).apps?.[0]).toMatchObject({ app: row.app, state: "offline" });
+    await r.persister?.stop();
   });
 });

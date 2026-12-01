@@ -25,6 +25,7 @@ import type { RecordTitle, SessionCapabilities, TitleState } from "@tentacle/age
 import { encodeTitle } from "@tentacle/agent";
 import type { ChatMessage } from "@tentacle/core";
 import {
+  type AppRecord,
   type KnownLogEntry,
   KnownLogEntrySchema,
   LOG_ENTRY_CRITICAL,
@@ -509,6 +510,21 @@ export function lastCapabilities(
     if (entry?.type === "capabilities") {
       // An older entry has no `disabledTools`: none off (docs/feat/tool-toggles.md).
       return fromWireCapabilities(entry.capabilities);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The published-app records a segment's entries leave
+ * (docs/fix/apps-down-on-exit.md): the LAST `apps` entry, the whole list; none →
+ * undefined.
+ */
+export function lastApps(entries: readonly KnownLogEntry[]): AppRecord[] | undefined {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i];
+    if (entry?.type === "apps") {
+      return entry.apps;
     }
   }
   return undefined;

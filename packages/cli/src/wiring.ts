@@ -94,7 +94,7 @@ import {
   builtinDefaultOff,
   desktopDefaultOff,
 } from "@tentacle/core";
-import { AppsService } from "@tentacle/daemon";
+import { AppsService, loopbackAppsUrl } from "@tentacle/daemon";
 import { BackgroundJobs, HostExecution, killGroup, trackGroup, untrackGroup } from "@tentacle/exec";
 import { type ConnectMcpResult, connectMcpServers } from "@tentacle/mcp";
 import { HooksTrustParamsSchema } from "@tentacle/protocol";
@@ -130,6 +130,7 @@ import {
   createWorkloadShellTool,
   defaultHeicConverter,
   diagramTool,
+  followingPresent,
   presentTool,
   shellTool,
   subagentExtraTools,
@@ -848,8 +849,15 @@ export function appsServiceOf(
   config: TentacleConfig,
   log: (line: string) => void,
 ): AppsService | undefined {
+  // `TENTACLE_APPS_URL`: a loopback apps host, for a local test only.
+  const baseUrl = loopbackAppsUrl(process.env.TENTACLE_APPS_URL);
   return config.apps.enabled
-    ? new AppsService({ configDir: config.configDir, domain: config.apps.domain, log })
+    ? new AppsService({
+        configDir: config.configDir,
+        domain: config.apps.domain,
+        ...(baseUrl === undefined ? {} : { baseUrl }),
+        log,
+      })
     : undefined;
 }
 
@@ -1587,6 +1595,18 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
       }),
     );
     tools.register(createAppUnpublishTool(options.apps));
+    // A new version of a published page keeps its app current (asking on the
+    // same ONE broker).
+    const present = tools.get(presentTool.name);
+    if (present) {
+      tools.replace(
+        presentTool.name,
+        followingPresent(present, {
+          link: options.apps,
+          ask: (req, opts) => permissions.request(req, opts),
+        }),
+      );
+    }
   }
   // Container previews (docs/feat/container-apps-devices.md): only with the
   // host's link — a `serve` with `previews.enabled`. Never a child agent

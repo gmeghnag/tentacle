@@ -69,6 +69,11 @@ export class FakeApi implements AppsApi {
     this.calls.push(`remove ${id}`);
     return this.onRemove(id);
   }
+  onOffline: (id: string) => Promise<AppsRemoveOutcome> | AppsRemoveOutcome = () => ({ ok: true });
+  async offline(id: string): Promise<AppsRemoveOutcome> {
+    this.calls.push(`offline ${id}`);
+    return this.onOffline(id);
+  }
 }
 
 /** Time that moves only when a test says so; `advance` runs the timers due. */

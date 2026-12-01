@@ -389,6 +389,10 @@ export interface SessionController {
   onApps?(listener: (rows: readonly AppRow[]) => void): (() => void) | undefined;
   /** Take one app offline (`session/app_unpublish`); a refusal is a result with a reason. */
   unpublishApp?(app: string): Promise<{ ok: boolean; reason?: string }>;
+  /** Stop keeping an app updated (`session/app_sync`). */
+  stopAppSync?(app: string): Promise<{ ok: boolean; reason?: string }>;
+  /** Publish an offline app again, same address (`session/app_republish`). */
+  republishApp?(app: string): Promise<{ ok: boolean; reason?: string; row?: AppRow }>;
   /**
    * The session's container previews (docs/feat/session-apps-container-ports.md
    * S4), bounded by the client: the current list at once, then every change.
