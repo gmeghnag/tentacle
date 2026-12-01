@@ -135,6 +135,11 @@ export async function buildBinary(
       ...(build !== undefined
         ? { __TENTACLE_BUILD_MARKER__: JSON.stringify(formatBuildMarker(build)) }
         : {}),
+      // Every compiled binary runs `main()` (main.ts's guard): on Windows a Bun
+      // 1.4.3 binary evaluates its entry with `import.meta.main === false`
+      // (`Bun.main` `B:/~BUN/root/…` vs the module path `B:\~BUN\root\…`), so the
+      // v0.11.0 exe exited 0 printing nothing (docs/fix/windows-binary-runs.md).
+      __TENTACLE_BINARY_ENTRY__: "true",
     },
     minify: true,
     plugins: [

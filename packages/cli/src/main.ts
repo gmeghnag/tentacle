@@ -3203,6 +3203,17 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   }
 }
 
-if (import.meta.main) {
+/**
+ * `true` only in a compiled binary (`buildBinary`'s `define`); undeclared from
+ * source and in tests, hence the `typeof` guard (the version.ts pattern). The
+ * binary cannot rely on `import.meta.main`: Bun 1.4.3 makes it `false` in the
+ * entry of a Windows binary (docs/fix/windows-binary-runs.md). `main.ts` is in
+ * no worker bundle, so this never fires outside the main entry.
+ */
+declare const __TENTACLE_BINARY_ENTRY__: boolean | undefined;
+const binaryEntry = (): boolean =>
+  typeof __TENTACLE_BINARY_ENTRY__ === "boolean" && __TENTACLE_BINARY_ENTRY__;
+
+if (import.meta.main || binaryEntry()) {
   process.exit(await main(process.argv));
 }

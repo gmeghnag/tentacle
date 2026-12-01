@@ -305,6 +305,27 @@ describe("build.yml ships the Windows .exe assets (docs/feat/windows-distributio
     const uploads = releaseSteps().map((step) => String(step.with?.name ?? ""));
     expect(uploads).toContain("windows-manifests");
   });
+
+  // docs/fix/windows-binary-runs.md: the v0.11.0 Windows exe exited 0 printing
+  // nothing, and a smoke that ran `--version` for its exit code alone shipped it.
+  // Mutation: put back `run: ./dist/tentacle-… --version` → red.
+  test("the Smoke step checks what the matrix binary PRINTS, windows-x64 included", () => {
+    const steps = (jobs().jobs?.build?.steps ?? []) as readonly {
+      readonly name?: string;
+      readonly if?: string;
+      readonly run?: string;
+      readonly shell?: string;
+    }[];
+    const smoke = steps.find((step) => step.name === "Smoke test");
+    expect(smoke).toEqual({
+      name: "Smoke test",
+      if: "matrix.smoke",
+      shell: "bash",
+      run: "bun scripts/smoke-binary.ts ./dist/tentacle-${{ matrix.target }}${{ matrix.ext }}",
+    });
+    expect(matrix().find((entry) => entry.target === "bun-windows-x64")?.smoke).toBe(true);
+    expect(existsSync(join(ROOT, "scripts", "smoke-binary.ts"))).toBe(true);
+  });
 });
 
 /** The windows-helper job + release shape (docs/feat/desktop-control-d5.md, Files 8). */
