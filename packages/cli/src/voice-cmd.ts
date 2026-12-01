@@ -11,10 +11,19 @@
  * usage errors, and nothing else; the deciding lives in `voice-cmd.ts`'s helpers
  * so it is testable without a child process.
  */
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { helperPathCandidates } from "@tentacle/tui";
 import type { VoiceConfig } from "@tentacle/tui";
+import type { Subprocess } from "bun";
+import {
+  VOICE_BY_HAND,
+  type VoiceFacts,
+  nextLine,
+  rowExit,
+  runRemove,
+  voiceRow,
+} from "./setup-status-view.ts";
 
 /** What `setup`/`status` need from the outside world (injectable for a test). */
 export interface VoiceCmdDeps {
@@ -35,10 +44,54 @@ export interface VoiceCmdDeps {
    * `setup` prompted anyway (Review round 1, MEDIUM 7).
    */
   readonly yes?: boolean;
+  /**
+   * Run the helper with stdout CAPTURED (read-only `status`); `null` = it timed
+   * out or could not start. Production: `runHelperCaptured`.
+   */
+  readonly capture: (
+    path: string,
+    args: readonly string[],
+  ) => Promise<{ readonly code: number; readonly stdout: string } | null>;
+  /** A terminal to confirm `remove` on; none → refuse. */
+  readonly ask?: (question: string) => Promise<string>;
+  /** Delete one path (`rmSync` recursive in production). */
+  readonly removePath?: (path: string) => void;
 }
 
 /** The usage line, so `main` and the tests agree on one string. */
-export const VOICE_USAGE = "tentacle voice setup [--yes] | status";
+export const VOICE_USAGE = "tentacle voice setup [--yes] | status | remove [--yes]";
+
+/** What `voice status` / `tentacle status` read: the facts `voiceRow` decides on. */
+export async function voiceFacts(
+  deps: Pick<VoiceCmdDeps, "configDir" | "execPath" | "config" | "capture" | "exists" | "platform">,
+): Promise<{
+  readonly facts: VoiceFacts;
+  readonly helper?: string;
+  readonly searched: readonly string[];
+}> {
+  if ((deps.platform ?? process.platform) !== "darwin") {
+    return { facts: { kind: "unsupported" }, searched: [] };
+  }
+  const searched = helperPathCandidates({
+    execPath: deps.execPath,
+    configDir: deps.configDir,
+    config: deps.config,
+  });
+  const exists = deps.exists ?? existsSync;
+  const helper = searched.find((path) => exists(path));
+  if (helper === undefined) return { facts: { kind: "absent" }, searched };
+  const run = await deps.capture(helper, statusArgs(deps.config));
+  return { facts: { kind: "helper", enabled: deps.config.enabled, run }, helper, searched };
+}
+
+function statusArgs(config: VoiceConfig): string[] {
+  return [
+    "status",
+    ...(config.modelsDir === undefined ? [] : ["--models-dir", config.modelsDir]),
+    "--engine",
+    config.engine,
+  ];
+}
 
 /** The notice a missing helper earns: what the user can DO, never a silent exit. */
 export function helperMissingNotice(searched: readonly string[]): string {
@@ -60,7 +113,7 @@ export async function voiceCommand(
   deps: VoiceCmdDeps,
 ): Promise<number> {
   const [verb, ...rest] = positional;
-  if (verb !== "setup" && verb !== "status") {
+  if (verb !== "setup" && verb !== "status" && verb !== "remove") {
     deps.err(
       verb === undefined
         ? `[error] missing argument\nusage: ${VOICE_USAGE}\n`
@@ -73,7 +126,7 @@ export async function voiceCommand(
     deps.err(`[error] unexpected argument ${JSON.stringify(rest[0])}\nusage: ${VOICE_USAGE}\n`);
     return 1;
   }
-  if (verb === "setup" && rest.some((word) => word !== "--yes" && word !== "-y")) {
+  if (verb !== "status" && rest.some((word) => word !== "--yes" && word !== "-y")) {
     const bad = rest.find((word) => word !== "--yes" && word !== "-y");
     deps.err(`[error] unexpected argument ${JSON.stringify(bad)}\nusage: ${VOICE_USAGE}\n`);
     return 1;
@@ -86,6 +139,22 @@ export async function voiceCommand(
     // Not an error: the setting exists, the platform cannot honour it.
     deps.err("voice dictation is a macOS feature (the helper captures the Mac's microphone)\n");
     return 1;
+  }
+
+  if (verb === "remove") {
+    // Only what `setup` wrote: the downloaded models. Never the config (D5).
+    const dir = modelsDirFor(deps.configDir, deps.config);
+    return runRemove(
+      "voice",
+      { paths: (deps.exists ?? existsSync)(dir) ? [dir] : [], byHand: VOICE_BY_HAND },
+      {
+        out: deps.out,
+        err: deps.err,
+        remove: deps.removePath ?? ((p) => rmSync(p, { recursive: true, force: true })),
+        ...(yes ? { yes: true } : {}),
+        ...(deps.ask === undefined ? {} : { ask: deps.ask }),
+      },
+    );
   }
 
   const candidates = helperPathCandidates({
@@ -110,20 +179,59 @@ export async function voiceCommand(
     return 1;
   }
 
-  const args =
-    verb === "setup"
-      ? [
-          "setup",
-          ...(yes ? ["--yes"] : []),
-          ...(deps.config.modelsDir === undefined ? [] : ["--models-dir", deps.config.modelsDir]),
-        ]
-      : [
-          "status",
-          ...(deps.config.modelsDir === undefined ? [] : ["--models-dir", deps.config.modelsDir]),
-          "--engine",
-          deps.config.engine,
-        ];
-  return deps.runHelper(helper, args);
+  if (verb === "setup") {
+    // Inherited stdio: the helper's prompts are what the person answers.
+    const code = await deps.runHelper(helper, [
+      "setup",
+      ...(yes ? ["--yes"] : []),
+      ...(deps.config.modelsDir === undefined ? [] : ["--models-dir", deps.config.modelsDir]),
+    ]);
+    if (code !== 0) return code;
+    // Then one read-only status: the row, and how the microphone gets asked (D4).
+    const run = await deps.capture(helper, statusArgs(deps.config));
+    const row = voiceRow({ kind: "helper", enabled: deps.config.enabled, run });
+    const next = nextLine(row);
+    deps.out(`voice: ${row.state}\n${next === undefined ? "" : `${next}\n`}`);
+    return 0;
+  }
+
+  // `status`: the SAME helper status, captured, re-printed verbatim, then the row's next step.
+  const run = await deps.capture(helper, statusArgs(deps.config));
+  if (run !== null) deps.out(run.stdout.endsWith("\n") ? run.stdout : `${run.stdout}\n`);
+  const row = voiceRow({ kind: "helper", enabled: deps.config.enabled, run });
+  const next = nextLine(row);
+  if (row.health === "broken") deps.out(`voice: ${row.state}\n`);
+  if (next !== undefined) deps.out(`${next}\n`);
+  return rowExit(row);
+}
+
+/** The helper's read-only runner: stdout captured, bounded; `null` = timeout / cannot start. */
+export async function runHelperCaptured(
+  path: string,
+  args: readonly string[],
+  timeoutMs = 5000,
+): Promise<{ code: number; stdout: string } | null> {
+  let proc: Subprocess<"ignore", "pipe", "ignore">;
+  try {
+    proc = Bun.spawn([path, ...args], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  } catch {
+    return null;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), timeoutMs);
+  });
+  const done = (async () => {
+    const stdout = await new Response(proc.stdout as ReadableStream).text();
+    return { code: await proc.exited, stdout };
+  })();
+  try {
+    const result = await Promise.race([done, timeout]);
+    if (result === null) proc.kill();
+    return result;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** The helper's real runner: inherited stdio, no Ink mounted (safe, see header). */

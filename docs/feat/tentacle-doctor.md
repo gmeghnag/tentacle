@@ -299,7 +299,31 @@ pasted into Execution.
 
 ## Execution
 
-*— <model-id>, <YYYY-MM-DD>*
+*— claude-sonnet-5-5, 2026-12-01*
+
+**Repro (before):** `bun .tentacle/tmp/tentacle-doctor/repro.ts` on the branch base reproduced the Context output verbatim (`cliMode(status) = prompt`, `USAGE.browser = … install | status | uninstall`, `browser setup → exit 1 usage…`).
+
+**Load-bearing check:** held — `statusReport`/`offerVerdict`, `browserTargets`/`manifestCurrent`, and the voice helper's two stable lines are all plain data; each integration got ONE gatherer (`desktopFacts`, `browserFacts`, `voiceFacts`) read by both `<x> status` and `tentacle status`.
+
+**As built (in order):**
+1. `setup-status-view.ts` (new, pure): rows (`desktopRow/voiceRow/browserRow`), `statusTable/statusExit/rowExit/nextLine`, `parseVoiceStatus`, by-hand constants, `runRemove` (effects injected: `remove`, `ask`, `yes`).
+2. `flags.ts`: `status` in `SUBCOMMANDS`/`CliMode`/`USES_MODEL`/`cliMode`/`ARGS`/`USAGE`; `--yes` on desktop/browser; voice positional max 2→1; new usage strings.
+3. `desktop-cmd.ts`: `desktopFacts`, `remove` (no paths, by-hand only), idempotent `setup` (probe first; ready → `desktop: already set up`, helper not run), `next:` line, `status` exit = `rowExit`.
+4. `voice-cmd.ts`: `capture` dep + `runHelperCaptured` (5 s), `voiceFacts`, captured `status` (helper stdout re-printed verbatim + `next:`), `setup` prints one captured row after the helper, `remove` (models dir).
+5. `browser-install.ts`: `browserHostState`, `extensionCurrent`, `browserFacts`, `browserRemovePaths`; verbs `setup|status|remove`; `nativeHostInstalled` = `browserHostState === "installed"`.
+6. `status-cmd.ts` (new): parallel, 6 s-bounded checks; timeout/throw → that row `broken`; `main.ts` dispatch + `askRemove` wiring + HELP.
+7. Old-verb strings, SKILL.md, guides, changelog fragment `changelog.d/tentacle-doctor.changed.md`.
+
+**Drift from the plan:** (a) `runRemove` lives in `setup-status-view.ts` (shared by the three) instead of per-command `removePlan`; (b) `apps/mobile` has no own copy of the string (only its test, updated; that test cannot run in this worktree: `@tentacle/core` unresolved for `apps/mobile`, pre-existing); (c) also fixed `packages/tools/src/browser.ts:716` (old verb in a model-facing message); (d) voice `status` with `voice.enabled` false exits 1 (row `off`, not ready) — `<x> status` exits 0 only when ready (D1); (e) `desktop setup` on win32 with a ready probe now says `already set up` instead of re-printing the logon guide.
+
+**Tests (red→green):** new `setup-status-view`, `status-cmd`, `status-args`, `browser-setup`, `voice-remove` files + updated `desktop-cmd`/`voice-cmd`/`browser-install` (setup tests that expect the helper to run now start from a no-grant probe). The new files test new modules, so their red was import/missing-verb; non-vacuity by mutation instead:
+- `statusExit` also counting `missing` → `setup-status-view > statusExit is 1 iff a broken row` FAILS (reverted).
+- desktop `setup` without the already-ready short-circuit → `already ready: says so, does NOT run the helper` FAILS (reverted).
+- browser `setup` without `extensionCurrent` → `a changed extension asset (an upgrade) is refreshed` FAILS (reverted).
+
+**Narrow runs:** the nine touched/new cli test files + client/tui browser-view + extension-pack + `packages/tools/test` all pass (115 + 922, 0 fail); biome clean on the touched trees; `tsc` shows no new errors in cli/client/tui/tools/browser (pre-existing `RequestInfo`/`URL` errors only).
+
+**Manual (isolated HOME + config dir under `.tentacle/tmp/tentacle-doctor/home`, so no real Chrome/TCC touched):** `tentacle status` → table, exit 0; `browser setup` twice → second `browser: already set up`; `browser remove` without a terminal → refused exit 1; `--yes` → deleted + by-hand lines; `browser install` → usage, exit 1; `desktop remove` → by-hand panes. **Unverified:** `desktop setup`/`voice setup|status` against the real helpers (needs the helper binaries + TCC on this Mac) — run `tentacle status` and `tentacle desktop setup` twice on the Mac with the installed helpers. Full gate (`bun run check`) not run here (owner script runs it).
 
 ## Review
 

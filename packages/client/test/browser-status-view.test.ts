@@ -36,7 +36,7 @@ describe("linkLabel", () => {
     expect(linkLabel(status("not_running"))).toBe("○ Chrome not running");
     expect(linkLabel(status("extension_missing"))).toBe("✕ extension missing");
     expect(linkLabel(status("not_installed"))).toBe(
-      "✕ not installed — run tentacle browser install",
+      "✕ not installed — run tentacle browser setup",
     );
   });
 

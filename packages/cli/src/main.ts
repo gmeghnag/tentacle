@@ -69,8 +69,8 @@ import { daemonStopCommand } from "./daemon-stop.ts";
 import "./pdf-worker-url.ts";
 import { BROWSER_HOST_SUBCOMMAND } from "@tentacle/browser";
 import { browserHostMain } from "./browser-host.ts";
-import { browserCommand } from "./browser-install.ts";
-import { type ProbeReport, desktopCommand, probeWithHelper } from "./desktop-cmd.ts";
+import { browserCommand, browserFacts } from "./browser-install.ts";
+import { type ProbeReport, desktopCommand, desktopFacts, probeWithHelper } from "./desktop-cmd.ts";
 import { detachedRunOf } from "./detached-run-of.ts";
 import { devicesCommand, phonesForProject, resetCommand, revokeCommand } from "./devices-cmd.ts";
 import { type EngineHost, type EngineKind, WorkloadNotFoundError } from "./engine-host.ts";
@@ -202,6 +202,8 @@ import {
   findInOtherProjects,
   findRefInOtherProjects,
 } from "./session-projects.ts";
+import { browserRow, desktopRow, voiceRow } from "./setup-status-view.ts";
+import { statusCommand } from "./status-cmd.ts";
 import { NOT_A_TERMINAL, dimIf, termOf } from "./streams.ts";
 import { startTerminal } from "./terminal.ts";
 import { type PresencePlace, trackPresence, withPresence } from "./tui-presence.ts";
@@ -214,7 +216,7 @@ import {
 import { untrustedText } from "./untrusted-text.ts";
 import { runUpdate, spawnVersion } from "./update.ts";
 import { APP_BUILD, APP_RELEASE_VERSION, APP_VERSION } from "./version.ts";
-import { runHelperInherited, voiceCommand } from "./voice-cmd.ts";
+import { runHelperCaptured, runHelperInherited, voiceCommand, voiceFacts } from "./voice-cmd.ts";
 import { buildAgent, connectConfiguredMcp, loadUserAgentTypes } from "./wiring.ts";
 import {
   type WorkspacePlan,
@@ -386,6 +388,9 @@ Usage:
                                 against its engine, with a detached run's state (-q
                                 names only, -v details: pid, session, log); it also
                                 takes --engine <e> and -a (the gone ones too)
+  tentacle status          is tentacle SET UP right: one table (NAME STATE NEXT)
+                           over desktop, voice and browser; exit 1 only when
+                           something set up is broken. (ps = what is RUNNING)
   tentacle logs [<uid>|<run-name>] [--tail N] [--only <cats>] [--json] [--summary] [-f]
                                 read this folder's session log (the newest, or the
                                 uid given) without a TUI: one line per event, the
@@ -410,17 +415,19 @@ Usage:
   tentacle devices reset [--yes]
                            new identity key and an empty registry: every phone
                            must pair again (the recovery from a leaked key)
-  tentacle voice status    the Mac's speech recogniser, the models, the
-                           microphone permission
-  tentacle voice setup [--yes]
-                           download the Parakeet model (only needed with
-                           voice.engine: parakeet); Apple's built-in
-                           recogniser needs no download
-  tentacle desktop status  whether the macOS desktop helper is installed and
-                           holds its two grants (Screen Recording,
-                           Accessibility)
-  tentacle desktop setup   ask macOS for those two grants and open the
-                           Privacy panes; then restart the daemon
+  tentacle desktop|voice|browser setup [--yes] | status | remove [--yes]
+                           the native integrations, one shape. setup is
+                           idempotent (already set up says so); status ends
+                           with the next command when something is missing;
+                           remove takes away what tentacle installed and names
+                           the OS permissions you revoke by hand
+  tentacle voice ...       Mac speech recogniser, models, microphone;
+                           setup downloads the Parakeet model (only with
+                           voice.engine: parakeet)
+  tentacle desktop ...     macOS desktop helper and its two grants (Screen
+                           Recording, Accessibility); setup asks for them,
+                           then restart the daemon
+  tentacle browser ...     the Chrome native host + extension files
   tentacle <prompt...>     run a single task and exit
   tentacle -- <prompt...>  the same, for a prompt that starts with '-' or
                            with a subcommand word (tentacle -- explain how
@@ -1211,12 +1218,45 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     });
   }
 
-  // `tentacle browser install|status|uninstall` (docs/feat/browser-inspect.md B2).
+  // `tentacle browser setup|status|remove` (docs/feat/browser-inspect.md B2).
+  // `remove` of the three integrations confirms on a terminal (or `--yes`).
+  const askRemove = io.ask ?? (canAsk ? askStdin : undefined);
   if (mode === "browser") {
     return browserCommand(
       parsed.positional,
       { configDir: config.configDir, home: homedir(), self: selfCommand() },
-      { out, err },
+      {
+        out,
+        err,
+        ...(parsed.bools.has("yes") ? { yes: true } : {}),
+        ...(askRemove ? { ask: askRemove } : {}),
+      },
+    );
+  }
+
+  // `tentacle status` (docs/feat/tentacle-doctor.md): is tentacle SET UP right?
+  // One table over the integrations, laptop-local (no daemon, no model). The
+  // same facts `tentacle <x> status` prints, one row each.
+  if (mode === "status") {
+    const voiceDeps = {
+      configDir: config.configDir,
+      execPath: process.execPath,
+      config: { ...VOICE_DEFAULTS, ...(config.voice ?? {}) },
+      capture: (path: string, args: readonly string[]) => runHelperCaptured(path, args),
+    };
+    const desktopDeps = {
+      configDir: config.configDir,
+      execPath: process.execPath,
+      probe: (path: string) => probeWithHelper(path),
+    };
+    const browserEnv = { configDir: config.configDir, home: homedir(), self: selfCommand() };
+    return statusCommand(
+      [
+        { name: "desktop", run: async () => desktopRow((await desktopFacts(desktopDeps)).facts) },
+        { name: "voice", run: async () => voiceRow((await voiceFacts(voiceDeps)).facts) },
+        { name: "browser", run: async () => browserRow(await browserFacts(browserEnv)) },
+      ],
+      { out },
     );
   }
 
@@ -1233,6 +1273,8 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       out,
       err,
       runHelper: runHelperInherited,
+      capture: (path, args) => runHelperCaptured(path, args),
+      ...(askRemove ? { ask: askRemove } : {}),
       // `--yes` is a BOOL in `ARGS.voice`, so the parser took it off the
       // positionals; it must still reach the helper or `setup --yes` prompts
       // (Review round 1, MEDIUM 7).
@@ -1254,6 +1296,8 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       err,
       runHelper: runHelperInherited,
       probe: (path) => probeWithHelper(path),
+      ...(parsed.bools.has("yes") ? { yes: true } : {}),
+      ...(askRemove ? { ask: askRemove } : {}),
     });
   }
 
