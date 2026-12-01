@@ -435,4 +435,13 @@ Green after the fix: `cli/test/desktop-actions-e2e` 7 (3 consecutive runs),
 
 ## Review
 
-*— <model-id>, <date>*
+*— claude-opus-5-5, 2026-12-01* (fresh context; same model family as the planner, different from the executor deepseek)
+
+**Verdict: REQUEST-CHANGES**
+
+1. **HIGH — mobile e2e flow 51 broken, not updated.** `apps/mobile/e2e/flows/51-desktop-control.yaml:103-108` taps `perm-allow_once` and then waits for `desktop-banner`; with d4b «Allow once» opens no lease (intended, `packages/tools/src/desktop.ts:642`), so there is no banner. Ran `scripts/e2e-gate.sh 0B43D716-… --only 51-desktop-control` on this branch: `GATE FAIL — 0 passed, 1 failed` (`Assertion is false: id: desktop-banner is visible`, run 1796087324822). Fix: tap `perm-desktop_lease` there, assert `perm-allow_once` + `perm-desktop_lease` + `perm-caption` on the ask, and add an «Allow once» → no banner → re-ask step. The plan's "simulator check of 1b/1c" was evidently not done.
+2. low — the plan's mutation "drop `askable.grants` in `gate` → red" SURVIVES (35/35 green): `armFor`'s own `decision.grants` (`desktop.ts:642`) covers the hard-ask case, so the `gate` guard is untested defence in depth. Not a bug; fix the claim or add a no-lease-store test.
+
+**Gate (touched files):** 147 pass / 0 fail across 10 files; `bun run lint` clean; `bun run typecheck` clean. Full `bun run test` not run (simulator build had the disk).
+**Mutations:** drop `lease &&` in `armFor` → red (Allow-once test); `captionRow` forced false in `app-layout.ts` → red; both reverted, tree byte-identical.
+**Attacks tried:** forged `lease` on a hard ask (client `unoffered` + daemon offered-check + tool guard — holds); Live Activity / notification approve (always `allow_once`, order pinned — holds); single broker (no broker construction touched — holds); pod-originated `desktop_lease` (laptop only maps a choice to an option id, records nothing — holds); e2e flow 51 — **fails** (finding 1).
