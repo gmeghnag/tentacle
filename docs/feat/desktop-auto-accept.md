@@ -524,3 +524,29 @@ so it was fixed here; no production code changed.
   `--parallel` as the gate runs it, plus 12 repeats); `biome check` on the file clean. Red evidence is
   the gate's own failure output (the journal above). The mobile e2e file in the gate's tail
   (`e2e-remote.test.ts`) passed — its "shard did not end normally" lines are that test's own output.
+
+### Round 3
+
+*— claude-opus-5-5, 2026-12-01* (diff `90787212..HEAD`)
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM, same class as round-2 #3, on Windows).
+
+- **Round-2 #3 (macOS) — fixed.** `isTerminalApp` (`packages/tools/src/desktop-wire.ts:720-770`) now
+  folds bundle ids, `.app` paths and JetBrains/todesktop/warp prefixes. Probe (`.tentacle/tmp/desktop-auto-accept/term.ts`):
+  `com.apple.Terminal`, `com.googlecode.iterm2`, `com.microsoft.VSCode`, `/Applications/Visual Studio Code.app`,
+  `…/Terminal.app`, `com.google.android.studio`, `com.mitchellh.ghostty` → all `true`; `TextEdit`, `Xcode`,
+  `com.apple.TextEdit` → `false`. Over-matching only asks more (the terminal rule is stricter, never looser).
+  Mutation (`appForms` returns the raw form only) ⇒ 3 tests red (desktop-wire ×2, T12b); reverted.
+- **NEW MEDIUM — Windows shells still lendable via `launch`.** The launch tool is offered on win32 too
+  (`desktop.ts:1568`), and the helper's `launch` is `CreateProcessW(app + argv)` (`native/desktop-win/src/actions.rs:52-64`).
+  `powershell.exe`, `pwsh`, `cmd.exe`, `wt.exe`, `Windows Terminal` and a full `…\powershell.exe` path all
+  probe `false`. Under auto-accept, one approval of «Let tentacle control “powershell.exe”» lends every later
+  `launch powershell.exe -Command …`: a command outside the shell gate, which is exactly amend. 2's
+  ask-every-time class. Fix: add the Windows shells/terminals (`cmd`, `powershell`, `pwsh`, `wt`,
+  `WindowsTerminal`, `conhost`) to the class, or, more robustly, never lend a `launch` that carries `args`
+  under auto (argv to any interpreter is a command).
+- **Test-only change** (`serve-a2a-e2e.test.ts`): polls the committed sidecar instead of the lock; passes.
+
+**Gate:** touched files 1015 pass / 0 fail (core desktop-lease, all `packages/tools/test`, daemon
+desktop-auto-accept, cli wiring + serve-a2a-e2e); `bun run lint` clean (3040 files); typecheck 0 errors;
+tree byte-identical after the mutation (`git status` clean).
