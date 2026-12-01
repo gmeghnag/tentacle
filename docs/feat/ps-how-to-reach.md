@@ -505,3 +505,15 @@ untracked. Commit with all of `packages/cli` added, never the index alone.
 ## Review
 
 *— (pending)*
+
+**REQUEST-CHANGES.** *— claude-opus-5-5, 2026-12-01* (fresh context; same family as the planner, a different model from the executor)
+
+1. **HIGH: owner amendment 2 is not implemented.** The header says it OVERRIDES the layout, but `ps-sections.ts:178-290` still renders the variant-A TUIS / DAEMONS / WORKLOADS sections (wide/compact/blocks, `HOW TO OPEN IT` column, footnotes). Amendment 2 asks for ONE `NAME ENGINE WHERE STATE SESSIONS` table, an `open:` line and `-o wide`. Execution itself says "Do not merge it as is", and the amendment has no Files/Tests plan yet.
+2. **MEDIUM: the changelog fragment and the `tentacle-ps-sections.md` pointer are missing** (Files 7-8). This change is user-visible.
+3. **MEDIUM (unverified): `ps-how.ts:86-87` prints `tentacle attach <name>` with no `--engine`** for a pod presence whose workload is in no kept index (a plain `run --rm`). `attach` falls back to the default engine (`main.ts:377`), so a docker/podman one may not resolve.
+4. **MEDIUM: red-before-green on `main` was not shown** (§4/§9). Only mutations were run.
+
+**Gate:** 6 touched test files, 91 pass / 0 fail. `bun run lint` is clean. `bun run typecheck` is clean. The full suite was not run (the layout is about to be rewritten).
+**Mutation:** `shellFolder` without its quoting (`ps-how.ts:58`) → ps-how.test 10 pass / 1 fail. Reverted, and the tree is byte-clean.
+**Attacks:** amendment conformance (found #1). The shell-quote mutation (holds). The trust rule P6: hints are display only, and `connect` still dials the pinned record (holds). The attach-for-an-unindexed-pod case (#3).
+**Executor:** it reported the partial state honestly and flagged #3 itself.
