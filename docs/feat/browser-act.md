@@ -385,6 +385,41 @@ reopened it.
   `apps/browser-extension/test` → **115 pass, 0 fail**; `bunx biome check` on the
   two files → clean. The full gate is the orchestrator's (not run here).
 
+### Fix round 1 (round-55/56 MEDIUM)
+
+*— claude-opus-5-5, 2026-12-01*
+
+Review finding (MEDIUM, open since round 55) FIXED. Root cause: `probe` inferred
+ownership from a NEGATIVE fact. The hub outlives the daemon, so its probe flag is
+`false` both for "the user handed this over, already acted on" and for "never
+ours", while a restarted toolset's `own`/`handed` sets are empty — so the next
+probe made a handed-over tab own and a user close reopened it (OD3/OD4).
+
+- `packages/tools/src/browser.ts:745` — `probe` now only ever calls
+  `markHanded` (on `handedOver === true`); the `else … markOwn` branch is gone.
+  Ownership comes only from `browser_open` (`:522`), a reopen (`:378`) or a
+  `tabs` entry (`:458`, the extension's lasting flag, `ops.js:241`). Drift from
+  Implementation: the plan had a probe's `false` create ownership; the negative
+  fact carries no information, so a never-seen tab now converges to "stays
+  closed" (the hub's D1 refusal), the plan's safe direction.
+- `packages/tools/test/browser-actions.test.ts:362-388` — new regression test,
+  "after a daemon restart, a probe's `false` does not make a tab own": a FRESH
+  toolset (the restart) over a hub whose flag is already spent `false`; read
+  learns the URL (a reopen is possible at all), click probes `false`, the user
+  closes → **opens 1 where 0 expected** on the old code (red on the property,
+  not on an import), 0 after the fix.
+- Mutations, each applied then reverted by hand (never `git`): (a) restore
+  `else if (!handed(s).has(op.tab)) markOwn(s, op.tab)` → only the new test red
+  (22 pass / 1 fail); (b) `if (r.handedOver === true) void 0;` (drop the `true`
+  branch) → the two probe-`true` tests red (21 pass / 2 fail), so both sides of
+  the single remaining branch are pinned.
+- Narrow runs: `browser-actions` + `browser` + `browser-switches` → **51 pass,
+  0 fail**; `packages/browser/test` + `cli/browser-{tools-wiring,host,install}` +
+  `agent/subagent-browser` + `apps/browser-extension/test` → **203 pass, 0 fail**;
+  `bunx biome check` on the two files → clean; `tsc -p packages/tools` → only the
+  config's pre-existing `@tentacle/protocol` TS2307 noise. The full gate and
+  e2e (no mobile file touched) are the orchestrator's, not run here.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-01* (fresh context; same model family as the planner, different from the executor)

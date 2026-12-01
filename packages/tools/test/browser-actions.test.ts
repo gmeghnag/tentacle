@@ -357,6 +357,36 @@ describe("browser action tools (B5)", () => {
     expect(r.content).toContain("stays closed");
   });
 
+  // Review round 55/56, MEDIUM: the hub outlives the daemon, so its `markActed`
+  // state survives a restart while this toolset's `own`/`handed` sets start
+  // empty. A probe's `false` must therefore never CREATE ownership: only
+  // `open`, a reopen or a `tabs` entry (the extension's lasting flag) does.
+  // Mutation: `else markOwn(s, op.tab)` in `probe` → red (it reopens).
+  test("after a daemon restart, a probe's `false` does not make a tab own", async () => {
+    const facts = { tag: "a", name: "Docs" };
+    let closed = false;
+    const { backend, ops } = fakeBackend((op) => {
+      if (op.op === "read") {
+        if (closed && op.tab === 5) throw CLOSED(5);
+        return { title: "A", url: "https://a.test/", text: "hello" };
+      }
+      // The hub's flag: acted on before the daemon restart, so `false` now.
+      if (op.op === "click" && op.probe === true) return { facts, handedOver: false };
+      if (op.op === "click") return { facts, clicked: true };
+      if (op.op === "open") return { tab: 9, url: op.url, title: "A" };
+      return {};
+    });
+    const spy = spyAsk();
+    const t = tools(backend, spy.ask); // a fresh toolset = a restarted daemon
+    await t.exec("browser_read", { tab: 5 }); // learns the URL: a reopen is possible
+    await t.exec("browser_click", { tab: 5, ref: "e1" }); // probe says `false`
+    closed = true; // the user closes the handed-over tab
+    const r = await t.exec("browser_read", { tab: 5 });
+    expect(ops.filter((o) => o.op === "open")).toHaveLength(0);
+    expect(r.isError).toBe(true);
+    expect(r.content).toContain("not one of this session's tabs");
+  });
+
   test("a closed OWN tab is reopened, then scrolled; the note says what was lost", async () => {
     let next = 5;
     const { backend, ops } = fakeBackend((op) => {

@@ -740,10 +740,11 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     // OD3: the hub's flag on a probe says "handed over AND not yet acted on" —
     // `Ownership.markActed` spends it after the first action
     // (cli/src/browser-host.ts:285). So `true` is authoritative and `false`
-    // proves NOTHING about ownership: an acted-on handed-over tab must never be
-    // made own again, or the user's close would reopen it (Review round 1).
+    // proves NOTHING about ownership. The hub outlives the daemon, so after a
+    // restart its flag is `false` for a handed-over tab this toolset has never
+    // seen: ownership comes only from `open`, a reopen or a `tabs` entry (the
+    // extension's lasting flag), never from a probe (Review round 55/56).
     if (r.handedOver === true) markHanded(s, op.tab);
-    else if (!handed(s).has(op.tab)) markOwn(s, op.tab);
     return {
       facts: { ...f, tag: str(f.tag) } as ElementFacts,
       handedOver: r.handedOver === true,
