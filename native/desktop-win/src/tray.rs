@@ -8,7 +8,7 @@
 //! threading model on its UI side.
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::icon::{self, IconFrame};
+use crate::icon::{self, Appearance, IconFrame};
 use crate::protocol;
 use crate::state;
 use crate::sys::*;
@@ -121,9 +121,8 @@ fn reduce_motion() -> bool {
     ok != 0 && on == 0
 }
 
-/// Ink by luminance of the taskbar, never hue: black on a light one, white on a
-/// dark one (`SystemUsesLightTheme`; dark when unreadable).
-fn ink() -> u8 {
+/// The taskbar the icon sits on (`SystemUsesLightTheme`; dark when unreadable).
+fn appearance() -> Appearance {
     let sub = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
     let value = wide("SystemUsesLightTheme");
     let mut light: u32 = 0;
@@ -140,9 +139,9 @@ fn ink() -> u8 {
         )
     };
     if status == 0 && light == 1 {
-        0
+        Appearance::Light
     } else {
-        255
+        Appearance::Dark
     }
 }
 
@@ -150,7 +149,7 @@ fn ink() -> u8 {
 /// 16/20/24/32). Null on any failure; every GDI object made here is freed.
 fn build_icon(frame: &IconFrame) -> Hicon {
     let px = icon::snap_size(unsafe { GetSystemMetrics(SM_CXSMICON) });
-    let colour = icon::bgra(&icon::pixels(frame, px), ink());
+    let colour = icon::bgra(&icon::rgba(frame, px, appearance()));
     unsafe {
         let mut header = BitmapInfoHeader::default();
         header.biSize = std::mem::size_of::<BitmapInfoHeader>() as u32;

@@ -123,6 +123,15 @@ Review round 1 has no HIGH/MEDIUM finding (APPROVE), so no production code or te
 
 *— claude-sonnet-5-5, 2026-12-01*
 
+### Fix round 2
+
+- **MEDIUM Windows tray port** (review round 2): `native/desktop-win/src/icon.rs` is now a 1:1 port of `IconFrame.swift`: `MASCOT_CLASSES` (K/S/F/B/E, filled eyes), `cells`, `rgba(frame, px, Appearance)`, `mascot_scale(px, ring)`, the orbit dot with a clear gap, idle saturation 0.25 / fade 0.45, ink per bar. `tray.rs` reads `SystemUsesLightTheme` as `Appearance` and builds the HICON from `bgra(rgba(..))` (premultiplied, R/B swapped). The icon is rebuilt every second, so a theme change is picked up.
+- Tests: `native/desktop-win/tests/icon.rs` rewritten for the new API (scale, orbit dot never over the mascot, filled eyes, ink per bar, idle desaturated, crisp alpha, BGRA). The parity test now pins `MASCOT_CLASSES` to `MASCOT_BITMAP`.
+- Mutation (run): one cell of `MASCOT_CLASSES` changed → the parity test fails (2 pass / 1 fail); reverted, 3 pass.
+- **NOT verified: Rust compile and `cargo test`** (no cargo here). The Rust code was written without a compiler; run `cargo test` on the PC. M1 (visual check) is still the orchestrator's.
+
+*— claude-sonnet-5-5, 2026-12-01*
+
 ## Review
 
 *— (reviewer to sign)*

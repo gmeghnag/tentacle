@@ -41,6 +41,14 @@ test("the Swift mascot class map equals MASCOT_BITMAP (K S F B E, filled eyes)",
   ).toEqual(expected);
 });
 
-test("the Rust mascot literal equals mascotMask()", () => {
-  expect(literal("native/desktop-win/src/icon.rs", /pub const MASCOT_ROWS/)).toEqual(expected);
+test("the Rust mascot class map equals MASCOT_BITMAP (K S F B E, filled eyes)", () => {
+  const rust = literal(
+    "native/desktop-win/src/icon.rs",
+    /pub const MASCOT_CLASSES/,
+    /"([KSFBE.]{9})"/g,
+  );
+  expect(rust).toEqual(expectedClasses);
+  expect(
+    rust.map((row) => [...row].map((c) => (c === "." || c === "E" ? "." : "X")).join("")),
+  ).toEqual(expected);
 });
