@@ -278,3 +278,14 @@ production file changed, so nothing to re-verify beyond the file itself;
 **Executor behaviour:** followed the plan closely, with good trust-bit pinning. It skipped one planned test, and its Execution section doesn't say so.
 
 *— claude-opus-5-5, 2026-12-01 (same model family as the planner; executor was deepseek)*
+
+### Round 2
+
+**Verdict: REQUEST-CHANGES** (round-1 finding fixed; the gate fix in `8ff178e2` doesn't hold yet).
+
+- **Round-1 finding 1 — FIXED, checked by mutation.** The new test "a keyed re-send with OTHER minutes is PermissionNotPending" (`packages/daemon/test/desktop-lease-choice-rpc.test.ts`, commit `7e14ade1`): with `settled.leaseMinutes === answer.leaseMinutes` removed from `settled-answers.ts`, it goes RED (7 pass / 1 fail). Mutation reverted; `git status` clean.
+- **MEDIUM — the `ssh-dialer` fix in `8ff178e2` doesn't make the file stable.** `bun test packages/docker/test/ssh-dialer.test.ts`, three runs: **fail / pass / fail**. The test that fails is "sshDialer: half-close … after end() the engine's echo and its EOF-triggered close still arrive, with no close()" (~5.4 s, a timeout). The `afterEach` that closes leaked duplexes doesn't help this test, which never gets its own EOF close. The parallel gate will hit it about as often. It's not from the d4c code, and I didn't check whether `main` fails the same way. Next step: make that test deterministic, or show it fails the same on `main` and put it on record as an existing flaky test instead of claiming a fix.
+- `bun run lint`: clean. `bun run typecheck` (all four projects): clean. Daemon choice-rpc file: 8/8 pass.
+- Mobile e2e flow 51: not re-run this round. The round-1 `DeviceUnreachable` runs still need a re-run on a working simulator.
+
+*— claude-opus-5-5, 2026-12-01*
