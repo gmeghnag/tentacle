@@ -146,3 +146,13 @@ Attacks tried: a §7 invariant touched (none; loopback only); the TCC stop rule 
 - Gate: lint clean (3079 files), typecheck clean. Tests not re-run, because the new branch has no test pinning it.
 
 *— claude-opus-5-5, 2026-12-02*
+
+### Round 3
+
+**Verdict: PASS.**
+
+- Round 2 finding (`desktop-link.ts:545-550`): FIXED. `git diff main...HEAD --stat` shows only `docs/feat/live-lv0.md`, so the branch is docs only again, as the Preconditions say. Mutation n/a (no code).
+- Regressions on the diff: none. The change is the revert plus a doc note.
+- Gate: lint clean (3079 files), typecheck clean.
+
+*— claude-opus-5-5, 2026-12-02*
