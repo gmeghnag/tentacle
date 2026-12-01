@@ -260,11 +260,13 @@ export interface LocalRuntime {
    * (docs/feat/session-verbs.md D3, docs/feat/tui-detach.md's owner amendment):
    * `session/close` of `id` — `ifLast` unless the person answered «close it for
    * all» (`forAll`), so an unconfirmed quit DETACHES rather than ending a
-   * session another client still holds. Fire-and-forget: the frame is out before
-   * the exit tears the transport down, and the daemon's answer is what the next
-   * load reads.
+   * session another client still holds. The frame is out before the exit tears
+   * the transport down (fire and forget), and the daemon's answer is what the
+   * next load reads — it RESOLVES that answer (`closed: true` only when the
+   * session really ended) so the exit line can tell the truth (review round 4
+   * MEDIUM 2); never rejects.
    */
-  quitSession(id: string, opts?: { readonly forAll?: boolean }): void;
+  quitSession(id: string, opts?: { readonly forAll?: boolean }): Promise<boolean>;
   /** `RemoteClient.modelIdle`: the model calls this runtime serves are over, or `ms` passed. */
   modelIdle(ms: number): Promise<void>;
   /**
@@ -1818,9 +1820,8 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
         return null;
       }
     },
-    quitSession: (id, opts) => {
-      void client.closeSession(id, opts?.forAll === true ? {} : { ifLast: true }).catch(() => {});
-    },
+    quitSession: (id, opts) =>
+      client.closeSession(id, opts?.forAll === true ? {} : { ifLast: true }).catch(() => false),
     closeOwn: async (id) => {
       await client.closeSession(id);
       // The daemon ANSWERED; only a fresh read says the old copy is gone.

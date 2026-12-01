@@ -491,6 +491,73 @@ changed files: clean.
   (app-quit-clear-layer 14, keys-layers+execute 89, connect+remote-control-hop 67).
   Mobile e2e not run (nothing changes on the phone).
 
+### Fix round 1 (Review round 4's two MEDIUMs)
+
+*— deepseek-v4.1-flash, 2026-12-02*
+
+- **MEDIUM 1 FIXED — every quit dialog re-probes the other clients and names
+  every reason.**
+  - The Ctrl+C layer no longer builds the dialog itself with `others: 0`
+    (`packages/tui/src/keys/layer-dialog.ts:141`): its `confirm` branch emits
+    `quitRequest`, the ONE entry point that probes `othersOnSession` FIRST and
+    then asks (`useQuitClear.ts`), so the probe runs at dialog time and the one
+    question names the phone as well as the children.
+  - `closeForAll` now travels with the answer: the dialog's `y` →
+    `{kind:"quit", closeForAll: facts.others > 0}` →
+    `requestQuit(true, closeForAll)` → `forAll = confirmed && closeForAll`
+    (`useQuitClear.ts:219`). The hook no longer re-derives it from
+    `othersProbeRef`.
+  - Red-first App test, exactly the reported sequence
+    (`packages/tui/test/app-quit-clear-layer.test.tsx`, «Ctrl+C's dialog re-probes
+    the other clients and NAMES the phone»): `/quit` with a phone (count 1) → the
+    dialog names it → `n` → a sub-agent runs → Ctrl+C. RED before: «1 background
+    sub-agent (agent #1) will be lost — quit?» — the phone unnamed, yet its `y`
+    sent `session/close{}`. GREEN after: «1 other terminal attached · 1 sub-agent
+    running — close the session for all?», and the `y`'s `closeOnQuit` is `true`
+    only because that dialog said so.
+  - Mutations, each reverted (`git status` clean): M1, the Ctrl+C layer building
+    `{others: 0}` again → the new test FAILS. M2,
+    `forAll = confirmed && seen > 0` → **no test fails**, stated honestly: once
+    the dialog always carries the probe's own count, both sources agree, so the
+    `forAll` half has no observable divergence left to pin; the red-tested half is
+    the fresh, fully-named dialog.
+  - `keys-execute.test.ts` now pins the answer travelling with the confirmation
+    (mutation: `requestQuit(true)` without it → FAIL).
+  - Deliberate behaviour note: a Ctrl+C on a daemon-hosted session with children
+    AND another client now ASKS (one question naming both) instead of detaching
+    silently — the rule `/quit` already had. A RUN TUI keeps `ctrlCQuitStep`'s
+    «others > 0 → detach» (`quit-agents.test.ts` unchanged, still green).
+- **MEDIUM 2 FIXED — the exit line reports what the daemon DID, not what was
+  asked.**
+  - `RemoteClient.closeSession` resolves the daemon's `CloseResult.closed`
+    (`packages/client/src/remote-client.ts:2571` — the value `endSession` already
+    computed and threw away); `LocalRuntime.quitSession` returns it
+    (`packages/cli/src/local-runtime.ts:1824`); `main.ts` awaits it bounded, in
+    `teardown`, BEFORE `facade.dispose()` (`main.ts:3314`), and prints through the
+    new pure `quitExitLine` (`packages/cli/src/quit-exit.ts`).
+  - Closed → «session X ended and archived — reopen: …» (unchanged). Refused (an
+    `ifLast` close with another client attached, or no answer) → «left session X —
+    it stays open for the other client — resume: …». A quit that asked nothing
+    prints nothing, and the generic «stays on the daemon» line no longer doubles
+    it (`main.ts:3335`).
+  - Red-first: `packages/client/test/remote.test.ts` «closeSession(ifLast)
+    resolves the daemon's own answer» — RED `undefined` → GREEN `false` (detached
+    only) / `true` (ended). `packages/cli/test/quit-exit-line.test.ts` — RED on
+    the pre-fix line («ended and archived» for a refused close) → GREEN. Mutations:
+    `quitExitLine` ignoring `closed` → FAIL; `closeSession` back to
+    `.then(() => undefined)` → FAIL.
+  - Unverified, one line: the `main.ts` wiring itself (the bounded await and which
+    line it picks) has no main-level integration test — no seam reaches the
+    hosted-quit exit without a real `serve` daemon. Verify by `/quit` on a daemon
+    session with a phone attached.
+  - `changelog.d/session-verbs.changed.md`: one sentence for the honest exit line.
+- **Owner decision 2 kept:** `/exit` still answers «/exit is now /quit»; the
+  registry and `exit.ts` are untouched.
+- **Gate (not run here — the orchestrator's script runs it):** touched test files
+  green — app-quit-clear-layer 15, the other 8 quit/keys TUI files 145, client
+  `remote.test` 98, cli `quit-exit-line` + `resume-hosted` + `connect` 56. Lint on
+  the 12 changed files: clean. Mobile e2e not run (nothing changes on the phone).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-01*

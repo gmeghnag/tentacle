@@ -200,10 +200,13 @@ describe("the chord", () => {
 });
 
 describe("Ctrl+C", () => {
-  test("a live child asks first: confirm, never exit", () => {
+  test("a live child asks first: the /quit flow, never an exit", () => {
+    // NOT a `setQuitConfirm` built here: the dialog must name every reason, the
+    // other clients included, and their count only comes from a fresh probe
+    // (`quitRequest` → `useQuitClear`). Review round 4 MEDIUM 1.
     const r = route(snap({ subagents: () => [{ id: "sa-1" }] as never }, "c", { ctrl: true }));
     expect(r.stoppedAt).toBe("ctrlC");
-    expect(r.effects[0]?.kind).toBe("setQuitConfirm");
+    expect(r.effects[0]?.kind).toBe("quitRequest");
   });
 
   test("nothing to lose and a turn to stop: stop the turn, do not exit", () => {

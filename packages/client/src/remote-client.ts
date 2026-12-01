@@ -2562,9 +2562,14 @@ export class RemoteClient {
    * it is gone. Resolves when the daemon answered — or the request failed
    * (peer closed: moot); never rejects. While the link is down it resolves at
    * once (the daemon reaps a detached idle session).
+   *
+   * Resolves the daemon's ANSWER (`CloseResult.closed`): true only when this
+   * request ended a live session, false on an `ifLast` detach and on an id that
+   * was already gone. A caller that reports what its quit did (main's exit line)
+   * must say this, never assume it.
    */
-  closeSession(sessionId: string, opts: { readonly ifLast?: boolean } = {}): Promise<void> {
-    return this.endSession(Method.Close, sessionId, opts.ifLast === true).then(() => undefined);
+  closeSession(sessionId: string, opts: { readonly ifLast?: boolean } = {}): Promise<boolean> {
+    return this.endSession(Method.Close, sessionId, opts.ifLast === true);
   }
 
   /**

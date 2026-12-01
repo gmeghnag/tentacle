@@ -56,6 +56,10 @@ function rig(
 ) {
   const log: Log = { clears: [], closes: [], creates: 0 };
   let listener: ((a: SessionActivity) => void) | null = null;
+  // The background children the session reports (`onSubagents`), driven by the
+  // test: what a Ctrl+C with one running would lose.
+  const agentListeners = new Set<(rows: readonly { id: string }[]) => void>();
+  let agentRows: readonly { id: string }[] = [];
   // `exit()` unmounts Ink's tree, which runs the notices effect's cleanup: the
   // only in-harness proof that the TUI really left (run-quit.test.tsx's probe).
   let gone = false;
@@ -80,6 +84,13 @@ function rig(
     },
     close() {
       log.closes.push("close");
+    },
+    onSubagents(l: (rows: readonly { id: string }[]) => void) {
+      agentListeners.add(l);
+      l(agentRows);
+      return () => {
+        agentListeners.delete(l);
+      };
     },
     ownsTurn: () => true,
   } as unknown as SessionController;
@@ -108,7 +119,18 @@ function rig(
       {...(opts.othersOnSession ? { othersOnSession: opts.othersOnSession } : {})}
     />,
   );
-  return { app, log, exited: () => gone, raise: (a: SessionActivity) => listener?.(a) };
+  return {
+    app,
+    log,
+    exited: () => gone,
+    raise: (a: SessionActivity) => listener?.(a),
+    setAgents: (rows: readonly { id: string }[]) => {
+      agentRows = rows;
+      for (const l of agentListeners) {
+        l(rows);
+      }
+    },
+  };
 }
 
 async function type(stdin: { write(d: string): void }, text: string, settle = 60) {
@@ -201,6 +223,38 @@ describe("D3: a daemon-hosted session's `/quit` ENDS it (closeOnQuit)", () => {
     others = 2;
     await type(r.app.stdin, "/quit");
     expect(strip(r.app.lastFrame())).toContain("2 other terminals attached");
+    r.app.unmount();
+  });
+
+  test("Ctrl+C's dialog re-probes the other clients and NAMES the phone (no stale answer)", async () => {
+    // The sequence of review round 4 MEDIUM 1, exactly: `/quit` names the phone,
+    // `n`, then Ctrl+C. Before the fix the child dialog was built with
+    // `others: 0` from the ctrlC layer while `othersProbeRef` still held 1, so
+    // its `y` sent `session/close{}` — ending a phone's session from a dialog
+    // that never mentioned it.
+    // Mutation: the ctrlC layer's `confirm` back to `setQuitConfirm` with
+    // `others: 0` → the second dialog says "1 background sub-agent … will be
+    // lost" and never names the other client.
+    const forAll: boolean[] = [];
+    const r = rig({ closeOnQuit: (all) => forAll.push(all), othersOnSession: async () => 1 });
+    r.setAgents([{ id: "sa-1" }]);
+    await delay(60);
+    await type(r.app.stdin, "/quit");
+    expect(strip(r.app.lastFrame())).toContain("1 other terminal attached");
+    r.app.stdin.write("n");
+    await delay(80);
+    expect(strip(r.app.lastFrame())).not.toContain("1 other terminal attached");
+    r.app.stdin.write("\x03");
+    await delay(150);
+    // The ONE question covers every reason: the children AND the phone it would
+    // end the session for.
+    const second = strip(r.app.lastFrame());
+    expect(second).toContain("1 other terminal attached");
+    expect(second).toContain("1 sub-agent running");
+    r.app.stdin.write("y");
+    await delay(120);
+    // That `y` closed for all — from a dialog that named them.
+    expect(forAll).toEqual([true]);
     r.app.unmount();
   });
 

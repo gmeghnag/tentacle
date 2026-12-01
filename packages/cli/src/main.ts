@@ -196,6 +196,7 @@ import {
   liveSessionIndex,
   psSessionsCommand,
 } from "./ps-cmd.ts";
+import { quitExitLine, settledQuitClose } from "./quit-exit.ts";
 import { launchRelay, relayMain, type spawnRelayProcess } from "./relay.ts";
 import { AnswerSplit } from "./render.ts";
 import { openHosted, openOnDaemon } from "./resume-hosted.ts";
@@ -2997,7 +2998,12 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     // `/quit` ENDED the session this TUI sat on (docs/feat/session-verbs.md D3):
     // then it stays nowhere, so neither exit line may promise a `--resume`.
     let quitEndedSession = false;
+    // The uid a typed `/quit` asked to END, and the close's answer: `ifLast` may
+    // be REFUSED (another client is attached), so the exit line reads the daemon's
+    // own `closed` — never the fact that a close was asked for (review round 4
+    // MEDIUM 2).
     let quitEndedId: string | null = null;
+    let quitClosing: Promise<boolean> | null = null;
     const hopDeps: Omit<HopTargetDeps, "shared"> = {
       config,
       // D6: the engine's lines go to the hop's sinks — never a raw write
@@ -3284,9 +3290,8 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
               if (place.current.kind !== "daemon" || id === undefined || id === null) {
                 return;
               }
-              quitEndedSession = true;
               quitEndedId = id;
-              facade.current().quitSession(id, { forAll });
+              quitClosing = facade.current().quitSession(id, { forAll });
             },
             // Who else is on it (the phone, a `connect`): asked once, so the
             // dialog above never guesses. `attached` counts this client too.
@@ -3304,22 +3309,30 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       teardown: async () => {
         presence.remove();
         offTarget();
+        // The close was asked for before Ink unmounted; its ANSWER is what the
+        // exit line reports. Bounded, so a wedged daemon cannot hold the exit.
+        if (quitClosing !== null) {
+          quitEndedSession = await settledQuitClose(quitClosing);
+        }
         await facade.dispose();
       },
       write: err,
     });
-    // `/quit` ENDED it: archived on the daemon, reopened by id (D3, owner decision 2).
-    if (quitEndedSession && quitEndedId !== null) {
-      err(
-        `[remote] session ${quitEndedId} ended and archived — reopen: tentacle attach --resume ${quitEndedId} (or /sessions)\n`,
-      );
+    // `/quit` ENDED it: archived on the daemon, reopened by id (D3, owner decision
+    // 2) — or the close was refused because the phone is still on it, and the
+    // session stays theirs. What it did, never what was asked.
+    const quitLine = quitExitLine(
+      quitEndedId === null ? null : { id: quitEndedId, closed: quitEndedSession },
+    );
+    if (quitLine !== null) {
+      err(quitLine);
     }
     // RA6′ D7: quitting at the daemon place only DETACHES (the facade's dispose
     // releases), so say how to come back — with the full uid, which is what
     // `--resume` wants. After Ink unmounts, so a plain line is safe.
     const staying = last.controller?.sessionId;
     if (
-      !quitEndedSession &&
+      quitLine === null &&
       place.current.kind === "daemon" &&
       staying !== undefined &&
       staying !== null

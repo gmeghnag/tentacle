@@ -7,3 +7,5 @@
   `tentacle pair --forget <name>`. In the TUI, `/quit` is the primary name
   and ends the session (asking first while the agent is working); `/exit` and
   `/close` are gone and answer with one line instead; `/attach` is described as the file command it is.
+  A `/quit` whose close the daemon refused (another client is attached) now says
+  the session stays open for it, instead of claiming it ended and archived.

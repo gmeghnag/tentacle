@@ -150,7 +150,7 @@ export interface QuitClearHost {
 /** What `App` names from this feature. The identifiers are the pre-S8 ones. */
 export interface QuitClearLayer {
   /** `/quit`'s decision (`quitCommandStep`) and its `y` confirmation. */
-  requestQuit(confirmed: boolean): void;
+  requestQuit(confirmed: boolean, closeForAll?: boolean): void;
   /** Ask the daemon to reset the conversation; the `history{clear}` replaces it. */
   runClear(): void;
   /** `/clear`'s step (`clearCommandStep`): its refusals and the hand-off. */
@@ -198,7 +198,7 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
    * would close the session under.
    */
   const decideQuit = useCallback(
-    (confirmed: boolean): void => {
+    (confirmed: boolean, closeForAll: boolean): void => {
       const agents = backgroundCount(subagentsRef.current);
       // A running SHELL job dies with the session too (owner Q3 (a)) — but only a
       // quit that CLOSES it loses one, so a `connect` detach passes none.
@@ -213,8 +213,10 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
       const seen = Math.max(runQuit?.othersOnSession() ?? 0, othersProbeRef.current ?? 0);
       const others = confirmed ? 0 : seen;
       // «Close for all» is ONLY a `y` to a dialog that said another client was
-      // attached; a `y` to «agent working» / «jobs lost» closes `ifLast`.
-      const forAll = confirmed && seen > 0;
+      // attached — and that fact is the ANSWERED dialog's, never re-derived from
+      // this hook's own ref (review round 4 MEDIUM 1: a stale probe made a `y` to
+      // a child-only dialog send `session/close{}`).
+      const forAll = confirmed && closeForAll;
       const step = quitCommandStep({
         running: stateRef.current.running,
         exitPending: exitPendingRef.current,
@@ -289,22 +291,22 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
    * runs again. A failed probe answers 0 — the close then stays `ifLast`.
    */
   const requestQuit = useCallback(
-    (confirmed: boolean): void => {
+    (confirmed: boolean, closeForAll = false): void => {
       // Probed on EVERY unconfirmed request: a phone may attach after the last one.
       if (!confirmed && othersOnSession !== undefined) {
         void othersOnSession().then(
           (count) => {
             othersProbeRef.current = Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0;
-            decideQuit(false);
+            decideQuit(false, false);
           },
           () => {
             othersProbeRef.current = 0;
-            decideQuit(false);
+            decideQuit(false, false);
           },
         );
         return;
       }
-      decideQuit(confirmed);
+      decideQuit(confirmed, closeForAll);
     },
     [decideQuit, othersOnSession, othersProbeRef],
   );
