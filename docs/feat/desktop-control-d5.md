@@ -279,3 +279,5 @@ No drift from Implementation; the blocker is a precondition, not a plan error. N
 **Executor behaviour:** good. They checked the precondition first, did not write Rust they could not compile, and gave a clear decision with options a, b and c. Only the signature is wrong.
 
 **Decision for the owner (unchanged):** (a) install a Rust toolchain on the PC, (b) re-scope so the TS work (OD13) is done here and the native helper is built only in CI, or (c) park D5.
+
+> **Orchestrator note (01/12 09:20, owner decision):** option (a) — the toolchain is now installed on `giuli@192.168.1.2`: `rustup` 1.29.3 with default `stable-x86_64-pc-windows-msvc` (`rustc 1.100.1`, `cargo 1.100.1`, in `%USERPROFILE%\.cargo\bin`) and Visual Studio Build Tools 2022 17.14 with the VCTools workload; ~9 GB free on C:. The PC's ssh shell is PowerShell 5.1 (use PS syntax, not cmd `&`). P9 now holds: execute the approved Implementation as written, building and testing the native helper on the PC. No Rust on the dev Mac stays true: pure-module `cargo test` runs on the PC.
