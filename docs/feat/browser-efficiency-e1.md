@@ -1,0 +1,173 @@
+# feat/browser-efficiency-e1 — Honest browser reads
+
+> **Status:** implementation (APPROVED)
+> **Branch:** `feat/browser-efficiency-e1`
+> **Size:** S · **Blast:** contained · **Suited:** Sonnet plan/review, DeepSeek exec
+> **Changelog:** `changelog.d/browser-efficiency-e1.fixed.md`
+
+## Context
+
+*— claude-sonnet-5-5, 2026-12-01*
+
+Slice **E1** of `docs/eval/browser-efficiency.md` (slice table; owner Q1: «E1 first, then E2's `snapshot` replaces `outline`»). Today's `browser_read` hides what it drops (`apps/browser-extension/src/page.js`):
+
+- `outline` skips only `hidden`, `aria-hidden="true"` and `type=hidden` (`page.js:133-134`). The eval measured 24–48% invisible lines on 5 of 8 pages.
+- It stops at 400 lines (`page.js:138`) with no flag. `truncated` comes from `maxChars` alone (`page.js:160`). The click target was missing on 3 of 8 pages.
+- Neither `outline` (`page.js:132`) nor `text` (`page.js:159`) enters shadow roots (MDN: 3849 chars and 34 controls missed).
+- `html` slices inside `html()` (`page.js:149`), so `read` compares the already sliced length (`page.js:160`) and `truncated` is **always false** there.
+
+Constraints: no new tool, no protocol change. `page.js` stays a classic script, pure over an injected `doc` (`page.js:1-5`, `page.js:233`).
+
+**Repro** (`.tentacle/tmp/browser-efficiency-e1/repro.ts`, run with `bun`, 2026-12-01, on `bfe69c26`):
+
+```ts
+await import("<worktree>/apps/browser-extension/src/page.js");
+const g = globalThis as any;
+const btn = (text: string, extra: object = {}) => ({
+  tagName: "BUTTON", hidden: false, innerText: text, getAttribute: () => null, ...extra,
+});
+const run = (items: unknown[], msg: object) => {
+  const body = {
+    innerText: "visible text",
+    querySelectorAll: () => items,
+    cloneNode: () => ({ outerHTML: "<p>0123456789</p>", querySelectorAll: () => [] }),
+  };
+  const doc = { body, title: "T", querySelector: () => body };
+  return g.__tentacleCreatePage(doc).handle({ kind: "read", ...msg }).value;
+};
+const ghost = btn("ghost", { checkVisibility: () => false, getClientRects: () => [] });
+const hidden = run([ghost], { mode: "outline" });
+console.log("1 invisible:", JSON.stringify(hidden.text), "truncated", hidden.truncated);
+const many = run(Array.from({ length: 450 }, (_, i) => btn(`b${i}`)), { mode: "outline" });
+console.log("2 400 cap  :", many.text.split("\n").length, "lines, truncated", many.truncated);
+const host = {
+  tagName: "X-CODE", getAttribute: () => null,
+  shadowRoot: {
+    childNodes: [{ nodeType: 3, textContent: "const inShadow = 1" }],
+    querySelectorAll: () => [btn("Copy")],
+  },
+};
+console.log("3 shadow   : outline has Copy", run([host], { mode: "outline" }).text.includes("Copy"),
+  "| text has code", run([host], { mode: "text" }).text.includes("inShadow"));
+const h = run([], { mode: "html", maxChars: 5 });
+console.log("4 html cap :", JSON.stringify(h.text), "truncated", h.truncated);
+```
+
+```
+1 invisible: "e1 button \"ghost\"" truncated false
+2 400 cap  : 400 lines, truncated false
+3 shadow   : outline has Copy false | text has code false
+4 html cap : "<p>01" truncated false
+```
+
+## Implementation
+
+*— claude-sonnet-5-5, 2026-12-01* · **APPROVED** (details delegated by the owner; no choice below weakens an AGENTS §7 rule)
+
+#### Orchestrator decisions
+
+1. **Open shadow roots only** (`el.shadowRoot`). No `chrome.dom.openOrClosedShadowRoot`: it widens what is readable, and the eval did not measure closed roots.
+2. **Visible = rendered with a box**, not "in the viewport". `opacity:0` and off-screen elements stay listed (styled controls, skip links). If unsure (API absent), list the element.
+3. **The cap stays at 400**, counted over visible elements. The flag is the FIRST outline line, so `maxChars` cannot cut it. Raising and paging belong to E2.
+4. **Text is composed in place**: `innerText` for every subtree with no shadow root or shadow slot; a manual flat-tree walk only on the paths that lead to one. A page without shadow DOM reads byte-identically to today.
+5. **Reaching shadow controls by ref must not lose an ask**: their facts are completed across the shadow boundary (Design 5). Facts only gain information, and only for elements that cross a boundary.
+6. **`truncated` is for result caps** (`maxChars` in every mode, the outline cap). A cut label (80) or console string (2000/4000) is marked `…` in place; flagging it as `truncated` would make the flag meaningless.
+7. **Extension version 0.2.0 → 0.2.1.** The store needs a higher version per upload (`docs/feat/browser-extension-store.md:22`, R3) and the store id is already set (`packages/browser/src/link-schema.ts:30`). Packing and uploading stay the owner's.
+8. `html` mode does not serialize shadow roots (only its flag is fixed).
+
+### Load-bearing assumption
+
+An element inside an **open** shadow root works with the existing ref machinery, so no new op or ref format is needed. Refs hold the element object (`page.js:57-68`); `resolve` needs only `isConnected !== false` (`page.js:117-118`), and `click`/`type` call methods on that object (`page.js:189`, `page.js:201-210`). Per the DOM standard a node in a shadow tree of a connected host is connected, and `shadowRoot` of an open root is readable from a content script. The last two are platform behaviour, not repo code, and the fake DOM cannot prove them: see the live check under Tests.
+
+### Preconditions
+
+- `page.js` is pure over `doc` and published as `__tentacleCreatePage` (`page.js:56`, `page.js:233`). Styles come from `doc.defaultView?.getComputedStyle?.(el)`, never a global.
+- The read op passes through unchanged (`apps/browser-extension/src/ops.js:434-435`; `packages/browser/src/link-schema.ts:103-110`).
+- The daemon already prints `truncated` (`packages/tools/src/browser.ts:518`) and frames and masks the whole text (`browser.ts:520`, `browser.ts:196-197`).
+- The action gate classifies the page's facts on the laptop: `name`, `submits`, `href`, `formAction` (`packages/browser/src/classify.ts:121-149`; call at `browser.ts:754-762`). `ElementFacts.name` has no length limit (`link-schema.ts:70-82`) and the ask label slices it to 80 itself (`browser.ts:679-680`).
+- The act is refused when facts differ from the probe (`page.js:169-180`), so new facts must be deterministic.
+- The binary embeds `page.js` and `manifest.json` from disk as text (`packages/cli/src/browser-extension-assets.ts`), so no copy to edit.
+
+### Design
+
+All in `page.js`, inside the IIFE.
+
+1. **Interactive walk.** A generator over a tree: for each `el` of `tree.querySelectorAll("*")`, yield it if `el.matches(INTERACTIVE)`, then recurse into `el.shadowRoot` if present. `outline(root)` walks `root.shadowRoot` first (when present), then `root`.
+2. **Visibility** `isVisible(el)`, applied in `outline` after the three existing skips. With `style = getComputedStyle(el)`:
+   - `style.visibility` `hidden` or `collapse` → invisible;
+   - `el.checkVisibility?.({ checkVisibilityCSS: true, visibilityProperty: true }) === false` and `style.display !== "contents"` → invisible;
+   - if `getClientRects` exists: visible only if the element, or one of its first 50 descendants (not itself hidden by visibility), has a rect with width > 0 and height > 0;
+   - exception: an `input` of type `checkbox`, `radio` or `file` that fails the above stays listed when any of `el.labels` passes it (visually replaced controls).
+3. **Cap.** Keep walking after 400 lines to count the visible rest. If any: prepend `[outline capped: showing 400 of N visible elements; narrow with \`selector\`]` and `outline` reports `capped: true`. `read` sets `truncated = capped || text.length > max`.
+4. **Composed text.**
+   - `needsWalk(el)`: `el.shadowRoot`, or tag `SLOT`, or any `el.children` needs it (memo in a `WeakMap` created per read).
+   - `textOf(el)`: if `!needsWalk(el)` and display is not `contents` → `el.innerText ?? el.textContent ?? ""` (today's value). Otherwise walk its flat-tree children: `el.shadowRoot.childNodes` for a host; `el.assignedNodes({ flatten: true })` for a slot when non-empty; else `el.childNodes`.
+   - Text node: include (whitespace collapsed) only if the nearest element (`el`, or the host when `el` is a shadow root) is not `visibility:hidden`.
+   - Element child: skip `SCRIPT`, `STYLE`, `NOSCRIPT`, `TEMPLATE`, `TEXTAREA`; skip it when its display is not `contents` and `checkVisibility?.() === false` (covers `display:none`), or its display is `none`; else recurse. Surround with `\n` when its display is neither `inline*` nor `contents`.
+   - Collapse runs of blank lines. Input values are never read.
+   - The `text` mode uses `textOf(root)` for BOTH the normal and the `selector` root.
+5. **Facts across a boundary.** `chain(el)`: follow `n.assignedSlot ?? n.parentElement ?? n.getRootNode?.()?.host`. It `crosses` when any node of `[el, ...chain]` has an `assignedSlot` or a shadow root's `host` as its next step.
+   - `nameOf` (any element, crossing or not): if `needsWalk(el)`, use `textOf(el)` in place of `el.innerText` (a `<button><slot>` otherwise has an empty name and "Delete" is not asked). Skip whitespace-only candidates.
+
+   The next four apply only when `el` crosses:
+   - `facts.name`: own name, plus the `aria-label`/`title` (each ≤ 80) of every chain node with a `shadowRoot`, when not already contained, joined ` · `.
+   - `href`: when the element has none, the `href` of the first chain node with tag `A`.
+   - `form`: when `el.form`/`closest` give none, the first chain node with tag `FORM`; `formMethod`/`formAction` follow from it.
+   - `submits`: the existing tag/type rule, OR a chain node has attribute `type="submit"` (with a form).
+   - `type`'s own submit action (`page.js:211-214`) is unchanged.
+6. **Events from shadow fields.** `input` and the Enter `keydown` get `composed: true` (as native ones), so the component's outer listeners hear them. `change` stays as is.
+7. **Other caps.** `html()` stops slicing; `read` slices once (`page.js:160-162`), so `truncated` is right. The outline label cut by `nameOf` ends in `…` in the outline line (the facts name stays a plain cut; expose the uncut label through a helper). Console `text`/`stack` cut to `max - 1` chars plus `…`, keeping the lengths 2000/4000.
+
+Untouched: `elementFromPoint` (an x,y action still resolves to the host), `selector` does not pierce, ref format, op schemas.
+
+### Files
+
+1. `apps/browser-extension/src/page.js`
+2. `apps/browser-extension/manifest.json`: `version` `0.2.1`
+3. `apps/browser-extension/test/page.test.ts`
+4. `changelog.d/browser-efficiency-e1.fixed.md`: `- **Browser reads are honest.** The Chrome extension lists only visible controls, reads text and controls inside open shadow DOM, and says when a read is cut. Update or reload the extension to get it.`
+
+### Failure modes
+
+| Case | Behaviour |
+|---|---|
+| `checkVisibility`, `getClientRects`, `defaultView` or `getRootNode` absent | element listed, text read (today's behaviour); never throws |
+| Detached shadow element | stale-ref error (`page.js:118-119`) |
+| Closed shadow root | invisible as today; stated debt |
+| Hidden control revealed later | appears on the next read with a new ref; earlier refs stay stable |
+| Facts differ between probe and act | refused by `sameFacts` (unchanged) |
+| Light-DOM page | same text and facts as today; outline differs only by visibility, cap line and `…` |
+| Page forges the cap line | it is inside the untrusted frame; it grants nothing |
+| Old extension with new daemon, or the reverse | same wire shape; old behaviour |
+| Very large DOM | one linear walk plus a memoized `needsWalk`; no new depth cap, so no new silent drop |
+
+### Tests
+
+Fake DOM in `page.test.ts`. First extend the fake without weakening existing assertions: elements get `matches`, `children`, `childNodes`, `querySelectorAll` (all descendants for `"*"`, filtered otherwise; never crossing a shadow root), optional `shadowRoot`, `assignedSlot`, `assignedNodes`, `getRootNode`, `checkVisibility`, `getClientRects`; `doc.defaultView.getComputedStyle` reads a per-element style. The old tests must stay green on the old code with the new fake. Then each new test is run **red on the old `page.js`** (on its assertion), then green:
+
+1. Outline omits `visibility:hidden`, `checkVisibility() === false` and zero-box elements; keeps `opacity:0`, a zero-size link with a boxed child, a `display:contents` link with a visible child, and a hidden checkbox with a visible label.
+2. 450 visible → 400 lines plus the cap line first, `truncated: true`, `N = 450`; exactly 400 → no line, `false`; 450 of which 100 hidden → no cap; the line survives a small `maxChars`.
+3. Outline lists a button in a nested shadow root; click by its ref clicks it; after disconnect it is stale.
+4. Text: shadow content appears in its place between light siblings; slotted text appears once, including a `slot` nested in a shadow `div`; unslotted light children, `display:none`, `<style>` and textarea content do not appear; a `selector` pointing at a host works; a tree without shadow returns `innerText` exactly.
+5. Facts (probe): `<button><slot>` slotted "Delete" has that name; host `aria-label="Delete"` around an inner "×" is in the name; shadow button under a light `<a href>` gets `href`; under a light `<form>` with host `type="submit"` gets `submits`, `formAction`; probe then act with `expect` succeeds; a light-DOM button inside `<a>` has the same facts as today (no `href`).
+6. `html` with `maxChars` below the length → `truncated: true`; at or above → `false`.
+7. A label over 80 ends in `…` in the outline; console strings keep lengths 2000/4000 and end in `…`.
+8. Typing into a shadow field dispatches a composed `input`.
+
+Mutation checks (revert each): drop the visibility filter; drop the shadow recursion; drop the slot rule in `needsWalk`; drop the chain `href`.
+
+Run `bun test apps/browser-extension packages/cli/test/browser-install.test.ts scripts/test/browser-extension-pack.test.ts`, then `bun run check`.
+
+**Live check** (not in the gate; proves the load-bearing assumption): evaluate the new `page.js` in headless Chrome on a local page with a shadow button, a slotted button and hidden controls, then read both modes and click by ref. Paste the output into Execution, or state it unverified.
+
+## Execution
+
+*(empty until executed)*
+
+## Review
+
+*(empty until reviewed)*
+
+Focus for the reviewer: attack Design 5 (a ref click on a shadow control that gets fewer asks than the x,y click on its host), and light-DOM regressions in `textOf`.
+
+Known debt: closed shadow roots; `x,y` stops at the shadow host; JS-only navigation from a delegated handler stays invisible to facts (as today); no paging (E2).
