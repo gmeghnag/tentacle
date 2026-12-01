@@ -237,17 +237,24 @@ export const ARGS = {
     conflicts: [["list", "revoke"]],
     positional: { min: 1, max: 1 },
   },
-  // Sessions (docs/feat/tentacle-ps.md OD1), plus today's workload table under
-  // `--workloads` (unchanged: `psCommand`).
+  // Sessions, daemons and workloads (docs/feat/tentacle-ps-sections.md), one
+  // filter at most; `--engine`/`--all` go with `--workloads` (`psCommand`).
   ps: {
     values: { engine: {} },
     bools: {
       quiet: { short: "q" },
       verbose: { short: "v" },
       all: { short: "a" },
+      sessions: {},
+      daemons: {},
       workloads: {},
     },
-    conflicts: [["quiet", "verbose"]],
+    conflicts: [
+      ["quiet", "verbose"],
+      ["sessions", "daemons"],
+      ["sessions", "workloads"],
+      ["daemons", "workloads"],
+    ],
     positional: { min: 0, max: 0 },
   },
   // `tentacle daemon stop [--path <dir>]` (docs/feat/tentacle-ps.md Design 6).
@@ -1014,7 +1021,7 @@ export const USAGE: Readonly<Record<Exclude<CliMode, "prompt" | "empty">, string
   run: 'tentacle run --image <ref> [--engine kubernetes|docker|podman] [--network <name|none>] [-n|--namespace <ns>] [--context <ctx>] [--insecure-docker-tcp] [--no-mount] [--confirm-mount] [--rm[=true|false]] [--bin-dir <dir>] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--name <n>] [-d|--detach] [--auto-accept[=true|false]] [--prompt <text|->] ["<prompt>"]',
   attach:
     "tentacle attach <name> [--engine kubernetes|docker|podman] [-n|--namespace <ns>] [-c|--container <c>] [--context <ctx>] [--insecure-docker-tcp] [--bin-dir <dir>] [--resume [uid]|--continue] [--model <id>] [--profile <name>]",
-  ps: "tentacle ps [-v|--verbose] [-q|--quiet] | tentacle ps --workloads [--engine kubernetes|docker|podman] [-a|--all] [-q|--quiet] [-v|--verbose]",
+  ps: "tentacle ps [--sessions|--daemons|--workloads] [-q|--quiet] [-v|--verbose] [--engine kubernetes|docker|podman] [-a|--all] (--engine/--all need --workloads)",
   rm: "tentacle rm [--engine kubernetes|docker|podman] [-f|--force] <name>...",
   plain: "tentacle --plain [--model <id>] [--profile <name>]",
   hooks: "tentacle hooks trust --list | --revoke <folder>",

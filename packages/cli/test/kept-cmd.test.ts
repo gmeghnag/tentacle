@@ -163,7 +163,7 @@ describe("tentacle ps", () => {
     // Mutation: print a message instead of the header → this fails (owner Q-R2).
     const s = setup([]);
     expect(await psCommand({}, s.deps())).toBe(0);
-    expect(s.text()).toBe("NAME   ENGINE   WHERE   MOUNT   MODEL   AGE   STATUS\n");
+    expect(s.text()).toBe("NAME   ENGINE   WHERE   MOUNT   AGE   STATUS\n");
     s.out.length = 0;
     expect(await psCommand({ quiet: true }, s.deps())).toBe(0);
     expect(s.text()).toBe("");
@@ -181,8 +181,8 @@ describe("tentacle ps", () => {
     expect(await psCommand({}, s.deps())).toBe(0);
     expect(s.text()).toBe(
       [
-        "NAME   ENGINE   WHERE   MOUNT   MODEL   AGE   STATUS",
-        "a      docker   local   —       m       1h    running",
+        "NAME   ENGINE   WHERE   MOUNT   AGE   STATUS",
+        "a      docker   local   —       1h    running",
         "",
       ].join("\n"),
     );
@@ -195,7 +195,7 @@ describe("tentacle ps", () => {
   test("F4: only gone rows → only the header row, no message or hint (owner Q-R2)", async () => {
     const s = setup([entry("b")], { "docker:unix:///var/run/docker.sock": new FakeEngine() });
     expect(await psCommand({}, s.deps())).toBe(0);
-    expect(s.text()).toBe("NAME   ENGINE   WHERE   MOUNT   MODEL   AGE   STATUS\n");
+    expect(s.text()).toBe("NAME   ENGINE   WHERE   MOUNT   AGE   STATUS\n");
     s.out.length = 0;
     expect(await psCommand({ all: true }, s.deps())).toBe(0); // `-a` is unchanged
     expect(s.text()).toMatch(/\nb +docker .* gone\n/);
@@ -242,10 +242,10 @@ describe("tentacle ps", () => {
     expect(await psCommand({ all: true }, s.deps())).toBe(0);
     expect(s.text()).toBe(
       [
-        "NAME   ENGINE       WHERE        MOUNT      MODEL   AGE   STATUS",
-        "a      docker       local        ~/code/x   m       1h    running",
-        "b      docker       local        —          m       2h    gone",
-        "p      kubernetes   dev/agents   —          m       3h    exited",
+        "NAME   ENGINE       WHERE        MOUNT      AGE   STATUS",
+        "a      docker       local        ~/code/x   1h    running",
+        "b      docker       local        —          2h    gone",
+        "p      kubernetes   dev/agents   —          3h    exited",
         "",
       ].join("\n"),
     );
@@ -276,10 +276,10 @@ describe("tentacle ps", () => {
     expect(text).not.toContain("not reachable");
     const notes = s.err.join("");
     expect(notes).toContain(
-      "<dim>docker ssh://box: not reachable (skipped) — ssh: connect to host box: Connection refused</dim>\n",
+      "<dim>docker ssh://box: not reachable — ssh: connect to host box: Connection refused</dim>\n",
     );
     expect(notes).toContain(
-      "<dim>podman local: not reachable (skipped) — no engine at podman:unix:///nope.sock</dim>\n",
+      "<dim>podman local: not reachable — no engine at podman:unix:///nope.sock</dim>\n",
     );
     expect(readKept(s.dir).entries).toHaveLength(3); // unreachable never prunes
   });
@@ -290,7 +290,62 @@ describe("tentacle ps", () => {
       hostFor: () => ({ describe: () => new Promise(() => {}) }) as unknown as EngineHost,
     });
     expect(await psCommand({}, deps)).toBe(0);
-    expect(s.err.join("")).toContain("not reachable (skipped) — no answer within 0.05s");
+    expect(s.err.join("")).toContain("not reachable — no answer within 0.05s");
+  });
+
+  test("an async host builder is awaited, and sits under the same bound as `describe`", async () => {
+    // Mutation: build outside `bounded` → the never-settling builder hangs `ps`.
+    const docker = new FakeEngine();
+    docker.set("a", running());
+    const s = setup([entry("a")], {});
+    expect(await psCommand({}, s.deps({ hostFor: async () => docker.host() }))).toBe(0);
+    expect(s.text()).toMatch(/\na +docker .* running\n/);
+    s.out.length = 0;
+    const never = () => new Promise<EngineHost>(() => {});
+    expect(await psCommand({}, s.deps({ hostFor: never }))).toBe(0);
+    expect(s.text()).toMatch(/\na +docker .* unreachable\n/);
+    expect(s.errText()).toContain("not reachable — no answer within 0.05s");
+  });
+
+  test("a synchronous builder: `describe` starts in the same tick, so a LATER blocking build costs an earlier entry nothing", async () => {
+    // Mutation: `await` the host whatever its type → the first `describe` runs
+    // after the second build; its bound has passed → `unreachable`.
+    const events: string[] = [];
+    const s = setup([entry("a"), entry("b", { created: new Date(NOW - 2 * H).toISOString() })]);
+    let builds = 0;
+    const hostFor = (e: KeptEntry): EngineHost => {
+      events.push(`build ${e.name}`);
+      builds++;
+      if (builds === 2) {
+        // A slow exec plugin (`spawnSync`): the loop is blocked past the 50 ms bound.
+        Bun.sleepSync(200);
+      }
+      return {
+        describe: (name: string) => {
+          events.push(`describe ${name}`);
+          return new Promise<WorkloadFacts>((resolve) => setTimeout(() => resolve(running()), 10));
+        },
+      } as unknown as EngineHost;
+    };
+    expect(await psCommand({}, s.deps({ hostFor }))).toBe(0);
+    expect(s.errText()).toBe("");
+    expect(s.text()).toMatch(/\na +docker .* running\nb +docker .* running\n$/);
+    expect(events.map((event) => event.split(" ")[0])).toEqual([
+      "build",
+      "describe",
+      "build",
+      "describe",
+    ]);
+  });
+
+  test("two entries on one dead location → one note, even with two causes", async () => {
+    const hung = new FakeEngine();
+    hung.set("a", new Error("first cause"));
+    hung.set("b", new Error("second cause"));
+    const s = setup([entry("a"), entry("b")], { "docker:unix:///var/run/docker.sock": hung });
+    expect(await psCommand({}, s.deps())).toBe(0);
+    expect(s.text()).toMatch(/\na +docker .* unreachable\nb +docker .* unreachable\n/);
+    expect(s.err).toEqual(["<dim>docker local: not reachable — first cause</dim>\n"]);
   });
 
   test("a missing podman socket: the short engine-specific note on stderr, no path; -q stays clean", async () => {
@@ -305,7 +360,7 @@ describe("tentacle ps", () => {
     const s = setup([entry("pm", { engine: "podman", endpoint: "unix:///x.sock" })], {});
     expect(await psCommand({}, s.deps({ hostFor: gone }))).toBe(0);
     expect(s.err.join("")).toBe(
-      "<dim>podman local: not reachable (skipped) — no podman socket · run podman machine start</dim>\n",
+      "<dim>podman local: not reachable — run podman machine start</dim>\n",
     );
     expect(s.text()).not.toContain("socket");
     s.err.length = 0;

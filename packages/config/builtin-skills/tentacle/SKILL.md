@@ -26,7 +26,7 @@ the commands below; do not guess flags.
 - `tentacle daemon stop [--path <dir>] [-y|--yes]`
 - `tentacle run --image <ref> [--engine kubernetes|docker|podman] [--network <name|none>] [-n|--namespace <ns>] [--context <ctx>] [--insecure-docker-tcp] [--no-mount] [--confirm-mount] [--rm[=true|false]] [--bin-dir <dir>] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--name <n>] [-d|--detach] [--auto-accept[=true|false]] [--prompt <text|->] ["<prompt>"]`
 - `tentacle attach <name> [--engine kubernetes|docker|podman] [-n|--namespace <ns>] [-c|--container <c>] [--context <ctx>] [--insecure-docker-tcp] [--bin-dir <dir>] [--resume [uid]|--continue] [--model <id>] [--profile <name>]`
-- `tentacle ps [-v|--verbose] [-q|--quiet] | tentacle ps --workloads [--engine kubernetes|docker|podman] [-a|--all] [-q|--quiet] [-v|--verbose]`
+- `tentacle ps [--sessions|--daemons|--workloads] [-q|--quiet] [-v|--verbose] [--engine kubernetes|docker|podman] [-a|--all] (--engine/--all need --workloads)`
 - `tentacle rm [--engine kubernetes|docker|podman] [-f|--force] <name>...`
 - `tentacle --plain [--model <id>] [--profile <name>]`
 - `tentacle hooks trust --list | --revoke <folder>`

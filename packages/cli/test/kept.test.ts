@@ -262,11 +262,12 @@ describe("renderTable (the owner-approved UX)", () => {
     const lines = renderTable(sortKept(rows), NOW, HOME);
     expect(lines.join("\n")).toBe(
       [
-        "NAME              ENGINE       WHERE             MOUNT             MODEL             AGE   STATUS",
-        "tentacle-ab12cd   docker       local             ~/code/tentacle   claude-opus-5-5   2h    running",
-        "tentacle-9f3e01   podman       local             ~/code/site       gpt-x             3d    exited",
-        "tentacle-5e6f70   docker       ssh://build-box   —                 gpt-x             4d    gone",
-        "tentacle-77c0aa   kubernetes   dev/agents        —                 gpt-x             5d    running",
+        // No MODEL column (feat/tentacle-ps-sections OD2): `-v` still shows it.
+        "NAME              ENGINE       WHERE             MOUNT             AGE   STATUS",
+        "tentacle-ab12cd   docker       local             ~/code/tentacle   2h    running",
+        "tentacle-9f3e01   podman       local             ~/code/site       3d    exited",
+        "tentacle-5e6f70   docker       ssh://build-box   —                 4d    gone",
+        "tentacle-77c0aa   kubernetes   dev/agents        —                 5d    running",
       ].join("\n"),
     );
   });

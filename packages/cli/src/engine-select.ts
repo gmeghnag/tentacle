@@ -38,6 +38,7 @@ import {
   currentKubeContext,
   kubeconfigPath,
   loadKubeClientOptions,
+  loadKubeClientOptionsAsync,
   parseKubeconfig,
 } from "@tentacle/k8s";
 import type { HopNamespace } from "@tentacle/tui";
@@ -241,6 +242,10 @@ export interface EngineHostIO {
   readonly listDir: (dir: string) => readonly string[];
   readonly kubeClient: (options: KubeClientOptions) => PodCluster;
   readonly dockerClient: (endpoint: EngineEndpoint) => DockerClientLike;
+  /** The kubeconfig loader; default `loadKubeClientOptions`. */
+  readonly loadKube?: typeof loadKubeClientOptions;
+  /** `buildEngineHostBounded`'s loader; default `loadKubeClientOptionsAsync`. */
+  readonly loadKubeAsync?: typeof loadKubeClientOptionsAsync;
 }
 
 export function defaultEngineHostIO(): EngineHostIO {
@@ -587,6 +592,58 @@ export function kubeNamespace(
 }
 
 /**
+ * WHERE a kubernetes host dials: the server override, or what to ask the
+ * kubeconfig loader for. One rule for both builders below.
+ */
+function kubeTarget(
+  options: EngineHostOptions,
+  io: EngineHostIO,
+): {
+  readonly server: string | undefined;
+  readonly namespace: string;
+  readonly load: { readonly namespace?: string; readonly context?: string };
+} {
+  const { kubeContext } = options;
+  // A kept entry's server wins over today's env: it re-dials where it was made.
+  const server =
+    options.server ?? (kubeContext === undefined ? io.env.TENTACLE_K8S_SERVER : undefined);
+  // THE rule (OD2), applied before anything is dialled: `options.namespace`
+  // already holds a kept entry's place, so the env never overrides THAT.
+  const namespace = kubeNamespace(options, io).namespace;
+  return {
+    server,
+    namespace,
+    load: {
+      ...(namespace ? { namespace } : {}),
+      ...(kubeContext ? { context: kubeContext } : {}),
+    },
+  };
+}
+
+/**
+ * `buildEngineHost` for a caller on a time budget (plain `tentacle ps`): a
+ * kubeconfig exec plugin runs without blocking the event loop and is killed past
+ * `execTimeoutMs`. docker/podman and a server override run no plugin.
+ */
+export async function buildEngineHostBounded(
+  kind: EngineKind,
+  options: EngineHostOptions,
+  execTimeoutMs: number,
+  io: EngineHostIO = defaultEngineHostIO(),
+): Promise<BuiltEngineHost> {
+  if (kind !== "kubernetes") {
+    return buildEngineHost(kind, options, io);
+  }
+  const target = kubeTarget(options, io);
+  if (target.server) {
+    return buildEngineHost(kind, options, io);
+  }
+  const load = io.loadKubeAsync ?? loadKubeClientOptionsAsync;
+  const auth = await load({ ...target.load, execTimeoutMs });
+  return buildEngineHost(kind, options, { ...io, loadKube: () => auth });
+}
+
+/**
  * Build the `EngineHost` for `kind`, or throw (the caller prints
  * `setupFailureLine`). kubernetes: kubeconfig (current context), or
  * `TENTACLE_K8S_SERVER`/`_TOKEN` as an explicit override. docker: the docker
@@ -599,12 +656,7 @@ export function buildEngineHost(
 ): BuiltEngineHost {
   if (kind === "kubernetes") {
     const { kubeContext } = options;
-    // A kept entry's server wins over today's env: it re-dials where it was made.
-    const server =
-      options.server ?? (kubeContext === undefined ? io.env.TENTACLE_K8S_SERVER : undefined);
-    // THE rule (OD2), applied before anything is dialled: `options.namespace`
-    // already holds a kept entry's place, so the env never overrides THAT.
-    const namespace = kubeNamespace(options, io).namespace;
+    const { server, namespace, load } = kubeTarget(options, io);
     let auth: KubeClientOptions;
     if (server) {
       const token = io.env.TENTACLE_K8S_TOKEN;
@@ -614,10 +666,7 @@ export function buildEngineHost(
         ...(token ? { token } : {}),
       } as KubeClientOptions;
     } else {
-      auth = loadKubeClientOptions({
-        ...(namespace ? { namespace } : {}),
-        ...(kubeContext ? { context: kubeContext } : {}),
-      });
+      auth = (io.loadKube ?? loadKubeClientOptions)(load);
     }
     const context = server ? undefined : (kubeContext ?? currentKubeContext());
     return {

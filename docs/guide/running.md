@@ -185,13 +185,45 @@ tentacle attach <pod> [-n <namespace>] [-c <container>]
 tentacle attach --engine docker|podman <container>
 ```
 
+**What runs here: `tentacle ps`.** Up to three sections, each only when it has
+rows (nothing at all prints `No sessions, daemons or workloads.`):
+
+```
+$ tentacle ps
+SESSIONS
+ID       SESSION     WHERE    STATE   CLIENTS
+dcc0ce   (pod) ssa   docker   idle    —
+
+DAEMONS
+FOLDER        PID     PORT   SESSIONS   RELAY   STATE
+~/assistant   41210   4001   ?          on      needs a token
+
+WORKLOADS
+NAME                ENGINE   WHERE   MOUNT        AGE   STATUS
+tentacle-c219402f   podman   local   ~/tentacle   25d   unreachable
+podman local: not reachable — run podman machine start
+```
+
+SESSIONS has one row per live session (a daemon's, a local terminal's, a kept
+run's). DAEMONS has one row per running `tentacle daemon`: the sessions it lists
+(`N+` when the listing was cut, `?` when it was not listed), whether it runs with
+the relay (`on`, `off`, or `?` when its record cannot tell) and `ok` or why it was
+not listed. The engines are asked in parallel with the daemons: one that does not
+answer within 1.5 s is one dim note (on stderr), never an error. `-q` prints
+session ids and `-v` session details; neither asks an engine. `--sessions`,
+`--daemons` and `--workloads` print that one table (one at a time; `--daemons -q`
+prints pids). `--sessions` and `-q` name each daemon whose sessions they could
+not list on stderr.
+
 **Kept pods and containers: `ps` → `attach <name>` → `rm`.** Every kept `run`
 is recorded on your machine (`<configDir>/kept/`, where it was created — no
-credentials). `tentacle ps` lists them, checked against their engine (NAME
-ENGINE WHERE MOUNT MODEL AGE STATUS; one removed outside tentacle is `gone` and
-hidden unless `-a` — or while a detached run or terminal still acts on it — and
-`tentacle rm <name>` drops its entry; an engine that does not answer within 3 s is a dim `not reachable (skipped)`
-line, never an error); `--engine` filters, `-q` prints names, `-v` details. A
+credentials). `tentacle ps` and `tentacle ps --workloads` list them, checked
+against their engine (NAME ENGINE WHERE MOUNT AGE STATUS; one removed outside
+tentacle is `gone` and hidden — `--workloads -a` lists it, and so is one a
+detached run or terminal still acts on — and `tentacle rm <name>` drops its
+entry). `--workloads` allows an engine 3 s (a slow or browser-based kubeconfig
+login keeps working there) before the dim `not reachable` line; there `--engine`
+filters, `-q` prints names, `-v` details (the model among them). A
 detached run shows its state: `detached · running 3m`, `detached · waiting:
 permission (shell)`, ` · auto` with `--auto-accept`, `attached (2)` with two
 terminals on it (`-v` lists their pids), `tui lost` when the last one died without
@@ -208,7 +240,8 @@ Several names are removed one by one, each as above; a failure does not stop the
 others (exit 1 if any failed).
 
 ```sh
-tentacle ps [--engine <e>] [-a] [-q|-v]
+tentacle ps [--sessions|--daemons|--workloads] [-q|-v]
+tentacle ps --workloads [--engine <e>] [-a] [-q|-v]
 tentacle rm [--engine <e>] [-f] <name>...
 ```
 

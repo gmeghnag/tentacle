@@ -624,16 +624,23 @@ describe("sshDialer: half-close (end() = the child's stdin EOF; reading continue
     const { dial } = withFakeSsh(EP, BRIDGE_EXIT0);
     const duplex = await dial();
     const chunks: string[] = [];
-    duplex.setOnData((b) => chunks.push(new TextDecoder().decode(b)));
+    const upgraded = new Promise<void>((resolve) => {
+      duplex.setOnData((b) => {
+        chunks.push(new TextDecoder().decode(b));
+        if (chunks.join("").includes("101")) {
+          resolve();
+        }
+      });
+    });
     const ended = new Promise<Error | undefined>((resolve) => duplex.setOnEnd(resolve));
     duplex.write(
       new TextEncoder().encode(
         "POST /v1.52/exec/e1/start HTTP/1.1\r\nHost: docker\r\nContent-Length: 2\r\n\r\n{}",
       ),
     );
-    for (let i = 0; i < 100 && !chunks.join("").includes("101"); i++) {
-      await Bun.sleep(20);
-    }
+    // Bytes sent before the hijack answers can share a chunk with the request
+    // headers, which the fake engine drops: wait for the 101, however slow.
+    await upgraded;
     duplex.write(new TextEncoder().encode("ping"));
     duplex.end();
     expect(await ended).toBeUndefined();

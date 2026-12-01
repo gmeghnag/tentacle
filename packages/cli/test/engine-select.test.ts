@@ -7,6 +7,7 @@ import {
   type EngineHostIO,
   attachCommand,
   buildEngineHost,
+  buildEngineHostBounded,
   chooseEngine,
   chooseNetwork,
   engineFlagProblem,
@@ -374,5 +375,77 @@ describe("networkOnKubernetes", () => {
     expect(networkOnKubernetes("kubernetes", undefined)).toBe(false);
     expect(networkOnKubernetes("docker", "none")).toBe(false);
     expect(networkOnKubernetes("podman", "my-net")).toBe(false);
+  });
+});
+
+// feat/tentacle-ps-sections: plain `ps` builds the host with the exec plugin run
+// asynchronously, under the same namespace/context rule as `buildEngineHost`.
+describe("buildEngineHostBounded", () => {
+  const io = () => {
+    const asyncCalls: unknown[] = [];
+    const syncCalls: unknown[] = [];
+    const kubeCalls: KubeClientOptions[] = [];
+    const preloaded = { server: "https://preloaded", namespace: "n9" } as KubeClientOptions;
+    const value: EngineHostIO = {
+      env: {},
+      platform: "linux",
+      uid: 1000,
+      tmpdir: "/tmp",
+      homeDir: "/home/u",
+      readFile: () => undefined,
+      exists: () => false,
+      listDir: () => [],
+      kubeClient: (options) => {
+        kubeCalls.push(options);
+        return {} as PodCluster;
+      },
+      dockerClient: () => ({}) as DockerClientLike,
+      loadKube: (options) => {
+        syncCalls.push(options);
+        return preloaded;
+      },
+      loadKubeAsync: async (options) => {
+        asyncCalls.push(options);
+        return preloaded;
+      },
+    };
+    return { value, asyncCalls, syncCalls, kubeCalls, preloaded };
+  };
+
+  test("preloads with the entry's context and namespace, never the sync loader", async () => {
+    // Mutation: build with the sync loader → `syncCalls` is not empty.
+    const k = io();
+    const options = hostOptionsFor({ engine: "kubernetes", namespace: "n9", context: "dev" });
+    const built = await buildEngineHostBounded("kubernetes", options, 1_300, k.value).catch(
+      () => undefined,
+    );
+    expect(k.asyncCalls).toEqual([{ namespace: "n9", context: "dev", execTimeoutMs: 1_300 }]);
+    expect(k.syncCalls).toEqual([]);
+    expect(k.kubeCalls).toEqual([k.preloaded]);
+    expect(built?.namespace).toBe("n9");
+  });
+
+  test("a server override never calls a loader", async () => {
+    const k = io();
+    await buildEngineHostBounded(
+      "kubernetes",
+      { namespace: "dev", server: "https://k:6443" },
+      1_300,
+      k.value,
+    );
+    expect(k.asyncCalls).toEqual([]);
+    expect(k.syncCalls).toEqual([]);
+    expect(k.kubeCalls.map((c) => c.server)).toEqual(["https://k:6443"]);
+  });
+
+  test("a loader that rejects rejects the build", async () => {
+    const k = io();
+    const failing: EngineHostIO = {
+      ...k.value,
+      loadKubeAsync: () => Promise.reject(new Error("plugin said no")),
+    };
+    await expect(
+      buildEngineHostBounded("kubernetes", { namespace: "dev" }, 1_300, failing),
+    ).rejects.toThrow("plugin said no");
   });
 });

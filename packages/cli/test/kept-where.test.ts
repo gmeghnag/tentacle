@@ -97,19 +97,17 @@ describe("unreachableNote: short, engine-specific, one line", () => {
 
   test("podman / docker with no socket: no path", () => {
     expect(unreachableNote("podman", "local", socketGone)).toBe(
-      "podman local: not reachable (skipped) — no podman socket · run podman machine start",
+      "podman local: not reachable — run podman machine start",
     );
     expect(unreachableNote("docker", "local", socketGone)).toBe(
-      "docker local: not reachable (skipped) — no docker socket · is Docker Desktop running?",
+      "docker local: not reachable — is Docker Desktop running?",
     );
   });
 
   test("any other cause keeps a short first line", () => {
     expect(
       unreachableNote("docker", "ssh://box", "ssh: connect to host box: Connection refused\nmore"),
-    ).toBe(
-      "docker ssh://box: not reachable (skipped) — ssh: connect to host box: Connection refused",
-    );
+    ).toBe("docker ssh://box: not reachable — ssh: connect to host box: Connection refused");
     const note = unreachableNote("kubernetes", "dev/agents", `x${"y".repeat(300)}`);
     expect([...note].length).toBeLessThan(200);
     expect(note.endsWith("…")).toBe(true);

@@ -1,12 +1,13 @@
 /**
- * `tentacle ps` — one row per live session on this Mac (docs/feat/tentacle-ps.md):
- * a thin IO shell over `ps-view.ts` (every row and every string) and
- * `tui-presence.ts` (the terminals). This Mac only, no network beyond loopback:
- * a live daemon is ASKED for `session/list` (a read: it attaches nothing and
- * moves no TTL clock), a kept run is read from its laptop files (`relayRow`,
- * never an engine call). Every daemon is asked IN PARALLEL inside one bound, so
- * a hung daemon costs the whole listing `PS_DAEMON_TIMEOUT_MS` and nothing else
- * (OD5); its channel is CLOSED on the way out, or its socket would outlive `ps`.
+ * `tentacle ps` — the sessions, daemons and kept workloads of this Mac
+ * (docs/feat/tentacle-ps.md, tentacle-ps-sections.md): a thin IO shell over
+ * `ps-view.ts` (every row and every string) and `tui-presence.ts` (the
+ * terminals). A live daemon is ASKED for `session/list` (a read: it attaches
+ * nothing and moves no TTL clock), a kept run's session row is read from its
+ * laptop files (`relayRow`). Only the plain view asks an engine (`verifyKept`).
+ * Everything is asked IN PARALLEL, each inside one bound, so a hung daemon or
+ * engine costs the whole listing its bound and nothing else; a daemon's channel
+ * is CLOSED on the way out, or its socket would outlive `ps`.
  */
 import { ChannelError, type ConnectOptions, webSocketChannelFactory } from "@tentacle/client";
 import { type DaemonRecord, processAlive, readDaemonRecordsReport } from "@tentacle/daemon";
@@ -19,9 +20,9 @@ import {
 } from "@tentacle/protocol";
 import { type DuplexChannel, RpcError, RpcPeer } from "@tentacle/transport";
 import { DEFAULT_STALE_AFTER_MS } from "./discovery.ts";
-import { relayRow } from "./kept-cmd.ts";
+import { type KeptDeps, relayRow, verifyKept } from "./kept-cmd.ts";
 import { keptDir, readKept } from "./kept-index.ts";
-import type { KeptEntry } from "./kept.ts";
+import { type KeptEntry, renderTable } from "./kept.ts";
 import type { ProcOf } from "./pod-resident.ts";
 import {
   type DaemonFact,
@@ -29,9 +30,14 @@ import {
   type PsFacts,
   type RunFact,
   psRows,
+  renderDaemonQuiet,
+  renderDaemonTable,
+  renderDaemonVerbose,
+  renderPsOverview,
   renderPsQuiet,
   renderPsTable,
   renderPsVerbose,
+  unlistedNotes,
 } from "./ps-view.ts";
 import { laptopProc } from "./run-state.ts";
 import { classifyDaemonRecord } from "./serve-pick.ts";
@@ -41,6 +47,8 @@ import { CLIENT_INFO } from "./version.ts";
 
 /** One daemon's whole exchange (dial, `initialize`, every page) is bounded (OD5). */
 export const PS_DAEMON_TIMEOUT_MS = 1_500;
+/** Plain `ps`'s bound on one engine (build + `describe`); `--workloads` allows more. */
+export const PS_ENGINE_TIMEOUT_MS = 1_500;
 /** A listing this long is pathological; stop rather than page forever. */
 const MAX_LIST_PAGES = 50;
 
@@ -52,9 +60,14 @@ export interface PsDeps {
   readonly configDir: string;
   /** `<configDir>/kept`: the kept index (a detached run's laptop files). */
   readonly keptDir?: string;
-  /** STDOUT: the data only — the table, the short ids, the blocks. */
+  /**
+   * How plain `ps` asks an engine about a kept workload (`verifyKept`);
+   * `timeoutMs` defaults to `PS_ENGINE_TIMEOUT_MS`.
+   */
+  readonly workloads: Pick<KeptDeps, "hostFor" | "kubeconfig" | "timeoutMs">;
+  /** STDOUT: the data only — the tables, the short ids, the blocks. */
   readonly out: (text: string) => void;
-  /** STDERR: the notes (a broken record, a cut listing, idle kept workloads). */
+  /** STDERR: the notes (an unreachable engine, a broken record, a cut listing). */
   readonly err: (text: string) => void;
   readonly now: () => number;
   readonly home: string;
@@ -210,13 +223,19 @@ function runFactOf(entry: KeptEntry, deps: PsDeps, now: number): RunFact | undef
 }
 
 /**
- * `tentacle ps [-v|--verbose] [-q|--quiet]`: the sessions of this Mac — the
- * daemons' (asked in parallel, bounded), the local terminals (presence files),
- * the pod runs (their laptop files). Exit 0 with notes (a listing is
- * informational, like `ps --workloads`); a broken record is named, never fatal.
+ * `tentacle ps [--sessions|--daemons] [-v|--verbose] [-q|--quiet]`: the sessions
+ * of this Mac — the daemons' (asked in parallel, bounded), the local terminals
+ * (presence files), the pod runs (their laptop files) — and its daemons. Plain
+ * `ps` (no filter, no `-q`/`-v`) also asks the engines about the kept workloads,
+ * in parallel with the daemons; no other view touches an engine. Exit 0 with
+ * notes (a listing is informational); a broken record is named, never fatal.
  */
 export async function psSessionsCommand(
-  options: { readonly verbose?: boolean; readonly quiet?: boolean },
+  options: {
+    readonly only?: "sessions" | "daemons" | undefined;
+    readonly verbose?: boolean;
+    readonly quiet?: boolean;
+  },
   deps: PsDeps,
 ): Promise<number> {
   const now = deps.now();
@@ -227,18 +246,32 @@ export async function psSessionsCommand(
     freshWithinMs: DEFAULT_STALE_AFTER_MS,
   });
   const presence = readPresence(deps.configDir, procOf);
-  const index = readKept(deps.keptDir ?? keptDir(deps.configDir));
+  const dir = deps.keptDir ?? keptDir(deps.configDir);
+  const index = readKept(dir);
   const runs: RunFact[] = [];
-  let keptIdle = 0;
   for (const { entry } of index.entries) {
     const run = runFactOf(entry, deps, now);
-    if (run === undefined) {
-      keptIdle++;
-    } else {
+    if (run !== undefined) {
       runs.push(run);
     }
   }
-  const daemons = await Promise.all(daemonRead.records.map((record) => listOne(record, deps)));
+  const plain = options.only === undefined && !options.quiet && !options.verbose;
+  const [daemons, kept] = await Promise.all([
+    Promise.all(daemonRead.records.map((record) => listOne(record, deps))),
+    plain
+      ? verifyKept(
+          index.entries.map(({ entry }) => entry),
+          { all: false },
+          {
+            ...deps.workloads,
+            timeoutMs: deps.workloads.timeoutMs ?? PS_ENGINE_TIMEOUT_MS,
+            dir,
+            now: () => now,
+            procOf,
+          },
+        )
+      : undefined,
+  ]);
   const facts: PsFacts = {
     daemons,
     presence: presence.live,
@@ -252,19 +285,36 @@ export async function psSessionsCommand(
       ),
       ...index.problems.map((problem) => `kept index: ${untrustedText(problem)} — left untouched`),
     ],
-    keptIdle,
   };
   const view = psRows(facts, now, deps.home);
-  const lines = options.quiet
-    ? renderPsQuiet(view.rows)
-    : options.verbose
-      ? renderPsVerbose(view.rows, deps.home)
-      : renderPsTable(view.rows);
-  // Nothing to show: the table keeps its header (`docker ps`), `-v`/`-q` print nothing.
+  const lines =
+    kept !== undefined
+      ? renderPsOverview({
+          sessions: view.rows,
+          daemons: view.daemons,
+          workloads: kept.rows.length > 0 ? renderTable(kept.rows, now, deps.home, kept.kube) : [],
+        })
+      : options.only === "daemons"
+        ? options.quiet
+          ? renderDaemonQuiet(view.daemons)
+          : options.verbose
+            ? renderDaemonVerbose(view.daemons)
+            : renderDaemonTable(view.daemons)
+        : options.quiet
+          ? renderPsQuiet(view.rows)
+          : options.verbose
+            ? renderPsVerbose(view.rows, deps.home)
+            : renderPsTable(view.rows);
+  // Nothing to show: a table keeps its header (`docker ps`), `-v`/`-q` print nothing.
   if (lines.length > 0) {
     deps.out(`${lines.join("\n")}\n`);
   }
-  for (const note of view.notes) {
+  // `--sessions` and `-q` print no row for a daemon that did not list: say so.
+  const hidesFaults =
+    !plain && options.only !== "daemons" && (options.quiet === true || !options.verbose);
+  const unlisted = hidesFaults ? unlistedNotes(view.daemons) : [];
+  // The engine notes first: they sit under WORKLOADS.
+  for (const note of [...(kept?.notes ?? []), ...view.notes, ...unlisted]) {
     deps.err(`${deps.dim(note)}\n`);
   }
   return 0;

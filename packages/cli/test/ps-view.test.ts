@@ -15,6 +15,10 @@ import {
   type PsFacts,
   type RunFact,
   psRows,
+  renderDaemonQuiet,
+  renderDaemonTable,
+  renderDaemonVerbose,
+  renderPsOverview,
   renderPsQuiet,
   renderPsTable,
   renderPsVerbose,
@@ -170,7 +174,7 @@ describe("a daemon that did not list: ONE row that says why", () => {
     // Mutation: any fault word changed (e.g. `needs_token` → `failed`) → red.
     const state = (f: DaemonFault): string => fault(f)[0]?.state ?? "(no row)";
     expect(state({ kind: "not_responding" })).toBe("not responding");
-    expect(state({ kind: "needs_token" })).toBe("needs a token — not asked");
+    expect(state({ kind: "needs_token" })).toBe("needs a token");
     expect(state({ kind: "tls" })).toBe("TLS — not asked");
     expect(state({ kind: "other_version" })).toBe("other version");
     // A daemon that DID say which version it is names it.
@@ -179,6 +183,14 @@ describe("a daemon that did not list: ONE row that says why", () => {
     expect(state({ kind: "failed", reason: "connection refused" })).toBe(
       "failed: connection refused",
     );
+  });
+
+  test("a fault row describes a DAEMON: not in the session table, still in `-v` (OD1)", () => {
+    // Mutation: `renderPsTable` keeps fault rows → the table has two lines.
+    const rows = fault({ kind: "not_responding" });
+    expect(rows[0]?.fault).toBe(true);
+    expect(renderPsTable(rows)).toEqual(["ID   SESSION   WHERE   STATE   CLIENTS"]);
+    expect(renderPsVerbose(rows, HOME).join("\n")).toContain("state     not responding");
   });
 
   test("the fault row has no uid, no title, CLIENTS `?`, and the daemon's WHERE", () => {
@@ -190,9 +202,173 @@ describe("a daemon that did not list: ONE row that says why", () => {
       clients: "?",
     });
     if (row === undefined) throw new Error("no fault row");
-    // `-q` skips it (no id to print), the table keeps it (header + the row).
+    // `-q` skips it: no id to print.
     expect(renderPsQuiet([row])).toEqual([]);
-    expect(renderPsTable([row])).toHaveLength(2);
+  });
+});
+
+/** The DAEMONS rows of these daemons. */
+const daemonsOf = (...daemons: DaemonFact[]) => psRows(facts({ daemons }), NOW, HOME).daemons;
+
+const failed = (fault: DaemonFault, over: Partial<DaemonRecord> = {}): DaemonFact => ({
+  kind: "fault",
+  record: record(over),
+  fault,
+});
+
+const assistant: Partial<DaemonRecord> = {
+  pid: 41210,
+  port: 4001,
+  cwd: "/Users/me/assistant",
+  serveId: "abc",
+  addresses: ["ws://host:4001/s/abc/e2e", "wss://relay.example/d/abc/e2e"],
+};
+
+const three = [
+  entry({ sessionId: "11111111-1111-4a45-9051-8a957fa31811" }),
+  entry({ sessionId: "22222222-1111-4a45-9051-8a957fa31811" }),
+  entry({ sessionId: "33333333-1111-4a45-9051-8a957fa31811" }),
+  entry({ sessionId: "44444444-1111-4a45-9051-8a957fa31811", archived: true }),
+];
+
+describe("DAEMONS: one row per daemon record, in record order", () => {
+  test("the owner's row; an archived session is not counted; a token daemon's count is `?`", () => {
+    // Mutation: count archived entries → 4; guess a count for a fault → not `?`.
+    const rows = daemonsOf(listed(three, assistant), failed({ kind: "needs_token" }, assistant));
+    expect(renderDaemonTable(rows)).toEqual([
+      "FOLDER        PID     PORT   SESSIONS   RELAY   STATE",
+      "~/assistant   41210   4001   3          on      ok",
+      "~/assistant   41210   4001   ?          on      needs a token",
+    ]);
+  });
+
+  test("a cut listing counts `N+`; record order is kept", () => {
+    const rows = daemonsOf(
+      { kind: "listed", record: record({ pid: 9 }), entries: three, cut: true },
+      listed([], { pid: 2 }),
+    );
+    expect(rows.map((r) => [r.pid, r.sessions, r.state])).toEqual([
+      [9, "3+", "ok"],
+      [2, "0", "ok"],
+    ]);
+  });
+
+  test("RELAY: `on` by the record's /d/<serveId>/e2e address, else `off`, `?` when unknowable", () => {
+    // Mutation: any `/d/` address → `on` (another id's reads on); no `?` for 8.
+    const relay = (over: Partial<DaemonRecord>) => daemonsOf(listed([], over))[0]?.relay;
+    const eight = Array.from({ length: 8 }, (_, i) => `ws://h${i}:1/e2e`);
+    expect(relay({ serveId: "abc", addresses: ["wss://r/d/abc/e2e"] })).toBe("on");
+    expect(relay({ serveId: "abc", addresses: ["wss://r/d/other/e2e"] })).toBe("off");
+    expect(relay({ serveId: "abc", addresses: ["ws://h:1/s/abc/e2e"] })).toBe("off");
+    expect(relay({ serveId: "abc" })).toBe("off");
+    expect(relay({ addresses: ["wss://r/d/abc/e2e"] })).toBe("?");
+    expect(relay({})).toBe("?");
+    expect(relay({ serveId: "abc", addresses: eight })).toBe("?");
+    expect(relay({ serveId: "abc", addresses: [...eight.slice(1), "wss://r/d/abc/e2e"] })).toBe(
+      "on",
+    );
+  });
+
+  test("control characters in a folder or a fault never reach the terminal", () => {
+    const rows = daemonsOf(
+      failed({ kind: "failed", reason: "boom\u001b[31m" }, { cwd: "/x\u001b]0;pwned\u0007" }),
+    );
+    const text = [...renderDaemonTable(rows), ...renderDaemonVerbose(rows)].join("");
+    expect(rows).toHaveLength(1);
+    expect(text).toContain("boom");
+    expect(text).not.toContain("\u001b");
+    expect(text).not.toContain("\u0007");
+  });
+
+  test("`--daemons -q` prints pids, `-v` one block per daemon; none ⇒ header / nothing", () => {
+    const rows = daemonsOf(listed(three, assistant));
+    expect(renderDaemonQuiet(rows)).toEqual(["41210"]);
+    expect(renderDaemonVerbose(rows)).toEqual([
+      "pid 41210 · ~/assistant",
+      "  port      4001",
+      "  sessions  3",
+      "  relay     on",
+      "  state     ok",
+    ]);
+    expect(renderDaemonTable([])).toEqual(["FOLDER   PID   PORT   SESSIONS   RELAY   STATE"]);
+    expect(renderDaemonVerbose([])).toEqual([]);
+    expect(renderDaemonQuiet([])).toEqual([]);
+  });
+});
+
+describe("the plain view: SESSIONS · DAEMONS · WORKLOADS", () => {
+  const sessions = psRows(
+    facts({
+      runs: [
+        {
+          name: "ssa",
+          engine: "docker",
+          state: "idle",
+          attached: [],
+          sessionId: "dcc0ce11-4444-4a45-9051-8a957fa31811",
+        },
+      ],
+    }),
+    NOW,
+    HOME,
+  ).rows;
+  const daemons = () => daemonsOf(listed(three, assistant));
+  const workloads = [
+    "NAME                ENGINE   WHERE   MOUNT        AGE   STATUS",
+    "tentacle-c219402f   podman   local   ~/tentacle   25d   unreachable",
+  ];
+  const sessionBlock = [
+    "SESSIONS",
+    "ID       SESSION     WHERE    STATE   CLIENTS",
+    "dcc0ce   (pod) ssa   docker   idle    —",
+  ];
+  const daemonBlock = [
+    "DAEMONS",
+    "FOLDER        PID     PORT   SESSIONS   RELAY   STATE",
+    "~/assistant   41210   4001   3          on      ok",
+  ];
+  const workloadBlock = ["WORKLOADS", ...workloads];
+
+  test("all 8 combinations: only non-empty sections, titled, one blank line between", () => {
+    // Mutation: always print a section, or no blank line → red.
+    for (const s of [false, true]) {
+      for (const d of [false, true]) {
+        for (const w of [false, true]) {
+          const blocks = [
+            ...(s ? [sessionBlock] : []),
+            ...(d ? [daemonBlock] : []),
+            ...(w ? [workloadBlock] : []),
+          ];
+          const expected =
+            blocks.length === 0
+              ? ["No sessions, daemons or workloads."]
+              : blocks.flatMap((block, i) => (i === 0 ? block : ["", ...block]));
+          expect(
+            renderPsOverview({
+              sessions: s ? sessions : [],
+              daemons: d ? daemons() : [],
+              workloads: w ? workloads : [],
+            }),
+          ).toEqual(expected);
+        }
+      }
+    }
+  });
+
+  test("a daemon with only a fault yields no SESSIONS section", () => {
+    // Mutation: judge `sessions.length` before dropping fault rows → red.
+    const view = psRows(
+      facts({ daemons: [failed({ kind: "needs_token" }, assistant)] }),
+      NOW,
+      HOME,
+    );
+    expect(renderPsOverview({ sessions: view.rows, daemons: view.daemons, workloads: [] })).toEqual(
+      [
+        "DAEMONS",
+        "FOLDER        PID     PORT   SESSIONS   RELAY   STATE",
+        "~/assistant   41210   4001   ?          on      needs a token",
+      ],
+    );
   });
 });
 
@@ -441,12 +617,11 @@ describe("nothing live / the notes", () => {
     expect(renderPsQuiet(view.rows)).toEqual([]);
   });
 
-  test("problems, a cut listing and idle kept workloads become notes, in that order", () => {
+  test("problems and a cut listing become notes, in that order — no footer", () => {
     const view = psRows(
       facts({
         problems: ["daemon record /c/daemons/9.json: not valid JSON — not read"],
         daemons: [{ kind: "listed", record: record({ pid: 9 }), entries: [], cut: true }],
-        keptIdle: 2,
       }),
       NOW,
       HOME,
@@ -454,13 +629,6 @@ describe("nothing live / the notes", () => {
     expect(view.notes).toEqual([
       "daemon record /c/daemons/9.json: not valid JSON — not read",
       "listing of daemon pid 9 cut at the timeout",
-      "2 kept workloads not in use — tentacle ps --workloads",
-    ]);
-  });
-
-  test("one idle kept workload is singular", () => {
-    expect(psRows(facts({ keptIdle: 1 }), NOW, HOME).notes).toEqual([
-      "1 kept workload not in use — tentacle ps --workloads",
     ]);
   });
 });

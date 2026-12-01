@@ -83,6 +83,7 @@ import {
 import {
   attachCommand,
   buildEngineHost,
+  buildEngineHostBounded,
   chooseEngine,
   chooseNetwork,
   engineFlagProblem,
@@ -163,7 +164,7 @@ import { pairCommand } from "./pair.ts";
 import { POD_DAEMON_MODES, renamedServe, runResidentMode } from "./pod-resident.ts";
 import { selfCommand } from "./pod-resident.ts";
 import { failedLine, notListedLine } from "./pod-stderr-log.ts";
-import { psSessionsCommand } from "./ps-cmd.ts";
+import { PS_ENGINE_TIMEOUT_MS, psSessionsCommand } from "./ps-cmd.ts";
 import { launchRelay, relayMain, type spawnRelayProcess } from "./relay.ts";
 import { AnswerSplit } from "./render.ts";
 import { openHosted, openOnDaemon } from "./resume-hosted.ts";
@@ -376,10 +377,15 @@ Usage:
                                 on it (y/N when others are attached), a running turn
                                 stops; on a run made with --rm it removes the workload if
                                 no other session is in use. Ctrl+C idle leaves alone
-  tentacle ps [--engine <e>] [-q] [-v]
-                                list the pods/containers run kept, checked against
-                                their engine, with a detached run's state (-q names
-                                only, -v details: pid, session, log)
+  tentacle ps [-q] [-v]         the live sessions, the daemons and the pods/containers
+                                run kept, one section each (an engine that does not
+                                answer quickly is one note); -q session ids, -v
+                                session details (neither asks an engine)
+  tentacle ps --sessions|--daemons|--workloads [-q] [-v]
+                                one table only. --workloads checks each kept one
+                                against its engine, with a detached run's state (-q
+                                names only, -v details: pid, session, log); it also
+                                takes --engine <e> and -a (the gone ones too)
   tentacle logs [<uid>|<run-name>] [--tail N] [--only <cats>] [--json] [--summary] [-f]
                                 read this folder's session log (the newest, or the
                                 uid given) without a TUI: one line per event, the
@@ -1349,21 +1355,36 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     );
   }
 
-  // `tentacle ps` = one row per live SESSION (docs/feat/tentacle-ps.md OD1). The
-  // engine-verified workload table stays, unchanged, under `--workloads`.
+  // `tentacle ps` = SESSIONS · DAEMONS · WORKLOADS, or one of the first two with
+  // `--sessions` / `--daemons` (docs/feat/tentacle-ps-sections.md). The full
+  // workload table, with its filters, is `--workloads` (below).
   if (mode === "ps" && !parsed.bools.has("workloads")) {
     // `--engine`/`--all` filter WORKLOADS: silently ignoring them would lie.
     if (parsed.flags.has("engine") || parsed.bools.has("all")) {
-      err(
-        `[error] --engine and --all filter workloads: use tentacle ps --workloads\nusage: ${USAGE.ps}\n`,
-      );
+      err(`[error] --engine and --all filter workloads: add --workloads\nusage: ${USAGE.ps}\n`);
       return 1;
     }
+    const only = parsed.bools.has("sessions")
+      ? "sessions"
+      : parsed.bools.has("daemons")
+        ? "daemons"
+        : undefined;
     return psSessionsCommand(
-      { verbose: parsed.bools.has("verbose"), quiet: parsed.bools.has("quiet") },
+      { only, verbose: parsed.bools.has("verbose"), quiet: parsed.bools.has("quiet") },
       {
         configDir: config.configDir,
         keptDir: keptDir(config.configDir),
+        workloads: {
+          // The exec plugin is killed before `ps`'s own bound: it never outlives it.
+          hostFor: async (entry) =>
+            (
+              await buildEngineHostBounded(
+                entry.engine,
+                hostOptionsFor(entry),
+                PS_ENGINE_TIMEOUT_MS - 200,
+              )
+            ).host,
+        },
         out,
         err,
         now: Date.now,
