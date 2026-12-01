@@ -14,7 +14,7 @@ The mobile relay (`apps/relay`, `docs/feat/mobile-relay.md`, runbook
 `https://relay.tentacle.so`. Caddy 2.8.4 runs in a podman container (host
 network, `/etc/caddy` bind-mounted; reload =
 `podman exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile`)
-in front of `apps/relay/deploy/relay.service` on Rocky Linux 9 x86_64. Push is
+in front of `apps/relay/deploy/relay.service` on a Linux x86_64 host. Push is
 off (no `.p8`). Owner: "mettiamo in sicurezza il relay".
 
 ### Security review (step 1)
@@ -159,7 +159,7 @@ outside.
 - The relay binds `127.0.0.1` (`relay.service:50`, `server.ts:43`). Runbook §8
   checks this with `ss -lntp | grep 4100`.
 - Caddy (host network) is the internet-facing hop, and DNS points directly at the
-  host (runbook §4: `A relay.tentacle.so → 142.132.169.22`, no CDN).
+  host (runbook §4: `A relay.tentacle.so → <host>`, no CDN).
 - Caddy sets `X-Forwarded-For` by default and drops incoming values from untrusted
   clients (Caddy docs, `reverse_proxy` "Defaults"). The plan does not rely on the
   default: the site block states `header_up X-Forwarded-For {remote_host}`. Even
@@ -457,16 +457,16 @@ If not, say so; D3 validates it on the host anyway.
 
 ### Deploy (owner/orchestrator, after merge — never an executor)
 
-All host commands run as root on `142.132.169.22`. Run in a window chosen per
+All host commands run as root on `<host>`. Run in a window chosen per
 Owner Q4. Every relayed session drops, staggered over at most 5 min.
 
 - **D0 Build** (laptop, merged `main`):
   ```sh
   bun apps/relay/deploy/build.ts
   shasum -a 256 dist/tentacle-relay
-  scp dist/tentacle-relay root@142.132.169.22:/opt/tentacle-relay/tentacle-relay.new
-  scp apps/relay/deploy/relay.service root@142.132.169.22:/root/relay.service.new
-  scp apps/relay/deploy/Caddyfile.relay root@142.132.169.22:/root/Caddyfile.relay.new
+  scp dist/tentacle-relay root@<host>:/opt/tentacle-relay/tentacle-relay.new
+  scp apps/relay/deploy/relay.service root@<host>:/root/relay.service.new
+  scp apps/relay/deploy/Caddyfile.relay root@<host>:/root/Caddyfile.relay.new
   ```
 - **D1 Back up** all three artefacts (rollback restores them together):
   ```sh
@@ -751,5 +751,5 @@ because the deploy host has no `AAAA` record today.
 
 #### Orchestrator decisions (owner night delegation 2026-11-15)
 
-Every owner question: the recommendation. Exception, Q4 (roll-out): merge only; the deploy to 142.132.169.22 waits for the owner (morning), following the plan's deploy section with rollback.
+Every owner question: the recommendation. Exception, Q4 (roll-out): merge only; the deploy to <host> waits for the owner (morning), following the plan's deploy section with rollback.
 *— claude-opus-5-5 (orchestrator), 2026-11-15*

@@ -12,7 +12,7 @@ executor writes and reviews these artefacts; no executor touches the server,
 DNS, Caddy or the systemd on the box. Every command below is run by the owner (or
 explicitly authorised by them), and each can be checked before the next.
 
-- Host: the site's box `142.132.169.22` (decision 9)
+- Host: the site's host `<host>` (decision 9)
 - Public name: `relay.tentacle.so`, TLS terminated by Caddy
 - Bind: `127.0.0.1:4100` (loopback only — the relay never listens publicly)
 - Files here: `apps/relay/deploy/{build.ts,relay.service,Caddyfile.relay}` and
@@ -25,7 +25,7 @@ explicitly authorised by them), and each can be checked before the next.
 | # | Check | Why |
 |---|---|---|
 | 1 | `bun --version` ≥ 1.4.3 on the BUILD machine (not the host) | `engines.bun`; the compiled-binary worker path needs it |
-| 2 | Root/sudo on `142.132.169.22` | systemd unit, `/opt`, Caddy |
+| 2 | Root/sudo on `<host>` | systemd unit, `/opt`, Caddy |
 | 3 | Caddy already serving the site's other names | this runbook adds one site block, it does not install Caddy |
 | 4 | The branch carrying this runbook is merged, and `bun run check` is green | the unit and the Caddy block are guarded by `apps/relay/test/deploy.test.ts` |
 
@@ -72,7 +72,7 @@ One-time: a system user with no home, no shell and no rights beyond running the
 binary.
 
 ```sh
-# as root on 142.132.169.22
+# as root on <host>
 useradd --system --no-create-home --home-dir /nonexistent \
         --shell /usr/sbin/nologin --user-group relay
 install -d -o root -g root -m 0755 /opt/tentacle-relay
@@ -81,14 +81,14 @@ install -d -o root -g root -m 0755 /opt/tentacle-relay
 Copy the binary from the build machine (from the build machine):
 
 ```sh
-scp dist/tentacle-relay root@142.132.169.22:/opt/tentacle-relay/tentacle-relay.new
+scp dist/tentacle-relay root@<host>:/opt/tentacle-relay/tentacle-relay.new
 ```
 
 Then on the host — install it as an **atomic replace**, so a running relay keeps
 its inode and a half-copied file is never executable by the unit:
 
 ```sh
-# as root on 142.132.169.22
+# as root on <host>
 cd /opt/tentacle-relay
 chown root:root tentacle-relay.new
 chmod 0755 tentacle-relay.new
@@ -105,7 +105,7 @@ sha256sum /opt/tentacle-relay/tentacle-relay
 ## 3. The systemd unit
 
 ```sh
-# as root on 142.132.169.22 — the file is apps/relay/deploy/relay.service
+# as root on <host> — the file is apps/relay/deploy/relay.service
 install -o root -g root -m 0644 relay.service /etc/systemd/system/relay.service
 systemctl daemon-reload
 systemd-analyze verify /etc/systemd/system/relay.service   # no output = clean
@@ -134,19 +134,19 @@ If it fails: `journalctl -u relay.service -b --no-pager` first, then step 9.
 
 ## 4. Caddy and TLS
 
-DNS first — an `A` record `relay.tentacle.so → 142.132.169.22` (a later move of
+DNS first — an `A` record `relay.tentacle.so → <host>` (a later move of
 the box is a DNS change, decision 9). Confirm it has propagated before Caddy
 asks for a certificate, or ACME fails and Caddy backs off:
 
 ```sh
-dig +short relay.tentacle.so        # → 142.132.169.22
+dig +short relay.tentacle.so        # → <host>
 ```
 
 Then the site block. Caddy obtains and renews the certificate itself; there is no
 key to install here (unlike the APNs `.p8`, §6).
 
 ```sh
-# as root on 142.132.169.22 — the file is apps/relay/deploy/Caddyfile.relay
+# as root on <host> — the file is apps/relay/deploy/Caddyfile.relay
 install -o root -g root -m 0644 Caddyfile.relay /etc/caddy/relay.tentacle.so.caddy
 ```
 
@@ -270,11 +270,11 @@ them out of the repo too.
 
 ```sh
 # build machine → host
-scp AuthKey_ABC123DEFG.p8 root@142.132.169.22:/root/apns-key.p8
+scp AuthKey_ABC123DEFG.p8 root@<host>:/root/apns-key.p8
 ```
 
 ```sh
-# as root on 142.132.169.22
+# as root on <host>
 install -d -o root -g root -m 0755 /etc/tentacle-relay
 install -o root -g root -m 0400 /root/apns-key.p8 /etc/tentacle-relay/apns-key.p8
 shred -u /root/apns-key.p8                     # no second copy
@@ -337,7 +337,7 @@ partial set makes `readApnsKeySource` refuse and push stays off).
 ### 6.2 Install the unit and restart
 
 ```sh
-# as root on 142.132.169.22 — the file is apps/relay/deploy/relay.service
+# as root on <host> — the file is apps/relay/deploy/relay.service
 install -o root -g root -m 0644 relay.service /etc/systemd/system/relay.service
 systemctl daemon-reload
 systemd-analyze verify /etc/systemd/system/relay.service   # no output = clean
@@ -378,7 +378,7 @@ point `apns.conf` at its ID.
 must never cost the phones the relay:
 
 ```sh
-# as root on 142.132.169.22
+# as root on <host>
 rm -f /etc/systemd/system/relay.service.d/apns.conf \
       /etc/tentacle-relay/apns-key.p8 /etc/tentacle-relay/apns.conf
 rmdir /etc/systemd/system/relay.service.d 2>/dev/null || true
@@ -420,7 +420,7 @@ APNs token), and it does not pretend to.
 ```sh
 # build machine
 bun apps/relay/deploy/build.ts
-scp dist/tentacle-relay root@142.132.169.22:/opt/tentacle-relay/tentacle-relay.new
+scp dist/tentacle-relay root@<host>:/opt/tentacle-relay/tentacle-relay.new
 
 # host — keep the current binary as `.previous` first (step 8 rolls back to it)
 cd /opt/tentacle-relay
@@ -570,8 +570,4 @@ limit are closed before the relay sees them, so `refusedOversize` omits them.
 
 ## Deploy log
 
-- **2026-11-15 02:05 — first deploy (orchestrator, owner request).** Host 142.132.169.22 (Rocky Linux 9.8, x86_64). Binary sha256 `0d40597dafcf9f39c1c53cefc843b91c525dc19b57e67948ecea4bdf1e453799` at `/opt/tentacle-relay/tentacle-relay`; `relay.service` enabled (active, `relay listening on ws://127.0.0.1:4100`, push off). **Caddy runs in a podman container** (`caddy:2.8.4`, host network, `/etc/caddy` bind-mounted): validate/reload with `podman exec caddy caddy validate|reload --config /etc/caddy/Caddyfile --adapter caddyfile`, not `systemctl reload caddy`. `import /etc/caddy/relay.tentacle.so.caddy` appended to `/etc/caddy/Caddyfile` (backup `/root/Caddyfile.bak-20261115-010149`); certificate obtained; `https://relay.tentacle.so/healthz` → 200 `{"ok":true,"v":1}`; tentacle.so and gestionale.farci.to still 200.
-- **2026-11-15 10:45 — relay-hardening deployed (orchestrator, owner OK).** Binary sha256 `68e366f76073a61342f2876e8d1fe3f905ff35703ed05eba572479cbd224c9af` (main 7226ca7b); unit with `--trust-proxy` and no fleet-size `--max-*` flags; new `Caddyfile.relay` (path allowlist, HSTS). Checks: local healthz ok; external `/healthz` 200 + `strict-transport-security`, no `Server` header; `/` and `/.env` 404; `/v1/daemon` 426; tentacle.so and gestionale.farci.to 200. Rollback artefacts: `/opt/tentacle-relay/tentacle-relay.previous`, `/root/relay.service.previous`, `/root/relay.tentacle.so.caddy.previous`.
-- **2026-11-15 14:20 — APNs push on (D2, orchestrator, owner OK).** Binary sha256 `e452d6db29c67011653908c20ff6b99b8ad663fbb196dcdf00271eb8bd694cb2` (main d75cfe0e), smoke-tested on `127.0.0.1:4199` before install. Key installed per §6.1 (`/etc/tentacle-relay/apns-key.p8` 0400 root, `apns.conf` 0640 root:relay, key id in the journal only); `relay.service` (comment-only change) + drop-in `relay.service.d/apns.conf`; `ExecStart` shows `--trust-proxy` + the four `--apns-*` flags. Journal: `relay push on: topic so.tentacle.app key …`; `https://relay.tentacle.so/healthz` 200. §6.4 real-push smoke test pending a push-enabled device build. Rollback artefacts: `/opt/tentacle-relay/tentacle-relay.previous` (68e366f7…), `/root/relay.service.previous`; reverting push is §6.3.
-
-- 2026-11-27 ~07:55 (owner «deploya anche relay-status»): main dc05e5a3 relay binary (`/__status` on 127.0.0.1:4101), previous kept as `/opt/tentacle-relay/tentacle-relay.prev-20261127`; restart OK, `/healthz` 200, both of the owner's serves re-registered within seconds (`registeredDaemons: 2`).
+Kept in the operator's private notes (not in the repo).

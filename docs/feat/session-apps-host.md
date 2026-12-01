@@ -438,14 +438,14 @@ In dependency order (protocol → app → deploy → docs):
 
 **Runbook** (`docs/ops/apps-host-deploy.md`) — sections: 0 preconditions (P0
 owner items: DNS host of `tentacle.so` and its API token; `*.apps` + `apps` A
-records → `142.132.169.22`; abuse mailbox; terms + privacy pages on `tentacle.so`;
+records → `<host>`; abuse mailbox; terms + privacy pages on `tentacle.so`;
 port 4200 free: `ss -ltn`) · 1 build (`bun apps/apps-host/deploy/build.ts`) ·
 2 install (user, `/opt`, `/var/lib/tentacle-apps` 0700, `/etc/tentacle-apps`
 root-owned 0755 with an empty `takedowns`) · 3 unit · 4 **Caddy with a DNS
 module**: build `caddy:2.8.4` + the provider module with `xcaddy` into a new image
 tag, `caddy validate` against the WHOLE current Caddyfile, swap the container
-keeping the old image for rollback (this touches `tentacle.so`, the relay and
-`gestionale.farci.to` — do it in a quiet window); fallback if the DNS host has
+keeping the old image for rollback (this touches every site on the host — do it
+in a quiet window); fallback if the DNS host has
 no API: delegate `_acme-challenge.apps.tentacle.so` by CNAME to an acme-dns
 instance (`caddy-dns/acmedns`) · 5 smoke tests (`/healthz`; a signed publish
 with a throwaway key from a laptop script; **in Safari and Chrome: link →

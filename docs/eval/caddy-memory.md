@@ -5,7 +5,7 @@ Type: eval · Size: S · Blast: contained (ops config, nothing applied) · Suite
 ## Context
 *— claude-sonnet-5-5, 2026-11-28*
 
-**Question.** In the 28/11 production load test ([relay-load-test-2026-11-28.md](../ops/relay-load-test-2026-11-28.md))
+**Question.** In the 28/11 production load test ((the report is in the operator's private notes (not in the repo)))
 Caddy v2.11.9 went from 60 to 861 MB RSS with ~4,700 TLS WebSocket connections (~0.18 MB/conn) and stayed at 862 MB
 after every client closed. An earlier smaller run stayed at 283 MB for 10+ min. Is it a leak, is it fixable, or should
 something else replace Caddy?
@@ -129,13 +129,13 @@ streaming limit). Net: more moving parts for a saving that Caddy F gives mostly 
    a. `-e GODEBUG=disablethp=1` — fixes the non-return (A).
    b. `-e GOMEMLIMIT=700MiB` — bounds garbage headroom; safe up to ~(0.7 GiB / 1.3) / 0.12 MB ≈ 4,500 WS;
       raise with box RAM, never set below 1.3× the expected live set.
-   c. `--memory=900m --memory-swap=900m` — hard backstop so mongod/relay/farcito are never OOM-victims;
+   c. `--memory=900m --memory-swap=900m` — hard backstop so the relay and the other services on the host are never OOM-victims;
       add `--restart=always` (D: at the limit Caddy is killed, not slowed).
    d. In `Caddyfile.relay`, inside `reverse_proxy { … }`: `stream_buffer_size 4KiB` (−60 % heap per WS; frames here
       are ≤ a few KiB, a smaller buffer only costs more syscalls on big frames).
    Alternative to (a) when the host allows it: `echo madvise > /sys/kernel/mm/transparent_hugepage/enabled`
-   (persist via sysctl/udev or `transparent_hugepage=madvise` on the kernel command line) — fixes it for mongod and
-   every other process too; same effect, host-wide, so ask before doing it.
+   (persist via sysctl/udev or `transparent_hugepage=madvise` on the kernel command line) — fixes it for every other
+   process too; same effect, host-wide, so ask before doing it.
 3. **Roll out:** the container recreate cuts every socket (daemons re-register with jitter, F1–F3), so do it at a quiet hour;
    `caddy reload` is not enough, env and limits need a new container. Keep the old run command for rollback.
 4. **Verify:** (i) `podman exec caddy cat /proc/1/status | grep VmRSS` idle ~50 MB;
