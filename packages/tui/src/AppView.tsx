@@ -60,6 +60,7 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
     st,
     field,
     permission,
+    desktopControl,
     dock,
     drawerJob,
     linkView,
@@ -296,6 +297,7 @@ export function AppView({ model }: { readonly model: AppViewModel }): ReactEleme
           hiddenAbove={hiddenAbove}
           expandAll={expandAll}
           autoApprove={permission.autoApprove}
+          {...(desktopControl === true ? { desktopControl: true } : {})}
           capsMarker={capsShown}
           browser={browserSign}
           pill={pill}

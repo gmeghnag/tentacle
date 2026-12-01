@@ -793,6 +793,13 @@ export interface BuildAgentOptions {
    * `previews.enabled` passes it — never the worker or a pod daemon.
    */
   readonly previews?: (() => import("@tentacle/core").PreviewsLink | null) | undefined;
+  /**
+   * May THIS turn's desktop actions run without asking (docs/feat/
+   * desktop-auto-accept.md D3)? The LAZY seam `AgentContext.desktopAuto` hands
+   * the factory, read per call on the daemon's LIVE auto-accept — passed only
+   * where a desktop toolset exists (the worker and `serve`), never a pod.
+   */
+  readonly desktopAuto?: ((turnId: string) => boolean) | undefined;
   readonly workloadShell?:
     | { readonly backend: import("@tentacle/tools").WorkloadShellBackend }
     | undefined;
@@ -1553,6 +1560,9 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
       maxEdge: imageFileMaxEdge(config.provider),
       maxImageBytes: imageLimitValues.maxBytes,
       ask: (req, opts) => permissions.request(req, opts),
+      // D3/D4: the session's lend, read per action (a switch flipped mid-turn is
+      // seen at the very next one); absent → today's asks.
+      ...(options.desktopAuto !== undefined ? { auto: options.desktopAuto } : {}),
     })) {
       tools.register(tool);
     }

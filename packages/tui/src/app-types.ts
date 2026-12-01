@@ -896,6 +896,12 @@ export interface AppProps {
    */
   readonly autoAcceptShared?: AutoAcceptSharedFeed;
   /**
+   * This client's daemon controls the PERSON's own desktop, so the session's
+   * auto-accept also lends it (feat/desktop-auto-accept D7): the status bar says
+   * `auto-accept on (+desktop)`.
+   */
+  readonly desktopControl?: boolean;
+  /**
    * `/move` (docs/feat/session-hop.md D3): this session may move to another
    * target. Absent → `/move` says it is not available here (D8).
    */

@@ -168,6 +168,14 @@ export interface AgentContext {
    */
   readonly artifacts?: ArtifactSink;
   /**
+   * May this TURN's desktop actions be lent without asking (docs/feat/
+   * desktop-auto-accept.md D3)? Lazy like `modelLink`, and answered by the
+   * session: its LIVE auto-accept AND a turn this daemon saw the person start.
+   * Absent → never lent (today's asks); a pod daemon never gets a desktop
+   * toolset at all, so the seam is inert there by construction.
+   */
+  readonly desktopAuto?: (turnId: string) => boolean;
+  /**
    * A LIVE session's state the new agent must take over instead of building
    * its own (`session/update_settings`, docs/feat/session-settings-apply.md):
    * its broker (the requester is installed on it), its jobs (their exits are
@@ -1983,6 +1991,9 @@ export class SessionHost {
       ...(this.opts.schedules ? { schedules: () => bound.hosted?.scheduleLink() ?? null } : {}),
       ...(this.opts.apps ? { apps: () => bound.hosted?.appsLink() ?? null } : {}),
       ...(this.opts.previews ? { previews: () => bound.hosted?.previewsLink() ?? null } : {}),
+      // D3: the desktop lend is the SESSION's answer, read per call — a switch
+      // flipped mid-turn changes the very next action (D2).
+      desktopAuto: (turnId: string) => bound.hosted?.desktopAuto(turnId) ?? false,
     });
     // core `ChatMessage` is structurally the wire schema.
     const session = new Session(agent, id, messages && messages.length > 0 ? { messages } : {});
@@ -2150,6 +2161,7 @@ export class SessionHost {
       ...(this.opts.schedules ? { schedules: () => hosted.scheduleLink() } : {}),
       ...(this.opts.apps ? { apps: () => hosted.appsLink() } : {}),
       ...(this.opts.previews ? { previews: () => hosted.previewsLink() } : {}),
+      desktopAuto: (turnId: string) => hosted.desktopAuto(turnId),
     });
     const foreign =
       next.permissions !== reuse.permissions ||

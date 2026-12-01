@@ -100,6 +100,8 @@ export interface TuiOptions {
    * flips to report.
    */
   readonly autoAcceptShared?: AutoAcceptSharedFeed;
+  /** The daemon controls THIS Mac's desktop: `auto-accept on (+desktop)` (D7). */
+  readonly desktopControl?: boolean;
   /** `/move` (docs/feat/session-hop.md D3): present only on a hop-capable origin (D8). */
   readonly hop?: HopFeed;
   /** Where the session is, live (the badge and `daemonInPod` follow a hop). */
@@ -221,6 +223,7 @@ export async function startTui(agent: Agent | null, options: TuiOptions): Promis
         {...(options.runQuit ? { runQuit: options.runQuit } : {})}
         {...(options.autoAccept ? { autoAccept: options.autoAccept } : {})}
         {...(options.autoAcceptShared ? { autoAcceptShared: options.autoAcceptShared } : {})}
+        {...(options.desktopControl ? { desktopControl: true } : {})}
         {...(options.hop ? { hop: options.hop } : {})}
         {...(options.pair ? { pair: options.pair } : {})}
         {...(options.initialCommands !== undefined

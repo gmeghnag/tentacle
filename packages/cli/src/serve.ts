@@ -284,6 +284,12 @@ export function createServeAgent(
     readonly apps?: () => AppsLink | null;
     /** The session's container previews (docs/feat/container-apps-devices.md). */
     readonly previews?: () => PreviewsLink | null;
+    /**
+     * May THIS turn's desktop actions be lent without asking (docs/feat/
+     * desktop-auto-accept.md D3)? The session's own answer, read per call —
+     * `serve` spreads its `AgentContext` in, so the daemon's seam arrives here.
+     */
+    readonly desktopAuto?: (turnId: string) => boolean;
   },
   /** The daemon-wide MCP set: its tools join every registry this builds (S2). */
   mcpHub?: Pick<McpHub, "onBuilt">,
@@ -335,6 +341,9 @@ export function createServeAgent(
       // The user's own desktop (desktop-control D1), only when a helper is
       // installed AND its probe said `ok`. `tunnelledAgent` (a pod) never passes it.
       ...(desktop !== undefined ? { desktop } : {}),
+      // D3 (docs/feat/desktop-auto-accept.md): auto-accept's desktop lend, read
+      // per action from the session. A pod daemon reports none → never lent.
+      ...(ctx.desktopAuto ? { desktopAuto: ctx.desktopAuto } : {}),
     },
   );
   // The MCP tools join THIS registry too — now, or at settle through the hub's

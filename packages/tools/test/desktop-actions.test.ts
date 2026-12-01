@@ -108,6 +108,11 @@ function harness(
     armError?: unknown;
     /** The host's OS, as the probe reports it (feat d5, OD13). */
     os?: "darwin" | "win32";
+    /**
+     * May this turn's actions be LENT without asking (feat/desktop-auto-accept
+     * D4)? The host's live answer, as `DesktopImageLimits.auto` receives it.
+     */
+    auto?: (turnId: string) => boolean;
   } = {},
 ) {
   const calls: Call[] = [];
@@ -165,7 +170,12 @@ function harness(
     ...(over.os === undefined ? {} : { os: over.os }),
     textNet: (t) => t.replace("PLANTED", "[redacted]"),
   });
-  const tools = set.tools({ maxEdge: 1568, maxImageBytes: 5_000_000, ask });
+  const tools = set.tools({
+    maxEdge: 1568,
+    maxImageBytes: 5_000_000,
+    ask,
+    ...(over.auto === undefined ? {} : { auto: over.auto }),
+  });
   const by = (name: string): Tool<never> => {
     const tool = tools.find((t) => t.name === name);
     if (tool === undefined) throw new Error(`no tool ${name}`);
@@ -907,5 +917,136 @@ describe("the lease duration the person chose (d4c)", () => {
     expect(h.asked[0]?.desktopLease).toBeUndefined();
     expect(h.leases.lookup("session-1")).toBeNull();
     expect(h.arms.map((arm) => arm.kind)).toEqual(["once"]);
+  });
+});
+
+/**
+ * feat/desktop-auto-accept (D1–D5, amend. 1/amend. 2): with the session's
+ * auto-accept on and the turn positively the person's own, the desktop is LENT —
+ * one ask per app per session, then no ask; and a person's stop takes it back at
+ * once. Mutation for the block: drop `limits.auto` from `decisionCtx` → every
+ * `expect(asked.length)` below is the un-lent count.
+ */
+describe("auto-accept lends the session its own desktop", () => {
+  const auto = (turnId: string) => turnId === "t1" || turnId === "t2";
+
+  const both = [notes(), notes({ id: "w-budget", title: "Budget" })];
+
+  test("T2: one ask per app, then no ask on ANY window of it", async () => {
+    const h = harness({ auto, windows: both });
+    const type = h.by("desktop_type");
+    const ctx = h.ctx("t1");
+    const first = await type.execute({ window: "w-notes", text: "one" } as never, ctx);
+    expect(first?.isError).toBeUndefined();
+    // amend. 1: ONE ask, and it asks for the APP for the session.
+    expect(h.asked.length).toBe(1);
+    expect(h.asked[0]?.title).toContain("for this session");
+    // Its approval is the lend: the APP for the session, on the person's own
+    // lease (their explicit 10 min — OD5 leaves that one alone).
+    expect(h.leases.grantView("session-1")?.apps).toEqual(["notes"]);
+    expect(h.leases.lookup("session-1")?.implicit).toBeUndefined();
+    expect(h.arms.map((arm) => arm.kind)).toEqual(["lease"]);
+    // The next action: NOTHING asked, and the very same lease token acts.
+    const second = await type.execute({ window: "w-notes", text: "two" } as never, ctx);
+    expect(second?.isError).toBeUndefined();
+    expect(h.asked.length).toBe(1);
+    expect(h.arms.map((arm) => arm.kind)).toEqual(["lease"]);
+    expect(h.op("input").map((args) => args.token)).toEqual(["tok-1", "tok-1"]);
+    // A SECOND window of the same app: lent too, no ask, the lease replaced
+    // (`moved`) — never a person's stop, so the turn stays lent.
+    const third = await type.execute({ window: "w-budget", text: "three" } as never, ctx);
+    expect(third?.isError).toBeUndefined();
+    expect(h.asked.length).toBe(1);
+    expect(h.arms.map((arm) => arm.kind)).toEqual(["lease", "lease"]);
+    expect(h.leases.lookup("session-1")?.implicit).toBe(true);
+  });
+
+  test("T2: a hard chord runs on a one-shot on a lent app, with no ask (OD1)", async () => {
+    const h = harness({ auto });
+    const type = h.by("desktop_type");
+    const keys = h.by("desktop_keys");
+    await type.execute({ window: "w-notes", text: "one" } as never, h.ctx("t1"));
+    expect(h.asked.length).toBe(1);
+    // Paste — a chord outside the allowlist, asked EVERY time without auto.
+    const pasted = await keys.execute({ window: "w-notes", keys: "cmd+v" } as never, h.ctx("t1"));
+    expect(pasted?.isError).toBeUndefined();
+    expect(h.asked.length).toBe(1);
+    expect(h.arms.map((arm) => arm.kind)).toEqual(["lease", "once"]);
+  });
+
+  test("T2: a terminal window asks every time, even on a lent session (amend. 2)", async () => {
+    const h = harness({
+      auto,
+      windows: [notes({ id: "w-term", app: "Terminal", title: "Terminal" })],
+    });
+    const type = h.by("desktop_type");
+    await type.execute({ window: "w-term", text: "one" } as never, h.ctx("t1"));
+    await type.execute({ window: "w-term", text: "two" } as never, h.ctx("t1"));
+    expect(h.asked.length).toBe(2);
+    expect(h.leases.lookup("session-1")).toBeNull();
+    expect(h.asked[1]?.title).toContain("asked every time");
+  });
+
+  test("T3: a person's stop takes the lend back — this turn and that app", async () => {
+    const h = harness({ auto });
+    const type = h.by("desktop_type");
+    await type.execute({ window: "w-notes", text: "one" } as never, h.ctx("t1"));
+    expect(h.asked.length).toBe(1);
+    const token = h.leases.tokenOf("session-1");
+    expect(token).not.toBeNull();
+    // The helper's own news: the person typed, or hit the hotkey. NOT a stop
+    // the person did not make: `expiry` is not in this class (D5).
+    h.leases.onHelperEvent({ event: "stopped", token: token ?? "", reason: "user-input" });
+    expect(h.leases.isRevoked("session-1", "t1")).toBe(true);
+    expect(h.leases.lastEnd("session-1")?.reason).toBe("user-input");
+    // The next action of THAT turn asks — never re-granted in it.
+    await type.execute({ window: "w-notes", text: "two" } as never, h.ctx("t1"));
+    expect(h.asked.length).toBe(2);
+    // The turn ends; the APP's lend went with the stop (amend. 1), so the next
+    // turn is a fresh first contact — one ask, then lent again.
+    h.leases.turnFinished("session-1", "t1");
+    expect(h.leases.isRevoked("session-1", "t1")).toBe(false);
+    expect(h.leases.grantView("session-1")).toBeUndefined();
+    await type.execute({ window: "w-notes", text: "three" } as never, h.ctx("t2"));
+    expect(h.asked.length).toBe(3);
+    await type.execute({ window: "w-notes", text: "four" } as never, h.ctx("t2"));
+    expect(h.asked.length).toBe(3);
+  });
+
+  test("T3b: a stop on a ONE-SHOT token revokes that turn too", async () => {
+    const h = harness({ auto });
+    const type = h.by("desktop_type");
+    const keys = h.by("desktop_keys");
+    await type.execute({ window: "w-notes", text: "one" } as never, h.ctx("t1"));
+    await keys.execute({ window: "w-notes", keys: "cmd+v" } as never, h.ctx("t1"));
+    // The one-shot's token, taken by the {@type DesktopArm} list: it is `once`.
+    const once = h.arms.find((arm) => arm.kind === "once");
+    expect(once).toBeDefined();
+    h.leases.onHelperEvent({ event: "stopped", token: once?.token ?? "", reason: "hotkey" });
+    expect(h.leases.isRevoked("session-1", "t1")).toBe(true);
+    // Same turn, same session: the next action asks.
+    const before = h.asked.length;
+    await keys.execute({ window: "w-notes", keys: "cmd+v" } as never, h.ctx("t1"));
+    expect(h.asked.length).toBe(before + 1);
+  });
+
+  test("T7: auto-accept off mid-turn ends the LENT lease and asks again (OD5)", async () => {
+    let on = true;
+    const h = harness({ auto: (turnId) => on && turnId === "t1", windows: both });
+    const type = h.by("desktop_type");
+    // First contact: the person's own approval (a person-granted lease, untouched
+    // by the switch below), then a second window — the LEANT one.
+    await type.execute({ window: "w-notes", text: "one" } as never, h.ctx("t1"));
+    await type.execute({ window: "w-budget", text: "two" } as never, h.ctx("t1"));
+    expect(h.asked.length).toBe(1);
+    expect(h.leases.lookup("session-1")?.implicit).toBe(true);
+    // The person flips the switch: the lend is void, and so is the app's grant.
+    on = false;
+    await type.execute({ window: "w-budget", text: "three" } as never, h.ctx("t1"));
+    expect(h.asked.length).toBe(2);
+    expect(h.leases.lastEnd("session-1")?.reason).toBe("auto-off");
+    expect(h.leases.grantView("session-1")).toBeUndefined();
+    // The ask it fell back to is today's ask: its approval is a PERSON lease.
+    expect(h.leases.lookup("session-1")?.implicit).toBeUndefined();
   });
 });

@@ -101,6 +101,11 @@ export function workerAgentFactory(
     readonly schedules?: () => ScheduleLink | null;
     /** The session's published apps (docs/feat/session-apps-publish.md D1). */
     readonly apps?: () => AppsLink | null;
+    /**
+     * May THIS turn's desktop actions be lent without asking (docs/feat/
+     * desktop-auto-accept.md D3)? The session's own answer, read per call.
+     */
+    readonly desktopAuto?: (turnId: string) => boolean;
   },
   options: {
     readonly skillScan?: SkillScan;
@@ -152,6 +157,8 @@ export function workerAgentFactory(
       // The laptop's own desktop (desktop-control D1), only when a helper is
       // installed AND its probe said `ok`; a pod daemon never passes this.
       ...(options.desktop ? { desktop: options.desktop } : {}),
+      // D3: auto-accept's desktop lend, when the session reports it (per call).
+      ...(ctx.desktopAuto ? { desktopAuto: ctx.desktopAuto } : {}),
     },
   );
 }

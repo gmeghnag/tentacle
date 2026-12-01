@@ -21,10 +21,13 @@ import {
   type DesktopAction,
   type DesktopContext,
   type DesktopDecision,
+  type DesktopGrants,
   type DesktopLease,
+  type DesktopRemember,
   type DesktopWindow,
   type LeaseEndReason,
   type PersonOrigin,
+  appKey,
   endLease,
   extendLease,
   grantLease,
@@ -88,11 +91,25 @@ const STOP_REASONS: Readonly<Record<string, LeaseEndReason>> = {
   expired: "expiry",
 };
 
+/**
+ * The reasons that are a PERSON stopping (feat/desktop-auto-accept D5): after
+ * one, that turn is not lent again — the next action asks. `expiry`,
+ * `window-closed`, `moved` and `auto-off` are not.
+ */
+const PERSON_STOPS: ReadonlySet<LeaseEndReason> = new Set(["stop", "user-input", "focus-lost"]);
+
 interface Held {
   readonly id: string;
   lease: DesktopLease;
   readonly token: string;
   timer?: unknown;
+}
+
+/** What one session's person allowed under auto-accept (feat/desktop-auto-accept). */
+interface SessionGrants {
+  readonly apps: Set<string>;
+  display: boolean;
+  clipboardRead: boolean;
 }
 
 const recordOf = (row: Held): DesktopLeaseRecord => ({
@@ -108,6 +125,19 @@ export class DesktopLeases {
   private readonly endedBy = new Map<
     string,
     { readonly reason: LeaseEndReason; readonly at: number }
+  >();
+  /**
+   * Auto-accept's per-session lends (feat/desktop-auto-accept D1): the apps the
+   * person allowed, and the two disclosures allowed once per session. Memory
+   * only, never persisted, never on the wire — a restart asks again.
+   */
+  private readonly grants = new Map<string, SessionGrants>();
+  /** `sessionId` → the turn a person's stop revoked (D5): that turn asks, always. */
+  private readonly revoked = new Map<string, string>();
+  /** A one-shot token → whose it is, so a stop on it revokes that turn (D5/T3b). */
+  private readonly onceByToken = new Map<
+    string,
+    { readonly sessionId: string; readonly turnId: string; readonly app: string }
   >();
 
   constructor(options: DesktopLeaseStoreOptions) {
@@ -143,6 +173,73 @@ export class DesktopLeases {
   /** The label the indicator shows for this session. */
   holderOf(sessionId: string): string {
     return this.labelOf(sessionId);
+  }
+
+  /** What this session's person already allowed under auto-accept (D1). */
+  grantView(sessionId: string): DesktopGrants | undefined {
+    const held = this.grants.get(sessionId);
+    if (held === undefined) return undefined;
+    return {
+      ...(held.apps.size > 0 ? { apps: [...held.apps] } : {}),
+      ...(held.display ? { display: true as const } : {}),
+      ...(held.clipboardRead ? { clipboardRead: true as const } : {}),
+    };
+  }
+
+  /**
+   * An approval under auto-accept remembers what it allowed — the app (amend. 1)
+   * or the once-per-session disclosure (amend. 2) — for the rest of the session.
+   */
+  remember(sessionId: string, what: DesktopRemember, app?: string): void {
+    const held = this.grants.get(sessionId) ?? {
+      apps: new Set<string>(),
+      display: false,
+      clipboardRead: false,
+    };
+    if (what === "app") {
+      const key = appKey(app ?? "");
+      if (key !== "") held.apps.add(key);
+    } else if (what === "display") {
+      held.display = true;
+    } else {
+      held.clipboardRead = true;
+    }
+    this.grants.set(sessionId, held);
+  }
+
+  /** Auto-accept off (OD5): every lend of this session is void — the next action asks. */
+  forgetGrants(sessionId: string): void {
+    this.grants.delete(sessionId);
+  }
+
+  /** Did a person's stop end this very turn (D5)? Then nothing is lent in it. */
+  isRevoked(sessionId: string, turnId: string): boolean {
+    return turnId !== "" && this.revoked.get(sessionId) === turnId;
+  }
+
+  /**
+   * Auto-accept off mid-lease (OD5): a LEANT lease is over at once. A
+   * person-granted one is untouched — it is theirs, not the switch's.
+   */
+  endImplicit(sessionId: string): void {
+    if (this.held.get(sessionId)?.lease.implicit === true) {
+      this.close(sessionId, "auto-off");
+    }
+  }
+
+  /**
+   * Open a lease with NO ask (feat/desktop-auto-accept D1): the session lends a
+   * window whose app its person already allowed. A lease already held for
+   * another window ends `moved` (never a person's stop, so the turn stays lent).
+   */
+  async openImplicit(
+    action: DesktopAction,
+    ctx: DesktopContext,
+    minutes?: number,
+  ): Promise<DesktopLeaseRecord | null> {
+    const lease = grantLease({ verdict: "grant" }, action, ctx, minutes);
+    if (lease === null) return null;
+    return this.hold(lease, "moved");
   }
 
   /**
@@ -207,6 +304,21 @@ export class DesktopLeases {
   ): Promise<DesktopLeaseRecord | null> {
     const lease = grantLease(decision, action, ctx, minutes);
     if (lease === null) return null;
+    return this.hold(lease, "turn-end");
+  }
+
+  /**
+   * Remember a lease and ARM it on the helper (the ONE place that does both, so
+   * an ask-approved and a lent lease cannot diverge). `endedReason` is why a
+   * lease already held for this session ends.
+   *
+   * The arm is awaited BEFORE the caller acts: a refusal (another session,
+   * `busy`) propagates and NOTHING is stored, so nothing is ever acted on.
+   */
+  private async hold(
+    lease: DesktopLease,
+    endedReason: LeaseEndReason,
+  ): Promise<DesktopLeaseRecord> {
     const token = this.mint();
     try {
       await this.options.arm(this.armOf(lease, token, "lease"));
@@ -216,10 +328,10 @@ export class DesktopLeases {
       this.options.disarm(token);
       throw e;
     }
-    const existing = this.held.get(lease.sessionId);
-    if (existing !== undefined) {
-      // A dead lease an earlier turn left behind (its turn-end was missed).
-      this.close(lease.sessionId, "turn-end");
+    if (this.held.get(lease.sessionId) !== undefined) {
+      // A dead lease an earlier turn left behind (its turn-end was missed), or
+      // one another window's lend replaces (D1 row 8).
+      this.close(lease.sessionId, endedReason);
     }
     const row: Held = { id: randomUUID(), lease, token };
     this.held.set(lease.sessionId, row);
@@ -229,14 +341,16 @@ export class DesktopLeases {
   }
 
   /**
-   * Arm a ONE-SHOT token for a hard op (launch, close, clipboard): asked every
-   * time, so it is armed for one op and disarmed right after it — it never
-   * becomes a lease and is never remembered as one.
+   * Arm a ONE-SHOT token for a hard op or a lent one under auto-accept: it is
+   * armed for one op and disarmed right after it — it never becomes a lease and
+   * is never remembered as one. `turnId` (auto-accept only) remembers WHOSE it
+   * is, so a stop on it revokes that turn (D5/T3b).
    */
   async armOnce(
     sessionId: string,
     target: DesktopWindow | undefined,
     expiresInMs: number,
+    turnId?: string,
   ): Promise<string> {
     const token = this.mint();
     await this.options.arm({
@@ -248,6 +362,9 @@ export class DesktopLeases {
       kind: "once",
       expiresInMs,
     });
+    if (turnId !== undefined && turnId !== "") {
+      this.onceByToken.set(token, { sessionId, turnId, app: target?.app ?? "" });
+    }
     return token;
   }
 
@@ -264,6 +381,12 @@ export class DesktopLeases {
     const row = this.held.get(sessionId);
     if (row === undefined) return;
     this.held.delete(sessionId);
+    // D5: a PERSON stopped it, so this turn is not lent again — and that app is
+    // the one the person refused, so its per-session grant goes too (amend. 1).
+    if (PERSON_STOPS.has(reason)) {
+      this.revoke(row.lease.sessionId, row.lease.turnId);
+      this.dropApp(row.lease.sessionId, row.lease.window.app);
+    }
     this.recordEnd(row.lease, reason);
     this.release(row);
     this.changed(sessionId);
@@ -274,8 +397,18 @@ export class DesktopLeases {
    * turn, so it dies here — and so does a lease an earlier turn left behind, so
    * that no token stays armed on the helper.
    */
-  turnFinished(sessionId: string, _turnId: string): void {
+  turnFinished(sessionId: string, turnId: string): void {
     this.close(sessionId, "turn-end");
+    // The revocation and the one-shot owners die WITH the turn: a new turn is a
+    // new loan (D5). The per-app grants are the SESSION's: they stay.
+    if (this.revoked.get(sessionId) === turnId) {
+      this.revoked.delete(sessionId);
+    }
+    for (const [token, owner] of [...this.onceByToken]) {
+      if (owner.sessionId === sessionId && owner.turnId === turnId) {
+        this.onceByToken.delete(token);
+      }
+    }
   }
 
   /** The helper exited (a crash, or the daemon went away): every lease is over. */
@@ -292,6 +425,15 @@ export class DesktopLeases {
    * is ignored and disarmed; the helper never extends by itself).
    */
   onHelperEvent(event: DesktopHelperEvent): void {
+    // A ONE-SHOT token's stop (D5/T3b): nothing is held for it, but the turn it
+    // belonged to must ask again — that is the person's own "no" for this turn.
+    const once = this.onceByToken.get(event.token);
+    if (once !== undefined && event.event === "stopped") {
+      this.onceByToken.delete(event.token);
+      this.revoke(once.sessionId, once.turnId);
+      this.dropApp(once.sessionId, once.app);
+      return;
+    }
     const row = this.rowOfToken(event.token);
     if (row === undefined) return;
     if (event.event === "stopped") {
@@ -315,6 +457,18 @@ export class DesktopLeases {
 
   private now(): number {
     return this.options.now();
+  }
+
+  /** D5: this turn is not lent again (an empty turn id is nothing to revoke). */
+  private revoke(sessionId: string, turnId: string): void {
+    if (turnId !== "") this.revoked.set(sessionId, turnId);
+  }
+
+  /** Amend. 1: a stop on an app takes back that app's lend for the session. */
+  private dropApp(sessionId: string, app: string): void {
+    const held = this.grants.get(sessionId);
+    if (held === undefined) return;
+    held.apps.delete(appKey(app));
   }
 
   private labelOf(sessionId: string): string {

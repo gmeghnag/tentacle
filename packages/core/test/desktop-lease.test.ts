@@ -794,3 +794,193 @@ describe("a 240-minute lease ends exactly like a 10-minute one (d4c)", () => {
     });
   });
 });
+
+/**
+ * feat/desktop-auto-accept D1 (+ the owner's amendments 1/2): with the session's
+ * auto-accept on, a turn it positively owns is LENT its own desktop — one ask
+ * per app per session, and these five still ask. Mutation for the whole block:
+ * drop the `auto`/`grants` reads in `decideDesktopAction` → every row here is
+ * back to the ask below.
+ */
+describe("auto-accept lends the session's own desktop (desktop-auto-accept)", () => {
+  const auto = (over: Partial<DesktopContext> = {}): DesktopContext =>
+    ctx({ auto: true, ...over });
+  const lent = { apps: ["notes"] } as const;
+
+  test("an app's FIRST contact asks once, and an app already lent is granted", () => {
+    expect(decideDesktopAction(null, action("type", { window: notes }), auto())).toEqual({
+      verdict: "ask",
+      hard: false,
+      reason: "no control lease on this window",
+      grants: true,
+      remember: "app",
+    });
+    // Mutation: key the grant on the window id (or ignore `grants`) → red.
+    expect(
+      decideDesktopAction(null, action("type", { window: notes }), auto({ grants: lent })),
+    ).toEqual({ verdict: "grant" });
+    // Case/space-insensitive, like the helper's own spelling.
+    expect(
+      decideDesktopAction(null, action("type", { window: notes }), auto({ grants: { apps: [" NOTES "] } })),
+    ).toEqual({ verdict: "grant" });
+    // Another app, still unlent, is ITS own first contact (amend. 1).
+    expect(
+      decideDesktopAction(null, action("type", { window: budget }), auto({ grants: lent })),
+    ).toEqual({
+      verdict: "ask",
+      hard: false,
+      reason: "no control lease on this window",
+      grants: true,
+      remember: "app",
+    });
+  });
+
+  test("auto OFF is exactly today's table (no `grant`, no `once`, no `remember`)", () => {
+    const rows: readonly DesktopAction[] = [
+      action("type", { window: notes }),
+      action("keys", { window: notes, hard: true }),
+      action("mouse", { window: notes }),
+      action("list_windows"),
+      action("launch", { app: "Notes" }),
+      action("close", { window: notes }),
+      action("clipboard_read"),
+      action("clipboard_write"),
+      action("display_capture"),
+    ];
+    for (const row of rows) {
+      const off = decideDesktopAction(null, row, ctx());
+      expect(["ask", "run"].includes(off.verdict)).toBe(true);
+      if (off.verdict === "run") {
+        expect(off.once).toBeUndefined();
+      }
+      if (off.verdict === "ask") {
+        expect(off.remember).toBeUndefined();
+      }
+      // A grant set on the context changes NOTHING when auto is off.
+      expect(decideDesktopAction(null, row, ctx({ grants: { ...lent, display: true } }))).toEqual(
+        off,
+      );
+    }
+  });
+
+  test("the listing, the clipboard write and a launch of a lent app run on a one-shot", () => {
+    for (const row of [
+      action("list_windows"),
+      action("clipboard_write"),
+      action("launch", { app: "Notes" }),
+      action("close", { window: notes }),
+    ]) {
+      expect(decideDesktopAction(null, row, auto({ grants: lent }))).toEqual({
+        verdict: "run",
+        once: true,
+      });
+    }
+    // `launch` naming an app nobody lent is that app's first contact.
+    expect(decideDesktopAction(null, action("launch", { app: "Finder" }), auto({ grants: lent })))
+      .toEqual({
+        verdict: "ask",
+        hard: true,
+        reason: "launching an app (Finder)",
+        grants: false,
+        remember: "app",
+      });
+  });
+
+  test("what still asks under auto: terminal/IDE and a password field EVERY time", () => {
+    expect(
+      decideDesktopAction(
+        null,
+        action("type", { window: { ...notes, app: "Terminal", terminal: true } }),
+        auto({ grants: { apps: ["terminal"] } }),
+      ),
+    ).toEqual({
+      verdict: "ask",
+      hard: true,
+      reason: "a terminal or an editor can answer tentacle's own prompts",
+      grants: false,
+    });
+    expect(
+      decideDesktopAction(
+        null,
+        action("type", { window: notes, passwordField: true }),
+        auto({ grants: lent }),
+      ),
+    ).toEqual({ verdict: "ask", hard: true, reason: "a password field", grants: false });
+  });
+
+  test("the whole screen and the clipboard are allowed ONCE per session (amend. 2)", () => {
+    expect(decideDesktopAction(null, action("display_capture"), auto())).toEqual({
+      verdict: "ask",
+      hard: true,
+      reason: "the whole screen",
+      grants: false,
+      remember: "display",
+    });
+    expect(decideDesktopAction(null, action("display_capture"), auto({ grants: { display: true } })))
+      .toEqual({ verdict: "run", once: true });
+    expect(decideDesktopAction(null, action("clipboard_read"), auto())).toEqual({
+      verdict: "ask",
+      hard: true,
+      reason: "reading the clipboard",
+      grants: false,
+      remember: "clipboard_read",
+    });
+    expect(
+      decideDesktopAction(null, action("clipboard_read"), auto({ grants: { clipboardRead: true } })),
+    ).toEqual({ verdict: "run", once: true });
+  });
+
+  test("a browser window asks once per browser app, then is lent like any app", () => {
+    expect(decideDesktopAction(null, action("type", { window: chrome }), auto())).toEqual({
+      verdict: "ask",
+      hard: true,
+      reason: "use the browser tools (Chrome)",
+      grants: false,
+      remember: "app",
+    });
+    expect(
+      decideDesktopAction(null, action("type", { window: chrome }), auto({ grants: { apps: ["chrome"] } })),
+    ).toEqual({ verdict: "grant" });
+  });
+
+  test("a hard chord is a one-shot on a lent app and a first contact elsewhere", () => {
+    expect(decideDesktopAction(null, action("keys", { window: notes, hard: true }), auto({ grants: lent })))
+      .toEqual({ verdict: "run", once: true });
+    expect(decideDesktopAction(null, action("keys", { window: notes, hard: true }), auto())).toEqual({
+      verdict: "ask",
+      hard: true,
+      reason: "that key chord (Notes)",
+      grants: false,
+      remember: "app",
+    });
+  });
+
+  test("a second window of a lent app replaces the lease; its own window still runs", () => {
+    const lease = leaseOn(notes);
+    const other = { ...notes, id: "w-notes-2", title: "Untitled 2" };
+    expect(
+      decideDesktopAction(lease, action("type", { window: other }), auto({ grants: lent })),
+    ).toEqual({ verdict: "grant" });
+    expect(decideDesktopAction(lease, action("type", { window: notes }), auto({ grants: lent })))
+      .toEqual({ verdict: "run" });
+    // An unlent app inside a live lease is that app's first contact, not a lease.
+    expect(decideDesktopAction(lease, action("type", { window: budget }), auto({ grants: lent })))
+      .toEqual({
+        verdict: "ask",
+        hard: true,
+        reason: "another window (Numbers)",
+        grants: false,
+        remember: "app",
+      });
+  });
+
+  test("never-capture and logout-class stay refused, lent or not (P4)", () => {
+    expect(
+      decideDesktopAction(
+        null,
+        action("type", { window: notes }),
+        auto({ neverCapture: ["notes"], grants: lent }),
+      ),
+    ).toEqual({ verdict: "refuse", reason: "this window is never captured or controlled" });
+  });
+});

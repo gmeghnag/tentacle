@@ -192,6 +192,13 @@ export interface ConnectionOptions {
    * approval).
    */
   readonly hooksTrustPrecheck?: HooksTrustPrecheck;
+  /**
+   * This connection is an EXTERNAL caller's (A2A/MCP), never a person's: set by
+   * `external/session-driver.ts` ALONE (docs/feat/desktop-auto-accept.md D2). A
+   * turn it starts is not recorded as the person's own, so the session's
+   * auto-accept lends it nothing — its asks stay `owner-only`.
+   */
+  readonly external?: true;
 }
 
 /**
@@ -242,6 +249,14 @@ export class Connection {
   private readonly watches = new Map<string, Watched>();
   /** The `daemon/discovery` subscription of THIS connection (at most one, F13). */
   private discoveryUnsubscribe: (() => void) | undefined;
+  /**
+   * This connection belongs to an EXTERNAL caller (A2A/MCP) —
+   * `external/session-driver.ts` is its only setter, from in-process
+   * `ConnectionOptions` no wire frame can set (docs/feat/desktop-auto-accept.md
+   * D2/P5). Its turns are never "the person's own": nothing this daemon may LEND
+   * (auto-accept's desktop loans) reaches a remote's request.
+   */
+  private readonly external: boolean;
   private readonly servesModel: boolean;
   /** The host's own project-hooks answer, before any client is asked (S4). */
   private readonly hooksTrustPrecheck: HooksTrustPrecheck | undefined;
@@ -296,6 +311,7 @@ export class Connection {
   ) {
     this.host = host;
     this.servesModel = options.servesModel === true;
+    this.external = options.external === true;
     this.principal = options.principal ?? { kind: "token" };
     this.hooksTrustPrecheck = options.hooksTrustPrecheck;
     this.previewDial = options.previewDial ?? dialLoopback;
@@ -894,6 +910,7 @@ export class Connection {
   // write does not fail the ack — the steer is queued; the daemon log has it.
   private async enqueue(params: EnqueueParams): Promise<EnqueueResult> {
     const hosted = this.lookup(params.sessionId);
+    this.ownTurn(hosted, params.turnId);
     hosted.enqueue(params.id, params.turnId, params.text, params.voice);
     await hosted.persisted();
     return {};
@@ -1402,6 +1419,7 @@ export class Connection {
   private prompt(params: PromptParams, signal?: AbortSignal): PromptResult | Promise<PromptResult> {
     refuseWakeTurnId(params.turnId);
     const hosted = this.lookup(params.sessionId);
+    this.ownTurn(hosted, params.turnId);
     if (hasDocuments(params.content)) {
       return this.promptWithDocuments(params, hosted, signal);
     }
@@ -1440,7 +1458,9 @@ export class Connection {
     });
     // Looked up AGAIN: the session may have been closed (or replaced) while
     // the extraction ran — a closed one refuses here, never takes a turn.
-    return this.lookup(params.sessionId).prompt(
+    const live = this.lookup(params.sessionId);
+    this.ownTurn(live, params.turnId);
+    return live.prompt(
       params.turnId,
       content,
       params.skill,
@@ -1456,7 +1476,20 @@ export class Connection {
   private sendNow(params: SendNowParams): PromptResult {
     refuseWakeTurnId(params.turnId);
     const hosted = this.lookup(params.sessionId);
+    this.ownTurn(hosted, params.turnId);
     return hosted.sendNow(params.turnId, params.interrupt, params.messages, this.askHooksTrust);
+  }
+
+  /**
+   * D2 (docs/feat/desktop-auto-accept.md): a turn this connection POSITIVELY
+   * starts is the person's own — UNLESS this connection is an external caller's,
+   * which is never the person and is never lent anything. Fail closed: a turn
+   * nobody recorded (a wake, a resumed one, a sub-agent call) asks as today.
+   */
+  private ownTurn(hosted: HostedSession, turnId: string): void {
+    if (this.external !== true) {
+      hosted.markOwnTurn(turnId);
+    }
   }
 
   private readonly askHooksTrust: AskHooksTrust = (request, signal) => {

@@ -1048,6 +1048,18 @@ export class HostedSession {
    */
   autoAccept = false;
   /**
+   * The turn in flight was positively started by a NON-external connection (D2 of
+   * feat/desktop-auto-accept.md), i.e. it is the person's own — the only turn the
+   * session's auto-accept may LEND a desktop to. Never persisted, never on the
+   * wire, and cleared as the turn ends: a restart, a wake and an external
+   * caller's turn all leave it false, which is what fails closed.
+   *
+   * A flag, not a set of ids: the id the TOOL compares is the agent's own
+   * (`agent.ts:1476`), minted after the daemon has started the turn, so this
+   * side cannot name it — `desktopAuto` answers for the turn in flight instead.
+   */
+  private ownTurnActive = false;
+  /**
    * When the session was pinned (`session/pin`, docs/feat/mobile-session-actions.md);
    * undefined = not pinned. List metadata: never the conversation, never `lastChangeAt`.
    */
@@ -4610,6 +4622,29 @@ export class HostedSession {
    * Synchronous, and idempotent per turn. State is set BEFORE the emit, so a
    * throwing sink can never leave the session "running" — nor skip the cut.
    */
+  /**
+   * Record `turnId` as the PERSON's own (D2): only `Connection` calls this, and
+   * only for a connection that is not an external caller's.
+   */
+  markOwnTurn(turnId: string): void {
+    if (turnId !== "") this.ownTurnActive = true;
+  }
+
+  /**
+   * May THIS turn's desktop actions be lent without asking (D2)? The session's
+   * LIVE auto-accept AND a turn this daemon saw the person start. Read per call,
+   * never cached (the switch can move mid-turn) — and an ask that is still raised
+   * is a human's whatever this returns (D6).
+   */
+  desktopAuto(turnId: string): boolean {
+    // The agent mints the turn id the TOOL carries, one per turn
+    // (`agent.ts:1476`, desktop-control D3 O1), so the daemon cannot key a set
+    // on it: what it holds is whether the turn in flight is the person's own.
+    // That answer is live, so a stale or finished turn can never borrow it, and
+    // a tool call with no turn id at all (a sub-agent's, a wake's) is refused.
+    return this.autoAccept && this.ownTurnActive && turnId !== "";
+  }
+
   private finishTurn(turnId: string, outcome: TurnEnd): void {
     const record = this.turns.get(turnId);
     if (!record || record.end) {
@@ -4618,6 +4653,8 @@ export class HostedSession {
     // A send-now turn that reached here started: its texts are in the history.
     const end = this.sendNowTurns.has(turnId) ? { ...outcome, delivered: true } : outcome;
     record.end = end;
+    // D2: the loan ends with the turn — the next one must earn it again.
+    this.ownTurnActive = false;
     if (this.wakeUnflushed === turnId) {
       this.wakeUnflushed = null;
     }
