@@ -241,4 +241,29 @@ elsewhere caused by the longer prompt is still unverified. No schema changed.
 
 ## Review
 
-*— <model-id>, <YYYY-MM-DD>*
+**Verdict: PASS (APPROVE).** No HIGH or MEDIUM findings.
+
+*— claude-opus-5-5, 2026-12-01* (signature requested by the spawn brief).
+**Correction:** the session that ran this review reports its model as
+`claude-sonnet-5-5`. That is the actual reviewer, and the same model as the
+planner, so shared blind spots are possible. The exec commit names deepseek.
+
+- **Gate:** `bun run test`: 23261 pass, 15 skip, 0 fail (skips not compared
+  with a `main` run; the diff adds none). Lint and typecheck clean. Touched
+  tests: 11/11.
+- **Premises:** TRUE for the exact-match upgrade, reset precedence, first-run
+  scaffold and `fs_multi_edit` semantics. The constant equals the extras file
+  (`===`). Both historical values of the constant found in `main`'s history are
+  in the former list. Other cited premises and the Repro script were not re-run
+  separately.
+- **Mutations** (reverted by editing; tree clean before this section):
+  - Removing the `TOOLRULES` entry fails only its R3 and R4.
+  - Removing the `fs_write` rule fails R1, R2, both R3, both R4 and the CLI
+    rule list.
+  - Adding a line at the prompt's end fails the CLI tail test.
+  - R5 and R6 (unchanged loader guards) were not mutated.
+- **Attacks:** a missed former default (none); drift from the source text
+  (none); another production consumer of the constant (only `load.ts` and
+  `resolve.ts`); a §7 invariant in the diff (none touched: text and tests only).
+- **Not verified:** the bench figures in Context.
+- **Executor:** the code diff matches the plan's Design and Files.
