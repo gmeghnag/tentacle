@@ -55,7 +55,7 @@ async function run(args: string[]) {
   return { code, out: out.join(""), err: err.join("") };
 }
 
-describe("tentacle ps = TUIS · DAEMONS · WORKLOADS", () => {
+describe("tentacle ps = one table", () => {
   test("`ps` with nothing at all says so, exit 0", async () => {
     const { code, out, err } = await run(["ps"]);
     expect(code).toBe(0);
@@ -65,8 +65,8 @@ describe("tentacle ps = TUIS · DAEMONS · WORKLOADS", () => {
     expect(err).toBe("");
   });
 
-  test("`ps` with a kept workload on a dead engine: WORKLOADS, unreachable, one note", async () => {
-    // Mutation: plain `ps` without the workload deps → no section at all.
+  test("`ps` with a kept workload on a dead engine: one row, unreachable, one note", async () => {
+    // Mutation: plain `ps` without the workload deps → no row at all.
     const kept = join(dir, "config", "kept");
     recordKept(kept, {
       schemaVersion: 1,
@@ -79,9 +79,7 @@ describe("tentacle ps = TUIS · DAEMONS · WORKLOADS", () => {
     try {
       const { code, out, err } = await run(["ps"]);
       expect(code).toBe(0);
-      expect(out).toMatch(
-        /^WORKLOADS\nNAME +ENGINE .*\nbox +docker +local .* unreachable +start Docker Desktop\n$/,
-      );
+      expect(out).toMatch(/^NAME +ENGINE .*\nbox +docker +— +unreachable +—\n$/);
       expect(err).toBe("docker local: not reachable — is Docker Desktop running?\n");
     } finally {
       rmSync(kept, { recursive: true, force: true });
@@ -122,7 +120,7 @@ describe("tentacle ps = TUIS · DAEMONS · WORKLOADS", () => {
         expect(err).toBe(
           'kubernetes x/agents: not reachable — exec credential plugin "sh" failed: no answer within 1.3s\n',
         );
-        expect(out).toMatch(/\npod-a +kubernetes +x\/agents .* unreachable +—\n$/);
+        expect(out).toMatch(/\npod-a +kubernetes +agents +unreachable +—\n$/);
         expect(code).toBe(0);
       } finally {
         process.env.KUBECONFIG = before;
@@ -135,11 +133,32 @@ describe("tentacle ps = TUIS · DAEMONS · WORKLOADS", () => {
   test("each filter prints only its own bare table (OD3)", async () => {
     const headers = {
       "--sessions": "ID   WHAT   STATE   HOW TO OPEN IT\n",
-      "--daemons": "FOLDER   NAME   PID   PORT   PHONES   SESSIONS   HOW TO OPEN IT\n",
+      "--daemons": "NAME   ENGINE   WHERE   STATE   SESSIONS\n",
       "--workloads": "NAME   ENGINE   WHERE   MOUNT   AGE   STATUS\n",
     };
     for (const [flag, header] of Object.entries(headers)) {
       expect(await run(["ps", flag])).toEqual({ code: 0, out: header, err: "" });
+    }
+  });
+
+  test("`-o wide` adds the columns; another format, or a view with no table, is refused", async () => {
+    // Mutation: drop the `wide` wiring in `main` → no PID column; accept any value → exit 0.
+    expect(await run(["ps", "--daemons", "-o", "wide"])).toEqual({
+      code: 0,
+      out: "NAME   ENGINE   WHERE   STATE   SESSIONS   PID   PORT   AGE   HOST\n",
+      err: "",
+    });
+    for (const args of [
+      ["ps", "-o", "json"],
+      ["ps", "-o", "wide", "-q"],
+      ["ps", "-o", "wide", "-v"],
+      ["ps", "-o", "wide", "--sessions"],
+      ["ps", "-o", "wide", "--workloads"],
+    ]) {
+      const { code, out, err } = await run(args);
+      expect([code, out]).toEqual([1, ""]);
+      expect(err).toContain("-o wide");
+      expect(err).toContain("usage: tentacle ps");
     }
   });
 

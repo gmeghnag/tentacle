@@ -29,7 +29,8 @@ export type Opener =
       readonly name?: string;
       readonly refused?: boolean;
     }
-  | { readonly kind: "pod"; readonly name: string }
+  /** `engine`: set when the kept index cannot resolve the name alone. */
+  | { readonly kind: "pod"; readonly name: string; readonly engine?: string }
   | { readonly kind: "none" };
 
 export const NO_HOW = "—";
@@ -78,13 +79,27 @@ export function pairedNameOf(
     .sort()[0];
 }
 
+const ENGINES: readonly string[] = ["kubernetes", "docker", "podman"];
+
+/**
+ * `tentacle attach <name>`, with `--engine` when the name alone would not resolve
+ * (a workload in no kept index falls back to the default engine). An engine
+ * `attach` does not know makes no command.
+ */
+function attachHow(name: string, engine?: string): string {
+  if (!plain(name) || (engine !== undefined && !ENGINES.includes(engine))) {
+    return NO_HOW;
+  }
+  return `tentacle attach ${name}${engine !== undefined ? ` --engine ${engine}` : ""}`;
+}
+
 /** The command that opens `opener`; `short` names one session of it (`--resume`). */
 export function howOf(opener: Opener, short: string | undefined, home: string): string {
   switch (opener.kind) {
     case "window":
       return WINDOW_HOW;
     case "pod":
-      return plain(opener.name) ? `tentacle attach ${opener.name}` : NO_HOW;
+      return attachHow(opener.name, opener.engine);
     case "none":
       return NO_HOW;
     case "daemon": {
@@ -113,6 +128,8 @@ export interface WorkloadHow {
   readonly status: KeptStatus;
   /** Its relay is alive (`KeptRelay.pid`). */
   readonly live: boolean;
+  /** The name is kept on more than one engine: the command names this one. */
+  readonly scoped?: boolean;
 }
 
 export function howWorkload(w: WorkloadHow): string {
@@ -122,8 +139,8 @@ export function howWorkload(w: WorkloadHow): string {
     case "gone":
       return plain(w.name) ? `tentacle rm ${w.name}` : NO_HOW;
     case "state":
-      return (w.live || w.status.state === "running") && plain(w.name)
-        ? `tentacle attach ${w.name}`
+      return w.live || w.status.state === "running"
+        ? attachHow(w.name, w.scoped === true ? w.engine : undefined)
         : NO_HOW;
     default:
       return NO_HOW;

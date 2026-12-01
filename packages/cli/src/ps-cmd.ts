@@ -27,7 +27,7 @@ import { keptDir, readKept } from "./kept-index.ts";
 import type { KeptEntry } from "./kept.ts";
 import type { ProcOf } from "./pod-resident.ts";
 import { type PairedComputer, connectHint, hintable } from "./ps-how.ts";
-import { psSections, renderDaemonsOnly, renderPsOverview } from "./ps-sections.ts";
+import { renderDaemonsOnly, renderPsOverview } from "./ps-table.ts";
 import {
   type DaemonFact,
   type DaemonFault,
@@ -80,8 +80,6 @@ export interface PsDeps {
   readonly timeoutMs?: number;
   readonly dial?: PsDial;
   readonly alive?: (pid: number) => boolean;
-  /** Terminal width; `undefined` (piped) prints every column. */
-  readonly columns?: number | undefined;
   /** pid → tty of the live terminals (default: one `ps -o pid=,tty=`). */
   readonly ttysOf?: (pids: readonly number[]) => ReadonlyMap<number, string>;
 }
@@ -287,6 +285,7 @@ export async function gatherPsFacts(
     daemons,
     presence: presence.live,
     runs,
+    kept: index.entries.map(({ entry }) => ({ name: entry.name, engine: entry.engine })),
     ttys,
     computers: pairedComputers(deps.configDir),
     problems: [
@@ -381,26 +380,24 @@ export async function psSessionsCommand(
     readonly only?: "sessions" | "daemons" | undefined;
     readonly verbose?: boolean;
     readonly quiet?: boolean;
+    /** `-o wide`: the table also shows PID, PORT, AGE and HOST. */
+    readonly wide?: boolean;
   },
   deps: PsDeps,
 ): Promise<number> {
   const plain = options.only === undefined && !options.quiet && !options.verbose;
   const { facts, kept, now } = await gatherPsFacts(deps, plain);
   const view = psRows(facts, now, deps.home);
-  const columns = deps.columns;
+  const wide = options.wide === true;
   const lines =
     kept !== undefined
-      ? renderPsOverview(
-          psSections(view, now, deps.home, { rows: kept.rows, kube: kept.kube }),
-          columns,
-          deps.dim,
-        )
+      ? renderPsOverview(view, now, deps.home, kept, { wide, dim: deps.dim })
       : options.only === "daemons"
         ? options.quiet
           ? renderDaemonQuiet(view.daemons)
           : options.verbose
             ? renderDaemonVerbose(view, deps.home)
-            : renderDaemonsOnly(view, deps.home, columns)
+            : renderDaemonsOnly(view, now, deps.home, wide)
         : options.quiet
           ? renderPsQuiet(view)
           : options.verbose

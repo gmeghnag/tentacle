@@ -387,13 +387,16 @@ Usage:
                                 on it (y/N when others are attached), a running turn
                                 stops; on a run made with --rm it removes the workload if
                                 no other session is in use. Ctrl+C idle leaves alone
-  tentacle ps [-q] [-v]         open TUIs, running daemons with the sessions they
-                                serve, kept workloads: one section each, every row
-                                with the command that opens it (an engine that does
-                                not answer quickly is one note); -q session ids, -v
+  tentacle ps [-o wide] [-q] [-v]
+                                one table of what is live: open TUIs (engine tui),
+                                running daemons (engine daemon) and kept workloads,
+                                with the sessions each serves and who is attached,
+                                then one "open:" line with the commands (an engine
+                                that does not answer quickly is one note); -o wide
+                                adds PID, PORT, AGE, HOST; -q session ids, -v
                                 session details (neither asks an engine)
   tentacle ps --sessions|--daemons|--workloads [-q] [-v]
-                                one table only. --workloads checks each kept one
+                                one view only. --workloads checks each kept one
                                 against its engine, with a detached run's state (-q
                                 names only, -v details: pid, session, log); it also
                                 takes --engine <e> and -a (the gone ones too)
@@ -1422,9 +1425,21 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     );
   }
 
-  // `tentacle ps` = SESSIONS · DAEMONS · WORKLOADS, or one of the first two with
-  // `--sessions` / `--daemons` (docs/feat/tentacle-ps-sections.md). The full
-  // workload table, with its filters, is `--workloads` (below).
+  // `-o wide` widens the one table: a view that prints no table would ignore it.
+  const output = mode === "ps" ? parsed.flags.get("output") : undefined;
+  if (output !== undefined) {
+    const other = ["workloads", "sessions", "quiet", "verbose"].some((f) => parsed.bools.has(f));
+    if (output !== "wide" || other) {
+      err(
+        `[error] only -o wide, on \`ps\` or \`ps --daemons\` (not with -q/-v)\nusage: ${USAGE.ps}\n`,
+      );
+      return 1;
+    }
+  }
+
+  // `tentacle ps` = one table of what is live, or `--sessions` / `--daemons`
+  // (docs/feat/ps-how-to-reach.md). The full workload table, with its filters,
+  // is `--workloads` (below).
   if (mode === "ps" && !parsed.bools.has("workloads")) {
     // `--engine`/`--all` filter WORKLOADS: silently ignoring them would lie.
     if (parsed.flags.has("engine") || parsed.bools.has("all")) {
@@ -1437,7 +1452,12 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         ? "daemons"
         : undefined;
     return psSessionsCommand(
-      { only, verbose: parsed.bools.has("verbose"), quiet: parsed.bools.has("quiet") },
+      {
+        only,
+        verbose: parsed.bools.has("verbose"),
+        quiet: parsed.bools.has("quiet"),
+        wide: output === "wide",
+      },
       {
         configDir: config.configDir,
         keptDir: keptDir(config.configDir),
@@ -1456,8 +1476,6 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         err,
         now: Date.now,
         home: homedir(),
-        // Piped (no tty): every column.
-        columns: io.columns ?? (process.stdout.isTTY ? process.stdout.columns : undefined),
         // The dim lines are `err`'s, like `ps --workloads`.
         dim: (text) => dimIf(text, colour),
       },

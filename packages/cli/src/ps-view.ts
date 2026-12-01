@@ -3,7 +3,7 @@
  * D1/D7/D8), pure: no IO, no clock, no network. `ps-cmd.ts` gathers the facts
  * (daemon listings, the presence records, the kept runs), this module decides
  * every row of LIVE things — open TUIs, running daemons with the sessions they
- * serve, live runs — and the scripting views; `ps-sections.ts` lays out plain
+ * serve, live runs — and the scripting views; `ps-table.ts` lays out plain
  * `ps`, `ps-how.ts` words the command that opens a row (AGENTS §7).
  *
  * Trust (AGENTS §7, a pod is not trusted): a title, a cwd, a state word coming
@@ -59,6 +59,8 @@ export interface PsFacts {
   readonly presence: readonly Presence[];
   /** Kept runs (laptop files only: `ps` never dials an engine, OD4). */
   readonly runs: readonly RunFact[];
+  /** Every kept index entry (what `attach <name>` can resolve); absent: the runs. */
+  readonly kept?: readonly { readonly name: string; readonly engine: string }[];
   /** Unreadable / unknown-version files, one line each (OD6). */
   readonly problems: readonly string[];
   /** pid → tty name (`ttys000`) of a live terminal; absent: unknown. */
@@ -109,6 +111,14 @@ export interface PsDaemonRow {
   readonly name: string;
   readonly pid: number;
   readonly port: number;
+  readonly startedAt: number;
+  /** The clients on its listed sessions, summed; `unknown`: attached, kind unsaid. */
+  readonly clients: {
+    readonly app: number;
+    readonly terminal: number;
+    readonly other: number;
+    readonly unknown: number;
+  };
   /** The non-archived sessions listed; `N+` when the listing was cut; `?` unlisted. */
   readonly sessions: string;
   /** Whether it runs with the relay enabled (`relayWord`), not "connected now". */
@@ -232,6 +242,20 @@ function relayWord(record: DaemonRecord): PsDaemonRow["relay"] {
 
 const folderOf = (cwd: string, home: string): string => untrustedText(formatMount(cwd, home));
 
+function clientTotals(entries: readonly SessionListEntry[]): PsDaemonRow["clients"] {
+  const total = { app: 0, terminal: 0, other: 0, unknown: 0 };
+  for (const { clients, attached } of entries) {
+    if (clients === undefined) {
+      total.unknown += attached;
+    } else {
+      total.app += clients.app;
+      total.terminal += clients.terminal;
+      total.other += clients.other;
+    }
+  }
+  return total;
+}
+
 function daemonRowOf(
   fact: DaemonFact,
   now: number,
@@ -278,6 +302,8 @@ function daemonRowOf(
     name: paired !== undefined ? untrustedText(paired) : "—",
     pid: record.pid,
     port: record.port,
+    startedAt: record.startedAt,
+    clients: clientTotals(entries),
     // Never guessed for one that did not list.
     sessions: fact.kind === "fault" ? "?" : `${entries.length}${fact.cut === true ? "+" : ""}`,
     relay: relayWord(record),
@@ -305,6 +331,7 @@ function tuiOf(
   home: string,
   daemons: readonly PsDaemonRow[],
   ttys: ReadonlyMap<number, string>,
+  kept: NonNullable<PsFacts["kept"]>,
 ): PsTui {
   const tty = ttys.get(live.pid);
   const base = {
@@ -329,12 +356,16 @@ function tuiOf(
       };
     }
     case "pod": {
+      const { name } = live.place;
       const engine = untrustedText(live.place.engine);
+      const named = kept.filter((entry) => entry.name === name);
+      // `attach <name>` alone resolves only a name the index holds once, on this engine.
+      const indexed = named.length === 1 && named[0]?.engine === live.place.engine;
       return {
         ...base,
         folder: "—",
-        what: `in ${engine} ${untrustedText(live.place.name)}`,
-        opener: { kind: "pod", name: live.place.name },
+        what: `in ${engine} ${untrustedText(name)}`,
+        opener: { kind: "pod", name, ...(indexed ? {} : { engine: live.place.engine }) },
         engine,
       };
     }
@@ -405,7 +436,7 @@ export function psRows(facts: PsFacts, now: number, home: string): PsView {
   });
   const tuis = [...facts.presence]
     .sort((a, b) => b.since - a.since || a.pid - b.pid)
-    .map((live) => tuiOf(live, now, home, daemons, ttys));
+    .map((live) => tuiOf(live, now, home, daemons, ttys, facts.kept ?? facts.runs));
   const workloadSessions = [...facts.runs]
     .sort((a, b) => (a.name < b.name ? -1 : 1))
     .flatMap((run) => runOf(run, facts.presence) ?? []);

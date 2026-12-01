@@ -502,6 +502,54 @@ pod that is in no kept index (a plain `run --rm`); `attach` may not resolve it.
 than the working tree; `ps-how.ts`, `ps-sections.ts` and the new tests are
 untracked. Commit with all of `packages/cli` added, never the index alone.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-01*
+
+1. **HIGH, amendment 2: done.** New `ps-table.ts` replaces `ps-sections.ts`
+   (and its test): one `NAME ENGINE WHERE STATE SESSIONS` table, rows ordered
+   tui, daemon, docker, podman, kubernetes; one dim `open:` line (`tentacle …`
+   and daemon commands, de-duplicated; engine fixes stay in the stderr
+   notices); `-o wide` (`--output`) adds `PID PORT AGE HOST`. Sections,
+   sub-lines, footnotes, compact/blocks and `PsDeps.columns` are gone.
+2. **Fragment and pointer:** `changelog.d/ps-how-to-reach.changed.md`; one line
+   in `tentacle-ps-sections.md`.
+3. **`attach` for an unindexed pod:** `--engine` is added unless the kept index
+   holds that name exactly once, on that engine (`PsFacts.kept`, `ps-view.ts`
+   `tuiOf`); a kept name on two engines is scoped too (`howWorkload`); an unknown
+   engine gives no command. **Unverified:** presence records no namespace or
+   context, so a plain `run --rm` outside the defaults may also need `-n` /
+   `--context`; check by running one there and pasting the printed command.
+4. **Red before green:** `ps-table.test.ts` (command boundary only) was 3/3 red
+   on the branch before the fix, and 3/3 red against `main`'s sources (a
+   scratch copy importing the main checkout), on assertions: `SESSIONS` /
+   `DAEMONS` sections, no `open:` line, no wide columns. The `-o wide` dispatch
+   test was red (12 pass, 1 fail) before the `main.ts` / `flags.ts` wiring.
+   This covers amendment 2, not the older `connect` hint tests.
+
+**Choices the amendment left open:** `--sessions`, `-v`, `-q` are unchanged
+(D8); `--daemons` is the same table with daemon rows only, no `open:` line;
+`-o wide` with `-q`, `-v`, `--sessions` or `--workloads` is a usage error. A
+daemon fault is shown in SESSIONS. Attached kinds carry no counts (`phone`,
+`connect`, `other`, `attached`): per-session counts summed would count one
+client twice. A local TUI adds nothing to `open:`. HOST is the old WHERE.
+
+**Expectations changed:** `ps-cmd` / `ps-dispatch` now assert table rows, the
+`open:` line, the five-column `--daemons` header and `hidden (TLS)`; the
+`columns` layout test is deleted; the properties of `ps-sections.test.ts` that
+still apply moved to `ps-table-cells.test.ts`.
+
+**Mutations (each reverted):**
+- unindexed pod gets no `--engine` (`indexed = true`) → 12 pass, 2 fail.
+- engine order reversed → 11 pass, 3 fail.
+- `connect` for any terminal client (`terminal > 0`) → 13 pass, 1 fail.
+- `main` passes `wide: false` → dispatch 12 pass, 1 fail.
+
+**Gate (narrow):** `ps-*` + `connect-hint`: 92 pass, 0 fail; the wider run with
+`connect-device`, `kept`, `flags`, `cli-strict`, `daemon-stop`,
+`engine-select`: 255 pass, 0 fail; `biome check packages/cli/src
+packages/cli/test` clean. Full suite and typecheck: the orchestrator's.
+
 ## Review
 
 *— (pending)*

@@ -195,7 +195,7 @@ describe("ps asks every daemon in parallel, each inside one bound", () => {
       expect(elapsed).toBeLessThanOrEqual(PS_DAEMON_TIMEOUT_MS + 500);
       const text = out.join("");
       expect(text).toContain("not responding");
-      expect(text).toContain("from the slow daemon");
+      expect(text).toMatch(/\nwork +daemon +\/work +relay \? +1\n/);
       // The hung daemon DID take the connection — so this is the bound, not a
       // refused dial — and its socket is not left open behind `ps`.
       expect(opened).toBe(1);
@@ -230,7 +230,7 @@ describe("ps's surface: nothing live, and the two other renderers", () => {
     await psSessionsCommand({ only: "daemons" }, depsOf(configDir, out, err));
     expect(out).toEqual([
       "ID   WHAT   STATE   HOW TO OPEN IT\n",
-      "FOLDER   NAME   PID   PORT   PHONES   SESSIONS   HOW TO OPEN IT\n",
+      "NAME   ENGINE   WHERE   STATE   SESSIONS\n",
     ]);
     expect(err).toEqual([]);
   });
@@ -283,8 +283,7 @@ describe("ps's surface: nothing live, and the two other renderers", () => {
       }),
     );
     expect(dialled).toBe(0);
-    expect(out.join("")).toContain("hidden ¹");
-    expect(out.join("")).toContain("serves TLS: ps does not dial it");
+    expect(out.join("")).toContain("hidden (TLS)");
   });
 });
 
@@ -397,10 +396,10 @@ describe("plain ps: the workloads, in parallel with the daemons, under a short b
     });
     expect(await psSessionsCommand({}, deps)).toBe(0);
     const text = out.join("");
-    expect(text).toContain("from the slow daemon");
+    expect(text).toMatch(/\nwork +daemon +\/work +relay \? +1\n/);
     expect(text).not.toContain("not responding");
-    expect(text).toMatch(/^DAEMONS\n[\s\S]*\n\nWORKLOADS\nNAME +ENGINE/);
-    expect(text).toMatch(/\nbox +docker +local .* running +tentacle attach box\n$/);
+    expect(text).toMatch(/^NAME +ENGINE .*\nwork +daemon .*\nbox +docker +— +running +—\n/);
+    expect(text).toMatch(/\nopen: cd \/work && tentacle --resume · tentacle attach box\n$/);
     expect(err).toEqual([]);
   }, 20_000);
 
@@ -428,8 +427,8 @@ describe("plain ps: the workloads, in parallel with the daemons, under a short b
         workloads: workloads(),
       });
       expect(await psSessionsCommand({}, deps)).toBe(0);
-      expect(out.join("")).toContain("from the slow daemon");
-      expect(out.join("")).toMatch(/\nbox +docker +local .* unreachable +—\n$/);
+      expect(out.join("")).toMatch(/\nwork +daemon +\/work +relay \? +1\n/);
+      expect(out.join("")).toMatch(/\nbox +docker +— +unreachable +—\n/);
       expect(err).toEqual(["docker local: not reachable — no answer within 0.05s\n"]);
     }, 5_000);
   }
@@ -465,7 +464,7 @@ describe("plain ps: the workloads, in parallel with the daemons, under a short b
     expect(err).toEqual(["docker local: not reachable — no answer within 1.5s\n"]);
   }, 10_000);
 
-  test("a `gone` workload is hidden (no section); two entries on one dead place → one note", async () => {
+  test("a `gone` workload is hidden (no row); two entries on one dead place → one note", async () => {
     const configDir = scratch();
     kept(configDir, "vanished");
     const out: string[] = [];
@@ -480,7 +479,7 @@ describe("plain ps: the workloads, in parallel with the daemons, under a short b
       throw new Error("connection refused");
     });
     await psSessionsCommand({}, depsOf(configDir, out, err, { workloads: dead.workloads }));
-    expect(out.join("")).toMatch(/^WORKLOADS\nNAME .*\nvanished .*\nother .*\n$/);
+    expect(out.join("")).toMatch(/^NAME .*\nvanished .*\nother .*\n$/);
     expect(err).toEqual(["docker local: not reachable — connection refused\n"]);
   });
 
@@ -518,7 +517,7 @@ describe("plain ps: the workloads, in parallel with the daemons, under a short b
     expect(await text({ only: "sessions" })).toMatch(/^ID +WHAT .*\nbeef01 .*\n$/);
     expect(await text({ only: "sessions", quiet: true })).toBe("beef01\n");
     expect(await text({ only: "daemons" })).toMatch(
-      /^FOLDER +NAME +PID .*\n\/work +— +503 .*\n {2}beef01 .*\n$/,
+      /^NAME +ENGINE .*\nwork +daemon +\/work +relay \? +1\n$/,
     );
     expect(await text({ only: "daemons", quiet: true })).toBe("503\n");
     expect(await text({ only: "daemons", verbose: true })).toStartWith("pid 503 · /work\n");
@@ -528,7 +527,7 @@ describe("plain ps: the workloads, in parallel with the daemons, under a short b
   });
 });
 
-describe("`ps` gathers the tty, the paired names and the width (T7)", () => {
+describe("`ps` gathers the tty and the paired names (T7)", () => {
   const TUI = "6d821d00-0000-4000-8000-000000000003";
 
   /** `ps` over a live terminal (pid 95199) and a paired local daemon on /work. */
@@ -582,7 +581,7 @@ describe("`ps` gathers the tty, the paired names and the width (T7)", () => {
     return out.join("");
   }
 
-  test("TERMINAL shows the tty of the presence pids; the daemon shows its paired name", async () => {
+  test("SESSIONS shows the tty of the presence pids; the daemon shows its paired name", async () => {
     // Mutation: gather no `ttys` / no `computers` → `pid` alone / NAME `—`.
     const asked: number[][] = [];
     const text = await ps({
@@ -592,9 +591,9 @@ describe("`ps` gathers the tty, the paired names and the width (T7)", () => {
       },
     });
     expect(asked).toEqual([[95199]]);
-    expect(text).toContain("ttys007 · pid 95199");
-    expect(text).toMatch(/\n\/work +blog +503 +6560 +no +1 +tentacle connect blog\n/);
-    expect(text).toContain("tentacle connect blog --resume beef01");
+    expect(text).toMatch(/\n6d821d +tui +\/work +idle now +1 · ttys007\n/);
+    expect(text).toMatch(/\nblog +daemon +\/work +relay off +1\n/);
+    expect(text).toEndWith("\nopen: tentacle connect blog\n");
   });
 
   test("a tty read that throws is `pid N`, never a failed listing", async () => {
@@ -604,13 +603,7 @@ describe("`ps` gathers the tty, the paired names and the width (T7)", () => {
         throw new Error("no ps here");
       },
     });
-    expect(text).toMatch(/ pid 95199 /);
-    expect(text).not.toContain("· pid");
-  });
-
-  test("`columns` picks the layout: narrow is blocks", async () => {
-    const text = await ps({ columns: 50, ttysOf: () => new Map() });
-    expect(text).toContain("\n  → tentacle connect blog\n");
+    expect(text).toContain("1 · pid 95199");
   });
 
   test("`--sessions -q`: the daemon's, then the terminal's short ids", async () => {

@@ -1,7 +1,7 @@
 /**
  * `ps-view.ts`, pure: the rows of the LIVE things and the scripting views
  * (docs/feat/tentacle-ps.md, ps-how-to-reach.md D7/D8). Plain `ps`'s sections
- * are in `ps-sections.test.ts`. Every test names the mutation that must turn it
+ * is in `ps-table-cells.test.ts`. Every test names the mutation that must turn it
  * red.
  */
 import { describe, expect, test } from "bun:test";
