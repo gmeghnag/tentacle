@@ -461,3 +461,47 @@ For Execution (no plan block):
 Full suite and e2e not run (doc-only diff). Mutations reverted.
 
 **Next:** Execution steps 1–4 from the `before/` logs; step 4 needs `ssh`.
+
+### Round 3 — **REQUEST-CHANGES**
+
+*— claude-sonnet-5-5, 2026-12-01* (same model as the executor)
+
+Reviewed `main...HEAD` (b00967e5, 2ffc5ba0): tests, pins and this doc; no
+`src/`.
+
+1. **HIGH — no native run of the branch** (step 4, *Tests* "Green", the TODO's
+   before/after count). `before/` is the red (112 fails); no `after/` exists, so
+   no win32 fix is shown green: quoting, `shellArgv` with a PATH-only env, the
+   `.exe` outfile, the Bun echo child, the ref-based registry tests.
+2. **MEDIUM — `worker-exit-net` test 1 cannot pass on win32**, yet counts in
+   a = 38. The fixture calls `pgrep` for every form
+   (`fixtures/worker-exit-net.ts:100`, `:103-120`), and win32 does not forward
+   to the main thread (D8), which the test asserts. Same cause as `:151` of
+   `process-group`: mark it `posixOnly("os")` with its pin, or record it as red
+   in the plan. Confirm on the same native run.
+
+**Round 2 items:** `:95` now compares with a snapshot (closed; mutation below).
+`:197` note stands (nit).
+
+**Mutations** (temporary, reverted; tree clean before this section):
+
+| Mutation | Red |
+|---|---|
+| empty `.s.lock` before the S11 loop | green with the aging; aging disabled → `loads 0; ` |
+| bad pgid registers another unit | `process-group.test.ts:133` only |
+| `untrackGroup` returns early | `:42`, `:116` (+3) |
+| helper candidate gains `x/` | `desktop-cmd` 11, `desktop-link` 1 |
+| kubeconfig `config` → `cfg` | `engine-select` 3 |
+| `HostExecution` spawns `/bin/sh` | `builtins` 2, `workflow-wiring` 1 |
+
+S11 does not mask the dead-holder takeover: a readable lock is judged by its
+pid and body stamp, not mtime (`session-log-store.ts:1229-1233`).
+`app-panels` regex matches the native it-IT output (`11,8k €`, `22k €`).
+
+**Gate:** `typecheck`, `lint` clean; 19 touched files 394 pass, 0 fail. Full
+`bun run test`: 22968 pass, 15 skip, **4 fail**, all `docker` `ssh-dialer`
+(untouched; alone 24 pass, 0 fail; load average 8: flaky under load, inferred).
+No e2e (no mobile change).
+
+**Next:** native run into `.tentacle/tmp/windows-test-triage/after/` (needs
+`ssh`), fix finding 2, report before/after per file.
