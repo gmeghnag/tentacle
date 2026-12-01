@@ -449,6 +449,16 @@ orchestrator's.
 
 **Executor:** followed the plan, recorded both drifts honestly; drift 1's fix is incomplete on the exact platform it targets.
 
+### Round 2
+
+*— claude-opus-5-5, 2026-12-01*
+
+**Verdict: PASS.** Finding 1 is fixed. `execPluginEnv` (`kube-auth.ts:90`) drops any base key that matches an override ignoring case on win32 and keeps every key as it is on POSIX. It now builds both the process env (`:67`) and the env used to find the plugin (`:246`), so a kubeconfig's `PATH`/`PATHEXT`/`SystemRoot` overrides also apply to the lookup.
+
+**Mutations (reverted; `git status` clean):** (A) match the key with its case kept ⇒ the `PATH`-beats-`Path` test and the `execPluginEnv` win32 test fail; (B) leave `exec.env` out of the lookup ⇒ the `PATH`-beats-`Path` test fails.
+
+**Regressions:** POSIX is unchanged: the early return comes before any env work, and the process env is still `{...process.env, ...overrides}` minus `undefined` values. **Gate:** `packages/k8s/test` + `engine-select` = 133 pass, 0 fail, 1 skip (the opt-in live-k8s test); lint clean; typecheck clean.
+
 ## Appendix — debt / not in W9
 
 - `KUBECONFIG` merge semantics (kubectl merges every listed file) — all OSes.
