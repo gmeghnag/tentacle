@@ -282,7 +282,64 @@ roots, `x,y` at a shadow host and paging stay the plan's known debt.
 
 ## Review
 
-*(empty until reviewed)*
+*— claude-sonnet-5-5, 2026-12-01* (the brief asked for a `claude-opus-5-5`
+signature; this session runs Sonnet 5.5, the planner's model in a fresh context, so
+shared blind spots on the plan are possible. The executor was DeepSeek.)
+
+**Verdict: REQUEST-CHANGES.** The outline filter, cap flag, `html` flag and shadow
+refs hold. The composed text and the composed names do not. Evidence: the new
+`page.js` in headless Chrome plus the real `classifyAction`
+(`.tentacle/tmp/browser-efficiency-e1/review/live.{html,ts}`).
+
+1. **HIGH — a destructive click loses its ask** (`page.js:182-187`, via `ownName`).
+   `childText` drops whitespace-only text nodes and adds no separator between
+   inline siblings. `<button><x-ic></x-ic> <span>Delete</span> <span>account</span></button>`
+   is named `Deleteaccount`; `<button><x-lig></x-lig>Delete</button>` (shadow text
+   «trash») is named `trashDelete`. Both `ask:false`; today's `innerText` gives
+   `ask:true`. A regression on light-DOM buttons with a web-component icon.
+2. **HIGH — one shadow root anywhere degrades the whole page's text**
+   (`page.js:182-210`). `needsWalk` is passed to `childText` and never used, so
+   every subtree is rebuilt by hand, against Decision 4 / Design 4 («drift: none»
+   is false). With one unrelated widget, Chrome reads `Helloworld`,
+   `line oneline two` (`<br>`), `<pre>` collapsed to one line, `text-transform`
+   lost, and newly lists hidden `<video>` fallback and closed-`<details>` text.
+   Execution's own live output shows `CopyDeleteBuy`. Fix: `innerText` for
+   subtrees that need no walk, AND keep whitespace and `<br>` on walked paths
+   (the first alone does not fix finding 1).
+3. **HIGH — the 80 cut drops the host label** (`page.js:263`). Design 5 caps each
+   label, not the joined name. Shadow button with an 80+ char text under
+   `aria-label="Delete"`: name ends `… here ·`, ref click `ask:false`, while the
+   x,y click on the host is named `Delete`. Do not cut the joined name (facts
+   `name` has no limit). Also `name.includes(label)` (`page.js:260`) is a substring
+   test: host `order` under own `Border` is not appended, so no word match.
+4. **MEDIUM — console cuts are still silent** (`console-hook.js:15-16`). The
+   MAIN-world hook slices to 2000/4000 first, so `clip` never sees an over-length
+   `console.*` entry and adds no `…`. The test pushes into the ring directly.
+5. **MEDIUM — vacuous coverage.** These mutations leave 24/24 green: chain
+   `type="submit"` → `false` (the fixture's «Pay» button already submits by tag);
+   remove the `display:contents` guard; remove the `display === "none"` skip; remove
+   block newlines; remove the bare-text visibility check; drop `root.shadowRoot`
+   from `outline`. No test pins word separation (findings 1–2).
+
+**Premises** (main): Context repro 1–4 reproduce TRUE; `classify.ts:121-149`
+classifies `name`/`href`/`formAction` TRUE; `browser.ts:518/520` prints
+`truncated` and frames text TRUE; ref load-bearing assumption TRUE (Execution's
+Chrome run; refs unchanged).
+
+**Mutations** (scratch copy, tree untouched): caught — label exception, 50-descendant
+box, `SKIP_TAGS`, `assignedNodes`, name via `textOf`, host label, chain `form`,
+`href` crossed gate, composed input, light-tree `innerText`. Survivors: finding 5.
+
+**Attacks, nothing found:** cap line vs small `maxChars`; `html` flag boundary;
+absent APIs; probe/act fact determinism (pure over the DOM); manifest/changelog scope.
+
+**Gate:** touched files 96 pass / 0 fail; `lint` and `typecheck` clean. Full
+`bun run test`: 23113 pass / 15 skip / 6 fail / 1 error; rerun 23106 / 15 / 13.
+The names listed on the rerun are outside the diff (ssh-dialer, quit/D11, install,
+…) and vary under load; not compared against `main`, so the full gate is not green here.
+
+**Executor:** followed the file list and red/green honestly; missed the design 4
+recursion, reported no drift, and read past the glued text in its own live check.
 
 Focus for the reviewer: attack Design 5 (a ref click on a shadow control that gets fewer asks than the x,y click on its host), and light-DOM regressions in `textOf`.
 
