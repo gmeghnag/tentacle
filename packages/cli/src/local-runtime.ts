@@ -255,6 +255,16 @@ export interface LocalRuntime {
    * hop must refuse rather than attach it.
    */
   closeOwn(id: string): Promise<boolean>;
+  /**
+   * The typed `/quit` of a session THIS runtime holds on a daemon
+   * (docs/feat/session-verbs.md D3, docs/feat/tui-detach.md's owner amendment):
+   * `session/close` of `id` — `ifLast` unless the person answered «close it for
+   * all» (`forAll`), so an unconfirmed quit DETACHES rather than ending a
+   * session another client still holds. Fire-and-forget: the frame is out before
+   * the exit tears the transport down, and the daemon's answer is what the next
+   * load reads.
+   */
+  quitSession(id: string, opts?: { readonly forAll?: boolean }): void;
   /** `RemoteClient.modelIdle`: the model calls this runtime serves are over, or `ms` passed. */
   modelIdle(ms: number): Promise<void>;
   /**
@@ -1807,6 +1817,9 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
       } catch {
         return null;
       }
+    },
+    quitSession: (id, opts) => {
+      void client.closeSession(id, opts?.forAll === true ? {} : { ifLast: true }).catch(() => {});
     },
     closeOwn: async (id) => {
       await client.closeSession(id);

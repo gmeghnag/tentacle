@@ -1,6 +1,6 @@
 ---
 name: tentacle
-description: Use when the user asks how to use tentacle - its commands (run, attach, daemon, connect, pair, config), TUI slash commands, settings, resuming or detaching, remote access, or registering it in Claude Code over MCP.
+description: Use when the user asks how to use tentacle - its commands (run, attach, daemon, pair, config), TUI slash commands, settings, resuming or detaching, remote access, or registering it in Claude Code over MCP.
 ---
 # tentacle
 
@@ -58,9 +58,10 @@ that starts with one as `tentacle -- <prompt>`.
 - `/model`: show or switch the model (/model <name>, /model default)
 - `/move`: move this session to a container, or back to local
 - `/remote-control`: let your phones follow and drive this session (off · cancel)
+- `/detach`: leave this session behind, without ending it (cancel)
 - `/pair`: pair a phone with this project (scan the code, compare, y)
 - `/retry`: re-send the last prompt
-- `/attach`: attach a file (image, PDF) to your next message
+- `/attachment`: attach a file (image, PDF) to your next message (`/attach` is now `/attachment`)
 - `/copy`: copy the last assistant reply to the clipboard
 - `/save`: save the transcript to a Markdown file
 - `/tokens`: show token usage for the session

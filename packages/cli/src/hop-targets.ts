@@ -153,6 +153,13 @@ export interface HopTargetDeps {
    */
   readonly ensureDaemon?: (input: {
     readonly config: TentacleConfig;
+    /**
+     * D2 (docs/feat/tui-detach.md): a `/detach` starts the daemon LOCAL-ONLY
+     * (`--no-relay`), `/remote-control` keeps the default. Passed through to
+     * `serve-start.ts`'s `ensureDaemon`; a daemon already running is reused
+     * untouched, so this is the START's choice only.
+     */
+    readonly relay?: boolean;
   }) => Promise<EnsureDaemonResult>;
 }
 
@@ -244,7 +251,7 @@ export function createHopTargets(deps: HopTargetDeps) {
     }
     // RA3′: the daemon target — the SAME host, the file's owner elsewhere.
     if (spec.target === "daemon") {
-      return daemonTarget(deps, sessionId);
+      return daemonTarget(deps, sessionId, spec);
     }
     return containerTarget(deps, spec.image, sessionId, opts);
   };
@@ -297,7 +304,12 @@ async function workerTarget(deps: HopTargetDeps, _sessionId: string): Promise<Ho
  * Its rollback DETACHES, never closes (D3): after an adopt a close would
  * ARCHIVE the person's session.
  */
-async function daemonTarget(deps: HopTargetDeps, _sessionId: string): Promise<HopBuild> {
+async function daemonTarget(
+  deps: HopTargetDeps,
+  _sessionId: string,
+  /** The daemon arm itself: `detach` decides whether a START comes up local-only (D2). */
+  spec: Extract<HopSpec, { target: "daemon" }>,
+): Promise<HopBuild> {
   const { config, shared } = deps;
   deps.status("moving to the daemon — finding it");
   let pick: DaemonPick;
@@ -328,7 +340,9 @@ async function daemonTarget(deps: HopTargetDeps, _sessionId: string): Promise<Ho
     // detail (design 3).
     deps.status("moving to the daemon — starting it");
     // TOTAL by contract: every failure is one `failed` notice, never a throw.
-    const started = await ensure({ config });
+    // D2: a detach's daemon is the background worker of THIS laptop, not a
+    // phone's (`--no-relay`); `/remote-control` keeps the config's choice.
+    const started = await ensure({ config, relay: spec.detach !== true });
     if (started.kind === "failed") {
       return { kind: "failed", notice: started.notice };
     }

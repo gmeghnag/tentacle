@@ -5,6 +5,7 @@ import {
   App,
   type AutoAcceptFeed,
   type AutoAcceptSharedFeed,
+  type DetachFeed,
   type HopFeed,
   type NoticeFeed,
   type PairFeed,
@@ -75,8 +76,18 @@ export interface TuiOptions {
   readonly mcpStatus?: () => Promise<readonly McpServerView[]>;
   /** The daemon runs in a pod (`runEngineTui` only): spilled output is "saved in the pod". */
   readonly daemonInPod?: boolean;
-  /** Quitting only detaches (`connect`): `/exit` leaves at once, even mid-turn. */
+  /** Quitting only detaches: `/exit` leaves at once, even mid-turn. No runtime sets it now. */
   readonly detachOnQuit?: boolean;
+  /**
+   * The TYPED `/quit` of a daemon-hosted session ENDS it before leaving
+   * (docs/feat/session-verbs.md D3): `attach <url|name>`, and a local TUI that
+   * did `/remote-control`. `forAll` is the confirmed «close it for all». It MUST
+   * be forwarded here: a runtime that passes it to `startTui` and not to `App`
+   * closes nothing (review round 2, HIGH 2).
+   */
+  readonly closeOnQuit?: (forAll: boolean) => void;
+  /** How many OTHER clients are on that daemon session, asked once before quitting. */
+  readonly othersOnSession?: () => Promise<number>;
   /** The daemon's sessions for `/sessions` (`connect` only). */
   readonly sessions?: SessionDirectory;
   /**
@@ -102,6 +113,12 @@ export interface TuiOptions {
   readonly autoAcceptShared?: AutoAcceptSharedFeed;
   /** `/move` (docs/feat/session-hop.md D3): present only on a hop-capable origin (D8). */
   readonly hop?: HopFeed;
+  /**
+   * `/detach` (docs/feat/tui-detach.md D1/D4): `hop` on the local worker,
+   * `leave` on `connect` and a pod without `--rm`, `refuse` on an `--rm` run.
+   * Absent → `/detach` says it is not available here.
+   */
+  readonly detach?: DetachFeed;
   /** Where the session is, live (the badge and `daemonInPod` follow a hop). */
   readonly targetFeed?: TargetFeed;
   /** `/pair` (docs/feat/remote-access-pair.md OD2): absent where this TUI is not the host. */
@@ -228,6 +245,8 @@ export async function startTui(agent: Agent | null, options: TuiOptions): Promis
         {...(options.mcpStatus ? { mcpStatus: options.mcpStatus } : {})}
         {...(options.daemonInPod ? { daemonInPod: true } : {})}
         {...(options.detachOnQuit ? { detachOnQuit: true } : {})}
+        {...(options.closeOnQuit ? { closeOnQuit: options.closeOnQuit } : {})}
+        {...(options.othersOnSession ? { othersOnSession: options.othersOnSession } : {})}
         {...(options.sessions ? { sessions: options.sessions } : {})}
         {...(options.voice ? { voice: options.voice } : {})}
         {...(options.voiceConfigDir ? { voiceConfigDir: options.voiceConfigDir } : {})}
@@ -235,6 +254,7 @@ export async function startTui(agent: Agent | null, options: TuiOptions): Promis
         {...(options.autoAccept ? { autoAccept: options.autoAccept } : {})}
         {...(options.autoAcceptShared ? { autoAcceptShared: options.autoAcceptShared } : {})}
         {...(options.hop ? { hop: options.hop } : {})}
+        {...(options.detach ? { detach: options.detach } : {})}
         {...(options.pair ? { pair: options.pair } : {})}
         {...(options.initialCommands !== undefined
           ? { initialCommands: options.initialCommands }

@@ -74,7 +74,7 @@ In a local session, `/remote-control` lets a paired phone or `tentacle attach` f
 | --- | --- |
 | Install and first run | [INSTALL.md](INSTALL.md) |
 | Ways to run: local, Docker, Podman, Kubernetes, kept workloads, logs | [docs/guide/running.md](docs/guide/running.md) |
-| Remote: `daemon` / `connect` | [docs/guide/remote.md](docs/guide/remote.md) |
+| Remote: `daemon` / `attach` | [docs/guide/remote.md](docs/guide/remote.md) |
 | MCP: servers in tentacle, tentacle as an MCP server | [docs/guide/mcp.md](docs/guide/mcp.md) |
 | A2A: other agents call tentacle, tentacle calls them | [docs/guide/a2a.md](docs/guide/a2a.md) |
 | Relay: reach a daemon with no open port, pair a phone or a laptop | [docs/guide/relay.md](docs/guide/relay.md) |

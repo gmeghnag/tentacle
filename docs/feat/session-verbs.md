@@ -5,6 +5,12 @@
 > **Type:** eval → feat · **Size:** L (split into slices A/B/C below) · **Blast:** cross-module · **Suited:** L ⇒ AGENTS §10: mandatory fresh-context Review red-teaming «attach never creates/deletes», «one writer class per session», «pod is not trusted» (executor assignment is the owner's)
 > **Changelog:** `changelog.d/session-verbs.changed.md` (written by the promoted feat, not by this eval)
 
+> **OWNER DECISION 2 (01/12 20:35) — the exit commands, binding (overrides Q2's table where it differs):**
+> - **Only `/quit`** ends: `/exit` is REMOVED as a command (typing it answers «/exit is now /quit», nothing done, like `/close`).
+> - `/quit` = END the session and leave, on EVERY target (local, after `/remote-control`, `attach` to a daemon, a workload). It ASKS once (y/N, N = stay) when **a turn is running** («the agent is still working — end it? (/detach leaves it running) y/N») or **another client is attached** (phone, another terminal). Idle and alone → no question.
+> - `/detach` = leave, the session keeps running (unchanged). Ctrl+C: 1st press stops the turn, 2nd = `/quit` (with the same confirmations).
+> - After `/quit` the daemon keeps running; the ended session is archived and reopened with `tentacle attach <name> --resume` / `/sessions` (state this in the exit line and the docs).
+
 > **PROMOTED to feat by the owner (01/12 20:05) — OWNER DECISIONS, binding:**
 > - **Implement `attach`** as in the Verdict (Q1–Q3), **released in v0.12**. v0.11.0 is already public, so the Migration rule «merged after the first public release tag» applies: `connect` is a HIDDEN alias for one minor release with the deprecation line (via the StatusLine, before Ink mounts), removed in the next minor. The same applies to `/close` («/close is now /quit», nothing done).
 > - **O1:** after the launch, in v0.12 (not before 02/12).

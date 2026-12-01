@@ -156,7 +156,7 @@ describe("connect: buffered peer-error sink (never a raw write while Ink owns th
     // Nothing is written until the TUI has exited.
     expect(written).toEqual([]);
     sink.flush((line) => written.push(line));
-    expect(written).toEqual(["[connect] error: first\n", "[connect] error: second\n"]);
+    expect(written).toEqual(["[attach] error: first\n", "[attach] error: second\n"]);
     sink.flush((line) => written.push(line));
     expect(written).toHaveLength(2);
   });
@@ -184,7 +184,7 @@ describe("connect: buffered peer-error sink (never a raw write while Ink owns th
       },
     });
     expect(writtenDuringTui).toBe(0);
-    expect(written).toEqual(["[connect] error: invalid params for notification session/update\n"]);
+    expect(written).toEqual(["[attach] error: invalid params for notification session/update\n"]);
   });
 
   // docs/feat/connect-via-relay.md D9: the device path's address refresh hangs
@@ -219,7 +219,7 @@ describe("connect: buffered peer-error sink (never a raw write while Ink owns th
     });
     expect(order).toEqual(["onClient", "startTui", "discovered"]);
     expect(writtenDuringTui).toBe(0);
-    expect(written).toEqual(["[connect] error: refresh failed\n"]);
+    expect(written).toEqual(["[attach] error: refresh failed\n"]);
   });
 
   // Fix round 1, finding 1 (docs/feat/images-off-reason.md): `connect` reaches a
@@ -479,7 +479,7 @@ describe("connect: quit detaches, resume attaches", () => {
       startTui: async (_agent, options) => {
         await drain(options.createSession?.().send("hi") ?? []);
         expect(options.detachOnQuit).toBeUndefined();
-        options.closeOnQuit?.(); // the typed `/quit`
+        options.closeOnQuit?.(false); // the typed `/quit`
       },
     });
     expect(g.host.size).toBe(0);
@@ -499,7 +499,7 @@ describe("connect: quit detaches, resume attaches", () => {
         const id = g.host.list({}).sessions[0]?.sessionId ?? "";
         phone = await device(g.host);
         await phone.newSession(undefined, id, undefined, { attach: {} }).open();
-        options.closeOnQuit?.();
+        options.closeOnQuit?.(false);
         await new Promise((r) => setTimeout(r, 30));
       },
     });
@@ -636,7 +636,7 @@ describe("connect: quit detaches, resume attaches", () => {
     });
     expect(writtenDuringTui).toBe(0);
     expect(written).toEqual([
-      `[connect] left session ${id.slice(0, 6)} on the daemon — resume: tentacle attach ws://h:1 --resume ${id}\n`,
+      `[attach] left session ${id.slice(0, 6)} on the daemon — resume: tentacle attach ws://h:1 --resume ${id}\n`,
     ]);
   });
 

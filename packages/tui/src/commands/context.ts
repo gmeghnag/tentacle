@@ -107,6 +107,12 @@ export interface CommandContext {
   /** `/move`'s machinery: an App-level driver (it owns the hop's turn-boundary refs). */
   readonly requestHop: (raw: string, kind?: HopCommandKind) => void;
   /**
+   * `/detach`'s machinery (docs/feat/tui-detach.md D1): the same hop, asked for
+   * as "leave this session working"; its table is `detachStep`'s (pure), the
+   * driver is `useHop.ts`'s.
+   */
+  readonly requestDetach: (raw: string) => void;
+  /**
    * `/pair` (docs/feat/remote-access-pair.md S1.2/OD2): a `PairFeed` exists on
    * THIS TUI. Absent on `connect` and on a pod place, where pairing here would
    * pair this machine — the command says where the real one runs instead.
@@ -140,7 +146,7 @@ export interface CommandContext {
   readonly mcpStatus: AppProps["mcpStatus"];
   /** The dock's Ctrl+T toggle (`/agents`: the key and the command cannot disagree). */
   readonly toggleAgents: () => void;
-  /** `/attach <path>`'s body (the attachments own it). */
+  /** `/attachment <path>`'s body (the attachments own it). */
   readonly attachCommand: (raw: string) => void;
   /** Write a text to the clipboard. */
   readonly clipboard: (text: string) => Promise<void>;

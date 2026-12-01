@@ -386,7 +386,7 @@ export async function forgetComputer(
     try {
       await dropKey(deps.keys, gone.keyStore, gone.id);
     } catch (error) {
-      deps.write(`[connect] the key was not removed (${gone.keyStore}): ${messageOf(error)}\n`);
+      deps.write(`[attach] the key was not removed (${gone.keyStore}): ${messageOf(error)}\n`);
     }
   });
   if (record === undefined) {
@@ -462,7 +462,7 @@ export async function pairLaptop(
       perProject: true,
       onCompare: (sas) => {
         deps.write(
-          `[connect] compare code ${formatPairingSas(sas)} — check the computer shows the same, then answer y there\n`,
+          `[attach] compare code ${formatPairingSas(sas)} — check the computer shows the same, then answer y there\n`,
         );
       },
     });

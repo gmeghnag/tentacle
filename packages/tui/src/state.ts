@@ -582,7 +582,7 @@ export function harnessNoticeOf(text: string): string | null {
   }
   // The source is markdown (the module this text used to be drawn by): a
   // harness line is PLAIN, so the inline markers and escapes go
-  // (`harness-text.ts` — the `/attach` usage's backticks, the hop's `\_`).
+  // (`harness-text.ts` — the `/attachment` usage's backticks, the hop's `\_`).
   return stripInlineMarkdown(inner);
 }
 

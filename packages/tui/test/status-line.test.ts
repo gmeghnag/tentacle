@@ -612,12 +612,12 @@ describe("the pill's column range on the last line (the click's hit test)", () =
 });
 
 describe("RA5: the daemon's badge in the bar — whole, or dropped, never cut", () => {
-  const REMOTE = { remote: true } as const;
+  const DAEMON = { daemon: true } as const;
   const row = (columns: number) =>
     statusLayout({
       columns,
       linkText: null,
-      target: REMOTE,
+      target: DAEMON,
       cwd: "/w",
       home: undefined,
       tokens: null,
@@ -626,12 +626,12 @@ describe("RA5: the daemon's badge in the bar — whole, or dropped, never cut", 
       suffix: "",
     });
 
-  test("wide enough: `⇄ remote`, then its separator, then the rest of the bar", () => {
+  test("wide enough: `⇄ daemon`, then its separator, then the rest of the bar", () => {
     // Mutation: `badgePrefix` for the remote badge → `undefined:` here.
     const l = row(80);
-    expect(l.badge).toBe("⇄ remote");
+    expect(l.badge).toBe("⇄ daemon");
     expect(l.badgePrefix).toBe("⇄ ");
-    expect(l.plain.startsWith("⇄ remote · ")).toBe(true);
+    expect(l.plain.startsWith("⇄ daemon · ")).toBe(true);
     expect(l.plain).toContain("~9k/128k)");
   });
 

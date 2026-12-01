@@ -1,6 +1,6 @@
 /**
  * docs/feat/remote-access-ra5.md — the App-level half: `/remote-control` riding
- * the hop's machine, the owner's `○` outcome lines, the `⇄ remote` badge, and the
+ * the hop's machine, the owner's `○` outcome lines, the `⇄ daemon` badge, and the
  * `› /cmd` echo. Everything effectful is a fake `HopFeed`/`TargetFeed` (the same
  * shape `session-hop.test.tsx` uses), so no runtime is ever built.
  */
@@ -107,7 +107,7 @@ function feedOf(view: HopTargetView) {
 const LOCAL: HopTargetView = { place: { kind: "local" }, daemonInPod: false };
 const DAEMON: HopTargetView = {
   place: { kind: "daemon" },
-  badge: { remote: true },
+  badge: { daemon: true },
   daemonInPod: false,
 };
 
@@ -179,7 +179,7 @@ function rig(
   };
 }
 
-/** The status row's badge, as painted (`⇄ remote · …`). */
+/** The status row's badge, as painted (`⇄ daemon · …`). */
 const statusRow = (frame: string | undefined): string =>
   rows(frame).find((row) => row.includes("ctx")) ?? "";
 
@@ -252,7 +252,7 @@ describe("startup commands (remote-access-pair OD5/OD6: `--remote-control --pair
 });
 
 describe("RA5 the App: `/remote-control` on the hop's machine", () => {
-  test("a: idle `/remote-control` moves to the daemon: echo above, ring line, `⇄ remote`", async () => {
+  test("a: idle `/remote-control` moves to the daemon: echo above, ring line, `⇄ daemon`", async () => {
     // Mutation: drop `echoCommand` from `dispatchCommand` → no `› /remote-control`
     // (the `echoAt >= 0` guard goes red); drop `badgeOf`'s daemon arm → no badge.
     const r = rig({ pairedPhones: () => 1 });
@@ -270,7 +270,7 @@ describe("RA5 the App: `/remote-control` on the hop's machine", () => {
     );
     expect(echoAt).toBeGreaterThanOrEqual(0);
     expect(lineAt).toBeGreaterThan(echoAt);
-    expect(statusRow(r.app.lastFrame())).toContain("⇄ remote");
+    expect(statusRow(r.app.lastFrame())).toContain("⇄ daemon");
     r.app.unmount();
   });
 
@@ -335,7 +335,7 @@ describe("RA5 the App: `/remote-control` on the hop's machine", () => {
     // ring line (the assertion on the exact wording fails).
     const r = rig({ place: DAEMON });
     await delay(40);
-    expect(statusRow(r.app.lastFrame())).toContain("⇄ remote");
+    expect(statusRow(r.app.lastFrame())).toContain("⇄ daemon");
     await type(r.app.stdin, "/remote-control off", 40);
     expect(r.hop.started).toEqual(["local"]);
     r.hop.settle({ moved: r.second, view: LOCAL });
@@ -344,7 +344,7 @@ describe("RA5 the App: `/remote-control` on the hop's machine", () => {
     const frame = strip(r.app.lastFrame());
     expect(frame).toContain("○ remote control off · local again");
     expect(frame).not.toContain("Moved to local");
-    expect(statusRow(r.app.lastFrame())).not.toContain("⇄ remote");
+    expect(statusRow(r.app.lastFrame())).not.toContain("⇄ daemon");
     r.app.unmount();
   });
 

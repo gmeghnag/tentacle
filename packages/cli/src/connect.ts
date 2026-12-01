@@ -107,7 +107,7 @@ export function bufferedErrorSink(): {
   const lines: string[] = [];
   return {
     onError: (error) => {
-      lines.push(`[connect] error: ${error.message}`);
+      lines.push(`[attach] error: ${error.message}`);
     },
     warning: (line) => {
       lines.push(line);
@@ -294,7 +294,7 @@ export async function connectTui(
     // Dev-only, so it is surfaced — never silent (AGENTS §7: via the sink, not
     // a raw write while Ink owns the terminal).
     sink.warning(
-      "[connect] warning: --insecure-skip-tls-verify skips TLS certificate verification (dev-only); the daemon's identity is not verified",
+      "[attach] warning: --insecure-skip-tls-verify skips TLS certificate verification (dev-only); the daemon's identity is not verified",
     );
   }
   const client = new RemoteClient(channel, permissions, undefined, {
@@ -408,18 +408,36 @@ export async function connectTui(
       autoWakeOnJobExit: false,
       link: client,
       mcpStatus: () => client.mcpStatus(),
-      // `/quit` ENDS the session, wherever it lives (docs/eval/session-verbs.md
+      // `/quit` ENDS the session, wherever it lives (docs/feat/session-verbs.md
       // D3: one meaning for the word on every target). Not `detachOnQuit`: the
-      // daemon session is CLOSED, `ifLast` — a session another device is still on
-      // is left running (AGENTS §7, connect-sessions) — and a turn this TUI
+      // daemon session is CLOSED (`ifLast` unless the person answered «close it
+      // for all» — another device must never lose it blind), and a turn this TUI
       // started is stopped and saved first, which is the same path a local
-      // session takes. `/detach` (feat/tui-detach) is the one that will leave.
-      closeOnQuit: () => {
+      // session takes. `/detach` (feat/tui-detach) is the one that leaves.
+      closeOnQuit: (forAll) => {
         const id = previousSession?.sessionId;
-        if (id !== undefined) {
-          void client.closeSession(id, { ifLast: true });
+        if (typeof id === "string") {
+          void client.closeSession(id, forAll ? {} : { ifLast: true });
         }
       },
+      // Who else is on it (the phone, another terminal): asked once before a
+      // `/quit` that would end it (docs/feat/tui-detach.md's owner amendment).
+      // `attached` counts THIS client too — `session/list` is the daemon's own
+      // answer, never a guess about who is where.
+      othersOnSession: async () => {
+        const id = previousSession?.sessionId;
+        if (typeof id !== "string") {
+          return 0;
+        }
+        const { sessions } = await client.sessionList({ limit: MAX_SESSION_LIST });
+        const entry = sessions.find((session) => session.sessionId === id);
+        return Math.max(0, (entry?.attached ?? 1) - 1);
+      },
+      // docs/feat/tui-detach.md D4: on `connect` a `/detach` only leaves, so
+      // there is nothing to mark and nothing to release.
+      // `keepsTurn: true`: the host daemon dials its own model, so a turn runs on
+      // without this window (unlike a pod, whose model link this window is).
+      detach: { mode: "leave", leave: () => {}, keepsTurn: true },
       theme,
       chartGlyphs,
       autoAccept,
@@ -461,11 +479,11 @@ export async function connectTui(
     // After Ink unmounted (AGENTS §7): what was left running, and how to come back.
     for (const { id, staying } of left) {
       write(
-        `[connect] left session ${shortId(id)} on the daemon — resume: tentacle attach ${oneLine(options.url)} --resume ${oneLine(id)}\n`,
+        `[attach] left session ${shortId(id)} on the daemon — resume: tentacle attach ${oneLine(options.url)} --resume ${oneLine(id)}\n`,
       );
       if (staying > 0) {
         write(
-          `[connect] ${staying} queued ${staying === 1 ? "message stays" : "messages stay"} on the daemon in session ${shortId(id)}\n`,
+          `[attach] ${staying} queued ${staying === 1 ? "message stays" : "messages stay"} on the daemon in session ${shortId(id)}\n`,
         );
       }
     }

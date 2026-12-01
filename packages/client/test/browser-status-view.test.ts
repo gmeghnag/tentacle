@@ -26,6 +26,7 @@ const BROWSER = [
   "browser_console",
   "browser_click",
   "browser_type",
+  "browser_scroll",
   "browser_close",
 ];
 const switches = { enabled: true, secrets: "masked", actions: "ask" } as const;

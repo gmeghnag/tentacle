@@ -26,6 +26,31 @@ project; its key is kept in the macOS Keychain, else a `0600` file. `tentacle
 pair --forget <name>` drops it here; revoke it on the host with `tentacle devices
 revoke`.
 
+**`/detach`: leave the session working in the background.** In a local TUI,
+`/detach` hands the session to this folder's daemon — the same hand-over
+`/remote-control` does, except that it starts the daemon **local-only** when none
+runs (no relay, `127.0.0.1`, any port; a daemon already running is reused as it
+is) — and then exits, printing where the session went and the way back:
+
+```
+detached · session 3f9a1c2b runs in the daemon for ~/proj (pid 4711) · back: tentacle attach 3f9a1c2b
+```
+
+Nothing is lost: a running turn and the queued messages run to the end locally
+first (the notice says `detaching after this turn — /detach cancel`), then the
+session moves and the TUI exits; a background job or a sub-agent refuses the
+detach with the hop's own line (they live in the TUI's worker and would die with
+it). `/detach` on the daemon (`--remote-control`, `--resume`) only detaches — a
+typed `/quit` is what ENDS the session (`/attach <url|name>`'s too, and the
+remote-control one). In a pod (`run`/`attach`) it closes the TUI
+and leaves the pod and its resident daemon there (`tentacle attach <name>` comes
+back) — but the workload STAYS, it does not keep working: a pod's daemon gets the
+model through this window, so `/detach` typed mid-turn answers one line and stays
+put (`can't detach mid-turn: the model runs through this window, …`), and
+afterwards nothing runs in there until you attach again. On a `--rm` run it is
+**refused**: quitting that run would delete the workload, so `/detach` never
+pretends otherwise.
+
 **`/pair` and the launch flags.** In a local TUI, `/pair` is `tentacle pair`
 without leaving it: the QR (whole, or a note to enlarge the terminal), the
 pasteable line (`c` copies it), and the 6-digit code to compare; `y` adds the
@@ -53,7 +78,7 @@ running whatever the outcome. `daemon --remote-control` is refused (it is a TUI
 flag), and none of these flags combine with a pod daemon (`--stdio`, …).
 
 A non-loopback `--host` requires a token. TLS: `--tls-cert`/`--tls-key` on
-`daemon`; `--ca-cert FILE` on `connect` for a private CA. Details:
+`daemon`; `--ca-cert FILE` on `attach` for a private CA. Details:
 [`docs/architecture/F3-remote-control.md`](../architecture/F3-remote-control.md).
 
 **A2A, MCP, the relay and apps** each have their own guide: other agents calling

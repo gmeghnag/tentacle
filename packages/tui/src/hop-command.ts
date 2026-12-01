@@ -61,7 +61,18 @@ export type HopSpec =
        */
       readonly remoteOff?: true;
     }
-  | { readonly target: "daemon"; readonly keep: true }
+  | {
+      readonly target: "daemon";
+      readonly keep: true;
+      /**
+       * `/detach` (docs/feat/tui-detach.md D2): the SAME hop, asked for as
+       * "leave this session working in the background". It survives queuing
+       * (the spec is what is queued, as `remoteOff` does): a daemon we START
+       * comes up local-only (`--no-relay`), there is no "remote control"
+       * wording, and a settled hop EXITS the TUI instead of waking the session.
+       */
+      readonly detach?: true;
+    }
   | { readonly target: "container"; readonly image?: string; readonly keep: boolean }
   | { readonly target: "attach"; readonly workload: HopWorkload; readonly keep: boolean };
 
@@ -181,7 +192,7 @@ export const HOP_ATTACH_USAGE =
 /** `/move <text>` → the hop it names, or the one line to show instead. */
 export function parseHopCommand(raw: string): HopParse {
   // `tokens[0]` is the command itself (`/move`): the slash dispatch hands the
-  // whole line over, exactly as `/settings` and `/attach` read theirs.
+  // whole line over, exactly as `/settings` and `/attachment` read theirs.
   const args = raw
     .trim()
     .split(/\s+/)

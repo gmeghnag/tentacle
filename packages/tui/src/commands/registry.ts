@@ -13,6 +13,7 @@ import { command as agents } from "./agents.ts";
 import { command as apps } from "./apps.ts";
 import { command as artifacts } from "./artifacts.ts";
 import { command as attach } from "./attach.ts";
+import { command as attachment } from "./attachment.ts";
 import { command as browser } from "./browser.ts";
 import { command as clear } from "./clear.ts";
 import { command as close } from "./close.ts";
@@ -20,6 +21,7 @@ import { command as compact } from "./compact.ts";
 import { command as contextWindow } from "./context-window.ts";
 import type { CommandContext } from "./context.ts";
 import { command as copy } from "./copy.ts";
+import { command as detach } from "./detach.ts";
 import { command as exit } from "./exit.ts";
 import { command as help } from "./help.ts";
 import { command as mcp } from "./mcp.ts";
@@ -65,8 +67,10 @@ export const BUILT_INS: readonly Command[] = [
   model,
   move,
   remoteControl,
+  detach,
   pair,
   retry,
+  attachment,
   attach,
   copy,
   save,

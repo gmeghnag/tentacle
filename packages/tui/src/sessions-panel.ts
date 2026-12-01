@@ -396,11 +396,11 @@ export function deleteFailedNotice(error: unknown): string {
 /** A switch the daemon cannot do (its detach failed: an older daemon answers `MethodNotFound`). */
 export function switchRefusedNotice(id: string): string {
   // D5: a command a person copies carries the FULL id (a command never carries
-  // a prefix), and `attach` needs its target: say the placeholder, not a guess.
-  // `/quit` is the command THIS TUI has (docs/eval/session-verbs.md Q1: it ENDS
-  // the session, archived daemon-side, and `--resume` reopens it — `/detach`,
-  // which would leave it running, is feat/tui-detach's and not merged here).
-  return `_This daemon can't switch sessions on one connection — /quit here, then \`tentacle attach <url|name> --resume ${oneLine(id)}\` (the target you started with)._`;
+  // a prefix). `/detach` (docs/feat/tui-detach.md) is the command that LEAVES
+  // the session running, and `tentacle attach <id>` (docs/feat/session-verbs.md
+  // D1: one verb for "get into a live session") comes back to it — `/quit`
+  // would END it, which is the opposite of what this hint is for.
+  return `_This daemon can't switch sessions on one connection — /detach here, then \`tentacle attach ${oneLine(id)}\`._`;
 }
 
 /** Why the session the view switched to could not be opened (a fresh one takes its place). */

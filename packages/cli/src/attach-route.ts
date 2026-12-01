@@ -321,15 +321,16 @@ function noDaemonHere(idx: AttachIndexes): string {
 }
 
 /**
- * `tentacle connect` is now `tentacle attach` (docs/eval/session-verbs.md
- * Migration): the old word REFUSES with one line rather than silently doing
- * something else. It never repeats the arguments (they may carry a `--token`).
+ * `tentacle connect` became `tentacle attach` in v0.12 (docs/feat/session-verbs.md
+ * Migration): it is a HIDDEN alias for ONE minor release — not in `--help`, one
+ * deprecation line on stderr, then it RUNS as `attach` with the same arguments.
+ * The line never repeats the arguments (a `--pair` line may carry a token).
  */
 export function renamedConnect(args: readonly string[]): string | undefined {
   if (args[0] !== "connect") {
     return undefined;
   }
-  return "[error] `tentacle connect` is now `tentacle attach` (same arguments; `--pair` / `--forget` moved to `tentacle pair`)";
+  return "[deprecated] `tentacle connect` is now `tentacle attach` (same arguments; `--pair` / `--forget` moved to `tentacle pair`) — `connect` goes away in the next minor";
 }
 
 /**
