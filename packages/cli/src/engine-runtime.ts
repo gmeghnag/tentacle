@@ -23,7 +23,7 @@
  * Persistence stays on the laptop (the `createLocalRuntime` saver), so the pod
  * is a stateless sandbox and `--resume` works locally.
  */
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import type { SessionRecord } from "@tentacle/agent";
 import { ModelNameRefusedError, type NamedModels } from "@tentacle/client";
 import { type TentacleConfig, publishedModelNames } from "@tentacle/config";
@@ -159,6 +159,15 @@ export function laptopModels(
       ? configuredModelProvider(config, config.titleModel, create)
       : modelProvider;
   return { modelProvider, titleModelProvider, localImages, ...named };
+}
+
+/** `realpathSync.native` or the path itself: a cwd the OS cannot resolve is not news here. */
+function nativeRealpath(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
 }
 
 /** A started runtime; `markFault` reports a failure only the caller sees (the TUI throwing). */
@@ -1035,9 +1044,12 @@ export async function attachEngineRuntime(
   // another folder is warned about, never refused.
   // The label is container metadata anyone can forge (`tentacle.managed` too):
   // sanitised before it reaches the terminal (Review F3).
+  // win32: the label is a CONTAINER path (`/mnt/c/…`, OD5), so the cwd is
+  // compared through its native realpath — the one canonical spelling.
   const moved = attachCwdWarning(
     state.workspace === undefined ? undefined : untrustedText(state.workspace),
-    config.cwd,
+    process.platform === "win32" ? nativeRealpath(config.cwd) : config.cwd,
+    process.platform,
   );
   if (moved) {
     deps.notify?.(moved);

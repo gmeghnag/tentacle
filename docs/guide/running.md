@@ -301,6 +301,23 @@ filesystem? Add `--bin-dir /tmp`. Details:
 [`docs/architecture/F4-pod-execution.md`](../architecture/F4-pod-execution.md),
 [`docs/feat/docker-engine-cli.md`](../feat/docker-engine-cli.md).
 
+**On native Windows.** Docker Desktop and a Podman machine are reached over
+their named pipes: Docker's `default` context is `npipe:////./pipe/docker_engine`
+(a Docker Desktop context's `npipe://` host works too), and Podman's pipe
+(`\\.\pipe\podman-machine-default`, then any other `podman-*` machine) is
+found automatically — or set `CONTAINER_HOST=npipe:////./pipe/<name>`. Only a
+LOCAL pipe is accepted; `npipe://` to another machine is refused. The folder is
+mounted at `/mnt/<drive>/<path>` (`C:\Users\me\proj` → `/mnt/c/Users/me/proj`,
+the same path WSL uses); a folder on a network share, a mapped drive or a
+device path is not mounted — run from a local drive, or `--no-mount`. NTFS
+ignores case, so a hidden FILE inside the folder (your API key file) is
+refused outright and one you added needs `--confirm-mount`, as on macOS;
+`.tentacle/hide` patterns match any case. Docker Desktop in Windows-containers
+mode is not supported (switch it to Linux containers). The pipe namespace is
+machine-wide, as for the docker CLI itself: another local user who creates
+`docker_engine` while your engine is stopped would be the engine you talk to —
+it would see what any container sees, never your model key.
+
 
 On a remote host instead: [`daemon`, `connect`, A2A and MCP](remote.md).
 

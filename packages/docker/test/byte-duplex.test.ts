@@ -14,7 +14,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Socket, TCPSocketListener, UnixSocketListener } from "bun";
 import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
-import { type ByteDuplex, type SocketEndpoint, socketDialer } from "../src/byte-duplex.ts";
+import {
+  type ByteDuplex,
+  type SocketEndpoint,
+  dialError,
+  mtlsHint,
+  socketDialer,
+} from "../src/byte-duplex.ts";
 
 const fixture = (name: string): string =>
   readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
@@ -356,5 +362,122 @@ describe("socketDialer: dial errors are actionable", () => {
     );
     ac.abort();
     expect((await pending)?.name).toBe("AbortError");
+  });
+});
+
+// The named-pipe endpoint (docs/feat/windows-containers OD11): its dial errors
+// name the engine's own remedy, and — probed natively (Execution step 0) — a
+// pipe has no FIN, so `end()` must never tear down the read side.
+describe("socketDialer: npipe endpoints and the mTLS alert", () => {
+  const pipeEp: SocketEndpoint = {
+    kind: "npipe",
+    path: "\\\\.\\pipe\\docker_engine",
+    local: true,
+    source: 'context "default"',
+  };
+  const err = (code: string, message = code): Error => Object.assign(new Error(message), { code });
+
+  test("a missing pipe says the engine is not running (ENOENT)", () => {
+    const message = dialError(pipeEp, err("ENOENT")).message;
+    expect(message).toContain("no engine pipe at \\\\.\\pipe\\docker_engine");
+    expect(message).toContain("Docker Desktop running");
+    expect(message).toContain("podman machine start");
+  });
+
+  test("a denied pipe names the docker-users group; a busy one asks for a retry", () => {
+    expect(dialError(pipeEp, err("EACCES")).message).toContain("docker-users");
+    expect(dialError(pipeEp, err("EPERM")).message).toContain(
+      "permission denied on the engine pipe",
+    );
+    expect(dialError(pipeEp, err("EBUSY")).message).toContain("busy — retry");
+    expect(dialError(pipeEp, err("EIO", "broken")).message).toContain(
+      "cannot connect to the Docker engine at",
+    );
+  });
+
+  test("a win32 unix dial mentions the non-socket case; the POSIX wording is unchanged", () => {
+    const unixEp: SocketEndpoint = {
+      kind: "unix",
+      path: "/home/u/d.sock",
+      local: true,
+      source: "DOCKER_HOST",
+    };
+    const refused = err("ECONNREFUSED");
+    expect(dialError(unixEp, refused, "win32").message).toContain("(or it is not a socket)");
+    expect(dialError(unixEp, refused, "linux").message).toBe(
+      "nothing is listening on /home/u/d.sock (DOCKER_HOST) — the engine is not running",
+    );
+  });
+
+  test("the mTLS refusal gets the cert.pem hint in BOTH shapes (injected: every OS)", () => {
+    const tcp = tlsEp(1, { tls: { ca: CERT, dir: "/my/certs" } });
+    const at = { useTls: true, hasClientCert: false, received: 0, dir: "/my/certs" };
+    const alert = err(
+      "TLSV1_ALERT_CERTIFICATE_REQUIRED",
+      "write: TLSV1_ALERT_CERTIFICATE_REQUIRED",
+    );
+    // win32: the alert arrives as an error...
+    expect(mtlsHint(tcp, alert, at)?.message).toContain(
+      "client certificate, provide cert.pem/key.pem in /my/certs",
+    );
+    // ...POSIX: as a clean close before any byte.
+    expect(mtlsHint(tcp, undefined, at)?.message).toContain("provide cert.pem/key.pem");
+    // Not the refusal: another error, a client cert supplied, bytes received, no TLS.
+    expect(mtlsHint(tcp, err("ECONNRESET"), at)).toBeUndefined();
+    expect(mtlsHint(tcp, alert, { ...at, hasClientCert: true })).toBeUndefined();
+    expect(mtlsHint(tcp, undefined, { ...at, received: 2 })).toBeUndefined();
+    expect(mtlsHint(tcp, alert, { ...at, useTls: false })).toBeUndefined();
+    // The dial path names it too (the same alert during the handshake).
+    expect(dialError(tcp, alert).message).toContain("check cert.pem/key.pem in /my/certs");
+  });
+
+  test("a pipe's end() keeps reading: the server's later bytes still arrive, no FIN sent", async () => {
+    // A named pipe has no FIN, and on win32 `shutdown()` is a FULL close that
+    // also kills the read side (probed natively — Execution step 0). So the
+    // dialer only flushes on `end()`. Proven here on every OS by dialling a unix
+    // socket through the `npipe` KIND: the server answers AFTER our end(), and
+    // never sees a FIN. With a `shutdown()` this row fails (nothing arrives).
+    const path = socketPath();
+    const log: ServerLog = { data: "", events: [] };
+    listeners.push(
+      Bun.listen({
+        unix: path,
+        socket: {
+          data(s: Socket<undefined>, bytes: Buffer) {
+            log.data += bytes.toString();
+            // Answer only once the client has already called end().
+            setTimeout(() => s.write(`late:${log.data.length}`), 20);
+          },
+          end() {
+            log.events.push("end");
+          },
+          close() {
+            log.events.push("close");
+          },
+        },
+      }),
+    );
+    const duplex = await socketDialer({
+      kind: "npipe",
+      path,
+      local: true,
+      source: "test",
+    })();
+    let reply = "";
+    duplex.setOnData((b) => {
+      reply += dec.decode(b);
+    });
+    duplex.write(enc.encode("ping"));
+    duplex.end();
+    for (let i = 0; i < 200 && reply === ""; i++) {
+      await Bun.sleep(5);
+    }
+    expect(reply).toBe("late:4");
+    expect(log.events).not.toContain("end"); // no FIN: the pipe has none to send
+    duplex.close();
+    for (let i = 0; i < 200 && !log.events.includes("close"); i++) {
+      await Bun.sleep(5);
+    }
+    expect(log.events).toContain("close"); // close() is what the peer sees
   });
 });

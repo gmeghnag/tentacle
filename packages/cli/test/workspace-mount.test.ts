@@ -27,6 +27,7 @@ import {
   parseHideFile,
   planWorkspace,
   resolveHideFile,
+  workspaceBindSource,
   workspaceEngineOptions,
   workspaceLabels,
   workspaceMounts,
@@ -36,6 +37,7 @@ import {
 
 const base: WorkspaceInput = {
   engine: "docker",
+  platform: "darwin",
   endpointLocal: true,
   endpointLabel: "unix:///var/run/docker.sock",
   noMount: false,
@@ -76,6 +78,7 @@ describe("planWorkspace: when to mount", () => {
     expect(p).toEqual({
       kind: "mount",
       home: "/Users/me",
+      platform: "darwin",
       mount: {
         source: "/private/tmp/x/repo",
         target: "/tmp/x/repo",
@@ -329,8 +332,8 @@ describe("hideList / apiKeyFileOf (D-2)", () => {
   test("grep-guard: `run` builds its hide list from EVERY key command (main.ts)", async () => {
     // The call site is the leak's last mile; a revert to `config.apiKeyCommand` re-opens it.
     const main = await Bun.file(`${import.meta.dir}/../src/main.ts`).text();
-    expect(main).toContain("hideList(config.mount, keyCommandsOf(config))");
-    expect(main).toContain("keyFileUnknown: keyFileUnknownOwners(config)");
+    expect(main).toContain("hideList(config.mount, keyCommandsOf(config), process.platform)");
+    expect(main).toContain("keyFileUnknown: keyFileUnknownOwners(config, process.platform)");
     expect(main).not.toMatch(/hideList\([^)]*config\.apiKeyCommand/);
   });
 
@@ -1195,5 +1198,291 @@ describe("R2-2 / R2-4: reading .tentacle/hide (loud on anything but absent)", ()
     expect(r.warnings).toHaveLength(1);
     expect(r.warnings[0]).toContain("/p/locked");
     expect(r.warnings[0]).toContain("could not be read");
+  });
+});
+
+// ---- slice W8: the gate on native Windows paths (OD5-OD10) ----
+//
+// Every row here is PURE: `platform: "win32"` plus Windows-spelled paths, so
+// the Windows rules are pinned on any host (the IO half — realpath, junctions,
+// 8.3 names — is `workspace-io.test.ts`, which runs natively on the PC).
+
+const win32Input = (over: Partial<WorkspaceInput> = {}): WorkspaceInput => ({
+  engine: "docker",
+  platform: "win32",
+  endpointLocal: true,
+  endpointLabel: "npipe:////./pipe/docker_engine",
+  noMount: false,
+  cwd: "C:\\Users\\u\\proj",
+  realCwd: "C:\\Users\\u\\proj",
+  home: "C:\\Users\\u",
+  configDir: "C:\\Users\\u\\.config\\tentacle",
+  sshDir: "C:\\Users\\u\\.ssh",
+  hide: [],
+  binDir: "/usr/local/bin",
+  entries: ["README.md", "src"],
+  ...over,
+});
+
+const winPlan = (over: Partial<WorkspaceInput> = {}) => planWorkspace(win32Input(over));
+
+const winMount = (over: Partial<WorkspaceInput> = {}): WorkspaceMount => {
+  const p = winPlan(over);
+  if (p.kind !== "mount") {
+    throw new Error(`expected a mount, got ${p.kind}`);
+  }
+  return p.mount;
+};
+
+const winRefusal = (over: Partial<WorkspaceInput> = {}): string => {
+  const p = winPlan(over);
+  if (p.kind !== "refuse") {
+    throw new Error(`expected a refusal, got ${p.kind}`);
+  }
+  return p.message;
+};
+
+const winGate = (over: Partial<WorkspaceInput> = {}, confirmed = false) =>
+  mountGate(winPlan(over), { interactive: false, confirmed });
+
+describe("win32 (W8): the mount target is /mnt/<drive>/<rest> (OD5)", () => {
+  test("a drive path re-roots the target and its masks, `\\` becomes `/`", () => {
+    const m = winMount({
+      hide: [
+        { label: "~/.ssh", path: "C:\\Users\\u\\proj\\.ssh", file: false },
+        {
+          label: "the API key file",
+          path: "C:\\Users\\u\\proj\\keys\\k.pem",
+          file: true,
+          always: true,
+        },
+      ],
+    });
+    expect(m.source).toBe("C:\\Users\\u\\proj");
+    expect(m.target).toBe("/mnt/c/Users/u/proj");
+    expect(m.caseInsensitive).toBe(true);
+    expect(paths(m)).toEqual(["/mnt/c/Users/u/proj/.ssh", "/mnt/c/Users/u/proj/keys/k.pem"]);
+  });
+
+  test("a `\\\\?\\C:\\…` realpath and a `c:`-spelled one plan the same target", () => {
+    expect(winMount({ realCwd: "\\\\?\\C:\\Users\\u\\proj" }).target).toBe("/mnt/c/Users/u/proj");
+    expect(winMount({ realCwd: "c:\\Users\\u\\proj" }).target).toBe("/mnt/c/Users/u/proj");
+  });
+
+  test("a `\\\\?\\` realpath is the SAME gate: masks placed, a system dir still asks", () => {
+    const ssh = { label: "~/.ssh", path: "C:\\Users\\u\\proj\\.ssh", file: false };
+    const long = winMount({ realCwd: "\\\\?\\C:\\Users\\u\\proj", hide: [ssh] });
+    expect(long).toEqual(winMount({ hide: [ssh] }));
+    const sys = winPlan({ cwd: "\\\\?\\C:\\Windows", realCwd: "\\\\?\\C:\\Windows" });
+    expect(sys.kind === "mount" ? sys.danger : sys.kind).toBe("a system directory");
+  });
+
+  test("UNC, \\\\?\\UNC, a volume GUID and a device path are REFUSED (never created)", () => {
+    for (const realCwd of [
+      "\\\\server\\share\\proj",
+      "\\\\?\\UNC\\server\\share\\proj",
+      "\\\\?\\Volume{9f2b}\\proj",
+      "\\\\.\\pipe\\x",
+    ]) {
+      expect(winRefusal({ realCwd })).toContain("local drive letter");
+    }
+  });
+
+  test("a mask inside only by case/spelling is REFUSED, never placed at a guessed path", () => {
+    const message = winRefusal({
+      hide: [{ label: "~/.ssh", path: "C:\\Users\\U\\proj\\.ssh", file: false }],
+    });
+    expect(message).toContain("cannot place the mask");
+  });
+
+  test("the probe entry skips a folder the masks cover, as on POSIX", () => {
+    expect(
+      winMount({ hide: [{ label: "~/.ssh", path: "C:\\Users\\u\\proj\\src", file: false }] })
+        .probeEntry,
+    ).toBe("README.md");
+  });
+});
+
+describe("win32 (W8): danger and refusals are fold-aware", () => {
+  test("home / a folder holding home / a drive root / a system dir (any case) ask", () => {
+    for (const realCwd of [
+      "C:\\Users\\u",
+      "C:\\Users",
+      "C:\\",
+      "C:\\WINDOWS",
+      "c:\\windows",
+      "C:\\Program Files",
+      "C:\\Program Files (x86)",
+      "C:\\ProgramData",
+    ]) {
+      const gate = winGate({ realCwd, cwd: realCwd });
+      expect(gate.action).toBe("refuse");
+      expect(gate.action === "refuse" ? gate.message : "").toContain("--confirm-mount");
+    }
+  });
+
+  test("the config dir and ~/.ssh in ANOTHER case are refused (no case dodge)", () => {
+    expect(
+      winRefusal({
+        realCwd: "C:\\USERS\\U\\.CONFIG\\TENTACLE",
+        cwd: "C:\\USERS\\U\\.CONFIG\\TENTACLE",
+      }),
+    ).toContain("config directory");
+    expect(winRefusal({ realCwd: "C:\\Users\\u\\.SSH" })).toContain("SSH directory");
+  });
+});
+
+describe("win32 (W8): case-reachable hidden files (OD7)", () => {
+  test("every lettered / non-ASCII name is flagged, with NO filesystem call", () => {
+    let calls = 0;
+    const spy: CaseFs = {
+      id: () => {
+        calls += 1;
+        return "1:1";
+      },
+    };
+    expect(
+      caseAliasedFiles(
+        ["C:\\p\\Key", "C:\\p\\.env", "C:\\p\\é", "C:\\p\\123", "C:\\p\\a\\b\\Key"],
+        spy,
+        "win32",
+      ),
+    ).toEqual(["C:\\p\\Key", "C:\\p\\.env", "C:\\p\\é", "C:\\p\\a\\b\\Key"]);
+    expect(calls).toBe(0);
+  });
+
+  test("the API key file inside the folder → refused, never overridable", () => {
+    const over = {
+      hide: [
+        {
+          label: "the API key file",
+          path: "C:\\Users\\u\\proj\\key.txt",
+          file: true,
+          always: true,
+        },
+      ],
+      caseAliased: ["C:\\Users\\u\\proj\\key.txt"],
+    };
+    expect(winRefusal(over)).toContain("key.txt");
+    // Never a confirmation: this refusal names no way to proceed.
+    expect(winRefusal(over)).not.toContain("--confirm-mount");
+  });
+
+  test("a user-added hidden file: refused without --confirm-mount, proceeded + warned with it", () => {
+    const over = {
+      hide: [
+        { label: ".tentacle/hide", path: "C:\\Users\\u\\proj\\token", file: true, fromFile: true },
+      ],
+      caseAliased: ["C:\\Users\\u\\proj\\token"],
+    };
+    expect(winGate(over, false).action).toBe("refuse");
+    const ok = winGate(over, true);
+    expect(ok.action).toBe("proceed");
+    expect(ok.action === "proceed" ? (ok.warnings ?? []).join("\n") : "").toContain(
+      "another spelling",
+    );
+  });
+});
+
+describe("win32 (W8): the probe also checks the case-swapped spelling (OD8)", () => {
+  const swapped = winMount({
+    hide: [{ label: "~/.ssh", path: "C:\\Users\\u\\proj\\.ssh", file: false }],
+  });
+
+  test("one `c:` arg per DIR mask, the swap made here; POSIX argv unchanged", () => {
+    expect(workspaceProbeCommand(swapped).slice(3)).toEqual([
+      "tentacle-workspace-probe",
+      "/mnt/c/Users/u/proj",
+      "README.md",
+      "d:/mnt/c/Users/u/proj/.ssh",
+      "c:/mnt/c/Users/u/proj/.SSH",
+    ]);
+    // A name with no letter has no other spelling: no arg at all.
+    expect(
+      workspaceProbeCommand(
+        winMount({ hide: [{ label: "~/.ssh", path: "C:\\Users\\u\\proj\\123", file: false }] }),
+      ).slice(-1),
+    ).toEqual(["d:/mnt/c/Users/u/proj/123"]);
+    // POSIX: not `caseInsensitive`, so no `c:` arg (today's argv, byte-for-byte).
+    expect(
+      workspaceProbeCommand(
+        mountOf({ hide: [{ label: "~/.ssh", path: "/Users/me/repo/.ssh", file: false }] }),
+      ).slice(-1),
+    ).toEqual(["d:/Users/me/repo/.ssh"]);
+  });
+
+  posixOnly("bin")("the `c:` check fails only when that spelling is a NON-empty dir", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ws-probe-c-"));
+    try {
+      await mkdir(join(dir, "empty"));
+      await mkdir(join(dir, "full"));
+      await writeFile(join(dir, "full", "secret"), "s");
+      const script = workspaceProbeCommand(swapped)[2] as string;
+      const run = (...masks: string[]) =>
+        Bun.spawnSync(["sh", "-c", script, "p", dir, "", ...masks]).exitCode;
+      expect(run(`d:${dir}/empty`, `c:${dir}/missing`)).toBe(0);
+      expect(run(`d:${dir}/empty`, `c:${dir}/empty`)).toBe(0);
+      expect(run(`d:${dir}/empty`, `c:${dir}/full`)).toBe(7);
+      expect(run(`d:${dir}/empty`, `c:${dir}`)).toBe(7);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("win32 (W8): bind source, attach, key file, hide patterns", () => {
+  const source = "C:\\Users\\u\\proj";
+  const winFacts = (desktop: boolean): Parameters<typeof workspaceBindSource>[1] => ({
+    rootless: false,
+    selinux: false,
+    desktop,
+  });
+
+  test("workspaceBindSource: POSIX identity; Desktop/unknown → Windows path; else /mnt", () => {
+    expect(workspaceBindSource("/Users/me/repo", winFacts(true), "darwin")).toBe("/Users/me/repo");
+    expect(workspaceBindSource(source, winFacts(true), "win32")).toBe(source);
+    expect(workspaceBindSource(source, undefined, "win32")).toBe(source);
+    expect(workspaceBindSource(source, winFacts(false), "win32")).toBe("/mnt/c/Users/u/proj");
+  });
+
+  test("workspaceMounts binds the engine's Source, keeping the container Target", () => {
+    const m = winMount();
+    expect(workspaceMounts(m, "/mnt/c/Users/u/proj")[0]).toEqual({
+      Type: "bind",
+      Source: "/mnt/c/Users/u/proj",
+      Target: "/mnt/c/Users/u/proj",
+      ReadOnly: false,
+    });
+    expect(workspaceMounts(m)[0]).toMatchObject({ Source: source });
+  });
+
+  test("attachCwdWarning: the same project in another case is not a move", () => {
+    expect(attachCwdWarning("/mnt/c/Users/u/proj", "C:\\Users\\U\\proj", "win32")).toBeNull();
+    expect(attachCwdWarning("/mnt/c/Users/u/proj", "C:\\Users\\u\\other", "win32")).toContain(
+      "/mnt/c/Users/u/other",
+    );
+    expect(attachCwdWarning("/Users/me/repo", "/Users/me/other")).toContain(
+      "you are in /Users/me/other",
+    );
+  });
+
+  test("apiKeyFileOf accepts a `\\` on win32, and still refuses what cannot be named (OD10)", () => {
+    expect(apiKeyFileOf("cat C:\\keys\\k", "win32")).toBe("C:\\keys\\k");
+    expect(apiKeyFileOf('cat ".\\key.txt"', "win32")).toBe(".\\key.txt");
+    expect(apiKeyFileOf("cat $HOME\\.k", "win32")).toBe("~\\.k");
+    expect(apiKeyFileOf("cat %USERPROFILE%\\k", "win32")).toBeUndefined();
+    expect(apiKeyFileOf("cat ~user\\.k", "win32")).toBeUndefined();
+    // POSIX is unchanged: a `\` there is an escape, so the file cannot be named.
+    expect(apiKeyFileOf("cat C:\\keys\\k")).toBeUndefined();
+    expect(apiKeyFileOf("cat ~/.k")).toBe("~/.k");
+  });
+
+  test("`.tentacle/hide` `Secrets/` also hides `secrets` on win32 only (OD9)", () => {
+    const win = parseHideFile("Secrets/\n", "win32").rules;
+    expect(hidesPath(win, "secrets", true)).toBe(true);
+    expect(hidesPath(win, "secrets", false)).toBe(false);
+    const posix = parseHideFile("Secrets/\n", "darwin").rules;
+    expect(hidesPath(posix, "secrets", true)).toBe(false);
+    expect(hidesPath(posix, "Secrets", true)).toBe(true);
   });
 });

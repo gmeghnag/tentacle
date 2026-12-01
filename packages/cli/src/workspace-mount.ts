@@ -11,7 +11,7 @@
  * confirmed before Ink mounts, and a post-start probe proves the masks hold.
  * Every path is compared as a realpath, so a symlink cannot bypass a mask.
  */
-import { PROJECT_PATHS } from "@tentacle/core";
+import { PROJECT_PATHS, isRootPath, isStrictlyInside, isWithinDir, pathFold } from "@tentacle/core";
 import type { EngineInfo } from "@tentacle/docker";
 import type { EngineKind } from "./engine-host.ts";
 import { untrustedText } from "./untrusted-text.ts";
@@ -21,6 +21,19 @@ import { untrustedText } from "./untrusted-text.ts";
  * `mount.hideExtra` adds to it. The config dir and the API key file are added
  * on top, always.
  */
+/**
+ * The platform row a helper assumes when its caller does not name one: POSIX.
+ * Every call site written before slice W8 (windows-containers) keeps today's
+ * answer, and a win32 caller that FORGETS the argument fails CLOSED — a `C:\…`
+ * path is refused as "not an absolute path", never mounted unmasked.
+ */
+const POSIX = "linux";
+
+const isWin32 = (platform: string): boolean => platform === "win32";
+
+/** The platform's separator, for the paths this module BUILDS (never the ones it compares). */
+const sepOf = (platform: string): string => (isWin32(platform) ? "\\" : "/");
+
 export const DEFAULT_HIDE: readonly string[] = [
   "~/.ssh",
   "~/.aws",
@@ -48,8 +61,15 @@ export interface HideEntry {
  * glob, an escape, a pipeline, a password manager — has no file we can name
  * → `undefined` (and the caller warns: `keyFileUnknownOwners`).
  */
-export function apiKeyFileOf(command: string): string | undefined {
-  const m = /^\s*cat\s+(?:--\s+)?(?:'([^']+)'|"([^"]+)"|([^\s'"|;&<>`\\*?[]+))\s*$/.exec(command);
+/** OD10: on win32 a `\` is a separator, so a bare/quoted word may carry one. */
+const KEY_COMMAND_POSIX = /^\s*cat\s+(?:--\s+)?(?:'([^']+)'|"([^"]+)"|([^\s'"|;&<>`\\*?[]+))\s*$/;
+const KEY_COMMAND_WIN32 = /^\s*cat\s+(?:--\s+)?(?:'([^']+)'|"([^"]+)"|([^\s'"|;&<>`*?[]+))\s*$/;
+const HOME_VAR_POSIX = /^\$(?:HOME|\{HOME\})(\/.*)$/;
+const HOME_VAR_WIN32 = /^\$(?:HOME|\{HOME\})([\\/].*)$/;
+
+export function apiKeyFileOf(command: string, platform: string = POSIX): string | undefined {
+  const win = isWin32(platform);
+  const m = (win ? KEY_COMMAND_WIN32 : KEY_COMMAND_POSIX).exec(command);
   if (!m) {
     return undefined;
   }
@@ -58,11 +78,17 @@ export function apiKeyFileOf(command: string): string | undefined {
   }
   const quoted = m[2] !== undefined;
   const word = (m[2] ?? m[3]) as string;
-  const home = /^\$(?:HOME|\{HOME\})(\/.*)$/.exec(word);
+  const home = (win ? HOME_VAR_WIN32 : HOME_VAR_POSIX).exec(word);
   const rest = home ? (home[1] as string) : word;
   // A quoted `~` is literal and a bare `~user` is another home: not named.
-  const tilde = !home && word.startsWith("~") && (quoted || !word.startsWith("~/"));
-  if (tilde || (quoted ? /[$`\\]/ : /[${}]/).test(rest)) {
+  const tilde =
+    !home &&
+    word.startsWith("~") &&
+    (quoted || !(word.startsWith("~/") || (win && word.startsWith("~\\"))));
+  // A `\` is a legal path character on win32 and an escape on POSIX; `%` names
+  // nothing we can follow on either flavour.
+  const bare = win ? /[${}%]/ : /[${}]/;
+  if (tilde || (quoted ? (win ? /[$`]/ : /[$`\\]/) : bare).test(rest)) {
     return undefined;
   }
   return home ? `~${rest}` : word;
@@ -94,10 +120,13 @@ const commandsOf = (commands: string | readonly string[] | undefined): readonly 
  * Whose key command names no file (`model`, `models.<n>`), so that key file is
  * NOT hidden: the plan's warning says which command to change.
  */
-export function keyFileUnknownOwners(config: {
-  readonly apiKeyCommand?: string | undefined;
-  readonly models: Readonly<Record<string, { readonly apiKeyCommand?: string | undefined }>>;
-}): string[] {
+export function keyFileUnknownOwners(
+  config: {
+    readonly apiKeyCommand?: string | undefined;
+    readonly models: Readonly<Record<string, { readonly apiKeyCommand?: string | undefined }>>;
+  },
+  platform: string = POSIX,
+): string[] {
   const owners: [string, string | undefined][] = [
     ["model", config.apiKeyCommand],
     ...Object.entries(config.models).map(([name, entry]): [string, string | undefined] => [
@@ -106,7 +135,7 @@ export function keyFileUnknownOwners(config: {
     ]),
   ];
   return owners
-    .filter(([, command]) => command !== undefined && apiKeyFileOf(command) === undefined)
+    .filter(([, command]) => command !== undefined && apiKeyFileOf(command, platform) === undefined)
     .map(([owner]) => owner);
 }
 
@@ -114,12 +143,13 @@ export function keyFileUnknownOwners(config: {
 export function hideList(
   mount: { readonly hide?: readonly string[]; readonly hideExtra?: readonly string[] } | undefined,
   apiKeyCommands: string | readonly string[] | undefined,
+  platform: string = POSIX,
 ): HideEntry[] {
   const paths = [...(mount?.hide ?? DEFAULT_HIDE), ...(mount?.hideExtra ?? [])].filter(
     (path, i, all) => all.indexOf(path) === i,
   );
   const keyFiles = commandsOf(apiKeyCommands)
-    .map((command) => apiKeyFileOf(command))
+    .map((command) => apiKeyFileOf(command, platform))
     .filter((file, i, all): file is string => file !== undefined && all.indexOf(file) === i);
   return [
     ...paths.map((path) => ({ label: path, path })),
@@ -144,6 +174,9 @@ export interface CaseFs {
 const swapAsciiCase = (name: string): string =>
   name.replace(/[A-Za-z]/g, (c) => (c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase()));
 
+/** OD7: a name with a letter or any non-ASCII character has a case spelling on win32. */
+const CASE_BEARING = /\p{L}|[^\p{ASCII}]/u;
+
 /**
  * The hidden files (laptop realpaths) another spelling of the name reaches:
  * the variant `lstat`s to the SAME `dev:ino` (a hard link counts too — it is
@@ -152,13 +185,29 @@ const swapAsciiCase = (name: string): string =>
  * A non-ASCII name (APFS is also normalization-insensitive) is probed with its
  * upper/lower/NFC/NFD forms, and is aliased when none differs from it (it
  * cannot be verified). A file that cannot be stat'ed is aliased too.
+ *
+ * win32 (OD7): case is assumed INSENSITIVE without trusting `lstat` ids — a
+ * per-path `ino` would fail OPEN. Every FILE whose name has a letter or a
+ * non-ASCII character is aliased; a digits-only name is not. `fs` is never
+ * called there. Cost: a case-SENSITIVE NTFS directory (rare, WSL-made)
+ * over-refuses — accepted, it fails closed.
  */
-export function caseAliasedFiles(paths: readonly string[], fs: CaseFs): string[] {
+export function caseAliasedFiles(
+  paths: readonly string[],
+  fs: CaseFs,
+  platform: string = POSIX,
+): string[] {
+  const win = isWin32(platform);
   const insensitive = new Map<string, boolean>();
   return paths.filter((path) => {
-    const cut = path.lastIndexOf("/");
+    const cut = win
+      ? Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"))
+      : path.lastIndexOf("/");
     const dir = path.slice(0, cut);
     const name = path.slice(cut + 1);
+    if (win) {
+      return CASE_BEARING.test(name);
+    }
     const ascii = [...name].every((c) => c.charCodeAt(0) < 0x80);
     const swapped = swapAsciiCase(name);
     if (ascii && swapped === name) {
@@ -192,13 +241,26 @@ export function caseAliasedFiles(paths: readonly string[], fs: CaseFs): string[]
 }
 
 /** `path` with the home directory written `~`. */
-function tilde(path: string, home: string): string {
-  return path === home ? "~" : isInside(path, home) ? `~${path.slice(home.length)}` : path;
+function tilde(path: string, home: string, platform: string = POSIX): string {
+  return path === home
+    ? "~"
+    : isInside(path, home, platform)
+      ? `~${path.slice(home.length)}`
+      : path;
 }
 
-/** `path` relative to the mounted folder `root` (or `~/…` when it is outside it). */
-function relativeTo(path: string, root: string, home: string): string {
-  return isInside(path, root) ? path.slice(root === "/" ? 1 : root.length + 1) : tilde(path, home);
+/**
+ * `path` relative to the mounted folder `root` (or `~/…` when it is outside it).
+ * The rest is `/`-joined: it names a folder in a MESSAGE and in `.tentacle/hide`
+ * terms, so a win32 `\` becomes `/`.
+ */
+function relativeTo(path: string, root: string, home: string, platform: string = POSIX): string {
+  if (!isInside(path, root, platform)) {
+    return tilde(path, home, platform);
+  }
+  const rest = path.slice(root === "/" ? 1 : root.length + 1);
+  // A `\` is a legal POSIX name character, so only win32 re-separates.
+  return isWin32(platform) ? rest.replaceAll("\\", "/") : rest;
 }
 
 /**
@@ -211,8 +273,9 @@ function caseMessage(
   files: readonly { readonly path: string; readonly label: string }[],
   overridable: boolean,
   home: string,
+  platform: string = POSIX,
 ): string {
-  const rel = files.map((f) => untrustedText(relativeTo(f.path, source, home)));
+  const rel = files.map((f) => untrustedText(relativeTo(f.path, source, home, platform)));
   const shown =
     rel.length > 3 ? `${rel.slice(0, 3).join(", ")} and ${rel.length - 3} more` : rel.join(", ");
   const folders = [
@@ -227,7 +290,7 @@ function caseMessage(
     ...(overridable ? ["pass --confirm-mount to start anyway"] : []),
   ];
   return [
-    `won't mount ${tilde(source, home)}: ${shown} would be readable inside the container`,
+    `won't mount ${tilde(source, home, platform)}: ${shown} would be readable inside the container`,
     `  fix: ${fixes.join(", or ")}`,
   ].join("\n");
 }
@@ -284,8 +347,11 @@ export interface HideFileFs {
 export function loadHideFile(
   source: string,
   fs: HideFileFs,
+  platform: string = POSIX,
 ): { readonly text?: string; readonly problem?: string } {
-  const path = `${source === "/" ? "" : source}/${HIDE_FILE_LABEL}`;
+  const sep = sepOf(platform);
+  const root = source === "/" ? "" : source.endsWith(sep) ? source.slice(0, -1) : source;
+  const path = `${root}${sep}${HIDE_FILE_LABEL}`;
   const refuse = (why: string) => ({
     problem: `${HIDE_FILE_LABEL} ${why} — fix or remove ${path}; nothing was created`,
   });
@@ -294,7 +360,7 @@ export function loadHideFile(
       return {};
     }
     const real = fs.realpath(path);
-    if (!isInside(real, source)) {
+    if (!isInside(real, source, platform)) {
       return refuse("links outside the mounted folder");
     }
     const stat = fs.lstat(real);
@@ -321,7 +387,7 @@ export interface HideRule {
 }
 
 /** One gitignore glob → a regex over a `/`-separated path relative to the folder. */
-function globToRegex(glob: string, anchored: boolean): RegExp {
+function globToRegex(glob: string, anchored: boolean, ignoreCase: boolean): RegExp {
   let out = "";
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i] as string;
@@ -347,11 +413,19 @@ function globToRegex(glob: string, anchored: boolean): RegExp {
       out += c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     }
   }
-  return new RegExp(anchored ? `^${out}$` : `^(?:.*/)?${out}$`);
+  const flags = ignoreCase ? "i" : "";
+  return new RegExp(anchored ? `^${out}$` : `^(?:.*/)?${out}$`, flags);
 }
 
-/** Parse the file. A pattern that escapes the folder (`..`) is dropped with a warning. */
-export function parseHideFile(text: string): {
+/**
+ * Parse the file. A pattern that escapes the folder (`..`) is dropped with a warning.
+ * win32 (OD9): every regex gets the `i` flag — git's `core.ignorecase` default
+ * there, so a pattern HIDES MORE, never less. POSIX unchanged.
+ */
+export function parseHideFile(
+  text: string,
+  platform: string = POSIX,
+): {
   rules: HideRule[];
   warnings: string[];
 } {
@@ -383,7 +457,7 @@ export function parseHideFile(text: string): {
     if (line === "") {
       continue;
     }
-    rules.push({ negate, dirOnly, regex: globToRegex(line, anchored) });
+    rules.push({ negate, dirOnly, regex: globToRegex(line, anchored, isWin32(platform)) });
   }
   return { rules, warnings };
 }
@@ -410,13 +484,15 @@ export function resolveHideFile(
   source: string,
   fs: HideFs,
   options: { readonly scanCap?: number } = {},
+  platform: string = POSIX,
 ): { paths: HidePath[]; warnings: string[]; problem?: string } {
-  const { rules, warnings } = parseHideFile(text);
+  const { rules, warnings } = parseHideFile(text, platform);
   const paths: HidePath[] = [];
   if (rules.length === 0) {
     return { paths, warnings };
   }
   const scanCap = options.scanCap ?? HIDE_SCAN_CAP;
+  const sep = sepOf(platform);
   const root = source === "/" ? "" : source;
   const stack: { abs: string; rel: string }[] = [{ abs: source, rel: "" }];
   let scanned = 0;
@@ -439,7 +515,7 @@ export function resolveHideFile(
         };
       }
       const rel = top.rel === "" ? entry.name : `${top.rel}/${entry.name}`;
-      const abs = `${root}/${rel}`;
+      const abs = `${root}${sep}${rel.replaceAll("/", sep)}`;
       // gitignore: a symlink is never a directory for a `dir/` pattern.
       if (!hidesPath(rules, rel, entry.dir && !entry.link)) {
         if (entry.dir && !entry.link) {
@@ -457,7 +533,7 @@ export function resolveHideFile(
         const target = fs.link(abs);
         if (target === undefined) {
           hidden = undefined; // broken link: nothing to hide
-        } else if (!isInside(target.real, source)) {
+        } else if (!isInside(target.real, source, platform)) {
           warnings.push(
             `"${HIDE_FILE_LABEL}": ${abs} points outside the mounted folder (${target.real}) — ignored`,
           );
@@ -512,6 +588,13 @@ export const WORKSPACE_LABELS = {
 
 export interface WorkspaceInput {
   readonly engine: EngineKind;
+  /**
+   * The LAPTOP's platform (`process.platform` of the main thread): the gate's
+   * path vocabulary. A FIELD, never a read of `process` — the module stays
+   * pure, and a win32 host is judged by win32 rules only because its caller
+   * said so.
+   */
+  readonly platform: string;
   /** `EngineEndpoint.local`: a unix socket on this machine. */
   readonly endpointLocal: boolean;
   /** For the remote warning, e.g. `ssh://me@box`. */
@@ -576,6 +659,12 @@ export interface WorkspaceMount {
   readonly masks: readonly WorkspaceMask[];
   /** A laptop entry the probe expects to see (none for an empty folder). */
   readonly probeEntry?: string;
+  /**
+   * win32 (OD8): the laptop filesystem is case-insensitive, so each dir mask is
+   * ALSO probed under its case-swapped spelling — the probe takes a `c:` arg
+   * per dir mask and fails when that spelling holds anything.
+   */
+  readonly caseInsensitive?: true;
 }
 
 export type WorkspacePlan =
@@ -585,6 +674,8 @@ export type WorkspacePlan =
       readonly mount: WorkspaceMount;
       /** The laptop's home (the gate writes `~`). */
       readonly home: string;
+      /** The laptop's platform (the gate's messages compare win32 paths too). */
+      readonly platform: string;
       /** A SHORT description for the y/N line: `your home`, `a system directory`… */
       readonly danger?: string;
       readonly warnings?: readonly string[];
@@ -595,12 +686,12 @@ export type WorkspacePlan =
   | { readonly kind: "refuse"; readonly message: string };
 
 /** `child` strictly below `parent` (a common prefix is not enough). */
-function isInside(child: string, parent: string): boolean {
-  return parent === "/" ? child !== "/" : child.startsWith(`${parent}/`);
+function isInside(child: string, parent: string, platform: string = POSIX): boolean {
+  return isStrictlyInside(child, parent, platform);
 }
 
-const isWithin = (child: string, parent: string): boolean =>
-  child === parent || isInside(child, parent);
+const isWithin = (child: string, parent: string, platform: string = POSIX): boolean =>
+  isWithinDir(child, parent, platform);
 
 /** Exact system dirs (both the Linux and the macOS realpath spellings); a project below them is fine. */
 const SYSTEM_DIRS = new Set([
@@ -637,18 +728,47 @@ const SYSTEM_DIRS = new Set([
 /** Sources refused outright (D-1): the injection dir and its ancestors. */
 const BINARY_DIRS = new Set(["/", "/usr", "/usr/local", "/usr/local/bin"]);
 
+/**
+ * win32's system directories, per drive (OD5): a DRIVE ROOT or one of these
+ * (folded compare, so `c:\WINDOWS` counts). A project below one is fine.
+ * `BINARY_DIRS` stays a POSIX-source rule — on win32 the mount target is
+ * `/mnt/<drive>/…`, so the injection dir is never the source's own path.
+ */
+const WINDOWS_SYSTEM_DIRS: readonly string[] = [
+  "windows",
+  "program files",
+  "program files (x86)",
+  "programdata",
+];
+
+function isWindowsSystemDir(path: string, platform: string): boolean {
+  if (isRootPath(path, platform)) {
+    return true;
+  }
+  const folded = pathFold(path, platform);
+  const rest = folded.replace(/^[a-z]:\\/, "");
+  return WINDOWS_SYSTEM_DIRS.includes(rest);
+}
+
 function dangerOf(input: WorkspaceInput): string | undefined {
   const source = input.realCwd;
-  if (source === input.home) {
+  const platform = input.platform;
+  if (input.home !== "" && pathFold(source, platform) === pathFold(input.home, platform)) {
     return "your home";
   }
-  if (isInside(input.home, source)) {
+  if (isInside(input.home, source, platform)) {
     return "holds your home";
   }
   // A source inside a hidden dir cannot be masked (it IS the secret): ask.
-  const inHidden = input.hide.find((h) => !h.file && isWithin(source, h.path));
+  const inHidden = input.hide.find((h) => !h.file && isWithin(source, h.path, platform));
   if (inHidden) {
     return `inside ${inHidden.label}`;
+  }
+  if (isWin32(platform)) {
+    if (isWindowsSystemDir(source, platform) || isWindowsSystemDir(input.cwd, platform)) {
+      return "a system directory";
+    }
+    return undefined;
   }
   if (SYSTEM_DIRS.has(source) || SYSTEM_DIRS.has(input.cwd)) {
     return "a system directory";
@@ -656,8 +776,107 @@ function dangerOf(input: WorkspaceInput): string | undefined {
   return undefined;
 }
 
+/**
+ * The container path the laptop folder appears at (OD5), or `undefined` when
+ * there is no such path — the plan then REFUSES, never mounts something else.
+ *
+ * POSIX: `undefined` — nothing is translated, the mount target stays the
+ * logical cwd (today's rule, byte-for-byte). win32: `\\?\C:\…` is normalised
+ * first, then a DRIVE path becomes `/mnt/<lower drive>/<rest with />` (the WSL
+ * convention: the same project shows the same container path from WSL and from
+ * native Windows, and `C:\` vs `c:\` agree). UNC (`\\server\share`,
+ * `\\?\UNC\…`), `\\?\Volume{…}` and device paths have no drive letter →
+ * `undefined`.
+ */
+export function workspaceTargetFor(realCwd: string, platform: string): string | undefined {
+  if (!isWin32(platform)) {
+    return undefined;
+  }
+  if (realCwd.includes("\0")) {
+    return undefined;
+  }
+  const native = realCwd.replace(/^\\\\\?\\/, "");
+  const drive = /^([A-Za-z]):(?:[\\/](.*))?$/.exec(native);
+  if (drive === null) {
+    return undefined;
+  }
+  const letter = (drive[1] as string).toLowerCase();
+  const rest = (drive[2] ?? "")
+    .split(/[\\/]+/)
+    .filter((part) => part !== "")
+    .join("/");
+  return rest === "" ? `/mnt/${letter}` : `/mnt/${letter}/${rest}`;
+}
+
+/**
+ * The bind SOURCE the engine is given (OD6), which is NOT always the laptop
+ * realpath the rest of the plan uses (labels, messages, comparisons):
+ *
+ * - POSIX: the source itself.
+ * - win32, Docker Desktop (`facts.desktop`) or unknown facts (`/info` failed):
+ *   the Windows path — Desktop's own API translates it, and a guess is caught
+ *   by the probe.
+ * - win32, any other engine (podman machine, a WSL-VM engine): `/mnt/<drive>/…`,
+ *   the WSL convention. A wrong guess is caught by the probe (an EMPTY mount →
+ *   exit 5, the container is removed) — never a silent mount of the wrong thing.
+ */
+export function workspaceBindSource(
+  source: string,
+  facts: EngineFacts | undefined,
+  platform: string,
+): string {
+  if (!isWin32(platform) || facts === undefined || facts.desktop) {
+    return source;
+  }
+  return workspaceTargetFor(source, platform) ?? source;
+}
+
+/**
+ * The `/`-joined path of `path` relative to `source`, by an EXACT
+ * (case-sensitive) separator prefix — or `undefined` when `path` is inside
+ * `source` only by case/spelling (win32). Such a path is REFUSED, never
+ * guessed: a mask placed at a guessed container path would be CREATED by the
+ * engine, and the probe would then pass over a visible secret.
+ */
+function exactRel(path: string, source: string, platform: string): string | undefined {
+  const seps = isWin32(platform) ? ["\\", "/"] : ["/"];
+  for (const sep of seps) {
+    // A ROOT source (`C:\`, `/`) already ends in its separator.
+    const prefix = source.endsWith(sep) ? source : `${source}${sep}`;
+    if (path.startsWith(prefix)) {
+      return path.slice(prefix.length).replaceAll("\\", "/");
+    }
+  }
+  return undefined;
+}
+
+/**
+ * OD5: a win32 long-path prefix names the SAME place — `\\?\C:\x` is `C:\x`,
+ * `\\?\UNC\s\x` is `\\s\x` (still refused: no drive letter). Dropped from every
+ * path the gate compares, so a prefixed realpath meets the same masks, danger
+ * and refusals as the plain one (never a "cannot place the mask" by spelling).
+ */
+function dropLongPrefix(path: string): string {
+  return path.replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\(?=[A-Za-z]:)/, "");
+}
+
+function withoutLongPrefixes(input: WorkspaceInput): WorkspaceInput {
+  const d = dropLongPrefix;
+  return {
+    ...input,
+    cwd: d(input.cwd),
+    realCwd: d(input.realCwd),
+    home: d(input.home),
+    configDir: d(input.configDir),
+    ...(input.sshDir !== undefined ? { sshDir: d(input.sshDir) } : {}),
+    hide: input.hide.map((h) => ({ ...h, path: d(h.path) })),
+    ...(input.caseAliased !== undefined ? { caseAliased: input.caseAliased.map(d) } : {}),
+  };
+}
+
 /** Decide whether, what and where to mount (see the module doc). */
-export function planWorkspace(input: WorkspaceInput): WorkspacePlan {
+export function planWorkspace(given: WorkspaceInput): WorkspacePlan {
+  const input = isWin32(given.platform) ? withoutLongPrefixes(given) : given;
   if (input.engine === "kubernetes" || input.noMount) {
     return { kind: "none" };
   }
@@ -667,15 +886,31 @@ export function planWorkspace(input: WorkspaceInput): WorkspacePlan {
       warning: `remote engine ${input.endpointLabel ?? ""}: the laptop folder ${input.cwd} is NOT mounted — the workspace is the image's own filesystem`,
     };
   }
-  const { cwd: target, realCwd: source } = input;
-  for (const path of [target, source]) {
-    if (!path.startsWith("/") || path.includes("\0")) {
+  const platform = input.platform;
+  const win = isWin32(platform);
+  const source = input.realCwd;
+  const translated = workspaceTargetFor(source, platform);
+  // POSIX: the TARGET is the logical cwd (today's rule) and both it and the
+  // source must be absolute. win32: the target is the drive path's container
+  // spelling (OD5) — no drive letter means no mount at all.
+  if (win) {
+    if (translated === undefined) {
       return {
         kind: "refuse",
-        message: `cannot mount ${JSON.stringify(path)}: not an absolute path`,
+        message: `cannot mount ${JSON.stringify(source)}: not a path on a local drive letter (a network, mapped or device path has no /mnt/<drive> form inside the container). Run from a folder on a local drive, or use --no-mount`,
       };
     }
+  } else {
+    for (const path of [input.cwd, source]) {
+      if (!path.startsWith("/") || path.includes("\0")) {
+        return {
+          kind: "refuse",
+          message: `cannot mount ${JSON.stringify(path)}: not an absolute path`,
+        };
+      }
+    }
   }
+  const target = win ? (translated as string) : input.cwd;
   // D-1 (owner 2026-10-27): refusals no confirmation (nor --confirm-mount) overrides.
   if (BINARY_DIRS.has(source)) {
     return {
@@ -683,9 +918,9 @@ export function planWorkspace(input: WorkspaceInput): WorkspacePlan {
       message: `Refusing to mount ${source}: tentacle installs its binary in /usr/local/bin inside the container, so mounting this folder there would write it onto your laptop (or hide the container's own programs). Run from your project directory, or use --no-mount.`,
     };
   }
-  const secret = isWithin(source, input.configDir)
+  const secret = isWithin(source, input.configDir, platform)
     ? "tentacle's config directory — the model key must never leave the laptop"
-    : input.sshDir !== undefined && isWithin(source, input.sshDir)
+    : input.sshDir !== undefined && isWithin(source, input.sshDir, platform)
       ? "your SSH directory"
       : undefined;
   if (secret) {
@@ -694,7 +929,8 @@ export function planWorkspace(input: WorkspaceInput): WorkspacePlan {
       message: `Refusing to mount ${source}: it is ${secret} (or inside it), and a mask cannot hide the mount root. Run from your project directory, or use --no-mount.`,
     };
   }
-  if (isWithin(input.binDir, target)) {
+  // Both are CONTAINER paths: compared in the one vocabulary a container has.
+  if (isWithinDir(input.binDir, target, POSIX)) {
     return {
       kind: "refuse",
       message: `cannot mount ${target} at the same path: tentacle installs its binary in ${input.binDir} inside the container, which would write into your folder — pass --bin-dir <another dir>, or --no-mount`,
@@ -713,32 +949,43 @@ export function planWorkspace(input: WorkspaceInput): WorkspacePlan {
     always,
     ...input.hide.filter((h) => h.fromFile),
   ]
-    .filter((h) => isInside(h.path, source))
+    .filter((h) => isInside(h.path, source, platform))
     .filter((h, i, all) => all.findIndex((o) => o.path === h.path) === i);
   // A path inside a hidden DIR is already covered by its tmpfs (and a mountpoint
   // inside a read-only tmpfs could not be created): one mask, the outer one.
   const hiddenPaths = inside.filter(
-    (h) => !inside.some((o) => !o.file && isInside(h.path, o.path)),
+    (h) => !inside.some((o) => !o.file && isInside(h.path, o.path, platform)),
   );
   const aliased = new Set(input.caseAliased ?? []);
   const exposed = hiddenPaths.filter((h) => h.file && aliased.has(h.path));
   if (exposed.some((h) => h.always)) {
-    return { kind: "refuse", message: caseMessage(source, exposed, false, input.home) };
+    return { kind: "refuse", message: caseMessage(source, exposed, false, input.home, platform) };
   }
-  const masks: WorkspaceMask[] = hiddenPaths.map((h) => ({
-    path: `${target}${h.path.slice(source.length)}`,
-    file: h.file,
-    label: h.label,
-    ...(h.fromFile ? { fromFile: true } : {}),
-  }));
+  const masks: WorkspaceMask[] = [];
+  for (const h of hiddenPaths) {
+    const rel = exactRel(h.path, source, platform);
+    if (rel === undefined) {
+      return {
+        kind: "refuse",
+        message: `cannot place the mask for ${untrustedText(h.path)}: it is inside ${untrustedText(source)} by case or Unicode spelling only, and a mask placed at a guessed path would be CREATED by the engine instead of hiding the secret. Run from a folder with a plain spelling, or use --no-mount`,
+      };
+    }
+    masks.push({
+      path: win ? `${target}/${rel}` : `${target}${h.path.slice(source.length)}`,
+      file: h.file,
+      label: h.label,
+      ...(h.fromFile ? { fromFile: true } : {}),
+    });
+  }
   const hidden = (entry: string): boolean =>
-    masks.some((m) => isWithin(m.path, `${target}/${entry}`));
+    masks.some((m) => isWithinDir(m.path, `${target}/${entry}`, POSIX));
   const probeEntry = [...input.entries].sort().find((entry) => !hidden(entry));
   const mount: WorkspaceMount = {
     source,
     target,
     masks,
     ...(probeEntry !== undefined ? { probeEntry } : {}),
+    ...(win ? { caseInsensitive: true as const } : {}),
   };
   const danger = dangerOf(input);
   const notes = [
@@ -751,6 +998,7 @@ export function planWorkspace(input: WorkspaceInput): WorkspacePlan {
     kind: "mount",
     mount,
     home: input.home,
+    platform,
     ...(danger ? { danger } : {}),
     ...(notes.length > 0 ? { warnings: notes } : {}),
     ...(exposed.length > 0
@@ -785,7 +1033,7 @@ export function mountGate(
   if (exposed.length > 0 && !options.confirmed) {
     return {
       action: "refuse",
-      message: caseMessage(plan.mount.source, exposed, true, plan.home),
+      message: caseMessage(plan.mount.source, exposed, true, plan.home, plan.platform),
     };
   }
   if (plan.danger === undefined || options.confirmed) {
@@ -798,7 +1046,7 @@ export function mountGate(
         }
       : { action: "proceed" };
   }
-  const what = `${untrustedText(tilde(plan.mount.source, plan.home))} (${plan.danger})`;
+  const what = `${untrustedText(tilde(plan.mount.source, plan.home, plan.platform))} (${plan.danger})`;
   if (!options.interactive) {
     return {
       action: "refuse",
@@ -866,9 +1114,14 @@ export function workspaceEngineOptions(
 }
 
 /** `HostConfig.Mounts`: the structured API (a `:`/`,` in a path cannot mis-split, unlike `Binds`). */
-export function workspaceMounts(mount: WorkspaceMount): readonly Record<string, unknown>[] {
+export function workspaceMounts(
+  mount: WorkspaceMount,
+  bindSource: string = mount.source,
+): readonly Record<string, unknown>[] {
   return [
-    { Type: "bind", Source: mount.source, Target: mount.target, ReadOnly: false },
+    // OD6: the engine's OWN spelling of the folder, when it differs from the
+    // laptop realpath the plan (labels, messages) keeps using.
+    { Type: "bind", Source: bindSource, Target: mount.target, ReadOnly: false },
     // A tmpfs cannot sit on a file: an empty FILE overlay is a read-only bind
     // of the engine host's `/dev/null` (Docker and Podman both accept it).
     ...mount.masks.map((m) =>
@@ -905,16 +1158,42 @@ const PROBE_SCRIPT = [
   '[ -z "$e" ] || [ -e "$t/$e" ] || [ -L "$t/$e" ] || { echo "workspace $t looks empty in the container ($e is missing)"; exit 5; }',
   'for a in "$@"; do',
   '  m="${a#?:}"',
-  '  [ -e "$m" ] || { echo "mask $m is missing"; exit 6; }',
   '  case "$a" in',
-  '    d:*) [ -d "$m" ] && [ -z "$(ls -A "$m" 2>/dev/null)" ] || { echo "mask $m is not empty"; exit 7; } ;;',
-  '    *) [ ! -d "$m" ] && [ ! -s "$m" ] || { echo "mask $m is not empty"; exit 7; } ;;',
+  // OD8: a dir mask's CASE-SWAPPED spelling must hold nothing either; it is
+  // normal for it to be absent (the case-insensitive fs then has one dentry).
+  '    c:*) [ ! -e "$m" ] || { [ -d "$m" ] && [ -z "$(ls -A "$m" 2>/dev/null)" ]; } || { echo "mask $m is not empty"; exit 7; } ;;',
+  "    *)",
+  '      [ -e "$m" ] || { echo "mask $m is missing"; exit 6; }',
+  '      case "$a" in',
+  '        d:*) [ -d "$m" ] && [ -z "$(ls -A "$m" 2>/dev/null)" ] || { echo "mask $m is not empty"; exit 7; } ;;',
+  '        *) [ ! -d "$m" ] && [ ! -s "$m" ] || { echo "mask $m is not empty"; exit 7; } ;;',
+  "      esac ;;",
   "  esac",
   "done",
   "echo ok",
 ].join("\n");
 
+/** The last `/` component of a CONTAINER path, case-swapped (OD8); ASCII only. */
+function swapLastComponent(path: string): string {
+  const cut = path.lastIndexOf("/");
+  return `${path.slice(0, cut + 1)}${swapAsciiCase(path.slice(cut + 1))}`;
+}
+
 export function workspaceProbeCommand(mount: WorkspaceMount): string[] {
+  const masks = mount.masks.map((m) => `${m.file ? "f" : "d"}:${m.path}`);
+  // OD8: the swapped spelling is computed HERE (no `tr` in the image), one arg
+  // per dir mask, appended last so the POSIX argv is byte-for-byte today's. A
+  // name with no letter swaps to itself: nothing to check, no arg.
+  const swapped =
+    mount.caseInsensitive === true
+      ? mount.masks.flatMap((m) => {
+          if (m.file) {
+            return [];
+          }
+          const other = swapLastComponent(m.path);
+          return other === m.path ? [] : [`c:${other}`];
+        })
+      : [];
   return [
     "sh",
     "-c",
@@ -922,7 +1201,8 @@ export function workspaceProbeCommand(mount: WorkspaceMount): string[] {
     "tentacle-workspace-probe",
     mount.target,
     mount.probeEntry ?? "",
-    ...mount.masks.map((m) => `${m.file ? "f" : "d"}:${m.path}`),
+    ...masks,
+    ...swapped,
   ];
 }
 
@@ -950,8 +1230,25 @@ export function workspaceProbeProblem(
 }
 
 /** M7: `attach` from another folder than the container's workspace → a warning (attach proceeds). */
-export function attachCwdWarning(workspace: string | undefined, cwd: string): string | null {
-  return workspace && workspace !== cwd
-    ? `This container mounts ${workspace}; you are in ${cwd}.`
-    : null;
+export function attachCwdWarning(
+  workspace: string | undefined,
+  cwd: string,
+  platform: string = POSIX,
+): string | null {
+  if (!workspace) {
+    return null;
+  }
+  // win32: the label is a CONTAINER path, so compare the cwd's own spelling of
+  // the same folder (`/mnt/c/Users/u/proj`), not the laptop one (OD5) — and one
+  // canonical case, so `C:\\Users\\U\\proj` is the SAME project.
+  if (isWin32(platform)) {
+    const where = workspaceTargetFor(cwd, platform);
+    if (where === undefined) {
+      return `This container mounts ${workspace}; you are in ${cwd}.`;
+    }
+    return pathFold(workspace, platform) === pathFold(where, platform)
+      ? null
+      : `This container mounts ${workspace}; you are in ${where}.`;
+  }
+  return workspace === cwd ? null : `This container mounts ${workspace}; you are in ${cwd}.`;
 }

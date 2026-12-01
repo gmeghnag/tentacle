@@ -22,11 +22,13 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { isStrictlyInside } from "@tentacle/core";
 import {
   DockerClient,
   type EngineEndpoint,
   dialerFor,
   endpointLabel,
+  npipeUrl,
   resolveEngineEndpoint,
   resolveHostEndpoint,
   resolvePodmanEndpoint,
@@ -273,7 +275,11 @@ export function defaultEngineHostIO(): EngineHostIO {
     },
     kubeClient: (options) => new KubeClient(options),
     dockerClient: (endpoint) =>
-      new DockerClient({ dial: dialerFor(endpoint), endpointLabel: endpointLabel(endpoint) }),
+      new DockerClient({
+        // The platform words a dial error (OD11: a win32 unix ECONNREFUSED).
+        dial: dialerFor(endpoint, { platform: process.platform }),
+        endpointLabel: endpointLabel(endpoint),
+      }),
   };
 }
 
@@ -294,6 +300,9 @@ export function endpointUrl(endpoint: EngineEndpoint): string {
   switch (endpoint.kind) {
     case "unix":
       return `unix://${endpoint.path}`;
+    case "npipe":
+      // The same URL `resolveHostEndpoint` parses back (`npipe:////./pipe/<name>`).
+      return npipeUrl(endpoint.path);
     case "tcp":
       return `tcp://${endpoint.host}:${endpoint.port}`;
     case "ssh":
@@ -355,6 +364,11 @@ export function hostOptionsFor(entry: Pick<KeptEntry, "engine"> & KeptLocation):
  * The laptop facts `planWorkspace` needs, resolved here (IO): every path the
  * masks and the danger check compare is a realpath, so a symlink cannot
  * bypass them. `~/.ssh` is passed only when it exists.
+ *
+ * `platform` (slice W8, OD2) decides the path vocabulary: on win32 every path
+ * is resolved with `realpathSync.native` (8.3 short names, junctions and the
+ * canonical CASE, which is what the mount gate compares), and the comparisons
+ * and the hide-file path follow the platform. Default: this process.
  */
 export function laptopWorkspaceInput(input: {
   readonly kind: EngineKind;
@@ -368,10 +382,17 @@ export function laptopWorkspaceInput(input: {
   /** `keyFileUnknownOwners(config)`: passed through to the plan's warning. */
   readonly keyFileUnknown?: readonly string[];
   readonly homeDir?: string;
+  /** The LAPTOP's platform (the mount gate's vocabulary); defaults to this process. */
+  readonly platform?: string;
 }): WorkspaceInput {
+  const platform = input.platform ?? process.platform;
+  const native = platform === "win32";
+  // win32: the NATIVE realpath is the one canonical spelling (8.3 names,
+  // junctions, case) the gate compares; elsewhere nothing changes.
+  const realpath = native ? realpathSync.native : realpathSync;
   const real = (path: string): string => {
     try {
-      return realpathSync(path);
+      return realpath(path);
     } catch {
       return path;
     }
@@ -384,9 +405,13 @@ export function laptopWorkspaceInput(input: {
   const hide: HidePath[] = [];
   let statProblem: string | undefined;
   for (const entry of input.hide) {
-    const path = entry.path.startsWith("~/")
-      ? join(logicalHome, entry.path.slice(2))
-      : resolve(input.cwd, entry.path);
+    const tilde =
+      native && entry.path.startsWith("~\\") ? join(logicalHome, entry.path.slice(2)) : undefined;
+    const path =
+      tilde ??
+      (entry.path.startsWith("~/")
+        ? join(logicalHome, entry.path.slice(2))
+        : resolve(input.cwd, entry.path));
     let file: boolean;
     try {
       file = !statSync(path).isDirectory();
@@ -413,18 +438,20 @@ export function laptopWorkspaceInput(input: {
   let caseAliased: string[] = [];
   if (!input.noMount && input.kind !== "kubernetes" && input.endpoint?.local === true) {
     const source = real(input.cwd);
-    const loaded = loadHideFile(source, nodeHideFileFs());
+    const loaded = loadHideFile(source, nodeHideFileFs(platform), platform);
     hideProblem = loaded.problem;
     if (loaded.text !== undefined) {
-      const resolved = resolveHideFile(loaded.text, source, nodeHideFs());
+      const resolved = resolveHideFile(loaded.text, source, nodeHideFs(platform), {}, platform);
       hideProblem = resolved.problem;
       hideWarnings = resolved.warnings;
       hide.push(...resolved.paths);
     }
-    // Every hidden FILE inside the mount: can another spelling reach it?
+    // Every hidden FILE inside the mount: can another spelling reach it? On
+    // win32 this is a FOLD-aware question (`isStrictlyInside`), not a `/` prefix.
     caseAliased = caseAliasedFiles(
-      hide.filter((h) => h.file && h.path.startsWith(`${source}/`)).map((h) => h.path),
+      hide.filter((h) => h.file && isStrictlyInside(h.path, source, platform)).map((h) => h.path),
       nodeCaseFs(),
+      platform,
     );
   }
   const problem = statProblem ?? hideProblem;
@@ -436,6 +463,7 @@ export function laptopWorkspaceInput(input: {
   }
   return {
     engine: input.kind,
+    platform,
     endpointLocal: input.endpoint?.local ?? false,
     ...(input.endpoint ? { endpointLabel: endpointLabel(input.endpoint) } : {}),
     noMount: input.noMount,
@@ -455,7 +483,8 @@ export function laptopWorkspaceInput(input: {
 }
 
 /** The real directory walk for `.tentacle/hide` (the pure resolver takes it injected). */
-function nodeHideFs(): HideFs {
+function nodeHideFs(platform: string): HideFs {
+  const realpath = platform === "win32" ? realpathSync.native : realpathSync;
   return {
     list: (dir) => {
       try {
@@ -470,7 +499,7 @@ function nodeHideFs(): HideFs {
     },
     link: (path) => {
       try {
-        const real = realpathSync(path);
+        const real = realpath(path);
         return { real, dir: statSync(real).isDirectory() };
       } catch {
         return undefined;
@@ -480,7 +509,8 @@ function nodeHideFs(): HideFs {
 }
 
 /** The real `.tentacle/hide` reads: ENOENT/ENOTDIR = absent; a FIFO is never opened blocking. */
-function nodeHideFileFs(): HideFileFs {
+function nodeHideFileFs(platform: string): HideFileFs {
+  const realpath = platform === "win32" ? realpathSync.native : realpathSync;
   return {
     lstat: (path) => {
       let stat: ReturnType<typeof lstatSync>;
@@ -498,7 +528,7 @@ function nodeHideFileFs(): HideFileFs {
         size: stat.size,
       };
     },
-    realpath: (path) => realpathSync(path),
+    realpath: (path) => realpath(path),
     read: (path, max) => {
       // Re-checked on the open fd: the path may have been swapped since `lstat`.
       const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
@@ -686,7 +716,12 @@ export function buildEngineHost(
         ...(options.allowInsecureTcp ? { allowInsecureTcp: true } : {}),
       })
     : kind === "docker"
-      ? resolveEngineEndpoint({ env: io.env, homeDir: io.homeDir, ...shared })
+      ? resolveEngineEndpoint({
+          env: io.env,
+          platform: io.platform,
+          homeDir: io.homeDir,
+          ...shared,
+        })
       : resolvePodmanEndpoint({
           env: io.env,
           platform: io.platform,
