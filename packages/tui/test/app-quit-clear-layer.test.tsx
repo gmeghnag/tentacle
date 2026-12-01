@@ -172,12 +172,37 @@ describe("D3: a daemon-hosted session's `/quit` ENDS it (closeOnQuit)", () => {
     app.app.stdin.write(ENTER);
     await delay(80);
     await type(app.app.stdin, "/quit");
+    expect(strip(app.app.lastFrame())).toContain("the agent is still working — end it?");
+    expect(closed).toEqual([]);
+    await type(app.app.stdin, "y");
     expect(strip(app.app.lastFrame())).toContain("Stopping the turn so it is saved");
     // The exit came from the SETTLE (the notice above), and it closed the
     // session on the way out; the unmount adds nothing.
     await delay(120);
     expect(closed).toEqual(["close"]);
     expect(app.exited()).toBe(true);
+    app.app.unmount();
+  });
+
+  test("mid-turn: N (Enter) stays — the turn runs on, nothing closed; /exit answers and does nothing", async () => {
+    // Mutation: quitCommandStep without the running-turn confirm → stop-then-exit at once.
+    const closed: string[] = [];
+    const app = rig({ holdTurn: true, closeOnQuit: () => closed.push("close") });
+    await delay(40);
+    app.app.stdin.write("hang");
+    await delay(20);
+    app.app.stdin.write(ENTER);
+    await delay(80);
+    await type(app.app.stdin, "/quit");
+    expect(strip(app.app.lastFrame())).toContain("the agent is still working — end it?");
+    app.app.stdin.write(ENTER);
+    await delay(60);
+    expect(strip(app.app.lastFrame())).not.toContain("end it?");
+    expect(strip(app.app.lastFrame())).toContain("Working…");
+    await type(app.app.stdin, "/exit");
+    expect(strip(app.app.lastFrame())).toContain("/exit is now /quit");
+    expect(closed).toEqual([]);
+    expect(app.exited()).toBe(false);
     app.app.unmount();
   });
 });
@@ -194,7 +219,7 @@ describe("S8: /quit executes through the hook (live refs, the same decision)", (
     r.app.stdin.write(ENTER);
     await delay(80);
     expect(strip(r.app.lastFrame())).toContain("Working…");
-    await type(r.app.stdin, "/exit");
+    await type(r.app.stdin, "/quit");
     // Mid-turn on a worker/pod runtime: stop first, exit when it has settled.
     expect(strip(r.app.lastFrame())).toContain("Stopping the turn so it is saved");
     await delay(120);
@@ -205,7 +230,7 @@ describe("S8: /quit executes through the hook (live refs, the same decision)", (
     r.app.unmount();
   });
 
-  test("/quit is /exit (one implementation), and neither asks when nothing is at stake", async () => {
+  test("/quit asks nothing when nothing is at stake", async () => {
     const r = rig();
     await delay(40);
     await type(r.app.stdin, "/quit");

@@ -89,6 +89,7 @@ describe("S0 command smoke: every built-in command answers", () => {
       "/rename",
       "/sessions",
       "/close",
+      "/exit",
       "/model",
       "/move",
       "/remote-control",
@@ -371,7 +372,7 @@ describe("S0 command smoke: every built-in command answers", () => {
 
   test("/exit (the alias of /quit) asks first with a background child", async () => {
     const t = await mount(fake({ agents: [BACKGROUND_ROW.sa1] }));
-    await t.line("/exit");
+    await t.line("/quit");
     expect(t.frame()).toContain("(y/N)");
     t.app.unmount();
   });
@@ -390,7 +391,7 @@ describe("S0 command smoke: every built-in command answers", () => {
         },
       },
     });
-    await t.line("/exit");
+    await t.line("/quit");
     await delay(60);
     expect(log).toEqual(["unmounted"]);
     expect(f.closes()).toBe(0);

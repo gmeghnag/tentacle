@@ -417,7 +417,7 @@ describe("App", () => {
     stdin.write("\r");
     await delay(50);
     expect(lastFrame()).toContain("working…");
-    stdin.write("/exit");
+    stdin.write("/quit");
     await delay(20);
     stdin.write("\r");
     await delay(80);
@@ -440,13 +440,13 @@ describe("App", () => {
     await delay(20);
     stdin.write("\r");
     await delay(50);
-    stdin.write("/exit");
+    stdin.write("/quit");
     await delay(20);
     stdin.write("\r");
     await delay(50);
     expect(log).toEqual([]); // still waiting for the (deaf) turn
     expect(lastFrame()).toContain("again to quit now");
-    stdin.write("/exit");
+    stdin.write("/quit");
     await delay(20);
     stdin.write("\r");
     await delay(50);

@@ -233,6 +233,7 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
           jobs,
           ...(scheduleIds.length === 0 ? {} : { scheduleIds }),
           ...(apps === 0 ? {} : { apps }),
+          ...(stateRef.current.running ? { turn: true } : {}),
           names: backgroundNames(subagentsRef.current),
         });
         return;
@@ -250,7 +251,7 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
       quitForAllRef.current = confirmed;
       exitPendingRef.current = true;
       pushNotice(
-        "_Stopping the turn so it is saved before exiting — /exit or Ctrl+C again to quit now._",
+        "_Stopping the turn so it is saved before exiting — /quit or Ctrl+C again to quit now._",
       );
       abortRef.current?.abort();
     },

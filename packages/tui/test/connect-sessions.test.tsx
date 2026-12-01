@@ -157,7 +157,7 @@ describe("connect: quit detaches", () => {
     const { app, exits } = await mount([a], { detachOnQuit: true });
     await type(app.stdin, "hang");
     expect(app.lastFrame() ?? "").toContain("Working…");
-    await type(app.stdin, "/exit");
+    await type(app.stdin, "/quit");
     await delay(30);
     expect(exits).toEqual(["unmounted"]);
     expect(a.aborted()).toBe(false);
@@ -171,7 +171,7 @@ describe("connect: quit detaches", () => {
     const a = fake("A", journal);
     const { app, exits } = await mount([a]);
     await type(app.stdin, "hang");
-    await type(app.stdin, "/exit");
+    await type(app.stdin, "/quit");
     expect(exits).toEqual([]);
     expect(a.aborted()).toBe(true);
     app.unmount();

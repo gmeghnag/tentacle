@@ -5,5 +5,5 @@
   `tentacle connect` is retired (`tentacle connect` answers with the one line
   that says so); its pairing words moved to `tentacle pair '<line>'` and
   `tentacle pair --forget <name>`. In the TUI, `/quit` is the primary name
-  (`/exit` stays its alias) and ends the session; `/close` is gone and answers
-  with that one line instead; `/attach` is described as the file command it is.
+  and ends the session (asking first while the agent is working); `/exit` and
+  `/close` are gone and answer with one line instead; `/attach` is described as the file command it is.

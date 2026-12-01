@@ -78,8 +78,7 @@ that starts with one as `tentacle -- <prompt>`.
 - `/workflow`: the workflow run in this session — run, stop, resume, re-run a step
 - `/agents`: background sub-agents and jobs: select, open, stop (ctrl+t)
 - `/settings`: the session's settings vs this terminal's (/settings sync to use yours)
-- `/quit`: end this session and quit (also /exit)
-- `/exit`: same as `/quit`
+- `/quit`: end this session and quit
 - `/schedules`: same as `/schedule`
 - `/workflows`: same as `/workflow`
 <!-- /generated:slash-commands -->

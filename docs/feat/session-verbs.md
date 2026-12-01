@@ -370,6 +370,23 @@ check`.
 
 *(empty until promoted)*
 
+### Fix round 1
+
+Owner decision 2 completed. (1) `/exit` is no longer an alias: `ALIASES` lost
+it, and `commands/exit-gone.ts` registers it as an answer-only row like `/close`
+(«/exit is now /quit», nothing done); `/quit`'s description, the built-in skill,
+the changelog fragment and the stale «/exit or Ctrl+C» notice say `/quit`.
+(2) `quitCommandStep` returns `confirm` for `endsSession && running &&
+!confirmed`; the dialog reads «the agent is still working — end it? (/detach
+leaves it running) (y/N)» (`QuitConfirmFacts.turn`), and keeps «… attached —
+close the session for all?» when another client is attached. `y` = stop then
+exit, Enter/N = stay. Red first (3 unit fails; 3 app fails after the change).
+Mutations: dropping the running-turn confirm → 4 fails (commands, quit-clear
+layer ×2, run-quit); re-adding the alias → 3 fails (registry ×2, the app test).
+Tests that typed `/exit` now type `/quit`. Left alone: the non-TUI REPL
+(`cli/src/repl.ts`) still takes `/exit` — a different surface, owner to say.
+Narrow suites: 314 pass, 0 fail; biome clean on `packages/tui`.
+
 ### Fix round 2
 
 *— claude-code 2.1.332 (opus-class; the runtime exposes no exact model id), 2026-12-01*

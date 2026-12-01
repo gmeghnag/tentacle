@@ -137,6 +137,7 @@ describe("S2 registry: the ONE list, and the vocabulary derived from it", () => 
       "/rename",
       "/sessions",
       "/close",
+      "/exit",
       "/model",
       "/move",
       "/remote-control",
@@ -164,16 +165,13 @@ describe("S2 registry: the ONE list, and the vocabulary derived from it", () => 
     ]);
   });
 
-  test("/exit is an ALIAS of /quit, not a row: one implementation, two spellings", () => {
-    expect(canonicalName("/exit")).toBe("/quit");
+  test("/exit is REMOVED (owner decision 2): not an alias; a row that only answers, like /close", () => {
+    expect(canonicalName("/exit")).toBe("/exit");
     expect(canonicalName("/quit")).toBe("/quit");
-    expect(canonicalName("/help")).toBe("/help");
-    expect(findCommand("/exit")?.name).toBe("/quit");
+    expect(findCommand("/exit")?.name).toBe("/exit");
     expect(findCommand("/quit")?.name).toBe("/quit");
-    // Not a palette row, but owned: a skill may not take either name.
-    expect(BUILT_INS.map((c) => c.name)).not.toContain("/exit");
-    expect(BUILT_IN_NAMES.has("/quit")).toBe(true);
     expect(BUILT_IN_NAMES.has("/exit")).toBe(true);
+    expect(findCommand("/quit")?.description).not.toContain("/exit");
   });
 
   test("findCommand answers for every built-in and for nothing else", () => {

@@ -297,7 +297,7 @@ describe("foreign turns in the TUI", () => {
     s.raise(f.activity);
     f.push({ type: "user_message", text: "theirs" });
     await delay(40);
-    await type(app.stdin, "/exit");
+    await type(app.stdin, "/quit");
     await delay(40);
     expect(s.log.cancels).toEqual([]);
     expect(log).toEqual(["unmounted"]);
