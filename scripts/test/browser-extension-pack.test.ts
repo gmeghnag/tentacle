@@ -25,7 +25,7 @@ const embeddedManifest = JSON.parse(String(EXTENSION_ASSETS["manifest.json"])) a
 >;
 
 describe("browser-extension pack: the store zip", () => {
-  test("its file set IS the set `tentacle browser install` embeds, manifest at the root", () => {
+  test("its file set IS the set `tentacle browser setup` embeds, manifest at the root", () => {
     const r = packExtension({ outDir: out });
     const files = readZip(new Uint8Array(readFileSync(r.path)));
     expect(Object.keys(files).sort()).toEqual(Object.keys(EXTENSION_ASSETS).sort());

@@ -49,7 +49,7 @@ const HUB_RECORD_VERSION = 1;
 export const CHROME_CLOSED_MESSAGE =
   "Chrome closed during the action — it may or may not have happened";
 export { NO_EXTENSION_MESSAGE } from "@tentacle/browser";
-export const VERSION_MESSAGE = "browser link version mismatch — run `tentacle browser install`";
+export const VERSION_MESSAGE = "browser link version mismatch — run `tentacle browser setup`";
 
 export function browserDir(configDir: string): string {
   return join(configDir, "browser");

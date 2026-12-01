@@ -24,9 +24,18 @@ import {
 } from "@tentacle/tools";
 import type { Subprocess } from "bun";
 import { desktopHelperBinaryName, desktopHelperCandidates } from "./desktop-link.ts";
+import {
+  DESKTOP_BY_HAND_MAC,
+  DESKTOP_BY_HAND_WIN,
+  type DesktopFacts,
+  desktopRow,
+  nextLine,
+  rowExit,
+  runRemove,
+} from "./setup-status-view.ts";
 
 /** The usage line, so `main`, `flags.ts` and the tests agree on one string. */
-export const DESKTOP_USAGE = "tentacle desktop setup | status";
+export const DESKTOP_USAGE = "tentacle desktop setup [--yes] | status | remove [--yes]";
 
 /** What one probe of the helper ended in (`status`'s only input besides the path). */
 export type ProbeReport =
@@ -47,6 +56,41 @@ export interface DesktopCmdDeps {
   readonly platform?: string;
   /** The project directory: a Windows logon task's working directory (OD14). */
   readonly cwd?: string;
+  /** `--yes` as the parser saw it (accepted everywhere; tentacle asks nothing of its own). */
+  readonly yes?: boolean;
+  /** A terminal to confirm on (`remove`); none → refuse. */
+  readonly ask?: (question: string) => Promise<string>;
+}
+
+/** What `status` / `tentacle status` read: ONE gather, two views. */
+export interface DesktopGathered {
+  readonly facts: DesktopFacts;
+  /** The helper found, when there is one. */
+  readonly helper?: string;
+  readonly searched: readonly string[];
+}
+
+/** Platform check + helper lookup + one probe (the facts `desktopRow` decides on). */
+export async function desktopFacts(
+  deps: Pick<DesktopCmdDeps, "configDir" | "execPath" | "probe" | "exists" | "platform">,
+): Promise<DesktopGathered> {
+  const platform = deps.platform ?? process.platform;
+  if (platform !== "darwin" && platform !== "win32") {
+    return { facts: { kind: "unsupported" }, searched: [] };
+  }
+  const searched = desktopHelperCandidates({
+    execPath: deps.execPath,
+    configDir: deps.configDir,
+    platform,
+  });
+  const exists = deps.exists ?? existsSync;
+  const helper = searched.find((path) => exists(path));
+  if (helper === undefined) return { facts: { kind: "absent", platform }, searched };
+  return {
+    facts: { kind: "probed", platform, report: await deps.probe(helper) },
+    helper,
+    searched,
+  };
 }
 
 /** The notice a missing helper earns: what the user can DO, never a silent exit. */
@@ -220,7 +264,7 @@ export async function desktopCommand(
   deps: DesktopCmdDeps,
 ): Promise<number> {
   const [verb, ...rest] = positional;
-  if (verb !== "setup" && verb !== "status") {
+  if (verb !== "setup" && verb !== "status" && verb !== "remove") {
     deps.err(
       verb === undefined
         ? `[error] missing argument\nusage: ${DESKTOP_USAGE}\n`
@@ -243,24 +287,48 @@ export async function desktopCommand(
   }
   const windows = platform === "win32";
 
-  const candidates = desktopHelperCandidates({
-    execPath: deps.execPath,
-    configDir: deps.configDir,
-    platform,
-  });
-  const exists = deps.exists ?? existsSync;
-  const helper = candidates.find((path) => exists(path));
-  if (helper === undefined) {
-    deps.err(`${desktopHelperMissingNotice(candidates, platform)}\n`);
-    return 1;
+  if (verb === "remove") {
+    // The helper ships with tentacle and `setup` writes nothing on disk: nothing
+    // to delete, only what the person revokes by hand (D5).
+    return runRemove(
+      "desktop",
+      { paths: [], byHand: windows ? DESKTOP_BY_HAND_WIN : DESKTOP_BY_HAND_MAC },
+      {
+        out: deps.out,
+        err: deps.err,
+        remove: () => {},
+        ...(deps.yes === true ? { yes: true } : {}),
+        ...(deps.ask === undefined ? {} : { ask: deps.ask }),
+      },
+    );
   }
 
-  if (verb === "setup" && windows) {
+  const gathered = await desktopFacts(deps);
+  const helper = gathered.helper;
+  if (helper === undefined || gathered.facts.kind !== "probed") {
+    deps.err(`${desktopHelperMissingNotice(gathered.searched, platform)}\n`);
+    return 1;
+  }
+  // Both verbs end by printing the report and the row's next step.
+  const finish = (facts: DesktopFacts, report: ProbeReport): number => {
+    const printed = statusReport({ helperPath: helper, report, platform });
+    const next = nextLine(desktopRow(facts));
+    deps.out(`${printed.lines.join("\n")}\n${next === undefined ? "" : `${next}\n`}`);
+    return rowExit(desktopRow(facts));
+  };
+  if (verb === "status") return finish(gathered.facts, gathered.facts.report);
+  // `setup` is idempotent: already usable → say so, ask the helper for nothing.
+  if (rowExit(desktopRow(gathered.facts)) === 0) {
+    deps.out("desktop: already set up\n");
+    return finish(gathered.facts, gathered.facts.report);
+  }
+
+  if (windows) {
     // OD14: nothing to ask the helper for — the guide IS the setup.
     deps.out(
       `${windowsLogonGuide({ exePath: deps.execPath, cwd: deps.cwd ?? process.cwd() }).join("\n")}\n`,
     );
-  } else if (verb === "setup") {
+  } else {
     // Inherited stdio, and the helper's own exit code decides: it is the process
     // the person sees the prompts of (decision 1/4).
     const code = await deps.runHelper(helper, ["--setup"]);
@@ -273,9 +341,8 @@ export async function desktopCommand(
     deps.out(`${PICKER_PROMPT_NOTE}\n`);
   }
 
-  const report = statusReport({ helperPath: helper, report: await deps.probe(helper), platform });
-  deps.out(`${report.lines.join("\n")}\n`);
-  return report.ok ? 0 : 1;
+  const after = await deps.probe(helper);
+  return finish({ kind: "probed", platform, report: after }, after);
 }
 
 /**

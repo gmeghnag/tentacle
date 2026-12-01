@@ -16,7 +16,7 @@ export interface LinkFacts {
 
 /**
  * A linked hub is `connected`, whatever else the probes say. Otherwise: no
- * manifest → `not_installed` (`tentacle browser install`); Chrome running but
+ * manifest → `not_installed` (`tentacle browser setup`); Chrome running but
  * no hub → `extension_missing` (the extension is off or not loaded); else
  * `not_running` (Chrome closed, or not known to be running).
  */

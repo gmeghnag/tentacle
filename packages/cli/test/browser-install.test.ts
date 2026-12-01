@@ -303,7 +303,7 @@ describe("tentacle browser install on Linux (docs/fix/browser-install-linux.md)"
     const err: string[] = [];
     const out: string[] = [];
     const io = { out: (t: string) => out.push(t), err: (t: string) => err.push(t) };
-    expect(await browserCommand(["install"], linux(), io)).toBe(1);
+    expect(await browserCommand(["setup"], linux(), io)).toBe(1);
     const e = err.join("");
     const cfg = join(env.home, ".config");
     expect(e).toContain(browserDirOf(cfg, "google-chrome"));
@@ -427,7 +427,7 @@ describe("tentacle browser install on Linux (docs/fix/browser-install-linux.md)"
     expect(first).toContain("no Google Chrome or Chromium found");
     expect(first).toContain(browserDirOf(join(env.home, ".config"), "google-chrome"));
     // It must not send the user to an install that would fail.
-    expect(first).not.toContain("run `tentacle browser install`");
+    expect(first).not.toContain("run `tentacle browser setup`");
     expect(second).toContain("not running");
     expect(second).toContain("by hand");
   });
@@ -479,7 +479,7 @@ describe("tentacle browser install on Linux (docs/fix/browser-install-linux.md)"
     const err: string[] = [];
     const out: string[] = [];
     const io = { out: (t: string) => out.push(t), err: (t: string) => err.push(t) };
-    expect(await browserCommand(["install"], { ...env, platform: "win32" }, io)).toBe(1);
+    expect(await browserCommand(["setup"], { ...env, platform: "win32" }, io)).toBe(1);
     expect(err.join("")).toContain("supports macOS and Linux only");
     expect(out.join("")).toBe("");
     expect(existsSync(env.configDir)).toBe(false);

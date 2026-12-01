@@ -713,7 +713,7 @@ export function createBrowserToolset(options: BrowserToolsetOptions): BrowserToo
     return fail(
       clean(
         s,
-        `${untrustedFrame(where)}\nthe element acted on (${label({ ...got, tag: str(got.tag) } as ElementFacts)}) is NOT the one checked (${label(approved)}): the page changed meanwhile and the browser extension is outdated — run \`tentacle browser install\` and reload it. Read the tab to see what happened.`,
+        `${untrustedFrame(where)}\nthe element acted on (${label({ ...got, tag: str(got.tag) } as ElementFacts)}) is NOT the one checked (${label(approved)}): the page changed meanwhile and the browser extension is outdated — run \`tentacle browser setup\` and reload it. Read the tab to see what happened.`,
       ),
     );
   }

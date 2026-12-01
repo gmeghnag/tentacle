@@ -305,13 +305,15 @@ export const ARGS = {
   // `tentacle voice setup [--yes] | status` (docs/feat/voice-dictation.md §6).
   // The verb is the only word (plus `--yes` for setup), so a stray one is refused
   // here rather than guessed at.
-  voice: { bools: { yes: { short: "y" } }, positional: { min: 1, max: 2 } },
+  voice: { bools: { yes: { short: "y" } }, positional: { min: 1, max: 1 } },
   // `tentacle desktop setup|status` (docs/feat/desktop-control-d2.md B). One
   // verb, nothing else: `setup` asks for the two macOS grants, `status` says
   // whether the helper and its grants are in place.
-  desktop: { positional: { min: 1, max: 1 } },
-  // `tentacle browser install|status|uninstall` (docs/feat/browser-inspect.md B2).
-  browser: { positional: { min: 1, max: 1 } },
+  desktop: { bools: { yes: { short: "y" } }, positional: { min: 1, max: 1 } },
+  // `tentacle browser setup|status|remove` (docs/feat/browser-inspect.md B2).
+  browser: { bools: { yes: { short: "y" } }, positional: { min: 1, max: 1 } },
+  // `tentacle status`: the one table of what is SET UP (docs/feat/tentacle-doctor.md).
+  status: { positional: { min: 0, max: 0 } },
   // `tentacle logs [<uid>] [--tail N] [--only …] [--json] [--summary] [-f]`
   // (docs/feat/logs-cmd.md). `-f` is `--follow`'s alias, as in `tail -f`; the
   // uid is the only word, so a second one is refused here, not guessed at.
@@ -791,6 +793,7 @@ const SUBCOMMANDS = new Set([
   "pair",
   "devices",
   "logs",
+  "status",
 ]);
 /** The subcommands that start a session, so take `--model`/`--profile` after them. */
 const SESSION_COMMANDS = new Set(["daemon", "serve", "run", "attach"]);
@@ -906,6 +909,7 @@ export type CliMode =
   | "voice"
   | "desktop"
   | "browser"
+  | "status"
   | "logs"
   | "plain"
   | "tui"
@@ -948,6 +952,8 @@ const USES_MODEL: Readonly<Record<CliMode, boolean>> = {
   desktop: false,
   // `browser` writes the native-messaging host manifest only: no model.
   browser: false,
+  // `status` reads the local integrations only: no daemon, no model, no session.
+  status: false,
   // Everything that builds an agent or proxies to a model.
   daemon: true,
   run: true,
@@ -999,6 +1005,7 @@ export function cliMode(args: readonly string[]): CliMode {
     first === "voice" ||
     first === "desktop" ||
     first === "browser" ||
+    first === "status" ||
     first === "logs"
   ) {
     return first;
@@ -1033,9 +1040,10 @@ export const USAGE: Readonly<Record<Exclude<CliMode, "prompt" | "empty">, string
   pair: "tentacle pair [--project <dir>] [--address ws(s)://host:port/e2e]... [--name <name>]",
   devices:
     "tentacle devices | revoke <name|id-prefix> [--project <dir> | --all-projects] | reset [--yes]",
-  voice: "tentacle voice setup [--yes] | status",
-  desktop: "tentacle desktop setup | status",
-  browser: "tentacle browser install | status | uninstall",
+  voice: "tentacle voice setup [--yes] | status | remove [--yes]",
+  desktop: "tentacle desktop setup [--yes] | status | remove [--yes]",
+  browser: "tentacle browser setup [--yes] | status | remove [--yes]",
+  status: "tentacle status",
   logs: "tentacle logs [<uid>|<run-name>] [--tail N] [--only ask,error,tool] [--json] [--summary] [--usage] [-f|--follow] [--connect ws(s)://host:port [--token T] [--ca-cert FILE|--insecure-skip-tls-verify]]",
   tui: "tentacle [-i] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--path <dir>] [--remote-control] [--pair]",
 };

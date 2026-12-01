@@ -14,7 +14,7 @@ export const HOST_TO_CHROME_MAX_BYTES = 1024 * 1024;
 /**
  * The native-messaging host name (F2: lowercase alnum / `_` / `.`) and the
  * key-pinned extension id: the id the manifest `key` yields (U7), i.e. the
- * unpacked copy `tentacle browser install` writes (pinned by
+ * unpacked copy `tentacle browser setup` writes (pinned by
  * `apps/browser-extension/test/manifest.test.ts`).
  */
 export const BROWSER_HOST_NAME = "so.tentacle.browser";

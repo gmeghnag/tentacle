@@ -185,6 +185,9 @@ tentacle attach <pod> [-n <namespace>] [-c <container>]
 tentacle attach --engine docker|podman <container>
 ```
 
+`tentacle ps` is what is RUNNING; `tentacle status` is whether tentacle is SET UP
+right (the native integrations: desktop, voice, browser).
+
 **What runs here: `tentacle ps`.** Up to three sections, each only when it has
 rows (nothing at all prints `No sessions, daemons or workloads.`):
 

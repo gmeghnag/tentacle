@@ -36,9 +36,10 @@ the commands below; do not guess flags.
 - `tentacle update [--check] [--version vX.Y.Z]`
 - `tentacle pair [--project <dir>] [--address ws(s)://host:port/e2e]... [--name <name>]`
 - `tentacle devices | revoke <name|id-prefix> [--project <dir> | --all-projects] | reset [--yes]`
-- `tentacle voice setup [--yes] | status`
-- `tentacle desktop setup | status`
-- `tentacle browser install | status | uninstall`
+- `tentacle voice setup [--yes] | status | remove [--yes]`
+- `tentacle desktop setup [--yes] | status | remove [--yes]`
+- `tentacle browser setup [--yes] | status | remove [--yes]`
+- `tentacle status`
 - `tentacle logs [<uid>|<run-name>] [--tail N] [--only ask,error,tool] [--json] [--summary] [--usage] [-f|--follow] [--connect ws(s)://host:port [--token T] [--ca-cert FILE|--insecure-skip-tls-verify]]`
 - `tentacle [-i] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--path <dir>] [--remote-control] [--pair]`
 <!-- /generated:cli-commands -->

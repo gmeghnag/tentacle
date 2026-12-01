@@ -23,7 +23,14 @@ Ctrl+R then says so instead of capturing the wrong machine.
 bun run voice:build          # from source only (the installer ships it): → dist/tentacle-voice
 tentacle voice status        # recogniser, installed languages, mic permission
 tentacle voice setup         # install Apple's speech asset for a missing language
+tentacle voice remove        # delete the downloaded models (asks; --yes skips)
 ```
+
+`desktop`, `voice` and `browser` all share one shape: `setup [--yes] | status |
+remove [--yes]`. `status` ends with the next command when something is missing,
+`remove` takes away only what tentacle installed and names the OS permissions you
+revoke by hand. `tentacle status` shows all three in one table (NAME · STATE ·
+NEXT).
 
 The first Ctrl+R makes macOS ask for the microphone, naming your terminal app;
 denying it is reported (`Microphone blocked for …`, with the System Settings
