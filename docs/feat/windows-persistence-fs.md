@@ -357,4 +357,57 @@ branch, and the native recount — all need the Windows PC. Verify with
 
 ## Review
 
-*(empty until reviewed)*
+*— claude-opus-5-5, 2026-12-01* (fresh context; same model as the planner, a different
+model than the executor)
+
+**Verdict: REQUEST-CHANGES.**
+
+**Findings**
+1. **MEDIUM: the held test cannot reliably go red natively.**
+   `packages/daemon/test/session-log-store-held.test.ts:62-66` releases the holder once the
+   temp is *staged*. `writeWhole` stages the temp before it writes, fsyncs and renames, so on
+   win32 the holder often closes BEFORE the first rename. Then (a)/(b) pass on the unwired
+   code too, which makes the planned "native red" flaky or vacuous. The plan (§Tests) said to
+   poll for the first *failed attempt*. Fix: give `LogStoreIo` a rename seam, or make the
+   release wait for an observed failed attempt (for example a spy `rename` that counts
+   calls).
+2. **MEDIUM: F8's premise is false per lock hold.** One `lock(id)` hold can do several
+   retried renames: forks, the aside (`session-log-store.ts:1179`), the rewrite (`:1060`) and
+   the sidecar (`:853`). That is up to about 3 s with the lock held, against
+   `lockWaitMs` 2 s (`:355`). A second writer of the same uid then times out. It fails
+   loudly and converges on the next save, so nothing is lost, but the doc's
+   "≤ 1 s < 2 s" claim is wrong. Fix: share one deadline across the hold, or correct
+   F8 and justify it.
+3. **Outstanding (owner-side, not a code finding):** none of the native red/green has run.
+   That covers held (a)/(b)/(c), the probe's win32 branch and the S11 recount
+   (Execution, Drift 3). Under "Suited", the load-bearing win32 behaviour is unverified until
+   that run happens.
+
+**Gate (macOS):** the touched files (core fs-atomic, daemon
+fs-atomic/process-alive/session-log-store/-held/session-blobs/device-store/serve-log-store,
+scripts windows-probe) give **180 pass / 0 fail**. `bun run lint` is clean.
+`bun run typecheck` is clean. I did not run the full `bun run check`.
+
+**Mutation:** my mutation script (`.tentacle/tmp/windows-persistence-fs/mut.sh`) was
+blocked by a permission prompt, so I did not re-run the mutations. By reading the code: the
+F6 test does pin the ENOENT-only rule (with swallow-all, the save resolves). The
+fake-clock "held past the budget" test pins the budget check (without it, the fake landing
+at attempt 201 resolves). On POSIX, the held test is green with the wiring removed, so it
+is vacuous here, as Execution admits.
+
+**Premises:** five rename sites → TRUE (now `:1172`/`:1185`, blobs, artifacts).
+`writeWhole` before `remember` → TRUE. The `:1002` silent-drop path → TRUE, and it is
+fixed (no other `.catch(() => null)` on the replace path). The lock wait of 2 s → TRUE.
+`@tentacle/core` stays Node-free → TRUE (the new core module has no imports).
+
+**Attacks tried:**
+- A non-ENOENT read before a rewrite: it now rejects with the file untouched. Holds.
+- POSIX regression: `platform !== win32` gives one call and no sleep. Holds.
+- Exhaustion: the last error is rethrown unchanged, the temp is removed by the existing
+  catch, and `remember` is skipped. Holds.
+- Budget against the lock: fails per hold (finding 2).
+- Native non-vacuity of the held test: fails (finding 1).
+
+**Executor behaviour:** it reported its drift honestly (the probe uses raw `renameSync`,
+`device-store` both imports and re-exports, S11 is deferred) and stated plainly what is
+unverified. Scope stayed within D4/D5.
