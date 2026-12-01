@@ -7,7 +7,7 @@
  * a capture it cannot pair is closed, never resumed.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent, type AgentConfig, type AgentEvent } from "@tentacle/agent";
@@ -911,6 +911,15 @@ describe("S11 — a real SIGKILL at random points (a chain of restarts on one st
       proc.kill("SIGKILL");
       const exitCode = await proc.exited;
       await pump.catch(() => undefined);
+      // A kill between the lock's `open(wx)` and its write leaves an EMPTY
+      // `.s.lock`, which the store rightly holds live until it is 30 s old. 200
+      // restarts take less than that, so if it lands before the first capture no
+      // child can ever save (`loads 0`). The holder is reaped: age the leftover,
+      // as the passing time would, and the store's own takeover handles it.
+      const longAgo = new Date(Date.now() - 60_000);
+      await utimes(join(dir, ".s.lock"), longAgo, longAgo).catch((error: { code?: unknown }) => {
+        if (error.code !== "ENOENT") throw error;
+      });
       if (earlyExit === "" && exitCode !== null && proc.signalCode === null) {
         earlyExit = `exit ${exitCode}: ${await new Response(proc.stderr as ReadableStream).text()}`;
       }

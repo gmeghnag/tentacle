@@ -117,6 +117,9 @@ describe("process-group registry (main thread)", () => {
 
   test("applyGroupMessage drops a malformed job-group, never registering a dangerous pgid", () => {
     const FAKE = freePgid();
+    // The registry is process-wide: a serial `bun test` shares it with the files
+    // run before this one, so compare with what is already tracked.
+    const before = trackedGroups();
     // 0 = our own group, 1 = kill(-1) hits everything, -1 = kill(1) hits init.
     for (const pgid of [0, 1, -1, Number.NaN, 2.5, "123", process.pid, undefined]) {
       expect(applyGroupMessage({ type: "job-group", op: "add", pgid })).toBe(true);
@@ -127,7 +130,7 @@ describe("process-group registry (main thread)", () => {
       expect(tracked).not.toContain(bad);
     }
     // Nothing at all got in: a win32 ref is opaque, so the pids above are not it.
-    expect(tracked).toEqual([]);
+    expect(tracked).toEqual(before);
   });
 
   test("applyGroupMessage ignores messages that are not job-group (e.g. mcp-errors)", () => {

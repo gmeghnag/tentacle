@@ -331,6 +331,27 @@ on them clean. Full gate: the orchestrator's. No e2e (no mobile change).
 **Next:** native run of this branch. Expected from 112: −38 (a) −3 (open) = 71,
 +1 if the prediction holds; 4 fewer with a full install.
 
+### Gate fix
+
+*— claude-sonnet-5-5, 2026-12-01*
+
+The script gate (serial full `bun test`) after fix round 2: 22970 pass, 2 fail.
+
+- `exec/process-group` (this task's regression): `toEqual([])` assumed an empty
+  registry, but a serial run shares it with earlier files (4 pids left
+  tracked). It now compares with a snapshot taken before. Red then green with a
+  scratch file that leaves one group tracked. Which file leaves the 4 was not
+  looked for.
+- `daemon/serve-log-store` S11 (**drift:** outside the plan's files;
+  pre-existing, `fix/serve-log-store-s11-env-leak`): a SIGKILL between the
+  lock's `open(wx)` and its write leaves an empty `.s.lock`, live for 30 s
+  (`session-log-store.ts`, `lock`); if no capture landed yet, none ever does.
+  Writing that file before the loop gives the gate's exact message (`loads 0; `,
+  ~20 s). The test now ages a leftover lock after each kill; green with the
+  injected file. That the gate's run hit this window is inferred from the
+  matching message, not observed. No env leak is needed to explain it. No
+  production change.
+
 ## Review
 
 ### Round 1 — **REQUEST-CHANGES**
