@@ -170,6 +170,7 @@ import { LOG_TAIL_DEFAULT, parseOnly } from "./log-events.ts";
 import { logsCommand } from "./logs-cmd.ts";
 import { packagesCommand, spawnGit } from "./packages-cmd.ts";
 import { createPairFeed } from "./pair-feed.ts";
+import type { PairStyle } from "./pair-layout.ts";
 import { pairCommand } from "./pair.ts";
 import { POD_DAEMON_MODES, renamedServe, runResidentMode } from "./pod-resident.ts";
 import { selfCommand } from "./pod-resident.ts";
@@ -239,6 +240,12 @@ import {
   planWorkspace,
 } from "./workspace-mount.ts";
 
+/** The look of `pair` on stderr: colour and width read when each block is printed. */
+function pairStyleOf(): PairStyle {
+  const t = termOf(process.stderr);
+  return { colour: t.colour, columns: t.columns() };
+}
+
 /**
  * `tentacle pair` / `tentacle devices …` — the dispatch only (docs/feat/
  * device-pairing.md 9d). The deciding lives in `pair.ts` and `devices-cmd.ts`;
@@ -275,6 +282,7 @@ async function runDeviceCommands(
       // A QR needs a terminal to be read at all; a pipe gets the pasteable
       // line, which is printed beside the code in either case.
       qr: io.terminal.stdout,
+      term: pairStyleOf,
       out: io.out,
       err: io.err,
       ...(io.ask !== undefined ? { ask: io.ask } : {}),
@@ -1709,6 +1717,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           projectDir: config.cwd,
           ...(config.relay !== undefined ? { relay: config.relay } : {}),
           qr: terminal.stdout,
+          term: pairStyleOf,
           out,
           err,
           ask: io.ask ?? askStdin,

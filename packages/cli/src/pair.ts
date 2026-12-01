@@ -61,6 +61,7 @@ import {
   machineInterfaces,
   pairAddresses,
 } from "./pair-addresses.ts";
+import { PLAIN_STYLE, type PairStyle, layoutPairConfirm, layoutPairWindow } from "./pair-layout.ts";
 import { readRelaySecret } from "./relay-secret.ts";
 import { type RelayOptions, relayChoice } from "./serve-relay.ts";
 import { daemonStoreDir } from "./serve.ts";
@@ -118,6 +119,8 @@ export interface PairOptions {
   readonly interfaces?: readonly InterfaceEntry[];
   /** Draw the QR (a terminal). A pipe gets the pasteable line, which is the point of it. */
   readonly qr?: boolean;
+  /** Colour and width of the terminal the window is drawn on (default: plain, unknown width). */
+  readonly term?: () => PairStyle;
   /** STDOUT: the payload line and the outcome — data, no prose. */
   readonly out: (text: string) => void;
   /** STDERR: instructions, the question, refusals. */
@@ -337,8 +340,8 @@ export function pairAddressesOf(
  * The name is PEER-CHOSEN, so it is untrusted text (F17); the label is a folder
  * name, printed the same way.
  */
-export function pairPrompt(name: string, sas: string, project: string): string {
-  return `Add '${untrustedText(name)}' to project ${untrustedText(project)}? It must show ${formatPairingSas(sas)}. [y/N] `;
+export function pairPrompt(name: string, sas: string, project: string, style?: PairStyle): string {
+  return layoutPairConfirm(name, sas, project, style);
 }
 
 /** The refusal when the target folder has no live `serve` (Owner Q6). */
@@ -629,15 +632,18 @@ export async function pairCommand(options: PairOptions): Promise<number> {
         ...(offline !== undefined ? { offlineRelay: offline.relayUrl } : {}),
       });
     } else {
-      if (qr !== "") {
-        err(`${qr}\n`);
-      }
-      out(`${payload}\n`);
-      err(
-        `[pair] project ${untrustedText(label)} (${untrustedText(project.cwd)}): scan the code, or paste the line above into the app. It expires in ${Math.round(
-          (session.expiresAt - now) / 60_000,
-        )} minute(s).\n`,
+      const win = layoutPairWindow(
+        {
+          qr,
+          label,
+          cwd: project.cwd,
+          minutes: Math.round((session.expiresAt - now) / 60_000),
+        },
+        options.term?.() ?? PLAIN_STYLE,
       );
+      err(`${win.before.join("\n")}\n`);
+      out(`${payload}\n`);
+      err(`${win.after.join("\n")}\n`);
       if (offline !== undefined) {
         // Named, not hidden: a daemon later started with another `--relay` URL
         // has a different address, and the phone would only find it by discovery.
@@ -659,6 +665,7 @@ export async function pairCommand(options: PairOptions): Promise<number> {
       now: Date.now,
       ...(options.ask !== undefined ? { ask: options.ask } : {}),
       ...(options.signal !== undefined ? { signal: options.signal } : {}),
+      ...(options.term !== undefined ? { term: options.term } : {}),
       out,
       err,
     });
@@ -747,6 +754,7 @@ async function waitForClaim(
     readonly now: () => number;
     readonly ask?: (prompt: string) => Promise<string>;
     readonly signal?: AbortSignal;
+    readonly term?: () => PairStyle;
     readonly out: (text: string) => void;
     readonly err: (text: string) => void;
   },
@@ -786,6 +794,7 @@ async function answerClaim(
     readonly now: () => number;
     readonly ask?: (prompt: string) => Promise<string>;
     readonly signal?: AbortSignal;
+    readonly term?: () => PairStyle;
     readonly out: (text: string) => void;
     readonly err: (text: string) => void;
   },
@@ -815,7 +824,7 @@ async function answerClaim(
   // hold `pair` past its own end.
   const aborted = abortRace(io.signal);
   const answer = await Promise.race([
-    io.ask(pairPrompt(claim.name, claim.sas, io.label)),
+    io.ask(pairPrompt(claim.name, claim.sas, io.label, io.term?.())),
     deadline.elapsed,
     aborted.promise,
   ]);

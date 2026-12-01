@@ -1,0 +1,1 @@
+- **`tentacle pair` is easier to read.** The QR sits beside the instructions on terminals of 80+ columns, and the "Add it? [y/N]" question is set apart in a box with the code to compare in bold.

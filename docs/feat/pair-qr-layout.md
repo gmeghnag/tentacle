@@ -67,7 +67,12 @@ Red first on current code (new file fails on import; updated `pair.test.ts` expe
 
 ## Execution
 
-*— pending*
+*— claude-sonnet-5-5, 2026-12-01*
+
+As built: `pair-layout.ts` (new: `layoutPairWindow` → `{before, after}` stderr lines around the stdout payload; `layoutPairConfirm`); `pair.ts` window branch writes `before`, `out(payload)`, `after`; `pairPrompt(…, style?)` delegates; `PairOptions.term`.
+Drift: (1) `term` is a getter `() => PairStyle` (not a value), so columns are read when each block prints (plan's resize failure mode); `main.ts` `pairStyleOf` (from `termOf(process.stderr)`) is passed at both call sites and threaded through `waitForClaim`/`answerClaim`. (2) The `[pair] project …` line is replaced by the new `Expires in N min · waiting for the phone…` block (the offline-relay `[pair]` line is kept). (3) Variant-B box text/mockup file was not readable here; layout follows the plan's text. Instructions start on QR row 3.
+Tests: `pair-layout.test.ts` (14), `pair.test.ts` updated (`:204`); 48 pass. Mutation: dropping the leading `\n` from both confirm forms → 1 red (the "ALWAYS begins with a blank line" test), restored → green. Not run: red-first on the new file (written with the module); full gate (script's).
+Unverified: how `or paste (below):` + payload reads in a real terminal.
 
 ## Review
 
