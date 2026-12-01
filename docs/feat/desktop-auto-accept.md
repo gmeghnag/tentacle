@@ -1,0 +1,306 @@
+# feat/desktop-auto-accept — Auto-accept covers the session's own desktop actions
+
+> **Status:** implementation (APPROVED)
+> **Branch:** `feat/desktop-auto-accept`
+> **Size:** M · **Blast:** load-bearing · **Suited:** Opus plan + mandatory fresh-context Review (touches the desktop ask path and the "a pod/remote is not trusted" rule); Sonnet may execute.
+> **Changelog:** `changelog.d/desktop-auto-accept.changed.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-01*
+
+First real desktop test, owner 2026-12-01: «mi sembrava che mi chiedesse da TUI
+il permesso per ogni cosa anche in auto accept, deve essere autonomo». Today a
+desktop action is NEVER answered by the session's auto-accept:
+`autoApproves` excludes `desktop_action` (`packages/core/src/permission.ts:504`),
+the kind is documented «never auto-accepted» (`permission.ts:44-47`, `:84-86`),
+and the daemon's own auto-answer reuses the same rule
+(`packages/daemon/src/hosted-session.ts:2003-2020`). So with auto-accept ON,
+every first action on a window, every list of windows, every launch and every
+non-allowlisted chord still prompts a human.
+
+**Owner decisions (2026-12-01):**
+1. **Autonomy.** With the session's auto-accept ON, desktop actions requested by
+   THIS session's own agent turn run without asking — as if the person had lent
+   the window for the turn: an implicit lease per window, same indicator, same
+   timer/extend. Unchanged: never for asks raised from a pod or by an external
+   caller (A2A/MCP: owner-only stays); never a lasting approval for
+   pod-supplied input; the menu-bar/tray indicator always shows control;
+   ⌃⌥⎋ / Ctrl+Alt+End and any key/click/scroll of the person stop it at once,
+   and a stop is not re-granted in the same turn (the next action asks);
+   auto-accept OFF = today's asks exactly. The TUI/phone auto-accept wording
+   must say it now includes desktop control.
+2. **Prompt line** («sì … a meno di richiesta esplicita dell'utente»), only when
+   the desktop group is on, beside the osascript line of
+   desktop-windows-usability (`DESKTOP_GUI_ONLY`, `packages/tools/src/desktop.ts:146-147`):
+   «To create or change documents or data in bulk (spreadsheets, Word files,
+   many rows), generate the file with code and open it; use the desktop only for
+   what needs the app's interface — unless the user explicitly asks you to work
+   through the app.»
+
+This supersedes desktop-control D0 «never auto-accepted» for the session's own
+turns only.
+
+**Repro** (2026-12-01, this branch = `main` @ 4d72a4cc; script in
+`.tentacle/tmp/desktop-auto-accept/repro.ts`):
+
+```ts
+import { autoApproves, decideDesktopAction, desktopAskRequest } from "@tentacle/core";
+
+const ctx = { sessionId: "s1", turnId: "t1", now: 1_000, neverCapture: [] };
+const window = { app: "TextEdit", id: "w1", title: "Untitled" };
+const actions = [
+  { op: "type", window },
+  { op: "keys", window, hard: true },
+  { op: "list_windows" },
+] as const;
+for (const action of actions) {
+  const d = decideDesktopAction(null, action as never, ctx);
+  const req = d.verdict === "ask" ? desktopAskRequest(d, action as never, "hello") : null;
+  console.log(
+    `${action.op}${"hard" in action ? " (hard)" : ""} -> ${d.verdict}`,
+    req ? `autoApproves(own turn, auto-accept ON) = ${autoApproves(req, true)}` : "",
+  );
+}
+```
+
+```
+type -> ask autoApproves(own turn, auto-accept ON) = false
+keys (hard) -> ask autoApproves(own turn, auto-accept ON) = false
+list_windows -> ask autoApproves(own turn, auto-accept ON) = false
+```
+
+Every desktop action of an own turn with auto-accept ON reaches a person: the
+decision has no notion of auto-accept, and no surface's auto-accept may answer it.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-01*
+
+**APPROVED** (orchestrator, delegated by the owner). No choice below weakens an
+AGENTS §7 trust rule: pods and external callers are excluded structurally, not
+by a daemon-side check alone, and nothing creates a lasting approval.
+
+### Load-bearing assumption
+
+**The desktop toolset only exists in the person's own hosts (the local worker
+and `serve`), and its asks are raised by the tool itself, daemon-side, before
+any helper call** — so the "lend the window" decision can be made in the tool,
+from facts only the hosting daemon holds, and every ask that remains still goes
+through the one broker unchanged.
+- Desktop tools are built only from `options.desktop` (`packages/cli/src/wiring.ts:1549-1558`);
+  only `worker.ts:474-484` and `serve.ts:687`/`:903` pass it; "a pod daemon and a
+  one-shot neither" (`wiring.ts:1560-1562`).
+- Every scoped op runs list → `decideDesktopAction` → `gate` → ask
+  (`packages/tools/src/desktop.ts:720-765`); the ask precedes the helper call
+  (`desktop.ts:593-643`).
+- Both hosts share the session's live `autoAccept` with the daemon
+  (`sharedAutoAccept: true`: `packages/cli/src/worker.ts:210`, `serve.ts:962`),
+  held as `HostedSession.autoAccept` (`hosted-session.ts:1049`, set by
+  `setAutoAccept` `:4272-4290`).
+
+### Preconditions
+
+- **P1 — the pure decision is the one place.** `decideDesktopAction`'s rule order
+  is the safety property (`packages/core/src/desktop-lease.ts:184-252`), and its
+  hard rules (display capture, launch/close/clipboard/list, browser, terminal,
+  password, hard chord, another window) are the only ask paths.
+- **P2 — leases already carry indicator, timer, extend and person-stop.** `open`
+  arms a `lease` token on the helper (`packages/tools/src/desktop-leases.ts:202-226`),
+  schedules expiry, and a helper `stopped` event ends it with `stop` /
+  `user-input` / `focus-lost` (`desktop-leases.ts:80-89`, `:294-303`); a lease
+  dies with its turn (`leaseStatus` `desktop-lease.ts:163-181`, `turnFinished`
+  `desktop-leases.ts:277`). Extending stays person-only (`extendLease`
+  `desktop-lease.ts:331-358`).
+- **P3 — hard ops arm a one-shot token** (`armFor`, `desktop.ts:791-813`), which
+  also shows on the indicator (`armOnce`, `desktop-leases.ts:233-251`, `kind: "once"`).
+- **P4 — logout/restart/force-quit chords are already REFUSED, never asked**
+  (`packages/core/src/desktop-keys.ts:321-329` darwin; `:343-361` win32), so
+  "logout-class always asks" is already stronger than asked: nothing to add.
+- **P5 — external callers run on their own in-process `Connection`**
+  (`packages/daemon/src/external/session-driver.ts:48-55`), built with
+  in-process `ConnectionOptions` no wire frame can set (`connection.ts:150-195`);
+  turns start via `Connection.prompt` → `hosted.prompt` (`connection.ts:1402-1418`,
+  `:1443`) and `enqueue` (`connection.ts:895-897`).
+- **P6 — the session's turn id is the tool's `ctx.turnId`** (`ToolContext.turnId`,
+  `packages/core/src/tool.ts:212`; agent fills it `packages/agent/src/agent.ts:1536-1538`).
+  The executor's red tests (T4) prove it end to end.
+- **P7 — the lease `ended` reason is an open string on the wire**
+  (`packages/protocol/src/desktop.ts:41-42`): a new reason needs no protocol change.
+
+### Design
+
+**D1 — pure rule (core).** `DesktopContext` gains `auto?: true` ("this action
+may be lent without asking"). Under `auto`, `decideDesktopAction` keeps rules
+1, 5, 5b, 6 and display capture exactly, and changes the rest:
+
+| case (today) | auto OFF (today) | auto ON |
+|---|---|---|
+| 1 never-capture | refuse | refuse |
+| 2 whole display | ask hard | **ask hard** (discloses every window, not a lent one) |
+| 3 `list_windows` | ask hard | run, one-shot |
+| 3 `launch`, `close`, `clipboard_write` | ask hard | run, one-shot |
+| 3 `clipboard_read` | ask hard | **ask hard** (discloses what the person copied, e.g. a password) |
+| 5 browser window | ask hard | **ask hard** (browser tools + their own auto mode) |
+| 5b terminal / IDE | ask hard | **ask hard** (could answer tentacle's own prompt / run commands outside the gate) |
+| 6 password field | ask hard | **ask hard** |
+| 6b hard chord (paste, copy, ⌘Q/⌘W, other ⌘ / ⌃⌥) | ask hard | run, one-shot |
+| 7 live lease, its window | run | run |
+| 8 another window in a live lease | ask hard | grant (replaces the lease, ended `moved`) |
+| 9 no lease | ask, grants | grant (implicit lease) |
+
+New verdicts: `{ verdict: "grant" }` (open an implicit lease, no ask) and
+`{ verdict: "run", once: true }` (arm a one-shot, no ask). Logout/restart chords
+stay refused (P4). `grantLease` accepts the `grant` verdict; the lease gets
+`implicit: true` (display + the revocation rules below).
+
+**D2 — who may set `auto` (daemon).** `HostedSession.desktopAuto(turnId)`:
+`this.autoAccept` (LIVE, never cached) **and** `turnId` is in `ownerTurns`, a
+per-process set of turn ids POSITIVELY started by a non-external connection:
+`Connection.prompt` / `promptWithDocuments` / `enqueue` record it unless the
+connection was built with the new in-process `ConnectionOptions.external: true`,
+which ONLY `external/session-driver.ts` sets. Fail closed: a turn not in the set
+— an external caller's, a scheduled wake, a turn resumed after a restart, a
+sub-agent call with no turn — asks exactly as today. The set is cleared at turn
+end. Never persisted, never on the wire.
+
+**D3 — reaching the tool.** `AgentContext` (`packages/daemon/src/session-host.ts:136`)
+gains a lazy `desktopAuto?: (turnId: string) => boolean`, set at both build
+sites (`session-host.ts:1972-1986` and `:2140-2152`, like `apps`) to
+`bound.hosted?.desktopAuto(turnId) ?? false`. `worker.ts` / `serve.ts` thread it
+to `buildAgent` → `wiring.ts:1552` → `toolset.tools({ …, auto })`
+(`DesktopImageLimits.auto?: (turnId) => boolean`). A pod daemon's build passes no
+desktop toolset, so the seam is inert there by construction.
+
+**D4 — the toolset.** `decisionCtx` sets `auto` iff `limits.auto?.(turnId)` is
+true, the turn id is non-empty, a lease store exists, and the store does NOT
+hold a revocation for `(sessionId, turnId)`. `grant` → `leases.open(…, implicit)`
+with the default 10 min, no ask; `run once` → `armOnce`, no ask. Before deciding,
+a live implicit lease whose `auto` is now false is ended (`auto-off`) — so
+switching auto-accept off makes the very next action ask, as today.
+
+**D5 — a person's stop is not re-granted in that turn (store).** `DesktopLeases`
+keeps `revoked: Map<sessionId, turnId>`: set when the session's lease ends with
+`stop`, `user-input` or `focus-lost` (its `lease.turnId`), and when a `stopped`
+event names a one-shot token (`armOnce` takes the `turnId` and remembers the
+token's owner until disarmed). Cleared by `turnFinished`. `expiry` and
+`window-closed` are not person stops: under `auto` the next action re-grants.
+
+**D6 — surfaces unchanged where it matters.** `autoApproves` keeps excluding
+`desktop_action` (comment updated: the session's auto-accept LENDS, daemon-side,
+and every remaining desktop ask is a human's), so no client, the phone, the relay
+or `autoAnswers` can wave through any ask that is still raised. `EXTERNAL_ANSWER`
+stays `owner-only`. No protocol change.
+
+**D7 — wording.** TUI status bar right hint `⏵⏵ auto-accept on` →
+`⏵⏵ auto-accept on (+desktop)` when the client controls this computer's desktop
+(`hostDesktop`, `packages/client/src/remote-client.ts:1179-1180`) and the
+session has desktop tools; decided in a pure helper, the component renders it.
+Phone captions (`apps/mobile/src/screens/PermissionSheet.tsx:145`,
+`SessionInfoSheet.tsx:488-499`): «Auto-accept · this session, on every device ·
+includes desktop control». Tool descriptions (`desktop.ts:1106`, `:1370`, the
+keys descriptions `:132`, `:140`) add one clause: «with the session's auto-accept
+on, these run without asking except a terminal, a browser, a password field,
+the whole screen and reading the clipboard.»
+
+**D8 — prompt line.** A new constant `DESKTOP_BULK_FILES` (the owner's sentence
+verbatim) rides beside `DESKTOP_GUI_ONLY` on the same two acting tools'
+descriptions, so it is in front of the model exactly when the desktop group is on.
+
+#### Orchestrator decisions
+
+- **OD1 — hard chords:** paste/copy/⌘Q/⌘W/other ⌘ and ⌃⌥ chords run under
+  auto-accept on a one-shot token; logout/restart/force-quit stay refused (P4) —
+  the owner's recommendation, already stricter for that class.
+- **OD2 — still asked under auto-accept:** whole-screen capture, clipboard read,
+  terminal/IDE windows, browser windows, password fields. Each discloses beyond
+  a lent window or reaches tentacle's own gate; they do not block ordinary
+  autonomy (the model works on windows).
+- **OD3 — `list_windows`, `launch`, `close`, clipboard write run** under
+  auto-accept: without them the agent cannot address a window, and the shell
+  could already do the equivalent under auto-accept.
+- **OD4 — fail closed on turn origin:** wake turns and turns resumed after a
+  restart ask (not positively the owner's). Follow-up if the owner wants
+  scheduled desktop runs.
+- **OD5 — auto-accept switched off mid-lease:** the implicit lease ends at the
+  next action (D4) and at turn end; a person-granted lease is untouched.
+- **OD6 — category `changed`** (a documented behaviour changes).
+
+### Files
+
+1. `packages/core/src/desktop-lease.ts` — `auto` in `DesktopContext`, the D1
+   table, `grant` / `run once` verdicts, `implicit` on the lease, `moved` /
+   `auto-off` reasons.
+2. `packages/core/src/permission.ts` — comments only (`:44-47`, `:84-86`, `:502-504`).
+3. `packages/tools/src/desktop-leases.ts` — implicit open, `revoked` (D5),
+   once-token owners, `moved` on replace.
+4. `packages/tools/src/desktop.ts` — `DesktopImageLimits.auto`, `decisionCtx`,
+   `armFor` for the new verdicts, D4's auto-off, descriptions + `DESKTOP_BULK_FILES`.
+5. `packages/daemon/src/connection.ts` — `ConnectionOptions.external`; record
+   owner turns on prompt/enqueue.
+6. `packages/daemon/src/external/session-driver.ts` — pass `external: true`.
+7. `packages/daemon/src/hosted-session.ts` — `ownerTurns`, `desktopAuto(turnId)`.
+8. `packages/daemon/src/session-host.ts` — `AgentContext.desktopAuto` at both sites.
+9. `packages/cli/src/worker.ts`, `packages/cli/src/serve.ts`, `packages/cli/src/wiring.ts` — thread it.
+10. `packages/tui/src/…` pure hint helper + `components/StatusBar.tsx`;
+    `apps/mobile/src/screens/PermissionSheet.tsx`, `SessionInfoSheet.tsx`.
+11. `changelog.d/desktop-auto-accept.changed.md`.
+
+### Failure modes
+
+- **External caller's turn** (A2A/MCP): not in `ownerTurns` → asks, owner-only (T5).
+- **Pod session:** no desktop toolset at all (load-bearing assumption); and
+  `desktopAuto` defaults false where no host provides it (T6).
+- **Person stops (hotkey / menu / input / focus lost):** lease ends at once
+  (helper, unchanged); `revoked` makes the next action of that turn ask (T3).
+  Next turn: auto again (a new turn is a new loan).
+- **Stop during a one-shot op:** the op fails `stopped`, the once-token owner
+  revokes the turn (T3b).
+- **Auto-accept toggled off mid-turn:** next action asks; implicit lease ended
+  `auto-off` (T7). Toggled on mid-turn: the next action lends (live read).
+- **Lease expiry inside a long auto turn:** re-granted implicitly at the next
+  action (not a person stop); a person-granted lease's expiry under auto also
+  re-grants — acceptable, auto-accept is on.
+- **Helper `busy` / arm refused:** `open` throws and stores nothing (`desktop-leases.ts:212-218`),
+  the op reports the error — unchanged.
+- **Race: stop event vs next action:** the stop lands in the store synchronously
+  on the event; an action already past `decisionCtx` fails with `stopped`/`not_armed`
+  from the helper (token gone) — nothing acts on a stopped token.
+- **Daemon restart mid-turn:** `ownerTurns` empty → asks (fail closed).
+- **Version skew:** no wire change; an older phone shows the old caption only.
+
+### Tests
+
+Red first on current code for every behavioural one (§9); mutation-check T5.
+- **T1** `packages/core/test/desktop-lease.test.ts` — the D1 table row by row
+  with `auto` on and off; off == today's verdicts (snapshot of the existing table).
+- **T2** `packages/tools/test/desktop-actions.test.ts` (fake backend + spy
+  broker) — `auto` true: `desktop_type` on a fresh window raises NO ask, arms a
+  `lease` token, a second op runs on it; a hard chord arms `once` with no ask;
+  terminal / password / display / clipboard-read still ask.
+- **T3** same file — helper `stopped` (`user-input`, `hotkey`) on the implicit
+  lease → next action in the same turn asks; after `turnFinished`, a new turn
+  lends again. **T3b** stop on a one-shot token revokes likewise.
+- **T4** `packages/daemon/test/session-auto-accept.test.ts` (or a new
+  `desktop-auto-accept.test.ts`) — a hosted session with a fake desktop toolset:
+  auto-accept ON + prompt from a normal connection → `desktopAuto(turnId)` true
+  and no `permission_request` for the desktop op; OFF → asked as today.
+- **T5** external — a turn prompted through `connectSession` (`external: true`)
+  with auto-accept ON → `desktopAuto` false, the ask is raised and stays
+  owner-only (`external-asks` unchanged). Mutation: drop the `external` flag →
+  T5 must fail.
+- **T6** wake / resumed turn → `desktopAuto` false.
+- **T7** toggle off mid-turn → next op asks, lease ended `auto-off`.
+- **T8** `packages/tools/test/desktop.test.ts` + `packages/cli/test/desktop-tools-wiring.test.ts`
+  — `DESKTOP_BULK_FILES` present iff the desktop group is on (beside the
+  existing `DESKTOP_GUI_ONLY` assertions `desktop.test.ts:907-909`,
+  `desktop-tools-wiring.test.ts:328-330`).
+- **T9** TUI hint helper unit test; phone caption string test.
+
+## Execution
+
+*— <model-id>, <YYYY-MM-DD>*
+
+## Review
+
+*— <model-id>, <YYYY-MM-DD>*
