@@ -828,6 +828,7 @@ function ToolRowView({ row, palette, agent, thumbnails, onArtifact, step }: RowP
         node={view.dot}
         reduceMotion={step?.reduceMotion ?? false}
         name={view.name}
+        note={view.note}
         subtitle={view.subtitle}
         subline={view.subline}
         exitSuffix={view.exitSuffix}

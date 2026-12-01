@@ -116,7 +116,7 @@ describe("autonomous wake on job-exit", () => {
     await delay(60); // notice + the continuation turn
 
     const frame = lastFrame() ?? "";
-    expect(frame).toContain("background job · npm run build · exited (code 0)"); // the exit notice
+    expect(frame).toContain("background job · j1 · npm run build · exited (code 0)"); // the exit notice
     expect(frame).toContain("reacted to the job"); // the agent woke and replied
     expect(model.turns).toBe(1);
     unmount();
@@ -134,7 +134,7 @@ describe("autonomous wake on job-exit", () => {
     await delay(60);
 
     const frame = lastFrame() ?? "";
-    expect(frame).toContain("background job · npm run build · exited (code 0)"); // notice still shows
+    expect(frame).toContain("background job · j1 · npm run build · exited (code 0)"); // notice still shows
     expect(frame).not.toContain("reacted to the job"); // but no autonomous turn
     expect(model.turns).toBe(0);
     unmount();

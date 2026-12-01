@@ -12,10 +12,15 @@
  *
  * Pure, React-free (AGENTS §7).
  */
-import type { JobRow, ScheduleRow, SubagentRow } from "@tentacle/protocol";
+import {
+  type JobRow,
+  type ScheduleRow,
+  type SubagentRow,
+  isSubagentName,
+} from "@tentacle/protocol";
 import type { ChildReport, FinishedChild } from "./activity-memory.ts";
 import { scheduleMetaText, scheduleTitle, wakesBadge } from "./schedule-view.ts";
-import { subagentLabel } from "./subagent-label.ts";
+import { subagentLabel, unnamedLabel } from "./subagent-label.ts";
 
 export interface ActivityInput {
   /** The live list; `null` until the daemon reports one (an older daemon never does). */
@@ -180,12 +185,16 @@ function subagentRow(
 }
 
 function jobRow(row: JobRow, now: number): ActivityRowView {
-  const metaParts = dimParts([row.id, oneLine(row.status), elapsed(now - row.startedAt)]);
+  // The row is NAMED like the transcript row it belongs to (docs/feat/job-rows-s3.md
+  // D11): its slug when valid, else `job #N` — never the `bg-N` handle — and the
+  // first meta part follows it (the id is the key, not a label).
+  const label = jobLabelOf(row);
+  const metaParts = dimParts([label, oneLine(row.status), elapsed(now - row.startedAt)]);
   return {
     key: `bg:${row.id}`,
     kind: "job",
     id: row.id,
-    label: row.id,
+    label,
     title: oneLine(row.command),
     mono: true,
     meta: joinParts(metaParts),
@@ -194,6 +203,11 @@ function jobRow(row: JobRow, now: number): ActivityRowView {
     hasReport: false,
     unread: false,
   };
+}
+
+/** A job's label: its name when valid, else `job #N` (core's one rule, D6). */
+function jobLabelOf(row: JobRow): string {
+  return row.name !== undefined && isSubagentName(row.name) ? row.name : unnamedLabel(row.id);
 }
 
 function finishedRow(

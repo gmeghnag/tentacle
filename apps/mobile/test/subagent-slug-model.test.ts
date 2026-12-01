@@ -55,7 +55,8 @@ describe("the label (D9 + amendment 4)", () => {
     const dup = [child("sa-1", { name: "x" }), child("sa-2", { name: "x" })];
     expect(subagentLabel("sa-1", dup)).toBe("agent #1");
     expect(subagentLabel("sa-2", dup)).toBe("agent #2");
-    expect(unnamedLabel("bg-4")).toBe("bg-4");
+    // docs/feat/job-rows-s3.md D6: a job's id is `job #N` (source: core).
+    expect(unnamedLabel("bg-4")).toBe("job #4");
   });
 
   test("the detail's placeholder and the stop title use the label", () => {

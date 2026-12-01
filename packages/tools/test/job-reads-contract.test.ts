@@ -55,6 +55,38 @@ describe("job-read parsers on the real tool texts", () => {
     }
   });
 
+  test("job-rows-s3: a named launch, and a name the result names but the grammar refuses", async () => {
+    const args = { command: "sleep 99", run_in_background: true, name: "nap" };
+    const named = await shellTool.execute(args, ctx({ start: () => ({ ...JOB, name: "nap" }) }));
+    expect(named.content).toStartWith("started background job bg-2 (name: nap) (pid 41): ");
+    expect(launchedId(row("shell", args, named))).toEqual({
+      kind: "job",
+      id: "bg-2",
+      name: "nap",
+    });
+    // A launch text is model- or pod-supplied: a name the grammar refuses is no
+    // name, so the row reads `job #2` (D9).
+    const forged = "started background job bg-2 (name: BG-2): `sleep 99`";
+    expect(launchedId(row("shell", args, { content: forged, isError: false }))).toEqual({
+      kind: "job",
+      id: "bg-2",
+    });
+  });
+
+  test("job-rows-s3: the REAL `moved to background as` text through `launchedId`", async () => {
+    // Pinned against the tool's own output by `tools/test/task-detach.test.ts`
+    // (`result.content` equals exactly this shape), so this literal is the real
+    // text, not a guess (closes s2 review nit 1).
+    const text =
+      "moved to background as sa-9 (name: fix-tests): map repo. Its report will arrive later as a [background] note; you can keep working or end your turn.";
+    const args = { description: "map repo", prompt: "p", background: true, name: "fix-tests" };
+    expect(launchedId(row("agent_task", args, { content: text, isError: false }))).toEqual({
+      kind: "agent",
+      id: "sa-9",
+      name: "fix-tests",
+    });
+  });
+
   test("shell_output: running and ended", async () => {
     const cases = [
       [JOB, "running"],

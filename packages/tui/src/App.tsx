@@ -858,7 +858,7 @@ export function App({
       jobLedgerRef.current = exit.state;
       stateRef.current = appendBackgroundExit(
         stateRef.current,
-        backgroundExitNotice(job.id, exit.label, job.status, job.exitCode, job.agent),
+        backgroundExitNotice(job.id, exit.naming, job.status, job.exitCode, job.agent),
       );
       setScrollOffset(0);
       flushNow();

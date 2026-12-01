@@ -22,6 +22,7 @@ import {
   SessionUpdateSchema,
   type StopReason,
   isKnownUpdateType,
+  isSubagentName,
 } from "@tentacle/protocol";
 import { DIFF_SCHEME, HOOK_SCHEME } from "./constants.ts";
 
@@ -156,12 +157,17 @@ export function gateExitText(
 export function gateExitMeta(
   description?: string,
   callId?: string,
-): { description?: string; callId?: string } {
+  name?: string,
+): { description?: string; callId?: string; name?: string } {
   const intent = description === undefined ? "" : gateLabel(description, PROGRESS_TEXT_MAX);
   const call = callId === undefined ? "" : gateLabel(callId, EXIT_CALL_ID_MAX);
+  // The job's name (docs/feat/job-rows-s3.md D5): a grammar, validated like every
+  // other reader — an invalid slug is dropped, never shown.
+  const slug = name !== undefined && isSubagentName(name) ? name : undefined;
   return {
     ...(intent ? { description: intent } : {}),
     ...(call ? { callId: call } : {}),
+    ...(slug !== undefined ? { name: slug } : {}),
   };
 }
 

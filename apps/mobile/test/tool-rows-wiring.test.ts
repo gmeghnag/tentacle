@@ -26,7 +26,10 @@ describe("SessionScreen: one layout, the open state, the footer", () => {
     // In the store (mobile-ui-fluidity-s4 decision 2): once per publish, behind
     // a one-entry memo on (rows, running). The shell computes none.
     const store = read("session-store.ts");
-    expect(store).toContain("const layout = stepLayout(rows, running, isBlockRow);");
+    // The job projection runs FIRST (job-rows-s3 D11): the layout is built from
+    // the PROJECTED rows — still once per publish, still one memo.
+    expect(store).toContain("const projected = projectJobRows(rows, ledger);");
+    expect(store).toContain("const layout = stepLayout(projected, running, isBlockRow);");
     expect(store).toContain("last.rows !== rows || last.running !== running");
     expect(src).toMatch(/useMemo\(\(\) => new Map\(rowsSlice\.cells\), \[rowsSlice\.cells\]\)/);
   });

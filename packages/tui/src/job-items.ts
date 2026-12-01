@@ -11,7 +11,7 @@ import {
   type JobMetaRow,
   type JobReadInput,
   type JobRowView,
-  jobLabel,
+  jobNaming,
   jobReadViews,
   ledgerWith,
 } from "@tentacle/core";
@@ -42,16 +42,21 @@ export function foldReports(
   return ledger === base.ledger ? base : { owner, ledger };
 }
 
+/** How an exit notice names its job (docs/feat/job-rows-s3.md D10). */
+export interface ExitNaming {
+  readonly label: string;
+  readonly note: string;
+}
+
 /**
- * One exit folded in, and the label its notice takes. Its `startedAt` is NOT
- * folded: the RPC runtime stamps it at the exit (`cli/local-runtime.ts`), and
- * that runtime drops `description` too — the live report's one survives here.
+ * One exit folded in, and the naming its notice takes. Its `startedAt` is NOT
+ * folded: the RPC runtime stamps it at the exit (`cli/local-runtime.ts`).
  */
 export function foldExit(
   state: SessionLedger,
   owner: unknown,
   job: BackgroundJob,
-): { readonly state: SessionLedger; readonly label: string } {
+): { readonly state: SessionLedger; readonly naming: ExitNaming } {
   const kind = job.agent ? "agent" : "job";
   const base = state.owner === owner ? state : emptyLedger(owner);
   const ledger = ledgerWith(base.ledger, kind, [
@@ -59,11 +64,12 @@ export function foldExit(
       id: job.id,
       command: job.command,
       ...(job.description !== undefined ? { description: job.description } : {}),
+      ...(job.name !== undefined ? { name: job.name } : {}),
     },
   ]);
   return {
     state: ledger === base.ledger ? base : { owner, ledger },
-    label: jobLabel(ledger.get(job.id) ?? job),
+    naming: jobNaming(ledger.get(job.id) ?? job, job.id),
   };
 }
 

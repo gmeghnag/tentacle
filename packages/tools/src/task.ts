@@ -22,6 +22,7 @@ import {
   agentRef,
   foldAgentProgress,
   subagentFailureResult,
+  unusedNameText,
 } from "@tentacle/core";
 import { z } from "zod";
 
@@ -225,17 +226,6 @@ function failureError(error: unknown): Error {
 /** The result of a call that returned but whose child now runs in the background. */
 function movedText(agentId: string, name: string | undefined, description: string): string {
   return `moved to background as ${agentRef(agentId, name)}: ${description}. Its report will arrive later as a [background] note; you can keep working or end your turn.`;
-}
-
-/**
- * The one sentence a refused name gets (D7): not an error — the child exists,
- * under its id — and never a coercion, so the model learns the grammar once.
- */
-function unusedNameText(requested: string | undefined, agentId: string): string {
-  if (requested === undefined) {
-    return "";
-  }
-  return ` The name ${JSON.stringify(requested.slice(0, 40))} was not used (lowercase a-z, 0-9, '-', at most 20, starting with a letter); call it ${agentId}.`;
 }
 
 /**

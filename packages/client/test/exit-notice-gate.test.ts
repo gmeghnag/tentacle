@@ -133,6 +133,36 @@ describe("a hostile `background_exit` is gated by the CLIENT (review 5)", () => 
     r.close();
   });
 
+  test("job-rows-s3: the notice carries a valid name and drops anything else", async () => {
+    const r = await rig();
+    r.send({
+      type: "background_exit",
+      jobId: "bg-1",
+      command: "c",
+      status: "exited",
+      exitCode: 0,
+      name: "nap",
+    });
+    for (const [i, bad] of ["Evil\u001b[31m", "bg-2", "Nap", "a".repeat(64), ""].entries()) {
+      r.send({
+        type: "background_exit",
+        jobId: `bg-x${i}`,
+        command: "c",
+        status: "exited",
+        exitCode: 0,
+        name: bad,
+      });
+    }
+    await tick();
+
+    const [named, ...bad] = r.exits;
+    expect(named?.name).toBe("nap");
+    for (const notice of bad) {
+      expect(notice && "name" in notice).toBe(false);
+    }
+    r.close();
+  });
+
   test("the SECOND door (`updateToEvent`) gates the same two strings", async () => {
     // `mapping.ts` builds the same notice for a turn-scoped path; both doors share
     // `gateExitText`, so a fix in one cannot leave the other open.

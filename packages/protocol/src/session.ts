@@ -734,9 +734,10 @@ export type QueueState = z.infer<typeof QueueStateSchema>;
 export const SUBAGENT_NAME_MAX = 20;
 
 /**
- * Whether a string may BE a sub-agent's name — one grammar for every reader
- * (the daemon's ledger, `agent_control`, the client, both UIs), so a label can
- * never mean two things in two places. Lowercase letters, digits and `-`,
+ * Whether a string may BE a sub-agent's name — or a background shell job's
+ * (docs/feat/job-rows-s3.md D1: one grammar for both) — one grammar for every
+ * reader (the daemon's ledger, `agent_control`, the client, both UIs), so a
+ * label can never mean two things in two places. Lowercase letters, digits and `-`,
  * starting with a letter, at most {@link SUBAGENT_NAME_MAX}; and never
  * id-shaped (`sa-3`, `bg-1`, `sc-2`), because a label that reads like an id
  * would let it impersonate another item's key. No coercion: an invalid name is
@@ -1402,6 +1403,14 @@ export const JobRowSchema = z.object({
    * daemon-supplied label like `command` — it authorises nothing.
    */
   callId: z.string().optional(),
+  /**
+   * The slug the model named this job (`shell{run_in_background, name}`,
+   * docs/feat/job-rows-s3.md D3: the daemon's registry is the authority) — the
+   * label a UI shows in place of the `bg-N` handle. Lenient, like
+   * `SubagentRow.name`: every reader validates it with {@link isSubagentName} and
+   * treats a failure as absent. Display-only: `id` stays the key everywhere.
+   */
+  name: z.string().optional(),
 });
 export type JobRow = z.infer<typeof JobRowSchema>;
 

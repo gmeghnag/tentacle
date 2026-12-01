@@ -1,4 +1,4 @@
-import { wakeTimeText } from "./scheduled-fire.ts";
+import { isSubagentName } from "@tentacle/protocol";
 import { displayLine, shellCommand, shellIntent } from "./shell-intent.ts";
 
 /**
@@ -28,6 +28,11 @@ export interface JobMetaRow {
   readonly description?: string;
   readonly command?: string;
   readonly startedAt?: number;
+  /**
+   * The slug the model named it (docs/feat/job-rows-s3.md D4): a display label,
+   * validated by every reader (`isSubagentName`), never a key.
+   */
+  readonly name?: string;
 }
 
 export interface JobMetaEntry extends Omit<JobMetaRow, "id"> {
@@ -56,12 +61,23 @@ export type JobRowView =
   | {
       readonly kind: "read";
       readonly verb: JobReadVerb;
-      /** `""`: nothing is known (the row shows the bare verb). */
+      /** The target's label (D6): its name, else `job #N` / `agent #N`; `""` when it has no id. */
       readonly label: string;
+      /** The intent, as the row's secondary text (D7); `""` when nothing is known. */
+      readonly note: string;
       /** The last state read; `""` when unknown. */
       readonly state: string;
       readonly count: number;
       readonly bodies: readonly JobReadBody[];
+    }
+  | {
+      /**
+       * A `shell` call that started a background job (D7): the launch row is the
+       * job's FIRST row, drawn as its label + intent instead of the command.
+       */
+      readonly kind: "launch";
+      readonly label: string;
+      readonly note: string;
     }
   | { readonly kind: "control"; readonly subtitle: string };
 
@@ -71,7 +87,7 @@ export type JobRowView =
  */
 export type JobReadInput = JobReadRow | "gap" | "transparent";
 
-const META_FIELDS = ["description", "command", "startedAt"] as const;
+const META_FIELDS = ["description", "command", "startedAt", "name"] as const;
 
 /**
  * `prev` with `rows` merged by id, field-wise: a later defined value wins, an
@@ -108,16 +124,36 @@ function argsOf(raw: string): Record<string, unknown> {
 }
 
 // The two tools' own result texts (`tools/src/builtins.ts`, `tools/src/task.ts`),
-// pinned by `tools/test/job-reads-contract.test.ts`.
-const SHELL_LAUNCH = /^started background job ([\w-]{1,64})(?: \(pid \d+\))?: /;
-const AGENT_LAUNCH = /^(?:started|moved to) (?:in )?background as ([\w-]{1,64}): /;
+// pinned by `tools/test/job-reads-contract.test.ts`. The ` (name: <slug>)` group
+// is optional, so a text from a daemon that never sent names still parses.
+const SHELL_LAUNCH =
+  /^started background job ([\w-]{1,64})(?: \(name: ([\w-]{1,64})\))?(?: \(pid \d+\))?: /;
+const AGENT_LAUNCH =
+  /^(?:started|moved to) (?:in )?background as ([\w-]{1,64})(?: \(name: ([\w-]{1,64})\))?: /;
 
-/** The job a call LAUNCHED, read from its result; `null` for any other call. */
-export function launchedId(row: JobReadRow): { kind: JobKind; id: string } | null {
+/** The job a call LAUNCHED, read from its result (D8); `null` for any other call. */
+export interface Launched {
+  readonly kind: JobKind;
+  readonly id: string;
+  /** The name the result named, when it is a valid one; absent otherwise. */
+  readonly name?: string;
+}
+
+export function launchedId(row: JobReadRow): Launched | null {
   const pattern =
     row.name === "shell" ? SHELL_LAUNCH : row.name === "agent_task" ? AGENT_LAUNCH : null;
-  const id = pattern?.exec(row.resultText ?? "")?.[1];
-  return id === undefined ? null : { kind: row.name === "shell" ? "job" : "agent", id };
+  const match = pattern?.exec(row.resultText ?? "");
+  const id = match?.[1];
+  if (id === undefined) {
+    return null;
+  }
+  const asked = match?.[2];
+  return {
+    kind: row.name === "shell" ? "job" : "agent",
+    id,
+    // A launch text is model- or pod-supplied: an invalid name is no name (D9).
+    ...(asked !== undefined && isSubagentName(asked) ? { name: asked } : {}),
+  };
 }
 
 /** The job a call reads or controls; `null` for any other call. */
@@ -228,12 +264,27 @@ function commandLabel(command: string | undefined): string {
   return displayLine(firstLine((command ?? "").trim())) ?? "";
 }
 
-/** A job's label from its own metadata (an exit notice): intent, else the command. */
-export function jobLabel(job: {
-  readonly description?: string;
-  readonly command?: string;
-}): string {
-  return displayLine(job.description ?? "") ?? commandLabel(job.command);
+/**
+ * The label a person reads for an UNNAMED target (D6, one rule for both
+ * clients): `job #N` for a `bg-N`, `agent #N` for an `sa-N`, any other id
+ * itself. The person never reads the wire handle; it stays internal — the log,
+ * the wire, and the text the MODEL gets.
+ */
+export function unnamedLabel(id: string): string {
+  const match = /^(bg|sa)-(\d+)$/.exec(id);
+  return match === null ? id : `${match[1] === "bg" ? "job" : "agent"} #${match[2]}`;
+}
+
+/** What an exit notice says (D10): the ONE naming rule, so a notice and a transcript row read alike. */
+export function jobNaming(
+  job: { readonly name?: string; readonly description?: string; readonly command?: string },
+  id: string,
+): { readonly label: string; readonly note: string } {
+  const name = job.name !== undefined && isSubagentName(job.name) ? job.name : undefined;
+  return {
+    label: name ?? unnamedLabel(id),
+    note: displayLine(job.description ?? "") ?? commandLabel(job.command),
+  };
 }
 
 interface Launch {
@@ -252,8 +303,8 @@ function launchOf(row: JobReadRow, kind: JobKind): Launch {
   };
 }
 
-/** D3: the ledger, then the launch row, then a command; else `""` — never the id. */
-function resolveLabel(entry: JobMetaEntry | undefined, launch: Launch | undefined): string {
+/** D7: the intent, as the row's secondary text — s2's label chain, kept verbatim. */
+function resolveNote(entry: JobMetaEntry | undefined, launch: Launch | undefined): string {
   return (
     displayLine(entry?.description ?? "") ??
     launch?.intent ??
@@ -265,7 +316,14 @@ interface Found {
   readonly index: number;
   readonly row: JobReadRow;
   readonly target: JobTarget;
-  readonly label: string;
+  /** The ledger entry, when it is of the target's kind. */
+  readonly entry: JobMetaEntry | undefined;
+  /**
+   * The launch this row FOLLOWED, snapshotted as it was then (name + intent): a
+   * resumed session restarts `bg-N` at 1 (D12), so one id can be launched
+   * twice, and a later launch must never rename an earlier row.
+   */
+  readonly launch: { readonly launch: Launch; readonly name?: string } | undefined;
 }
 
 /**
@@ -280,9 +338,10 @@ export function jobReadViews(
 ): (JobRowView | "folded" | null)[] {
   const out: (JobRowView | "folded" | null)[] = rows.map(() => null);
   // One forward pass: a read always follows the launch it names.
-  const launches = new Map<string, Launch>();
+  const launches = new Map<string, { readonly launch: Launch; readonly name?: string }>();
   const found: Found[] = [];
   const groups: Found[][] = [];
+  const shellLaunches: Found[] = [];
   let open = null as { key: string; reads: Found[] } | null;
   for (const [index, row] of rows.entries()) {
     if (row === "transparent") continue;
@@ -291,17 +350,35 @@ export function jobReadViews(
       open = null;
       if (row !== "gap") {
         const launched = launchedId(row);
-        if (launched) launches.set(launched.id, launchOf(row, launched.kind));
+        if (launched) {
+          launches.set(launched.id, {
+            launch: launchOf(row, launched.kind),
+            ...(launched.name !== undefined ? { name: launched.name } : {}),
+          });
+          // D7: a shell launch is a row of its own (the job's first); an
+          // `agent_task` launch keeps the sub-agent rendering it already has.
+          if (launched.kind === "job") {
+            shellLaunches.push({
+              index,
+              row,
+              target: { verb: "control", kind: "job", id: launched.id },
+              entry: ledger.get(launched.id),
+              launch: launches.get(launched.id),
+            });
+          }
+        }
       }
       continue;
     }
     const entry = target.id === undefined ? undefined : ledger.get(target.id);
-    const label = resolveLabel(
-      entry?.kind === target.kind ? entry : undefined,
-      target.id === undefined ? undefined : launches.get(target.id),
-    );
-    const hit: Found = { index, row, target, label };
-    found.push(hit);
+    found.push({
+      index,
+      row,
+      target,
+      entry: entry?.kind === target.kind ? entry : undefined,
+      launch: target.id === undefined ? undefined : launches.get(target.id),
+    });
+    const hit = found.at(-1) as Found;
     if (target.verb === "control") {
       open = null;
       continue;
@@ -315,12 +392,21 @@ export function jobReadViews(
     }
   }
 
-  const named = disambiguator(found, ledger);
+  const labelOf = labeller([...found, ...shellLaunches]);
+  for (const hit of shellLaunches) {
+    out[hit.index] = {
+      kind: "launch",
+      label: labelOf(hit),
+      note: resolveNote(hit.entry, hit.launch?.launch),
+    };
+  }
   for (const hit of found) {
     if (hit.target.verb !== "control") continue;
-    const label = named(hit);
     const action = hit.row.name === "agent_control" ? String(argsOf(hit.row.args).action) : "";
-    out[hit.index] = { kind: "control", subtitle: [action, label].filter(Boolean).join(" ") };
+    out[hit.index] = {
+      kind: "control",
+      subtitle: [action, labelOf(hit)].filter(Boolean).join(" "),
+    };
   }
   for (const reads of groups) {
     const last = reads.at(-1);
@@ -341,7 +427,8 @@ export function jobReadViews(
     out[last.index] = {
       kind: "read",
       verb: last.target.verb,
-      label: named(last),
+      label: labelOf(last),
+      note: resolveNote(last.entry, last.launch?.launch),
       state,
       count: reads.length,
       bodies,
@@ -351,22 +438,32 @@ export function jobReadViews(
 }
 
 /**
- * D10: two different targets of one kind with the same label each get their
- * start time (`HH:MM`), when it is known.
+ * D6: a target's label — the ledger's name, else the launch row's `(name: x)`,
+ * else `unnamedLabel(id)` (never the raw id).
+ *
+ * A name two DIFFERENT ids of one kind resolve to in this projection is no name
+ * for either (mirrors `agentLabel`'s duplicate rule): both show their `#N`, so a
+ * restarted registry or a forged launch text can never make two rows read alike.
  */
-function disambiguator(found: readonly Found[], ledger: JobLedger): (hit: Found) => string {
+function labeller(hits: readonly Found[]): (hit: Found) => string {
+  const candidate = (hit: Found): string => {
+    const id = hit.target.id as string;
+    const ledgerName = hit.entry?.name;
+    if (ledgerName !== undefined && isSubagentName(ledgerName)) return ledgerName;
+    const launchName = hit.launch?.name;
+    if (launchName !== undefined && isSubagentName(launchName)) return launchName;
+    return unnamedLabel(id);
+  };
   const owners = new Map<string, Set<string>>();
-  const key = (hit: Found) => `${hit.target.kind}|${hit.label}`;
-  for (const hit of found) {
-    if (hit.label === "" || hit.target.id === undefined) continue;
-    const ids = owners.get(key(hit)) ?? new Set<string>();
-    owners.set(key(hit), ids.add(hit.target.id));
+  for (const hit of hits) {
+    if (hit.target.id === undefined) continue;
+    const key = `${hit.target.kind}|${candidate(hit)}`;
+    owners.set(key, (owners.get(key) ?? new Set<string>()).add(hit.target.id));
   }
   return (hit) => {
-    const startedAt =
-      hit.target.id === undefined ? undefined : ledger.get(hit.target.id)?.startedAt;
-    return (owners.get(key(hit))?.size ?? 0) > 1 && startedAt !== undefined
-      ? `${hit.label} · ${wakeTimeText(startedAt, startedAt)}`
-      : hit.label;
+    const id = hit.target.id;
+    if (id === undefined) return "";
+    const label = candidate(hit);
+    return (owners.get(`${hit.target.kind}|${label}`)?.size ?? 0) > 1 ? unnamedLabel(id) : label;
   };
 }
