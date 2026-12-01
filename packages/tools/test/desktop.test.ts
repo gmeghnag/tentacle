@@ -123,7 +123,7 @@ function build(over: {
   ask?: PermissionRequester;
   leases?: DesktopLeases;
   images?: ToolImageStore;
-  actions?: true;
+  actions?: boolean;
 }) {
   const fake = fakeBackend(over);
   const set = createDesktopToolset({

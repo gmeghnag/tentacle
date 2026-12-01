@@ -6,8 +6,8 @@
  * is the first one → red.
  */
 import { describe, expect, test } from "bun:test";
-import { createElement } from "react";
 import { render } from "ink-testing-library";
+import { createElement } from "react";
 import { StatusBar } from "../src/components/StatusBar.tsx";
 
 const frame = (desktopControl: boolean) => {
@@ -15,6 +15,9 @@ const frame = (desktopControl: boolean) => {
     createElement(StatusBar, {
       columns: 100,
       cwd: "/work/project",
+      tokens: null,
+      contextTokens: null,
+      contextWindow: 128_000,
       autoApprove: true,
       desktopControl,
     }),
