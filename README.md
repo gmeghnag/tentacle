@@ -14,6 +14,7 @@
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
   <img alt="macOS" src="https://img.shields.io/badge/macOS-000000?logo=apple&logoColor=white">
   <img alt="Linux" src="https://img.shields.io/badge/Linux-FCC624?logo=linux&logoColor=black">
+  <img alt="Windows (beta)" src="https://img.shields.io/badge/Windows-beta-0078D4">
   <img alt="Docker" src="https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white">
   <img alt="Kubernetes" src="https://img.shields.io/badge/Kubernetes-326CE5?logo=kubernetes&logoColor=white">
   <img alt="Podman" src="art/badges/podman.svg">
@@ -41,14 +42,21 @@
 
 ## Install
 
-On macOS or Linux (x64 and arm64), or Windows through WSL2 (see
-[`INSTALL.md`](INSTALL.md)):
+On macOS or Linux (x64 and arm64), or Windows through WSL2:
 
 ```sh
 curl -fsSL tentacle.so/install | sh
 ```
 
-Options, and how to point tentacle at your model: [INSTALL.md](INSTALL.md).
+On native Windows (x64 and arm64, **beta**: unsigned binaries, Git Bash as the
+shell), in PowerShell:
+
+```powershell
+irm https://tentacle.so/install.ps1 | iex
+```
+
+Options, the Windows details, and how to point tentacle at your model:
+[INSTALL.md](INSTALL.md).
 
 ## Quick start
 
