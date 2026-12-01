@@ -130,6 +130,8 @@ export type RelayRoute =
   | { readonly kind: "notfound" };
 
 /** The phone route's frozen shape (an installed app dials it: never change it). */
+/** A peer queueing more than this when its stream is dropped is not reading: cut it, don't flush it. */
+const PEER_FLUSH_MAX_BYTES = 256 * 1024;
 const PHONE_PREFIX = "/d/";
 const PHONE_SUFFIX = "/e2e";
 
@@ -391,7 +393,11 @@ export function startRelay(options: RelayServerOptions = {}): RunningRelay {
     }
     closeSocket(key, code, true);
     if (peer !== undefined) {
-      closeSocket(peer, code);
+      // A live reader holds ~0 bytes, so it still gets the flushed close. A peer
+      // that ALSO stopped reading would pin its own queue past the close the same
+      // way (an attacker owns both ends), so it is cut too.
+      const queued = sockets.get(peer)?.getBufferedAmount() ?? 0;
+      closeSocket(peer, code, queued > PEER_FLUSH_MAX_BYTES);
     }
   };
 

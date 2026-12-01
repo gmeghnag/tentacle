@@ -213,14 +213,18 @@ function nextControlFrame(leg: Leg): Promise<{ t: string; stream: string }> {
 
 /** A masked client text frame (RFC 6455 §5.3): a server rejects an unmasked frame. */
 function maskedText(text: string): Uint8Array {
-  const payload = new TextEncoder().encode(text);
+  return maskedFrame(new TextEncoder().encode(text), 0x81);
+}
+
+/** A masked client frame (`0x81` text, `0x82` binary) of up to 64 KiB - 1. */
+function maskedFrame(payload: Uint8Array, opcodeByte: number): Uint8Array {
   if (payload.length > 65_535) {
     throw new Error("test frame too long");
   }
   const mask = new Uint8Array([0x12, 0x34, 0x56, 0x78]);
   const wide = payload.length > 125;
   const header = new Uint8Array(wide ? 8 : 6);
-  header[0] = 0x81;
+  header[0] = opcodeByte;
   if (wide) {
     header[1] = 0x80 | 126;
     header[2] = payload.length >> 8;
@@ -243,6 +247,20 @@ function maskedText(text: string): Uint8Array {
  * relay forwards to it stays in the relay's own outbound buffer.
  */
 async function stuckAccept(server: RunningRelay, stream: string, ip: string): Promise<Socket> {
+  return stuckLeg(server, "/v1/accept", ip, JSON.stringify({ t: "accept", v: 1, stream }));
+}
+
+/** A phone leg that handshakes and then STOPS READING (the other end of a doubly stuck stream). */
+async function stuckPhone(server: RunningRelay, ip: string): Promise<Socket> {
+  return stuckLeg(server, `/d/${ID}/e2e`, ip);
+}
+
+async function stuckLeg(
+  server: RunningRelay,
+  path: string,
+  ip: string,
+  firstFrame?: string,
+): Promise<Socket> {
   const socket = connect({ host: "127.0.0.1", port: server.port });
   openSockets.push(socket);
   await new Promise<void>((resolve, reject) => {
@@ -251,7 +269,7 @@ async function stuckAccept(server: RunningRelay, stream: string, ip: string): Pr
   });
   const key = Buffer.from([...Array(16).keys()]).toString("base64");
   socket.write(
-    `GET /v1/accept HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\nX-Forwarded-For: ${ip}\r\n\r\n`,
+    `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\nX-Forwarded-For: ${ip}\r\n\r\n`,
   );
   // Read the handshake response ONLY, then pause: from here the leg reads nothing.
   let headers = "";
@@ -267,7 +285,9 @@ async function stuckAccept(server: RunningRelay, stream: string, ip: string): Pr
     socket.once("error", reject);
   });
   expect(headers).toContain("101");
-  socket.write(maskedText(JSON.stringify({ t: "accept", v: 1, stream })));
+  if (firstFrame !== undefined) {
+    socket.write(maskedText(firstFrame));
+  }
   // The splice is live: nothing below this point ever reads this socket again.
   setImmediate(() => socket.pause());
   return socket;
@@ -282,13 +302,19 @@ async function drainClosedLeg(socket: Socket): Promise<{
   bytes: number;
   closeFrame: number[] | undefined;
 }> {
+  if (socket.destroyed) {
+    // Already cut (a terminate resets the socket): no 'close' will fire again, and
+    // a reset leg carries no close frame — `bytesRead` is what it ever received.
+    return { bytes: socket.bytesRead, closeFrame: undefined };
+  }
   let bytes = 0;
-  let tail = Buffer.alloc(0);
+  let tail: Buffer = Buffer.alloc(0);
   let closeFrame: number[] | undefined;
+  let finish: () => void = () => {};
   socket.on("error", () => {});
   socket.on("data", (chunk: Buffer) => {
     bytes += chunk.length;
-    tail = Buffer.concat([tail, chunk]);
+    tail = Buffer.concat([tail, chunk] as unknown as Uint8Array[]);
     for (;;) {
       if (tail.length < 2) {
         return;
@@ -314,16 +340,20 @@ async function drainClosedLeg(socket: Socket): Promise<{
       }
       if (opcode === 8) {
         closeFrame = [...tail.subarray(offset, offset + length)];
+        // A graceful close waits for OUR close reply, which never comes: the
+        // frame is the end of what the relay flushed.
+        finish();
       }
-      tail = tail.subarray(offset + length);
+      tail = tail.subarray(offset + length) as Buffer;
     }
   });
   const ended = new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("the closed leg never ended")), 15_000);
-    socket.once("close", () => {
+    finish = () => {
       clearTimeout(timer);
       resolve();
-    });
+    };
+    socket.once("close", () => finish());
   });
   socket.resume();
   await ended;
@@ -407,6 +437,41 @@ describe("the relay bounds what it buffers (fix/relay-resource-bounds)", () => {
     const after = await drainClosedLeg(stuck);
     expect(after.closeFrame).toBeUndefined();
     expect(after.bytes).toBeLessThan(RELAY_LIMITS.legBufferBytes);
+  }, 60_000);
+
+  test("a doubly stuck stream is cut on BOTH legs: the peer's queue is dropped too", async () => {
+    // An attacker owning both ends makes both legs stop reading. The budget picks
+    // one; the other holds a queue as large and, closed gracefully, would pin it
+    // past the accounting. A small per-leg cap makes both cross together.
+    const CAP = 1024 * 1024;
+    const { server, lines } = relay({
+      limits: {
+        legBufferBytes: CAP,
+        clientBufferBytes: 64 * 1024 * 1024,
+        globalBufferBytes: 64 * 1024 * 1024,
+      },
+    });
+    const daemon = await control(server);
+    trackControl(daemon);
+    const opened = nextControlFrame(daemon);
+    const phoneLeg = await stuckPhone(server, "198.51.100.5");
+    const frame = await opened;
+    const acceptLeg = await stuckAccept(server, frame.stream, "198.51.100.6");
+    await until(() => lines.some((line) => line.startsWith("accept ")), "the splice");
+    // Each side pushes 64 KiB frames at the other, alternately, until the relay cuts.
+    const payload = maskedFrame(new Uint8Array(FRAME - 1).fill(7), 0x82);
+    for (let i = 0; i < 600 && !lines.some((line) => line.startsWith("buffer-close")); i++) {
+      phoneLeg.write(payload);
+      acceptLeg.write(payload);
+      await Bun.sleep(1);
+    }
+    expect(lines.some((line) => line.startsWith("buffer-close leg"))).toBe(true);
+    // Neither stuck reader may be handed a flushed queue or a close frame.
+    for (const leg of [acceptLeg, phoneLeg]) {
+      const after = await drainClosedLeg(leg);
+      expect(after.closeFrame).toBeUndefined();
+      expect(after.bytes).toBeLessThan(CAP);
+    }
   }, 60_000);
 
   test("the total stays within the global budget while a healthy stream completes", async () => {

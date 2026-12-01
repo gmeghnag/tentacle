@@ -616,3 +616,15 @@ nothing — it was the leg not reading it.
 → 351 pass / 0 fail (15 files, 16.3 s); `bunx biome check` on the two changed
 files → clean. The mobile e2e gate does not apply: no mobile or app code is
 touched. The full `bun run check` is the orchestrator's.
+
+### Fix round 2 (Execution)
+
+*— claude-sonnet-5-5, 2026-12-01*
+
+Addresses Review round 2: **F1 (HIGH)** typecheck, **F2 (HIGH)** the peer leg closed gracefully.
+
+- **F1** — `apps/relay/test/server-backpressure.test.ts` (`drainClosedLeg`): `tail` is typed `Buffer`, the concat is cast through `unknown`, the subarray cast `as Buffer`. `bunx tsc -p apps/relay` → 0 errors, `tsc --noEmit` → 0 errors.
+- **F2** — `apps/relay/src/server.ts` `dropStream`: the peer is cut (`terminate`) when its `getBufferedAmount()` is above `PEER_FLUSH_MAX_BYTES` (256 KiB); a live reader (≈0 queued) still gets the flushed `4429`. Test "a doubly stuck stream is cut on BOTH legs" (raw stuck phone + raw stuck accept, 1 MiB cap, both pushed alternately): neither leg gets a close frame, and each receives `< cap` bytes. New helpers `stuckPhone`/`stuckLeg`/`maskedFrame`; `drainClosedLeg` returns at once for a socket already reset and ends on a close frame (a graceful close waits for a reply that never comes).
+- **RED** (`PEER_FLUSH_MAX_BYTES = Infinity`, the pre-fix behaviour): `expect(after.closeFrame).toBeUndefined()` → `Received: [ 17, 77 ]` (the peer was closed `4429` gracefully, with its queue). **GREEN** with 256 KiB: `server-backpressure` 5 pass / 0 fail; `bun test apps/relay/test` 304 pass / 0 fail.
+- **Mutation:** the RED run above is the mutation (threshold off → test fails); reverted. The round-1 test still fails if `dropStream` → `closeBoth`.
+- Unverified: RSS with both legs stuck was not measured (the test proves no flush, which was the measured cause in round 1).
