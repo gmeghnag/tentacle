@@ -328,6 +328,8 @@ describe("R7 Caddyfile.relay — TLS in front, the port the unit binds behind", 
     expect(directives).toMatch(/^\s*-Server\s*$/m);
     // The header the relay reads is the one Caddy is told to send.
     expect(directives).toContain("header_up X-Forwarded-For {remote_host}");
+    // The proxy does not name itself on relayed responses (no `Via: 1.1 Caddy`).
+    expect(directives).toContain("header_down -Via");
     expect(directives).toContain("stream_close_delay 5m");
   });
 
