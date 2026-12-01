@@ -408,3 +408,15 @@ reopened it.
 1. **MEDIUM — same hole, different entry: a probe's `false` still CREATES ownership** (`browser.ts:746`). The hub (native host) outlives the daemon, so its `markActed` state persists across a daemon restart while `own`/`handed` reset. Sequence: user hands over tab 5, agent acts once, daemon restarts; `browser_read` (learns URL) → `browser_click` (probe `handedOver:false`, tab not in `handed` → `markOwn`) → user closes tab 5 → reopened. Repro `.tentacle/tmp/browser-act/repro-restart.test.ts`: `reopened https://a.test/ as tab 9`, `opens 1`. The executor's own comment says `false` "proves NOTHING about ownership", yet it still grants it. Fix: a probe only ever `markHanded`; ownership comes solely from `open` / reopen / a `tabs` entry (the extension's lasting flag, `ops.js:241`). A tab never seen own then converges to "stays closed", the plan's safe direction.
 
 **Gate:** 7 touched files 113 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean.
+
+### Round 56
+
+*— claude-opus-5-5, 2026-12-01* (fresh context; same model family as the planner; executor deepseek)
+
+**Verdict: REQUEST-CHANGES**
+
+1. **MEDIUM — round-55 finding still open, no code change since** (`packages/tools/src/browser.ts:746`, `else if (!handed(s).has(op.tab)) markOwn(s, op.tab)`). HEAD's last commit only touches the doc. The round-55 repro `.tentacle/tmp/browser-act/repro-restart.test.ts` (it imports this worktree's `browser.ts`) still FAILS: `Expected length: 0 / Received length: 1` opens. A handed-over tab that was acted on before a daemon restart is made "own" by its next probe, and the user's close then reopens it. That breaks OD3/OD4. Fix as in round 55: a probe only ever calls `markHanded`. Ownership comes only from `open`, a reopen, or a `tabs` entry (`ops.js:241`, the lasting flag). Then add the restart sequence as a test, red before the fix.
+
+**Gate:** the 7 touched test files: 113 pass / 0 fail; `bun run lint` clean (3057 files); `bun run typecheck` clean. Full `bun run test` and e2e were not run: the diff touches no mobile file.
+**Mutation:** not re-run this round (the harness blocked the temporary edit); round 55 had shown the OD3 test red when the code was reverted.
+**Attacks tried:** (a) restart then probe re-owns the tab: still FOUND (#1). (b) extension `tabs` flag after a service-worker restart: `!s?.tabs.has(id)` ⇒ `handedOver:true`, which fails safe: holds. (c) single broker: scroll uses the same `limits.ask` through `gate`: holds. (d) sub-agent/pod: `TOOL_GROUPS.browser` = `BROWSER_TOOL_NAMES`, pinned by a test: holds.
