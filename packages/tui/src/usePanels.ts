@@ -26,13 +26,13 @@ import type { AppRow, PreviewRow } from "@tentacle/protocol";
  */
 import { useCallback, useRef } from "react";
 import type { SessionController, SessionDirectory } from "./app-types.ts";
-import { appStopNotice } from "./apps-view.ts";
+import { type AppsConfirm, appRepublishNotice, appStopNotice, appSyncNotice } from "./apps-view.ts";
 import { oneLine } from "./commands.ts";
 import { APPS_UNSUPPORTED } from "./commands/apps.ts";
 import { PREVIEWS_UNSUPPORTED } from "./commands/previews.ts";
 import { SCHEDULE_UNSUPPORTED } from "./commands/schedule.ts";
 import { type OpenPanel, applyPanel } from "./panel.ts";
-import { withAppsData } from "./panels/apps.ts";
+import { withAppsConfirm, withAppsData } from "./panels/apps.ts";
 import { withBrowserData } from "./panels/browser.ts";
 import { withPreviewsData } from "./panels/previews.ts";
 import { isScheduleOpen, withSchedulesData, withSchedulesState } from "./panels/schedule.ts";
@@ -156,6 +156,9 @@ export interface PanelsLayer {
   stopPreview(row: PreviewRow): void;
   /** Take one app offline; the row leaves on the daemon's own frame. */
   unpublishApp(app: string): void;
+  republishApp(app: string): void;
+  stopAppSync(app: string): void;
+  setAppsConfirm(confirm: AppsConfirm | undefined): void;
   /**
    * Claim the `/artifacts` preview slot: every OPEN and every CLOSE bumps it, so
    * a read that answers later is stale even though the panel never closed (fix
@@ -459,6 +462,42 @@ export function usePanels(host: PanelsHost): PanelsLayer {
     [sessionRef, pushNotice],
   );
 
+  const setAppsConfirm = useCallback(
+    (confirm: AppsConfirm | undefined) => setPanel((p) => withAppsConfirm(p, confirm)),
+    [setPanel],
+  );
+
+  const republishApp = useCallback(
+    (app: string): void => {
+      const session = sessionRef.current;
+      if (!session?.republishApp) {
+        pushNotice(APPS_UNSUPPORTED);
+        return;
+      }
+      void session.republishApp(app).then(
+        (result) => pushNotice(appRepublishNotice(app, result)),
+        (e: unknown) =>
+          pushNotice(appRepublishNotice(app, { ok: false, reason: (e as Error).message })),
+      );
+    },
+    [sessionRef, pushNotice],
+  );
+
+  const stopAppSync = useCallback(
+    (app: string): void => {
+      const session = sessionRef.current;
+      if (!session?.stopAppSync) {
+        pushNotice(APPS_UNSUPPORTED);
+        return;
+      }
+      void session.stopAppSync(app).then(
+        (result) => pushNotice(appSyncNotice(app, result)),
+        (e: unknown) => pushNotice(appSyncNotice(app, { ok: false, reason: (e as Error).message })),
+      );
+    },
+    [sessionRef, pushNotice],
+  );
+
   const setPreviewsData = useCallback(
     (rows: readonly PreviewRow[] | undefined) => setPanel((p) => withPreviewsData(p, rows)),
     [setPanel],
@@ -511,6 +550,9 @@ export function usePanels(host: PanelsHost): PanelsLayer {
     stopPreview,
     setAppsData,
     unpublishApp,
+    republishApp,
+    stopAppSync,
+    setAppsConfirm,
     setSessionsState,
     setSchedulesState,
     setSchedulesData,

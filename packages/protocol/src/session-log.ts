@@ -51,6 +51,7 @@
  */
 import { type ZodTypeAny, z } from "zod";
 import {
+  AppRecordSchema,
   ChatMessageSchema,
   type MessageWithAttachments,
   MessageWithAttachmentsSchema,
@@ -217,6 +218,20 @@ export const LogCapabilitiesEntrySchema = z.object({
   ...skippable(),
   type: z.literal("capabilities"),
   capabilities: SessionCapabilitiesSchema,
+});
+
+/**
+ * The session's published-app records (docs/fix/apps-down-on-exit.md D-W): the
+ * FULL list after a change, the last one of a segment wins, and logged again
+ * after a `base` while there is any. NOT critical: it projects nothing — a build
+ * that does not know it skips it and only loses the offline rows. The laptop
+ * keeps it from its own worker only; a pod's is never written.
+ */
+export const LogAppsEntrySchema = z.object({
+  ...envelopeShape(),
+  ...skippable(),
+  type: z.literal("apps"),
+  apps: z.array(AppRecordSchema),
 });
 
 /** The projection here has `count` messages and `projectionDigest` `digest` (F2: derivation drift). Not security: a pod writes it. */
@@ -569,6 +584,7 @@ export const KnownLogEntrySchema = z.discriminatedUnion("type", [
   LogWorkflowStepEntrySchema,
   LogWorkflowEndEntrySchema,
   LogUnitEndEntrySchema,
+  LogAppsEntrySchema,
 ]);
 export type KnownLogEntry = z.infer<typeof KnownLogEntrySchema>;
 export type LogMessageEntry = z.infer<typeof LogMessageEntrySchema>;
@@ -600,6 +616,8 @@ export const LOG_ENTRY_CRITICAL: Readonly<Record<LogEntryType, boolean>> = {
   workflow_end: false,
   // docs/feat/a2a.md: a carried ended unit; it projects nothing.
   unit_end: false,
+  // docs/fix/apps-down-on-exit.md: the published apps' records; they project nothing.
+  apps: false,
 };
 
 /**

@@ -338,6 +338,30 @@ const FIXTURES: Record<string, Json[]> = {
   // feat/session-apps-publish: the user takes one app offline.
   "methods/session~1app_unpublish/params": [{ sessionId: "s", app: "abcdefghijklmnop" }],
   "methods/session~1app_unpublish/result": [{ ok: true }, { ok: false, reason: "no such app" }],
+  // fix/apps-down-on-exit: the owner stops keeping an app updated.
+  "methods/session~1app_sync/params": [{ sessionId: "s", app: "abcdefghijklmnop", sync: false }],
+  "methods/session~1app_sync/result": [{ ok: true }, { ok: false, reason: "no such app" }],
+  // fix/apps-down-on-exit: one tap publishes an offline app again.
+  "methods/session~1app_republish/params": [{ sessionId: "s", app: "abcdefghijklmnop" }],
+  "methods/session~1app_republish/result": [
+    { ok: false, reason: "the address is gone" },
+    {
+      ok: true,
+      row: {
+        app: "abcdefghijklmnop",
+        url: "https://abcdefghijklmnop.apps.example.so/",
+        artifactId: "page",
+        version: 1,
+        title: "Demo",
+        state: "up",
+        since: 1,
+        publishedAt: 1,
+      },
+    },
+  ],
+  // fix/apps-down-on-exit: the publisher leaves, the session stays.
+  "methods/session~1apps_offline/params": [{ sessionId: "s" }],
+  "methods/session~1apps_offline/result": [{}],
   // feat/agent-workflows slice 10: the user schedules a workflow.
   "methods/session~1schedule_create/params": [
     {
@@ -979,7 +1003,7 @@ const FIXTURES: Record<string, Json[]> = {
       apps: [
         {
           app: "abcdefghijklmnop",
-          url: "https://abcdefghijklmnop.apps.tentacle.so/",
+          url: "https://abcdefghijklmnop.tntcl.dev/",
           artifactId: "demo",
           version: 2,
           title: "Demo",

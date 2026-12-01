@@ -5,6 +5,7 @@ import type {
   PreviewRow,
   WorkflowRow,
 } from "@tentacle/protocol";
+import type { AppsConfirm } from "../apps-view.ts";
 import type { ArtifactsData } from "../artifacts-panel.ts";
 /**
  * The panel MODEL (docs/feat/app-decomposition.md S7): the three open panels as
@@ -134,6 +135,8 @@ export interface AppsPanel {
   /** The daemon's list; `undefined` = never reported. */
   readonly data: readonly AppRow[] | undefined;
   readonly cursor: number;
+  /** A republish or a removal waiting for `y`. */
+  readonly confirm?: AppsConfirm | undefined;
 }
 
 export const appsPanel = (data: readonly AppRow[] | undefined = undefined): AppsPanel => ({

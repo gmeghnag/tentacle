@@ -95,10 +95,17 @@ export interface HopRuntime {
   ): Promise<HopOutcome>;
   /** Dispose the current runtime: after the TUI has unmounted. */
   dispose(): Promise<void>;
+  /**
+   * This process is leaving: the apps of its in-process worker(s) go offline,
+   * whatever the place is now (docs/fix/apps-down-on-exit.md). Never rejects.
+   */
+  appsOffline(maxMs: number): Promise<void>;
 }
 
 export function createHopRuntime(deps: HopRuntimeDeps): HopRuntime {
   let current = deps.initial;
+  /** Every runtime with a worker of this process (only those have `appsOffline`). */
+  const publishers = new Set<LocalRuntime>([deps.initial]);
   let view = deps.startup;
   const listeners = new Set<(view: HopTargetView) => void>();
   /**
@@ -215,6 +222,7 @@ export function createHopRuntime(deps: HopRuntimeDeps): HopRuntime {
             // The facade moves FIRST: a listener swapped after the runtime would
             // paint a status from a runtime nobody is on any more.
             current = built.runtime;
+            publishers.add(built.runtime);
             relink();
             rejobs();
             announce({
@@ -253,6 +261,9 @@ export function createHopRuntime(deps: HopRuntimeDeps): HopRuntime {
         return;
       }
       await current.dispose();
+    },
+    appsOffline: async (maxMs) => {
+      await Promise.allSettled([...publishers].map((r) => r.appsOffline?.(maxMs)));
     },
   };
 }

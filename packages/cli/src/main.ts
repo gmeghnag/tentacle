@@ -31,8 +31,10 @@ import { type ConnectOptions, type TlsOptions, webSocketChannelFactory } from "@
 import { type ChatMessage, PermissionBroker, isFullSessionId } from "@tentacle/core";
 import { readAdoptions, readRegistry } from "@tentacle/daemon";
 import { DELETE_CONTAINER_SUBCOMMAND, deleteContainerFromEnv } from "@tentacle/docker";
+import { holdSignalExit } from "@tentacle/exec";
 import { DELETE_POD_SUBCOMMAND, deletePodFromEnv, readKubeconfig } from "@tentacle/k8s";
 import { McpStatusTracker, connectMcpServers } from "@tentacle/mcp";
+import { APPS_EXIT_WAIT_MS } from "@tentacle/protocol";
 import type { DuplexChannel } from "@tentacle/transport";
 import {
   type AutoAcceptFeed,
@@ -2859,10 +2861,14 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     // `createSession` (a closure), and TypeScript keeps a `let` narrowed to its
     // initial `null` outside that closure — the D7 line below reads it here.
     const last: { controller: ReturnType<typeof created> | null } = { controller: null };
+    // A stop signal belongs to the TUI while it runs: it takes the apps offline
+    // first, so the shell-job net must not exit under that wait.
+    const releaseSignals = holdSignalExit();
     await runSessionTui(sessions, {
       start: (sessionOptions) =>
         (io.startTui ?? startTui)(null, {
           model: config.model,
+          onStopSignal: () => facade.appsOffline(APPS_EXIT_WAIT_MS),
           // The startup header's first line (docs/feat/tui-mascot.md D5).
           version: APP_RELEASE_VERSION,
           theme: config.tui?.theme ?? "auto",
@@ -2924,7 +2930,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         await facade.dispose();
       },
       write: err,
-    });
+    }).finally(releaseSignals);
     // RA6′ D7: quitting at the daemon place only DETACHES (the facade's dispose
     // releases), so say how to come back — with the full uid, which is what
     // `--resume` wants. After Ink unmounts, so a plain line is safe.

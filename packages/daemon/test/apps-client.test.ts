@@ -70,6 +70,45 @@ const err =
     Response.json({ error, message: `${error}!`, ...extra }, { status });
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
+describe("AppsClient offline", () => {
+  const text = (body: string, status: number) => () => new Response(body, { status });
+  const done = () => new Response(null, { status: 204 });
+  const routes = (seen: Seen[]) => seen.map((s) => `${s.method} ${new URL(s.url).pathname}`);
+
+  test("a signed POST …/offline with no body, and nothing else", async () => {
+    const { client, seen, signed } = rig([done]);
+    expect(await client.offline(ID)).toEqual({ ok: true });
+    expect(routes(seen)).toEqual([`POST /v1/apps/${ID}/offline`]);
+    expect(seen[0]?.body).toBeUndefined();
+    expect(signed[0]).toContain(`/v1/apps/${ID}/offline`);
+  });
+
+  for (const [name, answer] of [
+    ["a 404 page (an older host)", text("not found", 404)],
+    ["a 405 (an older host)", text("method not allowed", 405)],
+    ["not_found", err("not_found", 404)],
+  ] as const) {
+    test(`${name}: a DELETE instead — offline beats keeping the address`, async () => {
+      const { client, seen } = rig([answer, done]);
+      expect(await client.offline(ID)).toEqual({ ok: true });
+      expect(routes(seen)).toEqual([`POST /v1/apps/${ID}/offline`, `DELETE /v1/apps/${ID}`]);
+    });
+  }
+
+  for (const [name, answer] of [
+    ["forbidden", err("forbidden", 403)],
+    ["conflict", err("conflict", 409)],
+    ["a busy host", err("busy", 503)],
+    ["a 502 page", text("bad gateway", 502)],
+  ] as const) {
+    test(`${name}: reported, never a DELETE`, async () => {
+      const { client, seen } = rig([answer]);
+      expect((await client.offline(ID)).ok).toBe(false);
+      expect(seen).toHaveLength(1);
+    });
+  }
+});
+
 describe("AppsClient signing", () => {
   test("create: the headers, the Host and the payload the contract builds", async () => {
     const { client, seen, signed } = rig([ok(LEASE, 201)]);

@@ -44,7 +44,7 @@ type ValueFlag = keyof typeof VALUE_FLAGS;
 const USAGE = `tentacle-apps-host: serves the apps tentacle sessions publish, one per <id>.<domain>.
 
 Required:
-  --domain <name>             The apps domain (e.g. apps.tentacle.so)
+  --domain <name>             The apps domain (e.g. tntcl.dev)
   --abuse-email <address>     Shown on the warning and report pages
   --terms-url <url>           The terms page (http or https)
 

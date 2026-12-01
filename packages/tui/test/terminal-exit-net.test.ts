@@ -84,4 +84,59 @@ describe("a signalled TUI runs its exit nets", () => {
     },
     30_000,
   );
+
+  // The window really closes: the TUI keeps rendering during the wait, and an
+  // unhandled `EIO` on stdout ended the process before the work was done.
+  posixOnly("os")(
+    "a closed terminal does not cut the work short: it finishes, then exit 129",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "tui-hangup-"));
+      dirs.push(dir);
+      const script = join(dir, "tui.ts");
+      writeFileSync(script, hangUpScript);
+      const marks = join(dir, "marks");
+      writeFileSync(marks, "");
+      const child = Bun.spawn([process.execPath, script, marks], {
+        cwd: dir,
+        terminal: { cols: 80, rows: 24, data: () => {} },
+      } as never) as unknown as {
+        readonly exited: Promise<number>;
+        readonly terminal: { close(): void };
+        kill(signal: "SIGKILL"): void;
+      };
+      children.push(child);
+      const deadline = Date.now() + 20_000;
+      while (!readFileSync(marks, "utf8").includes("ready") && Date.now() < deadline) {
+        await Bun.sleep(20);
+      }
+      expect(readFileSync(marks, "utf8")).toContain("ready");
+
+      child.terminal.close();
+      const code = await child.exited;
+      expect({ code, marks: readFileSync(marks, "utf8").trim().split("\n") }).toEqual({
+        code: 129,
+        marks: ["ready", "work started", "work done"],
+      });
+    },
+    30_000,
+  );
 });
+
+const hangUpScript = `import { appendFileSync } from "node:fs";
+import { installTerminalRestore } from ${JSON.stringify(join(SRC, "terminal.ts"))};
+const log = (line) => appendFileSync(String(process.argv[2]), line + "\\n");
+installTerminalRestore(
+  process,
+  () => {},
+  process.platform,
+  async () => {
+    log("work started");
+    await new Promise((r) => setTimeout(r, 600));
+    log("work done");
+  },
+  { terminal: [process.stdin, process.stdout, process.stderr] },
+);
+// A TUI that keeps painting.
+setInterval(() => process.stdout.write("frame\\r"), 10);
+log("ready");
+`;

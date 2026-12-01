@@ -415,6 +415,8 @@ test("GUARD: every `SessionController` member a `RemoteSession` has is on the ru
       // is the daemon's own method. Forwarded in `persistingController`.
       "onApps",
       "unpublishApp",
+      "stopAppSync",
+      "republishApp",
       // The session's container previews (docs/feat/session-apps-container-ports.md
       // S4): `/previews`' feed, its link and its stop.
       "onPreviews",

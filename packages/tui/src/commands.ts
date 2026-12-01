@@ -383,7 +383,7 @@ export function quitConfirmText(facts: QuitConfirmFacts): string {
   }
   const { others, agents, jobs = 0, scheduleIds = [] } = facts;
   if (others <= 0 && agents <= 0 && jobs <= 0 && scheduleIds.length === 0) {
-    return `${apps} — quit? (y/N)`;
+    return `${apps} (Republish: /apps) — quit? (y/N)`;
   }
   const count = facts.apps === 1 ? "1 app goes offline" : `${facts.apps} apps go offline`;
   const both = sessionQuitText(facts).replace(" — ", ` · ${count} — `);

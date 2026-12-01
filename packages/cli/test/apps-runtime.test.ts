@@ -63,3 +63,96 @@ test("the worker runtime's controller reports the session's apps and stops one",
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+/** A worker-shaped (or pod-shaped) runtime over a real daemon, one app published. */
+async function published(worker: boolean) {
+  const dir = await mkdtemp(join(tmpdir(), "apps-exit-runtime-"));
+  const rig = appsRig();
+  const [daemonCh, clientCh] = createChannelPair();
+  const connection = new Connection(daemonCh, rig.host);
+  const events: string[] = [];
+  const runtime = await createLocalRuntime({
+    ...WORKER_TRUST,
+    ...(worker ? { appsOnExit: true as const } : {}),
+    channel: clientCh,
+    disposeTransport: () => {
+      events.push("terminated");
+      connection.close();
+    },
+    permissions: new PermissionBroker(),
+    saver: new SessionSaver(new LogSessionStore(join(dir, "sessions")), () => {}),
+    cwd: dir,
+    model: "m",
+    resume: null,
+  });
+  const controller = runtime.createSession();
+  for await (const _ of controller.send("go")) {
+    // drain
+  }
+  const id = controller.sessionId;
+  if (!id) throw new Error("the session did not open");
+  const row = await rig.publish(id);
+  /** The host answers `offline` after `ms`: slower than the default close wait. */
+  const slow = (ms: number): void => {
+    rig.api.onOffline = async () => {
+      await new Promise((r) => setTimeout(r, ms));
+      events.push("host answered");
+      return { ok: true };
+    };
+  };
+  const done = () => rm(dir, { recursive: true, force: true });
+  return { rig, runtime, controller, id, row, events, slow, done };
+}
+
+test("the worker is terminated only after the host answered the offline (a 2 s host)", async () => {
+  const t = await published(true);
+  try {
+    t.slow(2000);
+    await t.runtime.dispose();
+    expect(t.events).toEqual(["host answered", "terminated"]);
+    expect(t.rig.api.calls).toContain(`offline ${t.row.app}`);
+  } finally {
+    await t.done();
+  }
+}, 15_000);
+
+test("a runtime that publishes nothing here keeps the short close bound", async () => {
+  const t = await published(false);
+  try {
+    t.slow(2000);
+    await t.runtime.dispose();
+    expect(t.events).toEqual(["terminated"]);
+    expect(t.runtime.appsOffline).toBeUndefined();
+  } finally {
+    await t.done();
+  }
+}, 15_000);
+
+test("appsOffline: the apps go offline, the session stays open", async () => {
+  const t = await published(true);
+  try {
+    t.slow(50);
+    await t.runtime.appsOffline?.(3000);
+    expect(t.events).toEqual(["host answered"]);
+    expect(t.rig.host.get(t.id)).toBeDefined();
+    expect(t.rig.host.get(t.id)?.appsLink()?.list()[0]?.state).toBe("offline");
+  } finally {
+    await t.runtime.dispose();
+    await t.done();
+  }
+}, 15_000);
+
+test("appsOffline never outlasts its bound and never rejects", async () => {
+  const t = await published(true);
+  try {
+    t.rig.api.onOffline = () => new Promise<never>(() => {});
+    expect(t.runtime.appsOffline).toBeDefined();
+    await t.runtime.appsOffline?.(50);
+    // A session the daemon no longer holds is a refusal, swallowed.
+    t.rig.host.close(t.id);
+    await t.runtime.appsOffline?.(1000);
+  } finally {
+    void t.runtime.dispose();
+    await t.done();
+  }
+}, 15_000);

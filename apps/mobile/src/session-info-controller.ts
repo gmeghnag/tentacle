@@ -11,7 +11,9 @@
  * section, so a slow or refused one never blanks the others.
  */
 import type {
+  AppRepublishResult,
   AppRow,
+  AppSyncResult,
   AppUnpublishResult,
   ArtifactListResult,
   ArtifactMeta,
@@ -86,6 +88,10 @@ export interface InfoApps {
   onChange(listener: (rows: readonly AppRow[] | undefined) => void): () => void;
   /** A refusal is a RESULT with a `reason`, never a throw (`RemoteSession.unpublishApp`). */
   stop(app: string): Promise<AppUnpublishResult>;
+  /** Stop keeping an app updated (`RemoteSession.stopAppSync`); likewise. */
+  stopSync(app: string): Promise<AppSyncResult>;
+  /** Publish an offline app again (`RemoteSession.republishApp`); likewise never a throw. */
+  republish(app: string): Promise<AppRepublishResult>;
 }
 
 /**
@@ -285,6 +291,13 @@ export interface SessionInfoController {
    * leaves when the daemon's next list says so; a refusal keeps it and shows why.
    */
   stopApp(app: string): Promise<void>;
+  /**
+   * Publish an offline app again at its address, once confirmed. The row turns
+   * up when the daemon's next list says so; a refusal shows why.
+   */
+  republishApp(app: string): Promise<void>;
+  /** Stop keeping a published app updated; a refusal shows why. */
+  stopAppSync(app: string): Promise<void>;
 }
 
 /**
@@ -888,6 +901,36 @@ export function createSessionInfo(port: InfoPort): SessionInfoController {
       try {
         const result = await feed.stop(app);
         appsError = result.ok ? null : (result.reason ?? "Couldn't stop it");
+      } catch (error) {
+        appsError = error instanceof Error ? error.message : String(error);
+      }
+      emit();
+    },
+    async republishApp(app) {
+      const feed = port.session()?.apps;
+      if (feed === undefined) {
+        return;
+      }
+      appsError = null;
+      emit();
+      try {
+        const result = await feed.republish(app);
+        appsError = result.ok ? null : (result.reason ?? "Couldn't republish it");
+      } catch (error) {
+        appsError = error instanceof Error ? error.message : String(error);
+      }
+      emit();
+    },
+    async stopAppSync(app) {
+      const feed = port.session()?.apps;
+      if (feed === undefined) {
+        return;
+      }
+      appsError = null;
+      emit();
+      try {
+        const result = await feed.stopSync(app);
+        appsError = result.ok ? null : (result.reason ?? "Couldn't stop syncing it");
       } catch (error) {
         appsError = error instanceof Error ? error.message : String(error);
       }

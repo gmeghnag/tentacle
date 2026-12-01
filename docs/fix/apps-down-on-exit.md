@@ -226,7 +226,61 @@ Red first (§9), each on the property, not an import:
 
 ## Execution
 
-*(empty — the executor fills it)*
+*— claude-sonnet-5-5, 2026-12-01*
+
+**Reviewer note.** The header suggests Opus for S1–S4; one Sonnet run executed S1–S5. The fresh-context Opus reviews are still due (S1 · S2+S3 · S4+S5).
+
+**Load-bearing check: holds.** `reserveUpdate` revives any non-live, non-`deleted` record; `owned()` answers `403` to another key; `mint()` skips every held id; `retire("expired")` sets `tombstoneUntil`, and only the sweep past it forgets the record; `view()` shows a non-live record as offline. `host-core.test.ts` 40/40 on the base commit.
+
+**Repro on the base commit** (`e615e35d`, the script in Context): `0 pass, 3 fail` (R1 calls `["create"]`; R2 `1000` vs `3000`; R3 `["restore","exit 129"]`). The script names the old `DELETE` and the old constant, so the green evidence is `cli/test/apps-exit.test.ts`.
+
+### As built
+
+| Slice | State | What |
+|---|---|---|
+| S1 | DONE | `POST /v1/apps/<id>/offline` (`host-core.ts`, `routes.ts`, `server.ts`); lease 2 min / 30 s; `AppsClient.offline` with the `DELETE` fallback; `SessionApps.takeOffline` replaces `endAll`/`dispose`; restore = offline rows + one `offline` each; `session/apps_offline`; worker `appsOnExit` close bound; hop facade `appsOffline`; `serve` awaits `stopApps()`; TUI signal net with a bounded `beforeExit` |
+| S2 | DONE | `AppRecordSchema`; non-critical `apps` log entry; `session/open{apps}` (worker host only, `acceptsAppsSeed`); `session/app_republish` (owner clients only); `serve` keeps published bytes and seeds them (`storeSeedFrom`); laptop writes and sends records for the worker runtime only |
+| S3 | DONE (phone pixels unverified) | `/apps` `r` / `s` with a `y` confirmation; «N apps offline»; quit warning; phone Republish / Remove with an alert |
+| S4 | DONE (phone pixels unverified) | `APP_SYNC_OPTION`, `choice: "sync"`, `appSync`; `AppsLink.onNewVersion`; `followingPresent` wraps `present` on the session's one broker; `session/app_sync` (can only stop); «synced» / `u` / «Stop syncing» |
+| S5 | DONE | no warning page, framed copy, dialog script or QR code; live gate: top-level navigation and metadata-less `GET` reach the app; `tntcl.dev` in code, deploy files, runbook, guides, fixtures |
+
+No `protocol.d/` note (all additive). `protocol.json` regenerated. `AGENTS.md` §7 gained the planned persistence clause. `scripts/test/posix-only.test.ts` pins updated.
+
+### Drift from the Implementation, and why
+
+1. **The plan missed a preemption (verified, fixed).** `exec/process-group.ts` installs `SIGHUP`/`SIGTERM` listeners that call `process.exit` at once, as soon as one shell command has run on the main thread. Repro (`awaitServeShutdown` with a 300 ms stop + `trackGroup`, then the signal): `stop: began` → `exit 143` / `exit 129`, the stop never finished. So `daemon stop` and a TUI hang-up skipped the new wait. Fix: `holdSignalExit()`; held by `awaitServeShutdown` and by the local TUI (`main.ts`); the net still exits when nobody else listens. Test: `cli/test/signal-owner.test.ts` (real processes). **Not fixed:** `relay.ts` and `pod-resident.ts` have the same pre-existing preemption (no apps there).
+2. **A closed window killed the process mid-wait (verified, fixed).** Real pty, real Ink: an unhandled stdout `EIO` ended the process after 12–19 ms (`work started` → `exit 0`). Fix: `installTerminalRestore` takes the terminal streams; their error is a hang-up, and that hang-up's own `SIGHUP` is not a second signal. After: `work started`, `work done`, `exit 129` at 1.5 s. Its signature is `(proc, restore, platform, beforeExit?, {waitMs?, terminal?})`.
+3. `main.ts` passes `APPS_EXIT_WAIT_MS` (not `APPS_CLOSE_WAIT_MS`) to `appsOffline`, per D-B (the asking end waits the margin). The TUI imports it through `@tentacle/client` (`tui` has no protocol dependency).
+4. `takeOffline` also converts `down` rows and sends `offline` for every row not `removed`. After it the session publishes, stops and republishes nothing («the session ended»).
+5. An `offline` row arms nothing: a failed update or republish over it never starts a renew (which would revive it), and an upload waits for the `offline` sent at restore. `leaseStep` pins both.
+6. `TENTACLE_APPS_URL` (loopback only, already used by shares) now also points the publisher: the seam the end-to-end test needs.
+7. The «url names this app» rule is in `parseAppRecords`, not the zod schema (the JSON Schema export refuses refinements). `ARTIFACT_ID_RE` moved to a leaf `artifact-id.ts` (import cycle).
+8. Bytes are kept on create, update (republish and the lapse revival reuse bytes already kept).
+9. Quit warning is shortened to one row: «quitting takes 1 live app offline (Republish: /apps) — quit? (y/N)».
+10. TUI: a live app's `s` stays immediate; the one confirmation is on Republish and Remove. Phone keeps Copy and puts Republish + Remove where Stop was.
+11. `onNewVersion` returns `{ok, prepared, sync}`; the ask and the upload live in the tool layer. The same bytes presented again do nothing.
+
+### Failure-mode tests
+
+F1/F2 `apps-connection` (3 s bound), `apps-runtime` (2 s host) · F3 `terminal.test` · F4 `apps-session` (killed daemon) · F5 `session-apps` (create in flight) · F6 `session-hop` (facade) · F7 `apps-client` · F8–F11 `apps-republish` · F12 `apps-resume` · F13 `apps-publish-wire` (non-critical) · F14/F15 `app-sync`, `session-apps` · F16 `apps-republish` (new domain) · F17 unchanged D4 path (`session-apps`).
+
+### Mutations (each applied, run, restored)
+
+All red as required: M1 `serve` stop not awaited (the `serve` E2E) · M2 1 s close bound (2) · M3 net ignores `beforeExit` (5) · M4 `serve` holds no signals (2) · M5 restore renews (7) · M6 `takeOffline` sends nothing (12) · M7 offline deletes (4) · M8 failed update arms a renew (1) · M9 upload overtakes restore's offline (1) · M10 laptop writes any runtime's entry (1) · M11 records sent to any runtime (1) · M12 no save on idle change (1) · M13 any host takes `open{apps}` (1) · M14 no sha check (1) · M15 bytes not kept (1) · M16 double tap (1) · M17 records not logged (3) · M18 `serve` not seeded (E2E) · M19 secrets sync silently (1) · M20 new version never asks (3) · M21 offline app follows (1) · M22 sync option first (1) · M23 republish without asking (2) · M24 any key confirms (2) · M25 phone keeps Stop offline (1) · M26 client drops the sync choice (2) · M27 warning gate back (1) · M28 gate open to all (1) · M29 no CSP (2) · M30 net ignores holds (4) · M31/M34 terminal error not a hang-up (2, after strengthening the unit test, which M31 first showed too weak) · M32 no old-host fallback (3) · M33 `main.ts` drops `onStopSignal` (1).
+
+S2's daemon tests were written with the code, not before it: M13–M17 are their evidence. S1, S3 and S4 tests were run red first (some S3/S4 pure tests red on a missing export).
+
+### Gate
+
+Mine (the full gate is the orchestrator's script): the covering files, parallel, **5828 pass, 2 skip, 0 fail** (405 files); `apps/mobile/test` 6302/0 before the last non-mobile edits; `apps/apps-host/test` 232/0; `tsc -p apps/mobile` and `-p apps/apps-host` clean; `biome check packages apps` clean. Root `tsc` not run. One process breach: a serial run over most test directories was started by mistake and stopped before it finished.
+
+### Unverified / for the owner and orchestrator
+
+- No simulator run: no e2e flow publishes an app, so the phone's new buttons and alerts are unseen.
+- `tntcl.dev` DNS, certificate, Caddy and the host deploy (host **before** clients; keep its data dir). The runbook still describes the DNS provider of the old box.
+- An app's only report link was on the removed warning page: visitors now find `/report` on the apex.
+- The publish ask still says «until this session ends» (true or stricter in practice).
+- Debt: `offline` refused `conflict` while the host is still writing that app is not retried (lease bounds it, 2 min); a hop to a pod drops the laptop file's `apps` entry (offline rows lost); a `/remote-control` adopt does not carry the records to `serve`; a signal during the `/quit` teardown itself exits at once; a deleted session's apps go offline (reserved 30 days), not `DELETE`d; the `uqr` dependency of `apps-host` is now unused.
 
 ## Review
 

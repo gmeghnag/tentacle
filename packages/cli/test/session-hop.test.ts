@@ -1104,6 +1104,54 @@ describe("review-rollback rig: a rollback after the target's first save loses no
 // --- the facade (D2) ------------------------------------------------------
 
 describe("D2: the facade delegates to the CURRENT runtime and never re-mounts the TUI", () => {
+  test("appsOffline reaches the worker runtime whatever the place is now", async () => {
+    // Mutation: forwarding to `current` only → after the hop the worker (still
+    // possibly alive while its dispose runs) is never told.
+    const store = storeIn(dir);
+    const shared = sharedOn(store);
+    const base = await runtimeOn(rig(new Reply("reply-A")), shared, null);
+    const asked: number[] = [];
+    const worker: LocalRuntime = {
+      ...base,
+      appsOffline: async (maxMs) => void asked.push(maxMs),
+    };
+    const ctl = worker.createSession();
+    await drain(ctl.send("first"));
+    await ctl.flushed();
+    await shared.saver.drain();
+    await store.drain();
+    const uid = ctl.sessionId;
+    if (!uid) throw new Error("no uid");
+    const targetDaemon = rig(new Reply("reply-B"));
+    const hop = createHopRuntime({
+      initial: worker,
+      startup: { place: { kind: "local" }, daemonInPod: false },
+      shared,
+      build: async (_spec, handed, id): Promise<HopBuild> => {
+        const loaded = await store.load(id);
+        const record = loaded.status === "ok" ? loaded.record : null;
+        return {
+          kind: "built",
+          built: {
+            runtime: await runtimeOn(targetDaemon, handed, record, id),
+            place: { kind: "workload", engine: "docker", name: "box" },
+            folder: "not shared",
+            daemonInPod: true,
+            preexisting: false,
+            rollback: async () => {},
+          },
+        };
+      },
+      load: (id) => store.load(id),
+    });
+    await hop.appsOffline(100);
+    expect((await hop.hop(CONTAINER, uid)).kind).toBe("moved");
+    expect(hop.current()).not.toBe(worker);
+    await hop.appsOffline(200);
+    expect(asked).toEqual([100, 200]);
+    await hop.dispose();
+  });
+
   test("createSession/jobs/link/mcpStatus follow the swap; a failed hop does not move the badge", async () => {
     const store = storeIn(dir);
     const shared = sharedOn(store);

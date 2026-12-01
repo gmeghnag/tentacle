@@ -82,6 +82,7 @@ import { createDesktopLink, desktopToolsetOf } from "./desktop-link.ts";
 import { DEFAULT_STALE_AFTER_MS, type DiscoveryDriver, startDiscovery } from "./discovery.ts";
 import type { ServeLimits } from "./flags.ts";
 import { daemonDocumentPolicy, daemonImagePolicy } from "./image-policy.ts";
+import { storeSeedFrom } from "./laptop-artifacts.ts";
 import { type McpHub, capStderr, createMcpHub } from "./mcp-hub.ts";
 import type { ProviderFactory } from "./model-provider.ts";
 import { enginePreviewResolver } from "./preview-resolver.ts";
@@ -761,9 +762,9 @@ export async function startDaemon(
         process.off("exit", exitDispose);
         push?.notifier.stop();
         liveActivity?.stop();
-        // A stop ends no session: the app timers stop, nothing is deleted, and
-        // the next start renews what the sidecars kept (session apps D9).
-        sessionHost.stopApps();
+        // A page is online only while a process runs it: every app goes offline
+        // (bounded), before the session writes land (docs/fix/apps-down-on-exit.md).
+        await sessionHost.stopApps();
         // A share lives only as long as this process: unpublish them now.
         await sessionHost.stopShares();
         await persister?.stop();
@@ -892,12 +893,15 @@ async function reloadedHost(
     },
   };
   // Session apps (docs/feat/session-apps-publish.md D1): ONE publisher for the
-  // daemon, built before the reload so a restored session renews at once. Its log
-  // lines are audit lines (ids and codes only).
+  // daemon, built before the reload (a restored session's apps come back offline
+  // and are told so at once). Its log lines are audit lines (ids and codes only).
   const apps = appsServiceOf(config, (line) => options.onAudit?.(line));
   const sessionHost = new SessionHost({
     defaultCwd: config.cwd,
     ...(apps ? { apps } : {}),
+    // A reloaded session's published pages, from this daemon's OWN copy, so the
+    // owner can publish them again (docs/fix/apps-down-on-exit.md).
+    ...(apps ? { artifactSeed: storeSeedFrom(sessionStoreDir(config.configDir, config.cwd)) } : {}),
     // Desktop control's banner, Stop / +10 and thumbnails (docs/feat/
     // desktop-control-d4.md): `serve` alone, over the toolset that holds the leases.
     ...(desktopTools ? { desktop: desktopTools.toolset } : {}),

@@ -11,6 +11,7 @@ import {
   onceOnlyAsk,
 } from "@tentacle/core";
 import {
+  APP_SYNC_OPTION,
   DESKTOP_LEASE_OPTION,
   MAX_PERMISSION_REPLY_CHARS,
   MAX_QUESTION_ANSWER_CHARS,
@@ -62,6 +63,15 @@ export function permissionOptions(req: PermissionRequest): PermissionOption[] {
             },
           ]
         : []),
+      { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+    ];
+  }
+  // A first publish (docs/fix/apps-down-on-exit.md S4): once, or also «keep
+  // updated». `allow_once` stays FIRST, so a lock screen only publishes once.
+  if (req.kind === "app_publish" && req.appSync === true) {
+    return [
+      { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+      { optionId: APP_SYNC_OPTION, name: "Allow & keep updated", kind: "allow_once" },
       { optionId: "reject_once", name: "Deny", kind: "reject_once" },
     ];
   }
@@ -229,6 +239,9 @@ export function outcomeToResponse(
         choice: "lease",
         ...(leaseMinutes !== undefined ? { leaseMinutes } : {}),
       };
+    // Offered only by a first publish ask: publish, and keep it updated.
+    case APP_SYNC_OPTION:
+      return { allowed: true, scope: "once", choice: "sync" };
     case "allow_always":
       return { allowed: true, scope: "session" };
     default:

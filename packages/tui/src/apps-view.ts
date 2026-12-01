@@ -21,11 +21,19 @@ export function liveAppCount(rows: readonly AppRow[] | undefined): number {
   }).length;
 }
 
-/** The status line's words: `2 apps`, `app down`; null with no app. */
+/**
+ * The status line's words: `2 apps`, `app down`, `1 app offline` (offline on
+ * purpose, apart from a broken one); null with no app.
+ */
 export function appsStatusLabel(rows: readonly AppRow[] | undefined): string | null {
   if (rows === undefined || rows.length === 0) return null;
-  const off = rows.length - liveAppCount(rows);
-  if (off > 0) return off === 1 ? "app down" : `${off} apps down`;
+  const offline = rows.filter((row) => appStateOf(row.state) === "offline").length;
+  const down = rows.length - liveAppCount(rows) - offline;
+  const words = [
+    ...(down > 0 ? [down === 1 ? "app down" : `${down} apps down`] : []),
+    ...(offline > 0 ? [offline === 1 ? "1 app offline" : `${offline} apps offline`] : []),
+  ];
+  if (words.length > 0) return words.join(" · ");
   return rows.length === 1 ? "1 app" : `${rows.length} apps`;
 }
 
@@ -33,6 +41,65 @@ export function appsStatusLabel(rows: readonly AppRow[] | undefined): string | n
 export function appsQuitText(live: number): string | null {
   if (live <= 0) return null;
   return `quitting takes ${live} live ${live === 1 ? "app" : "apps"} offline`;
+}
+
+/** What `/apps` asks before it publishes or removes an offline app. */
+export interface AppsConfirm {
+  readonly app: string;
+  readonly action: "republish" | "remove";
+}
+
+export function appConfirmText(row: AppRow, action: AppsConfirm["action"]): string {
+  return action === "republish"
+    ? `Republish "${row.title}" at ${row.url}?`
+    : `Remove "${row.title}"? Its address stops working for good.`;
+}
+
+/** What a key on a row does: ask first, send at once, or say why not. */
+export type AppsPress =
+  | { readonly kind: "ask"; readonly confirm: AppsConfirm }
+  | { readonly kind: "unpublish"; readonly app: string }
+  | { readonly kind: "unsync"; readonly app: string }
+  | { readonly kind: "notice"; readonly text: string };
+
+/**
+ * An offline app takes Republish or Remove, each confirmed once; any other one
+ * takes Stop, at once.
+ */
+export function appsPress(row: AppRow, action: "stop" | "republish" | "unsync"): AppsPress {
+  const offline = appStateOf(row.state) === "offline";
+  if (action === "unsync") {
+    return row.sync
+      ? { kind: "unsync", app: row.app }
+      : { kind: "notice", text: "This app is not kept updated." };
+  }
+  if (action === "republish") {
+    return offline
+      ? { kind: "ask", confirm: { app: row.app, action: "republish" } }
+      : { kind: "notice", text: "Only an offline app can be republished." };
+  }
+  return offline
+    ? { kind: "ask", confirm: { app: row.app, action: "remove" } }
+    : { kind: "unpublish", app: row.app };
+}
+
+/** What the user is told after a republish. */
+export function appRepublishNotice(
+  app: string,
+  result: { readonly ok: boolean; readonly reason?: string; readonly row?: AppRow },
+): string {
+  if (!result.ok) return `_${app} was not republished: ${result.reason ?? "the daemon refused"}_`;
+  return `_Republished ${result.row?.url ?? app}._`;
+}
+
+/** What the user is told after «stop syncing». */
+export function appSyncNotice(
+  app: string,
+  result: { readonly ok: boolean; readonly reason?: string },
+): string {
+  return result.ok
+    ? `_${app} is no longer kept updated._`
+    : `_${app} is still kept updated: ${result.reason ?? "the daemon refused"}_`;
 }
 
 /** What the user is told after a stop. */
@@ -63,6 +130,7 @@ export function appsView(
   cursor: number,
   width: number,
   maxBody: number,
+  confirm?: AppsConfirm,
 ): PanelView {
   if (rows === undefined) return note("not reported by this session yet", width);
   if (rows.length === 0) return note("No published apps in this session.", width);
@@ -75,7 +143,10 @@ export function appsView(
     const selected = i === at;
     const state = appStateOf(row.state);
     out.push({
-      text: fit(`${selected ? "▸" : " "} ${state} · ${row.title}`, width),
+      text: fit(
+        `${selected ? "▸" : " "} ${state}${row.sync ? " · synced" : ""} · ${row.title}`,
+        width,
+      ),
       kind: "head",
       selected,
     });
@@ -89,20 +160,49 @@ export function appsView(
     window.end - window.start < rows.length
       ? ` · ${window.start + 1}–${window.end} of ${rows.length}`
       : "";
+  // A question about a row that left is no question.
+  const asked = confirm && rows.find((row) => row.app === confirm.app);
+  if (confirm && asked) {
+    out.push({
+      text: fit(`  ${appConfirmText(asked, confirm.action)}`, width),
+      kind: "note",
+      selected: false,
+    });
+  }
+  const under = rows[at];
+  const keys = [
+    under !== undefined && appStateOf(under.state) === "offline"
+      ? "r republish · s remove"
+      : "s stop",
+    ...(under?.sync ? ["u stop syncing"] : []),
+  ].join(" · ");
   return {
     title: `Apps (${rows.length})`,
     rows: out,
-    hint: `↑↓ select · s stop · esc close${more}`,
+    hint: asked ? "y yes · any other key cancels" : `↑↓ select · ${keys} · esc close${more}`,
     start: window.start,
   };
 }
 
-export type AppsKeyAction = "up" | "down" | "stop" | "close" | "none";
+export type AppsKeyAction =
+  | "up"
+  | "down"
+  | "stop"
+  | "republish"
+  | "unsync"
+  | "yes"
+  | "cancel"
+  | "close"
+  | "none";
 
-export function appsKey(input: string, key: PanelKeyState): AppsKeyAction {
+/** `asked`: a confirmation is on screen, and only `y` says yes. */
+export function appsKey(input: string, key: PanelKeyState, asked = false): AppsKeyAction {
+  if (asked) return input === "y" ? "yes" : "cancel";
   if (key.escape === true || input === "q") return "close";
   if (key.upArrow === true) return "up";
   if (key.downArrow === true) return "down";
+  if (input === "r") return "republish";
+  if (input === "u") return "unsync";
   return input === "s" ? "stop" : "none";
 }
 

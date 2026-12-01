@@ -10,8 +10,8 @@ const resolve = (fileConfig: Parameters<typeof resolveConfig>[0]["fileConfig"]) 
   resolveConfig({ fileConfig, env: {}, defaultCwd: "/work" });
 
 describe("apps config", () => {
-  test("off by default, at apps.tentacle.so; the file decides", () => {
-    expect(resolve({}).apps).toEqual({ enabled: false, domain: "apps.tentacle.so" });
+  test("off by default, at tntcl.dev; the file decides", () => {
+    expect(resolve({}).apps).toEqual({ enabled: false, domain: "tntcl.dev" });
     const set = resolve({ apps: { enabled: true, domain: "apps.example.so" } });
     expect(set.apps).toEqual({ enabled: true, domain: "apps.example.so" });
     expect(set.sources.appsEnabled).toBe("file");
@@ -19,13 +19,13 @@ describe("apps config", () => {
   });
 
   test("the domain is a bare hostname", () => {
-    for (const domain of ["apps.tentacle.so", "a.b-c.example"]) {
+    for (const domain of ["tntcl.dev", "a.b-c.example"]) {
       expect(FileConfigSchema.safeParse({ apps: { domain } }).success).toBe(true);
     }
     for (const domain of [
-      "https://apps.tentacle.so",
-      "apps.tentacle.so/",
-      "apps.tentacle.so:443",
+      "https://tntcl.dev",
+      "tntcl.dev/",
+      "tntcl.dev:443",
       "Apps.Tentacle.so",
       "localhost",
       "-a.so",

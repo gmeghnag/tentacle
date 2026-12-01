@@ -12,6 +12,7 @@
  */
 
 import { SIGNAL_EXIT_CODE, type StopSignal, stopSignals } from "@tentacle/core";
+import { holdSignalExit } from "@tentacle/exec";
 
 /** One of the signals `serve` can be stopped by (the platform's row decides). */
 export type ServeStopSignal = StopSignal;
@@ -50,6 +51,9 @@ export function awaitServeShutdown(
 ): { readonly done: Promise<void>; dispose(): void } {
   const state = { stopping: false };
   const listeners: [ServeStopSignal, () => void][] = [];
+  // These signals are ours until `dispose`: the shell-job net must not exit
+  // under the stop (it would leave published apps up and writes unsaved).
+  const release = holdSignalExit();
   const done = new Promise<void>((resolve) => {
     for (const signal of serveStopSignals(platform)) {
       const listener = (): void => {
@@ -71,6 +75,7 @@ export function awaitServeShutdown(
       for (const [signal, listener] of listeners) {
         host.off(signal, listener);
       }
+      release();
     },
   };
 }

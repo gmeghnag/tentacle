@@ -8,6 +8,7 @@ import { type SessionRecord, projectKey } from "@tentacle/agent";
 import { LogSessionStore, type LogWrite } from "@tentacle/daemon";
 import { DELETE_CONTAINER_SUBCOMMAND } from "@tentacle/docker";
 import { DELETE_POD_SUBCOMMAND } from "@tentacle/k8s";
+import { APPS_EXIT_WAIT_MS } from "@tentacle/protocol";
 import { type EngineHost, WorkloadNotFoundError } from "../src/engine-host.ts";
 import { provisionWorkload } from "../src/engine-runtime.ts";
 import { main } from "../src/index.ts";
@@ -3054,6 +3055,33 @@ describe("the local TUI's worker start: a failure is an error line + exit 1, nev
     expect(said).toContain("tentacle update");
     // Never the old degraded mode's wording.
     expect(said).not.toContain("in-process");
+  });
+});
+
+describe("the local TUI's stop signal takes the apps offline (docs/fix/apps-down-on-exit.md)", () => {
+  test("startTui gets `onStopSignal`: the worker is asked, with the shared exit bound", async () => {
+    // Mutation: drop `onStopSignal` from the local TUI's options → never asked.
+    const asked: number[] = [];
+    const off = () => () => {};
+    const runtime = {
+      createSession: () => ({}),
+      jobs: { onStart: off, onExit: off, list: () => [] },
+      link: { onLinkStatus: off },
+      mcpStatus: async () => [],
+      appsOffline: async (maxMs: number) => void asked.push(maxMs),
+      dispose: async () => {},
+    };
+    const code = await main(["bun", "cli", "-i"], {
+      err: () => {},
+      out: (t) => strayStdout.push(t),
+      terminal: { stdin: true, stdout: true },
+      startWorkerRuntime: (async () => runtime) as never,
+      startTui: (async (_agent: unknown, options: { onStopSignal?: () => Promise<void> }) => {
+        await options.onStopSignal?.();
+      }) as never,
+    });
+    expect(code).toBe(0);
+    expect(asked).toEqual([APPS_EXIT_WAIT_MS]);
   });
 });
 

@@ -205,6 +205,12 @@ describe("the publish asks the session's ONE broker (AGENTS §7)", () => {
         },
         unpublish: async () => ({ ok: false }),
         list: () => [],
+        // A new version of a published page: `present` asks on the same broker.
+        onNewVersion: async () => ({
+          ok: true,
+          prepared: { ...prepared, kind: "update" },
+          sync: false,
+        }),
       };
       const wired = buildAgent(config, { permissions: broker, apps: () => link });
       expect(wired.permissions).toBe(broker);
@@ -216,6 +222,20 @@ describe("the publish asks the session's ONE broker (AGENTS §7)", () => {
       expect(asked.map((a) => a.kind)).toEqual(["app_publish"]);
       expect(published).toBe(0);
       expect(result.content).toContain("the user declined");
+      const sink = { present: async () => prepared.meta };
+      const present = buildAgent(config, {
+        permissions: broker,
+        apps: () => link,
+        artifacts: sink,
+      }).tools.get("present");
+      if (!present) throw new Error("present is not registered");
+      const again = await present.execute({ title: "Demo", content: "<p>2</p>", kind: "html" }, {
+        signal: new AbortController().signal,
+        artifacts: sink,
+      } as unknown as ToolContext);
+      expect(asked.map((a) => a.kind)).toEqual(["app_publish", "app_publish"]);
+      expect(again.content).toContain("still shows the previous version");
+      expect(published).toBe(0);
     });
   });
 

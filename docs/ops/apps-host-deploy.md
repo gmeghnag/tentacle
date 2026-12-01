@@ -1,4 +1,4 @@
-# Apps host deploy runbook (`apps.tentacle.so`)
+# Apps host deploy runbook (`tntcl.dev`)
 
 **Deploy is the owner's step, never an executor's.** Nothing here was applied by
 the task that wrote it (`docs/feat/session-apps-host.md`). The box is
@@ -11,10 +11,10 @@ the Caddy container, with its own user, unit and limits.
 
 All of these are owner items; none is optional:
 
-1. The DNS host of `tentacle.so` and an **API token** for it, scoped as narrowly
+1. The DNS host of `tntcl.dev` and an **API token** for it, scoped as narrowly
    as the provider allows (the wildcard certificate is issued by DNS-01 only).
-2. `A` records `apps.tentacle.so` and `*.apps.tentacle.so` → `<host>`
-   (`dig +short apps.tentacle.so`, `dig +short x.apps.tentacle.so`).
+2. `A` records `tntcl.dev` and `*.tntcl.dev` → `<host>`
+   (`dig +short tntcl.dev`, `dig +short x.tntcl.dev`).
 3. A mailbox that is read: the `--abuse-email` of the unit.
 4. A terms page and a privacy page on `tentacle.so`: the `--terms-url` of the
    unit. The privacy text says reports keep the sender's address for up to 30
@@ -61,7 +61,7 @@ systemd-analyze verify /etc/systemd/system/apps-host.service
 systemctl daemon-reload
 systemctl enable --now apps-host
 journalctl -u apps-host -n 20 --no-pager    # "apps-host start http://127.0.0.1:4200 …"
-curl -sS -H 'Host: apps.tentacle.so' http://127.0.0.1:4200/healthz    # {"ok":true,"v":1}
+curl -sS -H 'Host: tntcl.dev' http://127.0.0.1:4200/healthz    # {"ok":true,"v":1}
 curl -sS http://127.0.0.1:4201/__status     # counters + 24 h per-minute history
 ```
 
@@ -97,8 +97,8 @@ quiet window, and keep the old image for rollback.
 
    ```sh
    cp /etc/caddy/Caddyfile /root/Caddyfile.bak-$(date +%Y%m%d-%H%M%S)
-   install -o root -g root -m 0644 Caddyfile.apps /etc/caddy/apps.tentacle.so.caddy
-   # add to /etc/caddy/Caddyfile:  import /etc/caddy/apps.tentacle.so.caddy
+   install -o root -g root -m 0644 Caddyfile.apps /etc/caddy/tntcl.dev.caddy
+   # add to /etc/caddy/Caddyfile:  import /etc/caddy/tntcl.dev.caddy
    ```
 
 3. Validate the WHOLE Caddyfile with the new image before touching the running
@@ -120,7 +120,7 @@ quiet window, and keep the old image for rollback.
    every other site on the host still answers.
 
 Fallback when the DNS host has no API: delegate
-`_acme-challenge.apps.tentacle.so` by `CNAME` to an acme-dns instance and use
+`_acme-challenge.tntcl.dev` by `CNAME` to an acme-dns instance and use
 `github.com/caddy-dns/acmedns` as the module.
 
 ## 5. Smoke test
@@ -128,9 +128,9 @@ Fallback when the DNS host has no API: delegate
 From a machine outside the host:
 
 ```sh
-curl -sSI https://apps.tentacle.so/healthz        # 200, HSTS, no Server, no Set-Cookie
-curl -sS  https://apps.tentacle.so/healthz        # {"ok":true,"v":1}
-curl -sS  https://apps.tentacle.so/robots.txt     # Disallow: /
+curl -sSI https://tntcl.dev/healthz        # 200, HSTS, no Server, no Set-Cookie
+curl -sS  https://tntcl.dev/healthz        # {"ok":true,"v":1}
+curl -sS  https://tntcl.dev/robots.txt     # Disallow: /
 ```
 
 A signed publish with a throwaway key. Save as
@@ -144,7 +144,7 @@ import {
   encodeBase64Url,
 } from "../../../packages/protocol/src/index.ts";
 
-const domain = process.env.DOMAIN ?? "apps.tentacle.so";
+const domain = process.env.DOMAIN ?? "tntcl.dev";
 const base = process.env.BASE ?? `https://${domain}`;
 const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
 const { privateKey, publicKey } = pair as CryptoKeyPair;
@@ -181,20 +181,17 @@ const response = await fetch(`${base}/v1/apps`, {
 console.log(response.status, await response.text());
 ```
 
-Expect `201` and a `url`. The app goes offline 5 minutes later (nobody renews it).
+Expect `201` and a `url`. The app goes offline 2 minutes later (nobody renews it).
 
 **In Safari AND in Chrome** (CI cannot prove any of this):
 
-1. Open the URL from a link on another site, or type it → the **warning**.
-2. Continue → the **app**.
-3. Reload → the app.
-4. Open it again from another site → the warning, which forwards by itself to
-   the app (already acknowledged in this browser). In a private window → the
-   warning stays until Continue.
-5. A `fetch()` from the app's console fails (CSP `connect-src 'none'`).
-6. Report this page → the form → "Report received"; the line is in
+1. Open the URL from a link on another site, or type it → the **app** at once
+   (no warning page).
+2. Reload, and open it in a private window → the app.
+3. A `fetch()` from the app's console fails (CSP `connect-src 'none'`).
+4. `https://tntcl.dev/report` → the form → "Report received"; the line is in
    `/var/lib/tentacle-apps/reports/<day>.jsonl`.
-7. Kill switch on and off, and one takedown line (§6), on the smoke app.
+5. Kill switch on and off, and one takedown line (§6), on the smoke app.
 
 ## 6. Kill switch and takedowns
 
@@ -282,7 +279,7 @@ cp /opt/tentacle-apps-host/tentacle-apps-host /opt/tentacle-apps-host/tentacle-a
 install -o root -g root -m 0755 tentacle-apps-host /opt/tentacle-apps-host/tentacle-apps-host
 restorecon -Rv /opt/tentacle-apps-host
 systemctl restart apps-host
-curl -sS https://apps.tentacle.so/healthz
+curl -sS https://tntcl.dev/healthz
 ```
 
 ### Live apps (container links): the one-time Caddy change
@@ -293,9 +290,9 @@ Live apps need their own cookies, so the site block no longer strips
 
 1. Upgrade the binary FIRST (the steps above): it sets no cookie on static and
    control responses, and drops a `Domain` cookie from a live app.
-2. Install the new `deploy/Caddyfile.apps` as `/etc/caddy/apps.tentacle.so.caddy`,
+2. Install the new `deploy/Caddyfile.apps` as `/etc/caddy/tntcl.dev.caddy`,
    then `caddy validate` and `caddy reload`.
-3. `curl -sSI https://apps.tentacle.so/healthz` and one static app: no
+3. `curl -sSI https://tntcl.dev/healthz` and one static app: no
    `Set-Cookie`. Check that nothing on `tentacle.so` relies on cookies (a live
    app's script can still set one for `.tentacle.so` until the separate domain).
 4. TLS ends at this Caddy: visitor traffic to a live app, and a secret link, pass
@@ -326,15 +323,21 @@ publishers learn the new one from their next lease answer. Signatures made for
 the old domain stop verifying (the domain is signed), so publishers must be
 pointed at the new one.
 
+**The move to `tntcl.dev`** (docs/fix/apps-down-on-exit.md S5). **Keep the data
+directory** (`/var/lib/tentacle-apps`): ids survive it, so an owner's
+«Republish» brings the same id back on the new domain. Deploy the new host
+binary before the new clients (`POST /v1/apps/<id>/offline`). Apps published on
+the old domain go offline within one lease of the switch; their publishers' next
+«Republish» rewrites the address.
+
 ## 11. Known limitations
 
 - Interim domain: an app is same-site with `tentacle.so`. An abusive app can get
   `tentacle.so` listed by Safe Browsing, and its script can set a cookie for
   `.tentacle.so`. Both end with the separate domain.
 - The CSP cannot stop an app from navigating away (`location = …`, a meta
-  refresh). The warning, the lease and the takedown are the controls.
-- A browser without Fetch Metadata only ever sees the warning.
-- The warning drops a URL's `#fragment` on the way to the app.
+  refresh). The lease, the report form and the takedown are the controls: no
+  warning page stands before an app.
 - A restart forgets rate windows and each app's daily byte count.
 - A few addresses uploading slowly can fill the upload budget: publishes and
   reports are answered `429`/`503` until those uploads end or time out.
@@ -354,7 +357,7 @@ section is for the computer that runs `tentacle daemon` or the TUI, after §5 pa
 a profile):
 
 ```jsonc
-"apps": { "enabled": true, "domain": "apps.tentacle.so" }
+"apps": { "enabled": true, "domain": "tntcl.dev" }
 ```
 
 Restart `tentacle daemon` after changing it. With `enabled` off (the default) the agent is
@@ -368,7 +371,7 @@ or damaged file is refused with its path and never replaced.
 
 **Rotation.** Stop every live app (`/apps`, `s`), stop `tentacle daemon`, remove the key
 file, start again: the next approved publish makes a new key. Removing it with
-apps live leaves them to lapse within one lease (5 min); they cannot be renewed
+apps live leaves them to lapse within one lease (2 min); they cannot be renewed
 or deleted afterwards. A new key counts against the host's new-keys-per-address
 daily budget (§7).
 
@@ -380,15 +383,17 @@ already has 5 live apps».
 
 1. Ask the agent to write a small HTML page, `present` it, then publish it. The
    ask must offer «Publish once» / «No» only, also with auto-accept on.
-2. Open the URL (the first visit shows the warning page). `/apps` lists it `up`.
+2. Open the URL: the app at once. `/apps` lists it `up`.
 3. Present a changed page under the same artifact id and publish: same URL, a new
    ask.
 4. `/apps`, `s`: the URL goes offline at once.
 5. Publish again, then quit the TUI (a worker asks first) or close the session:
    offline.
-6. On `tentacle daemon`: publish, restart it within 5 minutes, check `up`. On a
-   laptop: sleep longer than 5 minutes, wake, check the same URL comes back with
-   no new ask (the worker or a never-restarted daemon still holds the page).
+6. On `tentacle daemon`: publish, stop it (Ctrl+C, then again with `daemon stop`
+   and by closing its terminal): the URL is offline at once; start it again and
+   check the app is still listed, offline. On a laptop: sleep longer than 2
+   minutes, wake, check the same URL comes back with no new ask (the same process
+   still holds the page).
 7. The phone: session info shows «Apps» with Copy and Stop.
 
 **What the publisher cannot see.**
@@ -396,10 +401,12 @@ already has 5 live apps».
 - Under the `all` kill switch (§6) renewals keep working, so `/apps` says `up`
   while visitors get the maintenance page. Under `publish` a new publish answers
   «publishing is paused by the operator».
-- A daemon restart longer than one lease cannot revive its apps: the page bytes
-  are in memory only. The row says «publish again».
-- A `DELETE` that never reaches the host (offline, process killed) leaves the
-  page up until its lease lapses (≤ 5 min).
+- A restarted process publishes nothing again by itself: its apps are listed
+  offline.
+- An `offline` that never reaches the host (no network, process killed) leaves the
+  page up until its lease lapses (≤ 2 min). Deploy the host before the clients:
+  a client falls back to `DELETE` on a host without `/offline`, and that address
+  is then gone.
 - Changing `apps.domain` with apps live: requests are signed for the domain, so
   the old host refuses them and the apps lapse. Change it with no live app (§10).
 

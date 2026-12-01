@@ -372,6 +372,74 @@
       "required": ["signature", "thinking", "type"],
       "type": "object"
     },
+    "AppRecord": {
+      "additionalProperties": true,
+      "properties": {
+        "app": {
+          "pattern": "^[a-z2-7]{16}$",
+          "type": "string"
+        },
+        "artifactId": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+          "type": "string"
+        },
+        "publishedAt": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "sync": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "pattern": "^https:\\/\\/[a-z2-7]{16}\\.",
+          "type": "string"
+        },
+        "version": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": ["app", "artifactId", "publishedAt", "sha256", "title", "url", "version"],
+      "type": "object"
+    },
+    "AppRepublishParams": {
+      "additionalProperties": true,
+      "properties": {
+        "app": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": ["app", "sessionId"],
+      "type": "object"
+    },
+    "AppRepublishResult": {
+      "additionalProperties": true,
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "row": {
+          "$ref": "#/$defs/AppRow"
+        }
+      },
+      "required": ["ok"],
+      "type": "object"
+    },
     "AppRow": {
       "additionalProperties": true,
       "properties": {
@@ -396,6 +464,9 @@
         "state": {
           "type": "string"
         },
+        "sync": {
+          "type": "boolean"
+        },
         "title": {
           "type": "string"
         },
@@ -408,6 +479,38 @@
         }
       },
       "required": ["app", "artifactId", "publishedAt", "since", "state", "title", "url", "version"],
+      "type": "object"
+    },
+    "AppSyncParams": {
+      "additionalProperties": true,
+      "properties": {
+        "app": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "sync": {
+          "const": false,
+          "type": "boolean"
+        }
+      },
+      "required": ["app", "sessionId", "sync"],
+      "type": "object"
+    },
+    "AppSyncResult": {
+      "additionalProperties": true,
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": ["ok"],
       "type": "object"
     },
     "AppUnpublishParams": {
@@ -512,6 +615,21 @@
         }
       },
       "required": ["id", "leaseExpiresAt", "leaseMs", "renewAfterMs", "url"],
+      "type": "object"
+    },
+    "AppsOfflineParams": {
+      "additionalProperties": true,
+      "properties": {
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": ["sessionId"],
+      "type": "object"
+    },
+    "AppsOfflineResult": {
+      "additionalProperties": true,
+      "properties": {},
       "type": "object"
     },
     "AppsUpdate": {
@@ -2421,6 +2539,7 @@
     "KnownLogEntry": {
       "discriminator": {
         "mapping": {
+          "apps": "#/$defs/LogAppsEntry",
           "base": "#/$defs/LogBaseEntry",
           "call_started": "#/$defs/LogCallStartedEntry",
           "capabilities": "#/$defs/LogCapabilitiesEntry",
@@ -2500,6 +2619,9 @@
         },
         {
           "$ref": "#/$defs/LogUnitEndEntry"
+        },
+        {
+          "$ref": "#/$defs/LogAppsEntry"
         }
       ]
     },
@@ -2510,6 +2632,43 @@
     "LiveActivityStatus": {
       "enum": ["on", "off", "relay-off", "relay-no-la", "unsupported"],
       "type": "string"
+    },
+    "LogAppsEntry": {
+      "additionalProperties": true,
+      "properties": {
+        "apps": {
+          "items": {
+            "$ref": "#/$defs/AppRecord"
+          },
+          "type": "array"
+        },
+        "critical": {
+          "const": false,
+          "type": "boolean"
+        },
+        "id": {
+          "$ref": "#/$defs/LogEntryId"
+        },
+        "prev": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "seq": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "ts": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": {
+          "const": "apps",
+          "type": "string"
+        }
+      },
+      "required": ["apps", "id", "seq", "ts", "type"],
+      "type": "object"
     },
     "LogBaseEntry": {
       "additionalProperties": true,
@@ -4013,6 +4172,12 @@
       "properties": {
         "adopt": {
           "type": "boolean"
+        },
+        "apps": {
+          "items": {
+            "$ref": "#/$defs/AppRecord"
+          },
+          "type": "array"
         },
         "autoAccept": {
           "type": "boolean"
@@ -9313,12 +9478,36 @@
         "$ref": "#/$defs/AnswerQuestionResult"
       }
     },
+    "session/app_republish": {
+      "params": {
+        "$ref": "#/$defs/AppRepublishParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AppRepublishResult"
+      }
+    },
+    "session/app_sync": {
+      "params": {
+        "$ref": "#/$defs/AppSyncParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AppSyncResult"
+      }
+    },
     "session/app_unpublish": {
       "params": {
         "$ref": "#/$defs/AppUnpublishParams"
       },
       "result": {
         "$ref": "#/$defs/AppUnpublishResult"
+      }
+    },
+    "session/apps_offline": {
+      "params": {
+        "$ref": "#/$defs/AppsOfflineParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AppsOfflineResult"
       }
     },
     "session/clear": {

@@ -37,7 +37,10 @@ import type { PermissionResponse } from "@tentacle/core";
 import {
   ATTACHMENT_CHUNK_BYTES,
   type AgentCapabilities,
+  type AppRecord,
+  type AppRepublishResult,
   type AppRow,
+  type AppSyncResult,
   type AppUnpublishResult,
   type ArtifactListResult,
   type ArtifactMeta,
@@ -145,7 +148,12 @@ import {
   RpcError,
   RpcPeer,
 } from "@tentacle/transport";
-import { APPS_OLD_DAEMON, boundApps } from "./apps.ts";
+import {
+  APPS_OLD_DAEMON,
+  APPS_OLD_DAEMON_REPUBLISH,
+  APPS_OLD_DAEMON_SYNC,
+  boundApps,
+} from "./apps.ts";
 import { ATTACH_TIMEOUT_MS, UPLOAD_RECONNECT_MS } from "./constants.ts";
 import { type DiscoveryState, foldDiscovery } from "./discovery.ts";
 import { type DocumentsInput, type ExtractDocumentHere, documentsInput } from "./document-input.ts";
@@ -1605,6 +1613,12 @@ export class RemoteClient {
       readonly closeIfLast?: boolean;
       /** The resumed record's switches (S3b): seed the open that creates it; ignored on an attach. */
       readonly capabilities?: SessionCapabilitiesWire;
+      /**
+       * The resumed record's published apps (docs/fix/apps-down-on-exit.md): the
+       * open that creates it brings them back offline. ONLY for the in-process
+       * worker — a laptop's history never goes to another daemon.
+       */
+      readonly apps?: readonly AppRecord[];
     } = {},
   ): RemoteSession {
     return new RemoteSession(
@@ -1616,6 +1630,7 @@ export class RemoteClient {
       opts.closeIfLast === true,
       this.daemonWakes,
       opts.capabilities,
+      opts.apps,
     );
   }
 
@@ -1787,6 +1802,38 @@ export class RemoteClient {
       (error: unknown): AppUnpublishResult => {
         if (error instanceof RpcError && error.code === JsonRpcErrorCode.MethodNotFound) {
           return { ok: false, reason: APPS_OLD_DAEMON };
+        }
+        throw error;
+      },
+    );
+  }
+
+  /**
+   * `session/app_republish` (docs/fix/apps-down-on-exit.md): publish an offline
+   * app again at its address. The caller has the owner's confirmation and holds
+   * the trust bit. A refusal is a result; an older daemon's `MethodNotFound`
+   * becomes one.
+   */
+  republishApp(sessionId: string, app: string): Promise<AppRepublishResult> {
+    return this.sessionCall(sessionId, Method.AppRepublish, { sessionId, app }, "once").then(
+      (result) => result as AppRepublishResult,
+      (error: unknown): AppRepublishResult => {
+        if (error instanceof RpcError && error.code === JsonRpcErrorCode.MethodNotFound) {
+          return { ok: false, reason: APPS_OLD_DAEMON_REPUBLISH };
+        }
+        throw error;
+      },
+    );
+  }
+
+  /** `session/app_sync`: stop keeping an app updated; a refusal is a result. */
+  stopAppSync(sessionId: string, app: string): Promise<AppSyncResult> {
+    const params = { sessionId, app, sync: false as const };
+    return this.sessionCall(sessionId, Method.AppSync, params, "once").then(
+      (result) => result as AppSyncResult,
+      (error: unknown): AppSyncResult => {
+        if (error instanceof RpcError && error.code === JsonRpcErrorCode.MethodNotFound) {
+          return { ok: false, reason: APPS_OLD_DAEMON_SYNC };
         }
         throw error;
       },
@@ -2387,6 +2434,8 @@ export class RemoteClient {
     listener?: SessionStreamListener,
     title?: SeedTitle,
     capabilities?: SessionCapabilitiesWire,
+    /** The resumed record's published apps: the worker's create takes them. */
+    apps?: readonly AppRecord[],
   ): Promise<string> {
     const seed = messages ?? [];
     // The switches it starts with (docs/feat/session-capabilities.md S3b): the
@@ -2404,6 +2453,7 @@ export class RemoteClient {
       // with it (docs/feat/session-auto-accept.md D5).
       ...this.takeSeedAutoAccept(),
       ...(caps ? { capabilities: caps } : {}),
+      ...(apps !== undefined && apps.length > 0 ? { apps: [...apps] } : {}),
     };
     if (sessionId === undefined) {
       const gen = this.gen;
@@ -2754,6 +2804,34 @@ export class RemoteClient {
     clearTimeout(timer);
     // Read now: a confirmation landing after the bound does not count.
     return pending.length - confirmed;
+  }
+
+  /**
+   * `session/apps_offline` for every session this client holds: its process is
+   * leaving without closing them, so their apps go offline now. Bounded by
+   * `timeoutMs`; never rejects (an older daemon, a session already gone and a
+   * dropped link all leave nothing to do — the lease covers the rest).
+   */
+  async appsOffline(timeoutMs: number): Promise<void> {
+    const pending = [...this.sessions.values()]
+      .filter((entry) => !entry.closing)
+      .map((entry) =>
+        this.sessionCall(entry.id, Method.AppsOffline, { sessionId: entry.id }, "once").then(
+          () => {},
+          () => {},
+        ),
+      );
+    if (pending.length === 0) {
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.all(pending),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+      }),
+    ]);
+    clearTimeout(timer);
   }
 
   /**

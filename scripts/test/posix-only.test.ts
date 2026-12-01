@@ -211,6 +211,9 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     // The three delivery cases (SIGTERM/SIGHUP/SIGINT) are one inline marker in a
     // loop over the signal list — win32 has no way to deliver any of them.
     ["packages/cli/test/serve-signal-record.test.ts", 1],
+    // Who exits on SIGTERM/SIGHUP once a shell command ran (the net that does so
+    // is POSIX-only): two cases per signal, one held and one not.
+    ["packages/cli/test/signal-owner.test.ts", 4],
     ["packages/cli/test/voice-tui-config.test.ts", 1],
     // The main-thread forwarding check: win32 never forwards (D8).
     ["packages/cli/test/worker-exit-net.test.ts", 1],
@@ -224,8 +227,9 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     ["packages/exec/test/process-tree.test.ts", 2],
     // `sips` under `sandbox-exec`: macOS only.
     ["packages/tools/test/heic-convert.test.ts", 1],
-    // SIGHUP delivery to a real process (docs/feat/windows-signals.md T5).
-    ["packages/tui/test/terminal-exit-net.test.ts", 1],
+    // SIGHUP delivery to a real process (docs/feat/windows-signals.md T5), and a
+    // real pty closing under the TUI (docs/fix/apps-down-on-exit.md).
+    ["packages/tui/test/terminal-exit-net.test.ts", 2],
   ],
 };
 

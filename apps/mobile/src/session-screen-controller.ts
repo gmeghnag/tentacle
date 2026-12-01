@@ -581,6 +581,10 @@ export interface SessionScreenController {
   deleteSchedule(scheduleId: string): Promise<void>;
   /** Take one published app offline (docs/feat/session-apps-publish.md): its app id. */
   stopApp(app: string): Promise<void>;
+  /** Publish an offline app again, once the user confirmed (its app id). */
+  republishApp(app: string): Promise<void>;
+  /** Stop keeping a published app updated (its app id). */
+  stopAppSync(app: string): Promise<void>;
   /** Tapping the title: the rename field opens on the CURRENT title (Owner 5). */
   beginRename(): void;
   /** What is typed into it. */
@@ -2181,6 +2185,14 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
     },
     async stopApp(app) {
       await info?.stopApp(app);
+      emit();
+    },
+    async republishApp(app) {
+      await info?.republishApp(app);
+      emit();
+    },
+    async stopAppSync(app) {
+      await info?.stopAppSync(app);
       emit();
     },
     beginRename() {
