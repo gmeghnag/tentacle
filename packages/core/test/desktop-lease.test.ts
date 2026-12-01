@@ -382,9 +382,12 @@ describe("extendLease", () => {
 });
 
 describe("desktopAskRequest", () => {
-  // Mutation: drop the scope sentence from a grant ask → the person approves
-  // "a click" while granting ten minutes of control → red.
-  test("a grant ask names the op, the window and the scope it grants", () => {
+  // docs/feat/desktop-control-d4b.md: a grant ask no longer PROMISES the lease in
+  // its title — an approval has two forms now — but it still says the lease is on
+  // offer (`desktopLease`), which is what a surface keys the second answer on.
+  // Mutations: keep the "10 minutes" clause in the title → red; drop the flag →
+  // only «Deny · Allow once» is offered for an ask that grants → red.
+  test("a grant ask names the op and the window, and offers the lease", () => {
     const act = action("type", { window: notes });
     const decision = decideDesktopAction(null, act, ctx());
     if (decision.verdict !== "ask") {
@@ -397,8 +400,11 @@ describe("desktopAskRequest", () => {
     expect(req.input).toEqual(act);
     expect(req.title).toContain("Type into");
     expect(req.title).toContain(notes.title);
-    expect(req.title).toContain("control this window for up to 10 minutes, this turn only");
+    // The promise moved to the answer: the question says nothing about minutes.
+    expect(req.title).not.toContain("10 min");
+    expect(req.title).not.toContain("control this window");
     expect(req.title).not.toContain("asked every time");
+    expect(req.desktopLease).toBe(true);
     // Once-only in core: the ask cannot become a lasting "always" (D0's kind).
     expect(req.suggestion).toBeUndefined();
   });
@@ -417,6 +423,30 @@ describe("desktopAskRequest", () => {
     expect(req.title).toContain("asked every time");
     expect(req.title).toContain("the whole screen");
     expect(req.title).not.toContain("10 minutes");
+    expect(req.desktopLease).toBeUndefined();
+  });
+
+  // The flag is the DECISION's (`grants`), never the op's: every hard rule — an
+  // O10 chord, a password field, a browser window, another window inside a live
+  // lease — offers no lease, so its surface shows «Deny · Allow once».
+  // Mutation: return `desktopLease: true` unconditionally → red.
+  test("no hard ask offers the lease", () => {
+    const cases: readonly (readonly [string, DesktopLease | null, Parameters<typeof action>[1]])[] =
+      [
+        ["an O10 chord", null, { window: notes, hard: true }],
+        ["a password field", null, { window: notes, passwordField: true }],
+        ["a browser window", null, { window: chrome }],
+        ["another window inside a live lease", leaseOn(notes), { window: budget }],
+      ];
+    for (const [name, lease, over] of cases) {
+      const act = action("type", over);
+      const decision = decideDesktopAction(lease, act, ctx());
+      if (decision.verdict !== "ask") {
+        throw new Error(`${name}: expected an ask`);
+      }
+      expect(decision.grants).toBe(false);
+      expect(desktopAskRequest(decision, act).desktopLease).toBeUndefined();
+    }
   });
 });
 

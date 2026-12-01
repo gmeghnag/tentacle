@@ -231,6 +231,22 @@ export function permissionView(
   return { detailRows, intentRow, detailTotal: 0, detailWindow: 0 };
 }
 
+/**
+ * The line under a desktop ask's options (docs/feat/desktop-control-d4b.md D4):
+ * what «Allow 10 min» lends, in one row. `null` — no row at all — for any other
+ * ask AND for a HARD desktop ask, whose own title already says «asked every
+ * time: <reason>» (D5): explaining a button that is not drawn would be worse
+ * than silent.
+ *
+ * It says «from the PC», never «from here»: the phone's banner can stop a live
+ * lease, a terminal has no Stop (desktop-control-d4 D4 O9).
+ */
+export function permissionCaption(req: PermissionRequest): string | null {
+  return req.kind === "desktop_action" && req.desktopLease === true
+    ? "10 min = only this window, only this turn. Stop it from the PC."
+    : null;
+}
+
 /** The trust menu: 4 choices when the laptop stores decisions, else this session only. */
 function hooksTrustChoices(req: PermissionRequest): PermissionChoice[] {
   const input = req.input as { storeBacked?: unknown } | null;
@@ -328,6 +344,28 @@ export function buildPermissionChoices(req: PermissionRequest): PermissionChoice
         response: { allowed: true, scope: "once", choice: "public" },
       },
       { label: "No", response: { allowed: false } },
+      ...(req.reply
+        ? [{ label: "No, let's talk about it", response: { allowed: false }, reply: true as const }]
+        : []),
+    ];
+  }
+  // A desktop action (docs/feat/desktop-control-d4b.md D3): Allow once FIRST
+  // and pre-selected — Enter is the reflex, so it must be the narrow answer —
+  // then the 10-minute lease, ONLY when the ask really offers it (the daemon
+  // omits it when it can open none), then Deny. Otherwise allow-once / deny,
+  // like the workflow approval below.
+  if (req.kind === "desktop_action") {
+    return [
+      { label: "Allow once", response: { allowed: true, scope: "once" } },
+      ...(req.desktopLease === true
+        ? [
+            {
+              label: "Allow 10 min",
+              response: { allowed: true, scope: "once" as const, choice: "lease" as const },
+            },
+          ]
+        : []),
+      { label: "Deny", response: { allowed: false } },
       ...(req.reply
         ? [{ label: "No, let's talk about it", response: { allowed: false }, reply: true as const }]
         : []),

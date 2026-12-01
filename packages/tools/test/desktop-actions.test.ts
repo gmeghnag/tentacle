@@ -24,7 +24,7 @@ import {
   DesktopHelperError,
   type DesktopHelperOp,
 } from "../src/desktop-wire.ts";
-import { DESKTOP_TOOL_NAMES, createDesktopToolset } from "../src/desktop.ts";
+import { DESKTOP_ONCE_MS, DESKTOP_TOOL_NAMES, createDesktopToolset } from "../src/desktop.ts";
 
 const FRAME = "⟪untrusted on-screen content from";
 // 1×1 PNG.
@@ -88,6 +88,17 @@ function harness(
     shot?: unknown;
     tree?: unknown;
     allowed?: (req: PermissionRequest) => boolean;
+    /**
+     * Answer «Allow once» even where the ask offers the lease
+     * (docs/feat/desktop-control-d4b.md). Absent: the harness takes the lease
+     * when it is offered, so the D3 lease cases keep testing the lease path.
+     */
+    once?: boolean;
+    /**
+     * Answer with a `lease` choice even when the ask offered none — what a buggy
+     * surface, or a hostile frame, could send. The tool must open nothing.
+     */
+    forgedLease?: boolean;
     inputError?: unknown;
     armError?: unknown;
   } = {},
@@ -111,7 +122,16 @@ function harness(
   };
   const ask: PermissionRequester = async (req) => {
     asked.push(req);
-    return { allowed: over.allowed?.(req) ?? true } as never;
+    const allowed = over.allowed?.(req) ?? true;
+    // A GRANT ask offers TWO approvals (d4b): the harness picks the lease unless
+    // the case asks for the narrow one, so every D3 lease test means what it did.
+    return {
+      allowed,
+      ...(allowed &&
+      (over.forgedLease === true || (req.desktopLease === true && over.once !== true))
+        ? { choice: "lease" as const }
+        : {}),
+    } as never;
   };
   const leases = new DesktopLeases({
     now: () => clock.t,
@@ -163,6 +183,63 @@ describe("the acting tools are offered (O4)", () => {
   });
 });
 
+describe("«Allow once» vs «Allow 10 min» (docs/feat/desktop-control-d4b.md)", () => {
+  // The owner's decision: one answer allows THIS action only and opens no lease,
+  // so the next action asks again. Mutation: open the lease on any grant approval
+  // (drop the `lease` flag in `armFor`) → a lease arm, and a second unasked
+  // action → red.
+  test("Allow once types once on a one-shot token, no lease, and the next asks", async () => {
+    const h = harness({ once: true });
+    const type = h.by("desktop_type");
+    const ctx = h.ctx("t1");
+    const first = await type.execute({ window: "w-notes", text: "one" } as never, ctx);
+    expect(first?.isError).toBeUndefined();
+    // The ask was on offer (a grant ask) but the person took the narrow answer.
+    expect(h.asked[0]?.desktopLease).toBe(true);
+    expect(h.leases.lookup("session-1")).toBeNull();
+    expect(h.arms.map((arm) => arm.kind)).toEqual(["once"]);
+    expect(h.arms[0]?.expiresInMs).toBe(DESKTOP_ONCE_MS);
+    // Armed for the op, disarmed right after it: nothing left to ride.
+    expect(h.op("input")[0]?.token).toBe("tok-1");
+    expect(h.op("disarm").map((args) => args.token)).toEqual(["tok-1"]);
+    // Rule 9 asks again — with both approvals still on the table.
+    await type.execute({ window: "w-notes", text: "two" } as never, ctx);
+    expect(h.asked.length).toBe(2);
+    expect(h.asked[1]?.desktopLease).toBe(true);
+    expect(h.leases.lookup("session-1")).toBeNull();
+  });
+
+  // The contrast: the other answer keeps meaning what D3 made it mean.
+  test("Allow 10 min opens the lease, and the next action is unasked", async () => {
+    const h = harness();
+    const type = h.by("desktop_type");
+    await type.execute({ window: "w-notes", text: "one" } as never, h.ctx("t1"));
+    await type.execute({ window: "w-notes", text: "two" } as never, h.ctx("t1"));
+    expect(h.asked.length).toBe(1);
+    expect(h.arms.map((arm) => arm.kind)).toEqual(["lease"]);
+    expect(h.leases.lookup("session-1")?.window.id).toBe("w-notes");
+  });
+
+  // Defence in depth (failure mode "hard ask answered lease"): a `lease` choice
+  // on an ask that grants nothing opens NO lease — the tool's own rule decides,
+  // never the wire's word. Non-vacuity: three guards stand between a forged
+  // choice and a lease (`gate`'s `askable.grants`, `armFor`'s `decision.grants`,
+  // and core's `grantLease`), so each single mutation is masked by the next and
+  // the case goes red only with all three dropped — the layering IS the property
+  // (and `desktop_lease` never being OFFERED on a hard ask is pinned red by
+  // core's "no hard ask offers the lease").
+  test("a lease choice on a hard ask opens no lease", async () => {
+    const h = harness({ forgedLease: true });
+    const r = await h
+      .by("desktop_clipboard")
+      .execute({ action: "write", text: "one" } as never, h.ctx("t1"));
+    expect(r?.isError).toBeUndefined();
+    expect(h.asked[0]?.desktopLease).toBeUndefined();
+    expect(h.leases.lookup("session-1")).toBeNull();
+    expect(h.arms.map((arm) => arm.kind)).toEqual(["once"]);
+  });
+});
+
 describe("the lease (O1, O3)", () => {
   // Mutation: drop `grants` (D1's forced `grants: false`) → the second type asks
   // again, every keystroke costs a prompt → red. Mutation: ask again when a live
@@ -177,7 +254,8 @@ describe("the lease (O1, O3)", () => {
     expect(second?.isError).toBeUndefined();
 
     expect(h.asked.length).toBe(1);
-    expect(h.asked[0]?.title).toContain("10 minutes");
+    // A grant ask no longer promises the minutes in its title: the ANSWER does.
+    expect(h.asked[0]?.desktopLease).toBe(true);
     expect(h.arms.length).toBe(1);
     expect(h.arms[0]).toEqual({
       token: "tok-1",
@@ -229,6 +307,9 @@ describe("the lease (O1, O3)", () => {
     await type.execute({ window: "w-notes", text: "a" } as never, h.ctx());
     await type.execute({ window: "w-notes", text: "b" } as never, h.ctx());
     expect(h.asked.length).toBe(2);
+    // No turn id: the ask offers no lease at all, so the person is not told
+    // about a lease nothing could arm.
+    expect(h.asked[0]?.desktopLease).toBeUndefined();
     expect(h.asked[0]?.title).not.toContain("10 minutes");
     expect(h.arms.map((arm) => arm.kind)).toEqual(["once", "once"]);
   });

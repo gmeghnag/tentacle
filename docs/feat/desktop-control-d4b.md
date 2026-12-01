@@ -287,7 +287,122 @@ Red before green on the property; mutation notes per test.
 
 ## Execution
 
-*— <model-id>, <date>*
+*— claude-opus-5-5, 2026-12-01*
+
+**As built, in the plan's dependency order.** No drift from Implementation except
+the two additions called out below.
+
+1. **Protocol.** `packages/protocol/src/desktop.ts` — `DESKTOP_LEASE_OPTION =
+   "desktop_lease"` (wire kind `allow_once`, like `SHARE_PUBLIC_OPTION`),
+   exported through `index.ts`'s `export *`. `protocol.d/desktop-control-d4b.md`
+   written (`allow_once` on a desktop grant ask no longer opens the lease);
+   `PROTOCOL_VERSION` untouched (AGENTS §7 — the orchestrator's
+   `bun run protocol:bump` assigns the number at merge).
+2. **Core.** `permission.ts` — `PermissionRequest.desktopLease?: true`
+   (process-internal, documented as never on the wire) and
+   `PermissionResponse.choice?: "public" | "lease"`. `desktop-lease.ts` —
+   `desktopAskRequest` spreads the flag iff `decision.grants`; the grant title is
+   `${base}` again (the «control this window for up to ten minutes» clause moved
+   to the new button), the hard title unchanged.
+3. **Daemon.** `permission-map.ts` — a `desktop_action` branch BEFORE
+   `onceOnlyAsk`: `allow_once` «Allow once» · `DESKTOP_LEASE_OPTION` «Allow 10
+   min» (only when `req.desktopLease === true`) · `reject_once` «Deny»;
+   `outcomeToResponse(DESKTOP_LEASE_OPTION)` → `{allowed:true, scope:"once",
+   choice:"lease"}`.
+4. **Tool.** `tools/src/desktop.ts` — `gate` returns `{error}` | `{lease}` with
+   `lease = askable.grants && answer.choice === "lease"`; `Targeted.lease`
+   carries it (the local decision's own lease flag renamed `liveLease`);
+   `armFor(ctx, action, decision, decided, window, lease)` opens a lease only
+   when `decision.grants && lease && turnId`, else the one-shot; `armedFor` passes
+   `t.lease`; the non-`targetOf` callers (launch, clipboard) pass `false` and read
+   `"error" in gated`. The `desktop_type` description says «this ONE action, or
+   lends that ONE window for up to 10 minutes».
+5. **Client router.** `toPermissionRequest` sets `desktopLease: true` iff
+   `update.tool === DESKTOP_ACTION_TOOL && update.options` contain the lease
+   option; `decide` maps `allowed && choice === "lease"` → `desktop_lease`
+   BEFORE the unoffered check (so a hard ask is still `unoffered`, nothing sent).
+6. **TUI.** `permission-ui.ts` — the `desktop_action` branch in
+   `buildPermissionChoices` (Allow once · Allow 10 min · Deny, reply row last)
+   and the pure `permissionCaption(req)` (D4's sentence, `null` for a hard ask —
+   D5). `PermissionPrompt.tsx` — `permissionPromptRows`' sixth parameter
+   `captionRow`, and the caption drawn as ONE dim `wrap="truncate-end"` row under
+   the options, never in reply mode; the component derives it from the same pure
+   function the layout counts with (`permissionCaption(req)`, the existing
+   single-decision pattern of `permissionView`/`permissionShowsCwd`), so
+   `AppView.tsx` needed no new prop. `app-layout.ts:441-449` passes
+   `permissionCaption(permission.pending) !== null`.
+7. **Phone.** `permission-sheet.ts` — `SheetOptionId` gains `"desktop_lease"`, a
+   `desktop_action` branch in `sheetOptions`, and
+   `responseFor("desktop_lease") = {allowed:true, scope:"once", choice:"lease"}`.
+   `ask-card.ts` — `AskAction` gains `primary` (exactly one, the LAST action,
+   never Deny/Skip; the view-model decides it, so two approving buttons no longer
+   both look primary) and the view gains `caption` (the owner's 1b text verbatim:
+   «… Stop it from here or the PC.», `null` without the lease row).
+   `ui/AskCard.tsx:150-172` reads `action.primary` and draws the caption as one
+   footnote row (`testID="perm-caption"`); its header comment updated.
+8. **Changelog.** `changelog.d/desktop-control-d4b.changed.md` — one bullet, the
+   header's text verbatim. `CHANGELOG.md`/`TODO.md` untouched.
+
+**Drift (2 additions, both from the code, not from taste).**
+- A **layout** test was added to `packages/tui/test/app-layout.test.ts` (not in
+  the plan's test list): the plan's `captionRow` mutation actually bites in
+  `app-layout.ts`, which the component-level frame test cannot reach (it calls
+  `permissionPromptRows` with `captionRow: true` explicitly). The new test drives
+  `frameLayout` with the same three options twice, `desktopLease` on and off, and
+  asserts `activeRows` differs by exactly 1. Without it, "app-layout forgets the
+  flag" would have shipped green.
+- Mobile's `apps/mobile/node_modules/@tentacle/{client,core,protocol}` did not
+  exist in this worktree, so no mobile test could even import `@tentacle/client`.
+  Three **gitignored** symlinks were added (nothing tracked) to run the pure
+  suites: `mkdir -p apps/mobile/node_modules/@tentacle && ln -s
+  ../../../../packages/{client,core,protocol} apps/mobile/node_modules/@tentacle/`.
+  They are kept so the next reader can re-run the same files.
+
+**Repro** (captured before the reset; `.tentacle/tmp/desktop-control-d4b/repro.ts`
+in the main checkout, `bun repro.ts` from the repo root on the pre-fix code):
+both a GRANT and a HARD desktop ask printed the daemon's option list as
+`["allow_once","reject_once"]` (indistinguishable, so «just this once» had no
+way to be said), and `armFor opens a lease on an approved grant ask: true` — an
+approval always lent the window for 10 minutes.
+
+**Mutations run (red shown before/independently of the green).**
+- core: drop the `desktopLease` spread → 1 red; set it unconditionally → 2 red
+  («hard ask offers none», «no hard ask offers the lease»).
+- tools: `armFor` armed on any grant approval (dropping the `lease` flag) → 1
+  red. The «lease choice on a hard ask» test is masked by THREE layered guards —
+  `gate`'s `askable.grants`, `armFor`'s `decision.grants`, and core's
+  `grantLease` — so it cannot be made red alone; the layered-guard note is in the
+  test comment.
+- TUI: `permissionPromptRows` ignoring `captionRow` → 1 red (8 vs 7 rows);
+  `PermissionPrompt` not drawing the caption → 1 red; `app-layout.ts` not passing
+  the flag → 1 red (delta 0, not 1).
+- mobile: every action `primary: true` → 3 red; the `desktop_action` branch
+  removed from `sheetOptions` → 4 red.
+- daemon (new file): `outcomeToResponse(desktop_lease)` without the choice → 1
+  red; the lease offered on every desktop ask (`req.desktopLease` check dropped)
+  → 1 red (the hard ask grows a third option and stops refusing it).
+
+**Verified (narrow, per file).** `bun test` on: `core/test/desktop-lease` 30,
+`daemon/test/desktop-permission-map` 5, `daemon/test/desktop-lease-rpc` 6,
+`daemon/test/desktop-lease-choice-rpc` 4 (new), `tools/test/desktop-actions` 35,
+`client/test/desktop-action-permission` 9, `tui/test/desktop-action-choices` 12,
+`tui/test/app-layout` 23, mobile `permission-sheet-desktop` 9 + `ask-card` 10 +
+the 12 sheet-related mobile files 277. `bunx biome check` clean on all 20 changed
+TS/TSX files: 6 of them needed the formatter (2 of mine — `ask-card.ts`,
+`tui/test/app-layout.test.ts` — and 4 carried in from the earlier slices:
+`tools/src/desktop.ts`, `client/src/permission-router.ts`, two test files); all
+were `--write`-only, no semantic change, and their suites re-run green after.
+
+**Not verified here.** (a) `apps/mobile/src/ui/AskCard.tsx` — the React Native
+component cannot be rendered in this worktree (no `react-native`/`expo`
+install, so `tsc -p apps/mobile` cannot even resolve its base config), so its
+`action.primary` / `perm-caption` rows are type-checked only;
+the pure view-model beneath it is fully tested. (b) The owner's pixels rule
+(simulator, 1b/1c light + dark) is a device check the orchestrator/reviewer must
+run. (c) `tsc`/the full gate were deliberately not run (orchestrator's). A narrow
+probe, `tsc --noEmit -p packages/tui/tsconfig.json`, reports only pre-existing
+artifacts of that per-package invocation (`@tentacle/protocol` has no `paths`
+entry there) and nothing in the four touched TUI files.
 
 ## Review
 

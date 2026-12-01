@@ -491,11 +491,20 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   }
 
   /**
+   * What an approval came to: `lease` — the person chose «Allow 10 min», so this
+   * call arms the control lease for the window — or the `error` to return, in
+   * which case NOTHING was done.
+   */
+  type GateResult = { readonly error: ToolResult } | { readonly lease: boolean };
+
+  /**
    * Ask through the session's ONE broker (`kind: "desktop_action"`, once-only,
-   * owner-only). `undefined` = go ahead; otherwise the refusal to return and
-   * NOTHING was done (the ask always precedes the helper call).
+   * owner-only). An approval says which of the two it was: this action only, or
+   * the window for up to ten minutes (docs/feat/desktop-control-d4b.md). A
+   * refusal is returned to the model and NOTHING was done (the ask always
+   * precedes the helper call).
    *
-   * The title promises ten minutes ONLY when an approval really opens a lease:
+   * The lease is on offer ONLY when an approval could really open one:
    * `grants: true` needs a turn id (O1) and a lease store to arm.
    */
   async function gate(
@@ -504,12 +513,14 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     action: DesktopAction,
     ask: PermissionRequester | undefined,
     payload?: string,
-  ): Promise<ToolResult | undefined> {
+  ): Promise<GateResult> {
     const grantable = decision.grants && (ctx.turnId ?? "") !== "" && options.leases !== undefined;
     const askable: DesktopAsk = grantable ? decision : { ...decision, grants: false };
     const plain = desktopAskRequest(askable, action, payload);
     if (ask === undefined) {
-      return fail(`not done: ${plain.title} needs the user's OK, and no one can be asked here`);
+      return {
+        error: fail(`not done: ${plain.title} needs the user's OK, and no one can be asked here`),
+      };
     }
     const request = await withPreview(plain, action, ctx.signal);
     const answer = await ask(request, {
@@ -517,13 +528,20 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       origin: "call",
       signal: ctx.signal,
     });
-    if (answer.allowed) return undefined;
-    if (answer.reason !== undefined) {
-      return fail(`not done: no one could be asked (${answer.reason})`);
+    if (answer.allowed) {
+      // Defence in depth: only a grant ask can hand over the lease, and only the
+      // person's explicit «Allow 10 min» does — a `lease` choice on an ask that
+      // grants nothing (a forged frame, a buggy surface) opens none.
+      return { lease: askable.grants && answer.choice === "lease" };
     }
-    return fail(
-      `the user declined: ${request.title}${answer.message ? ` — they said: ${answer.message}` : ""}`,
-    );
+    if (answer.reason !== undefined) {
+      return { error: fail(`not done: no one could be asked (${answer.reason})`) };
+    }
+    return {
+      error: fail(
+        `the user declined: ${request.title}${answer.message ? ` — they said: ${answer.message}` : ""}`,
+      ),
+    };
   }
 
   /** The windows the helper reports, right now (the id and app are re-checked after). */
@@ -550,6 +568,12 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     readonly action: DesktopAction;
     readonly decision: ReturnType<typeof decideDesktopAction>;
     readonly decided: DesktopContext;
+    /**
+     * The person chose «Allow 10 min» for this ask: the ONLY thing that arms the
+     * control lease (`armFor`). «Allow once» leaves it false, so the op runs on a
+     * window-scoped one-shot and the next one asks again.
+     */
+    readonly lease: boolean;
   }
 
   /**
@@ -571,25 +595,30 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     const info = (await windowsNow(ctx)).find((w) => w.id === id);
     if (info === undefined) return { error: fail(NO_SUCH_WINDOW) };
     const window = asWindow(info);
-    const { ctx: decided, lease } = decisionCtx(ctx);
+    const { ctx: decided, lease: live } = decisionCtx(ctx);
     const action: DesktopAction = { op, window, ...(hard === true ? { hard: true as const } : {}) };
-    const decision = decideDesktopAction(lease, action, decided);
+    const decision = decideDesktopAction(live, action, decided);
     if (decision.verdict === "refuse") return { error: fail(`not done: ${decision.reason}`) };
+    let leaseChoice = false;
     if (decision.verdict === "ask") {
-      const refused = await gate(ctx, decision, action, ask, payload);
-      if (refused !== undefined) return { error: refused };
+      const gated = await gate(ctx, decision, action, ask, payload);
+      if ("error" in gated) return { error: gated.error };
+      leaseChoice = gated.lease;
     }
-    return { info, window, action, decision, decided };
+    return { info, window, action, decision, decided, lease: leaseChoice };
   }
 
   /**
    * Arm what this call needs (O3), AFTER an approval:
    * - `run` (a live lease covers it): the lease's own token, already armed;
-   * - an approved GRANT: a new lease, armed for its whole life;
-   * - anything else (a hard op, asked every time): a one-shot token for this op.
+   * - the person chose «Allow 10 min» (`lease`): a new lease, armed for its
+   *   whole life;
+   * - anything else (a hard op, or a «Allow once»): a one-shot token for this op.
+   *   The next action asks again — that is what "once" means.
    *
    * `window` is undefined for the ops that are not scoped to one (`launch`, the
-   * clipboard): their token is not window-scoped either.
+   * clipboard): their token is not window-scoped either. Those are hard asks, so
+   * they pass `lease: false` (the pure rules never grant them).
    */
   async function armFor(
     ctx: ToolContext,
@@ -597,6 +626,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     decision: DesktopDecision,
     decided: DesktopContext,
     window: DesktopWindow | undefined,
+    lease: boolean,
   ): Promise<
     { readonly token: string; readonly oneShot: boolean } | { readonly error: ToolResult }
   > {
@@ -609,7 +639,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       if (token === null) return { error: fail("not done: that lease is gone — ask again") };
       return { token, oneShot: false };
     }
-    if (decision.verdict === "ask" && decision.grants && decided.turnId !== "") {
+    if (decision.verdict === "ask" && decision.grants && lease && decided.turnId !== "") {
       const opened = await leases.open(decision, action, decided);
       if (opened !== null) return { token: opened.token, oneShot: false };
     }
@@ -624,7 +654,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
 
   /** `armFor` for a call that already listed and decided its window. */
   const armedFor = (ctx: ToolContext, t: Targeted) =>
-    armFor(ctx, t.action, t.decision, t.decided, t.window);
+    armFor(ctx, t.action, t.decision, t.decided, t.window, t.lease);
 
   /** Disarm a one-shot token, whether the op worked or not. */
   const done = (armed: { readonly token: string; readonly oneShot: boolean }): void => {
@@ -723,8 +753,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           const decision = decideDesktopAction(lease, action, decided);
           if (decision.verdict === "refuse") return fail(`not done: ${decision.reason}`);
           if (decision.verdict === "ask") {
-            const refused = await gate(ctx, decision, action, limits.ask);
-            if (refused !== undefined) return refused;
+            const gated = await gate(ctx, decision, action, limits.ask);
+            if ("error" in gated) return gated.error;
           }
           const listed = await windowsNow(ctx);
           const hidden = listed.filter((w) => isNeverCaptured(w.app));
@@ -903,7 +933,7 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
   function createTypeTool(limits: DesktopImageLimits): Tool<{ window: string; text: string }> {
     return {
       name: DESKTOP_TYPE_TOOL_NAME,
-      description: `Type TEXT into one window on the user's desktop, as if the person typed it (a form, a search box, a document). At most ${DESKTOP_TYPE_MAX_CHARS} characters. The user's first OK lends that ONE window for up to 10 minutes, this turn only — unless the window is a terminal, an editor or a browser, which is asked every time. A password field is refused. ${NOT_FROM_USER}`,
+      description: `Type TEXT into one window on the user's desktop, as if the person typed it (a form, a search box, a document). At most ${DESKTOP_TYPE_MAX_CHARS} characters. The user's OK allows this ONE action, or lends that ONE window for up to 10 minutes of this turn — unless the window is a terminal, an editor or a browser, which is asked every time. A password field is refused. ${NOT_FROM_USER}`,
       inputSchema: z.object({
         window: z.string().min(1).describe("A window id from desktop_windows."),
         text: z
@@ -1145,16 +1175,10 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           const decision = decideDesktopAction(lease, action, decided);
           if (decision.verdict === "refuse") return fail(`not done: ${decision.reason}`);
           if (decision.verdict === "ask") {
-            const refused = await gate(
-              ctx,
-              decision,
-              action,
-              limits.ask,
-              `launch ${net(input.app)}`,
-            );
-            if (refused !== undefined) return refused;
+            const gated = await gate(ctx, decision, action, limits.ask, `launch ${net(input.app)}`);
+            if ("error" in gated) return gated.error;
           }
-          const armed = await armFor(ctx, action, decision, decided, undefined);
+          const armed = await armFor(ctx, action, decision, decided, undefined, false);
           if ("error" in armed) return armed.error;
           await act(ctx, armed, "launch", {
             token: armed.token,
@@ -1217,10 +1241,10 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
           const decision = decideDesktopAction(lease, action, decided);
           if (decision.verdict === "refuse") return fail(`not done: ${decision.reason}`);
           if (decision.verdict === "ask") {
-            const refused = await gate(ctx, decision, action, limits.ask, payload);
-            if (refused !== undefined) return refused;
+            const gated = await gate(ctx, decision, action, limits.ask, payload);
+            if ("error" in gated) return gated.error;
           }
-          const armed = await armFor(ctx, action, decision, decided, undefined);
+          const armed = await armFor(ctx, action, decision, decided, undefined, false);
           if ("error" in armed) return armed.error;
           if (input.action === "read") {
             const parsed = DesktopClipboardResult.safeParse(

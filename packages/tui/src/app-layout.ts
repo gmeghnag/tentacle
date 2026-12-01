@@ -56,7 +56,12 @@ import type { LinkIndicator } from "./link-status.ts";
 import type { OpenPanel } from "./panel.ts";
 import { panelView } from "./panel.ts";
 import { replyView } from "./permission-reply.ts";
-import { type PermissionController, permissionShowsCwd, permissionView } from "./permission-ui.ts";
+import {
+  type PermissionController,
+  permissionCaption,
+  permissionShowsCwd,
+  permissionView,
+} from "./permission-ui.ts";
 import type { DaemonQueue, QueuedRows } from "./queued.ts";
 import { shownRows } from "./queued.ts";
 import type { ScheduleDockRow } from "./schedule-view.ts";
@@ -446,6 +451,7 @@ export function frameLayout(input: FrameInput) {
           permission.pending !== null && permissionShowsCwd(permission.pending),
           replyShown?.rows.length,
           permission.pendingAgent !== null,
+          permission.pending !== null && permissionCaption(permission.pending) !== null,
         ) + dockHeight
       : runningRows +
         (listView ? panelHeight(listView) : inputBoxRows + paletteRows.length) +

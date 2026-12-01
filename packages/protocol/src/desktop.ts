@@ -5,6 +5,15 @@
  */
 import { z } from "zod";
 
+/**
+ * The second approval of a `desktop_action` GRANT ask (docs/feat/desktop-control-d4b.md):
+ * the person lends the window for up to ten minutes of this turn (`allow_once`
+ * answers only the one action and opens no lease). Its own id, like the share's
+ * two, so an answer of a fixed `allow_once` is always the narrow one. Wire kind
+ * `allow_once`: the lease is turn-bound, never a session rule.
+ */
+export const DESKTOP_LEASE_OPTION = "desktop_lease";
+
 /** A live lease, as the banner shows it. The helper token never leaves the daemon. */
 export const DesktopLeaseViewSchema = z.object({
   /** Minted per lease by the daemon; what stop/extend/thumbnail name. */

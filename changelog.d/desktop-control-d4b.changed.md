@@ -1,0 +1,1 @@
+- **Desktop control: «Allow once» or «Allow 10 min».** When tentacle asks to act on a window of your computer, «Allow once» now allows only that one action; «Allow 10 min» lends the window for up to ten minutes of this turn, as before. Asks that are never covered by the 10 minutes (paste, copy, close, quit, …) offer only Deny and Allow once — on the phone and in the terminal.

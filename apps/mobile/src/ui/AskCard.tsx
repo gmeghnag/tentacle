@@ -5,9 +5,12 @@
  * view-model; this file owns colours, glyph art and spacing only. The command
  * scrolls inside the card when expanded, the actions sit OUTSIDE the scroll so
  * they stay reachable at any detent. Deny is grey (`fill`/`label`), never red.
+ * A desktop ask that may lend its window adds `Allow 10 min` and one dim caption
+ * (`perm-caption`); which action carries the accent is the VIEW-MODEL's
+ * `primary`, never guessed here (docs/feat/desktop-control-d4b.md).
  *
- * testIDs: `perm-reject_once`, `perm-allow_once` (a question: `perm-reply`), `perm-menu`, `perm-<menuId>`,
- * `perm-command-toggle`, `perm-also-asked`, `perm-arming`.
+ * testIDs: `perm-reject_once`, `perm-allow_once`, `perm-desktop_lease` (a question: `perm-reply`), `perm-menu`, `perm-<menuId>`,
+ * `perm-command-toggle`, `perm-also-asked`, `perm-caption`, `perm-arming`.
  */
 import { type JSX, type ReactNode, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
@@ -146,8 +149,10 @@ export function AskCard({ palette, view, onAnswer, onMenu, children }: AskCardPr
           </Pressable>
         )}
         {view.actions.map((action) => {
-          // The primary look: Allow once, or a question's «Answer…» (never Deny/Skip).
-          const allow = action.optionId !== "reject_once";
+          // The primary look, decided by the view-model (the LAST action — Allow
+          // once, a question's «Answer…», or a desktop ask's «Allow 10 min»;
+          // never Deny/Skip).
+          const allow = action.primary;
           return (
             <Pressable
               key={action.optionId}
@@ -176,6 +181,13 @@ export function AskCard({ palette, view, onAnswer, onMenu, children }: AskCardPr
           );
         })}
       </View>
+      {view.caption === null ? null : (
+        // ONE dim line under the actions (docs/feat/desktop-control-d4b.md D4):
+        // what «Allow 10 min» lends. Display only — it sends nothing.
+        <Text testID="perm-caption" style={[typography.footnote, { color: palette.sec }]}>
+          {view.caption}
+        </Text>
+      )}
     </View>
   );
 }
