@@ -278,3 +278,19 @@ kubernetes x/agents: not reachable — exec credential plugin "sh" failed: no an
 **Attacks that found nothing:** `ssh` prompting on the TTY during plain `ps` (`BatchMode=yes`); another `spawnSync` on the plain-`ps` host path beyond the `ps` process probe; relay cell with a mismatched id; WHERE/trust (still from the laptop index only); late rejection after the bound (handled by the race).
 
 **Executor:** drift and mutations reported plainly; the shared-pin and gate scope are stated. The ordering change in `verify` was not tested with a blocking synchronous builder.
+
+### Round 2
+
+*— claude-sonnet-5-5, 2026-12-01* (same session as round 1; diff `5fd8bf5f..62559135`)
+
+**Verdict: PASS**
+
+| Finding | Check | Mutation (reverted) |
+|---|---|---|
+| 1 HIGH | fixed: `review-slow.ts` re-run, 6 × 0.8 s: main 6/6, branch 6/6 answered; 2 × 4 s: 2/2 and 2/2. A synchronous throw from builder or `describe` stays inside `verify`'s `try` | `verify` awaits every host → new `kept-cmd` test fails |
+| 2 MEDIUM | fixed: notes only in `--sessions`, `-q`, `--sessions -q`; `running.md` updated | notes dropped → `ps-cmd` test fails |
+| 3 MEDIUM | pinned by `ps-dispatch` | `main.ts` synchronous `hostFor` → test fails |
+
+`62559135` touches only `ssh-dialer.test.ts` (waits for the `101` instead of 2 s of sleeps): outside the task's feature, test-only; passes here. No new HIGH/MEDIUM.
+
+**Gate:** 12 test files: 352 pass, 0 fail; `bun run typecheck` and `bun run lint` clean. Full suite not run. Tree clean before this section.
