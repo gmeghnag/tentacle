@@ -1,0 +1,383 @@
+# eval/session-verbs — one vocabulary for where a session lives and how you get to it
+
+> **Status:** review — verdict given; Implementation **APPROVED** (orchestrator, delegated by the owner 01/12), to be promoted to `feat/session-verbs`
+> **Branch:** none (an `eval`, committed to `main`; the promotion opens `feat/session-verbs`)
+> **Type:** eval → feat · **Size:** L (split into slices A/B/C below) · **Blast:** cross-module · **Suited:** L ⇒ AGENTS §10: mandatory fresh-context Review red-teaming «attach never creates/deletes», «one writer class per session», «pod is not trusted» (executor assignment is the owner's)
+> **Changelog:** `changelog.d/session-verbs.changed.md` (written by the promoted feat, not by this eval)
+
+## Context
+
+*— claude-opus-5-5, 2026-12-01*
+
+**The ask (owner, 01/12 19:25):** «essendo una cosa delicata voglio non doverci
+reiterare, fai fare a un agente una valutazione sulla nomenclatura». Decide ONCE
+the user-facing words for *where a session lives* and *how you get to it*, before
+the public launch (02/12).
+
+**Owner decisions already taken (not reopened here):** `ps` = one table of LIVE
+things, ENGINE `tui`/`daemon`/`docker`/`podman`/`kubernetes`; `/quit` always ENDS
+the session (also after `/remote-control`); only `/detach` leaves it running in
+the background and exits (docs/feat/tui-detach.md:8-12); sub-agents unnamed =
+«agent #N».
+
+### Inventory (as of `main` 615410b8)
+
+**CLI** (`ARGS` = the one list of flags, `packages/cli/src/flags.ts:110-336`;
+subcommand words `flags.ts:779-798`; help `main.ts:344-548`; usage lines
+`flags.ts:1023-1044`):
+
+| Word | What it does today | Cite |
+|---|---|---|
+| `tentacle` | local TUI, in-process worker, laptop writes the session | `main.ts:347`, `flags.ts:223-232` |
+| `--resume [uid]` / `--continue` | reopen a SAVED session of this folder; a daemon-held one is opened by attaching to the daemon | `main.ts:350-352`, `resume-hosted.ts:1-10` |
+| `--remote-control` | `/remote-control` once at mount | `main.ts:354-357`, `flags.ts:226-228` |
+| `run` (`-d/--detach`, `--rm`) | create a container/pod, kept by default; `-d` = no TUI, a laptop relay runs the turn, `attach <name>` takes over | `main.ts:358-376`, `flags.ts:184-209` |
+| `attach <name>` | TUI onto an EXISTING workload (kept index → engine/location, else the default engine); never creates/deletes | `main.ts:377-389`, `main.ts:2336-2347`, `flags.ts:210-222` (positional **min 1**) |
+| `connect <url\|name>` | TUI onto a daemon by `ws(s)://` URL or a paired computer's name; `--pair <line>` / `--forget <name>`; no target ⇒ error | `connect-device.ts:66-101` (empty target refused `:84-88`), `main.ts:459-462`, `:535-548` |
+| `daemon` (was `serve`) | the per-project host daemon; `daemon stop` | `main.ts:447-458`, `flags.ts:120-183`, `:261-266` |
+| `serve` | refused alone: «`tentacle serve` is now `tentacle daemon`»; kept internally as the pod daemon's word | `pod-resident.ts:99`, `:773-783` |
+| `pair` | host side: print a code for a phone/computer | `main.ts:416-422`, `flags.ts:292-296` |
+| `ps` (`-o wide`) | one table of live things + one `open:` line | `main.ts:390-402`, `ps-table.ts:146-172` |
+| `rm <name>` | remove a kept workload | `main.ts:412-415` |
+| `status` | what is SET UP (not running) | `main.ts:403-405` |
+
+**TUI slash commands** (`packages/tui/src/commands/`):
+
+| Command | Description string today | Cite |
+|---|---|---|
+| `/exit` (alias `/quit`) | «quit (also /quit)» | `commands/exit.ts:11-13` |
+| `/close` | «end this session and quit» | `commands/close.ts:11-16` |
+| `/remote-control [off\|cancel]` | «let your phones follow and drive this session» — a hop to the daemon place, TUI stays | `commands/remote-control.ts:13-15`, `hop-command.ts:242-262` |
+| `/move` | «move this session to a container, or back to local» (targets `local`/workload; the daemon is reachable only through `/remote-control`) | `commands/move.ts:13-15`, `hop-command.ts:54-64` |
+| `/detach` | in flight, feat/tui-detach: hand to the daemon and exit (local), leave (connect), close the TUI keeping the workload (pod) | `worktrees/tui-detach/docs/feat/tui-detach.md:8-30` |
+| `/sessions` | «list this daemon's sessions and switch» | `commands/sessions.ts:30-31` |
+| `/attach` | «attach an image (or drag its file into the terminal)» — a FILE, not a session | `commands/attach.ts:7-8` |
+| `/pair` | pair a phone with this project | `commands/pair.ts:16-17` |
+| `/clear` | clear and start a fresh session (= close + new on a daemon) | `commands/clear.ts:12-13`, `main.ts:548` |
+
+**Status bar badges:** `docker:<name>`, `podman:<name>`, `kubernetes:<pod>/<container>`
+for workloads; `⇄ remote` for a session on the project's daemon
+(`tui/src/target-view.ts:4-14`, `:38-39`); the hop status line names the same
+place `daemon` (`tui/src/hop-status.ts:46`); remote-control lines say «remote
+control on/off» (`tui/src/remote-control-view.ts:47-61`).
+
+**`ps` ENGINE + `open:` hints** (`cli/src/ps-how.ts`): window → «from that window
+(or /remote-control there)» `:37`; workload → `tentacle attach <name>[ --engine e]`
+`:89-94`; paired daemon → `tentacle connect <name>[ --resume <id>]` `:110-111`;
+unpaired local daemon → `cd <folder> && tentacle --resume [<id>]` `:117-119`;
+`connectHint` (what `connect <x>` answers for a session id / folder) `:158-243`.
+
+**Phone app:** never says `connect` or `attach`: «Computers», «New session»,
+«Archived», «Reopen», «Delete»; leaving a session silently detaches
+(`apps/mobile/src/screens/ComputersScreen.tsx:88`, `SessionsScreen.tsx:249,301`,
+`session/HeaderPane.tsx:215`, `SessionsDrawer.tsx:334`,
+`session-controller.ts:18`). Its CLI words are `tentacle pair` and `tentacle
+daemon` (`pairing-flow.ts:148-180`, `link-diagnosis.ts:210-217`,
+`project-rows.ts:229-230`) — unchanged by this eval.
+
+**Docs / site:** `tentacle connect` in `README.md` (1), `docs/guide/remote.md` (3),
+`docs/guide/relay.md` (3), `docs/architecture/F3-remote-control.md` (2), the
+built-in skill `packages/config/builtin-skills/tentacle/SKILL.md:24,174,183-184`.
+Site (gitignored, `.tentacle/site/www/index.html`): Daemon hero tab titled
+`tentacle connect` `:616`, `:797`, `:989`, `:998-999`, `:1006`, `:1017`.
+
+### Problems found (evidence)
+
+1. **Three verbs for one act — "get into a live session".** A workload: `attach
+   <name>`; a daemon on this computer: `cd <folder> && tentacle --resume <id>`; a
+   daemon elsewhere: `connect <name> --resume <id>` (`ps-how.ts:93,111,119`). A
+   first-time user reading `ps` sees three different commands for rows of one
+   table.
+2. **The site's Daemon tab shows a command that fails.** `tentacle connect` with no
+   argument → «missing argument: a ws(s):// URL or a paired computer's name»
+   (`connect-device.ts:84-88`) vs the hero title `.tentacle/site/www/index.html:616`.
+3. **A hint that will END the user's session.** `sessions-panel.ts:400` says
+   «/exit, then `tentacle connect … --resume <id>`». Once `/quit` (= `/exit`) ends
+   the session (owner decision), following that hint closes the session it means
+   to reopen.
+4. **`/close` duplicates `/quit`.** With `/quit` = end, `/close` («end this session
+   and quit», `close.ts:12`) is the same act under a second name.
+5. **Stale error:** daemon-hosted laptop listing says «open it with `tentacle
+   connect` (RA6′ will attach)» (`daemon/src/session-log-store.ts:1385`) though RA6
+   shipped (`resume-hosted.ts`).
+6. **`⇄ remote` names a LOCAL place.** The badge marks a session on this
+   computer's own daemon (`target-view.ts:12-14`); `ps` and the hop line call the
+   same place `daemon` (`ps-how.ts:27`, `hop-status.ts:46`).
+7. **`serve` leftovers:** none left in user-facing CLI/TUI strings (only comments
+   and the internal pod word, `pod-resident.ts:95-99`); the refusal line exists
+   (`:783`). Nothing to do beyond comments.
+
+### Comparison (where it helps)
+
+- **docker:** `run` creates, `run -d` detaches at birth, `attach` joins a running
+  container, detach keys leave it running, `rm` deletes. Our `run`/`run -d`/`attach`/
+  `rm` already match; `/detach` matches «detach keys».
+- **tmux:** `new` / `attach [-t target]` / `detach` (`C-b d`) / `kill-session`.
+  One verb `attach` for every target; detach ≠ kill. This is exactly the owner's
+  `/detach` vs `/quit` split.
+- **kubectl:** `attach`/`exec` take `TYPE/NAME` (`pod/x`) to disambiguate kinds —
+  the model for our qualifier `<engine>:<name>`.
+- **ssh:** `ssh host` — a computer by name; `connect <name>` is that mental model,
+  but tentacle's object is the SESSION, not the host.
+- **Claude Code:** `/exit` quits; `--resume`/`--continue` reopen saved
+  conversations; `/remote-control` continues the session from a phone. Keeping
+  `--resume`/`--continue`/`/remote-control` keeps the words a Claude Code user
+  already knows.
+
+### Verdict (the decisions)
+
+**Q1 — Unify `connect` into `attach`: YES.** `attach` = «put this terminal on a
+live session, wherever it lives». `connect` is retired (migration below).
+
+- *Resolution order for `tentacle attach <x>`* (first rule that applies wins):
+  1. `ws://` / `wss://` → that daemon (today's `connect <url>`).
+  2. folder-shaped (`.`, `~…`, contains `/`, the `isPathArg` rule `ps-how.ts:208`)
+     → the daemon running for that folder (local discovery); none → refuse.
+  3. `<engine>:<name>` qualifier, `engine ∈ daemon|docker|podman|kubernetes` (the
+     `ps` ENGINE and badge words) → that kind only (`daemon:<name>` = a paired
+     computer).
+  4. an exact NAME in the laptop's own indexes: kept workloads (kept index) and
+     paired computers (`connect-store`). One match → it. Both → refuse, printing
+     the two qualified commands (`tentacle attach docker:<x>` /
+     `tentacle attach daemon:<x>`). Names before ids, so an id-shaped name
+     (`cafe`) is never shadowed — the precedent of `flags.ts:53` (D4).
+  5. a session id (hex ≥4, `isIdArg` `ps-how.ts:206`) that matches exactly one
+     live session `ps` knows → open it at its place (local daemon → the
+     resume-hosted attach, from any folder; workload → `attach <name> --resume
+     <id>`); several → «give more characters» (`ps-how.ts:175`); a TUI window →
+     the refusal below.
+  6. otherwise → today's plain workload attach on the default engine (a user's own
+     pod keeps working); its not-found error ends with «see what you can open:
+     tentacle ps» (`connect-device.ts:353` wording).
+  - **No argument** → this folder's daemon (makes the site's `tentacle attach`
+    true); no daemon running → refuse: «no daemon runs for this folder — start
+    one: tentacle daemon». `attach` never creates (site `:755`, §7 «attach is
+    user-owned»), so it never auto-starts a daemon either.
+- *Which session:* unchanged per place. A workload → its run's session
+  (`attach-plan.ts:66-75`); a daemon → `--resume [id]` / `--continue`, with no flag
+  a new session as `connect` does today (`connect-resume.ts:41-45`).
+- *Flags of one kind only:* refused with one line naming the kind when the
+  resolved target is the other — `--token`/`--token-command`/`--ca-cert`/
+  `--insecure-skip-tls-verify` → URL only (today's rule `connect-device.ts:93-99`);
+  `--engine`/`-n`/`-c`/`--context`/`--bin-dir`/`--insecure-docker-tcp` →
+  container/pod only; `--model`/`--profile` → refused on a daemon
+  (`flags.ts:808-811` text, kept), allowed on a workload (`main.ts:2377-2395`).
+- *`attach <tui-session>`* (a session open in another terminal's local TUI):
+  refuse, never take over — that session's writer is that window's main thread
+  (§7 one writer class per session). Answer: «<id> is open in another terminal
+  (ttys003, pid N) — type /detach there (or /remote-control to keep that window),
+  then: tentacle attach <id>».
+- *Pairing moves to `pair`:* `connect --pair '<line>'` → `tentacle pair '<line>'`
+  (with a line: use a code; without: print one, as today); `connect --forget
+  <name>` → `tentacle pair --forget <name>`. One verb for both sides of pairing;
+  `attach` carries no setup flags. Same code path (`connect-device.ts:433-504`).
+
+**Q2 — TUI commands: each name says one act, no overlaps.**
+
+| Command | Means (every place) | Change |
+|---|---|---|
+| `/quit` (alias `/exit`) | END the session and leave. Local: saved, closed. Daemon: closed → archived. Workload run: session closed (workload per `--rm`). Others attached → y/N once | primary name becomes `/quit`; description «end this session and quit»; on `connect` targets too (uniform; tui-detach left it open pending this eval) |
+| `/detach` | leave; the session keeps running (local → handed to the daemon); back with `tentacle attach <id>` | as tui-detach; its exit line prints `tentacle attach <id>` |
+| `/remote-control [off\|cancel]` | keep this window AND let phones/other terminals in (hands it to the daemon) | keep the name (Claude Code's word, intent-named); NOT a flag of `/detach`: one keeps the window, one leaves it |
+| `/close` | — | **removed**; typing it answers «/close is now /quit» (one line, nothing done) |
+| `/move` | change WHERE it runs (container ↔ local) | unchanged |
+| `/sessions`, `/clear`, `/pair` | unchanged | — |
+| `/attach` | attach a FILE to your next message | keep (chat meaning; a user inside a session is not looking for another session); description «attach a file (image, PDF) to your next message» |
+
+Implicit exits never end anything: window close / SIGHUP / crash keep detaching
+(§7 pod lifecycle bullet) — only the typed `/quit` ends.
+
+**Q3 — leftovers.**
+- `daemon` vs `serve`: done; keep the refusal line (`pod-resident.ts:783`) and the
+  internal pod word. Badge `⇄ remote` → `⇄ daemon` (owner question O2: it was a
+  chosen mockup, «Badge A», `docs/feat/remote-access-ra5.md:28`).
+- `run --detach` vs `/detach`: same meaning — «no terminal on it, it keeps
+  working, `attach` brings you back». Keep both (docker's `run -d` + detach keys).
+- `--resume` vs `attach`: different objects. `--resume`/`--continue` = a SAVED
+  session of this folder (history, live or not); `attach` = a LIVE place/session.
+  Both stay; the `ps` hints use `attach` because `ps` lists live things.
+- `rm` vs `/close`: `rm` removes a WORKLOAD (infrastructure); ending a session is
+  `/quit`. No collision once `/close` goes.
+
+**Q4 — every hint/error that must use the final verbs:** the exact list is
+*Files* below (slice A/B/C).
+
+### Final vocabulary (old → new)
+
+| Old | New |
+|---|---|
+| `tentacle connect <url>` | `tentacle attach <url>` |
+| `tentacle connect <name>` | `tentacle attach <name>` (`attach daemon:<name>` on a name collision) |
+| `tentacle connect --pair '<line>'` | `tentacle pair '<line>'` |
+| `tentacle connect --forget <name>` | `tentacle pair --forget <name>` |
+| `cd <folder> && tentacle --resume <id>` (live daemon session, `ps` hint) | `tentacle attach <id>` (`--resume` keeps working) |
+| `tentacle connect` (site, no arg) | `tentacle attach` (this folder's daemon) |
+| `/exit` (primary), `/quit` (alias) | `/quit` (primary), `/exit` (alias) — both END |
+| `/close` | `/quit` (`/close` answers with that one line) |
+| quit on `connect` = detach | `/detach`; `/quit` ends |
+| `⇄ remote` | `⇄ daemon` (O2) |
+| `tentacle serve` | `tentacle daemon` (done) |
+| `run -d`, `attach <workload>`, `rm`, `ps`, `pair`, `daemon`, `--resume`, `--continue`, `--remote-control`, `/remote-control`, `/move`, `/sessions`, `/clear`, `/pair`, `/attach` | unchanged |
+
+### Migration
+
+Pre-public: AGENTS §7 «no compat shims»; precedent `serve` → `daemon` refused with
+one line, no alias (`pod-resident.ts:773-783`). Rule, by date, so nothing blocks:
+- **Merged before the first public release tag:** `tentacle connect …` → exit 2
+  with «`tentacle connect` is now `tentacle attach` (same arguments; `--pair` /
+  `--forget` moved to `tentacle pair`)». No alias. `/close` likewise.
+- **Merged after it:** `connect` is a HIDDEN alias for ONE minor release (not in
+  `--help`), printing that same line as a deprecation notice on stderr BEFORE
+  Ink mounts (via the `StatusLine`, §7 «never write raw while Ink owns the
+  terminal»), then running `attach`; removed in the next minor. The changelog
+  fragment says it.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-01*
+
+**APPROVED** (orchestrator, delegated by the owner). No choice weakens an AGENTS
+§7 trust rule — see Preconditions.
+
+#### Orchestrator decisions
+
+- D1 `connect` → `attach` with the resolution order above; `connect` per the
+  Migration rule (date-based).
+- D2 `--pair`/`--forget` move to `tentacle pair`.
+- D3 `/quit` primary + ends everywhere incl. `connect` targets; `/exit` alias;
+  `/close` removed (one-line answer).
+- D4 `attach` with no arg = this folder's daemon; never auto-starts one.
+- D5 qualifier `<engine>:<name>` (ps ENGINE words) only for collisions.
+- D6 `/attach` (file) kept; description clarified.
+- D7 Badge `⇄ daemon` — *pending O2*; default if unanswered: keep `⇄ remote`
+  (it is an earlier owner pick).
+
+### Load-bearing assumption
+
+**Every place `attach` must resolve is already reachable from a laptop-owned
+index, so unification adds only a ROUTER, never a new session path or a new
+trust source.** Proof: workloads → kept index (`main.ts:2339-2347`); paired
+computers → `connect-store` (`connect-device.ts:66-101`, `ps-how.ts:62-80`);
+local daemons → discovery records that `ps` already dials (`ps-table.ts:81`,
+`ps-how.ts:105-120`); a daemon-held session from any TUI → the ONE hop factory
+(`resume-hosted.ts:1-10,22-23`). The router is a pure module like `routeConnect`
+(`connect-device.ts:66`).
+
+### Preconditions
+
+- §7 «TUI always over RPC — one session path»: every target already opens through
+  `createLocalRuntime`/`RemoteClient`; `attach` dispatches to the existing
+  `connect`/`attach`/resume-hosted code, it copies no send/stream logic.
+- §7 «pod is not trusted»: WHERE to dial comes only from the kept index, the
+  paired-computer store, or local discovery; a session id a pod reports only
+  selects that pod's kept-index entry, never an address the pod supplied
+  (`ps-how.ts:42` `plain()` already keeps pod text out of commands).
+- §7 «one writer class per session»: `attach <id>` of a TUI-window session is
+  refused (no second writer); a daemon session is opened through the daemon.
+- §7 pod lifecycle: `attach` never creates/starts/deletes (`main.ts:381-383`);
+  the router keeps that — no daemon auto-start (D4).
+- Single broker: untouched (the router runs before any runtime is built).
+- Protocol: no wire change (words only; `session/close`/`session/detach` exist).
+  No `protocol.d` note.
+
+### Design
+
+- **Slice A — CLI (`attach` router, `connect` retire, `pair <line>`).** New pure
+  `cli/src/attach-route.ts`: `(arg, flags, indexes) → {url}|{folder}|{daemon name}|
+  {workload}|{session id at place}|{refuse line}`; `main.ts` `attach` branch calls
+  it, then the existing connect/attach/resume-hosted bodies. `ARGS.attach` gets
+  `connect`'s flags (`flags.ts:111-118`) and `positional {min:0,max:1}`; per-kind
+  refusals live in the router. `connect` mode → the Migration line. `ARGS.pair`
+  gains positional `max:1` + `forget`.
+- **Slice B — TUI.** `/quit` primary (`exit.ts`), `/close` → one-line answer,
+  descriptions, sessions-panel hint, badge (if O2 yes); `/detach`'s exit line uses
+  `tentacle attach <id>` (coordinate with feat/tui-detach: whichever merges second
+  adopts the word).
+- **Slice C — words everywhere** (hints, errors, help, docs, skill, site).
+
+### Files
+
+Slice A: `packages/cli/src/attach-route.ts` (new) · `flags.ts:111-118,210-222,
+292-296,807-812,1024-1031` · `main.ts:377-389,447-462,535-548,983-993,2336-2347` ·
+`connect-device.ts:84-88,173,299,353,504` · `connect.ts:453` ·
+`serve-pick.ts:20,24` · `session-hop.ts:559-560` · `ps-how.ts:37,110-120,
+150-243` (`connectHint` becomes the router's not-found text) · `ps-cmd.ts:343` ·
+`daemon/src/session-log-store.ts:1385`.
+Slice B: `tui/src/commands/exit.ts:11-13` · `close.ts` · `attach.ts:8` ·
+`sessions-panel.ts:400` · `target-view.ts:12-14,38-39` (O2) ·
+`remote-control-view.ts` (only if O2 changes «remote control» wording — it does
+not: the command keeps its name).
+Slice C: `README.md`, `docs/guide/remote.md`, `docs/guide/relay.md`,
+`docs/architecture/F3-remote-control.md`,
+`packages/config/builtin-skills/tentacle/SKILL.md:24,174,183-184`,
+`ARCHITECTURE.md` (if it names `connect`), `changelog.d/session-verbs.changed.md`;
+the site (gitignored, NOT in the repo — list for the owner):
+`.tentacle/site/www/index.html:616,797,989,998-999,1006,1017`. Phone: no change.
+Tests that assert old strings: `cli/test/{connect,connect-hint,connect-pair,
+connect-resume-main,connect-device-main,ps-how,ps-cmd,ps-table,ps-view,
+remote-control-hop}.test.ts`, `tui/test/sessions-panel.test.ts`,
+`tui/test/connect-functest-stack.tsx`, `daemon/test/session-log-store.test.ts`.
+
+### Failure modes
+
+- **Name collision** (workload and paired computer `api`) → refuse, print both
+  qualified commands; never guess.
+- **Id prefix ambiguous** → «give more characters» with the shorts; **id matches
+  nothing reachable** → rule 6, then «tentacle ps».
+- **Folder with no daemon / no-arg with no daemon** → refuse with `tentacle
+  daemon`; never auto-start.
+- **Local daemon unreachable** (stale discovery record, TLS/token daemon,
+  `serve-pick.ts:20,24`) → the existing refusal, re-worded to `attach <url>`.
+- **Session on a TUI window** → refusal naming `/detach` there.
+- **Wrong-kind flag** → one line, exit 2, nothing dialled.
+- **`connect` typed** → Migration line; exit 2 (pre-release) or notice + run
+  (post-release), never silent.
+- **`/quit` with others attached** → y/N once (tui-detach); N keeps it.
+- **Version skew** (new laptop, old daemon) → no wire change; nothing new.
+- **Cross-task race** with feat/tui-detach (same strings) → merge order rule in
+  Design slice B.
+
+### Tests (red before green, §9)
+
+Pure router `cli/test/attach-route.test.ts` (red: module missing → then assert
+each rule): URL; folder with/without daemon; qualifier; exact workload; exact
+computer; collision → refusal with both commands; id unique/ambiguous/window;
+fallback; no-arg with/without daemon; each wrong-kind flag. Mutation: swap rules
+4 and 5 → the `cafe` name test must fail. `main` dispatch: `connect …` → the
+Migration line (red on today's code, which dials). `pair '<line>'` reaches the
+pairing exchange (fake carrier, `connect-pair.test.ts` pattern). TUI: `/close`
+answers the line and does NOT close (red today: it closes, `close.ts:14-15`);
+`/quit` description; sessions-panel hint names `/detach` (red today). ps hints:
+`ps-how.test.ts` local daemon → `tentacle attach <id>`, paired →
+`tentacle attach <name> --resume <id>` (red on today's strings). Gate: `bun run
+check`.
+
+## Execution
+
+*(empty until promoted)*
+
+## Review
+
+*— claude-opus-5-5, 2026-12-01*
+
+**Verdict: unify on `attach`; `/quit` ends, `/detach` leaves, `/close` goes;
+`--resume`, `run -d`, `/remote-control`, `/move`, `/attach`(file) stay.** Holds:
+the proof that every target is already reachable from a laptop index (no new
+trust source, no second session path); docker/tmux precedent for
+attach/detach/quit; Claude Code's words kept. Weak spots, stated: (1) rule 6
+keeps a silent default-engine fallback for unknown names — kept for users' own
+pods, mitigated by the `ps` hint; (2) a daemon target with no flag still opens a
+NEW session (connect-sessions decision kept, not reopened); (3) the site lives
+outside the repo — its edits are the owner's/orchestrator's; (4) the TODO.md item
+`eval/session-verbs` does not exist on `main` (`rg session-verbs TODO.md` → none):
+the index entry should be added with the promotion.
+
+### Owner questions (non-blocking; defaults apply if unanswered)
+
+- **O1 — launch order.** Land slice A+C before the 02/12 launch (site/docs say
+  `attach` from day one, no alias) or after (one-release hidden alias)?
+  *Recommend: before* — the edits are mechanical and every public `connect` line
+  would otherwise need a later migration. The Migration rule handles both.
+- **O2 — badge `⇄ remote` → `⇄ daemon`?** *Recommend: yes* — `ps`, the hop line and
+  the command all say `daemon`, and the place is this computer, not a remote one.
+  Default if unanswered: keep `⇄ remote` (your earlier pick).
