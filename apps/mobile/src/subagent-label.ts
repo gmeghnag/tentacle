@@ -1,3 +1,7 @@
+// ONE `unnamedLabel` for both clients, in core (`bg-N` ⇒ `job #N`, `sa-N` ⇒
+// `agent #N` — docs/feat/job-rows-s3.md D6). Re-exported here so this module's
+// callers keep importing it from where they always did.
+import { unnamedLabel } from "@tentacle/core";
 /**
  * How the phone NAMES a sub-agent (docs/feat/subagent-slug-model.md D9 + owner
  * amendment 4): the slug the model gave it when it is a valid name and UNIQUE
@@ -9,10 +13,6 @@
  * Pure, React-free (AGENTS §7).
  */
 import { isSubagentName } from "@tentacle/protocol";
-// ONE `unnamedLabel` for both clients, in core (`bg-N` ⇒ `job #N`, `sa-N` ⇒
-// `agent #N` — docs/feat/job-rows-s3.md D6). Re-exported here so this module's
-// callers keep importing it from where they always did.
-import { unnamedLabel } from "@tentacle/core";
 
 export { unnamedLabel };
 

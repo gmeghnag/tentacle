@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { agentRef } from "../src/agent-job-ledger.ts";
 import {
   type JobLedger,
   type JobReadInput,
@@ -14,7 +15,6 @@ import {
   stripReadHead,
   unnamedLabel,
 } from "../src/job-reads.ts";
-import { agentRef } from "../src/agent-job-ledger.ts";
 import { INTENT_MAX } from "../src/shell-intent.ts";
 import { toolLabel } from "../src/tool-labels.ts";
 
@@ -66,13 +66,12 @@ describe("the label is the job's NAME (s3 D6)", () => {
   });
   test("the ledger's name wins over the launch row's", () => {
     const ledger = ledgerWith(EMPTY, "job", [{ id: "bg-1", name: "ledger-name" }]);
-    expect(labels([launch("bg-1", "From launch", "cmd", "launch-name"), read("bg-1")], ledger))
-      .toEqual(["ledger-name"]);
+    expect(
+      labels([launch("bg-1", "From launch", "cmd", "launch-name"), read("bg-1")], ledger),
+    ).toEqual(["ledger-name"]);
   });
   test("then the launch row's `(name: x)`", () => {
-    expect(labels([launch("bg-1", "From launch", "cmd", "nap"), read("bg-1")])).toEqual([
-      "nap",
-    ]);
+    expect(labels([launch("bg-1", "From launch", "cmd", "nap"), read("bg-1")])).toEqual(["nap"]);
   });
   test("an invalid name is no name", () => {
     for (const bad of ["bg-2", "Evil", "", "nap nap", "a".repeat(21)]) {
@@ -104,7 +103,11 @@ describe("the launch rows (s3 D7/D8)", () => {
     );
     expect(launchedId(named)).toEqual({ kind: "agent", id: "sa-1", name: "map-auth" });
     expect(labels([named, agentStatus("sa-1", "x")])).toEqual(["map-auth"]);
-    const plain = row("agent_task", { description: "Fix tests", background: true }, `moved to background as ${agentRef("sa-2", undefined)}: Fix.`);
+    const plain = row(
+      "agent_task",
+      { description: "Fix tests", background: true },
+      `moved to background as ${agentRef("sa-2", undefined)}: Fix.`,
+    );
     expect(launchedId(plain)).toEqual({ kind: "agent", id: "sa-2" });
   });
   test("a named shell launch parses, and shows as a launch view", () => {
@@ -119,11 +122,19 @@ describe("the launch rows (s3 D7/D8)", () => {
     });
   });
   test("an agent_task launch is NOT projected (its sub-agent rendering owns it)", () => {
-    const task = row("agent_task", { description: "d", background: true }, "started in background as sa-1: d.");
+    const task = row(
+      "agent_task",
+      { description: "d", background: true },
+      "started in background as sa-1: d.",
+    );
     expect(views([task])[0]).toBeNull();
   });
   test("an invalid name in a launch result is dropped", () => {
-    const forged = row("shell", { command: "x", run_in_background: true }, "started background job bg-1 (name: BG-2) (pid 1): `x`");
+    const forged = row(
+      "shell",
+      { command: "x", run_in_background: true },
+      "started background job bg-1 (name: BG-2) (pid 1): `x`",
+    );
     expect(launchedId(forged)).toEqual({ kind: "job", id: "bg-1" });
   });
 });

@@ -567,7 +567,13 @@ export function stepRowView(
   if (row.job?.kind !== "control") {
     return base;
   }
-  return { ...base, subtitle: row.job.subtitle, note: "", command: [], tappable: base.output !== null };
+  return {
+    ...base,
+    subtitle: row.job.subtitle,
+    note: "",
+    command: [],
+    tappable: base.output !== null,
+  };
 }
 
 /** A command's first line, `…` when it has more. */
@@ -600,8 +606,7 @@ function readJobStepView(
       .join("\n\n"),
     { full, error: false },
   );
-  const output =
-    cut.lines.length === 0 ? null : { text: cut.lines.join("\n"), hidden: cut.hidden };
+  const output = cut.lines.length === 0 ? null : { text: cut.lines.join("\n"), hidden: cut.hidden };
   return {
     name: view.label === "" ? { tool: view.verb } : { server: view.verb, tool: view.label },
     note: view.note,

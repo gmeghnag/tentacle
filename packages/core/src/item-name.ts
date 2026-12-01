@@ -24,10 +24,7 @@ import { SUBAGENT_NAME_MAX, isSubagentName } from "@tentacle/protocol";
  * The accepted name is ADDED to `taken` here — the caller has nothing else to
  * do, and a second call in the same tick can never hand out the same slug.
  */
-export function assignName(
-  requested: string | undefined,
-  taken: Set<string>,
-): string | undefined {
+export function assignName(requested: string | undefined, taken: Set<string>): string | undefined {
   if (requested === undefined || !isSubagentName(requested)) {
     return undefined;
   }

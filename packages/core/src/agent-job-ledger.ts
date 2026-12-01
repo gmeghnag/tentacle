@@ -7,6 +7,7 @@ import {
   SUBAGENT_STOP_REASON_MAX_CHARS,
   isSubagentName,
 } from "@tentacle/protocol";
+import { assignName } from "./item-name.ts";
 /**
  * The persistence contract of a background sub-agent
  * (docs/feat/subagent-ledger-log.md) — a pure, React-free, IO-free,
@@ -28,7 +29,6 @@ import {
  */
 import type { ChatMessage, MessageNote } from "./model.ts";
 import { NOTE_KIND } from "./model.ts";
-import { assignName } from "./item-name.ts";
 
 /** A background sub-agent's durable facts. `state`: still running, or ended (its report may be empty). */
 export interface AgentJob {

@@ -126,7 +126,8 @@ function argsOf(raw: string): Record<string, unknown> {
 // The two tools' own result texts (`tools/src/builtins.ts`, `tools/src/task.ts`),
 // pinned by `tools/test/job-reads-contract.test.ts`. The ` (name: <slug>)` group
 // is optional, so a text from a daemon that never sent names still parses.
-const SHELL_LAUNCH = /^started background job ([\w-]{1,64})(?: \(name: ([\w-]{1,64})\))?(?: \(pid \d+\))?: /;
+const SHELL_LAUNCH =
+  /^started background job ([\w-]{1,64})(?: \(name: ([\w-]{1,64})\))?(?: \(pid \d+\))?: /;
 const AGENT_LAUNCH =
   /^(?:started|moved to) (?:in )?background as ([\w-]{1,64})(?: \(name: ([\w-]{1,64})\))?: /;
 
@@ -419,7 +420,10 @@ export function jobReadViews(
       kind: "read",
       verb: last.target.verb,
       label: labelOf(last),
-      note: resolveNote(last.entry, last.target.id === undefined ? undefined : launches.get(last.target.id)?.launch),
+      note: resolveNote(
+        last.entry,
+        last.target.id === undefined ? undefined : launches.get(last.target.id)?.launch,
+      ),
       state,
       count: reads.length,
       bodies,

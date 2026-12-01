@@ -12,7 +12,12 @@
  *
  * Pure, React-free (AGENTS §7).
  */
-import { isSubagentName, type JobRow, type ScheduleRow, type SubagentRow } from "@tentacle/protocol";
+import {
+  type JobRow,
+  type ScheduleRow,
+  type SubagentRow,
+  isSubagentName,
+} from "@tentacle/protocol";
 import type { ChildReport, FinishedChild } from "./activity-memory.ts";
 import { scheduleMetaText, scheduleTitle, wakesBadge } from "./schedule-view.ts";
 import { subagentLabel, unnamedLabel } from "./subagent-label.ts";

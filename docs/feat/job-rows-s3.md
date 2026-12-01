@@ -510,6 +510,15 @@ the ledger memo fast path `false && …` ⇒ `10 pass, 1 fail` (`an unchanged
 report keeps the ledger's identity`). The e2e gate was not run (no mobile flow
 was named by the review; the gate script runs after this).
 
+Gate fix (`fix(job-rows-s3): gate lint`, deepseek): the orchestrator's gate failed
+at `biome check` with 9 errors, all formatter/organizeImports diagnostics in 7
+files (`apps/mobile/src/{activity,subagent-label,tool-steps}.ts`,
+`packages/core/src/{agent-job-ledger,item-name,job-reads}.ts`,
+`packages/core/test/job-reads.test.ts`) — no logic. Applied with
+`biome check --write`; re-check clean on the 51 changed files. Narrow re-runs:
+`core/test/{job-reads,item-name}.test.ts` 38 pass and
+`apps/mobile/test/{job-rows,activity}.test.ts` 40 pass, 0 fail.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-01* (fresh context; the same model family as the planner, not the executor, which was DeepSeek)
