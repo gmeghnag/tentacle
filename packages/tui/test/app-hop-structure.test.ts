@@ -7,7 +7,7 @@
  * `hopFailureText`), each with its own test. So what is new here is only what
  * the MOVE could break — and there are four things:
  *
- * 1. **No effect moved (Fable H1 / owner Q7 (a)).** App keeps its 22 effects in
+ * 1. **No effect moved (Fable H1 / owner Q7 (a)).** App keeps its 24 effects in
  *    today's order, and the queued-hop idle effect (1-based #20, 0-based 19) is
  *    still App's own: it is the only trigger that starts a hop at the first TRUE
  *    idle, and its deps are App's render values (`hopQueued`, `st.running`,
@@ -57,10 +57,10 @@ describe("S11: the hop's three drivers left App.tsx for `useHop.ts`", () => {
     expect(hop).not.toMatch(/import \{[^}]*\buseEffect\b[^}]*\} from "react";/);
   });
 
-  test("App keeps 22 effects, and the idle hop effect is still #20 (0-based 19)", () => {
+  test("App keeps 24 effects, and the idle hop effect is still #20 (0-based 19)", () => {
     const src = app();
     const at = [...src.matchAll(/^\s*useEffect\(/gm)].map((m) => m.index ?? 0);
-    expect(at.length).toBe(22);
+    expect(at.length).toBe(24);
     const body = (i: number): string => src.slice(at[i] ?? 0, (at[i] ?? 0) + 400);
     // The queued-hop driver, read through its ref: the one trigger that starts a
     // hop at the first true idle (D4).

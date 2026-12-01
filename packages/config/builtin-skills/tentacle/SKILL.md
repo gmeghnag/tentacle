@@ -22,7 +22,7 @@ the commands below; do not guess flags.
 
 <!-- generated:cli-commands -->
 - `tentacle connect ws(s)://host:port [--token T|--token-command CMD] [--ca-cert PEM|--insecure-skip-tls-verify] [--resume [id]|--continue] | connect <name> [--resume [id]|--continue] | connect --pair <line|-> | connect --forget <name>`
-- `tentacle daemon [--host H] [--port P] [--token T|--token-command CMD] [--model <id>] [--profile <name>] [...] (see tentacle --help)`
+- `tentacle daemon [--host H] [--port P] [--token T|--token-command CMD] [--model <id>] [--profile <name>] [--path <dir>] [--pair] [--resume [uid]|--continue] [...] (see tentacle --help)`
 - `tentacle run --image <ref> [--engine kubernetes|docker|podman] [--network <name|none>] [-n|--namespace <ns>] [--context <ctx>] [--insecure-docker-tcp] [--no-mount] [--confirm-mount] [--rm[=true|false]] [--bin-dir <dir>] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--name <n>] [-d|--detach] [--auto-accept[=true|false]] [--prompt <text|->] ["<prompt>"]`
 - `tentacle attach <name> [--engine kubernetes|docker|podman] [-n|--namespace <ns>] [-c|--container <c>] [--context <ctx>] [--insecure-docker-tcp] [--bin-dir <dir>] [--resume [uid]|--continue] [--model <id>] [--profile <name>]`
 - `tentacle ps [--engine kubernetes|docker|podman] [-a|--all] [-q|--quiet] [-v|--verbose]`
@@ -39,7 +39,7 @@ the commands below; do not guess flags.
 - `tentacle desktop setup | status`
 - `tentacle browser install | status | uninstall`
 - `tentacle logs [<uid>|<run-name>] [--tail N] [--only ask,error,tool] [--json] [--summary] [--usage] [-f|--follow] [--connect ws(s)://host:port [--token T] [--ca-cert FILE|--insecure-skip-tls-verify]]`
-- `tentacle [-i] [--resume [uid]|--continue] [--model <id>] [--profile <name>]`
+- `tentacle [-i] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--path <dir>] [--remote-control] [--pair]`
 <!-- /generated:cli-commands -->
 
 A first word that names a subcommand is that subcommand: send a one-shot prompt
@@ -57,6 +57,7 @@ that starts with one as `tentacle -- <prompt>`.
 - `/model`: show or switch the model (/model <name>, /model default)
 - `/move`: move this session to a container, or back to local
 - `/remote-control`: let your phones follow and drive this session (off · cancel)
+- `/pair`: pair a phone with this project (scan the code, compare, y)
 - `/retry`: re-send the last prompt
 - `/attach`: attach an image (or drag its file into the terminal)
 - `/copy`: copy the last assistant reply to the clipboard

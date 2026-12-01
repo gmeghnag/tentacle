@@ -493,6 +493,33 @@ check` on the 46 changed `.ts/.tsx` files: clean. `tsc -p packages/cli|tui` show
 in a changed file (the per-package configs have pre-existing resolution noise; the root
 `bun run typecheck` is the gate's). Full gate: the orchestrator's script.
 
+### Gate fix-ups (the orchestrator's run after exec)
+
+*— (gate fix), 2026-12-01*
+
+The gate was red on nine pins plus the generated skill. All were STALE PINS, not code:
+nothing in `src` changed here except comments.
+
+- **The effect count, in every file that pins it.** Exec moved `app-tidy-structure.test.ts`
+  22 → 24 and missed the eight decomposition pins of the same number (`app-attachments`,
+  `app-hop`, `app-panels`, `app-quit-clear`, `app-session-link`, `app-turn-driver`,
+  `app-view`, `use-dock`), which are all now 24 ("the original 20 + session-hop's 2 +
+  pair's 2"). `app-attachments` also pinned `effectBody(app, 22)` as the first out-of-range
+  index — 24 now. The prose in `App.tsx`, `useAttachments.ts`, `useQuitClear.ts`,
+  `usePanels.ts` and `app-structural-order.test.tsx` said "the 22 effects"; it says 24
+  (the tidy S14 scan only catches a claim of 20, so those lines were silently stale).
+- **`app-view-structure`'s `statusRowY` pin.** Its regex was the pre-pair arithmetic
+  (`… + dockHeight + inputBoxRows + 1`). The pair window replaces the input box's rows, so
+  the pin is now `… + dockHeight + (pairBlock !== null ? pairBlock.length : inputBoxRows)
+  + 1` — the substitution the plan's own `app-layout.ts` bullet names, still one
+  arithmetic in the pure module.
+- **`tentacle/SKILL.md`.** Regenerated with `bun run skills:gen`: `--path`, `--pair`,
+  `--remote-control` in the two usage lines, `/pair` in the slash list.
+
+Green after the fix (narrow runs only): the 11 structure/builtin-skills files, 85 pass;
+`pair-app` + `app-residue-structure`, 10 pass; `biome check` on the 14 changed files,
+clean. No behavioural test changed.
+
 ## Review
 
 *— (reviewer), YYYY-MM-DD*

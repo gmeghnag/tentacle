@@ -1720,8 +1720,9 @@ export function App({
   // ALSO read or written by a driver that stays here (the activity handler and
   // `swapSession`, the clear's arm, the key snapshot, the frame), so they are
   // PASSED IN and each use site keeps its identifier and its source (Fable
-  // M1/H3). It declares no effect, so the 22 below keep their indices (H1) —
-  // the original 20 plus session-hop's `targetFeed` and idle `hopIfQueued` — and
+  // M1/H3). It declares no effect, so the 24 below keep their indices (H1) —
+  // the original 20 plus session-hop's `targetFeed` and idle `hopIfQueued` plus
+  // remote-access-pair's unmount `cancel` and startup queue — and
   // it is called before `onActivity`/`watchSession` because they START what it
   // streams (`streamTurn`) — `onActivityRef` is how the driver reaches back.
   const { run, commitHistory, streamTurn, sendNow, submit, startCompaction, drainHeld } =
@@ -1801,8 +1802,8 @@ export function App({
   // no state and no effect: every ref below is shared with a driver this slice
   // does not own (the turn driver's, the clear's, the key snapshot's, the
   // frame's), so they are PASSED IN and each use site keeps its identifier and
-  // its source (Fable M1/H3). It declares no effect, so the 22 below keep their
-  // indices (H1: the original 20 plus session-hop's two); it is called AFTER
+  // its source (Fable M1/H3). It declares no effect, so the 24 below keep their
+  // indices (H1: the original 20 plus session-hop's two and pair's two); it is called AFTER
   // `useTurnDriver` because `onActivity` starts what that driver streams
   // (`streamTurn`), and BEFORE the mount effect below,
   // which calls `watchSession`. `armWake`/`wakeIfPending`/`askContext`/
@@ -1971,8 +1972,9 @@ export function App({
   // live in `useHop.ts`, with the state they own (`hopRun`, `hopQueued`) and
   // their refs. Every decision they execute is still a pure module's
   // (`parseHopCommand`/`hopStep`/`hopReady`, `hopStatusRow`/`hopMovedNotice`/
-  // `hopFailureText`). It declares no effect, so the 22 below keep their indices
-  // (H1: the original 20 plus session-hop's `targetFeed` and idle `hopIfQueued`);
+  // `hopFailureText`). It declares no effect, so the 24 below keep their indices
+  // (H1: the original 20 plus session-hop's `targetFeed` and idle `hopIfQueued`,
+  // plus pair's two);
   // the idle effect itself stays HERE, because its deps are this render's values
   // (`hopQueued`, `st.running`, `shown.length`) — that is the whole mechanism
   // (D4), and moving it into the hook would make its trigger a callback's

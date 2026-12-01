@@ -298,8 +298,8 @@ describe("S10: the view-model and the tree leave App.tsx", () => {
 
   // H1 (the plan's effect-order failure mode): S10 moves no effect, so nothing
   // can be reordered. Pinned as the frozen count the other slices use.
-  test("App still declares its 22 effects, and neither new module declares one", () => {
-    expect(countOf(readSrc("App.tsx"), "\n  useEffect(")).toBe(22);
+  test("App still declares its 24 effects, and neither new module declares one", () => {
+    expect(countOf(readSrc("App.tsx"), "\n  useEffect(")).toBe(24);
     expect(code(readSrc("app-layout.ts"))).not.toContain("useEffect");
     expect(code(readSrc("AppView.tsx"))).not.toContain("useEffect");
   });
@@ -331,8 +331,11 @@ describe("S10: the view-model and the tree leave App.tsx", () => {
     // The at-rest catalogue line's row is GONE (docs/fix/workflows-ux.md S1): the
     // rail is now the only workflow part of that sum.
     expect(layout).toContain("const statusRowY =");
+    // The pair window (docs/feat/remote-access-pair.md P4/OD6) REPLACES the input
+    // box's rows while it is open, so the last term is that substitution — the
+    // row is still one arithmetic, in this module.
     expect(layout).toMatch(
-      /const statusRowY =\s*viewport \+ 1 \+ workflowHeight \+ runningRows \+ dockHeight \+ inputBoxRows \+ 1;/,
+      /const statusRowY =\s*viewport \+\s*1 \+\s*workflowHeight \+\s*runningRows \+\s*dockHeight \+\s*\(pairBlock !== null \? pairBlock\.length : inputBoxRows\) \+\s*1;/,
     );
     // …and the view never re-derives it.
     expect(code(view)).not.toContain("statusRowY");
