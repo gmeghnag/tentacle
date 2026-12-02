@@ -5,6 +5,8 @@ the rest are "value-add" improvements layered on the harness.
 
 ## Owner review queue
 
+- [ ] **feat/model-providers** (owner 2026-12-02 ~12:30, shape decided in conversation) — config `providers.<name>{baseURL|provider, apiKeyCommand, models.<alias>{id,…}}`, everything else refers to aliases; /v1/models discovery in the picker; minimal default file (anthropic, openai, home with port probe 11434/8080/1234/8000/30000; default model home-if-found else sonnet); subagents 0 on a local provider, 4 on cloud, profile overrides; old configs keep working + `tentacle config migrate`. Slices S1 schema+migrate, S2 discovery+picker, S3 template+probe+docs. Type: feat · Size: L · Blast: load-bearing · Suited: strong model.
+
 - [ ] **feat/auto-title-default** (owner 2026-12-02 ~12:00 «sì») — `model.autoTitle` default true; the title call runs after the first turn ends and always yields to a real turn (single-slot local servers); bench pins it off. Type: feat · Size: S · Blast: cross-module · Suited: any.
 
 - [ ] **fix/mobile-stale-running** (owner 2026-12-02 ~11:45, screenshot) — phone kept a finished turn «running» (spinner, hub ring, ■ that stops nothing) and the title «(new)» after a missed turn end / daemon restart + re-attach; daemon said `running:false`; leaving and re-entering fixed it. Re-attach must apply the daemon's turn state + title. Type: fix · Size: M · Blast: cross-module · Suited: strong model.
