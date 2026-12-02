@@ -1,0 +1,391 @@
+# fix/mobile-stale-running — the phone keeps a finished turn «running» (and a stale title) after a missed end / daemon restart
+
+> **Status:** implementation (APPROVED — orchestrator decisions below, owner delegated)
+> **Branch:** `fix/mobile-stale-running`
+> **Size:** M · **Blast:** cross-module · **Suited:** strong model executes; fresh-context Review (it touches the turn bracket every screen draws from)
+> **Changelog:** `changelog.d/mobile-stale-running.fixed.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-02*
+
+**Owner report (2026-12-02 ~11:45, screenshot `.tentacle/tmp/orchestration/extras/img/stale-running-1147.png`).**
+iPhone app build 6 (public beta), session «Classifica serie A» on the `~/assistant`
+daemon: the header ring spinner, the hub's progress ring and the composer's ■ were
+all up (a turn RUNNING), and the header title read «(new)». The full answer was
+already on screen. ■ did nothing. Leaving the session and entering again cleared
+everything (owner-confirmed).
+
+**Daemon truth (orchestrator, `session/list` with the daemon's own token, ~11:50):**
+the session was `running: false`, `attached: 1` (the app); its last turn ended
+normally (`end_turn`) at 09:46:42; the daemon was restarted at 09:52 and at 10:44
+(sessions reloaded).
+
+**Characterisation (AGENTS §1).** *Trigger:* a turn end (and the title that is
+generated with the first turn) the phone did not see live — the app was away
+(iOS background closes the socket, `apps/mobile/src/foreground-gate.ts:16`) and/or
+the daemon restarted — followed by a re-attach WITHOUT leaving the screen.
+*Magnitude:* a state bug (sticky, not proportional): the bracket and the title
+stay until the screen is rebuilt. *Collateral:* ■ is a silent no-op.
+
+**What is known for sure (evidence, not hypothesis).** The CLIENT layer
+(`@tentacle/client`) converges in the four cases below — over real daemon objects
+(`SessionHost` + `Connection` + `SessionPersister`, a restart = a new host
+restored from the persisted files, as `packages/client/test/reattach.test.ts:617`
+does): an own turn and a foreign (watched) turn that end while this client's link
+is down, with and without a daemon restart in between. Every turn iterable
+settles; the foreign one after a restart settles WITHOUT a `turn_end` (it is
+closed by the resync's reset, `remote-session.ts:2726-2729`) and a `history`
+activity follows. So the stale bracket is NOT a client-reducer bug in these
+paths: it lives on the phone side, or in a trigger these four do not cover
+(see the Implementation's load-bearing assumption — the fix does not depend on
+which).
+
+**Why the phone has no way back today (code, verified):**
+- The bracket (`transcript.turn`) is opened by `foldStream` and closed ONLY when
+  that stream settles (`apps/mobile/src/session-feed.ts:353`, `:405-419`,
+  `:466`). Nothing else ever closes it, and nothing ever compares it with the
+  daemon's state. A stream that never settles keeps it forever — and, because
+  streams fold in order (`session-feed.ts:485`, `gate.stream`), every later turn
+  waits behind it.
+- A stream CAN be left unsettled by the client: `RemoteSession.detach` rethrows a
+  failed `session/detach` BEFORE it closes the foreign turn
+  (`packages/client/src/remote-session.ts:1936-1950`), and the app's controller
+  swallows that error (`apps/mobile/src/session-controller.ts:209-211`) on a
+  takeover re-attach (`:240-242`, `:253-255`).
+- `endTurn` clears whatever bracket is open, whichever turn it belongs to
+  (`apps/mobile/src/transcript.ts:346-347`): a late end of an old stream would
+  close a NEW turn's bracket — so any recovery must name the turn it closes.
+- The header title is the route's copy (`session-screen-controller.ts:758`,
+  «(new)» for a session created on the phone) and changes only on a LIVE notice
+  (`:1679-1683`); the client announces a title only when it CHANGES
+  (`packages/client/src/remote-client.ts:4359-4361`). The screen never READS the
+  current title at (re)attach, so one notice missed by this screen is never
+  recovered.
+- ■: `stop()` calls `ownControl?.abort()` or `foreign?.cancel()` and returns
+  (`session-screen-controller.ts:1920-1930`); `session/cancel` is a
+  notification with no answer (`packages/client/src/remote-client.ts:3838`), so
+  when nothing runs daemon-side nothing changes on screen.
+
+**Repro (client layer, 2026-12-02, `.tentacle/tmp/mobile-stale-running/repro.test.ts`,
+run with `bun test <abs path>` from the repo):**
+
+```ts
+// Repro: a turn ends while this client's link is down, then the daemon restarts
+// (reload from its files), then the client reconnects by itself. Does the
+// client end the turn it shows (own: the send iterable; foreign: the watch
+// activity's events)?
+import { expect, test } from "bun:test";
+import { Agent } from "../../../packages/agent/src/index.ts";
+import { type ModelProvider, PermissionBroker } from "../../../packages/core/src/index.ts";
+import { Connection, SessionHost, SessionPersister } from "../../../packages/daemon/src/index.ts";
+import { ToolRegistry, shellTool } from "../../../packages/tools/src/index.ts";
+import { type DuplexChannel, createChannelPair } from "../../../packages/transport/src/index.ts";
+import { SpyDaemonStore, decodeFiles, filesOf, type Fixture } from "../../../packages/daemon/test/support/daemon-store-spy.ts";
+import { RemoteClient } from "../../../packages/client/src/remote-client.ts";
+import type { SessionActivity } from "../../../packages/client/src/remote-session.ts";
+import { GatedModel, done, t, until } from "../../../packages/client/test/support/fakes.ts";
+
+const CWD = "/tmp/stale-running";
+function makeHost(model: ModelProvider, persister?: SessionPersister): SessionHost {
+  return new SessionHost({
+    defaultCwd: CWD,
+    ...(persister ? { persister } : {}),
+    createAgent: () => {
+      const permissions = new PermissionBroker();
+      const agent = new Agent({
+        model,
+        tools: new ToolRegistry().register(shellTool),
+        env: { id: "e", exec: async () => ({ stdout: "", stderr: "", exitCode: 0 }), readFile: async () => "", writeFile: async () => {} },
+        requestPermission: (req, options) => permissions.request(req, options),
+      });
+      return { agent, permissions };
+    },
+  });
+}
+class Target {
+  last: DuplexChannel | null = null;
+  constructor(public host: SessionHost) {}
+  connect(): DuplexChannel { const [d, c] = createChannelPair(); new Connection(d, this.host); this.last = c; return c; }
+}
+function dialer(target: Target) {
+  let gate: Promise<void> | null = null;
+  let open = () => {};
+  return {
+    hold: () => { gate = new Promise<void>((r) => { open = r; }); },
+    release: () => { gate = null; open(); },
+    factory: async () => { if (gate) await gate; return target.connect(); },
+  };
+}
+const persisterFor = (store: SpyDaemonStore) => new SessionPersister({ store, cwd: CWD, model: "m", onError: () => {} });
+async function restart(target: Target, store: SpyDaemonStore, id: string) {
+  await target.host.get(id)?.persisted();
+  const durable = store.durable.get(id);
+  if (!durable) throw new Error("nothing durable");
+  const fixture = JSON.parse(JSON.stringify(durable)) as Fixture;
+  const host2 = makeHost(new GatedModel([]), persisterFor(new SpyDaemonStore()));
+  host2.restore(decodeFiles(fixture.id, filesOf(fixture)));
+  target.host = host2;
+}
+async function settles(iter: AsyncIterable<unknown>, ms: number): Promise<string> {
+  const out: unknown[] = [];
+  const drained = (async () => { for await (const e of iter) out.push(e); return "ended"; })();
+  const r = await Promise.race([drained, new Promise<string>((r) => setTimeout(() => r("STILL RUNNING"), ms))]);
+  console.log("  last event:", JSON.stringify(out.at(-1)));
+  return r;
+}
+for (const restartDaemon of [false, true]) {
+  test(`OWN turn ends while link down, restart=${restartDaemon}`, async () => {
+    const store = new SpyDaemonStore();
+    const model = new GatedModel([[t("a"), { kind: "gate" }, t("b"), done]]);
+    const target = new Target(makeHost(model, persisterFor(store)));
+    const dial = dialer(target);
+    const client = new RemoteClient(target.connect(), new PermissionBroker(), undefined, { channelFactory: dial.factory, random: () => 0 });
+    await client.initialize();
+    const s = client.newSession(undefined, "S");
+    const result = settles(s.send("go"), 3000);
+    await until(() => model.waiting);
+    dial.hold(); target.last?.close(); model.open();
+    await new Promise((r) => setTimeout(r, 100));
+    if (restartDaemon) await restart(target, store, "S");
+    dial.release();
+    console.log(`OWN restart=${restartDaemon}:`, await result);
+    client.close();
+  });
+  test(`FOREIGN turn ends while watcher link down, restart=${restartDaemon}`, async () => {
+    const store = new SpyDaemonStore();
+    const model = new GatedModel([[t("x"), done], [t("a"), { kind: "gate" }, t("b"), done]]);
+    const target = new Target(makeHost(model, persisterFor(store)));
+    const laptop = new RemoteClient(target.connect(), new PermissionBroker(), undefined, { random: () => 0 });
+    await laptop.initialize();
+    const sid = crypto.randomUUID();
+    const sl = laptop.newSession(undefined, sid);
+    for await (const _ of sl.send("first")) {
+    }
+    const dial = dialer(target);
+    const phone = new RemoteClient(target.connect(), new PermissionBroker(), undefined, { channelFactory: dial.factory, random: () => 0 });
+    await phone.initialize();
+    const sp = phone.newSession(undefined, sid, undefined, { attach: {} });
+    await sp.open();
+    const acts: SessionActivity[] = [];
+    sp.watch((a) => acts.push(a));
+    void (async () => { for await (const _ of sl.send("go")) {} })().catch(() => {});
+    await until(() => acts.some((a) => a.kind === "turn"));
+    const turn = acts.find((a) => a.kind === "turn");
+    if (turn?.kind !== "turn") throw new Error("no turn");
+    const result = settles(turn.events, 3000);
+    await until(() => model.waiting);
+    dial.hold(); target.last?.close(); model.open();
+    await new Promise((r) => setTimeout(r, 150));
+    if (restartDaemon) await restart(target, store, sid);
+    dial.release();
+    console.log(`FOREIGN restart=${restartDaemon}:`, await result, "activities:", acts.map((a) => a.kind).join(","));
+    phone.close(); laptop.close();
+  });
+}
+```
+
+Output:
+
+```
+  last event: {"type":"turn_end","reason":"end_turn"}
+OWN restart=false: ended
+  last event: {"type":"turn_end","reason":"end_turn"}
+FOREIGN restart=false: ended activities: history,turn
+  last event: {"type":"turn_end","reason":"end_turn"}
+OWN restart=true: ended
+  last event: {"type":"text","delta":"a"}
+FOREIGN restart=true: ended activities: history,turn,history
+ 4 pass
+ 0 fail
+```
+
+So the task's red is to be captured at the PHONE layer (Tests, step 0 and T1–T7).
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-02*
+
+**APPROVED** (owner delegated the details; orchestrator decisions below). No
+choice here weakens an AGENTS §7 trust rule: the daemon this app talks to is the
+user's own `serve` (trusted), and what the reconcile reads only changes what the
+screen DRAWS — it grants nothing, answers no ask, sends nothing.
+
+#### Orchestrator decisions
+
+- **D1 — source of the daemon's truth: `session/list` (recommended, picked)**
+  over (b) a new protocol field on `session/open` or (c) a `RemoteSession.title`
+  getter. `session/list` already carries exactly the two facts (`running`,
+  `title`: `packages/protocol/src/session.ts:2648-2659`), the screen already asks
+  it once per attach through the ONE client stack (`infoPort.sessionList()`,
+  `apps/mobile/src/session-screen-controller.ts:802-817`), it is the read the
+  orchestrator used to see the truth, and it needs no protocol change (no
+  `protocol.d/` note). It also covers a trigger the client cannot see (a link the
+  client never noticed was dead), which (b)/(c) would not.
+- **D2 — when the daemon says «nothing runs» and the screen shows a stale
+  bracket: close it AND re-attach (recommended, picked)** over closing only. The
+  owner's workaround (leave, enter) is exactly a fresh attach, and it is what
+  restores the reply's tail a missed stream may lack; closing alone could leave a
+  half-drawn answer. The re-attach is the existing takeover path
+  (`session-controller.ts:287-297`: a NEW watcher → detach + fresh open → the
+  `history` activity), never a second session path (§7 «one session path»).
+- **D3 — ■ when the screen thinks something runs: cancel as today, then ask the
+  daemon (recommended, picked).** If the answer is «nothing runs», apply D2. No
+  timer: the read is issued after the cancel and answered whenever it lands.
+- **D4 — a stale bracket closes with outcome `ended`, no notice row**
+  (recommended, picked): the daemon reported the turn finished; inventing
+  «interrupted» would be a lie in the transcript (`session-feed.ts:12-13`).
+
+### Load-bearing assumption
+
+**A `session/list` read issued at time R that reports `running: false` for this
+session proves that every turn whose bracket was opened before R, and that has
+folded no event since R, is no longer running daemon-side.** It holds because
+the daemon's `running` covers «a turn or a compaction is running»
+(`session.ts:2658-2659`) and a turn that started before R would still be running
+at R or have ended by then; a turn that starts AFTER R opens a NEW bracket after
+R (excluded by the rule), and any event folded after R for the shown turn means
+the stream is alive (excluded). Hence the guards in the pure module below are
+exactly the proof's premises; without them the reconcile could close a live
+turn. The executor must pin each premise with a test (T3).
+
+### Preconditions
+
+- The bracket is the single source of «running» for every indicator:
+  `composer.running` / `turnRunning` are `transcript.turn !== null`
+  (`session-screen-controller.ts:1254`, `:1275`; `session-view.ts:491`).
+- The header title is `shownTitle` (`session-screen-controller.ts:758`,
+  `:1138`, `:1166`).
+- The attach success point and the link up/down signal exist and are the ONE
+  place every (re)attach and reconnect passes: `attach()` success
+  (`session-screen-controller.ts:1671-1711`) and `link(up)`
+  (`:1980-1981` → `feed.link`, `session-feed.ts:540-543`).
+- Streams fold in order through one gate (`session-feed.ts:485`), so a stale
+  fold must be ABANDONED (release its gate slot) — closing the bracket alone
+  would leave every later turn queued behind it.
+- §7 «logic in pure modules»: the reconcile decision goes in a React-free pure
+  module; the controller only wires it.
+
+### Design
+
+1. **Pure module `apps/mobile/src/turn-reconcile.ts`** (new, React-free):
+   - `reconcileTurn(input) → { close: null | { turnId } }` where `input` =
+     `{ bracket: { turnId, openedAtSeq } | null, readIssuedAtSeq, lastFoldSeq,
+     row: { running: boolean } | undefined }`. Closes only when `row` exists,
+     `row.running === false`, `bracket !== null`,
+     `bracket.openedAtSeq < readIssuedAtSeq`, and `lastFoldSeq <
+     readIssuedAtSeq` (the load-bearing premises). A missing row (session off the
+     page, a failed read) → keep.
+   - `reconcileTitle(input) → string | null`: the row's title, unless a live
+     title notice arrived after the read was issued (`noticeSeq >
+     readIssuedAtSeq`) or the row is absent → null (keep).
+   - The «seq» is a monotonic counter the controller bumps on every fold /
+     bracket open / notice — not a clock.
+2. **`transcript.ts`: `turn_ended` names its turn.** Add `turnId` to the
+   `turn_ended` input; `endTurn` clears the bracket only when
+   `state.turn?.turnId === input.turnId` (else returns state unchanged). Every
+   existing producer (`session-feed.ts:408`) passes its own `turnId`.
+3. **`session-feed.ts`: `abandon(turnId)`.** Marks that turn's fold abandoned:
+   its remaining events and its `finish` put nothing, its iterator is
+   `return()`-ed (best effort, never awaited), and its gate slot is released at
+   once so queued streams proceed. Also exposes the fold counter the reconcile
+   reads (or the controller counts `put`s it routes — executor's choice, smallest
+   diff).
+4. **`session-screen-controller.ts`: one `reconcile(reason)` function**, called
+   (a) after every successful `attach()` (replacing/extending `lookUpCwd`'s
+   one-shot read, which keeps its cwd job), (b) on every `link(true)`, (c) after
+   `stop()` (D3) — also when `stop()` finds no `ownControl`/`foreign` to call.
+   It records `readIssuedAtSeq`, calls `infoPort.sessionList()`, finds this
+   session's row, then applies `reconcileTitle` (sets `shownTitle`, `emit`) and
+   `reconcileTurn`; on `close`: `feed.abandon(turnId)`, put
+   `turn_ended{turnId, outcome:"ended"}`, clear `foreign`/`ownControl` for that
+   turn, then re-attach through the takeover (D2) with a fresh watcher identity
+   (today `watcher` is one `const`, `:1629` — make it per-attach). One read in
+   flight at a time; a second trigger while one is in flight re-runs once after
+   it (no storm on a flapping link). A failed read changes nothing and is traced
+   (`deps.trace`), never thrown.
+5. **No client / protocol / daemon change.** (If T0 shows the client itself
+   keeps a stream open in a covered trigger — e.g. the `detach` rethrow at
+   `remote-session.ts:1936-1941` — that is a SEPARATE fix: STOP and amend this
+   plan rather than widening the diff silently, §8.)
+
+### Files
+
+1. `apps/mobile/src/turn-reconcile.ts` (new) + `apps/mobile/test/turn-reconcile.test.ts` (new)
+2. `apps/mobile/src/transcript.ts` (`turn_ended.turnId`, guarded `endTurn`)
+3. `apps/mobile/src/session-feed.ts` (`abandon`, pass `turnId` to `turn_ended`)
+4. `apps/mobile/src/session-screen-controller.ts` (`reconcile`, per-attach watcher, `stop` follow-up)
+5. Tests: `apps/mobile/test/session-feed.test.ts`, a new
+   `apps/mobile/test/session-screen-stale-running.test.ts` (copy the fake
+   handle/controller setup of an existing `session-screen-*.test.ts`), the
+   transcript test for `endTurn`
+6. `apps/mobile/e2e/flows/11b-turn-ended-away.yaml` (+ its `.js` hooks, README
+   row)
+7. `changelog.d/mobile-stale-running.fixed.md`
+
+### Failure modes
+
+- **Race: a turn starts right after the read** → its bracket opens after R →
+  kept (premise). **Its stream folds an event after R** → kept.
+- **Read fails / times out / link drops mid-read** → nothing changes; the next
+  `link(true)` reconciles again. Never a silent clear on no answer.
+- **Session not on the first `session/list` page** → row absent → keep (traced).
+  Acceptable: the screen's own session was just attached, so it is recent;
+  noted as debt.
+- **Late `turn_end` of the abandoned stream** → the feed drops it; and
+  `endTurn`'s turnId guard means even a leaked one cannot close a newer bracket.
+- **Re-attach (D2) fails** → the bracket is already closed (daemon truth); the
+  screen shows the existing failed/reconnecting banner from `attach()`'s failure
+  path (`:1655-1669`). No loop: D2 runs only on a `close` decision, and a fresh
+  attach that shows no turn produces none.
+- **Compaction running** (`running: true` while no turn) → keep; the
+  compaction's own bracket logic is untouched.
+- **Own turn in flight but not yet acked when the read lands** → its bracket was
+  opened before R and may have folded nothing; the daemon may say
+  `running:false` because the prompt has not reached it. GUARD: never close an
+  OWN bracket whose prompt is not yet acked (`accepted` unresolved,
+  `session-feed.ts:400`) — add `acked` to the input; T3 pins it.
+- **Version skew** — none: no wire change; an older daemon's list has the same
+  fields.
+- **Title notice and read cross** → the notice after R wins (`reconcileTitle`).
+
+### Tests (red before green, §9)
+
+- **T0 (repro, mandatory first, e2e):** `11b-turn-ended-away.yaml` — a laptop
+  HOLD turn on ALPHA, phone on the session (`turn-running`); cut the PHONE's link
+  only while the daemon keeps running (add a hook that drops the phone's leg, or
+  stop serve AFTER the hold is released and the laptop saw `turn_end` — whichever
+  the harness supports; Maestro cannot foreground without relaunching,
+  `flows/10-background-ask.yaml:41-48`, so «background» is not usable); end the
+  turn; restart serve; let the app reconnect WITHOUT leaving → assert
+  `turn-idle` and the header title equals the daemon's. Expected RED on main. If
+  it is GREEN, record it and rely on T1–T2 as the red evidence (they test the
+  property directly) — say so in Execution; do not loop on the harness (§0).
+- **T1 (controller, red today):** attach a session whose foreign-turn activity
+  NEVER settles; `sessionList` answers `running:false, title:"Classifica serie
+  A"`; fire `link(true)` → `turn-idle` (bracket null), title updated, a fresh
+  attach happened (takeover), and a NEW turn activity afterwards folds (gate
+  released).
+- **T2 (Stop, red today):** same stale bracket; press ■ → cancel issued, then the
+  list read → bracket cleared. And ■ with no `foreign`/`ownControl` at all → the
+  read still happens.
+- **T3 (pure, each premise):** keep when `running:true`; keep when bracket opened
+  after R; keep when a fold after R; keep when own and not acked; keep on missing
+  row; close only when all premises hold. Mutation: drop one guard → its test
+  fails.
+- **T4 (transcript):** `turn_ended` for turn A leaves turn B's bracket open.
+- **T5 (feed):** `abandon(A)` releases the gate (a queued stream B folds) and a
+  later event/end of A changes nothing.
+- **T6 (title race):** a notice after R beats the read's title.
+- **T7 (failure):** a rejected `sessionList` leaves bracket and title unchanged,
+  no throw.
+- Gate before done: `bun run check` (lint baseline clean) + the mobile e2e flow
+  11b (and 11 still green).
+
+## Execution
+
+*—*
+
+## Review
+
+*—*
