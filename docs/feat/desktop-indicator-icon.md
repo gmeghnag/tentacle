@@ -143,6 +143,13 @@ Review round 1 has no HIGH/MEDIUM finding (APPROVE), so no production code or te
 
 *— deepseek, 2026-12-02*
 
+### Finish (orchestrator)
+
+- **Windows:** PC back online; `native/desktop-win` synced to `C:/Users/giuli/tentacle-icon`, `cargo build` OK (1 manifest warning: unused `serde`), `cargo test` **43 pass / 0 fail** (9 + 17 + 17). No tray screenshot: the PC is in use, the tray app was not launched.
+- **macOS visual:** the branch's `iconRGBA` rendered to PNG at 40/32/20 px, light + dark, every state (idle, active 100/60/25 %, reduce motion, stopped): ring empties clockwise from 12, orbit dot moves, strike reads on both themes. At 20 px (@1x external display) the mascot drops to scale 1 inside the ring — by design, owner to judge. The new build got both TCC grants (owner) and armed a real 90 s lease on the bar, but no on-screen screenshot exists: this terminal has no Screen Recording and the helper's `shot` is window-only. **Pending: the owner's glance at the live bar.**
+
+*— claude-opus-5-5, 2026-12-02*
+
 *— (reviewer to sign)*
 
 ### Round 1 (fresh context)
