@@ -214,4 +214,31 @@ Red before green, red on the assertion (stub the new types so the code compiles)
 
 ## Execution
 
+*— claude-sonnet-5-5, 2026-12-02*
+
+**Status: S1 (macOS) DONE; S2 (Windows) NOT DONE; S0 NOT RUN.** The PC is not reachable from this session: `ssh` needs an approval that a non-interactive run cannot get, and there is no `cargo` on this Mac. The Windows part is load-bearing and cannot be compiled here, so I did not write it blind. **Decision needed:** run S0 on the PC (does the second helper report `controls.hotkey: false`?), then give S2 to a session that can build and test on the PC.
+
+**Load-bearing check (re-run on macOS).** The one door for a token is `ActionLatch.arm` (`Control.swift`), reached only through `armOutcome` (`main.swift` `armResult`). Every removal goes through `disarm` / `lookup` / `clearAll` / `collectExpired` / `dropExpiredLocked`. Holds, no contradiction found.
+
+**As built (S1).**
+- `IndicatorGroup.swift` (new): pure `indicatorShow` / `indicatorWantsIdle`, the `GroupLocks` protocol, `IndicatorGroup` (per-helper state, `evaluate()`, `takeArmed` with a 500 ms real-time retry, `releaseArmed` with the 10 s busy tail), `FlockLocks` (passwd home, folder 0700, files 0600, `O_NOFOLLOW|O_CLOEXEC`, inode check; `busy` is a shared flock).
+- `Control.swift`: `ActionLatch` gets `inflight` + `onIdle` (called under the latch lock, only to `flock(UN)`; it never waits). Every removal path calls it. `DesktopControl` takes `group` / `iconConfirm`; `refresh()` hides or shows through the rule; `tick()` (now internal) stops everything with `controls-lost` if the armed file was replaced. `armOutcome` is `async`: controls, `takeArmed` (busy / not_armed), icon confirmed (≤1 s, polled), latch. The retry never runs under the latch's lock.
+- `StatusItem.swift`: the item is optional; `show()` creates it (with `autosaveName`), `hide()` cancels the menu then removes it.
+- `main.swift`: builds the group with `FlockLocks()`, awaits the arm.
+- No TS, wire or protocol change; no `protocol.d` note.
+
+**Drift.** (1) With no group (`group: nil`, tests only) behaviour is the old one; `confirmIcon` returns true when there is no indicator. `main.swift` always builds both. (2) `iconConfirm` is an injectable closure so M4 needs no UI. (3) The T2 simulation did not catch «never release idle» (the rule still gives one icon, but it jumps back to the old holder). The assertion «the icon stays with the last helper that acted» in `testTheIconStaysWithTheLastHelperThatActed` catches it. (4) The Windows `menu: soonest-expiring token` change is not done.
+
+**Tests** (`swift test`, 93 pass, 0 fail): `IndicatorRulesTests` (T1, T2), `IndicatorGroupTests` (M1–M8 and the icon-stays test); `ControlTests.testArmReadsTheControlsLive…` made `async`. The M6 child is `/usr/bin/perl` with `flock` (BSD `lockf` not checked).
+
+**Mutations (each red, then reverted):**
+- T1: drop `armed ||` from `indicatorShow` → `testShowAndIdleTruthTable` failed (22 assertion failures). T2 alone does not catch it (an armed helper is also busy): equivalent mutant there.
+- Never release `idle` → `testTheIconStaysWithTheLastHelperThatActed` failed (2 assertions). T2 passed under it.
+- M1: `takeArmed` always true → `testASecondHelperCannotArmWhileTheFirstIs` failed.
+- M2: drop the release in `disarm` → `testEveryWayToEndTheLastTokenFreesTheNextArm` failed on «disarm».
+- M5: latch lock held for the whole arm → the test never returned (self-deadlock, killed): red by hang, not by assertion.
+- Not run: M2 for the other four ways, M3, M4, M7 mutations.
+
+**Not verified.** The real status item on the bar (4 helpers → one icon; position stable after it passes between processes): owner's glance, arranged by the orchestrator. `hide()` / `show()` and `isShown` run only in a real app, so no test covers them.
+
 ## Review
