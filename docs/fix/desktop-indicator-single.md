@@ -255,3 +255,26 @@ Owner OK'd two helpers on the Windows PC. `native/desktop-win` built from `main`
 **The second helper reports `hotkey:false` → the plan's Windows hotkey premise HOLDS; S2 may proceed.** Not foreseen by the plan: B's `inputTap` is ALSO false — the second low-level hook fails too. S2 must state what that means for B's «own input stops it» path (a second helper cannot see the person's input) and cover it in the design (only the icon holder needs the tap, or it is a gap to close). Both helpers exited cleanly; no tentacle-desktop process left on the PC.
 
 **For S2's executor:** the orchestrator gives the Windows test-PC access in the run's brief (not in the repo). Interactive-session runs need a one-shot `schtasks /it` task — over plain ssh the helper is in session 0 and answers `no_desktop`. Light load, never reboot or log off, delete the scheduled task afterwards.
+
+### Review round 1
+
+*— claude-opus-5-5, 2026-12-02* (fresh context; same model as the planner, different from the executor)
+
+**Verdict: REQUEST-CHANGES.** The main bug is fixed on macOS: two helpers can no longer be armed together. Four things block.
+
+1. **HIGH: a Stop can be followed at once by another process taking control.** `Control.swift:686`, `IndicatorGroup.swift:119`. A is armed and B's arm is waiting in its 500 ms retry. The person presses ⌃⌥⎋. A stops and frees the lock, then B takes it and arms. I ran this with the stop sent to both helpers: B's result was `armed`, with a live token. The wait was meant for short checks by other helpers, but it also waits out a real holder. The plan calls this «as today», but today B does not wait for A. Fix: every stop cancels this helper's arms in flight (a stop counter in the latch, checked in `latch.arm`), and the retry gets much shorter, because a menu Stop on A never reaches B.
+2. **HIGH: a token removed during its own re-arm comes back.** `Control.swift:699`. The arm now has a wait in the middle (the icon, up to 1 s). If `disarm` or the kill switch lands there, the token is removed and then stored again as new. I ran both: the token was live again after each. If TS's `disarm` has already arrived, nothing removes the token until it expires. The icon then says «controlling» and every other process gets `busy`. Before this branch the arm had no wait in the middle. Fix: a disarm or a stop cancels an arm in flight for that token.
+3. **MEDIUM: helpers mistake each other's checks for real locks.** `IndicatorGroup.swift:250`, `:311`. To check a lock, a helper takes it for a moment. Another helper checking at that moment sees it as held. Then the icon hides or moves with nobody armed, and `:156` can end the 10 s struck icon early. Measured with 5 groups (threads of one process, tick 5 ms, 100 times faster than real): 147 icon changes in 2,000 ticks at random times, 420 when the ticks line up. Not measured with real processes at 0.5 s. Fix: check `armed` with `LOCK_SH`; for `busy`, check again before believing it.
+4. **MEDIUM: the Windows half (S2) is missing.** The approved Implementation includes it. Windows still shows one tray icon per process. S0 also found that a second helper has `inputTap: false`; the plan does not cover that yet.
+
+**Test gap (MEDIUM):** removing the lock release in `dropExpiredLocked` (`Control.swift:229`) leaves every `IndicatorGroupTests` test green. Both `live()` and `isArmed` use that path, so a token that expires there could keep the lock, and no test would notice. Also, the comment above T2 claims a mutation that T2 does not catch (Execution says so).
+
+**Gate:** `bun run desktop:test` 93 pass, 0 fail. `lint` and `typecheck` clean. Full `bun run test` not run.
+
+**Mutations, all reverted (`git status` clean before this section):** caught: release in `clearAll`, `lookup` and `collectExpired`; the replaced-file check; the icon refusal; releasing with a token left. Not caught: `dropExpiredLocked`. During the «token left» mutation, M6's close-on-exec check also failed, only because the lock was no longer held.
+
+**Attacks that found nothing:** a lock-order deadlock (the group never calls the latch); a hide racing an arm (both run on the main thread, and the show comes after the lock); a lock inherited by a child (`O_CLOEXEC`); a replaced lock file (stopped within one tick).
+
+**Not verified:** the real menu bar, `show()`/`hide()`, and whether removing the item makes macOS forget its place in the bar (owner's glance).
+
+**Executor:** honest. It declared the missing Windows half and the mutations it did not run.
