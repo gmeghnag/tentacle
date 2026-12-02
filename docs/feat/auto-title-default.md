@@ -481,3 +481,33 @@ Every mutation was reverted; `git status` was clean afterwards.
   remembers affects only other requests that ask for "off".
 - Title failures never reach the turn-error channel.
 - A compaction's end does not wake the gate. The plan accepts this.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-02* (same reviewer as Round 1; commits `453a237b` and `6f8f53a4`)
+
+**Verdict: PASS.** All four findings are fixed, and I found no new problem.
+
+| Finding | Fix | How I checked it |
+|---|---|---|
+| 1. A session that declines blocks the next one | The gate goes on to the next waiting session | Undoing the fix fails three tests |
+| 2. A session without a title model blocks the others | It stops waiting (`hosted-session.ts:5494`) | Undoing the fix fails `F2` |
+| 3. Only prompts were tested across sessions | Three new tests | Breaking the resumed turn, send-now or compaction fails its own test |
+| 4. The "next session goes" steps were untested | Four new tests | Removing the step after a success, failure, rename or close fails its own test |
+
+My Round 1 repro file failed 3 of 5 tests before; now all 5 pass.
+
+**One mutation survived, and it is harmless.** Keeping the wish when a session
+declines (`:5445`) fails no test. The gate now moves on either way.
+
+**The two changed CLI tests:**
+
+- `serve-autoaccept-unattended.test.ts` now waits for a tool result instead of
+  counting requests. The plan said to turn titles off in such tests instead. The
+  new check still works: it fails when the daemon stops answering the ask. LOW.
+- `ps-cmd.test.ts` now uses the test's own process ID. This has nothing to do
+  with titles.
+
+**Gate:** 12 test files, 281 pass, 0 fail. `session-titles.test.ts` run 10 times:
+330 pass, 0 fail. Lint and typecheck are clean. All mutations were reverted.
+Not run: the full suite and the simulator gate.
