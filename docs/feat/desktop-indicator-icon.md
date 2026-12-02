@@ -99,7 +99,7 @@ Red first (the symbols don't exist → assert RED on the first property, stub `i
 - Mutations (each reverted): ring direction flipped → 150 failures; clamp dropped → 2; reduce motion ignored → 1. Parity: a corrupted Swift row → the bun parity test fails.
 - `scripts/test/desktop-mascot-parity.test.ts` (3 pass, biome clean), `changelog.d/desktop-indicator-icon.changed.md`.
 
-**Windows: PARTIAL, NOT COMPILED OR RUN.** Written: `icon.rs` (pure rasteriser + `bgra`), `status.rs` (`Lease`, `icon_frame`), `state.rs` (`STOPPED_AT`, `icon_frame(reduce_motion)`), `sys.rs` (`IconInfo`, `CreateIconIndirect`, `CreateBitmap`, `SystemParametersInfoW`, `RegGetValueW`, consts), `tray.rs` (`build_icon`, `ink()` by theme luminance, `reduce_motion()`, `LAST_ICON` destroyed after each `NIM_MODIFY`, previous icon kept if creation fails), `lib.rs`, `tests/icon.rs`. No `cargo` on this Mac, and the PC scripts (`ssh`/`scp` to 192.168.1.2) were refused by the permission layer, so none of it has been built. Next: run `.tentacle/tmp/desktop-indicator-icon/sync.sh` then `cargo.sh test` (own remote dir `tentacle-icon`, not d5's).
+**Windows: PARTIAL, NOT COMPILED OR RUN.** Written: `icon.rs` (pure rasteriser + `bgra`), `status.rs` (`Lease`, `icon_frame`), `state.rs` (`STOPPED_AT`, `icon_frame(reduce_motion)`), `sys.rs` (`IconInfo`, `CreateIconIndirect`, `CreateBitmap`, `SystemParametersInfoW`, `RegGetValueW`, consts), `tray.rs` (`build_icon`, `ink()` by theme luminance, `reduce_motion()`, `LAST_ICON` destroyed after each `NIM_MODIFY`, previous icon kept if creation fails), `lib.rs`, `tests/icon.rs`. No `cargo` on this Mac, and the PC scripts (`ssh`/`scp` to the Windows test PC) were refused by the permission layer, so none of it has been built. Next: run `.tentacle/tmp/desktop-indicator-icon/sync.sh` then `cargo.sh test` (own remote dir `tentacle-icon`, not d5's).
 
 **Drift.** (1) `latch::Armed` already had `armed_at_ms` (set in `arm`), so no `latch.rs` change. (2) Windows tests are in a new `tests/icon.rs`, not `pure.rs` (smaller diff). (3) The Windows ink/reduce-motion helpers live in `tray.rs`, not `icon.rs`.
 
@@ -135,7 +135,7 @@ Review round 1 has no HIGH/MEDIUM finding (APPROVE), so no production code or te
 ### Finish (deepseek)
 
 - **Merge: clean, no conflict.** `git merge main` → `06858b7d`, one merge commit, tree clean; `node_modules` already present, no install needed (`bun run typecheck` resolves the merged deps).
-- **Windows: NOT RUN — the PC is unreachable.** `ssh -i ~/.ssh/win-pc-key giuli@192.168.1.2` → `connect … port 22: Operation timed out`, then `No route to host`; `ping 192.168.1.2` 3/3 lost. The host is off or asleep, so `sync.sh` never ran and there are **no `cargo build` / `cargo test` numbers** for `native/desktop-win` on this branch. No cargo on this Mac either (`which cargo` empty). Still outstanding: sync `native/desktop-win` to `C:/Users/giuli/tentacle-icon` and run `cargo build` + `cargo test` there.
+- **Windows: NOT RUN — the PC is unreachable.** `ssh` to the Windows test PC → `connect … port 22: Operation timed out`, then `No route to host`; `ping` 3/3 lost. The host is off or asleep, so `sync.sh` never ran and there are **no `cargo build` / `cargo test` numbers** for `native/desktop-win` on this branch. No cargo on this Mac either (`which cargo` empty). Still outstanding: sync `native/desktop-win` to a scratch folder on the PC and run `cargo build` + `cargo test` there.
 - **macOS helper:** `swift test` in `native/desktop-mac` → **81 tests, 0 failures**, suite `TentacleDesktopTests` passed (includes `IconFrameTests`).
 - **Gate (`bun run check` parts):** `bun run typecheck` clean; `bun run lint` clean (3102 files, no fixes); `bun run test` (full, parallel, 14 workers) → **24111 pass, 16 skip, 0 fail** across 1652 files, 91.9 s. Parity test on its own: 3 pass / 0 fail.
 - **Fails also on main: none** — the full suite had zero failures, so nothing to attribute to the base branch.
@@ -145,7 +145,7 @@ Review round 1 has no HIGH/MEDIUM finding (APPROVE), so no production code or te
 
 ### Finish (orchestrator)
 
-- **Windows:** PC back online; `native/desktop-win` synced to `C:/Users/giuli/tentacle-icon`, `cargo build` OK (1 manifest warning: unused `serde`), `cargo test` **43 pass / 0 fail** (9 + 17 + 17). No tray screenshot: the PC is in use, the tray app was not launched.
+- **Windows:** PC back online; `native/desktop-win` synced to a scratch folder on the PC, `cargo build` OK (1 manifest warning: unused `serde`), `cargo test` **43 pass / 0 fail** (9 + 17 + 17). No tray screenshot: the PC is in use, the tray app was not launched.
 - **macOS visual:** the branch's `iconRGBA` rendered to PNG at 40/32/20 px, light + dark, every state (idle, active 100/60/25 %, reduce motion, stopped): ring empties clockwise from 12, orbit dot moves, strike reads on both themes. At 20 px (@1x external display) the mascot drops to scale 1 inside the ring — by design, owner to judge. The new build got both TCC grants (owner) and armed a real 90 s lease on the bar, but no on-screen screenshot exists: this terminal has no Screen Recording and the helper's `shot` is window-only. **Pending: the owner's glance at the live bar.**
 
 *— claude-opus-5-5, 2026-12-02*
