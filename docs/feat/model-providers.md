@@ -726,3 +726,34 @@ Gate: typecheck clean, lint clean (3109 files). `bun run test`: **24201 pass, 16
 **Attacks that found nothing:** a missing `${VAR}` in old shape stays literal (and migrate refuses `${X}` literals: `asText`); an alias with its own connection never gets the main key; a provider with no alias has its key file hidden; the pod relay never calls without a key; `config set apiKey '${NAME}'` passes only for an exact reference; the migrate backup is written `wx` 0600 before the write and removed when the file changed. Mobile: only a test typing change, so no e2e run.
 
 **Executor:** the work is careful and well commented, and its tests are not vacuous. It missed one generated file and two paths the old shape still takes.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-02* (same reviewer and session as round 1, so not a fresh context; same model as the planner)
+
+**Verdict: REQUEST-CHANGES.** The three round 1 findings are fixed. One new MEDIUM, which round 1 missed.
+
+Reviewed `1978ed1a..HEAD`: the fixes are in `90a4a6c6`; `HEAD~1` alone shows only a test change.
+Gate on the clean tree: typecheck and lint clean; `bun run test` **24209 pass, 16 skip, 0 fail**.
+
+| Round 1 finding | Now | Mutation (one at a time, put back) |
+| --- | --- | --- |
+| 1 stale skill file | fixed | drop `migrate` from `SKILL.md` → 1 red |
+| 2 migrate loses an env key | fixed: refuses, writes nothing | empty env in the check → 3 red; CLI passes no env → 1 red; empty alias list → 2 red |
+| 3 old-shape daemon start | fixed: passes the id | always the label → 1 red; always the id → 1 red |
+
+1. **MEDIUM (new): the daemon can use another server than the TUI.** `serve-start.ts:178` and `load.ts:1190`.
+   New-shape file with `model: "sonnet"` (cloud), and the alias `qwen` on `home`. Start with `TENTACLE_MODEL=qwen` and `TENTACLE_CONTEXT_WINDOW=32000` (or `TENTACLE_MAX_TOKENS`).
+   The label is then the server id, not the alias. So the daemon gets `--model qwen-id` and reads it as an id on the main provider.
+   Trace (`.tentacle/tmp/model-providers/rv/round2.ts`): TUI `qwen-id @ http://127.0.0.1:11434/v1`, no key; daemon `qwen-id @ https://api.anthropic.com/v1`, with the cloud key.
+   A chat the user runs locally would go to the cloud after `/remote-control` or `/detach`. D4 exists to prevent this.
+   Fix: keep the chosen alias apart from the label on screen, and start the daemon on it without losing the limit variables (`--model <alias>` clears them). Add a red test.
+
+**Corrections to round 1**
+- `skills:gen` has no `--check` flag. I passed one that does not exist, so the normal run wrote the file. It is not a bug in the script.
+- The first full test run overlapped with my mutations. The counts came from a later, clean run; a further run gave the failing test's name.
+- The three mutations ran together, not one by one.
+- "Attacks that found nothing" was mostly code reading. Run since: migrate refuses a literal `${X}`, and only an exact `${NAME}` counts as a reference.
+- Finding 3 came from reading the code, not from starting a daemon. Round 2 also did not start one; it loaded the config both ways.
+- There is no premise table in either round.
+- I tried one `cd` into the scratch folder (refused), and wrote one log to this worktree's `.tentacle/tmp` (removed).
