@@ -447,3 +447,36 @@ persistence) → **Implementation APPROVED.**
    - Unit tests: 5 new in `tool-steps.test.ts`, 1 in `transcript-cell.test.ts`; the old thread/fold tests unwrap group cells via a local `stepLayout` wrapper.
    - Mutations (all reverted): grouping disabled (`toolRunGroups(...).slice(0,0)`) → `53-tool-group` GATE FAIL (red; same as base, which has no grouping), restored → GATE PASS; `groupCellView` ignoring `open` → groupCellView test red; `groupOpen: false` in `cellDataOf` → groupOpen test red.
    - e2e: `53-tool-group` PASS, `29-tool-rows` PASS, `38-running-row` PASS.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-02* (fresh context; a different model from the executor)
+
+**Verdict: APPROVE-WITH-NITS.** I reviewed `62e41a58..HEAD`, which covers the fix round and the kit regeneration.
+
+**Gate:**
+- `bun run typecheck`: clean.
+- `bun run lint`: clean (3088 files).
+- `bun run test`: **24023 pass · 0 fail · 16 skip**. That is the same 16 skips as round 1, so none is new.
+- e2e summaries in `.tentacle/tmp/e2e-mobile/*/summary.txt`: `53-tool-group` GATE PASS, `29-tool-rows` GATE PASS, `38-running-row` GATE PASS (after two earlier FAIL runs of 38 during the fix). I did not re-run the simulator myself. The red-on-base for 53 rests on the executor's mutation (grouping disabled → GATE FAIL).
+
+**Round 1 findings:**
+1. D6 fallout: fixed (gate green).
+2. Per-call tests: fixed (gate green).
+3. Kit drift: fixed (gate green).
+4. Phone slice: present (`tool-steps.ts` `groupCells`/`groupCellView`, `transcript-cell.ts`, `TranscriptRow.tsx`, flow 53).
+
+**Mutations (all reverted; `git status` clean after each):**
+- I dropped `agent_task` from phone `solo` (`tool-steps.ts` `groupCells`). The sub-agent boundary test went red.
+- I dropped `a.done === o.done` from `sameStepCell` (`transcript-cell.ts`). **No test went red.**
+
+**Attacks tried:**
+- **(a) A group anchor without a `step` cell.** Not possible: every non-block, non-merged tool row gets a `step` cell (`tool-steps.ts:323-366`). Merged calls are mapped `transparent`, so the anchor always draws. Holds.
+- **(b) Context rows.** They are `gap`, as D2 says. Holds.
+- **(c) `· N done` on the phone.** It uses core's `doneNote`, ticks from its own interval and is keyed on `current.at`. Holds.
+
+**Nits (not blocking):**
+1. **Test gap:** no test pins the `done` comparison in `sameStepCell` (`transcript-cell.ts`). If someone removes that line, a parallel member that settles while `current` stays the same would leave `· N done` stale.
+2. **Drift from D3, accepted:** the phone never makes the asked call `solo`; the plan's fallback was the running call. Justified, because the ask is a sheet and a collapsed live group already shows the running call. The doc records it under Fix round 1.
+
+**Executor behaviour:** it fixed all four findings, mutation-tested the phone slice including an e2e red, and recorded the drift honestly.
