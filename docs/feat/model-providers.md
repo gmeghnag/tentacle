@@ -682,3 +682,19 @@ S2, S3 and S4 are not started. Each has its own branch; S2 and S4 wait for the
 owner's mockup choice.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-02* (fresh context; same model as the planner, a different model, deepseek, executed)
+
+**Verdict: REQUEST-CHANGES** (S1).
+
+Gate: typecheck clean, lint clean (3109 files). `bun run test`: **24201 pass, 16 skip, 1 fail**.
+
+1. **MEDIUM: the gate is red.** `T8: the shipped skills match the code > every generated block is current` fails. `packages/config/builtin-skills/tentacle/SKILL.md` was not regenerated after the `key-docs.ts` and `config-args.ts` changes: the `model` line is stale, `autoTitle`/`titleModel`/`imageDetail`/`providers` are missing, and so is `migrate`. Fix: `bun run skills:gen`. (Note: `skills:gen --check` writes the file anyway. I put it back by hand.)
+2. **MEDIUM: `config migrate` changes behaviour, but its safety check says the files match.** `migrate.ts:130` resolves both files with `env: {}`. With an old file `{model:{baseURL:X, model:"big"}, models:{fast:{model:"small"}}}` and `TENTACLE_MODEL_API_KEY=sk-env`, `fast` inherits `sk-env` before the migration. After it, `fast` has `apiKeySource: "none"`, no key (scratch trace `.tentacle/tmp/model-providers/rv/env-key.ts`). `/model fast` then sends a request with no key and gets a 401. Either refuse/warn when the old file's main model has no key in the file and an entry inherits it, or give same-server aliases the env key.
+3. **MEDIUM: an old-shape `--model <entry>` breaks the daemon start.** `serve-start.ts:246` now passes `modelLabel(config)`. For an old-shape file started with `--model fast`, that is the entry name (`withMainEntry` sets `mainEntry`). The spawned `daemon --model fast` is refused by `main.ts:1405-1416` (`mode === "daemon" && !newShape && hasOwn(models)`, exit 2). So `/remote-control` and `/detach` fail where they used to start. Pass the alias only for a new-shape file. The new test only pins the new-shape case.
+
+**Mutations** (all reverted, tree byte-identical): dropping `providers` from `keyCommandsOf` → red; dropping `interpolated` from `entryLacksKey` → 3 red (relay `unavailable`, no build, no titles); a new-shape alias inheriting the main `maxTokens` → red.
+
+**Attacks that found nothing:** a missing `${VAR}` in old shape stays literal (and migrate refuses `${X}` literals: `asText`); an alias with its own connection never gets the main key; a provider with no alias has its key file hidden; the pod relay never calls without a key; `config set apiKey '${NAME}'` passes only for an exact reference; the migrate backup is written `wx` 0600 before the write and removed when the file changed. Mobile: only a test typing change, so no e2e run.
+
+**Executor:** the work is careful and well commented, and its tests are not vacuous. It missed one generated file and two paths the old shape still takes.
