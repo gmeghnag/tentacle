@@ -4,6 +4,7 @@ import {
   type ChatRequest,
   type ExecutionEnvironment,
   type ModelProvider,
+  ModelYieldError,
   PermissionBroker,
   type StreamEvent,
   type Tool,
@@ -63,6 +64,8 @@ class TurnModel implements ModelProvider {
 type Step =
   | { readonly text: string }
   | { readonly throws: string }
+  /** The local line gave this low-priority request way (model-providers S3-B). */
+  | { readonly yields: true }
   /** Waits until aborted (then throws), or until `release`d with `text` — ignoring the abort if `ignoreAbort`. */
   | { readonly hang: true; readonly ignoreAbort?: boolean };
 
@@ -91,6 +94,7 @@ class TitleModel implements ModelProvider {
     request.signal?.addEventListener("abort", () => this.order.push("title-aborted"));
     await tick();
     if ("throws" in step) throw new Error(step.throws);
+    if ("yields" in step) throw new ModelYieldError();
     if ("hang" in step) {
       const text = await new Promise<string>((resolve, reject) => {
         this.releases.push(resolve);
@@ -445,6 +449,25 @@ describe("generation (docs/feat/session-titles.md)", () => {
     expect(slow.signal(0)?.aborted).toBe(true);
     expect(b.titles()).toEqual([]);
     expect(late.summary(CWD).title).toBe("please fix the login bug");
+  });
+
+  test("S3-B a title that gives way is no failure: not counted, not reported, asked again, low priority", async () => {
+    // Mutation: count a ModelYieldError as a failure -> titleErrors/failures move.
+    const title = new TitleModel([
+      { yields: true },
+      { yields: true },
+      { yields: true },
+      { text: "Fixed login" },
+    ]);
+    const r = rig(title);
+    const a = sink();
+    const hosted = await firstExchange(r, a);
+    await until(() => a.titles().length === 1);
+    expect(title.calls).toBe(4);
+    expect(r.titleErrors).toEqual([]);
+    expect(r.errors).toEqual([]);
+    expect(title.requests.every((q) => q.priority === "low")).toBe(true);
+    expect(titleOf(hosted)).toEqual({ text: "Fixed login", source: "model" });
   });
 
   test("a factory without a title model never generates (tests, any embedder that omits it)", async () => {

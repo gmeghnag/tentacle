@@ -77,6 +77,7 @@ import {
   type JobController,
   type MessageMedia,
   type ModelProvider,
+  ModelYieldError,
   NOTE_KIND,
   PROJECT_PATHS,
   type PermissionBroker,
@@ -5503,6 +5504,7 @@ export class HostedSession implements TitleGateMember {
     }, this.titleTimeoutMs);
     let raw = "";
     let failure: string | null = null;
+    let gaveWay = false;
     try {
       for await (const event of model.stream({ ...titleRequest(input), signal: job.signal })) {
         if (event.type === "text") {
@@ -5510,12 +5512,27 @@ export class HostedSession implements TitleGateMember {
         }
       }
     } catch (error) {
-      failure = error instanceof Error ? error.message : String(error);
+      if (error instanceof ModelYieldError) {
+        gaveWay = true;
+      } else {
+        failure = error instanceof Error ? error.message : String(error);
+      }
     } finally {
       clearTimeout(timer);
     }
     if (this.titleJob === job) {
       this.titleJob = null;
+    }
+    // The local line gave this low-priority request way (a normal request came,
+    // or the wait ran out the clock): not a failure and not counted. The wish
+    // stays; the title waits again, last in line (model-providers S3-B).
+    if (gaveWay) {
+      // An abort by the slot (a turn took over) is handled below as before:
+      // the wish survives, the next quiet moment retries it.
+      if (!this.closed && (!job.signal.aborted || timedOut)) {
+        this.gate.wake();
+      }
+      return;
     }
     // Taken over (a turn, a compaction, a rename, a close): not ours to finish.
     // The wish SURVIVES a slot's abort — the next quiet moment retries it (OD1).

@@ -3209,8 +3209,16 @@ export class RemoteClient {
    * `model/streamChunked`, `model/countTokens`): wiring two of them would
    * silently turn the third path's images into placeholders.
    */
-  private laptopRequest(request: ChatRequest): ChatRequest {
-    return { ...request, attachments: this.images };
+  private laptopRequest(request: ChatRequest, purpose?: ModelPurpose): ChatRequest {
+    // The LAPTOP decides the queue priority (model-providers S3-B): whatever a pod
+    // sent is dropped; `low` only for the title path (a pod that says "title" can
+    // only lower itself).
+    const { priority: _podPriority, ...own } = request;
+    return {
+      ...own,
+      attachments: this.images,
+      ...(purpose === "title" ? { priority: "low" as const } : {}),
+    };
   }
 
   /**
@@ -3965,7 +3973,9 @@ export class RemoteClient {
       },
       onRequest: async (method, params, context) => {
         if (method === Method.ModelStream) {
-          return this.servingCall(() => this.onModelStream(params as ModelStreamParams));
+          return this.servingCall(() =>
+            this.onModelStream(params as ModelStreamParams, context?.signal),
+          );
         }
         if (method === Method.ModelStreamChunked) {
           return this.servingCall(() =>
@@ -5341,15 +5351,20 @@ export class RemoteClient {
    * response. Kept so an old daemon (which only knows `model/stream`) works
    * against a new laptop.
    */
-  private async onModelStream(params: ModelStreamParams): Promise<ModelStreamResult> {
+  private async onModelStream(
+    params: ModelStreamParams,
+    signal?: AbortSignal,
+  ): Promise<ModelStreamResult> {
     // A named call has the main model's exposure: no laptop-side limit and the
     // request as sent (owner Q1 (c), docs/feat/models-map-pod.md F7).
     const model = this.servingModel(Method.ModelStream, params.purpose, params.model);
     const events: WireStreamEvent[] = [];
     try {
-      for await (const event of model.stream(
-        this.laptopRequest(params.request as unknown as ChatRequest),
-      )) {
+      // The link's signal too: a dead pod must leave the local line (S3-B).
+      for await (const event of model.stream({
+        ...this.laptopRequest(params.request as unknown as ChatRequest, params.purpose),
+        ...(signal ? { signal } : {}),
+      })) {
         events.push(event as WireStreamEvent);
       }
     } catch (error) {
@@ -5560,7 +5575,7 @@ export class RemoteClient {
     };
     try {
       for await (const event of model.stream({
-        ...this.laptopRequest(params.request as unknown as ChatRequest),
+        ...this.laptopRequest(params.request as unknown as ChatRequest, params.purpose),
         ...(signal ? { signal } : {}),
       })) {
         const wire = event as WireStreamEvent;

@@ -99,6 +99,8 @@ export function titleRequest(input: TitleInput): ChatRequest {
     // 64 tokens thinking, the reply has no title and the session keeps its
     // first message — the honest fallback, never an error the user sees.
     reasoning: "off",
+    // A title gives way to any normal request on a local server (S3-B).
+    priority: "low",
   };
 }
 

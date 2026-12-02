@@ -11,6 +11,7 @@ import {
   type TcpProbe,
   withConnectTimeout,
 } from "./connect-timeout.ts";
+import { withLocalGate } from "./local-gate.ts";
 import { OpenAIProvider } from "./openai-provider.ts";
 import { type RetryInfo, RetryingModelProvider } from "./retry.ts";
 
@@ -80,5 +81,9 @@ export function createModelProvider(options: CreateModelProviderOptions): Retryi
   // first gate against an unknown kind, so this only branches on `anthropic`.
   const inner: ModelProvider =
     options.provider === "anthropic" ? new AnthropicProvider(config) : new OpenAIProvider(config);
-  return new RetryingModelProvider(inner, options.onRetry ? { onRetry: options.onRetry } : {});
+  // The line is INSIDE the retry wrapper: its backoff wait holds no slot (S3-B).
+  return new RetryingModelProvider(
+    withLocalGate(inner, options.baseURL),
+    options.onRetry ? { onRetry: options.onRetry } : {},
+  );
 }

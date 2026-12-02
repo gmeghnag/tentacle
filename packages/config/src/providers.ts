@@ -548,23 +548,7 @@ export function lowerProviders(
  * Whether a server is on this machine or its private network, read from the URL
  * as written (D9: no DNS lookup).
  */
-export function isLocalURL(baseURL: string): boolean {
-  let host: string;
-  try {
-    host = new URL(baseURL).hostname.replace(/^\[|\]$/g, "");
-  } catch {
-    return false;
-  }
-  if (host === "localhost" || host === "::1" || /^f[cd][0-9a-f]{2}:/i.test(host)) {
-    return true;
-  }
-  const parts = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host);
-  if (parts === null) {
-    return false;
-  }
-  const [a, b] = [Number(parts[1]), Number(parts[2])];
-  return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
-}
+export { isLocalURL } from "@tentacle/core";
 
 /**
  * Whether the file states models the old way: a non-empty `model` object or

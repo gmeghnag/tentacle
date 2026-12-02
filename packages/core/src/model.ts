@@ -300,6 +300,24 @@ export interface ChatRequest {
    * cannot honour it ignores it — never an error, never a failed turn.
    */
   readonly reasoning?: "off";
+  /**
+   * `"low"`: this request (a session title) gives way to any normal request for
+   * the same local server (model-providers S3-B). Set by the laptop only; not
+   * on the wire, so a pod cannot raise or lower it on its own say.
+   */
+  readonly priority?: "low";
+}
+
+/**
+ * A low-priority request was cancelled so a normal one could run, or was aborted
+ * before it got its turn. It is NOT a failure: the caller keeps its wish and asks
+ * again later (`generateTitle`).
+ */
+export class ModelYieldError extends Error {
+  override readonly name = "ModelYieldError";
+  constructor() {
+    super("model request gave way to a normal request");
+  }
 }
 
 /**

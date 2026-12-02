@@ -381,4 +381,54 @@ fixed sleep: use gates the test opens, and `until`.
 
 ## Execution
 
+*— claude-sonnet-5-5, 2026-12-02* · **PARTIAL: S3-B done; S3-A, S3-C, S3-D not started.**
+
+**Load-bearing check re-run: holds.** `createModelProvider` (`select-provider.ts:61`) is the only
+place a provider class is built (`rg "new (Anthropic|OpenAI)Provider("` → one hit, line 82).
+
+**Order drift.** The plan says A, B, C, D. I built **S3-B first** (it needs nothing from A) and
+stopped there: A, C and D touch `config/load.ts`, `cli/main.ts` and the migrate path, and need
+their own context. Nothing in B depends on them.
+
+### S3-B — local queue (done)
+
+- `core/src/local-url.ts` (new): `isLocalURL` moved here, plus `localServerKey` (`localhost`,
+  `127/8`, `::1` on one port → one key). `config/src/providers.ts` re-exports `isLocalURL`.
+  `core/src/model.ts`: `ChatRequest.priority?: "low"`, `ModelYieldError`.
+- `providers/src/local-gate.ts` (new), wired in `select-provider.ts` **inside** the retry
+  wrapper. A slot is freed once (idempotent `release`) at end, error, early stop or abort (the
+  abort listener frees it; a paused reader never reaches `finally`). Low requests go last. A
+  normal arrival cancels a running title (own `AbortController`, slot freed, then
+  `ModelYieldError`, also when the stream ends quietly). A low request aborted while waiting
+  throws `ModelYieldError`. `yieldRequested` covers a normal arrival between grant and listener.
+- `daemon/session-title.ts`: `titleRequest` sets `priority: "low"`.
+  `hosted-session.ts` `generateTitle`: `ModelYieldError` is not a failure and is not counted; the
+  wish is kept and `gate.wake()` is called (not when the slot aborted it, as before).
+- `client/remote-client.ts`: `laptopRequest(request, purpose)` drops any priority, sets `low`
+  only for `purpose: "title"`; the batch path (`onModelStream`) now passes `context.signal`.
+- Changelog: `changelog.d/model-providers-s3.added.md` (the plan said to extend
+  `model-providers.changed.md`; the task brief asks for one fragment of its own, so I did that).
+
+**Tests (all green, run per file):** `providers/test/local-gate.test.ts` (16),
+`core/test/local-url.test.ts` (18), `client/test/model-priority.test.ts` (7),
+`daemon/test/session-titles.test.ts` (+1). Neighbouring suites (providers, config
+`providers.test.ts`, `named-models`) 405 pass. **No existing test was edited** besides adding a
+`yields` step to the title test's fake. Red-before-green: the repro showed 3 open requests; the
+`createModelProvider` tests assert 1 and fail without the gate.
+
+**Mutations (each made red, then reverted):**
+1. Remove the abort listener → 10 tests fail, including "abort with a PAUSED reader".
+2. Gate outside the retry wrapper (`select-provider.ts`) → "a retrying request lets another
+   through during its backoff" fails (plus the cascade on the shared line).
+3. Drop `signal` from the batch tunnel path → "batch: the request's signal aborts when the link
+   closes" fails.
+4. Count `ModelYieldError` as a failure (`hosted-session.ts`) → the new title test fails.
+
+**Not done / unverified.** S3-A (provider name as the main model, `listModels`, `resolveModel`),
+S3-C (first-run file, port check, migrate), S3-D (`config docs`, `docs:config`, `skills:gen`,
+README, `docs/guide/configuration.md`). The test-guard changes (`TENTACLE_HOME_PORTS`, key
+deletion) belong to S3-C. Biome: clean on the files I touched. I ran `tsc --noEmit` once
+repo-wide by mistake (against the budget rule); the only errors in the touched packages were
+fixed (`local-url.ts` URL typing).
+
 ## Review
