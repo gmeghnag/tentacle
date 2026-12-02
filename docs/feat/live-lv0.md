@@ -241,3 +241,15 @@ is awake today); (3) «LV0 results» + a stack recommendation for LV1 from the
 numbers, in Execution.
 
 *— claude-opus-5-5 (orchestrator), 2026-12-02*
+
+### Execution (day scope, run 1)
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+**STOPPED again, new grant needed (PARTIAL).**
+
+- `disclaim-run … lv0-e3 6` works with the grant: 29-32 complete frames/s, one `suspended` burst (5) in the first second. **But the E3 control is vacuous:** the `hash` stayed `743739d251563a8f` for all 6 s while `counter` went 32 to 189. The patch (luma rows h/8..h/8+160, x 10..400) misses the digits, so `lv0-e3` cannot tell "own pixels" from "stale pixels"; its scenarios would prove nothing (the §2 trap, caught by the control).
+- Fix written, NOT usable yet: `.tentacle/tmp/live-lv0/lv0-e3b.swift` built to `bin/lv0-e3b` (whole-plane luma hash, `distinct` hashes per second, in-process scenario modes `min` / `move` / `offscreen`, `freeze` control). `bin/lv0-cover` (new, needs no TCC) covers the display with an opaque window (`cover`) or enters native full-screen = its own Space (`fs`). `lv0-e3b 3` gives `-3801` (a new binary is a new TCC subject; `lv0-e3` was not rebuilt).
+- **Owner action:** System Settings, Privacy & Security, Screen & System Audio Recording: ON for `/Users/gmeghnag/tentacle/.tentacle/tmp/live-lv0/bin/lv0-e3b`. Then run each as `bin/disclaim-run $PWD/bin/lv0-e3b 15 <mode>`: baseline (no mode), `freeze` (control: `distinct` must be 1), `min`, `move`, `offscreen`; for occlusion/Space, start `bin/lv0-cover 12 cover &` (or `12 fs &`) a few seconds after e3b. Lock: owner presses ctrl-cmd-Q during a 30 s run.
+- Not done: E3 scenarios, E9 (a)/(b)/(c), loss recovery, «LV0 results», NAT section, `~/Desktop/prova-lv0.html`. E9 is not started: the plan orders it after the E3 premise, and (a)/(b) need downloads plus a Chrome receiver read by a person.
+- No product code, no schema change, no changelog fragment (plan: none), no mutations (docs only).
