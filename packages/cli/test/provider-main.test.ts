@@ -121,6 +121,8 @@ describe("a provider name as the main model, server down", () => {
 
   test("TENTACLE_MODEL=home is refused for run too", async () => {
     dir = "";
+    // Save BEFORE setting, or the afterEach restores "home" into the worker.
+    if (!("TENTACLE_MODEL" in saved)) saved.TENTACLE_MODEL = process.env.TENTACLE_MODEL;
     process.env.TENTACLE_MODEL = "home";
     const result = await cliKeepingEnv(["run", "--image", "img"]);
     expect(result.code).toBe(2);
