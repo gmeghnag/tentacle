@@ -265,7 +265,11 @@ describe("a turn's stream", () => {
     const lost = apply(running, { type: "turn_ended", turnId: "t9", outcome: "lost" });
     const lostNotice = lost.rows.at(-1);
     expect(lostNotice?.kind === "notice" ? lostNotice.text : undefined).toBe(TURN_LOST_NOTICE);
-    const interrupted = apply(running, { type: "turn_ended", turnId: "t9", outcome: "interrupted" });
+    const interrupted = apply(running, {
+      type: "turn_ended",
+      turnId: "t9",
+      outcome: "interrupted",
+    });
     const stopped = interrupted.rows.at(-1);
     expect(stopped?.kind === "notice" ? stopped.text : undefined).toBe(TURN_INTERRUPTED_NOTICE);
   });
@@ -698,7 +702,12 @@ describe("harness levels: the TUI's table, so the phone can draw `▲` vs `◇`"
     expect(levelOfRow(closed.rows[0])).toBeUndefined();
     const unsupported = fold([{ type: "unsupported", kind: "brand_new_update" }]);
     expect(levelOfRow(unsupported.rows[0])).toBeUndefined();
-    const failed = apply(lost, { type: "turn_ended", turnId: "t1", outcome: "failed", message: "boom" });
+    const failed = apply(lost, {
+      type: "turn_ended",
+      turnId: "t1",
+      outcome: "failed",
+      message: "boom",
+    });
     expect(failed.rows[0]?.kind === "notice" ? failed.rows[0].text : "").toBe("boom");
     // ...and it is a fault, so it warns like a lost stream (Review round 1).
     expect(levelOfRow(failed.rows[0])).toBe("warn");
@@ -781,7 +790,7 @@ describe("the truncation merge is scoped to the re-ask's OWN round (Review round
       { type: "turn_started", turnId: "t1", own: true },
       text("part one"),
       { type: "truncated_reply", reason: "length", retrying: true },
-      { type: "turn_ended", outcome: "ended" },
+      { type: "turn_ended", turnId: "t1", outcome: "ended" },
       { type: "user_message", text: "another question" },
       { type: "turn_started", turnId: "t2", own: true },
       { type: "truncated_reply", reason: "length", retrying: false },

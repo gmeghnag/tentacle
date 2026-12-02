@@ -1,3 +1,4 @@
+import { describe, expect, test } from "bun:test";
 /**
  * The phone keeps a finished turn «running» (docs/fix/mobile-stale-running.md):
  * a turn end (and the title generated with it) the phone never saw live — the app
@@ -12,7 +13,6 @@
 import type { SessionActivity, SessionEvent } from "@tentacle/client";
 import { PermissionBroker } from "@tentacle/core";
 import type { SessionListResult } from "@tentacle/protocol";
-import { describe, expect, test } from "bun:test";
 import { createSessionController } from "../src/session-controller.ts";
 import type { InfoPort, InfoSession } from "../src/session-info-controller.ts";
 import {
@@ -148,12 +148,16 @@ function harness(
   };
 }
 
-function turn(turnId: string, events: AsyncIterable<SessionEvent>): SessionActivity {
+function turn(
+  turnId: string,
+  events: AsyncIterable<SessionEvent>,
+  cancel: () => void = () => {},
+): SessionActivity {
   return {
     kind: "turn",
     turnId,
     events,
-    cancel: () => {},
+    cancel,
   };
 }
 
@@ -166,35 +170,29 @@ describe("a stale bracket meets the daemon's own truth (docs/fix/mobile-stale-ru
     expect(h.screen.state().view.title).toBe(DAEMON_TITLE);
     // A watched turn whose stream never settles: the bracket the fold can never
     // close by itself.
-    h.fire({
-      ...turn("t1", stale()),
-      cancel: () => {},
-    });
+    h.fire(turn("t1", stale(), () => {}));
     expect(h.screen.state().transcript.turn?.turnId).toBe("t1");
 
     h.screen.link(true);
     await until(() => h.screen.state().transcript.turn === null);
     expect(h.calls.list).toBeGreaterThan(0);
     // The read's title wins over the route's copy: the missed notice recovered.
-    expect(h.screen.state().view.title).toBe(DAEMON_TITLE);    // D2: a TAKEOVER through the one session path (a fresh watcher), never a
+    expect(h.screen.state().view.title).toBe(DAEMON_TITLE); // D2: a TAKEOVER through the one session path (a fresh watcher), never a
     // second attach path — and it is what restores a reply's tail.
     await until(() => h.calls.opens === 2);
     // The abandoned stream released its fold: a NEW turn folds on this screen.
     h.fire(turn("t2", gen([{ type: "text", delta: "the answer" } as never])));
-    await until(() =>
-      h.screen.state().transcript.rows.some((row) => row.kind === "assistant"),
-    );
+    await until(() => h.screen.state().transcript.rows.some((row) => row.kind === "assistant"));
   });
 
   test("T2: ■ on a stale bracket cancels, then asks the daemon and clears it (D3)", async () => {
     const h = harness();
     await h.screen.open();
-    h.fire({
-      ...turn("t1", stale()),
-      cancel: () => {
+    h.fire(
+      turn("t1", stale(), () => {
         h.calls.cancels += 1;
-      },
-    });
+      }),
+    );
     expect(h.screen.state().transcript.turn?.turnId).toBe("t1");
     const before = h.calls.list;
     h.screen.stopTurn();
