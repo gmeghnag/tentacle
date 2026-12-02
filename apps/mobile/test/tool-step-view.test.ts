@@ -361,7 +361,7 @@ describe("isBlock: a row drawn as a block (chart, artifact card) ends the thread
   });
 
   test("no predicate: a chart is a step like any tool (S1 behaviour)", () => {
-    const { cells } = stepLayout([tool("a"), chart("c")], false);
+    const { cells } = stepLayout([chart("c")], false);
     expect(cells.get("c")).toMatchObject({ kind: "step" });
   });
 });

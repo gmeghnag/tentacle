@@ -74,7 +74,7 @@ describe("stillRunningNote (T18)", () => {
       onExit: () => () => {},
     };
     const agentJobs = new AgentJobs(2);
-    agentJobs.bind({ launched: () => "sa-1", ended: () => {} });
+    agentJobs.bind({ launched: () => ({ agentId: "sa-1" }), ended: () => {} });
     const gate = Promise.withResolvers<never>();
     agentJobs.start(
       { callId: "c", agentType: "general", description: "map the repo" },

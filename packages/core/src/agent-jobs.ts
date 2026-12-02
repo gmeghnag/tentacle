@@ -25,12 +25,18 @@ export interface AgentJobSpec {
   readonly callId: string;
   readonly agentType: string;
   readonly description: string;
+  /**
+   * The slug the model asked for (`agent_task{name}`). Only the ledger may turn
+   * it into a NAME: it is unique per session, and the id stays the key
+   * (docs/feat/subagent-slug-model.md D6).
+   */
+  readonly requestedName?: string;
 }
 
 /** Bound by `HostedSession`. Absent (a one-shot, `plain`): background launches are refused. */
 export interface AgentJobHost {
-  /** Mints the `sa-N` id; logs + persists the launch. */
-  launched(spec: AgentJobSpec): string;
+  /** Mints the `sa-N` id (and the name it got, when it got one); logs + persists the launch. */
+  launched(spec: AgentJobSpec): { readonly agentId: string; readonly name?: string };
   /** Logs + persists the end. */
   ended(agentId: string, stopReason: string, report: string): void;
   /**
@@ -127,6 +133,8 @@ export interface AgentJobControls {
 
 export interface RunningAgentJob extends AgentJobSpec {
   readonly agentId: string;
+  /** The name the ledger assigned it — a label, never a key. */
+  readonly name?: string;
 }
 
 /** What `AgentJobs.message` answers: nothing throws, the sender reports. */
@@ -163,7 +171,7 @@ export const AGENT_NOTIFY_PER_CHILD = 8;
 export const AGENT_NOTIFY_WAKES = 3;
 
 export type AgentJobStart =
-  | { readonly ok: true; readonly agentId: string }
+  | { readonly ok: true; readonly agentId: string; readonly name?: string }
   | { readonly ok: false; readonly reason: string };
 
 /**
@@ -194,7 +202,7 @@ export type AgentSlot =
         controller: AbortController,
         seed: AgentJobLive,
         run: (controls: AgentJobControls) => Promise<AgentJobResult>,
-      ) => string | undefined;
+      ) => { readonly agentId: string; readonly name?: string } | undefined;
     }
   | { readonly ok: false; readonly reason: string };
 
@@ -220,6 +228,12 @@ export interface AgentJobLive {
 export interface AgentJobRow {
   readonly id: string;
   readonly callId: string;
+  /**
+   * The slug the model named it (an additive display field): a person reads and
+   * addresses the child by it, while `id` stays the key everywhere
+   * (docs/feat/subagent-slug-model.md). Absent when it was named nothing.
+   */
+  readonly name?: string;
   readonly agentType: string;
   readonly description: string;
   readonly state: string;
@@ -424,6 +438,7 @@ export class AgentJobs {
       return {
         id: job.agentId,
         callId: job.callId,
+        ...(job.name !== undefined ? { name: job.name } : {}),
         agentType: job.agentType,
         description: job.description,
         state: "running",
@@ -473,6 +488,25 @@ export class AgentJobs {
   }
 
   /**
+   * The id a model's `agent_id` names: an ID always wins; otherwise a live
+   * child's NAME is accepted as its alias (D8) — the model chose that slug and
+   * reads it back in every note, so refusing it would cost it a turn for a
+   * wording. `undefined` when nothing matches, and the caller keeps today's
+   * "no such" answer.
+   */
+  resolveAgentId(idOrName: string): string | undefined {
+    if (this.running.has(idOrName) || this.recent.has(idOrName)) {
+      return idOrName;
+    }
+    for (const { job } of this.running.values()) {
+      if (job.name === idOrName) {
+        return job.agentId;
+      }
+    }
+    return undefined;
+  }
+
+  /**
    * Stop one child (owner Q1 a). True if it was running. Its run is aborted with
    * the child's own signal; its exit reports `cancelled`, whichever end the run
    * names (`kill` is a decision, not a report).
@@ -506,13 +540,15 @@ export class AgentJobs {
     if (this.used() >= this.cap) {
       return { ok: false, reason: this.refusal() };
     }
-    const agentId = host.launched(spec);
+    const launched = host.launched(spec);
+    const agentId = launched.agentId;
     const controller = new AbortController();
     const inbox = this.inbox();
     this.running.set(agentId, {
       job: {
         ...spec,
         agentId,
+        ...(launched.name !== undefined ? { name: launched.name } : {}),
         ...(host.now ? { startedAt: host.now() } : { startedAt: 0 }),
       },
       controller,
@@ -527,7 +563,11 @@ export class AgentJobs {
     // Last net: nothing `drive` can throw may escape as an unhandled rejection
     // (Bun exits the process on one). `drive` handles its own failures.
     void this.drive(agentId, spec, controller, run).catch(() => {});
-    return { ok: true, agentId };
+    return {
+      ok: true,
+      agentId,
+      ...(launched.name !== undefined ? { name: launched.name } : {}),
+    };
   }
 
   /**
@@ -571,10 +611,16 @@ export class AgentJobs {
           return undefined;
         }
         // FIRST: a throw here (the log refused) leaves the child foreground.
-        const agentId = host.launched(spec);
+        const launched = host.launched(spec);
+        const agentId = launched.agentId;
         this.foreground.delete(token);
         this.running.set(agentId, {
-          job: { ...spec, agentId, startedAt: entry.startedAt },
+          job: {
+            ...spec,
+            agentId,
+            ...(launched.name !== undefined ? { name: launched.name } : {}),
+            startedAt: entry.startedAt,
+          },
           controller,
           killed: false,
           inbox: entry.inbox,
@@ -587,7 +633,10 @@ export class AgentJobs {
         this.changed();
         // Same last net as `start`: nothing `drive` throws escapes as unhandled.
         void this.drive(agentId, spec, controller, run).catch(() => {});
-        return agentId;
+        return {
+          agentId,
+          ...(launched.name !== undefined ? { name: launched.name } : {}),
+        };
       },
     };
   }
@@ -831,7 +880,11 @@ export class AgentJobs {
     controller: AbortController,
     run: (controls: AgentJobControls) => Promise<AgentJobResult>,
   ): Promise<void> {
-    const inbox = this.running.get(agentId)?.inbox;
+    const started = this.running.get(agentId);
+    const inbox = started?.inbox;
+    // The name (when it has one) is read BEFORE the entry leaves the map: the
+    // exit and the ended record say what the model called this child.
+    const named = started?.job.name !== undefined ? { name: started.job.name } : {};
     let result: AgentJobResult;
     try {
       result = await run({
@@ -866,10 +919,10 @@ export class AgentJobs {
       // Durability is lost, but the live note and the wake still go out: the
       // listeners below run unconditionally, and nothing is left rejected.
     }
-    const exit: AgentJobExit = { ...spec, agentId, ...result, stopReason, report };
+    const exit: AgentJobExit = { ...spec, agentId, ...named, ...result, stopReason, report };
     // BEFORE the listeners: a listener that reports this child (`agent_control
     // status`, a plugin) must find it, never "no such" (root cause C).
-    this.remember({ ...spec, agentId }, stopReason, result.toolUses);
+    this.remember({ ...spec, agentId, ...named }, stopReason, result.toolUses);
     for (const listener of [...this.listeners]) {
       try {
         listener(exit);

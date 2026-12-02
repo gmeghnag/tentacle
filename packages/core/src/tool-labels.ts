@@ -6,7 +6,10 @@
  */
 const TOOL_LABELS: Readonly<Record<string, string>> = {
   shell: "Bash",
-  shell_output: "BashOutput",
+  // A job's read is a READ of what the job printed (docs/feat/job-rows-s3.md
+  // D11): one verb for the TUI row, the phone's step name, the Activity sheet
+  // and the permission prompt, so nothing says `BashOutput` again.
+  shell_output: "Read output",
   shell_kill: "BashKill",
   fs_read: "Read",
   fs_write: "Write",

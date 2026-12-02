@@ -14,7 +14,8 @@
  * torn last line, `mid`) and after the state file (`state`) — for crash tests.
  */
 import type { ChatMessage } from "@tentacle/core";
-import type { KnownLogEntry, LogCursor } from "@tentacle/protocol";
+import type { ArtifactMeta, KnownLogEntry, LogCursor } from "@tentacle/protocol";
+import type { ArtifactSeed } from "../../src/artifact-store.ts";
 import {
   type DaemonSidecar,
   encodeSidecar,
@@ -192,6 +193,23 @@ export class SpyDaemonStore implements DaemonStore {
   private held: Array<() => void> = [];
   private readonly segments = new Map<string, KnownLogEntry[]>();
   private readonly landed = new Map<string, number>();
+  /** The artifact versions kept beside each log (`putArtifact`). */
+  readonly kept = new Map<string, { meta: ArtifactMeta; bytes: Uint8Array }[]>();
+
+  async putArtifact(id: string, meta: ArtifactMeta, bytes: Uint8Array): Promise<void> {
+    this.kept.set(id, [...(this.kept.get(id) ?? []), { meta, bytes: bytes.slice() }]);
+  }
+
+  /** A restarted daemon's seed from what was kept. */
+  seed(id: string): ArtifactSeed | undefined {
+    const held = this.kept.get(id);
+    return (
+      held && {
+        metas: held.map((k) => k.meta),
+        read: async (sha256) => held.find((k) => k.meta.sha256 === sha256)?.bytes ?? null,
+      }
+    );
+  }
 
   write(unit: LogWrite): Promise<void> {
     // A copy at hand-over, like bytes on a disk.

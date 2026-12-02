@@ -13,6 +13,7 @@
 import type { PermissionResponse } from "@tentacle/core";
 import type { ArtifactMeta, PreviewRow } from "@tentacle/protocol";
 import type { ApprovalScroll } from "../approval-scroll.ts";
+import type { AppsConfirm } from "../apps-view.ts";
 import type { ArtifactIntent } from "../artifact-open.ts";
 import type { DockState } from "../background-focus.ts";
 import type { ChordState } from "../chord.ts";
@@ -57,6 +58,8 @@ export type KeyEffect =
   | { readonly kind: "pasteReply" }
   /** Leave the TUI (Ink unmounts). */
   | { readonly kind: "exit" }
+  /** Ctrl+C's leaving press: the SAME path as a typed `/quit` (ends the session, same questions). */
+  | { readonly kind: "quitRequest" }
   /** Abort the running turn, marking it stopped here (`stoppedHereRef`). */
   | { readonly kind: "abortTurn" }
   /** Route text through `routeAttach` (prose → insert, image paths → chips). */
@@ -130,6 +133,12 @@ export type KeyEffect =
   | { readonly kind: "deleteSchedule"; readonly id: string }
   /** `s` in `/apps`: take one app offline (`session/app_unpublish`). */
   | { readonly kind: "unpublishApp"; readonly app: string }
+  /** `y` in `/apps`: publish an offline app again (`session/app_republish`). */
+  | { readonly kind: "republishApp"; readonly app: string }
+  /** `u` in `/apps`: stop keeping an app updated (`session/app_sync`). */
+  | { readonly kind: "stopAppSync"; readonly app: string }
+  /** The `/apps` question: asked (`confirm`), or answered / dropped (absent). */
+  | { readonly kind: "setAppsConfirm"; readonly confirm?: AppsConfirm }
   /** `c` in `/previews`: copy a shared one's link (`session/preview_link`). */
   | { readonly kind: "copyPreviewLink"; readonly row: PreviewRow }
   /** `s` in `/previews`: take one down (`session/preview_stop`). */

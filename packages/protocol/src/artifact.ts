@@ -30,16 +30,12 @@
  * `tool_call_update` (showing the tool's text). No `PROTOCOL_VERSION` bump.
  */
 import { z } from "zod";
+import { ARTIFACT_ID_RE } from "./artifact-id.ts";
 import { ATTACHMENT_CHUNK_B64_MAX, ATTACHMENT_CHUNK_BYTES } from "./attachment-upload.ts";
 import { ATTACHMENT_ID_RE, ATTACHMENT_NAME_RE } from "./attachment.ts";
 import { SessionIdSchema } from "./session.ts";
 
-/**
- * An artifact id: a lowercase slug, 1–64 chars, starting alphanumeric. The model
- * mints one (`id`) or the daemon does (`a1`, `a2`…). A slug — never a path — so
- * it is safe as a URL fragment, a React key and a temp-file comment alike.
- */
-export const ARTIFACT_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+export { ARTIFACT_ID_RE };
 
 /** Largest artifact version, in raw bytes (owner Q3). One version = one snapshot. */
 export const MAX_ARTIFACT_BYTES = 20 * 1024 * 1024;

@@ -13,6 +13,7 @@
 import type { PermissionResponse } from "@tentacle/core";
 import type { ArtifactMeta, PreviewRow } from "@tentacle/protocol";
 import type { ApprovalScroll } from "../approval-scroll.ts";
+import type { AppsConfirm } from "../apps-view.ts";
 import type { ArtifactIntent } from "../artifact-open.ts";
 import type { DockState } from "../background-focus.ts";
 import type { ChordState } from "../chord.ts";
@@ -41,7 +42,7 @@ export interface KeyHost {
   // --- input / dialogs
   toggleAutoApprove(): void;
   setQuitConfirm(facts: QuitConfirmFacts | null): void;
-  requestQuit(confirmed: boolean): void;
+  requestQuit(confirmed: boolean, closeForAll?: boolean): void;
   closeForAll(): void;
   setChord(state: ChordState): void;
   sendNow(): void;
@@ -102,6 +103,9 @@ export interface KeyHost {
   deleteSchedule(id: string): void;
   /** Take one published app offline (`s` in `/apps`). */
   unpublishApp(app: string): void;
+  republishApp(app: string): void;
+  stopAppSync(app: string): void;
+  setAppsConfirm(confirm: AppsConfirm | undefined): void;
   copyPreviewLink(row: PreviewRow): void;
   stopPreview(row: PreviewRow): void;
   /** Write the `/schedule` panel's own state (its arm/answer). */
@@ -159,7 +163,9 @@ export function executeEffect(effect: KeyEffect, host: KeyHost): void {
       if (effect.closeForAll) {
         host.closeForAll();
       }
-      host.requestQuit(true);
+      // The dialog's own answer travels WITH the confirmation: the hook never
+      // re-derives «close for all» from a count of its own (review round 4 M1).
+      host.requestQuit(true, effect.closeForAll);
       return;
     case "setChord":
       host.setChord(effect.state);
@@ -199,6 +205,9 @@ export function executeEffect(effect: KeyEffect, host: KeyHost): void {
       return;
     case "exit":
       host.exit();
+      return;
+    case "quitRequest":
+      host.requestQuit(false);
       return;
     case "abortTurn":
       host.stopTurn();
@@ -259,6 +268,15 @@ export function executeEffect(effect: KeyEffect, host: KeyHost): void {
       return;
     case "stopPreview":
       host.stopPreview(effect.row);
+      return;
+    case "stopAppSync":
+      host.stopAppSync(effect.app);
+      return;
+    case "republishApp":
+      host.republishApp(effect.app);
+      return;
+    case "setAppsConfirm":
+      host.setAppsConfirm(effect.confirm);
       return;
     case "unpublishApp":
       host.unpublishApp(effect.app);

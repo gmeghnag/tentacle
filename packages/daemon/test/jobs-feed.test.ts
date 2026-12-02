@@ -22,7 +22,7 @@ import {
 import type { KnownSessionUpdateParams, SessionUpdate } from "@tentacle/protocol";
 import { ToolRegistry } from "@tentacle/tools";
 import { type Attachment, HostedSession } from "../src/hosted-session.ts";
-import { jobCount, jobRows, sameJobs } from "../src/jobs-view.ts";
+import { jobCount, jobMetaWire, jobRows, sameJobs } from "../src/jobs-view.ts";
 
 const noopEnv: ExecutionEnvironment = {
   id: "noop",
@@ -315,6 +315,38 @@ describe("job-rows-s1: the launch metadata rides the row, the snapshot and the e
     if (first === undefined) throw new Error("no row");
     expect(sameJobs(a, [{ ...first, description: "other" }])).toBe(false);
     expect(sameJobs(a, [{ ...first, callId: "call_8" }])).toBe(false);
+  });
+
+  test("job-rows-s3: the name rides the jobs frame, the snapshot and the exit (D4)", () => {
+    const jobs = controllableJobs();
+    const { hosted, frames } = makeHosted(jobs);
+    jobs.fireStart({ ...job("bg-1"), name: "nap" });
+    const row = jobFrames(frames)[0]?.jobs[0];
+    expect(row?.name).toBe("nap");
+    expect(hosted.snapshotPage().jobs?.[0]?.name).toBe("nap");
+    jobs.fireExit({ ...job("bg-1"), name: "nap", status: "exited", exitCode: 0 });
+    expect(exitFrame(frames)?.name).toBe("nap");
+  });
+
+  test("job-rows-s3: a name rides the one carrier iff it is a valid slug", () => {
+    // Valid: kept on the row and on the exit (ONE function, both carriers).
+    expect(jobRows([{ ...job("bg-1"), name: "nap" }])[0]?.name).toBe("nap");
+    expect(jobMetaWire({ name: "nap" }).name).toBe("nap");
+    // A pod's text that is not a slug is no name at all — the row reads `job #1`.
+    for (const bad of ["Evil\u001b[31m", "bg-2", "sa-2", "Nap", "a".repeat(64), ""]) {
+      expect(jobRows([{ ...job("bg-1"), name: bad }])[0]?.name).toBeUndefined();
+      expect(jobMetaWire({ name: bad }).name).toBeUndefined();
+    }
+    expect("name" in jobMetaWire({})).toBe(false);
+  });
+
+  test("job-rows-s3: sameJobs sees a changed name (a rename is a new frame)", () => {
+    const a = jobRows([{ ...job("bg-1"), name: "nap" }]);
+    const first = a[0];
+    if (first === undefined) throw new Error("no row");
+    expect(sameJobs(a, jobRows([{ ...job("bg-1"), name: "nap" }]))).toBe(true);
+    expect(sameJobs(a, [{ ...first, name: "other" }])).toBe(false);
+    expect(sameJobs(a, [{ ...first, name: undefined }])).toBe(false);
   });
 });
 

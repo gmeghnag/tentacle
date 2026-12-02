@@ -27,7 +27,7 @@ tested — never a demo.
 ## 2. Topology
 
 ```
-Client (CLI/TUI · `connect` · iPhone app)
+Client (CLI/TUI · `attach` · iPhone app)
    │  JSON-RPC 2.0 (ACP-shaped vocabulary) over a DuplexChannel:
    │  in-process port · stdio/exec byte stream · WS · Noise E2E (direct or relay)
    ▼

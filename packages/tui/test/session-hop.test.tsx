@@ -360,7 +360,7 @@ describe("H3 the App: the transcript rows keep their position across a hop", () 
     await delay(40);
     await type(app.stdin, "hello");
     const before = rows(app.lastFrame());
-    expect(before.join("\n")).toContain("› hello");
+    expect(before.join("\n")).toContain("❯ hello");
 
     await type(app.stdin, "/move container", 40);
     expect(hop.started).toEqual(["container"]);
@@ -389,8 +389,8 @@ describe("H3 the App: the transcript rows keep their position across a hop", () 
     const after = rows(app.lastFrame());
     const frame = after.join("\n");
     // The transcript rows: the same rows, in the same order, at the same place.
-    const transcriptBefore = before.filter((r) => r.includes("› hello"));
-    const transcriptAfter = after.filter((r) => r.includes("› hello"));
+    const transcriptBefore = before.filter((r) => r.includes("❯ hello"));
+    const transcriptAfter = after.filter((r) => r.includes("❯ hello"));
     expect(transcriptAfter).toEqual(transcriptBefore);
     expect(after.indexOf(transcriptAfter[0] ?? "")).toBe(before.indexOf(transcriptBefore[0] ?? ""));
     // Only the badge and the notice differ. The BADGE (the status row) is the
@@ -531,8 +531,8 @@ describe("H3 the App: the transcript rows keep their position across a hop", () 
     const frame = after.join("\n");
     expect(frame).toContain("not moved: the container could not start");
     // Same badge, same transcript rows.
-    expect(after.filter((r) => r.includes("› hello"))).toEqual(
-      before.filter((r) => r.includes("› hello")),
+    expect(after.filter((r) => r.includes("❯ hello"))).toEqual(
+      before.filter((r) => r.includes("❯ hello")),
     );
     expect(frame).toContain("docker:");
     app.unmount();

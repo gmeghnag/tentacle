@@ -22,7 +22,7 @@ import { ToolRegistry } from "@tentacle/tools";
 import { RpcPeer, createChannelPair } from "@tentacle/transport";
 import { Connection } from "../../src/connection.ts";
 import { AppsService } from "../../src/session-apps.ts";
-import { type AgentContext, SessionHost } from "../../src/session-host.ts";
+import { type AgentContext, SessionHost, type SessionHostOptions } from "../../src/session-host.ts";
 import { type DaemonStore, SessionPersister } from "../../src/session-persister.ts";
 import { Clock, DOMAIN, FakeApi, settle } from "./apps.ts";
 
@@ -48,6 +48,10 @@ export interface AppsRigOptions {
   readonly api?: FakeApi;
   readonly clock?: Clock;
   readonly maxDetachedSessions?: number;
+  /** A `serve`'s seed from its own kept artifacts. */
+  readonly artifactSeed?: SessionHostOptions["artifactSeed"];
+  /** The in-process worker: it takes `session/open{apps}`. */
+  readonly acceptsAppsSeed?: true;
 }
 
 export function appsRig(opts: AppsRigOptions = {}) {
@@ -72,6 +76,8 @@ export function appsRig(opts: AppsRigOptions = {}) {
     now: clock.now,
     ...(persister ? { persister } : {}),
     ...(opts.apps === false ? {} : { apps: service }),
+    ...(opts.artifactSeed ? { artifactSeed: opts.artifactSeed } : {}),
+    ...(opts.acceptsAppsSeed ? { acceptsAppsSeed: true as const } : {}),
     ...(opts.maxDetachedSessions !== undefined
       ? { maxDetachedSessions: opts.maxDetachedSessions }
       : {}),

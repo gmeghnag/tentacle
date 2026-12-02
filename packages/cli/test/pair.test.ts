@@ -202,7 +202,7 @@ describe("the code", () => {
 describe("the prompt", () => {
   test("carries the name, the PROJECT and the grouped compare code", () => {
     expect(pairPrompt("iPhone", "123456", "assistant")).toBe(
-      "Add 'iPhone' to project assistant? It must show 123 456. [y/N] ",
+      "\n'iPhone' wants to join assistant.\nCheck the phone shows 123 456\nAdd it? [y/N] ",
     );
   });
 

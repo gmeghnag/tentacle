@@ -5,7 +5,8 @@
  *
  * The decisions it owns:
  * - **which gesture a row claims**: only a clearly horizontal LEFTWARD move, and
- *   only on a row that has a time. A vertical drag belongs to the list's scroll,
+ *   only on a row that has a time — and never one that started in a sideways
+ *   block with somewhere left to go. A vertical drag belongs to the list's scroll,
  *   a rightward one to the native back-swipe (App.tsx's stack), and a tap (a
  *   tool row's expand, a text selection) has no movement at all — hence a
  *   move-only responder on the component's side.
@@ -23,16 +24,34 @@ export const SLOP = 12;
 /** The horizontal:vertical ratio a claimed pan must clear (a vertical scroll wins otherwise). */
 export const RATIO = 2;
 
+/** A sideways block's last known scroll metrics (points). */
+export interface ScrollMetrics {
+  readonly offset: number;
+  readonly viewport: number;
+  readonly content: number;
+}
+
+/**
+ * Whether a LEFTWARD finger can still move this block: content is left past its
+ * trailing edge. One point of slack absorbs a fractional layout; an unmeasured
+ * or fitting block never can (docs/fix/mobile-hscroll-vs-time-swipe.md).
+ */
+export function canScrollOn({ offset, viewport, content }: ScrollMetrics): boolean {
+  return viewport > 0 && offset + viewport < content - 1;
+}
+
 /**
  * Whether this movement claims the pan: a LEFT move past `SLOP`, at least
  * `RATIO` times its vertical component, on a row that actually has a time.
  * `hasTime` false → never, so a row with nothing to show does not move at all.
+ * `blockOwns` → never: the touch started in a block that could still scroll.
  */
 export function claimsPan(
   delta: { readonly dx: number; readonly dy: number },
   hasTime: boolean,
+  blockOwns: boolean,
 ): boolean {
-  if (!hasTime || delta.dx >= -SLOP) {
+  if (blockOwns || !hasTime || delta.dx >= -SLOP) {
     return false;
   }
   return Math.abs(delta.dx) >= RATIO * Math.abs(delta.dy);

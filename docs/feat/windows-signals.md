@@ -34,7 +34,7 @@ Defects found (source, not tests):
    run spawns `bun.exe __delete-pod` (bun treats it as a script path → nothing
    deleted). Native evidence (old run, `.tentacle/tmp/windows-recount/new/packages__k8s__test__pod-cleanup.test.ts.err:11-17`):
    `spawnPodDelete > spawns a detached bun -e child …` Expected `"bun"`,
-   Received `"C:\Users\giuli\.bun\bin\bun.exe"`.
+   Received `"C:\Users\<user>\.bun\bin\bun.exe"`.
 2. **Console close (SIGHUP) and Ctrl+Break (SIGBREAK) skip every exit net in
    the TUI.** The TUI routes only SIGINT/SIGTERM to `process.exit`
    (`tui/src/terminal.ts:31`, wired at `tui/src/run.tsx:149`); the workload
@@ -267,7 +267,7 @@ Red on main first (each on its property assertion), then green; mutation-check T
 
 *— claude-code 2.1.332 (the CLI child's exact model id is not exposed to it), 2026-11-30*
 
-Native box: Windows 11 PC, `ssh -i ~/.ssh/win-pc-key giuli@192.168.1.2`
+Native box: Windows 11 PC, `ssh -i ~/.ssh/<key> <user>@<win-pc>`
 (PowerShell 5.1, **Bun 1.4.5**), scratch clone `%USERPROFILE%\tentacle-w2` at
 `main` 954a1e6c, probe scratch `%USERPROFILE%\probe-ws`. macOS side: Bun 1.4.3.
 Nothing was edited before step 0.

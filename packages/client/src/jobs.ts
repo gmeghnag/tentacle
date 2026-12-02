@@ -8,6 +8,7 @@
  * Pure: no React, no I/O.
  */
 import type { JobOutputResult, JobRow } from "@tentacle/protocol";
+import { isSubagentName } from "@tentacle/protocol";
 import { progressText } from "./mapping.ts";
 
 /** How many job rows a client keeps: the dock shows far fewer. */
@@ -58,6 +59,9 @@ function boundRow(row: JobRow): JobRow {
   // label that sanitises to nothing is DROPPED, never `""`.
   const description = sanitizeJobText(row.description ?? "", JOB_DESCRIPTION_MAX).trim();
   const callId = sanitizeJobText(row.callId ?? "", JOB_CALL_ID_MAX).trim();
+  // The name (docs/feat/job-rows-s3.md D5) is a GRAMMAR, not a length: a pod's
+  // text that is not a valid slug is no name at all, being display text only.
+  const name = row.name !== undefined && isSubagentName(row.name) ? row.name : undefined;
   return {
     id: progressText(row.id).trim(),
     command: sanitizeJobText(row.command, JOB_COMMAND_MAX).trim(),
@@ -65,6 +69,7 @@ function boundRow(row: JobRow): JobRow {
     status: progressText(row.status).trim(),
     ...(description ? { description } : {}),
     ...(callId ? { callId } : {}),
+    ...(name !== undefined ? { name } : {}),
   };
 }
 

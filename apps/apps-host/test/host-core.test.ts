@@ -11,7 +11,7 @@ describe("lease life cycle", () => {
     const id = create();
     expect(core.view(id)).toEqual({ kind: "app", id, sha256: sha(1), bytes: 100 });
     expect(core.leaseOf(id)).toBe(clock.at + limits.leaseMs);
-    advance(4 * MIN);
+    advance(1.5 * MIN);
     expect(core.renew({ key: "k1", id })).toEqual({
       ok: true,
       lease: {
@@ -21,7 +21,7 @@ describe("lease life cycle", () => {
         renewAfterMs: limits.renewAfterMs,
       },
     });
-    advance(4 * MIN);
+    advance(1.5 * MIN);
     expect(core.view(id).kind).toBe("app");
   });
 
@@ -128,6 +128,99 @@ describe("lease life cycle", () => {
     expect(swept.effects).toContainEqual({ type: "removeRecord", id });
     expect(core.view(id)).toEqual({ kind: "unknown" });
     expect(core.view("not-an-id")).toEqual({ kind: "unknown" });
+  });
+});
+
+describe("the default lease", () => {
+  test("lasts 2 minutes and is renewed every 30 s", () => {
+    const { core } = setup();
+    const reserved = core.reserveCreate({
+      key: "k1",
+      ip: "1.1.1.1",
+      sha256: sha(1),
+      bytes: 100,
+      freeBytes: FREE,
+    });
+    expect(reserved.ok && core.commit(reserved.reservation)).toMatchObject({
+      lease: { leaseMs: 2 * MIN, renewAfterMs: MIN / 2 },
+    });
+  });
+});
+
+describe("offline: down now, revivable by the same key", () => {
+  test("the visitor gets the offline page at once; a tombstone and no content stay", () => {
+    const { core, create, limits, clock } = setup();
+    const id = create();
+    const result = core.offline({ key: "k1", id });
+    const record = recordOf(core, id);
+    expect(record.state).toBe("expired");
+    expect(record.tombstoneUntil).toBe(clock.at + limits.tombstoneMs);
+    expect(result).toEqual({
+      ok: true,
+      effects: [
+        { type: "removeContent", id, sha256: sha(1) },
+        { type: "writeRecord", id, record },
+      ],
+    });
+    expect(core.view(id)).toEqual({ kind: "offline" });
+    expect(core.leaseOf(id)).toBeUndefined();
+    expect(core.renew({ key: "k1", id })).toMatchObject({ error: "expired" });
+  });
+
+  test("the same key's PUT revives the same id; another key may not touch it", () => {
+    const { core, create, update } = setup();
+    const id = create();
+    const forbidden = { ok: false, error: "forbidden" };
+    expect(core.offline({ key: "k2", id })).toMatchObject(forbidden);
+    expect(core.view(id).kind).toBe("app");
+    core.offline({ key: "k1", id });
+    expect(update(id, { key: "k2" })).toMatchObject(forbidden);
+    const reserved = update(id);
+    if (!reserved.ok) {
+      throw new Error(reserved.error);
+    }
+    expect(core.commit(reserved.reservation)).toMatchObject({ ok: true, lease: { id } });
+    expect(core.view(id)).toMatchObject({ kind: "app", sha256: sha(2) });
+  });
+
+  test("repeated, or on a deleted app: ok and nothing changes", () => {
+    const { core, create, update, advance } = setup();
+    const id = create();
+    core.offline({ key: "k1", id });
+    const first = recordOf(core, id);
+    advance(1000);
+    expect(core.offline({ key: "k1", id })).toEqual({ ok: true, effects: [] });
+    expect(recordOf(core, id)).toEqual(first);
+    const gone = create();
+    core.delete({ key: "k1", id: gone });
+    expect(core.offline({ key: "k1", id: gone })).toEqual({ ok: true, effects: [] });
+    expect(core.view(gone)).toEqual({ kind: "deleted" });
+    expect(update(gone)).toMatchObject({ error: "deleted" });
+  });
+
+  test("unknown, taken down, or being written: refused", () => {
+    const { core, create, update, operator } = setup();
+    expect(core.offline({ key: "k1", id: "aaaaaaaaaaaaaaaa" })).toMatchObject({
+      error: "not_found",
+    });
+    const busy = create();
+    expect(update(busy).ok).toBe(true);
+    expect(core.offline({ key: "k1", id: busy })).toMatchObject({ error: "conflict" });
+    expect(core.view(busy).kind).toBe("app");
+    const taken = create();
+    operator.apps.set(taken, "spam");
+    expect(core.offline({ key: "k1", id: taken })).toMatchObject({ error: "taken_down" });
+  });
+
+  test("an offline app frees its place under the cap and is forgotten after the tombstone", () => {
+    const { core, create, reserve, advance, limits } = setup({ maxLiveAppsPerKey: 1 });
+    const id = create();
+    expect(reserve()).toMatchObject({ error: "cap_reached" });
+    core.offline({ key: "k1", id });
+    expect(reserve().ok).toBe(true);
+    advance(limits.tombstoneMs + 1);
+    expect(core.sweep().forgotten).toContain(id);
+    expect(core.view(id)).toEqual({ kind: "unknown" });
   });
 });
 
@@ -430,9 +523,9 @@ describe("kill switch", () => {
     expect(reserve()).toMatchObject({ error: "killed" });
     expect(core.view(id)).toEqual({ kind: "maintenance" });
     expect(core.view("nope")).toEqual({ kind: "maintenance" });
-    advance(4 * MIN);
+    advance(1.5 * MIN);
     expect(core.renew({ key: "k1", id }).ok).toBe(true);
-    advance(4 * MIN);
+    advance(1.5 * MIN);
     operator.kill = "off";
     expect(core.refusalIfKilled()).toBeUndefined();
     expect(core.view(id).kind).toBe("app");
@@ -514,7 +607,7 @@ describe("restart", () => {
     const alive = first.create({ sha256: sha(4) });
     const deleted = first.create({ sha256: sha(5) });
     first.core.delete({ key: "k1", id: deleted });
-    first.advance(4 * MIN);
+    first.advance(MIN);
     first.core.renew({ key: "k1", id: alive });
     const snapshot = first.core.snapshot();
     const records = [lapsed, alive, deleted].map((id) => recordOf(first.core, id));

@@ -417,7 +417,7 @@ describe("App", () => {
     stdin.write("\r");
     await delay(50);
     expect(lastFrame()).toContain("working…");
-    stdin.write("/exit");
+    stdin.write("/quit");
     await delay(20);
     stdin.write("\r");
     await delay(80);
@@ -440,13 +440,13 @@ describe("App", () => {
     await delay(20);
     stdin.write("\r");
     await delay(50);
-    stdin.write("/exit");
+    stdin.write("/quit");
     await delay(20);
     stdin.write("\r");
     await delay(50);
     expect(log).toEqual([]); // still waiting for the (deaf) turn
     expect(lastFrame()).toContain("again to quit now");
-    stdin.write("/exit");
+    stdin.write("/quit");
     await delay(20);
     stdin.write("\r");
     await delay(50);
@@ -516,7 +516,7 @@ describe("App", () => {
     expect(frame).toContain("abc");
     expect(frame).toMatch(/● abc\s*$/m); // exactly "abc": not "abcc", not "abc" + "abc"
     expect(frame.match(/abc/g)?.length).toBe(1);
-    expect(frame.match(/› hi/g)?.length).toBe(1); // the user bubble once
+    expect(frame.match(/❯ hi/g)?.length).toBe(1); // the user bubble once
     unmount();
   });
 
@@ -592,7 +592,7 @@ describe("App", () => {
     stdin.write("\r");
     await delay(60);
     expect(synced).toBe(1);
-    // The `› /settings sync` echo sits between the two harness lines, so it is
+    // The `❯ /settings sync` echo sits between the two harness lines, so it is
     // not one block any more: the outcome opens its own glyph (RA5 OD3, the echo
     // is a `command` row, docs/feat/harness-notices.md S2.5).
     expect(stripAnsi(lastFrame() ?? "")).toContain("◇ Session settings synced.");
@@ -630,7 +630,7 @@ describe("App", () => {
     stdin.write("\r");
     await delay(60);
     expect(synced).toBe(1);
-    // The second `› /settings sync` echo closes the `Syncing…` block, so the
+    // The second `❯ /settings sync` echo closes the `Syncing…` block, so the
     // refusal re-opens a glyph (RA5 OD3).
     expect(stripAnsi(lastFrame() ?? "")).toContain("◇ Already syncing this terminal's settings…");
     finish([{ text: "Session settings synced." }]);
@@ -727,7 +727,7 @@ describe("App", () => {
       const frame = stripAnsi(lastFrame() ?? "");
       expect(frame).not.toContain("Syncing this terminal's settings…");
       // TWO glyphs: the outcome's, and the `/settings` block's below it — the
-      // `› /settings` echo between them is not a harness line, so it closes the
+      // `❯ /settings` echo between them is not a harness line, so it closes the
       // block (RA5 OD3, docs/feat/harness-notices.md S2.5). Without the echo the
       // two blocks grouped under one `◇`. `SHOWN MEANWHILE` opens the second
       // block's glyph and sits after the outcome.
@@ -1623,8 +1623,13 @@ describe("input editing: navigation, history & selection", () => {
     const frame = lastFrame() ?? "";
     expect(frame).toContain("fooX");
     expect(frame).toContain("bar");
-    // History was not recalled: "earlier" lives only in the transcript (›).
-    expect(frame).not.toContain("❯ earlier");
+    // History was not recalled: "earlier" lives only in the transcript, so the
+    // input box (the LAST `❯ ` row) still holds the draft.
+    const inputRow = frame
+      .split("\n")
+      .filter((l) => l.startsWith("❯ "))
+      .at(-1);
+    expect(inputRow).toBe("❯ fooX");
     unmount();
   });
 
@@ -1933,9 +1938,9 @@ describe("/mcp panel (docs/feat/mcp-tools-panel.md)", () => {
     expect(frame).not.toContain("MCP servers");
     // The turn ran to the end. The `/mcp` echo (RA5 OD3) lands between the two
     // deltas, so the streamed text continues in a new entry below it: `HEAD`
-    // then `› /mcp` then `TAIL`, not `HEADTAIL`.
+    // then `❯ /mcp` then `TAIL`, not `HEADTAIL`.
     expect(frame).toContain("HEAD");
-    expect(frame.indexOf("TAIL")).toBeGreaterThan(frame.indexOf("› /mcp"));
+    expect(frame.indexOf("TAIL")).toBeGreaterThan(frame.indexOf("❯ /mcp"));
     unmount();
   });
 
@@ -2282,7 +2287,9 @@ describe("idle warm of the other Ctrl+O view", () => {
     try {
       await delay(IDLE_WARM_DELAY_MS + 300);
       const settled = spy.mock.calls.length;
-      expect(settled).toBeGreaterThanOrEqual(12); // 6 tools × (shown + warmed view)
+      // The shown view is ONE closed group row (no per-call layout); the warm lays out
+      // the expanded view: 6 tools (docs/feat/tool-group.md).
+      expect(settled).toBeGreaterThanOrEqual(6);
       stdin.write("\u000F"); // Ctrl+O
       await delay(50);
       expect(lastFrame() ?? "").toContain("out 5.19"); // expanded: the last line is visible
@@ -3139,6 +3146,9 @@ describe("a running tool call's bullet blinks (docs/feat/tui-tool-blink.md)", ()
           arguments: JSON.stringify({ command: "cp a b" }),
         };
         await delay(750); // 1.5 half-periods: the shared clock is mid-OFF
+        // Text between the calls: two consecutive calls would be ONE group row
+        // (docs/feat/tool-group.md), and this test is about two blinking rows.
+        yield { type: "text" as const, delta: "next" };
         yield {
           type: "tool_start" as const,
           id: "c2",
@@ -3276,6 +3286,9 @@ describe("a running tool call's bullet blinks (docs/feat/tui-tool-blink.md)", ()
           arguments: JSON.stringify({ command: "cp a b" }),
         };
         await delay(550); // the shared clock is in its OFF half (500–999 ms)
+        // Text between the calls: two consecutive calls would be ONE group row
+        // (docs/feat/tool-group.md), and this test is about two blinking rows.
+        yield { type: "text" as const, delta: "next" };
         yield {
           type: "tool_start" as const,
           id: "c2",
@@ -3577,6 +3590,11 @@ describe("clicking a tool call expands its command (docs/feat/tui-tool-expand.md
         ["c1", "cmdA"],
         ["c2", "cmdB"],
       ] as const) {
+        if (id === "c2") {
+          // Text between: two consecutive calls would be ONE group row
+          // (docs/feat/tool-group.md); these tests are about two call rows.
+          yield { type: "text" as const, delta: "between" };
+        }
         yield {
           type: "tool_start" as const,
           id,
@@ -3609,6 +3627,9 @@ describe("clicking a tool call expands its command (docs/feat/tui-tool-expand.md
       };
       for (let i = 1; i <= 12; i++) {
         const id = `c${String(i).padStart(2, "0")}`;
+        // Text between the calls: consecutive calls would be ONE group row
+        // (docs/feat/tool-group.md); this test is about many call rows.
+        yield { type: "text" as const, delta: `step ${i}` };
         yield {
           type: "tool_start" as const,
           id,

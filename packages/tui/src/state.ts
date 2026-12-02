@@ -23,7 +23,7 @@ import {
   describeRepairs,
   describeTruncation,
   exitStateText,
-  jobLabel,
+  jobNaming,
 } from "@tentacle/core";
 import { imageRowText } from "./attach-draft.ts";
 import { oneLine } from "./commands.ts";
@@ -250,19 +250,22 @@ function append(items: readonly DisplayItem[], item: DisplayItem): DisplayItem[]
 }
 
 /**
- * Build the display notice for a finished background job. It is named by
- * `label` (core's `jobLabel`: the intent, else the command), never by `jobId`,
- * which only dedupes the two feeds (docs/feat/job-rows-s2.md D8).
+ * Build the display notice for a finished background job. It is named by core's
+ * `jobNaming` (D10): its name when valid, else `job #N`/`agent #N` — never by
+ * `jobId`, which only dedupes the two feeds — and its note is the intent, else
+ * the command (docs/feat/job-rows-s3.md D10).
  */
 export function backgroundExitNotice(
   jobId: string,
-  label: string,
+  naming: { readonly label: string; readonly note: string },
   status: string,
   exitCode: number | null,
   /** Set for a sub-agent's exit: `jobId` is its `sa-N`. */
   agent?: { readonly stopReason: string; readonly toolUses: number },
 ): NoticeItem {
-  const named = (kind: string, rest: string) => [kind, label, rest].filter(Boolean).join(" · ");
+  const { label, note } = naming;
+  const named = (kind: string, rest: string) =>
+    [kind, label, note, rest].filter(Boolean).join(" · ");
   if (agent) {
     // A child that THREW `failed`, and never "report sent": at queue time the
     // note only reaches the model at its next step, and a failure's "report" is
@@ -582,7 +585,7 @@ export function harnessNoticeOf(text: string): string | null {
   }
   // The source is markdown (the module this text used to be drawn by): a
   // harness line is PLAIN, so the inline markers and escapes go
-  // (`harness-text.ts` — the `/attach` usage's backticks, the hop's `\_`).
+  // (`harness-text.ts` — the `/attachment` usage's backticks, the hop's `\_`).
   return stripInlineMarkdown(inner);
 }
 
@@ -769,7 +772,7 @@ export function applyEvent(state: DisplayState, event: AgentEvent, now: number):
         state,
         backgroundExitNotice(
           event.jobId,
-          jobLabel({ command: event.command }),
+          jobNaming({ command: event.command }, event.jobId),
           event.status,
           event.exitCode,
           event.agent,

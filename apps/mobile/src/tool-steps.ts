@@ -9,7 +9,14 @@
  * a row draws — a reasoning row folded into a step draws nothing (`hidden`); the
  * live "Thinking…" node is the list's footer (`tail`).
  */
-import { shellExitCode, shellRowParts } from "@tentacle/core";
+import {
+  type GroupInput,
+  type JobRowView,
+  groupSummary,
+  shellExitCode,
+  shellRowParts,
+  toolRunGroups,
+} from "@tentacle/core";
 import { chartRowSpec } from "./chart-row.ts";
 import { type FileBodyView, fileBodyView } from "./file-body.ts";
 import {
@@ -31,6 +38,13 @@ export interface ThreadPos {
   readonly down: boolean;
 }
 
+export interface StepNodeCell {
+  readonly kind: "step";
+  readonly thought: string | null;
+  readonly thoughtFirst: boolean;
+  readonly thread: ThreadPos;
+}
+
 export type StepCell =
   /** A reasoning row folded into a step, or into the live tail. */
   | { readonly kind: "hidden" }
@@ -39,12 +53,23 @@ export type StepCell =
    * only); `thoughtFirst` = a thought preceded it, text or stored placeholder
    * (docs/fix/thought-placeholder.md — "thought first" in its label).
    */
+  | StepNodeCell
+  /**
+   * The FIRST row of a run of ≥ 2 calls (docs/feat/tool-group.md): the anchor
+   * that draws the group's row (`groupCellView`), so keys and indices never move.
+   * `step` is what the row would draw alone; `current` the call a live row shows.
+   */
   | {
-      readonly kind: "step";
-      readonly thought: string | null;
-      readonly thoughtFirst: boolean;
-      readonly thread: ThreadPos;
+      readonly kind: "group";
+      readonly groupKey: string;
+      readonly summary: string;
+      readonly live: boolean;
+      readonly current: ToolRow;
+      readonly done: number;
+      readonly step: StepNodeCell;
     }
+  /** Any other row of that run: today's step when the group is open, else nothing. */
+  | { readonly kind: "member"; readonly groupKey: string; readonly step: StepNodeCell }
   /**
    * An orphan thought: reasoning with no tool to fold into (Owner Q1), drawn
    * `Thought · 12 s`, collapsed and not expandable (owner decision 2,
@@ -342,6 +367,8 @@ export function stepLayout(
     });
   }
 
+  groupCells(rows, running, isBlock, merged, cells);
+
   if (!thinking) {
     return { cells, tail: null };
   }
@@ -350,6 +377,91 @@ export function stepLayout(
     cells,
     tail: { thought: tailThought, up: tailJoins, ...(since === undefined ? {} : { since }) },
   };
+}
+
+/**
+ * Runs of ≥ 2 calls become one group (docs/feat/tool-group.md; the rule is
+ * core's `toolRunGroups`): the first row's cell turns into the `group` anchor,
+ * the others into `member`s. A sub-agent launch and a block draw alone.
+ * (The phone's ask card is a sheet, not a row, so no call is solo for an ask.)
+ */
+function groupCells(
+  rows: readonly Row[],
+  running: boolean,
+  isBlock: (row: ToolRow) => boolean,
+  merged: ReadonlySet<string>,
+  cells: Map<string, StepCell>,
+): void {
+  const input: GroupInput[] = rows.map((row) => {
+    if (row.kind === "reasoning") {
+      return "transparent";
+    }
+    if (row.kind !== "tool") {
+      return "gap";
+    }
+    if (merged.has(row.key)) {
+      return "transparent";
+    }
+    return {
+      id: row.key,
+      name: row.name,
+      status: row.status,
+      solo: isBlock(row) || row.name === "agent_task",
+    };
+  });
+  for (const g of toolRunGroups(input, running)) {
+    const keys = g.members.map((i) => rows[i]?.key ?? "");
+    const first = keys[0];
+    const current = rows[g.current];
+    if (first === undefined || current?.kind !== "tool") {
+      continue;
+    }
+    const groupKey = `group:${first}`;
+    keys.forEach((key, n) => {
+      const step = cells.get(key);
+      if (step?.kind !== "step") {
+        return;
+      }
+      cells.set(
+        key,
+        n === 0
+          ? {
+              kind: "group",
+              groupKey,
+              summary: groupSummary(g),
+              live: g.open,
+              current,
+              done: g.done,
+              step,
+            }
+          : { kind: "member", groupKey, step },
+      );
+    });
+  }
+}
+
+/** What one cell of a run draws (the cell only maps it; `open` = the group's tap state). */
+export interface GroupCellView {
+  readonly header:
+    | { readonly kind: "summary"; readonly text: string; readonly expanded: boolean }
+    | { readonly kind: "live"; readonly current: ToolRow; readonly done: number }
+    | null;
+  /** The row's own step (today's), or null: nothing. */
+  readonly step: StepNodeCell | null;
+}
+
+export function groupCellView(
+  cell: Extract<StepCell, { kind: "group" | "member" }>,
+  open: boolean,
+): GroupCellView {
+  const step = open ? cell.step : null;
+  if (cell.kind === "member") {
+    return { header: null, step };
+  }
+  if (cell.live && !open) {
+    return { header: { kind: "live", current: cell.current, done: cell.done }, step };
+  }
+  return { header: { kind: "summary", text: cell.summary, expanded: open }, step };
 }
 
 const STATUS_WORD: Readonly<Record<ToolStatus, string>> = {
@@ -415,6 +527,12 @@ const DOT: Readonly<Record<ToolTone, StepDot>> = {
 
 export interface StepRowView {
   readonly name: ToolNameParts;
+  /**
+   * One line of secondary text after the name, dim (docs/feat/job-rows-s3.md
+   * D11): a job row's INTENT (`Wait a bit`) where the name is the job's label.
+   * `""` = none. Presentation only: the node truncates it.
+   */
+  readonly note: string;
   /** The one mono line after the name. */
   readonly subtitle: string;
   /**
@@ -482,6 +600,15 @@ export function stepRowView(
   thoughtFirst: boolean = thought !== null,
   compact = false,
 ): StepRowView {
+  // A job's call draws from its projected view FIRST (docs/feat/job-rows-s3.md
+  // D11): a folded read or a named launch has no tool-shaped body at all, and a
+  // control row only re-words its subtitle.
+  if (row.job?.kind === "read") {
+    return readJobStepView(row, row.job, full);
+  }
+  if (row.job?.kind === "launch") {
+    return launchJobStepView(row, row.job);
+  }
   const meta = toolMeta(row);
   const dot = DOT[meta.tone];
   // A `shell` call the model described: the sentence is the name, the command
@@ -522,8 +649,9 @@ export function stepRowView(
   // `[path lines 1-12 of 521]` header) is never drawn, and neither is the
   // command line — the step's own line already names the path.
   const file = fileBodyView(row, full) ?? undefined;
-  return {
+  const base: StepRowView = {
     name: shell === null ? toolName(row.name, row.label) : { tool: shell.sentence },
+    note: "",
     subtitle,
     subline: sublineShown ? `$ ${firstLine(shell.command)}` : null,
     shimmer: shell !== null && dot === "running",
@@ -546,12 +674,113 @@ export function stepRowView(
         ? stepA11yLabel(row, thoughtFirst)
         : shellA11yLabel(row, shell.sentence, thoughtFirst),
   };
+  // A control row (`agent_control` on a job, D10): today's shape, its subtitle
+  // the projection's own words, and no command body.
+  if (row.job?.kind !== "control") {
+    return base;
+  }
+  return {
+    ...base,
+    subtitle: row.job.subtitle,
+    note: "",
+    command: [],
+    tappable: base.output !== null,
+  };
 }
 
 /** A command's first line, `…` when it has more. */
 function firstLine(command: string): string {
   const lines = command.split(/\r?\n/);
   return `${lines[0] ?? ""}${lines.length > 1 ? "…" : ""}`;
+}
+
+/**
+ * A job's READ, folded with its neighbours (docs/feat/job-rows-s3.md D11): the
+ * verb (`Read output`), then the job's label in the `server · ` slot, its intent
+ * as the dim note, and `×N · <state>` trailing — never a duration (a read is not
+ * a unit of work, and the group's state already says what happened), never a
+ * command, and `live: false` (the picture is a GROUP, not a running call).
+ *
+ * The body is every folded read's output, in order, one blank line between them
+ * — the same `outputView` cut as any step's result.
+ */
+function readJobStepView(
+  row: ToolRow,
+  view: Extract<JobRowView, { kind: "read" }>,
+  full: boolean,
+): StepRowView {
+  const count = view.count > 1 ? `×${view.count}` : "";
+  const trailing = [count, view.state].filter((part) => part !== "").join(" · ");
+  const cut = outputView(
+    view.bodies
+      .map((body) => body.text)
+      .filter((text) => text !== "")
+      .join("\n\n"),
+    { full, error: false },
+  );
+  const output = cut.lines.length === 0 ? null : { text: cut.lines.join("\n"), hidden: cut.hidden };
+  return {
+    name: view.label === "" ? { tool: view.verb } : { server: view.verb, tool: view.label },
+    note: view.note,
+    subtitle: "",
+    subline: null,
+    shimmer: false,
+    dot: DOT[toolMeta(row).tone],
+    trailing,
+    trailingRed: false,
+    exitSuffix: null,
+    live: false,
+    command: [],
+    output,
+    tappable: output !== null,
+    a11yLabel: [
+      view.verb,
+      view.label,
+      view.note,
+      view.count === 1 ? "read once" : `read ${view.count} times`,
+      view.state,
+    ]
+      .filter((part) => part !== "")
+      .join(", "),
+  };
+}
+
+/**
+ * A background job's LAUNCH (docs/feat/job-rows-s3.md D10/D11): the job's NAME
+ * is the step's name, the intent its dim note, and the command its `$` line. The
+ * tool's own result is never drawn — it is instructions to the model, and it
+ * names the `bg-N` id the person never reads.
+ */
+function launchJobStepView(
+  row: ToolRow,
+  view: Extract<JobRowView, { kind: "launch" }>,
+): StepRowView {
+  const meta = toolMeta(row);
+  const shell = row.name === "shell" ? shellRowParts(row.args, row.status, false) : null;
+  const sublineShown = shell?.commandRow === true;
+  const lines = bodyCommand(row.name, row.args);
+  // The `$` line already shows the command's first line (decision 5): a
+  // one-line command is not drawn twice, a longer one keeps its body.
+  const shown = shell !== null && sublineShown ? firstLine(shell.command) : "";
+  const command = lines.length === 1 && lines[0] === shown ? [] : lines;
+  return {
+    name: { tool: view.label },
+    note: view.note,
+    subtitle: "",
+    subline: sublineShown ? `$ ${firstLine(shell.command)}` : null,
+    shimmer: false,
+    dot: DOT[meta.tone],
+    trailing: meta.trailing,
+    trailingRed: false,
+    exitSuffix: null,
+    live: false,
+    command,
+    output: null,
+    tappable: command.length > 0,
+    a11yLabel: [view.label, view.note, ...(command.length === 0 ? [] : ["command"])]
+      .filter((part) => part !== "")
+      .join(", "),
+  };
 }
 
 /**

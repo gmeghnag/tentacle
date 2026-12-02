@@ -43,7 +43,7 @@ const opts = { expandAll: false };
 describe("itemLines", () => {
   test("renders a user prompt with a prefix", () => {
     const lines = itemLines({ kind: "user", text: "do a thing" }, opts).map(strip);
-    expect(lines[0]?.trimEnd()).toBe("› do a thing"); // the rest is the full-width pad
+    expect(lines[0]?.trimEnd()).toBe("❯ do a thing"); // the rest is the full-width pad
   });
 
   test("renders assistant markdown", () => {
@@ -803,7 +803,7 @@ describe("transcriptLines", () => {
       ],
       opts,
     ).map(strip);
-    expect(lines[0]?.trimEnd()).toBe("› hi");
+    expect(lines[0]?.trimEnd()).toBe("❯ hi");
     expect(lines[1]).toBe("");
     expect(lines[2]).toContain("yo");
   });
@@ -1297,9 +1297,9 @@ describe("toolTitle labels", () => {
     });
   });
 
-  test("shell_output / shell_kill show their label + job id", () => {
+  test("shell_output / shell_kill show their label + job id (D6: `Read output`)", () => {
     expect(toolTitle(tool("shell_output", '{"job_id":"j1"}'))).toEqual({
-      label: "BashOutput",
+      label: "Read output",
       subtitle: "j1",
     });
     expect(toolTitle(tool("shell_kill", '{"job_id":"j2"}'))).toEqual({
@@ -1349,6 +1349,27 @@ describe("toolTitle labels", () => {
     });
     expect(toolTitle(tool("image_view", '{"ref":"a1b2c3d4e5f6","detail":"low"}')).subtitle).toBe(
       "a1b2c3d4e5f6",
+    );
+  });
+
+  // docs/fix/tui-schedule-row.md: a schedule call reads as a sentence, never JSON.
+  test("schedule_create / schedule_control read as a sentence", () => {
+    expect(
+      toolTitle(tool("schedule_create", '{"workflow":"rassegna-mattina","daily":"07:30"}')),
+    ).toEqual({ label: "Schedule", subtitle: "daily 07:30 · workflow rassegna-mattina" });
+    expect(toolTitle(tool("schedule_control", '{"action":"delete","id":"sc-3"}')).subtitle).toBe(
+      "delete sc-3",
+    );
+    // Unparseable (streaming) args: the raw text, never an empty row.
+    expect(toolTitle(tool("schedule_create", '{"workflow":"x"')).subtitle).toBe('{"workflow":"x"');
+  });
+
+  test("built-in tools without a case read flattened; MCP stays raw", () => {
+    expect(toolTitle(tool("browser_open", '{"url":"https://a.b/c"}')).subtitle).toBe(
+      "https://a.b/c",
+    );
+    expect(toolTitle(tool("mcp__x__y", '{"url":"https://a.b/c"}')).subtitle).toBe(
+      '{"url":"https://a.b/c"}',
     );
   });
 
@@ -2064,7 +2085,7 @@ describe("user prompt image rows", () => {
       { kind: "user", text: "what is this?", images: ["[image: a.png]"] },
       opts,
     ).map((r) => strip(r).trimEnd());
-    expect(rows).toEqual(["› what is this?", "[image: a.png]"]);
+    expect(rows).toEqual(["❯ what is this?", "[image: a.png]"]);
     expect(rows.filter((r) => r.includes("[image: a.png]"))).toHaveLength(1);
   });
 
@@ -2086,7 +2107,7 @@ describe("user prompt image rows", () => {
 
   test("a prompt with no images renders exactly as before", () => {
     expect(itemLines({ kind: "user", text: "hi" }, opts).map((r) => strip(r).trimEnd())).toEqual([
-      "› hi",
+      "❯ hi",
     ]);
   });
 
@@ -2561,5 +2582,44 @@ describe("links in the layout", () => {
     expect(strip(header(false))).toContain("Q3 dashboard");
     expect(underlined(header(false))).toBe(false);
     expect(strip(header(true))).toBe(strip(header(false)));
+  });
+});
+
+/**
+ * docs/feat/job-rows-s3.md D10: a read's header is ONE row at every width. The
+ * label's budget must count the ` · ` the header prepends before it, or a cut
+ * label pushes the row two cells past the terminal and it wraps.
+ */
+describe("a job read's header fits the width", () => {
+  const readItem = (over: Partial<Extract<ToolItem["job"], { kind: "read" }>> = {}): ToolItem => ({
+    kind: "tool",
+    id: "t",
+    name: "shell_output",
+    args: '{"job_id":"bg-9"}',
+    status: "ok",
+    job: {
+      kind: "read",
+      verb: "Read output",
+      label: "map-auth-service-x12",
+      note: "",
+      state: "exited (code 137)",
+      count: 12,
+      bodies: [],
+      ...over,
+    },
+  });
+
+  test("the header stays on one row, whatever the label's length", () => {
+    for (const width of [40, 50, 55, 80]) {
+      const lines = itemLines(readItem(), { expandAll: false, width }).map(strip);
+      expect(lines.length).toBe(1);
+      for (const line of lines) expect(stringWidth(line)).toBeLessThanOrEqual(width);
+    }
+  });
+
+  test("the label is still drawn when there is room for it", () => {
+    const lines = itemLines(readItem(), { expandAll: false, width: 80 }).map(strip);
+    expect(lines[0]).toContain("map-auth-service-x12");
+    expect(lines[0]).toContain("×12 · exited (code 137)");
   });
 });

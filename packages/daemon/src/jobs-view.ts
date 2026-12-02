@@ -15,6 +15,7 @@
  */
 import type { BackgroundJob } from "@tentacle/core";
 import type { JobRow } from "@tentacle/protocol";
+import { isSubagentName } from "@tentacle/protocol";
 import { wireLine } from "./mapping.ts";
 
 /** One command label's cap: a panel row, never a log line. */
@@ -35,12 +36,17 @@ export const JOB_CALL_ID_MAX = 128;
 export function jobMetaWire(job: {
   readonly description?: string;
   readonly callId?: string;
-}): { description?: string; callId?: string } {
+  readonly name?: string;
+}): { description?: string; callId?: string; name?: string } {
   const description = wireLine(job.description ?? "", JOB_DESCRIPTION_MAX);
   const callId = wireLine(job.callId ?? "", JOB_CALL_ID_MAX);
+  // A name is a GRAMMAR, not a length (docs/feat/job-rows-s3.md D4): a pod's
+  // text that is not a valid slug is dropped here, and again by every reader.
+  const name = job.name !== undefined && isSubagentName(job.name) ? job.name : undefined;
   return {
     ...(description ? { description } : {}),
     ...(callId ? { callId } : {}),
+    ...(name !== undefined ? { name } : {}),
   };
 }
 
@@ -80,7 +86,8 @@ export function sameJobs(a: readonly JobRow[], b: readonly JobRow[]): boolean {
       row.startedAt === other.startedAt &&
       row.status === other.status &&
       row.description === other.description &&
-      row.callId === other.callId
+      row.callId === other.callId &&
+      row.name === other.name
     );
   });
 }

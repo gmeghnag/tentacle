@@ -11,7 +11,10 @@
  */
 import type { AttachmentRef, ChatMessage, ScheduledRef } from "@tentacle/core";
 import {
+  type AppRecord,
+  type AppRepublishResult,
   type AppRow,
+  type AppSyncResult,
   type AppUnpublishResult,
   type ArtifactListResult,
   type ArtifactMeta,
@@ -247,6 +250,8 @@ export class RemoteSession implements SessionStreamListener {
    * S3b): seed the open that creates the session daemon-side (a resume, a hop).
    */
   private readonly seedCaps: SessionCapabilitiesWire | undefined;
+  /** The resumed record's published apps: the worker's create brings them back offline. */
+  private readonly seedApps: readonly AppRecord[] | undefined;
   private id: string | null = null;
   /** The in-flight `session/open` of the first `send`, until `id` is known. */
   private opening: Promise<string> | null = null;
@@ -416,8 +421,10 @@ export class RemoteSession implements SessionStreamListener {
     closeIfLast = false,
     daemonWakes = false,
     seedCapabilities?: SessionCapabilitiesWire,
+    seedApps?: readonly AppRecord[],
   ) {
     this.client = client;
+    this.seedApps = seedApps;
     this.seedMessages = seedMessages;
     this.desiredId = desiredId;
     this.seedTitle = seedTitle;
@@ -911,6 +918,7 @@ export class RemoteSession implements SessionStreamListener {
           this,
           this.seedTitle,
           this.seedCaps,
+          this.seedApps,
         )
         .then(
           async (sessionId) => {
@@ -1747,6 +1755,32 @@ export class RemoteSession implements SessionStreamListener {
       return Promise.resolve({ ok: false, reason: APPS_UNTRUSTED_DAEMON });
     }
     return this.client.unpublishApp(this.id, app);
+  }
+
+  /**
+   * Publish an offline app again at its address (`session/app_republish`,
+   * docs/fix/apps-down-on-exit.md), once the owner confirmed. Refusals are
+   * results, like `unpublishApp`'s.
+   */
+  republishApp(app: string): Promise<AppRepublishResult> {
+    if (!this.id) {
+      return Promise.resolve({ ok: false, reason: "this session is not open yet" });
+    }
+    if (!this.daemonWakes) {
+      return Promise.resolve({ ok: false, reason: APPS_UNTRUSTED_DAEMON });
+    }
+    return this.client.republishApp(this.id, app);
+  }
+
+  /** Stop keeping an app updated (`session/app_sync`); refusals are results. */
+  stopAppSync(app: string): Promise<AppSyncResult> {
+    if (!this.id) {
+      return Promise.resolve({ ok: false, reason: "this session is not open yet" });
+    }
+    if (!this.daemonWakes) {
+      return Promise.resolve({ ok: false, reason: APPS_UNTRUSTED_DAEMON });
+    }
+    return this.client.stopAppSync(this.id, app);
   }
 
   /**

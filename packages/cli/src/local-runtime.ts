@@ -44,6 +44,7 @@ import type {
 import { forkWrite, forkableMessages } from "@tentacle/daemon";
 import { applyGroupMessage } from "@tentacle/exec";
 import {
+  APPS_EXIT_WAIT_MS,
   type ArtifactListResult,
   type ArtifactMeta,
   type DocumentContent,
@@ -99,6 +100,12 @@ export interface LocalRuntime {
    * daemon-side, then the transport. Await it before exiting.
    */
   dispose(): Promise<void>;
+  /**
+   * The WORKER runtime only: this process is leaving, so every app its sessions
+   * published goes offline now (docs/fix/apps-down-on-exit.md). The sessions
+   * stay open. Bounded by `maxMs`; never rejects.
+   */
+  readonly appsOffline?: (maxMs: number) => Promise<void>;
   /**
    * `dispose` for a client that leaves a session for a later one (the relay,
    * docs/feat/detached-relay.md): the same saves and teardown, but the open
@@ -248,6 +255,18 @@ export interface LocalRuntime {
    * hop must refuse rather than attach it.
    */
   closeOwn(id: string): Promise<boolean>;
+  /**
+   * The typed `/quit` of a session THIS runtime holds on a daemon
+   * (docs/feat/session-verbs.md D3, docs/feat/tui-detach.md's owner amendment):
+   * `session/close` of `id` — `ifLast` unless the person answered «close it for
+   * all» (`forAll`), so an unconfirmed quit DETACHES rather than ending a
+   * session another client still holds. The frame is out before the exit tears
+   * the transport down (fire and forget), and the daemon's answer is what the
+   * next load reads — it RESOLVES that answer (`closed: true` only when the
+   * session really ended) so the exit line can tell the truth (review round 4
+   * MEDIUM 2); never rejects.
+   */
+  quitSession(id: string, opts?: { readonly forAll?: boolean }): Promise<boolean>;
   /** `RemoteClient.modelIdle`: the model calls this runtime serves are over, or `ms` passed. */
   modelIdle(ms: number): Promise<void>;
   /**
@@ -295,6 +314,12 @@ export function remoteJobsView(client: RemoteClient): JobController {
           status: n.status as JobStatus,
           exitCode: n.exitCode,
           startedAt: Date.now(),
+          // The launch labels the exit carries (docs/feat/job-rows-s3.md D5):
+          // s1's `description`/`callId` and s3's `name`, so an exit notice reads
+          // like the transcript row it closes.
+          ...(n.description !== undefined ? { description: n.description } : {}),
+          ...(n.callId !== undefined ? { callId: n.callId } : {}),
+          ...(n.name !== undefined ? { name: n.name } : {}),
           ...(n.agent ? { agent: n.agent } : {}),
         }),
       ),
@@ -410,6 +435,10 @@ export interface PersistingController extends SessionController {
   onApps?: RemoteSession["onApps"];
   /** `RemoteSession.unpublishApp`: take one published page offline. */
   unpublishApp?: RemoteSession["unpublishApp"];
+  /** `RemoteSession.republishApp`: publish an offline page again, same address. */
+  republishApp?: RemoteSession["republishApp"];
+  /** `RemoteSession.stopAppSync`: stop keeping a published page updated. */
+  stopAppSync?: RemoteSession["stopAppSync"];
   /** `RemoteSession.onPreviews`: this session's container previews and links. */
   onPreviews?: RemoteSession["onPreviews"];
   /** `RemoteSession.previewLink`: a shared port's link, for the clipboard. */
@@ -757,6 +786,20 @@ export function persistingController(
   // is idle): only this save puts its `end` on the laptop's log (M5,
   // docs/feat/subagent-background.md). `?.`: unit-test fakes of a session.
   const unsubscribeAgentExit = inner.onAgentExit?.(() => flush());
+  // The published apps' records changed (a publish, a republish, a Stop — idle
+  // too, docs/fix/apps-down-on-exit.md): only a save puts their `apps` log entry
+  // on the laptop. A state change alone saves nothing.
+  let appsSeen = "[]";
+  const unsubscribeApps = inner.onApps?.((rows) => {
+    const key = JSON.stringify(
+      rows.map((row) => [row.app, row.url, row.version, row.sync === true]),
+    );
+    const changed = key !== appsSeen;
+    appsSeen = key;
+    if (changed && inner.opened()) {
+      flush();
+    }
+  });
   // A turn that ends while nobody iterates it (an attach mid-turn, R9) still
   // gets its end saved: only that save makes the session confirmed again.
   // (A turn somebody iterates saves itself when its stream ends: `saved`.)
@@ -1036,6 +1079,12 @@ export function persistingController(
     unpublishApp(app) {
       return inner.unpublishApp(app);
     },
+    republishApp(app) {
+      return inner.republishApp(app);
+    },
+    stopAppSync(app) {
+      return inner.stopAppSync(app);
+    },
     // docs/feat/session-apps-container-ports.md S4: `/previews`' feed, its link
     // (for the clipboard) and its stop.
     onPreviews(listener) {
@@ -1094,6 +1143,7 @@ export function persistingController(
       closed = true;
       unsubscribeTitle();
       unsubscribeCaps?.();
+      unsubscribeApps?.();
       unsubscribeAgentExit?.();
       unsubscribeIdle?.();
       void flushed().then(() => inner.close());
@@ -1179,6 +1229,13 @@ export interface LocalRuntimeDeps {
    * the laptop (§7), and `connect` keeps no copy (the serve daemon's is truth).
    */
   readonly keepArtifacts?: true;
+  /**
+   * The daemon dies with this runtime AND publishes apps: only the in-process
+   * worker (docs/fix/apps-down-on-exit.md). `dispose` then waits for its closes
+   * long enough for the apps to go offline before the transport is torn down,
+   * and the runtime offers `appsOffline`.
+   */
+  readonly appsOnExit?: true;
   /**
    * Opens a fresh channel to the same daemon after a drop (a pod's new exec, a
    * WebSocket redial): present → the client reconnects and resumes; absent
@@ -1453,6 +1510,9 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
               ...(record?.capabilities
                 ? { capabilities: wireCapabilities(record.capabilities) }
                 : {}),
+              // The published apps come back (offline) to THIS laptop's worker
+              // only: a laptop's records never go to another daemon (§7).
+              ...(deps.keepArtifacts === true && record?.apps ? { apps: record.apps } : {}),
             },
           )
         : client.newSession(undefined, uid, undefined, {
@@ -1474,7 +1534,12 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
         deps.saver.write({
           id: uid,
           meta: { cwd: deps.cwd, model: deps.model, createdAt },
-          entries: back.entries,
+          // A published app's record is kept from THIS laptop's worker only: a
+          // pod publishes nothing, so its `apps` entry is never written (§7).
+          entries:
+            deps.keepArtifacts === true
+              ? back.entries
+              : back.entries.filter((entry) => entry.type !== "apps"),
           messages: back.messages,
           read: back.read,
         });
@@ -1602,10 +1667,13 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
     dispose: async () => {
       // A quit right after a turn must not close the session under its save.
       await allFlushed();
-      await client.closeSessions();
+      // The worker owns the fetches that take its apps offline: it must not be
+      // terminated before the daemon's bounded close reply.
+      await client.closeSessions(deps.appsOnExit ? APPS_EXIT_WAIT_MS : undefined);
       client.close();
       deps.disposeTransport();
     },
+    ...(deps.appsOnExit ? { appsOffline: (maxMs: number) => client.appsOffline(maxMs) } : {}),
     release: async () => {
       await allFlushed();
       // This client leaves: a turn ending later cannot be read back, and that
@@ -1758,6 +1826,8 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
         return null;
       }
     },
+    quitSession: (id, opts) =>
+      client.closeSession(id, opts?.forAll === true ? {} : { ifLast: true }).catch(() => false),
     closeOwn: async (id) => {
       await client.closeSession(id);
       // The daemon ANSWERED; only a fresh read says the old copy is gone.
@@ -1986,6 +2056,8 @@ export async function startWorkerRuntime(
           // The ONE place that decides: a pod `run`/`attach` and `connect` never
           // reach here, so nothing a pod presents is ever written on the laptop.
           keepArtifacts: true,
+          // This daemon dies with the process, and it publishes apps.
+          appsOnExit: true,
           // The daemon here is THIS laptop's own code: the session's auto-accept
           // is shared by every TUI on it, and its wakes are the session's own.
           ...WORKER_TRUST,

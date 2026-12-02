@@ -1,7 +1,7 @@
 /**
  * docs/feat/remote-access-ra5.md — the App-level half: `/remote-control` riding
- * the hop's machine, the owner's `○` outcome lines, the `⇄ remote` badge, and the
- * `› /cmd` echo. Everything effectful is a fake `HopFeed`/`TargetFeed` (the same
+ * the hop's machine, the owner's `○` outcome lines, the `⇄ daemon` badge, and the
+ * `❯ /cmd` echo. Everything effectful is a fake `HopFeed`/`TargetFeed` (the same
  * shape `session-hop.test.tsx` uses), so no runtime is ever built.
  */
 import { describe, expect, test } from "bun:test";
@@ -107,7 +107,7 @@ function feedOf(view: HopTargetView) {
 const LOCAL: HopTargetView = { place: { kind: "local" }, daemonInPod: false };
 const DAEMON: HopTargetView = {
   place: { kind: "daemon" },
-  badge: { remote: true },
+  badge: { daemon: true },
   daemonInPod: false,
 };
 
@@ -179,7 +179,7 @@ function rig(
   };
 }
 
-/** The status row's badge, as painted (`⇄ remote · …`). */
+/** The status row's badge, as painted (`⇄ daemon · …`). */
 const statusRow = (frame: string | undefined): string =>
   rows(frame).find((row) => row.includes("ctx")) ?? "";
 
@@ -228,7 +228,7 @@ describe("startup commands (remote-access-pair OD5/OD6: `--remote-control --pair
     });
     await delay(60);
     expect(r.hop.started).toEqual(["daemon"]);
-    expect(strip(r.app.lastFrame())).toContain("› /remote-control");
+    expect(strip(r.app.lastFrame())).toContain("❯ /remote-control");
     expect(p.windows()).toBe(0);
     r.hop.settle({ moved: r.second, view: DAEMON });
     r.target.announce(DAEMON);
@@ -245,15 +245,15 @@ describe("startup commands (remote-access-pair OD5/OD6: `--remote-control --pair
     const r = rig({ pair: p.pair, initialCommands: ["/remote-control bogus", "/pair"] });
     await delay(90);
     expect(r.hop.started).toEqual([]);
-    expect(strip(r.app.lastFrame())).toContain("› /remote-control bogus");
+    expect(strip(r.app.lastFrame())).toContain("❯ /remote-control bogus");
     expect(p.windows()).toBe(1);
     r.app.unmount();
   });
 });
 
 describe("RA5 the App: `/remote-control` on the hop's machine", () => {
-  test("a: idle `/remote-control` moves to the daemon: echo above, ring line, `⇄ remote`", async () => {
-    // Mutation: drop `echoCommand` from `dispatchCommand` → no `› /remote-control`
+  test("a: idle `/remote-control` moves to the daemon: echo above, ring line, `⇄ daemon`", async () => {
+    // Mutation: drop `echoCommand` from `dispatchCommand` → no `❯ /remote-control`
     // (the `echoAt >= 0` guard goes red); drop `badgeOf`'s daemon arm → no badge.
     const r = rig({ pairedPhones: () => 1 });
     await delay(40);
@@ -264,13 +264,13 @@ describe("RA5 the App: `/remote-control` on the hop's machine", () => {
     await delay(90);
 
     const lines = rows(r.app.lastFrame());
-    const echoAt = lines.findIndex((row) => row.includes("› /remote-control"));
+    const echoAt = lines.findIndex((row) => row.includes("❯ /remote-control"));
     const lineAt = lines.findIndex((row) =>
       row.includes("○ remote control on · live on your phone"),
     );
     expect(echoAt).toBeGreaterThanOrEqual(0);
     expect(lineAt).toBeGreaterThan(echoAt);
-    expect(statusRow(r.app.lastFrame())).toContain("⇄ remote");
+    expect(statusRow(r.app.lastFrame())).toContain("⇄ daemon");
     r.app.unmount();
   });
 
@@ -335,7 +335,7 @@ describe("RA5 the App: `/remote-control` on the hop's machine", () => {
     // ring line (the assertion on the exact wording fails).
     const r = rig({ place: DAEMON });
     await delay(40);
-    expect(statusRow(r.app.lastFrame())).toContain("⇄ remote");
+    expect(statusRow(r.app.lastFrame())).toContain("⇄ daemon");
     await type(r.app.stdin, "/remote-control off", 40);
     expect(r.hop.started).toEqual(["local"]);
     r.hop.settle({ moved: r.second, view: LOCAL });
@@ -344,7 +344,7 @@ describe("RA5 the App: `/remote-control` on the hop's machine", () => {
     const frame = strip(r.app.lastFrame());
     expect(frame).toContain("○ remote control off · local again");
     expect(frame).not.toContain("Moved to local");
-    expect(statusRow(r.app.lastFrame())).not.toContain("⇄ remote");
+    expect(statusRow(r.app.lastFrame())).not.toContain("⇄ daemon");
     r.app.unmount();
   });
 
@@ -357,7 +357,7 @@ describe("RA5 the App: `/remote-control` on the hop's machine", () => {
     r.target.announce(LOCAL);
     await delay(90);
     const frame = strip(r.app.lastFrame());
-    expect(frame).toContain("› /move local");
+    expect(frame).toContain("❯ /move local");
     expect(frame).toContain("Moved to local");
     expect(frame).toContain("the old session did not close");
     expect(frame).not.toContain("remote control");
@@ -378,9 +378,9 @@ describe("RA5 the App: `/remote-control` on the hop's machine", () => {
   });
 });
 
-describe("RA5 the App: `› /cmd` for EVERY command", () => {
+describe("RA5 the App: `❯ /cmd` for EVERY command", () => {
   test("e: a built-in, an unknown word and a refused command each echo before their outcome", async () => {
-    // Mutation: echo only built-ins → the unknown row loses its `›`.
+    // Mutation: echo only built-ins → the unknown row loses its `❯`.
     const r = rig({ hold: true });
     await delay(40);
     // A built-in whose outcome is SHORT: `/help`'s own list is taller than the
@@ -388,7 +388,7 @@ describe("RA5 the App: `› /cmd` for EVERY command", () => {
     // is on screen) and it cannot be asserted here.
     await type(r.app.stdin, "/artifacts", 40);
     const builtin = rows(r.app.lastFrame());
-    const builtinEcho = builtin.findIndex((row) => row.includes("› /artifacts"));
+    const builtinEcho = builtin.findIndex((row) => row.includes("❯ /artifacts"));
     expect(builtinEcho).toBeGreaterThanOrEqual(0);
     // The built-in's own outcome follows the echo, below it.
     expect(builtin.findIndex((row) => row.includes("Artifacts aren't available"))).toBeGreaterThan(
@@ -397,7 +397,7 @@ describe("RA5 the App: `› /cmd` for EVERY command", () => {
 
     await type(r.app.stdin, "/nope", 40);
     let lines = rows(r.app.lastFrame());
-    const unknownEcho = lines.findIndex((row) => row.includes("› /nope"));
+    const unknownEcho = lines.findIndex((row) => row.includes("❯ /nope"));
     expect(unknownEcho).toBeGreaterThanOrEqual(0);
     expect(lines.findIndex((row) => row.includes("Unknown command: /nope"))).toBeGreaterThan(
       unknownEcho,
@@ -406,7 +406,7 @@ describe("RA5 the App: `› /cmd` for EVERY command", () => {
     await type(r.app.stdin, "a long job");
     await type(r.app.stdin, "/retry", 40);
     lines = rows(r.app.lastFrame());
-    const retryEcho = lines.findIndex((row) => row.includes("› /retry"));
+    const retryEcho = lines.findIndex((row) => row.includes("❯ /retry"));
     expect(retryEcho).toBeGreaterThanOrEqual(0);
     expect(
       lines.findIndex((row) => row.includes("Can't run /retry while a turn is running")),
@@ -414,13 +414,13 @@ describe("RA5 the App: `› /cmd` for EVERY command", () => {
     r.app.unmount();
   });
 
-  test("f (OD4): an own `/clear` shows `› /clear` ONCE, after the cleared history", async () => {
+  test("f (OD4): an own `/clear` shows `❯ /clear` ONCE, after the cleared history", async () => {
     // Mutation: drop the re-append in `useSessionLink` → the echo is wiped by the
     // replace and the frame shows none.
     const r = rig();
     await delay(40);
     await type(r.app.stdin, "hello");
-    expect(strip(r.app.lastFrame())).toContain("› hello");
+    expect(strip(r.app.lastFrame())).toContain("❯ hello");
     await type(r.app.stdin, "/clear", 40);
     expect(r.log.clears).toBe(1);
     r.raise({
@@ -430,12 +430,12 @@ describe("RA5 the App: `› /cmd` for EVERY command", () => {
     });
     await delay(90);
     const lines = rows(r.app.lastFrame());
-    const echoes = lines.filter((row) => row.includes("› /clear"));
+    const echoes = lines.filter((row) => row.includes("❯ /clear"));
     expect(echoes).toHaveLength(1);
-    expect(lines.findIndex((row) => row.includes("› /clear"))).toBeGreaterThan(
+    expect(lines.findIndex((row) => row.includes("❯ /clear"))).toBeGreaterThan(
       lines.findIndex((row) => row.includes("kept after the clear")),
     );
-    expect(strip(r.app.lastFrame())).not.toContain("› hello");
+    expect(strip(r.app.lastFrame())).not.toContain("❯ hello");
     r.app.unmount();
   });
 

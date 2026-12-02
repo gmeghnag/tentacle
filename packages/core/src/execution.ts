@@ -89,6 +89,14 @@ export interface ExecutionEnvironment {
   readFile(path: string): Promise<string>;
   writeFile(path: string, contents: string): Promise<void>;
   /**
+   * Save BYTES at `path` without ever replacing something already there
+   * (docs/fix/image-attachment-file.md): `written` = it was missing and now is;
+   * `same` = the very bytes were already there; `taken` = anything else is
+   * there, left untouched. Confined like `writeFile`; a refusal throws.
+   * Optional: an env without it saves nothing.
+   */
+  placeFile?(path: string, bytes: Uint8Array): Promise<"written" | "same" | "taken">;
+  /**
   /**
    * A CONFINED binary read (docs/feat/model-artifacts.md D3): the real path
    * (symlinks followed) must be inside the workspace root and not

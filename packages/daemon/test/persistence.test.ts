@@ -3920,12 +3920,12 @@ describe("L1: the real `serve` write → reload → write → reload cycle with 
         { create: true, messages: [{ role: "user", content: "x" }] },
         client().attachment,
       );
-      const first = hosted.backgroundAgent({
+      const { agentId: first } = hosted.backgroundAgent({
         callId: "c1",
         agentType: "explore",
         description: "map the repo",
       });
-      const second = hosted.backgroundAgent({
+      const { agentId: second } = hosted.backgroundAgent({
         callId: "c2",
         agentType: "explore",
         description: "other",

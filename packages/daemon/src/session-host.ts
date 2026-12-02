@@ -31,6 +31,7 @@ import type {
   ToolImageStore,
 } from "@tentacle/core";
 import {
+  APPS_CLOSE_WAIT_MS,
   type DaemonDiscovery,
   type DeviceLiveActivityEndedParams,
   type DeviceLiveActivityEndedResult,
@@ -126,7 +127,11 @@ export const DEFAULT_MAX_DETACHED_SESSIONS = 16;
  * uploads them (`blob/open`) and the provider reads them from the
  * session's store; `maxBytes` is the advertised per-image cap.
  * `client`: the LAPTOP runs the model (a pod `--model-proxy`), so it keeps the
- * bytes; the pod receives refs only and checks nothing (upload Owner Q2).
+ * bytes the provider reads; on the provider path the pod gets refs only and
+ * checks nothing (upload Owner Q2). It still receives a COPY of each image the
+ * user attaches, written into its own workspace as a file
+ * (`AgentContext.attachmentFiles`, owner 2026-12-02) — the pod can read it, and
+ * can never ask for one.
  */
 export type ImagePolicy =
   | { readonly source: "store"; readonly maxBytes: number }
@@ -153,6 +158,16 @@ export interface AgentContext {
    * the bytes itself (`"client"`, docs/feat/attachments-prompt.md D2/D6).
    */
   readonly attachments?: AttachmentSource;
+  /**
+   * Where the agent reads an image ref's bytes to save it as a FILE in its
+   * workspace (docs/fix/image-attachment-pod.md), when THIS daemon does not hold
+   * the model's bytes (`images.source === "client"`, a pod `--model-proxy`):
+   * the laptop pushed a copy up on its own (`RemoteClient.attachImage`), so the
+   * session's store has it. NEVER on a provider path — the model's images still
+   * come from the laptop (that is `attachments`, absent here). Absent under
+   * `"store"`, where `attachments` already covers the save step.
+   */
+  readonly attachmentFiles?: AttachmentSource;
   /**
    * The SAME store as `attachments`, under its write-capable type, for the
    * `fs_read`/`image_view` pair (docs/feat/image-view.md D1). Set under the
@@ -397,6 +412,13 @@ export interface SessionHostOptions extends TurnErrorPolicy {
    * trusted").
    */
   readonly sharedAutoAccept?: boolean;
+  /**
+   * A TRUST bit: `session/open{apps}` seeds the published-app records of a
+   * session it creates (docs/fix/apps-down-on-exit.md). Set by the in-process
+   * WORKER alone, whose only client is this laptop's own TUI. A `serve` keeps
+   * its own records; a pod publishes nothing.
+   */
+  readonly acceptsAppsSeed?: true;
   /**
    * A TRUST bit: this daemon ANSWERS an auto-accepted ask itself, so a session
    * with auto-accept on keeps running with nobody attached
@@ -1385,6 +1407,10 @@ export class SessionHost {
     if (params.capabilities !== undefined) {
       host.seedCapabilities(fromWireCapabilities(params.capabilities));
     }
+    // The published apps of a resumed laptop session: the worker's host only.
+    if (this.opts.acceptsAppsSeed && params.apps !== undefined) {
+      host.seedApps(params.apps);
+    }
     const { epoch } = host.attach(attachment);
     return { hosted: host, created: true, resync: false, epoch };
   }
@@ -1805,7 +1831,7 @@ export class SessionHost {
       // Its scheduled wakes too, restart and reopen alike (D6): re-armed, an
       // overdue one fires once (catch-up).
       ...(record.schedules !== undefined ? { schedules: record.schedules } : {}),
-      // And its published apps (session apps D8): each renews at once.
+      // And its published apps (session apps D8): offline until republished.
       ...(record.apps !== undefined ? { apps: record.apps } : {}),
       // And its switches, from the log (docs/feat/session-capabilities.md S3b):
       // a restart and an archive reopen alike — the same session's choice.
@@ -1974,6 +2000,9 @@ export class SessionHost {
       ...(this.opts.images?.source === "store"
         ? { attachments: uploads, toolImages: uploads }
         : {}),
+      // A `client` policy: the store holds only what the laptop pushed (the
+      // photos the user attached), for the save step — never the provider.
+      ...(this.opts.images?.source === "client" ? { attachmentFiles: uploads } : {}),
       artifacts,
       // D8/D9: the client that CREATED this session can ask its owner about a
       // `move_session` proposal, so this factory may offer the tool. Unset →
@@ -2058,11 +2087,12 @@ export class SessionHost {
   }
 
   /**
-   * The daemon is stopping (not its sessions ending): the apps publisher's timers
-   * stop and nothing is deleted (docs/feat/session-apps-publish.md D9).
+   * The daemon is stopping: every published app goes offline before the process
+   * leaves (docs/fix/apps-down-on-exit.md), the rows' state still to be saved.
+   * One bound for all sessions; never rejects.
    */
-  stopApps(): void {
-    this.opts.apps?.stop();
+  async stopApps(): Promise<void> {
+    await this.opts.apps?.takeOffline(APPS_CLOSE_WAIT_MS);
   }
 
   /**
@@ -2139,6 +2169,8 @@ export class SessionHost {
       ...(this.opts.images?.source === "store"
         ? { attachments: hosted.uploads, toolImages: hosted.uploads }
         : {}),
+      // The same store a create handed the save step (docs/fix/image-attachment-pod.md).
+      ...(this.opts.images?.source === "client" ? { attachmentFiles: hosted.uploads } : {}),
       // The session's artifacts are its own, not the agent's: the same store.
       artifacts: hosted.artifacts,
       // A settings sync rebuilds the agent: the session's `hop` fact is its own

@@ -88,9 +88,16 @@ describe("--address is a list", () => {
     expect(parsed.ok ? "" : parsed.error).toBe("--address needs a value");
   });
 
-  test("a stray word is refused (pair takes no positionals)", () => {
-    const parsed = parse(["phone"]);
-    expect(parsed.ok ? "" : parsed.error).toBe('unexpected argument "phone"');
+  test("one word is the pair line; a second is refused", () => {
+    // docs/feat/session-verbs.md D2: `pair '<tentacle://pair?…>'` is the laptop
+    // side of pairing — ONE positional. Mutation: no positional at all → the
+    // copied line is ignored and the run prints a fresh code (the RED case of
+    // the review's `--pair` finding).
+    const line = "tentacle://pair?code=abc";
+    const parsed = parse([line]);
+    expect(parsed.ok ? parsed.positional : []).toEqual([line]);
+    const two = parse([line, "phone"]);
+    expect(two.ok ? "" : two.error).toBe('unexpected argument "phone"');
   });
 });
 

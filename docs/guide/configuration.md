@@ -13,7 +13,7 @@ card cannot disagree; the long notes a row cannot hold are on the card.
 | Config key (`config.jsonc`) | Env override | Default | Meaning |
 | --- | --- | --- | --- |
 | `$schema` | — | — | A JSON-schema pointer for editor completion; accepted and ignored. |
-| `apps.domain` | — | "apps.tentacle.so" | The apps host's domain. |
+| `apps.domain` | — | "tntcl.dev" | The apps host's domain. |
 | `apps.enabled` | — | false | Offer the agent `app_publish` / `app_unpublish`. |
 | `autoWake` | `TENTACLE_AUTO_WAKE` | true | Start a continuation turn when a background job exits while idle. |
 | `beta.compactShell` | — | false | No effect on the TUI any more: a `shell` row has one shape (the phone still honours it). |
@@ -161,6 +161,9 @@ The tools need the helper `tentacle-desktop` — installed next to `tentacle` by
 grants: **Screen Recording** and **Accessibility**. `tentacle desktop setup` asks
 macOS for them and opens both Privacy panes; `tentacle desktop status` says which
 one is missing, which protocol the helper speaks, and where it looked.
+`tentacle desktop remove` revokes nothing for you: it names the two panes where you
+remove `tentacle-desktop` by hand. `setup` run twice is harmless (the second says
+`already set up`), and `tentacle status` shows this row next to voice and browser.
 
 A grant belongs to `tentacle-desktop` itself, not to the app you start `tentacle`
 from: the helper re-spawns into its own permission identity, so ticking Terminal

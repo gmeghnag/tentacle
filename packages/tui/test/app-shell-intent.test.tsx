@@ -78,7 +78,7 @@ describe("a described shell call in the App", () => {
     expect(running.some((r) => r.includes("Working…"))).toBe(true);
     expect(running.some((r) => r.includes("running…"))).toBe(false);
     expect(running[head]).not.toContain("✓");
-    const inputY = running.findIndex((r) => r.includes("❯"));
+    const inputY = running.findLastIndex((r) => r.includes("❯"));
     expect(inputY).toBeGreaterThan(head);
 
     g.settle();
@@ -89,7 +89,7 @@ describe("a described shell call in the App", () => {
     expect(done[doneHead]).toBe("● Run the mobile package tests 1.2s");
     expect(done[doneHead + 1]).toBe("⎿ $ bun test apps/mobile");
     expect(done.join("\n")).not.toContain("exit=0");
-    expect(done.findIndex((r) => r.includes("❯"))).toBe(inputY);
+    expect(done.findLastIndex((r) => r.includes("❯"))).toBe(inputY);
     g.end();
     await delay(60);
     app.unmount();

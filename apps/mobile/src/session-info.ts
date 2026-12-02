@@ -288,8 +288,26 @@ export interface RowApp {
   readonly url: string;
   /** The id `session/app_unpublish` takes; absent: a stop cannot be sent now. */
   readonly stop?: string;
+  /** An OFFLINE app: Republish in Stop's place, and Remove. Each asks once. */
+  readonly republish?: RowAppAsk;
+  readonly remove?: RowAppAsk;
+  /** A kept-updated app's id: «Stop syncing»; absent: not synced, or cannot send. */
+  readonly unsync?: string;
+  readonly unsyncLabel?: string;
   readonly copyLabel: string;
   readonly stopLabel: string;
+}
+
+/** An app control that asks before it sends. */
+export interface RowAppAsk {
+  readonly kind: "republish" | "remove";
+  readonly app: string;
+  readonly label: string;
+  readonly confirm: {
+    readonly title: string;
+    readonly message: string;
+    readonly confirm: string;
+  };
 }
 
 export interface InfoSection {
@@ -915,6 +933,32 @@ function schedulesSection(facts: InfoFacts): InfoSection | null {
   };
 }
 
+/** What an offline app offers (docs/fix/apps-down-on-exit.md S3). */
+function offlineAsks(app: string, name: string, url: string): Pick<RowApp, "republish" | "remove"> {
+  return {
+    republish: {
+      kind: "republish",
+      app,
+      label: `Republish the app "${name}"`,
+      confirm: {
+        title: "Republish?",
+        message: `Republish "${name}" at ${url}?`,
+        confirm: "Republish",
+      },
+    },
+    remove: {
+      kind: "remove",
+      app,
+      label: `Remove the app "${name}"`,
+      confirm: {
+        title: "Remove?",
+        message: `Remove "${name}"? Its address stops working for good.`,
+        confirm: "Remove",
+      },
+    },
+  };
+}
+
 /**
  * The session's published apps (docs/feat/session-apps-publish.md D10): title,
  * state as a WORD (never colour alone) and address, with Copy and Stop. No
@@ -958,11 +1002,18 @@ export function appsSection(facts: InfoFacts): InfoSection | null {
       return {
         key: row.app,
         title: name,
-        subtitle: `${state}${reason}\n${url}`,
+        subtitle: `${state}${row.sync ? " · synced" : ""}${reason}\n${url}`,
         tone: state === "up" ? ("online" as const) : ("offline" as const),
         app: {
           url,
-          ...(stoppable ? { stop: row.app } : {}),
+          ...(!stoppable
+            ? {}
+            : state === "offline"
+              ? offlineAsks(row.app, name, url)
+              : { stop: row.app }),
+          ...(stoppable && row.sync
+            ? { unsync: row.app, unsyncLabel: `Stop syncing the app "${name}"` }
+            : {}),
           copyLabel: `Copy the address of "${name}"`,
           stopLabel: `Stop the app "${name}"`,
         },

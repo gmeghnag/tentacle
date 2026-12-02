@@ -4,7 +4,7 @@
  * uploads to the Chrome Web Store.
  *
  * Single source of truth: the zip is made from `EXTENSION_ASSETS`, the SAME
- * table `tentacle browser install` embeds and writes as the unpacked copy
+ * table `tentacle browser setup` embeds and writes as the unpacked copy
  * (which `packages/cli/test/browser-install.test.ts` pins byte-equal to
  * `apps/browser-extension/`). The one difference: the store manifest has no
  * `key`. The key pins the DEV id; the store assigns its own id at the first

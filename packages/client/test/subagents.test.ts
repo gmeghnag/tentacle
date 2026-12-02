@@ -362,3 +362,41 @@ describe("T46b: the session's listeners see the live list", () => {
     r.close();
   });
 });
+
+// docs/feat/subagent-slug-model.md D5 — the NAME is validated HERE too: a pod's
+// daemon is not trusted (AGENTS §7), so a name that is not a slug, or one shaped
+// like an id, never reaches a renderer.
+describe("boundSubagents: the sub-agent NAME", () => {
+  const row = {
+    id: "sa-1",
+    callId: "c1",
+    agentType: "general",
+    description: "d",
+    state: "running",
+    toolUses: 0,
+    tokens: 0,
+    startedAt: 0,
+    tail: [],
+  };
+
+  test("a valid slug is kept", () => {
+    expect(boundSubagents([{ ...row, name: "fix-tests" }])[0]?.name).toBe("fix-tests");
+  });
+
+  test("an escape, an id-shaped name, and an over-long one are dropped", () => {
+    // Mutation: keep `name` without `isSubagentName` → all three pass through → red.
+    expect(boundSubagents([{ ...row, name: "Evil\u001b[31m" }])[0]).not.toHaveProperty("name");
+    expect(boundSubagents([{ ...row, name: "sa-2" }])[0]).not.toHaveProperty("name");
+    expect(boundSubagents([{ ...row, name: "a".repeat(64) }])[0]).not.toHaveProperty("name");
+    expect(boundSubagents([{ ...row, name: "Fix" }])[0]).not.toHaveProperty("name");
+  });
+
+  test("absent stays absent (an older daemon)", () => {
+    expect(boundSubagents([row])[0]).not.toHaveProperty("name");
+  });
+
+  test("the snapshot's list is bounded the same way", () => {
+    expect(subagentsFromSnapshot([{ ...row, name: "fix-tests" }])?.[0]?.name).toBe("fix-tests");
+    expect(subagentsFromSnapshot([{ ...row, name: "sa-9" }])?.[0]).not.toHaveProperty("name");
+  });
+});

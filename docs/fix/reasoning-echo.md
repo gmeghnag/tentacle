@@ -15,11 +15,11 @@ the next request of a tool loop, the model no longer sees what it was thinking.
 pi sends it back. Reasoning models are trained to receive it (DeepSeek, Qwen3
 chat templates, Anthropic "pass thinking blocks back unchanged"). Without it the
 model works it all out again on every round: «summarise / step back /
-reconsider». That is the reasoning blow-up the harness-compare bench measured
+reconsider». That is the reasoning blow-up the the private bench bench measured
 (factor F5: ×3 on Qwen, ×15 on DeepSeek versus pi).
 
 **Evidence.**
-- *Bench, factor F8* (`~/github/gmeghnag/harness-compare/EXPERIMENTS.md`, F8 row
+- *Bench, factor F8* (`~/github/gmeghnag/the private bench/EXPERIMENTS.md`, F8 row
   and log 17:09–17:22). The logging proxy `lib/proxy.mjs` was run with
   `ECHO_REASONING=1`. It accumulates each response's `reasoning_content ||
   reasoning`, keys it by the response's tool_call ids (`REASON.set(c.id, …)`).
@@ -971,7 +971,7 @@ packages/providers/test/reasoning-echo-{openai,anthropic}.test.ts` → 27 pass, 
 The four links hold in code (T1 e2e green).
 
 **Status: s5 PARTIAL — BLOCKED, nothing measured.** V1 needs the external bench
-(`~/github/gmeghnag/harness-compare`, stale-taskrun prompt-c cap50k, logging proxy,
+(`~/github/gmeghnag/the private bench`, stale-taskrun prompt-c cap50k, logging proxy,
 live DeepSeek/Qwen runs and keys). That directory is outside this session's allowed
 working dirs (listing refused), and the bench needs live models/credentials the
 executor sandbox does not have. V2 (real `--resume` against a live model) needs the

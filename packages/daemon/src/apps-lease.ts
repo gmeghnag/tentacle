@@ -7,10 +7,11 @@
  */
 import type { AppsFailureCode } from "./apps-client.ts";
 
-export type AppState = "up" | "renewing" | "down" | "removed";
+/** `offline`: its process left it; only the user's own act publishes it again. */
+export type AppState = "up" | "renewing" | "down" | "offline" | "removed";
 
 /** The host's default lease, assumed until a first answer says otherwise. */
-export const DEFAULT_LEASE_MS = 5 * 60_000;
+export const DEFAULT_LEASE_MS = 2 * 60_000;
 export const APPS_BACKOFF_INITIAL_MS = 1000;
 export const APPS_BACKOFF_CAP_MS = 60_000;
 
@@ -63,7 +64,7 @@ export interface LeaseStep {
   readonly action: LeaseAction;
 }
 
-/** A row nothing has confirmed yet (a restart): it lapses one lease from `now`. */
+/** A row nothing has confirmed yet: it lapses one lease from `now`. */
 export function unconfirmedLease(now: number): LeaseRow {
   return {
     state: "renewing",
@@ -104,6 +105,10 @@ function moved(
 const offline = (row: LeaseRow, now: number): string =>
   `offline: the host has not confirmed it for ${Math.floor((now - row.lastOkSentAt) / 60_000)} min`;
 
+/** The row of an app taken offline on purpose. */
+export const offlineRow = (row: LeaseRow, reason: string, now: number): LeaseRow =>
+  moved(row, "offline", reason, now);
+
 export function leaseStep(row: LeaseRow, event: LeaseEvent, now: number): LeaseStep {
   if (event.type === "renewed") {
     return {
@@ -124,7 +129,7 @@ export function leaseStep(row: LeaseRow, event: LeaseEvent, now: number): LeaseS
   if (event.type === "tick") {
     return {
       row:
-        now > lapsesAt(row) && row.state !== "down"
+        now > lapsesAt(row) && row.state !== "down" && row.state !== "offline"
           ? moved(row, "down", offline(row, now), now)
           : row,
       action: { type: "none" },
@@ -150,6 +155,10 @@ export function leaseStep(row: LeaseRow, event: LeaseEvent, now: number): LeaseS
       row: moved(row, "removed", "no longer on the host", now, { gone: true }),
       action: { type: "stop" },
     };
+  }
+  // Offline on purpose: no failure ever revives it or starts a retry.
+  if (row.state === "offline") {
+    return { row, action: { type: "stop" } };
   }
   if (code === "expired" && event.revival !== true) {
     return event.canRevive

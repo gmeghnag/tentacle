@@ -14,7 +14,7 @@ import type {
   WorkflowRow,
 } from "@tentacle/protocol";
 import { useApp, useInput, useStdout } from "ink";
-import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppView } from "./AppView.tsx";
 import { frameLayout } from "./app-layout.ts";
 import {
@@ -42,6 +42,7 @@ import {
   downToDock,
   reconcile,
 } from "./background-focus.ts";
+import { agentLabel } from "./background-view.ts";
 import {
   BLINK_HALF_MS,
   BLINK_IDLE,
@@ -93,6 +94,7 @@ import {
 } from "./permission-ui.ts";
 import type { ScheduleDockRow } from "./schedule-view.ts";
 import { nextStartup } from "./startup-commands.ts";
+import { projectToolGroups, stampRunning } from "./tool-group-items.ts";
 import { useAttachments } from "./useAttachments.ts";
 import { useBrowserStatus } from "./useBrowserStatus.ts";
 import { useCatalogue } from "./useCatalogue.ts";
@@ -148,6 +150,7 @@ import type { AppProps, HopTargetView, PairRun, SessionController } from "./app-
 
 export type {
   AppProps,
+  DetachFeed,
   HopFeed,
   HopRun,
   HopTargetView,
@@ -185,7 +188,7 @@ function defaultHome(): string | undefined {
     return undefined;
   }
 }
-/** The laptop process's cwd: what a relative `/attach` path means (P15). */
+/** The laptop process's cwd: what a relative `/attachment` path means (P15). */
 function defaultLocalCwd(): string {
   try {
     return process.cwd();
@@ -262,11 +265,14 @@ export function App({
   pair,
   daemonInPod = false,
   detachOnQuit = false,
+  closeOnQuit,
+  othersOnSession,
   sessions,
   runQuit,
   autoAccept,
   autoAcceptShared,
   hop,
+  detach,
   targetFeed,
   columns: fixedColumns,
   chartGlyphs = "braille",
@@ -278,6 +284,26 @@ export function App({
   hostPlatform,
 }: AppProps): ReactElement {
   const { exit } = useApp();
+  // The TYPED `/quit` (`/exit`) of a daemon-hosted session ENDS it
+  // (docs/eval/session-verbs.md D3): `useQuitClear` sets `quitExitRef` when its
+  // decision is to leave, and the two exits the quit path reaches — at once, or
+  // after the turn it stopped has settled (`useTurnDriver`) — go through this
+  // wrapper. Every other exit (a hop's swap, a command's) is untouched, and an
+  // implicit one never reaches here at all.
+  const quitExitRef = useRef(false);
+  // Whether that quit answered `y` to «close it for all»: what `closeOnQuit`
+  // is told, so an unconfirmed close stays `ifLast` (app-types `closeOnQuit`).
+  const quitForAllRef = useRef(false);
+  // The daemon's answer to «how many OTHER clients are on this session?», asked
+  // once by `useQuitClear` before a `/quit`: null until it lands. App's ref, like
+  // the two above (§7: the hook owns no state and no ref of its own).
+  const othersProbeRef = useRef<number | null>(null);
+  const quitExit = useCallback(() => {
+    if (quitExitRef.current) {
+      closeOnQuit?.(quitForAllRef.current);
+    }
+    exit();
+  }, [closeOnQuit, exit]);
   const { stdout } = useStdout();
   // The host platform the key routing reads, resolved ONCE: a console's byte
   // meanings are the host's, and a test supplies them as data
@@ -631,6 +657,10 @@ export function App({
     jobRefreshMs,
   });
   const { subagents, subagentsRef, setAgents, dockLastRowsRef } = dockLayer;
+  // How a child is painted where only its id arrives (a notice, the permission
+  // prompt's child): its slug, else `agent #N` (docs/feat/subagent-slug-model.md
+  // D9 + owner amendment 4). Stable, so the link's subscriptions keep theirs.
+  const labelOf = useCallback((id: string) => agentLabel(id, subagentsRef.current), [subagentsRef]);
   const { jobRows, jobRowsRef, setJobs, dockLastJobRowsRef } = dockLayer;
   const { scheduleRows, schedulesRef, setSchedules, ownScheduleDeletesRef, deleteSchedule } =
     dockLayer;
@@ -710,6 +740,8 @@ export function App({
   }
   // What the wire said about each background job: what names its rows.
   const jobLedgerRef = useRef(emptyLedger(sessionRef.current));
+  // When each call was first seen running: the group row's `· N done` clock (tool-group D4).
+  const stepSinceRef = useRef<ReadonlyMap<string, number>>(new Map());
   const { label: shownModel, contextWindow } = viewModel(
     { label: startLabel, contextWindow: startWindow },
     switched,
@@ -851,7 +883,7 @@ export function App({
       jobLedgerRef.current = exit.state;
       stateRef.current = appendBackgroundExit(
         stateRef.current,
-        backgroundExitNotice(job.id, exit.label, job.status, job.exitCode, job.agent),
+        backgroundExitNotice(job.id, exit.naming, job.status, job.exitCode, job.agent),
       );
       setScrollOffset(0);
       flushNow();
@@ -1079,6 +1111,7 @@ export function App({
     dock,
     dockNow,
     subagents,
+    mainModel: shownModel,
     subagentsRef,
     jobRows,
     jobRowsRef,
@@ -1160,8 +1193,20 @@ export function App({
     jobRowsRef.current,
     subagentsRef.current,
   );
-  const shownItems = projectJobItems(st.items, jobLedgerRef.current.ledger);
-  const blink = blinkState(shownItems, st.running);
+  const jobItems = projectJobItems(st.items, jobLedgerRef.current.ledger);
+  // Consecutive calls collapse into one group row (docs/feat/tool-group.md). The
+  // blink gate keeps the UNGROUPED list: it counts the calls themselves.
+  const groupNow = Date.now();
+  stepSinceRef.current = stampRunning(stepSinceRef.current, jobItems, groupNow);
+  const shownItems = projectToolGroups(jobItems, {
+    running: st.running,
+    askedCallId: permission.pendingCallId ?? undefined,
+    expandedIds,
+    expandAll,
+    now: groupNow,
+    stepSince: stepSinceRef.current,
+  });
+  const blink = blinkState(jobItems, st.running);
   const layout = layoutTranscript(shownItems, {
     expandAll,
     width: columns,
@@ -1201,7 +1246,20 @@ export function App({
   // small chunks (idle-warm.ts) so the first toggle is a hit. Any change to the
   // deps (new items, a turn starting, a resize commit, Ctrl+O) cleans up and
   // reschedules; a resize in flight cancels it (onResize).
-  const idleItems = st.items;
+  // The OTHER Ctrl+O view's projection (groups differ per view); idle, so no clock is read.
+  const askedId = permission.pendingCallId ?? undefined;
+  const idleItems = useMemo(
+    () =>
+      projectToolGroups(jobItems, {
+        running: false,
+        askedCallId: askedId,
+        expandedIds,
+        expandAll: !expandAll,
+        now: 0,
+        stepSince: new Map(),
+      }),
+    [jobItems, askedId, expandedIds, expandAll],
+  );
   const idleRunning = st.running || permission.pending !== null;
   const idleBusy = loading !== null || warmingRef.current;
   useEffect(() => {
@@ -1602,6 +1660,9 @@ export function App({
     deleteSchedule: deleteScheduleInPanel,
     setAppsData,
     unpublishApp,
+    republishApp,
+    stopAppSync,
+    setAppsConfirm,
     setPreviewsData,
     copyPreviewLink,
     stopPreview,
@@ -1785,7 +1846,7 @@ export function App({
       joinCards,
       askContext,
       wakeIfPending,
-      exit,
+      exit: quitExit,
       runRef,
       // The hop's view of this TUI's turns (D9/H5): absent where no `hop` prop is,
       // i.e. exactly the origins where the model is not offered the tool (D8).
@@ -1829,6 +1890,11 @@ export function App({
     workflowsSubRef,
     notifySubRef,
     dockMsgSubRef,
+    // A notice names its child the way the list does (slug, else `agent #N`) —
+    // read from the LIVE rows (`subagentsRef`, the dock's own), never sent back.
+    // `useCallback` with a stable ref, so the link's subscriptions are not reset
+    // on every render.
+    agentLabel: labelOf,
     capsSubRef,
     onCapsChange,
     heldRef,
@@ -1957,9 +2023,14 @@ export function App({
     setQuitConfirm,
     runQuit,
     detachOnQuit,
+    closeOnQuit,
+    othersOnSession,
+    othersProbeRef,
     pushNotice,
     wakeIfPending,
-    exit,
+    quitExitRef,
+    quitForAllRef,
+    exit: quitExit,
     // OD6: a `/clear` drops the pending hop fact with the conversation it belonged
     // to (`hop?.clearPending`, a ref read at call time — no dep cycle).
     clearHopPending: () => hopTurnPort.clearPending?.(),
@@ -1979,7 +2050,15 @@ export function App({
   // (`hopQueued`, `st.running`, `shown.length`) — that is the whole mechanism
   // (D4), and moving it into the hook would make its trigger a callback's
   // identity instead of the render that made the session idle.
-  const { hopRun, hopQueued, hopIfQueuedRef, requestHop, hopOriginRef, noteUserPrompt } = useHop({
+  const {
+    hopRun,
+    hopQueued,
+    hopIfQueuedRef,
+    requestHop,
+    requestDetach,
+    hopOriginRef,
+    noteUserPrompt,
+  } = useHop({
     sessionRef,
     stateRef,
     rowsRef,
@@ -1987,6 +2066,15 @@ export function App({
     switchingRef,
     startHopRef,
     hop,
+    detach,
+    // D1's table reads the place at CALL time: a hop that landed a moment ago
+    // is already the daemon's, and `/detach` must leave, not hop again. Only a
+    // `hop`-mode host (the local worker) has a `targetFeed`; the others are
+    // `leave`/`refuse`, whose rows never read the place.
+    place: () => targetView?.place ?? { kind: "local" },
+    // D3: the quit path's own `exit`, behind no confirmation — a detach ends
+    // nothing (`useQuitClear`'s dialog is for a quit that might).
+    exitDetached: exit,
     permission,
     swapSession,
     pushNotice,
@@ -2054,6 +2142,7 @@ export function App({
           startCompaction,
           requestClear,
           requestHop,
+          requestDetach,
           pairAvailable: pairAvailableRef.current,
           hopBusy: () => hopBusyRef.current,
           requestPair,
@@ -2099,6 +2188,7 @@ export function App({
       openPanel,
       pushNotice,
       requestClear,
+      requestDetach,
       requestHop,
       requestQuit,
       restoreInput,
@@ -2516,6 +2606,9 @@ export function App({
     workflowDetail: fetchWorkflowStep,
     workflowRerun: rerunWorkflowStep,
     unpublishApp,
+    republishApp,
+    stopAppSync,
+    setAppsConfirm,
     copyPreviewLink,
     stopPreview,
     switchTo,

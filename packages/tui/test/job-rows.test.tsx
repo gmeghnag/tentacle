@@ -3,7 +3,7 @@
  * named by intent, consecutive reads folded, no `bg-N` / `sa-N`.
  */
 import { describe, expect, test } from "bun:test";
-import { type BackgroundJob, type ChatMessage, type JobLedger, wakeTimeText } from "@tentacle/core";
+import type { BackgroundJob, ChatMessage, JobLedger } from "@tentacle/core";
 import { PermissionBroker } from "@tentacle/core";
 import { render } from "ink-testing-library";
 import { App } from "../src/App.tsx";
@@ -109,7 +109,25 @@ function mount(items: DisplayItem[], rows: readonly object[] = [], agents: reado
   // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping SGR is the point
   const frame = () => (app.lastFrame() ?? "").replace(/\u001b\[[0-9;]*m/g, "");
   const shows = (text: string) => until(() => frame().includes(text), frame);
+  /**
+   * Consecutive calls are one closed group row (docs/feat/tool-group.md): click
+   * every closed `❯ Ran …` row open, one at a time (a click shifts the rows below).
+   */
+  const openGroups = async () => {
+    const stdin = app.stdin as unknown as { listenerCount(event: string): number };
+    await until(() => stdin.listenerCount("readable") > 0, frame);
+    for (let guard = 0; guard < 10; guard++) {
+      const y = frame()
+        .split("\n")
+        .findIndex((l) => l.startsWith("❯ Ran "));
+      if (y < 0) return;
+      app.stdin.write(`\u001B[<0;3;${y + 1}M`);
+      app.stdin.write(`\u001B[<0;3;${y + 1}m`);
+      await until(() => !frame().split("\n")[y]?.startsWith("❯ Ran "), frame);
+    }
+  };
   return {
+    openGroups,
     app,
     frame,
     shows,
@@ -130,8 +148,9 @@ describe("the App's job rows", () => {
   test("the repro transcript: intent rows, folded, collapsed, no ids", async () => {
     // The status read's child has no launch row: the live report names it.
     const t = mount(history(...REPRO), [], [{ id: "sa-1", description: "Map the auth flow" }]);
-    await t.shows(`● Read output · ${INTENT} ×2 · exited (code 0)`);
-    await t.shows("● Status · Map the auth flow · running");
+    await t.openGroups();
+    await t.shows(`● Read output · job #2  ${INTENT} ×2 · exited (code 0)`);
+    await t.shows("● Status · agent #1  Map the auth flow · running");
     await t.exit({
       id: "bg-2",
       command: "./edgar.sh 8-K TTWO",
@@ -140,7 +159,7 @@ describe("the App's job rows", () => {
       status: "exited",
       exitCode: 0,
     });
-    await t.shows(`◇ background job · ${INTENT} · exited (code 0)`);
+    await t.shows(`◇ background job · job #2 · ${INTENT} · exited (code 0)`);
     // The TIMELINE only: the dock under the composer keeps its id column (D11).
     const frame = t.frame().split("───")[0] ?? "";
     for (const gone of ["bg-", "sa-", "BashOutput", "TTWO: exit 0", "MRVL: exit 0", "last 1"]) {
@@ -151,6 +170,7 @@ describe("the App's job rows", () => {
 
   test("Ctrl+O shows both reads' outputs in order, their heads without the id", async () => {
     const t = mount(history(...REPRO.slice(0, 3)));
+    await t.openGroups();
     await t.shows("×2");
     const stdin = t.app.stdin as unknown as { listenerCount(event: string): number };
     await until(() => stdin.listenerCount("readable") > 0, t.frame);
@@ -175,27 +195,29 @@ describe("the App's job rows", () => {
         read("c3", "bg-2", "running", "b"),
       ),
     );
+    await t.openGroups();
     await t.shows("still going");
-    expect(t.heads().filter((l) => l === `● Read output · ${INTENT} · running`)).toHaveLength(2);
+    expect(
+      t.heads().filter((l) => l === `● Read output · job #2  ${INTENT} · running`),
+    ).toHaveLength(2);
     t.app.unmount();
   });
 
-  test("live: the report names a read with no launch row; duplicates get their start time", async () => {
-    const first = new Date(2026, 10, 29, 9, 5).getTime();
-    const second = new Date(2026, 10, 29, 14, 30).getTime();
-    const row = (id: string, startedAt: number) => ({
+  test("live: the report names a read with no launch row (the label is the id's, D6)", async () => {
+    const row = (id: string) => ({
       id,
       command: "watch x",
       description: "Watch the build",
-      startedAt,
+      startedAt: 1,
       status: "running",
     });
     const t = mount(
       history(read("c2", "bg-5", "running", "a"), read("c3", "bg-6", "running", "b")),
-      [row("bg-5", first), row("bg-6", second)],
+      [row("bg-5"), row("bg-6")],
     );
-    await t.shows(`● Read output · Watch the build · ${wakeTimeText(first, first)} · running`);
-    await t.shows(`● Read output · Watch the build · ${wakeTimeText(second, second)} · running`);
+    await t.openGroups();
+    await t.shows("● Read output · job #5  Watch the build · running");
+    await t.shows("● Read output · job #6  Watch the build · running");
     t.app.unmount();
   });
 
@@ -212,7 +234,7 @@ describe("the App's job rows", () => {
       status: "killed",
       exitCode: null,
     });
-    await t.shows("◇ background job · Wait a bit · killed");
+    await t.shows("◇ background job · job #7 · Wait a bit · killed");
     t.app.unmount();
   });
 
@@ -220,8 +242,67 @@ describe("the App's job rows", () => {
     const t = mount(
       history(LAUNCH, ["c9", "shell_kill", { job_id: "bg-2" }, "killed background job bg-2"]),
     );
-    await t.shows(`● BashKill ${INTENT}`);
+    await t.openGroups();
+    await t.shows("● BashKill job #2");
     expect(t.frame()).not.toContain("bg-2");
+    t.app.unmount();
+  });
+
+  // A named launch, as `tools/src/builtins.ts` writes it (job-rows-s3 D3/D10).
+  const launch = (id: string, name: string | undefined, command: string, intent: string): Step => [
+    "c1",
+    "shell",
+    { command, description: intent, run_in_background: true, ...(name ? { name } : {}) },
+    `started background job ${id}${name === undefined ? "" : ` (name: ${name})`} (pid 4242): \`${command}\`\nRead output with shell_output({ job_id: "${id}" }); stop it with shell_kill({ job_id: "${id}" }).`,
+  ];
+
+  test("a named launch: the name titles the row, the intent explains it, no id anywhere", async () => {
+    const t = mount(
+      history(
+        launch("bg-1", "nap", "sleep 20", "Wait a bit"),
+        read("c2", "bg-1", "running", "a"),
+        read("c3", "bg-1", "exited (exit=0)", "b"),
+      ),
+    );
+    await t.openGroups();
+    await t.shows("● nap  Wait a bit");
+    await t.shows("● Read output · nap  Wait a bit ×2 · exited (code 0)");
+    await t.exit({
+      id: "bg-1",
+      command: "sleep 20",
+      description: "Wait a bit",
+      name: "nap",
+      startedAt: 1,
+      status: "exited",
+      exitCode: 0,
+    });
+    await t.shows("◇ background job · nap · Wait a bit · exited (code 0)");
+    const frame = t.frame().split("───")[0] ?? "";
+    for (const gone of ["bg-1", "BashOutput", "shell_output({", "started background job"]) {
+      expect(frame).not.toContain(gone);
+    }
+    t.app.unmount();
+  });
+
+  test("an unnamed launch reads `job #N`: never the wire's id", async () => {
+    const t = mount(history(launch("bg-1", undefined, "sleep 20", "Wait a bit")));
+    await t.shows("● job #1  Wait a bit");
+    // The command stays, on its `$` row (the shape every shell row keeps).
+    await t.shows("⎿ $ sleep 20");
+    expect(t.frame()).not.toContain("bg-1");
+    t.app.unmount();
+  });
+
+  test("Ctrl+O on a launch opens the command, never the model-facing result", async () => {
+    const t = mount(history(launch("bg-1", "nap", "sleep 20", "Wait a bit")));
+    await t.shows("● nap  Wait a bit");
+    const stdin = t.app.stdin as unknown as { listenerCount(event: string): number };
+    await until(() => stdin.listenerCount("readable") > 0, t.frame);
+    t.app.stdin.write("\u000f");
+    await t.shows("sleep 20");
+    const frame = t.frame();
+    expect(frame).not.toContain("shell_output({");
+    expect(frame).not.toContain("bg-1");
     t.app.unmount();
   });
 });
@@ -260,7 +341,7 @@ describe("the adapter", () => {
       status: "exited",
       exitCode: 0,
     });
-    expect(exited.label).toBe("ls");
+    expect(exited.naming).toEqual({ label: "job #1", note: "ls" });
     expect(exited.state.ledger.get("bg-1")?.startedAt).toBe(5);
     expect(foldReports(exited.state, {}).ledger.size).toBe(0);
   });

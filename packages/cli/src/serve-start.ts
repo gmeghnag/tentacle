@@ -180,7 +180,17 @@ function logTailOf(path: string): string[] {
  * leave the session where it was.
  */
 export async function ensureDaemon(
-  input: { readonly config: TentacleConfig },
+  input: {
+    readonly config: TentacleConfig;
+    /**
+     * Whether the daemon we START dials the relay (docs/feat/tui-detach.md D2):
+     * `/detach` starts a LOCAL-ONLY one (`--no-relay`), `/remote-control` keeps
+     * the default. A daemon already running is never touched — its own choice
+     * stands (the owner's Decision 3), which is why this is the start's argv
+     * only.
+     */
+    readonly relay?: boolean;
+  },
   deps: EnsureDaemonDeps = {},
 ): Promise<EnsureDaemonResult> {
   const { config } = input;
@@ -232,6 +242,9 @@ export async function ensureDaemon(
         "0",
         ...(config.profile !== undefined ? ["--profile", config.profile] : []),
         ...(config.model !== "" ? ["--model", config.model] : []),
+        // D2: a detach's daemon is for THIS laptop's background work, not for a
+        // phone: `--no-relay` wins over the config (`serve-relay.ts`).
+        ...(input.relay === false ? ["--no-relay"] : []),
       ],
       cwd: config.cwd,
       // The record must land where THIS laptop reads it.

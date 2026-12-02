@@ -1,5 +1,5 @@
 /**
- * docs/feat/remote-access-ra5.md OD2 — the `› /cmd` echo is a NEW DisplayItem
+ * docs/feat/remote-access-ra5.md OD2 — the `❯ /cmd` echo is a NEW DisplayItem
  * kind, not a user item. These tests are the three reasons why:
  * `/retry` must not retry it, "this turn" must not be cut in two by it, and
  * `/save` must not write it. Plus what it looks like (a prompt row).
@@ -52,13 +52,13 @@ describe("appendCommandEcho: one `command` row, and nothing for an empty line", 
     expect(s.items).toEqual([{ kind: "command", text: "/help second" }]);
   });
 
-  test("it renders like a prompt row: the `› ` marker and the text", () => {
+  test("it renders like a prompt row: the `❯ ` marker and the text", () => {
     // Mutation: `case "command"` missing → the row is a tool row (or a crash).
     const item = appendCommandEcho(initialState, "/help").items[0];
     if (item === undefined) throw new Error("no echo item");
     expect(
       itemLines(item, { width: 80, expandAll: false }).map((l) => stripAnsi(l).trimEnd()),
-    ).toEqual(["› /help"]);
+    ).toEqual(["❯ /help"]);
   });
 });
 

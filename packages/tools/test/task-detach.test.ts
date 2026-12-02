@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  AgentJobLedger,
   type AgentJobResult,
   AgentJobs,
   type PermissionRequest,
@@ -40,7 +41,7 @@ function jobsRig(cap = 2) {
   const exits: string[] = [];
   const jobs = new AgentJobs(cap);
   jobs.bind({
-    launched: () => `sa-${++n}`,
+    launched: () => ({ agentId: `sa-${++n}` }),
     ended: (id, stop) => ended.push(`${id}:${stop}`),
   });
   jobs.onExit((e) => exits.push(`${e.agentId}:${e.report}`));
@@ -425,5 +426,50 @@ describe("B: the moved catcher and the foreground failure", () => {
     );
     const { ctx } = ctxWith();
     await expect(tool.execute({ description: "d", prompt: "p" }, ctx)).rejects.toThrow(partial(3));
+  });
+});
+
+// docs/feat/subagent-slug-model.md D7/D9 — a MOVED child keeps the name the
+// model asked for: the tool assigns it through the same ledger the daemon uses.
+describe("a moved child is named", () => {
+  function namedRig() {
+    const ledger = new AgentJobLedger();
+    let n = 0;
+    const jobs = new AgentJobs(2);
+    jobs.bind({
+      launched: (spec) => {
+        const agentId = `sa-${++n}`;
+        const body = ledger.background({
+          agentId,
+          callId: spec.callId,
+          agentType: spec.agentType,
+          description: spec.description,
+          ...(spec.requestedName !== undefined ? { requestedName: spec.requestedName } : {}),
+        });
+        return body?.name !== undefined ? { agentId, name: body.name } : { agentId };
+      },
+      ended: () => {},
+    });
+    return { jobs };
+  }
+
+  test("the moved text names the slug, and an invalid one gets the sentence", async () => {
+    for (const [asked, expected] of [
+      ["fix-tests", "moved to background as sa-1 (name: fix-tests): map repo."],
+      ["Fix_Tests", "moved to background as sa-1: map repo."],
+    ] as const) {
+      const { jobs } = namedRig();
+      const g = gatedRunner();
+      const tool = createTaskTool(g.run, TYPES, { background: jobs });
+      const { ctx } = ctxWith();
+      const running = tool.execute({ description: "map repo", prompt: "p", name: asked }, ctx);
+      await tick();
+      jobs.detachForeground();
+      const result = await running;
+      expect(result.content.startsWith(expected)).toBe(true);
+      expect(result.content.includes("was not used")).toBe(asked === "Fix_Tests");
+      g.finish();
+      await tick();
+    }
   });
 });

@@ -4,7 +4,7 @@ import type { AppsErrorCode } from "@tentacle/protocol";
 export type ControlRoute =
   | { readonly kind: "create" }
   | { readonly kind: "create_live" }
-  | { readonly kind: "update" | "delete" | "renew"; readonly id: string }
+  | { readonly kind: "update" | "delete" | "renew" | "offline"; readonly id: string }
   /** The signed WebSocket upgrade of a live app. */
   | { readonly kind: "tunnel"; readonly id: string }
   | { readonly kind: "health" | "info" | "report_form" | "report" | "thanks" | "robots" }
@@ -19,7 +19,7 @@ const PAGES = new Map<string, "health" | "info" | "report_form" | "thanks" | "ro
   ["/robots.txt", "robots"],
 ]);
 
-const APP_PATH = /^\/v1\/apps\/([a-z2-7]{16})(\/lease|\/tunnel)?$/;
+const APP_PATH = /^\/v1\/apps\/([a-z2-7]{16})(\/lease|\/tunnel|\/offline)?$/;
 
 const notAllowed = (allow: string): ControlRoute => ({ kind: "method_not_allowed", allow });
 
@@ -47,7 +47,8 @@ export function controlRoute(method: string, path: string): ControlRoute {
     return method === "GET" ? { kind: "tunnel", id } : notAllowed("GET");
   }
   if (match?.[2] !== undefined) {
-    return method === "POST" ? { kind: "renew", id } : notAllowed("POST");
+    const kind = match[2] === "/offline" ? "offline" : "renew";
+    return method === "POST" ? { kind, id } : notAllowed("POST");
   }
   if (method === "PUT") {
     return { kind: "update", id };

@@ -20,8 +20,8 @@
   <img alt="Podman" src="art/badges/podman.svg">
   <img alt="x64 · arm64" src="https://img.shields.io/badge/x64%20%C2%B7%20arm64-555">
 <!-- quality-badges:start -->
-  <img alt="coverage 86%" src="https://img.shields.io/badge/coverage-86%25-green">
-  <img alt="tests: 22,240 passing" src="https://img.shields.io/badge/tests-22%2C240%20passing-brightgreen">
+  <img alt="coverage 87%" src="https://img.shields.io/badge/coverage-87%25-green">
+  <img alt="tests: 24,077 passing" src="https://img.shields.io/badge/tests-24%2C077%20passing-brightgreen">
 <!-- quality-badges:end -->
 </p>
 
@@ -66,7 +66,7 @@ tentacle "summarise src/"                  # one-shot
 tentacle run --engine docker --image <ref> # the same agent, in a container
 ```
 
-In a local session, `/remote-control` lets a paired phone or `tentacle connect` follow and drive it; `/remote-control off` brings it back, and `/pair` pairs a phone without leaving the TUI. At launch: `tentacle --remote-control [--pair] [--continue] [--path <dir>]` ([remote guide](docs/guide/remote.md)).
+In a local session, `/remote-control` lets a paired phone or `tentacle attach` follow and drive it; `/remote-control off` brings it back, and `/pair` pairs a phone without leaving the TUI. At launch: `tentacle --remote-control [--pair] [--continue] [--path <dir>]` ([remote guide](docs/guide/remote.md)).
 
 ## Documentation
 
@@ -74,7 +74,7 @@ In a local session, `/remote-control` lets a paired phone or `tentacle connect` 
 | --- | --- |
 | Install and first run | [INSTALL.md](INSTALL.md) |
 | Ways to run: local, Docker, Podman, Kubernetes, kept workloads, logs | [docs/guide/running.md](docs/guide/running.md) |
-| Remote: `daemon` / `connect` | [docs/guide/remote.md](docs/guide/remote.md) |
+| Remote: `daemon` / `attach` | [docs/guide/remote.md](docs/guide/remote.md) |
 | MCP: servers in tentacle, tentacle as an MCP server | [docs/guide/mcp.md](docs/guide/mcp.md) |
 | A2A: other agents call tentacle, tentacle calls them | [docs/guide/a2a.md](docs/guide/a2a.md) |
 | Relay: reach a daemon with no open port, pair a phone or a laptop | [docs/guide/relay.md](docs/guide/relay.md) |
@@ -85,7 +85,17 @@ In a local session, `/remote-control` lets a paired phone or `tentacle connect` 
 | Architecture and design records | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | Building, testing, releasing | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | What changed | [CHANGELOG.md](CHANGELOG.md) |
+| Security: reporting a vulnerability, threat model | [SECURITY.md](SECURITY.md) |
 
 ## License
 
-[Apache-2.0](LICENSE).
+[Apache-2.0](LICENSE). tentacle is provided "as is", without warranties or
+conditions of any kind: you run it, and what the agent does on your machines,
+at your own risk (sections 7 and 8 of the license).
+
+## Trademarks
+
+macOS, Linux, Windows, Docker, Kubernetes, Podman and the other names and logos
+shown here are trademarks of their respective owners. They appear only to say
+what tentacle runs on: tentacle is not affiliated with, sponsored by or endorsed
+by any of them.

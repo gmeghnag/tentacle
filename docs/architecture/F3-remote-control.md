@@ -6,7 +6,7 @@ Status: **implemented (core slices)** as of 2026-10-12. Shipped: F3.a transport
 permission mapping), F3.c WebSocket binding (`startWsServer` over `Bun.serve` +
 a real-socket smoke test), F3.d client (`@tentacle/client` — `RemoteClient`/
 `RemoteSession`, reused by the Ink `App` behind a `SessionController` interface)
-and the `daemon`/`connect` CLI, F3.e security (bearer-token auth, loopback-safe
+and the `daemon`/`attach` CLI, F3.e security (bearer-token auth, loopback-safe
 bind refusal, Origin allow-list, server-side confinement/permissions), and the
 F3.g protocol additions (`agent_usage`, `seq`, `max_iterations` stop reason,
 diff-as-`resource` content). **Deferred:** F3.f reliability beyond the seq
@@ -32,7 +32,7 @@ reasoning, tool calls/diffs, token meter, and interactive permission prompts).
 **In scope (F3):**
 - A long-lived **daemon** that hosts `Agent`/`Session` instances and serves the
   JSON-RPC-over-WebSocket control channel.
-- A **client runtime** that speaks the same protocol, plus a `connect` mode for
+- A **client runtime** that speaks the same protocol, plus an `attach` target for
   the existing Ink TUI so it renders a *remote* session identically to a local one.
 - **Auth, TLS, and bind/exposure controls** for local, LAN, and public use.
 - **Reliability**: heartbeats, idle timeouts, reconnect, and turn-scoped
@@ -51,7 +51,7 @@ reasoning, tool calls/diffs, token meter, and interactive permission prompts).
 
 ### 2.1 Functional
 1. Start a daemon: `tentacle daemon [--host H] [--port P]`.
-2. Connect a client: `tentacle connect <url> [--token T]` → full TUI.
+2. Attach a client: `tentacle attach <url> [--token T]` → full TUI.
 3. Handshake negotiates `PROTOCOL_VERSION`; incompatible majors are refused.
 4. Create/attach sessions; submit prompts; receive streamed updates; cancel a turn.
 5. Interactive permission prompts round-trip to the connected client.
@@ -379,11 +379,11 @@ All green via `bun run check` at each sub-slice.
 ```
 tentacle daemon [--host 127.0.0.1] [--port 4000] [--token T|--token-command CMD]
                     [--tls-cert FILE --tls-key FILE] [--cwd DIR]
-tentacle connect ws(s)://host:port [--token T]      # launches the TUI, remote
+tentacle attach ws(s)://host:port [--token T]      # launches the TUI, remote
 ```
 - `daemon` reuses `loadConfig()` (model, confined cwd, system prompt) and adds a
   `remote` config block (host/port/token/tls/limits). Refuses unsafe binds (§9.1).
-- `connect` reuses the Ink `App` unchanged: it consumes a `RemoteSession` that
+- `attach` reuses the Ink `App` unchanged: it consumes a `RemoteSession` that
   exposes the same `send()` async-iterable of display events and installs an
   interactive `PermissionRequester` wired to `session/request_permission`.
 

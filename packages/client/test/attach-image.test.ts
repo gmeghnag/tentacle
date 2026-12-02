@@ -41,10 +41,11 @@ class Idle implements ModelProvider {
 }
 
 /** A daemon host with a policy (`undefined` = images off). */
-function host(policy?: ImagePolicy): SessionHost {
+function host(policy?: ImagePolicy, opts: { readonly uploadBytes?: number } = {}): SessionHost {
   return new SessionHost({
     defaultCwd: "/tmp/attach-image",
     ...(policy ? { images: policy } : {}),
+    ...(opts.uploadBytes !== undefined ? { uploadBytes: opts.uploadBytes } : {}),
     createAgent: () => ({
       agent: new Agent({ model: new Idle(), tools: {} as never, env }),
       permissions: new PermissionBroker(),
@@ -69,9 +70,9 @@ class Quiet implements ModelProvider {
 /** A laptop on a fresh daemon link, with every outbound frame recorded. */
 async function link(
   policy?: ImagePolicy,
-  opts: { readonly servesModel?: boolean } = {},
+  opts: { readonly servesModel?: boolean; readonly uploadBytes?: number } = {},
 ): Promise<{ laptop: RemoteClient; frames: Frame[]; host: SessionHost }> {
-  const h = host(policy);
+  const h = host(policy, opts.uploadBytes !== undefined ? { uploadBytes: opts.uploadBytes } : {});
   const [d, c] = createChannelPair();
   new Connection(d, h);
   const frames: Frame[] = [];
@@ -216,14 +217,92 @@ describe("local limits, checked before any frame", () => {
 });
 
 describe("laptop mode: this client runs the model", () => {
-  test("no frame at all, and the bytes are held here", async () => {
-    const { laptop, frames } = await link({ source: "client" }, { servesModel: true });
+  test("the bytes are held here AND a copy goes up for the pod's file", async () => {
+    const { laptop, frames, host: h } = await link({ source: "client" }, { servesModel: true });
+    const sessionId = await laptop.openSession("/tmp/attach-image");
     const before = frames.length;
     const bytes = bytesOf("held here");
-    const ref = await laptop.attachImage("S", bytes, { mimeType: "image/png" });
-    expect(frames.slice(before)).toEqual([]);
+    const ref = await laptop.attachImage(sessionId, bytes, { mimeType: "image/png" });
+    // The model's byte source is still this laptop…
     expect(laptop.images.holds(ref.id, ref.size)).toBe(true);
     expect(await laptop.images.read(ref)).toEqual(bytes);
+    // …and the pod was given a COPY, under the ref's own id (docs/fix/
+    // image-attachment-pod.md: the pod writes it as a file in its workspace).
+    const opens = putFrames(frames.slice(before));
+    expect(opens.length).toBeGreaterThan(0);
+    expect(opens[0]?.params?.id).toBe(ref.id);
+    expect(h.get(sessionId)?.uploads.holds(ref)).toBe(true);
+    laptop.close();
+  });
+
+  test("a REFUSED copy is silent: the ref still resolves and the bytes are held", async () => {
+    // The daemon's store refuses the upload (a 1-byte budget), so `blob/open`
+    // errors. The photo must still reach the model: no throw, no line.
+    const {
+      laptop,
+      frames,
+      host: h,
+    } = await link({ source: "client" }, { servesModel: true, uploadBytes: 1 });
+    const sessionId = await laptop.openSession("/tmp/attach-image");
+    const before = frames.length;
+    const bytes = bytesOf("over the budget");
+    const ref = await laptop.attachImage(sessionId, bytes, { mimeType: "image/png" });
+    expect(ref.id).toBe(sha(bytes));
+    expect(laptop.images.holds(ref.id, ref.size)).toBe(true);
+    expect(putFrames(frames.slice(before)).length).toBeGreaterThan(0);
+    expect(h.get(sessionId)?.uploads.holds(ref)).toBe(false);
+    laptop.close();
+  });
+});
+
+describe("laptop mode: a CANCELLED attach (Esc) rejects, so no prompt follows", () => {
+  /** The rejection's name, or "resolved": the TUI sends the prompt on a resolve. */
+  const outcome = (attach: Promise<AttachmentRef>): Promise<string> =>
+    attach.then(
+      () => "resolved",
+      (error: unknown) => (error as Error).name,
+    );
+
+  test("a signal aborted during the pod copy is not swallowed", async () => {
+    const { laptop, frames } = await link({ source: "client" }, { servesModel: true });
+    const sessionId = await laptop.openSession("/tmp/attach-image");
+    const before = frames.length;
+    const controller = new AbortController();
+    controller.abort();
+    const got = await outcome(
+      laptop.attachImage(
+        sessionId,
+        bytesOf("cancelled"),
+        { mimeType: "image/png" },
+        { signal: controller.signal },
+      ),
+    );
+    expect(got).toBe("AbortError");
+    expect(putFrames(frames.slice(before))).toEqual([]);
+    laptop.close();
+  });
+
+  test("an abort that lands on a copy that SUCCEEDS still rejects", async () => {
+    // The pod already holds these bytes, so the probe answers `complete` and
+    // nothing throws inside the copy: only a check after it can see the cancel.
+    const { laptop } = await link({ source: "client" }, { servesModel: true });
+    const sessionId = await laptop.openSession("/tmp/attach-image");
+    await laptop.attachImage(sessionId, bytesOf("late cancel"), { mimeType: "image/png" });
+    const controller = new AbortController();
+    const got = await outcome(
+      laptop.attachImage(
+        sessionId,
+        bytesOf("late cancel"),
+        { mimeType: "image/png" },
+        {
+          signal: controller.signal,
+          onProgress: (sent, size) => {
+            if (sent === size) controller.abort();
+          },
+        },
+      ),
+    );
+    expect(got).toBe("AbortError");
     laptop.close();
   });
 });

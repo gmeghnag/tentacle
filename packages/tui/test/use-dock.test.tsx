@@ -198,7 +198,7 @@ describe("S5 freshness: two dock keys in ONE chunk, no render between them", () 
     const f = frame();
     // The dropdown's titled rule and its row: painted only by a `list` focus.
     expect(f).toContain("background · 1");
-    expect(f).toContain("sa-1");
+    expect(f).toContain("agent #1");
     app.unmount();
   });
 
@@ -242,7 +242,7 @@ describe("S5 seam: the dock's own guards, which only the open drawer can show", 
     await delay(60);
     app.stdin.write(ENTER);
     await delay(160);
-    expect(frame()).toContain("→ sa-1");
+    expect(frame()).toContain("→ agent #1");
     // Several ticks of the 40 ms cadence have passed: still not one read.
     expect(api.reads).toEqual([]);
     app.unmount();
@@ -280,7 +280,7 @@ describe("S5 seam: the dock's own guards, which only the open drawer can show", 
     await delay(60);
     app.stdin.write(ENTER);
     await delay(60);
-    expect(frame()).toContain("→ sa-1");
+    expect(frame()).toContain("→ agent #1");
     app.stdin.write("for-sa1-only");
     await delay(20);
     app.stdin.write(ENTER); // the RPC is in flight…
@@ -291,7 +291,7 @@ describe("S5 seam: the dock's own guards, which only the open drawer can show", 
     const f = frame();
     expect(api.messages).toHaveLength(1);
     // The refusal is quoted with the text it could not place…
-    expect(f).toContain("not sent to sa-1");
+    expect(f).toContain("not sent to agent #1");
     expect(f).toContain("kept as a draft: for-sa1-only");
     // …and the draft on screen is the NEW one, untouched by the refused text.
     expect(f).toContain("second draft");

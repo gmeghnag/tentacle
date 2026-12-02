@@ -33,7 +33,7 @@ function rig(cap = 2, now?: () => number) {
   const host: AgentJobHost = {
     launched: () => {
       n += 1;
-      return `sa-${n}`;
+      return { agentId: `sa-${n}` };
     },
     ended: (id, stopReason) => ends.push(`${id}:${stopReason}`),
     ...(now ? { now } : {}),

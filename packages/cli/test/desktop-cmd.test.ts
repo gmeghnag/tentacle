@@ -31,6 +31,17 @@ const probe = (over: Record<string, unknown> = {}): ProbeReport => ({
   } as never,
 });
 
+/** A probe stub that answers each call in turn (the last answer repeats). */
+const seq = (reports: ProbeReport[]): (() => Promise<ProbeReport>) => {
+  let i = 0;
+  return async () => reports[Math.min(i++, reports.length - 1)] as ProbeReport;
+};
+/** Before `setup`: the grants are not there yet. */
+const NO_GRANT = probe({
+  state: "no_permission",
+  grants: { screenRecording: false, accessibility: false },
+});
+
 function deps(
   over: Partial<DesktopCmdDeps> = {},
   report: ProbeReport = probe(),
@@ -73,7 +84,14 @@ describe("Windows (feat d5, OD14)", () => {
       out,
       err,
       runHelper,
-    } = deps({ platform: "win32", cwd: "/work/notes" }, winProbe());
+    } = deps(
+      {
+        platform: "win32",
+        cwd: "/work/notes",
+        probe: seq([winProbe({ state: "no_desktop" }), winProbe()]),
+      },
+      winProbe(),
+    );
     expect(await desktopCommand(["setup"], d)).toBe(0);
     const text = out.join("");
     expect(text).toContain("-AllowStartIfOnBatteries");
@@ -139,7 +157,9 @@ describe("dispatch and the platform", () => {
     const stray = deps();
     expect(await desktopCommand(["status", "now"], stray.deps)).toBe(1);
     expect(stray.err.join("")).toContain("unexpected argument");
-    expect(stray.err.join("")).toContain("tentacle desktop setup | status");
+    expect(stray.err.join("")).toContain(
+      "tentacle desktop setup [--yes] | status | remove [--yes]",
+    );
   });
 
   // Mutation: exit 0 with no helper → `status` claims a desktop that cannot
@@ -316,15 +336,45 @@ describe("setup", () => {
   // Mutation: run `setup` without passing `--setup`, or never probe after it →
   // the person toggles grants with no feedback → red.
   test("runs the helper with --setup through runHelper, then reports status", async () => {
-    const { deps: d, out, runHelper } = deps();
+    const { deps: d, out, runHelper } = deps({ probe: seq([NO_GRANT, probe()]) });
     expect(await desktopCommand(["setup"], d)).toBe(0);
     expect(runHelper).toEqual([[HELPER, "--setup"]]);
     expect(out.join("")).toContain("desktop control: ready");
   });
 
+  // Mutation: drop the already-ready short-circuit → the helper is run again → red.
+  test("already ready: says so, does NOT run the helper, exit 0", async () => {
+    const { deps: d, out, runHelper } = deps();
+    expect(await desktopCommand(["setup", "--yes"].slice(0, 1), d)).toBe(0);
+    expect(runHelper).toEqual([]);
+    expect(out.join("")).toContain("desktop: already set up");
+    expect(out.join("")).toContain("desktop control: ready");
+  });
+
+  test("status on no_permission ends with the next command, exit 1", async () => {
+    const { deps: d, out } = deps({}, NO_GRANT);
+    expect(await desktopCommand(["status"], d)).toBe(1);
+    expect(out.join("").trimEnd().split("\n").at(-1)).toBe("next: tentacle desktop setup");
+  });
+
+  test("remove: nothing to delete, asks nothing, names the two panes (mac) / the task (win32)", async () => {
+    const mac = deps({
+      ask: async () => {
+        throw new Error("asked");
+      },
+    });
+    expect(await desktopCommand(["remove"], mac.deps)).toBe(0);
+    expect(mac.out.join("")).toContain("Screen Recording");
+    expect(mac.out.join("")).toContain("Accessibility");
+    expect(mac.runHelper).toEqual([]);
+    const win = deps({ platform: "win32" });
+    expect(await desktopCommand(["remove"], win.deps)).toBe(0);
+    expect(win.out.join("")).toContain("Unregister-ScheduledTask");
+  });
+
   // OD9. Mutations: print it on every OS, or on `status` too → red.
   test("macOS setup explains the private window picker prompt; Windows and status do not", async () => {
-    const mac = deps();
+    const mac = deps({ probe: seq([NO_GRANT, probe()]) });
     await desktopCommand(["setup"], mac.deps);
     expect(mac.out.join("")).toContain(PICKER_PROMPT_NOTE);
     expect(PICKER_PROMPT_NOTE).toContain("bypass the system private window picker");
@@ -333,7 +383,14 @@ describe("setup", () => {
     await desktopCommand(["status"], status.deps);
     expect(status.out.join("")).not.toContain("private window picker");
 
-    const windows = deps({ platform: "win32", cwd: "/work/notes" });
+    const windows = deps({
+      platform: "win32",
+      cwd: "/work/notes",
+      probe: seq([
+        probe({ os: "win32", grants: undefined, state: "no_desktop" }),
+        probe({ os: "win32", grants: undefined }),
+      ]),
+    });
     await desktopCommand(["setup"], windows.deps);
     expect(windows.out.join("")).not.toContain("private window picker");
   });
@@ -347,6 +404,7 @@ describe("setup", () => {
       err,
     } = deps({
       runHelper: async () => 1,
+      probe: seq([NO_GRANT, probe()]),
     });
     expect(await desktopCommand(["setup"], d)).toBe(0);
     expect(err.join("")).toContain("did not report both grants");

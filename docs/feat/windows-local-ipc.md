@@ -85,10 +85,10 @@ server.close();
 
 ```
 bun 1.4.5 pipe \\.\pipe\tentacle-probe-33f6e29633ea392a
-SDDL O:BAG:S-1-5-21-704311490-1747706258-3572130710-513D:(A;;FR;;;WD)(A;;FR;;;AN)(A;;FA;;;SY)(A;;FA;;;BA)
+SDDL O:BAG:S-1-5-21-…-513D:(A;;FR;;;WD)(A;;FR;;;AN)(A;;FA;;;SY)(A;;FA;;;BA)
 second listen error: EADDRINUSE
 same-user dial: "hello\n"
-user laptop-8pji0g6s\giuli  S-1-5-21-704311490-1747706258-3572130710-1001 (Administrators; elevated ssh session → owner BA)
+user <pc-name>\<user>  S-1-5-21-…-1001 (Administrators; elevated ssh session → owner BA)
 ```
 
 ## Implementation

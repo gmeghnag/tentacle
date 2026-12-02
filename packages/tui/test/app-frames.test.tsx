@@ -161,7 +161,7 @@ describe("S0 frame set", () => {
       m · /tmp/work
       /help for commands
 
-      › hang
+      ❯ hang
 
       ● reply to hang
 
@@ -243,9 +243,9 @@ describe("S0 frame set", () => {
         /compact   summarise the conversation to free up context
         /rename    rename this session (the title every device shows)
         /sessions  list this daemon's sessions and switch (/sessions <id>: switch to it)
-        /close     end this session and quit
+        /close     no longer exists — /quit ends the session and leaves
+        /exit      no longer exists — /quit ends the session and leaves
         /model     show or switch the model (/model <name>, /model default)
-        /move      move this session to a container, or back to local
       … m ─
       ❯ /
       …
@@ -269,7 +269,7 @@ describe("S0 frame set", () => {
       m · /tmp/work
       /help for commands
 
-      › /sessions
+      ❯ /sessions
 
 
 
@@ -300,7 +300,7 @@ describe("S0 frame set", () => {
       m · /tmp/work
       /help for commands
 
-      › /mcp
+      ❯ /mcp
 
 
 
@@ -331,7 +331,7 @@ describe("S0 frame set", () => {
       m · /tmp/work
       /help for commands
 
-      › /skills
+      ❯ /skills
 
 
 
@@ -400,9 +400,9 @@ describe("S0 frame set", () => {
 
 
       ─ background · 3 … enter open · ctrl+x stop · esc back ─
-      › ● sa-1  explore  find callers of parseConfig        19 tools · 12k · Nm Ns
-        ● sa-2           migrate config tests to bun:test   6 tools · 3.1k · Nm Ns
-        ◆ bg-3  shell    watch: tail -f log                 running · Nm Ns
+      › ● agent #1  explore  find callers of parseConfig        m   19 tools · 12k · Nm Ns
+        ● agent #2           migrate config tests to bun:test   m   6 tools · 3.1k · Nm Ns
+        ◆ job #3    shell    watch: tail -f log                     running · Nm Ns
       …
       ❯  Type a task or /command
       …
@@ -419,7 +419,7 @@ describe("S0 frame set", () => {
 
 
 
-      ─ sa-1 · explore · find callers of parseConfig … running · 19 tools · 12k · Nm Ns ─
+      ─ agent #1 · explore · find callers of parseConfig … running · 19 tools · 12k · Nm Ns ─
         … +11 earlier
         │ fs_read packages/config/src/schema.ts
         │ fs_grep "parseConfig(" packages/
@@ -429,7 +429,7 @@ describe("S0 frame set", () => {
         │ fs_grep "parseConfig" apps/
         │ fs_read packages/config/src/index.ts
         │ shell bun test packages/config
-      ─ → sa-1 · enter sends · esc back …
+      ─ → agent #1 · enter sends · esc back …
       ❯  Type a task or /command
       …
       /tmp/work · ctx –/128k                      ⏵⏵ auto-accept off (shift+tab)  ·  2 agents · 1 shell ▴"
@@ -458,7 +458,7 @@ describe("S0 frame set", () => {
 
 
 
-      ─ bg-3 · watch: tail -f log … running · Nm Ns ─
+      ─ job #3 · watch: tail -f log … running · Nm Ns ─
         │ line
       …
       ❯  Type a task or /command
@@ -492,7 +492,7 @@ describe("S0 frame set", () => {
 
 
       …
-      1 background sub-agent (sa-1) will be lost — quit? (y/N)
+      1 background sub-agent (agent #1) will be lost — quit? (y/N)
       …
       /tmp/work · ctx –/128k                                   ⏵⏵ auto-accept off (shift+tab)  · 1 agent ↓"
     `);

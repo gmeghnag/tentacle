@@ -51,6 +51,7 @@ import {
   replaceEntryBody,
   sanitizeUsageBody,
 } from "@tentacle/protocol";
+import type { AppRecord } from "./apps-records.ts";
 import { toWireCapabilities } from "./mapping.ts";
 
 /** One retained entry: its wire object (a checkpoint's built on first read) and its size, once known. */
@@ -193,6 +194,14 @@ export class SessionLog {
       type: "capabilities",
       capabilities: toWireCapabilities(state, state.browser !== undefined),
     });
+  }
+
+  /**
+   * The published apps' records, the WHOLE list (docs/fix/apps-down-on-exit.md):
+   * on every change, and after a `base` while there is any. The last one wins.
+   */
+  apps(records: readonly AppRecord[]): void {
+    this.push({ type: "apps", apps: records.map((record) => ({ ...record })) });
   }
 
   turnStart(turnId: string): void {

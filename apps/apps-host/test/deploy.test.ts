@@ -64,7 +64,7 @@ describe("apps-host.service", () => {
     }
     expect(parsed.args.host).toBe(DEFAULT_APPS_HOST);
     expect(parsed.args.port).toBe(DEFAULT_APPS_PORT);
-    expect(parsed.args.domain).toBe("apps.tentacle.so");
+    expect(parsed.args.domain).toBe("tntcl.dev");
     expect(parsed.args.trustProxy).toBe(true);
     expect(parsed.args.limits).toEqual({});
     expect(parsed.args.dataDir).toBe(`/var/lib/${service("StateDirectory")}`);
@@ -135,7 +135,7 @@ describe("Caddyfile.apps", () => {
   const live = directives(caddy);
 
   test("one site block for the wildcard and the apex of the unit's domain", () => {
-    expect(live).toMatch(/^\*\.apps\.tentacle\.so, apps\.tentacle\.so \{$/m);
+    expect(live).toMatch(/^\*\.tntcl\.dev, tntcl\.dev \{$/m);
   });
 
   test("no directive names the status port: Caddy must never publish /__status", () => {
@@ -211,7 +211,7 @@ describe("the runbook", () => {
   test("names the build, the health check, every limit flag, and whose step it is", () => {
     expect(runbook).toContain("bun apps/apps-host/deploy/build.ts");
     expect(runbook).toContain(`dist/${APPS_HOST_BINARY_NAME}`);
-    expect(runbook).toContain("https://apps.tentacle.so/healthz");
+    expect(runbook).toContain("https://tntcl.dev/healthz");
     expect(runbook).toContain("Deploy is the owner's step, never an executor's");
     for (const name of APPS_LIMIT_NAMES) {
       expect(runbook).toContain(`--${limitFlag(name)}`);

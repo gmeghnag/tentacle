@@ -276,7 +276,8 @@ describe("SessionScreen hands each notice its look", () => {
     // Derived by the store from the full rows (mobile-ui-fluidity-s4 decision 2),
     // and rebuilt into a Map by the screen.
     const store = readFileSync(join(import.meta.dir, "..", "src", "session-store.ts"), "utf8");
-    expect(store).toContain("looks: [...noticeLooks(rows, layout.cells)],");
+    // Both read the PROJECTED rows (job-rows-s3 D11), still exactly once.
+    expect(store).toContain("looks: [...noticeLooks(projected, layout.cells)],");
     expect(src).toMatch(/useMemo\(\(\) => new Map\(rowsSlice\.looks\), \[rowsSlice\.looks\]\)/);
   });
 

@@ -14,7 +14,7 @@ TODO item records DeepSeek EQUAL (42/42 PASS) and Haiku BETTER (105/105 PASS,
 −20% turns, −31% tokens in), and the merge is approved on that. The task: make
 the default equal to what was benched, verified and pinned by tests.
 
-**Benched bytes** (harness-compare `variants/tentacle-ab-toolrules.md`, matched
+**Benched bytes** (the private bench `variants/tentacle-ab-toolrules.md`, matched
 whole-file, `\A…\z`, on 2026-11-30): today's `DEFAULT_SYSTEM_PROMPT`
 (`packages/config/src/defaults.ts:175-183`), then exactly
 
@@ -32,7 +32,7 @@ whole-file match holds on the bench's arm-A `.conf/tentacle/PROMPT.md`.
 
 **Bench path vs built-in default: no difference in composition.**
 
-- The variant ran as `systemPromptFile` (harness-compare `airgap/run-one.sh:49-54`,
+- The variant ran as `systemPromptFile` (the private bench `airgap/run-one.sh:49-54`,
   `lib/env.sh:25-31`). That replaces only the *identity*
   (`packages/config/src/resolve.ts:681`); the one composition adds AGENTS.md and
   the skills catalog after any identity (`resolve.ts:614-628`).

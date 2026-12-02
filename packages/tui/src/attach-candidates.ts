@@ -149,7 +149,7 @@ function percentDecode(text: string): string {
  * Path-shaped means absolute (`/…`), home-relative (`~`, `~/…`), explicitly
  * relative (`./…`, `../…`), a Windows drive, or a local `file:` URL — the forms
  * a drag produces. A bare relative name (`Shot.png`) is deliberately NOT one:
- * it is indistinguishable from an ordinary word, and `/attach Shot.png` is the
+ * it is indistinguishable from an ordinary word, and `/attachment Shot.png` is the
  * explicit way to say it is a file.
  */
 export function decodePathToken(token: string, home?: string): string | null {
@@ -205,25 +205,25 @@ export function attachmentCandidateText(
 }
 
 export interface AttachCommand {
-  /** `/attach` with at least one argument, decoded (quoting removed). */
+  /** `/attachment` with at least one argument, decoded (quoting removed). */
   readonly kind: "attach";
   readonly paths: readonly string[];
 }
 
 /**
- * `/attach <path…>` — the explicit form, so a bare or relative name works
- * without guessing. Not a command when the word is not `/attach` or it carries
- * no argument (the caller then shows the usage line).
+ * `/attachment <path…>` — the explicit form, so a bare or relative name works
+ * without guessing. Not a command when the word is not `/attachment` or it
+ * carries no argument (the caller then shows the usage line).
  */
 export function parseAttachCommand(
   text: string,
   options: CandidateOptions = {},
 ): AttachCommand | null {
   const trimmed = text.trim();
-  if (!/^\/attach(\s|$)/i.test(trimmed)) {
+  if (!/^\/attachment(\s|$)/i.test(trimmed)) {
     return null;
   }
-  const args = trimmed.slice("/attach".length);
+  const args = trimmed.slice("/attachment".length);
   if (args.trim() === "") {
     return null;
   }

@@ -11,7 +11,7 @@
 
 *— claude-opus-5-5, 2026-11-26*
 
-The tentacle-vs-pi bench (private harness-compare repo, `EXPERIMENTS.md`
+The tentacle-vs-pi bench (private the private bench repo, `EXPERIMENTS.md`
 26/11 04:30–07:40, `runall-cwd-confirm-2611.sh`) found the main single cause
 of tentacle's turn gap on clean repo tasks: tentacle's system prompt — the
 default (`DEFAULT_SYSTEM_PROMPT`, `packages/config/src/defaults.ts:155`) AND

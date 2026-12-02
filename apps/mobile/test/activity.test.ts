@@ -180,14 +180,14 @@ describe("groups", () => {
     expect(v.badge).toBe(false);
   });
 
-  test("a sub-agent row: description, meta with id · type · model · steps · elapsed, latest step", () => {
+  test("a sub-agent row: description, meta with label · type · model · steps · elapsed, latest step", () => {
     const v = activityView(
       { ...NONE, subagents: [child("sa-3", { model: "haiku", startedAt: 1_000 })] },
       1_000 + 125_000,
     );
     const row = v.groups[0]?.rows[0];
     expect(row?.title).toBe("task sa-3");
-    expect(row?.meta).toBe("sa-3 · explore · haiku · 4 steps · 2m 05s");
+    expect(row?.meta).toBe("agent #3 · explore · haiku · 4 steps · 2m 05s");
     expect(row?.step).toBe("grep foo");
     expect(row?.running).toBe(true);
   });
@@ -202,7 +202,7 @@ describe("groups", () => {
     expect(v.groups[0]?.rows[0]?.title).toBe("a b c");
   });
 
-  test("a shell job row: the command in mono, bg-N · status · elapsed", () => {
+  test("a shell job row: the command in mono, the label · status · elapsed (D11)", () => {
     const v = activityView(
       { ...NONE, jobs: { rows: [job("bg-2", { startedAt: 0 })], count: 1 } },
       9_000,
@@ -210,7 +210,8 @@ describe("groups", () => {
     const row = v.groups[0]?.rows[0];
     expect(row?.title).toBe("npm test");
     expect(row?.mono).toBe(true);
-    expect(row?.meta).toBe("bg-2 · running · 9s");
+    // job-rows-s3 D11: the row is named, never the wire's `bg-N`.
+    expect(row?.meta).toBe("job #2 · running · 9s");
   });
 
   test("Finished rows: report flag, lost outcome, unread mark", () => {

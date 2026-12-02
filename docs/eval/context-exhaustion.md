@@ -261,7 +261,7 @@ The fill meter (TUI status bar, phone header) uses the **effective** window, so
   shows the model's performance does not degrade with it on.** An earlier run
   had a model that could no longer find its messages. Until then the ladder
   is: compaction → retry once → failure notice. Benchmarking pruning is
-  separate work (harness-compare), to be done before it is turned on.
+  separate work (the private bench), to be done before it is turned on.
 - **Q3: effective window = min(config, server `n_ctx`).** One notice per
   session only when the server is smaller, plus a `tentacle doctor` line. A
   larger server does not override the config (a deliberate choice). The

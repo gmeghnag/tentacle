@@ -1,5 +1,6 @@
+import { isSubagentName } from "@tentacle/client";
 import type { SentText } from "./background-focus.ts";
-import type { BackgroundAgentRow } from "./background-view.ts";
+import { type BackgroundAgentRow, agentLabel, unnamedLabel } from "./background-view.ts";
 /**
  * The dock under the footbar: the background list, and one child opened
  * (docs/feat/subagent-panel.md, Design 3). AGENTS §7: every decision that
@@ -14,7 +15,8 @@ import type { BackgroundAgentRow } from "./background-view.ts";
  *
  * Shell jobs are painted from the same grammar (docs/feat/shell-jobs-panel.md):
  * they ride the daemon's `jobs` frame, and their drawer is `jobDrawerView` below.
- * The id paints as the wire's own `bg-N` (owner Q5 (b): no `sh-N` alias).
+ * A job's row and drawer paint its LABEL — its name, else `job #N`
+ * (docs/feat/job-rows-s3.md D10) — never the wire's `bg-N`, which stays the key.
  */
 import { cellWidth, truncateCells } from "./cells.ts";
 import { formatDuration, formatTokens } from "./format.ts";
@@ -86,6 +88,17 @@ export interface DockJobRow {
   readonly startedAt: number;
   /** The wire's `status` as sent: `running` for every row the frame carries. */
   readonly status?: string;
+  /**
+   * The job's name (`JobRow.name`, docs/feat/job-rows-s3.md D2/D6): what the row
+   * PAINTS, validated here like every other reader (`isSubagentName`) — a pod's
+   * bad name falls back to `job #N`. The `id` stays the KEY.
+   */
+  readonly name?: string;
+}
+
+/** A job's label: its name when valid, else `job #N` (core's one rule, D6). */
+export function jobRowLabel(row: DockJobRow): string {
+  return row.name !== undefined && isSubagentName(row.name) ? row.name : unnamedLabel(row.id);
 }
 
 /**
@@ -189,13 +202,14 @@ function glyphOf(
 /** `19 tools · 12k · 1m 12s` (the tokens drop below the tier), or the ask, or the confirm. */
 function agentMeta(
   row: BackgroundAgentRow,
+  label: string,
   width: number,
   asking: boolean,
   armed: boolean,
   now: number,
 ): string {
   if (armed) {
-    return `stop ${row.id}? ctrl+x`;
+    return `stop ${label}? ctrl+x`;
   }
   if (asking) {
     return "⚠ needs your permission";
@@ -216,10 +230,17 @@ interface RowItem {
   readonly selected: boolean;
   readonly armed: boolean;
   readonly glyph: BackgroundDockRow["glyph"];
+  /** The KEY: the wire id. Painted only where no label applies (a job's row). */
   readonly id: string;
+  /** What the row PAINTS in the id column: a child's label (slug, else
+   * `agent #N`), a job's or a schedule's id (D9). */
+  readonly label: string;
   readonly typeCol: string;
   readonly title: string;
+  /** The model CELL: a child's own model, or the main one it inherits (D1). */
   readonly model: string;
+  /** True on the inherited model: the cell is DIMMED (luminance only, D2). */
+  readonly inherited: boolean;
   readonly meta: string;
   readonly metaTone: DockTone;
 }
@@ -248,7 +269,7 @@ function rowColumns(items: readonly RowItem[], width: number): RowColumns {
   const widest = (pick: (i: RowItem) => string): number =>
     items.reduce((n, i) => Math.max(n, cellWidth(pick(i))), 0);
   const idW = Math.max(
-    widest((i) => i.id),
+    widest((i) => i.label),
     2,
   );
   const typeW = Math.max(
@@ -259,15 +280,16 @@ function rowColumns(items: readonly RowItem[], width: number): RowColumns {
       0,
     ),
   );
-  const modelW = widest((i) => i.model);
+  // The model column follows the TYPE column's tier (D3): below `TIER_TYPE` it
+  // leaves every row, so alignment holds; at or above it, every agent row has one
+  // (a job's and a schedule's cell is blank, never missing).
+  const modelW = width >= TIER_TYPE ? widest((i) => i.model) : 0;
   const metaW = widest((i) => i.meta);
   const titleWanted = Math.min(
     widest((i) => i.title),
     TITLE_MAX_COLS,
   );
   // marker(2) + glyph(1) + space(1) + id + "  " + [type + "  "] + title + "   " + [model + "   "] + meta
-  const fixed =
-    2 + 1 + 1 + idW + 2 + (typeW > 0 ? typeW + 2 : 0) + 3 + (modelW > 0 ? modelW + 3 : 0);
   const typeCols = width >= TIER_TYPE ? typeW : 0;
   const fixedWithTypes =
     2 + 1 + 1 + idW + 2 + (typeCols > 0 ? typeCols + 2 : 0) + 3 + (modelW > 0 ? modelW + 3 : 0);
@@ -275,7 +297,6 @@ function rowColumns(items: readonly RowItem[], width: number): RowColumns {
   const showMeta = width - fixedWithTypes - metaW >= MIN_DESC;
   const room = width - fixedWithTypes - (showMeta ? metaW : 0);
   const titleW = Math.max(0, Math.min(titleWanted, room));
-  void fixed;
   return { idW, typeW: typeCols, modelW, titleW, metaW, showMeta };
 }
 
@@ -306,7 +327,7 @@ function paintRow(
     { text: selected ? "› " : "  ", tone: "accent" },
     { text: glyphChar, tone: glyphTone },
     { text: " ", tone: "normal" },
-    { text: `${item.id.padEnd(cols.idW)}  `, tone: idTone },
+    { text: `${item.label.padEnd(cols.idW)}  `, tone: idTone },
     ...(cols.typeW === 0
       ? []
       : [
@@ -325,9 +346,12 @@ function paintRow(
   }
   segments.push({ text: "   ", tone: "normal" });
   if (cols.modelW > 0) {
+    // D2: the TONE is the whole distinction, and it ignores the selection — an
+    // inherited model is dim (luminance only: the owner is colour-blind), a
+    // different one is full ink, and neither vanishes under the cursor.
     segments.push({
       text: `${item.model.padEnd(cols.modelW)}   `,
-      tone: selected ? "accent" : "dim",
+      tone: item.inherited ? "dim" : "normal",
     });
   }
   if (cols.showMeta) {
@@ -425,6 +449,12 @@ export function backgroundListView(opts: {
   readonly focus: DockFocus;
   readonly width: number;
   readonly now: number;
+  /**
+   * The main agent's model, as the status line paints it (`shownModel`): an
+   * inherited child fills its cell with THIS (D1) — the label the person already
+   * reads as "the main model" — so no wire meaning changes.
+   */
+  readonly mainModel: string;
 }): BackgroundListView {
   const agents = opts.rows ?? [];
   const jobs = opts.jobs ?? [];
@@ -447,15 +477,19 @@ export function backgroundListView(opts: {
   for (const row of agents) {
     const asking = row.id === askingId;
     const isArmed = armed && row.id === selectedId;
-    const meta = agentMeta(row, width, asking, isArmed, opts.now);
+    const label = agentLabel(row.id, agents);
+    const meta = agentMeta(row, label, width, asking, isArmed, opts.now);
+    const inherited = row.model === undefined;
     items.push({
       selected: row.id === selectedId,
       armed: isArmed,
       glyph: glyphOf(row.id, askingId, "agent"),
       id: row.id,
+      label,
       typeCol: row.agentType ?? "",
       title: row.description ?? "",
-      model: row.model ?? "",
+      model: inherited ? opts.mainModel : row.model,
+      inherited,
       meta,
       metaTone: isArmed ? "warn" : asking ? "warn" : "dim",
     });
@@ -467,9 +501,11 @@ export function backgroundListView(opts: {
       armed: false,
       glyph: "job",
       id: job.id,
+      label: jobRowLabel(job),
       typeCol: "shell",
       title: job.command,
       model: "",
+      inherited: false,
       meta: `running · ${formatDuration(seconds)}`,
       metaTone: "dim",
     });
@@ -484,9 +520,11 @@ export function backgroundListView(opts: {
       armed: isArmed,
       glyph: "schedule",
       id: schedule.id,
+      label: schedule.id,
       typeCol: "",
       title: scheduleTitle(schedule),
       model: "",
+      inherited: false,
       meta: isArmed ? `delete ${schedule.id}? ctrl+x` : scheduleMeta(schedule, opts.now),
       metaTone: isArmed ? "warn" : "dim",
     });
@@ -631,6 +669,8 @@ const SENT_SUFFIX_WIDEST = "  · read before its next step";
 /** One child opened: its head rule, how many steps are hidden, its tail, the user's messages. */
 export function drawerView(opts: {
   readonly row: BackgroundAgentRow;
+  /** The row's LABEL (its slug, else `agent #N`, D9): its id when absent. */
+  readonly label?: string;
   readonly sent: readonly SentText[];
   readonly outcome: DockOutcome | null;
   readonly width: number;
@@ -638,6 +678,7 @@ export function drawerView(opts: {
 }): DrawerView {
   const width = Math.max(10, opts.width);
   const row = opts.row;
+  const shownAs = opts.label ?? unnamedLabel(row.id);
   const meta = drawerMeta(row, opts.outcome, width, opts.now);
   const tail = (row.tail ?? []).slice(-8);
   const hiddenCount = Math.max(0, (row.toolUses ?? 0) - tail.length);
@@ -650,13 +691,13 @@ export function drawerView(opts: {
   // thing that tells this child from another (`explore` vs the default).
   const typePart = typeCol === "" || typeCol === "general" ? "" : ` · ${typeCol}`;
   const modelPart = model === "" ? "" : ` · ${model}`;
-  const lead = cellWidth(row.id) + cellWidth(typePart) + cellWidth(modelPart) + 4; // "─ " + id + parts + " · "
+  const lead = cellWidth(shownAs) + cellWidth(typePart) + cellWidth(modelPart) + 4; // "─ " + id + parts + " · "
   const descCols = Math.max(0, width - lead - cellWidth(meta) - 5); // " ─ " + meta + " ─"
   const description = truncateCells(row.description ?? "", descCols);
   const fill = Math.max(0, width - lead - cellWidth(description) - cellWidth(meta) - 5);
   const head: DockSegment[] = [
     { text: "─ ", tone: "border" },
-    { text: row.id, tone: "accentBold" },
+    { text: shownAs, tone: "accentBold" },
     ...(typePart === "" ? [] : [{ text: typePart, tone: "dim" as const }]),
     { text: " · ", tone: "dim" },
     { text: description, tone: "normal" },
@@ -677,12 +718,12 @@ export function drawerView(opts: {
     const suffix = SENT_SUFFIX[state];
     const body = truncateCells(
       first,
-      Math.max(0, width - cellWidth(`  you → ${row.id}  `) - cellWidth(SENT_SUFFIX_WIDEST)),
+      Math.max(0, width - cellWidth(`  you → ${shownAs}  `) - cellWidth(SENT_SUFFIX_WIDEST)),
     );
     return {
       text: body,
       segments: [
-        { text: `  you → ${row.id}  `, tone: "notice" },
+        { text: `  you → ${shownAs}  `, tone: "notice" },
         { text: body, tone: "normal" },
         { text: suffix.text, tone: suffix.tone },
       ],
@@ -724,6 +765,9 @@ export function jobDrawerView(opts: {
 }): DrawerView {
   const width = Math.max(10, opts.width);
   const row = opts.row;
+  // A job's head paints its LABEL (docs/feat/job-rows-s3.md D10): `nap`, else
+  // `job #N` — the person never reads `bg-N`; it stays the dock's key.
+  const label = jobRowLabel(row);
   // Fix round 2: an ENDED job's duration is its total run (`jobElapsedSeconds`
   // reads the one `endedAt` the App stamped), so a frozen drawer's figure stops
   // moving; only a RUNNING job measures to `now`.
@@ -739,7 +783,7 @@ export function jobDrawerView(opts: {
   // room is not there.
   const hidden = opts.truncated === true && maxRows >= 2;
   const tailRoom = Math.max(0, maxRows - 1 - (hidden ? 1 : 0));
-  const lead = cellWidth(row.id) + cellWidth(" · ") + 2; // "─ " + id + " · "
+  const lead = cellWidth(label) + cellWidth(" · ") + 2; // "─ " + label + " · "
   const descCols = Math.max(0, width - lead - cellWidth(meta) - 5); // " ─ " + meta + " ─"
   const description = truncateCells(row.command, descCols);
   // The head is exactly `width` cells: "─ " + id + " · " + desc + " " + fill +
@@ -747,8 +791,9 @@ export function jobDrawerView(opts: {
   const fill = Math.max(0, width - lead - cellWidth(description) - cellWidth(meta) - 4);
   const head: DockSegment[] = [
     { text: "─ ", tone: "border" },
-    // The wire's own id (owner Q5 (b): `bg-3` wherever the dock paints a job).
-    { text: row.id, tone: "accentBold" },
+    // The job's label (owner Q5 (b), amended by docs/feat/job-rows-s3.md D10:
+    // the name, else `job #N` — never the wire's `bg-N`).
+    { text: label, tone: "accentBold" },
     { text: " · ", tone: "dim" },
     { text: description, tone: "normal" },
     { text: " ", tone: "border" },
@@ -799,6 +844,8 @@ export function dockRows(list: BackgroundListView | null, drawer: DrawerView | n
 export function inputTitle(
   focus: DockFocus,
   row?: { readonly sub?: string },
+  /** The target's LABEL (its slug, else `agent #N`, D9); its id when absent. */
+  label?: string,
 ): { readonly target: string; readonly sub: string } | null {
   if (focus.kind !== "open") {
     return null;
@@ -808,7 +855,7 @@ export function inputTitle(
     return null;
   }
   return {
-    target: `→ ${focus.id}`,
+    target: `→ ${label ?? unnamedLabel(focus.id)}`,
     sub: focus.ended !== null ? "finished" : (row?.sub ?? ""),
   };
 }

@@ -1,10 +1,20 @@
-/** `/attach <path>` — its own body lives with the attachments (`attachCommand`). */
+/**
+ * `/attach` is GONE (docs/feat/session-verbs.md, owner decision): `attach` now
+ * means "put this terminal on a live session" (`tentacle attach`), so the file
+ * one is `/attachment`. The word stays registered only to ANSWER — one line,
+ * nothing attached — so a person typing it is told, never silently obeyed.
+ */
 import type { CommandContext } from "./context.ts";
 
-type Ctx = Pick<CommandContext, "attachCommand">;
+type Ctx = Pick<CommandContext, "pushNotice">;
 
 export const command = {
   name: "/attach",
-  description: "attach an image (or drag its file into the terminal)",
-  run: (ctx: Ctx, raw: string): void => ctx.attachCommand(raw),
+  description: "no longer exists — /attachment attaches a file to your next message",
+  run: (ctx: Ctx): void => {
+    ctx.pushNotice(
+      "_/attach is now /attachment: it attaches a file (image, PDF) to your next message_",
+      "warn",
+    );
+  },
 };

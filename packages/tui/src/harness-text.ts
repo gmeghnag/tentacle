@@ -6,7 +6,7 @@
  * harness line is not markdown — it is one quiet grey row — so the markers that
  * actually appear at the 47 call sites are dropped here, and escapes undone:
  *
- * - `` `code` `` — the `/attach` and `/rename` usage lines;
+ * - `` `code` `` — the `/attachment` and `/rename` usage lines;
  * - `**bold**` / `__bold__` — the host's or an engine's emphasis;
  * - `\X` — a backslash escape, which `hop-status.noticeText` adds so an engine's
  *   own punctuation survives markdown (`/_ping` → `/\_ping` → `/_ping`).

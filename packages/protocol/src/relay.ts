@@ -103,8 +103,9 @@ export const RELAY_CONTROL_LIMITS = {
   maxInboundChars: 176 * 1024,
   /** Phone frames buffered before `accept` (text by characters, binary by bytes), so a Noise message 1 (97 B) never waits. */
   preAcceptBytes: 64 * 1024,
-  /** Per-leg backpressure ceiling, the `serve` policy (`closeOnBackpressureLimit`). */
-  backpressureBytes: 16 * 1024 * 1024,
+  // The per-leg outbound ceiling is NOT here: it is a relay policy
+  // (`RELAY_LIMITS.legBufferBytes`, apps/relay/src/relay-core.ts), accounted by the
+  // relay's own buffer budget. No other peer reads it, so it is not a wire number.
   /** A phone dial is held this long for a registration. */
   phoneHoldMs: RELAY_STREAM_HOLD_MS,
 } as const;

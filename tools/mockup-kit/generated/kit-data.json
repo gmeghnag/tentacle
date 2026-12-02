@@ -5,17 +5,17 @@
     "apps/mobile/src/screens/ComputersScreen.tsx": "ac1fe5dee031bc713182ae3cee279af4ebed1daf",
     "apps/mobile/src/screens/PermissionSheet.tsx": "c4b86419472a066070f2d8e80a5a0538588770ae",
     "apps/mobile/src/screens/SessionsDrawer.tsx": "32084b81ebf112ae65e1d2c347ed4feeb04e0296",
-    "apps/mobile/src/screens/transcript/Markdown.tsx": "4acc16969f29573f6f292b0c1fdcc6ce6fa61efa",
-    "apps/mobile/src/screens/transcript/TranscriptRow.tsx": "e908e4b44a9f3a6b14b3c80924c32c7b1944e6bf",
+    "apps/mobile/src/screens/transcript/Markdown.tsx": "5a07398e06cce03b885dd37204b5b1cb32c42a97",
+    "apps/mobile/src/screens/transcript/TranscriptRow.tsx": "9db60b57bf151e32c68e284cf8aad7e5dc83ce0c",
     "apps/mobile/src/step-rail.ts": "83bd11f3b10e19be6edd27a835ef90252f69f46e",
-    "apps/mobile/src/theme-beta.ts": "158bd0414da9b354047d07c8229fb830c3895e86",
+    "apps/mobile/src/theme-beta.ts": "c92c3760cdb40afa20e49dcd25bbb1f9ee4ac0c3",
     "apps/mobile/src/theme.ts": "61272af6520f7f5a3e01d1844fd434fe95ef4df8",
     "apps/mobile/src/thinking-motion.ts": "27506f08c10c3a33f2c94d49b67d1b4c26d8cc81",
-    "apps/mobile/src/tool-steps.ts": "5c09e723b7cc00d597c7c26ac076e4b19e085fef",
-    "apps/mobile/src/ui/AskCard.tsx": "14543c3b3d07aa243bb0cf6da806f83adfa4ef62",
+    "apps/mobile/src/tool-steps.ts": "84783ffe006581a41f37dbd25897f2f4ab1b8617",
+    "apps/mobile/src/ui/AskCard.tsx": "641133a0115a58705837544a82cfc529b3cf2abb",
     "apps/mobile/src/ui/AskSlim.tsx": "c0e6dcafb1866037f5afc597564affc6d628171a",
     "apps/mobile/src/ui/BandSection.tsx": "7b65870db2faa7a51663560d2641476973ed7b2a",
-    "apps/mobile/src/ui/CodeBlock.tsx": "a67a398ac01da1192d82b650be380221c15806f0",
+    "apps/mobile/src/ui/CodeBlock.tsx": "f196b1b871d1c7cf35eb334243897a7aed4d22e1",
     "apps/mobile/src/ui/Composer.tsx": "031850ea93d48c021eb5312024baaaab978e5347",
     "apps/mobile/src/ui/FloatingActivity.tsx": "18d47b9574f8f8289f7f46d4fd542cb326e36fee",
     "apps/mobile/src/ui/GlassButton.tsx": "a595e5654c4b6167edfd83387e3322c5b1dc611c",
@@ -24,7 +24,7 @@
     "apps/mobile/src/ui/Row.tsx": "898227d9fc18fac3a5fc4747749671c4e7066287",
     "apps/mobile/src/ui/ScreenHeader.tsx": "7b42b610beaf4124fe240a609a39c4480b3f203e",
     "apps/mobile/src/ui/Sheet.tsx": "cb822b435987a34cf830622390d25f7e09ccfbc5",
-    "apps/mobile/src/ui/StepNode.tsx": "0b954afeecedfaa9598e86279abcb8ddf2ce8d9e",
+    "apps/mobile/src/ui/StepNode.tsx": "9a09b2e32ce40ebf798e45060a5ec3edef2cc869",
     "packages/tui/src/blink.ts": "29c9f101f7942a0942e48c977a13e3759820c8e3",
     "packages/tui/src/components/Thinking.tsx": "c9f80123d32ad706b7c96d858b822d9336d15d2d",
     "packages/tui/src/shimmer.ts": "96515bf4852e36f0cf9ca27a3f665d00e37f076c",
@@ -799,6 +799,9 @@
           "flexShrink": 1,
           "maxWidth": "100%"
         },
+        "note": {
+          "flexShrink": 1
+        },
         "server": {
           "fontWeight": "400"
         },
@@ -1564,6 +1567,10 @@
         "step": {
           "paddingHorizontal": 16
         },
+        "groupRow": {
+          "paddingHorizontal": 16,
+          "paddingVertical": 8
+        },
         "runStart": {
           "marginTop": 6
         },
@@ -1612,7 +1619,8 @@
           "up": false,
           "down": false
         },
-        "LONG_PRESS_MS": 400
+        "LONG_PRESS_MS": 400,
+        "DONE_NOTE_TICK_MS": 1000
       }
     },
     "markdown": {
@@ -1813,6 +1821,7 @@
         },
         "actions": {
           "flexDirection": "row",
+          "flexWrap": "wrap",
           "alignItems": "center",
           "gap": 10,
           "justifyContent": "flex-end"
@@ -2786,7 +2795,7 @@
       "rows": {
         "dark": {
           "user": [
-            "\u001b[48;2;55;55;55m\u001b[38;2;6;182;212m\u001b[1m› \u001b[22m\u001b[39mWhy does the build fail on CI?                            \u001b[49m"
+            "\u001b[48;2;55;55;55m\u001b[38;2;6;182;212m\u001b[1m❯ \u001b[22m\u001b[39mWhy does the build fail on CI?                            \u001b[49m"
           ],
           "assistant": [
             "● \u001b[0mThe lockfile is stale: run \u001b[33mbun install\u001b[39m and commit it.\u001b[0m"
@@ -2805,11 +2814,16 @@
           "toolError": [
             "\u001b[38;2;237;84;84m●\u001b[39m \u001b[1mBash\u001b[22m \u001b[38;2;140;140;140mbun run build\u001b[39m",
             "\u001b[38;2;140;140;140m⎿\u001b[39m \u001b[38;2;237;84;84merror: lockfile is out of date\u001b[39m"
-          ]
+          ],
+          "groupOpen": [
+            "\u001b[38;2;140;140;140m●\u001b[39m \u001b[1mBash\u001b[22m \u001b[38;2;140;140;140mbun test\u001b[39m"
+          ],
+          "groupClosed": ["\u001b[38;2;140;140;140m❯ Ran 1 tool · 1 command · 1 error\u001b[39m"],
+          "groupExpanded": ["\u001b[38;2;140;140;140m⌄ Ran 1 tool · 1 command · 1 error\u001b[39m"]
         },
         "light": {
           "user": [
-            "\u001b[48;2;238;238;238m\u001b[38;2;14;116;144m\u001b[1m› \u001b[22m\u001b[39mWhy does the build fail on CI?                            \u001b[49m"
+            "\u001b[48;2;238;238;238m\u001b[38;2;14;116;144m\u001b[1m❯ \u001b[22m\u001b[39mWhy does the build fail on CI?                            \u001b[49m"
           ],
           "assistant": [
             "● \u001b[0mThe lockfile is stale: run \u001b[38;2;149;56;0mbun install\u001b[39m and commit it.\u001b[0m"
@@ -2828,7 +2842,12 @@
           "toolError": [
             "\u001b[38;2;178;20;40m●\u001b[39m \u001b[1mBash\u001b[22m \u001b[38;2;107;107;107mbun run build\u001b[39m",
             "\u001b[38;2;107;107;107m⎿\u001b[39m \u001b[38;2;178;20;40merror: lockfile is out of date\u001b[39m"
-          ]
+          ],
+          "groupOpen": [
+            "\u001b[38;2;107;107;107m●\u001b[39m \u001b[1mBash\u001b[22m \u001b[38;2;107;107;107mbun test\u001b[39m"
+          ],
+          "groupClosed": ["\u001b[38;2;107;107;107m❯ Ran 1 tool · 1 command · 1 error\u001b[39m"],
+          "groupExpanded": ["\u001b[38;2;107;107;107m⌄ Ran 1 tool · 1 command · 1 error\u001b[39m"]
         }
       },
       "input": {

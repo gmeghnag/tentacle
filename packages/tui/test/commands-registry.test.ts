@@ -27,7 +27,7 @@ interface Recorded {
   readonly restored: readonly string[];
   readonly quit: readonly boolean[];
   readonly ran: readonly string[];
-  /** Every `› /cmd` echo, in order (docs/feat/remote-access-ra5.md OD3). */
+  /** Every `❯ /cmd` echo, in order (docs/feat/remote-access-ra5.md OD3). */
   readonly echoed: readonly string[];
 }
 
@@ -127,7 +127,9 @@ describe("S2 registry: the ONE list, and the vocabulary derived from it", () => 
     // Deliberately literal: this is the list a user reads in /help. A new
     // command is a decision, so it must be added here too. `/artifacts`
     // (docs/feat/model-artifacts.md S6a) is the 19th; `/tools`
-    // (docs/feat/tool-toggles.md D7) follows `/skills`.
+    // (docs/feat/tool-toggles.md D7) follows `/skills`; `/attachment`
+    // (docs/feat/session-verbs.md) is the file one, renamed from `/attach`,
+    // which stays as an answering row.
     expect(BUILT_INS.map((c) => c.name)).toEqual([
       "/help",
       "/clear",
@@ -135,11 +137,14 @@ describe("S2 registry: the ONE list, and the vocabulary derived from it", () => 
       "/rename",
       "/sessions",
       "/close",
+      "/exit",
       "/model",
       "/move",
       "/remote-control",
+      "/detach",
       "/pair",
       "/retry",
+      "/attachment",
       "/attach",
       "/copy",
       "/save",
@@ -156,20 +161,17 @@ describe("S2 registry: the ONE list, and the vocabulary derived from it", () => 
       "/workflow",
       "/agents",
       "/settings",
-      "/exit",
+      "/quit",
     ]);
   });
 
-  test("/quit is an ALIAS of /exit, not a row: one implementation, two spellings", () => {
-    expect(canonicalName("/quit")).toBe("/exit");
+  test("/exit is REMOVED (owner decision 2): not an alias; a row that only answers, like /close", () => {
     expect(canonicalName("/exit")).toBe("/exit");
-    expect(canonicalName("/help")).toBe("/help");
-    expect(findCommand("/quit")?.name).toBe("/exit");
+    expect(canonicalName("/quit")).toBe("/quit");
     expect(findCommand("/exit")?.name).toBe("/exit");
-    // Not a palette row, but owned: a skill may not take either name.
-    expect(BUILT_INS.map((c) => c.name)).not.toContain("/quit");
-    expect(BUILT_IN_NAMES.has("/quit")).toBe(true);
+    expect(findCommand("/quit")?.name).toBe("/quit");
     expect(BUILT_IN_NAMES.has("/exit")).toBe(true);
+    expect(findCommand("/quit")?.description).not.toContain("/exit");
   });
 
   test("findCommand answers for every built-in and for nothing else", () => {
@@ -247,7 +249,8 @@ describe("S2 dispatchCommand: the guards around a command", () => {
   });
 
   test("the session-mutating set is refused mid-turn; a read-only command is not", () => {
-    for (const cmd of ["/retry", "/close"]) {
+    // `/close` is not in it any more: it only answers that it is now `/quit`.
+    for (const cmd of ["/retry"]) {
       const { ctx, rec } = fakeCtx({ running: true });
       dispatchCommand(ctx, cmd);
       expect(rec.notices).toEqual([
@@ -274,10 +277,15 @@ describe("S2 dispatchCommand: the guards around a command", () => {
   test("a built-in with arguments keeps the whole line, and an alias runs the canonical row", () => {
     const { ctx, rec } = fakeCtx({ running: false });
     dispatchCommand(ctx, "/quit");
-    expect(rec.quit).toEqual([false]); // /exit's body, the alias resolved
+    expect(rec.quit).toEqual([false]); // /quit's body, the alias resolved
     const attach = fakeCtx();
-    dispatchCommand(attach.ctx, "/attach /tmp/a.png");
-    expect(attach.rec.ran).toEqual(["attach /attach /tmp/a.png"]);
+    dispatchCommand(attach.ctx, "/attachment /tmp/a.png");
+    expect(attach.rec.ran).toEqual(["attach /attachment /tmp/a.png"]);
+    // `/attach` is only a pointer now: it answers, it attaches nothing.
+    const pointer = fakeCtx();
+    dispatchCommand(pointer.ctx, "/attach /tmp/a.png");
+    expect(pointer.rec.ran).toEqual([]);
+    expect(pointer.rec.notices).toHaveLength(1);
   });
 
   test("an empty line is an unknown command, not a crash", () => {
@@ -301,7 +309,7 @@ describe("S2 dispatchCommand: the transcript helpers still answer", () => {
   });
 });
 
-describe("RA5 (OD3): the `› /cmd` echo — every command, once, before its outcome", () => {
+describe("RA5 (OD3): the `❯ /cmd` echo — every command, once, before its outcome", () => {
   test("a built-in, an unknown word and a refused command each echo their OWN line", () => {
     // Mutation: echo after the guards only → a refused command leaves no `›`.
     expect(fakeCtx().rec.echoed).toEqual([]);

@@ -152,6 +152,55 @@ appId: so.tentacle.app
     id: "activity-detail-back"
 - tapOn:
     id: "activity-scrim"
+# The job ROWS (docs/feat/job-rows-s3.md D11): `JOBREADS27` starts a NAMED
+# background shell (`sleep 5`, name `nap`) and reads it twice in one round. The
+# phone draws ONE `Read output · nap  Wait a bit` row, folded `×2`, and never
+# says `BashOutput` or the `bg-N` handle. The job takes 5 s, so the pill's
+# `notVisible` below still converges.
+- tapOn:
+    id: "composer-input"
+- inputText: "JOBREADS27"
+- hideKeyboard
+- tapOn:
+    id: "composer-send"
+- extendedWaitUntil:
+    visible:
+      id: "perm-sheet"
+    timeout: 20000
+- tapOn:
+    id: "perm-allow_once"
+# The two calls are one closed group row (tool-group, «Ran 1 tool · 1 command»):
+# wait for the turn to end, then open it to reach the merged read step.
+- extendedWaitUntil:
+    visible:
+      id: "group-group:.*"
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: "turn-idle"
+    timeout: 30000
+# While job #1 runs, the hub rests at the screen's centre (mobile-hub-center)
+# and, at 402 pt, over this row: the tap opened nothing (02/12 build-6 gate +
+# QA, 2 of 2). Wait for the job to end (the hub goes back to its corner) first.
+- extendedWaitUntil:
+    notVisible:
+      id: "session-activity"
+    timeout: 45000
+- tapOn:
+    id: "group-group:.*"
+    text: "Ran 1 tool · 1 command.*"
+# The step's accessible text is its whole label (`Read output, nap, Wait a bit,
+# read 2 times, running`): Maestro's match is a FULL regex.
+- extendedWaitUntil:
+    visible:
+      text: "Read output, nap.*"
+    timeout: 30000
+- assertVisible:
+    text: ".*read 2 times.*"
+- assertNotVisible:
+    text: ".*BashOutput.*"
+- assertNotVisible:
+    text: ".*bg-1.*"
 # Nothing runs and no report is unread: the pill is gone.
 - extendedWaitUntil:
     notVisible:

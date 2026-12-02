@@ -134,7 +134,7 @@ describe("browserPanelRows", () => {
       browserPanelRows(caps(), { available: true, link: { state, managed }, tabs: [] }).title;
     expect(at("not_running")).toContain("○ Chrome not running");
     expect(at("extension_missing")).toContain("✕ extension missing");
-    expect(at("not_installed")).toContain("✕ not installed — run tentacle browser install");
+    expect(at("not_installed")).toContain("✕ not installed — run tentacle browser setup");
     expect(at("extension_missing", true)).toContain("managed by your organization");
   });
 

@@ -12,6 +12,9 @@
  * - `claimsPan` refuses everything but a clearly horizontal LEFT movement, so a
  *   vertical scroll keeps the responder and the RIGHTWARD back-swipe (the
  *   native-stack pop) is never ours;
+ * - a sideways block that can still scroll left **owns the pan**: it reports it
+ *   at touch start (`HScrollBlock`), by touch events, so the responder stays
+ *   move-only; at its end, or when its content fits, the row takes it;
  * - `onPanResponderTerminationRequest` says YES: if the list takes the gesture
  *   (a scroll that starts first, a cell being recycled), we spring back rather
  *   than hold a stuck offset;
@@ -27,11 +30,12 @@
  * The label has no `Date`/`Intl` of its own: `timeLabel(item.at)` is computed by
  * the caller (which already reads the row), so this component stays a renderer.
  */
-import { type JSX, useMemo, useRef } from "react";
+import { type JSX, useCallback, useMemo, useRef, useState } from "react";
 import { Animated, PanResponder, StyleSheet, View } from "react-native";
 import { REVEAL, claimsPan, revealOffset } from "../../row-swipe.ts";
 import { type Palette, typography } from "../../theme.ts";
 import type { Row } from "../../transcript-rows.ts";
+import { HScrollOwnership } from "../../ui/HScrollBlock.tsx";
 import { Text } from "../../ui/Text.tsx";
 
 export interface SwipeTimeProps {
@@ -42,7 +46,9 @@ export interface SwipeTimeProps {
   readonly children: JSX.Element;
 }
 
-export function SwipeTime({ palette, label, children }: SwipeTimeProps): JSX.Element {
+export function SwipeTime({ row, palette, label, children }: SwipeTimeProps): JSX.Element {
+  /** The row took the last pan: drives the inert mark a flow reads. */
+  const [claimed, setClaimed] = useState(false);
   const translateX = useRef(new Animated.Value(0)).current;
   /**
    * The label as the responder reads it: a `PanResponder` is created once (its
@@ -51,6 +57,11 @@ export function SwipeTime({ palette, label, children }: SwipeTimeProps): JSX.Ele
    */
   const latest = useRef<{ hasTime: boolean }>({ hasTime: label !== null });
   latest.current = { hasTime: label !== null };
+  /** Did this touch start in a block that can still scroll? Any nested one wins. */
+  const blockOwns = useRef(false);
+  const report = useCallback((owns: boolean) => {
+    blockOwns.current ||= owns;
+  }, []);
 
   const pan = useMemo(() => {
     /** Back to rest: on release, on termination, and after a completed swipe. */
@@ -64,7 +75,8 @@ export function SwipeTime({ palette, label, children }: SwipeTimeProps): JSX.Ele
     return PanResponder.create({
       // MOVE-only: a touch that never travels is the row's own (taps, selection).
       onMoveShouldSetPanResponder: (_event, g) =>
-        claimsPan({ dx: g.dx, dy: g.dy }, latest.current.hasTime),
+        claimsPan({ dx: g.dx, dy: g.dy }, latest.current.hasTime, blockOwns.current),
+      onPanResponderGrant: () => setClaimed(true),
       onPanResponderMove: (_event, g) => {
         translateX.setValue(revealOffset(g.dx));
       },
@@ -94,9 +106,26 @@ export function SwipeTime({ palette, label, children }: SwipeTimeProps): JSX.Ele
       <Animated.View
         style={[{ backgroundColor: palette.page }, { transform: [{ translateX }] }]}
         {...pan.panHandlers}
+        onTouchStartCapture={(event) => {
+          // A new FIRST finger only: a second one must not reset a live touch.
+          if (event.nativeEvent.touches.length <= 1) {
+            blockOwns.current = false;
+            setClaimed(false);
+          }
+        }}
       >
-        {children}
+        <HScrollOwnership.Provider value={report}>{children}</HScrollOwnership.Provider>
       </Animated.View>
+      {/* Inert, and absolute (no layout space): the row springs back on release,
+          so a flow needs a mark that outlives the gesture. */}
+      {claimed ? (
+        <View
+          testID={`row-${row.key}-time-claimed`}
+          accessible
+          pointerEvents="none"
+          style={styles.mark}
+        />
+      ) : null}
     </View>
   );
 }
@@ -104,6 +133,7 @@ export function SwipeTime({ palette, label, children }: SwipeTimeProps): JSX.Ele
 const styles = StyleSheet.create({
   /** Clipped: the row translating left must not draw past its own cell. */
   frame: { overflow: "hidden" },
+  mark: { position: "absolute", width: 1, height: 1 },
   label: {
     position: "absolute",
     right: 0,

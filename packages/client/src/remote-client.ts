@@ -37,7 +37,10 @@ import type { PermissionResponse } from "@tentacle/core";
 import {
   ATTACHMENT_CHUNK_BYTES,
   type AgentCapabilities,
+  type AppRecord,
+  type AppRepublishResult,
   type AppRow,
+  type AppSyncResult,
   type AppUnpublishResult,
   type ArtifactListResult,
   type ArtifactMeta,
@@ -145,7 +148,12 @@ import {
   RpcError,
   RpcPeer,
 } from "@tentacle/transport";
-import { APPS_OLD_DAEMON, boundApps } from "./apps.ts";
+import {
+  APPS_OLD_DAEMON,
+  APPS_OLD_DAEMON_REPUBLISH,
+  APPS_OLD_DAEMON_SYNC,
+  boundApps,
+} from "./apps.ts";
 import { ATTACH_TIMEOUT_MS, UPLOAD_RECONNECT_MS } from "./constants.ts";
 import { type DiscoveryState, foldDiscovery } from "./discovery.ts";
 import { type DocumentsInput, type ExtractDocumentHere, documentsInput } from "./document-input.ts";
@@ -403,6 +411,11 @@ export interface BackgroundExitNotice {
    */
   readonly description?: string;
   readonly callId?: string;
+  /**
+   * The job's name (docs/feat/job-rows-s3.md D5), gated like the other two:
+   * absent when the daemon sent none or sent one outside the grammar.
+   */
+  readonly name?: string;
   /** Set when a sub-agent exited (`jobId` is its `sa-N`); absent for a shell job. */
   readonly agent?: { readonly stopReason: string; readonly toolUses: number };
 }
@@ -1605,6 +1618,12 @@ export class RemoteClient {
       readonly closeIfLast?: boolean;
       /** The resumed record's switches (S3b): seed the open that creates it; ignored on an attach. */
       readonly capabilities?: SessionCapabilitiesWire;
+      /**
+       * The resumed record's published apps (docs/fix/apps-down-on-exit.md): the
+       * open that creates it brings them back offline. ONLY for the in-process
+       * worker — a laptop's history never goes to another daemon.
+       */
+      readonly apps?: readonly AppRecord[];
     } = {},
   ): RemoteSession {
     return new RemoteSession(
@@ -1616,6 +1635,7 @@ export class RemoteClient {
       opts.closeIfLast === true,
       this.daemonWakes,
       opts.capabilities,
+      opts.apps,
     );
   }
 
@@ -1787,6 +1807,38 @@ export class RemoteClient {
       (error: unknown): AppUnpublishResult => {
         if (error instanceof RpcError && error.code === JsonRpcErrorCode.MethodNotFound) {
           return { ok: false, reason: APPS_OLD_DAEMON };
+        }
+        throw error;
+      },
+    );
+  }
+
+  /**
+   * `session/app_republish` (docs/fix/apps-down-on-exit.md): publish an offline
+   * app again at its address. The caller has the owner's confirmation and holds
+   * the trust bit. A refusal is a result; an older daemon's `MethodNotFound`
+   * becomes one.
+   */
+  republishApp(sessionId: string, app: string): Promise<AppRepublishResult> {
+    return this.sessionCall(sessionId, Method.AppRepublish, { sessionId, app }, "once").then(
+      (result) => result as AppRepublishResult,
+      (error: unknown): AppRepublishResult => {
+        if (error instanceof RpcError && error.code === JsonRpcErrorCode.MethodNotFound) {
+          return { ok: false, reason: APPS_OLD_DAEMON_REPUBLISH };
+        }
+        throw error;
+      },
+    );
+  }
+
+  /** `session/app_sync`: stop keeping an app updated; a refusal is a result. */
+  stopAppSync(sessionId: string, app: string): Promise<AppSyncResult> {
+    const params = { sessionId, app, sync: false as const };
+    return this.sessionCall(sessionId, Method.AppSync, params, "once").then(
+      (result) => result as AppSyncResult,
+      (error: unknown): AppSyncResult => {
+        if (error instanceof RpcError && error.code === JsonRpcErrorCode.MethodNotFound) {
+          return { ok: false, reason: APPS_OLD_DAEMON_SYNC };
         }
         throw error;
       },
@@ -2387,6 +2439,8 @@ export class RemoteClient {
     listener?: SessionStreamListener,
     title?: SeedTitle,
     capabilities?: SessionCapabilitiesWire,
+    /** The resumed record's published apps: the worker's create takes them. */
+    apps?: readonly AppRecord[],
   ): Promise<string> {
     const seed = messages ?? [];
     // The switches it starts with (docs/feat/session-capabilities.md S3b): the
@@ -2404,6 +2458,7 @@ export class RemoteClient {
       // with it (docs/feat/session-auto-accept.md D5).
       ...this.takeSeedAutoAccept(),
       ...(caps ? { capabilities: caps } : {}),
+      ...(apps !== undefined && apps.length > 0 ? { apps: [...apps] } : {}),
     };
     if (sessionId === undefined) {
       const gen = this.gen;
@@ -2512,9 +2567,14 @@ export class RemoteClient {
    * it is gone. Resolves when the daemon answered — or the request failed
    * (peer closed: moot); never rejects. While the link is down it resolves at
    * once (the daemon reaps a detached idle session).
+   *
+   * Resolves the daemon's ANSWER (`CloseResult.closed`): true only when this
+   * request ended a live session, false on an `ifLast` detach and on an id that
+   * was already gone. A caller that reports what its quit did (main's exit line)
+   * must say this, never assume it.
    */
-  closeSession(sessionId: string, opts: { readonly ifLast?: boolean } = {}): Promise<void> {
-    return this.endSession(Method.Close, sessionId, opts.ifLast === true).then(() => undefined);
+  closeSession(sessionId: string, opts: { readonly ifLast?: boolean } = {}): Promise<boolean> {
+    return this.endSession(Method.Close, sessionId, opts.ifLast === true);
   }
 
   /**
@@ -2757,6 +2817,34 @@ export class RemoteClient {
   }
 
   /**
+   * `session/apps_offline` for every session this client holds: its process is
+   * leaving without closing them, so their apps go offline now. Bounded by
+   * `timeoutMs`; never rejects (an older daemon, a session already gone and a
+   * dropped link all leave nothing to do — the lease covers the rest).
+   */
+  async appsOffline(timeoutMs: number): Promise<void> {
+    const pending = [...this.sessions.values()]
+      .filter((entry) => !entry.closing)
+      .map((entry) =>
+        this.sessionCall(entry.id, Method.AppsOffline, { sessionId: entry.id }, "once").then(
+          () => {},
+          () => {},
+        ),
+      );
+    if (pending.length === 0) {
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.all(pending),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+      }),
+    ]);
+    clearTimeout(timer);
+  }
+
+  /**
    * Resolve once no `model/stream` / `model/streamChunked` (titles included)
    * this client serves is in flight, or after `timeoutMs`; never rejects. A
    * client leaving a session someone else goes on with drains first: its
@@ -2945,7 +3033,11 @@ export class RemoteClient {
    * - `upload` (the daemon runs the model): the bytes go by `blob/open`,
    *   and the ref is built from THIS laptop's bytes, never from a daemon answer;
    * - `laptop` (this laptop runs the model for a pod): the bytes stay here, in
-   *   `this.images`, and no frame is sent at all (upload Owner Q2).
+   *   `this.images`, and a BEST-EFFORT copy goes up so the pod can write the
+   *   photo as a file in its workspace (docs/fix/image-attachment-pod.md, owner
+   *   2026-12-02). A failed copy is silent: the ref is returned anyway and only
+   *   the file is missing (never a line the model would read). An aborted
+   *   `options.signal` still rejects.
    *
    * Everything checkable without a daemon is checked first and sends zero
    * frames: the mode (`ImagesUnavailableError`), the size against the mode's cap
@@ -2990,6 +3082,18 @@ export class RemoteClient {
     // Held BEFORE the ref can be named: a prompt that raced ahead of this would
     // otherwise reach the provider as a placeholder for a real image.
     this.images.add(id, bytes);
+    // The pod's own copy, for the file slice A writes in its workspace
+    // (docs/fix/image-attachment-pod.md): pushed from HERE, never pulled by it.
+    // Refused (budget, hash, size), or the link dropped: no file, and no word
+    // to the model — the photo itself still reaches it from this laptop.
+    try {
+      await this.upload(sessionId, bytes, options);
+    } catch {
+      // Deliberately silent: see above.
+    }
+    // A CANCEL is not a failed copy: the caller sends the prompt on a resolve,
+    // so an abort rejects here, whether it broke the copy or landed after it.
+    this.throwIfAborted(options.signal);
     options.onProgress?.(size, size);
     return ref;
   }
@@ -4939,7 +5043,7 @@ export class RemoteClient {
           exitCode,
           ...(agent ? { agent } : {}),
           // The launch labels take the SAME gate, from the one helper beside it.
-          ...gateExitMeta(update.description, update.callId),
+          ...gateExitMeta(update.description, update.callId, update.name),
         };
         if (this.exitListeners.size === 0) {
           // Kept for the first subscriber: one per job, the newest 64.

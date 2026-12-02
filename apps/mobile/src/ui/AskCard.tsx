@@ -233,7 +233,14 @@ const styles = StyleSheet.create({
   boxScroll: { maxHeight: 280 },
   menu: { gap: 8 },
   menuItem: { borderRadius: radius.tile, paddingHorizontal: 14, paddingVertical: 10 },
-  actions: { flexDirection: "row", alignItems: "center", gap: 10, justifyContent: "flex-end" },
+  // Wraps: four actions (a desktop ask) do not fit one row on a 402 pt iPhone.
+  actions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 10,
+    justifyContent: "flex-end",
+  },
   more: {
     width: 34,
     height: 34,

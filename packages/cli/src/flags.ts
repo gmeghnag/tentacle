@@ -207,6 +207,12 @@ export const ARGS = {
     conflicts: RESUME_CONFLICTS,
     positional: { min: 0, max: 1 },
   },
+  // `tentacle attach <x>` — ONE verb for "put this terminal on a live session"
+  // (docs/eval/session-verbs.md D1): a daemon (a URL, a folder, this folder, a
+  // paired computer, a session id) or a workload. It takes the union of both
+  // kinds' flags; the ROUTER refuses the wrong kind with one line (`attach-route`),
+  // because only it knows which kind the target is. No argument = this folder's
+  // daemon (D4) — attach never starts one.
   attach: {
     values: {
       ...ENGINE,
@@ -214,11 +220,13 @@ export const ARGS = {
       container: { short: "c" },
       "bin-dir": {},
       ...SESSION_MODEL,
+      ...TOKEN,
+      "ca-cert": {},
     },
-    bools: { ...CONTINUE, ...ENGINE_BOOLS },
+    bools: { ...CONTINUE, ...ENGINE_BOOLS, "insecure-skip-tls-verify": {} },
     optional: RESUME_YIELDS,
     conflicts: RESUME_CONFLICTS,
-    positional: { min: 1, max: 1 },
+    positional: { min: 0, max: 1 },
   },
   tui: {
     // `--path <dir>` = `cd <dir> && tentacle` (docs/feat/remote-access-pair.md OD8).
@@ -240,7 +248,8 @@ export const ARGS = {
   // Sessions, daemons and workloads (docs/feat/tentacle-ps-sections.md), one
   // filter at most; `--engine`/`--all` go with `--workloads` (`psCommand`).
   ps: {
-    values: { engine: {} },
+    // `-o wide` (kubectl-like): the one table with PID, PORT, AGE, HOST.
+    values: { engine: {}, output: { short: "o" } },
     bools: {
       quiet: { short: "q" },
       verbose: { short: "v" },
@@ -288,10 +297,14 @@ export const ARGS = {
   // is `repeated` — one value per name in `flags` would silently keep the last.
   // `--project <dir>` (docs/feat/mobile-projects.md §5, Owner Q6): pair the serve
   // of another folder than the current one.
+  // Both sides of pairing, one verb (docs/eval/session-verbs.md D2): `pair` with
+  // no positional prints a code (the host side), with a `tentacle://pair?...`
+  // line (`-` reads stdin) it is the laptop side (`connect --pair`), and
+  // `--forget <name>` drops a paired computer (`connect --forget`).
   pair: {
-    values: { name: {}, project: {} },
+    values: { name: {}, project: {}, forget: {} },
     repeated: ["address"],
-    positional: { min: 0, max: 0 },
+    positional: { min: 0, max: 1 },
   },
   // `tentacle devices [revoke <name|id-prefix> | reset]`. The words are the
   // sub-command and its subject, so a permissions-shifted value is refused here
@@ -305,13 +318,15 @@ export const ARGS = {
   // `tentacle voice setup [--yes] | status` (docs/feat/voice-dictation.md §6).
   // The verb is the only word (plus `--yes` for setup), so a stray one is refused
   // here rather than guessed at.
-  voice: { bools: { yes: { short: "y" } }, positional: { min: 1, max: 2 } },
+  voice: { bools: { yes: { short: "y" } }, positional: { min: 1, max: 1 } },
   // `tentacle desktop setup|status` (docs/feat/desktop-control-d2.md B). One
   // verb, nothing else: `setup` asks for the two macOS grants, `status` says
   // whether the helper and its grants are in place.
-  desktop: { positional: { min: 1, max: 1 } },
-  // `tentacle browser install|status|uninstall` (docs/feat/browser-inspect.md B2).
-  browser: { positional: { min: 1, max: 1 } },
+  desktop: { bools: { yes: { short: "y" } }, positional: { min: 1, max: 1 } },
+  // `tentacle browser setup|status|remove` (docs/feat/browser-inspect.md B2).
+  browser: { bools: { yes: { short: "y" } }, positional: { min: 1, max: 1 } },
+  // `tentacle status`: the one table of what is SET UP (docs/feat/tentacle-doctor.md).
+  status: { positional: { min: 0, max: 0 } },
   // `tentacle logs [<uid>] [--tail N] [--only …] [--json] [--summary] [-f]`
   // (docs/feat/logs-cmd.md). `-f` is `--follow`'s alias, as in `tail -f`; the
   // uid is the only word, so a second one is refused here, not guessed at.
@@ -791,6 +806,7 @@ const SUBCOMMANDS = new Set([
   "pair",
   "devices",
   "logs",
+  "status",
 ]);
 /** The subcommands that start a session, so take `--model`/`--profile` after them. */
 const SESSION_COMMANDS = new Set(["daemon", "serve", "run", "attach"]);
@@ -906,6 +922,7 @@ export type CliMode =
   | "voice"
   | "desktop"
   | "browser"
+  | "status"
   | "logs"
   | "plain"
   | "tui"
@@ -948,6 +965,8 @@ const USES_MODEL: Readonly<Record<CliMode, boolean>> = {
   desktop: false,
   // `browser` writes the native-messaging host manifest only: no model.
   browser: false,
+  // `status` reads the local integrations only: no daemon, no model, no session.
+  status: false,
   // Everything that builds an agent or proxies to a model.
   daemon: true,
   run: true,
@@ -999,6 +1018,7 @@ export function cliMode(args: readonly string[]): CliMode {
     first === "voice" ||
     first === "desktop" ||
     first === "browser" ||
+    first === "status" ||
     first === "logs"
   ) {
     return first;
@@ -1014,14 +1034,14 @@ export function cliMode(args: readonly string[]): CliMode {
 /** The usage line printed with an argument error. */
 export const USAGE: Readonly<Record<Exclude<CliMode, "prompt" | "empty">, string>> = {
   connect:
-    "tentacle connect ws(s)://host:port [--token T|--token-command CMD] [--ca-cert PEM|--insecure-skip-tls-verify] [--resume [id]|--continue] | connect <name> [--resume [id]|--continue] | connect --pair <line|-> | connect --forget <name>",
+    "tentacle connect ... is now `tentacle attach` (same arguments; `--pair` / `--forget` moved to `tentacle pair`)",
   daemon:
     "tentacle daemon [--host H] [--port P] [--token T|--token-command CMD] [--model <id>] [--profile <name>] [--path <dir>] [--pair] [--resume [uid]|--continue] [...] (see tentacle --help)",
   "daemon-stop": "tentacle daemon stop [--path <dir>] [-y|--yes]",
   run: 'tentacle run --image <ref> [--engine kubernetes|docker|podman] [--network <name|none>] [-n|--namespace <ns>] [--context <ctx>] [--insecure-docker-tcp] [--no-mount] [--confirm-mount] [--rm[=true|false]] [--bin-dir <dir>] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--name <n>] [-d|--detach] [--auto-accept[=true|false]] [--prompt <text|->] ["<prompt>"]',
   attach:
-    "tentacle attach <name> [--engine kubernetes|docker|podman] [-n|--namespace <ns>] [-c|--container <c>] [--context <ctx>] [--insecure-docker-tcp] [--bin-dir <dir>] [--resume [uid]|--continue] [--model <id>] [--profile <name>]",
-  ps: "tentacle ps [--sessions|--daemons|--workloads] [-q|--quiet] [-v|--verbose] [--engine kubernetes|docker|podman] [-a|--all] (--engine/--all need --workloads)",
+    "tentacle attach [<url|folder|name|id>] [--resume [uid]|--continue] [--token T|--token-command CMD|--ca-cert PEM|--insecure-skip-tls-verify] [--engine kubernetes|docker|podman] [-n|--namespace <ns>] [-c|--container <c>] [--context <ctx>] [--insecure-docker-tcp] [--bin-dir <dir>] [--model <id>] [--profile <name>]",
+  ps: "tentacle ps [--sessions|--daemons|--workloads] [-o|--output wide] [-q|--quiet] [-v|--verbose] [--engine kubernetes|docker|podman] [-a|--all] (--engine/--all need --workloads)",
   rm: "tentacle rm [--engine kubernetes|docker|podman] [-f|--force] <name>...",
   plain: "tentacle --plain [--model <id>] [--profile <name>]",
   hooks: "tentacle hooks trust --list | --revoke <folder>",
@@ -1030,12 +1050,13 @@ export const USAGE: Readonly<Record<Exclude<CliMode, "prompt" | "empty">, string
   config:
     "tentacle config set <key> <value> | <key>=<value> | unset <key> | get <key> | list [--set] | path [--profile <name>] [--json] [--yes]",
   update: "tentacle update [--check] [--version vX.Y.Z]",
-  pair: "tentacle pair [--project <dir>] [--address ws(s)://host:port/e2e]... [--name <name>]",
+  pair: "tentacle pair ['<tentacle://pair?…>'|-] [--project <dir>] [--address ws(s)://host:port/e2e]... [--name <name>] | pair --forget <name>",
   devices:
     "tentacle devices | revoke <name|id-prefix> [--project <dir> | --all-projects] | reset [--yes]",
-  voice: "tentacle voice setup [--yes] | status",
-  desktop: "tentacle desktop setup | status",
-  browser: "tentacle browser install | status | uninstall",
+  voice: "tentacle voice setup [--yes] | status | remove [--yes]",
+  desktop: "tentacle desktop setup [--yes] | status | remove [--yes]",
+  browser: "tentacle browser setup [--yes] | status | remove [--yes]",
+  status: "tentacle status",
   logs: "tentacle logs [<uid>|<run-name>] [--tail N] [--only ask,error,tool] [--json] [--summary] [--usage] [-f|--follow] [--connect ws(s)://host:port [--token T] [--ca-cert FILE|--insecure-skip-tls-verify]]",
   tui: "tentacle [-i] [--resume [uid]|--continue] [--model <id>] [--profile <name>] [--path <dir>] [--remote-control] [--pair]",
 };

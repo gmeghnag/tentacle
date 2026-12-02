@@ -10,7 +10,7 @@ import type { ActivitySettings } from "../../activity-settings-store.ts";
 import type { HubActionId } from "../../hub-actions.ts";
 import type { solveHub } from "../../hub-session.ts";
 import type { CopySource } from "../../message-copy.ts";
-import type { SectionId } from "../../session-info.ts";
+import type { RowAppAsk, SectionId } from "../../session-info.ts";
 import type { SessionScreenController } from "../../session-screen-controller.ts";
 import type { ActivityFocus } from "../../subagent-detail.ts";
 import type { ToolsSegmentId } from "../../tools-view.ts";
@@ -64,6 +64,8 @@ export interface PaneActions {
   readonly menuPick: (id: string, text: string) => void;
   readonly focusActivity: (next: ActivityFocus) => void;
   readonly confirmStop: () => void;
+  /** An offline app's Republish or Remove: one confirmation, then `send`. */
+  readonly confirmApp: (ask: RowAppAsk, send: () => void) => void;
   readonly stopRow: (kind: "child" | "job", id: string) => void;
   readonly activityScheduled: () => void;
   readonly showInChat: () => void;

@@ -47,10 +47,12 @@ appId: so.tentacle.app
     visible:
       id: "thinking-footer"
     timeout: 20000
-- assertVisible:
-    id: "tool-mocked-.*-ok"
+# The four calls are one group (docs/feat/tool-group.md): while the turn runs it
+# draws its current step (the last call: the failing MCP tool); a tap opens it.
 - assertVisible:
     id: "tool-mocked-.*-error"
+- assertNotVisible:
+    id: "tool-mocked-.*-ok"
 - runFlow:
     file: _shot.yaml
     env:
@@ -65,6 +67,9 @@ appId: so.tentacle.app
     file: _shot.yaml
     env:
       SHOT: "29-tool-rows-collapsed"
+# The run is one closed group row: open it to reach the steps.
+- tapOn:
+    id: "group-group:.*"
 # One step open: the body (the command, the result) on tap.
 - tapOn:
     id: "tool-mocked-.*-ok"

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   DEFAULT_GIT,
@@ -9,7 +10,10 @@ import {
   finishWorktree,
 } from "../src/harness/worktree.ts";
 
-const ROOT = "/Users/gmeghnag/tentacle/.tentacle/tmp/subagent-harness-runners";
+// Under the OS temp dir: an absolute, machine-specific path here made the whole
+// file fail with `EACCES mkdir '/Users'` on the linux CI runner (no `/Users`
+// there, and no right to create it) — 9 red tests, docs/fix/ci-test-green.md.
+const ROOT = join(tmpdir(), "tentacle-subagent-harness-runners");
 let repo = "";
 
 async function g(args: string[], cwd = repo): Promise<string> {

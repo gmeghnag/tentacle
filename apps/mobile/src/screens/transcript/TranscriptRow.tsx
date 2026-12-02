@@ -1,4 +1,3 @@
-import type { ArtifactMeta } from "@tentacle/protocol";
 /**
  * One transcript row (docs/feat/mobile-session-view.md 12c): a DUMB renderer per
  * row kind (AGENTS §7). Every string is daemon-supplied data — plain `Text`,
@@ -14,7 +13,9 @@ import type { ArtifactMeta } from "@tentacle/protocol";
  * `row-<key>`, `tool-<callId>-<status>`, `tool-<callId>-output`,
  * `tool-<callId>-reply`, `diff-<callId>`, `image-<imageId>`.
  */
-import { type JSX, type ReactNode, useState } from "react";
+import { doneNote } from "@tentacle/core";
+import type { ArtifactMeta } from "@tentacle/protocol";
+import { type JSX, type ReactNode, useEffect, useState } from "react";
 import { Image, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
 import {
   type BandFill,
@@ -48,12 +49,14 @@ import {
   type StepCell,
   type ThreadPos,
   contextRowView,
+  groupCellView,
   stepRowView,
   thoughtRowView,
 } from "../../tool-steps.ts";
 import { subAgentLine } from "../../tool-summary.ts";
-import { type ImageRef, type Row, imageRowText } from "../../transcript-rows.ts";
+import { type ImageRef, type Row, type ToolRow, imageRowText } from "../../transcript-rows.ts";
 import { FileBody } from "../../ui/FileBody.tsx";
+import { HScrollPress } from "../../ui/HScrollBlock.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { StepBody, StepNode } from "../../ui/StepNode.tsx";
 import { Text } from "../../ui/Text.tsx";
@@ -144,6 +147,9 @@ export interface StepProps {
   readonly reduceMotion: boolean;
   readonly onToggle: () => void;
   readonly onShowAll: () => void;
+  /** The run's group is expanded (docs/feat/tool-group.md); the tap on its row. */
+  readonly groupOpen?: boolean;
+  readonly onToggleGroup?: (groupKey: string) => void;
   /** Beta `Compact shell rows` (docs/feat/shell-intent-line.md §7): absent → off. */
   readonly compactShell?: boolean;
 }
@@ -209,23 +215,32 @@ function CopyPress({
   if (onCopy === undefined) {
     return <>{children}</>;
   }
+  const press = {
+    onLongPress: () => onCopy(row, "press"),
+    // The release is when a person can look: the pill's window starts there.
+    onPressOut: () => onCopyRelease?.(),
+    delayLongPress: LONG_PRESS_MS,
+  };
+  // A Pressable AROUND a sideways block is the JS responder from touch start and
+  // iOS then refuses to scroll it (docs/fix/mobile-hscroll-vs-time-swipe.md,
+  // Step 0): the press is a context, answered by `PressArea` (text) and by each
+  // `HScrollBlock` (inside its scroller), never by an ancestor of one.
   return (
-    <Pressable
-      testID={`row-${row.key}-copy`}
-      onLongPress={() => onCopy(row, "press")}
-      // The release is when a person can look: the pill's window starts there.
-      onPressOut={() => onCopyRelease?.()}
-      delayLongPress={LONG_PRESS_MS}
-      accessibilityActions={[{ name: "copy", label: "Copy message" }]}
-      onAccessibilityAction={(event) => {
-        if (event.nativeEvent.actionName === "copy") {
-          // No touch, so no onPressOut: the pill must count down by itself.
-          onCopy(row, "action");
-        }
-      }}
-    >
-      {children}
-    </Pressable>
+    <HScrollPress.Provider value={press}>
+      <View
+        testID={`row-${row.key}-copy`}
+        accessible
+        accessibilityActions={[{ name: "copy", label: "Copy message" }]}
+        onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === "copy") {
+            // No touch, so no onPressOut: the pill must count down by itself.
+            onCopy(row, "action");
+          }
+        }}
+      >
+        {children}
+      </View>
+    </HScrollPress.Provider>
   );
 }
 
@@ -746,7 +761,131 @@ function DiagramRowView(props: RowProps): JSX.Element {
  * the sub-agent progress and Activity link always under the line. A presented
  * artifact is its card instead (a block: `isBlockRow`, no thread).
  */
-function ToolRowView({ row, palette, agent, thumbnails, onArtifact, step }: RowProps): JSX.Element {
+function GroupRows(props: RowProps): JSX.Element | null {
+  const raw = props.step?.cell;
+  if (props.step === undefined || (raw?.kind !== "group" && raw?.kind !== "member")) {
+    return null;
+  }
+  // A run of ≥ 2 calls (docs/feat/tool-group.md): this cell draws the group's
+  // row and/or its own step, as `groupCellView` says (a closed member: nothing).
+  const { step } = props;
+  const view = groupCellView(raw, step.groupOpen ?? false);
+  const toggle = (): void => step.onToggleGroup?.(raw.groupKey);
+  return (
+    <>
+      {view.header === null ? null : view.header.kind === "summary" ? (
+        <Pressable
+          testID={`group-${raw.groupKey}`}
+          accessibilityRole="button"
+          accessibilityLabel={`${view.header.text}, ${view.header.expanded ? "expanded" : "collapsed"}`}
+          onPress={toggle}
+          style={styles.groupRow}
+        >
+          <Text
+            maxFontSizeMultiplier={DENSE_FONT_SCALE}
+            style={[typography.footnote, { color: props.palette.sec }]}
+          >
+            {`${view.header.expanded ? "⌄" : "❯"} ${view.header.text}`}
+          </Text>
+        </Pressable>
+      ) : (
+        <GroupLiveRow
+          current={view.header.current}
+          done={view.header.done}
+          props={props}
+          onToggle={toggle}
+        />
+      )}
+      {view.step === null ? null : <ToolRowView {...props} step={{ ...step, cell: view.step }} />}
+    </>
+  );
+}
+
+const DONE_NOTE_TICK_MS = 1000;
+
+/** `· N done`, only after the same step ran > 5 s (core's `doneNote`); ticks while live. */
+function DoneNote({
+  done,
+  since,
+  palette,
+}: {
+  readonly done: number;
+  readonly since: number | undefined;
+  readonly palette: Palette;
+}): JSX.Element | null {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), DONE_NOTE_TICK_MS);
+    return () => clearInterval(timer);
+  }, []);
+  const note = doneNote(
+    { tools: 0, commands: 0, errors: 0, members: [], open: true, current: 0, done },
+    since,
+    now,
+  );
+  return note === "" ? null : (
+    <Text
+      maxFontSizeMultiplier={DENSE_FONT_SCALE}
+      style={[typography.footnote, { color: palette.sec }]}
+    >
+      {note}
+    </Text>
+  );
+}
+
+/** The running group: today's step row of the CURRENT call, tap = expand the group. */
+function GroupLiveRow({
+  current,
+  done,
+  props,
+  onToggle,
+}: {
+  readonly current: ToolRow;
+  readonly done: number;
+  readonly props: RowProps;
+  readonly onToggle: () => void;
+}): JSX.Element {
+  const { palette, step } = props;
+  const view = stepRowView(current, null, false, false, step?.compactShell === true);
+  return (
+    <StepShell row={current} thread={LONE}>
+      <StepNode
+        palette={palette}
+        node={view.dot}
+        reduceMotion={step?.reduceMotion ?? false}
+        name={view.name}
+        note={view.note}
+        subtitle={view.subtitle}
+        subline={view.subline}
+        exitSuffix={view.exitSuffix}
+        shimmer={view.shimmer}
+        trailing={view.trailing}
+        trailingRed={view.trailingRed}
+        {...(view.live && current.at !== undefined ? { liveFrom: current.at } : {})}
+        thread={LONE}
+        open={false}
+        onToggle={onToggle}
+        a11yLabel={view.a11yLabel}
+        labelTestID={`tool-${current.id}-${current.status}`}
+        below={<DoneNote done={done} since={current.at} palette={palette} />}
+      />
+    </StepShell>
+  );
+}
+
+function ToolRowView({
+  row,
+  palette,
+  agent,
+  thumbnails,
+  onArtifact,
+  onLink,
+  step,
+}: RowProps): JSX.Element | null {
+  // A run of ≥ 2 calls (docs/feat/tool-group.md) draws through its group.
+  if (step?.cell?.kind === "group" || step?.cell?.kind === "member") {
+    return <GroupRows {...{ row, palette, agent, thumbnails, onArtifact, onLink, step }} />;
+  }
   const tool = row as Extract<Row, { kind: "tool" }>;
   const cell = step?.cell;
   const thread = cell?.kind === "step" ? cell.thread : LONE;
@@ -818,6 +957,7 @@ function ToolRowView({ row, palette, agent, thumbnails, onArtifact, step }: RowP
         node={view.dot}
         reduceMotion={step?.reduceMotion ?? false}
         name={view.name}
+        note={view.note}
         subtitle={view.subtitle}
         subline={view.subline}
         exitSuffix={view.exitSuffix}
@@ -1204,6 +1344,8 @@ const styles = StyleSheet.create({
   // A step's cell (docs/feat/mobile-tool-rows.md): no vertical padding, so the
   // thread touches its neighbour; 6 pt at each end of a run.
   step: { paddingHorizontal: space.inset },
+  // The group's row (docs/feat/tool-group.md): one dim line, grey like a fact.
+  groupRow: { paddingHorizontal: space.inset, paddingVertical: 8 },
   runStart: { marginTop: 6 },
   runEnd: { marginBottom: 6 },
   // The sub-agent progress line and Activity link, under the step's line.

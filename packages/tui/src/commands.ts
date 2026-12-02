@@ -177,9 +177,9 @@ export function paletteStep(i: number, n: number, dir: -1 | 1): number {
 // the same session (both mutate its messages/steering) and clobber the abort
 // handle; `/clear` swaps the session under a live turn. The App rejects these
 // while a turn is running. (`/compact` guards itself with a tailored message.)
-// `/close` ends the session for every device; `/sessions` only opens a panel
+// `/clear` ends the session for every device; `/sessions` only opens a panel
 // (the switch itself is refused mid-turn by `sessionsChoose`).
-const SESSION_MUTATING = new Set(["/retry", "/clear", "/close"]);
+const SESSION_MUTATING = new Set(["/retry", "/clear"]);
 
 /** Whether `command` (the leading token, e.g. "/retry") must wait for an idle turn. */
 export function isSessionMutating(command: string): boolean {
@@ -306,6 +306,11 @@ export function quitCommandStep(input: QuitCommandInput): "exit" | "stop-then-ex
   if ((input.apps ?? 0) > 0 && !input.detaches && !input.confirmed) {
     return "confirm";
   }
+  // A turn still running on a session this quit ENDS: ask first (owner decision 2
+  // of session-verbs); `N` stays, `/detach` is the way to leave it running.
+  if (input.endsSession && input.running && !input.confirmed) {
+    return "confirm";
+  }
   if (input.endsSession) {
     return input.running ? "stop-then-exit" : "exit";
   }
@@ -330,6 +335,8 @@ export interface QuitConfirmFacts {
   readonly scheduleIds?: readonly string[];
   /** The live published apps a quit that ends the session takes offline. */
   readonly apps?: number;
+  /** A turn is running on the session this quit ends: ask if the agent should be ended. */
+  readonly turn?: boolean;
 }
 
 /** Ids the dialog names, and how much of each: one row at 80 columns (LOW-2). */
@@ -383,7 +390,7 @@ export function quitConfirmText(facts: QuitConfirmFacts): string {
   }
   const { others, agents, jobs = 0, scheduleIds = [] } = facts;
   if (others <= 0 && agents <= 0 && jobs <= 0 && scheduleIds.length === 0) {
-    return `${apps} — quit? (y/N)`;
+    return `${apps} (Republish: /apps) — quit? (y/N)`;
   }
   const count = facts.apps === 1 ? "1 app goes offline" : `${facts.apps} apps go offline`;
   const both = sessionQuitText(facts).replace(" — ", ` · ${count} — `);
@@ -397,6 +404,9 @@ function sessionQuitText(facts: QuitConfirmFacts): string {
   const jobs = facts.jobs ?? 0;
   const wakes = facts.scheduleIds ?? [];
   const who = others === 1 ? "1 other terminal" : `${others} other terminals`;
+  if (facts.turn === true && others <= 0 && agents <= 0 && jobs <= 0 && wakes.length === 0) {
+    return "the agent is still working — end it? (/detach leaves it running) (y/N)";
+  }
   if (agents <= 0 && jobs <= 0 && wakes.length === 0) {
     return `${who} attached — close the session for all? (y/N)`;
   }

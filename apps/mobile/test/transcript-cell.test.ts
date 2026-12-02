@@ -4,6 +4,7 @@
  * redraw; the per-pass rebuilt cell/look objects compare by content.
  */
 import { describe, expect, test } from "bun:test";
+import type { StepCell } from "../src/tool-steps.ts";
 import {
   type CellData,
   type CellEnv,
@@ -26,6 +27,7 @@ function data(over: Partial<CellData> = {}): CellData {
     cell: { kind: "step", thought: null, thoughtFirst: false, thread: { up: false, down: true } },
     look: { glyph: null, joined: false },
     open: false,
+    groupOpen: false,
     full: false,
     reduceMotion: false,
     compactShell: false,
@@ -191,6 +193,7 @@ describe("cellDataOf (docs/feat/mobile-ui-fluidity-s4.md)", () => {
       cell: { kind: "context", thread: { up: true, down: false } },
       look: undefined,
       open: true,
+      groupOpen: false,
       full: false,
       reduceMotion: true,
       compactShell: true,
@@ -206,6 +209,35 @@ describe("cellDataOf (docs/feat/mobile-ui-fluidity-s4.md)", () => {
     expect(cellDataOf(noticeRow, e, false).look).toEqual({ glyph: null, joined: true });
     expect(cellDataOf(userRow, e, false).child).toBeNull();
     expect(cellDataOf(userRow, e, false).open).toBe(false);
+  });
+
+  test("groupOpen: the group's key in the open set opens its anchor AND its members", () => {
+    const step = {
+      kind: "step",
+      thought: null,
+      thoughtFirst: false,
+      thread: { up: false, down: true },
+    } as const;
+    const cells = new Map<string, StepCell>([
+      [
+        "t1",
+        {
+          kind: "group",
+          groupKey: "group:t1",
+          summary: "Ran 2 commands",
+          live: false,
+          current: toolRow,
+          done: 2,
+          step,
+        },
+      ],
+      ["t2", { kind: "member", groupKey: "group:t1", step }],
+    ]);
+    const open = env({ cells, openSteps: ["group:t1"] });
+    expect(cellDataOf(toolRow, open, false).groupOpen).toBe(true);
+    expect(cellDataOf({ ...toolRow, key: "t2" }, open, false).groupOpen).toBe(true);
+    expect(cellDataOf(toolRow, env({ cells, openSteps: ["t1"] }), false).groupOpen).toBe(false);
+    expect(cellDataOf(userRow, open, false).groupOpen).toBe(false);
   });
 
   const speaking = (rowKey: string): CellEnv["readAloud"] => ({

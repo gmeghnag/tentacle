@@ -61,8 +61,11 @@ function workflowLimits(): string {
 /** Every generated block by id. */
 export function generatedBlocks(): Record<string, string> {
   return {
-    "cli-commands": Object.values(USAGE)
-      .map((usage) => `- \`${usage}\``)
+    "cli-commands": Object.entries(USAGE)
+      // `connect` is RETIRED (docs/eval/session-verbs.md D1): its USAGE line is
+      // the refusal a `connect` runs into, not a command a reader may copy.
+      .filter(([mode]) => mode !== "connect")
+      .map(([, usage]) => `- \`${usage}\``)
       .join("\n"),
     "slash-commands": [
       ...SLASH_COMMANDS.map((c) => `- \`${c.name}\`: ${c.description}`),

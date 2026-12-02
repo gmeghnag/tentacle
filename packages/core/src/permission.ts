@@ -126,6 +126,12 @@ export interface PermissionRequest {
    */
   readonly desktopLease?: true;
   /**
+   * An `app_publish` CREATE ask offers a second approval, «Allow & keep
+   * updated» (`choice: "sync"`, docs/fix/apps-down-on-exit.md S4): later
+   * versions of the same artifact republish themselves, in this session only.
+   */
+  readonly appSync?: true;
+  /**
    * Slack (laptop-internal, never on the wire): this surface may offer the
    * MINUTES FIELD beside the lease approval — the same trust bit as the client's
    * `hostDesktop` (`RemoteClientOptions`), which sets it only where the daemon
@@ -231,7 +237,7 @@ export interface PermissionResponse {
    * the control lease; an approval without it is «Allow once», this action
    * only (docs/feat/desktop-control-d4b.md).
    */
-  readonly choice?: "public" | "lease";
+  readonly choice?: "public" | "lease" | "sync";
   /**
    * The lease duration the person chose, in minutes (1..240), meaningful only
    * with `choice: "lease"`. Absent = the default 10 (docs/feat/desktop-control-d4c.md).

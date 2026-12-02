@@ -32,7 +32,16 @@ const MIN_LEAD = 4;
 export type InputRule =
   | { readonly kind: "model" }
   | { readonly kind: "plain" }
-  | { readonly kind: "target"; readonly id: string; readonly ended: boolean };
+  | {
+      readonly kind: "target";
+      readonly id: string;
+      /**
+       * What the person READS of the target (its slug, `agentLabel`); `id` is what
+       * the keys send. Absent = paint the id (docs/feat/subagent-slug-model.md D9).
+       */
+      readonly label?: string;
+      readonly ended: boolean;
+    };
 
 /** Below this width the target rule says `esc` for `esc back` (the mockups). */
 const TARGET_RULE_TIER = 90;
@@ -55,15 +64,17 @@ export function inputRuleText(rule: InputRule, model: string, width: number): st
     case "plain":
       return RULE.repeat(w);
     case "target": {
+      // The LABEL is painted (a child's slug), the id stays the key (D9).
+      const named = rule.label ?? rule.id;
       const keys = rule.ended
         ? " · esc back"
         : w >= TARGET_RULE_TIER
           ? " · enter sends · esc back"
           : " · enter sends · esc";
-      const label = `─ → ${rule.id}${keys} `;
+      const label = `─ → ${named}${keys} `;
       if (cellWidth(label) > w) {
         // Too narrow for the keys: the target alone, then the fill.
-        const bare = `─ → ${rule.id} `;
+        const bare = `─ → ${named} `;
         return cellWidth(bare) > w ? RULE.repeat(w) : `${bare}${RULE.repeat(w - cellWidth(bare))}`;
       }
       return `${label}${RULE.repeat(w - cellWidth(label))}`;

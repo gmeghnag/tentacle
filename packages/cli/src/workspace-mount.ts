@@ -1060,8 +1060,8 @@ export function mountGate(
   };
 }
 
-/** The y/N answer: default No. */
-export const isYes = (answer: string): boolean => /^(y|yes)$/i.test(answer.trim());
+// The y/N answer (default No).
+export { isYes } from "./cli-text.ts";
 
 export interface EngineFacts {
   readonly rootless: boolean;

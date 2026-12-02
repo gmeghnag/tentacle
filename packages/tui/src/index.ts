@@ -60,6 +60,7 @@ export { hopWithLine } from "./useTurnDriver.ts";
 export { App, type AutoAcceptFeed } from "./App.tsx";
 export type {
   AppProps,
+  DetachFeed,
   HopFeed,
   HopProposalView,
   HopPlaceView,

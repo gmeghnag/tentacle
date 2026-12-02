@@ -20,7 +20,6 @@ import type { PhotoSettings } from "../photo-settings-store.ts";
 import type { SpeechRate } from "../read-aloud.ts";
 import type { ShellRowsSettings } from "../shell-rows-store.ts";
 import type { LanguageSetting } from "../speech-locale.ts";
-import type { ThemeBeta } from "../theme-beta.ts";
 import { DENSE_FONT_SCALE, type Palette, size, space, typography } from "../theme.ts";
 import { BandSection } from "../ui/BandSection.tsx";
 import { Banner } from "../ui/Banner.tsx";
@@ -79,16 +78,8 @@ export interface SettingsScreenProps {
   readonly voiceError?: string;
   readonly onVoice?: (next: VoiceSettings) => void;
   /**
-   * Beta → "Figtree font" (docs/feat/mobile-theme-beta.md): the try-out
-   * theme, OFF by default. Absent = no row.
-   */
-  readonly themeBeta?: ThemeBeta;
-  /** A theme write that did not stick (the switch still holds for this run). */
-  readonly themeError?: string;
-  readonly onThemeBeta?: (next: ThemeBeta) => void;
-  /**
    * Beta → "Compact shell rows" (docs/feat/shell-intent-line.md §7): a described
-   * shell step shows its `$ cmd` line only on failure. OFF by default; absent = no row.
+   * shell step shows its `$ cmd` line only on failure. ON by default; absent = no row.
    */
   readonly shellRows?: ShellRowsSettings;
   /** A shell-rows write that did not stick (the switch still holds for this run). */
@@ -208,9 +199,6 @@ export function SettingsScreen({
   voice,
   voiceError,
   onVoice,
-  themeBeta,
-  themeError,
-  onThemeBeta,
   shellRows,
   shellRowsError,
   onShellRows,
@@ -647,22 +635,6 @@ export function SettingsScreen({
                     />
                   }
                 />
-                {themeBeta === undefined || onThemeBeta === undefined ? null : (
-                  <Row
-                    palette={palette}
-                    minHeight={size.rowSetting}
-                    title="Figtree font"
-                    trailing={
-                      <Toggle
-                        palette={palette}
-                        testID="beta-theme-figtree"
-                        accessibilityLabel="Figtree font"
-                        value={themeBeta.figtree}
-                        onValueChange={(figtree) => onThemeBeta({ ...themeBeta, figtree })}
-                      />
-                    }
-                  />
-                )}
                 {shellRows === undefined || onShellRows === undefined ? null : (
                   <Row
                     palette={palette}
@@ -680,15 +652,6 @@ export function SettingsScreen({
                   />
                 )}
               </BandSection>
-              {themeError === undefined ? null : (
-                <Banner
-                  palette={palette}
-                  tone="error"
-                  icon="exclamationmark.triangle"
-                  testID="theme-error"
-                  body={themeError}
-                />
-              )}
               {shellRowsError === undefined ? null : (
                 <Banner
                   palette={palette}

@@ -182,6 +182,16 @@ export const SheetsPane = memo(function SheetsPane(props: SheetsPaneProps): JSX.
             onDeleteSchedule={(scheduleId) => void controller.deleteSchedule(scheduleId)}
             onCopyApp={(url) => actions.current.copyText(url, "sheet")}
             onStopApp={(app) => void controller.stopApp(app)}
+            onAskApp={(ask) =>
+              actions.current.confirmApp(
+                ask,
+                () =>
+                  void (ask.kind === "remove"
+                    ? controller.stopApp(ask.app)
+                    : controller.republishApp(ask.app)),
+              )
+            }
+            onStopAppSync={(app) => void controller.stopAppSync(app)}
             scrollRef={(node) => actions.current.scrollRef(node)}
             onSectionLayout={(id, y) => actions.current.sectionLayout(id, y)}
             onRefresh={() => void controller.refreshInfo()}

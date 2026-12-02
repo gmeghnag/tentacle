@@ -26,7 +26,6 @@ import type {
 import {
   type BrowserHostPort,
   Connection,
-  LogSessionStore,
   SessionHost,
   type SessionHostOptions,
 } from "@tentacle/daemon";
@@ -42,7 +41,7 @@ import { browserToolsetOf, createBrowserLink } from "./browser-link.ts";
 import { createBrowserHostPort, defaultBrowserLinkProbes } from "./browser-status.ts";
 import { createDesktopLink, desktopToolsetOf } from "./desktop-link.ts";
 import { daemonDocumentPolicy, daemonImagePolicy } from "./image-policy.ts";
-import { laptopArtifactSeed } from "./laptop-artifacts.ts";
+import { storeSeedFrom } from "./laptop-artifacts.ts";
 import { createMcpHub } from "./mcp-hub.ts";
 import type { ProviderFactory } from "./model-provider.ts";
 import {
@@ -62,27 +61,6 @@ import {
 } from "./wiring.ts";
 import type { WorkerBootstrap } from "./worker-bootstrap.ts";
 import { LaptopWorkloadShellBackend } from "./workload-shell-backend.ts";
-
-/**
- * D11's worker-side half: a seed that lists what THIS laptop kept beside the
- * session's log and reads its blobs on demand. Read-only: the main thread owns
- * that dir (§7), and only a version the manifest names is ever read.
- *
- * `LogSessionStore` here is a plain reader (it never writes: every write op is
- * unused), which is why the daemon's own store type can be used for it.
- */
-export function laptopSeedFrom(dir: string): SessionHostOptions["artifactSeed"] {
-  const store = new LogSessionStore(dir);
-  return (id) =>
-    laptopArtifactSeed(
-      {
-        artifacts: (uid) => store.artifactManifest(uid),
-        readArtifact: (uid, sha256, offset, length) =>
-          store.readArtifactBlob(uid, sha256, offset, length),
-      },
-      id,
-    );
-}
 
 /**
  * The worker's per-session wiring, exported so a test can drive it with an
@@ -217,7 +195,9 @@ export function workerSessionHost(
     schedules: { limits: scheduleLimitsOf(config) },
     // Session apps (docs/feat/session-apps-publish.md D1): with `apps.enabled`,
     // this host publishes with THIS laptop's key; the rows live in memory only.
+    // A resume's records come from the laptop's log (`session/open{apps}`).
     ...(apps ? { apps } : {}),
+    acceptsAppsSeed: true,
     // The client's own build: no skew possible, named for completeness.
     identity: { tentacle: deps.version, kind: "worker" },
     newSessionSkills: () => skillScan.newSession(),
@@ -486,7 +466,7 @@ async function startWorker(
     a2aCards,
     // D11: a RESUMED session's gallery, from the copy the MAIN thread keeps
     // beside the log. READ ONLY here — the main thread owns that dir (§7).
-    ...(artifactsDir ? { artifactSeed: laptopSeedFrom(artifactsDir) } : {}),
+    ...(artifactsDir ? { artifactSeed: storeSeedFrom(artifactsDir) } : {}),
   });
   // Bind one Connection to this worker's port; the main thread is the client.
   // A handler crash (previously surfaced as a bare "RpcError: internal error"

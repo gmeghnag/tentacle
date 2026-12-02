@@ -141,7 +141,7 @@ describe("HostedSession: the background sub-agent seam", () => {
       agentType: "explore",
       description: "another",
     });
-    expect([first, second]).toEqual(["sa-1", "sa-2"]);
+    expect([first.agentId, second.agentId]).toEqual(["sa-1", "sa-2"]);
     const markers = of(readAll(hosted), "subagent_background");
     expect(markers.map((m) => m.agentId)).toEqual(["sa-1", "sa-2"]);
     expect(markers[0]?.callId).toBe("c1");
@@ -196,9 +196,9 @@ describe("HostedSession: the background sub-agent seam", () => {
       {},
       {},
     );
-    expect(hosted.backgroundAgent({ callId: "c1", agentType: "explore", description: "d" })).toBe(
-      "sa-1",
-    );
+    expect(
+      hosted.backgroundAgent({ callId: "c1", agentType: "explore", description: "d" }).agentId,
+    ).toBe("sa-1");
     await hosted.persisted();
     await persister.stop();
     // The turn never ran: only the marker (and the session's own frame) is on disk.
@@ -233,7 +233,9 @@ describe("HostedSession: the background sub-agent seam", () => {
       { role: "tool", content: "started in background as sa-5: map repo", toolCallId: "c1" },
       { role: "user", content: "go" },
     ]);
-    expect(hosted.backgroundAgent({ callId: "c9", agentType: "t", description: "d" })).toBe("sa-6");
+    expect(hosted.backgroundAgent({ callId: "c9", agentType: "t", description: "d" }).agentId).toBe(
+      "sa-6",
+    );
   });
 
   test("a committed note CLOSES its child: the next segment re-emits nothing for it", async () => {
@@ -312,5 +314,52 @@ describe("HostedSession: the background sub-agent seam", () => {
     expect(drift).toEqual([]);
     // The markers really were logged (else the invariant proves nothing).
     expect(readAll(hosted).filter(isMarker).length).toBeGreaterThan(0);
+  });
+});
+
+// docs/feat/subagent-slug-model.md D6/D7 — the daemon is the name's authority:
+// it assigns one in the same synchronous step that mints the id, logs it on the
+// non-critical marker, and hands it back for the tool result and the rows.
+describe("a background child's NAME", () => {
+  test("an asked-for slug is returned and logged; an invalid one is not", () => {
+    // Mutation: return `{ agentId }` only → the tool result loses the slug → red.
+    const { hosted } = harness();
+    const named = hosted.backgroundAgent({
+      callId: "c1",
+      agentType: "explore",
+      description: "map the repo",
+      requestedName: "fix-tests",
+    });
+    expect(named).toEqual({ agentId: "sa-1", name: "fix-tests" });
+    const markers = of(readAll(hosted), "subagent_background");
+    expect(markers[0]?.name).toBe("fix-tests");
+    // Non-critical, like every sub-agent marker: a load may skip it.
+    expect(markers[0]?.critical).toBe(false);
+    const refused = hosted.backgroundAgent({
+      callId: "c2",
+      agentType: "explore",
+      description: "d",
+      requestedName: "Fix_Tests",
+    });
+    expect(refused).toEqual({ agentId: "sa-2" });
+    // The same slug twice: suffixed, so two rows never read alike.
+    const again = hosted.backgroundAgent({
+      callId: "c3",
+      agentType: "explore",
+      description: "d",
+      requestedName: "fix-tests",
+    });
+    expect(again).toEqual({ agentId: "sa-3", name: "fix-tests-2" });
+  });
+
+  test("the row the panel reads carries the name", () => {
+    const { hosted } = harness();
+    hosted.backgroundAgent({
+      callId: "c1",
+      agentType: "explore",
+      description: "d",
+      requestedName: "fix-tests",
+    });
+    expect(hosted.agentJobsRunning()[0]?.name).toBe("fix-tests");
   });
 });

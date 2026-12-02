@@ -165,7 +165,7 @@ describe("publish", () => {
     api.onCreate = () => refused("timeout");
     await present(PAGE);
     const result = await apps.publish(await prepared(apps));
-    expect(reasonOf(result as AppRefusal)).toContain("goes offline within 5 minutes");
+    expect(reasonOf(result as AppRefusal)).toContain("goes offline within 2 minutes");
     await clock.advance(600_000);
     expect(api.calls).toEqual(["create"]);
     expect(apps.list()).toEqual([]);
@@ -295,7 +295,7 @@ describe("stopping", () => {
     api.onRemove = () => refused("network");
     const result = await apps.unpublish(row.app);
     expect(result.ok).toBe(true);
-    expect(result.reason).toContain("within 5 minutes");
+    expect(result.reason).toContain("within 2 minutes");
     expect(apps.list()).toEqual([]);
   });
 
@@ -316,27 +316,89 @@ describe("stopping", () => {
     expect(clock.timers.size).toBe(0);
   });
 
-  test("endAll: one DELETE per app, rows gone at once, nothing armed", async () => {
+  test("takeOffline: one offline per app, never a DELETE, the rows and records stay", async () => {
     const { apps, present, api, clock, changes } = rig();
     await present(PAGE);
     await present("<!doctype html><p>b</p>", "other");
     await published(apps);
     await published(apps, "other");
-    const before = changes.length;
-    const done = apps.endAll();
-    expect(apps.list()).toEqual([]);
-    expect(apps.records()).toEqual([]);
+    const done = apps.takeOffline();
+    expect(apps.list().map((r) => r.state)).toEqual(["offline", "offline"]);
+    expect(apps.list()[0]?.reason).toBe("the session's process stopped — Republish from /apps");
+    expect(changes.at(-1)?.map((r) => r.state)).toEqual(["offline", "offline"]);
+    expect(apps.records().map((r) => r.app)).toEqual([appId(0), appId(1)]);
     await done;
-    expect(api.calls.filter((c) => c.startsWith("remove"))).toEqual([
-      `remove ${appId(0)}`,
-      `remove ${appId(1)}`,
-    ]);
+    expect(api.calls.slice(2)).toEqual([`offline ${appId(0)}`, `offline ${appId(1)}`]);
     expect(clock.timers.size).toBe(0);
-    expect(changes).toHaveLength(before);
-    expect(apps.endAll()).toBe(done);
+    await clock.advance(600_000);
+    expect(api.calls).toHaveLength(4);
+    expect(apps.takeOffline()).toBe(done);
   });
 
-  test("closed mid-create: DELETE after the create answers, no row, and endAll waits", async () => {
+  test("after takeOffline the session publishes nothing more", async () => {
+    const { apps, present, api } = rig();
+    await present(PAGE);
+    await published(apps);
+    await present("<!doctype html><p>two</p>");
+    const ready = await prepared(apps);
+    await apps.takeOffline();
+    expect(await apps.publish(ready)).toMatchObject({ ok: false });
+    expect(await apps.prepare({ artifact: "page" })).toMatchObject({ ok: false });
+    expect(api.calls).toEqual(["create", `offline ${appId(0)}`]);
+  });
+
+  test("an app the operator removed gets no call and keeps its words", async () => {
+    const { apps, present, api, clock } = rig();
+    await present(PAGE);
+    await published(apps);
+    api.onRenew = () => refused("taken_down", "spam");
+    await clock.advance(60_000);
+    await apps.takeOffline();
+    expect(apps.list()[0]).toMatchObject({ state: "removed" });
+    expect(api.calls).toEqual(["create", `renew ${appId(0)}`]);
+  });
+
+  test("an app that went down (unconfirmed) is told to go offline too", async () => {
+    const { apps, present, api, clock } = rig();
+    await present(PAGE);
+    await published(apps);
+    api.onRenew = () => refused("network");
+    await clock.advance(400_000);
+    expect(apps.list()[0]?.state).toBe("down");
+    await apps.takeOffline();
+    expect(apps.list()[0]?.state).toBe("offline");
+    expect(api.calls.at(-1)).toBe(`offline ${appId(0)}`);
+  });
+
+  test("an update in flight is aborted and its late answer ignored", async () => {
+    const { apps, present, api, clock } = rig();
+    await present(PAGE);
+    const row = await published(apps);
+    await present("<!doctype html><p>two</p>");
+    const slow = gate<ReturnType<typeof leased>>();
+    api.onUpdate = () => slow.promise;
+    const updating = apps.publish(await prepared(apps));
+    await settle();
+    await apps.takeOffline();
+    expect(api.signals.at(-1)?.aborted).toBe(true);
+    slow.resolve(leased(row.app));
+    expect(await updating).toMatchObject({ ok: false });
+    expect(apps.list()[0]).toMatchObject({ state: "offline", version: 1 });
+    expect(clock.timers.size).toBe(0);
+  });
+
+  test("a host that cannot be told never rejects the drain", async () => {
+    const { apps, present, api } = rig();
+    await present(PAGE);
+    await published(apps);
+    api.onOffline = () => {
+      throw new Error("boom");
+    };
+    await apps.takeOffline();
+    expect(apps.list()[0]?.state).toBe("offline");
+  });
+
+  test("closed mid-create: offline after the create answers, no row, and the drain waits", async () => {
     const { apps, present, api, changes } = rig();
     await present(PAGE);
     const slow = gate<ReturnType<typeof leased>>();
@@ -344,7 +406,7 @@ describe("stopping", () => {
     const publishing = apps.publish(await prepared(apps));
     await settle();
     let drained = false;
-    const done = apps.endAll().then(() => {
+    const done = apps.takeOffline().then(() => {
       drained = true;
     });
     await settle();
@@ -353,20 +415,151 @@ describe("stopping", () => {
     slow.resolve(leased(appId(5)));
     expect(await publishing).toMatchObject({ ok: false });
     await done;
-    expect(api.calls).toEqual(["create", `remove ${appId(5)}`]);
+    expect(api.calls).toEqual(["create", `offline ${appId(5)}`]);
     expect(apps.list()).toEqual([]);
-    expect(changes).toEqual([]);
+    expect(changes.every((rows) => rows.length === 0)).toBe(true);
   });
 
-  test("the daemon stopping deletes nothing and keeps the records", async () => {
-    const { apps, present, api, clock, service } = rig();
+  test("the daemon stopping takes every session's apps offline and keeps the records", async () => {
+    const { apps, present, api, clock, service, store } = rig();
     await present(PAGE);
     await published(apps);
-    service.stop();
+    const second = service.session("s2", { artifacts: store, onChange: () => {} });
+    second.restore([
+      {
+        app: appId(7),
+        url: `https://${appId(7)}.${DOMAIN}/`,
+        artifactId: "other",
+        version: 1,
+        sha256: "ab".repeat(32),
+        title: "Other",
+        publishedAt: 1,
+      },
+    ]);
+    await settle();
+    api.calls.length = 0;
+    await service.takeOffline(3000);
+    expect(api.calls).toEqual([`offline ${appId(0)}`, `offline ${appId(7)}`]);
     await clock.advance(600_000);
-    expect(api.calls).toEqual(["create"]);
+    expect(api.calls).toHaveLength(2);
     expect(clock.timers.size).toBe(0);
     expect(apps.records()).toHaveLength(1);
+  });
+
+  test("the daemon stop waits ONE bound for all sessions, however many hang", async () => {
+    const { apps, present, api, clock, service, store } = rig();
+    await present(PAGE);
+    await published(apps);
+    const second = service.session("s2", { artifacts: store, onChange: () => {} });
+    await present("<!doctype html><p>b</p>", "other");
+    await published(second, "other");
+    api.onOffline = () => new Promise<never>(() => {});
+    let stopped = false;
+    void service.takeOffline(3000).then(() => {
+      stopped = true;
+    });
+    await clock.advance(2999);
+    expect(stopped).toBe(false);
+    await clock.advance(1);
+    expect(stopped).toBe(true);
+    expect(api.calls.filter((c) => c.startsWith("offline"))).toHaveLength(2);
+  });
+
+  test("the daemon stop also waits for a session that closed just before", async () => {
+    const { apps, present, api, service } = rig();
+    await present(PAGE);
+    await published(apps);
+    const slow = gate<{ ok: true }>();
+    api.onOffline = () => slow.promise;
+    void apps.takeOffline();
+    let stopped = false;
+    const stopping = service.takeOffline(3000).then(() => {
+      stopped = true;
+    });
+    await settle();
+    expect(stopped).toBe(false);
+    slow.resolve({ ok: true });
+    await stopping;
+  });
+
+  test("a daemon with nothing published stops at once, no timer", async () => {
+    const { clock, service } = rig();
+    await service.takeOffline(3000);
+    expect(clock.timers.size).toBe(0);
+  });
+});
+
+describe("keeping a published app current", () => {
+  const NEXT = "<!doctype html><p>two</p>";
+
+  async function publishedSync(sync: boolean) {
+    const t = rig();
+    await t.present(PAGE);
+    const result = await t.apps.publish(await prepared(t.apps), sync ? { sync: true } : {});
+    if (!result.ok) throw new Error(result.reason);
+    return { ...t, row: result.row };
+  }
+
+  test("the owner's choice is on the row and the record; an update keeps it", async () => {
+    const t = await publishedSync(true);
+    expect(t.row.sync).toBe(true);
+    expect(t.apps.records()[0]?.sync).toBe(true);
+    const meta = await t.present(NEXT);
+    const next = await t.apps.onNewVersion(meta);
+    expect(next).toMatchObject({ ok: true, sync: true, prepared: { kind: "update" } });
+    if (!next?.ok) throw new Error("not offered");
+    expect(await t.apps.publish(next.prepared)).toMatchObject({
+      ok: true,
+      row: { url: t.row.url, version: 2, sync: true },
+    });
+    const plain = await publishedSync(false);
+    expect(plain.row.sync).toBeUndefined();
+    expect(await plain.apps.onNewVersion(await plain.present(NEXT))).toMatchObject({
+      ok: true,
+      sync: false,
+    });
+  });
+
+  test("never another artifact, an offline app, the same bytes, or another session", async () => {
+    const t = await publishedSync(true);
+    expect(await t.apps.onNewVersion(await t.present(NEXT, "other"))).toBeNull();
+    expect(await t.apps.onNewVersion(await t.present(PAGE))).toBeNull();
+    const meta = await t.present(NEXT);
+    const second = t.service.session("s2", { artifacts: t.store, onChange: () => {} });
+    expect(await second.onNewVersion(meta)).toBeNull();
+    await t.apps.takeOffline();
+    expect(await t.apps.onNewVersion(meta)).toBeNull();
+    const r = rig();
+    r.apps.restore([
+      {
+        app: appId(3),
+        url: `https://${appId(3)}.${DOMAIN}/`,
+        artifactId: "page",
+        version: 1,
+        sha256: "ab".repeat(32),
+        title: "Demo",
+        publishedAt: 1,
+        sync: true,
+      },
+    ]);
+    expect(await r.apps.onNewVersion(await r.present(NEXT))).toBeNull();
+    await settle();
+    expect(r.api.calls).toEqual([`offline ${appId(3)}`]);
+  });
+
+  test("a version that cannot be published is refused in words", async () => {
+    const t = await publishedSync(true);
+    const meta = await t.present("# md", "page", "text/markdown");
+    expect(await t.apps.onNewVersion(meta)).toMatchObject({ ok: false });
+  });
+
+  test("«stop syncing» rewrites the record and says so; Stop ends both", async () => {
+    const t = await publishedSync(true);
+    expect(await t.apps.stopSync(t.row.app)).toEqual({ ok: true });
+    expect(t.apps.records()[0]?.sync).toBeUndefined();
+    expect(t.changes.at(-1)?.[0]?.sync).toBeUndefined();
+    expect(await t.apps.stopSync(appId(9))).toMatchObject({ ok: false });
+    expect(await t.apps.onNewVersion(await t.present(NEXT))).toMatchObject({ sync: false });
   });
 });
 
@@ -381,24 +574,67 @@ describe("restore", () => {
     publishedAt: 1,
   };
 
-  test("every record renews at once", async () => {
+  test("rows come back offline: no renew, no revive, one offline per record", async () => {
     const { apps, api, clock } = rig();
     apps.restore([record, { ...record, app: appId(4), url: `https://${appId(4)}.${DOMAIN}/` }]);
-    expect(apps.list().map((r) => r.state)).toEqual(["renewing", "renewing"]);
-    await clock.advance(0);
-    expect(api.calls).toEqual([`renew ${appId(3)}`, `renew ${appId(4)}`]);
-    expect(apps.list().map((r) => r.state)).toEqual(["up", "up"]);
+    expect(apps.list().map((r) => r.state)).toEqual(["offline", "offline"]);
+    await settle();
+    expect(clock.timers.size).toBe(0);
+    await clock.advance(600_000);
+    expect(api.calls).toEqual([`offline ${appId(3)}`, `offline ${appId(4)}`]);
+    expect(apps.list().map((r) => r.state)).toEqual(["offline", "offline"]);
+    expect(apps.records()).toHaveLength(2);
   });
 
-  test("lapsed while the daemon was away and no bytes: down, publish again", async () => {
-    const { apps, api, clock } = rig();
-    api.onRenew = () => refused("expired");
+  test("the user's Stop on an offline row is still permanent", async () => {
+    const { apps, api } = rig();
     apps.restore([record]);
-    await clock.advance(0);
-    expect(apps.list()[0]).toMatchObject({ state: "down" });
-    expect(apps.list()[0]?.reason).toContain("publish again");
-    expect(api.calls).toEqual([`renew ${appId(3)}`]);
+    await settle();
+    expect(await apps.unpublish(record.app)).toEqual({ ok: true });
+    expect(api.calls).toEqual([`offline ${record.app}`, `remove ${record.app}`]);
+    expect(apps.records()).toEqual([]);
+  });
+
+  test("a publish never overtakes the offline sent at restore", async () => {
+    const { apps, api, present } = rig();
+    const slow = gate<{ ok: true }>();
+    api.onOffline = () => slow.promise;
+    apps.restore([record]);
+    await present(PAGE);
+    const publishing = apps.publish(await prepared(apps));
+    await settle();
+    expect(api.calls).toEqual([`offline ${record.app}`]);
+    slow.resolve({ ok: true });
+    expect(await publishing).toMatchObject({ ok: true, row: { state: "up" } });
+    expect(api.calls).toEqual([`offline ${record.app}`, `update ${record.app}`]);
+  });
+
+  test("a failed update of an offline app arms nothing: no later renew or revive", async () => {
+    const { apps, api, present, clock } = rig();
+    apps.restore([record]);
+    await present(PAGE);
+    api.onUpdate = () => refused("network");
+    expect(await apps.publish(await prepared(apps))).toMatchObject({ ok: false });
+    await clock.advance(600_000);
+    expect(api.calls).toEqual([`offline ${record.app}`, `update ${record.app}`]);
+    expect(apps.list()[0]?.state).toBe("offline");
     expect(clock.timers.size).toBe(0);
+  });
+
+  test("a publisher with no key restores quietly", async () => {
+    const service = new AppsService({
+      configDir: "/nonexistent",
+      domain: DOMAIN,
+      api: async () => ({ ok: false, reason: "no key" }),
+    });
+    const apps = service.session("s1", {
+      artifacts: new ArtifactStore(new ArtifactBudget()),
+      onChange: () => {},
+    });
+    apps.restore([record]);
+    await settle();
+    await service.takeOffline(3000);
+    expect(apps.list()[0]?.state).toBe("offline");
   });
 
   test("an id another session owns is dropped with a log line", async () => {

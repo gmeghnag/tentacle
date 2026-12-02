@@ -151,6 +151,26 @@ describe("a command that calls a model keeps the strict load", () => {
   });
 });
 
+describe("`attach` of a DAEMON target never needs this laptop's model config", () => {
+  // docs/eval/session-verbs.md fix round 1, HIGH 1: `connect` loaded no config,
+  // and its successor `attach <url|name>` opens a session a DAEMON serves (its
+  // model, its keys). So a broken `config.jsonc` — or a failing `apiKeyCommand`
+  // — must not stop the dial. Mutation: route/return `attach` after
+  // `loadConfig` in `main` → this goes red with `[config error]`.
+  test("a broken config.jsonc does not stop `attach <url>`", async () => {
+    await mkdir(join(dir, "config"), { recursive: true });
+    await writeFile(join(dir, "config", "config.jsonc"), "{ this is not jsonc");
+    try {
+      const result = await run(["attach", "ws://127.0.0.1:1", "--token", "x"]);
+      expect(result.err).not.toContain("config error");
+      expect(result.code).toBe(1);
+      expect(result.err).toContain("[attach error]");
+    } finally {
+      await writeConfig(BAD_ENTRY);
+    }
+  });
+});
+
 describe("modeUsesModel classifies every mode", () => {
   // The table itself is exhaustive by TYPE (`Readonly<Record<CliMode, boolean>>`
   // in `flags.ts`): a new mode does not compile until it is classified. This

@@ -223,6 +223,15 @@ export function editTarget(prompt: string): string | null {
 export const AGENTS_PROMPT = "AGENTS27";
 export const SHELLJOB_PROMPT = "SHELLJOB27";
 /**
+ * Flow 27, the job ROWS step (docs/feat/job-rows-s3.md D11/D12): `JOBREADS27`
+ * starts a NAMED background shell (`sleep 5`, `description: "Wait a bit"`,
+ * `name: "nap"`), then reads its output TWICE in one round — the two calls the
+ * phone must fold into one `Read output · nap` row (`×2`). Five seconds: the
+ * flow's own last assertion needs the job ENDED (the pill goes at zero), and a
+ * `sleep 20` would outlive that wait.
+ */
+export const JOBREADS_PROMPT = "JOBREADS27";
+/**
  * Flow 30 (T8.1): `present` the escape fixture as artifact id `escape`, so the
  * card is addressable as `artifact-card-escape`. The bytes are a WORKSPACE file
  * (`present`'s `path`), which the harness writes with `__PROBE__` substituted for
@@ -251,6 +260,12 @@ export const CHART_SPEC = {
  * round 3 thinks SLOWLY (the live `Thinking…` footer) and answers.
  */
 export const TOOLROWS_PROMPT = "TOOLROWS29";
+/**
+ * Flow 53 (docs/feat/tool-group.md): two rounds of four calls (a command, three
+ * reads; a command, two reads, an unknown MCP tool that errors) and an answer:
+ * ONE group row, `Ran 6 tools · 2 commands · 1 error`.
+ */
+export const TOOLGROUP_PROMPT = "TOOLGROUP53";
 /** Round 3's thinking spacing (ms): long enough for a flow to shoot the footer. */
 export const TOOLROWS_THINK_MS = 2500;
 /**
@@ -274,6 +289,24 @@ export const RUNROW_FAIL_SENTENCE = "Controllo il container del resolver";
  * (a retried flow must still write a NEW file: `new file`).
  */
 export const FILEVIEW_PROMPT = "FILEVIEW41";
+/**
+ * Flow 52's answer (docs/fix/mobile-hscroll-vs-time-swipe.md): a plain
+ * sentence, a table much wider than a phone and a fenced block with one very
+ * long line — short enough for all three to be on screen at once.
+ */
+export const HSCROLL_PROMPT = "HSCROLL52";
+export const HSCROLL_ANSWER = [
+  "Swipe the table, then the code block.",
+  "",
+  "| Resolver | Region | Median latency | Worst latency | Queries sent | Queries lost | Last checked |",
+  "|---|---|---|---|---|---|---|",
+  "| primary-resolver | europe-south | 12 milliseconds | 48 milliseconds | 50 queries | 0 queries | this morning |",
+  "| backup-resolver | europe-north | 19 milliseconds | 77 milliseconds | 50 queries | 1 query | this morning |",
+  "",
+  "```sh",
+  "dig @resolver.example.internal service.cluster.example.internal +short +time=2 +tries=1 +noall +answer +stats",
+  "```",
+].join("\n");
 /** A child's prompt: `CHILDSTEPS <n>` — it calls `fs_read` n times, one per round, then reports. */
 export const CHILD_MARK = "CHILDSTEPS";
 /** The spacing of a child's rounds (ms): slow enough for a flow to see its steps advance. */
@@ -540,6 +573,39 @@ function stream(
         controller.close();
         return;
       }
+      // Flow 53: eight consecutive calls (6 tools, 2 commands, 1 error), one answer.
+      if (promptLine(prompt, TOOLGROUP_PROMPT)) {
+        const done = toolResultsThisTurn(body);
+        if (done === 0 || done === 4) {
+          const calls: [string, object][] = [
+            ["shell", { command: done === 0 ? "seq 1 40 > notes.txt" : "wc -l notes.txt" }],
+            ["fs_read", { path: "notes.txt", offset: 1, limit: 5 }],
+            ["fs_read", { path: "notes.txt", offset: 6, limit: 5 }],
+            done === 0
+              ? ["fs_read", { path: "notes.txt", offset: 11, limit: 5 }]
+              : ["mcp__demo__browser_resize", { width: 430, height: 932 }],
+          ];
+          const chunks = calls.flatMap(([name, args], i) => toolCallFrames(i, mint(), name, args));
+          for (const chunk of chunks) {
+            send(chunk);
+          }
+          send(frame({}, "tool_calls"));
+        } else {
+          send(frame({ content: "All eight calls ran." }));
+          send(frame({}, "stop"));
+        }
+        send(DONE_FRAME);
+        controller.close();
+        return;
+      }
+      // Flow 52: a wide table and a long code line, in one answer.
+      if (promptLine(prompt, HSCROLL_PROMPT)) {
+        send(frame({ content: HSCROLL_ANSWER }));
+        send(frame({}, "stop"));
+        send(DONE_FRAME);
+        controller.close();
+        return;
+      }
       // Flow 41: one html page written, read, edited, multi-edited.
       if (promptLine(prompt, FILEVIEW_PROMPT)) {
         const done = toolResultsThisTurn(body);
@@ -649,6 +715,44 @@ function stream(
         send(DONE_FRAME);
         controller.close();
         return;
+      }
+      if (promptLine(prompt, JOBREADS_PROMPT)) {
+        // Round 1: the NAMED background launch. Round 2 (the launch is the last
+        // tool result): TWO reads of that same job, in one round, so the phone
+        // folds them. Round 3 on: prose, from the rules below.
+        const ran = toolResultsThisTurn(body);
+        if (ran === 0) {
+          for (const chunk of toolCallFrames(0, mint(), "shell", {
+            command: "sleep 5",
+            run_in_background: true,
+            description: "Wait a bit",
+            name: "nap",
+          })) {
+            send(chunk);
+          }
+          send(frame({}, "tool_calls"));
+          send(DONE_FRAME);
+          controller.close();
+          return;
+        }
+        if (ran === 1) {
+          // The id comes from the launch RESULT of THIS turn — the LAST one in
+          // the body, since the conversation's earlier turns may have launched a
+          // job too (`bg-N` restarts at 1 in a new process). The mock never
+          // mints it.
+          const id =
+            [...JSON.stringify(body).matchAll(/started background job (bg-\d+)/g)].at(-1)?.[1] ??
+            "bg-1";
+          for (const index of [0, 1]) {
+            for (const chunk of toolCallFrames(index, mint(), "shell_output", { job_id: id })) {
+              send(chunk);
+            }
+          }
+          send(frame({}, "tool_calls"));
+          send(DONE_FRAME);
+          controller.close();
+          return;
+        }
       }
       if (!followUp && promptLine(prompt, CHART_PROMPT)) {
         for (const chunk of toolCallFrames(0, mint(), "chart", CHART_SPEC)) {

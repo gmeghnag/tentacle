@@ -20,7 +20,7 @@ import type { NoticeLook } from "./notice-group.ts";
 import type { ReadAloudState } from "./read-aloud.ts";
 import type { Palette } from "./theme.ts";
 import type { ThumbnailState } from "./thumbnails.ts";
-import { type StepCell, isOpen } from "./tool-steps.ts";
+import { type StepCell, type StepNodeCell, isOpen } from "./tool-steps.ts";
 import type { Row } from "./transcript-rows.ts";
 import { speakButtonOf } from "./voice-view.ts";
 
@@ -53,6 +53,13 @@ export interface CellEnv {
   readonly fullSteps: readonly string[];
 }
 
+function groupOpenOf(env: CellEnv, key: string): boolean {
+  const cell = env.cells.get(key);
+  return (
+    (cell?.kind === "group" || cell?.kind === "member") && isOpen(env.openSteps, cell.groupKey)
+  );
+}
+
 /**
  * One cell's props from its row and the environment — the one place for it, for
  * a list cell and for the live one. `live`: this row is the one the stream is
@@ -71,6 +78,7 @@ export function cellDataOf(
     cell: env.cells.get(row.key),
     look: row.kind === "notice" ? env.looks.get(row.key) : undefined,
     open: isOpen(env.openSteps, row.key),
+    groupOpen: groupOpenOf(env, row.key),
     full: isOpen(env.fullSteps, row.key),
     reduceMotion: env.reduceMotion,
     compactShell: env.compactShell,
@@ -107,6 +115,8 @@ export interface CellData<RowT = unknown, PaletteT = unknown, ThumbsT = unknown>
   readonly cell: StepCell | undefined;
   readonly look: NoticeLook | undefined;
   readonly open: boolean;
+  /** The run's group is expanded (docs/feat/tool-group.md; false for a row in none). */
+  readonly groupOpen: boolean;
   readonly full: boolean;
   readonly reduceMotion: boolean;
   /** Beta `Compact shell rows` (docs/feat/shell-intent-line.md §7). */
@@ -123,6 +133,15 @@ export interface CellData<RowT = unknown, PaletteT = unknown, ThumbsT = unknown>
   readonly chartLabels: unknown;
 }
 
+function sameStepNode(a: StepNodeCell, b: StepNodeCell): boolean {
+  return (
+    a.thought === b.thought &&
+    a.thoughtFirst === b.thoughtFirst &&
+    a.thread.up === b.thread.up &&
+    a.thread.down === b.thread.down
+  );
+}
+
 export function sameStepCell(a: StepCell | undefined, b: StepCell | undefined): boolean {
   if (a === b) {
     return true;
@@ -133,14 +152,24 @@ export function sameStepCell(a: StepCell | undefined, b: StepCell | undefined): 
   switch (a.kind) {
     case "hidden":
       return true;
-    case "step": {
-      const o = b as Extract<StepCell, { kind: "step" }>;
+    case "step":
+      return sameStepNode(a, b as StepNodeCell);
+    case "group": {
+      // The current row is compared by identity (a row object is replaced only
+      // when its content changes), like `sameCellData` does for the row itself.
+      const o = b as Extract<StepCell, { kind: "group" }>;
       return (
-        a.thought === o.thought &&
-        a.thoughtFirst === o.thoughtFirst &&
-        a.thread.up === o.thread.up &&
-        a.thread.down === o.thread.down
+        a.groupKey === o.groupKey &&
+        a.summary === o.summary &&
+        a.live === o.live &&
+        a.current === o.current &&
+        a.done === o.done &&
+        sameStepNode(a.step, o.step)
       );
+    }
+    case "member": {
+      const o = b as Extract<StepCell, { kind: "member" }>;
+      return a.groupKey === o.groupKey && sameStepNode(a.step, o.step);
     }
     case "thought": {
       const o = b as Extract<StepCell, { kind: "thought" }>;
@@ -167,6 +196,7 @@ export function sameCellData(a: CellData, b: CellData): boolean {
   return (
     a.row === b.row &&
     a.open === b.open &&
+    a.groupOpen === b.groupOpen &&
     a.full === b.full &&
     a.reduceMotion === b.reduceMotion &&
     a.compactShell === b.compactShell &&

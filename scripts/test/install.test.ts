@@ -12,6 +12,7 @@ import {
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { DESKTOP_HELPER_PROTOCOL } from "../../packages/tools/src/desktop-wire.ts";
 import { posixOnly } from "./support/posix-only.ts";
 
 // scripts/install.sh run for real (sh, curl) against a fake release server.
@@ -306,7 +307,7 @@ describe("scripts/install.sh — the desktop helper", () => {
   const onSh = posixOnly("bin");
   const DESKTOP = "tentacle-desktop-darwin";
   const desktopStub = (version: string) =>
-    `#!/bin/sh\n[ "$1" = --version ] && echo "tentacle-desktop ${version} protocol 1"\n`;
+    `#!/bin/sh\n[ "$1" = --version ] && echo "tentacle-desktop ${version} protocol ${DESKTOP_HELPER_PROTOCOL}"\n`;
 
   function fakeUname(os: string, arch: string): string {
     const bin = join(dir, "fakebin-desktop");

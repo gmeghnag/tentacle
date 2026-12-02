@@ -29,10 +29,18 @@ import {
 } from "@tentacle/agent";
 import { type ConnectOptions, type TlsOptions, webSocketChannelFactory } from "@tentacle/client";
 import { type ChatMessage, PermissionBroker, isFullSessionId } from "@tentacle/core";
-import { readAdoptions, readRegistry } from "@tentacle/daemon";
+import {
+  processAlive,
+  readAdoptions,
+  readDaemonRecords,
+  readDaemonRecordsReport,
+  readRegistry,
+} from "@tentacle/daemon";
 import { DELETE_CONTAINER_SUBCOMMAND, deleteContainerFromEnv } from "@tentacle/docker";
+import { holdSignalExit } from "@tentacle/exec";
 import { DELETE_POD_SUBCOMMAND, deletePodFromEnv, readKubeconfig } from "@tentacle/k8s";
 import { McpStatusTracker, connectMcpServers } from "@tentacle/mcp";
+import { APPS_EXIT_WAIT_MS } from "@tentacle/protocol";
 import type { DuplexChannel } from "@tentacle/transport";
 import {
   type AutoAcceptFeed,
@@ -46,6 +54,14 @@ import {
 } from "@tentacle/tui";
 import { attachFailureNotice, unflushedExitsNotice } from "./attach-notice.ts";
 import { type AttachPlan, plainResumeUid, planAttach } from "./attach-plan.ts";
+import {
+  type AttachIndexes,
+  type AttachTarget,
+  connectAliasArgs,
+  needsSessions,
+  renamedConnect,
+  routeAttach,
+} from "./attach-route.ts";
 import { type Joined, joinRun } from "./attach-run.ts";
 import { parseConfigArgs } from "./config-args.ts";
 import { runConfig } from "./config-run.ts";
@@ -61,18 +77,27 @@ import {
   unknownTypeModelWarnings,
   withRunModel,
 } from "./config.ts";
-import { connectComputer, forgetComputer, pairLaptop, routeConnect } from "./connect-device.ts";
+import {
+  connectComputer,
+  connectErrorText,
+  forgetComputer,
+  pairLaptop,
+  routeConnect,
+} from "./connect-device.ts";
 import { type KeyStores, defaultKeyStores } from "./connect-keys.ts";
+import { listRecordNames } from "./connect-store.ts";
 import { connectTui } from "./connect.ts";
 import { logDaemonError } from "./daemon-log.ts";
 import { daemonStopCommand } from "./daemon-stop.ts";
 import "./pdf-worker-url.ts";
 import { BROWSER_HOST_SUBCOMMAND } from "@tentacle/browser";
 import { browserHostMain } from "./browser-host.ts";
-import { browserCommand } from "./browser-install.ts";
-import { type ProbeReport, desktopCommand, probeWithHelper } from "./desktop-cmd.ts";
+import { browserCommand, browserFacts } from "./browser-install.ts";
+import { type ProbeReport, desktopCommand, desktopFacts, probeWithHelper } from "./desktop-cmd.ts";
+import { detachedLine, workloadDetachMode } from "./detach-line.ts";
 import { detachedRunOf } from "./detached-run-of.ts";
 import { devicesCommand, phonesForProject, resetCommand, revokeCommand } from "./devices-cmd.ts";
+import { DEFAULT_STALE_AFTER_MS } from "./discovery.ts";
 import { type EngineHost, type EngineKind, WorkloadNotFoundError } from "./engine-host.ts";
 import {
   armSharedExitNet,
@@ -144,6 +169,7 @@ import {
   keptFileName,
   keptSessionNotice,
   locationKey,
+  readKept,
   recordKept,
   trackKeptSession,
 } from "./kept-index.ts";
@@ -160,11 +186,18 @@ import { LOG_TAIL_DEFAULT, parseOnly } from "./log-events.ts";
 import { logsCommand } from "./logs-cmd.ts";
 import { packagesCommand, spawnGit } from "./packages-cmd.ts";
 import { createPairFeed } from "./pair-feed.ts";
+import type { PairStyle } from "./pair-layout.ts";
 import { pairCommand } from "./pair.ts";
 import { POD_DAEMON_MODES, renamedServe, runResidentMode } from "./pod-resident.ts";
 import { selfCommand } from "./pod-resident.ts";
-import { failedLine, notListedLine } from "./pod-stderr-log.ts";
-import { PS_ENGINE_TIMEOUT_MS, psSessionsCommand } from "./ps-cmd.ts";
+import { failedLine, notListedLine, tildePath } from "./pod-stderr-log.ts";
+import {
+  PS_ENGINE_TIMEOUT_MS,
+  explainConnectTarget,
+  liveSessionIndex,
+  psSessionsCommand,
+} from "./ps-cmd.ts";
+import { quitExitLine, settledQuitClose } from "./quit-exit.ts";
 import { launchRelay, relayMain, type spawnRelayProcess } from "./relay.ts";
 import { AnswerSplit } from "./render.ts";
 import { openHosted, openOnDaemon } from "./resume-hosted.ts";
@@ -190,7 +223,8 @@ import {
   parseMcpAsks,
 } from "./serve-mcp-server.ts";
 import { serveModelNotice } from "./serve-model-notice.ts";
-import { relaySectionOf } from "./serve-relay.ts";
+import { pickDaemon } from "./serve-pick.ts";
+import { relayChoice, relaySectionOf } from "./serve-relay.ts";
 import { awaitServeShutdown } from "./serve-signals.ts";
 import { ensureDaemon } from "./serve-start.ts";
 import { startDaemon, startStdioDaemon } from "./serve.ts";
@@ -202,6 +236,8 @@ import {
   findInOtherProjects,
   findRefInOtherProjects,
 } from "./session-projects.ts";
+import { browserRow, desktopRow, voiceRow } from "./setup-status-view.ts";
+import { statusCommand } from "./status-cmd.ts";
 import { NOT_A_TERMINAL, dimIf, termOf } from "./streams.ts";
 import { startTerminal } from "./terminal.ts";
 import { type PresencePlace, trackPresence, withPresence } from "./tui-presence.ts";
@@ -214,7 +250,7 @@ import {
 import { untrustedText } from "./untrusted-text.ts";
 import { runUpdate, spawnVersion } from "./update.ts";
 import { APP_BUILD, APP_RELEASE_VERSION, APP_VERSION } from "./version.ts";
-import { runHelperInherited, voiceCommand } from "./voice-cmd.ts";
+import { runHelperCaptured, runHelperInherited, voiceCommand, voiceFacts } from "./voice-cmd.ts";
 import { buildAgent, connectConfiguredMcp, loadUserAgentTypes } from "./wiring.ts";
 import {
   type WorkspacePlan,
@@ -225,6 +261,12 @@ import {
   mountGate,
   planWorkspace,
 } from "./workspace-mount.ts";
+
+/** The look of `pair` on stderr: colour and width read when each block is printed. */
+function pairStyleOf(): PairStyle {
+  const t = termOf(process.stderr);
+  return { colour: t.colour, columns: t.columns() };
+}
 
 /**
  * `tentacle pair` / `tentacle devices …` — the dispatch only (docs/feat/
@@ -262,6 +304,7 @@ async function runDeviceCommands(
       // A QR needs a terminal to be read at all; a pipe gets the pasteable
       // line, which is printed beside the code in either case.
       qr: io.terminal.stdout,
+      term: pairStyleOf,
       out: io.out,
       err: io.err,
       ...(io.ask !== undefined ? { ask: io.ask } : {}),
@@ -377,15 +420,22 @@ Usage:
                                 on it (y/N when others are attached), a running turn
                                 stops; on a run made with --rm it removes the workload if
                                 no other session is in use. Ctrl+C idle leaves alone
-  tentacle ps [-q] [-v]         the live sessions, the daemons and the pods/containers
-                                run kept, one section each (an engine that does not
-                                answer quickly is one note); -q session ids, -v
+  tentacle ps [-o wide] [-q] [-v]
+                                one table of what is live: open TUIs (engine tui),
+                                running daemons (engine daemon) and kept workloads,
+                                with the sessions each serves and who is attached,
+                                then one "open:" line with the commands (an engine
+                                that does not answer quickly is one note); -o wide
+                                adds PID, PORT, AGE, HOST; -q session ids, -v
                                 session details (neither asks an engine)
   tentacle ps --sessions|--daemons|--workloads [-q] [-v]
-                                one table only. --workloads checks each kept one
+                                one view only. --workloads checks each kept one
                                 against its engine, with a detached run's state (-q
                                 names only, -v details: pid, session, log); it also
                                 takes --engine <e> and -a (the gone ones too)
+  tentacle status          is tentacle SET UP right: one table (NAME STATE NEXT)
+                           over desktop, voice and browser; exit 1 only when
+                           something set up is broken. (ps = what is RUNNING)
   tentacle logs [<uid>|<run-name>] [--tail N] [--only <cats>] [--json] [--summary] [-f]
                                 read this folder's session log (the newest, or the
                                 uid given) without a TUI: one line per event, the
@@ -410,17 +460,19 @@ Usage:
   tentacle devices reset [--yes]
                            new identity key and an empty registry: every phone
                            must pair again (the recovery from a leaked key)
-  tentacle voice status    the Mac's speech recogniser, the models, the
-                           microphone permission
-  tentacle voice setup [--yes]
-                           download the Parakeet model (only needed with
-                           voice.engine: parakeet); Apple's built-in
-                           recogniser needs no download
-  tentacle desktop status  whether the macOS desktop helper is installed and
-                           holds its two grants (Screen Recording,
-                           Accessibility)
-  tentacle desktop setup   ask macOS for those two grants and open the
-                           Privacy panes; then restart the daemon
+  tentacle desktop|voice|browser setup [--yes] | status | remove [--yes]
+                           the native integrations, one shape. setup is
+                           idempotent (already set up says so); status ends
+                           with the next command when something is missing;
+                           remove takes away what tentacle installed and names
+                           the OS permissions you revoke by hand
+  tentacle voice ...       Mac speech recogniser, models, microphone;
+                           setup downloads the Parakeet model (only with
+                           voice.engine: parakeet)
+  tentacle desktop ...     macOS desktop helper and its two grants (Screen
+                           Recording, Accessibility); setup asks for them,
+                           then restart the daemon
+  tentacle browser ...     the Chrome native host + extension files
   tentacle <prompt...>     run a single task and exit
   tentacle -- <prompt...>  the same, for a prompt that starts with '-' or
                            with a subcommand word (tentacle -- explain how
@@ -437,10 +489,13 @@ Usage:
                            --pair pairs a phone with this daemon once it listens
                            (needs a terminal); --remote-control is a TUI
                            flag, refused here
-  tentacle connect <url|name> [--resume [id]|--continue]
-                           drive a remote daemon with the TUI (a ws(s) URL, or
-                           a computer paired with connect --pair); quitting
-                           detaches (the session keeps running there)
+  tentacle attach <url|folder|name|id> [--resume [id]|--continue]
+                           put this terminal on a live session wherever it
+                           lives (ONE verb): a daemon by ws(s) URL, a folder's
+                           daemon, a paired computer, a session id, a workload;
+                           no argument = this folder's daemon. It never starts
+                           or deletes anything; quitting detaches (a daemon
+                           session keeps running there)
   tentacle hooks trust --list | --revoke <folder>
                            list / revoke stored project-hooks trust decisions
   tentacle explain [key] [--all] [--json]
@@ -513,20 +568,24 @@ Remote control:
   With paired devices, the daemon dials OUT to the mobile relay (relay.tentacle.so by
   default, or relay.url / --relay <url>), so a phone reaches it from anywhere
   with no open port; --no-relay keeps it off. The relay sees only ciphertext.
-  tentacle connect ws(s)://host:port [--token T|--token-command CMD]
+  tentacle attach ws(s)://host:port [--token T|--token-command CMD]
                       [--ca-cert FILE | --insecure-skip-tls-verify]
                       [--resume [id] | --continue]
-  tentacle connect --pair '<tentacle://pair?…>'   (- reads the line from stdin)
-  tentacle connect <name> [--resume [id] | --continue]
+  tentacle attach <name> [--resume [id] | --continue]
                       drive a daemon with no reachable address, like a paired
                       phone (direct addresses first, the relay last): run
-                      tentacle pair there and --pair its line once.
-                      --forget <name> drops it here (revoke it on that host).
+                      tentacle pair there and pair its line here once.
+                      With no argument it attaches this folder's daemon.
+  tentacle pair '<tentacle://pair?…>'   (- reads the line from stdin)
+                      pair THIS laptop with a daemon (the other side prints the
+                      line); tentacle pair alone still prints a code here.
+  tentacle pair --forget <name>   drop a paired computer here (revoke it there).
                       No pairing: a tailnet plus daemon --address does it too
-                      (connect ws://<tailnet-name>:<port> --token T).
-  connect: quitting detaches — the session (and a running turn) stays on the
+                      (attach ws://<tailnet-name>:<port> --token T).
+  attach: quitting detaches — the session (and a running turn) stays on the
   daemon; --resume picks one of its sessions (or names one), --continue takes
-  the newest; in the TUI /sessions switches, /close ends one, /clear = close + new.
+  the newest; in the TUI /sessions switches, /quit ends one, /detach leaves it
+  running, /clear = close + new.
   A non-loopback --host requires a token (remote code execution risk).
   Token env fallback: TENTACLE_REMOTE_TOKEN.
   TLS trust: --ca-cert is the CA (or the self-signed cert) that signed the
@@ -830,7 +889,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     err(`[error] ${session.error}\n`);
     return 1;
   }
-  const args = session.rest;
+  let args = session.rest;
 
   // Hidden subcommand: the detached pod-delete child when THIS process is a
   // compiled binary (so the delete-on-exit safety net needs no external `bun`).
@@ -867,6 +926,21 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   if (renamed !== undefined) {
     err(`${renamed}\n`);
     return 2;
+  }
+
+  // `connect` was united into `attach` (docs/feat/session-verbs.md D1), and
+  // v0.11.0 is already public: `connect` is a HIDDEN alias for ONE minor
+  // release. The deprecation line goes out here, PRE-MOUNT (a plain stderr
+  // write, before Ink owns the terminal — AGENTS §7), and the word is rewritten
+  // so the rest of `main` never knows: same arguments, same router. It never
+  // echoes the arguments (a `--pair` line may carry a token). Gone next minor.
+  const connectDeprecated = renamedConnect(args);
+  if (connectDeprecated !== undefined) {
+    err(`${connectDeprecated}\n`);
+    // `--pair` / `--forget` moved to `tentacle pair` (D2): the alias follows
+    // them there, so a copied line still does what it says (`pair` takes the
+    // line as a POSITIONAL; `connect` had no positional for it).
+    args = connectAliasArgs(args.slice(1));
   }
 
   // An explicit `--help` is the command's data (stdout); the help after an
@@ -960,56 +1034,33 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   const profileFlag = session.profile ?? parsed.flags.get("profile");
   const modelFlag = session.model ?? parsed.flags.get("model");
 
-  // `connect` drives a remote daemon; it needs no local model configuration.
-  if (mode === "connect") {
-    const { flags, bools } = parsed;
-    // A URL is the token path; anything else is a paired computer
-    // (docs/feat/connect-via-relay.md D8).
-    const route = routeConnect(parsed);
-    if (route.kind === "error") {
-      err(`[error] ${route.message}\nusage: ${USAGE.connect}\n`);
-      return 1;
-    }
+  // Where `attach` puts this terminal on a DAEMON (docs/eval/session-verbs.md
+  // D1): the token path (a URL) and a paired computer. Neither needs a local
+  // model configuration, so both run before `loadConfig`. `id` is a session the
+  // router resolved (`attach <id>`): the SAME `--resume <id>` a person would type.
+  const resumeOf = (
+    flags: Map<string, string>,
+    bools: Set<string>,
+    id?: string,
+  ): { id?: string; resume: boolean; latest: boolean } | undefined => {
+    const named = id ?? flags.get("resume");
+    return named !== undefined || bools.has("resume") || bools.has("continue")
+      ? {
+          ...(named !== undefined ? { id: named } : {}),
+          resume: bools.has("resume"),
+          latest: bools.has("continue"),
+        }
+      : undefined;
+  };
+  /** `attach <url>` (and a folder, or an id a daemon holds). */
+  const openDaemonUrl = async (
+    url: string,
+    flags: Map<string, string>,
+    bools: Set<string>,
+    id?: string,
+  ): Promise<number> => {
     try {
-      if (route.kind === "pair" || route.kind === "forget") {
-        const configDir = configDirFromEnv();
-        const keys = (io.connectKeys ?? defaultKeyStores)(configDir);
-        const deps = { configDir, keys, write: err };
-        if (route.kind === "forget") {
-          await forgetComputer(route.name, deps);
-          return 0;
-        }
-        let line = route.payload;
-        if (line === "-") {
-          if (!io.readStdin && terminal.stdin) {
-            err("[connect] paste the pairing line, then Enter and Ctrl+D\n");
-          }
-          line = await (io.readStdin ?? (() => Bun.stdin.text()))();
-        }
-        await pairLaptop(line, deps);
-        return 0;
-      }
-      const id = flags.get("resume");
-      const resume =
-        id !== undefined || bools.has("resume") || bools.has("continue")
-          ? {
-              ...(id !== undefined ? { id } : {}),
-              resume: bools.has("resume"),
-              latest: bools.has("continue"),
-            }
-          : undefined;
-      if (route.kind === "device") {
-        const configDir = configDirFromEnv();
-        await connectComputer(route.name, resume ? { resume } : {}, {
-          configDir,
-          keys: (io.connectKeys ?? defaultKeyStores)(configDir),
-          write: err,
-          startTui,
-          ...(pick ? { pick } : {}),
-        });
-        return 0;
-      }
-      const { url } = route;
+      const resume = resumeOf(flags, bools, id);
       const token = await resolveToken(flags);
       const tls = await resolveTls(url, flags, bools);
       await connectTui(
@@ -1025,21 +1076,107 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           dial: webSocketChannelFactory,
           startTui,
           // The pre-mount picker, on a terminal only (as the local `--resume`).
-          // The PALETTE is not passed here: `connect` loads no config, so
+          // The PALETTE is not passed here: this path loads no config, so
           // `connectTui` hands its `connectTheme` result to this picker (HIGH 2
-          // — reading `config` here was a use before its `let`, a ReferenceError
+          // -- reading `config` here was a use before its `let`, a ReferenceError
           // at the first multi-session `--resume`).
           ...(pick ? { pick } : {}),
         },
       );
       return 0;
     } catch (error) {
-      err(
-        `\n[connect error] ${untrustedText(error instanceof Error ? error.message : String(error))}\n`,
-      );
+      err(`\n[attach error] ${connectErrorText(error)}\n`);
       return 1;
     }
-  }
+  };
+  /** `attach <name>` of a paired computer (docs/feat/connect-via-relay.md D8). */
+  const openDaemonComputer = async (
+    name: string,
+    flags: Map<string, string>,
+    bools: Set<string>,
+    id?: string,
+  ): Promise<number> => {
+    try {
+      const resume = resumeOf(flags, bools, id);
+      const configDir = configDirFromEnv();
+      await connectComputer(name, resume ? { resume } : {}, {
+        configDir,
+        keys: (io.connectKeys ?? defaultKeyStores)(configDir),
+        write: err,
+        startTui,
+        ...(pick ? { pick } : {}),
+        explainMissing: (arg) =>
+          explainConnectTarget(arg, {
+            configDir,
+            // The hint never asks an engine (`gatherPsFacts(..., false)`).
+            workloads: {
+              hostFor: async () => {
+                throw new Error("not asked");
+              },
+            },
+            out: () => {},
+            err: () => {},
+            now: Date.now,
+            home: homedir(),
+            dim: (text) => text,
+            cwd: process.cwd(),
+          }),
+      });
+      return 0;
+    } catch (error) {
+      err(`\n[attach error] ${connectErrorText(error)}\n`);
+      return 1;
+    }
+  };
+  /**
+   * `attach`'s ROUTER (docs/eval/session-verbs.md D1): WHERE the argument points,
+   * from this laptop's own indexes only -- the kept index, the paired computers,
+   * the daemon records, and (for an id) what `ps` knows. It dials nothing, starts
+   * nothing and decides no session path: every target opens through the path it
+   * already had.
+   */
+  const routeAttachTarget = async (
+    arg: string,
+    flags: Map<string, string>,
+    bools: Set<string>,
+  ): Promise<AttachTarget> => {
+    // The config DIR only — never the loaded config: this runs BEFORE
+    // `loadConfig` for a daemon target (fix round 1, HIGH 1).
+    const configDir = configDirFromEnv();
+    const daemonRead = readDaemonRecordsReport(configDir, {
+      alive: processAlive,
+      freshWithinMs: DEFAULT_STALE_AFTER_MS,
+    });
+    const kept = readKept(keptDir(configDir));
+    const indexes: AttachIndexes = {
+      cwd: process.cwd(),
+      home: homedir(),
+      workloads: kept.entries.map(({ entry }) => ({ name: entry.name, engine: entry.engine })),
+      computers: listRecordNames(configDir),
+      daemons: daemonRead.records,
+      alive: processAlive,
+      sessions: [],
+      shorts: new Map(),
+    };
+    if (!needsSessions(arg, indexes)) {
+      return routeAttach(arg, { flags, bools }, indexes);
+    }
+    // An id: ask `ps` what it knows -- bounded, read-only, attaching nothing.
+    const live = await liveSessionIndex({
+      configDir,
+      workloads: {
+        hostFor: async () => {
+          throw new Error("not asked");
+        },
+      },
+      out: () => {},
+      err: () => {},
+      now: Date.now,
+      home: homedir(),
+      dim: (text) => text,
+    });
+    return routeAttach(arg, { flags, bools }, { ...indexes, ...live });
+  };
 
   // `tentacle update` needs only the config DIR (for <configDir>/bin), never
   // the model config: it must work even when config.jsonc is broken.
@@ -1141,6 +1278,66 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // plain stdout programs over `<configDir>/devices` — no model, no session, no
   // Ink. They read the config DIR only, so like `update`/`explain` they run
   // before `loadConfig`: pairing a phone must work on a broken config.jsonc.
+  // `tentacle pair <line>` / `pair --forget <name>` (docs/eval/session-verbs.md
+  // D2): the LAPTOP side of pairing, which `connect` used to carry. Both are the
+  // same code path as before — one verb for both sides of pairing.
+  if (mode === "pair") {
+    const forget = parsed.flags.get("forget");
+    const line = parsed.positional[0];
+    if (forget !== undefined && line !== undefined) {
+      err(`[error] --forget takes no pairing line\nusage: ${USAGE.pair}\n`);
+      return 2;
+    }
+    if (forget !== undefined || line !== undefined) {
+      const configDir = configDirFromEnv();
+      const deps = {
+        configDir,
+        keys: (io.connectKeys ?? defaultKeyStores)(configDir),
+        write: err,
+      };
+      try {
+        if (forget !== undefined) {
+          await forgetComputer(forget, deps);
+          return 0;
+        }
+        let payload = line ?? "";
+        if (payload === "-") {
+          if (!io.readStdin && terminal.stdin) {
+            err("[pair] paste the pairing line, then Enter and Ctrl+D\n");
+          }
+          payload = await (io.readStdin ?? (() => Bun.stdin.text()))();
+        }
+        await pairLaptop(payload, deps);
+        return 0;
+      } catch (error) {
+        err(`\n[pair error] ${error instanceof Error ? error.message : String(error)}\n`);
+        return 1;
+      }
+    }
+  }
+  // `attach`'s ROUTER runs BEFORE `loadConfig` (docs/eval/session-verbs.md D1,
+  // fix round 1 HIGH 1): a DAEMON target — a URL, a paired computer, an id a
+  // daemon serves — is served by ITS daemon (its model, its keys), exactly as
+  // `connect` was, so this laptop's model configuration (a broken `config.jsonc`,
+  // a failing `apiKeyCommand`) must not stop the dial. A WORKLOAD does run on
+  // this laptop's model, so it falls through to the attach body below, which
+  // needs the loaded config. Nothing is dialled for an error: one line, exit.
+  const attachRouted =
+    mode === "attach"
+      ? await routeAttachTarget(parsed.positional[0] ?? "", parsed.flags, parsed.bools)
+      : undefined;
+  if (attachRouted !== undefined) {
+    if (attachRouted.kind === "error") {
+      err(`[error] ${attachRouted.message}\nusage: ${USAGE.attach}\n`);
+      return attachRouted.code;
+    }
+    if (attachRouted.kind === "url") {
+      return openDaemonUrl(attachRouted.url, parsed.flags, parsed.bools, attachRouted.id);
+    }
+    if (attachRouted.kind === "computer") {
+      return openDaemonComputer(attachRouted.name, parsed.flags, parsed.bools, attachRouted.id);
+    }
+  }
   if (mode === "pair" || mode === "devices") {
     return runDeviceCommands(mode, parsed, {
       configDir: configDirFromEnv(),
@@ -1211,12 +1408,45 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     });
   }
 
-  // `tentacle browser install|status|uninstall` (docs/feat/browser-inspect.md B2).
+  // `tentacle browser setup|status|remove` (docs/feat/browser-inspect.md B2).
+  // `remove` of the three integrations confirms on a terminal (or `--yes`).
+  const askRemove = io.ask ?? (canAsk ? askStdin : undefined);
   if (mode === "browser") {
     return browserCommand(
       parsed.positional,
       { configDir: config.configDir, home: homedir(), self: selfCommand() },
-      { out, err },
+      {
+        out,
+        err,
+        ...(parsed.bools.has("yes") ? { yes: true } : {}),
+        ...(askRemove ? { ask: askRemove } : {}),
+      },
+    );
+  }
+
+  // `tentacle status` (docs/feat/tentacle-doctor.md): is tentacle SET UP right?
+  // One table over the integrations, laptop-local (no daemon, no model). The
+  // same facts `tentacle <x> status` prints, one row each.
+  if (mode === "status") {
+    const voiceDeps = {
+      configDir: config.configDir,
+      execPath: process.execPath,
+      config: { ...VOICE_DEFAULTS, ...(config.voice ?? {}) },
+      capture: (path: string, args: readonly string[]) => runHelperCaptured(path, args),
+    };
+    const desktopDeps = {
+      configDir: config.configDir,
+      execPath: process.execPath,
+      probe: (path: string) => probeWithHelper(path),
+    };
+    const browserEnv = { configDir: config.configDir, home: homedir(), self: selfCommand() };
+    return statusCommand(
+      [
+        { name: "desktop", run: async () => desktopRow((await desktopFacts(desktopDeps)).facts) },
+        { name: "voice", run: async () => voiceRow((await voiceFacts(voiceDeps)).facts) },
+        { name: "browser", run: async () => browserRow(await browserFacts(browserEnv)) },
+      ],
+      { out },
     );
   }
 
@@ -1233,6 +1463,8 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       out,
       err,
       runHelper: runHelperInherited,
+      capture: (path, args) => runHelperCaptured(path, args),
+      ...(askRemove ? { ask: askRemove } : {}),
       // `--yes` is a BOOL in `ARGS.voice`, so the parser took it off the
       // positionals; it must still reach the helper or `setup --yes` prompts
       // (Review round 1, MEDIUM 7).
@@ -1254,6 +1486,8 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       err,
       runHelper: runHelperInherited,
       probe: (path) => probeWithHelper(path),
+      ...(parsed.bools.has("yes") ? { yes: true } : {}),
+      ...(askRemove ? { ask: askRemove } : {}),
     });
   }
 
@@ -1355,9 +1589,21 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     );
   }
 
-  // `tentacle ps` = SESSIONS · DAEMONS · WORKLOADS, or one of the first two with
-  // `--sessions` / `--daemons` (docs/feat/tentacle-ps-sections.md). The full
-  // workload table, with its filters, is `--workloads` (below).
+  // `-o wide` widens the one table: a view that prints no table would ignore it.
+  const output = mode === "ps" ? parsed.flags.get("output") : undefined;
+  if (output !== undefined) {
+    const other = ["workloads", "sessions", "quiet", "verbose"].some((f) => parsed.bools.has(f));
+    if (output !== "wide" || other) {
+      err(
+        `[error] only -o wide, on \`ps\` or \`ps --daemons\` (not with -q/-v)\nusage: ${USAGE.ps}\n`,
+      );
+      return 1;
+    }
+  }
+
+  // `tentacle ps` = one table of what is live, or `--sessions` / `--daemons`
+  // (docs/feat/ps-how-to-reach.md). The full workload table, with its filters,
+  // is `--workloads` (below).
   if (mode === "ps" && !parsed.bools.has("workloads")) {
     // `--engine`/`--all` filter WORKLOADS: silently ignoring them would lie.
     if (parsed.flags.has("engine") || parsed.bools.has("all")) {
@@ -1370,7 +1616,12 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         ? "daemons"
         : undefined;
     return psSessionsCommand(
-      { only, verbose: parsed.bools.has("verbose"), quiet: parsed.bools.has("quiet") },
+      {
+        only,
+        verbose: parsed.bools.has("verbose"),
+        quiet: parsed.bools.has("quiet"),
+        wide: output === "wide",
+      },
       {
         configDir: config.configDir,
         keptDir: keptDir(config.configDir),
@@ -1619,6 +1870,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           projectDir: config.cwd,
           ...(config.relay !== undefined ? { relay: config.relay } : {}),
           qr: terminal.stdout,
+          term: pairStyleOf,
           out,
           err,
           ask: io.ask ?? askStdin,
@@ -1827,14 +2079,24 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     runtime: Awaited<ReturnType<typeof startEngineRuntime>>,
     permissions: PermissionBroker,
     sessions: TuiSessions,
-    run?: Pick<Joined, "finish" | "runQuit" | "createSession" | "autoAccept" | "wakePending">,
+    run?: Pick<
+      Joined,
+      "finish" | "runQuit" | "createSession" | "autoAccept" | "wakePending" | "rm"
+    >,
     // `run "<prompt>"`: the TUI sends it once, as its first message, raw text.
     initialPrompt?: string,
     // `run --auto-accept`: the TUI's auto-accept state, started ON.
     localAutoAcceptFeed?: AutoAcceptFeed,
+    // `run --rm[=true]`: the workload is deleted when the run ends, so `/detach`
+    // (which promises to keep it) is REFUSED (docs/feat/tui-detach.md D5).
+    removes = false,
   ): Promise<number> => {
     let inkRan = false;
+    // A `/detach` asked for this exit: the teardown RELEASES, and the line says
+    // where the session (and the workload) stayed.
+    let detachedHere = false;
     const finish = run?.finish;
+    const removesWorkload = run?.rm ?? removes;
     // What the open reported, once: told with `autoWake` on or off (buffered until
     // Ink mounts; the count only, never pod text).
     const unflushed = runtime.unflushedExits();
@@ -1886,6 +2148,24 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             ...(initialPrompt !== undefined ? { initialPrompt } : {}),
             link: runtime.link,
             mcpStatus: runtime.mcpStatus,
+            // docs/feat/tui-detach.md D4/D5: leaving a pod/container TUI keeps the
+            // workload and the session (today's window close); an `--rm` run is
+            // REFUSED, since its exit net would delete what a detach promises to
+            // keep. Decided here, where the run's `rm` is known.
+            detach: (() => {
+              const mode = workloadDetachMode({
+                removes: removesWorkload,
+                detachedRun: run !== undefined,
+              });
+              return mode.mode === "refuse"
+                ? mode
+                : {
+                    ...mode,
+                    leave: () => {
+                      detachedHere = true;
+                    },
+                  };
+            })(),
             // A fact of the runtime this laptop started, never guessed: a
             // spilled result's file lives in the pod (docs/feat/tui-spill-note.md).
             daemonInPod: true,
@@ -1899,9 +2179,22 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           throw error;
         }
       },
-      teardown: () => (finish ? finish(inkRan) : runtime.dispose()),
+      teardown: () =>
+        finish
+          ? finish(inkRan, detachedHere)
+          : detachedHere
+            ? // docs/feat/tui-detach.md D4: a `/detach` RELEASES — it never closes
+              // the sessions, so the pod's resident keeps the turn and the session.
+              runtime.release()
+            : runtime.dispose(),
       write: err,
     });
+    // docs/feat/tui-detach.md D6: after Ink unmounted, the ONE line saying what
+    // kept running and how to come back — the pod form (never the daemon's).
+    const target = runtime.target;
+    if (detachedHere && target !== undefined) {
+      err(`${detachedLine({ kind: "workload", ...target })}\n`);
+    }
     return 0;
   };
 
@@ -2209,6 +2502,8 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       undefined,
       prompt,
       autoAcceptOn ? localAutoAccept(true) : undefined,
+      // D5: the run's `--rm` decides whether `/detach` is offered at all.
+      rm.rm,
     );
   }
 
@@ -2248,7 +2543,34 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // `attachEngineRuntime` and `docs/feat/pod-exec-attach.md`.
   if (mode === "attach") {
     const { flags: attachFlags, bools: attachBools, positional: attachPos } = parsed;
-    const name = attachPos[0] ?? "";
+    // Slice A (docs/eval/session-verbs.md D1): ONE verb -- `attach` puts this
+    // terminal on a live session wherever it lives. The router only decides
+    // WHERE; every target opens through the path it already had.
+    const arg = attachPos[0] ?? "";
+    // Routed ONCE, before `loadConfig` (only a WORKLOAD reaches this body): the
+    // daemon targets were already opened or refused there, never re-dialled.
+    const routed = attachRouted ?? (await routeAttachTarget(arg, attachFlags, attachBools));
+    if (routed.kind === "error") {
+      err(`[error] ${routed.message}\nusage: ${USAGE.attach}\n`);
+      return routed.code;
+    }
+    if (routed.kind === "url") {
+      return openDaemonUrl(routed.url, attachFlags, attachBools, routed.id);
+    }
+    if (routed.kind === "computer") {
+      return openDaemonComputer(routed.name, attachFlags, attachBools, routed.id);
+    }
+    // A workload (a kept name, a session's place, a user's own pod): the
+    // existing attach body below. A `<engine>:<name>` qualifier is a user's own
+    // engine choice, so it becomes the same explicit flag `--engine` is.
+    if (arg.includes(":") && routed.engine !== undefined && !attachFlags.has("engine")) {
+      attachFlags.set("engine", routed.engine);
+      attachBools.delete("kubernetes");
+    }
+    if (routed.id !== undefined && !attachFlags.has("resume")) {
+      attachFlags.set("resume", routed.id);
+    }
+    const name = routed.name;
     // Slice E: with no engine/location flag, a KEPT workload's engine and
     // location come from the laptop index (never from a label). It only picks
     // the host: the attach stays user-owned (no create, no delete). Explicit
@@ -2673,6 +2995,24 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     // runtime start because a hosted `--resume` (RA6′) builds its daemon
     // runtime through the SAME factory, BEFORE any facade exists.
     let hopStatus: (line: string | null) => void = () => {};
+    // docs/feat/tui-detach.md D6: the ONE fact the exit line needs beyond the
+    // place — whether the daemon this TUI handed the session to runs a relay.
+    // A detach that STARTS the daemon says so itself (`relay: false`, D2); one
+    // that reuses a running daemon is governed by this project's relay rule
+    // (owner Q3), so the config's answer is that daemon's.
+    let daemonRelays = relayChoice({ config: config.relay }).kind === "on";
+    // `/detach` asked for the exit: the `[remote] …stays on the daemon` line is
+    // replaced by the richer one.
+    let detachedHere = false;
+    // `/quit` ENDED the session this TUI sat on (docs/feat/session-verbs.md D3):
+    // then it stays nowhere, so neither exit line may promise a `--resume`.
+    let quitEndedSession = false;
+    // The uid a typed `/quit` asked to END, and the close's answer: `ifLast` may
+    // be REFUSED (another client is attached), so the exit line reads the daemon's
+    // own `closed` — never the fact that a close was asked for (review round 4
+    // MEDIUM 2).
+    let quitEndedId: string | null = null;
+    let quitClosing: Promise<boolean> | null = null;
     const hopDeps: Omit<HopTargetDeps, "shared"> = {
       config,
       // D6: the engine's lines go to the hop's sinks — never a raw write
@@ -2691,7 +3031,15 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       // (owner Q2: detached, it keeps running). The approval is already given:
       // a typed `/remote-control` IS the consent, and a model-proposed hop asked
       // on the single broker with the same fact in its detail.
-      ensureDaemon: (input) => ensureDaemon(input),
+      ensureDaemon: async (input) => {
+        const started = await ensureDaemon(input);
+        // A start we asked for decides the relay ourselves (D2/D3): the default
+        // is ON, so only a `relay: false` detach turns it off.
+        if (started.kind === "started") {
+          daemonRelays = input.relay !== false;
+        }
+        return started;
+      },
     };
     // The agent runs in a worker thread, off the render thread, so tool
     // execution never janks the UI (MCP tools and live background-job exits work
@@ -2705,7 +3053,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     if (sessions.hosted !== undefined) {
       // RA6′ D1: the session is the DAEMON's. Start where it lives — the same
       // target factory a `/remote-control` build uses, attached to the uid —
-      // so the TUI runs the one RPC session path, with the `⇄ remote` badge.
+      // so the TUI runs the one RPC session path, with the `⇄ daemon` badge.
       const opened = await openHosted({
         build: hopBuilder(hopDeps),
         shared: { permissions, saver },
@@ -2859,80 +3207,172 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     // `createSession` (a closure), and TypeScript keeps a `let` narrowed to its
     // initial `null` outside that closure — the D7 line below reads it here.
     const last: { controller: ReturnType<typeof created> | null } = { controller: null };
+    /**
+     * A stop signal belongs to the TUI while its handler exists: it takes the
+     * apps offline first, so the shell-job net must not exit under that wait.
+     * PER MOUNT, released as the mount settles (`startTui` removes the handler
+     * just before): held past it, nobody would exit on the signal (Ink's
+     * `signal-exit` listener never does while the net's own is there) and the
+     * quit teardown could not be stopped.
+     */
+    const owningSignals = (mount: () => Promise<void>): Promise<void> => {
+      const release = holdSignalExit();
+      return mount().finally(release);
+    };
     await runSessionTui(sessions, {
       start: (sessionOptions) =>
-        (io.startTui ?? startTui)(null, {
-          model: config.model,
-          // The startup header's first line (docs/feat/tui-mascot.md D5).
-          version: APP_RELEASE_VERSION,
-          theme: config.tui?.theme ?? "auto",
-          chartGlyphs: config.tui?.chartGlyphs ?? "braille",
-          cwd: config.cwd,
-          contextWindow: config.contextWindow,
-          permissions,
-          jobs: facade.jobs,
-          autoWakeOnJobExit: config.autoWake,
-          subagentsTwoWay: config.subagentsTwoWay,
-          autoAccept: autoAcceptFeed,
-          autoAcceptShared: autoAcceptFeed,
-          // Voice dictation (`voice.*`): the LOCAL TUI honours the same settings
-          // `run`/`attach` do (Review round 1, HIGH 4: it used to get the
-          // defaults, so `voice.enabled: false` did nothing on this path).
-          voice: { ...VOICE_DEFAULTS, ...(config.voice ?? {}) },
-          voiceConfigDir: config.configDir,
-          createSession: () => {
-            // A session this call CREATES (a `/clear` fork, a hop target)
-            // starts with the switch the person has now: the open carries it
-            // as `OpenParams.autoAccept` (D5), read by the SAME client.
-            seedAutoAcceptOf(last.controller, autoAcceptFeed.current());
-            // …and with its MCP/skill switches (docs/feat/session-capabilities.md, owner Q5).
-            seedCapabilitiesOf(last.controller);
-            const controller = created();
-            // The session this TUI is on now (`/clear` forks a new one, and `ps`
-            // must follow): named first, then wrapped so a turn reads `running`.
-            presence.update({
-              sessionId: controller.sessionId,
-              place: presencePlace(place.current),
-            });
-            // The session this TUI is on now: the feed adopts its value and
-            // listens for another device's flips. A controller with no shared
-            // link (a pod target) leaves the feed on this laptop's value.
-            autoAcceptFeed.use(autoAcceptOf(controller));
-            last.controller = controller;
-            return withPresence(controller, presence);
-          },
-          link: facade.link,
-          mcpStatus: facade.mcpStatus,
-          hop: hopView.hop,
-          pair: createPairFeed({ config }),
-          // `--remote-control` / `--pair` (OD5/OD6): the TUI's own commands at
-          // mount; a session that started on the daemon needs no hop.
-          ...(launch?.ok === true
-            ? {
-                initialCommands: startupCommands(
-                  launch.startup,
-                  startup.place.kind === "daemon" || freshRemoteTried ? "daemon" : "worker",
-                ),
+        owningSignals(() =>
+          (io.startTui ?? startTui)(null, {
+            model: config.model,
+            onStopSignal: () => facade.appsOffline(APPS_EXIT_WAIT_MS),
+            // The startup header's first line (docs/feat/tui-mascot.md D5).
+            version: APP_RELEASE_VERSION,
+            theme: config.tui?.theme ?? "auto",
+            chartGlyphs: config.tui?.chartGlyphs ?? "braille",
+            cwd: config.cwd,
+            contextWindow: config.contextWindow,
+            permissions,
+            jobs: facade.jobs,
+            autoWakeOnJobExit: config.autoWake,
+            subagentsTwoWay: config.subagentsTwoWay,
+            autoAccept: autoAcceptFeed,
+            autoAcceptShared: autoAcceptFeed,
+            // Voice dictation (`voice.*`): the LOCAL TUI honours the same settings
+            // `run`/`attach` do (Review round 1, HIGH 4: it used to get the
+            // defaults, so `voice.enabled: false` did nothing on this path).
+            voice: { ...VOICE_DEFAULTS, ...(config.voice ?? {}) },
+            voiceConfigDir: config.configDir,
+            createSession: () => {
+              // A session this call CREATES (a `/clear` fork, a hop target)
+              // starts with the switch the person has now: the open carries it
+              // as `OpenParams.autoAccept` (D5), read by the SAME client.
+              seedAutoAcceptOf(last.controller, autoAcceptFeed.current());
+              // …and with its MCP/skill switches (docs/feat/session-capabilities.md, owner Q5).
+              seedCapabilitiesOf(last.controller);
+              const controller = created();
+              // The session this TUI is on now (`/clear` forks a new one, and `ps`
+              // must follow): named first, then wrapped so a turn reads `running`.
+              presence.update({
+                sessionId: controller.sessionId,
+                place: presencePlace(place.current),
+              });
+              // The session this TUI is on now: the feed adopts its value and
+              // listens for another device's flips. A controller with no shared
+              // link (a pod target) leaves the feed on this laptop's value.
+              autoAcceptFeed.use(autoAcceptOf(controller));
+              last.controller = controller;
+              return withPresence(controller, presence);
+            },
+            link: facade.link,
+            mcpStatus: facade.mcpStatus,
+            hop: hopView.hop,
+            pair: createPairFeed({ config }),
+            // `--remote-control` / `--pair` (OD5/OD6): the TUI's own commands at
+            // mount; a session that started on the daemon needs no hop.
+            ...(launch?.ok === true
+              ? {
+                  initialCommands: startupCommands(
+                    launch.startup,
+                    startup.place.kind === "daemon" || freshRemoteTried ? "daemon" : "worker",
+                  ),
+                }
+              : {}),
+            targetFeed: hopView.targetFeed,
+            // docs/feat/tui-detach.md: the local worker TUI hands its session to
+            // the project's daemon through the SAME hop `/remote-control` uses,
+            // then exits (`onDetached` marks it: the exit line below says where
+            // the session lives). No relay is started for it (D2).
+            detach: {
+              mode: "hop",
+              onDetached: () => {
+                detachedHere = true;
+              },
+            },
+            // `/quit` ENDS the session, on every target (docs/feat/session-verbs.md
+            // D3) — including this TUI after `/remote-control` or a hosted
+            // `--resume`, which until now only DETACHED it (docs/feat/tui-detach.md,
+            // owner amendment). `forAll` is the person's `y`; without it the close
+            // stays `session/close{ifLast}`, so another client's session is never
+            // ended blind.
+            closeOnQuit: (forAll) => {
+              const id = last.controller?.sessionId;
+              if (place.current.kind !== "daemon" || id === undefined || id === null) {
+                return;
               }
-            : {}),
-          targetFeed: hopView.targetFeed,
-          ...sessionOptions,
-        }),
+              quitEndedId = id;
+              quitClosing = facade.current().quitSession(id, { forAll });
+            },
+            // Who else is on it (the phone, a `connect`): asked once, so the
+            // dialog above never guesses. `attached` counts this client too.
+            othersOnSession: async () => {
+              const id = last.controller?.sessionId;
+              if (place.current.kind !== "daemon" || id === undefined || id === null) {
+                return 0;
+              }
+              const use = await facade.current().ownUse(id);
+              return use === null || use.own === null ? 0 : Math.max(0, use.own.attached - 1);
+            },
+            ...sessionOptions,
+          }),
+        ),
       teardown: async () => {
         presence.remove();
         offTarget();
+        // The close was asked for before Ink unmounted; its ANSWER is what the
+        // exit line reports. Bounded, so a wedged daemon cannot hold the exit.
+        if (quitClosing !== null) {
+          quitEndedSession = await settledQuitClose(quitClosing);
+        }
         await facade.dispose();
       },
       write: err,
     });
+    // `/quit` ENDED it: archived on the daemon, reopened by id (D3, owner decision
+    // 2) — or the close was refused because the phone is still on it, and the
+    // session stays theirs. What it did, never what was asked.
+    const quitLine = quitExitLine(
+      quitEndedId === null ? null : { id: quitEndedId, closed: quitEndedSession },
+    );
+    if (quitLine !== null) {
+      err(quitLine);
+    }
     // RA6′ D7: quitting at the daemon place only DETACHES (the facade's dispose
     // releases), so say how to come back — with the full uid, which is what
     // `--resume` wants. After Ink unmounts, so a plain line is safe.
     const staying = last.controller?.sessionId;
-    if (place.current.kind === "daemon" && staying !== undefined && staying !== null) {
-      err(
-        `[remote] session ${staying} stays on the daemon — resume: tentacle --resume ${staying}\n`,
-      );
+    if (
+      quitLine === null &&
+      place.current.kind === "daemon" &&
+      staying !== undefined &&
+      staying !== null
+    ) {
+      // D6: a `/detach` gets its own line — where the session runs, the daemon's
+      // pid when a live record names it (never a guess), and whether a paired
+      // phone can follow it. A plain quit after `/remote-control` keeps the
+      // older, shorter one.
+      if (detachedHere) {
+        const picked = pickDaemon({
+          records: readDaemonRecords(config.configDir, {
+            alive: processAlive,
+            freshWithinMs: DEFAULT_STALE_AFTER_MS,
+          }),
+          cwd: config.cwd,
+          alive: processAlive,
+        });
+        err(
+          `${detachedLine({
+            kind: "daemon",
+            uid: staying,
+            cwd: tildePath(config.cwd),
+            ...(picked.kind === "found" ? { pid: picked.record.pid } : {}),
+            relay: daemonRelays,
+          })}\n`,
+        );
+      } else {
+        err(
+          `[remote] session ${staying} stays on the daemon — resume: tentacle --resume ${staying}\n`,
+        );
+      }
     }
     return 0;
   }
@@ -2995,6 +3435,17 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   }
 }
 
-if (import.meta.main) {
+/**
+ * `true` only in a compiled binary (`buildBinary`'s `define`); undeclared from
+ * source and in tests, hence the `typeof` guard (the version.ts pattern). The
+ * binary cannot rely on `import.meta.main`: Bun 1.4.3 makes it `false` in the
+ * entry of a Windows binary (docs/fix/windows-binary-runs.md). `main.ts` is in
+ * no worker bundle, so this never fires outside the main entry.
+ */
+declare const __TENTACLE_BINARY_ENTRY__: boolean | undefined;
+const binaryEntry = (): boolean =>
+  typeof __TENTACLE_BINARY_ENTRY__ === "boolean" && __TENTACLE_BINARY_ENTRY__;
+
+if (import.meta.main || binaryEntry()) {
   process.exit(await main(process.argv));
 }

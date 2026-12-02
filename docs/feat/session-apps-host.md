@@ -1,5 +1,7 @@
 # feat/session-apps-host — the apps host: publish, lease and serve single-file session apps
 
+> **Changed by `docs/fix/apps-down-on-exit.md` (2026-12-01):** apps live at `https://<id>.tntcl.dev` (this doc's `apps.tentacle.so` is the old interim domain), no first-visit warning page stands before an app, and a page is online only while the process running its session is.
+
 > **Status:** implementation (APPROVED — owner delegated the details, see *Orchestrator decisions*)
 > **Branch:** `feat/session-apps-host`
 > **Type:** feat · **Size:** L (a new service: ~9 source files + deploy + runbook) · **Blast:** contained but PUBLIC (a new app and an additive, non-RPC protocol module; no §7 invariant, no RPC/persisted session format touched — but it is a public, unauthenticated hosting surface) · **Suited:** Sonnet executes; mandatory fresh-context Opus review (public surface, L)

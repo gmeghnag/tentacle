@@ -379,7 +379,9 @@ describe("RELAY_CONTROL_LIMITS", () => {
     expect(RELAY_CONTROL_LIMITS.phoneHoldMs).toBe(RELAY_STREAM_HOLD_MS);
     expect(RELAY_STREAM_HOLD_MS).toBe(5_000);
     expect(RELAY_CONTROL_LIMITS.preAcceptBytes).toBe(64 * 1024);
-    expect(RELAY_CONTROL_LIMITS.backpressureBytes).toBe(16 * 1024 * 1024);
+    // The per-leg outbound ceiling is the RELAY's policy, not a number both ends
+    // share (`RELAY_LIMITS.legBufferBytes`): nothing else reads it.
+    expect("backpressureBytes" in RELAY_CONTROL_LIMITS).toBe(false);
     // A 128-bit stream token is 22 base64url chars, and it dies 10 s after minting.
     expect(RELAY_STREAM_TEXT_LENGTH).toBe(22);
     expect(RELAY_STREAM_EXPIRY_MS).toBe(10_000);

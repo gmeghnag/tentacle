@@ -122,6 +122,141 @@ describe("installTerminalRestore", () => {
   });
 });
 
+describe("installTerminalRestore with a bounded `beforeExit` (apps go offline)", () => {
+  /** Everything that happens, in order. */
+  function rig(work: () => Promise<void>, waitMs = 10_000) {
+    const fake = fakeProc();
+    const order: string[] = [];
+    const proc: ProcessLike = {
+      ...fake.proc,
+      exit: (code) => order.push(`exit ${code}`),
+    };
+    installTerminalRestore(
+      proc,
+      () => order.push("restore"),
+      "linux",
+      () => {
+        order.push("before");
+        return work();
+      },
+      { waitMs },
+    );
+    return { ...fake, order };
+  }
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  test("SIGHUP / SIGTERM / SIGINT: the work first, the terminal kept, then restore and exit", async () => {
+    for (const [signal, code] of [
+      ["SIGHUP", 129],
+      ["SIGTERM", 143],
+      ["SIGINT", 130],
+    ] as const) {
+      let finish: () => void = () => {};
+      const { emit, order } = rig(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      emit(signal);
+      await flush();
+      // Started at once; nothing restored or exited while it runs.
+      expect(order).toEqual(["before"]);
+      finish();
+      await flush();
+      expect(order).toEqual(["before", "restore", `exit ${code}`]);
+    }
+  });
+
+  test("work that never settles: restore and exit at the bound", async () => {
+    const { emit, order } = rig(() => new Promise<never>(() => {}), 30);
+    emit("SIGTERM");
+    expect(order).toEqual(["before"]);
+    const deadline = Date.now() + 5000;
+    while (order.length < 3) {
+      if (Date.now() > deadline) throw new Error(`never left: ${order.join()}`);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expect(order).toEqual(["before", "restore", "exit 143"]);
+  });
+
+  test("a second signal restores and exits at once, and nothing exits twice", async () => {
+    let finish: () => void = () => {};
+    const { emit, order } = rig(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    emit("SIGHUP");
+    emit("SIGINT");
+    expect(order).toEqual(["before", "restore", "exit 130"]);
+    finish();
+    await flush();
+    expect(order).toEqual(["before", "restore", "exit 130"]);
+  });
+
+  test("work that rejects or throws still leaves", async () => {
+    for (const work of [
+      () => Promise.reject(new Error("no host")),
+      () => {
+        throw new Error("sync");
+      },
+    ]) {
+      const { emit, order } = rig(work);
+      emit("SIGHUP");
+      await flush();
+      expect(order).toEqual(["before", "restore", "exit 129"]);
+    }
+  });
+
+  test("a failing terminal is a hang-up; its own SIGHUP is not a second signal", async () => {
+    const fake = fakeProc();
+    const order: string[] = [];
+    const errors = new Set<(error: Error) => void>();
+    let finish: () => void = () => {};
+    const uninstall = installTerminalRestore(
+      { ...fake.proc, exit: (code) => order.push(`exit ${code}`) },
+      () => order.push("restore"),
+      "linux",
+      () => {
+        order.push("before");
+        return new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+      },
+      {
+        terminal: [
+          {
+            on: (_event, listener) => errors.add(listener),
+            off: (_event, listener) => errors.delete(listener),
+          },
+        ],
+      },
+    );
+    const fail = () => {
+      for (const listener of errors) listener(new Error("EIO"));
+    };
+    fail();
+    // The work started with the error alone.
+    expect(order).toEqual(["before"]);
+    fail();
+    fake.emit("SIGHUP");
+    expect(order).toEqual(["before"]);
+    finish();
+    await flush();
+    expect(order).toEqual(["before", "restore", "exit 129"]);
+    uninstall();
+    expect(errors.size).toBe(0);
+  });
+
+  test("a plain exit runs no work: only the restore", () => {
+    const { emit, order } = rig(async () => {});
+    emit("exit");
+    expect(order).toEqual(["restore"]);
+  });
+});
+
 describe("restoreTerminalOnExit (the probe's raw tty, Review LOW 5)", () => {
   /** A fake terminal: what was written, and every raw-mode call. */
   function fakeTerminal() {

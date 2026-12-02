@@ -29,7 +29,7 @@ files (TRIAGE §3(ii)): 57 baseline fails were never marked.
 
 **Side finding (in scope).** `scripts/test-env-guard.ts:61` sets only `HOME`;
 on win32 `os.homedir()` reads `USERPROFILE`, so tests saw the real
-`C:\Users\giuli` (TRIAGE §2 side finding). No source reads
+`C:\Users\<user>` (TRIAGE §2 side finding). No source reads
 `USERPROFILE`/`APPDATA` itself (grep over `packages/*/src`: no match), so the
 profile reaches tests only through `homedir()`.
 

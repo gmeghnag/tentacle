@@ -293,32 +293,38 @@ describe("display state reducer", () => {
 
   test("an agent exit reads as a sub-agent; a shell one is unchanged (docs/feat/subagent-background.md)", () => {
     // Mutation: ignore `agent` → the shell wording → red.
-    const done = backgroundExitNotice("sa-1", "map repo", "exited", null, {
-      stopReason: "end_turn",
-      toolUses: 4,
-    });
+    const done = backgroundExitNotice(
+      "sa-1",
+      { label: "repo-map", note: "map repo" },
+      "exited",
+      null,
+      { stopReason: "end_turn", toolUses: 4 },
+    );
     expect(done.text).toBe(
-      "sub-agent · map repo · finished · 4 tool uses — the agent gets its report at its next step",
+      "sub-agent · repo-map · map repo · finished · 4 tool uses — the agent gets its report at its next step",
     );
     expect(done.jobId).toBe("sa-1");
-    const stopped = backgroundExitNotice("sa-2", "x", "killed", null, {
+    const stopped = backgroundExitNotice("sa-2", { label: "agent #2", note: "x" }, "killed", null, {
       stopReason: "cancelled",
       toolUses: 1,
     });
     expect(stopped.text).toBe(
-      "sub-agent · x · ended (cancelled) · 1 tool uses — the agent gets its report at its next step",
+      "sub-agent · agent #2 · x · ended (cancelled) · 1 tool uses — the agent gets its report at its next step",
     );
     // A child that THREW: `failed`, and the notice no longer claims a report was
     // sent — it says what the agent actually gets (owner Q2, root cause D).
-    const failed = backgroundExitNotice("sa-3", "trace smem", "exited", null, {
-      stopReason: "error",
-      toolUses: 77,
-    });
-    expect(failed.text).toBe(
-      "sub-agent · trace smem · failed · 77 tool uses — the agent gets its error and partial output at its next step",
+    const failed = backgroundExitNotice(
+      "sa-3",
+      { label: "agent #3", note: "trace smem" },
+      "exited",
+      null,
+      { stopReason: "error", toolUses: 77 },
     );
-    expect(backgroundExitNotice("bg-1", "ls", "exited", 0).text).toBe(
-      "background job · ls · exited (code 0)",
+    expect(failed.text).toBe(
+      "sub-agent · agent #3 · trace smem · failed · 77 tool uses — the agent gets its error and partial output at its next step",
+    );
+    expect(backgroundExitNotice("bg-1", { label: "job #1", note: "ls" }, "exited", 0).text).toBe(
+      "background job · job #1 · ls · exited (code 0)",
     );
     // Through the event path too (the agent's own `background_exit`).
     const s = applyEvent(
@@ -333,14 +339,21 @@ describe("display state reducer", () => {
       },
       1000,
     );
-    expect((s.items.at(-1) as NoticeItem).text).toContain("sub-agent · map repo · finished");
+    expect((s.items.at(-1) as NoticeItem).text).toContain(
+      "sub-agent · agent #1 · map repo · finished",
+    );
   });
 
   test("background_exit appends one notice and does not duplicate by jobId", () => {
     // The live JobController subscription surfaced it first…
     let s = appendBackgroundExit(
       initialState,
-      backgroundExitNotice("bg-1", "python3 -m http.server", "exited", 0),
+      backgroundExitNotice(
+        "bg-1",
+        { label: "job #1", note: "python3 -m http.server" },
+        "exited",
+        0,
+      ),
     );
     const notice = s.items.at(-1) as NoticeItem;
     expect(notice.kind).toBe("notice");

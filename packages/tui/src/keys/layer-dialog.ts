@@ -1,5 +1,5 @@
 import { isApprovalScrollKey, stepApprovalScroll } from "../approval-scroll.ts";
-import { backgroundCount, backgroundNames } from "../background-view.ts";
+import { backgroundCount } from "../background-view.ts";
 import { ctrlCQuitStep } from "../commands.ts";
 import { sanitizePasted, stepPaste } from "../paste.ts";
 import { isArmed, stepPermissionKey } from "../permission-reply.ts";
@@ -138,14 +138,20 @@ export const ctrlCLayer: KeyLayer = {
       jobs,
     });
     if (step === "confirm") {
-      return consumed({
-        kind: "setQuitConfirm",
-        facts: { others: 0, agents, jobs, names: backgroundNames(snap.subagents()) },
-      });
+      // The dialog is NOT built here: it must name EVERY reason, the other
+      // clients on the session included, and only `othersOnSession` can tell
+      // how many there are now (a phone may have attached since the last probe).
+      // `quitRequest` is the ONE entry point that probes first and then asks
+      // (`useQuitClear`), so the `y` closes what the question actually named.
+      // No dialog over a running turn (`ctrlCQuitStep`'s "stop" branch), and a
+      // RUN TUI with others still leaves at once (below).
+      return consumed({ kind: "quitRequest" });
     }
     // No abort handle (the turn is already settling) → nothing to stop: quit.
     if (step === "exit" || !snap.abortable()) {
-      return consumed({ kind: "exit" });
+      // With another terminal attached a Ctrl+C only DETACHES: no dialog, and
+      // never a close-for-all (the typed `/quit` path would ask).
+      return consumed({ kind: others > 0 ? "exit" : "quitRequest" });
     }
     return consumed({ kind: "abortTurn" });
   },

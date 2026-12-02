@@ -11,13 +11,14 @@
  *   parse, and raw HTML is shown as its own text — never executed.
  */
 import type { JSX } from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { inlineCodeLook } from "../../code-block.ts";
 import { type MdBlock, type MdInline, type Parsed, flatten } from "../../markdown.ts";
 import { columnAlign } from "../../table-layout.ts";
 import { MONO, type Palette, radius, typography } from "../../theme.ts";
 import { proseStyle } from "../../transcript-type.ts";
 import { CodeBlock } from "../../ui/CodeBlock.tsx";
+import { HScrollBlock, PressArea } from "../../ui/HScrollBlock.tsx";
 import { Text } from "../../ui/Text.tsx";
 
 /** Sizes a heading's depth renders at (a phone has no `h1`–`h6`). */
@@ -137,9 +138,9 @@ function codeBlock(
 function tableGrid(block: Extract<MdBlock, { kind: "table" }>, ctx: Ctx, id: string): JSX.Element {
   const align = columnAlign(block);
   return (
-    <ScrollView
+    <HScrollBlock
       key={id}
-      horizontal
+      testID={`table-${id}`}
       showsHorizontalScrollIndicator={false}
       style={[styles.table, { borderColor: ctx.palette.sep }]}
       contentContainerStyle={styles.tableContent}
@@ -166,7 +167,7 @@ function tableGrid(block: Extract<MdBlock, { kind: "table" }>, ctx: Ctx, id: str
           ))}
         </View>
       ))}
-    </ScrollView>
+    </HScrollBlock>
   );
 }
 
@@ -197,9 +198,11 @@ function blocks(list: readonly MdBlock[], ctx: Ctx, key: string): JSX.Element[] 
           // An explicit colour (B4): RN's default text colour is black, so in dark
           // mode an answer was black on black. List bodies and quotes are
           // paragraphs too, and inline runs inherit it.
-          <Text key={id} style={[ctx.prose, { color: ctx.palette.label }]}>
-            {inline(block.children, ctx, id)}
-          </Text>
+          <PressArea key={id}>
+            <Text style={[ctx.prose, { color: ctx.palette.label }]}>
+              {inline(block.children, ctx, id)}
+            </Text>
+          </PressArea>
         );
       case "heading":
         return (

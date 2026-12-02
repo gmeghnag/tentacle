@@ -80,6 +80,17 @@ export interface QuitClearHost {
   readonly foreignRef: MutableRefObject<AbortController | null>;
   /** A quit asked for mid-turn: exit when the turn has settled (and was saved). */
   readonly exitPendingRef: MutableRefObject<boolean>;
+  /**
+   * This exit IS a typed quit: the App's exit wrapper ends a daemon-hosted
+   * session then (`closeOnQuit`, docs/eval/session-verbs.md D3). Set here, by
+   * the only place a `y`/a command decides to leave.
+   */
+  readonly quitExitRef: MutableRefObject<boolean>;
+  /**
+   * The `/quit` that left answered `y` to «close it for all»: what `closeOnQuit`
+   * is told (`forAll`). Set with `quitExitRef`, by the same two exits.
+   */
+  readonly quitForAllRef: MutableRefObject<boolean>;
   /** A `/clear` of this TUI's is in flight; the wake gate reads it too. */
   readonly clearingRef: MutableRefObject<boolean>;
   /** How many of this TUI's cleared histories have not arrived yet (C6/L6a). */
@@ -108,6 +119,21 @@ export interface QuitClearHost {
   readonly runQuit: RunQuit | undefined;
   /** `connect`: quitting only detaches, so a job or a turn is not lost. */
   readonly detachOnQuit: boolean;
+  /** The runtime's `/quit` ENDS a daemon-hosted session: called by the exit (`forAll` = confirmed). */
+  readonly closeOnQuit: ((forAll: boolean) => void) | undefined;
+  /**
+   * How many OTHER clients are on the daemon-hosted session (the phone, a
+   * `connect`): asked ONCE, before the quit decision, when this runtime has a
+   * `closeOnQuit` — a `/quit` here ENDS the session and the person must know
+   * (docs/feat/tui-detach.md's owner amendment). Absent → nothing is asked.
+   */
+  readonly othersOnSession?: () => Promise<number>;
+  /**
+   * That ONE answer, once it lands: null until it does. A PORT field like every
+   * other ref here (S8's H1/M2): a latch created in this hook would be a second
+   * source for a fact the App already owns the refs of.
+   */
+  readonly othersProbeRef: MutableRefObject<number | null>;
   /** `level: "warn"` marks a harness line the person should notice (docs/feat/harness-notices.md S2). */
   readonly pushNotice: (text: string, level?: "warn") => void;
   readonly wakeIfPending: () => void;
@@ -124,7 +150,7 @@ export interface QuitClearHost {
 /** What `App` names from this feature. The identifiers are the pre-S8 ones. */
 export interface QuitClearLayer {
   /** `/quit`'s decision (`quitCommandStep`) and its `y` confirmation. */
-  requestQuit(confirmed: boolean): void;
+  requestQuit(confirmed: boolean, closeForAll?: boolean): void;
   /** Ask the daemon to reset the conversation; the `history{clear}` replaces it. */
   runClear(): void;
   /** `/clear`'s step (`clearCommandStep`): its refusals and the hand-off. */
@@ -139,6 +165,8 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
     abortRef,
     foreignRef,
     exitPendingRef,
+    quitExitRef,
+    quitForAllRef,
     clearingRef,
     ownClearsRef,
     clearAfterTurnRef,
@@ -152,6 +180,9 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
     setQuitConfirm,
     runQuit,
     detachOnQuit,
+    closeOnQuit,
+    othersOnSession,
+    othersProbeRef,
     pushNotice,
     clearHopPending,
     wakeIfPending,
@@ -162,10 +193,12 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
    * `/quit` and `/exit`: the decision is `quitCommandStep`'s (A1); `confirmed`
    * is the `y` of its confirmation. Another device's turn is not mine to stop
    * on the way out (C4), but a run TUI's quit ends the session, so it stops
-   * that one too. On `connect` (`detachOnQuit`) quitting only detaches.
+   * that one too. On a daemon-hosted session the count of other clients is
+   * asked once first (`othersOnSession`): the dialog then names the phone it
+   * would close the session under.
    */
-  const requestQuit = useCallback(
-    (confirmed: boolean): void => {
+  const decideQuit = useCallback(
+    (confirmed: boolean, closeForAll: boolean): void => {
       const agents = backgroundCount(subagentsRef.current);
       // A running SHELL job dies with the session too (owner Q3 (a)) — but only a
       // quit that CLOSES it loses one, so a `connect` detach passes none.
@@ -176,13 +209,21 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
       const scheduleIds = detachOnQuit ? [] : (schedulesRef.current ?? []).map((row) => row.id);
       // A published app goes offline with its session (session apps D9).
       const apps = detachOnQuit ? 0 : liveAppCount(appsRef.current);
+      // The daemon's other clients (`othersOnSession`, and a run TUI's own count).
+      const seen = Math.max(runQuit?.othersOnSession() ?? 0, othersProbeRef.current ?? 0);
+      const others = confirmed ? 0 : seen;
+      // «Close for all» is ONLY a `y` to a dialog that said another client was
+      // attached — and that fact is the ANSWERED dialog's, never re-derived from
+      // this hook's own ref (review round 4 MEDIUM 1: a stale probe made a `y` to
+      // a child-only dialog send `session/close{}`).
+      const forAll = confirmed && closeForAll;
       const step = quitCommandStep({
         running: stateRef.current.running,
         exitPending: exitPendingRef.current,
         foreign: foreignRef.current !== null,
         detaches: detachOnQuit,
-        endsSession: runQuit !== undefined,
-        others: confirmed ? 0 : (runQuit?.othersOnSession() ?? 0),
+        endsSession: runQuit !== undefined || closeOnQuit !== undefined,
+        others,
         agents: confirmed ? 0 : agents,
         jobs: confirmed ? 0 : jobs,
         schedules: confirmed ? 0 : scheduleIds.length,
@@ -191,22 +232,30 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
       });
       if (step === "confirm") {
         setQuitConfirm({
-          others: runQuit?.othersOnSession() ?? 0,
+          others,
           agents,
           jobs,
           ...(scheduleIds.length === 0 ? {} : { scheduleIds }),
           ...(apps === 0 ? {} : { apps }),
+          ...(stateRef.current.running ? { turn: true } : {}),
           names: backgroundNames(subagentsRef.current),
         });
         return;
       }
       if (step === "exit") {
+        // A typed quit: the App's exit wrapper ends a daemon-hosted session
+        // (`closeOnQuit`, docs/feat/session-verbs.md D3) before leaving.
+        quitExitRef.current = true;
+        quitForAllRef.current = forAll;
         exit();
         return;
       }
+      // The same, for the exit the settle runs once the stopped turn is saved.
+      quitExitRef.current = true;
+      quitForAllRef.current = forAll;
       exitPendingRef.current = true;
       pushNotice(
-        "_Stopping the turn so it is saved before exiting — /exit or Ctrl+C again to quit now._",
+        "_Stopping the turn so it is saved before exiting — /quit or Ctrl+C again to quit now._",
       );
       abortRef.current?.abort();
     },
@@ -215,19 +264,51 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
     // re-creates this callback.
     [
       abortRef,
+      appsRef,
+      closeOnQuit,
       detachOnQuit,
       exit,
       exitPendingRef,
       foreignRef,
       jobRowsRef,
-      schedulesRef,
-      appsRef,
+      othersProbeRef,
       pushNotice,
+      quitExitRef,
+      quitForAllRef,
       runQuit,
+      schedulesRef,
       setQuitConfirm,
       stateRef,
       subagentsRef,
     ],
+  );
+
+  /**
+   * The ONE entry point `/quit`, `/exit`, the dialog's `y` and Ctrl+C use. A
+   * daemon-hosted session is asked about its OTHER clients ONCE, before the
+   * decision (docs/feat/tui-detach.md's owner amendment): the probe is async, the
+   * decision is not, so the answer lands in `othersProbeRef` and the decision
+   * runs again. A failed probe answers 0 — the close then stays `ifLast`.
+   */
+  const requestQuit = useCallback(
+    (confirmed: boolean, closeForAll = false): void => {
+      // Probed on EVERY unconfirmed request: a phone may attach after the last one.
+      if (!confirmed && othersOnSession !== undefined) {
+        void othersOnSession().then(
+          (count) => {
+            othersProbeRef.current = Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0;
+            decideQuit(false, false);
+          },
+          () => {
+            othersProbeRef.current = 0;
+            decideQuit(false, false);
+          },
+        );
+        return;
+      }
+      decideQuit(confirmed, closeForAll);
+    },
+    [decideQuit, othersOnSession, othersProbeRef],
   );
 
   /**

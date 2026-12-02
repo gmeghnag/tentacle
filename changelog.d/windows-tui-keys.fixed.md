@@ -1,1 +1,0 @@
-- **Windows terminal fixes.** Ctrl+Backspace deletes the previous word, and the legacy console shows ASCII markers instead of empty boxes.

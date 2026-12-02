@@ -39,6 +39,8 @@ describe("routes", () => {
     expect(controlRoute("PUT", `/v1/apps/${id}`)).toEqual({ kind: "update", id });
     expect(controlRoute("DELETE", `/v1/apps/${id}`)).toEqual({ kind: "delete", id });
     expect(controlRoute("POST", `/v1/apps/${id}/lease`)).toEqual({ kind: "renew", id });
+    expect(controlRoute("POST", `/v1/apps/${id}/offline`)).toEqual({ kind: "offline", id });
+    expect(controlRoute("DELETE", `/v1/apps/${id}/offline`).kind).toBe("method_not_allowed");
     for (const [method, path] of [
       ["GET", "/v1/apps"],
       ["GET", `/v1/apps/${id}`],
@@ -63,46 +65,33 @@ describe("publish and visit", () => {
     expect(result).toEqual({
       id: result.id,
       url: `https://${result.id}.${DOMAIN}/`,
-      leaseExpiresAt: host.clock.at + 300_000,
-      leaseMs: 300_000,
-      renewAfterMs: 60_000,
+      leaseExpiresAt: host.clock.at + 120_000,
+      leaseMs: 120_000,
+      renewAfterMs: 30_000,
     });
     expect(host.lines).toContain(
       `publish ${result.id} key ${publisher.key.slice(0, 8)} ip 127.0.0.1 bytes ${Buffer.byteLength(HTML)}`,
     );
   });
 
-  test("a forged Host header or query never changes the QR's encoded url", async () => {
+  test("every top-level visit gets the exact bytes under the strict CSP, no notice first", async () => {
     const host = await startHost();
     const id = await host.publish(publisher);
-    const nav = { ...APP_NAV, "sec-fetch-site": "none" };
-    const plain = await (await host.visit(id, nav)).text();
-    const forged = await host.call("/?host=evil.example&u=https://evil.example/", {
-      host: `${id}.${DOMAIN}`,
-      headers: { ...nav, "x-forwarded-host": "evil.example" },
-    });
-    const body = await forged.text();
-    expect(body).toContain(`<p class="qr-url">https://${id}.${DOMAIN}/</p>`);
-    expect(body).not.toContain("evil.example");
-    expect(body).toBe(plain);
-  });
-
-  test("a link gets the warning; the same-origin navigation the exact bytes", async () => {
-    const host = await startHost();
-    const id = await host.publish(publisher);
-    const warning = await host.visit(id, { ...APP_NAV, "sec-fetch-site": "none" });
-    expect(warning.status).toBe(200);
-    const page = await warning.text();
-    expect(page).toContain("published by a tentacle user");
-    expect(page).not.toContain("héllo");
-
-    const app = await host.visit(id);
-    expect(app.status).toBe(200);
-    expect(Array.from(new Uint8Array(await app.arrayBuffer()))).toEqual(
-      Array.from(new TextEncoder().encode(HTML)),
-    );
-    for (const [name, value] of Object.entries(appResponseHeaders())) {
-      expect([name, app.headers.get(name)]).toEqual([name, value]);
+    for (const headers of [
+      APP_NAV,
+      { ...APP_NAV, "sec-fetch-site": "none" },
+      { ...APP_NAV, "sec-fetch-site": "cross-site" },
+      {},
+    ]) {
+      const app = await host.visit(id, headers);
+      expect(app.status).toBe(200);
+      expect(Array.from(new Uint8Array(await app.arrayBuffer()))).toEqual(
+        Array.from(new TextEncoder().encode(HTML)),
+      );
+      for (const [name, value] of Object.entries(appResponseHeaders())) {
+        expect([name, app.headers.get(name)]).toEqual([name, value]);
+      }
+      expect(app.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
     }
     const head = await host.call("/?x=1", {
       method: "HEAD",
@@ -112,42 +101,12 @@ describe("publish and visit", () => {
     expect(head.status).toBe(200);
     expect(head.headers.get("content-security-policy")).toContain("connect-src 'none'");
     expect(await head.text()).toBe("");
-  });
-
-  test("the framed app: only as this origin's iframe, never top level, never skipping the warning", async () => {
-    const host = await startHost();
-    const id = await host.publish(publisher);
-    const frame = { ...APP_NAV, "sec-fetch-dest": "iframe" };
-    const call = (headers: Record<string, string>) =>
-      host.call("/_frame", { host: `${id}.${DOMAIN}`, headers });
-    // The wrapper without an ack names no address, and carries the sandboxed frame.
-    const wrapper = await host.visit(id, { ...APP_NAV, "sec-fetch-site": "none" });
-    const page = await wrapper.text();
-    expect(page).toContain('sandbox="allow-scripts"');
-    expect(wrapper.headers.get("content-security-policy")).toContain("frame-src 'self'");
-
-    const ok = await call(frame);
-    expect(ok.status).toBe(200);
-    expect(await ok.text()).toBe(HTML);
-    expect(ok.headers.get("x-frame-options")).toBe("SAMEORIGIN");
-    expect(ok.headers.get("content-security-policy")).toContain("frame-ancestors 'self'");
-    expect(ok.headers.get("content-security-policy")).toContain("sandbox allow-scripts");
-
-    // Top level (typed or linked), another origin's or site's frame, no Fetch Metadata.
-    for (const headers of [
-      APP_NAV,
-      { ...APP_NAV, "sec-fetch-site": "none" },
-      { ...frame, "sec-fetch-site": "cross-site" },
-      { ...frame, "sec-fetch-site": "same-site" },
-      {},
-    ]) {
-      const refused = await call(headers);
-      expect(refused.status).toBe(404);
-      expect(await refused.text()).not.toContain("héllo");
-    }
-    // The real path still answers a top-level visit with the warning, not the app.
-    const link = await host.visit(id, { ...frame, "sec-fetch-site": "cross-site" });
-    expect(await link.text()).toContain("published by a tentacle user");
+    // The framed copy behind the old dialog is gone.
+    const frame = await host.call("/_frame", {
+      host: `${id}.${DOMAIN}`,
+      headers: { ...APP_NAV, "sec-fetch-dest": "iframe" },
+    });
+    expect(frame.status).toBe(404);
   });
 
   test("the app is served from the real fs store and survives a restart", async () => {
@@ -178,7 +137,7 @@ describe("publish and visit", () => {
     const renewed = await host.signed(publisher, "POST", `/v1/apps/${id}/lease`);
     expect(renewed.status).toBe(200);
     expect(AppsLeaseResultSchema.parse(await renewed.json()).leaseExpiresAt).toBe(
-      host.clock.at + 300_000,
+      host.clock.at + 120_000,
     );
     const updated = await host.signed(publisher, "PUT", `/v1/apps/${id}`, "<p>two</p>");
     expect(updated.status).toBe(200);
@@ -193,6 +152,25 @@ describe("publish and visit", () => {
     expect(host.memory.records.get(id)?.state).toBe("deleted");
     expect((await host.visit(id)).status).toBe(410);
     expect(host.lines).toContain(`delete ${id}`);
+  });
+
+  test("offline: down at once, only by its key, revived by its PUT at the same URL", async () => {
+    const host = await startHost();
+    const id = await host.publish(publisher);
+    const path = `/v1/apps/${id}/offline`;
+    const stranger = await createPublisher();
+    expect((await host.signed(stranger, "POST", path)).status).toBe(403);
+    expect((await host.signed(publisher, "POST", path, "x")).status).toBe(400);
+    expect((await host.visit(id)).status).toBe(200);
+    expect((await host.signed(publisher, "POST", path)).status).toBe(204);
+    expect(host.memory.contents.size).toBe(0);
+    expect(host.memory.records.get(id)?.state).toBe("expired");
+    expect((await host.visit(id)).status).toBe(503);
+    expect(host.lines).toContain(`offline ${id}`);
+    expect((await host.signed(publisher, "POST", path)).status).toBe(204);
+    const updated = await host.signed(publisher, "PUT", `/v1/apps/${id}`, "<p>again</p>");
+    expect(updated.status).toBe(200);
+    expect(await (await host.visit(id)).text()).toBe("<p>again</p>");
   });
 
   test("a lapsed lease: offline, swept, then revived at the same URL", async () => {

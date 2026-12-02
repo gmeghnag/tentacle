@@ -80,8 +80,14 @@ import {
 import {
   AgentKillParamsSchema,
   AgentKillResultSchema,
+  AppRepublishParamsSchema,
+  AppRepublishResultSchema,
+  AppSyncParamsSchema,
+  AppSyncResultSchema,
   AppUnpublishParamsSchema,
   AppUnpublishResultSchema,
+  AppsOfflineParamsSchema,
+  AppsOfflineResultSchema,
   BrowserStatusParamsSchema,
   BrowserStatusResultSchema,
   CancelParamsSchema,
@@ -236,6 +242,18 @@ export const Method = {
    * (docs/feat/session-apps-publish.md). An older daemon answers `MethodNotFound`.
    */
   AppUnpublish: "session/app_unpublish",
+  /**
+   * The publisher is leaving: this session's apps go offline now
+   * (docs/fix/apps-down-on-exit.md). An older daemon answers `MethodNotFound`.
+   */
+  AppsOffline: "session/apps_offline",
+  /**
+   * The owner publishes an offline app again at the same address
+   * (docs/fix/apps-down-on-exit.md). An older daemon answers `MethodNotFound`.
+   */
+  AppRepublish: "session/app_republish",
+  /** The owner stops keeping an app updated. An older daemon answers `MethodNotFound`. */
+  AppSync: "session/app_sync",
   /**
    * The user starts / stops / resumes a workflow run, or re-runs one step
    * (docs/feat/agent-workflows.md D3). An older daemon answers `MethodNotFound`.
@@ -468,6 +486,9 @@ export const RequestSchemas: Readonly<Record<MethodName, RequestSchema>> = {
     result: ScheduleCreateResultSchema,
   },
   [Method.AppUnpublish]: { params: AppUnpublishParamsSchema, result: AppUnpublishResultSchema },
+  [Method.AppsOffline]: { params: AppsOfflineParamsSchema, result: AppsOfflineResultSchema },
+  [Method.AppRepublish]: { params: AppRepublishParamsSchema, result: AppRepublishResultSchema },
+  [Method.AppSync]: { params: AppSyncParamsSchema, result: AppSyncResultSchema },
   [Method.Workflow]: { params: WorkflowParamsSchema, result: WorkflowResultSchema },
   [Method.WorkflowStep]: {
     params: WorkflowStepParamsSchema,

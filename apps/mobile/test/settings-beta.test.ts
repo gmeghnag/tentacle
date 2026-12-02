@@ -80,39 +80,39 @@ describe("App hands Settings the stored record and its writer", () => {
   });
 });
 
-/** docs/feat/mobile-theme-beta.md: the Figtree try-out switch, wired end to end. */
-describe("Beta → Figtree font", () => {
-  test("a third switch, named as the owner asked (English since 28/11), rendering the stored value", () => {
-    expect(settings).toContain('title="Figtree font"');
-    expect(settings).toContain('accessibilityLabel="Figtree font"');
-    expect(settings).not.toContain("Lato");
-    expect(settings).toContain('testID="beta-theme-figtree"');
-    expect(settings).toContain("value={themeBeta.figtree}");
-    expect(settings).toContain(
-      "onValueChange={(figtree) => onThemeBeta({ ...themeBeta, figtree })}",
-    );
+/** docs/feat/mobile-beta-defaults.md: Figtree graduated (no switch); compact shell rows ON. */
+describe("Beta defaults: Figtree is the app font, compact shell rows stay a switch", () => {
+  test("the Figtree switch, its props and its store are gone", () => {
+    expect(settings).not.toContain("beta-theme-figtree");
+    expect(settings).not.toContain("Figtree font");
+    expect(settings).not.toContain("themeBeta");
+    expect(settings).not.toContain("onThemeBeta");
+    expect(app).not.toContain("THEME_SETTINGS");
+    expect(app).not.toContain("onThemeBeta");
+    expect(app).not.toContain("theme-settings");
   });
 
-  test("App feeds it the remembered switch and writes through the holder", () => {
-    expect(app).toContain("themeBeta={theme.settings}");
-    expect(app).toContain("onThemeBeta={theme.select}");
-    expect(app).toContain("THEME_SETTINGS.set(next)");
-    expect(app).toContain("THEME_SETTINGS.subscribe(setThemeSettings)");
-  });
-
-  test("the app's ONE palette and font come from themeFor, live (no restart)", () => {
-    // Mutation: a `paletteFor(useColorScheme())` left in place would ignore the switch.
+  test("the app's ONE palette and font come from themeFor; the faces load unconditionally", () => {
     expect(app).not.toContain("paletteFor(");
-    expect(app).toContain("themeFor(useColorScheme(), themeSettings, figtreeReady)");
+    expect(app).toContain("themeFor(useColorScheme(), figtreeReady)");
+    expect(app).toContain("loadFigtree().then(");
+    expect(app).not.toContain("figtree || figtreeReady");
     expect(app).toContain("const palette = theme.palette;");
-    // ONE provider, at the root: every screen (and the lock) is inside it.
     expect(app).toContain(
       "<SafeAreaProvider>\n      <AppFontContext.Provider value={theme.font}>\n        <AppShell theme={theme} />",
     );
   });
 
-  test("the faces load only when the switch is on", () => {
-    expect(app).toContain("if (!themeSettings.figtree || figtreeReady) return;");
-    expect(app).toContain("loadFigtree().then(");
+  test("a failed font load is logged to the app log, once, not shown", () => {
+    expect(app).toContain(
+      'APP_LOG.log("warn", "client-error", { source: "font", ...errorShape(error) });',
+    );
+    expect(settings).not.toContain("theme-error");
+  });
+
+  test("compact shell rows stay a switch on the stored value", () => {
+    expect(settings).toContain('testID="beta-compact-shell"');
+    expect(settings).toContain("value={shellRows.compactShell}");
+    expect(app).toContain("onShellRows={shellRows.select}");
   });
 });
