@@ -106,11 +106,23 @@ function linkRenderer(link: Styler, href: Styler) {
   };
 }
 
-/** One `Marked` per mode, built on first use (`Marked` is exported, marked.d.ts:579). */
-const renderers = new Map<ThemeMode, Marked>();
+/**
+ * One `Marked` per mode AND chalk level, built on first use (`Marked` is
+ * exported, marked.d.ts:579).
+ *
+ * The level is part of the key because `chalk.hex(…)` BAKES the level in force
+ * when it is called (chalk 5 reads it in the `hex` getter to pick ansi16 /
+ * ansi256 / ansi16m), so a renderer built at level 0 emits ansi16 codes forever
+ * — and `chalk.level` is process-wide and may be raised afterwards (the suite
+ * forces 3, and `bun test --parallel` shares the process with the files that
+ * rendered before it). Keyed by the level, the next render rebuilds instead of
+ * painting the old palette.
+ */
+const renderers = new Map<string, Marked>();
 
 function rendererFor(mode: ThemeMode): Marked {
-  let marked = renderers.get(mode);
+  const key = `${mode}:${chalk.level}`;
+  let marked = renderers.get(key);
   if (!marked) {
     if (mode === "dark") {
       // No options, so `marked-terminal`'s defaults (named ANSI colours) are what
@@ -128,7 +140,7 @@ function rendererFor(mode: ThemeMode): Marked {
         linkRenderer(options.link as Styler, options.href as Styler),
       );
     }
-    renderers.set(mode, marked);
+    renderers.set(key, marked);
   }
   return marked;
 }

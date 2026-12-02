@@ -613,3 +613,51 @@ packages/tui/test/attach-connect.e2e.test.tsx` → **8 pass, 0 fail, 45 expect()
 calls** (the new C2 makes 8 where Round 3 saw 7). `bunx biome check
 packages/tui/test/connect-functest-c.test.tsx`: clean. Simulator gate: not run —
 unchanged code path, its titles stay pinned off.
+
+### Fix round 2 — the gate's six light-Markdown failures
+
+*— claude-code (child agent; my exact model id is not exposed in-process), 2026-12-02*
+
+**The finding.** `bun run test` failed exactly the six light-mode cases of
+`packages/tui/test/markdown.test.ts` (`light Markdown paints the md.* tokens`,
+`{ toContain }`), while that file **passed on its own** — and passed for the
+whole `packages/tui/test` directory, in parallel mode too. So `bun test --parallel` shares
+the module registry across files in one worker (the very thing the suite's
+`beforeAll`/`afterAll` around `setThemeMode` was written for): an earlier file in
+the process had already rendered light Markdown while `chalk.level` was 0, and
+`renderMarkdown`'s `Map` cached that renderer for the whole process.
+
+**Root cause (one sentence).** `chalk.hex(…)` reads `chalk.level` in the `hex`
+GETTER (chalk 5.6.2 `source/index.js:97-101`) and bakes the level into the
+styler's open code, so the cached light `Marked` built at level 0 emitted ansi16
+codes (`\u001b[31m`) forever and never the `md.*` truecolor tokens the suite
+measured after forcing `chalk.level = 3`. Latent since the light renderer landed;
+not caused by this task.
+
+**Evidence (repro, `.tentacle/tmp/auto-title-default/repro.ts`, pasted):**
+
+```ts
+chalk.level = 0;
+const cold = renderMarkdown("`code`", "light");   // "code"
+chalk.level = 3;
+const warm = renderMarkdown("`code`", "light");   // "\u001b[0m\u001b[31mcode\u001b[39m\u001b[0m"
+const open = chalk.hex(tokens.light.md.code)("X").replace("X\u001b[39m", ""); // "\u001b[38;2;149;56;0m"
+warm.includes(open + "code");                      // false
+```
+
+**Fix (`packages/tui/src/markdown.ts:117-133`).** The renderer cache is keyed by
+`mode` **and** `chalk.level` (`const key = \`${mode}:${chalk.level}\``), so a
+render after a level change rebuilds instead of painting the old palette — the
+repo's own "read `chalk.level` at call time, never at import" rule. Bounded: 2
+modes × 4 levels. No token, option or byte of the dark golden changes (its
+assertion still passes), and nothing outside this module is touched.
+
+**Red → green.** The regression case is a **child process**
+(`markdown.test.ts:184-215`): this file's own renders already build the cache at
+level 3, so only a fresh process can show the poisoning. Red before the fix —
+`Expected: "ok" / Received: "bad \"\u001b[0m\u001b[31mcode\u001b[39m\u001b[0m\""`;
+green after. Targeted: `bun test packages/tui/test/markdown.test.ts` → 18 pass,
+0 fail; `bun test packages/tui/test/theme-contrast.test.ts
+packages/tui/test/read-highlight.test.ts packages/tui/test/render-lines.test.ts`
+→ 183 pass, 0 fail. `bunx biome check` on both changed files: clean. Full gate:
+not run here (the orchestrator's script runs it).
