@@ -1081,7 +1081,7 @@ async function migrate(input: ConfigRunInput): Promise<ConfigRunResult> {
   if (!snapshot.ok) {
     return snapshot.result;
   }
-  const plan = planMigration(snapshot.text);
+  const plan = planMigration(snapshot.text, envOf(input));
   if (plan.kind === "nothing") {
     return { code: 0, out: line("nothing to migrate"), err: "" };
   }
@@ -1101,6 +1101,13 @@ async function migrate(input: ConfigRunInput): Promise<ConfigRunResult> {
     ),
     ...(plan.hasComments
       ? [line("comments inside the rewritten parts are kept only in the backup")]
+      : []),
+    ...(plan.keyless.length > 0
+      ? [
+          line(
+            `TENTACLE_MODEL_API_KEY reaches only the main model, not: ${plan.keyless.join(", ")}`,
+          ),
+        ]
       : []),
   ].join("");
   const preview = maskedDiff(plan.before, plan.after) + notes;

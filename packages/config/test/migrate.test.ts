@@ -241,3 +241,40 @@ describe("migrationDifferences is the safety net", () => {
     ).toContain("the base settings: title model");
   });
 });
+
+/** A keyless main model, and an entry on the same server. */
+const KEYLESS = JSON.stringify({
+  model: { baseURL: "https://llm.example.com/v1", model: "big" },
+  models: { fast: { model: "small" } },
+});
+
+describe("planMigration and the environment's connection (review round 1, 2)", () => {
+  test.each([
+    ["TENTACLE_MODEL_API_KEY", "sk-env"],
+    ["TENTACLE_MODEL_BASE_URL", "https://other.example.com/v1"],
+  ])("%s reaching an inheriting entry today refuses the migration", (name, value) => {
+    const result = planMigration(KEYLESS, { [name]: value });
+    expect(result.kind).toBe("refused");
+    if (result.kind === "refused") {
+      expect(result.error).toContain(name);
+      expect(result.details).toContain("the base settings: one of the models");
+      expect(JSON.stringify(result)).not.toContain(value);
+    }
+  });
+
+  test("the variable changes nothing when no entry inherits: the file never holds it", () => {
+    const result = planMigration('{ "model": { "model": "big" } }', {
+      TENTACLE_MODEL_API_KEY: "sk-env",
+      TENTACLE_MODEL_BASE_URL: "https://other.example.com/v1",
+    });
+    expect(result.kind).toBe("plan");
+    expect(JSON.stringify(result)).not.toContain("sk-env");
+    expect(JSON.stringify(result)).not.toContain("other.example.com");
+  });
+
+  test("the plan names the aliases a keyless main model's variable will not reach", () => {
+    expect(plan(KEYLESS).keyless).toEqual(["fast"]);
+    expect(plan('{ "model": { "model": "big" } }').keyless).toEqual([]);
+    expect(plan(OWNER).keyless).toEqual([]);
+  });
+});

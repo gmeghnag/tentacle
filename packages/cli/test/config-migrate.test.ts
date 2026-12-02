@@ -35,9 +35,15 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const run = (
-  over: { yes?: boolean; ask?: (prompt: string) => Promise<string>; fs?: ConfigFs } = {},
+  over: {
+    yes?: boolean;
+    ask?: (prompt: string) => Promise<string>;
+    fs?: ConfigFs;
+    env?: Record<string, string>;
+  } = {},
 ) =>
   runConfig({
+    env: over.env ?? {},
     op: { kind: "migrate" },
     configPath: path,
     json: false,
@@ -51,6 +57,25 @@ const run = (
 const backups = () => readdirSync(dir).filter((name) => name.includes(".bak-"));
 
 describe("config migrate", () => {
+  const KEYLESS = '{ "model": { "model": "big" }, "models": { "fast": { "model": "small" } } }';
+
+  test("an env key an entry inherits today refuses: nothing written, no backup", async () => {
+    writeFileSync(path, KEYLESS);
+    const result = await run({ yes: true, env: { TENTACLE_MODEL_API_KEY: SECRET } });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("TENTACLE_MODEL_API_KEY");
+    expect(result.out + result.err).not.toContain(SECRET);
+    expect(readFileSync(path, "utf8")).toBe(KEYLESS);
+    expect(backups()).toEqual([]);
+  });
+
+  test("without the variable it migrates, and says which aliases it would not reach", async () => {
+    writeFileSync(path, KEYLESS);
+    const result = await run({ yes: true });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain("TENTACLE_MODEL_API_KEY reaches only the main model, not: fast");
+  });
+
   test("--yes writes the new file, and the backup holds the old one", async () => {
     const result = await run({ yes: true });
     expect(result.code).toBe(0);

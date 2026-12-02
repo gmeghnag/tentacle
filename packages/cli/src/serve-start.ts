@@ -174,6 +174,11 @@ function logTailOf(path: string): string[] {
   }
 }
 
+/** What the started daemon gets as `--model`. `?? {}`: a partial test config. */
+function daemonModel(config: TentacleConfig): string {
+  return Object.keys(config.providers ?? {}).length > 0 ? modelLabel(config) : config.model;
+}
+
 /**
  * The daemon this hop starts, or one honest refusal. TOTAL: every failure is a
  * `failed` notice (never a throw), because it is called from a build that must
@@ -241,9 +246,10 @@ export async function ensureDaemon(
         "--port",
         "0",
         ...(config.profile !== undefined ? ["--profile", config.profile] : []),
-        // The alias when there is one: a bare server id would be sent to the main
-        // provider, which may be another server (docs/feat/model-providers.md D4).
-        ...(config.model !== "" ? ["--model", modelLabel(config)] : []),
+        // A new-shape file: the alias, since a bare server id would be sent to the
+        // main provider, which may be another server (docs/feat/model-providers.md
+        // D4). An old one: the id, because `daemon --model <entry>` is refused.
+        ...(config.model !== "" ? ["--model", daemonModel(config)] : []),
         // D2: a detach's daemon is for THIS laptop's background work, not for a
         // phone: `--no-relay` wins over the config (`serve-relay.ts`).
         ...(input.relay === false ? ["--no-relay"] : []),

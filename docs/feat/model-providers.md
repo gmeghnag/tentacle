@@ -681,6 +681,34 @@ the on-screen label have no mutation.
 S2, S3 and S4 are not started. Each has its own branch; S2 and S4 wait for the
 owner's mockup choice.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+| Finding | Fix |
+| --- | --- |
+| 1: stale shipped skill | `bun run skills:gen`. The file then broke its 12 000 character cap (12 220), so some repeated hand-written lines in `builtin-skills/tentacle/SKILL.md` were cut (the "Update" how-to, one `explain` line) |
+| 2: migrate loses an env key | `planMigration(text, env)` also runs D7's safety check with the shell's `TENTACLE_PROVIDER` / `_MODEL_BASE_URL` / `_MODEL_API_KEY`; a difference refuses and names the variables, never a value. The variables never reach the new file. If the main model has no key in the file and entries share its server, the preview also names the aliases `TENTACLE_MODEL_API_KEY` will not reach |
+| 3: old-shape `--model <entry>` breaks the daemon start | `serve-start.ts` (`daemonModel`) passes the alias only for a new-shape file, else the server id |
+
+**Red first** (new tests, before the fix): `45 pass, 7 fail` — the two env
+refusals and the alias list (`migrate.test.ts`), the two CLI migrate rows, the
+old-shape daemon start (`serve-start.test.ts`), `every generated block is
+current` (`builtin-skills.test.ts`).
+
+**Mutations** (each put back)
+
+| Broken on purpose | Test that failed |
+| --- | --- |
+| The env check gets an empty environment | both env refusals, and the CLI refusal |
+| The alias list is always empty | `the plan names the aliases…`, `…says which aliases it would not reach` |
+| `daemonModel` always the label | `an OLD-shape --model <entry> start passes the id` |
+| `daemonModel` always the id | `the daemon is started on the ALIAS` |
+
+After: `config/test` + the touched `cli` files, 683 pass / 0 fail; biome clean
+on them. No mobile production code changed, so no e2e run. The full gate is the
+script's.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-02* (fresh context; same model as the planner, a different model, deepseek, executed)

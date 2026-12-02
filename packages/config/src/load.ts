@@ -1137,7 +1137,7 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
 }
 
 /** The variables that describe the main model's connection. */
-const CONNECTION_VARIABLES = [
+export const CONNECTION_VARIABLES = [
   "TENTACLE_PROVIDER",
   "TENTACLE_MODEL_BASE_URL",
   "TENTACLE_MODEL_API_KEY",

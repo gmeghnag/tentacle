@@ -15,6 +15,7 @@ import {
   validateFileConfig,
 } from "./config-edit.ts";
 import { DEFAULT_ANTHROPIC_BASE_URL } from "./defaults.ts";
+import { CONNECTION_VARIABLES } from "./load.ts";
 import { applyProfile } from "./profile.ts";
 import {
   isLocalURL,
@@ -23,7 +24,7 @@ import {
   lowerProviders,
   usesOldModelShape,
 } from "./providers.ts";
-import { type ResolvedConfig, resolveConfig } from "./resolve.ts";
+import { type Env, type ResolvedConfig, resolveConfig } from "./resolve.ts";
 import type {
   FileConfig,
   ModelConfig,
@@ -54,6 +55,11 @@ export type MigrationPlan =
       readonly renamed: readonly RenamedAlias[];
       /** The old file has comments; those inside the rewritten parts are lost. */
       readonly hasComments: boolean;
+      /**
+       * Entries that shared a keyless main model's server: `TENTACLE_MODEL_API_KEY`
+       * reached them, and in the new shape it reaches only the main model.
+       */
+      readonly keyless: readonly string[];
     };
 
 /** Where a key comes from, as the file says it. Compared, never printed. */
@@ -126,10 +132,10 @@ const modelKey = (m: OldModel): string =>
 
 const callKey = (m: OldModel): string => modelKey({ ...m, contextWindow: undefined });
 
-/** Resolve a view with no environment: a migration is about the file alone. */
-function resolveView(file: FileConfig): ResolvedConfig {
+/** Resolve a view of the file alone, unless the check passes connection variables. */
+function resolveView(file: FileConfig, env: Env = {}): ResolvedConfig {
   const lowered = lowerProviders(file);
-  return resolveConfig({ fileConfig: lowered.fileConfig, lowered, env: {}, defaultCwd: "/" });
+  return resolveConfig({ fileConfig: lowered.fileConfig, lowered, env, defaultCwd: "/" });
 }
 
 function viewFile(file: FileConfig, profile: string | undefined): FileConfig {
@@ -487,8 +493,8 @@ const asText = (key: KeySetting, newShape: boolean): KeySetting =>
   !newShape && key[0] === "variable" ? ["file", key[1]] : key;
 
 /** Everything a view does with models, by what it does and not by name. */
-function facts(file: FileConfig): Readonly<Record<string, unknown>> {
-  const r = resolveView(file);
+function facts(file: FileConfig, env: Env): Readonly<Record<string, unknown>> {
+  const r = resolveView(file, env);
   const newShape = file.providers !== undefined;
   const mainKey = asText(keyOfResolved(r.apiKeySource, r.apiKey, r.apiKeyCommand), newShape);
   const main: Call = {
@@ -542,8 +548,8 @@ function facts(file: FileConfig): Readonly<Record<string, unknown>> {
 }
 
 /** The models a view offers under any name, for "is every old one still there?". */
-function offered(file: FileConfig): string[] {
-  const r = resolveView(file);
+function offered(file: FileConfig, env: Env): string[] {
+  const r = resolveView(file, env);
   const newShape = file.providers !== undefined;
   const mainKey = asText(keyOfResolved(r.apiKeySource, r.apiKey, r.apiKeyCommand), newShape);
   return Object.values(r.models).map((m) =>
@@ -575,27 +581,74 @@ const canonical = (value: unknown): string =>
  * Every way the new file would behave differently from the old one, named by
  * place and setting (never a value: one may be a key). Empty: safe to write.
  */
-export function migrationDifferences(before: FileConfig, after: FileConfig): string[] {
+export function migrationDifferences(
+  before: FileConfig,
+  after: FileConfig,
+  env: Env = {},
+): string[] {
   const out: string[] = [];
   for (const profile of [undefined, ...Object.keys(before.profiles ?? {})]) {
     const place = profile === undefined ? "the base settings" : `profile ${profile}`;
     const [oldView, newView] = [viewFile(before, profile), viewFile(after, profile)];
-    const [oldFacts, newFacts] = [facts(oldView), facts(newView)];
+    const [oldFacts, newFacts] = [facts(oldView, env), facts(newView, env)];
     for (const [name, value] of Object.entries(oldFacts)) {
       if (canonical(value) !== canonical(newFacts[name])) {
         out.push(`${place}: ${name}`);
       }
     }
-    const kept = new Set(offered(newView));
-    if (offered(oldView).some((model) => !kept.has(model))) {
+    const kept = new Set(offered(newView, env));
+    if (offered(oldView, env).some((model) => !kept.has(model))) {
       out.push(`${place}: one of the models`);
     }
   }
   return out;
 }
 
-/** The whole migration, planned and checked. Writes nothing. */
-export function planMigration(text: string): MigrationPlan {
+/** The aliases `MigrationPlan.keyless` names. */
+function keylessSharers(views: readonly View[]): string[] {
+  const names = new Set<string>();
+  for (const view of views) {
+    if (view.main.model.connection.key[0] !== "none") {
+      continue;
+    }
+    for (const [name, alias] of view.entries) {
+      if (alias !== view.main && view.resolved.models[name]?.apiKeySource === "inherited") {
+        names.add(alias.name);
+      }
+    }
+  }
+  return [...names];
+}
+
+/**
+ * Old entries inherit the shell's connection variables from the main model; new
+ * aliases do not. A refusal when that changes anything, else `undefined`.
+ */
+function environmentRefusal(
+  before: FileConfig,
+  after: FileConfig,
+  env: Env,
+): MigrationPlan | undefined {
+  const set = CONNECTION_VARIABLES.filter((name) => Boolean(env[name]));
+  if (set.length === 0) {
+    return undefined;
+  }
+  const connection = Object.fromEntries(set.map((name) => [name, env[name]]));
+  const details = migrationDifferences(before, after, connection);
+  return details.length === 0
+    ? undefined
+    : {
+        kind: "refused",
+        error: `with ${set.join(", ")} set, the new file would not behave the same (only the main model reads it): unset it, migrate, then write it in the provider`,
+        details,
+      };
+}
+
+/**
+ * The whole migration, planned and checked. Writes nothing. `env` only feeds the
+ * check: its values never reach the new file.
+ */
+export function planMigration(text: string, env: Env = {}): MigrationPlan {
   const parsed = parseConfigText(text);
   if (!parsed.ok) {
     return { kind: "refused", error: parsed.error, details: parsed.details ?? [] };
@@ -626,6 +679,10 @@ export function planMigration(text: string): MigrationPlan {
       details: differences,
     };
   }
+  const refused = environmentRefusal(file, plan.config, env);
+  if (refused !== undefined) {
+    return refused;
+  }
   return {
     kind: "plan",
     text: plan.text,
@@ -633,5 +690,6 @@ export function planMigration(text: string): MigrationPlan {
     after: plan.value,
     renamed: aliases.renamed,
     hasComments: stripComments(text) !== text,
+    keyless: keylessSharers(views),
   };
 }
