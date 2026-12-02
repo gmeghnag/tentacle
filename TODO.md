@@ -5,6 +5,8 @@ the rest are "value-add" improvements layered on the harness.
 
 ## Owner review queue
 
+- [ ] **fix/mobile-stale-running** (owner 2026-12-02 ~11:45, screenshot) — phone kept a finished turn «running» (spinner, hub ring, ■ that stops nothing) and the title «(new)» after a missed turn end / daemon restart + re-attach; daemon said `running:false`; leaving and re-entering fixed it. Re-attach must apply the daemon's turn state + title. Type: fix · Size: M · Blast: cross-module · Suited: strong model.
+
 - [ ] **feat/mobile-tool-group-live** (owner 2026-12-02 ~10:00, mockups `.tentacle/mockups/tool-group-live/` V1 chosen) — phone only: tool group from the 1st call as ONE live row (current tool intent or «Thinking», in place), no «· N done», closes into «❯ Ran N …»; TUI unchanged. Type: feat · Size: M · Blast: cross-module · Suited: strong model.
 
 - [ ] **fix/image-attachment-file** (owner 2026-12-02 01:19 phone report + 09:30 «fix foto allegate», copy into pods too) — an attached photo reaches the model only as vision input, never as a file: materialise it in the workspace `.tentacle/attachments/` and tell the model the path. Type: fix · Size: M · Blast: load-bearing · Suited: strong model.
