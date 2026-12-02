@@ -394,3 +394,52 @@ and Claude ids; Windows.
 **Executor:** its as-built notes are under the first `## Review`, and `## Execution` is
 empty. They are signed claude-sonnet-5-5, but the commits say deepseek. Its list of
 drift and unverified items is useful, and it did admit the `attach` reload gap.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-02*
+
+**Verdict: REQUEST-CHANGES** (2 MEDIUM, 1 LOW). Diff reviewed: `de139c23..88dd0ed6`
+(both fix commits; `git diff HEAD~1` shows only a two-line test change).
+
+| Round 1 finding | Now |
+| --- | --- |
+| 1. Daemon on the cloud server | Fixed: the daemon uses the run's server |
+| 2. `--model qwen` lost | Fixed |
+| 3. Pod daemon stops at start | Fixed; a normal start still stops |
+| 4. `data: null` | Fixed |
+| 5. Missing tests | 5 of 6 fixed; see finding 3 |
+| 6. Missing line | Built, but see finding 2 |
+
+1. **MEDIUM: the started daemon loses the key and limits set in the environment**
+   (`serve-start.ts:195-198`). The daemon now always gets `--model home`. That flag
+   makes it ignore all `TENTACLE_MODEL_*` settings and limits (`load.ts:1414-1418`).
+
+   | How the run started | The run | The daemon |
+   | --- | --- | --- |
+   | `"model": "home"` + `TENTACLE_MODEL_API_KEY` | has the key | no key |
+   | `TENTACLE_MODEL=home` + the same key | has the key | no key |
+   | `"model": "home"` + `TENTACLE_CONTEXT_WINDOW=5000` | 5000 | 128000 |
+   | The server's id is an alias + the same key | has the key | no key |
+
+   A server that needs the key then refuses the moved session. Row 2 is new in this
+   fix, and the S3 plan says to pass nothing there. I missed rows 1, 3 and 4 in Round 1.
+   Fix: pass the name (or the alias the server's answer led to) only when `--model`
+   chose the provider. Otherwise pass nothing: the daemon reads the same file, profile
+   and environment. Extend `daemon-same-server.test.ts` to compare key and window.
+
+2. **MEDIUM: the new line breaks the plan in two ways** (`config-notices.ts:42`).
+   It says `— /model to change`, but S3-OD8 says new text must not mention `/model`
+   until S2 makes it true. It also shows for one model (`home has 1 model`); the plan
+   says only with several. Fix: remove that ending, and need at least 2 models.
+
+3. **LOW: the `attach` profile reload can be tested** (`main.ts:2722`). Execution says
+   that removing `resolveModel` changes nothing. It does: when the recorded id is one
+   of the provider's aliases, the window is 9000 with it and 128000 without it.
+
+**Mutations:** 12 tried on the fixes, all caught. All reverted; `git status` was clean.
+
+**Gate:** 932 pass, 0 fail (all config tests, `list-models`, 10 cli files).
+`bun run typecheck` and `bun run lint` are clean. The full `bun run check` was not run.
+
+Proof scripts: `review4.ts` and `mutate2.ts` in `.tentacle/tmp/model-providers-s3b/`.
