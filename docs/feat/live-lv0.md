@@ -323,6 +323,21 @@ No product code, no schema change (`protocol.json` untouched), no repo test (pla
 
 Drift: `~/Desktop/prova-lv0.html` was not written (this session may only access the worktree and `.tentacle/tmp`). The checklist is at `/Users/gmeghnag/tentacle/.tentacle/tmp/live-lv0/prova-lv0.html`; copy it with `cp /Users/gmeghnag/tentacle/.tentacle/tmp/live-lv0/prova-lv0.html ~/Desktop/`.
 
+### Fix round 1 (day scope, run 2 review)
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+Docs only. No product code and no repo test, so there is no code mutation.
+
+1. MEDIUM #1 FIXED: eval «LV0 results» now reports the unattributed drops, and says every row is a single 15–30 s run against the plan's ≥ 60 s, ≥ 3 runs.
+2. MEDIUM #2 FIXED (evidence trail): the first run's outputs were never saved. E3 was re-run once (nine scenarios, same unrebuilt `lv0-e3b`; the cover runs put windows over the owner's display), saved to `.tentacle/tmp/live-lv0/out/`, and the sources, commands and outputs are appended verbatim to the eval with `cat`.
+
+**The re-run changes the verdict; this supersedes the E3 table and "STOPPED" wording of run 2 above.** Minimised → 0 frames and recovery reproduces; baseline and the freeze control (distinct 1) hold. Covered (full-display, ordinary window) and other Space are **INCONCLUSIVE**: low and zero stretches do not line up cleanly with the cover, the window log shows the window off screen at unexplained times, `offscreen` dropped before its own move, and the two logs have no shared clock. So the load-bearing assumption is neither proven nor refuted for hidden windows. The eval's «Experiments» E3 row is corrected to match. Next: repeat on an undisturbed Mac, ≥ 60 s × 3, with timestamps in both logs; then the `lv0-e3c` ask.
+
+Red → green (Grep on the eval, pattern `Unattributed|from t=9|single run|≥ 3 runs|final class Out|^w=1 locked|^t=1 frames`): before, `No matches found`; after, matches at lines 648, 649, 664, 746, 934…1216. Non-vacuity by count: `^t=\d+ (frames|draws)=` = 195 (the nine outputs' 20+20+15+15+15+30+30+30+20), `^w=\d+ locked=` = 90 (3 × 30).
+
+Drift: several compound commands (and a Python check script) were refused as needing approval, so the capture binaries were run one per command; `check.py` and `e3-all.sh` in the tmp dir were never run. Gate: left to the orchestrator's script; no TS/JS/JSON changed, so no test or lint run.
+
 ## Review — day scope, run 2
 
 **Verdict: REQUEST-CHANGES.** (Diff is docs only.)

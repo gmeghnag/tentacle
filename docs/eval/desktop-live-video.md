@@ -567,7 +567,7 @@ fallbacks that are not listed.
 | E1 | ffmpeg VideoToolbox vs x264 zerolatency, frame-in → packet-out | this Mac | VT p95 ≤ 40 ms at 1080p60 | **run: FAIL** (VT p50 118–234 ms, a ~7-frame queue; x264 21 ms) |
 | E1b | native VT `EnableLowLatencyRateControl` (`vtlat.swift`), synthetic frames | this Mac + `swiftc` | p95 ≤ 16 ms at 1080p30/60 | **run: PASS** (H.264 p95 5.9–6.1 ms, HEVC 6.3 ms at 1080p; 1440p60 10.2 ms; Retina 30 fps 15.3/16.3 ms = edge) |
 | E2 | Noise cipher throughput at video rates | this Mac | ≤ 5 % of a core at 20 Mbit/s | **run: PASS** (2.9–3.8 %) |
-| E3 | SCStream window stream: occluded / moved / minimised window, Space switch, **locked screen** | Mac + Screen Recording grant | occluded window keeps streaming its own pixels; lock → a clean `locked` stop | **run 02/12: FAIL** on covered / minimised / other Space (0 frames, no stop), cause not attributed; lock not run (see «LV0 results») |
+| E3 | SCStream window stream: occluded / moved / minimised window, Space switch, **locked screen** | Mac + Screen Recording grant | occluded window keeps streaming its own pixels; lock → a clean `locked` stop | **run 02/12:** minimised → 0 frames (seen in two runs); covered / other Space **inconclusive**; cause not attributed; single short runs; lock not run (see «LV0 results») |
 | E4 | Custom Cast receiver with `RTCPeerConnection` receiving H.264 from a Chrome tab on the Mac; glass-to-glass by filming a ms clock on both screens | a Chromecast/Google TV + $5 account (unpublished receiver, registered serial) | plays ≥ 30 fps, ≤ 250 ms on LAN | to run — **the load-bearing assumption for (3)** |
 | E5 | LG C2 browser (launched via SSAP) on a receive-only WebRTC test page | the owner's LG | `RTCPeerConnection` exists, H.264 1080p30 decodes | to run |
 | E6 | Cross-home ICE: phone on 5G/CGNAT ↔ Mac at home; candidate-pair type; Network Link Conditioner 2 % loss → freeze/recovery time | phone + Mac | P2P or TURN connects < 3 s; recovery < 1 s at 2 % loss | to run |
@@ -642,24 +642,629 @@ then the E9 arms; LV1 is chosen from those.
 
 *— claude-sonnet-5-5, 2026-12-02*
 
-**E3: FAIL as measured; cause not attributed.** Harness: its own 640x320 AppKit
+**E3: minimised stops the frames (seen in both runs); covered and other-Space
+are INCONCLUSIVE; cause not attributed.** Harness: its own 640x320 AppKit
 window, SCStream `desktopIndependentWindow`, 1280x640 30 fps `420v`,
-whole-plane luma hash; the freeze control gives 1 distinct hash.
+whole-plane luma hash. Every row below is a **single run** of 15–30 s; the plan
+asks for runs of at least 60 s and at least 3 runs, with median and spread, and
+that was not done. Do not pick LV1's premise from this table.
 
-| scenario | frames/s | stop or status |
+| scenario | first run (outputs not saved) | re-run, frames/s (saved, pasted below) |
 |---|---|---|
-| visible (baseline) | 28–31 | — |
-| moved about half off-screen / clamped at x=1478 | 29–32 | — |
-| fully covered (full-display or ordinary window) | 0 | none |
-| minimised | 0 | one `suspended`, then silence |
-| on another Space | 0 | none |
-| screen locked | not run (owner) | — |
+| visible (baseline) | 28–31 | 29–31 |
+| freeze (control) | 1 distinct hash | ~9–12, distinct 1 (2 in one second) |
+| minimised (t=5–10) | 0, one `suspended` | 0 at t=6–9, one `suspended` at t=5, recovers |
+| moved about half off | 29–31 | 29–32 (last sample 3) |
+| `offscreen` (t=5–10) | 30–32 | 1–12 from t=3, before the move, to the end |
+| full-display cover (8 s) | 0, no status | 0 at t=5–8 and 11–13, 7–17 between; ~31 again from t=18 |
+| ordinary-window cover (8 s) | 0, no status | 0 at t=6–8, 14–16, 20–24; low to the end |
+| other Space (`fs`, 8 s) | 0, no status | mostly 0–2 from t=12 to the end |
+| screen locked | not run (owner) | not run (owner) |
 
-The covered window's `draw()` is still called (checked without capture), but
-whether a third-party window also stops is unknown: that needs a new capture
-binary and its grant (`docs/feat/live-lv0.md`, «Ask»).
+**Unattributed drops.** First run: the first baseline went to 0 frames from t=9
+with no known cause; a second baseline and the freeze run fell to ~10 frames/s
+for some seconds. Re-run: `offscreen` dropped before its own move; in the three
+cover runs the window log shows the window off screen (`onscreen=no`) at times
+the scenario does not explain, and at negative x although the harness never
+moved it; in `box` and `fs` it had not come back when the run ended. Someone
+using the Mac (switching Spaces) would fit, but that was not observed or
+controlled. The window log and the capture were started as separate commands,
+so their `w=` and `t=` seconds differ by an unknown offset.
+
+A covered window's `draw()` is still called without capture (`lv0-draw`, 30/s).
+Whether a third-party window also stops is unknown: that needs a new capture
+binary and its grant (`docs/feat/live-lv0.md`, «Ask»). E3 needs a repeat on an
+undisturbed Mac, ≥ 60 s × 3, with a shared clock in both logs.
 
 **E9: not run** (ordered after the E3 premise), so there is no (a)/(b)/(c)
 table and **no LV1 stack recommendation**. Encoder-only synthetic numbers are
 in the night-run note above. Open owner question if real windows also stop:
 stream only visible windows (recommended) or whole display with `neverCapture`.
+
+#### E3 evidence: sources, commands, outputs (re-run, 2026-12-02 ~11:40)
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+Build: `swiftc -O <name>.swift -o bin/<name>` for each source (binaries not
+rebuilt for the re-run). `$D` = `.tentacle/tmp/live-lv0` (absolute paths were used).
+The first run's `e3-run.sh` did not produce the first-run table and is superseded.
+
+```sh
+# baseline 20 s; freeze 20 s; min, move, offscreen 15 s
+$D/bin/disclaim-run $D/bin/lv0-e3b <seconds> [mode] > $D/out/e3-<name>.txt
+# cover | box | fs: three separate commands, the first two in the background
+$D/bin/lv0-winlist 30 > $D/out/e3-<name>-win.txt
+$D/bin/lv0-cover 8 <name> 10
+$D/bin/disclaim-run $D/bin/lv0-e3b 30 > $D/out/e3-<name>.txt
+# draw-box (no capture): cover in the background
+$D/bin/lv0-cover 8 box 6
+$D/bin/lv0-draw 20 > $D/out/e3-draw-box.txt
+```
+
+`disclaim-run.swift`
+```swift
+// disclaim-run <exe> [args…]: spawn <exe> as its OWN TCC responsible process
+// (responsibility_spawnattrs_setdisclaim, as native/desktop-mac Disclaim.swift), wait, return its code.
+import Darwin
+typealias SetDisclaimFn = @convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>?, Int32) -> Int32
+guard CommandLine.arguments.count >= 2,
+      let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_spawnattrs_setdisclaim") else {
+    fputs("disclaim-run: no exe or no SPI\n", stderr); exit(2)
+}
+let setDisclaim = unsafeBitCast(sym, to: SetDisclaimFn.self)
+var attr: posix_spawnattr_t?
+posix_spawnattr_init(&attr)
+guard setDisclaim(&attr, 1) == 0 else { fputs("disclaim-run: setdisclaim failed\n", stderr); exit(2) }
+let args = Array(CommandLine.arguments.dropFirst())
+var argv: [UnsafeMutablePointer<CChar>?] = args.map { strdup($0) }; argv.append(nil)
+var pid: pid_t = 0
+let rc = posix_spawn(&pid, args[0], nil, &attr, &argv, environ)
+guard rc == 0 else { fputs("disclaim-run: spawn failed \(rc)\n", stderr); exit(2) }
+var status: Int32 = 0
+waitpid(pid, &status, 0)
+exit((status >> 8) & 0xff)
+```
+
+`lv0-e3b.swift`
+```swift
+// LV0 E3b: fixed E3 harness (whole-plane luma hash; E3's patch missed the digits, hash was constant = vacuous control).
+// Usage: lv0-e3b <seconds> [min|move|offscreen] [freeze]
+import AppKit
+import ScreenCaptureKit
+import CoreMedia
+import CoreVideo
+
+final class Painter: NSView {
+    var counter = 0
+    override func draw(_ r: NSRect) {
+        NSColor.black.setFill(); r.fill()
+        let s = "\(counter)" as NSString
+        s.draw(at: NSPoint(x: 20, y: 60), withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 120, weight: .bold), .foregroundColor: NSColor.white])
+    }
+}
+
+final class Out: NSObject, SCStreamOutput, SCStreamDelegate {
+    let lock = NSLock()
+    var hist: [String: Int] = [:]
+    var seen = Set<UInt64>()
+    var frames = 0
+    var stopped: String? = nil
+    func stream(_ s: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of t: SCStreamOutputType) {
+        guard t == .screen else { return }
+        var st = "nostatus"
+        if let a = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+           let raw = a.first?[.status] as? Int, let f = SCFrameStatus(rawValue: raw) {
+            switch f { case .complete: st = "complete"; case .idle: st = "idle"; case .blank: st = "blank"
+            case .suspended: st = "suspended"; case .started: st = "started"; case .stopped: st = "stopped"; @unknown default: st = "?" }
+        }
+        lock.lock(); hist[st, default: 0] += 1; lock.unlock()
+        guard st == "complete", let pb = CMSampleBufferGetImageBuffer(sb) else { return }
+        CVPixelBufferLockBaseAddress(pb, .readOnly); defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddressOfPlane(pb, 0) else { return }
+        let bpr = CVPixelBufferGetBytesPerRowOfPlane(pb, 0)
+        let h = CVPixelBufferGetHeightOfPlane(pb, 0), w = CVPixelBufferGetWidthOfPlane(pb, 0)
+        var hash: UInt64 = 1469598103934665603
+        for y in stride(from: 0, to: h, by: 3) {
+            let row = base.advanced(by: y * bpr).assumingMemoryBound(to: UInt8.self)
+            for x in stride(from: 0, to: w, by: 3) { hash = (hash ^ UInt64(row[x])) &* 1099511628211 }
+        }
+        lock.lock(); seen.insert(hash); frames += 1; lock.unlock()
+    }
+    func stream(_ s: SCStream, didStopWithError e: Error) {
+        lock.lock(); stopped = "\(e)"; lock.unlock()
+        FileHandle.standardError.write(Data("STREAM STOPPED: \(e)\n".utf8))
+    }
+}
+
+let secs = CommandLine.arguments.count > 1 ? Int(CommandLine.arguments[1]) ?? 30 : 30
+let mode = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : ""
+let freeze = CommandLine.arguments.contains("freeze")
+let app = NSApplication.shared
+app.setActivationPolicy(.regular)
+let win = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 640, height: 320), styleMask: [.titled, .miniaturizable], backing: .buffered, defer: false)
+win.title = "LV0-E3-WINDOW"
+let view = Painter(frame: win.contentView!.bounds)
+win.contentView = view
+win.makeKeyAndOrderFront(nil)
+app.activate(ignoringOtherApps: true)
+
+Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { _ in
+    if !freeze { view.counter += 1 }
+    view.needsDisplay = true
+}
+
+Task {
+    do {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        guard let w = content.windows.first(where: { $0.title == "LV0-E3-WINDOW" && $0.owningApplication?.processID == getpid() }) else {
+            print("NOWINDOW: windows=\(content.windows.count)")
+            exit(3)
+        }
+        let cfg = SCStreamConfiguration()
+        cfg.width = 1280; cfg.height = 640
+        cfg.minimumFrameInterval = CMTime(value: 1, timescale: 30)
+        cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        cfg.showsCursor = false
+        let out = Out()
+        let st = SCStream(filter: SCContentFilter(desktopIndependentWindow: w), configuration: cfg, delegate: out)
+        try st.addStreamOutput(out, type: .screen, sampleHandlerQueue: DispatchQueue(label: "cap"))
+        try await st.startCapture()
+        print("started; window id \(w.windowID) mode=\(mode) freeze=\(freeze)")
+        for i in 1...secs {
+            DispatchQueue.main.async {
+                if mode == "min" { if i == 5 { win.miniaturize(nil) }; if i == 10 { win.deminiaturize(nil) } }
+                if mode == "move" { if i == 5 { win.setFrameOrigin(NSPoint(x: -300, y: 200)) }; if i == 10 { win.setFrameOrigin(NSPoint(x: 200, y: 200)) } }
+                if mode == "offscreen" { if i == 5 { win.setFrameOrigin(NSPoint(x: 99999, y: 99999)) }; if i == 10 { win.setFrameOrigin(NSPoint(x: 200, y: 200)) } }
+            }
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+            out.lock.lock()
+            let line = "t=\(i) frames=\(out.frames) distinct=\(out.seen.count) hist=\(out.hist.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" }) counter=\(view.counter) stopped=\(out.stopped ?? "-")"
+            out.frames = 0; out.hist = [:]; out.seen = []
+            out.lock.unlock()
+            print(line); fflush(stdout)
+        }
+        try await st.stopCapture()
+        exit(0)
+    } catch {
+        print("ERROR: \(error)")
+        exit(2)
+    }
+}
+app.run()
+```
+
+`lv0-cover.swift`
+```swift
+// lv0-cover <seconds> <cover|fs> [delaySeconds]: covers the main display with an opaque window
+// ("fs": native full-screen = its own Space), after an optional delay.
+import AppKit
+let args = Array(CommandLine.arguments.dropFirst())
+let secs = args.count > 0 ? Int(args[0]) ?? 10 : 10
+let mode = args.count > 1 ? args[1] : "cover"
+let delay = args.count > 2 ? Int(args[2]) ?? 0 : 0
+sleep(UInt32(delay))
+let app = NSApplication.shared
+app.setActivationPolicy(.regular)
+// "box": an ordinary window that only covers the E3 window (200,200,640x320 + title), not the display.
+let f = mode == "box" ? NSRect(x: 150, y: 150, width: 760, height: 460) : NSScreen.main!.frame
+let w = NSWindow(contentRect: f, styleMask: mode == "fs" ? [.titled, .resizable] : [.borderless], backing: .buffered, defer: false)
+w.backgroundColor = .systemBlue
+w.level = mode == "fs" ? .normal : .floating
+w.collectionBehavior = [.fullScreenPrimary]
+w.makeKeyAndOrderFront(nil)
+app.activate(ignoringOtherApps: true)
+if mode == "fs" { w.toggleFullScreen(nil) }
+DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(secs)) { exit(0) }
+app.run()
+```
+
+`lv0-draw.swift`
+```swift
+// lv0-draw <seconds>: same window/painter as lv0-e3b but NO capture (no TCC). Counts draw() calls
+// per second and the AppKit occlusion state, to tell "app stopped drawing" from "SCStream stopped".
+import AppKit
+final class Painter: NSView {
+    var counter = 0, draws = 0
+    override func draw(_ r: NSRect) {
+        draws += 1
+        NSColor.black.setFill(); r.fill()
+        ("\(counter)" as NSString).draw(at: NSPoint(x: 20, y: 60), withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 120, weight: .bold), .foregroundColor: NSColor.white])
+    }
+}
+let secs = Int(CommandLine.arguments.dropFirst().first ?? "18") ?? 18
+let app = NSApplication.shared
+app.setActivationPolicy(.regular)
+let win = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 640, height: 320), styleMask: [.titled, .miniaturizable], backing: .buffered, defer: false)
+let view = Painter(frame: NSRect(x: 0, y: 0, width: 640, height: 320))
+win.contentView = view
+win.makeKeyAndOrderFront(nil)
+app.activate(ignoringOtherApps: true)
+Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { _ in view.counter += 1; view.needsDisplay = true }
+var t = 0
+Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
+    t += 1
+    print("t=\(t) draws=\(view.draws) counter=\(view.counter) visible=\(win.occlusionState.contains(.visible))")
+    fflush(stdout)
+    view.draws = 0
+    if t >= secs { exit(0) }
+}
+app.run()
+```
+
+`lv0-winlist.swift`
+```swift
+// lv0-winlist [seconds]: once a second prints lock state, whether the E3 window is on screen,
+// and the fraction of it covered by windows above it (grid sample). No TCC needed.
+import CoreGraphics
+import Foundation
+func rect(_ w: [String: Any]) -> CGRect {
+    guard let d = w[kCGWindowBounds as String] as? NSDictionary else { return .zero }
+    return CGRect(dictionaryRepresentation: d) ?? .zero
+}
+let secs = Int(CommandLine.arguments.dropFirst().first ?? "1") ?? 1
+for t in 1...secs {
+    let locked = (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    var line = "w=\(t) locked=\(locked)"
+    if let i = list.firstIndex(where: { ($0[kCGWindowOwnerName as String] as? String) == "lv0-e3b" && ($0[kCGWindowLayer as String] as? Int) == 0 }) {
+        let me = rect(list[i])
+        // The Dock and Window Server keep transparent full-screen windows: they are not occluders.
+        let above = list[0..<i].filter {
+            let o = $0[kCGWindowOwnerName as String] as? String ?? "?"
+            return o != "Dock" && o != "Window Server" && (($0[kCGWindowAlpha as String] as? Double) ?? 1) > 0.9
+        }
+        var hit = 0
+        for gx in 0..<20 { for gy in 0..<20 {
+            let p = CGPoint(x: me.minX + me.width * (Double(gx) + 0.5) / 20, y: me.minY + me.height * (Double(gy) + 0.5) / 20)
+            if above.contains(where: { rect($0).contains(p) }) { hit += 1 }
+        } }
+        let by = Set(above.filter { rect($0).intersects(me) }.map { $0[kCGWindowOwnerName as String] as? String ?? "?" })
+        line += " onscreen=yes x=\(Int(me.minX)) y=\(Int(me.minY)) covered=\(hit * 100 / 400)% by=\(by.sorted())"
+    } else {
+        line += " onscreen=no"
+    }
+    print(line); fflush(stdout)
+    if t < secs { sleep(1) }
+}
+```
+
+`out/e3-baseline.txt`
+```text
+started; window id 20010 mode= freeze=false
+t=1 frames=24 distinct=24 hist=["complete:24", "suspended:7"] counter=33 stopped=-
+t=2 frames=31 distinct=31 hist=["complete:31"] counter=65 stopped=-
+t=3 frames=31 distinct=31 hist=["complete:31"] counter=96 stopped=-
+t=4 frames=30 distinct=30 hist=["complete:30"] counter=127 stopped=-
+t=5 frames=30 distinct=30 hist=["complete:30"] counter=157 stopped=-
+t=6 frames=29 distinct=29 hist=["complete:29"] counter=188 stopped=-
+t=7 frames=31 distinct=31 hist=["complete:31"] counter=219 stopped=-
+t=8 frames=31 distinct=31 hist=["complete:31"] counter=251 stopped=-
+t=9 frames=31 distinct=31 hist=["complete:31"] counter=282 stopped=-
+t=10 frames=30 distinct=30 hist=["complete:30"] counter=313 stopped=-
+t=11 frames=31 distinct=31 hist=["complete:31"] counter=345 stopped=-
+t=12 frames=30 distinct=30 hist=["complete:30"] counter=376 stopped=-
+t=13 frames=30 distinct=30 hist=["complete:30"] counter=406 stopped=-
+t=14 frames=30 distinct=30 hist=["complete:30"] counter=436 stopped=-
+t=15 frames=31 distinct=31 hist=["complete:31"] counter=468 stopped=-
+t=16 frames=31 distinct=31 hist=["complete:31"] counter=500 stopped=-
+t=17 frames=31 distinct=31 hist=["complete:31"] counter=532 stopped=-
+t=18 frames=31 distinct=31 hist=["complete:31"] counter=564 stopped=-
+t=19 frames=30 distinct=30 hist=["complete:30"] counter=594 stopped=-
+t=20 frames=31 distinct=31 hist=["complete:31"] counter=626 stopped=-
+```
+
+`out/e3-freeze.txt`
+```text
+started; window id 20020 mode=freeze freeze=true
+t=1 frames=19 distinct=1 hist=["complete:19", "idle:5", "suspended:5"] counter=0 stopped=-
+t=2 frames=9 distinct=1 hist=["complete:9", "idle:3"] counter=0 stopped=-
+t=3 frames=11 distinct=2 hist=["complete:11"] counter=0 stopped=-
+t=4 frames=11 distinct=1 hist=["complete:11"] counter=0 stopped=-
+t=5 frames=11 distinct=1 hist=["complete:11"] counter=0 stopped=-
+t=6 frames=10 distinct=1 hist=["complete:10"] counter=0 stopped=-
+t=7 frames=11 distinct=1 hist=["complete:11"] counter=0 stopped=-
+t=8 frames=11 distinct=1 hist=["complete:11"] counter=0 stopped=-
+t=9 frames=11 distinct=1 hist=["complete:11"] counter=0 stopped=-
+t=10 frames=10 distinct=1 hist=["complete:10"] counter=0 stopped=-
+t=11 frames=10 distinct=1 hist=["complete:10"] counter=0 stopped=-
+t=12 frames=10 distinct=1 hist=["complete:10"] counter=0 stopped=-
+t=13 frames=10 distinct=1 hist=["complete:10"] counter=0 stopped=-
+t=14 frames=10 distinct=1 hist=["complete:10"] counter=0 stopped=-
+t=15 frames=10 distinct=1 hist=["complete:10"] counter=0 stopped=-
+t=16 frames=11 distinct=1 hist=["complete:11"] counter=0 stopped=-
+t=17 frames=11 distinct=1 hist=["complete:11"] counter=0 stopped=-
+t=18 frames=12 distinct=1 hist=["complete:12"] counter=0 stopped=-
+t=19 frames=11 distinct=1 hist=["complete:11"] counter=0 stopped=-
+t=20 frames=11 distinct=1 hist=["complete:11"] counter=0 stopped=-
+```
+
+`out/e3-min.txt`
+```text
+started; window id 20032 mode=min freeze=false
+t=1 frames=23 distinct=23 hist=["complete:23", "suspended:5"] counter=33 stopped=-
+t=2 frames=31 distinct=30 hist=["complete:31"] counter=65 stopped=-
+t=3 frames=30 distinct=29 hist=["complete:30", "idle:1"] counter=97 stopped=-
+t=4 frames=30 distinct=29 hist=["complete:30"] counter=128 stopped=-
+t=5 frames=1 distinct=1 hist=["complete:1", "suspended:1"] counter=142 stopped=-
+t=6 frames=0 distinct=0 hist=[] counter=174 stopped=-
+t=7 frames=0 distinct=0 hist=[] counter=206 stopped=-
+t=8 frames=0 distinct=0 hist=[] counter=238 stopped=-
+t=9 frames=0 distinct=0 hist=[] counter=270 stopped=-
+t=10 frames=15 distinct=15 hist=["complete:15"] counter=286 stopped=-
+t=11 frames=30 distinct=29 hist=["complete:30"] counter=317 stopped=-
+t=12 frames=31 distinct=29 hist=["complete:31"] counter=349 stopped=-
+t=13 frames=29 distinct=27 hist=["complete:29"] counter=379 stopped=-
+t=14 frames=31 distinct=31 hist=["complete:31"] counter=411 stopped=-
+t=15 frames=31 distinct=31 hist=["complete:31"] counter=442 stopped=-
+```
+
+`out/e3-move.txt`
+```text
+started; window id 20042 mode=move freeze=false
+t=1 frames=24 distinct=24 hist=["complete:24", "suspended:5"] counter=33 stopped=-
+t=2 frames=31 distinct=31 hist=["complete:31"] counter=65 stopped=-
+t=3 frames=30 distinct=30 hist=["complete:30"] counter=95 stopped=-
+t=4 frames=30 distinct=30 hist=["complete:30"] counter=126 stopped=-
+t=5 frames=29 distinct=29 hist=["complete:29"] counter=156 stopped=-
+t=6 frames=30 distinct=30 hist=["complete:30"] counter=187 stopped=-
+t=7 frames=31 distinct=31 hist=["complete:31"] counter=219 stopped=-
+t=8 frames=31 distinct=31 hist=["complete:31"] counter=250 stopped=-
+t=9 frames=30 distinct=30 hist=["complete:30"] counter=282 stopped=-
+t=10 frames=30 distinct=30 hist=["complete:30"] counter=312 stopped=-
+t=11 frames=30 distinct=30 hist=["complete:30"] counter=343 stopped=-
+t=12 frames=32 distinct=32 hist=["complete:32"] counter=375 stopped=-
+t=13 frames=31 distinct=31 hist=["complete:31"] counter=407 stopped=-
+t=14 frames=31 distinct=31 hist=["complete:31"] counter=439 stopped=-
+t=15 frames=3 distinct=3 hist=["complete:3"] counter=470 stopped=-
+```
+
+`out/e3-offscreen.txt`
+```text
+started; window id 20051 mode=offscreen freeze=false
+t=1 frames=25 distinct=25 hist=["complete:25", "suspended:6"] counter=34 stopped=-
+t=2 frames=29 distinct=29 hist=["complete:29"] counter=65 stopped=-
+t=3 frames=2 distinct=2 hist=["complete:2"] counter=96 stopped=-
+t=4 frames=2 distinct=2 hist=["complete:2"] counter=127 stopped=-
+t=5 frames=1 distinct=1 hist=["complete:1"] counter=157 stopped=-
+t=6 frames=4 distinct=4 hist=["complete:4"] counter=188 stopped=-
+t=7 frames=5 distinct=5 hist=["complete:5"] counter=218 stopped=-
+t=8 frames=8 distinct=8 hist=["complete:8"] counter=249 stopped=-
+t=9 frames=8 distinct=8 hist=["complete:8"] counter=281 stopped=-
+t=10 frames=7 distinct=7 hist=["complete:7"] counter=312 stopped=-
+t=11 frames=5 distinct=5 hist=["complete:5"] counter=344 stopped=-
+t=12 frames=3 distinct=3 hist=["complete:3"] counter=376 stopped=-
+t=13 frames=6 distinct=6 hist=["complete:6"] counter=408 stopped=-
+t=14 frames=8 distinct=8 hist=["complete:8"] counter=440 stopped=-
+t=15 frames=12 distinct=12 hist=["complete:12"] counter=471 stopped=-
+```
+
+`out/e3-cover.txt`
+```text
+started; window id 20060 mode= freeze=false
+t=1 frames=25 distinct=25 hist=["complete:25", "suspended:5"] counter=33 stopped=-
+t=2 frames=29 distinct=28 hist=["complete:29"] counter=63 stopped=-
+t=3 frames=26 distinct=26 hist=["complete:26"] counter=94 stopped=-
+t=4 frames=1 distinct=1 hist=["complete:1"] counter=124 stopped=-
+t=5 frames=0 distinct=0 hist=[] counter=156 stopped=-
+t=6 frames=0 distinct=0 hist=[] counter=187 stopped=-
+t=7 frames=0 distinct=0 hist=[] counter=217 stopped=-
+t=8 frames=0 distinct=0 hist=[] counter=248 stopped=-
+t=9 frames=9 distinct=9 hist=["complete:9"] counter=279 stopped=-
+t=10 frames=17 distinct=17 hist=["complete:17"] counter=311 stopped=-
+t=11 frames=0 distinct=0 hist=[] counter=342 stopped=-
+t=12 frames=0 distinct=0 hist=[] counter=374 stopped=-
+t=13 frames=0 distinct=0 hist=[] counter=405 stopped=-
+t=14 frames=7 distinct=7 hist=["complete:7"] counter=437 stopped=-
+t=15 frames=31 distinct=31 hist=["complete:31"] counter=468 stopped=-
+t=16 frames=15 distinct=15 hist=["complete:15"] counter=499 stopped=-
+t=17 frames=8 distinct=8 hist=["complete:8"] counter=531 stopped=-
+t=18 frames=30 distinct=30 hist=["complete:30"] counter=562 stopped=-
+t=19 frames=31 distinct=31 hist=["complete:31"] counter=593 stopped=-
+t=20 frames=31 distinct=31 hist=["complete:31"] counter=624 stopped=-
+t=21 frames=31 distinct=31 hist=["complete:31"] counter=656 stopped=-
+t=22 frames=30 distinct=30 hist=["complete:30"] counter=687 stopped=-
+t=23 frames=31 distinct=31 hist=["complete:31"] counter=719 stopped=-
+t=24 frames=30 distinct=30 hist=["complete:30"] counter=749 stopped=-
+t=25 frames=31 distinct=31 hist=["complete:31"] counter=780 stopped=-
+t=26 frames=31 distinct=31 hist=["complete:31"] counter=812 stopped=-
+t=27 frames=31 distinct=31 hist=["complete:31"] counter=844 stopped=-
+t=28 frames=30 distinct=30 hist=["complete:30"] counter=875 stopped=-
+t=29 frames=31 distinct=31 hist=["complete:31"] counter=906 stopped=-
+t=30 frames=30 distinct=30 hist=["complete:30"] counter=936 stopped=-
+```
+
+`out/e3-cover-win.txt`
+```text
+w=1 locked=false onscreen=no
+w=2 locked=false onscreen=no
+w=3 locked=false onscreen=yes x=-475 y=436 covered=0% by=[]
+w=4 locked=false onscreen=yes x=-643 y=436 covered=0% by=[]
+w=5 locked=false onscreen=no
+w=6 locked=false onscreen=no
+w=7 locked=false onscreen=no
+w=8 locked=false onscreen=no
+w=9 locked=false onscreen=no
+w=10 locked=false onscreen=no
+w=11 locked=false onscreen=no
+w=12 locked=false onscreen=yes x=-162 y=436 covered=100% by=["lv0-cover"]
+w=13 locked=false onscreen=yes x=206 y=436 covered=100% by=["lv0-cover"]
+w=14 locked=false onscreen=yes x=206 y=436 covered=100% by=["lv0-cover"]
+w=15 locked=false onscreen=yes x=206 y=436 covered=100% by=["lv0-cover"]
+w=16 locked=false onscreen=yes x=206 y=436 covered=100% by=["lv0-cover"]
+w=17 locked=false onscreen=yes x=206 y=436 covered=100% by=["lv0-cover"]
+w=18 locked=false onscreen=yes x=-554 y=436 covered=100% by=["lv0-cover"]
+w=19 locked=false onscreen=yes x=206 y=436 covered=100% by=["lv0-cover"]
+w=20 locked=false onscreen=yes x=206 y=436 covered=100% by=["lv0-cover"]
+w=21 locked=false onscreen=yes x=206 y=436 covered=0% by=[]
+w=22 locked=false onscreen=yes x=206 y=436 covered=0% by=[]
+w=23 locked=false onscreen=yes x=206 y=436 covered=0% by=[]
+w=24 locked=false onscreen=yes x=206 y=436 covered=0% by=[]
+w=25 locked=false onscreen=yes x=206 y=436 covered=0% by=[]
+w=26 locked=false onscreen=yes x=206 y=436 covered=0% by=[]
+w=27 locked=false onscreen=yes x=206 y=436 covered=0% by=[]
+w=28 locked=false onscreen=yes x=206 y=436 covered=0% by=[]
+w=29 locked=false onscreen=yes x=206 y=436 covered=0% by=[]
+w=30 locked=false onscreen=yes x=206 y=436 covered=0% by=[]
+```
+
+`out/e3-box.txt`
+```text
+started; window id 20081 mode= freeze=false
+t=1 frames=25 distinct=25 hist=["complete:25", "suspended:6"] counter=34 stopped=-
+t=2 frames=31 distinct=31 hist=["complete:31"] counter=65 stopped=-
+t=3 frames=31 distinct=27 hist=["complete:31"] counter=97 stopped=-
+t=4 frames=9 distinct=9 hist=["complete:9"] counter=129 stopped=-
+t=5 frames=2 distinct=2 hist=["complete:2"] counter=159 stopped=-
+t=6 frames=0 distinct=0 hist=[] counter=189 stopped=-
+t=7 frames=0 distinct=0 hist=[] counter=221 stopped=-
+t=8 frames=0 distinct=0 hist=[] counter=253 stopped=-
+t=9 frames=13 distinct=13 hist=["complete:13"] counter=283 stopped=-
+t=10 frames=13 distinct=13 hist=["complete:13"] counter=315 stopped=-
+t=11 frames=17 distinct=17 hist=["complete:17"] counter=347 stopped=-
+t=12 frames=31 distinct=31 hist=["complete:31"] counter=378 stopped=-
+t=13 frames=11 distinct=11 hist=["complete:11"] counter=410 stopped=-
+t=14 frames=0 distinct=0 hist=[] counter=440 stopped=-
+t=15 frames=0 distinct=0 hist=[] counter=472 stopped=-
+t=16 frames=0 distinct=0 hist=[] counter=503 stopped=-
+t=17 frames=10 distinct=10 hist=["complete:10"] counter=534 stopped=-
+t=18 frames=3 distinct=3 hist=["complete:3"] counter=566 stopped=-
+t=19 frames=1 distinct=1 hist=["complete:1"] counter=597 stopped=-
+t=20 frames=0 distinct=0 hist=[] counter=628 stopped=-
+t=21 frames=0 distinct=0 hist=[] counter=660 stopped=-
+t=22 frames=0 distinct=0 hist=[] counter=691 stopped=-
+t=23 frames=0 distinct=0 hist=[] counter=722 stopped=-
+t=24 frames=0 distinct=0 hist=[] counter=754 stopped=-
+t=25 frames=2 distinct=2 hist=["complete:2"] counter=786 stopped=-
+t=26 frames=6 distinct=6 hist=["complete:6"] counter=817 stopped=-
+t=27 frames=6 distinct=6 hist=["complete:6"] counter=849 stopped=-
+t=28 frames=4 distinct=4 hist=["complete:4"] counter=879 stopped=-
+t=29 frames=11 distinct=11 hist=["complete:11"] counter=910 stopped=-
+t=30 frames=7 distinct=7 hist=["complete:7"] counter=941 stopped=-
+```
+
+`out/e3-box-win.txt`
+```text
+w=1 locked=false onscreen=no
+w=2 locked=false onscreen=no
+w=3 locked=false onscreen=yes x=-391 y=436 covered=0% by=[]
+w=4 locked=false onscreen=yes x=206 y=436 covered=0% by=[]
+w=5 locked=false onscreen=yes x=206 y=436 covered=0% by=[]
+w=6 locked=false onscreen=yes x=-1367 y=436 covered=0% by=[]
+w=7 locked=false onscreen=no
+w=8 locked=false onscreen=no
+w=9 locked=false onscreen=no
+w=10 locked=false onscreen=no
+w=11 locked=false onscreen=no
+w=12 locked=false onscreen=yes x=-94 y=436 covered=100% by=["lv0-cover"]
+w=13 locked=false onscreen=yes x=206 y=436 covered=100% by=["lv0-cover"]
+w=14 locked=false onscreen=yes x=-904 y=436 covered=100% by=["lv0-cover"]
+w=15 locked=false onscreen=no
+w=16 locked=false onscreen=no
+w=17 locked=false onscreen=no
+w=18 locked=false onscreen=no
+w=19 locked=false onscreen=no
+w=20 locked=false onscreen=no
+w=21 locked=false onscreen=no
+w=22 locked=false onscreen=no
+w=23 locked=false onscreen=no
+w=24 locked=false onscreen=no
+w=25 locked=false onscreen=no
+w=26 locked=false onscreen=no
+w=27 locked=false onscreen=no
+w=28 locked=false onscreen=no
+w=29 locked=false onscreen=no
+w=30 locked=false onscreen=no
+```
+
+`out/e3-fs.txt`
+```text
+started; window id 20102 mode= freeze=false
+t=1 frames=26 distinct=26 hist=["complete:26", "suspended:4"] counter=33 stopped=-
+t=2 frames=30 distinct=30 hist=["complete:30"] counter=64 stopped=-
+t=3 frames=9 distinct=9 hist=["complete:9"] counter=95 stopped=-
+t=4 frames=2 distinct=2 hist=["complete:2"] counter=126 stopped=-
+t=5 frames=0 distinct=0 hist=[] counter=156 stopped=-
+t=6 frames=0 distinct=0 hist=[] counter=186 stopped=-
+t=7 frames=0 distinct=0 hist=[] counter=217 stopped=-
+t=8 frames=0 distinct=0 hist=[] counter=247 stopped=-
+t=9 frames=6 distinct=6 hist=["complete:6"] counter=278 stopped=-
+t=10 frames=32 distinct=31 hist=["complete:32"] counter=310 stopped=-
+t=11 frames=21 distinct=21 hist=["complete:21"] counter=341 stopped=-
+t=12 frames=1 distinct=1 hist=["complete:1"] counter=373 stopped=-
+t=13 frames=0 distinct=0 hist=[] counter=404 stopped=-
+t=14 frames=0 distinct=0 hist=[] counter=436 stopped=-
+t=15 frames=0 distinct=0 hist=[] counter=467 stopped=-
+t=16 frames=0 distinct=0 hist=[] counter=498 stopped=-
+t=17 frames=2 distinct=2 hist=["complete:2"] counter=530 stopped=-
+t=18 frames=0 distinct=0 hist=[] counter=561 stopped=-
+t=19 frames=0 distinct=0 hist=[] counter=591 stopped=-
+t=20 frames=2 distinct=2 hist=["complete:2"] counter=622 stopped=-
+t=21 frames=1 distinct=1 hist=["complete:1"] counter=653 stopped=-
+t=22 frames=0 distinct=0 hist=[] counter=684 stopped=-
+t=23 frames=0 distinct=0 hist=[] counter=714 stopped=-
+t=24 frames=0 distinct=0 hist=[] counter=745 stopped=-
+t=25 frames=2 distinct=2 hist=["complete:2"] counter=775 stopped=-
+t=26 frames=1 distinct=1 hist=["complete:1"] counter=807 stopped=-
+t=27 frames=0 distinct=0 hist=[] counter=839 stopped=-
+t=28 frames=0 distinct=0 hist=[] counter=871 stopped=-
+t=29 frames=0 distinct=0 hist=[] counter=901 stopped=-
+t=30 frames=0 distinct=0 hist=[] counter=932 stopped=-
+```
+
+`out/e3-fs-win.txt`
+```text
+w=1 locked=false onscreen=no
+w=2 locked=false onscreen=no
+w=3 locked=false onscreen=yes x=71 y=436 covered=0% by=[]
+w=4 locked=false onscreen=yes x=206 y=436 covered=0% by=[]
+w=5 locked=false onscreen=yes x=-1369 y=436 covered=0% by=[]
+w=6 locked=false onscreen=no
+w=7 locked=false onscreen=no
+w=8 locked=false onscreen=no
+w=9 locked=false onscreen=no
+w=10 locked=false onscreen=no
+w=11 locked=false onscreen=no
+w=12 locked=false onscreen=no
+w=13 locked=false onscreen=yes x=-1539 y=436 covered=0% by=[]
+w=14 locked=false onscreen=no
+w=15 locked=false onscreen=no
+w=16 locked=false onscreen=no
+w=17 locked=false onscreen=no
+w=18 locked=false onscreen=no
+w=19 locked=false onscreen=no
+w=20 locked=false onscreen=no
+w=21 locked=false onscreen=no
+w=22 locked=false onscreen=no
+w=23 locked=false onscreen=no
+w=24 locked=false onscreen=no
+w=25 locked=false onscreen=no
+w=26 locked=false onscreen=no
+w=27 locked=false onscreen=no
+w=28 locked=false onscreen=no
+w=29 locked=false onscreen=no
+w=30 locked=false onscreen=no
+```
+
+`out/e3-draw-box.txt`
+```text
+t=1 draws=30 counter=30 visible=true
+t=2 draws=30 counter=60 visible=true
+t=3 draws=30 counter=90 visible=true
+t=4 draws=30 counter=120 visible=true
+t=5 draws=30 counter=150 visible=true
+t=6 draws=30 counter=180 visible=false
+t=7 draws=30 counter=210 visible=false
+t=8 draws=30 counter=240 visible=false
+t=9 draws=30 counter=270 visible=false
+t=10 draws=30 counter=300 visible=false
+t=11 draws=30 counter=330 visible=false
+t=12 draws=30 counter=360 visible=false
+t=13 draws=30 counter=390 visible=false
+t=14 draws=30 counter=420 visible=false
+t=15 draws=30 counter=450 visible=false
+t=16 draws=30 counter=480 visible=false
+t=17 draws=30 counter=510 visible=false
+t=18 draws=30 counter=540 visible=false
+t=19 draws=30 counter=570 visible=false
+t=20 draws=30 counter=600 visible=false
+```
