@@ -175,8 +175,28 @@ function logTailOf(path: string): string[] {
 }
 
 /** What the started daemon gets as `--model`. `?? {}`: a partial test config. */
-function daemonModel(config: TentacleConfig): string {
-  return Object.keys(config.providers ?? {}).length > 0 ? modelLabel(config) : config.model;
+function daemonModel(
+  config: TentacleConfig,
+  env: Readonly<Record<string, string | undefined>>,
+): string | undefined {
+  if (Object.keys(config.providers ?? {}).length === 0) {
+    return config.model;
+  }
+  // `TENTACLE_MODEL=<alias>` with a limit variable: the label is the server id
+  // (the run is not quite the alias). `--model <id>` would go to the main
+  // provider, and `--model <alias>` clears the limit variables, so the daemon
+  // gets no flag and reads the same environment (review round 2, D4).
+  const fromEnv = env.TENTACLE_MODEL;
+  if (
+    config.mainEntry === undefined &&
+    fromEnv !== undefined &&
+    fromEnv !== "" &&
+    Object.hasOwn(config.models ?? {}, fromEnv) &&
+    config.models[fromEnv]?.model === config.model
+  ) {
+    return undefined;
+  }
+  return modelLabel(config);
 }
 
 /**
@@ -249,7 +269,9 @@ export async function ensureDaemon(
         // A new-shape file: the alias, since a bare server id would be sent to the
         // main provider, which may be another server (docs/feat/model-providers.md
         // D4). An old one: the id, because `daemon --model <entry>` is refused.
-        ...(config.model !== "" ? ["--model", daemonModel(config)] : []),
+        ...(daemonModel(config, env) !== undefined && config.model !== ""
+          ? ["--model", daemonModel(config, env) ?? ""]
+          : []),
         // D2: a detach's daemon is for THIS laptop's background work, not for a
         // phone: `--no-relay` wins over the config (`serve-relay.ts`).
         ...(input.relay === false ? ["--no-relay"] : []),

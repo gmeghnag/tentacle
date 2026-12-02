@@ -709,6 +709,18 @@ After: `config/test` + the touched `cli` files, 683 pass / 0 fail; biome clean
 on them. No mobile production code changed, so no e2e run. The full gate is the
 script's.
 
+### Fix round 2
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+| Finding | Fix |
+| --- | --- |
+| Round 2, 1: the daemon can use another server than the TUI | `serve-start.ts` `daemonModel(config, env)`: new shape, no `mainEntry`, and `TENTACLE_MODEL` names an alias whose model id is the run's → no `--model` at all. The daemon inherits the same environment (`TENTACLE_MODEL` + the limit variables), so it resolves to the same alias, server and key. Any other case is as before (label) |
+
+**Red first:** `serve-start.test.ts`, new test `TENTACLE_MODEL=<alias> with a limit variable…`: got `"qwen-id"` (the id, sent to the main provider), expected no `--model`.
+
+**Mutation** (put back): the env branch disabled (`false &&`) → that test fails (13 pass, 1 fail). After: 14 pass / 0 fail, biome clean. Not run: a real daemon start (verify: start with `TENTACLE_MODEL=<alias> TENTACLE_CONTEXT_WINDOW=32000`, then `/detach`). No mobile code, no e2e.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-02* (fresh context; same model as the planner, a different model, deepseek, executed)
