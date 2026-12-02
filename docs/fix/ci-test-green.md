@@ -319,3 +319,21 @@ run proves it; no test pins D1 off Windows).
 **Executor:** honest that saturation never reproduced the red, but then took the
 CI log as confirming the hypothesis instead of switching to the environment
 difference.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-02*
+
+**Verdict: PASS** (for the diff `HEAD~1`; the `linux` job is not yet green).
+
+- Round 1 HIGH: fixed. MEDIUM: cause corrected in the doc and changelog.
+- Touched TUI files (3): 25 pass / 0 fail with `CI=true` and without;
+  `start-tui-quit-close` `--rerun-each 20`: 20/0 both ways. `bun run lint` and
+  `bun run typecheck` clean. Full gate not run.
+- Mutations, source side, both ways: `closeOnQuit` not forwarded (`run.tsx:248`)
+  → the `startTui` test fails; mid-turn notice replaced (`useQuitClear.ts:258`)
+  → both `painted()` tests fail. 13 pass / 3 fail; reverted, tree clean.
+- Nit: `detach-app.test.tsx:328-342` comments still point at contention /
+  the runner's paint race; the real cause is `CI`'s unmount.
+- Open, as Execution states: reds outside this diff remain (Round 2 of the
+  fix, needs approval); the Windows probe is unverified on Windows.
