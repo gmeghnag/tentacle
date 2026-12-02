@@ -1,1 +1,0 @@
-- **A schedule call reads as a sentence in the TUI.** `schedule_create` / `schedule_control` rows now say `daily 07:30 · workflow rassegna-mattina` or `delete sc-3` instead of raw JSON, and the phone shows the same text; other built-in tools (browser, desktop, …) no longer print raw JSON either.

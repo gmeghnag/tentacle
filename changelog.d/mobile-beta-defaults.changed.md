@@ -1,1 +1,0 @@
-- **Figtree is now the app font, and compact shell rows are on by default.** The mobile app's Beta «Figtree font» switch is gone (Figtree and the petrol dark theme are the look); «Compact shell rows» starts ON and stays switchable in Settings → Beta (a choice you already made is kept).

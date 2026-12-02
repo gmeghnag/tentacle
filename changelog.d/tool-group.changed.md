@@ -1,1 +1,0 @@
-- **Consecutive tool calls collapse into one row.** A run of two or more calls shows as one line (the current step while it runs, `❯ Ran 7 tools · 2 commands · 1 error` after); click it to open the calls, click again to close, ctrl+o opens every group. The TUI also paints your own messages with the input pointer `❯` instead of `›`.

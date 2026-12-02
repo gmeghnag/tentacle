@@ -8,6 +8,33 @@ those.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-02
+
+### Added
+
+- **Background jobs can be named.** A background `shell` launch takes an optional `name` (the same slug grammar as a sub-agent's), and the transcript row, the end notice, the TUI dock and the phone's list then show that name — `nap` — instead of the `bg-N` handle; an unnamed job reads `job #N` and consecutive reads of it fold into one `Read output · nap` row. The id stays the handle `shell_output`/`shell_kill` take.
+
+### Changed
+
+- **Figtree is now the app font, and compact shell rows are on by default.** The mobile app's Beta «Figtree font» switch is gone (Figtree and the petrol dark theme are the look); «Compact shell rows» starts ON and stays switchable in Settings → Beta (a choice you already made is kept).
+- **One verb for getting into a live session: `attach`.** `tentacle attach` now
+  reaches a daemon by `ws(s)://` URL, a folder's daemon (no argument = this
+  folder's), a paired computer, a session id, or a kept workload — collision and
+  ambiguity are refused with the exact command to type, never guessed.
+  `tentacle connect` is retired (`tentacle connect` answers with the one line
+  that says so); its pairing words moved to `tentacle pair '<line>'` and
+  `tentacle pair --forget <name>`. In the TUI, `/quit` is the primary name
+  and ends the session (asking first while the agent is working); `/exit` and
+  `/close` are gone and answer with one line instead; `/attach` is described as the file command it is.
+  A `/quit` whose close the daemon refused (another client is attached) now says
+  the session stays open for it, instead of claiming it ended and archived.
+- **Consecutive tool calls collapse into one row.** A run of two or more calls shows as one line (the current step while it runs, `❯ Ran 7 tools · 2 commands · 1 error` after); click it to open the calls, click again to close, ctrl+o opens every group. The TUI also paints your own messages with the input pointer `❯` instead of `›`.
+
+### Fixed
+
+- **The model is told which browser/desktop tools are on.** When the off-by-default `browser` or `desktop` tools are switched on, the system prompt now names them as built in (not MCP), so weaker models stop looking for MCP config instead of calling them.
+- **A schedule call reads as a sentence in the TUI.** `schedule_create` / `schedule_control` rows now say `daily 07:30 · workflow rassegna-mattina` or `delete sc-3` instead of raw JSON, and the phone shows the same text; other built-in tools (browser, desktop, …) no longer print raw JSON either.
+
 ## [0.11.1] - 2026-12-01
 
 ### Added
