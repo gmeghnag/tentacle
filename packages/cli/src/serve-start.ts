@@ -192,9 +192,14 @@ function daemonModel(
   // Always passed, even with `TENTACLE_MODEL` exported: `--model` beats it on
   // the daemon as on this run (review 1.1). An id typed over a provider never
   // sets `namedProvider` (review 1.2).
-  const named = config.namedProvider ?? config.mainProvider;
-  if (named !== undefined) {
-    return named;
+  // Only when `--model` chose it: otherwise the daemon reads the same file,
+  // profile and environment (key, limits) and lands on the same provider
+  // (review round 2, 1).
+  if (config.namedProvider !== undefined) {
+    return config.namedByFlag === true ? config.namedProvider : undefined;
+  }
+  if (config.mainProvider !== undefined) {
+    return config.mainProvider;
   }
   if (
     config.mainEntry === undefined &&

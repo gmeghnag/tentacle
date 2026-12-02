@@ -323,6 +323,8 @@ export interface TentacleConfig {
    * which it would look up on its own main provider.
    */
   readonly namedProvider?: string;
+  /** `namedProvider` came from `--model` (not the file, profile or environment). */
+  readonly namedByFlag?: true;
   /** Why it is unknown: the server did not answer, or listed no model. Absent: not asked. */
   readonly mainProviderAnswer?: "unreachable" | "empty";
   readonly maxInlineOutputChars: number;
@@ -1192,6 +1194,9 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
     ...(unknownProvider !== undefined ? { mainProvider: unknownProvider } : {}),
     ...(providerChosen && lowered.mainProvider !== undefined
       ? { namedProvider: lowered.mainProvider }
+      : {}),
+    ...(providerChosen && lowered.mainProvider !== undefined && options.model !== undefined
+      ? { namedByFlag: true as const }
       : {}),
     ...(providerChosen && asked.count !== undefined ? { mainProviderModels: asked.count } : {}),
     ...(unknownProvider !== undefined && asked.answer !== undefined

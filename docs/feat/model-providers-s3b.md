@@ -298,6 +298,16 @@ Final gate: `bun run docs:config`, `bun run skills:gen`, then `bun run check`.
 
 Touched test files: 343 pass, 0 fail (main.test.ts alone 136). Biome clean on the touched files. Whole-repo gate: the orchestrator's.
 
+### Fix round 2
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+1. **FIXED** (MEDIUM): `config.namedByFlag` (`load.ts`, set when `--model` chose the provider; dropped by `withRunModel`). `daemonModel` (`serve-start.ts`) passes the NAME only then; a file/profile/env choice passes nothing, so the daemon reads the same key and limits. Tests: `daemon-same-server.test.ts` now compares key + window (file, profile, `TENTACLE_MODEL=home` with key and `TENTACLE_CONTEXT_WINDOW=5000`); `serve-start.test.ts`. Mutation (always return the name): red, `Expected …key=sekret win=5000 / Received …key=- win=128000`. Row 4 (alias answered by the server) is not separately tested: the `withRunModel` path drops `namedProvider` and takes the unchanged alias/label branch.
+2. **FIXED** (MEDIUM): `providerChoseNotice` needs ≥ 2 models and no longer ends with `— /model to change` (`config-notices.ts`); `no-model-notice.test.ts` updated (1 model → none; no `/model`).
+3. **FIXED** (LOW): `main.test.ts` "S3-A round 2: the profile reload of an attach asks the server again" (alias recorded id → window 9000). Mutation (drop `resolveModel` at `useRunModel`): red, `Expected 9000 / Received 128000`.
+
+Touched files: 840 pass, 0 fail (main, daemon-same-server, no-model-notice, serve-start, wiring, config/test). Biome clean on touched files. Whole-repo gate: the orchestrator's.
+
 ## Review
 
 *— claude-sonnet-5-5, 2026-12-02 (interim; updated at the end of the task)*

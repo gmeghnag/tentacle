@@ -14,14 +14,13 @@ const base = {
 describe("the line a provider name's answer makes (S3-A, review round 1, 6)", () => {
   const chose = { namedProvider: "home", model: "llama3", mainProviderModels: 3 };
 
-  test("`○ home has 3 models · using llama3 — /model to change`", () => {
-    expect(providerChoseNotice(chose)).toBe(
-      "○ home has 3 models · using llama3 — /model to change",
-    );
-    expect(providerChoseNotice({ ...chose, mainProviderModels: 1 })).toContain("has 1 model ·");
+  test("`○ home has 3 models · using llama3`, no /model hint, none for one model", () => {
+    expect(providerChoseNotice(chose)).toBe("○ home has 3 models · using llama3");
+    expect(providerChoseNotice({ ...chose, mainProviderModels: 1 })).toBeUndefined();
+    expect(providerChoseNotice({ ...chose, mainProviderModels: 2 })).not.toContain("/model");
     // Mutation: drop the line from `configNotices` → it is not on a start.
     expect(configNotices({ ...chose, autoTitle: false } as never)).toContain(
-      "○ home has 3 models · using llama3 — /model to change",
+      "○ home has 3 models · using llama3",
     );
   });
 

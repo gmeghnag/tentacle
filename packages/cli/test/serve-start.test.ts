@@ -380,8 +380,17 @@ describe("feat/tui-detach D2: a detach's start is LOCAL-ONLY (`--no-relay`)", ()
     expect(await modelArg(unknown)).toBe("home");
     // Known after the server answered: still the NAME, never the discovered id.
     expect(
-      await modelArg({ ...unknown, model: "llama3", namedProvider: "home" } as typeof config),
+      await modelArg({
+        ...unknown,
+        model: "llama3",
+        namedProvider: "home",
+        namedByFlag: true,
+      } as typeof config),
     ).toBe("home");
+    // A file/profile/env choice: nothing; the daemon reads the same (round 2).
+    expect(
+      await modelArg({ ...unknown, model: "llama3", namedProvider: "home" } as typeof config),
+    ).toBeUndefined();
     // `TENTACLE_MODEL` exported: the NAME still goes (`--model` beats the env on
     // the daemon as on the run; review round 1, finding 1).
     expect(await modelArg(unknown, { TENTACLE_MODEL: "my-id" })).toBe("home");

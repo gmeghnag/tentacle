@@ -140,6 +140,7 @@ export function withRunModel<
     mainProvider?: string;
     mainProviderAnswer?: "unreachable" | "empty";
     namedProvider?: string;
+    namedByFlag?: true;
     mainProviderModels?: number;
   },
 >(config: C, model: string): C {
@@ -157,6 +158,7 @@ export function withRunModel<
     mainProvider: _p,
     mainProviderAnswer: _a,
     namedProvider: _n,
+    namedByFlag: _f,
     mainProviderModels: _m,
     ...rest
   } = config;

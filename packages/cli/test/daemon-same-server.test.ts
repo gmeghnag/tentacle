@@ -26,6 +26,8 @@ async function servers(opts: {
   file?: unknown;
   env?: Record<string, string>;
 }): Promise<{ run: string; daemon: string }> {
+  const show = (c: { baseURL: string; model: string; apiKey?: string; contextWindow: number }) =>
+    `${c.baseURL} ${c.model} key=${c.apiKey ?? "-"} win=${c.contextWindow}`;
   const base = mkdtempSync(join(tmpdir(), "daemon-same-"));
   try {
     mkdirSync(join(base, "c"), { recursive: true });
@@ -55,7 +57,7 @@ async function servers(opts: {
     } as never).catch(() => {});
     const flag = argv.includes("--model") ? argv[argv.indexOf("--model") + 1] : undefined;
     const daemon = await load(flag);
-    return { run: `${run.baseURL} ${run.model}`, daemon: `${daemon.baseURL} ${daemon.model}` };
+    return { run: show(run), daemon: show(daemon) };
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
@@ -65,7 +67,7 @@ describe("a started daemon runs on the server of the run", () => {
   test("--model <provider> with TENTACLE_MODEL exported (an alias or an id)", async () => {
     for (const exported of ["big", "gpt-x"]) {
       const got = await servers({ model: "home", env: { TENTACLE_MODEL: exported } });
-      expect(got.run).toBe("http://127.0.0.1:11434/v1 llama3");
+      expect(got.run).toContain("http://127.0.0.1:11434/v1 llama3");
       expect(got.daemon).toBe(got.run);
     }
   });
@@ -76,7 +78,24 @@ describe("a started daemon runs on the server of the run", () => {
       await servers({ model: "qwen", file: onHome }),
       await servers({ model: "qwen", profile: "local" }),
     ]) {
-      expect(got.run).toBe("http://127.0.0.1:11434/v1 qwen");
+      expect(got.run).toContain("http://127.0.0.1:11434/v1 qwen");
+      expect(got.daemon).toBe(got.run);
+    }
+  });
+
+  test("a file/profile/env choice leaves the daemon the key and the limits (round 2)", async () => {
+    const onHome = { ...FILE, model: "home" };
+    const env = {
+      TENTACLE_API_KEY: "sekret",
+      TENTACLE_MODEL_API_KEY: "sekret",
+      TENTACLE_CONTEXT_WINDOW: "5000",
+    };
+    for (const got of [
+      await servers({ file: onHome, env }),
+      await servers({ profile: "local", env }),
+      await servers({ env: { ...env, TENTACLE_MODEL: "home" } }),
+    ]) {
+      expect(got.run).toContain("win=5000");
       expect(got.daemon).toBe(got.run);
     }
   });

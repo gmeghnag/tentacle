@@ -33,13 +33,13 @@ export function providerChoseNotice(
   if (
     name === undefined ||
     count === undefined ||
-    count < 1 ||
+    count < 2 ||
     model === undefined ||
     model === ""
   ) {
     return undefined;
   }
-  return `○ ${name} has ${count} ${count === 1 ? "model" : "models"} · using ${model} — /model to change`;
+  return `○ ${name} has ${count} models · using ${model}`;
 }
 
 export function configNotices(

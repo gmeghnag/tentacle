@@ -1913,6 +1913,54 @@ describe("cli main: --engine", () => {
       }
     });
 
+    test("S3-A round 2: the profile reload of an attach asks the server again (the recorded id is an alias: its window)", async () => {
+      // Mutation: drop `resolveModel` from the `useRunModel` reload → the window
+      // is the default 128000, not the alias's 9000.
+      const server = Bun.serve({
+        port: 0,
+        fetch: () => Response.json({ data: [{ id: "served-id" }] }),
+      });
+      const config = join(dir, "config");
+      const path = join(config, "config.jsonc");
+      await mkdir(config, { recursive: true });
+      const before = (await Bun.file(path).exists()) ? await readFile(path, "utf8") : undefined;
+      await writeFile(
+        path,
+        JSON.stringify({
+          providers: {
+            home: {
+              baseURL: `http://127.0.0.1:${server.port}/v1`,
+              models: { small: { id: "served-id", contextWindow: 9000 } },
+            },
+          },
+          model: "home",
+          profiles: { p: { model: "home" } },
+        }),
+      );
+      try {
+        setup(`${2 ** 30} 1`);
+        recordKept(keptIndexDir(config), { ...entry, model: "small", profile: "p" });
+        const env = {
+          ...unreachable,
+          TENTACLE_MODEL: undefined,
+          TENTACLE_PROFILE: undefined,
+          TENTACLE_PROVIDER: undefined,
+          TENTACLE_MODEL_BASE_URL: undefined,
+        };
+        await withEnv(env, async () => {
+          const r = await attached(["attach", "box"]);
+          expect(r.text).toBe("");
+          expect(r.code).toBe(0);
+          expect(r.seen.config?.contextWindow).toBe(9000);
+        });
+      } finally {
+        server.stop(true);
+        if (before === undefined) await rm(path, { force: true });
+        else await writeFile(path, before);
+        rmSync(keptIndexDir(config), { recursive: true, force: true });
+      }
+    });
+
     test("S3-A: an attach that still has no model id (its server is down) stops with one line, never an empty model", async () => {
       // Mutation: `knowsModel` answers true at once → the TUI would start with
       // `model: ""` (exit 0, no line).
