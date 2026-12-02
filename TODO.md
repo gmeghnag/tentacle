@@ -5,6 +5,8 @@ the rest are "value-add" improvements layered on the harness.
 
 ## Owner review queue
 
+- [ ] **fix/desktop-indicator-single** (owner 2026-12-02 ~16:40 «grazie per il fix») — every tentacle process spawns its own desktop helper, each with its own menu-bar/tray icon (owner saw 4–5). One indicator per user session; its menu lists every armed session and stop / kill switch / hotkey stop EVERY process. macOS + Windows. Type: fix · Size: M · Blast: load-bearing (the stop path is a safety control) · Suited: Opus plan/review, Sonnet exec.
+
 - [ ] **fix/mobile-turn-error** (owner 2026-12-02 D10) — owner decisions D1–D15 in docs/eval/notices-audit.md. Phone shows the real model error. Type: fix · Size: S · Blast: contained · Suited: any.
 
 - [ ] **fix/notice-typed** (owner 2026-12-02, audit task 2) — owner decisions D1–D15 in docs/eval/notices-audit.md. One typed notice call with a level; ○ glyph + ⎿ detail; no system line drawn as model text; no baked ⚠. Type: fix · Size: M · Blast: cross-module · Suited: strong model.
