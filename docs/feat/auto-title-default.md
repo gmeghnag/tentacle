@@ -1,0 +1,220 @@
+# feat/auto-title-default — Model-written titles on by default
+
+> **Status:** implementation **APPROVED** (details delegated by the owner, 2026-12-02)
+> **Branch:** `feat/auto-title-default`
+> **Type:** feat · **Size:** M (TODO said S; the cross-session rule adds one small module) · **Blast:** cross-module · **Suited:** any executor + fresh-context Review
+> **Changelog:** `changelog.d/auto-title-default.changed.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-02*
+
+Today a session is named after its first message. The setting `model.autoTitle`
+makes a model write a short title instead, but it is off by default
+(`packages/config/src/defaults.ts:65`). On 2026-12-02 the owner said «sì» to
+turning it on by default. This replaces the owner's 2026-10-24 "default off"
+decision (`docs/feat/session-titles.md:1205-1210`).
+
+The owner's conditions:
+
+1. The title call starts after the first exchange ends, has a tiny output limit,
+   and never delays a real turn. A new prompt always wins.
+2. If the call fails or times out, the title stays the first message. It is never
+   empty, and the user never sees an error.
+3. A title the user chose is never replaced.
+4. Benchmarks pin the setting off.
+5. On pods (`run`/`attach`), the laptop's value decides.
+
+**What already works and what is missing** (read in the code, not run):
+
+| Condition | Today | Missing |
+|---|---|---|
+| 1. Starts after the turn | Yes: `finishTurn` schedules it (`hosted-session.ts:4689`, `:5392`) | — |
+| 1. A new prompt wins | Only within the **same** session: prompt `:3973`, send-now `:4157`, compaction `:5578` | A prompt in **another** session of the same daemon does not cancel it |
+| 1. Tiny limit | 256 tokens (`session-title.ts`, `TITLE_MAX_TOKENS`) | Smaller limit, reasoning off |
+| 2. Fallback | Yes (`hosted-session.ts:5435`; test D5) | Failures are logged as `error: …` |
+| 3. User title kept | Yes (`applyGenerated`; tests D4) | — |
+| 4. Bench | No bench config in this repo | Pin the phone e2e config; list the external pin |
+| 5. Laptop decides | Yes (`carried-settings.ts:58`, `:311`; `remote-client.ts:5485`) | — |
+
+**Repro (not run by the planner; first executor step).** In one `SessionHost`,
+hang the title call of session A, then prompt session B. Expected today: A's
+title signal is **not** aborted. This is test T1 below, shown red. Paste the
+output here.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-02*
+
+#### Orchestrator decisions
+
+- **OD1. A turn in any session of the daemon cancels title calls.** One local
+  server often serves every session, so a per-session rule is not enough.
+- **OD2. Output limit 64 tokens, with `reasoning: "off"`.** A title needs about
+  10–30 tokens. Models that ignore the switch may use up the 64 tokens thinking.
+  Those sessions keep the first message as title.
+- **OD3. At most one title call at a time per daemon.** Otherwise calls queue on
+  a one-request server and time out while waiting.
+- **OD4. Only sessions that had a turn in this process are titled.** Otherwise,
+  turning the default on would send one call for every old session at start-up.
+- **OD5. Title failures leave the turn-error channel** and get their own
+  optional one. The worker writes it to its log file, `serve` to its daemon log
+  as a notice (not an `error:` line), and a pod omits it.
+- **OD6. The phone e2e config pins `autoTitle: false`.** Its mock model answers
+  a script, and its flows may read the title.
+
+No choice here weakens an AGENTS §7 trust rule. The laptop still decides. With
+titles on, a pod can mark a call as a title call, but it could already run any
+request on the main model (`session-titles.md:1255-1261`). It reaches
+`titleModel` only if the user set one. **APPROVED.**
+
+### Load-bearing assumption
+
+**Cancelling is immediate, and it happens before the turn's own model call.**
+In `prompt`, `abortTitle()` (`hosted-session.ts:3973`) runs before
+`session.send` (`:3999` area), with no `await` between. Existing test D3
+(`packages/daemon/test/session-titles.test.ts:282`) pins the order
+`turn, title, title-aborted, turn`. The plan calls the same abort on every
+session of the host, at the same point.
+
+### Preconditions
+
+- All slot takers are known: `this.controller = …` is set at
+  `hosted-session.ts:1629` (resumed turn), `:3975` (prompt), `:4182` (send-now)
+  and `:5580` (compaction). Wakes and scheduled wakes go through `prompt`
+  (`:4747`, `:5185`).
+- One `SessionHost` holds every session of a process (`session-host.ts:739`).
+  Production hosts: `worker.ts:183`, `serve.ts:899`, `serve.ts:1619` (pod).
+- Over a pod tunnel, an abort is forwarded to the laptop
+  (`daemon/src/proxy-model.ts:253-279`) and `reasoning` crosses the wire
+  (`:113`). No protocol change.
+- `reasoning: "off"` is safe on servers that refuse it: one retry without it
+  (`providers/src/openai-provider.ts:481-494`).
+- A one-shot run (`tentacle "<prompt>"`, `main.ts:3392`) and the plain REPL
+  (`main.ts:2971`) use only the agent, not the title model. They make no title
+  call.
+- The default flows from one constant: `resolve.ts:754`, `key-docs.ts:229` and
+  the template (`defaults.ts:285`).
+
+### Design
+
+**1. Flip the default.** `DEFAULT_AUTO_TITLE = true`. `applyCarried`'s `absent`
+and no-settings cases stay `false`: a pod never turns titles on by itself.
+
+**2. Add `TitleGate`** (`packages/daemon/src/title-gate.ts`, no I/O). Each
+`SessionHost` owns one and hands it to its sessions through `SessionTitling`. A
+session built without one gets its own.
+
+| Method | What it does |
+|---|---|
+| `join(member)` | Registers a session; returns `leave()` |
+| `takeSlot()` | Aborts every member's title call, synchronously |
+| `free()` | True if no member is running a turn and no title call is in flight |
+| `wake()` | On the next macrotask (one timer): if `free()`, starts the first waiting member's call |
+
+A member exposes `running`, `titling`, `titleWanted`, `abortTitle()` and
+`startTitle()`.
+
+**3. Wire `HostedSession`.**
+
+- At the four slot takers, call `gate.takeSlot()`.
+- `kickTitle` sets `titleWanted = true` if this session may get a title, then
+  always calls `gate.wake()`. The always matters: B's turn end must also restart
+  A's cancelled call. It replaces the per-session `titleKick` timer.
+- An **aborted** call stays wanted. A success or failure clears it, so a failure
+  is retried only after the session's own next turn, as today.
+- When a call settles on its own, call `gate.wake()` so the next session goes.
+- `rename` and `clear` set `titleWanted = false`. `close` leaves the gate, then
+  calls `wake()`.
+- The existing re-checks (`running`, `mayGenerate`) stay, inside `startTitle`.
+
+**4. Request.** `TITLE_MAX_TOKENS = 64`, plus `reasoning: "off"`. The 30 s
+timeout stays.
+
+**5. Errors.** Add optional `onTitleError` next to `onTurnError` (OD5).
+
+**6. Bench pin (not in this repo; the orchestrator does it).** In
+`harness-compare`, set `"model": { "autoTitle": false }` in the `config.jsonc`
+of each config dir a tentacle arm runs with. Include profiles and generated
+configs. One-shot arms make no title call, but pin them too.
+
+### Files
+
+1. `packages/config/src/defaults.ts` — constant, its comment, and the template
+   comment ("On by default…").
+2. `packages/config/src/schema.ts:40-46` — "Default false" becomes "Default true".
+3. `packages/config/src/key-docs.ts:223` — details: "On by default: one small
+   model call per session, after the first exchange, cancelled when a turn
+   starts. `false`: the title is the first user message." Example `"false"`.
+4. `packages/daemon/src/title-gate.ts` — new.
+5. `packages/daemon/src/session-title.ts` — limit, reasoning.
+6. `packages/daemon/src/hosted-session.ts`, `session-host.ts` — wiring,
+   `onTitleError`.
+7. `packages/cli/src/worker.ts`, `serve.ts` — `onTitleError`.
+8. `packages/cli/src/wiring.ts:1711` — drop "opt-in" from the comment.
+9. `apps/mobile/e2e/run.ts:276` — pin off.
+10. `docs/guide/configuration.md` — run `bun run docs:config`, never by hand.
+11. `docs/feat/session-titles.md` — one line at `:1205`: superseded by this doc.
+12. `changelog.d/auto-title-default.changed.md`:
+    `- **Sessions get a short model-written title by default.** Turn it off with "autoTitle": false under "model".`
+
+`README.md` has no mention of titles (checked with `rg`).
+
+### Failure modes
+
+| Case | What happens |
+|---|---|
+| Prompt, send-now, wake or compaction in any session | Title call aborted first; retried after the next turn end in the daemon |
+| Daemon always busy | Title stays the first message until a quiet moment |
+| Error, timeout, empty answer | First message stays; logged quietly; at most 2 tries |
+| Model ignores `reasoning: "off"` | May use up 64 tokens; first message stays |
+| Server rejects `max_tokens` | Counted as a failure; first message stays |
+| Provider ignores the abort | Its late answer is dropped, as today |
+| Session closed while others wait | `leave()` then `wake()`: the others continue |
+| Daemon restart with many old sessions | No calls until a session has a turn (OD4) |
+| Old session continued after the upgrade | Gets a model title after its next turn |
+| Laptop off, pod on | Refused on the laptop, as today |
+
+**Known limits, accepted:**
+
+- **Other processes.** Two tentacle processes on one local server do not see
+  each other, so a title call in one can briefly delay a turn in the other.
+- **Background sub-agents and workflows** are not turns, so they do not cancel a
+  title call.
+- **Prompt cache.** On a one-slot local server, the title call may push the
+  conversation out of the server's cache, so the next turn rereads its prompt.
+  **Not measured.** To check: on the local llama.cpp, compare the prompt time of
+  turn 2 with titles on and off. If it is clearly slower, open a follow-up.
+
+### Tests
+
+Each is shown red first. Use the fakes in `session-titles.test.ts`
+(`TitleModel`, `GatedTurnModel`, `order`). Wait on conditions, never on fixed
+sleeps.
+
+| # | Test | Mutation that must turn it red |
+|---|---|---|
+| T1 | A's title hangs; B prompts: A's signal is aborted synchronously, and the order is `title, title-aborted, turn` | `takeSlot` aborts only its own session |
+| T2 | B running when A's turn ends: no title call until B ends, then one | `free()` ignores other sessions |
+| T3 | After T1, B's end retries A's title, with no error logged | `kickTitle` skips `wake()` when B is already titled |
+| T4 | Two sessions want titles: never two calls at once | `free()` ignores `titling` |
+| T5 | Three reloaded sessions, a turn in one: exactly one title call | `titleWanted` starts true |
+| T6 | A closes mid-turn while B waits: B still gets its title | `close` skips `wake()` |
+| T7 | Title failure reaches `onTitleError`, never `onTurnError`; no `error` update reaches a client (extends D5) | Report through `onTurnError` |
+| T8 | `titleRequest`: `maxTokens` 64, `reasoning` `"off"` (updates `session-title.test.ts:65`) | Old values |
+| T9 | Config: unset is true, `false` stays false, the template shows `true` (updates `title-model.test.ts:38,48`) | Old default |
+| T10 | Pod: no settings, or settings without the key, is still off (`carried-settings.test.ts:468`; keep) | Remove `absent` |
+| T11 | e2e config has `autoTitle: false` (`e2e-preflight.test.ts`) | Remove the pin |
+
+Keep D1–D8 and F2 green: D4 is condition 3; D3 and F2 are condition 1 within
+one session. D5 moves to `onTitleError`.
+
+**Expected fallout.** `wiring.test.ts:817` assumes the default is off, so set
+`autoTitle: false` there explicitly. The planner could not run the suite with
+the default flipped. The executor flips it first, runs `bun run test`, and lists
+every new failure in Execution. Fix a test that counts model calls by pinning
+the setting off, not by loosening its assertion.
+
+## Execution
+
+## Review
