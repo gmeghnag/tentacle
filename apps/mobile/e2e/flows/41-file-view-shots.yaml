@@ -54,6 +54,9 @@ appId: so.tentacle.app
     file: _shot.yaml
     env:
       SHOT: "41-collapsed"
+# The four calls are one closed group row (tool-group): open it to reach the steps.
+- tapOn:
+    id: "group-group:.*"
 # Write (step 1): open = the preview.
 - tapOn:
     id: "tool-mocked-.*-ok"

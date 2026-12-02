@@ -169,6 +169,18 @@ appId: so.tentacle.app
     timeout: 20000
 - tapOn:
     id: "perm-allow_once"
+# The two calls are one closed group row (tool-group, «Ran 1 tool · 1 command»):
+# wait for the turn to end, then open it to reach the merged read step.
+- extendedWaitUntil:
+    visible:
+      id: "group-group:.*"
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: "turn-idle"
+    timeout: 30000
+- tapOn:
+    id: "group-group:.*"
 # The step's accessible text is its whole label (`Read output, nap, Wait a bit,
 # read 2 times, running`): Maestro's match is a FULL regex.
 - extendedWaitUntil:
