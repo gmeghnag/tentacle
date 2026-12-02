@@ -159,7 +159,7 @@ checks and the final log line use the real file.
 
 | id | PASS means |
 |---|---|
-| `realpath` | `realpathSync` and `.native` both resolve a temp dir to the same path (case-insensitive compare on win32); detail prints both |
+| `realpath` | `realpathSync` and `.native` both resolve a temp dir to the same path (case-insensitive compare on win32); detail prints both. The dir is built under `realpathSync.native(tmpdir())`: a runner's `TEMP` is the 8.3 **short** spelling (`C:\Users\RUNNER~1\…`), which `realpathSync` keeps and `.native` expands, so a fixture under the raw `tmpdir()` compared one path with itself twice (`docs/fix/ci-test-green.md` D1). On win32 the PASS detail also says whether `tmpdir()` is canonical (D2: the divergence is a real Windows fact, recorded, not failed on) |
 | `net-pipe` | `node:net` listens on `\\.\pipe\tentacle-probe-<pid>` (else a unix socket in a temp dir) and a client's bytes echo back |
 | `bun-connect-pipe` | `Bun.connect({ unix })` to that kind of server echoes bytes |
 | `signal-SIGINT`, `-SIGTERM`, `-SIGHUP`, `-SIGBREAK` | `process.on` then `off` does not throw (installation only, not delivery) |

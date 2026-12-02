@@ -15,6 +15,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { PermissionBroker } from "@tentacle/core";
+import { until } from "../../client/test/support/fakes.ts";
 import type { SessionController } from "../src/App.tsx";
 import { startTui } from "../src/run.tsx";
 import { inertSession } from "./session-stub.ts";
@@ -122,8 +123,12 @@ describe("D3: `/quit` reaches the runtime through the REAL `startTui`", () => {
       createSession: () => inertSession() as unknown as SessionController,
       closeOnQuit: (forAll) => closed.push(forAll),
     });
-    await delay(120);
-    // Mounted: the TUI painted something before the keystrokes.
+    // Mounted: the TUI painted something before the keystrokes. Polled, not
+    // slept on: the gate's CPU contention is why this was 0 on the runner
+    // (docs/fix/ci-test-green.md, AGENTS §9). 3 s, not 5: Bun's default
+    // per-test timeout is 5000 ms, so a longer poll could never report its own
+    // timeout here.
+    await until(() => terminal.stdout.frames.length > 0, 3_000);
     expect(terminal.stdout.frames.length).toBeGreaterThan(0);
     await type("/quit");
     await type("\r");

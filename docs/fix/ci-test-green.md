@@ -1,9 +1,11 @@
 # fix/ci-test-green — GitHub `test` workflow green again
 
-> **Status:** implementation (APPROVED — orchestrator decisions below, owner delegated 02/12)
+> **Status:** Execution round 1 done — 4 of the runner's 10 failure clusters fixed
+> (10 of 31 red tests + the Windows probe step); **Round 2 proposed, needs approval**
+> (the failing set was 31 tests, not the 2 this plan listed)
 > **Branch:** `fix/ci-test-green`
 > **Size:** S · **Blast:** contained · **Suited:** any (test/script-only; standard in-context Review)
-> **Changelog:** none (CI/test only)
+> **Changelog:** `changelog.d/ci-test-green.fixed.md` (as built; the plan said none — executor brief mandates one)
 
 ## Context
 
@@ -56,6 +58,8 @@ Other jobs of `test`: only `linux` and `windows` exist. The windows job also has
 3. `packages/tui/test/start-tui-quit-close.test.tsx` — polled "painted" assertion.
 4. (If needed) `packages/tui/test/support/until.ts`.
 5. `docs/feat/windows-ci.md` — one line under the `realpath` row (D1: the fixture is canonicalised; short-name TEMP is why) — doc rides this branch.
+6. *(as built)* `packages/agent/test/harness-worktree.test.ts` — a machine-specific
+   absolute fixture path, 9 red tests on the runner; see Execution 4.
 
 ### Failure modes
 
@@ -73,7 +77,124 @@ Other jobs of `test`: only `linux` and `windows` exist. The windows job also has
 
 ## Execution
 
-*— (executor fills)*
+*— deepseek-v4.1-flash (executor), 2026-12-02*
+
+### Load-bearing check, re-run first (it changed the picture)
+
+`gh run view 46836484967 --log-failed` **was** reachable from the executor
+sandbox, so the plan's quoted evidence was replaced by the real log (kept for
+grepping at `.tentacle/tmp/ci-test-green/run.log`). It says **24043 pass /
+31 fail**, naming 31 distinct tests — not the 2 the Context lists.
+
+**(a) Windows probe — assumption CONFIRMED, verbatim from the run:**
+
+```text
+FAIL realpath — realpathSync C:\Users\RUNNER~1\AppData\Local\Temp\tentacle-probe-realpath-qLaQIR
+             !== realpathSync.native C:\Users\runneradmin\AppData\Local\Temp\tentacle-probe-realpath-qLaQIR
+```
+
+`TEMP` is the short spelling; JS `realpathSync` keeps it, `.native` expands it —
+the fixture, not the two APIs, was the difference.
+
+**(b) TUI — assumption CONFIRMED, on the assertion of the property:**
+
+```text
+detach-app.test.tsx:333      expect(rows(r.app.lastFrame()).length).toBeGreaterThan(0)  → Received: 0
+start-tui-quit-close.tsx:127 expect(terminal.stdout.frames.length).toBeGreaterThan(0)  → Received: 0
+```
+
+**Red-before-green, honestly:** CPU saturation did **not** reproduce it locally —
+10 then 40 busy loops on 14 cores, 3 runs, all green; copies of both files with
+the sleeps set to 0 were green too. The red evidence is therefore the CI log
+above (the property: the assertion reads a paint that a fixed sleep budget
+assumed), plus the four mutations below. The plan's Repro (saturate the cores) is
+**not a reliable red producer on this machine** — recorded, not attempted a third
+time (AGENTS §0).
+
+### What changed (as built, in order)
+
+1. **D1 — `scripts/windows-probe.ts`.** `tempDir` builds under
+   `realpathSync.native(tmpdir())` (canonical base, comment cites D1). New
+   `tmpdirSpelling()` after `probeRealpath` appends the D2 note to the PASS
+   detail on win32 only (`· tmpdir … is canonical` / `· tmpdir … is a SHORT NAME
+   (8.3); .native gives …`); it never fails. `bun scripts/windows-probe.ts` →
+   exit 0, `PASS realpath — realpathSync and .native agree: /private/var/…` (no
+   suffix off win32). POSIX no-regression, measured before the change:
+   `/var/folders/…` → both APIs `/private/var/folders/…`, equal; equal again for
+   a dir built under either base. `bun test scripts/test/windows-probe.test.ts
+   scripts/test/binary-outfile.test.ts` → 24 pass / 0 fail.
+2. **D3 — `packages/tui/test/start-tui-quit-close.test.tsx`.** `delay(120)` +
+   `frames.length > 0` → `await until(() => terminal.stdout.frames.length > 0,
+   3_000)`, the assertion kept after it. `until` imported from
+   `../../client/test/support/fakes.ts` (the plan's preferred import; precedent
+   `apps/mobile/test/session-open-empty.test.ts:15`).
+3. **D3 — `packages/tui/test/detach-app.test.tsx`** (`a bad word`). `delay(40)` →
+   `until(idle composer painted)`; then a 20 ms keystroke settle, `type(…, 0)`,
+   then `until(usage line)`; the rows are read **before** `unmount()`, and
+   `toBeGreaterThan(0)` is kept. Drift, proven: the mount poll alone is not
+   enough to type safely — "the frame is painted" ≠ "Ink's `useInput` has
+   subscribed"; with no settle the typed line was dropped and the test hit Bun's
+   5 s test timeout (`[5000.07ms]`), so the poll is followed by the same 20 ms
+   settle `type()` always did.
+4. **Drift — `packages/agent/test/harness-worktree.test.ts:13`** (4th file,
+   outside the plan's Files list). `ROOT` was the machine-specific absolute path
+   `/Users/gmeghnag/tentacle/…`, so on the runner `beforeEach` died with
+   `EACCES: permission denied, mkdir '/Users'` and **all 9** tests of the file
+   went red. Now `join(tmpdir(), "tentacle-subagent-harness-runners")` → 9 pass.
+   The plan's own shape of bug (a fixture, not a behaviour) and one line, so made
+   here rather than deferred.
+
+Deviations, all recorded: (i) 3 000 ms poll timeouts instead of 5 000 — Bun's
+default per-test timeout is 5 000 ms (`bunfig.toml` sets none), so a 5 s `until`
+could never report its own timeout; (ii) the 20 ms keystroke settle (3);
+(iii) the 4th file (4); (iv) `changelog.d/ci-test-green.fixed.md` written although
+the metadata says "Changelog: none" — the executor brief mandates one fragment.
+
+### Mutation checks (non-vacuity, §9) — all four RED, then reverted
+
+```text
+MUT 1  start-tui-quit-close: FakeStdout records no frames
+  error: until: timed out after 3000 ms waiting for () => terminal.stdout.frames.length > 0
+  (fail) … a typed `/quit` calls `closeOnQuit` …  [3002.23ms]
+MUT 2  detach-app: frame() returns ""
+  error: until: timed out after 3000 ms waiting for () => frame(r.app).includes("Type a task or /command")
+MUT 3  detach-app: rows() sees no rows
+  error: expect(received).toBeGreaterThan(expected)  Expected: > 0  Received: 0
+MUT 4  windows-probe: the native side compares tmpdir() instead of dir
+  FAIL realpath — realpathSync /private/var/…/tentacle-probe-realpath-ylk9MC !== realpathSync.native /private/var/…
+```
+
+(Mutations 1–3 are "the paint never happened" mutations on the harness: an
+App-renders-null mutation fails earlier assertions and proves nothing extra about
+the poll.) Tree restored; `git status --short` shows only the 4 intended files.
+
+### Narrow runs
+
+`bun test packages/tui/test/detach-app.test.tsx
+packages/tui/test/start-tui-quit-close.test.tsx` → 10 pass, ×3 runs;
+`+ packages/agent/test/harness-worktree.test.ts
+scripts/test/windows-probe.test.ts` → 38 pass / 0 fail.
+`bunx biome check <the 4 files>` → clean. Full gate: the orchestrator's.
+
+### NOT done here — 21 red tests that need a plan, not a guess
+
+31 fails, 10 fixed above. The rest, by file, with the log's own words (root cause
+**not** proven — guessing is what the two-strike rule forbids):
+
+| file / test | log evidence |
+|---|---|
+| `apps/relay/test/server-backpressure.test.ts` (3) | `timed out waiting for a client-share close` (10 087 ms); `bytes 2785804 < 1048576` red — buffering over CAP on the runner, not obviously a sleep |
+| `packages/cli/test/ps-cmd.test.ts` (3) | `expect(text).toContain("1 · pid 95199")` — no presence pid/tty on a CI runner |
+| `row-diff` / `synchronized-output` renderer tests (4) | frame-level, 700–1350 ms each, all under 4× parallel |
+| `SessionPickerApp` (1), markdown light-table colours (2) | `Received: "\u001b[38;2;140;140;140m…"` vs expected basic SGR — a colour-level difference in CI |
+| `/quit` mid-turn (daemon-hosted + hook) (2) | `Expected to contain: "Stopping the turn so it is saved"` |
+| `voice status`, `socketDialer`, `readBinaryVersion`, `resolvePodBinary` (got `"0.5.0"`), group release (5) | one-liners, each needs its own read |
+
+Proposed **Round 2** (`M`, same branch, still test/script-only): the six
+deterministic one-liners first (~7 tests, likely env assumptions), then the
+colour-level pair, then the contention clusters (relay, renderer) — with the
+throwing-timeout poll **only where a poll is the right fix**; the relay CAP one
+may be a genuine bound violation and must not be papered over.
 
 Expected green after the orchestrator runs the workflow on the merged result: **linux / Check** and **windows / Probe native Windows behaviour** and **windows / Probe and build-outfile tests** (plus Install, Typecheck, which were not reported red). Not verifiable from a laptop; the Windows result is only proven by that run.
 

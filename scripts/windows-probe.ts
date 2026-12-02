@@ -106,7 +106,13 @@ async function waitFor(what: string, ready: () => boolean, timeoutMs = WAIT_MS):
 }
 
 function tempDir(ctx: ProbeContext, prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), `tentacle-probe-${prefix}-`));
+  // The base is CANONICAL (`.native`) on purpose: a Windows CI runner's `TEMP`
+  // is the 8.3 short spelling (`C:\Users\RUNNER~1\…`), which `realpathSync`
+  // keeps while `.native` expands it — so a dir under the raw `tmpdir()` would
+  // pit two spellings of one path against each other, not two answers
+  // (docs/fix/ci-test-green.md D1). On POSIX this is a no-op beyond macOS's
+  // `/var` → `/private/var`.
+  const dir = mkdtempSync(join(realpathSync.native(tmpdir()), `tentacle-probe-${prefix}-`));
   ctx.defer(() => rmSync(dir, { force: true, recursive: true }));
   return dir;
 }
@@ -211,7 +217,24 @@ async function probeRealpath(ctx: ProbeContext): Promise<string> {
   if (normalize(viaNode) !== normalize(viaNative)) {
     throw new Error(`realpathSync ${viaNode} !== realpathSync.native ${viaNative}`);
   }
-  return `realpathSync and .native agree: ${viaNode}`;
+  return `realpathSync and .native agree: ${viaNode}${tmpdirSpelling(normalize)}`;
+}
+
+/**
+ * D2 (docs/fix/ci-test-green.md): the two APIs disagree about a SHORT-NAME
+ * (8.3) path, and a Windows CI runner's `TEMP` is exactly that — a real
+ * Windows fact the product has not been designed for (a follow-up, not this
+ * CI fix). Said out loud here, never failed on: the probe's question is
+ * whether they agree on a canonical path.
+ */
+function tmpdirSpelling(normalize: (path: string) => string): string {
+  if (process.platform !== "win32") return "";
+  const base = tmpdir();
+  const viaNode = realpathSync(base);
+  const viaNative = realpathSync.native(base);
+  return normalize(viaNode) === normalize(viaNative)
+    ? ` · tmpdir ${base} is canonical`
+    : ` · tmpdir ${viaNode} is a SHORT NAME (8.3); .native gives ${viaNative}`;
 }
 
 async function probeNetPipe(ctx: ProbeContext): Promise<string> {
