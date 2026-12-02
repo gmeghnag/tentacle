@@ -185,6 +185,67 @@ maintenance, not a test weakening); the file is 62/62 green.
 Validation beyond this section's evidence: the full `bun run check` runs in the
 orchestrator's gate after this task, not here.
 
+### Fix round 1
+
+*— claude-sonnet-4-5, 2026-12-02*
+
+Both HIGH findings fixed, red shown before green on each.
+
+**Finding 1 — non-model failures blamed on the model.** `end()` no longer states
+every `stopReason:"error"` as a model failure: a new `DAEMON_CUT_CODES` set
+(`packages/client/src/remote-session.ts:139`) names the turn-end codes the DAEMON
+itself minted for a turn IT cut short — today only `DaemonRestarted`
+(`RESTART_TURN_END`, `persisted-session.ts:429`) — and those keep the plain
+`RpcError` a cut link has always thrown, so the phone folds them as «that turn's
+stream was lost» (which is what a restart did to its turn). A model/tool failure
+is untouched: still `TurnFailedError`, code + `laptopText` message, and the TUI
+sees no difference (`instanceof RpcError`).
+
+- **Red (pre-fix, 2 failing)**: `Expected: "RpcError" · Received:
+  "TurnFailedError"`, on BOTH real shapes — the stream `turn_end`, and the ACK a
+  restart actually answers a re-sent prompt with (`prompt` → `{ended:
+  RESTART_TURN_END}`) — then `5 pass / 0 fail`.
+- Also checked, as the review asked: every other error of the daemon's catch
+  (`hosted-session.ts:4627-4644`) ends the turn with `error.code` set ONLY when
+  the throw was an `RpcError`; a sink failure arrives as
+  `{message:"internal error"}` with NO code — byte-identical to a model failure on
+  the wire, so no client rule can separate them and it keeps the model wording
+  (as the Mac does). Separating it would need a wire change, outside this task.
+- **Pin, not a red**: `session-feed.test.ts` «a turn the DAEMON cut (a serve
+  restart) is LOST, not a model error» — the phone must not sniff the code into a
+  model error either (green before and after).
+- **Mutations (reverted, tree clean)**: `DAEMON_CUT_CODES` emptied → the 2 new
+  client tests fail; the phone's catch widened to `error instanceof Error` → 7
+  `session-feed` tests fail, the new pin among them.
+
+**Finding 2 — flow `54-turn-error` red.** Its second leg no longer waits on the
+screen's transient `turn-running` (a ~3 s window Maestro's snapshot poll missed on
+every run — the dead step in commands 47→48), but on a DURABLE daemon fact: a new
+harness hook `turn-settled` (`apps/mobile/e2e/hooks.ts`) that polls until the mock
+was really asked that prompt AND the session stopped running, and THROWS on its
+own 90 s cap (`untilSettled`, clock/sleep injected and unit-tested in
+`apps/mobile/test/e2e-turn-settled.test.ts`; the flow calls it through the new
+`flows/54-turn-settled.js`). Then `turn-idle` visible (composer usable again) and
+the existing daemon-truth script. The mock is untouched: the 3 s failing answer is
+still what makes the 429 leg's spinner observable.
+
+- **Red**: run 1796240994405 (this branch's base, pre-fix) — `54-turn-error
+  FAIL 102s` · `GATE FAIL — 0 passed, 1 failed` · `Assertion is false: id:
+  turn-running is visible`.
+- **Green**: run 1796241654130 — `54-turn-error PASS 81s` · `GATE PASS — 1 passed,
+  0 failed`; commands 48→50 are `turn-settled` OK, `turn-idle` visible, daemon
+  truth OK.
+- Not claimed: the 401 leg no longer OBSERVES the spinner (in the green run the
+  tap's own settle already covered the 3 s turn, so `turn-settled` verified in
+  21 ms instead of waiting). The 429 leg still observes it (~9 s window), and each
+  turn's own evidence is the durable one.
+
+Narrow runs here: `packages/client/test` 1086 pass / 0 fail; `session-feed` 51/0;
+`turn-error` + `transcript` + `notice-row` + `e2e-flows` 159/0; the 4 e2e-harness
+files 186/0; `e2e-turn-settled` 3/0; `bunx tsc -p apps/mobile --noEmit` clean;
+`biome check` clean on every touched file. The full `bun run check` is the
+orchestrator's gate, not run here.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-02*

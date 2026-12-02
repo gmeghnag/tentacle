@@ -54,18 +54,16 @@ appId: so.tentacle.app
 - hideKeyboard
 - tapOn:
     id: "composer-send"
-- extendedWaitUntil:
-    visible:
-      id: "turn-running"
-    timeout: 20000
-# `turn-idle` once `turn-running` has been SEEN: a 401 is not retried, so it
-# fails at once, and the composer is usable again — nothing hangs on an
-# unretryable error (the mock holds a failing answer 3 s, so both turns are
-# catchable running).
-- extendedWaitUntil:
-    notVisible:
-      id: "turn-running"
-    timeout: 120000
+# The turn is waited for on the DAEMON's truth, not on the screen: a 401 is not
+# retried, so this turn is over ~3 s after the mock is asked, and a Maestro
+# `turn-running` snapshot missed that window on every run (fix round 1,
+# finding 2). `54-turn-settled.js` polls until the mock was asked this prompt AND
+# the session stopped running, and throws if it never does.
+- runScript:
+    file: "54-turn-settled.js"
+    env:
+      FAIL_PROMPT: "MODELFAIL 401"
+# The composer is usable again: nothing hangs on an unretryable error.
 - extendedWaitUntil:
     visible:
       id: "turn-idle"

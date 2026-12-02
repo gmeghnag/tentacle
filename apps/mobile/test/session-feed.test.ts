@@ -559,6 +559,19 @@ describe("a stream that threw: which kind of failure it was", () => {
     expect(shownText(h.states())).toBe(TURN_LOST_NOTICE);
   });
 
+  test("a turn the DAEMON cut (a serve restart) is LOST, not a model error", async () => {
+    // Review round 1, finding 1: the client keeps `DaemonRestarted` a plain
+    // `RpcError` (a restart is no model failure), and the phone must not sniff
+    // the code into a model error either — it is a cut turn.
+    const h = harness();
+    const cut = new RpcError(
+      DomainErrorCode.DaemonRestarted,
+      "interrupted: the daemon restarted during this turn",
+    );
+    await expect(h.feed.ownTurn("t1", failing(cut))).rejects.toThrow("daemon restarted");
+    expect(shownText(h.states())).toBe(TURN_LOST_NOTICE);
+  });
+
   test("the turn-end trace carries the CLASS, never the message (F16)", async () => {
     const Failed = await turnFailed();
     let state: State = initialState;
