@@ -51,11 +51,13 @@ const sessionsOf = (...f: Parameters<typeof listed>): string | undefined =>
 describe("only live things", () => {
   test("a served session is counted on its daemon, never a row; an archived one is nowhere", () => {
     // Mutation: sub-lines again → more than two lines + the open line.
+    // ONE verb (docs/feat/session-verbs.md D1): a daemon row opens as
+    // `tentacle attach <folder>`, never `cd … && tentacle --resume`.
     const lines = overview(facts({ daemons: [listed(three, assistant)] }));
     expect(lines.map(cells)).toEqual([
       ["NAME", "ENGINE", "WHERE", "STATE", "SESSIONS"],
       ["assistant", "daemon", "~/assistant", "relay on", "3"],
-      ["open: cd ~/assistant && tentacle --resume"],
+      ["open: tentacle attach ~/assistant"],
     ]);
   });
 

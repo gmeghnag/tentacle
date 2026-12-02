@@ -618,3 +618,22 @@ primaries for destinations (3) and (2) stand or fall on them; their fallbacks
 | LG browser opened via SSAP + WebRTC (pion sender, x264 baseline ultrafast, 1080p30) | works once (a) the page background is transparent (webOS draws hardware video under the page) and (b) the screen is sent at a **constant** frame rate (variable-rate avfoundation frames decode but render black) | **~0.37 s** (TV stats: jitter buffer ~3 ms, decode ~0 ms, 0 lost) |
 
 Notes: the capturing process must hold its own TCC grants (Local Network, Screen Recording); an ad-hoc-signed binary loses the Screen Recording grant at every rebuild — sign with a stable identity. Next: 60 fps, native VideoToolbox low-latency encode (E1b ~6 ms), an automatic capture→render meter.
+
+### LV0 night run → LV1 stack: deferred (2026-12-02, 02:00)
+
+LV0 (`docs/feat/live-lv0.md`, merged 71d50d6e) measured only the synthetic
+encoder path: VideoToolbox 1080p30 low-latency encode p50/p95 ≈ 6 / 6.5 ms
+(H.264 and HEVC alike), and a static screen still emits 30 frames/s (sending
+only changed frames is the sender's job). Bitrates from the synthetic pattern
+are not valid. Not measured: E3 (blocked: the prototype `lv0-e3` has no
+Screen Recording grant, SCStream -3801), and the three E9 transport arms
+(a) libwebrtc-in-Swift, (b) pion, (c) native iOS receiver — they need a
+download, an iPhone and a person reading the receiver.
+
+**Decision (orchestrator, night scope):** LV1's stack is NOT picked and LV1–LV3
+are NOT queued: there are no comparison numbers to pick from, and guessing
+would contradict "pick from the numbers". Next, with the owner: grant Screen
+Recording to `.tentacle/tmp/live-lv0/bin/lv0-e3` (no rebuild after), re-run E3,
+then the E9 arms; LV1 is chosen from those.
+
+*— claude-opus-5-5, 2026-12-02*

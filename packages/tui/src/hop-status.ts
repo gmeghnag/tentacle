@@ -36,7 +36,7 @@ export function hopStatusRow(
 /**
  * The cwd the footer and a tool ask show: the daemon session's OWN cwd after
  * a hop (`/` in an attached pod whose folder is not shared), else the laptop's
- * (docs/fix/session-hop-live.md D4). A relative `/attach` path still means the
+ * (docs/fix/session-hop-live.md D4). A relative `/attachment` path still means the
  * laptop's — that one never comes from here.
  */
 export function hopShownCwd(view: HopTargetView | null, laptopCwd: string): string {

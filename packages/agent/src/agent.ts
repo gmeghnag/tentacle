@@ -135,6 +135,7 @@ import {
 import type { SessionGrants } from "./session-grants.ts";
 import { EMPTY_SKILL_LISTING, type SkillListing, userRescanListing } from "./session-skills.ts";
 import { ThinkingClock } from "./thinking-clock.ts";
+import { renderToolGroupsHint } from "./tool-groups-hint.ts";
 import type { ToolOutputSink } from "./tool-output.ts";
 
 export type AgentStopReason = "end_turn" | "cancelled" | "max_iterations" | "max_token_budget";
@@ -1195,9 +1196,18 @@ export class Agent {
     if (first?.role !== "system" || typeof first.content !== "string") {
       return messages;
     }
+    const base = isToolDisabled(SPAWN_TOOL_NAME, caps)
+      ? this.localEnvironmentBlock
+      : this.environmentBlock;
+    // The groups that are on (docs/fix/prompt-tool-groups-hint.md): under the same
+    // switch as the block (`systemPromptEnvironment: false` opts out).
+    const hint =
+      this.config.environment === undefined
+        ? ""
+        : renderToolGroupsHint((name) => this.config.tools.get(name) !== undefined, caps);
     const content = withEnvironment(
       projectSystem(first.content, this.catalogSkills, caps),
-      isToolDisabled(SPAWN_TOOL_NAME, caps) ? this.localEnvironmentBlock : this.environmentBlock,
+      [base, hint].filter((part) => part !== "").join("\n"),
     );
     return content === first.content ? messages : [{ ...first, content }, ...messages.slice(1)];
   }

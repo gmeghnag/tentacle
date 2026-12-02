@@ -954,7 +954,7 @@ describe("re-attach: review findings (docs/feat/client-reattach.md, Review)", ()
     await client.snapshot("S");
     // The daemon restarts: a new host that never heard of S.
     target.host = makeHost(new GatedModel([]), runs);
-    let closed: Promise<void> | null = null;
+    let closed: Promise<boolean> | null = null;
     target.onFrame = (f) => {
       if (f.method === "session/open" && !closed) {
         queueMicrotask(() => {
@@ -1885,7 +1885,9 @@ describe("a session refused on reconnect becomes `closed` (docs/feat/connect-ses
   }
 
   test("ended elsewhere (archived) → a `closed{closed}` activity; the id is no longer followed", async () => {
-    const { a, b, s, activities } = await offlineWhile((b) => b.closeSession("S"));
+    const { a, b, s, activities } = await offlineWhile(async (b) => {
+      await b.closeSession("S");
+    });
     expect(await until(() => activities.includes("closed:closed"))).toBe(true);
     expect(a.liveSessionIds()).toEqual([]);
     // The next send is the clear refusal, not "could not resume the session".

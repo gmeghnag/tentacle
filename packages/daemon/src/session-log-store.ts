@@ -1381,8 +1381,7 @@ export class LogSessionStore {
           ? {
               status: "unreadable",
               file,
-              reason:
-                "it is hosted by tentacle daemon — open it with `tentacle connect` (RA6′ will attach)",
+              reason: "it is hosted by tentacle daemon — open it with `tentacle attach <id>`",
             }
           : { status: "unreadable", file: this.stateFile(id), reason: refusal.reason };
       }

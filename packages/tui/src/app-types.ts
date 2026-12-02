@@ -875,10 +875,10 @@ export interface AppProps {
    * the real disk.
    */
   readonly fileProbe?: FileProbe;
-  /** The user's home directory, for `~` expansion in a pasted/`/attach` path. */
+  /** The user's home directory, for `~` expansion in a pasted/`/attachment` path. */
   readonly home?: string;
   /**
-   * The LAPTOP's working directory, which a relative `/attach` path resolves
+   * The LAPTOP's working directory, which a relative `/attachment` path resolves
    * against. Never `cwd`: under `connect` that prop is the daemon's URL (P15),
    * while the bytes are always this machine's.
    */
@@ -913,11 +913,32 @@ export interface AppProps {
    */
   readonly daemonInPod?: boolean;
   /**
-   * Quitting only detaches (`connect`): the daemon keeps the session and any
-   * running turn, so `/exit` leaves at once even mid-turn. Default false (the
-   * worker and pods stop the turn first: their daemon dies with them).
+   * Quitting only detaches: the daemon keeps the session and any running turn,
+   * so `/exit` leaves at once even mid-turn. Default false (the worker and pods
+   * stop the turn first: their daemon dies with them). No runtime sets it now
+   * (docs/feat/session-verbs.md D3: `/quit` ENDS everywhere, `/detach` is the
+   * one that leaves) — kept for the runtimes that still pass it.
    */
   readonly detachOnQuit?: boolean;
+  /**
+   * The TYPED `/quit` of a daemon-hosted session ENDS it before leaving
+   * (docs/feat/session-verbs.md D3, docs/feat/tui-detach.md's owner amendment):
+   * `attach <url|name>`, and a local TUI that did `/remote-control`. `forAll`
+   * is the `y` of «another client is attached — close it for all?»; false is an
+   * unconfirmed close, which stays `session/close{ifLast}` so a session another
+   * device still holds is DETACHED, never ended blind. Absent (a local runtime,
+   * a detached run): the runtime owns that itself. An implicit exit — a window
+   * close, SIGHUP, a crash, a hop's swap — never calls it (AGENTS §7).
+   */
+  readonly closeOnQuit?: (forAll: boolean) => void;
+  /**
+   * How many OTHER clients are on the daemon-hosted session (the phone, a
+   * `connect`), asked ONCE before a `/quit` that would END it — so the person is
+   * told before the session goes (`othersOnSession`, docs/feat/tui-detach.md's
+   * owner amendment). Absent, or a probe that fails, answers 0: the close then
+   * stays `ifLast` (above), which is the fail-closed answer.
+   */
+  readonly othersOnSession?: () => Promise<number>;
   /** The daemon's sessions (`/sessions`). Absent → "isn't available on this runtime". */
   readonly sessions?: SessionDirectory;
   /** A detached run's TUI: `/quit` closes the session for all, `closed` leaves. */

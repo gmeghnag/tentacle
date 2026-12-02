@@ -24,24 +24,24 @@ export interface GlyphSet {
   /** A tool group opened in place (`⌄ …`); the closed row uses `pointer`. */
   readonly expanded: string;
   /**
-   * The status bar's badge for the project's daemon (`⇄ remote`, RA5): the
+   * The status bar's badge for the project's daemon (`⇄ daemon`, RA5): the
    * legacy console has no `⇄`, and a tofu box would name nothing.
    */
-  readonly remote: string;
+  readonly daemon: string;
 }
 
 export const UNICODE_GLYPHS: GlyphSet = {
   autoAccept: "⏵⏵",
   pointer: "❯",
   expanded: "⌄",
-  remote: "⇄",
+  daemon: "⇄",
 };
 
 export const ASCII_GLYPHS: GlyphSet = {
   autoAccept: ">>",
   pointer: ">",
   expanded: "v",
-  remote: "<>",
+  daemon: "<>",
 };
 
 /** What the choice depends on: a platform and an environment (never a global). */

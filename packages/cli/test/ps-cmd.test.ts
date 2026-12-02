@@ -399,7 +399,7 @@ describe("plain ps: the workloads, in parallel with the daemons, under a short b
     expect(text).toMatch(/\nwork +daemon +\/work +relay \? +1\n/);
     expect(text).not.toContain("not responding");
     expect(text).toMatch(/^NAME +ENGINE .*\nwork +daemon .*\nbox +docker +— +running +—\n/);
-    expect(text).toMatch(/\nopen: cd \/work && tentacle --resume · tentacle attach box\n$/);
+    expect(text).toMatch(/\nopen: tentacle attach \/work · tentacle attach box\n$/);
     expect(err).toEqual([]);
   }, 20_000);
 
@@ -593,7 +593,7 @@ describe("`ps` gathers the tty and the paired names (T7)", () => {
     expect(asked).toEqual([[95199]]);
     expect(text).toMatch(/\n6d821d +tui +\/work +idle now +1 · ttys007\n/);
     expect(text).toMatch(/\nblog +daemon +\/work +relay off +1\n/);
-    expect(text).toEndWith("\nopen: tentacle connect blog\n");
+    expect(text).toEndWith("\nopen: tentacle attach blog\n");
   });
 
   test("a tty read that throws is `pid N`, never a failed listing", async () => {

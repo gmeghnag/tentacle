@@ -89,12 +89,14 @@ describe("S0 command smoke: every built-in command answers", () => {
       "/rename",
       "/sessions",
       "/close",
+      "/exit",
       "/model",
       "/move",
       "/remote-control",
       "/detach",
       "/pair",
       "/retry",
+      "/attachment",
       "/attach",
       "/copy",
       "/save",
@@ -111,7 +113,7 @@ describe("S0 command smoke: every built-in command answers", () => {
       "/workflow",
       "/agents",
       "/settings",
-      "/exit",
+      "/quit",
     ]);
   });
 
@@ -272,11 +274,12 @@ describe("S0 command smoke: every built-in command answers", () => {
     s.app.unmount();
   });
 
-  test("/close ends the session", async () => {
+  test("/close no longer ends anything: it answers with one line (session-verbs D3)", async () => {
     const f = fake();
     const t = await mount(f);
     await t.line("/close");
-    expect(f.closes()).toBe(1);
+    expect(f.closes()).toBe(0);
+    expect(t.frame()).toContain("/close is now /quit");
     t.app.unmount();
   });
 
@@ -349,18 +352,27 @@ describe("S0 command smoke: every built-in command answers", () => {
     t.app.unmount();
   });
 
-  test("/attach with no path shows its usage line; it is not a prompt", async () => {
+  test("/attachment with no path shows its usage line; it is not a prompt", async () => {
     const f = fake();
     const t = await mount(f);
-    await t.line("/attach");
-    expect(t.frame()).toContain("Usage: /attach <path>");
+    await t.line("/attachment");
+    expect(t.frame()).toContain("Usage: /attachment <path>");
+    expect(f.prompts).toEqual([]);
+    t.app.unmount();
+  });
+
+  test("/attach answers that it is now /attachment, and attaches nothing", async () => {
+    const f = fake();
+    const t = await mount(f);
+    await t.line("/attach /tmp/a.png");
+    expect(t.frame()).toContain("/attach is now /attachment");
     expect(f.prompts).toEqual([]);
     t.app.unmount();
   });
 
   test("/exit (the alias of /quit) asks first with a background child", async () => {
     const t = await mount(fake({ agents: [BACKGROUND_ROW.sa1] }));
-    await t.line("/exit");
+    await t.line("/quit");
     expect(t.frame()).toContain("(y/N)");
     t.app.unmount();
   });
@@ -379,7 +391,7 @@ describe("S0 command smoke: every built-in command answers", () => {
         },
       },
     });
-    await t.line("/exit");
+    await t.line("/quit");
     await delay(60);
     expect(log).toEqual(["unmounted"]);
     expect(f.closes()).toBe(0);
@@ -400,11 +412,9 @@ const MID_TURN_REFUSED = SLASH_COMMANDS.map((c) => c.name).filter(isSessionMutat
 const EXEMPT_MID_TURN = ["/clear"];
 
 describe("S0 command smoke: the session-mutating commands are refused mid-turn", () => {
-  test("the derived mid-turn set is exactly these two (a new member is a decision, not a silent gap)", () => {
-    expect(MID_TURN_REFUSED.filter((c) => !EXEMPT_MID_TURN.includes(c))).toEqual([
-      "/close",
-      "/retry",
-    ]);
+  test("the derived mid-turn set is exactly these (a new member is a decision, not a silent gap)", () => {
+    // `/close` left the set when it stopped closing anything (session-verbs D3).
+    expect(MID_TURN_REFUSED.filter((c) => !EXEMPT_MID_TURN.includes(c))).toEqual(["/retry"]);
     expect(MID_TURN_REFUSED).toContain("/clear");
   });
 

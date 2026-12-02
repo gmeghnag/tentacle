@@ -13,6 +13,7 @@ import { command as agents } from "./agents.ts";
 import { command as apps } from "./apps.ts";
 import { command as artifacts } from "./artifacts.ts";
 import { command as attach } from "./attach.ts";
+import { command as attachment } from "./attachment.ts";
 import { command as browser } from "./browser.ts";
 import { command as clear } from "./clear.ts";
 import { command as close } from "./close.ts";
@@ -21,6 +22,7 @@ import { command as contextWindow } from "./context-window.ts";
 import type { CommandContext } from "./context.ts";
 import { command as copy } from "./copy.ts";
 import { command as detach } from "./detach.ts";
+import { command as exitGone } from "./exit-gone.ts";
 import { command as exit } from "./exit.ts";
 import { command as help } from "./help.ts";
 import { command as mcp } from "./mcp.ts";
@@ -53,8 +55,8 @@ export interface Command {
 }
 
 /**
- * Every built-in, in the order `/help` and the palette list them. `/quit` is
- * `/exit`'s alias (not a row of its own: see `ALIASES`).
+ * Every built-in, in the order `/help` and the palette list them. `/exit` no
+ * longer exists (owner decision 2 of session-verbs): `/quit` is the one name.
  */
 export const BUILT_INS: readonly Command[] = [
   help,
@@ -63,12 +65,14 @@ export const BUILT_INS: readonly Command[] = [
   rename,
   sessions,
   close,
+  exitGone,
   model,
   move,
   remoteControl,
   detach,
   pair,
   retry,
+  attachment,
   attach,
   copy,
   save,
@@ -88,9 +92,8 @@ export const BUILT_INS: readonly Command[] = [
   exit,
 ];
 
-/** Names the built-ins own, spelled as the user types them (`/quit` is `/exit`). */
+/** Names the built-ins own, spelled as the user types them (`/schedules` is `/schedule`). */
 export const ALIASES: Readonly<Record<string, string>> = {
-  "/quit": "/exit",
   "/schedules": "/schedule",
   "/workflows": "/workflow",
 };

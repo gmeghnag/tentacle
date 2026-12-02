@@ -180,8 +180,8 @@ describe("plain `ps` is one table", () => {
   test("one dim `open:` line with the real commands; an unindexed pod names its engine", async () => {
     // Mutation: drop `--engine` for a pod in no kept index → `attach` cannot resolve it.
     expect((await ps()).at(-1)).toBe(
-      "<dim>open: tentacle attach tnt-9 --engine podman · tentacle connect assistant · " +
-        "cd ~/trash && tentacle --resume · tentacle attach ssa</dim>",
+      "<dim>open: tentacle attach tnt-9 --engine podman · tentacle attach assistant · " +
+        "tentacle attach ~/trash · tentacle attach ssa</dim>",
     );
   });
 

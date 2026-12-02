@@ -192,7 +192,7 @@ export const HOP_ATTACH_USAGE =
 /** `/move <text>` → the hop it names, or the one line to show instead. */
 export function parseHopCommand(raw: string): HopParse {
   // `tokens[0]` is the command itself (`/move`): the slash dispatch hands the
-  // whole line over, exactly as `/settings` and `/attach` read theirs.
+  // whole line over, exactly as `/settings` and `/attachment` read theirs.
   const args = raw
     .trim()
     .split(/\s+/)

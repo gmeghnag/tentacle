@@ -170,7 +170,7 @@ export function deviceConnectError(error: unknown, record: ComputerRecord): Erro
   }
   const hint =
     error.kind === "unauthorized"
-      ? `this laptop's key was refused (revoked?) — pair again with \`tentacle connect --pair\` (\`tentacle devices\` on the host lists what is paired)`
+      ? `this laptop's key was refused (revoked?) — pair again with \`tentacle pair '<line>'\` (\`tentacle devices\` on the host lists what is paired)`
       : error.remoteE2eVersion !== undefined
         ? "the two sides speak different channel versions — update tentacle on the older one"
         : "no address answered — is `tentacle daemon` running there? (computer key changed? pair again)";
@@ -296,7 +296,7 @@ function unknownName(configDir: string, name: string): Error {
     `no paired computer named '${name}' — ${
       known.length > 0
         ? `paired: ${known.join(", ")}`
-        : "none yet: run `tentacle pair` on the host, then `tentacle connect --pair '<line>'`"
+        : "none yet: run `tentacle pair` on the host, then `tentacle pair '<line>'` here"
     }`,
   );
 }
@@ -305,7 +305,7 @@ function unknownName(configDir: string, name: string): Error {
 export class MissingComputerError extends Error {}
 
 /**
- * `main`'s `[connect error]` text: ONE cleaned line, except our own
+ * `main`'s `[attach error]` text: ONE cleaned line, except our own
  * `MissingComputerError`, whose lines and indents are kept (each line cleaned).
  */
 export function connectErrorText(error: unknown): string {
@@ -373,7 +373,7 @@ export async function connectComputer(
   }
 }
 
-/** `connect --forget <name>` (D7). Forgetting here revokes nothing on the host: say how. */
+/** `pair --forget <name>` (D7). Forgetting here revokes nothing on the host: say how. */
 export async function forgetComputer(
   name: string,
   deps: {
@@ -386,7 +386,7 @@ export async function forgetComputer(
     try {
       await dropKey(deps.keys, gone.keyStore, gone.id);
     } catch (error) {
-      deps.write(`[connect] the key was not removed (${gone.keyStore}): ${messageOf(error)}\n`);
+      deps.write(`[attach] the key was not removed (${gone.keyStore}): ${messageOf(error)}\n`);
     }
   });
   if (record === undefined) {
@@ -430,7 +430,7 @@ export interface PairLaptopDeps {
 }
 
 /**
- * `connect --pair`: a fresh key, stored FIRST; then the exchange (the host's
+ * `tentacle pair '<line>'`: a fresh key, stored FIRST; then the exchange (the host's
  * `y` after the compare code); then the record. No crash can leave a record
  * without a key; a failure removes the key (F3, F4).
  */
@@ -462,7 +462,7 @@ export async function pairLaptop(
       perProject: true,
       onCompare: (sas) => {
         deps.write(
-          `[connect] compare code ${formatPairingSas(sas)} — check the computer shows the same, then answer y there\n`,
+          `[attach] compare code ${formatPairingSas(sas)} — check the computer shows the same, then answer y there\n`,
         );
       },
     });
@@ -501,6 +501,6 @@ export async function pairLaptop(
       `paired on the host but not saved here — revoke it there: tentacle devices revoke ${paired.deviceId} (${messageOf(error)})`,
     );
   }
-  deps.write(`paired as '${record.name}' — connect with: tentacle connect ${record.name}\n`);
+  deps.write(`paired as '${record.name}' — attach with: tentacle attach ${record.name}\n`);
   return record;
 }
