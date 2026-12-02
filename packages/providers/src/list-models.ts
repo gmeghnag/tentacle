@@ -95,6 +95,10 @@ function cleanId(raw: unknown): string | undefined {
 /** The ids of a `{ data: [{ id }] }` answer (the shape both OpenAI and Anthropic servers use). */
 function idsOf(body: unknown): string[] | undefined {
   const data = (body as { data?: unknown } | null)?.data;
+  // An Ollama with no model answers `"data": null`: the server is up, it lists nothing.
+  if (data === null && (body as { object?: unknown }).object === "list") {
+    return [];
+  }
   if (!Array.isArray(data)) {
     return undefined;
   }

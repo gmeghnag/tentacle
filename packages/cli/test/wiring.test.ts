@@ -577,6 +577,29 @@ describe("hooks wiring (docs/feat/hooks-core.md)", () => {
     expect(notes).toEqual(["[hook turn_start] from hook"]);
     expect(await Bun.file(mr).exists()).toBe(false);
   });
+
+  test("model_request hooks get the id the provider learnt, not the config's start id (S3-A A5)", async () => {
+    const seen = join(dir, "model-request-input.json");
+    const scripted = new ScriptedModel([[{ type: "text", delta: "ok" }, { type: "done" }]]);
+    const learnt: string | undefined = "llama3";
+    const model = Object.assign(scripted, { knownId: () => learnt });
+    const { agent } = buildAgent(
+      {
+        ...config,
+        model: "start-id",
+        hooks: [{ event: "model_request", command: `cat > '${seen}'` }],
+      },
+      { createProvider: () => model },
+    );
+    for await (const _event of agent.run("s", [{ role: "user", content: "go" }])) {
+      // drain
+    }
+    for (let i = 0; i < 50 && !(await Bun.file(seen).exists()); i++) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    // Mutation: `modelId: config.model` → "start-id", never the learnt one.
+    expect(JSON.parse(await readFile(seen, "utf8")).model).toBe("llama3");
+  });
 });
 
 describe("project hooks wiring (docs/feat/hooks-project-trust.md)", () => {

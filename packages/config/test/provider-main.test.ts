@@ -86,6 +86,13 @@ describe("a provider name as the main model", () => {
     const cfg = await load(FILE, {}, { resolveModel: r.fn });
     expect([cfg.model, cfg.mainProvider, cfg.contextWindow]).toEqual(["llama3", undefined, 32000]);
     expect(r.asked).toEqual([{ kind: "openai", baseURL: "http://127.0.0.1:11434/v1" }]);
+    // How many the server listed rides along, for the one line the start says.
+    expect([cfg.namedProvider, cfg.mainProviderModels]).toEqual(["home", 1]);
+    const many = resolver({ kind: "ok", ids: ["a", "b", "c"], id: "a" });
+    expect((await load(FILE, {}, { resolveModel: many.fn })).mainProviderModels).toBe(3);
+    // An id typed over the file's provider: no provider chose it, no count.
+    const typed = await load(FILE, {}, { resolveModel: many.fn, model: "typed-id" });
+    expect(typed.mainProviderModels).toBeUndefined();
   });
 
   test("an id that is one of the provider's aliases runs as that alias, with its limits", async () => {

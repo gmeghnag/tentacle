@@ -140,6 +140,7 @@ export function withRunModel<
     mainProvider?: string;
     mainProviderAnswer?: "unreachable" | "empty";
     namedProvider?: string;
+    mainProviderModels?: number;
   },
 >(config: C, model: string): C {
   // `?? {}`: a partial config (a test fixture) has no `models`.
@@ -156,6 +157,7 @@ export function withRunModel<
     mainProvider: _p,
     mainProviderAnswer: _a,
     namedProvider: _n,
+    mainProviderModels: _m,
     ...rest
   } = config;
   const base = (config.model === model && mainEntry !== undefined

@@ -378,6 +378,8 @@ function rig(
     failWorker?: boolean;
     /** `network:` in the config the hop is handed (feat/run-network). */
     network?: string;
+    /** A main model that names a provider (no id yet) and what its server answers (S3-A). */
+    asking?: { listModels: typeof import("@tentacle/providers")["listModels"] };
   } = {},
 ) {
   const host = fakeHost(log);
@@ -396,7 +398,11 @@ function rig(
     return create(n, i, o);
   };
   const build = createHopTargets({
-    config: config(opts.cwd ?? dir, opts.network === undefined ? {} : { network: opts.network }),
+    config: config(opts.cwd ?? dir, {
+      ...(opts.network === undefined ? {} : { network: opts.network }),
+      ...(opts.asking === undefined ? {} : { mainProvider: "home", model: "" }),
+    }),
+    ...(opts.asking === undefined ? {} : { listModels: opts.asking.listModels }),
     shared: pair,
     status: (line) => statuses.push(line),
     notify: (text) => notices.push(text),
@@ -544,6 +550,40 @@ describe("feat/run-network fix round 1: the hop honours the configured network (
     expect(built.kind === "failed" ? built.notice : "").toContain("invalid network");
     expect(log.calls).toEqual([]);
     expect(r.pair.broker.requests).toHaveLength(0);
+  });
+});
+
+describe("S3-A a hop container asks a provider-named main model AGAIN, before anything is created", () => {
+  test("a server that does not answer refuses the move: nothing created, nothing asked", async () => {
+    // Mutation: drop `withKnownModel` from `containerTarget` -> a container is
+    // created for a session that has no model to run.
+    const log: FakeHostLog = { calls: [] };
+    let asked = 0;
+    const r = rig(log, {
+      mount: false,
+      asking: {
+        listModels: async () => {
+          asked++;
+          return { kind: "unreachable" as const };
+        },
+      },
+    });
+    const built = await r.build({ target: "container", keep: true }, "uid-1");
+    expect(built.kind).toBe("failed");
+    expect(built.kind === "failed" ? built.notice : "").toContain("does not answer");
+    expect(asked).toBe(1);
+    expect(log.calls).toEqual([]);
+    expect(r.pair.broker.requests).toHaveLength(0);
+  });
+
+  test("a server that answers lets the move go on", async () => {
+    const log: FakeHostLog = { calls: [] };
+    const r = rig(log, {
+      mount: false,
+      asking: { listModels: async () => ({ kind: "ok" as const, ids: ["llama3"], id: "llama3" }) },
+    });
+    const built = await r.build({ target: "container", keep: true }, "uid-1");
+    expect(built.kind).toBe("built");
   });
 });
 

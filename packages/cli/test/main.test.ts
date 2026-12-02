@@ -1913,6 +1913,46 @@ describe("cli main: --engine", () => {
       }
     });
 
+    test("S3-A: an attach that still has no model id (its server is down) stops with one line, never an empty model", async () => {
+      // Mutation: `knowsModel` answers true at once → the TUI would start with
+      // `model: ""` (exit 0, no line).
+      const server = { port: 1, stop: (_force?: boolean): void => {} };
+      const config = join(dir, "config");
+      const path = join(config, "config.jsonc");
+      await mkdir(config, { recursive: true });
+      const before = (await Bun.file(path).exists()) ? await readFile(path, "utf8") : undefined;
+      await writeFile(
+        path,
+        JSON.stringify({
+          providers: { home: { baseURL: `http://127.0.0.1:${server.port}/v1` } },
+          model: "home",
+          profiles: { p: { model: "home" } },
+        }),
+      );
+      try {
+        const env = {
+          ...unreachable,
+          TENTACLE_MODEL: undefined,
+          TENTACLE_PROFILE: undefined,
+          TENTACLE_PROVIDER: undefined,
+          TENTACLE_MODEL_BASE_URL: undefined,
+        };
+        await withEnv(env, async () => {
+          setup(`${2 ** 30} 1`);
+          recordKept(keptIndexDir(config), { ...entry, profile: "p" });
+          const r = await attached(["attach", "box", "--profile", "p"]);
+          expect(r.code).toBe(1);
+          expect(r.text).toContain("does not answer");
+          expect(r.seen.config).toBeUndefined();
+        });
+      } finally {
+        server.stop(true);
+        if (before === undefined) await rm(path, { force: true });
+        else await writeFile(path, before);
+        rmSync(keptIndexDir(config), { recursive: true, force: true });
+      }
+    });
+
     test("H17 a detached run's attach: the broker the runtime gets IS the TUI's (single broker)", async () => {
       // Mutation: a second broker for the TUI → the runtime's asks never reach the prompt.
       setup(`${2 ** 30} 1`);

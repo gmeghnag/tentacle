@@ -48,6 +48,18 @@ describe("listModels", () => {
     expect(f.seen[0]?.headers.authorization).toBeUndefined();
   });
 
+  test("an Ollama with no model (`data: null`) is ok with no ids, not unreachable", async () => {
+    const nothing = fake({ "http://h/v1/models": json({ object: "list", data: null }) });
+    expect(await listModels({ kind: "openai", baseURL: "http://h/v1", fetch: nothing.fn })).toEqual(
+      { kind: "ok", ids: [] },
+    );
+    // `data: null` with no `object: "list"` is still not a model list.
+    const junk = fake({ "http://h/v1/models": json({ data: null }) });
+    expect(await listModels({ kind: "openai", baseURL: "http://h/v1", fetch: junk.fn })).toEqual({
+      kind: "unreachable",
+    });
+  });
+
   test("a list of nothing is ok with no ids; junk and errors are unreachable", async () => {
     const empty = fake({ "http://h/v1/models": json({ data: [] }) });
     expect(await listModels({ kind: "openai", baseURL: "http://h/v1", fetch: empty.fn })).toEqual({

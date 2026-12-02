@@ -122,6 +122,42 @@ describe("the first-run file", () => {
     expect((await readdir(configDir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
+  test("a pod daemon (and so `ps`/`rm`) starts on a name it cannot read; the message does not claim a file that was not seen", async () => {
+    await mkdir(configDir, { recursive: true });
+    await symlink(join(dir, "elsewhere.jsonc"), configPath());
+    const pod = await loadConfig({
+      env: env(),
+      configDir,
+      cwd: "/launch",
+      scaffold: false,
+      podDaemon: true,
+    });
+    expect(pod.model).toBeDefined();
+    // A parent that is a file: nothing was seen there, so the line says only "cannot be read".
+    const blocker = join(dir, "blocker");
+    await writeFile(blocker, "x");
+    const inside = join(blocker, "tentacle");
+    const failure = await loadConfig({
+      env: env(),
+      configDir: inside,
+      cwd: "/launch",
+      scaffold: false,
+    }).then(
+      () => "",
+      (error: Error) => error.message,
+    );
+    expect(failure).toContain("cannot be read");
+    expect(failure).not.toContain("exists");
+    const podInside = await loadConfig({
+      env: env(),
+      configDir: inside,
+      cwd: "/launch",
+      scaffold: false,
+      podDaemon: true,
+    });
+    expect(podInside.model).toBeDefined();
+  });
+
   test("writeFirstRun: the name taken first keeps its bytes, links that fail fall back to wx, the temp file always goes", async () => {
     await mkdir(configDir, { recursive: true });
     // The name is taken between the check and the link.
@@ -179,6 +215,14 @@ describe("the port check", () => {
       answers[new URL(String(input)).port]?.() ??
       new Response("", { status: 404 })) as typeof fetch;
     expect(await probeHomePorts([1, 2, 3, 4, 5, 6], fake)).toEqual([1, 2]);
+  });
+
+  test("a VALID list over the size limit is not read (C2): only its size says no", async () => {
+    const big = JSON.stringify({ object: "list", data: [{ id: "m".repeat(200_000) }] });
+    const small = JSON.stringify({ object: "list", data: [{ id: "m".repeat(1_000) }] });
+    const fake = (async (input: string | URL | Request) =>
+      new Response(new URL(String(input)).port === "1" ? big : small)) as typeof fetch;
+    expect(await probeHomePorts([1, 2], fake)).toEqual([2]);
   });
 
   test("a slow answer is not a model server", async () => {

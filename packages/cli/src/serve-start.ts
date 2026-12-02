@@ -189,10 +189,12 @@ function daemonModel(
   const fromEnv = env.TENTACLE_MODEL;
   // A provider name chose the model (S3-A): the daemon gets the NAME, never the
   // id the server answered (it would look that id up on its own main provider).
-  // `TENTACLE_MODEL` (an id on it) is read by the daemon from the same environment.
+  // Always passed, even with `TENTACLE_MODEL` exported: `--model` beats it on
+  // the daemon as on this run (review 1.1). An id typed over a provider never
+  // sets `namedProvider` (review 1.2).
   const named = config.namedProvider ?? config.mainProvider;
   if (named !== undefined) {
-    return fromEnv !== undefined && fromEnv !== "" ? undefined : named;
+    return named;
   }
   if (
     config.mainEntry === undefined &&

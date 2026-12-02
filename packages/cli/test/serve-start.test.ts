@@ -382,8 +382,9 @@ describe("feat/tui-detach D2: a detach's start is LOCAL-ONLY (`--no-relay`)", ()
     expect(
       await modelArg({ ...unknown, model: "llama3", namedProvider: "home" } as typeof config),
     ).toBe("home");
-    // `TENTACLE_MODEL=<id>` chose the id: the daemon reads the same environment.
-    expect(await modelArg(unknown, { TENTACLE_MODEL: "my-id" })).toBeUndefined();
+    // `TENTACLE_MODEL` exported: the NAME still goes (`--model` beats the env on
+    // the daemon as on the run; review round 1, finding 1).
+    expect(await modelArg(unknown, { TENTACLE_MODEL: "my-id" })).toBe("home");
     // An old-shape file with an empty model: no flag, as before.
     expect(await modelArg({ ...config, model: "", providers: {} })).toBeUndefined();
   });

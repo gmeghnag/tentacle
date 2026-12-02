@@ -101,7 +101,7 @@ export async function readFileConfig(options: {
  * `{}`; anything unreadable is a `ConfigError` naming the file and the first
  * issue. Shared by `loadConfig` and `readFileConfig`.
  */
-async function readAndValidateConfigFile(configPath: string): Promise<FileConfig> {
+async function readAndValidateConfigFile(configPath: string, lenient = false): Promise<FileConfig> {
   let text: string;
   try {
     text = await readFile(configPath, "utf8");
@@ -110,10 +110,17 @@ async function readAndValidateConfigFile(configPath: string): Promise<FileConfig
     // (a link to nothing, no permission) stops the start: running on the built-in
     // defaults would silently pick another server, and writing through the link
     // would put a file where the user pointed it (S3-C C1).
-    if ((error as { code?: string }).code === "ENOENT" && !(await entryExists(configPath))) {
+    const known = await entryExists(configPath);
+    if ((error as { code?: string }).code === "ENOENT" && !known) {
       return {};
     }
-    throw new ConfigError(`${configPath} exists but cannot be read`);
+    // A command that reads no model setting (a pod daemon: `ps`, `rm`, ...) keeps
+    // the old answer: it needs nothing from this folder (review round 1, 3).
+    if (lenient) {
+      return {};
+    }
+    // `exists` only when lstat saw the name (a link to nothing); else it is unknown.
+    throw new ConfigError(`${configPath} ${known ? "exists but " : ""}cannot be read`);
   }
   const raw = parseConfigFile(text, configPath);
   const parsed = FileConfigSchema.safeParse(raw);
@@ -308,6 +315,8 @@ export interface TentacleConfig {
    * the server has not said which model to use. Absent once known.
    */
   readonly mainProvider?: string;
+  /** How many models the provider's server listed when it chose this run's id (one notice). */
+  readonly mainProviderModels?: number;
   /**
    * The provider the main model NAMED, known or not (`"model": "home"`): what a
    * daemon this run starts is given (`--model home`), never the discovered id,
@@ -991,7 +1000,7 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
     }
   }
 
-  const parsedFile = await readAndValidateConfigFile(configPath);
+  const parsedFile = await readAndValidateConfigFile(configPath, options.podDaemon === true);
   // `${NAME}` in a provider's `apiKey` (docs/feat/model-providers.md D3): read
   // from the environment while loading, in memory only. The file is untouched.
   const interpolated = interpolateProviderKeys(parsedFile, base);
@@ -1004,12 +1013,12 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
     throw new ConfigError(`${configPath}: ${applied.reason}`);
   }
   const newShape = applied.config.providers !== undefined;
-  const asked = await askMainProvider(
-    pickNewShapeModel(applied.config, options.model, base),
-    interpolated.keys,
-    options,
-    runCommand,
-  );
+  const firstPick = pickNewShapeModel(applied.config, options.model, base);
+  // The provider NAME was the choice (not an id typed over a file whose model
+  // is a provider): only then does a started daemon need the name (review 1.2).
+  const providerChosen =
+    !firstPick.env.TENTACLE_MODEL && mainProviderName(firstPick.file) !== undefined;
+  const asked = await askMainProvider(firstPick, interpolated.keys, options, runCommand);
   const picked = asked.picked;
   // Both shapes become the ONE internal form here (D2), before anything reads
   // the model part; an old-shape file comes back untouched, so its behaviour
@@ -1181,7 +1190,10 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
       ? { mainEntry: resolved.mainEntry }
       : {}),
     ...(unknownProvider !== undefined ? { mainProvider: unknownProvider } : {}),
-    ...(lowered.mainProvider !== undefined ? { namedProvider: lowered.mainProvider } : {}),
+    ...(providerChosen && lowered.mainProvider !== undefined
+      ? { namedProvider: lowered.mainProvider }
+      : {}),
+    ...(providerChosen && asked.count !== undefined ? { mainProviderModels: asked.count } : {}),
     ...(unknownProvider !== undefined && asked.answer !== undefined
       ? { mainProviderAnswer: asked.answer }
       : {}),
@@ -1313,7 +1325,11 @@ async function askMainProvider(
   keys: Readonly<Record<string, ProviderKey>>,
   options: LoadConfigOptions,
   runCommand: CommandRunner,
-): Promise<{ readonly picked: NewShapePick; readonly answer?: "unreachable" | "empty" }> {
+): Promise<{
+  readonly picked: NewShapePick;
+  readonly answer?: "unreachable" | "empty";
+  readonly count?: number;
+}> {
   const name = picked.env.TENTACLE_MODEL ? undefined : mainProviderName(picked.file);
   const provider = name !== undefined ? picked.file.providers?.[name] : undefined;
   if (
@@ -1358,6 +1374,7 @@ async function askMainProvider(
       file: alias !== undefined ? { ...picked.file, model: alias } : picked.file,
       env: { ...picked.env, TENTACLE_MODEL: id },
     },
+    count: found.ids.length,
   };
 }
 

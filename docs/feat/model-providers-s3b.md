@@ -285,6 +285,19 @@ Final gate: `bun run docs:config`, `bun run skills:gen`, then `bun run check`.
 
 ## Execution
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+1. **FIXED** (HIGH): `serve-start.ts` `daemonModel` always passes the provider NAME (the `TENTACLE_MODEL` exception is gone). Test: `cli/test/daemon-same-server.test.ts` loads the config again with what the daemon gets and compares servers (red before: daemon on `cloud.example`); `serve-start.test.ts` line changed to expect `home`. Mutation (old `fromEnv` rule back) → 2 red.
+2. **FIXED**: `load.ts` sets `namedProvider` only when a provider name was the choice (`providerChosen`: no `TENTACLE_MODEL`/`--model` id over it). Same test file (`--model qwen`, `--profile local`). Mutation (drop `providerChosen`) → red.
+3. **FIXED**: `readAndValidateConfigFile(path, lenient)`; a pod-daemon load (`ps`, `rm`) returns `{}` on an unreadable name as before; the message says "exists" only when `lstat` saw the name. Test in `first-run.test.ts`. Mutation (`lenient && false`) → red.
+4. **FIXED**: `list-models.ts` `idsOf`: `{"object":"list","data":null}` → `ok` with no ids (`data: null` without `object: "list"` stays unreachable). Test + mutation red.
+5. **FIXED** (5 of 6 items + 1 shown unobservable): tests added with a mutation each, all red then reverted: port check size limit (`first-run.test.ts`, a VALID list over 64 KiB); hop to a container asks again (`session-hop-targets.test.ts`); hooks get the learnt id (`wiring.test.ts`, A5); `attach` with no model id → one line exit 1 (`main.test.ts`); `run` on an unknown model → exit 1 (`provider-main.test.ts`). **PARTIAL** for "attach profile reload without `resolveModel`": its result is replaced by `withRunModel(loaded, plan.model)` with the recorded id, so removing `resolveModel` there changes nothing a test can see (equivalent mutation, not covered).
+6. **FIXED**: `○ home has N models · using <id> — /model to change` (`providerChoseNotice`, `config-notices.ts`; `mainProviderModels` on the config, set from the discovery when the provider NAME was the choice, dropped by `withRunModel` when the id changes). Tests in `no-model-notice.test.ts`, `config/test/provider-main.test.ts`. Mutation (line out of `configNotices`) → red.
+
+Touched test files: 343 pass, 0 fail (main.test.ts alone 136). Biome clean on the touched files. Whole-repo gate: the orchestrator's.
+
 ## Review
 
 *— claude-sonnet-5-5, 2026-12-02 (interim; updated at the end of the task)*

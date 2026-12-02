@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { TentacleConfig } from "@tentacle/config";
-import { configNotices, noModelNotice } from "../src/config-notices.ts";
+import { configNotices, noModelNotice, providerChoseNotice } from "../src/config-notices.ts";
 
 const provider = (name: string, hasKey: boolean) =>
   ({ name, hasKey }) as unknown as TentacleConfig["providers"][string];
@@ -10,6 +10,27 @@ const base = {
   mainProvider: "home",
   providers: { home: provider("home", false), openai: provider("openai", false) },
 };
+
+describe("the line a provider name's answer makes (S3-A, review round 1, 6)", () => {
+  const chose = { namedProvider: "home", model: "llama3", mainProviderModels: 3 };
+
+  test("`○ home has 3 models · using llama3 — /model to change`", () => {
+    expect(providerChoseNotice(chose)).toBe(
+      "○ home has 3 models · using llama3 — /model to change",
+    );
+    expect(providerChoseNotice({ ...chose, mainProviderModels: 1 })).toContain("has 1 model ·");
+    // Mutation: drop the line from `configNotices` → it is not on a start.
+    expect(configNotices({ ...chose, autoTitle: false } as never)).toContain(
+      "○ home has 3 models · using llama3 — /model to change",
+    );
+  });
+
+  test("nothing when no provider chose the id, or nothing was listed", () => {
+    expect(providerChoseNotice({ model: "llama3" })).toBeUndefined();
+    expect(providerChoseNotice({ ...chose, mainProviderModels: 0 })).toBeUndefined();
+    expect(providerChoseNotice({ ...chose, model: "" })).toBeUndefined();
+  });
+});
 
 describe("the no-model warning (S3-C)", () => {
   test("no provider has a key", () => {

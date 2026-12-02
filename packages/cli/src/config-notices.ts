@@ -25,11 +25,37 @@ export function noModelNotice(
   return `○ Warning · No model is reachable\n  ⎿ ${JSON.stringify(config.mainProvider)} (${addressLabel(config.baseURL)}) ${why}: tentacle config docs providers`;
 }
 
+/** `○ home has 3 models · using llama3 — /model to change`: a provider name chose the id (S3-A). */
+export function providerChoseNotice(
+  config: Partial<Pick<TentacleConfig, "model" | "namedProvider" | "mainProviderModels">>,
+): string | undefined {
+  const { model, namedProvider: name, mainProviderModels: count } = config;
+  if (
+    name === undefined ||
+    count === undefined ||
+    count < 1 ||
+    model === undefined ||
+    model === ""
+  ) {
+    return undefined;
+  }
+  return `○ ${name} has ${count} ${count === 1 ? "model" : "models"} · using ${model} — /model to change`;
+}
+
 export function configNotices(
   config: Parameters<typeof titleConfigNotice>[0] & {
     readonly oldShape?: true;
   } & Partial<
-      Pick<TentacleConfig, "baseURL" | "mainProvider" | "mainProviderAnswer" | "providers">
+      Pick<
+        TentacleConfig,
+        | "baseURL"
+        | "mainProvider"
+        | "mainProviderAnswer"
+        | "providers"
+        | "model"
+        | "namedProvider"
+        | "mainProviderModels"
+      >
     >,
 ): string[] {
   const title = titleConfigNotice(config);
@@ -47,6 +73,7 @@ export function configNotices(
   return [
     ...(title !== null ? [title] : []),
     ...(noModel !== undefined ? [noModel] : []),
+    ...(providerChoseNotice(config) !== undefined ? [providerChoseNotice(config) as string] : []),
     ...(config.oldShape ? [OLD_SHAPE_NOTICE] : []),
   ];
 }

@@ -105,6 +105,14 @@ describe("a provider name as the main model, server down", () => {
     expect(result.err).toContain("home (127.0.0.1:1) does not answer");
   });
 
+  test("`run` on a profile whose model has no id stops with one line and exit 1 (nothing is created)", async () => {
+    // Mutation: `mode === "run"` out of the check at `main.ts` → the run goes on
+    // to create a workload for a session with no model.
+    const result = await cli(["run", "--image", "img", "--profile", "local"]);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("home (127.0.0.1:1) does not answer");
+  });
+
   test("run refuses a provider name like an alias: exit 2 and why", async () => {
     const result = await cli(["run", "--image", "img", "--model", "home"]);
     expect(result.code).toBe(2);
