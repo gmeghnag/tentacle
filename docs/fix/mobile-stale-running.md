@@ -504,3 +504,46 @@ executor was DeepSeek, a different model family. All mutations were reverted;
 `git status` was clean before this section.
 
 *— claude-opus-5-5, 2026-12-02*
+
+### Round 2
+
+**Verdict: REQUEST-CHANGES**
+
+**Fixed and checked:**
+- The 4 broken tests pass. Full suite on the clean commit: 24177 pass, 16 skip,
+  0 fail. Lint and typecheck are clean.
+- Rename: T8 fails without the rename stamp.
+- "(empty)" title: T9 fails without its check.
+- Live-turn guards: T10b and T10c fail with the stamps disabled, T10d fails
+  with the ack check disabled. T10a was not mutated.
+- The changelog file exists.
+
+**Open:**
+1. **HIGH, new: opening or refreshing a session usually asks the daemon
+   nothing** (`session-screen-controller.ts:806`). The attach read now lives in
+   `lookUpCwd`, which returns early when the folder is already known. The
+   session list and the drawer both pass the folder (`App.tsx:1945`, `:3789`).
+   Even without it, only the first successful read counts. Probe:
+   - folder known, first open: 0 reads, title stays "(new)";
+   - folder known or not, stale turn, then a refresh: 0 new reads, the turn
+     still shows as running;
+   - only a later link-up or Stop clears it.
+
+   A return from background with the link still up therefore keeps the stale
+   turn. The plan (Design 4a) says every attach must ask. The changelog's "On a
+   re-attach" is not true either.
+   My round 1 pointed at `lookUpCwd` without noticing that its early return, and
+   the test "costs no session/list", contradict the plan. Fix: one read per
+   attach that also fills the folder; update that test on purpose; add tests for
+   a known folder and for a refresh. No test covers either today.
+2. **MEDIUM: flow 11b is still missing, with no e2e run at all.** The doc says a
+   hook that cuts the phone's link is outside the planned files. It is not: T0
+   and Files item 6 both name it.
+3. **LOW:** Execution is still empty. "Fix round 1" is signed claude-opus-5-5,
+   but its commit says deepseek. A failed attach read is swallowed
+   (`.catch(() => {})`) where the plan wants it traced.
+
+T2's "■ with no control" drift: reasoning not attacked. All mutations were
+reverted; `git status` was clean before this section.
+
+*— claude-opus-5-5, 2026-12-02*
