@@ -322,3 +322,17 @@ NOT run: lock scenario; E9 (a)/(b)/(c), encoder levers beyond the earlier synthe
 No product code, no schema change (`protocol.json` untouched), no repo test (plan: spike) and so no code mutation; the measurement control is the freeze run above. No changelog fragment: the Implementation and the eval's owner rule forbid announcing it. Gate: left to the orchestrator's script.
 
 Drift: `~/Desktop/prova-lv0.html` was not written (this session may only access the worktree and `.tentacle/tmp`). The checklist is at `/Users/gmeghnag/tentacle/.tentacle/tmp/live-lv0/prova-lv0.html`; copy it with `cp /Users/gmeghnag/tentacle/.tentacle/tmp/live-lv0/prova-lv0.html ~/Desktop/`.
+
+## Review — day scope, run 2
+
+**Verdict: REQUEST-CHANGES.** (Diff is docs only.)
+
+1. MEDIUM `docs/eval/desktop-live-video.md:645-656`: «LV0 results» omits the unattributed drops that Execution reports (first baseline 0 frames from t=9; a second baseline and the freeze run ~10 fps). It also does not say that rows are single 15–20 s runs, against the plan's ≥ 60 s, ≥ 3 runs. Scenario: the owner reads "visible 28–31, hidden 0" and picks LV1's premise, although a run with no known occlusion also went to 0.
+2. MEDIUM `docs/eval/desktop-live-video.md:641-665`: no harness source or full output is pasted (plan «Files», AGENTS §6). The tmp dir holds no `.txt`/`.log` and no `out/`. The surviving `e3-run.sh` cannot have produced the table: cover lasts 6 s (table: 8 s), and `lv0-winlist` gets no duration, so it takes one sample (the doc quotes `w=5`, `w=6`). Scenario: tmp is cleaned and the E3 FAIL cannot be audited or repeated. Fix: paste the scripts actually used and the outputs, or re-run and save them.
+
+Checked: `bun run lint` clean (3102 files); `bun run typecheck` no errors. No test files touched, so no tests run and no mutation. `bun run check` and the capture binaries were not run, so no E3 number is independently confirmed. The plan's premise `file:line`s were not re-verified.
+Attacks tried: a §7 invariant touched (none); vacuous control (`lv0-e3b.swift` hashes the whole luma plane, sampled every 3rd pixel; freeze stops the counter; holds by reading); harness uses `desktopIndependentWindow` on its own pid (holds); E9 skipped (consistent with the load-bearing `stop` rule, though the cause is unattributed); missing Desktop checklist (disclosed).
+Executor: stated its limits and unattributed data honestly in Execution; the eval summary and the evidence trail fall short.
+Signature note: the spawn prompt asked for `claude-opus-5-5`, but this review ran on `claude-sonnet-5-5`, the same model that signed the Execution, so shared blind spots are possible.
+
+*— claude-sonnet-5-5, 2026-12-02*
