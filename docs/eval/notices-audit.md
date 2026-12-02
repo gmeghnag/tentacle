@@ -533,3 +533,25 @@ into the two templates; «couldn't / failed» → warning template; everything e
 | `tui/useTurnDriver.ts:828` | /clear not run: a send-now started a new turn — run /clear again | REWORD (style only) |
 | `tui/voice-session.ts:491` | voice helper: ${event.message} | REWORD (style only) |
 | `tui/workflow-view.ts:44` | Workflows are not supported by this session. | MERGE (not available / needs newer) |
+
+## Owner decisions (2026-12-02, 12:25–14:27)
+
+Recorded in conversation with the orchestrator; source of truth for the four tasks below.
+
+- D1 (~12:25): «history repaired for the model: N unanswered tool call(s) — the saved session is unchanged» (`history_repaired`, info) → NOT SHOWN at all, TUI and phone (nothing for the user to do). Keep the event (logs/diagnostics), drop the transcript notice.
+- D2 (~12:50): warnings = variant A «the word»: `Warning · <text>` (no ▲, no hue-only cue), TUI and phone. Info = grey text flush like a model reply, no ◇.
+- D3 (~13:10): TERMINAL warnings get a hollow ring before the word: `○ Warning · <text>` (shape differs from the model's ●; colour-blind safe). Info lines stay grey, no glyph. (Phone: still the word only, per D2, unless the owner extends it.)
+- D4 (~13:15): the hollow ring applies on the PHONE too: `○ Warning · <text>` on both surfaces (parity). Alignment as in notices-audit/5-pallino (info lines not indented). `/remote-control` lines lose their ○ (would clash with the warning ring) → plain grey info.
+- D5 (~13:30, audit Q1): warnings are ALWAYS shown in full, never truncated, on both surfaces: headline on the first line (`○ Warning · <what>`), the detail/reason under the connector on the next line(s) (`  ⎿ <why>`, same connector as the tool group's `⎿ $ cmd`), wrapping as needed. Info lines (grey) stay short; on the phone one longer than 2 lines is truncated and a tap opens it (rare). Replaces the 28/11 «full text on tap» for warnings.
+- D6 (~13:35): ○ on EVERY system line, info AND warning, both surfaces: ○ now means «tentacle is speaking, not the model» (model = ● filled). Info: `○ <text>` grey. Warning: `○ Warning · <what>` + `  ⎿ <why>`. The word «Warning» is what marks a warning (shape tells system vs model, the word tells info vs warning; colour-blind safe). Supersedes D2's «info without glyph» and D4's «/remote-control loses its ○» (its ○ simply stays, now as every info line).
+- D7 (~13:45, audit Q2): hide «Server context is N (config says M) · using N» from the transcript (meter + /context keep it).
+- D8 (~13:50): `/remote-control off` while a remote-control hop is QUEUED cancels it (today it queues a second hop back: hop-command.ts:270); when on, it goes local as today. Queued line becomes «remote control queued · runs when this turn ends (/remote-control off to cancel)». `cancel` keeps working but is no longer named in hints/usage/help. Small fix bundled with the notices tasks.
+- D9 (~14:15, audit Q3): `dsml_leak` (model wrote tool-call markup as text): remove BOTH the notice and the wrong streamed text from the transcript; until that lands, show `○ Reply discarded · asking the model again` instead of today's technical line.
+- D10 (~14:17, audit Q4): the phone shows the REAL model error (not «that turn's stream was lost»), as «○ Warning · The model returned an error» + «  ⎿ <error>». Task fix/mobile-turn-error first.
+- D11 (~14:19, audit Q5): job and sub-agent ends = ONE line, same on Mac and phone, live and after a resume; success = grey info «○ job #2 finished · …», failure = «○ Warning · agent #1 failed» + «  ⎿ <why>». Task fix/job-end-parity.
+- D12 (~14:21, audit Q6): changes made from ANOTHER device: auto-accept on/off shown on both surfaces («○ auto-accept turned on from the Mac»); MCP server toggles not shown in the transcript.
+- D13 (~14:23, audit Q7): truncated reply: show «○ Reply cut · asking it to continue» while the auto-continue runs; REMOVE it if the reply completes; if it cannot, it becomes «○ Warning · The reply was cut at the output limit» + «  ⎿ this answer is incomplete — ask it to continue».
+- D14 (~14:25, audit Q8): hide self-evident confirmations from the transcript (/copy «Copied last reply…», «Pairing line copied» → 2 s in the status bar; «Deleted …» → the list updates); keep «Renamed: …» and «Saved transcript to <path>».
+- D15 (~14:27, audit Q9): container/settings lines («Container config loaded…», «container updated», state file) → logs + /settings; transcript shows only their FAILURES as warnings.
+
+*— claude-opus-5-5 (orchestrator), 2026-12-02*
