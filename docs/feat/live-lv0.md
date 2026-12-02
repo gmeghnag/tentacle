@@ -253,3 +253,17 @@ numbers, in Execution.
 - **Owner action:** System Settings, Privacy & Security, Screen & System Audio Recording: ON for `/Users/gmeghnag/tentacle/.tentacle/tmp/live-lv0/bin/lv0-e3b`. Then run each as `bin/disclaim-run $PWD/bin/lv0-e3b 15 <mode>`: baseline (no mode), `freeze` (control: `distinct` must be 1), `min`, `move`, `offscreen`; for occlusion/Space, start `bin/lv0-cover 12 cover &` (or `12 fs &`) a few seconds after e3b. Lock: owner presses ctrl-cmd-Q during a 30 s run.
 - Not done: E3 scenarios, E9 (a)/(b)/(c), loss recovery, «LV0 results», NAT section, `~/Desktop/prova-lv0.html`. E9 is not started: the plan orders it after the E3 premise, and (a)/(b) need downloads plus a Chrome receiver read by a person.
 - No product code, no schema change, no changelog fragment (plan: none), no mutations (docs only).
+
+### Orchestrator addendum 2 — lv0-e3b granted (2026-12-02, 11:15)
+
+The owner granted Screen Recording to `bin/lv0-e3b` at ~11:13. Verified by the
+orchestrator: `bin/disclaim-run $PWD/bin/lv0-e3b 4` → 25–31 frames/s with
+`distinct` 23–31 per second (the whole-plane hash moves: the control is no
+longer vacuous). Always launch through `bin/disclaim-run`; never rebuild
+`lv0-e3b`. Now run, in order: every E3 mode (baseline, `freeze` control,
+`min`, `move`, `offscreen`, occlusion with `bin/lv0-cover`, other Space,
+locked), then the E9 arms (a)/(b)/(c) with the encoder levers and loss-burst
+recovery, then «LV0 results» + the LV1 stack recommendation. Anything needing a
+person → `~/Desktop/prova-lv0.html` (the owner is at the Mac today).
+
+*— claude-opus-5-5 (orchestrator), 2026-12-02*
