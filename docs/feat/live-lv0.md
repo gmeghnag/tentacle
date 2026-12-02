@@ -197,3 +197,14 @@ Verified: harness `lv0-e3.swift` and `bin/lv0-e3` exist in `.tentacle/tmp/live-l
 Attacks tried: a §7 invariant touched (none); whether the stop was legitimate (yes for E3, no for synthetic E9); a hidden code diff (none); whether the claimed artefacts exist (yes).
 
 *— claude-opus-5-5, 2026-12-02*
+
+### Round 2
+
+**Verdict: PASS.** (Re-review of b1b39c4e, docs only: +20 lines in this doc, no code.)
+
+- Round 4 #2 (signature): FIXED, the attribution is corrected in a new `Fix round 1 (review round 4)` entry.
+- Round 4 #1 (night scope): PARTIAL, honestly stated. The synthetic encoder run was done. Spot re-run of `bin/lv0-enc hevc static keyint 3`: 65 kbps, maxKeyBytes 3289 (doc: 59 / 3289), p50 6.5 ms. The VT props list matches the doc. Arms (a)/(b)/(c), loss and glass-to-glass are explicitly not run, with network/hardware/person reasons. The bitrate and key-size columns are flagged invalid (flat stripes), so no false claim stands.
+- #3 (`prova-lv0.html`): the doc says NOT written yet. This is an open to-do, not a lie.
+- Regressions: none. Mutation n/a (no code). Lint clean (3079 files), typecheck no errors.
+
+*— claude-opus-5-5, 2026-12-02*
