@@ -187,9 +187,20 @@ orchestrator's gate after this task, not here.
 
 ## Review
 
-*— (reviewer)*
+*— claude-opus-5-5, 2026-12-02*
 
-Empty until review.
+**Verdict: REQUEST-CHANGES.**
+
+1. **HIGH — non-model failures are blamed on the model.** `end()` (`remote-session.ts:3052`) raises `TurnFailedError` for EVERY `stopReason:"error"`, including `RESTART_TURN_END` (`persisted-session.ts:429`, code `DaemonRestarted`), which a restarted daemon answers to a re-sent prompt (`persistence.test.ts` A8). Trace (real `RemoteClient` + phone feed, ack `ended: RESTART_TURN_END`) folds: `{"text":"Warning · The model returned an error","level":"warn","detail":"interrupted: the daemon restarted during this turn"}`. The load-bearing assumption proves one throw site, not that every turn error is a model error. Fix needs at least the `DaemonRestarted` code to get its own wording or none of this headline, with a test; check the other non-model errors of the daemon's catch (`hosted-session.ts:4628`, e.g. a sink failure) too.
+2. **HIGH — flow `54-turn-error` is red and is listed in `FLOWS`.** Reviewer run 1796240994405: `54-turn-error FAIL 102s` · `GATE FAIL — 0 passed, 1 failed`. The four earlier runs on disk also FAIL; Execution records only the first and promises «further runs» that are absent. No green run, no red-on-base run. In run 1796240994405 both failed turns are drawn correctly (screenshot); the flow dies at the second `turn-running` wait (`54-turn-error.yaml:98-101`): tap on send ends 20:53:26, the assert gives up 20:53:46, by which time the 401 turn (3 s hold) is over. Fix the flow (wait on something that persists, e.g. a daemon-truth hook or a second `notice-detail`; note `notice-detail` from the 429 turn is already visible), then paste red + green GATE lines.
+
+Gate: 6 touched test files 193 pass / 0 fail; `bun run lint` clean; `bun run typecheck` passed. Full `bun run check` and full e2e gate not run.
+
+Mutations (reverted, tree clean): feed catch widened to `instanceof Error` → 6 fail; `end()` raising plain `RpcError` → 2 fail.
+
+Attacks with nothing HIGH/MEDIUM: other `RpcError` throws stay LOST; trace stays text-free; cleaning matches `commands.ts:56-64` / `model-error.ts`; no wire change; no private data added to the doc or diff read.
+
+Executor: unit work and pins are sound; e2e left failing and unreported.
 
 ---
 
