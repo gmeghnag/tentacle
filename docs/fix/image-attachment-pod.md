@@ -308,3 +308,49 @@ sentence removed from `changelog.d/image-attachment-file.fixed.md`. Docs:
 `docs/eval/realtime-media.md`.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-02* (fresh context; same model family as the
+planner, a different model from the executor)
+
+**Verdict: REQUEST-CHANGES**
+
+1. **HIGH — Esc during a pod attach still SENDS the prompt.**
+   `packages/client/src/remote-client.ts:3088-3092` swallows *every* upload
+   error, an `AbortError` included. The TUI's Esc (`cancelUpload`,
+   `packages/tui/src/App.tsx:2524-2529`) only aborts the controller and does
+   not bump `attachGenRef`. So the loop in `packages/tui/src/useAttachments.ts:384-427`
+   gets a ref back, passes the `gen` check and calls `runRef.current(text, …)`:
+   the message goes to the model after the user cancelled it. Before this
+   change the laptop branch had no await, so Esc could not land in it. In
+   `upload` mode the abort still rejects. Repro
+   (`.tentacle/tmp/image-attachment-pod/abort.ts`, signal already aborted,
+   `client` policy): `RESOLVED despite abort: b29814cf pod holds: false`.
+   Fix: rethrow when `options.signal?.aborted` (or on an abort error), and add a
+   test for it. The plan's failure-mode table has no "cancel" row.
+
+**Gate:** 7 touched files: 150 pass / 0 fail. `bun run lint`: clean.
+`bun run typecheck`: clean. The full `bun run check` was not run (orchestrator).
+
+**Mutation:** the agent ignores `attachmentFiles` (`agent.ts` save source =
+`attachments`) → B7 (`saved-images`) and B3 (`cli/test/image-hosts.test.ts`) both
+fail. Reverted; tree byte-identical (`git status` clean). Note that B3 lives in
+`image-hosts.test.ts`, not in `pod-attachments-e2e` as the Tests table says.
+The e2e (T9) stays green under this mutation, as expected.
+
+**Attacks tried:**
+- (a) Pod-initiated pull: none added. The laptop's inbound handlers are
+  unchanged, and the only `upload` call site is `attachImage`. Holds.
+- (b) Give-back of an id named in pod-written history: it reads only
+  `saver.readBlob(uid, …)`, then re-hashes through `attachImage`. Holds.
+- (c) `attachmentFiles` leaking onto a provider or `toolImages`: it is used
+  only at the save step (`agent.ts` diff). Holds.
+- (d) Other runtimes reaching `laptop` mode: only `servesModel` pods do
+  (`serve.ts:1707`, `pod-resident.ts:844`). Holds.
+- (e) Cancel/abort: found finding 1.
+- (f) A stalled or hostile pod ack now blocks `attachImage`, and the resume
+  give-back awaits up to five uploads before the first send. This is within
+  the pod's existing power to stall its own turn, and it is orchestrator
+  decision 4. Not raised as a finding.
+
+**Executor:** the diff is tight and matches the plan, and the §7 wording is
+accurate. It missed the abort path that the new `await` opened.
