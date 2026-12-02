@@ -550,3 +550,62 @@ nothing).
   waiting row) assert behaviour main's code lacks (repro above).
 
 ## Review
+
+**Verdict: REQUEST-CHANGES** — 2 HIGH, 2 MEDIUM.
+
+1. **HIGH — the client change breaks a test that guards a trust rule.**
+   `packages/client/test/foreign-turns.test.ts:778` («Laptop-internal
+   attribution never comes from the wire») expects no `toolCallId`. It now
+   gets `"t1"` through `packages/client/src/remote-client.ts:5660`. The plan
+   and Execution never mention this test. Fix: say in D5 why a display-only id
+   is allowed, or use a separate display-only field. Then make the test pin
+   that rule, keeping the `origin` check. Also correct the "process-internal"
+   comment at `packages/core/src/permission.ts:328`.
+2. **HIGH — the mockup kit is out of date.** Its hash for `tool-steps.ts` is
+   `26e00152`; HEAD's is `f70b179c` (`tools/mockup-kit/generated/kit-data.json:14`).
+   The no-drift test fails. Run `bun run mockup-kit`.
+3. **MEDIUM — the first thought is drawn ABOVE the group header.**
+   `groupItems` (`apps/mobile/src/tool-steps.ts`) puts it on a row before the
+   anchor, and the anchor draws the header. Think → call → text, then tap:
+   `○ Thought`, `⌄ Ran 2 commands`, steps. The header moves down on tap and
+   cuts the thread. Seen in `53-tool-group-expanded-light.png`. This breaks D4
+   (the list follows the header). Test (d) checks cell kinds only, so it
+   cannot see this.
+4. **MEDIUM — calls that have not finished read `Ran …`.** With `minRun: 1`, a
+   solo row closes the calls before it. Parallel shell + `agent_task`, both
+   running: the shell shows `❯ Ran 1 command`, with no live row (base: a live
+   `step`). An ask on the second of two parallel calls does the same to the
+   first, which is only queued (asks come before any call runs).
+
+**Low:** the footer under an OPEN thinking group has `up: false`; D2 says `true`.
+
+**Gate (`bun run check`):** FAIL. Typecheck and lint clean; 24111 pass, 16
+skip, 5 fail. Two fails are findings 1–2. The other three are in
+`ps-cmd.test.ts`, a file this branch does not touch; not re-run on main. The 16
+skips (documented baseline: 5) were not examined.
+
+**E2e:** no final GATE line: my full run (`1796207449624`) was stopped at the
+time limit. Before that 67 flows passed, including 08/08b/08c, 29 and 53, and
+`34-hub-scheduled` timed out (not re-run; cause unknown). No red run on main.
+
+**Mutations, all red, all reverted, tree clean:** ask ignored in `solo`;
+`!slotThinking` dropped; `waiting` dropped from cell equality; TUI ask feed
+restored (live projection only, not the idle one). Memo key and
+`groupThought.ms` not mutated.
+
+**Premises:** Context repro B on base: TRUE (group live). "`isThinking` and a
+live `current` exclude each other": TRUE. "Call id is display-only": no
+deciding read found by grep. "Nothing draws between the anchor and the end":
+TRUE collapsed, but D4 missed the rows BEFORE the anchor (finding 3). The
+other cited lines were not checked one by one.
+
+**Attacks tried:** leading thought (finding 3); parallel calls (finding 4);
+merged reset inside a run (held: merged only when `ok`); ask on an earlier
+parallel call (held); repro script `probe-review.ts` in the task scratch folder.
+
+**Executor:** the pure rules are well tested, but the claimed gate misses two
+red tests outside the touched files, and the expanded shot was not checked
+against the mockup. Reviewer wrote the plan's model family too
+(claude-opus-5-5), so blind spots may be shared; the executor was DeepSeek.
+
+*— claude-opus-5-5, 2026-12-02*
