@@ -200,4 +200,43 @@ Expected green after the orchestrator runs the workflow on the merged result: **
 
 ## Review
 
-*— (reviewer fills)*
+*— claude-opus-5-5, 2026-12-02*
+
+**Verdict: REQUEST-CHANGES.**
+
+1. **HIGH — `packages/tui/test/start-tui-quit-close.test.tsx:131`: still red on
+   CI.** `CI=true bun test packages/tui/test/detach-app.test.tsx
+   packages/tui/test/start-tui-quit-close.test.tsx` → 9 pass / 1 fail, `until:
+   timed out after 3000 ms waiting for () => terminal.stdout.frames.length > 0`.
+   Cause: under `is-in-ci`, non-debug Ink 5.0.1 writes no dynamic frame while
+   mounted (`ink.js:111-117`). GitHub sets `CI=true`, so **linux / Check stays
+   red**; no timeout can fix it. The fix must make "mounted" observable under
+   `CI=true` without dropping the assertion, and be run both ways.
+2. **MEDIUM — `packages/tui/test/detach-app.test.tsx:340-343` (also the
+   changelog fragment, Implementation (b), Execution (b)): wrong root cause.**
+   `main`'s copy of the file, run with `CI=true`, fails deterministically
+   (`Expected: > 0 Received: 0`, 139 ms): not a slow runner. In CI, `unmount()`
+   writes `lastOutput + "\n"` (`ink.js:190-191`), and debug mode never sets
+   `lastOutput`, so the last frame is blank. Moving the read before `unmount()`
+   does fix it; the recorded explanation would send Round 2 after contention.
+   Re-triage the 21 remaining reds under `CI=true` first (unverified: some may
+   share this cause).
+
+**Premises:** probe (a) TRUE (CI log quote in Execution; not re-fetched).
+TUI (b) "fixed sleep on a slower runner" **FALSE** (1, 2).
+
+**Gate:** touched test files 43 pass / 0 fail without `CI`; with `CI=true` the
+two TUI files 9/1, the other three 33/0. `bun run lint` clean (3097 files),
+`bun run typecheck` clean. Full `bun run check` not run (outside this brief).
+
+**Attacks tried:** `CI=true` on branch (1) and on `main`'s detach copy (2);
+mutation `DETACH_USAGE="MUTATED"` → the new `until` throws, reverted, `git
+status` clean; D1 strictness (comparison unchanged, no finding); §7 (no product
+code in the diff, none touched).
+
+**Unverified:** D1 on Windows (no red/green on the test PC; only the post-merge
+run proves it; no test pins D1 off Windows).
+
+**Executor:** honest that saturation never reproduced the red, but then took the
+CI log as confirming the hypothesis instead of switching to the environment
+difference.
