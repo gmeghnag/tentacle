@@ -637,3 +637,48 @@ against the mockup. Reviewer wrote the plan's model family too
 (claude-opus-5-5), so blind spots may be shared; the executor was DeepSeek.
 
 *— claude-opus-5-5, 2026-12-02*
+
+### Round 2
+
+Reviewed `af986cc3..HEAD`: the fixes are in `9af9aff9`; HEAD holds only gate
+fixes to two test files.
+
+**Verdict: REQUEST-CHANGES** — all 4 findings fixed; 1 new MEDIUM.
+
+| Round 1 finding | Now | Mutation |
+| --- | --- | --- |
+| HIGH 1, trust test | fixed; `origin` still pinned as absent | drop the pass-through → red |
+| HIGH 2, stale kit | fixed; the no-drift test passes | not needed |
+| MEDIUM 3, thought above header | fixed; seen in the new flow 53 screenshot | never draw `lead` → red |
+| MEDIUM 4, unfinished reads `Ran` | fixed; Round 1 probe now shows live rows | `stillLive` off → red |
+
+**New MEDIUM — an old unfinished call comes back to life.** `stillLive`
+(`apps/mobile/src/tool-steps.ts:554`) checks every group, not only the current
+turn's. If a turn dies and leaves a call `running`, the next turn draws that
+old call as live again. Probe `probe-r2.ts`, rows `[user, old running, user,
+new running]`: both groups get `phase: "tool"`, so two live slots. The listed
+failure mode says a dead turn's call never blinks. I found nothing in
+`transcript.ts` that settles a call when its turn ends; I did not reproduce the
+dead turn on a device. Fix: apply `stillLive` only after the last gap that is
+not a solo row, and add this case as a test.
+
+**Low:**
+- `transcript-cell.ts`: deleting the three `lead` comparisons keeps all tests
+  green. The plan asks for a test that goes red.
+- `session-store.test.ts:394` uses status `"done"`, which does not exist
+  (`as never` hides it). Use `"ok"`.
+- `ps-cmd.test.ts`: main already fixed this its own way (`TUI_PID`), so expect
+  a merge conflict; keep main's. I could not simulate the merge.
+- Footer thread under an open thinking group: still `up: false`.
+
+**Gate:** `bun run check` PASS — 24118 pass, 16 skip, 0 fail; typecheck and
+lint clean. The 16 skips were not examined.
+
+**E2e:** run `1796215020214`, flow 53: `GATE PASS — 1 passed, 0 failed`
+(executor's run; I read its summary and screenshot). `34-hub-scheduled`
+(Round 1 timeout), my rerun `1796217004793`: `GATE PASS — 1 passed, 0 failed,
+0 known-bug, 0 quarantined (of 1; 59 s)`. No full gate since the fixes; no red run on main.
+
+All my mutations are reverted; only this doc changed.
+
+*— claude-opus-5-5, 2026-12-02*
