@@ -243,6 +243,7 @@ const PINNED_MODE_ASSERTS: readonly [string, number][] = [
   ["packages/agent/test/tool-output-round2.test.ts", 1],
   ["packages/agent/test/tool-output.test.ts", 4],
   ["packages/cli/test/config-main.test.ts", 1],
+  ["packages/cli/test/config-migrate.test.ts", 1],
   ["packages/cli/test/config-run.test.ts", 3],
   ["packages/cli/test/connect-keys.test.ts", 2],
   ["packages/cli/test/connect-store.test.ts", 4],

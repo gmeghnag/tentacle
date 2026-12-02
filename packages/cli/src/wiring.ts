@@ -144,6 +144,7 @@ import {
   createModelProviders,
   createModelSwitch,
   subagentModelResolver,
+  titleProvider,
   tunnelSubagentResolver,
 } from "./model-provider.ts";
 import { workflowApprovals } from "./workflow-approvals.ts";
@@ -1716,9 +1717,8 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
   const titleModel = config.autoTitle
     ? (options.titleModelOverride ??
       options.modelOverride ??
-      (config.titleModel !== undefined
-        ? configuredModelProvider(config, config.titleModel, options.createProvider)
-        : model))
+      titleProvider(config, entryProviders, options.createProvider) ??
+      model)
     : undefined;
   return {
     agent,

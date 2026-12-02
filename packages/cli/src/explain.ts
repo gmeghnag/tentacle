@@ -92,7 +92,9 @@ function entryOf(path: string): ExplainEntry | undefined {
     return undefined;
   }
   const fallback = doc.default?.();
-  const children = doc.kind === "section" ? directChildren(path) : [];
+  // A node with children is explainable as a section even when it is ALSO a leaf
+  // (`model`: an alias string whose old settings object stays addressable).
+  const children = directChildren(path);
   return {
     path,
     kind: doc.kind,
@@ -182,7 +184,7 @@ export function explain(
     // it ever happens the message must not pretend to know the key.
     return fail(`no documentation for "${node.path}"`, nearestKeys(trimmed, allPaths()));
   }
-  if (entry.kind === "section") {
+  if (entry.kind === "section" || entry.subKeys !== undefined) {
     return {
       ok: true,
       level: "section",

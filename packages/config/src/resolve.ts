@@ -57,6 +57,7 @@ import {
   defaultWritableDirs,
 } from "./defaults.ts";
 import { type ResolvedModel, resolveModelEntry } from "./models.ts";
+import type { LoweredProvider, LoweredProviders } from "./providers.ts";
 import type { FileConfig, HookSpecConfig, McpServerConfig, MountConfig } from "./schema.ts";
 import { type SkillInfo, renderSkillsCatalog } from "./skills.ts";
 import { disabledToolsOf } from "./tool-groups.ts";
@@ -157,7 +158,11 @@ export interface SchedulesConfig {
 }
 
 /** How the API key will be obtained. */
-export type ApiKeySource = "env" | "file" | "command" | "none";
+/**
+ * Where the main model's key came from. `interpolated`: a provider's
+ * `"${NAME}"` in the new shape (D3), read from the environment at load.
+ */
+export type ApiKeySource = "env" | "file" | "command" | "interpolated" | "none";
 
 export interface ResolvedConfig {
   readonly provider: "openai" | "anthropic";
@@ -350,6 +355,18 @@ export interface ResolvedConfig {
   /** Present when the key must be obtained by running this shell command. */
   readonly apiKeyCommand?: string;
   readonly apiKeySource: ApiKeySource;
+  /** The alias the run's model came from (new shape, D4: the screen shows it). */
+  readonly mainEntry?: string;
+  /** The alias `titleModel` names, when it is one (new shape): the title's own provider. */
+  readonly titleAlias?: string;
+  /** The `${VAR}` NAME when the key came from a provider's `"${NAME}"` (never the value). */
+  readonly apiKeyVariable?: string;
+  /**
+   * Every provider of a new-shape file, including those with NO alias
+   * (docs/feat/model-providers.md D3: their key file is hidden from a container
+   * too). Empty for an old-shape file, which keeps the old list.
+   */
+  readonly providers: Readonly<Record<string, LoweredProvider>>;
   /** Per-field provenance (never includes secret values). */
   readonly sources: {
     readonly provider: Source;
@@ -430,6 +447,13 @@ function parseDirList(raw: string | undefined): string[] | undefined {
 
 export interface ResolveContext {
   readonly fileConfig: FileConfig;
+  /**
+   * Both shapes already lowered to the internal form (docs/feat/model-providers.md
+   * D2): the alias facts the schema cannot carry (which key came from `${VAR}`,
+   * which provider the run's model came from, which limits the user set).
+   * Absent for an old-shape `fileConfig` (nothing to lower).
+   */
+  readonly lowered?: LoweredProviders | undefined;
   readonly env: Env;
   /** The workspace: always the launch directory (no env/file override). */
   readonly defaultCwd: string;
@@ -661,7 +685,10 @@ export function composeSystemPrompt(input: ComposeSystemPromptInput): {
 
 export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
   const { fileConfig, env, defaultCwd, promptFromFile, agentsMd } = ctx;
-  const model = fileConfig.model ?? {};
+  // A new-shape file arrives already lowered (load.ts), so `model` is the old
+  // settings object; a string here means nobody lowered it (a defensive default).
+  const model =
+    typeof fileConfig.model === "object" && fileConfig.model !== null ? fileConfig.model : {};
 
   const provider = pick<"openai" | "anthropic" | undefined>(
     parseProvider(env.TENTACLE_PROVIDER),
@@ -700,9 +727,11 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
   const maxImageBytes = model.maxImageBytes;
   // File-only, like `maxImageBytes`: whether this model takes images at all.
   // The effective value (with the provider's default) is `imageLimits()`.
-  const images = model.images;
-  // File-only too (docs/feat/image-view.md D6/D7).
-  const imageDetail = model.imageDetail;
+  const images =
+    model.images ?? (model.input !== undefined ? model.input.includes("image") : undefined);
+  // File-only too (docs/feat/image-view.md D6/D7). `imageDetail` is a top-level
+  // setting since the new shape (D1); the old `model.imageDetail` still reads.
+  const imageDetail = fileConfig.imageDetail ?? model.imageDetail;
   const imageTokens = model.imageTokens;
   // System prompt = identity (env | PROMPT.md | default). AGENTS.md, when
   // auto-loaded, is appended AFTER it as repo rules — additive, never replacing
@@ -751,7 +780,18 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
     fileConfig.subagents?.twoWay,
     DEFAULT_SUBAGENTS_TWO_WAY,
   );
-  const autoTitle = pick(undefined, model.autoTitle, DEFAULT_AUTO_TITLE);
+  // `autoTitle`/`titleModel` are top-level settings since the new shape (D1: they
+  // are not about ONE model); an old-shape `model.*` still reads, and a profile
+  // may set either.
+  const autoTitle = pick(undefined, fileConfig.autoTitle ?? model.autoTitle, DEFAULT_AUTO_TITLE);
+  // The title model: a model ID on the main endpoint (old shape), or an ALIAS
+  // with its own provider (new shape, D2). Never both.
+  const titleAlias =
+    ctx.lowered !== undefined && Object.keys(ctx.lowered.providers).length > 0
+      ? fileConfig.titleModel
+      : undefined;
+  const titleModel =
+    titleAlias !== undefined ? undefined : (fileConfig.titleModel ?? model.titleModel);
   // File-only, like `autoTitle`: no env form.
   const contextAwarenessEnabled = pick(
     undefined,
@@ -913,6 +953,15 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
     apiKeyCommand = model.apiKeyCommand;
     apiKeySource = "command";
   }
+  // A provider's `"${NAME}"` (D3): the key is already interpolated; the SOURCE
+  // and the NAME are what the message and a relay's `unavailable` need. An env
+  // key still wins (it is not this file's).
+  const mainInterpolated =
+    ctx.lowered?.mainEntry !== undefined ? ctx.lowered.aliasKey[ctx.lowered.mainEntry] : undefined;
+  const apiKeyVariable = mainInterpolated?.variable;
+  if (mainInterpolated !== undefined && apiKeySource !== "env") {
+    apiKeySource = "interpolated";
+  }
 
   // `models` over the EFFECTIVE main model (owner Q2): env and `--model` included.
   const mainModel = {
@@ -927,7 +976,21 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
   };
   const models: Record<string, ResolvedModel> = {};
   for (const [name, entry] of Object.entries(fileConfig.models ?? {})) {
-    models[name] = resolveModelEntry(mainModel, entry);
+    const resolvedEntry = resolveModelEntry(
+      mainModel,
+      entry,
+      // A new-shape alias inherits nothing from the main model (D2).
+      ctx.lowered === undefined || Object.keys(ctx.lowered.providers).length === 0,
+    );
+    const interpolated = ctx.lowered?.aliasKey[name];
+    models[name] =
+      interpolated === undefined
+        ? resolvedEntry
+        : {
+            ...resolvedEntry,
+            apiKeySource: "interpolated",
+            apiKeyVariable: interpolated.variable,
+          };
   }
   const subagentModels: Record<string, string> = {};
   for (const [type, block] of Object.entries(fileConfig.subagents?.types ?? {})) {
@@ -943,7 +1006,9 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
     baseURL: baseURL.value,
     model: modelId.value,
     autoTitle: autoTitle.value,
-    ...(model.titleModel !== undefined ? { titleModel: model.titleModel } : {}),
+    ...(titleModel !== undefined ? { titleModel } : {}),
+    ...(titleAlias !== undefined ? { titleAlias } : {}),
+    ...(ctx.lowered?.mainEntry !== undefined ? { mainEntry: ctx.lowered.mainEntry } : {}),
     cwd,
     maxIterations: maxIterations.value,
     contextWindow: contextWindow.value,
@@ -1029,6 +1094,8 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
     ...(apiKey !== undefined ? { apiKey } : {}),
     ...(apiKeyCommand !== undefined ? { apiKeyCommand } : {}),
     apiKeySource,
+    ...(apiKeyVariable !== undefined ? { apiKeyVariable } : {}),
+    providers: ctx.lowered?.providers ?? {},
     sources: {
       provider: provider.source,
       baseURL: baseURL.source,
@@ -1091,7 +1158,11 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
 export function titleConfigNotice(config: {
   readonly autoTitle: boolean;
   readonly titleModel?: string;
+  readonly titleAlias?: string;
 }): string | null {
+  if (config.titleAlias !== undefined && !config.autoTitle) {
+    return "titleModel is set but autoTitle is false; titles are not generated";
+  }
   return config.titleModel !== undefined && !config.autoTitle
     ? "model.titleModel is set but model.autoTitle is false; titles are not generated"
     : null;

@@ -20,12 +20,12 @@ const lines = (key: string | undefined, opts: { all?: boolean } = {}): string[] 
 describe("explain with no key: the top level only", () => {
   test("one line per top-level key, sections marked with their sub-key count", () => {
     const out = lines(undefined);
-    // 13 since image-view (`model.imageDetail`, `model.imageTokens`).
-    expect(out.some((line) => /^\s*model\b.*\(13 sub-keys\)/.test(line))).toBe(true);
+    // 14 since the providers shape (`model.input`, the alias/object `model`).
+    expect(out.some((line) => /^\s*model\b.*\(14 sub-keys\)/.test(line))).toBe(true);
     // 10 since subagent-token-budget (`subagents.maxTokens`).
     expect(out.some((line) => /^\s*subagents\b.*\(10 sub-keys\)/.test(line))).toBe(true);
-    // 12 since attachments-prompt (`models.*.images`).
-    expect(out.some((line) => /^\s*models\b.*\(12 sub-keys\)/.test(line))).toBe(true);
+    // 13 since the providers shape (`models.*.input`).
+    expect(out.some((line) => /^\s*models\b.*\(13 sub-keys\)/.test(line))).toBe(true);
     // A leaf at the top level has no count and no children of its own.
     expect(out.some((line) => /^\s*maxIterations\b/.test(line))).toBe(true);
     expect(out.some((line) => /^\s*maxIterations\b.*sub-keys/.test(line))).toBe(false);
@@ -59,9 +59,11 @@ describe("explain with no key: the top level only", () => {
     const result = explain(undefined);
     if (!result.ok) throw new Error("expected ok");
     const model = result.entries.find((e) => e.path === "model");
-    expect(model?.kind).toBe("section");
-    expect(model?.subKeys).toBe(13);
-    expect(text(undefined)).toContain("(13 sub-keys)");
+    // `model` is a leaf since the new shape (an alias) that keeps the old
+    // settings object's keys: still a section to read, 14 children.
+    expect(model?.kind).toBe("leaf");
+    expect(model?.subKeys).toBe(14);
+    expect(text(undefined)).toContain("(14 sub-keys)");
   });
 
   test("it is a list, not a wall of prose: one line per key on a wide terminal", () => {
@@ -76,7 +78,7 @@ describe("explain with no key: the top level only", () => {
     for (const line of out) {
       expect(line.trim()).not.toBe("");
     }
-    expect(text(undefined)).toContain("token budget");
+    expect(text(undefined)).toContain("old settings object");
     // Every key is named at the head of its own line, exactly once.
     // The path as a whole word: `model` must not also count the `models` line.
     for (const entry of result.entries) {
@@ -298,7 +300,7 @@ describe("--json", () => {
     const parsed = JSON.parse(renderExplainJson(result)) as {
       entries: { path: string; subKeys?: number }[];
     };
-    expect(parsed.entries.find((e) => e.path === "model")?.subKeys).toBe(13);
+    expect(parsed.entries.find((e) => e.path === "model")?.subKeys).toBe(14);
   });
 
   test("an error serialises as the error, with its suggestions", () => {

@@ -31,7 +31,7 @@ the commands below; do not guess flags.
 - `tentacle hooks trust --list | --revoke <folder>`
 - `tentacle package install <path|git-url>[#ref] | list | remove <name> | update [<name>]`
 - `tentacle explain [key] [--all] [--json]`
-- `tentacle config set <key> <value> | <key>=<value> | unset <key> | get <key> | list [--set] | path [--profile <name>] [--json] [--yes]`
+- `tentacle config set <key> <value> | <key>=<value> | unset <key> | get <key> | list [--set] | path | migrate [--profile <name>] [--json] [--yes]`
 - `tentacle update [--check] [--version vX.Y.Z]`
 - `tentacle pair ['<tentacle://pair?…>'|-] [--project <dir>] [--address ws(s)://host:port/e2e]... [--name <name>] | pair --forget <name>`
 - `tentacle devices | revoke <name|id-prefix> [--project <dir> | --all-projects] | reset [--yes]`
@@ -84,17 +84,21 @@ that starts with one as `tentacle -- <prompt>`.
 - `/workflows`: same as `/workflow`
 <!-- /generated:slash-commands -->
 
-A skill of the user can also be run as `/<skill-name>`.
+A user skill also runs as `/<skill-name>`.
 
 ## Settings
 
-`tentacle explain` explains a key; `tentacle config list --set` lists what is
-set; `tentacle config set <key> <value>` writes one; `tentacle config path`
-shows the file. `--profile <name>` selects a named profile. The top-level keys:
+`tentacle config list --set` lists what is set; `config set <key> <value>` writes
+one; `config path` shows the file. `--profile <name>` selects a profile. The
+top-level keys:
 
 <!-- generated:config-sections -->
-- `model`: The model endpoint: provider, URL, model id, key and token budget.
+- `model`: The run's model: an alias (`"sonnet"`) or the old settings object.
+- `autoTitle`: Ask a model to name each session after its first exchange.
+- `titleModel`: The alias of the model that writes those titles, e.g. a cheaper one.
+- `imageDetail`: The detail image_view sends a PDF's picture at: auto, low or high.
 - `models`: Named models for sub-agents: each has the keys of `model`; unset keys come from `model`.
+- `providers`: The servers tentacle may use, by name: one URL and one key each, written once.
 - `hooks`: Shell commands run on agent events, with a JSON input on stdin.
 - `systemPromptFile`: The system prompt file: relative to the config dir, or absolute.
 - `systemPromptEnvironment`: State the working directory and platform at the end of the system prompt.
@@ -132,8 +136,6 @@ shows the file. `--profile <name>` selects a named profile. The top-level keys:
 - `profiles`: Named profiles: the same settings, merged over the file when selected.
 - `$schema`: A JSON-schema pointer for editor completion; accepted and ignored.
 <!-- /generated:config-sections -->
-
-Use `tentacle explain <key>` for the rest.
 
 ## How to
 
@@ -201,8 +203,3 @@ claude mcp add --transport http tentacle http://127.0.0.1:4000/mcp --header "Aut
 `tentacle-a2a` skill; for workflows use `tentacle-workflows` (if they are off,
 the user turns one on with `/skills`, or for good with
 `tentacle config set skills.builtin.<name> true`).
-
-### Update
-
-`tentacle update --check` says whether a newer version exists;
-`tentacle update` installs it.

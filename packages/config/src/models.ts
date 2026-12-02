@@ -42,11 +42,17 @@ export interface ResolvedModel {
   readonly maxTokens?: number;
   /** `model.maxImageBytes`: raw bytes one image may have on this model's wire. */
   readonly maxImageBytes?: number;
-  /** `model.images`: whether this model takes images (`imageLimits` reads it). */
+  /** `model.images` (or `input`): whether this model takes images (`imageLimits` reads it). */
   readonly images?: boolean;
   readonly description?: string;
-  /** Where the key comes from — never the key. `inherited` = the main model's (same endpoint). */
-  readonly apiKeySource: "inherited" | "file" | "command" | "none";
+  /**
+   * Where the key comes from — never the key. `inherited` = the main model's
+   * (same endpoint); `interpolated` = a provider's `"${NAME}"` (D3), whose NAME
+   * is kept for the one message that names it.
+   */
+  readonly apiKeySource: "inherited" | "file" | "command" | "interpolated" | "none";
+  /** The `${VAR}` NAME when `apiKeySource` is `interpolated` (never the value). */
+  readonly apiKeyVariable?: string;
   /** The entry's OWN command (never inherited): run by load, hidden from a workspace mount. */
   readonly apiKeyCommand?: string;
   /** The key: its own literal, or (after load) its command's output or the inherited main key. */
@@ -63,11 +69,28 @@ const has = (map: Readonly<Record<string, unknown>> | undefined, key: string): b
   map !== undefined && Object.hasOwn(map, key);
 
 /** An entry over the main model (rules in the module comment). */
-export function resolveModelEntry(main: MainModel, entry: ModelEntryConfig): ResolvedModel {
+export function resolveModelEntry(
+  main: MainModel,
+  entry: ModelEntryConfig,
+  /**
+   * Whether an entry without its own limit takes the main model's (old shape,
+   * `docs/feat/models-map.md`). A new-shape alias passes `false`: it resolves
+   * against BLANK limits, model → provider → tentacle default, so a local model
+   * never inherits a cloud model's window, tokens or image support
+   * (docs/feat/model-providers.md D2).
+   */
+  inheritLimits = true,
+): ResolvedModel {
   const ownsConnection = CONNECTION_KEYS.some((key) => entry[key] !== undefined);
-  const maxTokens = entry.maxTokens ?? main.maxTokens;
-  const maxImageBytes = entry.maxImageBytes ?? main.maxImageBytes;
-  const images = entry.images ?? main.images;
+  const maxTokens = inheritLimits ? (entry.maxTokens ?? main.maxTokens) : entry.maxTokens;
+  const maxImageBytes = inheritLimits
+    ? (entry.maxImageBytes ?? main.maxImageBytes)
+    : entry.maxImageBytes;
+  const images = inheritLimits
+    ? (entry.images ??
+      (entry.input !== undefined ? entry.input.includes("image") : undefined) ??
+      main.images)
+    : (entry.images ?? (entry.input !== undefined ? entry.input.includes("image") : undefined));
   const rest = {
     model: entry.model ?? main.model,
     ...(entry.model === undefined ? { modelInherited: true as const } : {}),
@@ -110,7 +133,11 @@ export function resolveModelEntry(main: MainModel, entry: ModelEntryConfig): Res
  * after the load). The same object when nothing changes.
  */
 export function withRunModel<
-  C extends { model: string; models: Readonly<Record<string, ResolvedModel>> },
+  C extends {
+    model: string;
+    models: Readonly<Record<string, ResolvedModel>>;
+    mainEntry?: string;
+  },
 >(config: C, model: string): C {
   // `?? {}`: a partial config (a test fixture) has no `models`.
   const inheriting = Object.entries(config.models ?? {}).filter(
@@ -119,14 +146,27 @@ export function withRunModel<
   if (config.model === model && inheriting.length === 0) {
     return config;
   }
+  // Another id than the alias's: the screen must not show that alias (D4).
+  const { mainEntry, ...rest } = config;
+  const base = (config.model === model && mainEntry !== undefined
+    ? { ...rest, mainEntry }
+    : rest) as unknown as C;
   if (inheriting.length === 0) {
-    return { ...config, model };
+    return { ...base, model };
   }
   const models: Record<string, ResolvedModel> = { ...config.models };
   for (const [name, entry] of inheriting) {
     models[name] = { ...entry, model };
   }
-  return { ...config, model, models };
+  return { ...base, model, models };
+}
+
+/** The main model's name on screen: the alias, else the server id (D4). */
+export function modelLabel(config: {
+  readonly model: string;
+  readonly mainEntry?: string | undefined;
+}): string {
+  return config.mainEntry ?? config.model;
 }
 
 /** What `/model` may list: names, model ids and windows — never a URL or a key. */
@@ -245,6 +285,11 @@ function viewIssues(view: RefView): string[] {
  * issues as they are, then each profile's NEW ones, prefixed `profiles.<p>: `.
  */
 export function modelRefIssues(file: FileConfig): string[] {
+  // A new-shape file names models by ALIAS, and `providers.ts` checks those
+  // against the aliases it defines; `models` is refused beside `providers`.
+  if (file.providers !== undefined) {
+    return [];
+  }
   const base = applyProfile(file, undefined);
   const baseIssues = base.ok ? viewIssues(base.config) : [];
   const out = [...baseIssues];

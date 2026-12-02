@@ -50,7 +50,7 @@ export const CARRIED: { readonly [K in Key]: Row<K> } = {
   },
   autoTitle: {
     class: "P",
-    configKey: "model.autoTitle",
+    configKey: "autoTitle",
     source: "autoTitle",
     read: (c) => c.autoTitle,
     write: (c, v) => ({ ...c, autoTitle: v }),

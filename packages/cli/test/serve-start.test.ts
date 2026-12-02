@@ -332,6 +332,58 @@ describe("feat/tui-detach D2: a detach's start is LOCAL-ONLY (`--no-relay`)", ()
     expect(await argvOf(undefined)).not.toContain("--no-relay");
   });
 
+  test("the daemon is started on the ALIAS, not the server id (model-providers D4)", async () => {
+    // Mutation: pass `config.model` → the id would go to the main provider.
+    const providers = {
+      home: { name: "home" },
+    } as unknown as (typeof config)["providers"];
+    expect(await modelArg({ ...config, mainEntry: "fast", providers })).toBe("fast");
+  });
+
+  test("an OLD-shape `--model <entry>` start passes the id: the daemon refuses an entry name", async () => {
+    // Review round 1, 3: `withMainEntry` sets `mainEntry` in an old file too.
+    expect(await modelArg({ ...config, mainEntry: "fast", providers: {} })).toBe("qwen3");
+  });
+
+  test("TENTACLE_MODEL=<alias> with a limit variable: no --model, the daemon reads the same env (review round 2)", async () => {
+    // The label is the server id there (the run is not quite the alias), and
+    // `--model <alias>` would clear the limit variables. Mutation: always pass
+    // the label → the id goes to the main provider (another server).
+    const providers = {
+      home: { name: "home" },
+    } as unknown as (typeof config)["providers"];
+    const started = {
+      ...config,
+      model: "qwen-id",
+      providers,
+      models: { qwen: { model: "qwen-id" } },
+    } as unknown as typeof config;
+    const env = { TENTACLE_MODEL: "qwen", TENTACLE_CONTEXT_WINDOW: "32000" };
+    expect(await modelArg(started, env)).toBeUndefined();
+    // Another id than the alias's: the id is passed as before.
+    expect(await modelArg({ ...started, model: "other" }, env)).toBe("other");
+  });
+
+  async function modelArg(
+    started: typeof config,
+    env: Record<string, string> = {},
+  ): Promise<string | undefined> {
+    const s = spawner(childOf(4242));
+    await ensureDaemon(
+      { config: started },
+      {
+        ...clock().deps,
+        records: recordsOf([], [RECORD]),
+        spawn: s.spawn,
+        command: () => ["/opt/tentacle"],
+        env,
+        alive: () => true,
+      },
+    );
+    const argv = s.seen[0]?.argv ?? [];
+    return argv.includes("--model") ? argv[argv.indexOf("--model") + 1] : undefined;
+  }
+
   // The "an already running daemon is reused as it is" half of D2 is NOT this
   // function's: `ensureDaemon` is only reached when `daemonTarget`'s own
   // `pickDaemon` answered `none` (`hop-targets.ts`), so the rule is asserted

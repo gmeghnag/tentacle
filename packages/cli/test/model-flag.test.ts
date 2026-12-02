@@ -38,21 +38,44 @@ afterEach(async () => {
   }
 });
 
-async function cli(args: readonly string[]) {
+/** The old file shape, and the new one (docs/feat/model-providers.md). */
+const OLD_FILE: unknown = {
+  model: { baseURL: "http://127.0.0.1:1/v1", model: "main-id", contextWindow: 111000 },
+  models: { haiku: { model: "haiku-id", contextWindow: 22000 } },
+};
+const NEW_FILE: unknown = {
+  providers: {
+    home: { baseURL: "http://127.0.0.1:1/v1", models: { qwen: { id: "main-id" } } },
+    cloud: {
+      baseURL: "http://127.0.0.1:2/v1",
+      models: { haiku: { id: "haiku-id", contextWindow: 22000 } },
+    },
+  },
+  model: "qwen",
+};
+
+async function cli(args: readonly string[], file: unknown = OLD_FILE) {
   dir = await mkdtemp(join(tmpdir(), "tentacle-model-flag-"));
   const home = join(dir, "home");
   const cfg = join(dir, "cfg");
   await mkdir(home, { recursive: true });
   await mkdir(cfg, { recursive: true });
-  await writeFile(
-    join(cfg, "config.jsonc"),
-    JSON.stringify({
-      model: { baseURL: "http://127.0.0.1:1/v1", model: "main-id", contextWindow: 111000 },
-      models: { haiku: { model: "haiku-id", contextWindow: 22000 } },
-    }),
-  );
-  for (const key of ["TENTACLE_CONFIG_DIR", "HOME"]) {
-    saved[key] = process.env[key];
+  await writeFile(join(cfg, "config.jsonc"), JSON.stringify(file));
+  // The model variables too: another test file in the same process may leave
+  // one set, and the loader then (rightly) stops showing the alias.
+  for (const key of [
+    "TENTACLE_CONFIG_DIR",
+    "HOME",
+    "TENTACLE_PROVIDER",
+    "TENTACLE_MODEL_BASE_URL",
+    "TENTACLE_MODEL_API_KEY",
+    "TENTACLE_CONTEXT_WINDOW",
+    "TENTACLE_MAX_TOKENS",
+  ]) {
+    if (!(key in saved)) saved[key] = process.env[key];
+    if (key.startsWith("TENTACLE_") && key !== "TENTACLE_CONFIG_DIR") {
+      Reflect.deleteProperty(process.env, key);
+    }
   }
   process.env.TENTACLE_CONFIG_DIR = cfg;
   process.env.HOME = home;
@@ -96,6 +119,58 @@ describe("--model <entry>", () => {
       expect(result.code).toBe(2);
     });
   }
+
+  test("new shape: the screen shows the alias, the run uses the server id", async () => {
+    const start = await cli([], NEW_FILE);
+    expect(start.started.map((o) => [o.model, o.modelLabel])).toEqual([["main-id", "qwen"]]);
+    const flag = await cli(["--model", "haiku"], NEW_FILE);
+    expect(flag.started.map((o) => [o.model, o.modelLabel, o.contextWindow])).toEqual([
+      ["haiku-id", "haiku", 22000],
+    ]);
+    // A raw server id is not the alias: the label must not say it is.
+    const id = await cli(["--model", "other-id"], NEW_FILE);
+    expect(id.started.map((o) => [o.model, o.modelLabel])).toEqual([["other-id", "other-id"]]);
+  });
+
+  test("new shape: a provider name is a clear error", async () => {
+    const result = await cli(["--model", "cloud"], NEW_FILE);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('"cloud" is a provider: name one of its aliases (haiku)');
+  });
+
+  for (const args of [
+    ["run", "--image", "img", "--model", "haiku"],
+    ["attach", "name", "--model", "haiku"],
+  ]) {
+    test(`new shape: ${args[0]} refuses an alias and says to use a profile`, async () => {
+      const result = await cli(args, NEW_FILE);
+      expect(result.err).toContain("--model haiku is a model alias");
+      expect(result.err).toContain("pass --profile");
+      expect(result.code).toBe(2);
+    });
+  }
+
+  test("new shape: a host daemon takes an alias", async () => {
+    // It gets past the alias check and stops later, on the unreadable TLS files.
+    const started = cli(
+      ["daemon", "--tls-cert", "/nonexistent", "--tls-key", "/nonexistent", "--model", "haiku"],
+      NEW_FILE,
+    );
+    await expect(started).rejects.toThrow("/nonexistent");
+  });
+
+  test("the old-format notice never reaches a `-p` run", async () => {
+    const result = await cli(["-p", "hi"]);
+    expect(result.out + result.err).not.toContain("old format");
+  });
+
+  test("new shape: TENTACLE_MODEL=<alias> is refused by `run` too", async () => {
+    saved.TENTACLE_MODEL = process.env.TENTACLE_MODEL;
+    process.env.TENTACLE_MODEL = "haiku";
+    const result = await cli(["run", "--image", "img"], NEW_FILE);
+    expect(result.err).toContain("TENTACLE_MODEL=haiku is a model alias");
+    expect(result.code).toBe(2);
+  });
 
   test("--help says an entry name works", async () => {
     const result = await cli(["--help"]);

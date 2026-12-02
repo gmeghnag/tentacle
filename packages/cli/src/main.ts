@@ -64,6 +64,7 @@ import {
 } from "./attach-route.ts";
 import { type Joined, joinRun } from "./attach-run.ts";
 import { parseConfigArgs } from "./config-args.ts";
+import { configNotices } from "./config-notices.ts";
 import { runConfig } from "./config-run.ts";
 import {
   CONFIG_FILENAME,
@@ -71,8 +72,8 @@ import {
   configDirFromEnv,
   loadConfig,
   longToolNameWarnings,
+  modelLabel,
   networkValueProblem,
-  titleConfigNotice,
   topLevelKeys,
   unknownTypeModelWarnings,
   withRunModel,
@@ -515,6 +516,9 @@ Usage:
                            A secret (model.apiKey, an MCP env/header) is refused
                            on the command line: use "-" for stdin or no value for
                            a hidden prompt. "path" prints the file's location
+  tentacle config migrate [--yes]
+                           rewrite an old-format config.jsonc with "providers" and
+                           model aliases: shows the change, asks, keeps a backup
   tentacle package install <path|git-url>[#ref] | list | remove <name> | update [<name>]
                            manage packages (skills, agent types, MCP servers,
                            hooks) in <configDir>/packages; installing trusts
@@ -1243,6 +1247,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       configPath: join(configDirFromEnv(), CONFIG_FILENAME),
       json: parsedConfig.json,
       yes: parsedConfig.yes,
+      show: out,
       ...(parsedConfig.profile !== undefined ? { profile: parsedConfig.profile } : {}),
       isStdinTerminal: terminal.stdin,
       ...(io.readStdin !== undefined
@@ -1379,6 +1384,15 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       ...(mode === "tui" || mode === "plain" || mode === "prompt" || mode === "empty"
         ? { modelEntry: true as const }
         : {}),
+      // Where `/model` works, and where an `agents/*.md` may name any alias
+      // (docs/feat/model-providers.md D3): every provider's key command runs now.
+      ...(mode === "tui" ||
+      mode === "plain" ||
+      mode === "prompt" ||
+      mode === "empty" ||
+      (mode === "daemon" && !isPodDaemonLoad(parsed.bools))
+        ? { otherProviderKeys: true as const }
+        : {}),
     });
   } catch (error) {
     err(`\n[config error] ${error instanceof Error ? error.message : String(error)}\n`);
@@ -1386,13 +1400,18 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   }
   // These record a model ID and re-apply it on the main endpoint (`relay.ts`,
   // `attach`): an entry name would silently reach the wrong one (D6).
+  // A host daemon records no model, so it takes a new-shape alias (D4).
+  const newShape = Object.keys(config.providers).length > 0;
+  const askedModel = modelFlag ?? (newShape ? process.env.TENTACLE_MODEL || undefined : undefined);
   if (
-    modelFlag !== undefined &&
-    (mode === "run" || mode === "attach" || mode === "daemon") &&
-    Object.hasOwn(config.models, modelFlag)
+    askedModel !== undefined &&
+    (mode === "run" || mode === "attach" || (mode === "daemon" && !newShape)) &&
+    Object.hasOwn(config.models, askedModel)
   ) {
     err(
-      `[error] --model ${modelFlag} is a models entry: entries work for the local TUI only for now — pass a model id or --profile\n`,
+      newShape
+        ? `[error] ${modelFlag === undefined ? "TENTACLE_MODEL=" : "--model "}${askedModel} is a model alias, and ${mode} cannot record one: put it in a profile and pass --profile\n`
+        : `[error] --model ${askedModel} is a models entry: entries work for the local TUI only for now — pass a model id or --profile\n`,
     );
     return 2;
   }
@@ -1850,9 +1869,8 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         err(`MCP on ${httpUrl}/mcp (${describeMcp(mcp)})\n  ${mcpAddHint(httpUrl)}\n`);
       }
       // `serve`'s own config decides its titles; no Ink here, so its log line.
-      const titleNotice = titleConfigNotice(config);
-      if (titleNotice) {
-        err(`[daemon] ${titleNotice}\n`);
+      for (const notice of configNotices(config)) {
+        err(`[daemon] ${notice}\n`);
       }
       // A daemon whose own model is unset fails every turn (docs/fix/connect-model-error-drops-connection.md, (d)).
       const modelNotice = serveModelNotice(config);
@@ -2060,7 +2078,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       pick ? (choices) => pick(choices, { theme: config.tui?.theme ?? "auto" }) : undefined,
       // This laptop's config decides titles in every TUI runtime (worker, pod
       // `run`/`attach`): a `titleModel` that does nothing is said once, in the TUI.
-      [titleConfigNotice(config)].filter((text): text is string => text !== null),
+      configNotices(config),
       { hosted },
     );
   // `run` and `attach` both end in the same local TUI over the pod runtime. The
@@ -2112,6 +2130,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           runtime.announce?.();
           await (io.startTui ?? startTui)(null, {
             model: config.model,
+            modelLabel: modelLabel(config),
             // The startup header's first line (docs/feat/tui-mascot.md D5): the
             // release version, not `APP_VERSION` (`+<build id>` is noise here).
             version: APP_RELEASE_VERSION,
@@ -2778,7 +2797,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             { wanted: true, uid: plan.sessionId, live: true },
             err,
             undefined,
-            [titleConfigNotice(config)].filter((text): text is string => text !== null),
+            configNotices(config),
           ),
         readRecord: () =>
           readSessionRecord(
@@ -3224,6 +3243,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         owningSignals(() =>
           (io.startTui ?? startTui)(null, {
             model: config.model,
+            modelLabel: modelLabel(config),
             onStopSignal: () => facade.appsOffline(APPS_EXIT_WAIT_MS),
             // The startup header's first line (docs/feat/tui-mascot.md D5).
             version: APP_RELEASE_VERSION,

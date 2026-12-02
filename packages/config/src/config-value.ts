@@ -12,6 +12,7 @@
  */
 import { type KeyNode, resolveKeyPath } from "./config-keys.ts";
 import { type KeyDoc, keyDoc } from "./key-docs.ts";
+import { keyVariable } from "./providers.ts";
 
 /** What a typed value became, or why the text was refused (one line). */
 export type TypedValue =
@@ -155,6 +156,15 @@ const MASK = "***";
 const ARRAY_MASK = "[***]";
 
 /**
+ * A `"${NAME}"` value: it says WHERE a secret is read (docs/feat/model-providers.md
+ * D3), it is not the secret. So it is the one value `config set` accepts on argv
+ * for a key whose own value is a credential.
+ */
+export function isSecretReference(text: string): boolean {
+  return keyVariable(text) !== undefined;
+}
+
+/**
  * The mask a value at `segments` gets, or `undefined` when it is a plain setting:
  * a secret leaf/array from the registry (eval A4), and nothing else. A key the
  * registry does not know is NOT masked — the owner rejected that default
@@ -236,8 +246,11 @@ export function maskStored(value: unknown, segments: readonly string[] = []): un
  * setting the command itself is the documented safe form).
  */
 export function secretPathsIn(value: unknown, segments: readonly string[] = []): readonly string[] {
+  /** A secret at `key` whose value would BE the credential — a `${VAR}` is only its name. */
+  const refused = (key: string, node: unknown): boolean =>
+    isArgvRefusedSecret(key) && !(typeof node === "string" && isSecretReference(node));
   const key = segments.join(".");
-  if (key !== "" && isArgvRefusedSecret(key)) {
+  if (key !== "" && refused(key, value)) {
     // A secret ARRAY (`args`) is refused wholesale; a secret leaf is the value.
     return [key];
   }
@@ -249,7 +262,7 @@ export function secretPathsIn(value: unknown, segments: readonly string[] = []):
     for (const [name, child] of Object.entries(node)) {
       const childPath = [...path, name];
       const childKey = childPath.join(".");
-      if (isArgvRefusedSecret(childKey)) {
+      if (refused(childKey, child)) {
         found.push(childKey);
         continue;
       }

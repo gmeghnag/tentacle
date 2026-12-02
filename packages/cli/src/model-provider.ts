@@ -23,6 +23,46 @@ export interface ModelProviders {
   forId(modelId: string): ModelProvider;
 }
 
+/**
+ * A `models` entry whose key was never found (its `${VAR}` is missing, or its
+ * command failed): it must never be called, because a request with no key would
+ * still leave the laptop (docs/feat/model-providers.md D3).
+ */
+export function entryLacksKey(
+  entry: Pick<TentacleConfig["models"][string], "apiKeySource" | "apiKey">,
+): boolean {
+  return (
+    (entry.apiKeySource === "command" || entry.apiKeySource === "interpolated") && !entry.apiKey
+  );
+}
+
+/** Why that entry cannot be called: names the variable, never a value. */
+function missingKeyError(name: string, entry: TentacleConfig["models"][string]): Error {
+  return new Error(
+    entry.apiKeyVariable !== undefined
+      ? `${name} needs ${entry.apiKeyVariable}`
+      : `${name} has no key: its apiKeyCommand failed or did not run`,
+  );
+}
+
+/**
+ * The provider that writes titles: the alias `titleModel` names (its own server
+ * and key), else the old-shape id on the main server; `undefined`: the main one.
+ */
+export function titleProvider(
+  config: Parameters<typeof configuredModelProvider>[0] &
+    Pick<TentacleConfig, "titleModel" | "titleAlias">,
+  providers: ModelProviders,
+  create: ProviderFactory = createModelProvider,
+): ModelProvider | undefined {
+  if (config.titleAlias !== undefined) {
+    return providers.forEntry(config.titleAlias);
+  }
+  return config.titleModel !== undefined
+    ? configuredModelProvider(config, config.titleModel, create)
+    : undefined;
+}
+
 export function createModelProviders(
   config: Pick<
     TentacleConfig,
@@ -50,6 +90,9 @@ export function createModelProviders(
       const entry = Object.hasOwn(config.models, name) ? config.models[name] : undefined;
       if (!entry) {
         throw new Error(`no models entry ${JSON.stringify(name)}`);
+      }
+      if (entryLacksKey(entry)) {
+        throw missingKeyError(name, entry);
       }
       const made = create({
         provider: entry.provider,

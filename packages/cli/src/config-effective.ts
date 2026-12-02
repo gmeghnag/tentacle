@@ -30,6 +30,7 @@ import {
   applyProfile,
   docForKey,
   flattenStored,
+  lowerProviders,
   maskStored,
   readPath,
   renderStored,
@@ -463,16 +464,28 @@ export function effectiveEntries(input: EffectiveInput): readonly EffectiveEntry
     return [];
   }
   const cwd = input.cwd ?? "/";
+  // The loader's own form of either shape (docs/feat/model-providers.md D2).
+  const lowered = lowerProviders(applied.config);
   const ctx: Ctx = {
     base: base.config,
     merged: applied.config,
-    resolved: resolveConfig({ fileConfig: applied.config, env: input.env, defaultCwd: cwd }),
+    resolved: resolveConfig({
+      fileConfig: lowered.fileConfig,
+      lowered,
+      env: input.env,
+      defaultCwd: cwd,
+    }),
     env: input.env,
     profile: input.profile,
   };
   const entries: EffectiveEntry[] = [];
   for (const [path, doc] of Object.entries(KEY_DOCS)) {
     if (doc.kind !== "leaf" || path.startsWith("profiles")) {
+      continue;
+    }
+    // `model` is an alias (a setting) or the old object (a container), never both.
+    const alias = typeof ctx.merged.model === "string" && ctx.merged.providers !== undefined;
+    if (alias ? path.startsWith("model.") : path === "model") {
       continue;
     }
     if (!path.includes("*")) {
