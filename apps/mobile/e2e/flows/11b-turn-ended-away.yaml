@@ -1,0 +1,71 @@
+appId: so.tentacle.app
+---
+# 11b (docs/fix/mobile-stale-running.md, T0): a turn ends while the phone is
+# AWAY but the screen is never left — the trigger the owner hit (a turn end, and
+# the title that comes with it, the phone did not see live). The daemon keeps
+# running throughout: only the PHONE's leg is cut (a TCP proxy in front of
+# `serve`'s `/e2e`, `phone-cut`), so the turn's `end_turn` is real and this screen
+# simply missed it.
+#
+# The proxy comes FIRST: `_pair` then carries the proxy's address instead of the
+# daemon's own, which is what lets the cut reach the phone.
+- runScript:
+    file: "11b-phone-proxy.js"
+- runFlow: _pair.yaml
+- tapOn:
+    id: "computer-${output.computerId}"
+- assertVisible:
+    id: "sessions-list"
+# Scrolled to first: earlier flows' sessions sit above it (newest first).
+- scrollUntilVisible:
+    element:
+      id: "session-${ALPHA_ID}"
+    direction: DOWN
+- tapOn:
+    id: "session-${ALPHA_ID}"
+- assertVisible:
+    id: "session-view"
+# 1. A turn IS running, and it waits for the harness: it ends when this flow says.
+- runScript:
+    file: "11b-gated-turn.js"
+- extendedWaitUntil:
+    visible:
+      id: "turn-running"
+    timeout: 20000
+# 2. The phone's leg is cut; `serve` keeps its session and its turn, and the app
+#    has nowhere to dial — it says so (`banner-reconnecting`).
+- runScript:
+    file: "11b-phone-cut.js"
+- extendedWaitUntil:
+    visible:
+      id: "banner-reconnecting"
+    timeout: 40000
+# 3. The turn ENDS while the phone is away: the end it never sees live.
+- runScript:
+    file: "11b-model-release.js"
+# 4. The leg answers again. Nothing nudges the app: it redials from its own
+#    backoff and re-attaches by itself, without the person leaving the screen.
+- runScript:
+    file: "11b-phone-restore.js"
+- extendedWaitUntil:
+    notVisible:
+      id: "banner-reconnecting"
+    timeout: 60000
+# 5. The turn must read idle (before the fix a bracket nothing closed stayed up
+#    for ever, and ■ was a silent no-op) and the composer must take text again.
+- extendedWaitUntil:
+    visible:
+      id: "turn-idle"
+    timeout: 40000
+# The send button appears WITH text (flow 11's shape); the keyboard covers it.
+- tapOn:
+    id: "composer-input"
+- inputText: "after the reconnect"
+- hideKeyboard
+- assertVisible:
+    id: "composer-send"
+# 6. Daemon truth: the turn really is over, and it carries a title — what the
+#    header must be showing (the header's own words are not assertable from a
+#    flow: RN shows XCUITest no text, plan P9).
+- runScript:
+    file: "11b-daemon-truth.js"

@@ -797,31 +797,48 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
   const infoPort = deps.info === undefined ? null : deps.info(() => handle);
   /**
    * The header's folder when the route brought none: the session's own
-   * `session/list` entry, asked once per attach until one answer lands. A
-   * failure or a session off the first page leaves it unknown (no folder).
+   * `session/list` entry, filled by the attach's read. A failure or a session off
+   * the first page leaves it unknown (no folder).
    */
   let lookedUpCwd: string | undefined;
-  let cwdAsking = false;
-  function lookUpCwd(): void {
-    if (infoPort === null || deps.cwd !== undefined || lookedUpCwd !== undefined || cwdAsking) {
+  /**
+   * The ATTACH's ONE `session/list` read, at EVERY attach — never skipped because
+   * the folder is already known (docs/fix/mobile-stale-running.md Design 4a). It
+   * is both the daemon's own truth for the bracket and the title (a turn end, and
+   * the title generated with it, that this phone missed while its link looked up)
+   * and the folder lookup. A re-attach is the only way back to a stale screen (a
+   * refresh, a return with the link still up), so skipping it there keeps the
+   * stale turn for ever (Review round 2, finding 1).
+   */
+  function readAtAttach(): void {
+    const port = infoPort;
+    if (port === null) {
       return;
     }
-    cwdAsking = true;
-    const port = infoPort;
-    // The reconcile's R, taken BEFORE the request leaves (docs/fix/mobile-stale-
-    // running.md): this ONE read is both the folder lookup and the daemon's own
-    // truth — never a second `session/list` at an attach.
+    // The reconcile's R, taken BEFORE the request leaves: this ONE read is both
+    // the folder lookup and the daemon's own truth — never a second
+    // `session/list` at an attach.
     const readIssuedAtSeq = nextStamp();
     void port
       .sessionList()
       .then((page) => {
-        lookedUpCwd = page.sessions.find((row) => row.sessionId === port.sessionId)?.cwd ?? "";
+        // The folder only when the ROUTE brought none: the read's own job there,
+        // never an override of a fresher copy the drawer already had.
+        if (lookedUpCwd === undefined && deps.cwd === undefined) {
+          lookedUpCwd = page.sessions.find((row) => row.sessionId === port.sessionId)?.cwd ?? "";
+        }
         applyRead(page, "attach", readIssuedAtSeq);
         emit();
       })
-      .catch(() => {})
-      .finally(() => {
-        cwdAsking = false;
+      // No answer is not an answer: nothing changes, and the next attach asks
+      // again. Traced, never thrown (Review round 2, finding 3).
+      .catch((error: unknown) => {
+        deps.trace?.({
+          kind: "reconcile",
+          state: "fail",
+          reason: "attach",
+          cause: errorShape(error),
+        });
       });
   }
   /** The folder the header shows: Session info's fresh entry, else the lookup, else the route's. */
@@ -1755,8 +1772,9 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       void info.reattached().catch(() => {});
       void info.loadContext().catch(() => {});
     }
-    // The header's folder, when the route brought none (a push, a new session).
-    lookUpCwd();
+    // The daemon's own truth, asked at EVERY attach (the header's folder when the
+    // route brought none, and the reconcile — docs/fix/mobile-stale-running.md).
+    readAtAttach();
     // The cards of a resumed transcript (docs/feat/model-artifacts.md D9): the
     // history that landed has no tool details, so the daemon's list is the only
     // source. Asked at every attach — a live turn's card arrives by itself.
@@ -1985,7 +2003,7 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
    * Apply one `session/list` page taken at `readIssuedAtSeq` to what this screen
    * SHOWS (docs/fix/mobile-stale-running.md): the header title it only ever heard
    * once, and the bracket the fold can no longer close by itself. Shared by the
-   * attach's own folder read and every later reconcile — ONE read, never two. It
+   * attach's own read and every later reconcile — ONE read, never two. It
    * changes only what is drawn: it grants nothing and answers no ask.
    */
   function applyRead(
@@ -2055,7 +2073,7 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
   /**
    * Ask the daemon for its own truth and apply it (D1: `session/list`, the two
    * facts the screen's bracket and title come from). Runs at every link-up and
-   * after Stop (D3); the ATTACH's own read is the folder lookup's — the same
+   * after Stop (D3); the ATTACH's own read is `readAtAttach`'s — the same
    * request, applied by `applyRead`, never a second one. No protocol change.
    *
    * ONE read at a time (a flapping link must not storm the daemon): a trigger

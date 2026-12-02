@@ -14,6 +14,22 @@ export type HookName =
   | "stop-serve"
   | "start-serve"
   /**
+   * Flow 11b (docs/fix/mobile-stale-running.md): put the PHONE's leg behind a
+   * small TCP proxy in front of `serve`'s `/e2e`, so a later cut can drop it
+   * while the daemon keeps its turn running (stopping `serve` would be flow 11's
+   * world). Call it BEFORE `_pair`, which then carries the proxy's address.
+   */
+  | "phone-proxy"
+  /**
+   * Flow 11b: cut the phone's leg — every live pair dropped and new ones refused
+   * — for as long as the flow keeps it cut. The daemon is untouched, so its turn
+   * runs on, and the app sees the drop (banner `reconnecting`). `phone-restore`
+   * ends it, and the app re-attaches by itself.
+   */
+  | "phone-cut"
+  /** Flow 11b: the phone's leg answers again (the app redials and re-attaches). */
+  | "phone-restore"
+  /**
    * Flow 37 (docs/feat/mobile-projects.md): a SECOND project's `serve` (another
    * cwd, the same config dir), started and stopped on its own.
    */
@@ -157,6 +173,12 @@ export interface HookActions {
   readonly addDelta: () => Promise<string>;
   readonly stopServe: () => Promise<void>;
   readonly startServe: () => Promise<void>;
+  /** Flow 11b: start the phone's leg proxy (idempotent; the pairing carries it). */
+  readonly phoneProxy: () => Promise<void>;
+  /** Flow 11b: drop every live pair and refuse new ones; answers how many dropped. */
+  readonly phoneCut: () => Promise<{ readonly dropped: number }>;
+  /** Flow 11b: let the phone's leg answer again (the local relay is back too). */
+  readonly phoneRestore: () => Promise<void>;
   /** Flow 37: start (or restart) project B's `serve`; resolves once it listens. */
   readonly projectBStart: () => Promise<void>;
   /** Flow 37: stop project B's `serve` (A's keeps running). */
@@ -336,6 +358,9 @@ export function hookFor(path: string): HookName | undefined {
     case "add-delta":
     case "stop-serve":
     case "start-serve":
+    case "phone-proxy":
+    case "phone-cut":
+    case "phone-restore":
     case "project-b-start":
     case "project-b-stop":
     case "laptop-prompt":
@@ -477,6 +502,16 @@ export function startHooks(deps: { readonly actions: HookActions }): Hooks {
             return Response.json({ ok: true, hook });
           case "start-serve":
             await deps.actions.startServe();
+            return Response.json({ ok: true, hook });
+          case "phone-proxy":
+            await deps.actions.phoneProxy();
+            return Response.json({ ok: true, hook });
+          case "phone-cut": {
+            const cut = await deps.actions.phoneCut();
+            return Response.json({ ok: true, hook, ...cut });
+          }
+          case "phone-restore":
+            await deps.actions.phoneRestore();
             return Response.json({ ok: true, hook });
           case "project-b-start":
             await deps.actions.projectBStart();

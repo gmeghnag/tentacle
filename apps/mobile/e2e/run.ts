@@ -620,24 +620,64 @@ async function main(): Promise<number> {
   // are the ones the daemon's sealing chain produced, through the relay, from a
   // device registration the phone just made.
   const apns = await startFakeApns();
-  const relay = startRelay({
-    host: "127.0.0.1",
-    port: 0,
-    onLog: () => {},
-    // With an APNs client the relay announces `features: ["push"]`, which is the
-    // ONLY thing that makes the daemon send a `push` frame (C1/F4). Without it
-    // every flow would still pass and push would never be exercised at all.
-    apns: {
-      client: createApnsClient({
-        topic: "so.tentacle.app",
+  const startRelayOn = (port: number) =>
+    startRelay({
+      host: "127.0.0.1",
+      port,
+      onLog: () => {},
+      // With an APNs client the relay announces `features: ["push"]`, which is the
+      // ONLY thing that makes the daemon send a `push` frame (C1/F4). Without it
+      // every flow would still pass and push would never be exercised at all.
+      apns: {
+        client: createApnsClient({
+          topic: "so.tentacle.app",
+          jwtSource: apns.jwtSource,
+          origins: { sandbox: apns.origin, production: apns.origin },
+        }),
         jwtSource: apns.jwtSource,
-        origins: { sandbox: apns.origin, production: apns.origin },
-      }),
-      jwtSource: apns.jwtSource,
-      topic: "so.tentacle.app",
-    },
-  });
+        topic: "so.tentacle.app",
+      },
+    });
+  // `let`, because flow 11b STOPS it for the length of its cut and starts it
+  // again on the SAME port: the address a pairing carries does not move, and the
+  // daemon's own process and its turn are untouched.
+  let relay = startRelayOn(0);
   const relayUrl = relay.url;
+  /**
+   * Start the relay again on the port it had, with bounded retries (the old
+   * listener lets go of the port a moment after `stop()`). A restart on the SAME
+   * port keeps both the daemon's address and the pairing's relay address true.
+   */
+  const restartRelay = async (): Promise<void> => {
+    const port = relay.port;
+    const url = relay.url;
+    relay.stop();
+    let next: typeof relay | undefined;
+    for (let attempt = 0; attempt < 40 && next === undefined; attempt += 1) {
+      try {
+        next = startRelayOn(port);
+      } catch {
+        // The old listener is still letting go of the port.
+        await Bun.sleep(50);
+      }
+    }
+    if (next === undefined) {
+      throw new Error(`relay restart could not bind ${port}`);
+    }
+    relay = next;
+    if (relay.url !== url) {
+      throw new Error(`relay restart moved off ${url} (now ${relay.url})`);
+    }
+  };
+  // Flow 11b (docs/fix/mobile-stale-running.md): the PHONE's leg. `serve`'s own
+  // port cannot be closed without killing the daemon, so the phone is paired with
+  // a small TCP proxy in front of `/e2e` instead — the flow's first step starts
+  // it, and ONE pairing consumes it (`pairThroughProxy`), so every later flow
+  // dials the daemon directly again.
+  let phoneProxy: PhoneProxy | undefined;
+  let pairThroughProxy = false;
+  /** Has the relay been stopped for flow 11b's cut (until its restore)? */
+  let relayStopped = false;
   console.log(`relay on ${relayUrl}, fake APNs on ${apns.origin}`);
 
   // The real `serve`, from source, on a private config dir and the mock model.
@@ -707,6 +747,13 @@ async function main(): Promise<number> {
     // between (11b.1 step 5). Loopback contributes nothing to a QR (task 9), so
     // `pair` is given it explicitly.
     const deviceAddress = `ws://127.0.0.1:${daemonPort}/e2e`;
+    // What the NEXT pairing carries for the PHONE: the proxy right after flow 11b
+    // asked for it, the daemon's own `/e2e` otherwise (every other flow).
+    const takePhoneUrl = (): string => {
+      const url = pairThroughProxy ? phoneProxy?.url : undefined;
+      pairThroughProxy = false;
+      return url ?? deviceAddress;
+    };
     console.log(`serve on 127.0.0.1:${daemonPort}, phone address ${deviceAddress}`);
     await writeFile(
       join(runDir, "run.json"),
@@ -781,6 +828,36 @@ async function main(): Promise<number> {
         startServe: async () => {
           serving = startServe();
           await waitForServe(serving, daemonPort);
+        },
+        // Flow 11b (docs/fix/mobile-stale-running.md): the phone's leg is the ONLY
+        // thing cut; `serve` keeps its session and its turn, so the turn ends
+        // while the screen simply missed it (flow 11's world is the daemon dying).
+        phoneProxy: async () => {
+          phoneProxy ??= await startPhoneProxy(daemonPort);
+          pairThroughProxy = true;
+          console.log(`phone leg (proxy) on ${phoneProxy.url}`);
+        },
+        // Cut it: live pairs die, new ones are refused until `phone-restore`. The
+        // local RELAY goes down with it, because a pairing carries TWO addresses
+        // (`pair-addresses.ts`: direct first, relay last) and the app RACES them
+        // (`address-dial.ts`) — a cut the app can see must leave neither one
+        // answering. `serve` is untouched either way: it only redials its link.
+        phoneCut: async () => {
+          if (phoneProxy === undefined) {
+            throw new Error("phone-proxy first: the pairing has not been made");
+          }
+          relay.stop();
+          relayStopped = true;
+          const dropped = phoneProxy.cut();
+          console.log(`phone leg cut (${dropped} pair(s) dropped)`);
+          return { dropped };
+        },
+        phoneRestore: async () => {
+          if (relayStopped) {
+            await restartRelay();
+            relayStopped = false;
+          }
+          phoneProxy?.restore();
         },
         projectBStart: async () => {
           if (projectB?.child !== undefined) {
@@ -858,6 +935,14 @@ async function main(): Promise<number> {
         modelReplies: () => mock.replies,
         editCalls: () => mock.calls,
         pairStart: async (options) => {
+          // Flow 11b's cut belongs to flow 11b: every pairing starts from an
+          // answering leg and a live relay, so a flow that died mid-cut cannot
+          // poison the rest of the run.
+          if (relayStopped) {
+            await restartRelay();
+            relayStopped = false;
+          }
+          phoneProxy?.restore();
           // Flow 22 (`ttlMs=-1`, its flag for "the relay-only case") opens its
           // window WITHOUT the harness's own `--address`: `serve` here binds
           // LOOPBACK, which contributes no bind-derived address to a QR
@@ -878,7 +963,10 @@ async function main(): Promise<number> {
           }
           const started = relayOnly
             ? await pairing.startRelayOnly()
-            : await pairing.start(options.ttlMs === undefined ? {} : { ttlMs: options.ttlMs });
+            : await pairing.start({
+                address: takePhoneUrl(),
+                ...(options.ttlMs === undefined ? {} : { ttlMs: options.ttlMs }),
+              });
           return { payload: started.payload, computerId: started.computerId, relayOnly };
         },
         pairConfirm: () => pairing.confirm(),
@@ -1166,6 +1254,8 @@ async function main(): Promise<number> {
     // The local relay is in THIS process, so it needs an explicit stop (a live
     // server keeps the event loop, and therefore the run, alive).
     relay.stop();
+    // Flow 11b's leg proxy is one too.
+    phoneProxy?.stop();
   }
 }
 
@@ -1588,6 +1678,87 @@ async function addMedia(device: string, runDir: string): Promise<number> {
   return result.exitCode;
 }
 
+/** Flow 11b's phone-leg proxy: a transparent TCP forward in front of `serve`. */
+interface PhoneProxy {
+  /** The address a pairing carries instead of the daemon's own `/e2e`. */
+  readonly url: string;
+  /** Drop every live pair and REFUSE new ones until `restore()`; answers how many. */
+  cut(): number;
+  /** Answer new pairs again: the app redials and re-attaches by itself. */
+  restore(): void;
+  stop(): void;
+}
+
+/**
+ * Flow 11b (docs/fix/mobile-stale-running.md, T0): a small TCP proxy in front of
+ * `serve`'s `/e2e`, so the harness can cut the PHONE's leg without touching the
+ * daemon — `stop-serve` would close the turn with it, which is flow 11's world.
+ *
+ * It forwards bytes both ways untouched, so the Noise handshake and the `/e2e`
+ * upgrade stay the daemon's own. `cut()` destroys every live pair AND refuses new
+ * ones until `restore()`: a phone that redialled at once would hide the drop
+ * behind a silent reconnect, and the banner the flow asserts is the app's honest
+ * report that it is away.
+ */
+async function startPhoneProxy(target: number): Promise<PhoneProxy> {
+  const net = await import("node:net");
+  const pairs = new Set<{ readonly drop: () => void }>();
+  let refusing = false;
+  const server = net.createServer((inbound) => {
+    if (refusing) {
+      inbound.destroy();
+      return;
+    }
+    const outbound = net.connect(target, "127.0.0.1");
+    const pair = {
+      drop: () => {
+        pairs.delete(pair);
+        inbound.destroy();
+        outbound.destroy();
+      },
+    };
+    pairs.add(pair);
+    inbound.on("error", pair.drop);
+    outbound.on("error", pair.drop);
+    inbound.on("close", pair.drop);
+    outbound.on("close", pair.drop);
+    inbound.pipe(outbound);
+    outbound.pipe(inbound);
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("listening", () => resolve());
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1");
+  });
+  // An error on an already-listening server is the pairs' own business (each one
+  // drops itself above); nothing here may take the harness down mid-run.
+  server.on("error", () => {});
+  const bound = server.address();
+  if (bound === null || typeof bound === "string") {
+    throw new Error("the phone leg's proxy did not bind a port");
+  }
+  return {
+    url: `ws://127.0.0.1:${bound.port}/e2e`,
+    cut: () => {
+      refusing = true;
+      const dropped = pairs.size;
+      for (const pair of [...pairs]) {
+        pair.drop();
+      }
+      return dropped;
+    },
+    restore: () => {
+      refusing = false;
+    },
+    stop: () => {
+      for (const pair of [...pairs]) {
+        pair.drop();
+      }
+      server.close();
+    },
+  };
+}
+
 /**
  * The LOCAL APNs for the push flow (docs/feat/mobile-push.md P10; the fake is
  * P8's, from `packages/cli/test/serve-push.test.ts`, moved into the harness so
@@ -1956,6 +2127,10 @@ export const FLOWS: readonly string[] = [
   "09-foreign-turn",
   "10-background-ask",
   "11-disconnect-mid-turn",
+  // docs/fix/mobile-stale-running.md (T0): a turn ends while the phone is AWAY but
+  // the screen was never left — only the phone's leg is cut, so `serve` keeps its
+  // session and its turn (next to flow 11, which kills the daemon).
+  "11b-turn-ended-away",
   // 13d's compose screen: steering, send-now, returned rows, the offline outbox,
   // a changed outbox and photos.
   "12-steer",

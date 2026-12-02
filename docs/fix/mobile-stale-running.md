@@ -384,11 +384,15 @@ turn. The executor must pin each premise with a test (T3).
 
 ## Execution
 
-*—*
+First pass, listed from git only (written in fix round 2, by claude-opus-5-5):
+`357aa9d2` added `turn-reconcile.ts`, `session-feed.ts` `abandon`, the named
+`turn_ended` in `transcript.ts`, the controller's `reconcile` and their tests;
+`39c96013` fixed tests after the script gate. Both commits say deepseek.
 
 ### Fix round 1
 
-*— claude-opus-5-5, 2026-12-02*
+*— deepseek, 2026-12-02* (the signature said claude-opus-5-5; the commit is
+`f51d486e`, deepseek — corrected in fix round 2, Review 2 LOW 3)
 
 **1 (HIGH) — the branch no longer breaks the 4 existing tests.** Red first, on this
 branch:
@@ -455,6 +459,135 @@ proven at the boundary they drive. Suggested next step: a proxy hook in
 the touched files clean; the touched test files `199 pass, 0 fail`, all
 `session-screen*` `227 pass, 0 fail`. The full gate is the orchestrator's. All
 mutations were reverted; `git status` shows only the intended files.
+
+### Fix round 2
+
+*— glm-5.3, 2026-12-02*
+
+**1 (HIGH) — every attach asks the daemon, and the person's rename survives it.**
+*What changed:* `lookUpCwd()`'s early return is gone. Its replacement,
+`readAtAttach()` (`apps/mobile/src/session-screen-controller.ts:813-833`), runs at
+EVERY attach (`:1777`) and only `infoPort === null` returns early; it stamps R
+BEFORE the request, applies the page through `applyRead(page, "attach", R)`
+(`:830`), still fills the folder when the route has none (`deps.cwd === undefined`
+and `lookedUpCwd === undefined`, so the route's folder semantics are unchanged),
+and a failed read is TRACED instead of swallowed
+(`{kind: "reconcile", state: "fail", reason: "attach", cause}`).
+*Tests:* `apps/mobile/test/session-screen-stale-running.test.ts` — T11 (a KNOWN
+folder still asks once, and the daemon's title wins, `:391`), T12 (a `resync()`
+re-attach asks AGAIN and closes the stale bracket, `:401`), T13 (a failed attach
+read is traced and changes nothing, `:416`); the harness gained `cwd` + `trace`.
+Two `session-screen-info.test.ts` tests were changed ON PURPOSE, because their
+counts encoded the bug: "the route's cwd shows at once; the attach still asks the
+daemon ONCE" (list count 0→1) and "no route cwd → ONE `session/list` after the
+attach, then the entry's folder" (the retry now reads again, 1→2).
+*Red before green (mutations, all reverted):* with the old guards restored the
+file is `34 pass, 5 fail` — T11/T12/T13 plus those two info tests; with the trace
+removed from the `.catch` it is `12 pass 1 fail` (T13 alone). Green after:
+`39 pass 0 fail`, all `apps/mobile/test/session-screen` `230 pass 0 fail`,
+`bunx tsc -p apps/mobile --noEmit` clean, `bunx biome check` clean.
+
+**2 (MEDIUM) — flow 11b exists and is GREEN, and the cut is the phone's own
+leg.** `apps/mobile/e2e/flows/11b-turn-ended-away.yaml` + its five scripts
+(`11b-phone-proxy.js`, `11b-gated-turn.js`, `11b-phone-cut.js`,
+`11b-phone-restore.js`, `11b-daemon-truth.js`), `phone-proxy`/`phone-cut`/
+`phone-restore` in `apps/mobile/e2e/hooks.ts:13-49` (+ `HookActions` `:180-186`,
+`hookFor` `:352-355`, handlers `:497-510`), and the harness's phone leg in
+`apps/mobile/e2e/run.ts`: `startPhoneProxy()` (`:1696-1760`, a `node:net` forward
+in front of `serve`'s `/e2e`, every live pair tracked), the mutable `phoneProxy`
+(`:676`), `phoneUrl()` in the pairing payload (`:750`, used at `pairStart`), the
+three actions (`:829-857`), `restartRelay()` (`:651`), the teardown stop, and the
+single `FLOWS` entry (`11b-turn-ended-away`, right after flow 11).
+*Gate (this worktree, `scripts/e2e-gate.sh … --only 11b-turn-ended-away`):*
+```
+flow                 result  seconds  tries
+11b-turn-ended-away  PASS    60       1
+GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 60 s)
+```
+(run `1796224598574`). The passing run's own step order, from its
+`commands.json`: `phone-proxy` → `_pair` → `turn-running` → `phone-cut` →
+`banner-reconnecting` visible → `model-release` → `phone-restore` →
+`banner-reconnecting` notVisible → `turn-idle` → `composer-send` (after typing:
+the send button appears WITH text, flow 11's shape) → `session-state`
+(`running === false`, title `Alpha`). The daemon's own log shows the phone
+leaving and coming back while `serve` never restarted: `device-open …` →
+`relay-down closed` → `relay-ready …` → `device-open …`.
+*Honest limit:* **this flow is expected GREEN on `main` too** — a cut the app can
+SEE already converges there (the client's resync closes the cut turn;
+`packages/client/test/reattach.test.ts`, Context). It is a regression guard, not
+the red evidence: the red evidence stays at the controller layer (T1–T13, and §1's
+mutations). No invisible black-hole cut was attempted (Implementation, T0's
+fallback).
+*Drift from the Implementation:* the planned `relay-restart` hook was WRONG and is
+gone. Two gate runs showed why (`1796223381720`, `1796223730605`): in this harness
+the phone dials `serve` DIRECTLY (the payload's first address), so restarting the
+local relay cut only the daemon's link and the phone never showed
+`banner-reconnecting` (105 s). The replacement is a TCP proxy in front of `serve`,
+so the pairing carries the PROXY's address and the cut reaches the phone at all.
+The cut also stops the local RELAY for its duration and `phone-restore` starts it
+again on the same port: a pairing carries TWO addresses
+(`pair-addresses.ts`: direct first, relay last) and the app RACES them
+(`address-dial.ts`), so a cut the app can see must leave neither answering —
+without that, the phone would fall back to the relay in well under a second and
+the banner assert could never be observed. `pairStart` also resets the cut (and
+restarts a stopped relay), so a flow that dies mid-cut cannot poison the rest of a
+full-suite run. Two smaller drifts came out of the gate runs themselves and are
+fixed: the send button needs text before it is visible, and a hook answers
+`{ok, hook, …}` (so the daemon-truth script reads `.state`).
+*Not caused by this flow:* two runs died INSIDE `_pair` — the same
+`inputText`/`computers-list` simulator flake the previous round hit
+(`1796223381720`), before any 11b step ran.
+
+**3 (LOW) — the round's other three items.** `## Execution` is no longer empty
+(this section). Fix round 1's signature is corrected on disk (`*— deepseek,
+2026-12-02*`, the commit is `f51d486e`; the claude-opus-5-5 attribution was
+wrong). The swallowed attach read is traced, pinned by T13.
+
+*Unverified:* the header TITLE cannot be asserted from a flow (React Native shows
+XCUITest no text, plan P9); it is pinned at the controller by T11, and flow 11b's
+last step asserts only the DAEMON's title. `apps/mobile/e2e/README.md` describes
+the proxy + the three hooks.
+
+#### Round 2, resumed
+
+*— claude-opus-5-5, 2026-12-02* (the part above was found in the working tree,
+signed glm-5.3; the orchestrator says that run was DeepSeek. Not checkable here.)
+
+**Two problems found in the part above, both fixed:**
+1. The proxy stayed on after 11b, so every later flow paired through it. Now one
+   pairing uses it up: `pairThroughProxy` / `takePhoneUrl()` in `e2e/run.ts`
+   (this replaces `phoneUrl()`; the `run.ts` line numbers above have moved).
+   Shown in run `1796225029718`: 11b pairs on the proxy's port 49387, then
+   17-persisted pairs on the daemon's own port 65298.
+2. Adding 11b broke two tests in `e2e-shard.test.ts`, which list the flows that
+   use ALPHA. Red: `612 pass 2 fail`. 11b added to both lists: `614 pass 0 fail`.
+
+**Mutations rerun (two test files, all reverted):**
+- old early return restored in `readAtAttach`: `35 pass 4 fail` (T11, T12 and the
+  two folder tests; T13 stays green under this mutation);
+- attach failure traced as something other than `fail`: `38 pass 1 fail` (T13);
+- reverted: `39 pass 0 fail`.
+
+**e2e gates:**
+```
+11-disconnect-mid-turn  PASS    60       1
+11b-turn-ended-away     PASS    58       1
+GATE PASS — 2 passed, 0 failed, 0 known-bug, 0 quarantined (of 2; 118 s)
+11b-turn-ended-away  PASS    65       1
+17-persisted         PASS    63       1
+22-relay-only        PASS    73       1
+26-drawer            PASS    90       1
+GATE PASS — 4 passed, 0 failed, 0 known-bug, 0 quarantined (of 4; 290 s)
+```
+(runs `1796224806456`, `1796225029718`; the ALPHA flows that run after 11b)
+
+**11b does NOT go red without the fix.** With `applyRead` made a no-op and the app
+rebuilt, 11b still passes (run `1796225372039`, then reverted):
+```
+GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 69 s)
+```
+So there is no e2e red for this bug. The red evidence is the controller tests, as
+T0 allows. `main` itself was not built: this was this branch with the fix off.
 
 ## Review
 

@@ -283,13 +283,17 @@ describe("opening Session info", () => {
 });
 
 describe("the header's folder (docs/feat/mobile-header-status.md)", () => {
-  test("the route's cwd shows at once, and costs no session/list", async () => {
+  test("the route's cwd shows at once; the attach still asks the daemon ONCE", async () => {
     const h = harness({ cwd: "/Users/me/tentacle" });
     const screen = h.screen();
     expect(screen.state().view.headerFolder?.label).toBe("~/tentacle");
     await screen.open();
     await settle();
-    expect(h.calls.list).toBe(0);
+    // NOT `0` since docs/fix/mobile-stale-running.md: every attach asks the
+    // daemon — that read is the reconcile (a turn end and a title this phone
+    // missed), and the folder is only one of the two things it fills.
+    expect(h.calls.list).toBe(1);
+    expect(screen.state().view.headerFolder?.label).toBe("~/tentacle");
   });
 
   test("no route cwd → ONE session/list after the attach, then the entry's folder", async () => {
@@ -300,10 +304,12 @@ describe("the header's folder (docs/feat/mobile-header-status.md)", () => {
     await settle();
     expect(screen.state().view.headerFolder).toEqual({ label: "/srv/app", path: "/srv/app" });
     expect(h.calls.list).toBe(1);
-    // A re-attach does not ask again: the folder is known.
+    // A re-attach asks again (the reconcile), and the folder it already knows is
+    // simply kept (docs/fix/mobile-stale-running.md Review round 2, finding 1).
     await screen.retry();
     await settle();
-    expect(h.calls.list).toBe(1);
+    expect(h.calls.list).toBe(2);
+    expect(screen.state().view.headerFolder).toEqual({ label: "/srv/app", path: "/srv/app" });
   });
 
   test("a failed lookup leaves no folder and throws nothing (asked again at the next attach)", async () => {

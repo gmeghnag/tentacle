@@ -13,6 +13,7 @@ import { describe, expect, test } from "bun:test";
 import type { SessionActivity, SessionEvent } from "@tentacle/client";
 import { PermissionBroker } from "@tentacle/core";
 import type { SessionListResult } from "@tentacle/protocol";
+import type { QueueTrace, QueueTraceEvent } from "../src/queue-trace.ts";
 import { createSessionController } from "../src/session-controller.ts";
 import type { InfoPort, InfoSession } from "../src/session-info-controller.ts";
 import {
@@ -80,6 +81,10 @@ function harness(
     readonly send?: () => AsyncIterable<SessionEvent>;
     /** What the daemon's rename answers with (default: the text it was given). */
     readonly rename?: (title: string) => Promise<string>;
+    /** The route's `cwd` (a list/drawer tap): the folder is known at the mount. */
+    readonly cwd?: string;
+    /** The screen's own trace (`deps.trace`): what a failed read leaves behind. */
+    readonly trace?: QueueTrace;
   } = {},
 ): Harness {
   const calls = { list: 0, opens: 0, cancels: 0 };
@@ -147,6 +152,8 @@ function harness(
     now: () => 1,
     info: () => port,
     onChange: (next) => states.push(next),
+    ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+    ...(options.trace === undefined ? {} : { trace: options.trace }),
   });
   return {
     screen,
@@ -377,6 +384,51 @@ describe("the reconcile's guards keep a LIVE turn (Review round 1, finding 4)", 
     // The daemon may simply not have this prompt yet: never close it.
     expect(h.screen.state().transcript.turn?.own).toBe(true);
     expect(h.calls.opens).toBe(1);
+  });
+});
+
+describe("every attach asks the daemon (Review round 2, finding 1)", () => {
+  test("T11: a KNOWN folder (a route cwd) still asks — one read, and the daemon's title wins", async () => {
+    const h = harness({ cwd: "/srv/route" });
+    await h.screen.open();
+    await flush();
+    // The folder came with the route: the read is for the bracket and the title,
+    // never skipped because nothing had to be looked up.
+    expect(h.calls.list).toBe(1);
+    expect(h.screen.state().view.title).toBe(DAEMON_TITLE);
+  });
+
+  test("T12: a refresh (a re-attach) asks AGAIN, and closes a turn the phone still shows", async () => {
+    const h = harness();
+    await h.screen.open();
+    await flush();
+    h.fire(turn("t1", stale()));
+    expect(h.screen.state().transcript.turn?.turnId).toBe("t1");
+    const before = h.calls.list;
+    // Pull-to-refresh / a return from background: leave, then attach again — the
+    // person never left the screen, and the link never went down.
+    await h.screen.resync();
+    await until(() => h.screen.state().transcript.turn === null);
+    expect(h.calls.list).toBe(before + 1);
+    expect(h.screen.state().view.title).toBe(DAEMON_TITLE);
+  });
+
+  test("T13: a failed attach read is TRACED, and changes nothing (Review round 2, finding 3)", async () => {
+    const traces: QueueTraceEvent[] = [];
+    const h = harness({
+      list: () => Promise.reject(new Error("offline")),
+      trace: (t) => traces.push(t),
+    });
+    await h.screen.open();
+    await flush();
+    expect(h.screen.state().view.title).toBe("(new)");
+    const failed = traces.filter(
+      (event): event is Extract<QueueTraceEvent, { kind: "reconcile" }> =>
+        event.kind === "reconcile" && event.state === "fail",
+    );
+    // Traced, with the reason it failed: a silent swallow is what hid this one.
+    expect(failed.length).toBe(1);
+    expect(failed[0]?.reason).toBe("attach");
   });
 });
 
