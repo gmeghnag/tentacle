@@ -1,0 +1,106 @@
+# fix/mobile-turn-error — The phone shows the real model error
+
+> **Status:** implementation (APPROVED by the planner under the owner's delegation, 2026-12-02; no AGENTS §7 trust rule weakened)
+> **Branch:** `fix/mobile-turn-error`
+> **Type:** fix · **Size:** S · **Blast:** contained · **Suited:** a weaker model may execute; standard Review
+> **Changelog:** `changelog.d/mobile-turn-error.fixed.md`
+
+## Context
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+Owner decision D10 (`docs/eval/notices-audit.md`, «Owner decisions», and defect 1 of its Review §2): every failed turn on the phone reads «that turn's stream was lost — what reached the phone is shown», although the daemon knows the real error and the Mac shows it. Wanted on the phone: `○ Warning · The model returned an error` + `  ⎿ <error text>`, redacted like the Mac.
+
+**Evidence (source, cited).**
+
+- The daemon states the failure in the stream: `turn_end{stopReason:"error", error:{code?, message}}` (`packages/protocol/src/updates.ts:310-318`, `TurnErrorSchema` at `packages/protocol/src/session.ts:518`).
+- The client turns it into a THROW: `RemoteSession.end` calls `turn.queue.fail(new RpcError(code, laptopText(message)))` (`packages/client/src/remote-session.ts:3033-3040`). The mapping never yields a `turn_end` event for it (`packages/client/src/mapping.ts:430` returns null).
+- The Mac catches that error and shows it (`packages/tui/src/useTurnDriver.ts:745`, `modelErrorNotice` at `packages/tui/src/model-error.ts:40`).
+- The phone's `session-feed.ts` catch (`apps/mobile/src/session-feed.ts:522-531`) cannot tell that error from a cut link: every throw becomes `finish({ended:false, threw:true, cause})` → `turnOutcome` → `"lost"` (`session-feed.ts:65-67`) → `foldLostNotice` → `TURN_LOST_NOTICE` (`transcript.ts:182, 363-364, 379`). The `"failed"` outcome with `message` exists in the fold (`transcript.ts:49, 113-115, 448-453`) but nothing ever produces it.
+- Other throws that must stay «lost»/unchanged are also `RpcError`s: `UnknownSession` «the daemon lost the session…» (`remote-session.ts:2599-2616`) and `Cancelled` for send-now (`:3067`). So `instanceof RpcError` is NOT a discriminator.
+
+**Repro (to run before any edit; both must be red on current `main`).**
+
+1. Unit: `bun test apps/mobile/test/session-feed.test.ts` style fake stream that throws the turn error → the folded row reads `TURN_LOST_NOTICE`, expected the real error.
+2. e2e: mock model answering 429 (and 401) → phone transcript shows «stream was lost». The executor pastes the observed output here (`.tentacle/tmp/mobile-turn-error/`).
+
+## Implementation
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+### Load-bearing assumption
+
+A turn failure reaches the phone's feed only as a throw out of the turn's async iterator, and it can be told apart from every other throw by its CLASS. Proved: the single producer is `RemoteSession.end` (`remote-session.ts:3033`); the other `RpcError` throws are at `:2599`, `:3067`, and plain `fail(turn, error)` at `:2528`/`:2958` carry transport errors. So a NEW typed subclass raised only at `:3033` is an exact discriminator (a name/code guess is not).
+
+### Preconditions
+
+- `RpcError` is a plain class with `code`, `message` (`packages/transport/src/errors.ts:14-25`); a subclass keeps every existing consumer (the TUI matches `RpcError`, tests assert `code`/`message`) unchanged.
+- No wire change: the daemon already sends `error` on `turn_end` (`updates.ts:315`), so no `protocol.d/` note, no `PROTOCOL_VERSION` change (AGENTS §7 protocol).
+- The model error text is the DAEMON's (untrusted input, AGENTS §7); the phone treats it as the Mac does: one line, control/bidi chars dropped, capped (`model-error.ts:40-52`, `oneLine` at `packages/tui/src/commands.ts:57`, `MODEL_ERROR_MAX = 600`). No new trust is created: it is display text only, no effect on the laptop/phone, no approval.
+- Mobile cannot import `@tentacle/tui` (React 18 vs 19); it already imports `@tentacle/client` (`connection.ts:29`, `session-feed.ts:25`).
+
+### Design
+
+1. **Client:** `export class TurnFailedError extends RpcError` (name `"TurnFailedError"`) in `remote-session.ts`, thrown by `end()` in place of the bare `RpcError` (same `code`, same `laptopText` message). Exported from the client index. The TUI and every `instanceof RpcError` consumer see no change.
+2. **Phone feed (`session-feed.ts`):** in the `catch`, `error instanceof TurnFailedError` → `finish({ended:false, failed:{message: error.message}})` instead of `threw`; `turnOutcome` gains `failed` (precedence: `threw` → lost, `failed` → failed, as before otherwise). The error is still rethrown (a refusal's text still reaches the awaiter). The `turn-end` trace keeps the class-only `cause` (`errorShape`, never the message: F16/app-log stays text-free).
+3. **Pure fold (`transcript.ts`):** the `failed` outcome notice becomes `{ text: TURN_FAILED_HEADLINE, level:"warn", detail: <cleaned message> }` with `TURN_FAILED_HEADLINE = "Warning · The model returned an error"` (the «Warning ·» WORD marks the level, not the hue, D6). The cleaning is a pure `turnErrorDetail(message)` in `transcript.ts`: one line (control + bidi/zero-width stripped, whitespace collapsed), empty → «turn failed», capped at 600 with «…», and — for a config-shaped failure (401/403/404/407, ECONN*, api key, …) — the same « — the daemon runs its own model: check its config and key with "tentacle config" on that host» hint the Mac adds (a phone is always a remote session). Rules are mirrored from `model-error.ts`; a parity test pins the two together (below), so they cannot drift silently. The 600 cap is a safety cap on untrusted text, as on the Mac; D5's «never truncated» is about display layout, which is kept (no ellipsis/tap-to-open for warnings).
+4. **Row + view:** `NoticeRow` (`transcript-rows.ts:172`) gets `readonly detail?: string` — ALWAYS shown (unlike `body`, shown only when expanded). `NoticeRowView` (`screens/transcript/TranscriptRow.tsx:1202`) draws it under the headline on its own line as `⎿ <detail>`, wrapping, never truncated, hung under the glyph column. The warn row's glyph stays what `notice-group.ts:26` draws today; the switch to `○` for every system line (D6) is audit task 4 (`feat/notices-wording`), not here — the word «Warning» already carries the level. The LOST path is untouched (`TURN_LOST_NOTICE` keeps meaning a really cut link).
+5. **Dedup:** a failed notice is never retracted (`transcript.ts:366-371` comment already says `failed` does not retract) and `isLostNotice` is untouched.
+
+### Files
+
+In dependency order:
+
+1. `packages/client/src/remote-session.ts` (+ export in `packages/client/src/index.ts`) — `TurnFailedError`, raised at `end()`.
+2. `apps/mobile/src/transcript-rows.ts` — `NoticeRow.detail`.
+3. `apps/mobile/src/transcript.ts` — `TurnOutcome` stays; `TurnEndInput` already has `message`; add `TURN_FAILED_HEADLINE`, `turnErrorDetail`, and the `failed` branch in `outcomeNotice` emitting `detail`.
+4. `apps/mobile/src/session-feed.ts` — `TurnEndFacts.failed`, `turnOutcome`, the catch branch, pass `message` into `turn_ended`.
+5. `apps/mobile/src/screens/transcript/TranscriptRow.tsx` — the `⎿` detail line.
+6. `apps/mobile/e2e/mock-model.ts` + a flow `apps/mobile/e2e/flows/NN-turn-error.yaml` (+ `.js` assertion) — a prompt marker makes the mock model answer 429 / 401.
+7. `changelog.d/mobile-turn-error.fixed.md`.
+
+### Failure modes
+
+- **Real cut link** (socket drops mid-turn): a non-`TurnFailedError` throw → still `lost` + `TURN_LOST_NOTICE` (+ its dedupe/retract rules). Pinned.
+- **`UnknownSession` / send-now `Cancelled`**: other `RpcError`s, still `lost`/unchanged. Pinned (must NOT become «model error»).
+- **Empty / whitespace / multi-line / control-char / bidi message**: «turn failed» or one clean line.
+- **Very long message**: capped at 600 + «…», never grows the transcript unbounded.
+- **Message with a secret-shaped or pod-supplied text**: display-only; the daemon is the redaction authority for model errors (the Mac is no stricter than `oneLine` + cap). No log field carries it (`errorShape` stays class-only).
+- **Failed after a re-subscribe that previously posted LOST**: the failed row is added; a stale LOST row is not retracted (the turn did not complete).
+- **Older daemon without `error`**: `message` absent → «turn failed» detail (`outcome.error?.message ?? "turn failed"` already, `remote-session.ts:3038`).
+- **Version skew**: none — no wire change.
+
+### Tests
+
+Red first on current `main`, then green:
+
+- `apps/mobile/test/transcript.test.ts`: `apply(turn_started → turn_ended{outcome:"failed", message:"model request failed with status 429: rate limited"})` → one warn notice, `text === TURN_FAILED_HEADLINE`, `detail` the message (red today: no `detail`, text = message). `turnErrorDetail` table: empty, multi-line, control chars, bidi, >600, 401-with-hint, 429-without-hint.
+- `apps/mobile/test/session-feed.test.ts` (existing fake-stream seam): a stream that throws `new TurnFailedError(…)` → folds the failed notice, NOT `TURN_LOST_NOTICE`, and rethrows; a stream that throws a plain `Error` and one that throws `new RpcError(UnknownSession, …)` → still `TURN_LOST_NOTICE` (non-vacuity: both must stay lost).
+- `packages/client/test/`: `end()` with `stopReason:"error"` fails the queue with a `TurnFailedError` carrying the code and the `laptopText`-swapped message; still `instanceof RpcError`.
+- Parity: a table asserting `turnErrorDetail(m)` equals the Mac's `modelErrorNotice(new Error(m), true)` for the same inputs (importing the tui function from the test only).
+- Row render test (the existing `TranscriptRow` render harness): a notice with `detail` renders the headline and a `⎿` line, wraps, and shows it in full with no truncation prop.
+- e2e (mock model 429 and 401): the phone transcript contains «Warning · The model returned an error» and the status text under it, and does NOT contain «stream was lost»; plus the daemon-truth check that the turn ended with `error`. Mutation check: reverting the `session-feed` catch branch makes the flow and the unit test fail.
+
+## Execution
+
+*— (executor)*
+
+Empty until execution.
+
+## Review
+
+*— (reviewer)*
+
+Empty until review.
+
+---
+
+**Orchestrator decisions** (delegated by the owner; recommended option taken):
+
+- Discriminator = a typed `TurnFailedError` subclass of `RpcError` (exact, additive) over message/code sniffing or a protocol change.
+- The Mac's cleaning rules are mirrored in mobile with a parity test, not moved into a shared package (keeps Blast contained; revisit if a third surface needs them).
+- The `○` glyph for every system line stays with audit task 4; this task ships the WORD «Warning ·» + the `⎿` detail line.
+
+### Owner questions
+
+None.

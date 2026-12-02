@@ -1,0 +1,1 @@
+- **The phone shows why a turn failed.** A model error (a rate limit, a bad key, an unreachable endpoint) now reads «Warning · The model returned an error» with the error text under it, instead of «that turn's stream was lost».
