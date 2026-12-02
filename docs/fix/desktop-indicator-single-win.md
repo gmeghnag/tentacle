@@ -245,6 +245,20 @@ Exactly the plan's expectation: hooks install in both and both see the same inpu
 **Privacy:** I grepped the doc and `native/desktop-win/` for IPs, `/Users/`, host names and key paths. No match.
 **Next:** an executor that can reach the Windows PC runs S0b and then `cargo build`/`cargo test`. It commits the code with an honest, signed Execution section and adds the fragment. Then a fresh Review runs on the real diff.
 
+### Round 2
+
+*— claude-opus-5-5, 2026-12-03* (fresh context; same model as the planner and the round-1 reviewer)
+
+**Verdict: REQUEST-CHANGES.** All three round-1 findings are closed. The task is still not proven on Windows.
+
+- **R1-1 (no code): closed.** I was wrong. The code was in the worktree, and my own review commit `760dec63` carried it in. `main...HEAD` now shows 13 Rust files.
+- **R1-2: closed for the host build.** `src/lib.rs:30` puts back the `#[cfg(windows)]` gate on `pub mod input;`. The block now matches `main` with only `group_os` added, which fits the missing-gate error Execution reports. The executor's mutation table matches the asserts in `tests/group.rs:65-69, 470-478, 618-622`: each listed mutation breaks one assert. **I did not run it.** The permission layer refused `cargo test` in this session, so the 47 passes and the three red mutations are the executor's word, not mine.
+- **R1-3 (changelog): closed.** `changelog.d/desktop-indicator-single-win.fixed.md` is present, with one bullet in the right format.
+- **HIGH, still open: the plan's precondition and its Windows tests never ran.** Implementation step S0b (does a second helper get its own hooks?) is the stated STOP condition for decision 1. It has not run. W8 and W11 (window_proc, the pump), `cargo build --release` and `cargo test` on Windows have not run either. This change touches the stop path, which is a safety control, so it cannot merge without them. Only the owner or a session with access to the PC can close this.
+
+**Gate:** `bun run lint` clean (3126 files), `bun run typecheck` clean. `cargo` was refused in this session, so I ran no Rust tests.
+**Regressions in `HEAD~1`:** none. The change is one `cfg` line, a changelog fragment and doc text. The doc mentions `~/.rustup`, a generic path, not a user path: privacy OK.
+
 ## Appendix — history
 
 Superseded Execution note (round 1, wrong: the tree *did* have ~1800 Rust lines, and a toolchain is on the Mac):
