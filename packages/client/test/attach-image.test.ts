@@ -255,6 +255,58 @@ describe("laptop mode: this client runs the model", () => {
   });
 });
 
+describe("laptop mode: a CANCELLED attach (Esc) rejects, so no prompt follows", () => {
+  /** The rejection's name, or "resolved": the TUI sends the prompt on a resolve. */
+  const outcome = (attach: Promise<AttachmentRef>): Promise<string> =>
+    attach.then(
+      () => "resolved",
+      (error: unknown) => (error as Error).name,
+    );
+
+  test("a signal aborted during the pod copy is not swallowed", async () => {
+    const { laptop, frames } = await link({ source: "client" }, { servesModel: true });
+    const sessionId = await laptop.openSession("/tmp/attach-image");
+    const before = frames.length;
+    const controller = new AbortController();
+    controller.abort();
+    const got = await outcome(
+      laptop.attachImage(
+        sessionId,
+        bytesOf("cancelled"),
+        { mimeType: "image/png" },
+        { signal: controller.signal },
+      ),
+    );
+    expect(got).toBe("AbortError");
+    expect(putFrames(frames.slice(before))).toEqual([]);
+    laptop.close();
+  });
+
+  test("an abort that lands on a copy that SUCCEEDS still rejects", async () => {
+    // The pod already holds these bytes, so the probe answers `complete` and
+    // nothing throws inside the copy: only a check after it can see the cancel.
+    const { laptop } = await link({ source: "client" }, { servesModel: true });
+    const sessionId = await laptop.openSession("/tmp/attach-image");
+    await laptop.attachImage(sessionId, bytesOf("late cancel"), { mimeType: "image/png" });
+    const controller = new AbortController();
+    const got = await outcome(
+      laptop.attachImage(
+        sessionId,
+        bytesOf("late cancel"),
+        { mimeType: "image/png" },
+        {
+          signal: controller.signal,
+          onProgress: (sent, size) => {
+            if (sent === size) controller.abort();
+          },
+        },
+      ),
+    );
+    expect(got).toBe("AbortError");
+    laptop.close();
+  });
+});
+
 describe("a prompt's content names the refs", () => {
   /** The last `session/prompt` frame's `content`, as the daemon would parse it. */
   const sentContent = (frames: Frame[]): unknown =>

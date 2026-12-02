@@ -3036,7 +3036,8 @@ export class RemoteClient {
    *   `this.images`, and a BEST-EFFORT copy goes up so the pod can write the
    *   photo as a file in its workspace (docs/fix/image-attachment-pod.md, owner
    *   2026-12-02). A failed copy is silent: the ref is returned anyway and only
-   *   the file is missing (never a line the model would read).
+   *   the file is missing (never a line the model would read). An aborted
+   *   `options.signal` still rejects.
    *
    * Everything checkable without a daemon is checked first and sends zero
    * frames: the mode (`ImagesUnavailableError`), the size against the mode's cap
@@ -3090,6 +3091,9 @@ export class RemoteClient {
     } catch {
       // Deliberately silent: see above.
     }
+    // A CANCEL is not a failed copy: the caller sends the prompt on a resolve,
+    // so an abort rejects here, whether it broke the copy or landed after it.
+    this.throwIfAborted(options.signal);
     options.onProgress?.(size, size);
     return ref;
   }

@@ -307,6 +307,32 @@ sentence removed from `changelog.d/image-attachment-file.fixed.md`. Docs:
 `docs/feat/attachments-prompt.md` finding 1, `docs/feat/pdf-read.md`,
 `docs/eval/realtime-media.md`.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+**Finding 1 (HIGH, Esc during a pod attach still sends the prompt): FIXED.**
+`attachImage`'s `laptop` branch (`client/src/remote-client.ts`) calls
+`this.throwIfAborted(options.signal)` after the best-effort copy. Every other
+upload failure stays silent. This adds the missing failure-mode row: **cancel →
+`attachImage` rejects `AbortError`**, so the TUI sends nothing. The bytes stay
+held in `images`.
+
+Two tests in `client/test/attach-image.test.ts`: a signal already aborted, and an
+abort on a copy that succeeds (the pod already holds the bytes). Red before the
+fix: `14 pass 2 fail`, both `Expected: "AbortError" Received: "resolved"` (the
+second test was then changed to re-attach held bytes, see M1).
+
+| Mutation (reverted) | Result |
+|---|---|
+| M0: no check at all (the reviewed code) | both cancel tests red |
+| M1: check only inside the `catch` | "copy that SUCCEEDS" red (15/1). The first shape of that test stayed green here, hence the change |
+| M2: `catch` rethrows every error | B2 "REFUSED copy is silent" and "copy that SUCCEEDS" red (14/2) |
+
+Narrow gate: `attach-image`, `pod-attachments-e2e`, `model-stream-attachments`,
+`cli/local-runtime`, `cli/image-hosts`: 124 pass / 0 fail; `biome check` on the
+2 changed code files: clean. Full gate: the orchestrator's script.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-02* (fresh context; same model family as the
