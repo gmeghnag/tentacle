@@ -231,6 +231,33 @@ Exactly the plan's expectation: hooks install in both and both see the same inpu
 
 **Windows build and tests of this branch (b47b98f6, `native/desktop-win` copied to the PC):** `cargo build --release -j 2` clean (56 s); `cargo test` **71 pass, 0 fail** (17 + 20 + 17 + 17). The 17 `controls::tests` ran natively, among them W8 (`the_window_handles_a_posted_stop`, `the_window_handles_the_hotkey`) and W11 (`an_arm_without_an_answer_is_refused_in_a_second`, `a_late_answer_leaves_no_hotkey`), which the host could not run. Not run: two real helpers of this branch side by side (one tray icon, stop reaching every process) — that is the live check after Review.
 
+### Fix round 2
+
+*— deepseek, 2026-12-03* (executor; tentacle `--model deepseek`)
+
+The one finding of Review round 2 — **HIGH «the precondition and the Windows tests never ran» — FIXED for S0b, the build and the tests.** The LIVE check stays open and is not an executor's (below).
+
+1. **S0b ran and passed**, in «S0b and the Windows build (orchestrator, on the PC)» above, committed as `d34f674d` *before* the review that says it did not: hooks install in both helpers, both see the same input (2707 mouse events each), only the first owns the hotkey (`ERROR_HOTKEY_ALREADY_REGISTERED`). Decision 1 holds.
+2. **The Windows build and tests ran on exactly today's tree.** `git diff b47b98f6..HEAD -- native changelog.d packages` is **empty**: the PC built and tested `b47b98f6`, and nothing in the code has moved since — only this doc. On that tree: `cargo build --release` clean, `cargo test` **71 pass / 0 fail** (17 + 20 + 17 + 17), the 17 `controls::tests` natively, among them W8 (`controls.rs:760`, `:770`) and W11 (`:780`, `:796`) — the four names the review said had not run.
+3. **Re-verified from this Mac, my own runs** (cargo 1.92.0, host toolchain):
+   - `cargo test` on the host: **47 pass**, 0 fail (13 + 17 + 17).
+   - `cargo check --target x86_64-pc-windows-msvc --all-targets`: **clean** (7 s), so the tree still typechecks for Windows with its tests.
+   - three mutations, each reverted (backup copy-back, no `git checkout`), `cargo test --test group`, tree green again at 13 pass:
+
+| Mutation | Test that went red |
+|---|---|
+| `group.rs:196` `hotkey_report` → `registered_now` only (drop the trial) | `the_hotkey_report_is_live_or_the_trial` |
+| `group.rs:51` `may_release` → drop `in_flight == 0` | `the_release_decision_needs_an_empty_latch_and_nothing_in_flight` |
+| `latch.rs:154` `arm` → `if disarmed` (drop `stop_seq`) | `w9_a_stop_during_an_arm_refuses_the_token` |
+
+**Still open, and whose:**
+
+- **The live check on the PC**: two real helpers → one tray icon; quit the one with the icon → the other shows it; a stop reaches every process. The Implementation puts it *after* Review, and it needs the interactive session plus the owner's look at the tray — the orchestrator's, not this round's.
+- **W8/W11 non-vacuity is not mine to prove**: both need a real message loop and there is no Windows host here. What I did check: they call `tray::window_proc` directly and assert the latch is cleared (`controls.rs:758-804`), so the routing mutation their comments name (posting to the thread again) reaches the assert.
+
+**Drift:** none. This round edits this doc only — `git diff b47b98f6..HEAD -- native` is empty. The build artifacts of my runs (`native/desktop-win/target`, `Cargo.lock`) were removed; the tree is clean. `cargo` is not on `PATH` here: the toolchain is reached through `~/.rustup/toolchains/stable-aarch64-apple-darwin/bin`. No TS/JS change, so no gate beyond the Rust checks above (the orchestrator runs the TS gate).
+**Privacy:** no IP address, user name, host or computer name, or key path added.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-02* (fresh context; same model as the planner)
