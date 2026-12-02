@@ -380,3 +380,25 @@ The e2e (T9) stays green under this mutation, as expected.
 
 **Executor:** the diff is tight and matches the plan, and the §7 wording is
 accurate. It missed the abort path that the new `await` opened.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-02*
+
+**Verdict: APPROVE**
+
+- **Finding 1 (Esc still sends the prompt): fixed.** After the swallowed copy,
+  `remote-client.ts:3096` now calls `this.throwIfAborted(options.signal)`. That
+  covers an abort that breaks the copy and an abort that lands after a copy
+  that succeeded. The give-back (`local-runtime.ts:891`) passes no signal, so
+  it is unaffected.
+- **Mutation:** with that line removed, both new tests in
+  `attach-image.test.ts` fail ("aborted during the copy" and "abort lands on a
+  copy that succeeds"). Restored; `git status` is clean.
+- **Regressions:** an abort now takes the TUI's existing catch path, the same
+  one `upload` mode already uses (the chips are kept and the input is put
+  back). The bytes stay in `laptop.images`, which costs memory only, and a
+  retry reuses them.
+- **Gate:** the client/cli image suites (5 files): 124 pass, 0 fail. `bun run
+  lint`: clean. `bun run typecheck`: clean. The full `bun run check` is the
+  orchestrator's.
