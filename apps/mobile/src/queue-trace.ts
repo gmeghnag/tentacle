@@ -93,6 +93,19 @@ export type QueueTraceEvent =
     }
   /** The pull-to-refresh / foreground re-attach (the person's own recovery). */
   | { readonly kind: "resync"; readonly state: "start" | "done" | "failed" | "kept" }
+  /**
+   * The screen compared what it SHOWS with the daemon's own `session/list` row
+   * (docs/fix/mobile-stale-running.md): the read was issued (`start`), it closed
+   * a bracket the daemon says is over (`close`), it kept the bracket (`keep`), it
+   * took the daemon's title (`title`), or the read itself failed (`fail` — never
+   * a silent clear on no answer). `reason` names the trigger.
+   */
+  | {
+      readonly kind: "reconcile";
+      readonly state: "start" | "keep" | "close" | "title" | "fail";
+      readonly reason: "attach" | "link" | "stop";
+      readonly cause?: ErrorShape;
+    }
   /** A local compose act, and the local row id it minted or moved. */
   | {
       readonly kind: "compose";
@@ -185,6 +198,24 @@ export function traceLine(sessionId: string, event: QueueTraceEvent): TraceLine 
       return line({ act: event.act, row: row(event.row) });
     case "cancel":
       return line({ turn: event.turnId === null ? "-" : row(event.turnId), own: event.own });
+    case "reconcile":
+      return event.state === "fail"
+        ? {
+            level: "warn",
+            kind: QTRACE,
+            fields: {
+              ...base,
+              state: event.state,
+              why: event.reason,
+              ...(event.cause === undefined
+                ? {}
+                : {
+                    err: event.cause.error,
+                    ...(event.cause.code === undefined ? {} : { code: event.cause.code }),
+                  }),
+            },
+          }
+        : line({ state: event.state, why: event.reason });
     case "rows":
       return line({ where: event.where, ...idFields(event.ids) });
   }

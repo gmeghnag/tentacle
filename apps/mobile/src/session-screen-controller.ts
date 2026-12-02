@@ -32,6 +32,7 @@ import { DomainErrorCode } from "@tentacle/transport";
 import { RpcError } from "@tentacle/transport";
 import { type ActivityMemory, emptyMemory, markOpened, onSubagents } from "./activity-memory.ts";
 import type { AppStateName } from "./app-lock.ts";
+import { errorShape } from "./app-log.ts";
 import type { ArtifactFeed } from "./artifact-feed.ts";
 import {
   type ArtifactJoin,
@@ -115,6 +116,7 @@ import {
   pruneSent,
   recordSent,
 } from "./subagent-detail.ts";
+import { reconcileTitle, reconcileTurn } from "./turn-reconcile.ts";
 
 export type { RenameState };
 import type { ComposeBarView, OutboxRowView, SessionViewInput } from "./session-view.ts";
@@ -916,44 +918,87 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       return () => clearTimeout(timer);
     });
 
+  /**
+   * The reconcile's clock (docs/fix/mobile-stale-running.md): a monotonic
+   * COUNTER, never a clock — "opened before the read", "folded since the read"
+   * and "a title notice after the read" are orderings of things the screen does,
+   * and a test clock need not move at all.
+   */
+  let stamp = 0;
+  const nextStamp = (): number => {
+    stamp += 1;
+    return stamp;
+  };
+  /** The stamp the bracket now shown opened at (its `openedAtSeq`). */
+  let bracketOpenedAtSeq = 0;
+  /** The `key` of the bracket `bracketOpenedAtSeq` belongs to (a bracket's identity). */
+  let bracketKey: string | null = null;
+  /** The turn whose stream last folded an event, and that fold's stamp. */
+  let lastFoldTurn: string | null = null;
+  let lastFoldSeq = 0;
+  /** The turn whose prompt the daemon ACKED (`session-feed.ts`'s `accepted`). */
+  let ackedTurn: string | null = null;
+  /** The stamp of the last LIVE title notice this screen applied. */
+  let titleNoticeSeq = 0;
+
+  /**
+   * Every folded state enters here — the feed's `put`, and the reconcile's own
+   * `turn_ended`. It keeps the bracket's opening stamp, the one fact the
+   * reconcile needs from the fold.
+   */
+  const foldPut = (next: State, cause?: "stream"): void => {
+    if (cause === "stream") {
+      deps.onStreamFold?.();
+    }
+    // A REPLACED history rebuilds every row from `ChatMessage`s, which carry no
+    // tool details: the cards this screen already knows are joined back on HERE,
+    // the one place every folded state passes, so a resync never loses them.
+    transcript = joinedRows(next);
+    // A turn replaces the slot: a lingering `Compacted ✓` must not come back
+    // after it, and Clear's armed question is no longer the one on screen
+    // (mobile-hub-commands C2). A link drop disarms the confirm too.
+    if (transcript.turn !== null) {
+      dropCompacted();
+      clearArmed = clearConfirm(clearArmed, "turn_started").armed;
+      if (transcript.turn.key !== bracketKey) {
+        bracketKey = transcript.turn.key;
+        bracketOpenedAtSeq = nextStamp();
+      }
+    }
+    if (transcript.link === "down") {
+      clearArmed = clearConfirm(clearArmed, "link_down").armed;
+    }
+    // A card that arrived LIVE joins the list too: the list is the hub's count
+    // (rim + glow) and the gallery's source, and it is only ASKED at the attach
+    // (docs/fix/mobile-qa-1118.md, bug 3). De-duplicated by id + version.
+    const live = withLiveCards(join, transcript.rows);
+    if (live !== join) {
+      join = live;
+      publishJoin();
+    }
+    // A streamed delta re-renders at most once per window; anything else at
+    // once (and that absorbs a pending delta's render: `render-coalesce.ts`).
+    if (cause === "stream") {
+      store.publish("stream");
+    } else {
+      emit();
+    }
+  };
+
   const feed = createSessionFeed({
     // A backlog (attach, reconnect, a burst) is folded in slices
     // (docs/feat/mobile-ui-fluidity-s6.md).
     slice: { clock: () => deps.now(), schedule },
     state: () => transcript,
-    put: (next, cause) => {
-      if (cause === "stream") {
-        deps.onStreamFold?.();
-      }
-      // A REPLACED history rebuilds every row from `ChatMessage`s, which carry no
-      // tool details: the cards this screen already knows are joined back on HERE,
-      // the one place every folded state passes, so a resync never loses them.
-      transcript = joinedRows(next);
-      // A turn replaces the slot: a lingering `Compacted ✓` must not come back
-      // after it, and Clear's armed question is no longer the one on screen
-      // (mobile-hub-commands C2). A link drop disarms the confirm too.
-      if (transcript.turn !== null) {
-        dropCompacted();
-        clearArmed = clearConfirm(clearArmed, "turn_started").armed;
-      }
-      if (transcript.link === "down") {
-        clearArmed = clearConfirm(clearArmed, "link_down").armed;
-      }
-      // A card that arrived LIVE joins the list too: the list is the hub's count
-      // (rim + glow) and the gallery's source, and it is only ASKED at the attach
-      // (docs/fix/mobile-qa-1118.md, bug 3). De-duplicated by id + version.
-      const live = withLiveCards(join, transcript.rows);
-      if (live !== join) {
-        join = live;
-        publishJoin();
-      }
-      // A streamed delta re-renders at most once per window; anything else at
-      // once (and that absorbs a pending delta's render: `render-coalesce.ts`).
-      if (cause === "stream") {
-        store.publish("stream");
-      } else {
-        emit();
-      }
+    put: foldPut,
+    // The reconcile's stamps (docs/fix/mobile-stale-running.md): one event of a
+    // turn's stream folded, and the turn whose prompt the daemon ACKED.
+    onTurnFold: (turnId) => {
+      lastFoldTurn = turnId;
+      lastFoldSeq = nextStamp();
+    },
+    onTurnAcked: (turnId) => {
+      ackedTurn = turnId;
     },
     setForeign: (turn) => {
       foreign = turn;
@@ -1622,11 +1667,13 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
   let queuedReopen = false;
 
   /**
-   * This screen's ONE listener: its identity is how the session controller tells
-   * this screen's `leave` from another screen's on the same session
-   * (docs/fix/mobile-session-open-empty.md S).
+   * This screen's listener for the attach NOW: its identity is how the session
+   * controller tells this screen's `leave` from another screen's on the same
+   * session (docs/fix/mobile-session-open-empty.md S). A FRESH one per attach:
+   * the reconcile's re-attach is a TAKEOVER (D2), and one identity must never be
+   * served the stale entry's stream by `adopt`.
    */
-  const watcher: Watch = (activity) => feed.activity(activity);
+  let watcher: Watch = (activity) => feed.activity(activity);
 
   /**
    * Attach. `reopen` is the person's explicit Reopen button (Owner Q4) — the
@@ -1641,6 +1688,7 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       return;
     }
     attaching = true;
+    watcher = (activity) => feed.activity(activity);
     status = { phase: "opening", ...(reopen ? { reopenRequested: true as const } : {}) };
     deps.trace?.({ kind: "attach", state: "start", reopen });
     emit();
@@ -1679,6 +1727,9 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
     sessionTitleWatch?.();
     sessionTitleWatch = result.session.onTitle?.((notice) => {
       shownTitle = titleAfterRename(notice.title);
+      // A LIVE notice is newer news than any read already issued: the reconcile
+      // must not overwrite it (docs/fix/mobile-stale-running.md).
+      titleNoticeSeq = nextStamp();
       emit();
     });
     activityWatch?.();
@@ -1720,6 +1771,11 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
         void compose.runOutbox();
       }
     }
+    // The daemon's own truth, at EVERY attach (docs/fix/mobile-stale-running.md):
+    // the title this screen only ever heard once, and a bracket the fold can no
+    // longer close by itself. One read through the one client stack — the same
+    // one the route's cwd lookup makes, and no protocol change (D1).
+    void reconcile("attach");
     emit();
   }
 
@@ -1917,6 +1973,103 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
   }
 
   /** The ONE stop path: the composer's button and the hub's Stop both end here. */
+  /** One `session/list` read in flight; a trigger meanwhile runs it once more after. */
+  let reconciling = false;
+  let reconcileAgain = false;
+
+  /**
+   * Compare what this screen SHOWS with the daemon's own truth
+   * (docs/fix/mobile-stale-running.md): the bracket the fold can no longer close
+   * by itself, and the header title it only ever heard once. Runs at every
+   * attach, at every link-up and after Stop (D3); no protocol change (D1), and
+   * it grants nothing — what it reads only changes what the screen DRAWS.
+   *
+   * ONE read at a time (a flapping link must not storm the daemon): a trigger
+   * while one is in flight re-runs it once after. A failed read changes NOTHING
+   * and is traced, never thrown — no answer is not an answer.
+   */
+  async function reconcile(reason: "attach" | "link" | "stop"): Promise<void> {
+    if (infoPort === null || disposed) {
+      return;
+    }
+    if (reconciling) {
+      reconcileAgain = true;
+      return;
+    }
+    reconciling = true;
+    const readIssuedAtSeq = nextStamp();
+    deps.trace?.({ kind: "reconcile", state: "start", reason });
+    try {
+      const page = await infoPort.sessionList();
+      if (disposed) {
+        return;
+      }
+      const row = page.sessions.find((entry) => entry.sessionId === infoPort.sessionId);
+      const title = reconcileTitle({ row, readIssuedAtSeq, noticeSeq: titleNoticeSeq });
+      if (title !== null && title !== shownTitle) {
+        shownTitle = title;
+        deps.trace?.({ kind: "reconcile", state: "title", reason });
+        emit();
+      }
+      const bracket = transcript.turn;
+      const decision = reconcileTurn({
+        bracket:
+          bracket === null
+            ? null
+            : { turnId: bracket.turnId, own: bracket.own, openedAtSeq: bracketOpenedAtSeq },
+        readIssuedAtSeq,
+        lastFoldSeq:
+          bracket !== null && lastFoldTurn === bracket.turnId ? lastFoldSeq : bracketOpenedAtSeq,
+        // The daemon took this prompt once it acked it, or once any event of the
+        // turn reached the fold (an event is proof it started).
+        acked:
+          bracket !== null &&
+          (ackedTurn === bracket.turnId ||
+            (lastFoldTurn === bracket.turnId && lastFoldSeq > bracketOpenedAtSeq)),
+        row,
+      });
+      if (decision.close === null) {
+        deps.trace?.({ kind: "reconcile", state: "keep", reason });
+        return;
+      }
+      const closedOwn = bracket?.own === true;
+      deps.trace?.({ kind: "reconcile", state: "close", reason });
+      // The daemon reported that turn over: outcome `ended`, no notice row (D4 —
+      // "interrupted" would be a lie in the transcript). The stream is
+      // ABANDONED, not merely closed: one that never settles would hold its gate
+      // slot and every successor turn for ever (session-feed `abandon`).
+      feed.abandon(decision.close.turnId);
+      foldPut(
+        apply(transcript, {
+          type: "turn_ended",
+          turnId: decision.close.turnId,
+          outcome: "ended",
+        }),
+      );
+      if (closedOwn) {
+        ownControl = null;
+      }
+      foreign = null;
+      emit();
+      // D2: the owner's own recovery (leave, enter) IS a fresh attach — the ONE
+      // session path (AGENTS §7) — and it restores a reply's tail a missed stream
+      // never got. Released first, so the new attach's own read is not mistaken
+      // for a second trigger.
+      reconciling = false;
+      void holder.current?.resync(true);
+      return;
+    } catch (error) {
+      deps.trace?.({ kind: "reconcile", state: "fail", reason, cause: errorShape(error) });
+      return;
+    } finally {
+      reconciling = false;
+      if (reconcileAgain) {
+        reconcileAgain = false;
+        void reconcile(reason);
+      }
+    }
+  }
+
   function stop(action: ComposerAction): void {
     if (action.kind !== "stop") {
       return;
@@ -1924,9 +2077,14 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
     if (action.own) {
       // This phone's own turn: the same call its `send` gave a signal for.
       ownControl?.abort();
-      return;
+    } else {
+      foreign?.cancel();
     }
-    foreign?.cancel();
+    // ■ is the person saying "you look stuck". `session/cancel` is a notification
+    // that answers nothing (`remote-client.ts`), so with a stale bracket the tap
+    // would change NOTHING on screen: ask the daemon, and close the bracket if it
+    // says nothing runs (D3). No timer — the read lands when it lands.
+    void reconcile("stop");
   }
 
   /** The hub's Stop: the composer's truth table with nothing to send (P2). */
@@ -1979,6 +2137,11 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
     },
     link(up) {
       feed.link(up);
+      if (up && !disposed && status.phase === "open") {
+        // A link that came back is exactly when this phone may have missed a
+        // turn's end (and the title generated with it) while it was away.
+        void reconcile("link");
+      }
       if (up && compose !== null && !disposed && status.phase === "open") {
         // 13b's design: an outbox run happens at `up` (its `decide` reads the
         // re-synced facts). Only the attach ran it, so an item written offline on

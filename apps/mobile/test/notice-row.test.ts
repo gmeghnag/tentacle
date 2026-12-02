@@ -223,9 +223,9 @@ describe("a failed turn is drawn as a warning block, not an info footnote", () =
     let state = foldInitial;
     for (const event of [
       { type: "turn_started", turnId: "t1", own: true },
-      { type: "turn_ended", outcome: "failed", message: "boom" },
+      { type: "turn_ended", turnId: "t1", outcome: "failed", message: "boom" },
       { type: "turn_started", turnId: "t2", own: false },
-      { type: "turn_ended", outcome: "lost" },
+      { type: "turn_ended", turnId: "t2", outcome: "lost" },
     ]) {
       state = apply(state, event as never);
     }

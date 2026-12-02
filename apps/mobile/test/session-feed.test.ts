@@ -377,6 +377,25 @@ describe("ingestion budget: arrival order (a later input waits for a stream catc
     expect(textOf(h.state(), "assistant").endsWith("B-answer")).toBe(true);
   });
 
+  test("A1: abandon stops folding a turn, and releases the stream waiting behind it", async () => {
+    // docs/fix/mobile-stale-running.md: the screen stops a stream the daemon says
+    // is over. Its remaining events and its own end put NOTHING, and its gate
+    // slot is freed at once — otherwise every later turn waits behind a stream
+    // that never settles. Mutation: make `abandon` a no-op → red (A's end folds,
+    // and B never starts).
+    const h = budgetHarness();
+    const abandoned: SessionEvent[] = [...deltas(3000), { type: "turn_end", reason: "end_turn" }];
+    await h.drive(
+      () => h.feed.activity(foreignTurn("A", gen(abandoned))),
+      () => h.feed.activity(foreignTurn("B", gen(end))),
+      () => h.feed.abandon("A"),
+    );
+    expect(h.brackets).toEqual(["start A", "start B", "end B"]);
+    // A's held prose was dropped with it: the reply A never finished is not drawn.
+    expect(textOf(h.state(), "reasoning").length).toBeLessThan(joined(abandoned).length);
+    expect(h.state().turn).toBe(null);
+  });
+
   test("O7: a successor turn waits for a turn that arrived before it and is waiting", async () => {
     const h = budgetHarness();
     await h.drive(

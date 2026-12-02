@@ -104,6 +104,12 @@ export type TranscriptInput =
   | { readonly type: "turn_started"; readonly turnId: string; readonly own: boolean }
   | {
       readonly type: "turn_ended";
+      /**
+       * WHICH turn this end is about. A bracket is one at a time, and a stale
+       * stream's late end must never close a NEWER turn's bracket
+       * (docs/fix/mobile-stale-running.md): the fold clears only its own.
+       */
+      readonly turnId: string;
       readonly outcome: TurnOutcome;
       /** The failure's own words (for `failed`). */
       readonly message?: string;
@@ -338,12 +344,21 @@ export function startTurn(state: State, turnId: string, own: boolean): State {
  * turn that throws again cannot stack a second row, and a turn later seen
  * COMPLETING retracts its own loss. The bracket is the only turn this fold can
  * name (`state.turn`, read before it is cleared), so nothing else is guessed.
+ *
+ * The end NAMES its turn (`turnId`): an open bracket another turn owns is left
+ * alone — a stale stream's late `turn_end` used to close the new turn's bracket,
+ * and the screen cleared an indicator for a turn that was still running
+ * (docs/fix/mobile-stale-running.md).
  */
 export function endTurn(
   state: State,
   input: Extract<TranscriptInput, { type: "turn_ended" }>,
 ): State {
-  const turnId = state.turn === null ? null : state.turn.turnId;
+  const open = state.turn;
+  if (open !== null && open.turnId !== input.turnId) {
+    return state; // not this turn's end: the bracket belongs to another
+  }
+  const turnId = open === null ? null : open.turnId;
   const base: State = { ...state, turn: null };
   if (input.outcome === "lost") {
     return foldLostNotice(base, turnId);
