@@ -284,4 +284,30 @@ there until it is deleted or the pod is removed.
 
 ## Execution
 
+*— claude-sonnet-5-5, 2026-12-02*
+
+**Load-bearing check re-run: holds.** `AgentConfig.attachments` (`agent.ts:719`) and `AgentConfig.env` are both there; `requestHistory` is the one place the model's copy is built. Slice A only; slice B not started (waits for Q1).
+
+**As built, in order**
+1. `core/project-paths.ts`: `PROJECT_PATHS.attachments`.
+2. `core/attachments.ts`: `attachmentFileName`. `core/execution.ts`: optional `placeFile`.
+3. `exec/host-execution.ts`: `placeFile`; `writeFile`'s body moved to private `writeContents(string | Uint8Array)`.
+4. `agent/saved-images.ts` (new): `withSavedImageLines` (pure, cached copy per stored message) and `saveImages` (hash + size check, `.gitignore` first, then the file; every failure records `null`).
+5. `agent/agent.ts`: `saveImages` before the round loop; `requestHistory` adds the lines before `projectOldImages`; `anchorContext` records the cached copy.
+6. Tests T1, T2, T3–T7, T8 (worker + serve). Fragment `changelog.d/image-attachment-file.fixed.md`.
+
+**Drift**
+- A link at the final name that points OUT of the workspace makes `placeFile` throw (the confinement of `writeFile` refuses it first); a link that stays inside is `taken`. Both give no line. T2 pins both.
+- Red-before-green: the tests were written after the code (not before). Red was shown by mutation instead (below).
+- T9 / slice B: not done (needs Q1).
+
+**Mutations (each turned the named tests red; code restored after each)**
+- No save step (call disabled): T3, T5, T7 fail.
+- Hash check dropped: T4 fails.
+- `placeFile` never sees an existing file (overwrites): T2 "same/taken" and "link", T7 fail.
+- Anchor records the stored message instead of the cached copy: T6 fails.
+- Not run: the cache-only mutation (cache dropped, anchor kept) separately; T8 not mutation-checked.
+
+**Checked:** `bun test` on the new files, `packages/core`, `exec/test/host-execution.test.ts`, the agent image/context tests, `cli/test/image-hosts.test.ts` all green; `biome check` clean on `packages/core exec agent` and the cli test; `tsc` shows no error in touched files (pre-existing unrelated `URL`/`RequestInfo` errors in a2a files and missing mobile modules). Full gate not run (orchestrator's script).
+
 ## Review

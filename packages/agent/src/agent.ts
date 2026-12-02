@@ -132,6 +132,7 @@ import {
   spawnDependencies,
   spawnKindOf,
 } from "./round-plan.ts";
+import { type SavedImages, saveImages, withSavedImageLines } from "./saved-images.ts";
 import type { SessionGrants } from "./session-grants.ts";
 import { EMPTY_SKILL_LISTING, type SkillListing, userRescanListing } from "./session-skills.ts";
 import { ThinkingClock } from "./thinking-clock.ts";
@@ -974,6 +975,14 @@ export class Agent {
    */
   private readonly anchors = new WeakMap<ChatMessage[], ContextAnchor>();
   /**
+   * Attached images saved in the workspace (docs/fix/image-attachment-file.md):
+   * image id → file name, or `null` = no file. Decided once per id, for this
+   * agent's life, so a path line never appears or disappears between requests.
+   */
+  private readonly savedImages: SavedImages = new Map();
+  /** The model's copy of each user message that got path lines (stable identity). */
+  private readonly savedCopies = new WeakMap<ChatMessage, ChatMessage>();
+  /**
    * Tokens each conversation has spent so far (keyed by the array a Session — or
    * a sub-agent — keeps for its life, as `anchors` is), against
    * `AgentConfig.maxTokens`. Memory only: a new conversation starts at 0, and a
@@ -1224,7 +1233,11 @@ export class Agent {
     caps: SessionCapabilities,
     turnFrom: number,
   ): readonly ChatMessage[] {
-    const projected = this.projectedHistory(messages, caps);
+    const projected = withSavedImageLines(
+      this.projectedHistory(messages, caps),
+      this.savedImages,
+      this.savedCopies,
+    );
     const images = this.oldImagesOnDemand(caps) ? projectOldImages(projected, turnFrom) : projected;
     const set = this.pruneState.get(messages);
     return set === undefined ? images : applyPrune(images, set);
@@ -1727,6 +1740,18 @@ export class Agent {
         ...(reasoning !== undefined ? { reasoning } : {}),
       };
     };
+    // Attached images become files the model can open — BEFORE the loop, so the
+    // drain → request stretch of each round stays synchronous; a cancel ends the
+    // turn at the loop's first check and the rest is tried next turn.
+    if (this.config.attachments !== undefined && this.config.env !== undefined) {
+      await saveImages(
+        messages,
+        this.config.env,
+        this.config.attachments,
+        this.savedImages,
+        signal,
+      );
+    }
     for (let iteration = 0; iteration - budgetFrom < maxIterations && !overBudget(); iteration++) {
       if (signal?.aborted) {
         this.notifyTurnEnd(sessionId, "cancelled");
@@ -2335,7 +2360,9 @@ export class Agent {
 
   /** The provider measured the request of `messages[0, sent)`: anchor the next estimate there. */
   private anchorContext(messages: ChatMessage[], sent: number, usage: Usage): void {
-    const ref = messages[sent - 1];
+    const stored = messages[sent - 1];
+    // The request carried the model's copy of a message with path lines.
+    const ref = stored === undefined ? undefined : (this.savedCopies.get(stored) ?? stored);
     // 0 = the provider did not report it (`?? 0`): keep estimating.
     if (usage.promptTokens > 0 && ref !== undefined) {
       this.anchors.set(messages, { promptTokens: usage.promptTokens, len: sent, ref });

@@ -742,6 +742,33 @@ export class HostExecution implements ExecutionEnvironment {
    * docs/feat/write-tmpdir.md "Fix round 3".
    */
   async writeFile(path: string, contents: string): Promise<void> {
+    await this.writeContents(path, contents);
+  }
+
+  /**
+   * Save bytes without replacing anything (`ExecutionEnvironment.placeFile`):
+   * a missing file is written like `writeFile` (confined, atomic); a file with
+   * the same bytes is `same`; anything else there is `taken` and untouched.
+   */
+  async placeFile(path: string, bytes: Uint8Array): Promise<"written" | "same" | "taken"> {
+    const target = this.confineWrite(path);
+    if (entryExists(target)) {
+      try {
+        const { bytes: there } = await this.readConfinedBytes(path, {
+          maxBytes: bytes.length + 1,
+        });
+        return there.length === bytes.length && there.every((b, i) => b === bytes[i])
+          ? "same"
+          : "taken";
+      } catch {
+        return "taken";
+      }
+    }
+    await this.writeContents(path, bytes);
+    return "written";
+  }
+
+  private async writeContents(path: string, contents: string | Uint8Array): Promise<void> {
     const target = this.confineWrite(path);
     const root = this.rootOf(target);
     if (target === root) {
@@ -823,7 +850,7 @@ export class HostExecution implements ExecutionEnvironment {
     parent: string,
     target: string,
     checked: CheckedTarget,
-    contents: string,
+    contents: string | Uint8Array,
   ): Promise<void> {
     await this.beforeInPlaceOpen?.(target);
     let fd: FileHandle;
