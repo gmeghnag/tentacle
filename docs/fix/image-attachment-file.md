@@ -414,3 +414,43 @@ not run (outside this review's brief).
 
 **Executor:** stayed in scope and said openly that tests came after the code. The
 commit says DeepSeek but Execution is signed `claude-sonnet-5-5`: one is wrong.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-02* (same reviewer as round 1)
+
+**Verdict: PASS.** All three findings are fixed. No new HIGH or MEDIUM problem.
+
+1. **Attaching a photo again after a failed save: fixed.** Probe 2 now gives both
+   the file and the path line. Messages already sent stay the same.
+2. **Old images: fixed.** T5 now really ages an image and goes red when the path
+   line is lost.
+3. **Missing tests: fixed.** T11 covers "same file already there"; T12 covers a
+   cancel during the save.
+
+**Mutations** (run on `saved-images.test.ts`; files restored, `git status` clean)
+
+| Change | Result |
+|---|---|
+| A failure is remembered per photo | red: T10 |
+| A sent message is decided again | red: T10 |
+| Lines added after `projectOldImages` | red: T5 |
+| `same` treated as not saved | red: T11 |
+| Cancel records a result | red: T12 |
+| No cache | red: T6 |
+| Anchor keeps the stored message | red: T6 |
+| No hash check | red: T4 |
+| No save step | red: T3, T5, T7, T10, T11, T12 |
+| A saved photo is not remembered | still green (LOW, below) |
+
+**New risk checked.** Decisions are now tied to a message's `attachments` array,
+so a copy with a new array could lose its line. This cannot happen today:
+`session.ts:234` is the only place in the agent that builds that array for a user
+message. Copies keep it. Compaction and context reset start from messages without
+photos.
+
+**LOW, not blocking:** no test covers the same photo attached twice under two
+names (the plan says one file). The code does this correctly by reading.
+
+**Gate:** lint and typecheck clean. `packages/agent`, `exec`, `core` and
+`cli/test/image-hosts.test.ts`: 3053 pass, 0 fail. Full `bun run check` not run.
