@@ -101,9 +101,111 @@ Red before green (§9), on the PC, per file: the baseline run IS the red; after 
 
 ## Execution
 
-*— (empty until executed)*
+*— claude (agent executor), 2026-12-02*
 
-Step 0: on the PC (idle check first), update the clone from a `git bundle` of the branch, run each failing file alone, detached, and mark every H row V or re-classify. 1: class A. 2: B. 3: C (+ pin). 4: D–F per row; re-run the win32 describes. 5: full serial suite on the PC, before/after in this section; `bun run check` on the Mac.
+**Step 0 — load-bearing check, re-run first.** Verified against source, not trusted:
+`daemon-stop.ts:142` (`platform?: string`) and `:165-167` (the win32 refusal);
+`relay.ts:154` (`keepAwake.platform`), `:200` (`deps.platform ?? process.platform`), `:204`
+(`controlSocketPath(…, { platform })`), `:211` (`endpointAuth(platform) === "token"`). The
+PC clone was updated to this branch (a `git bundle`, `core.autocrlf=false`, clean, idle
+`tasklist`) and each class-A file run alone. Every row reproduced its baseline first
+error, so A is V as written. The assumption HOLDS.
+
+**Drift found in the Implementation (followed the code, not the plan):**
+- The relay win32 describe is NOT clean: ``win32: the control socket's token, and `stop` >
+  `stop` is the signal's path`` builds `rig({}, { controlPath: () => path })` with no
+  `platform` (relay.test.ts:3095), so it is POSIX-shaped *inside* the win32 describe and
+  fails with `no control socket`. It is fixed by the same rig default; the file's 24 fails
+  are 23 POSIX-shaped rows + this one.
+- `control-socket.test.ts`'s two H24 fallback rows cannot be fixed by a platform pin: the
+  property under test IS the `0700` + uid guard (`control-socket.ts:163-184`), which NTFS
+  cannot express → `posixOnly("mode")`, exactly as the doc's class D says.
+- A cause the doc did not list: `stat`/`lstat` on a **bound unix socket file** fails
+  `EACCES` on Windows (`control-socket.ts:132`, `browser-host.ts:504`). Two consequences:
+  the 0600 row cannot stat its own socket, and "a stale socket file vs a live hub" is a
+  POSIX-only property (`browser-host.test.ts:96`).
+
+**As built** (helper → tests → pins):
+1. `scripts/test/support/posix-only.ts:45-58` — `expectPosixMode(actual: number | (() =>
+   number))`, so the `stat` itself stays on the POSIX side. Same name, so the pin scanner
+   and its counts are unchanged.
+2. `packages/cli/test/daemon-stop.test.ts:129` — rig default `platform: "linux"`; the
+   win32 refusal keeps its own `rig({ platform: "win32" })` row (`:338`).
+3. `packages/cli/test/relay.test.ts:254` — rig default `platform: "linux"` placed
+   before `...more`, so the win32 describe still overrides it (`:3111`).
+4. `packages/cli/test/browser-host.test.ts:44,55,69,97,281,306,311,336,407` —
+   `POSIX_PLATFORM = "linux"` for `fakeChrome`, `link`, the raw dials and `hubSocketPath`;
+   the win32 pipe describe keeps `platform: "win32"`.
+5. `packages/cli/test/control-socket.test.ts:85,100,134` — two H24 rows → `posixOnly("mode")`;
+   the 0600 row → `expectPosixMode(() => statSync(path).mode, 0o600)`.
+6. `packages/cli/test/browser-host.test.ts:93` — the stale-socket row → `posixOnly("os")`
+   (win32's "second start with a live hub returns false" row still runs and passes).
+7. `packages/cli/test/ps-dispatch.test.ts:217` — `daemon stop`'s "no daemon" row →
+   `posixOnly("os")`: it drives the real dispatch, which has no platform seam, and
+   `daemon stop` IS the SIGTERM path win32 refuses.
+8. `apps/mobile/test/e2e-gate.test.ts:354,409` — the two attempt-reap rows →
+   `posixOnly("bin")` (`sleep` + `pgrep`/`pkill` as the fixture).
+9. `scripts/test/posix-only.test.ts:168,202,216-221,265` — the pins changed
+   in the same edit, each with a one-line reason: `PINS.bin` +["apps/mobile/test/e2e-gate.test.ts", 2],
+   `PINS.mode` +["packages/cli/test/control-socket.test.ts", 2],
+   `PINS.os` +["packages/cli/test/browser-host.test.ts", 1] and
+   +["packages/cli/test/ps-dispatch.test.ts", 1],
+   `PINNED_MODE_ASSERTS` +["packages/cli/test/control-socket.test.ts", 1]. **New skips: 5**
+   (+1 mode assert), all re-classified from the baseline, none for a POSIX `/bin/sh` spawn.
+
+**Red → green on the PC** (one `bun test <file>` per file, serial, PC idle, changes copied
+as files — this session may not commit):
+
+| file | before | after |
+|---|---|---|
+| `packages/cli/test/daemon-stop.test.ts` | 5 pass · 13 fail | 18 pass · 0 fail |
+| `packages/cli/test/relay.test.ts` | 77 pass · 2 skip · 24 fail · 1 error (49 s) | 101 pass · 2 skip · 0 fail (13 s) |
+| `packages/cli/test/browser-host.test.ts` | 17 pass · 6 fail · 5 errors (21 s) | 22 pass · 1 skip · 0 fail |
+| `packages/cli/test/control-socket.test.ts` | 12 pass · 3 fail | 13 pass · 2 skip · 0 fail |
+| `packages/cli/test/ps-dispatch.test.ts` | 11 pass · 1 skip · 1 fail | 11 pass · 2 skip · 0 fail |
+| `apps/mobile/test/e2e-gate.test.ts` | 2 fail (baseline log) | 39 pass · 2 skip · 0 fail |
+| `scripts/test/posix-only.test.ts` | — | 7 pass · 0 fail |
+
+**49 of the baseline's 109 fails are gone** (45 %), the 10 «Unhandled error» count drops with
+its parents, and 5 skips replace failures.
+
+**Mutation (non-vacuity, PC, same three rigs, pins removed).** `daemon-stop` →
+`5 pass | 13 fail`, `browser-host` → `16 pass | 1 skip | 6 fail | 5 errors`, `relay` →
+`77 pass | 2 skip | 24 fail | 1 error`: the exact baseline shape, each restored by
+re-copying the file → `0 fail` again. So the pins are what makes those rows pass.
+
+**Pin-test red before green (Mac).** With the markers in place and the pins not yet
+correct: `bun test scripts/test/posix-only.test.ts` failed on
+`every test skipped on win32 for "mode" is a pinned one` and `every expectPosixMode site is
+pinned`; green (7 pass) once the pins matched. On the Mac the affected files are green
+(daemon-stop, relay, browser-host, control-socket, ps-dispatch, posix-only: 0 fail) and
+`bunx biome check --write` on the 8 touched files is clean. `apps/mobile/test/e2e-gate.test.ts`
+cannot run in this worktree (its `@tentacle/client` import does not resolve without the
+mobile install); it is green on the PC.
+
+**Changelog: none** — as the approved doc says, and AGENTS §10: test-only work adds no
+fragment. No `changelog.d/` file was written.
+
+**PARTIAL — what this session did NOT do** (evidence for the next one, from one PC run of
+the class-B files, unchanged otherwise):
+- B: `session-hop-targets` 5 — ONE cause, `cannot mount "/etc": not a path on a local drive
+  letter` (`workspace-mount.ts:910-914`); `planWorkspace` takes `given.platform`, so a
+  platform-carrying rig is the likely fix. `hop-prompt-facts` 2 — the same `/etc` danger
+  fixture (`:126`). `main` 4 — mount wiring (realpath, `.tentacle/hide`, a case-insensitive
+  fs). `launch-flags` 3 — `--path` resolution. `packages-cmd` 1 — an internal relative
+  symlink. `confinement` 1 — a case variant. NOT attempted.
+- D–H (and the `apps/mobile`, TUI, tools rows they name): NOT attempted; every class-H row
+  is still H, never re-classified to V.
+- The doc's step 5, the FULL serial suite on the PC: NOT run (the per-file baseline is the
+  doc's log; the 7 touched files are 0-fail). The whole-suite delta is unverified here —
+  verify with one full serial run on the PC.
+- `bun run check` was not run by this session (the orchestrator's gate runs it).
+
+**Follow-up proposals** (owner approves any new TODO item) — unchanged from the
+Implementation, all class H: `serve-log-store` S11 crash recovery under `taskkill`;
+`ws-server` backpressure; `tls-trust`/`ws-factory` error classification; `pod-binary-build`'s
+compiled-binary marker; `confinement`'s case variant under 8.3 short names; `heic-convert`
+(`sips`, macOS); `e2e-desktop` flow 51.
 
 ## Review
 

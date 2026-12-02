@@ -125,6 +125,8 @@ function rig(over: Partial<DaemonStopDeps> = {}) {
   const deps: DaemonStopDeps = {
     configDir: "/nonexistent-config",
     cwd: CWD,
+    // These rows are the POSIX shape; win32's refusal has its own test below.
+    platform: "linux",
     out: (text) => out.push(text),
     err: (text) => err.push(text),
     dim: (text) => text,
