@@ -255,3 +255,49 @@ Record all results as counts and `file:line` only.
 **Mutations (each red, then reverted):** an untracked doc with a range address → address test fails (`docs/mut1.md:1`); a second range value in `local-url.test.ts` → fails at the new line; the allowlisted value changed in `local-url.test.ts:11` → fails; a denylist word in an untracked doc → denylist test fails (`entry #1`); the file list emptied → floor test and address test fail.
 
 **Tests:** 725 pass / 1 skip in the touched non-mobile files + `task-doc-signatures`. The 5 touched `apps/mobile/test` files cannot run in this worktree (`Cannot find module '@tentacle/agent'`, `@noble/hashes`: dependencies not installed here); the orchestrator gate must run them. Biome clean on `apps packages scripts`. No protocol schema changed. The full suite, typecheck and baseline counts were not run (budget rule).
+
+## Review
+
+*— claude-opus-5-5, 2026-12-02*
+
+**Verdict: PASS.** No HIGH or MEDIUM findings. Fresh context; not the model that
+executed.
+
+| Check | Result |
+|---|---|
+| Full suite | 24296 pass, 16 skip, 0 fail |
+| Touched non-mobile tests | 729 pass, 1 skip, 0 fail |
+| Touched mobile tests (not run by the executor) | 86 pass, 0 fail |
+| Gate test alone | 12 pass, 0 skip: the denylist part ran |
+| Typecheck, lint | clean |
+
+The 16 skips were not compared with `main`. Run alone, the new file has none.
+
+**Mutations:** 15 of 15 went red, then restored; `git status` was clean. They
+covered both range edges, range names, 5-part numbers, letter case, word edges,
+paths, empty and missing denylist, empty file list, exact allowlist pairs, stale
+pairs, a value in a message, a tracked address and an untracked one.
+
+**Premises:** TRUE, with drifted line numbers: `isLocalURL`
+(`packages/core/src/local-url.ts:6`), `classifyAddress`
+(`packages/agent/src/harness/a2a-map.ts:498`). `isCarrierGradeNat` has no caller
+in product `src`. Only comments changed in product code.
+
+**Attacks tried:**
+1. Do the new values change what a test proves? No. Mixed public and private
+   cases still use a private address; range tests keep both edges.
+2. Other known private values in files Grep reads, and in the branch's commit
+   messages: none. One match, `docs/ops/relay-deploy.md:273`, is a placeholder.
+3. Address forms the gate misses: three dots right before the address, dashes
+   instead of dots, an address in a file name, and 100.64/10 values ending `.0.0`.
+   A search for dashed, escaped and dot-prefixed forms found none here. LOW.
+
+**LOW:**
+- The executor's report is under the first `## Review`; `## Execution` is empty.
+- `docs/feat/mobile-relay.md:2353` uses `198.51.100.7`; the plan said
+  `198.51.100.2`. The addresses stay distinct, so the meaning holds.
+
+**Executor:** scope kept; untested parts stated honestly.
+
+**Not checked:** the simulator flows (no product code changed) and `main`'s test
+counts.
