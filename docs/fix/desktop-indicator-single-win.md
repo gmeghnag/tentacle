@@ -176,3 +176,15 @@ Tests that use real locks pass a test-only name prefix with the process id. None
 Needed: an executor session that is allowed to `ssh` to the Windows test PC (or an owner-run S0b and the result pasted here).
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-02* (fresh context; same model as the planner)
+
+**Verdict: REQUEST-CHANGES.** There is no implementation to approve.
+
+1. **HIGH — the branch has no code.** `git diff main...HEAD` touches only this doc: the plan, plus the Execution note «STOPPED before any edit». The commit message `exec (deepseek)` describes code that is not in the commit.
+2. **HIGH — the worktree contradicts Execution.** About 830 lines of Rust are uncommitted (10 modified files, plus new `src/group.rs`, `src/group_os.rs` and `tests/group.rs`). Execution still says «No code … was written», and no model signed it. Nothing shows the code was compiled or tested: there is no `cargo` on this Mac, and S0b (the load-bearing check of decision 1) never ran. I did not review that code. It is outside the diff, and it cannot be built here, so no test can be shown red or green.
+3. **MEDIUM — no changelog fragment.** The metadata names `changelog.d/desktop-indicator-single-win.fixed.md`. It is missing from the tree.
+
+**Gate:** `bun run lint` clean, `bun run typecheck` clean. I did not run `bun run test`, because the diff touches no TS. `cargo test` could not run (no toolchain), so the mutation checks W6–W12 could not be done.
+**Privacy:** I grepped the doc and `native/desktop-win/` for IPs, `/Users/`, host names and key paths. No match.
+**Next:** an executor that can reach the Windows PC runs S0b and then `cargo build`/`cargo test`. It commits the code with an honest, signed Execution section and adds the fragment. Then a fresh Review runs on the real diff.

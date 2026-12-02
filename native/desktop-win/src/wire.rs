@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use tentacle_desktop::actions;
 use tentacle_desktop::controls;
 use tentacle_desktop::fail::{Answer, Failure};
+use tentacle_desktop::group::TakeArmed;
 use tentacle_desktop::input;
 use tentacle_desktop::latch::{ArmRefusal, Armed, Kind};
 use tentacle_desktop::probe;
@@ -17,6 +18,7 @@ use tentacle_desktop::protocol::{
 };
 use tentacle_desktop::shot;
 use tentacle_desktop::state;
+use tentacle_desktop::tray;
 use tentacle_desktop::tree;
 use tentacle_desktop::win;
 use tentacle_desktop::{MAX_LINE_BYTES, PROTOCOL};
@@ -76,6 +78,9 @@ fn serve() {
     }
     let left = deadline.saturating_duration_since(Instant::now());
     state::drain(left.max(Duration::from_millis(200)));
+    // D6: the icon goes BEFORE the process does. tentacle kills its helper, and
+    // a dead icon would sit in the tray until the mouse passes over it.
+    tray::close_and_wait(Duration::from_millis(200));
     std::process::exit(0);
 }
 
@@ -161,14 +166,15 @@ fn run(request: Request) -> Answer<Value> {
         Request::Probe { protocol: theirs } => {
             let facts = probe::collect();
             let (state_now, detail) = probe_verdict::verdict(&facts);
-            let live = probe::controls_live();
             let mut result = json!({
                 "protocol": PROTOCOL,
                 "os": "win32",
                 "state": state_now.code(),
-                // The kill switch and the tap are one thread; a half-installed
-                // tap reports nothing, so the toolset offers no acting tool.
-                "controls": { "hotkey": live, "inputTap": live },
+                // D1: the kill switch and the input tap are reported SEPARATELY.
+                // On Windows a second helper can keep both its hooks and lose
+                // only the hotkey (S0b), and a person reading `desktop status`
+                // must see which control is missing.
+                "controls": protocol::controls(controls::hotkey_report(), controls::tap_report()),
                 // The facts the verdict was made from, for a person asking "why
                 // does it say locked?": reports, never decisions (TS strips it).
                 "facts": {
@@ -246,7 +252,7 @@ fn run(request: Request) -> Answer<Value> {
             state::with_latch(|latch| latch.disarm(&token));
             Ok(json!({}))
         }
-        Request::Input { token, window, expect, input: wire_input } => {
+        Request::Input { token, window, expect, input: wire_input } => state::acting(|| {
             let armed = state::take(&token, Some(window))?;
             probe::guard()?;
             let info = target(&armed, window)?;
@@ -279,40 +285,40 @@ fn run(request: Request) -> Answer<Value> {
                 }
             }
             Ok(json!({}))
-        }
-        Request::Focus { token, window, expect } => {
+        }),
+        Request::Focus { token, window, expect } => state::acting(|| {
             let armed = state::take(&token, Some(window))?;
             probe::guard()?;
             target(&armed, window)?;
             actions::expect_matches(window, expect)?;
             actions::focus(window)?;
             Ok(json!({}))
-        }
-        Request::Close { token, window } => {
+        }),
+        Request::Close { token, window } => state::acting(|| {
             let armed = state::take(&token, Some(window))?;
             probe::guard()?;
             target(&armed, window)?;
             actions::close(window)?;
             Ok(json!({}))
-        }
-        Request::Launch { token, app, args } => {
+        }),
+        Request::Launch { token, app, args } => state::acting(|| {
             state::take(&token, None)?;
             probe::guard()?;
             actions::launch(&app, &args)?;
             Ok(json!({}))
-        }
-        Request::ClipboardRead { token } => {
+        }),
+        Request::ClipboardRead { token } => state::acting(|| {
             state::take(&token, None)?;
             probe::guard()?;
             let text = actions::clipboard_read()?;
             Ok(json!({ "text": text }))
-        }
-        Request::ClipboardWrite { token, text } => {
+        }),
+        Request::ClipboardWrite { token, text } => state::acting(|| {
             state::take(&token, None)?;
             probe::guard()?;
             actions::clipboard_write(&text)?;
             Ok(json!({}))
-        }
+        }),
     }
 }
 
@@ -342,7 +348,41 @@ fn arm(spec: ArmSpec) -> Answer<Value> {
         expires_at_ms: now.saturating_add(spec.expires_in_ms),
     };
     let controls_live = probe::controls_live();
-    match state::with_latch(|latch| latch.arm(armed, controls_live, now)) {
+    // D2: `armed` is taken ONCE and never waited for — on Windows only the armed
+    // helper hears the hotkey, so a waiting helper would take control the moment
+    // the person pressed stop. A look at a free lock creates nothing, so helpers
+    // looking do not block an arm.
+    let ticket = state::begin_in_flight();
+    let refused = match state::group_take_armed() {
+        Ok(TakeArmed::Acquired) => None,
+        Ok(TakeArmed::Busy) => Some(Failure::new(
+            protocol::BUSY,
+            "another tentacle session is driving the desktop right now",
+        )),
+        // Fail closed: a lock that cannot be used refuses the arm (a lock error
+        // on macOS would have been `not_armed`; on Windows it is `stopped`).
+        Err(_) => Some(Failure::new(
+            protocol::STOPPED,
+            "the desktop lock could not be taken: nothing may be armed",
+        )),
+    };
+    if let Some(failure) = refused {
+        state::end_in_flight();
+        return Err(failure);
+    }
+    // D4: the pump registers the hotkey and shows the icon, then answers.
+    if !controls::request_arm() {
+        state::end_in_flight();
+        return Err(Failure::new(
+            protocol::STOPPED,
+            "the kill switch could not be registered: nothing may be armed",
+        ));
+    }
+    let stored = state::with_latch(|latch| latch.arm(armed, controls_live, now, Some(ticket)));
+    // The arm is over: a refused one leaves the latch idle, and THAT is what asks
+    // the pump to free `armed` and give the keys back (D4).
+    state::end_in_flight();
+    match stored {
         Ok(()) => Ok(json!({})),
         Err(ArmRefusal::Busy) => Err(Failure::new(
             protocol::BUSY,
@@ -352,6 +392,7 @@ fn arm(spec: ArmSpec) -> Answer<Value> {
             protocol::STOPPED,
             "the helper has no kill switch or input tap: nothing may be armed",
         )),
+        Err(ArmRefusal::Stopped) => Err(Failure::new(protocol::NOT_ARMED, "stopped while arming")),
         Err(ArmRefusal::NoExpiry) => Err(Failure::new(
             protocol::BAD_REQUEST,
             "`expiresInMs` must be positive: a token nobody can time out is never armed",
