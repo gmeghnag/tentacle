@@ -85,9 +85,99 @@ Red first on current `main`, then green:
 
 ## Execution
 
-*— (executor)*
+*— claude-sonnet-4-5, 2026-12-02*
 
-Empty until execution.
+**Load-bearing check, re-run first.** Holds: `end()` is the only producer of the
+model-error throw (`remote-session.ts:3035`, `turn.queue.fail(new RpcError(…))`),
+while the other turn failures reach the queue as transport errors through
+`fail()` (`:2528`, `:2961`, `:3076`) and the other `RpcError` throws are its
+sibling sites (`:2601`, `:3069`). Line numbers are 2 lines later than the plan's
+(the file grew); the structure is as the plan states.
+
+As-built, in the plan's order:
+
+1. `packages/client/src/remote-session.ts` — `TurnFailedError extends RpcError`
+   (`name: "TurnFailedError"`), raised by `end()` with the same `code` and
+   `laptopText`-swapped message. Exported through the existing
+   `export * from "./remote-session.ts"` (`index.ts:22`) — **no index edit**
+   (the plan's step 1 mentioned one; the wildcard already carries it).
+2. `apps/mobile/src/transcript-rows.ts` — `NoticeRow.detail?: string`.
+3. `apps/mobile/src/transcript.ts` — `TURN_FAILED_HEADLINE`, `TURN_ERROR_MAX`,
+   `TURN_ERROR_HINT`, `TURN_ERROR_CONFIG`, `turnErrorDetail()`, and the `failed`
+   branch of `outcomeNotice` returning `{text, warn, detail}`; `endTurn` puts
+   `detail` on the row. The TUI's `oneLine` rule is mirrored as a local
+   `oneLineForError` (`commands.ts:56-64`) rather than reusing mobile's
+   `oneLine` (`activity.ts:112`, which neither strips bidi/zero-width nor
+   collapses whitespace runs, so it could not pass the parity table).
+4. `apps/mobile/src/session-feed.ts` — `TurnEndFacts.failed`, `turnOutcome`
+   (`threw` → lost, then `failed` → failed), the catch branch, and the message
+   handed to `turn_ended`. The `turn-end` trace keeps `errorShape` (class and
+   code only, never the text).
+5. `apps/mobile/src/screens/transcript/TranscriptRow.tsx` — the `⎿ <detail>`
+   line, always drawn, inside the body column so it wraps; `testID="notice-detail"`
+   (see drift 3). A warn notice WITH a detail no longer repeats the level in its
+   `accessibilityLabel` (`Warning: Warning · …` would double the word).
+6. `apps/mobile/e2e/mock-model.ts` + `flows/54-turn-error.yaml` +
+   `flows/54-model-error.js` + the flow's entry in `e2e/run.ts`'s list.
+7. `changelog.d/mobile-turn-error.fixed.md`.
+
+**Drift from the Implementation (and why).**
+
+1. No `packages/client/src/index.ts` edit: the module is already wildcard-exported.
+2. The parity table lives in a new `apps/mobile/test/turn-error.test.ts` (with
+   the fold + the `turnErrorDetail` table), importing
+   `../../../packages/tui/src/model-error.ts` test-only — the same direction as
+   the existing `transcript-parity.test.ts`.
+3. The `⎿` line needed a `testID` the plan did not name. XCUITest sees no text
+   through React Native (plan P9), so the e2e cannot assert «Warning · …» or
+   «stream was lost» at all; `notice-detail` is the only drawn signal that
+   separates a FAILED notice from a LOST one, and it is the flow's red.
+4. The e2e is ONE flow with both statuses (429, then 401) rather than a flow per
+   status: the second turn reuses the same session and the same catch, and it is
+   asserted by `turn-running` → gone + `turn-idle` + the daemon-truth script.
+5. The mock holds a failing answer 3 s (`MODEL_FAIL_DELAY_MS`). Without it both
+   turns finish inside ~1 s and `turn-running` is never observable — the first
+   gate run failed exactly there (`Assertion is false: id: turn-running is
+   visible`, run 1796236909779).
+6. Four existing tests pinned the OLD shape (`text` = the daemon's message) and
+   were updated with the change, not weakened: `transcript.test.ts` (3 sites),
+   `notice-row.test.ts` (the failed row's label, now the headline + `⎿ detail`).
+
+**Red before green.** Unit, on the pre-change code (4 files, 10 failing):
+
+```
+(client/test/turn-failed.test.ts)  Expected: "TurnFailedError"  Received: "RpcError"
+(mobile/test/turn-error.test.ts)   Cannot find … — the cast helpers assert EXISTENCE first
+(mobile/test/session-feed.test.ts) typeof live.TurnFailedError → "undefined";
+                                   turnOutcome({ended:false, failed}) → "interrupted"
+(mobile/test/transcript.test.ts)   Expected "Warning · The model returned an error",
+                                   Received "model server error: Context size has been exceeded."
+ 121 pass / 10 fail on the four files before the change → 121 pass / 0 fail after.
+```
+
+The one case that was GREEN before the change is the client's "no code from the
+daemon → InternalError" (unchanged behaviour by design).
+
+**Mutation checks** (each reverted immediately after):
+
+- `session-feed.ts` catch forced back to `{ended:false, threw:true}` unconditionally
+  → `session-feed.test.ts`'s TurnFailedError case and the e2e flow both fail.
+- `outcomeNotice`'s `failed` branch back to `{text: message, warn: true}`
+  → `transcript.test.ts` + `turn-error.test.ts` fail on the headline/detail pins.
+- `end()` raising a plain `RpcError` again → `turn-failed.test.ts` fails on the
+  name (`Received: "RpcError"`).
+- `TranscriptRow`'s `detail` branch removed → the two `notice-row.test.ts`
+  detail tests fail; adding `numberOfLines={2}` to it → the truncation pin fails.
+
+**e2e (simulator 0B43D716, iOS 26).** `scripts/e2e-gate.sh <udid> --only
+54-turn-error`:
+
+- run 1796236909779: **GATE FAIL** — `54-turn-error FAIL 82s`, on
+  `Assertion is false: id: turn-running is visible` (the 3 s mock delay fix above).
+- (further runs recorded at the end of this section)
+
+Validation beyond this section's evidence: the full `bun run check` runs in the
+orchestrator's gate after this task, not here.
 
 ## Review
 

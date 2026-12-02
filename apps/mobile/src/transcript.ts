@@ -181,6 +181,68 @@ export const TURN_INTERRUPTED_NOTICE = "that turn was interrupted before it fini
 /** A turn whose stream vanished (a cut link): what arrived is what is shown. */
 export const TURN_LOST_NOTICE = "that turn's stream was lost — what reached the phone is shown";
 
+/**
+ * A turn that failed on the DAEMON (`turn_end{stopReason:"error"}`): the fault is
+ * NAMED, and the model's own words hang under it as the notice's `detail`
+ * (docs/fix/mobile-turn-error.md). The Mac's wording, word for word; «Warning ·»
+ * carries the level in WORDS, because the owner is colour-blind and a glyph is
+ * not spoken (D6 — the `○` shape for every system line is a later audit task).
+ */
+export const TURN_FAILED_HEADLINE = "Warning · The model returned an error";
+
+/** The most of a failed turn's own words the transcript shows (the Mac's cap). */
+export const TURN_ERROR_MAX = 600;
+
+/**
+ * Where to look when a failed turn is a CONFIG failure (`model-error.ts`
+ * `REMOTE_MODEL_HINT`): a phone's session always reaches a daemon on another
+ * host, so the model, its endpoint and its key are THAT host's (AGENTS §7).
+ */
+export const TURN_ERROR_HINT =
+  'the daemon runs its own model: check its config and key with "tentacle config" on that host';
+
+/**
+ * "Something to fix in the daemon host's model config": a key (401/403), a wrong
+ * URL or model (404), a proxy (407), or a connect / DNS / timeout failure — the
+ * Mac's own rule (`packages/tui/src/model-error.ts`), mirrored verbatim and
+ * pinned to it by `test/turn-error.test.ts`'s parity table.
+ */
+const TURN_ERROR_CONFIG =
+  /status\s*(?:401|403|404|407)\b|\bECONN[A-Z]+\b|\bETIMEDOUT\b|\bEPIPE\b|\bENOTFOUND\b|\bEAI_AGAIN\b|\bE(?:HOST|NET)UNREACH\b|\bunreachable\b|could not connect|\bapi[-_ ]?key\b|\bunauthori[sz]ed\b|\bauthentication\b/i;
+
+/**
+ * One display line of untrusted text: control characters and runs of whitespace
+ * become one space, bidi overrides/isolates and zero-width characters are
+ * dropped (the TUI's `oneLine`, `packages/tui/src/commands.ts:56-64`, mirrored:
+ * a phone cannot import the TUI).
+ */
+function oneLineForError(text: string): string {
+  return (
+    text
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: flattening untrusted text is the point
+      .replace(/[\u0000-\u001f\u007f-\u009f\s]+/g, " ")
+      .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "")
+      .trim()
+  );
+}
+
+/**
+ * The failed turn's own words, as the phone draws them (its `⎿` line): one
+ * clean line, capped at `TURN_ERROR_MAX` with «…», and — for a config-shaped
+ * failure — the hint that names the RIGHT config. Empty text still reads as a
+ * failure, never as a blank line. The rules are the Mac's
+ * (`modelErrorNotice(error, true)`), deliberately: the two screens say the same
+ * thing about the same failure.
+ */
+export function turnErrorDetail(message: string | undefined): string {
+  const shown = oneLineForError(message ?? "");
+  if (shown === "") {
+    return "turn failed";
+  }
+  const capped = shown.length > TURN_ERROR_MAX ? `${shown.slice(0, TURN_ERROR_MAX - 1)}…` : shown;
+  return TURN_ERROR_CONFIG.test(capped) ? `${capped} — ${TURN_ERROR_HINT}` : capped;
+}
+
 /** How a session that ended elsewhere reads (the screen's banner carries the state). */
 export function closedNotice(reason: EndReason): string {
   if (reason === "gone") {
@@ -372,7 +434,13 @@ export function endTurn(
   const notice = outcomeNotice(input);
   return notice === null
     ? base
-    : push(base, (key) => ({ kind: "notice", key, text: notice.text, ...levelOf(notice) }));
+    : push(base, (key) => ({
+        kind: "notice",
+        key,
+        text: notice.text,
+        ...levelOf(notice),
+        ...(notice.detail === undefined ? {} : { detail: notice.detail }),
+      }));
 }
 
 /** The one LOST notice a turn's loss adds, deduped and never stacked. */
@@ -438,19 +506,19 @@ function isLostNotice(row: Row): row is NoticeRow {
  * wrong too, so it WARNS as well — the glyph is its warning shape, so its text
  * carries the daemon's words with no `⚠` of its own (Review round 1: a `◇ ⚠ …`
  * line mixed the two signals, and `▲ ⚠ …` would draw the same marker twice).
+ *
+ * A `failed` turn is the daemon STATING the fault, so its headline names it and
+ * the daemon's words become the notice's `detail`, cleaned once by
+ * `turnErrorDetail` (docs/fix/mobile-turn-error.md).
  */
 function outcomeNotice(
   input: Extract<TranscriptInput, { type: "turn_ended" }>,
-): { readonly text: string; readonly warn?: true } | null {
+): { readonly text: string; readonly warn?: true; readonly detail?: string } | null {
   switch (input.outcome) {
     case "interrupted":
       return { text: TURN_INTERRUPTED_NOTICE };
     case "failed":
-      return {
-        text:
-          input.message !== undefined && input.message !== "" ? input.message : "the turn failed",
-        warn: true,
-      };
+      return { text: TURN_FAILED_HEADLINE, warn: true, detail: turnErrorDetail(input.message) };
     default:
       // ended / cancelled: the transcript says what happened. `lost` is decided
       // by `foldLostNotice` alone (it needs the turn's id, not just its text).

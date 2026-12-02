@@ -1229,13 +1229,34 @@ function NoticeRowView({ row, palette, look: given }: RowProps): JSX.Element {
           <Text
             style={[typography.footnote, { color: palette.sec }]}
             // The glyph is not read reliably (VoiceOver skips it or says "up
-            // pointing triangle"): the level is spoken in words instead.
-            {...(warn ? { accessibilityLabel: `Warning: ${notice.text}` } : {})}
+            // pointing triangle"): the level is spoken in words instead. A
+            // failed turn needs none — its headline IS the sentence «Warning ·
+            // The model returned an error» (docs/fix/mobile-turn-error.md), and
+            // the label would say "Warning" twice.
+            {...(warn && notice.detail === undefined
+              ? { accessibilityLabel: `Warning: ${notice.text}` }
+              : {})}
           >
             {notice.text}
           </Text>
           {notice.body === undefined ? null : (
             <Text style={[typography.footnote, { color: palette.sec }]}>{notice.body}</Text>
+          )}
+          {notice.detail === undefined ? null : (
+            // A failed turn's own words (docs/fix/mobile-turn-error.md): ALWAYS
+            // shown (unlike `body`), on its own line, hung under the glyph
+            // column, wrapping and never truncated — it is the answer to «why
+            // did that turn fail?». Fold-side `turnErrorDetail` already made it
+            // one line and capped it.
+            <View style={styles.noticeDetail}>
+              <Text
+                // The flow's handle on «the fault was NAMED» (flow 54): a LOST
+                // turn's notice carries no detail at all (plan P9 — XCUITest sees
+                // no text through React Native, only ids).
+                testID="notice-detail"
+                style={[typography.footnote, { color: palette.sec }]}
+              >{`⎿ ${notice.detail}`}</Text>
+            </View>
           )}
         </View>
       </View>
@@ -1368,6 +1389,9 @@ const styles = StyleSheet.create({
   harness: { flexDirection: "row", gap: 6 },
   harnessGlyph: { width: 12, textAlign: "center" },
   harnessBody: { flex: 1, gap: 2 },
+  // A failed turn's own words, under its headline (`⎿`, the TUI's shape): the
+  // body column is `flex: 1`, so it wraps in the width the headline leaves.
+  noticeDetail: { flexDirection: "row" },
   // A context step's open body (docs/feat/mobile-reset-in-timeline.md): the
   // prompt/summary as markdown, tinted secondary — a step's body is a fact.
   contextBody: { gap: 6, paddingTop: 2, paddingBottom: space.transcript / 2 },

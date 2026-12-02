@@ -11,7 +11,7 @@ import { DomainErrorCode, RpcError } from "@tentacle/transport";
 import type { QueueTraceEvent } from "../src/queue-trace.ts";
 import { type ForeignTurn, createSessionFeed, turnOutcome } from "../src/session-feed.ts";
 import { SLICE_MS } from "../src/stream-batch.ts";
-import { type State, initialState } from "../src/transcript.ts";
+import { type State, TURN_LOST_NOTICE, initialState } from "../src/transcript.ts";
 
 /** A feed over a mutable state, with a way to await the streams it started. */
 function harness() {
@@ -483,6 +483,100 @@ describe("turnOutcome (the whole table)", () => {
   test("a stream that threw → lost (even over a stated end that never arrived)", () => {
     expect(turnOutcome({ ended: false, threw: true })).toBe("lost");
     expect(turnOutcome({ ended: true, reason: "end_turn", threw: true })).toBe("lost");
+  });
+
+  test("a turn the daemon STATED as a model failure → failed, never lost", () => {
+    // docs/fix/mobile-turn-error.md: the client raises that one as a typed
+    // `TurnFailedError`, and the feed's `failed` fact is what says so.
+    expect(turnOutcome({ ended: false, failed: { message: "429" } })).toBe("failed");
+    // Precedence: a real cut still wins over a stated failure.
+    expect(turnOutcome({ ended: false, threw: true, failed: { message: "429" } })).toBe("lost");
+  });
+});
+
+/**
+ * The ONE throw that is not a cut link (docs/fix/mobile-turn-error.md): the
+ * daemon stated the failure on `turn_end{stopReason:"error"}` and the client
+ * raises it as `TurnFailedError`. Every other throw a stream can make keeps the
+ * LOST line — pinned here, because a discriminator that swallowed a real loss
+ * would hide a dropped link behind a fake model error.
+ */
+describe("a stream that threw: which kind of failure it was", () => {
+  /** The client's discriminator, reached through a cast (absent before the fix). */
+  async function turnFailed(): Promise<new (code: number, message: string) => Error> {
+    const live = (await import("@tentacle/client")) as unknown as {
+      readonly TurnFailedError?: new (code: number, message: string) => Error;
+    };
+    expect(typeof live.TurnFailedError).toBe("function");
+    return live.TurnFailedError as new (
+      code: number,
+      message: string,
+    ) => Error;
+  }
+
+  async function* failing(error: unknown): AsyncIterable<SessionEvent> {
+    yield { type: "user_message", text: "ask" };
+    yield { type: "text", delta: "half an ans" };
+    throw error;
+  }
+
+  const shownText = (state: State): string | undefined => {
+    const last = state.rows.at(-1);
+    return last?.kind === "notice" ? last.text : undefined;
+  };
+
+  test("the client's TurnFailedError folds the model's error, and still throws", async () => {
+    const Failed = await turnFailed();
+    const reason = "model request failed with status 429: rate limited";
+    const h = harness();
+    const stream = h.feed.ownTurn("t1", failing(new Failed(0, reason)));
+    // The caller learns the failure's own words (a refusal's text is the awaiter's).
+    await expect(stream).rejects.toThrow(reason);
+    // What arrived before the throw is kept: the prompt and the half answer.
+    expect(h.states().rows.map((r) => r.kind)).toEqual(["user", "assistant", "notice"]);
+    expect(shownText(h.states())).toBe("Warning · The model returned an error");
+    const last = h.states().rows.at(-1);
+    expect(last?.kind === "notice" ? last.detail : undefined).toBe(reason);
+    expect(last?.kind === "notice" ? last.level : undefined).toBe("warn");
+    expect(h.states().turn).toBeNull(); // the bracket closed either way
+  });
+
+  test("a plain transport error is still a LOST stream", async () => {
+    const h = harness();
+    await expect(h.feed.ownTurn("t1", failing(new TypeError("link cut")))).rejects.toThrow(
+      "link cut",
+    );
+    expect(shownText(h.states())).toBe(TURN_LOST_NOTICE);
+  });
+
+  test("another RpcError (the daemon lost the session) is still LOST, never a model error", async () => {
+    const h = harness();
+    const lost = new RpcError(
+      DomainErrorCode.UnknownSession,
+      "the daemon lost the session; the turn in flight was not re-run",
+    );
+    await expect(h.feed.ownTurn("t1", failing(lost))).rejects.toThrow("the daemon lost");
+    expect(shownText(h.states())).toBe(TURN_LOST_NOTICE);
+  });
+
+  test("the turn-end trace carries the CLASS, never the message (F16)", async () => {
+    const Failed = await turnFailed();
+    let state: State = initialState;
+    const traces: QueueTraceEvent[] = [];
+    const feed = createSessionFeed({
+      state: () => state,
+      put: (next) => {
+        state = next;
+      },
+      setForeign: () => {},
+      trace: (event) => traces.push(event),
+    });
+    const secret = "model request failed with status 401: Invalid API Key sk-not-a-real-key";
+    await expect(feed.ownTurn("t1", failing(new Failed(0, secret)))).rejects.toThrow("status 401");
+    const end = traces.find((event) => event.kind === "turn-end");
+    expect(end?.kind === "turn-end" ? end.outcome : undefined).toBe("failed");
+    // The log is text-free: the class and the numeric code, never the words.
+    expect(JSON.stringify(end)).not.toContain("sk-not-a-real-key");
   });
 });
 

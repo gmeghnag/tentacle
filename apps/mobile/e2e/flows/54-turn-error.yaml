@@ -1,0 +1,78 @@
+appId: so.tentacle.app
+---
+# 54 (docs/fix/mobile-turn-error.md): a turn that fails ON THE MODEL says the
+# model's error — «Warning · The model returned an error» and the daemon's own
+# words under it — instead of «that turn's stream was lost». The mock answers an
+# HTTP status instead of streaming (`MODELFAIL <status>`, e2e/mock-model.ts), so
+# the daemon states `turn_end{stopReason:"error"}` and the phone folds it.
+#
+# XCUITest sees NO text through React Native (plan P9), so the drawn shape is
+# asserted by id: only a FAILED turn's notice carries a detail line
+# (`notice-detail`); a LOST one never does. That id does not exist on the buggy
+# build — this flow's red. 429 first (the retry policy gives up after two
+# retries), then 401 (never retried at all).
+- runFlow: _pair.yaml
+- tapOn:
+    id: "computer-${output.computerId}"
+- assertVisible:
+    id: "sessions-list"
+# Scrolled to first: earlier flows' sessions sit above it (newest first),
+# so in the full suite it can be below the fold (docs/fix/mobile-e2e-reds.md).
+- scrollUntilVisible:
+    element:
+      id: "session-${ALPHA_ID}"
+    direction: DOWN
+- tapOn:
+    id: "session-${ALPHA_ID}"
+- assertVisible:
+    id: "session-view"
+- tapOn:
+    id: "composer-input"
+- inputText: "MODELFAIL 429"
+# The keyboard covers the composer's button: dismiss it before the tap (found by
+# the first iOS 26 run in the other flows).
+- hideKeyboard
+- tapOn:
+    id: "composer-send"
+- extendedWaitUntil:
+    visible:
+      id: "turn-running"
+    timeout: 20000
+# The turn ends by itself (a failed turn is over, not stuck) and its failure is
+# DRAWN with the daemon's words: the detail line is the id a LOST turn lacks.
+- extendedWaitUntil:
+    visible:
+      id: "notice-detail"
+    timeout: 120000
+- runScript:
+    file: "54-model-error.js"
+    env:
+      FAIL_PROMPT: "MODELFAIL 429"
+- tapOn:
+    id: "composer-input"
+- inputText: "MODELFAIL 401"
+- hideKeyboard
+- tapOn:
+    id: "composer-send"
+- extendedWaitUntil:
+    visible:
+      id: "turn-running"
+    timeout: 20000
+# `turn-idle` once `turn-running` has been SEEN: a 401 is not retried, so it
+# fails at once, and the composer is usable again — nothing hangs on an
+# unretryable error (the mock holds a failing answer 3 s, so both turns are
+# catchable running).
+- extendedWaitUntil:
+    notVisible:
+      id: "turn-running"
+    timeout: 120000
+- extendedWaitUntil:
+    visible:
+      id: "turn-idle"
+    timeout: 20000
+# The last step is the DAEMON's truth (plan P9): the mock was really asked the
+# failing prompt and no turn is running.
+- runScript:
+    file: "54-model-error.js"
+    env:
+      FAIL_PROMPT: "MODELFAIL 401"

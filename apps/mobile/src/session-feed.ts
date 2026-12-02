@@ -20,9 +20,12 @@
  * - an end `reason` of `cancelled` is CANCELLED; any other end reason is ENDED;
  * - a stream that closed with NO `turn_end` was INTERRUPTED (a re-attach's
  *   resync replaces the rows, F8);
- * - a stream that THREW is LOST (`TURN_LOST_NOTICE`).
+ * - a stream that THREW is LOST (`TURN_LOST_NOTICE`) — unless what it threw was
+ *   the client's `TurnFailedError`, the ONE throw the daemon STATED as a model
+ *   failure: that one shows the model's own error (docs/fix/mobile-turn-error.md).
  */
 import type { SessionActivity, SessionEvent } from "@tentacle/client";
+import { TurnFailedError } from "@tentacle/client";
 import type { AttachmentRef } from "@tentacle/protocol";
 import { type ErrorShape, errorShape } from "./app-log.ts";
 import type { QueueTrace } from "./queue-trace.ts";
@@ -52,6 +55,13 @@ export interface TurnEndFacts {
   /** The stream threw instead of closing (a cut link, a failed send). */
   readonly threw?: true;
   /**
+   * The stream threw the client's `TurnFailedError`: the DAEMON stated this turn
+   * failed on the model (`turn_end{stopReason:"error"}`), so the phone shows its
+   * words instead of «the stream was lost» (docs/fix/mobile-turn-error.md).
+   * Every other throw leaves this absent and stays LOST.
+   */
+  readonly failed?: { readonly message: string };
+  /**
    * What a throwing stream threw, as the log may carry it: the error CLASS and
    * its numeric code, never its message (`app-log.ts` `errorShape`; F16). Carried
    * to the `turn-end` trace line so a device capture names the next LOST
@@ -63,8 +73,12 @@ export interface TurnEndFacts {
 
 /** The outcome to fold for a stream that closed: one of the five, never guessed. */
 export function turnOutcome(facts: TurnEndFacts): TurnOutcome {
+  // A real cut wins even over a stated failure: nothing reached the phone.
   if (facts.threw === true) {
     return "lost";
+  }
+  if (facts.failed !== undefined) {
+    return "failed";
   }
   if (facts.ended !== true) {
     return "interrupted";
@@ -443,7 +457,14 @@ function foldStream(
     }
     closed = true;
     const outcome = turnOutcome(facts);
-    deps.put(apply(deps.state(), { type: "turn_ended", turnId, outcome }));
+    deps.put(
+      apply(deps.state(), {
+        type: "turn_ended",
+        turnId,
+        outcome,
+        ...(facts.failed === undefined ? {} : { message: facts.failed.message }),
+      }),
+    );
     deps.trace?.({
       kind: "turn-end",
       turnId,
@@ -522,11 +543,19 @@ function foldStream(
       pace?.release();
     } catch (error) {
       // The stream threw: its outcome can never arrive (`remote-session.ts`
-      // `fail`). Said as LOST, never as a silent stop (F8/F19) — and the error
-      // still reaches whoever awaited this, which is how a refusal gets its
-      // text back. What a backlog still held arrived BEFORE the loss.
+      // `fail`). A link that died is said as LOST, never as a silent stop
+      // (F8/F19); a turn the DAEMON stated as failed on the model is the one
+      // exception — the client raises THAT one as `TurnFailedError`, so the
+      // phone shows the real error instead of «the stream was lost»
+      // (docs/fix/mobile-turn-error.md). The error still reaches whoever awaited
+      // this, which is how a refusal gets its text back. What a backlog still
+      // held arrived BEFORE the end.
       pace?.release();
-      finish({ ended: false, threw: true, cause: errorShape(error) });
+      finish(
+        error instanceof TurnFailedError
+          ? { ended: false, failed: { message: error.message }, cause: errorShape(error) }
+          : { ended: false, threw: true, cause: errorShape(error) },
+      );
       pace?.end();
       throw error;
     }

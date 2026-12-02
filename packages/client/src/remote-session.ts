@@ -109,6 +109,25 @@ import {
 /** `/model` on a pod session: its model is the laptop's, never its daemon's (AGENTS §7). */
 const MODEL_SWITCH_UNTRUSTED = "model switching is not available in a container session";
 
+/**
+ * A turn the DAEMON said failed: `turn_end{stopReason:"error", error:{…}}`
+ * (`end()` below is its ONLY producer).
+ *
+ * Its own class because it is the one failure a stream STATES as a fault, and a
+ * consumer has to tell it from every other throw its iterator can make — a cut
+ * link, a session lost or closed elsewhere, a cancelled send-now, all of them
+ * plain `RpcError`s (docs/fix/mobile-turn-error.md). Those keep saying «the
+ * stream was lost»; this one shows the model's own error. `code` and `message`
+ * are the turn's, exactly as the base class carried them, so every existing
+ * `RpcError` consumer (the TUI included) sees no change.
+ */
+export class TurnFailedError extends RpcError {
+  constructor(code: number, message: string) {
+    super(code, message);
+    this.name = "TurnFailedError";
+  }
+}
+
 /** Own turns remembered by `ownsTurn` after they end (the oldest fall off). */
 const MINTED_TURNS_MAX = 256;
 
@@ -3031,9 +3050,10 @@ export class RemoteSession implements SessionStreamListener {
     }
     turn.ended = true;
     if (outcome.stopReason === "error") {
-      // Same class the old `prompt` rejection had, so the TUI renders it alike.
+      // Same class the old `prompt` rejection had, so the TUI renders it alike —
+      // named, so a consumer can tell the model's failure from a lost link.
       turn.queue.fail(
-        new RpcError(
+        new TurnFailedError(
           outcome.error?.code ?? JsonRpcErrorCode.InternalError,
           this.client.laptopText(outcome.error?.message ?? "turn failed"),
         ),

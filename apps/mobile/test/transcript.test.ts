@@ -296,10 +296,12 @@ describe("a turn's stream", () => {
     expect(state.rows.at(-1)).toEqual({
       kind: "notice",
       key: state.rows.at(-1)?.key as string,
-      // The daemon's words as they came; the WARNING marker is the `▲` glyph
-      // (Review round 1, finding 1 — `◇ ⚠ boom` mixed the two signals).
-      text: "the model refused",
+      // The HEADLINE names the fault, the daemon's words hang under it as the
+      // detail (docs/fix/mobile-turn-error.md); the WARNING marker is the `▲`
+      // glyph (Review round 1, finding 1 — `◇ ⚠ boom` mixed the two signals).
+      text: "Warning · The model returned an error",
       level: "warn",
+      detail: "the model refused",
     });
   });
 
@@ -708,7 +710,9 @@ describe("harness levels: the TUI's table, so the phone can draw `▲` vs `◇`"
       outcome: "failed",
       message: "boom",
     });
-    expect(failed.rows[0]?.kind === "notice" ? failed.rows[0].text : "").toBe("boom");
+    expect(failed.rows[0]?.kind === "notice" ? failed.rows[0].text : "").toBe(
+      "Warning · The model returned an error",
+    );
     // ...and it is a fault, so it warns like a lost stream (Review round 1).
     expect(levelOfRow(failed.rows[0])).toBe("warn");
   });
@@ -910,15 +914,19 @@ describe("local_notice (docs/feat/mobile-hub-commands.md C2 item 12)", () => {
 });
 
 describe("a server-side model error (docs/fix/model-stream-error.md)", () => {
-  // Parity pin with the Mac TUI: green on both trees, not the red test.
-  test("the failed turn's message is the notice, word for word", () => {
+  // The Mac's wording, word for word: the headline above, the message below
+  // (`model-error.ts`, pinned by `turn-error.test.ts`'s parity table).
+  test("the failed turn's message is the detail under the named fault", () => {
     const message = "model server error: Context size has been exceeded.";
     const state = fold([
       { type: "turn_started", turnId: "t", own: true },
       { type: "turn_ended", turnId: "t", outcome: "failed", message },
     ]);
     const last = state.rows.at(-1);
-    expect(last?.kind === "notice" ? last.text : undefined).toBe(message);
+    expect(last?.kind === "notice" ? last.text : undefined).toBe(
+      "Warning · The model returned an error",
+    );
+    expect(last?.kind === "notice" ? last.detail : undefined).toBe(message);
     expect(last?.kind === "notice" ? last.level : undefined).toBe("warn");
   });
 });

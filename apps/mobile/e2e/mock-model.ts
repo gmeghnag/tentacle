@@ -11,6 +11,8 @@
  *   wire for flow 08/09/10 to answer from the phone or the laptop;
  * - `SLOW …` streams a few seconds and then ENDS (the running indicator is
  *   observable, and `turn-idle` follows);
+ * - `MODELFAIL <status>` (flow 54) answers that HTTP status instead of streaming:
+ *   the turn fails ON THE MODEL, and the phone must say so in the model's words;
  * - `SHOWCASE …` answers with `SHOWCASE_MD` (the screenshot flow's markdown);
  * - `AGENTS27` / `SHELLJOB27` (flow 27) launch two background children and a
  *   background shell job; a child (`CHILDSTEPS n`) takes n slow `fs_read` steps;
@@ -322,6 +324,36 @@ export function promptLine(prompt: string, word: string): boolean {
 }
 
 /**
+ * A prompt whose model call must FAIL, with that HTTP status: `MODELFAIL <status>`
+ * (flow 54, docs/fix/mobile-turn-error.md). The provider turns the answer into a
+ * model error, the daemon states it on `turn_end{stopReason:"error"}` and the
+ * phone must show ITS words — not «that turn's stream was lost».
+ */
+const MODEL_FAIL = /^MODELFAIL (\d{3})$/;
+
+/** The body the failing answer carries (it is what the phone's detail shows). */
+export const MODEL_FAIL_MESSAGE = "the mock model was asked to fail";
+
+/**
+ * How long a failing answer takes. A real provider answers a 401 at once and the
+ * retry policy spends ~1 s on a 429, so a flow would never CATCH the turn
+ * running — and a step that waits for `turn-running` would fail on a turn that
+ * did happen. Three seconds is what makes both turns observable.
+ */
+const MODEL_FAIL_DELAY_MS = 3_000;
+
+/** The status a `MODELFAIL <status>` prompt asks for, or null for any other prompt. */
+export function modelFailStatus(prompt: string): number | null {
+  for (const line of prompt.split("\n")) {
+    const match = MODEL_FAIL.exec(line.trim());
+    if (match?.[1] !== undefined) {
+      return Number(match[1]);
+    }
+  }
+  return null;
+}
+
+/**
  * `CALL <tool> <json args>` lines (the QA sweep, docs/fix/mobile-qa-sweep.md):
  * the round calls each named tool with those arguments, in order. `[]`: none.
  * A line whose JSON does not parse is not a call.
@@ -419,9 +451,24 @@ export function startMockModel(options: MockModelOptions = {}): MockModel {
     port: 0,
     hostname: "127.0.0.1",
     idleTimeout: 0,
-    fetch(req) {
+    async fetch(req) {
       if (req.method === "GET") {
         return Response.json({ ok: true });
+      }
+      // Flow 54: a prompt that asks the model to FAIL. The answer is an HTTP
+      // error, so the stream below never runs — recorded here instead, because
+      // `/model-prompts` is the flow's daemon-side truth that the turn really
+      // reached the model.
+      const probe = (await req
+        .clone()
+        .json()
+        .catch(() => ({}))) as unknown;
+      const asked = lastUserText(probe);
+      const failStatus = modelFailStatus(asked);
+      if (failStatus !== null) {
+        prompts.push(asked);
+        await Bun.sleep(MODEL_FAIL_DELAY_MS);
+        return Response.json({ error: { message: MODEL_FAIL_MESSAGE } }, { status: failStatus });
       }
       return new Response(
         stream(req, {
