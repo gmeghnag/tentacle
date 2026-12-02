@@ -5,6 +5,8 @@ the rest are "value-add" improvements layered on the harness.
 
 ## Owner review queue
 
+- [ ] **fix/scrub-personal-details** (owner 2026-12-02 ~17:25 «si») — tracked files carry the owner's LAN addresses, computer name, a tailnet address and other private words; replace with documentation values (RFC 5737, `my-mac`) and add a gate test that blocks new ones (denylist kept in a gitignored file). No history rewrite. Type: fix · Size: M · Blast: cross-module · Suited: Sonnet.
+
 - [ ] **fix/mobile-offline-scope** (owner 2026-12-02 ~16:50 «si aggiungi la fix») — stopping ONE project's daemon made all 3 paired folders on the phone go offline for ~1 s; only the stopped one should. Repro first (app per-computer state vs shared relay link), then fix + red-first test. After fix/mobile-stale-running. Type: fix · Size: S–M · Blast: cross-module · Suited: Sonnet plan/review, DeepSeek exec.
 
 - [ ] **fix/desktop-indicator-single** (owner 2026-12-02 ~16:40 «grazie per il fix») — every tentacle process spawns its own desktop helper, each with its own menu-bar/tray icon (owner saw 4–5). One indicator per user session; its menu lists every armed session and stop / kill switch / hotkey stop EVERY process. macOS + Windows. Type: fix · Size: M · Blast: load-bearing (the stop path is a safety control) · Suited: Opus plan/review, Sonnet exec.
