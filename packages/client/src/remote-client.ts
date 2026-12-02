@@ -5656,6 +5656,8 @@ export class RemoteClient {
           .request(action.request, {
             signal: controller.signal,
             ...(action.turnId !== undefined ? { turnId: action.turnId } : {}),
+            // The row the phone draws as `waiting for you` (mobile-tool-group-live D5).
+            ...(action.toolCallId !== undefined ? { toolCallId: action.toolCallId } : {}),
             ...(action.agent !== undefined ? { agent: action.agent } : {}),
             ...(action.workflow !== undefined ? { workflow: action.workflow } : {}),
             ...(action.requestId !== undefined ? { requestId: action.requestId } : {}),

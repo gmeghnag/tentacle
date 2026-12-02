@@ -214,12 +214,18 @@ export function createJobLedgerMemo(): (state: SessionScreenState) => JobLedger 
   };
 }
 
-function listFacts(rows: readonly Row[], running: boolean, ledger: JobLedger): ListFacts {
+function listFacts(
+  rows: readonly Row[],
+  running: boolean,
+  ledger: JobLedger,
+  /** The call an ask is pending for (docs/feat/mobile-tool-group-live.md D5). */
+  askedCallId: string | null = null,
+): ListFacts {
   // The job projection runs FIRST (D11): `settled`, `cells`, `looks` and the
   // live slot all read the projected rows, so a folded read is never drawn twice
   // and never becomes the live row (a later read always follows it).
   const projected = projectJobRows(rows, ledger);
-  const layout = stepLayout(projected, running, isBlockRow);
+  const layout = stepLayout(projected, running, isBlockRow, askedCallId ?? undefined);
   const live = liveRow(projected, running);
   return {
     settled: live === null ? projected : projected.slice(0, -1),
@@ -242,11 +248,24 @@ export function createListMemo(): typeof listFacts {
     rows: readonly Row[];
     running: boolean;
     ledger: JobLedger;
+    askedCallId: string | null;
     facts: ListFacts;
   } | null = null;
-  return (rows, running, ledger) => {
-    if (last === null || last.rows !== rows || last.running !== running || last.ledger !== ledger) {
-      last = { rows, running, ledger, facts: listFacts(rows, running, ledger) };
+  return (rows, running, ledger, askedCallId = null) => {
+    if (
+      last === null ||
+      last.rows !== rows ||
+      last.running !== running ||
+      last.ledger !== ledger ||
+      last.askedCallId !== askedCallId
+    ) {
+      last = {
+        rows,
+        running,
+        ledger,
+        askedCallId,
+        facts: listFacts(rows, running, ledger, askedCallId),
+      };
     }
     return last.facts;
   };
@@ -280,6 +299,7 @@ export function deriveSlices(
     s.view.rows,
     s.view.composer.running,
     ledgerOf(s),
+    s.sheet.kind === "asking" ? s.sheet.callId : null,
   );
   Object.assign(out.rows as object, {
     link: s.transcript.link,

@@ -33,6 +33,31 @@ const show = (actions: readonly RouterAction[]): string[] =>
 // are LAPTOP-INTERNAL — a daemon cannot forge either, and `auto` never travels
 // back — which is what lets auto-accept answer a move from facts only the laptop
 // holds (AGENTS §7, single broker + "a pod is not trusted").
+// docs/feat/mobile-tool-group-live.md D5: the ask's call id reaches the phone's
+// requester options, so the phone can take THAT call out of the live slot. It is
+// the row's own id, so it is passed through unchanged (a re-formatted id would
+// match no row); display only — the sheet, not this id, decides anything (§7).
+describe("the ask's toolCallId (docs/feat/mobile-tool-group-live.md D5)", () => {
+  test("a permission prompt carries the update's toolCallId", () => {
+    const r = new PermissionRouter();
+    const [a] = r.request("S", req("r1", { toolCallId: "call-7" }));
+    expect(a?.kind === "prompt" ? a.toolCallId : undefined).toBe("call-7");
+  });
+
+  test("a question carries it too", () => {
+    const r = new PermissionRouter();
+    const [a] = r.request("S", {
+      type: "question_request",
+      requestId: "q1",
+      toolCallId: "call-9",
+      title: "acme asks",
+      question: "Which branch?",
+      maxChars: 4000,
+    });
+    expect(a?.kind === "prompt" ? a.toolCallId : undefined).toBe("call-9");
+  });
+});
+
 describe("the hop's laptop-internal fields never cross the wire", () => {
   test("toPermissionRequest yields no `kind` and no `hopAuto`, whatever the update says", () => {
     const r = new PermissionRouter();

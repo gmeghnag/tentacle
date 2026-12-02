@@ -850,6 +850,29 @@ describe("permission events at the client (router + broker over a fake daemon)",
   }
   const settle = () => new Promise((r) => setTimeout(r, 10));
 
+  test("the ask's toolCallId reaches the requester options (docs/feat/mobile-tool-group-live.md D5)", async () => {
+    // Mutation: drop `toolCallId` from the prompt action (or from the options
+    // built here) → the phone cannot pick the waiting row → red.
+    const seen: (string | undefined)[] = [];
+    const broker = new PermissionBroker((_req, options) => {
+      seen.push(options?.toolCallId);
+      return new Promise(() => {});
+    });
+    const r = await rig(broker);
+    r.send({
+      type: "permission_request",
+      requestId: "r9",
+      toolCallId: "call-9",
+      tool: "shell",
+      title: "Run a shell command",
+      explanation: "cmd-r9",
+      options: OPTIONS,
+    });
+    await settle();
+    expect(seen).toEqual(["call-9"]);
+    r.client.close();
+  });
+
   test("display-only (pod-trust): a permission_resolved never answers and never pre-approves a later request", async () => {
     // Mutation: let the router cache an `allow_always` outcome and answer the
     // next request itself → `asked` stays 1 and a resolve is sent → red.

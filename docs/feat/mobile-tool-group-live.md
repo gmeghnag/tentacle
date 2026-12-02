@@ -409,4 +409,144 @@ the property's assertion, then green.
 
 ## Execution
 
+*— claude-opus-5-5, 2026-12-02* (resumed DeepSeek's partial tree after a
+watchdog stop; its edits were kept after review, the gaps below filled in)
+
+**Load-bearing check, re-run.** `repro-main.ts` (main checkout, `f20930c9`)
+vs `repro.ts` (this worktree):
+
+```
+main:   A lone running call: {"cells":[["r1","hidden"],["c1","step"]],"tail":null}
+        B group of 2, then thinking: {"cells":[["r2","hidden"],["c1","group"],["c2","member"]],"tail":{"up":true}}
+branch: A lone running call: {"cells":[["r1","groupThought"],["c1","group"]],"tail":null}
+        B group of 2, then thinking: {"cells":[["r2","hidden"],["c1","group"],["c2","member"]],"tail":{"up":false}}
+```
+
+On main, A is a plain step and B has two live rows. On the branch, A is a group
+and B's footer is the only slot (`c1` has `phase: "thinking"`, so it draws
+nothing).
+
+**As built, in plan order:**
+
+1. Core D1: `toolRunGroups(rows, running, opts?: { minRun })`, defaulting to
+   2 (`packages/core/src/tool-run-groups.ts:42-63`). The test is
+   `tool-run-groups.test.ts` «toolRunGroups minRun».
+2. Client D5: `RouterAction.prompt.toolCallId`, passed through unchanged
+   (`permission-router.ts:60-67`, `:537`), and `RemoteClient` hands it to the
+   requester options (`remote-client.ts:5659-5660`). Tested for a prompt and a
+   question (router) and through a fake daemon (`remote.test.ts`).
+3. TUI D6: both `askedCallId` feeds were removed (`App.tsx:1201-1209`,
+   `:1251-1260`). The pin test (`tool-group-app.test.tsx`) raises an ask with
+   `toolCallId` = a member: the run stays one row.
+4. Sheet: `SheetState.asking.callId` (`permission-sheet.ts:118-125`, `:572`).
+5. `tool-steps.ts`:
+   - `minRun: 1`;
+   - `phase` replaces `live`, and `done` is gone;
+   - `slotThinking` turns `tail.up` off;
+   - `groupItems` builds the expanded list (folded and trailing thought
+     batches, in row order, on one thread), and `groupThoughtCellView` draws
+     a thought only while the group is open;
+   - `askedCallId` makes that call `solo` and gives it `waiting`, and
+     `stepRowView(…, waiting)` draws a ring + `waiting for you` with no
+     clock and no blink.
+6. `session-store.ts`: `askedCallId` comes from `s.sheet` into `list` and the
+   memo key.
+7. `transcript-cell.ts`: equality covers `phase`, `waiting` and
+   `groupThought` (`ms`/thread), and `groupOpenOf` knows `groupThought`.
+8. `TranscriptRow.tsx`: `DoneNote`/`DONE_NOTE_TICK_MS` are deleted, the
+   `groupThought` row is drawn in `ReasoningRowView`, and `waiting` is passed
+   into `stepRowView`.
+9. e2e (D7):
+   - `mock-model.ts`: TOOLGROUP53 now thinks before each round, and SLOWLY
+     before round 2 (`thinkMs` × 3). A new `TOOLGROUP53ONE` prompt makes one
+     `fs_read` call.
+   - `53-tool-group`: while round 2 thinks, the slot is the footer alone (no
+     `tool-mocked-*`, no `group-group:*`, no ` done`), with a shot. Expanded,
+     `thought-*` rows show. A lone call shows `Ran 1 tool, collapsed`, with a
+     shot.
+   - `08-permission`: `waiting for you` is visible while the ask is parked and
+     gone after Allow. The group is tapped to reach the step.
+   - `08b`/`08c`: the group is tapped before the step asserts.
+   - `29-tool-rows`: while round 3 thinks, no step row is visible (it used to
+     assert the finished error step).
+   - `31`, `38`/`_runrow-turn`, `41-*`, `50`, `27` are unchanged. They already
+     tap the group, or assert only while a call runs.
+10. `bun run mockup-kit`: only `--m-transcript-row-k-done-note-tick-ms` goes
+    away (`tokens.css`, `kit-data.json`).
+11. `changelog.d/mobile-tool-group-live.changed.md`.
+
+**Drift.**
+
+- *Added test:* the plan had no store test. `session-store.test.ts` «an
+  asking sheet's callId marks its call `waiting`» pins the `sheet → list`
+  wiring.
+- *D2 expanded-while-thinking:* `tail.up` is `false` whenever the open group
+  is in its thinking phase, expanded or not. `stepLayout` does not know the tap
+  state, and moving it there would make the layout read `openSteps`. So, when
+  expanded, the footer draws without a thread line joining it to the list.
+  This is cosmetic only, and is recorded here for the Review.
+
+**Red → green.**
+
+- The repro above is red on main and green here.
+- Every new unit test was shown red by mutating the code back to main's
+  behaviour, then green on revert. In the list below, *red* means those tests
+  failed under the mutation, and the number is how many failed.
+  - core `>= 2` hard-coded: both minRun tests red.
+  - phone `minRun: 1` dropped: 11 red, including the lone-call test.
+  - `row.key === askedCallId` dropped: (e) red.
+  - `waiting: true` dropped: (e) red.
+  - the `"thinking"` branch of `groupCellView` dropped: (b) red.
+  - `!slotThinking` dropped: 4 red (footer/thread tests).
+  - `groupThought` not set: 8 red, including (d).
+  - transcript-cell, each comparison dropped on its own: `phase`, `waiting`
+    and `ms` each turn the redraw test red.
+  - sheet `callId` set for an agent's ask too: the sheet test red.
+  - store passes `null`: the store test red.
+  - router drops `toolCallId`: both router tests red.
+  - `RemoteClient` drops it: the remote test red.
+  - TUI re-feeds `pendingCallId`: the D6 pin red.
+- All were reverted. The diffstat was identical before and after.
+
+**Narrow gate.**
+
+- The 11 touched test files: 416 pass, 0 fail.
+- `e2e-flows` + `e2e-mock-toolrows`: 86 pass.
+- `tsc -p apps/mobile`: clean.
+- `biome check` on the changed files: clean after `--write` (formatting
+  only).
+
+**Bug found by e2e (and fixed).**
+
+- *What happened.* The simulator showed the asked call still as the live slot
+  (`Write a.txt · 25 s`), with no `waiting for you`.
+- *Why.* A phone tool row's `key` is its own row key (`transcript.ts`
+  `pushTool`), NOT the call id (`row.id`). The plan's `askedCallId` was
+  matched against `row.key`.
+- *Why the unit tests missed it.* Their fixture set `key === id`.
+- *Fix.*
+  - `tool-steps.ts` `groupInputOf` uses `row.id === askedCallId`.
+  - The `waiting` flag goes on the cell of the row whose `id` matches.
+  - The D5 test and the store test now use `id = call-<key>`. The D5 test
+    also asserts that the row KEY marks nothing. It was shown red on the
+    key-matching code (1 fail), then green.
+- *Same cause in the flows.* The group testID is `group-group:<first row
+  key>`, so `08`/`08b`/`08c` tap `group-group:.*` (`index: -1`), not
+  `group-group:<callId>`.
+
+**e2e:**
+
+- *Run 1* (`1796204334333`, the build before the fix):
+  `GATE FAIL — 8 passed, 3 failed (of 11)`. These passed: 27, 29 (with its
+  new single-slot assertion), 31, 38, 41 ×2, 50, and 53 (thinking slot alone,
+  `thought-*` rows, lone `Ran 1 tool`). The three 08 flows failed on the
+  key/id bug above.
+- *Run 2* (`1796205925307`, the 08 flows, after the fix):
+  `GATE PASS — 3 passed, 0 failed (of 3; 211 s)`. Together, the 11 affected
+  flows all pass.
+- *Not run:* the full e2e suite (the orchestrator's gate).
+- *Red on main:* not built separately. Main's flows hold none of the new
+  assertions, and the new ones (29's slot, 53's slot/lone/thoughts, 08's
+  waiting row) assert behaviour main's code lacks (repro above).
+
 ## Review

@@ -12,6 +12,7 @@
 import {
   type GroupInput,
   type JobRowView,
+  type ToolRunGroup,
   groupSummary,
   shellExitCode,
   shellRowParts,
@@ -43,6 +44,11 @@ export interface StepNodeCell {
   readonly thought: string | null;
   readonly thoughtFirst: boolean;
   readonly thread: ThreadPos;
+  /**
+   * The call the ask is for (docs/feat/mobile-tool-group-live.md D5): a steady
+   * ring and «waiting for you», no clock and no blink. Absent: an ordinary step.
+   */
+  readonly waiting?: boolean;
 }
 
 export type StepCell =
@@ -55,21 +61,38 @@ export type StepCell =
    */
   | StepNodeCell
   /**
-   * The FIRST row of a run of ≥ 2 calls (docs/feat/tool-group.md): the anchor
-   * that draws the group's row (`groupCellView`), so keys and indices never move.
-   * `step` is what the row would draw alone; `current` the call a live row shows.
+   * The FIRST row of a run of at least `minRun` calls (docs/feat/tool-group.md):
+   * the anchor that draws the group's row (`groupCellView`), so keys and indices
+   * never move. `step` is what the row would draw alone; `current` the call a
+   * live row shows.
    */
   | {
       readonly kind: "group";
       readonly groupKey: string;
       readonly summary: string;
-      readonly live: boolean;
+      /**
+       * The live slot (docs/feat/mobile-tool-group-live.md D2): `null` closed (the
+       * summary row), `"tool"` open with `current` live (this row IS the live
+       * step), `"thinking"` open while the model thinks (the footer «Thinking» is
+       * the slot, this row draws nothing collapsed).
+       */
+      readonly phase: "tool" | "thinking" | null;
       readonly current: ToolRow;
-      readonly done: number;
       readonly step: StepNodeCell;
     }
   /** Any other row of that run: today's step when the group is open, else nothing. */
   | { readonly kind: "member"; readonly groupKey: string; readonly step: StepNodeCell }
+  /**
+   * A thought of the group's expanded list (docs/feat/mobile-tool-group-live.md
+   * D4): set on the batch's FIRST row, the others stay `hidden`. Drawn only while
+   * the group is expanded (`groupThoughtCellView`).
+   */
+  | {
+      readonly kind: "groupThought";
+      readonly groupKey: string;
+      readonly ms: number | undefined;
+      readonly thread: ThreadPos;
+    }
   /**
    * An orphan thought: reasoning with no tool to fold into (Owner Q1), drawn
    * `Thought · 12 s`, collapsed and not expandable (owner decision 2,
@@ -255,6 +278,12 @@ export function stepLayout(
   rows: readonly Row[],
   running: boolean,
   isBlock: (row: ToolRow) => boolean = () => false,
+  /**
+   * The call an ask is pending for (docs/feat/mobile-tool-group-live.md D5): it
+   * leaves the live slot for its own `waiting` row, and the steps before it close
+   * into `Ran …`. Absent: no ask is up.
+   */
+  askedCallId?: string,
 ): StepLayout {
   const thinking = isThinking(rows, running);
   const merged = mergedResetCalls(rows);
@@ -263,6 +292,15 @@ export function stepLayout(
   // context step (hidden cells are transparent).
   const runs: Node[][] = [[]];
   let pending: ReasoningRow[] = [];
+
+  const input: GroupInput[] = rows.map((row) => groupInputOf(row, merged, isBlock, askedCallId));
+  // The phone passes `minRun: 1`: a lone call groups too (docs/feat/mobile-tool-group-live.md
+  // D1). The TUI keeps core's default (2), so its frames are unchanged.
+  const groups = toolRunGroups(input, running, { minRun: 1 });
+  const slotThinking = groups.some((g) => {
+    const live = g.open ? rows[g.current] : undefined;
+    return live?.kind === "tool" && !isLiveStatus(live.status);
+  });
 
   const node = (n: Node): void => {
     runs[runs.length - 1]?.push(n);
@@ -334,6 +372,10 @@ export function stepLayout(
     batchOpen = false;
   }
 
+  // The live tail's own reasoning stays the footer's: it becomes a groupThought
+  // only once it is no longer the live tail (D4).
+  const liveTail = thinking ? (pending[0]?.key ?? undefined) : undefined;
+
   // Trailing reasoning: the live tail shows it, else it is an orphan.
   let tailThought = "";
   if (thinking && pending.length > 0) {
@@ -346,9 +388,10 @@ export function stepLayout(
     flushOrphan();
   }
 
-  // The tail continues the thread only if the last non-hidden row is a node.
+  // The tail continues the thread only if the last non-hidden row is a node —
+  // and not while the open group's slot IS the footer «Thinking» (D2).
   const last = runs.at(-1) ?? [];
-  const tailJoins = thinking && last.length > 0;
+  const tailJoins = thinking && last.length > 0 && !slotThinking;
 
   for (const run of runs) {
     run.forEach((n, i) => {
@@ -367,7 +410,18 @@ export function stepLayout(
     });
   }
 
-  groupCells(rows, running, isBlock, merged, cells);
+  groupCells(rows, groups, cells, liveTail);
+  // The call the ask is for leaves the slot for its own row: the steady ring and
+  // «waiting for you» (D5). It cannot be a group member (`solo` ends the run).
+  // The ask names the CALL id (`row.id`); a cell is keyed by the row's own key.
+  const askedKey =
+    askedCallId === undefined
+      ? undefined
+      : rows.find((r) => r.kind === "tool" && r.id === askedCallId)?.key;
+  const asked = askedKey === undefined ? undefined : cells.get(askedKey);
+  if (askedKey !== undefined && asked?.kind === "step") {
+    cells.set(askedKey, { ...asked, waiting: true });
+  }
 
   if (!thinking) {
     return { cells, tail: null };
@@ -380,36 +434,105 @@ export function stepLayout(
 }
 
 /**
- * Runs of ≥ 2 calls become one group (docs/feat/tool-group.md; the rule is
- * core's `toolRunGroups`): the first row's cell turns into the `group` anchor,
- * the others into `member`s. A sub-agent launch and a block draw alone.
- * (The phone's ask card is a sheet, not a row, so no call is solo for an ask.)
+ * The group input of one row: the ONE place a row becomes a `GroupInput`, so the
+ * rule (core's `toolRunGroups`) sees the same shape for both phones and tests.
+ * `solo`: a block / a sub-agent launch draws alone, and so does the call an ask
+ * is for (`askedCallId`, D5).
+ */
+function groupInputOf(
+  row: Row,
+  merged: ReadonlySet<string>,
+  isBlock: (row: ToolRow) => boolean,
+  askedCallId: string | undefined,
+): GroupInput {
+  if (row.kind === "reasoning" || (row.kind === "tool" && merged.has(row.key))) {
+    return "transparent";
+  }
+  if (row.kind !== "tool") {
+    return "gap";
+  }
+  return {
+    id: row.key,
+    name: row.name,
+    status: row.status,
+    solo: isBlock(row) || row.name === "agent_task" || row.id === askedCallId,
+  };
+}
+
+/** Live = a call that has not settled: the group's slot shows its own step. */
+function isLiveStatus(status: ToolStatus | undefined): boolean {
+  return status === "running" || status === "queued";
+}
+
+/** One node of a group's expanded list, in row order (D4). */
+type GroupItem =
+  | { readonly kind: "member"; readonly key: string; readonly n: number }
+  | { readonly kind: "thought"; readonly key: string; readonly ms: number | undefined };
+
+/**
+ * The group's expanded list, in ROW order (docs/feat/mobile-tool-group-live.md
+ * D4): every thought batch folded into a member, plus the one that trails the
+ * last member (the batch the gap closed with). A batch with neither a text nor a
+ * placeholder yields no node, like `flushOrphan`.
+ */
+function groupItems(
+  rows: readonly Row[],
+  g: ToolRunGroup,
+  keys: readonly string[],
+  liveTail: string | undefined,
+): readonly GroupItem[] {
+  const at: { readonly at: number; readonly item: GroupItem }[] = [];
+  const batch = (from: number, to: number): void => {
+    const first = rows[from];
+    if (from >= to || first === undefined || first.kind !== "reasoning") {
+      return;
+    }
+    // The batch the footer is drawing right now: not a node yet (D4).
+    if (first.key === liveTail) {
+      return;
+    }
+    const thought = rows.slice(from, to).filter((r): r is ReasoningRow => r.kind === "reasoning");
+    if (joined(thought) === null && !placeheld(thought)) {
+      return;
+    }
+    at.push({ at: from, item: { kind: "thought", key: first.key, ms: totalMs(thought) } });
+  };
+  g.members.forEach((m, n) => {
+    let from = m;
+    while (from > 0 && rows[from - 1]?.kind === "reasoning") {
+      from--;
+    }
+    batch(from, m);
+    const key = keys[n];
+    if (key !== undefined) {
+      at.push({ at: m, item: { kind: "member", key, n } });
+    }
+  });
+  const lastMember = g.members[g.members.length - 1];
+  if (lastMember !== undefined) {
+    let to = lastMember + 1;
+    while (to < rows.length && rows[to]?.kind === "reasoning") {
+      to++;
+    }
+    batch(lastMember + 1, to);
+  }
+  return at.sort((a, b) => a.at - b.at).map((e) => e.item);
+}
+
+/**
+ * Runs of at least `minRun` calls become one group (docs/feat/tool-group.md; the
+ * rule is core's `toolRunGroups`): the first row's cell turns into the `group`
+ * anchor, the others into `member`s, and the span's thought batches into
+ * `groupThought` cells (mobile-tool-group-live D2/D4). A sub-agent launch, a
+ * block and the call an ask is for draw alone.
  */
 function groupCells(
   rows: readonly Row[],
-  running: boolean,
-  isBlock: (row: ToolRow) => boolean,
-  merged: ReadonlySet<string>,
+  groups: readonly ToolRunGroup[],
   cells: Map<string, StepCell>,
+  liveTail: string | undefined,
 ): void {
-  const input: GroupInput[] = rows.map((row) => {
-    if (row.kind === "reasoning") {
-      return "transparent";
-    }
-    if (row.kind !== "tool") {
-      return "gap";
-    }
-    if (merged.has(row.key)) {
-      return "transparent";
-    }
-    return {
-      id: row.key,
-      name: row.name,
-      status: row.status,
-      solo: isBlock(row) || row.name === "agent_task",
-    };
-  });
-  for (const g of toolRunGroups(input, running)) {
+  for (const g of groups) {
     const keys = g.members.map((i) => rows[i]?.key ?? "");
     const first = keys[0];
     const current = rows[g.current];
@@ -417,24 +540,32 @@ function groupCells(
       continue;
     }
     const groupKey = `group:${first}`;
-    keys.forEach((key, n) => {
-      const step = cells.get(key);
+    // The slot is ONE row: the current call's own step while one runs, else the
+    // footer «Thinking» (D2). Two live rows is the bug this task fixes.
+    const phase: "tool" | "thinking" | null = !g.open
+      ? null
+      : isLiveStatus(current.status)
+        ? "tool"
+        : "thinking";
+    // The expanded list is one continuous thread, computed HERE (§7: not in the
+    // component): the first item opens it, the last closes it.
+    const items = groupItems(rows, g, keys, liveTail);
+    items.forEach((item, i) => {
+      const thread: ThreadPos = { up: i > 0, down: i < items.length - 1 };
+      if (item.kind === "thought") {
+        cells.set(item.key, { kind: "groupThought", groupKey, ms: item.ms, thread });
+        return;
+      }
+      const step = cells.get(item.key);
       if (step?.kind !== "step") {
         return;
       }
+      const own: StepNodeCell = { ...step, thread };
       cells.set(
-        key,
-        n === 0
-          ? {
-              kind: "group",
-              groupKey,
-              summary: groupSummary(g),
-              live: g.open,
-              current,
-              done: g.done,
-              step,
-            }
-          : { kind: "member", groupKey, step },
+        item.key,
+        item.n === 0
+          ? { kind: "group", groupKey, summary: groupSummary(g), phase, current, step: own }
+          : { kind: "member", groupKey, step: own },
       );
     });
   }
@@ -444,12 +575,19 @@ function groupCells(
 export interface GroupCellView {
   readonly header:
     | { readonly kind: "summary"; readonly text: string; readonly expanded: boolean }
-    | { readonly kind: "live"; readonly current: ToolRow; readonly done: number }
+    | { readonly kind: "live"; readonly current: ToolRow }
     | null;
   /** The row's own step (today's), or null: nothing. */
   readonly step: StepNodeCell | null;
 }
 
+/**
+ * The phone's group row (docs/feat/mobile-tool-group-live.md D2). Collapsed it is
+ * ONE live slot: `"tool"` draws the current call's step, `"thinking"` draws
+ * nothing (the footer IS the slot, so a «Thinking» row never stacks under a
+ * finished call), `null` draws the grey `Ran …` summary. Tapped, the summary
+ * header stays and the expanded list (D4) follows.
+ */
 export function groupCellView(
   cell: Extract<StepCell, { kind: "group" | "member" }>,
   open: boolean,
@@ -458,10 +596,25 @@ export function groupCellView(
   if (cell.kind === "member") {
     return { header: null, step };
   }
-  if (cell.live && !open) {
-    return { header: { kind: "live", current: cell.current, done: cell.done }, step };
+  if (!open && cell.phase === "tool") {
+    return { header: { kind: "live", current: cell.current }, step };
+  }
+  if (!open && cell.phase === "thinking") {
+    return { header: null, step };
   }
   return { header: { kind: "summary", text: cell.summary, expanded: open }, step };
+}
+
+/**
+ * A thought of a group's expanded list (D4): the existing `Thought · 12 s` node
+ * while the group is open, nothing while it is collapsed — the expanded list is
+ * the only place a grouped thought shows (rule 4; the live slot owns the row).
+ */
+export function groupThoughtCellView(
+  cell: Extract<StepCell, { kind: "groupThought" }>,
+  open: boolean,
+): ReturnType<typeof thoughtRowView> | null {
+  return open ? thoughtRowView(cell) : null;
 }
 
 const STATUS_WORD: Readonly<Record<ToolStatus, string>> = {
@@ -599,6 +752,11 @@ export function stepRowView(
   full: boolean,
   thoughtFirst: boolean = thought !== null,
   compact = false,
+  /**
+   * The call an ask is pending for (docs/feat/mobile-tool-group-live.md D5): a
+   * steady ring and «waiting for you», with no clock and no blink.
+   */
+  waiting = false,
 ): StepRowView {
   // A job's call draws from its projected view FIRST (docs/feat/job-rows-s3.md
   // D11): a folded read or a named launch has no tool-shaped body at all, and a
@@ -654,12 +812,13 @@ export function stepRowView(
     note: "",
     subtitle,
     subline: sublineShown ? `$ ${firstLine(shell.command)}` : null,
-    shimmer: shell !== null && dot === "running",
-    dot,
-    trailing: meta.trailing,
-    trailingRed: exitSuffix === null && (row.status === "error" || row.status === "denied"),
+    shimmer: !waiting && shell !== null && dot === "running",
+    dot: waiting ? "queued" : dot,
+    trailing: waiting ? "waiting for you" : meta.trailing,
+    trailingRed:
+      !waiting && exitSuffix === null && (row.status === "error" || row.status === "denied"),
     exitSuffix,
-    live: dot === "running" && row.at !== undefined && meta.trailing === "",
+    live: !waiting && dot === "running" && row.at !== undefined && meta.trailing === "",
     ...(file === undefined ? {} : { file }),
     command: file === undefined ? bodyCommandLines : [],
     output: file === undefined ? output : null,
@@ -669,10 +828,11 @@ export function stepRowView(
       output !== null ||
       row.diff !== undefined ||
       row.denialReply !== undefined,
-    a11yLabel:
+    a11yLabel: `${
       shell === null
         ? stepA11yLabel(row, thoughtFirst)
-        : shellA11yLabel(row, shell.sentence, thoughtFirst),
+        : shellA11yLabel(row, shell.sentence, thoughtFirst)
+    }${waiting ? ", waiting for you" : ""}`,
   };
   // A control row (`agent_control` on a job, D10): today's shape, its subtitle
   // the projection's own words, and no command body.

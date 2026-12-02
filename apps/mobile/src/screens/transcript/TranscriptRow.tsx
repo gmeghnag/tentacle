@@ -13,9 +13,8 @@
  * `row-<key>`, `tool-<callId>-<status>`, `tool-<callId>-output`,
  * `tool-<callId>-reply`, `diff-<callId>`, `image-<imageId>`.
  */
-import { doneNote } from "@tentacle/core";
 import type { ArtifactMeta } from "@tentacle/protocol";
-import { type JSX, type ReactNode, useEffect, useState } from "react";
+import { type JSX, type ReactNode, useState } from "react";
 import { Image, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
 import {
   type BandFill,
@@ -50,6 +49,7 @@ import {
   type ThreadPos,
   contextRowView,
   groupCellView,
+  groupThoughtCellView,
   stepRowView,
   thoughtRowView,
 } from "../../tool-steps.ts";
@@ -663,6 +663,33 @@ function ReasoningRowView({ row, palette, step }: RowProps): JSX.Element | null 
   if (cell?.kind === "hidden") {
     return null;
   }
+  // A thought of a group's expanded list (mobile-tool-group-live D4): the batch's
+  // first row draws it while the group is open, nothing while it is collapsed
+  // (the live slot owns the row, and `groupThoughtCellView` is the one decision).
+  if (cell?.kind === "groupThought") {
+    const grouped = groupThoughtCellView(cell, step?.groupOpen ?? false);
+    if (grouped === null) {
+      return null;
+    }
+    return (
+      <StepShell row={reasoning} thread={cell.thread}>
+        <StepNode
+          palette={palette}
+          node="thought"
+          reduceMotion={step?.reduceMotion ?? false}
+          name={{ tool: "Thought" }}
+          subtitle={grouped.subtitle}
+          subtitleItalic
+          trailing=""
+          trailingRed={false}
+          thread={cell.thread}
+          open={false}
+          a11yLabel={grouped.a11yLabel}
+          labelTestID={`thought-${reasoning.key}`}
+        />
+      </StepShell>
+    );
+  }
   const thread = cell?.kind === "thought" ? cell.thread : LONE;
   const view = thoughtRowView(cell?.kind === "thought" ? cell : { ms: reasoning.ms });
   // Collapsed and never expandable (docs/fix/thought-placeholder.md): no toggle,
@@ -789,59 +816,24 @@ function GroupRows(props: RowProps): JSX.Element | null {
           </Text>
         </Pressable>
       ) : (
-        <GroupLiveRow
-          current={view.header.current}
-          done={view.header.done}
-          props={props}
-          onToggle={toggle}
-        />
+        <GroupLiveRow current={view.header.current} props={props} onToggle={toggle} />
       )}
       {view.step === null ? null : <ToolRowView {...props} step={{ ...step, cell: view.step }} />}
     </>
   );
 }
 
-const DONE_NOTE_TICK_MS = 1000;
-
-/** `· N done`, only after the same step ran > 5 s (core's `doneNote`); ticks while live. */
-function DoneNote({
-  done,
-  since,
-  palette,
-}: {
-  readonly done: number;
-  readonly since: number | undefined;
-  readonly palette: Palette;
-}): JSX.Element | null {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), DONE_NOTE_TICK_MS);
-    return () => clearInterval(timer);
-  }, []);
-  const note = doneNote(
-    { tools: 0, commands: 0, errors: 0, members: [], open: true, current: 0, done },
-    since,
-    now,
-  );
-  return note === "" ? null : (
-    <Text
-      maxFontSizeMultiplier={DENSE_FONT_SCALE}
-      style={[typography.footnote, { color: palette.sec }]}
-    >
-      {note}
-    </Text>
-  );
-}
-
-/** The running group: today's step row of the CURRENT call, tap = expand the group. */
+/**
+ * The live slot's tool phase (docs/feat/mobile-tool-group-live.md D2): today's step
+ * row of the CURRENT call, tap = expand the group. No `· N done` on the phone (D3):
+ * the slot is the ONE row that says what happens now.
+ */
 function GroupLiveRow({
   current,
-  done,
   props,
   onToggle,
 }: {
   readonly current: ToolRow;
-  readonly done: number;
   readonly props: RowProps;
   readonly onToggle: () => void;
 }): JSX.Element {
@@ -867,7 +859,6 @@ function GroupLiveRow({
         onToggle={onToggle}
         a11yLabel={view.a11yLabel}
         labelTestID={`tool-${current.id}-${current.status}`}
-        below={<DoneNote done={done} since={current.at} palette={palette} />}
       />
     </StepShell>
   );
@@ -895,6 +886,7 @@ function ToolRowView({
     step?.full ?? false,
     cell?.kind === "step" && cell.thoughtFirst,
     step?.compactShell === true,
+    cell?.kind === "step" && cell.waiting === true,
   );
   const diff = tool.diff === undefined ? null : diffView(tool.diff);
   const progress = subAgentLine(tool.sub);

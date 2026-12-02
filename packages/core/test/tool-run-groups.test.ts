@@ -86,6 +86,28 @@ describe("groupSummary", () => {
   });
 });
 
+describe("toolRunGroups minRun (docs/feat/mobile-tool-group-live.md D1)", () => {
+  test("minRun: 1 → a lone call is a group; the default still is not", () => {
+    expect(toolRunGroups([t("shell")], false)).toEqual([]);
+    const [g] = toolRunGroups([t("shell")], false, { minRun: 1 });
+    if (!g) throw new Error("no group");
+    expect(g.members).toEqual([0]);
+    expect(groupSummary(g)).toBe("Ran 1 command");
+    const [tool] = toolRunGroups([t("fs_read")], false, { minRun: 1 });
+    expect(tool ? groupSummary(tool) : "").toBe("Ran 1 tool");
+    expect(toolRunGroups([], false, { minRun: 1 })).toEqual([]);
+  });
+  test("minRun: 1 keeps the boundaries and the open rule", () => {
+    const gs = toolRunGroups(["gap", t("fs_read"), "gap", t("shell"), "gap"], false, { minRun: 1 });
+    expect(gs.map((g) => g.members)).toEqual([[1], [3]]);
+    expect(toolRunGroups([t("agent_task", "ok", true)], false, { minRun: 1 })).toEqual([]);
+    expect(toolRunGroups([t("a")], true, { minRun: 1 })[0]?.open).toBe(true);
+    expect(toolRunGroups([t("a")], false, { minRun: 1 })[0]?.open).toBe(false);
+    // A 2-call run is the SAME group either way (the option only lowers the floor).
+    expect(toolRunGroups(many(2), false, { minRun: 1 })).toEqual(toolRunGroups(many(2), false));
+  });
+});
+
 describe("doneNote", () => {
   test("threshold at 5 s", () => {
     const [g] = toolRunGroups([t("a"), t("b", "running")], true);
