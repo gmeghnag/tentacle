@@ -701,3 +701,35 @@ lint clean. The 16 skips were not examined.
 All my mutations are reverted; only this doc changed.
 
 *— claude-opus-5-5, 2026-12-02*
+
+### Round 3
+
+**Verdict: PASS (APPROVE-WITH-NITS)** — no HIGH or MEDIUM left. Reviewed
+`06c78e50..HEAD` (the fixes are in `b68a16bf` and `8b43a38f`).
+
+| Round 2 finding | Now | Mutation |
+| --- | --- | --- |
+| MEDIUM, old call live again | fixed; `probe-r2.ts`: the old call is closed, the new one live | drop the turn limit → red |
+| Low, `lead` not tested | fixed | delete the three comparisons → red |
+| Low, status `"done"` | fixed, now `"ok"` | not needed |
+
+**Attacks on the fix:**
+- A steer adds a `user` row mid-turn, so it could cut the turn in two. Held by
+  code reading: the agent adds steers only between rounds, after the calls end.
+- Round 1 probe, parallel calls and asks: same good result as Round 2.
+- Not covered: a turn that starts with no `user` row keeps the old turn start,
+  so a stale call could still show live. Not reproduced; low.
+
+**Low, left open:** the footer under an open thinking group has `up: false`
+(D2 says `true`); `ps-cmd.test.ts` will probably conflict at merge (keep main's).
+
+**Gate:** `bun run check` PASS — 24119 pass, 16 skip (not examined), 0 fail;
+typecheck and lint clean.
+
+**E2e:** not run this round. Still owed before the merge: one full e2e gate.
+The only full run was stopped early, before the fixes, and there is no red run
+on main.
+
+Mutations reverted; only this doc changed.
+
+*— claude-opus-5-5, 2026-12-02*
