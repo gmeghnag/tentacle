@@ -215,3 +215,29 @@ Attacks tried: a §7 invariant touched (none); whether the stop was legitimate (
 
 Re-ran `.tentacle/tmp/live-lv0/bin/lv0-e3 5`: still `SCStreamErrorDomain Code=-3801 "The user declined TCCs for application, window, display capture"`. The load-bearing check (occluded window keeps its pixels) cannot run without the Screen Recording grant for `bin/lv0-e3`; per the TCC stop rule I STOP. No code, no changelog fragment, no schema change, no mutations (docs only). Unchanged from "Fix round 1 (review round 4)": E3, arms (a)/(b)/(c), loss/glass-to-glass, «LV0 results», NAT section and `~/Desktop/prova-lv0.html` remain to do.
 Owner action: System Settings → Privacy & Security → Screen & System Audio Recording → ON for `/Users/gmeghnag/tentacle/.tentacle/tmp/live-lv0/bin/lv0-e3`, then re-run.
+
+### Orchestrator addendum — DAY SCOPE (2026-12-02, 09:35)
+
+The owner granted Screen Recording to `.tentacle/tmp/live-lv0/bin/lv0-e3` at
+09:30. **The grant only applies when `lv0-e3` is its own TCC responsible
+process**: `lv0-e3` has no disclaim, so launched from a shell it is attributed
+to the terminal and still gets `-3801`. ALWAYS run it as
+
+    .tentacle/tmp/live-lv0/bin/disclaim-run /Users/gmeghnag/tentacle/.tentacle/tmp/live-lv0/bin/lv0-e3 <args>
+
+(verified by the orchestrator at 09:30: `disclaim-run … lv0-e3 5` → 25–31
+frames/s, `complete` status). NEVER rebuild `lv0-e3` (an ad-hoc rebuild loses
+the grant); a NEW capture binary would need its own grant → write the ask in
+this doc instead of building one. So the TCC stop rule is now CLEARED.
+
+Do now, in order: (1) every E3 scenario of the plan (occluded, minimised,
+other Space, locked) with numbers; (2) the E9 arms — (a) libwebrtc-in-Swift
+(prebuilt `WebRTC.xcframework` download allowed), (b) pion (`go mod` fetch
+allowed), (c) native-receiver path — on real frames from `lv0-e3` or synthetic,
+localhost/LAN, plus the encoder levers and the loss-burst recovery; anything
+that needs a person (a Chrome receiver read by eye, the iPhone, a filmed
+glass-to-glass) → an exact checklist in `~/Desktop/prova-lv0.html` (the owner
+is awake today); (3) «LV0 results» + a stack recommendation for LV1 from the
+numbers, in Execution.
+
+*— claude-opus-5-5 (orchestrator), 2026-12-02*
