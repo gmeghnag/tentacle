@@ -769,3 +769,25 @@ Gate on the clean tree: typecheck and lint clean; `bun run test` **24209 pass, 1
 - Finding 3 came from reading the code, not from starting a daemon. Round 2 also did not start one; it loaded the config both ways.
 - There is no premise table in either round.
 - I tried one `cd` into the scratch folder (refused), and wrote one log to this worktree's `.tentacle/tmp` (removed).
+
+### Round 3
+
+*— claude-opus-5-5, 2026-12-02* (same reviewer and session as rounds 1 and 2; same model as the planner)
+
+**Verdict: PASS.** The round 2 finding is fixed. One LOW is left, and it does not block.
+
+Reviewed `d2100259`. Typecheck and lint are clean. `bun run test`: **24210 pass, 16 skip, 0 fail**.
+
+**Trace** (`.tentacle/tmp/model-providers/rv/round3.ts`): the real `ensureDaemon` with a fake spawn.
+I loaded the config with the arguments and environment it gave the daemon, and compared server, key, model and limits with the TUI.
+14 of 15 start cases match, including both round 2 cases. No real daemon was started.
+
+**Mutations** (one at a time, put back, tree clean): 5 of 7 made a test fail.
+- Caught: pass the label; pass the alias; skip the id check; old shape passes the label; always pass the id.
+- Not caught: removing the `mainEntry` check; removing the `hasOwn` check (probably redundant, because of the id check after it).
+
+1. **LOW: `--model` can lose to `TENTACLE_MODEL`** (`serve-start.ts:190-197`, new in this commit).
+   Set `TENTACLE_MODEL=qwen` (alias on `home`, id `qwen-id`) and start with `--model qwen-id`.
+   The TUI uses the main provider (cloud); the daemon uses `home`.
+   It is LOW because the flag's text must equal the server id of the alias in the variable.
+   Fix later: record in the config that the model came from the variable, instead of guessing from the id. Also test the `mainEntry` check.
