@@ -165,6 +165,15 @@ describe("sameCellData", () => {
     // The slot swapped in place: «the call» → «Thinking» is a redraw.
     expect(sameStepCell(group("tool"), group("thinking"))).toBe(false);
     expect(sameStepCell(group("tool"), group(null))).toBe(false);
+    // The leading thought drawn under the header (review round 1, finding 3).
+    const lead = (ms: number | undefined, up = false, down = true) => ({
+      ...group("tool"),
+      lead: { ms, thread: { up, down } },
+    });
+    expect(sameStepCell(lead(5), lead(5))).toBe(true);
+    expect(sameStepCell(lead(5), lead(6))).toBe(false);
+    expect(sameStepCell(lead(5), lead(5, true))).toBe(false);
+    expect(sameStepCell(lead(5), lead(5, false, false))).toBe(false);
     // The waiting row (D5) and a group thought's duration (D4).
     expect(sameStepCell({ ...step, waiting: true }, { ...step })).toBe(false);
     expect(sameStepCell({ ...step, waiting: true }, { ...step, waiting: true })).toBe(true);

@@ -724,6 +724,21 @@ describe("tool groups: a run of calls is one group row (docs/feat/tool-group.md)
     });
   });
 
+  // Review round 2: a dead turn's unsettled call never comes back to life.
+  test("an old turn's unfinished call is not live in the next turn", () => {
+    const rows = [
+      user("u1"),
+      tool("old", "running"),
+      tool("s1", "running", { name: "agent_task" }),
+      user("u2"),
+      tool("new", "running"),
+      tool("s2", "running", { name: "agent_task" }),
+    ];
+    const { cells } = groupedLayout(rows, true);
+    expect(cells.get("old")).toMatchObject({ kind: "group", phase: null });
+    expect(cells.get("new")).toMatchObject({ kind: "group", phase: "tool" });
+  });
+
   test("only the tail run of a running turn is live; its current is the running call", () => {
     const rows = [tool("a"), tool("b", "running"), tool("c", "queued")];
     const cell = cellOf(rows, true, "a");

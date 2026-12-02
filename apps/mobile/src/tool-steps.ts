@@ -539,6 +539,8 @@ function groupCells(
   liveTail: string | undefined,
   running: boolean,
 ): void {
+  // Only the CURRENT turn can still be live: a call a dead turn left running is stale.
+  const turnStart = rows.findLastIndex((r) => r.kind === "user");
   for (const g of groups) {
     const keys = g.members.map((i) => rows[i]?.key ?? "");
     const first = keys[0];
@@ -551,11 +553,12 @@ function groupCells(
     // footer «Thinking» (D2). Two live rows is the bug this task fixes.
     // A CLOSED run (a solo row ended it: a sub-agent launch, an ask) whose call
     // has not settled is still live: it draws its own step, never `Ran …`.
-    const stillLive = !running
-      ? undefined
-      : g.members
-          .map((i) => rows[i])
-          .find((r): r is ToolRow => r?.kind === "tool" && isLiveStatus(r.status));
+    const stillLive =
+      !running || (g.members[0] ?? 0) < turnStart
+        ? undefined
+        : g.members
+            .map((i) => rows[i])
+            .find((r): r is ToolRow => r?.kind === "tool" && isLiveStatus(r.status));
     const shown = g.open ? current : (stillLive ?? current);
     const phase: "tool" | "thinking" | null = !g.open
       ? stillLive === undefined

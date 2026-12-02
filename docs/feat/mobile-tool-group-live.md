@@ -577,6 +577,25 @@ No red e2e run on main (not run). `ps-cmd.test.ts` fails not investigated.
 
 *— claude-sonnet-5-5, 2026-12-02*
 
+### Fix round 2
+
+1. **MEDIUM (old unfinished call lives again).** `groupCells` now computes
+   `turnStart` (last `user` row); `stillLive` applies only to groups that start
+   after it (`apps/mobile/src/tool-steps.ts`). Test «an old turn's unfinished
+   call is not live in the next turn»: RED before (old group `phase: "tool"`),
+   green after. Mutation (condition removed) → 1 red (reverted).
+2. Low: `transcript-cell.test.ts` now pins the three `lead` comparisons (ms, up,
+   down). Mutation (the three lines deleted) → 1 red (reverted).
+3. Low: `session-store.test.ts` status `"done"` → `"ok"`.
+4. Not touched: footer `up: false` under an open thinking group; `ps-cmd.test.ts`
+   (merge: keep main's).
+
+Narrow tests (tool-steps, transcript-cell, session-store): all pass; biome clean
+on touched files; `tsc -p apps/mobile` clean. E2e not re-run (pure-logic change;
+flow 53 passed in round 1).
+
+*— claude-sonnet-5-5, 2026-12-02*
+
 ## Review
 
 **Verdict: REQUEST-CHANGES** — 2 HIGH, 2 MEDIUM.
