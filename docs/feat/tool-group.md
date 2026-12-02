@@ -435,3 +435,15 @@ persistence) → **Implementation APPROVED.**
 **What holds:** the core rule, the TUI projection and the new tests (24/24 green).
 
 **Executor behaviour:** it declared the TUI slice done without running the full gate. Its D6 search was too narrow, and it reported phone/kit work as blocked instead of escalating.
+
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+1. **HIGH D6 fallout — FIXED.** `harness-render.test.ts:128` (`❯`), `shell-panel-frames.test.tsx` F8 (the dock's selection marker is `›`, not a user prefix), `app-structural-matrix.test.tsx` `inputRow` now takes the `❯` row right under a rule (a `❯ /mcp` echo is not the input). Narrow run: 43 + 26 pass.
+2. **HIGH per-call tests broke by grouping — FIXED.** `job-rows.test.tsx`: `openGroups()` helper (SGR click on each closed `❯ Ran` row); `app-shell-intent` / `app-shell-row-collapsed`: input row = `findLastIndex("❯")` (the user echo is also `❯`). 12 + 4 pass.
+3. **HIGH mockup kit — FIXED.** `bun run mockup-kit` run; `scripts/test/mockup-kit.test.ts` + `apps/mobile/test` green (6358 pass).
+4. **HIGH phone slice — FIXED.** `tool-steps.ts` (`group`/`member` cells, `groupCells` over core's `toolRunGroups`, `groupCellView`), `transcript-cell.ts` (`groupOpen`, equality), `TranscriptRow.tsx`/`TranscriptCell.tsx` (group row, live row + `· N done`, tap = `onToggle(groupKey)`), e2e `53-tool-group.yaml` + `TOOLGROUP53` mock scenario + run.ts/README; `29`/`_runrow-turn` (38) open the group first. Drift: the phone's ask is a sheet, not a row, so no call is `solo` for an ask. `38`'s `exit 125` assertion became `exit code 125` (the a11y label; the `$` line text is not in the XCUITest hierarchy).
+   - Unit tests: 5 new in `tool-steps.test.ts`, 1 in `transcript-cell.test.ts`; the old thread/fold tests unwrap group cells via a local `stepLayout` wrapper.
+   - Mutations (all reverted): grouping disabled (`toolRunGroups(...).slice(0,0)`) → `53-tool-group` GATE FAIL (red; same as base, which has no grouping), restored → GATE PASS; `groupCellView` ignoring `open` → groupCellView test red; `groupOpen: false` in `cellDataOf` → groupOpen test red.
+   - e2e: `53-tool-group` PASS, `29-tool-rows` PASS, `38-running-row` PASS.

@@ -9,11 +9,12 @@ import { sameData } from "../src/session-store.ts";
 import {
   CONTEXT_BODY_LINES,
   contextRowView,
+  groupCellView,
+  stepLayout as groupedLayout,
   isOpen,
   listData,
   liveRow,
   stepA11yLabel,
-  stepLayout,
   toggleOpen,
 } from "../src/tool-steps.ts";
 import type { ContextRow, Row, ToolRow, ToolStatus } from "../src/transcript-rows.ts";
@@ -39,6 +40,20 @@ const tool = (key: string, status: ToolStatus = "ok", extra: Partial<ToolRow> = 
 });
 
 const UP_DOWN = (up: boolean, down: boolean) => ({ up, down });
+
+/**
+ * The thread/fold tests below are about each call's OWN step; a run of ≥ 2 calls
+ * is a group now (docs/feat/tool-group.md), whose cells wrap that step. This
+ * unwraps them so those tests keep pinning the step; the grouping has its own
+ * describe at the end.
+ */
+const stepLayout: typeof groupedLayout = (rows, running, isBlock) => {
+  const out = groupedLayout(rows, running, isBlock);
+  const cells = new Map(
+    [...out.cells].map(([k, c]) => [k, c.kind === "group" || c.kind === "member" ? c.step : c]),
+  );
+  return { ...out, cells };
+};
 
 /** A context reset / compaction step (docs/feat/mobile-reset-in-timeline.md 1A). */
 const context = (key: string, extra: Partial<ContextRow> = {}): ContextRow => ({
@@ -528,5 +543,67 @@ describe("liveRow / listData (docs/feat/mobile-ui-fluidity-s4.md)", () => {
   test("no live key: the settled array itself", () => {
     const settled = [user("u")];
     expect(listData(settled, null)).toBe(settled);
+  });
+});
+
+describe("tool groups: a run of ≥ 2 calls is one group row (docs/feat/tool-group.md)", () => {
+  const cellOf = (rows: Row[], running: boolean, key: string) =>
+    groupedLayout(rows, running).cells.get(key);
+
+  test("the first call anchors the group, the others are members; keys never move", () => {
+    const rows = [user("u"), tool("a"), tool("b"), tool("c", "error")];
+    const { cells } = groupedLayout(rows, false);
+    const a = cells.get("a");
+    expect(a?.kind === "group" && a.groupKey).toBe("group:a");
+    expect(a?.kind === "group" && a.summary).toBe("Ran 3 commands · 1 error");
+    expect(cells.get("b")).toMatchObject({ kind: "member", groupKey: "group:a" });
+    expect(cells.get("c")).toMatchObject({ kind: "member", groupKey: "group:a" });
+    expect(cells.has("u")).toBe(false);
+  });
+
+  test("a single call is a plain step; text or a sub-agent ends the run", () => {
+    expect(cellOf([tool("a")], false, "a")?.kind).toBe("step");
+    const split = [tool("a"), tool("b"), text("t"), tool("c"), tool("d")];
+    expect(cellOf(split, false, "a")).toMatchObject({ kind: "group", groupKey: "group:a" });
+    expect(cellOf(split, false, "c")).toMatchObject({ kind: "group", groupKey: "group:c" });
+    const sub = [tool("a"), tool("s", "ok", { name: "agent_task" }), tool("b")];
+    expect(cellOf(sub, false, "a")?.kind).toBe("step");
+    expect(cellOf(sub, false, "b")?.kind).toBe("step");
+  });
+
+  test("only the tail run of a running turn is live; its current is the running call", () => {
+    const rows = [tool("a"), tool("b", "running"), tool("c", "queued")];
+    const cell = cellOf(rows, true, "a");
+    expect(cell?.kind === "group" && cell.live).toBe(true);
+    expect(cell?.kind === "group" && cell.current.key).toBe("c");
+    expect(cell?.kind === "group" && cell.done).toBe(1);
+    const settled = cellOf(rows, false, "a");
+    expect(settled?.kind === "group" && settled.live).toBe(false);
+  });
+
+  test("groupCellView: closed → only the group row; open → header + every step", () => {
+    const rows = [tool("a"), tool("b")];
+    const first = cellOf(rows, false, "a");
+    const second = cellOf(rows, false, "b");
+    if (first?.kind !== "group" || second?.kind !== "member") {
+      throw new Error("expected a group and a member");
+    }
+    expect(groupCellView(first, false)).toMatchObject({
+      header: { kind: "summary", text: "Ran 2 commands", expanded: false },
+      step: null,
+    });
+    expect(groupCellView(second, false)).toEqual({ header: null, step: null });
+    expect(groupCellView(first, true).header).toMatchObject({ kind: "summary", expanded: true });
+    expect(groupCellView(first, true).step).toBe(first.step);
+    expect(groupCellView(second, true)).toEqual({ header: null, step: second.step });
+  });
+
+  test("a running group draws the CURRENT call until tapped open", () => {
+    const first = cellOf([tool("a"), tool("b", "running")], true, "a");
+    if (first?.kind !== "group") {
+      throw new Error("expected a group");
+    }
+    expect(groupCellView(first, false).header).toMatchObject({ kind: "live", done: 1 });
+    expect(groupCellView(first, true).header).toMatchObject({ kind: "summary" });
   });
 });

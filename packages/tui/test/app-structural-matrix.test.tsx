@@ -37,7 +37,11 @@ const inputRow = (frame: string) =>
   (
     strip(frame)
       .split("\n")
-      .filter((line) => line.startsWith("❯ ") && !line.includes("Yes"))
+      // The input box sits right under a rule; a `❯ /cmd` echo in the transcript does not.
+      .filter(
+        (line, i, all) =>
+          line.startsWith("❯ ") && !line.includes("Yes") && (all[i - 1] ?? "").startsWith("─"),
+      )
       .at(-1) ?? ""
   ).trimEnd();
 /** Whether an input row shows a draft (the placeholder row means an empty field). */
