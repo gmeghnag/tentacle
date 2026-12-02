@@ -680,3 +680,44 @@ T2's "■ with no control" drift: reasoning not attacked. All mutations were
 reverted; `git status` was clean before this section.
 
 *— claude-opus-5-5, 2026-12-02*
+
+### Round 3
+
+**Verdict: PASS**
+
+**Round 2 findings, checked:**
+- HIGH fixed. Every attach now asks the daemon. My round 2 probe, folder known
+  or not: first open 1 read and the daemon's title; after a refresh the stale
+  turn is closed. Putting the old early return back fails T11, T12 and both
+  folder tests.
+- MEDIUM fixed. Flow 11b exists. My own run:
+  `11b-turn-ended-away  PASS  64  1` and
+  `GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 64 s)`
+  (run `1796235840322`).
+- LOW fixed. Execution is filled in, the signature is corrected, and a failed
+  attach read is traced (T13 fails when the trace says `keep`).
+
+**Gate:** lint and typecheck clean. Full suite 24179 pass, 16 skip, 1 fail: RA4
+real spawn, outside the diff; it passes when run alone. The full e2e gate was not
+run; the ALPHA flows after 11b were checked from the executor's saved summaries.
+
+**LOW, not blocking:**
+1. 11b also passes with the fix turned off (the executor says so). It guards
+   against regressions but does not prove the fix; the controller tests do. The
+   plan's T0 allows this.
+2. The re-attach has no limit of its own. If a daemon kept reporting a turn on
+   open while its list said nothing runs, the phone would re-attach non-stop
+   (probe: 51 opens in 300 ms). Today's daemon sets and clears both facts
+   together (`hosted-session.ts:1655`, `:4004`, `:4684`), so I found no way to
+   reach it.
+3. The attach read and the link read can run at the same time. If their answers
+   arrive in the wrong order, the older title wins (probe: OLDER shown). One
+   connection normally keeps them in order.
+4. `restartRelay` (`e2e/run.ts`) rebinds a port from the ephemeral range, which
+   AGENTS §9 forbids. Another process could take it during the cut, and the
+   relay could then not come back for the rest of that run.
+
+**§7:** one session path, the decision stays in a pure module, no protocol
+change. All mutations were reverted; `git status` was clean before this section.
+
+*— claude-opus-5-5, 2026-12-02*
