@@ -126,6 +126,26 @@ Docs only (plan fixes for Review round 1; no code, so no red/green or mutation a
 
 Review round 2 NEW MEDIUM (`desktop-link.ts:545-550`, product code in a docs-only task): FIXED by dropping it. The guard hunk from 818f00a0 was removed by hand-edit, so this branch is docs only again, as the Preconditions say. The race it covered (helper reaped between `ensureChild` and `once`'s write) cannot be pinned deterministically (process timing), so it is not kept without a red test. If the script gate trips on it again, it is a separate `fix/` task (desktop-link `once` after-reap guard) with its own regression test. No mutation: no code remains.
 
+### Fix round 1 (review round 4)
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+Attribution (round 4 #2): the Execution entry above was written by the `deepseek` exec run, not `claude-sonnet-5-5`; its signature is wrong and kept only as history. This round is signed with the real id.
+
+Round 4 #1 — PARTIAL. Ran the part of the night scope needing no person and no grant: `.tentacle/tmp/live-lv0/lv0-enc.swift` (`swiftc -O`, `bin/lv0-enc`): IOSurface-backed 1080p30 `420v` synthetic pattern → `VTCompressionSession` (`EnableLowLatencyRateControl`, RealTime, no B-frames, 6 Mbit/s), 10 s per run, no TCC. `enc` = frame submit → VT callback:
+
+| codec | content | refresh | kbps | keyframes | max key bytes | enc p50/p95 |
+|---|---|---|---|---|---|---|
+| h264 | scroll | 2 s keyint | 367 | 5 | 3511 | 5.7 / 6.2 ms |
+| h264 | static | 2 s keyint | 469 | 5 | 3400 | 5.7 / 6.8 ms |
+| hevc | scroll | 2 s keyint | 96 | 5 | 3112 | 6.1 / 6.2 ms |
+| hevc | static | 2 s keyint | 59 | 5 | 3289 | 6.1 / 6.3 ms |
+| h264 | scroll | forced key / 2 s | 233 | 6 | 916 | 5.6 / 6.6 ms |
+
+Valid: encode latency (~6 ms, as E1b); a static screen still yields 30 frames/s (no default frame dropping, so "changed frames only" is the sender's job); VT exposes `NumberOfSlices`, `SliceQP/MaxQP/DeltaQP`, `AverageBitRateIntraLayer`, `ContentLightLevelInfo`, and no screen-content property. NOT valid: bitrates and key sizes (flat stripes, trivially compressible), so H.264-vs-HEVC at equal quality and intra-vs-keyint burst sizes are NOT measured; repeat on real screen content in the morning.
+
+NOT run: arm (a) needs a prebuilt `WebRTC.xcframework` download (owner's pick, network); arm (b) needs a `go mod` fetch of `pion/webrtc` and a Chrome receiver read by a person; arm (c) needs an iPhone + signing; loss recovery and glass-to-glass need a receiver. Skipped for scope/network/hardware, not for TCC. E3 stays blocked on the grant. `~/Desktop/prova-lv0.html` (round 4 #3: the earlier entry named `prova-foto-live.html`), «LV0 results» and the NAT section are NOT written yet.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-02* (fresh context; different family from the plan's author)
