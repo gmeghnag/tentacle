@@ -266,6 +266,8 @@ export const TOOLROWS_PROMPT = "TOOLROWS29";
  * ONE group row, `Ran 6 tools · 2 commands · 1 error`.
  */
 export const TOOLGROUP_PROMPT = "TOOLGROUP53";
+/** Flow 53's lone call (docs/feat/mobile-tool-group-live.md rule 1): `Ran 1 tool`. */
+export const TOOLGROUP_ONE_PROMPT = "TOOLGROUP53ONE";
 /** Round 3's thinking spacing (ms): long enough for a flow to shoot the footer. */
 export const TOOLROWS_THINK_MS = 2500;
 /**
@@ -573,10 +575,42 @@ function stream(
         controller.close();
         return;
       }
+      // Flow 53, the lone call (docs/feat/mobile-tool-group-live.md rule 1): one read, one answer.
+      if (promptLine(prompt, TOOLGROUP_ONE_PROMPT)) {
+        if (toolResultsThisTurn(body) === 0) {
+          for (const chunk of toolCallFrames(0, mint(), "fs_read", {
+            path: "notes.txt",
+            limit: 3,
+          })) {
+            send(chunk);
+          }
+          send(frame({}, "tool_calls"));
+        } else {
+          send(frame({ content: "One read was enough." }));
+          send(frame({}, "stop"));
+        }
+        send(DONE_FRAME);
+        controller.close();
+        return;
+      }
       // Flow 53: eight consecutive calls (6 tools, 2 commands, 1 error), one answer.
+      // Each round thinks first (the expanded list's `Thought` rows); round 2 thinks
+      // SLOWLY, so the flow sees the live slot be the footer alone (mobile-tool-group-live D2).
       if (promptLine(prompt, TOOLGROUP_PROMPT)) {
         const done = toolResultsThisTurn(body);
         if (done === 0 || done === 4) {
+          if (done === 0) {
+            send(frame({ reasoning_content: "Make the notes file, then read it in pieces." }));
+          } else {
+            for (const part of [
+              "Count the lines, ",
+              "read two more pieces, ",
+              "then size the browser.",
+            ]) {
+              send(frame({ reasoning_content: part }));
+              await Bun.sleep(ctx.thinkMs);
+            }
+          }
           const calls: [string, object][] = [
             ["shell", { command: done === 0 ? "seq 1 40 > notes.txt" : "wc -l notes.txt" }],
             ["fs_read", { path: "notes.txt", offset: 1, limit: 5 }],

@@ -1200,7 +1200,8 @@ export function App({
   stepSinceRef.current = stampRunning(stepSinceRef.current, jobItems, groupNow);
   const shownItems = projectToolGroups(jobItems, {
     running: st.running,
-    askedCallId: permission.pendingCallId ?? undefined,
+    // NOT `permission.pendingCallId`: the TUI keeps today's frames, where an ask
+    // inside a run never splits the group (docs/feat/mobile-tool-group-live.md D6).
     expandedIds,
     expandAll,
     now: groupNow,
@@ -1247,18 +1248,16 @@ export function App({
   // deps (new items, a turn starting, a resize commit, Ctrl+O) cleans up and
   // reschedules; a resize in flight cancels it (onResize).
   // The OTHER Ctrl+O view's projection (groups differ per view); idle, so no clock is read.
-  const askedId = permission.pendingCallId ?? undefined;
   const idleItems = useMemo(
     () =>
       projectToolGroups(jobItems, {
         running: false,
-        askedCallId: askedId,
         expandedIds,
         expandAll: !expandAll,
         now: 0,
         stepSince: new Map(),
       }),
-    [jobItems, askedId, expandedIds, expandAll],
+    [jobItems, expandedIds, expandAll],
   );
   const idleRunning = st.running || permission.pending !== null;
   const idleBusy = loading !== null || warmingRef.current;

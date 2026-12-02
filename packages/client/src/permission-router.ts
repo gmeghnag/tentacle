@@ -58,6 +58,14 @@ export type RouterAction =
       /** The turn it was raised in (`request`'s `turnId`); absent when none. */
       readonly turnId?: string;
       /**
+       * The call the ask is for — the asking call itself, or a sub-agent's
+       * parent `agent_task` (the update's `toolCallId`, unchanged: it is the
+       * row's own id). Display only, from a daemon that may be a pod: it picks
+       * which row reads `waiting for you`, nothing more
+       * (docs/feat/mobile-tool-group-live.md D5).
+       */
+      readonly toolCallId?: string;
+      /**
        * The sub-agent that asked (the update's `agent`); absent: the call
        * itself. Display only, from a daemon that may be a pod: nothing here
        * decides on it.
@@ -526,6 +534,7 @@ export class PermissionRouter {
         requestId: entry.update.requestId,
         request: toPermissionRequest(entry.update, this.hostDesktop),
         ...(entry.turnId !== null ? { turnId: entry.turnId } : {}),
+        toolCallId: entry.update.toolCallId,
         ...(entry.update.agent
           ? {
               // Forgeable by a pod: bounded, stripped, display only.

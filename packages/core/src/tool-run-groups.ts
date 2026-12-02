@@ -24,7 +24,7 @@ export type GroupInput =
   | "transparent";
 
 export interface ToolRunGroup {
-  /** Indices into the input, ≥ 2. */
+  /** Indices into the input, at least `minRun` of them (2 unless asked otherwise). */
   readonly members: readonly number[];
   readonly tools: number;
   readonly commands: number;
@@ -39,15 +39,28 @@ export interface ToolRunGroup {
 
 export const DONE_AFTER_MS = 5000;
 
+/** The shortest run that becomes a group: 2 on the TUI, 1 on the phone (docs/feat/mobile-tool-group-live.md D1). */
+const DEFAULT_MIN_RUN = 2;
+
 const isTool = (r: GroupInput): r is Exclude<GroupInput, string> => typeof r !== "string";
 const isLive = (s: GroupStatus): boolean => s === "running" || s === "queued";
 
-export function toolRunGroups(rows: readonly GroupInput[], running: boolean): ToolRunGroup[] {
+/**
+ * `opts.minRun`: the shortest run that groups (default 2). The phone passes 1,
+ * so a lone call closes into `Ran 1 command` too; the TUI passes nothing, so
+ * its rule is unchanged (docs/feat/mobile-tool-group-live.md D1).
+ */
+export function toolRunGroups(
+  rows: readonly GroupInput[],
+  running: boolean,
+  opts?: { readonly minRun?: number },
+): ToolRunGroup[] {
+  const minRun = opts?.minRun ?? DEFAULT_MIN_RUN;
   const out: ToolRunGroup[] = [];
   let run: number[] = [];
   // A run is open only when it is the tail of a running turn (flushed last).
   const flush = (open: boolean): void => {
-    if (run.length >= 2) out.push(summarize(rows, run, open));
+    if (run.length >= minRun) out.push(summarize(rows, run, open));
     run = [];
   };
   for (let i = 0; i < rows.length; i++) {

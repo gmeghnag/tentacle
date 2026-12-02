@@ -74,6 +74,10 @@ appId: so.tentacle.app
 # Parked, not answered: the card's buttons are gone with the sheet.
 - assertNotVisible:
     id: "perm-allow_once"
+# The asking call has left the live slot for its own row (docs/feat/
+# mobile-tool-group-live.md D5): a steady ring and `waiting for you`.
+- assertVisible:
+    text: ".*waiting for you.*"
 # The banner brings the SAME ask back (a tap is the intent to answer it).
 - tapOn:
     id: "ask-banner"
@@ -95,6 +99,14 @@ appId: so.tentacle.app
 # actually minted: no guessing at the daemon's call id.
 - runScript:
     file: "08-call-id.js"
+# Answered: no row waits any more, and the lone call closed into its group row
+# (docs/feat/mobile-tool-group-live.md rule 1); a tap opens its step.
+- assertNotVisible:
+    text: ".*waiting for you.*"
+- tapOn:
+    id: "group-group:.*"
+    text: "Ran 1 tool, collapsed"
+    index: -1
 - assertVisible:
     id: "tool-${output.callId}-ok"
 # The diff lives in the step's open body (docs/feat/mobile-tool-rows.md, Owner

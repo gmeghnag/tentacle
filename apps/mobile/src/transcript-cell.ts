@@ -56,7 +56,8 @@ export interface CellEnv {
 function groupOpenOf(env: CellEnv, key: string): boolean {
   const cell = env.cells.get(key);
   return (
-    (cell?.kind === "group" || cell?.kind === "member") && isOpen(env.openSteps, cell.groupKey)
+    (cell?.kind === "group" || cell?.kind === "member" || cell?.kind === "groupThought") &&
+    isOpen(env.openSteps, cell.groupKey)
   );
 }
 
@@ -137,6 +138,7 @@ function sameStepNode(a: StepNodeCell, b: StepNodeCell): boolean {
   return (
     a.thought === b.thought &&
     a.thoughtFirst === b.thoughtFirst &&
+    a.waiting === b.waiting &&
     a.thread.up === b.thread.up &&
     a.thread.down === b.thread.down
   );
@@ -161,15 +163,26 @@ export function sameStepCell(a: StepCell | undefined, b: StepCell | undefined): 
       return (
         a.groupKey === o.groupKey &&
         a.summary === o.summary &&
-        a.live === o.live &&
+        a.phase === o.phase &&
         a.current === o.current &&
-        a.done === o.done &&
+        a.lead?.ms === o.lead?.ms &&
+        a.lead?.thread.up === o.lead?.thread.up &&
+        a.lead?.thread.down === o.lead?.thread.down &&
         sameStepNode(a.step, o.step)
       );
     }
     case "member": {
       const o = b as Extract<StepCell, { kind: "member" }>;
       return a.groupKey === o.groupKey && sameStepNode(a.step, o.step);
+    }
+    case "groupThought": {
+      const o = b as Extract<StepCell, { kind: "groupThought" }>;
+      return (
+        a.groupKey === o.groupKey &&
+        a.ms === o.ms &&
+        a.thread.up === o.thread.up &&
+        a.thread.down === o.thread.down
+      );
     }
     case "thought": {
       const o = b as Extract<StepCell, { kind: "thought" }>;

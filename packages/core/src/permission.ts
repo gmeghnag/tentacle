@@ -327,8 +327,10 @@ export interface PermissionRequestOptions {
   readonly turnId?: string;
   /**
    * The call the ask is for: the asking call itself, or the parent
-   * `agent_task` call of a sub-agent (process-internal, like `signal`; the
-   * daemon projects it onto the wire's `toolCallId`).
+   * `agent_task` call of a sub-agent. DISPLAY-ONLY: the daemon projects it onto
+   * the wire's `toolCallId` and a remote requester passes it back, only so a
+   * frontend can draw the waiting row; never a decision input
+   * (mobile-tool-group-live D5).
    */
   readonly toolCallId?: string;
   /** `call`: the call asked for itself. `subagent`: a sub-agent inside call `toolCallId` asked. */

@@ -7,6 +7,9 @@ appId: so.tentacle.app
 # of the steps; a tap opens them (`⌄`), a second tap closes them again. The
 # group row's testID is `group-group:<first key>`; its accessibility label is
 # the summary + `collapsed` / `expanded`. Shots: closed, expanded (light/dark).
+# mobile-tool-group-live: while round 2 thinks the live slot is the footer alone
+# (no step, no summary, no `· N done`); expanded, the thoughts are steps too; a
+# lone call (`TOOLGROUP53ONE`) closes into `Ran 1 tool`. Shots: slot-thinking, lone.
 - runFlow: _pair.yaml
 - tapOn:
     id: "computer-${output.computerId}"
@@ -33,6 +36,23 @@ appId: so.tentacle.app
     timeout: 20000
 - tapOn:
     id: "perm-allow_once"
+# Round 2 thinks slowly (docs/feat/mobile-tool-group-live.md D2): the open group's
+# live slot IS the footer «Thinking» — no finished step and no summary drawn
+# above it, and no `· N done` note anywhere (D3).
+- extendedWaitUntil:
+    visible:
+      id: "thinking-footer"
+    timeout: 20000
+- assertNotVisible:
+    id: "tool-mocked-.*"
+- assertNotVisible:
+    id: "group-group:.*"
+- assertNotVisible:
+    text: ".* done.*"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "53-tool-group-slot-thinking"
 - extendedWaitUntil:
     visible:
       id: "perm-sheet"
@@ -63,6 +83,9 @@ appId: so.tentacle.app
     text: "Ran 6 tools · 2 commands · 1 error, expanded"
 - assertVisible:
     id: "tool-mocked-.*-ok"
+# The rounds' thoughts are steps of the list too (D4), `Thought · N s`.
+- assertVisible:
+    id: "thought-.*"
 - runFlow:
     file: _shot.yaml
     env:
@@ -75,3 +98,25 @@ appId: so.tentacle.app
     text: "Ran 6 tools · 2 commands · 1 error, collapsed"
 - assertNotVisible:
     id: "tool-mocked-.*-ok"
+# A lone call groups too (mobile-tool-group-live rule 1): `❯ Ran 1 tool`.
+- tapOn:
+    id: "composer-input"
+- inputText: "TOOLGROUP53ONE"
+- hideKeyboard
+- tapOn:
+    id: "composer-send"
+- extendedWaitUntil:
+    visible:
+      text: "One read was enough."
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: "turn-idle"
+    timeout: 20000
+- assertVisible:
+    id: "group-group:.*"
+    text: "Ran 1 tool, collapsed"
+- runFlow:
+    file: _shot.yaml
+    env:
+      SHOT: "53-tool-group-lone"

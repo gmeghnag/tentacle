@@ -116,6 +116,14 @@ export type SheetState =
        */
       readonly agentId: string | null;
       /**
+       * The call the ask is for (docs/feat/mobile-tool-group-live.md D5): the
+       * asking call's own id when the call asked for ITSELF, else null (a
+       * sub-agent's ask points at its `agent_task`, which has its own row).
+       * Display only — it picks the row that reads «waiting for you»; the sheet
+       * is what decides.
+       */
+      readonly callId: string | null;
+      /**
        * Who asked, from the structured fields only (`askOrigin`: workflow beats
        * agent; nothing parsed out of text). Display only — it feeds no decision.
        */
@@ -561,6 +569,7 @@ export function createPermissionSheet(deps: PermissionSheetDeps): PermissionShee
             }
           : null,
       agentId: entry.options?.agent?.id ?? null,
+      callId: entry.options?.agent === undefined ? (entry.options?.toolCallId ?? null) : null,
       origin: askOrigin({
         ...(entry.options?.agent === undefined ? {} : { agent: entry.options.agent }),
         ...(entry.options?.workflow === undefined ? {} : { workflow: entry.options.workflow }),

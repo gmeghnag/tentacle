@@ -49,7 +49,7 @@ describe("reload: a stored thought placeholder projects a Thought row", () => {
     }
   });
 
-  test("thought → tool: folded into the step, which says `thought first`", () => {
+  test("thought → tool: folded into the group's step, which says `thought first`", () => {
     const rows = reload([
       { role: "user", content: "hi" },
       {
@@ -64,7 +64,9 @@ describe("reload: a stored thought placeholder projects a Thought row", () => {
     const { cells } = stepLayout(rows, false);
     const tool = rows.find((r) => r.kind === "tool");
     const cell = tool === undefined ? undefined : cells.get(tool.key);
-    expect(cell).toMatchObject({ kind: "step", thought: null, thoughtFirst: true });
+    // A lone call is a group of one since mobile-tool-group-live D1: the fold is
+    // still the anchor's own step, so the marker rides the expanded list.
+    expect(cell).toMatchObject({ kind: "group", step: { thought: null, thoughtFirst: true } });
     if (tool?.kind === "tool") {
       expect(stepA11yLabel(tool, true)).toContain("thought first");
     }
@@ -122,15 +124,14 @@ describe("live: the same row as the reload", () => {
     }
   });
 
-  test("reasoning then a tool: folded into the step with its text (live body)", () => {
+  test("reasoning then a tool: folded into the group's step with its text (live body)", () => {
     let s = apply(initialState, { type: "reasoning", delta: "plan" } as never, 1_000);
     s = apply(s, { type: "tool_start", id: "c1", name: "shell", arguments: "{}" } as never, 2_000);
     const { cells } = stepLayout(s.rows, false);
     const tool = s.rows.find((r) => r.kind === "tool");
     expect(tool === undefined ? undefined : cells.get(tool.key)).toMatchObject({
-      kind: "step",
-      thought: "plan",
-      thoughtFirst: true,
+      kind: "group",
+      step: { thought: "plan", thoughtFirst: true },
     });
   });
 });

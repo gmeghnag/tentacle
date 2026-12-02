@@ -426,6 +426,30 @@ describe("labelRuns: a label's `code` spans (no literal backticks on screen, B3)
   });
 });
 
+describe("callId: the call the ask is for (docs/feat/mobile-tool-group-live.md D5)", () => {
+  test("a call's own ask carries its toolCallId; a sub-agent's carries null", async () => {
+    const { sheet } = sheetAt();
+    void sheet.requester(ask(), { requestId: "ask-1", toolCallId: "call-7" });
+    await Promise.resolve();
+    expect(sheet.view()).toMatchObject({ kind: "asking", callId: "call-7" });
+    // A sub-agent's ask points at its `agent_task` call, which already has its own
+    // row: it marks nothing (orchestrator decision 6).
+    const sub = sheetAt();
+    void sub.sheet.requester(ask(), {
+      requestId: "ask-2",
+      toolCallId: "call-9",
+      agent: { type: "agent", description: "task" },
+    });
+    await Promise.resolve();
+    expect(sub.sheet.view()).toMatchObject({ kind: "asking", callId: null });
+    // No id at all (a local ask): null, never a guess.
+    const local = sheetAt();
+    void local.sheet.requester(ask(), { requestId: "ask-3" });
+    await Promise.resolve();
+    expect(local.sheet.view()).toMatchObject({ kind: "asking", callId: null });
+  });
+});
+
 describe("answerFor: a workflow card answers ONE named ask (docs/feat/workflows-ui.md D4)", () => {
   test("the ask on screen carries its agent id, for the step pairing (`askForStep`)", async () => {
     const { sheet } = sheetAt();
