@@ -1,0 +1,288 @@
+# feat/model-providers-s3b — First-run file, port check, `config docs`
+
+> **Status:** implementation (APPROVED: the owner delegated the details; no choice weakens an AGENTS §7 trust rule)
+> **Type:** feat · **Branch:** `feat/model-providers-s3b`
+> **Size:** L · **Blast:** load-bearing (the config file, which server gets the key) · **Suited:** strong model; fresh-context Opus review
+> **Changelog:** `changelog.d/model-providers-s3b.changed.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-02*
+
+The plan for this work is already approved. It is in
+`docs/feat/model-providers-s3.md` ("the S3 plan"), sections **S3-A**, **S3-C** and
+**S3-D**. The local queue (S3-B) was split off and is merged (`58a8f8d1`).
+
+This doc does not repeat that plan. It lists only what must change in it after
+checking the merged code. **Where the two differ, this doc wins.**
+
+| Part | What the user gets |
+| --- | --- |
+| S3-A | A provider name works as the main model: `"model": "home"` |
+| S3-C | A short first-run file, and a check for a model server on this computer |
+| S3-D | `tentacle config docs [key\|providers]` |
+
+**Not here:** the pickers (S2 and S4). They wait for the owner's mockup choice.
+Owner answers P1–P9 are in `extras/model-providers.txt`; later lines win.
+`TODO.md` has no line for this task, only the parent's `feat/model-providers`.
+The orchestrator adds one if wanted.
+
+**Repro** (2026-12-02, this branch, `58a8f8d1`; script
+`.tentacle/tmp/model-providers-s3b/repro.ts`, run with `bun`):
+
+```text
+sonnet [ "profiles.local: \"home\" is a provider: name one of its aliases (it defines none)" ]
+home [ "\"home\" is a provider: name one of its aliases (it defines none)" ]
+migrate, old first-run file: nothing
+daemon argv, unknown model: tentacle daemon --host 127.0.0.1 --port 0
+link to a missing file: target created: true
+different former first-run files: 11
+```
+
+What each line runs:
+
+1. Lines 1–2: `FileConfigSchema.safeParse` on the planned first-run file, with
+   `model` set to each value. Both are refused today.
+2. Line 3: `planMigration('{ "model": {} }').kind`.
+3. Line 4: `ensureDaemon` with a fake `spawn` and a config of
+   `{ providers: { home: {} }, models: {}, model: "", mainProvider: "home" }`.
+   It prints the argv. **There is no `--model`** (drift A1).
+4. Line 5: `loadConfig` in a folder where `config.jsonc` is a symlink to a missing
+   file. It writes through the link today (drift C1).
+5. Line 6: the number of different SHA-256 values of `DEFAULT_CONFIG_JSONC`, at
+   every release tag from v0.1.0 to v0.12.0 and at HEAD.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-02*
+
+**APPROVED.** Build in this order: S3-A, S3-C, S3-D. Each part ends green.
+
+### Load-bearing assumption
+
+**Every model config comes from `loadConfig`, and it has exactly four callers.**
+So one place to ask the server is enough, if all four pass the question in.
+
+| Caller | When |
+| --- | --- |
+| `cli/src/main.ts:1376` | Every command start |
+| `cli/src/main.ts:2653` | `attach`: reload with the run's own profile |
+| `cli/src/main.ts:2683` | `attach`: reload from the run's own folder |
+| `cli/src/relay.ts:788` | The relay of a detached run |
+
+Found with `rg "loadConfig\("` over `packages/cli/src`, `packages/daemon/src` and `apps`.
+
+### Preconditions
+
+The S3 plan's preconditions were checked again. 1–6 belong to S3-B.
+
+| S3 plan | Result now |
+| --- | --- |
+| 7. Share `isLocalURL` | **Done by S3-B**: it is in `core/src/local-url.ts:6`; `config` re-exports it (`providers.ts:551`) |
+| 8. Every command writes the first-run file | True: `main.ts:1378`, `load.ts:860-868` |
+| 9. The key command runs after `resolveConfig` | True: `load.ts:954`, then `load.ts:988-1002` |
+| 10. Alias, then provider, then server id | True: `providers.ts:573-585`. The refusal for `run`/`attach` is at `main.ts:1407-1418` |
+| 11. The test guard keeps the API keys | True: `scripts/test-env-guard.ts:62-101` |
+
+Also checked, new:
+
+- **No-model commands already load with `podDaemon: true`** (`main.ts:1380`). So
+  "pod and no-model loads never ask" is one test: `podDaemon !== true`.
+- **The queue passes everything on.** A title's clock restarts in
+  `ChatRequest.onSlot` (`core/src/model.ts:314`, `hosted-session.ts:5523`). A
+  wrapper must pass the whole request, not a copy of some fields.
+- **Migrate already asks, shows a masked diff, makes a backup, and refuses to
+  write if the file changed meanwhile** (`config-run.ts:1078-1158`). Reuse it as is.
+
+### Design
+
+Follow the S3 plan, with these changes.
+
+#### S3-A — changes
+
+**A1. The started daemon could use the wrong server. Must fix.**
+`ensureDaemon` drops `--model` when `config.model` is empty
+(`serve-start.ts:272`). An unknown `home` has an empty model. So after
+`tentacle --model home`, over a file whose main model is a cloud one, the daemon
+would start on the **cloud** model. Remove `&& config.model !== ""` for a
+new-shape file. `daemonModel` returns the provider name. An old-shape file keeps
+today's test.
+
+**A2. All four callers above pass `resolveModel`.** The two `attach` reloads are
+the easy ones to miss: without it they leave an empty model. The relay's recorded
+id is set after its load (`relay.ts:167`), so the relay does not need to ask.
+It passes no resolver, and never calls an empty model.
+
+**A3. Lowering must write the empty id itself.** Today a provider name leaves
+`fileConfig.model` a string, and `resolveConfig` then falls back to
+`localhost:8080` and the id `default` (`resolve.ts:686-708`). `lowerProviders` must give the
+provider's kind, address, key and shared limits, with `model: ""`. `pick` keeps
+an empty string (`resolve.ts:491-503`). **"Unknown" means `model` is empty AND
+`mainProvider` is set**: an exported but empty `TENTACLE_MODEL` also gives an empty
+model today, and must not start asking a server. The relay's and `resolveConfig`'s key
+rules read `mainEntry` (`resolve.ts:959-964`, `load.ts:975-982`): add the
+`mainProvider` case, or a `${VAR}` key is reported as a plain file key.
+
+**A4. `TENTACLE_MODEL=<server id>` over `"model": "home"`** means that id on
+`home`. Nothing is asked, and `mainProvider` is not set.
+
+**A5. The real id must reach every reader once known.** These read it once at
+start and would keep an empty string:
+
+| Where | What it feeds |
+| --- | --- |
+| `cli/src/model-provider.ts:154`, `:175` | `modelId()`: sub-agent rows and the usage log |
+| `cli/src/wiring.ts:1054` | The model name hooks see |
+| `config/src/models.ts:237-243` | The `/model` list |
+
+While the id is unknown, `modelId()` and hooks give `undefined` (never `""`),
+and the `/model` list and `/model default` show the address, as `modelLabel` does.
+After the first answer, `modelId()` and hooks give the real id. The usage log
+already drops an empty id (`session-log.ts:267-272`), so nothing can break there.
+
+**A6. Only the main model waits for an answer.** A sub-agent with no model of its
+own uses the parent's provider, so it shares the same question.
+
+#### S3-C — changes
+
+**C1. Never overwrite, even through a link.** Today `pathExists` follows links
+(`load.ts:370-377`), so a `config.jsonc` that links to a missing file counts as
+"no file", and the write goes through the link. New rule:
+
+1. Write a temp file in the config folder, then `link` it to `config.jsonc`.
+2. If the name is taken, delete the temp file and read `config.jsonc`.
+3. If it still cannot be read, stop with one line:
+   `<path> exists but cannot be read`. Do **not** run on built-in defaults: that
+   would silently pick another server.
+4. Always delete the temp file, also when an error happens.
+
+**C2. The port check carries no key, by its type.** `home-probe.ts` takes only
+ports and a `fetch`. It has no key, header or provider argument, so it cannot send
+one. It does **not** call `listModels`. Same limits on both: no redirect, a time
+limit, and a size limit (64 KiB for the port check).
+
+**C3. The port check runs only when all of these hold:** no config file, a command
+that uses a model, not a pod daemon, and the CLI passed the probe.
+
+**C4. Migrate keeps a working local server.** The old built-in address is
+`http://localhost:8080/v1`. If a model server answers on 8080, an untouched old
+file becomes `home` on 8080, even when `ANTHROPIC_API_KEY` is set. Else the
+first-run rules apply. Without this, `migrate --yes` could quietly move a local
+user to a paid cloud. The preview names **both** servers:
+`this changes the model server from http://localhost:8080/v1 to <address>`.
+The line is not shown when only `localhost` became `127.0.0.1`.
+
+**C5. `planMigration` stays pure.** It gets the port-check answer as an argument.
+`config-run.ts` runs the check, only for an untouched old file.
+
+**C6. `serveModelNotice` needs no change.** It is silent for a file with
+`providers` (`serve-model-notice.ts:42`).
+
+#### S3-D — changes
+
+**D1.** `config docs` is a new kind in `config-args.ts` (`ConfigOp` and `FORMS`).
+Like `explain` (`main.ts:1209-1228`), it must not read the config file.
+`--profile`, `--yes` and `--set` with it are an error.
+
+**D2.** `providers` is also a real config key. `config docs providers` prints the
+page first, then the key's own docs (what `explain providers` prints). With
+`--json` it prints `explain`'s JSON plus one field, `page`.
+
+**D3.** The queue is merged, so the page describes it as it works today:
+one request at a time, titles last.
+
+#### Orchestrator decisions
+
+The S3 plan's S3-OD1, 2, 3, 4, 8 still hold. New:
+
+- **S3b-OD1** An unreadable `config.jsonc` stops the start (C1). *Other option:
+  built-in defaults. Refused: it changes the server without a word.*
+- **S3b-OD2** Migrate prefers the local server already in use (C4). *Other option:
+  the first-run rule only. Refused: it could send a local user's data to a cloud.*
+- **S3b-OD3** Hooks see no model name while it is unknown (A5). *Other option: the
+  address. Refused: it is not a model name.*
+- **S3b-OD4** Execution and Review go in **this** doc (this replaces S3-OD9). The
+  S3 doc gets one link line.
+- **S3b-OD5** One own changelog file, `changelog.d/model-providers-s3b.changed.md`,
+  as S3-B did. The S3 plan said to extend S1's line.
+
+No owner questions: no choice weakens an AGENTS §7 trust rule.
+
+### Files
+
+The S3 plan's list, **minus** these, which S3-B finished: `core`,
+`providers/src/local-gate.ts`, `providers/src/select-provider.ts`,
+`daemon/src/session-title.ts`, `daemon/src/hosted-session.ts`,
+`client/src/remote-client.ts`.
+
+- `providers/src/list-models.ts` (new), `index.ts`.
+- `config/src/providers.ts`, `load.ts`, `models.ts`, `resolve.ts`, `defaults.ts`,
+  `home-probe.ts` (new), `migrate.ts`, `key-docs.ts`.
+- `cli/src/model-provider.ts`, `wiring.ts` (**added**, A5), `main.ts`, `relay.ts`,
+  `serve-start.ts`, `hop-targets.ts`, `config-notices.ts`, `config-effective.ts`,
+  `config-args.ts`, `config-run.ts`.
+- `scripts/test-env-guard.ts`, `docs/guide/configuration.md`, README, the changelog
+  file, one link line in `docs/feat/model-providers-s3.md`.
+
+One wrong line in the S3 plan: `hop-targets.ts:394` is the move to a **daemon**.
+The move to a pod records the model at `:570` and `:1016`. "Ask again first" goes
+before the mount question, so a refused move creates nothing.
+
+No protocol change, so no `protocol.d` note.
+
+### Failure modes
+
+The S3 plan's table, plus:
+
+| What goes wrong | What happens |
+| --- | --- |
+| `--model home`, server down, then a daemon is started | The daemon gets `--model home` (A1) |
+| `attach` reload while `home` is down | The recorded id is used; no record: one line, stop |
+| `config.jsonc` links to nothing | One line, stop; nothing is written (C1) |
+| Config appears during the port check | `link` fails, and that file is read |
+| Crash before `link` | No `config.jsonc`; the next start writes it |
+| Crash during the `wx` fallback | Half a file: the next start says it is invalid, and never overwrites it |
+| Port check: redirect, endless answer, slow answer | Not a model server |
+| `migrate --yes`, cloud key set, local server up | Stays local (C4) |
+| File edited between the migrate preview and the write | Refused, as today |
+| `config docs` on a broken file | Works |
+
+### Tests
+
+The S3 plan's list for **Provider name, Wrong server, First run, Migrate, Docs** and
+its "expected edits to existing tests". Red first, each one. New ones:
+
+- **A1:** `ensureDaemon`, `model: ""`, `mainProvider: "home"`: argv holds
+  `--model home`. *Red today (repro line 4).* An old-shape empty model still gives
+  no flag.
+- **A2:** `attach` with another profile, and from another folder, each over
+  `"model": "home"`: the provider never gets an empty id. Mutation: drop the
+  resolver from each reload, one at a time.
+- **A3:** provider name with a `${VAR}` key: the source is `interpolated`; with it
+  missing, the line names the variable. The address is never `localhost:8080`.
+- **A5:** id unknown, then known: `modelId()` and the hook input change from none
+  to the real id; `""` appears in neither.
+- **C1:** link to a missing file: error, target not created. A file made between
+  the check and the `link`: its bytes stay. No temp file is left behind. Mutation:
+  replace `link` with `rename`.
+- **C2:** every probe request, with both API keys and `TENTACLE_MODEL_API_KEY` set,
+  has no `authorization` and no `x-api-key`. A redirect to another port is not
+  followed. Use a real `Bun.serve` on a bound port for the redirect test.
+- **C3:** a pod load, `ps`, and a start with an existing file make zero requests.
+- **C4:** 8080 answers and a cloud key is set: `home`. 8080 is silent and a key is
+  set: `sonnet`, and the preview names both servers. The backup holds the old bytes.
+- **D2:** `config docs providers` prints the page and the key docs; its `--json`
+  parses.
+
+Final gate: `bun run docs:config`, `bun run skills:gen`, then `bun run check`.
+
+### Not verified
+
+- Real Ollama and llama.cpp answers, and the two Claude ids, were not called (the
+  S3 plan says the same). Check the ids against `/v1/models` before merge.
+- `link` was not tried on Windows or a network folder. The `wx` fallback covers a
+  failure; test it with an injected `link` that fails.
+
+## Execution
+
+## Review
