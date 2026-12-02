@@ -185,6 +185,7 @@ describe("flowGroups", () => {
         "17-persisted",
         "22-relay-only",
         "26-drawer",
+        "54-turn-error",
       ]),
     );
   });
@@ -209,6 +210,7 @@ describe("flowGroups", () => {
         "17-persisted",
         "22-relay-only",
         "26-drawer",
+        "54-turn-error",
         "99-charlie-only",
       ]),
     );

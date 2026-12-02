@@ -176,6 +176,12 @@ daemon → InternalError" (unchanged behaviour by design).
   `Assertion is false: id: turn-running is visible` (the 3 s mock delay fix above).
 - (further runs recorded at the end of this section)
 
+**Canary the plan missed.** `apps/mobile/test/e2e-shard.test.ts` pins ALPHA's
+flow group over the REAL flows, so the new `54-turn-error` (which reads
+`${ALPHA_ID}`) failed both of its expectation sets once the flow was listed in
+`e2e/run.ts`. Added `"54-turn-error"` to the two sets (the canary's intended
+maintenance, not a test weakening); the file is 62/62 green.
+
 Validation beyond this section's evidence: the full `bun run check` runs in the
 orchestrator's gate after this task, not here.
 
