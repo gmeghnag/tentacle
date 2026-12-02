@@ -801,7 +801,7 @@ const FIXTURES: Record<string, Json[]> = {
       daemons: [
         {
           cwd: "/Users/me/project",
-          addresses: ["ws://192.168.1.5:4000/e2e", "wss://mac.tailnet.ts.net/e2e"],
+          addresses: ["ws://203.0.113.5:4000/e2e", "wss://mac.tailnet.ts.net/e2e"],
           startedAt: 1,
           self: true,
         },

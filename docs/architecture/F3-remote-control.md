@@ -83,7 +83,7 @@ deployment tiers, in increasing exposure:
 | Tier | Bind | Transport | Auth | Use |
 |------|------|-----------|------|-----|
 | **Local** (default) | `127.0.0.1` | `ws://` | token optional | another terminal / IDE on the same box |
-| **LAN** | `0.0.0.0` or a specific NIC | `ws://` or `wss://` | **token required** | your laptop → the homelab box (e.g. `192.168.1.17`) |
+| **LAN** | `0.0.0.0` or a specific NIC | `ws://` or `wss://` | **token required** | your laptop → the homelab box (e.g. `10.0.0.17`) |
 | **Public** | behind a reverse proxy | `wss://` only | **token required + TLS** | access from the internet |
 
 **Reaching a daemon from the public internet — pick one, no app changes needed:**

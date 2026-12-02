@@ -59,7 +59,7 @@ import { daemonStoreDir } from "../src/serve.ts";
 const PROJECT_DIR = "/elsewhere/offline";
 const PROJECT_KEY = projectKey(PROJECT_DIR);
 const LAN: readonly InterfaceEntry[] = [
-  { address: "192.168.1.8", family: "IPv4", internal: false },
+  { address: "203.0.113.8", family: "IPv4", internal: false },
 ];
 const key32 = (fill: number): Uint8Array => new Uint8Array(32).fill(fill);
 

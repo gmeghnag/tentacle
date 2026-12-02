@@ -23,7 +23,7 @@ import {
 /** One well-formed daemon. */
 const daemon = (over: Record<string, unknown> = {}) => ({
   cwd: "/Users/me/project",
-  addresses: ["ws://192.168.1.5:4000/e2e"],
+  addresses: ["ws://203.0.113.5:4000/e2e"],
   startedAt: 1,
   ...over,
 });
@@ -128,7 +128,7 @@ describe("DaemonDiscovery bounds", () => {
 describe("the address shape agrees with isPairingAddress", () => {
   test("on a fixed sample set (one predicate for the QR, one for the wire)", () => {
     const samples = [
-      "ws://192.168.1.5:4000/e2e",
+      "ws://203.0.113.5:4000/e2e",
       "wss://mac.tailnet.ts.net/e2e",
       "ws://[::1]:4000/e2e",
       "ws://host:4000/e2e?x=1",

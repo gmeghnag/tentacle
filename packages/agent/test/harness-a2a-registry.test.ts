@@ -37,11 +37,7 @@ describe("inspectProposedAgent (C11 steps 1–2)", () => {
     [".local", "https://printer.local/card.json", undefined],
     ["single label", "https://intranet/card.json", undefined],
     ["private record", `${ORIGIN}/card.json`, async () => ["10.0.0.5"]],
-    [
-      "one public + one private",
-      `${ORIGIN}/card.json`,
-      async () => ["93.184.216.34", "192.168.1.2"],
-    ],
+    ["one public + one private", `${ORIGIN}/card.json`, async () => ["93.184.216.34", "10.0.0.2"]],
     ["mapped metadata", `${ORIGIN}/card.json`, async () => ["::ffff:169.254.169.254"]],
     ["CGNAT", `${ORIGIN}/card.json`, async () => ["100.64.0.1"]],
     ["unresolved", `${ORIGIN}/card.json`, async () => []],

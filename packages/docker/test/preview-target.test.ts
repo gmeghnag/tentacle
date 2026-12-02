@@ -98,7 +98,7 @@ describe("refused", () => {
 
   test("another address", () => {
     refused(
-      run(inspect(ports({ "80/tcp": [{ HostIp: "192.168.1.5", HostPort: "8080" }] }))),
+      run(inspect(ports({ "80/tcp": [{ HostIp: "203.0.113.5", HostPort: "8080" }] }))),
       /not published/,
     );
   });

@@ -23,7 +23,7 @@ Scripts and raw CSV/logs: `.tentacle/tmp/caddy-memory/` (`sample.ts`, `gcprobe.t
 `transparent_hugepage=always`; the production setting is **not verified** (see Rollout). (2) The sampler itself
 perturbs the heap: a goroutine profile of 20k goroutines allocates ~15 MB each call, so HeapInuse rises ~2 MB/s during
 the hold; peaks below are therefore slightly pessimistic. (3) The `host.docker.internal` hop (vpnkit) sometimes times out
-dialling the upstream at >50 new conn/s (`dial tcp 192.168.65.254:47811: i/o timeout` in Caddy's log): runs with
+dialling the upstream at >50 new conn/s (`dial tcp 192.0.2.254:47811: i/o timeout` in Caddy's log): runs with
 that artefact are marked and were repeated at a slower rate. (4) One run per configuration; no variance estimate.
 
 ## Q1 — Leak or retention? **Neither: Go frees it; the kernel (THP) keeps it.**

@@ -53,7 +53,7 @@ import { PairingRefused, pairDevice } from "../src/pairing.ts";
 const TEST_PROJECT = { key: "proj-0123456789ab", cwd: "/u/proj" };
 
 const CODE = "K7M2QX9AB3";
-const IOS_ORIGIN = "http://192.168.1.8:4001";
+const IOS_ORIGIN = "http://203.0.113.8:4001";
 const dirs: string[] = [];
 const servers: { stop(): void }[] = [];
 const authorities: DeviceAuthority[] = [];
@@ -69,7 +69,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /**
  * A DIRECT address as a phone off the LAN sees it: a TCP listener that accepts
  * the connection and never answers the upgrade, so the dial's promise never
- * settles. What `ws://192.168.1.6:4000/e2e` does on 4G, minus the SYN timeout.
+ * settles. What `ws://203.0.113.6:4000/e2e` does on 4G, minus the SYN timeout.
  */
 function hang(): string {
   const listener = Bun.listen({

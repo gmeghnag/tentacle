@@ -38,7 +38,7 @@ import {
 import type { InterfaceEntry } from "../src/pair-addresses.ts";
 
 const interfaces = (): readonly InterfaceEntry[] => [
-  { address: "192.168.1.5", family: "IPv4", internal: false },
+  { address: "203.0.113.5", family: "IPv4", internal: false },
   { address: "127.0.0.1", family: "IPv4", internal: true },
 ];
 
@@ -77,7 +77,7 @@ describe("buildDiscovery (pure)", () => {
       records: [record({ host: "0.0.0.0", port: 4001, cwd: "/work/b" })],
       interfaces: interfaces(),
     });
-    expect(built[1]?.addresses).toEqual(["ws://192.168.1.5:4001/e2e"]);
+    expect(built[1]?.addresses).toEqual(["ws://203.0.113.5:4001/e2e"]);
   });
 
   test("`tls` makes them `wss`", () => {
@@ -86,7 +86,7 @@ describe("buildDiscovery (pure)", () => {
       records: [record({ host: "0.0.0.0", tls: true, cwd: "/work/b" })],
       interfaces: interfaces(),
     });
-    expect(built[1]?.addresses).toEqual(["wss://192.168.1.5:4001/e2e"]);
+    expect(built[1]?.addresses).toEqual(["wss://203.0.113.5:4001/e2e"]);
   });
 
   test("a LOOPBACK-only sibling is listed with NO addresses (owner Q4), never hidden", () => {
@@ -105,14 +105,14 @@ describe("buildDiscovery (pure)", () => {
         record({
           host: "0.0.0.0",
           cwd: "/work/b",
-          addresses: ["ws://192.168.1.5:4001/e2e", "wss://mac.tailnet.ts.net/e2e"],
+          addresses: ["ws://203.0.113.5:4001/e2e", "wss://mac.tailnet.ts.net/e2e"],
         }),
       ],
       interfaces: interfaces(),
     });
     // The interface address comes first (it is the same URL), then the tailnet.
     expect(built[1]?.addresses).toEqual([
-      "ws://192.168.1.5:4001/e2e",
+      "ws://203.0.113.5:4001/e2e",
       "wss://mac.tailnet.ts.net/e2e",
     ]);
   });
@@ -139,7 +139,7 @@ describe("buildDiscovery (pure)", () => {
       interfaces: interfaces(),
     });
     expect(built[1]?.addresses).toEqual([
-      "ws://192.168.1.5:4001/e2e",
+      "ws://203.0.113.5:4001/e2e",
       "wss://mac.tailnet.ts.net/e2e",
       "wss://relay.tentacle.so/d/AbCdEfGhIjKlMnOpQrStUv/e2e",
     ]);
@@ -742,7 +742,7 @@ describe("a record planted by a same-uid process", () => {
         tls: false,
         cwd: "/work/forged",
         startedAt: 5,
-        addresses: ["http://evil.example/e2e", "ws://192.168.1.5:4004/e2e"],
+        addresses: ["http://evil.example/e2e", "ws://203.0.113.5:4004/e2e"],
       }),
     );
     const built = buildDiscovery({
@@ -752,7 +752,7 @@ describe("a record planted by a same-uid process", () => {
           pid: 999_005,
           cwd: "/work/forged",
           port: 4004,
-          addresses: ["http://evil.example/e2e", "ws://192.168.1.5:4004/e2e"],
+          addresses: ["http://evil.example/e2e", "ws://203.0.113.5:4004/e2e"],
         }),
       ],
       interfaces: interfaces(),
@@ -761,7 +761,7 @@ describe("a record planted by a same-uid process", () => {
       // The interface address first (from the wildcard bind), then the record's
       // own unreachable-by-bind one... deduped to ONE because both are the same
       // URL: the forged `http` one never reaches the wire.
-      "ws://192.168.1.5:4004/e2e",
+      "ws://203.0.113.5:4004/e2e",
     ]);
     rmSync(configDir, { recursive: true, force: true });
   });

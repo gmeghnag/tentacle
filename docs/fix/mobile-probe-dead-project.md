@@ -24,9 +24,9 @@ the dead one:
 08:57:28.524 timing phase=dial-confirm ms=5655  ok=false            ← daemon absent
 08:57:28.525 dial host=172.20.10.13:4002
 08:57:28.779 timing phase=dial-open    ms=5910  slot=3 kind=direct ok=false   (refused, fast)
-08:57:28.779 dial host=192.168.1.6:4002
+08:57:28.779 dial host=203.0.113.6:4002
 08:57:29.543 dial host=10.17.7.63:4002          (+750 ms stagger)
-08:57:30.296 dial host=100.91.157.243:4002      (+750 ms stagger)
+08:57:30.296 dial host=198.51.100.7:4002      (+750 ms stagger)
 08:58:31.515 timing phase=dial-open    ms=68646 slot=4 kind=direct ok=false   ← iOS TCP timeout (~63 s)
 08:58:31.516 timing phase=dial-open    ms=68647 slot=1 kind=direct ok=false
 08:58:31.516 timing phase=dial-open    ms=68647 slot=0 kind=direct ok=false

@@ -64,8 +64,8 @@ console.log("2. assistant authorize:", JSON.stringify(assistant.authorize(phone.
 console.log("3. assistant wantsReachability (dials relay):", assistant.wantsReachability());
 const qr = pairAddresses({
   records: [
-    { pid: 1, host: "192.168.1.20", port: 4000, tls: false, cwd: "/u/tentacle", startedAt: 1, addresses: ["wss://relay.example/d/AAAAAAAAAAAAAAAAAAAAAA/e2e"] },
-    { pid: 2, host: "192.168.1.20", port: 4001, tls: false, cwd: "/u/assistant", startedAt: 2, addresses: ["wss://relay.example/d/BBBBBBBBBBBBBBBBBBBBBB/e2e"] },
+    { pid: 1, host: "203.0.113.20", port: 4000, tls: false, cwd: "/u/tentacle", startedAt: 1, addresses: ["wss://relay.example/d/AAAAAAAAAAAAAAAAAAAAAA/e2e"] },
+    { pid: 2, host: "203.0.113.20", port: 4001, tls: false, cwd: "/u/assistant", startedAt: 2, addresses: ["wss://relay.example/d/BBBBBBBBBBBBBBBBBBBBBB/e2e"] },
   ],
   interfaces: [],
 });
@@ -77,7 +77,7 @@ tentacle.stop(); assistant.stop();
 1. tentacle authorize: {"kind":"device","id":"d54fc77f39b12a46","allow":true,"maxMessageBytes":33554432}
 2. assistant authorize: {"kind":"device","id":"d54fc77f39b12a46","allow":true,"maxMessageBytes":33554432}
 3. assistant wantsReachability (dials relay): true
-4. one QR (pair in ~/tentacle) carries: {"ok":true,"addresses":["ws://192.168.1.20:4000/e2e","ws://192.168.1.20:4001/e2e","wss://relay.example/d/AAAAAAAAAAAAAAAAAAAAAA/e2e","wss://relay.example/d/BBBBBBBBBBBBBBBBBBBBBB/e2e"]}
+4. one QR (pair in ~/tentacle) carries: {"ok":true,"addresses":["ws://203.0.113.20:4000/e2e","ws://203.0.113.20:4001/e2e","wss://relay.example/d/AAAAAAAAAAAAAAAAAAAAAA/e2e","wss://relay.example/d/BBBBBBBBBBBBBBBBBBBBBB/e2e"]}
 ```
 
 (1)+(2): the key paired "in ~/tentacle" is a device on `~/assistant` too.

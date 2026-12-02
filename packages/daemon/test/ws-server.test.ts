@@ -27,7 +27,7 @@ describe("isLoopbackHost", () => {
     expect(isLoopbackHost("::1")).toBe(true);
     expect(isLoopbackHost("localhost")).toBe(true);
     expect(isLoopbackHost("0.0.0.0")).toBe(false);
-    expect(isLoopbackHost("192.168.1.17")).toBe(false);
+    expect(isLoopbackHost("203.0.113.17")).toBe(false);
   });
 });
 

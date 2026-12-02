@@ -2044,7 +2044,7 @@ record's own addresses), not a test mistake:
 
 ```
 (fail) a record's own addresses go in the QR … direct first, relay last:
-  Expected: "ws://192.168.1.8:4000/e2e" / Received: (missing)
+  Expected: "ws://203.0.113.8:4000/e2e" / Received: (missing)
 ```
 
 #### What landed
@@ -2350,10 +2350,10 @@ so a relay address sat between two records' direct ones
 
 **Repro** (`.tentacle/tmp/mobile-relay/order.ts`, run before any edit):
 ```
-two daemons: [ "ws://192.168.1.5:4000/e2e", "ws://100.64.1.2:4000/e2e",
-  "ws://127.0.0.1:4100/d/aaa/e2e", "ws://192.168.1.5:4001/e2e",
-  "ws://100.64.1.2:4001/e2e", "ws://127.0.0.1:4100/d/bbb/e2e" ]
-one + extra: [ "ws://192.168.1.5:4000/e2e", "ws://100.64.1.2:4000/e2e",
+two daemons: [ "ws://203.0.113.5:4000/e2e", "ws://198.51.100.7:4000/e2e",
+  "ws://127.0.0.1:4100/d/aaa/e2e", "ws://203.0.113.5:4001/e2e",
+  "ws://198.51.100.7:4001/e2e", "ws://127.0.0.1:4100/d/bbb/e2e" ]
+one + extra: [ "ws://203.0.113.5:4000/e2e", "ws://198.51.100.7:4000/e2e",
   "ws://127.0.0.1:4100/d/aaa/e2e", "ws://my-tailnet:4000/e2e" ]
 ```
 

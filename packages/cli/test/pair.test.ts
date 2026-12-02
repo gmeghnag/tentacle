@@ -67,7 +67,7 @@ const PROJECT_DIR = "/elsewhere";
 const PROJECT_KEY = projectKey(PROJECT_DIR);
 
 const LAN: readonly InterfaceEntry[] = [
-  { address: "192.168.1.8", family: "IPv4", internal: false },
+  { address: "203.0.113.8", family: "IPv4", internal: false },
 ];
 
 const dirs: string[] = [];
@@ -297,7 +297,7 @@ describe("one project per QR (docs/feat/mobile-projects.md §5 — the repro's (
     });
     const run = await runPair({ configDir, ttlMs: 0 });
     expect(run.addresses).toEqual([
-      "ws://192.168.1.8:4000/s/AAAAAAAAAAAAAAAAAAAAAA/e2e",
+      "ws://203.0.113.8:4000/s/AAAAAAAAAAAAAAAAAAAAAA/e2e",
       "wss://relay.example/d/AAAAAAAAAAAAAAAAAAAAAA/e2e",
     ]);
     expect(run.payload).toContain("&p=elsewhere");
@@ -329,7 +329,7 @@ describe("the payload", () => {
     const configDir = newDir();
     recordServing(configDir);
     const run = await runPair({ configDir, ttlMs: 0 });
-    expect(run.addresses).toEqual(["ws://192.168.1.8:4000/e2e"]);
+    expect(run.addresses).toEqual(["ws://203.0.113.8:4000/e2e"]);
     expect(run.payload).toStartWith("tentacle://pair?v=2&k=");
     // No --name: the identity is created with this machine's hostname.
     expect(run.payload).toContain(`n=${encodeURIComponent(hostname())}`);
@@ -356,7 +356,7 @@ describe("the payload", () => {
       ttlMs: 0,
       extraAddresses: ["ws://relay.test:8443/e2e"],
     });
-    expect(run.addresses).toEqual(["ws://192.168.1.8:4000/e2e", "ws://relay.test:8443/e2e"]);
+    expect(run.addresses).toEqual(["ws://203.0.113.8:4000/e2e", "ws://relay.test:8443/e2e"]);
   });
 
   test("an --address a phone cannot dial is refused before a window opens", async () => {
@@ -623,7 +623,7 @@ describe("the addresses of THIS machine (review round 1, finding 1)", () => {
     const run = await runPair({ configDir, ttlMs: 0 });
     // The LAN address this machine's injected `LAN` interface implies, then the
     // relay: R6's stagger prefers direct paths and falls back to the relay.
-    expect(run.addresses).toEqual(["ws://192.168.1.8:4000/e2e", relay]);
+    expect(run.addresses).toEqual(["ws://203.0.113.8:4000/e2e", relay]);
   });
 
   test("a wildcard record expands to the real interfaces when none are injected", async () => {
