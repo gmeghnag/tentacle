@@ -61,8 +61,21 @@ async function cli(args: readonly string[], file: unknown = OLD_FILE) {
   await mkdir(home, { recursive: true });
   await mkdir(cfg, { recursive: true });
   await writeFile(join(cfg, "config.jsonc"), JSON.stringify(file));
-  for (const key of ["TENTACLE_CONFIG_DIR", "HOME"]) {
-    saved[key] = process.env[key];
+  // The model variables too: another test file in the same process may leave
+  // one set, and the loader then (rightly) stops showing the alias.
+  for (const key of [
+    "TENTACLE_CONFIG_DIR",
+    "HOME",
+    "TENTACLE_PROVIDER",
+    "TENTACLE_MODEL_BASE_URL",
+    "TENTACLE_MODEL_API_KEY",
+    "TENTACLE_CONTEXT_WINDOW",
+    "TENTACLE_MAX_TOKENS",
+  ]) {
+    if (!(key in saved)) saved[key] = process.env[key];
+    if (key.startsWith("TENTACLE_") && key !== "TENTACLE_CONFIG_DIR") {
+      Reflect.deleteProperty(process.env, key);
+    }
   }
   process.env.TENTACLE_CONFIG_DIR = cfg;
   process.env.HOME = home;
