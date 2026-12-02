@@ -1,0 +1,172 @@
+# fix/desktop-indicator-single-win — One tray icon on Windows, whatever the number of tentacle processes
+
+> **Status:** implementation (APPROVED 2026-12-02, owner delegated the details)
+> **Branch:** `fix/desktop-indicator-single-win`
+> **Type:** fix · **Size:** M · **Blast:** load-bearing (the stop path is a safety control) · **Suited:** Opus plan + mandatory fresh-context Opus review, Sonnet exec with access to the Windows test PC
+> **Changelog:** `changelog.d/desktop-indicator-single-win.fixed.md`: «**One tray icon on Windows too.** The Windows tray shows a single tentacle icon, however many tentacle processes run. Only one process can control the desktop at a time.»
+
+## Context
+
+*— claude-opus-5-5, 2026-12-02*
+
+This is slice **S2** of [`desktop-indicator-single.md`](desktop-indicator-single.md), moved here by its decision **O-split-win**. The macOS slice (S1) is merged.
+
+**That plan is the design.** Read its Implementation (the parts marked Windows, S2, W1–W5), and round 1 and round 2 of its Review. Where this doc is silent, that plan holds. This doc only records what changes. `controls.rs`, `wire.rs` and similar names mean files in `native/desktop-win/src/`.
+
+**The problem:** each tentacle process starts its own helper, and each helper adds a tray icon (`controls.rs:121`, `tray.rs:69`). A menu Stop reaches only its own helper.
+
+**Repro (S0, run by the orchestrator on the Windows test PC, 2026-12-02).** Two helpers running together, `probe` on each:
+
+```
+A: controls {hotkey:true,  inputTap:true},  state ok
+B: controls {hotkey:false, inputTap:false}, state ok
+```
+
+### What S0 really shows
+
+S0 was read as «the second helper's input hooks fail too». **It does not show that.** The probe computes one value, «hotkey AND hooks» (`controls.rs:69-71`), and writes it into both fields (`wire.rs:164`, `:171`). A failed hotkey alone makes `inputTap` false.
+
+| Question | Answer |
+|---|---|
+| Did B's hotkey fail? | **Very likely.** B's combined value is false, and Windows allows one owner per key combination. S0b confirms it. |
+| Did B's hooks fail? | **Not known.** Windows documents hooks as a chain that several processes can join. S0b measures it. |
+
+Not measured by the planner: `ssh` to the PC needed an approval that this run could not get.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-02*
+
+### Load-bearing assumption
+
+Same as the main plan: **if only one process can be armed, its own controls are enough to stop everything.**
+
+On Windows this also needs: **the armed process has its own working hotkey and its own working hooks.** Today `arm` already refuses without them (`wire.rs:344`, `latch.rs:87`). That check stays.
+
+### What «own input stops it» means when a process exits
+
+The input hooks that matter are those of the **armed** process. The process showing the resting icon has no role in stopping.
+
+| Who exits | What happens |
+|---|---|
+| The process with the resting icon, nothing armed | There is nothing to stop. Another helper shows the icon within 1 s. |
+| The armed process | Its tokens, hooks, hotkey, icon and lock all end with it. No token is left that a person would need to stop. |
+| Then B arms | B registers the hotkey for real and must have its own two hooks. If either is missing, the arm is refused (`stopped`). |
+
+So B never relies on A's hooks, whatever S0b finds.
+
+### Preconditions
+
+- **Every token removal goes through `state::with_latch`** (`state.rs:92`): stop, take, expiry and disarm. One place can therefore notice «the latch is now empty».
+- **A `once` token leaves the latch before its action runs** (`latch.rs:128-130`; ops at `wire.rs:249-315`).
+- **A hotkey belongs to the thread that registered it**, so registering must happen on the pump thread (`controls.rs:95`).
+- **A launched app does not inherit our locks**: `CreateProcessW` is called with inherit = 0 (`actions.rs:64-70`).
+- **TS needs both controls** before it offers actions (`packages/tools/src/desktop-wire.ts:594-596`), so two honest separate fields still fail closed.
+- **No cargo on the Mac.** `cargo build` and `cargo test` run on the PC.
+
+### Design (drift from the main plan only)
+
+**D1. Report the two controls separately.**
+- `inputTap` = both hooks installed.
+- `hotkey` = registered now, or the start-up trial said it can be had.
+- `probe` waits for the trial to finish, at most 1 s, on its worker thread.
+- The trial runs before the hooks are installed, so its 500 ms of retries never slows the person's typing.
+
+**D2. Never wait for `armed`.** The plan's 500 ms wait (100 ms on macOS) becomes zero: held by someone else → `busy` at once.
+- Why: on Windows only the armed helper hears the hotkey. A waiting B would take control right after the person pressed stop (round 1, HIGH 1). With no wait, that cannot happen.
+- It costs little: looking at a free lock (`OpenMutexW`) creates nothing, so helpers looking do not block an arm, except for an instant while a lock is being freed.
+
+**D3. Stops cancel an arm in flight** (round 1, HIGH 2), as on macOS. The latch gets, under its own lock:
+- an in-flight counter, for arms and for acting ops;
+- a stop counter, increased by **every** `stop_all`, even when there are no tokens;
+- a record of tokens disarmed while an arm is in flight.
+
+The final `latch.arm` refuses (`not_armed`, «stopped while arming») if a stop, or a disarm of that token, came after the arm began.
+
+**D4. Arm and release on the pump.**
+- **Arm:** the worker takes `armed` and posts a request. The pump registers the hotkey and shows the icon, then answers. The worker waits at most 1 s. No answer → refuse, and a late answer undoes itself, because the pump rechecks what is wanted.
+- If the hotkey is refused, the worker asks again every 10 ms for at most 100 ms, while holding `armed` (a crashed owner, or another helper's start-up trial). The pump never sleeps.
+- **Release:** `with_latch` sees an empty latch with nothing in flight and posts a request. The pump unregisters the hotkey, checks again under the latch lock, then frees `armed`. If an arm began meanwhile, it registers again. The 1 s timer does it if the request is lost.
+
+**D5. Send pump requests and the hotkey to the tray window, not to the thread.** Today both are thread messages (`controls.rs:53`, `:95`). While the tray menu is open, Windows runs its own message loop (`tray.rs:248`), and Microsoft documents that thread messages are lost there. So with the menu open, a stop by hotkey can be lost, and a stop by the person's input waits until the menu closes.
+- Pass the window to `PostMessageW` and `RegisterHotKey`. Handle both in `window_proc`.
+- The 1 s timer also runs `flush_stop` and the group rule there.
+- The window is created before the hooks. No window → no controls → no arm.
+
+**D6. Icon.** Added and removed only by the `show` rule.
+- If a modify fails, add again at the next tick.
+- Hiding closes an open menu (`EndMenu`).
+- On stdin EOF, remove the icon before `exit(0)` (`wire.rs:79`), waiting at most 200 ms.
+
+**D7. Looking at a lock.** `othersArmed` and `othersBusy` are only asked when I do not hold that lock myself, because a named object cannot tell «me» from «someone else».
+- `show` and `idle` never need the answer in the other case.
+- `evaluate` closes my `busy` handle before it looks, once my 10 s are over.
+
+#### Orchestrator decisions
+
+None of these weakens an AGENTS §7 trust rule.
+
+1. **Hooks stay one pair per helper, installed at start** (main plan unchanged). Other choice: install at arm. Not needed if S0b passes, and the arm is refused without them either way.
+2. **No wait for `armed`** (D2). Other choice: copy the 100 ms wait of macOS; rejected, it reopens HIGH 1.
+3. **D5 is included** although the problem is older: the release and the icon confirmation need a pump that works while the menu is open.
+4. **Implementation APPROVED.**
+
+### Files
+
+In order, each step ending with its own tests green. Everything is in `native/desktop-win/`.
+
+- **S0b (on the PC, first, no repo edit).** A small scratch program, run twice at once in the interactive session (one-shot `schtasks /it` task, deleted afterwards). Each run prints separately: keyboard hook installed, mouse hook installed, hotkey registered, and **how many** input events its hooks saw. Never which keys. No injected input.
+  - Expected: hooks yes / yes in both; hotkey yes in the first, no in the second.
+  - Second hooks **not installed** → STOP, back to the planner: decision 1 is wrong.
+  - Count of 0 because nobody touched the PC → not a failure; write «not measured».
+- **1.** `src/group.rs` (new, pure: rules, lock trait, names), `src/latch.rs` (counters), `src/lib.rs`.
+- **2.** `src/sys.rs` (`CreateMutexW`, `OpenMutexW`, `EndMenu`), `src/group_os.rs` (new).
+- **3.** `src/state.rs`, `src/controls.rs`, `src/wire.rs`, `src/tray.rs`.
+- **4.** `tests/group.rs` (new), `tests/pure.rs`, unit tests in `controls.rs`.
+- **5.** `changelog.d/desktop-indicator-single-win.fixed.md`; the header of `latch.rs` names the cross-process rule.
+
+Not touched: `packages/`, the helper wire, `HELPER_PROTOCOL_VERSION`, macOS.
+
+### Failure modes
+
+The main plan's table holds. New or different on Windows:
+
+| Case | What happens |
+|---|---|
+| Stop pressed while B is asking to arm | B was already refused: it never waits. A request made **after** the stop is a new arm, as today. |
+| Stop or disarm while A itself is re-arming | The re-arm is refused (D3). |
+| Pump stuck, or it answers late | Arm refused after 1 s. The late answer finds nothing in flight and undoes itself. |
+| Arm begins while the pump is releasing | The pump checks again under the latch lock and keeps or restores the hotkey. |
+| Arm arrives in the instant a lock is being freed | A wrong `busy`. Nothing is armed; trying again works. |
+| Old-build helper still running | It owns the hotkey, so new helpers cannot arm. Same for a program that took these keys. |
+| `armed` has the wrong kind of object, or any error other than «access denied» | Arm refused. When only looking, it counts as «not held». |
+| tentacle **kills** its helper (normal quit, `desktop-link.ts:597`) | Windows may keep a dead icon until the mouse passes over it, as today. See Notes. |
+
+### Tests
+
+Red before green, red on the assertion. The main plan's **T1, T2** (Rust side) and **W1–W5** hold, with two changes: **W1** drops M5's 500 ms wait, and T2 also asserts that the icon stays with the last helper that acted (S1 drift 3).
+
+- **W6** Probe fields: hotkey taken + hooks installed → `{hotkey:false, inputTap:true}`. *Red today: both false.* Built by a pure function, so no second process is needed.
+- **W7** After a stop of A, an arm by B that was asked **before** the stop stays refused, and an arm asked after it works. *Mutation: add a 100 ms wait → B gets control.*
+- **W8** `window_proc` handles the stop, hotkey and release messages itself (called directly, as the hook tests do). A posted stop clears the latch. *Red today: it ignores them.* *Mutation: post to the thread again.*
+- **W9** Stop, and disarm of that token, between «arm began» and the final `latch.arm` → refused, latch empty, `armed` free. One test each. *Mutation: ignore the counter.*
+- **W10** Every way to empty the latch frees `armed`: disarm, `stop_all`, expiry in `take`, expiry by the watchdog, end of a `once` op. *Mutation: skip one.*
+- **W11** Pump does not answer → refused within 1 s; a late answer leaves no hotkey and no icon.
+- **W12** Lock names pinned: `Local\tentacle-desktop-armed`, `-busy`, `-idle`.
+
+Tests that use real locks pass a test-only name prefix with the process id. None uses a fixed sleep to wait for something: poll with a timeout that fails.
+
+**Gate:** `cargo build --release` and `cargo test` on the PC, then `bun run check` here.
+
+**Real check on the Windows test PC:** two new helpers → both report `{hotkey:true, inputTap:true}`, and one tray icon. Quit the one with the icon → the other shows it. Do **not** arm by hand to skip the person's consent: «B gets `busy`» is proven by W1. The look at the real tray (idle, active, struck) is the owner's, arranged by the orchestrator.
+
+### Notes / debt
+
+- **Dead icon after a normal quit.** tentacle kills its helper, so the helper cannot remove its icon. A fix belongs in `desktop-link.ts` (close stdin, wait briefly, then kill): propose it as a separate task.
+- **Moving the mouse stops a lease on Windows** (`controls.rs:195-203`), so the menu's Stop and +10 min are rarely reachable while armed. As today.
+- **A hook that Windows removed silently still counts as installed** (`TAP_LIVE` is set once, `controls.rs:94`). Older problem, not fixed here.
+- A stop does not interrupt typing already in progress (already in the main plan's Notes).
+
+## Execution
+
+## Review
