@@ -329,3 +329,9 @@ Owner OK'd two helpers on the Windows PC. `native/desktop-win` built from `main`
 **Gate:** `bun run desktop:test` 97 pass, 0 fail. `lint` and `typecheck` clean. Full `bun run test` not run. All code edits reverted (`git status` was clean before this section).
 
 **Not tried:** breaking the retry in `othersBusy` for a helper that holds `busy` itself. **Not verified:** the real menu bar.
+
+### Orchestrator decision O-split-win (2026-12-02)
+
+*— claude-opus-5-5 (orchestrator), 2026-12-02*
+
+Review r1/r2 asked how S2 (Windows) gets the test PC. Decision: **this branch is S1 (macOS) only**; S2 moves unchanged to `fix/desktop-indicator-single-win`, queued after this merge, run by an executor that has the Windows test PC. A reviewer judges this branch against S1 and the shared plan; the missing Windows slice is closed by this decision, not by code. The S0 finding (second helper: `hotkey:false`, `inputTap:false`) travels with S2.
