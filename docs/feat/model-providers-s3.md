@@ -431,6 +431,22 @@ deletion) belong to S3-C. Biome: clean on the files I touched. I ran `tsc --noEm
 repo-wide by mistake (against the budget rule); the only errors in the touched packages were
 fixed (`local-url.ts` URL typing).
 
+### Fix round 1
+
+**F2 (MEDIUM) FIXED.** `ChatRequest.onSlot` (`core/model.ts`, laptop-only, not on the wire) is called by `LocalGateProvider.stream` right after the slot is granted; `generateTitle` re-arms its clock there (`hosted-session.ts` `restartClock`). A wait that outlasts the first clock still gives way, uncounted. Test: `session-titles.test.ts` "the clock starts at the slot" (150 ms line + 100 ms run, 200 ms clock); red with `onSlot` removed (1 fail), green with it. Gate test: `local-gate.test.ts` "onSlot fires once ... after its wait".
+
+**F3 (MEDIUM) FIXED.** Four lines:
+- `|| timedOut` in `generateTitle`: test "a wait that outlasts the clock gives way ... asked again by itself". Mutation (drop it) → 1 fail.
+- `yieldRequested`: test "a normal request arriving the moment a title is granted the slot ...". Mutation (`if (false)`) → 1 fail.
+- second `outer?.aborted` check in `stream`: test "aborted the moment it is granted the slot ...". Mutation → 1 fail.
+- release after a late grant in `acquire`: a mutation left every test green, and it cannot matter (an abort after the grant is freed by the `stream` check above; an abort before it removes the waiter), so it is DELETED.
+
+**F1 (HIGH) NOT FIXED — orchestrator/owner decision.** S3-A, S3-C, S3-D touch `config/load.ts`, `cli/main.ts` and migrate, outside a fix round; the review offers "split, cut this plan to S3-B". Not done here.
+
+Checks: `bun test` on local-gate, session-titles, model-priority: 62 pass, 0 fail. Biome clean on touched files. Full gate not run (the script's).
+
+*— claude-sonnet-5-5, 2026-12-02*
+
 ## Review
 
 ### Round 1

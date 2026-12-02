@@ -5498,15 +5498,30 @@ export class HostedSession implements TitleGateMember {
     const job = new AbortController();
     this.titleJob = job;
     let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      job.abort();
-    }, this.titleTimeoutMs);
+    const arm = (): ReturnType<typeof setTimeout> =>
+      setTimeout(() => {
+        timedOut = true;
+        job.abort();
+      }, this.titleTimeoutMs);
+    let timer = arm();
+    // A request that waited in a local line gets its full time once it has the
+    // slot: the wait never eats the clock (S3-B review round 1, F2). A wait that
+    // outlasts the first clock still gives way, uncounted.
+    const restartClock = (): void => {
+      clearTimeout(timer);
+      if (!timedOut) {
+        timer = arm();
+      }
+    };
     let raw = "";
     let failure: string | null = null;
     let gaveWay = false;
     try {
-      for await (const event of model.stream({ ...titleRequest(input), signal: job.signal })) {
+      for await (const event of model.stream({
+        ...titleRequest(input),
+        signal: job.signal,
+        onSlot: restartClock,
+      })) {
         if (event.type === "text") {
           raw += event.delta;
         }

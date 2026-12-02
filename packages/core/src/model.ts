@@ -306,6 +306,12 @@ export interface ChatRequest {
    * on the wire, so a pod cannot raise or lower it on its own say.
    */
   readonly priority?: "low";
+  /**
+   * Called once when the request gets its turn at a local server's line (right
+   * after the wait, before the first byte). Lets a caller start its clock when
+   * the work starts, not while it waits. Laptop only; never on the wire.
+   */
+  readonly onSlot?: () => void;
 }
 
 /**

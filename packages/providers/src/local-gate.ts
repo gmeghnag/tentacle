@@ -168,12 +168,7 @@ async function acquire(gate: Gate, low: boolean, signal: AbortSignal | undefined
     if (onAbort !== undefined) {
       signal?.removeEventListener("abort", onAbort);
     }
-    // Granted after an abort won the race: give the slot back.
-    void queued.slot.then((slot) => {
-      if (signal?.aborted) {
-        slot.release();
-      }
-    });
+    // A grant that lands after an abort is freed by `stream`'s own aborted check.
   }
 }
 
@@ -203,6 +198,7 @@ export class LocalGateProvider implements ModelProvider {
     const low = request.priority === "low";
     const outer = request.signal;
     const slot = await acquire(gateFor(this.key), low, outer);
+    request.onSlot?.();
     const own = new AbortController();
     let yielded = false;
     const giveWay = (): void => {

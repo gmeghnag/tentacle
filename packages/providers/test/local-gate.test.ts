@@ -403,3 +403,83 @@ describe("local gate: titles are low priority", () => {
     expect(await title).toBe(reason);
   });
 });
+
+describe("local gate: safety lines pinned (review round 1, F3)", () => {
+  test("onSlot fires once the request has the slot, after its wait (F2)", async () => {
+    const f = fake();
+    const p = withLocalGate(f.provider, LOCAL);
+    const a = drain(p.stream(req("a")));
+    await until(() => f.started.length === 1);
+    let slotted = 0;
+    const b = drain(p.stream(req("b", { onSlot: () => slotted++ })));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(slotted).toBe(0);
+    f.finish("a");
+    await a;
+    await until(() => slotted === 1);
+    f.finish("b");
+    await b;
+    expect(slotted).toBe(1);
+  });
+
+  /** `a` holds until its signal aborts; every other request records whether its signal was already aborted, then ends. */
+  function holdA(): { provider: ModelProvider; seen: Map<string, boolean> } {
+    const seen = new Map<string, boolean>();
+    return {
+      seen,
+      provider: {
+        id: "rec:m",
+        async *stream(request: ChatRequest): AsyncIterable<StreamEvent> {
+          const name = String(request.messages[0]?.content);
+          seen.set(name, request.signal?.aborted === true);
+          if (name === "a") {
+            await new Promise<void>((resolve) => {
+              request.signal?.addEventListener("abort", () => resolve());
+            });
+            return;
+          }
+          yield { type: "text", delta: name };
+          yield { type: "done" };
+        },
+      },
+    };
+  }
+
+  test("a normal request arriving the moment a title is granted the slot makes it give way before it starts (yieldRequested)", async () => {
+    // Mutation: drop `yieldRequested` (set or read) -> the title starts and holds the slot; `n` never runs.
+    const rec = holdA();
+    const p = withLocalGate(rec.provider, LOCAL);
+    const ctl = new AbortController();
+    const a = drain(p.stream(req("a", { signal: ctl.signal }))).catch((e) => e);
+    await until(() => rec.seen.has("a"));
+    const title = drain(p.stream(req("t", { priority: "low" }))).catch((e) => e);
+    // The abort frees `a` synchronously and grants the title; `n` joins in the same stretch,
+    // before the title's continuation has set its yield hook.
+    ctl.abort(new Error("stop a"));
+    const normal = drain(p.stream(req("n")));
+    expect(await title).toBeInstanceOf(ModelYieldError);
+    expect(await normal).toBe("n");
+    // The title's inner call (if any) saw an already-cancelled signal: it never ran live.
+    expect(rec.seen.get("t")).not.toBe(false);
+    await a;
+  });
+
+  test("a request aborted the moment it is granted the slot never runs live and frees the line (late grant)", async () => {
+    // Mutation: drop the second `outer?.aborted` check in `stream` -> the inner request runs with a LIVE signal.
+    const rec = holdA();
+    const p = withLocalGate(rec.provider, LOCAL);
+    const ctlA = new AbortController();
+    const a = drain(p.stream(req("a", { signal: ctlA.signal }))).catch((e) => e);
+    await until(() => rec.seen.has("a"));
+    const ctlB = new AbortController();
+    const b = drain(p.stream(req("b", { signal: ctlB.signal }))).catch((e) => e);
+    const c = drain(p.stream(req("c")));
+    // `a` frees, `b` is granted, and `b` is aborted before its continuation runs.
+    ctlA.abort(new Error("stop a"));
+    ctlB.abort(new Error("stop b"));
+    await b;
+    expect(await c).toBe("c");
+    expect(rec.seen.get("b")).not.toBe(false);
+    await a;
+  });
+});
