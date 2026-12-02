@@ -556,3 +556,60 @@ The branch adds no skips. I did not compare the 16 with `main`.
 | A compaction cancels a title and no turn follows | The first message stays as title, as the plan says |
 
 I reverted every mutation and checked that the tree was clean.
+
+### Fix round 1 — the merge gate's finding (Review Round 3)
+
+*— claude-code (child agent; my exact model id is not exposed in-process), 2026-12-02*
+
+**FIXED — the HIGH (`packages/tui/test/connect-functest-c.test.tsx`).** Test-only,
+no production change, and not the cheap pin Review Round 3 proposed (an
+`autoTitle: false` in the SHARED `connect-functest-stack.tsx` would have silenced
+the new default for all six files). The item's property is the **fallback**
+title: it is derived from the first user message and PINNED there, so a
+compaction's summary can never become it. A model title reaches that code path
+never — so the case pins titles off for itself (`serveStack(..., { autoTitle:
+false })`) and keeps asserting it exactly:
+
+- `:110` `expect(before).toBe("fix the login bug in the parser")` — the fallback
+  IS the first message, exactly (was `toContain`, which the model title satisfied).
+- `:112` `expect(after).toBe(before)` + `not.toContain(SUMMARY_HEAD)`.
+
+And the default's own interaction with `/compact` is covered by a new case,
+`C2` (`:116`), titles ON: the model names the session from the FIRST exchange
+(`Login parser fix`) and that title survives the compaction — never the summary.
+Its fake endpoint is scripted **by kind, never by arrival order** (the stack's
+own rule): a title call is the one whose system prompt is `You name
+conversations`, a compaction's is `You compress a coding-assistant`. It also
+asserts the title call's input really was the first exchange's text, so a
+"titles silently off" regression cannot make it pass.
+
+**Red → green.** Before (this branch, `bun test
+packages/tui/test/connect-functest-c.test.tsx`): `1 fail` —
+`Expected to contain: "fix the login bug in the parser" / Received: "the gist of
+it"`. After: `2 pass, 0 fail, 11 expect() calls` (`12.50s`).
+
+**Mutation checks** (each reverted by editing back; `git status` after =
+`M packages/tui/test/connect-functest-c.test.tsx` only):
+
+| Mutation | Result |
+|---|---|
+| drop the `{ autoTitle: false }` pin from C | caught — C fails on its exact assertion (`Expected: "fix the login bug in the parser" / Received: "the gist of it"`); C2 still passes ⇒ C is the fallback path, C2 the model path |
+| `DEFAULT_AUTO_TITLE = false` (`config/defaults.ts:69`) | caught — C2: `timed out: the model title`, no title call at all; C passes |
+| compaction drops the title (`hosted-session.ts` `compact`'s `finally`: `this.title = { source: "auto" }`) | caught — BOTH: `Received: "Summary of the earlier conversation (compacted to save context): the gist of it"` — the item's own bug class, on the fallback and on the model title |
+
+**Sweep for other tests that assumed the old default** (`rg` over
+`packages/{tui,cli,daemon,agent,client}/test`, `apps/mobile`): the only session
+`title` expectation driven by a real daemon is this file's (`packages/tui/test/`
+has no other `.title` assertion). Elsewhere: `apps/mobile/e2e/run.ts:281` already
+pins titles off with this exact reason; `daemon/test/clear.test.ts:349` uses
+`rig({ title: true })` (opt-in); `cli/test/local-runtime.test.ts:334` asserts the
+record's derived title on a runtime wired with no title model; the
+`requests.length === N` races were already fixed (round above). Review Round 3's
+full run had exactly one failure, this one.
+
+**Gate.** Not run here (the orchestrator's script runs it). Targeted: the six
+`serveStack` files — `bun test packages/tui/test/connect-functest-{a,b,c,e,f}.test.tsx
+packages/tui/test/attach-connect.e2e.test.tsx` → **8 pass, 0 fail, 45 expect()
+calls** (the new C2 makes 8 where Round 3 saw 7). `bunx biome check
+packages/tui/test/connect-functest-c.test.tsx`: clean. Simulator gate: not run —
+unchanged code path, its titles stay pinned off.
