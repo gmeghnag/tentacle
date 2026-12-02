@@ -293,6 +293,75 @@ live check (Validation) is still open.
 
 ## Review
 
+**Verdict: REQUEST-CHANGES.** The fix works after a short absence. After about
+15 s in the background, healthy projects still read offline.
+
+**1. HIGH — a long absence skips the wait** (`apps/mobile/src/probe-link.ts:53`).
+
+While the app is away, the next connection attempt is held. After 15 s the
+client gives up on it and reports an error (`remote-client.ts` `dialChannel`,
+`LIVENESS_MS`). That error says nothing about the project, but `settled()` treats
+it as a failed attempt. The probe then asks at once and fails. Two ways in:
+
+- App still running while away: the error is already stored on return. A new
+  held attempt is under way, so `linkResumed` returns null and no status clears it.
+  Here the cause is the executor's extra rule "already failed → do not wait".
+- App frozen by iOS: the late 15 s timer fires right after return, during the
+  wait. Here the planned rule "an error ends the wait" is the cause.
+
+Run with the real `RemoteClient` and the real foreground gate, a healthy in-memory
+daemon, and a 60 ms connection time:
+
+```text
+away 1000 ms            +68 up   +74 PROBE ok
+away 18500 ms           status at return: reconnecting, error "no connection after 15s"
+                        +0 PROBE FAILED not connected to the daemon   +68 up
+away 16000 ms, frozen   +1 error "no connection after 15s"
+                        +1 PROBE FAILED not connected to the daemon   +956 up
+```
+
+The Computers screen corrects itself when the link comes up. The drawer does not
+follow links, so a row that failed there stays offline until it is reopened. T6
+misses this because it resumes at once. The "frozen" case blocks the JS thread;
+a real iPhone was not used.
+
+Needed: an error from before the return, or from a held attempt, must not end the
+wait. Add a red test for both cases.
+
+**2. MEDIUM — the new dot looks the same as the offline dot**
+(`apps/mobile/src/ui/StatusDot.tsx:24-26,42`). `wait` and `offline` share one
+colour and one ring. The word "Connecting…" was already there, so Design 4 changes
+nothing on screen. The changelog says the dot is "neutral … instead of the offline
+ring", which is false. T5 checks only the tone's name. Draw it differently (not by
+colour alone), or remove the claim.
+
+**Premises.**
+
+| Premise | Result |
+|---|---|
+| A read on a link that is not up rejects at once | TRUE (seen in finding 1) |
+| `StatusDot` has a neutral `wait` tone | FALSE in effect: same drawing as `offline` |
+| Drawer waited for every probe | TRUE; now row by row |
+| Symptom repro on `main` | not re-run |
+
+**Attacks that found nothing.** Order of `trackLink` after `suspend` (the drop
+event comes later); leftover listeners and timers; a broken record's row; a late
+row for a removed project (the drawer draws from its records list); private
+details in the diff.
+
+**Mutations.** Wait dropped → T1, T2, T3, T6 red. Per-row delivery dropped → T4
+red. Both reverted, code tree clean. `mergeRow` has no test of its own.
+
+**Gate.** Six touched test files: 64 pass, 0 fail. Lint and typecheck clean. Not
+run: the full `bun run check`, the simulator gate, screenshots.
+
+**Executor.** Tests are real and drift was declared, but the drift was not tested
+against a long absence. The Execution section is signed `claude-sonnet-5-5`; the
+commit says `exec (deepseek)`. One of the two is wrong. The plan and this review
+come from the same model, so they may share blind spots.
+
+*— claude-opus-5-5, 2026-12-02*
+
 ## Appendix — history
 
 ### Repro scripts
