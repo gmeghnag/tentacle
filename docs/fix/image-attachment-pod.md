@@ -211,4 +211,100 @@ async waits, never a fixed sleep (§9).
 
 ## Execution
 
+*— claude-opus-5-5 (executor), 2026-12-02*
+
+### Repro / load-bearing check, re-run first
+
+```
+$ bun test packages/client/test/pod-attachments-e2e.test.ts packages/client/test/attach-image.test.ts
+ 15 pass  0 fail        # the two tests that pinned the old "no bytes in a pod"
+```
+Load-bearing assumption VERIFIED before editing (static, then empirically by B3):
+`client`-policy `blob/open` has no policy gate (`daemon/src/blob-intake.ts:61-81`,
+store resolved at `daemon/src/connection.ts:307`), the store verifies the sha256
+(`attachment-store.ts:316-320`), and `prompt` skips the ref check when
+`policy.source !== "store"` (`hosted-session.ts:3897`). No wire change:
+`PROTOCOL_VERSION`/`protocol.json` untouched, no `protocol.d/` note.
+
+### As built, in dependency order
+
+1. `packages/daemon/src/session-host.ts:169` — `AgentContext.attachmentFiles`;
+   set to the session's `uploads` **only** under `images.source === "client"` at
+   the create build (`:2004`) and at `updateSettings` (`:2172`); the `client`
+   doc of `ImagePolicy` (`:127-134`) now states the copy rule.
+2. `packages/agent/src/agent.ts:722-728` — `AgentConfig.attachmentFiles`; the
+   save step uses `this.config.attachmentFiles ?? this.config.attachments`
+   (`:1756`). Nothing else reads it (no provider/`toolImages` site).
+3. `packages/cli/src/wiring.ts:733-738,1647` — `BuildAgentOptions.attachmentFiles`
+   → `AgentConfig`.
+4. `packages/cli/src/serve.ts:1495-1502,1566` — `tunnelledAgent` option, forwarded
+   to `buildAgent`; the `--model-proxy` branch (`:1637`) takes
+   `attachmentFiles` from the factory context and forwards it (`:1668`). Comment
+   at `:1610-1615` states the rule.
+5. `packages/client/src/remote-client.ts:3084-3095` — `attachImage`'s `laptop`
+   branch keeps the bytes first (`images.add`), then `await this.upload(...)` in
+   a `try/catch` that swallows any failure. Same function, so the resume
+   give-back copies too.
+6. `packages/client/src/image-input.ts:4-10,190-196` — comments only (the
+   `off` refusal of a pod-claimed `upload` is unchanged).
+
+### Tests (B1–B7) and where they ended up
+
+- **B1/B2** `client/test/attach-image.test.ts` (+7): laptop mode sends
+  `blob/open` with the ref's id and the pod's store then holds it; a REFUSED
+  upload (`uploadBytes: 1`) still resolves with the ref and keeps the bytes.
+- **B3** `cli/test/image-hosts.test.ts` (+53) — **drift**: implemented at the
+  CLI level with the REAL `podSessionHost(..., {modelProxy: true})` over a real
+  `Connection(servesModel: true)` + real `RemoteClient`, not with a hand-built
+  host on a temp `HostExecution` in `client/test`. Reason: it proves the same
+  property (file with the exact bytes + the `[image saved at …]` line in the
+  model's request + the laptop's bytes still the provider's) **and** covers the
+  `serve.ts` → `wiring.ts` forwarding that the client-level shape would leave
+  untested; `@tentacle/exec` is not a `client` devDependency, so the client
+  shape would have needed a lockfile change.
+- **B4** `client/test/pod-attachments-e2e.test.ts` (+129): only the attached id
+  ever crosses; a pod-originated `model/stream` naming another held id sends
+  nothing toward the pod (the laptop's provider reads it HERE), and a forged
+  `blob/read` gets `MethodNotFound`.
+- **B5** `cli/test/local-runtime.test.ts` (+25): a resumed photo that IS in this
+  uid's blob dir is uploaded once and the pod holds it; an id the record names
+  but this laptop never kept is not uploaded.
+- **B6** `daemon/test/attachment-prompt.test.ts` (+42): `client` →
+  `attachmentFiles === hosted.uploads` and `attachments` absent; `store` → the
+  reverse; and both again after `session/update_settings`.
+- **B7** `agent/test/saved-images.test.ts` (+23): `attachmentFiles` alone writes
+  the file and the line, and the provider's request carries no source.
+
+Three existing tests pinned the REVERSED behaviour and were updated, not
+deleted: `attach-image.test.ts`'s old "no frame at all" (→ B1/B2),
+`model-stream-attachments.test.ts`'s "attachImage sent no upload frame" (→ one
+`blob/open`, bytes still held), `pod-attachments-e2e.test.ts` T9's "no
+`blob/open` went to the pod" (→ exactly one, naming that ref), and
+`local-runtime.test.ts`'s "--model-proxy … ZERO upload frames" (→ the give-back
+uploads a copy).
+
+### Mutation checks (each reverted; green again after)
+
+| Mutation | Red (property) |
+|---|---|
+| drop the laptop upload in `attachImage` | B1, model-stream T8, e2e T9 — 3 fail |
+| drop `attachmentFiles` at the create build | B3, B6 (`client`), B6 (settings) — 3 fail |
+| drop it at `updateSettings` | B6 settings-sync — 1 fail |
+| agent uses `attachments` only | B7, B3 — 2 fail |
+| `serve.ts` stops forwarding | B3 — 1 fail |
+| `wiring.ts` stops forwarding | B3 — 1 fail |
+| upload not swallowed (`await` unguarded) | B2 — 1 fail |
+| a second push per attach | B4 + T9 — 2 fail |
+
+### Gate status
+
+Narrow only, per the brief: the 7 touched suites + 5 adjacent image suites, all
+green (150 + 76 pass, 0 fail); `biome check` on the 13 changed files: clean.
+The full `bun run check` is the orchestrator's. Changelog:
+`changelog.d/image-attachment-pod.fixed.md` (new) and the "not covered yet"
+sentence removed from `changelog.d/image-attachment-file.fixed.md`. Docs:
+`AGENTS.md` §7 "a pod is not trusted", `docs/feat/attachments-upload.md` Q2,
+`docs/feat/attachments-prompt.md` finding 1, `docs/feat/pdf-read.md`,
+`docs/eval/realtime-media.md`.
+
 ## Review

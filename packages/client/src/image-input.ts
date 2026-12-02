@@ -194,8 +194,10 @@ export function imageInput(
     // daemon is lying (a replaced binary, or a same-uid process on its socket),
     // and the claim is its OWN: believing it would put image bytes inside a
     // pod that asked for them (AGENTS §7 "a pod is not trusted"; upload Owner
-    // Q2 "no bytes in a pod"). The gate is on the laptop, so this is OFF — never
-    // an upload, never a guess.
+    // Q2 "no bytes in a pod"). Only the LAPTOP decides what goes up, on its own
+    // attach (a photo, a copy for the pod's workspace: docs/fix/
+    // image-attachment-pod.md). The gate is on the laptop, so this is OFF —
+    // never an upload, never a guess.
     if (local.servesModel) {
       return {
         kind: "off",

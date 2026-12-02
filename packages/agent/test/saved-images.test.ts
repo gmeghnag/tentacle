@@ -259,6 +259,29 @@ describe("saved images", () => {
     expect((await run(null))[0]).toBe("old");
     expect(existsSync(path)).toBe(false);
   });
+  /**
+   * docs/fix/image-attachment-pod.md: a `--model-proxy` pod has no provider-side
+   * source (the model's images are the laptop's), yet the save step must still
+   * write the file — from `attachmentFiles`, which nothing else reads.
+   */
+  test("B7: attachmentFiles alone writes the file and the line; the provider carries no source", async () => {
+    const img = image(9, "pod.png");
+    const spy = spyModel();
+    const agent = new Agent({
+      model: spy.model,
+      tools: new ToolRegistry(),
+      env: new HostExecution({ cwd, root: cwd }),
+      systemPrompt: "sys",
+      attachmentFiles: { read: async () => img.bytes },
+    });
+    await turn(new Session(agent, "s"), "look", [img.ref]);
+    const name = `${img.ref.id.slice(0, 12)}-pod.png`;
+    expect(userContents(spy.requests[0])).toEqual([`[image saved at ${dir}/${name}]\nlook`]);
+    expect([...readFileSync(join(cwd, dir, name))]).toEqual([...img.bytes]);
+    // The property that keeps the model's bytes on the laptop: this source never
+    // reaches a provider's request.
+    expect(spy.requests[0]?.attachments).toBeUndefined();
+  });
 });
 
 describe("saved images: retries", () => {

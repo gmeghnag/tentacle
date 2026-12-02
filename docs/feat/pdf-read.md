@@ -46,7 +46,9 @@ survive are named in §Design D1.
 - AGENTS §7 "Model stays on the laptop" / "a pod is not trusted" and the binding
   attachments owner answer **Q2 (a): no image bytes in a `--model-proxy` pod**
   (`docs/feat/attachments-upload.md` §Owner answers): by extension, a PDF the
-  user attaches on the laptop never sends its BYTES into a pod.
+  user attaches on the laptop never sends its BYTES into a pod. (Q2 was narrowed
+  to PHOTOS on 2026-12-02 — a photo is copied up as a workspace file — and a PDF
+  stays text-only: extracted here, sent as text.)
 - The owner-approved derived-media shape (`docs/eval/attachments-audio-video.md`
   §Review, Q2 (a), 2026-11-15): what the model reads is a delimited
   `<file …>…</file>` block in the message text, marked as content not

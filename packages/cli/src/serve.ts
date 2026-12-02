@@ -1495,6 +1495,12 @@ export function tunnelledAgent(
     /** The session's artifact store: offered `present` (docs/feat/model-artifacts.md D4). */
     readonly artifacts?: ArtifactSink;
     /**
+     * Where the SAVE step reads an image's bytes (docs/fix/image-attachment-pod.md):
+     * the laptop pushed a copy up, so the pod can write it as a file in its own
+     * workspace. Never a provider's byte source — the model stays on the laptop.
+     */
+    readonly attachmentFiles?: AttachmentSource;
+    /**
      * Offer `move_session` (docs/feat/session-hop.md D9). Set by the pod DAEMON
      * only, never by a plain `serve` (which builds through `createServeAgent`):
      * the tool has no daemon-side effect, and the laptop's TUI asks the owner.
@@ -1559,6 +1565,7 @@ export function tunnelledAgent(
     // D9: only a pod daemon sets this (`podSessionHost`); a `serve` never does.
     ...(options.moveSession === true ? { moveSession: true as const } : {}),
     ...(options.artifacts ? { artifacts: options.artifacts } : {}),
+    ...(options.attachmentFiles ? { attachmentFiles: options.attachmentFiles } : {}),
   });
   return { ...wired, ...(report ? { settingsReport: report } : {}), pinnedOver };
 }
@@ -1601,9 +1608,11 @@ export function podSessionHost(
   };
   sweepToolOutput(config);
   // `--model-proxy`: the LAPTOP is the model link, so the pod declares `client`
-  // and holds no bytes (upload Owner Q2). Without it the pod runs its own
-  // model, so it is a normal `store` daemon (docs/feat/attachments-prompt.md
-  // D4, Orchestrator decision 8).
+  // and its provider holds no bytes (upload Owner Q2). The pod still gets a COPY
+  // of each photo the user attaches, to write as a file in its workspace (owner
+  // 2026-12-02) — pushed by the laptop, never pulled. Without `--model-proxy`
+  // the pod runs its own model, so it is a normal `store` daemon
+  // (docs/feat/attachments-prompt.md D4, Orchestrator decision 8).
   const images = daemonImagePolicy(config, {
     modelProxy: options.modelProxy === true,
   });
@@ -1625,7 +1634,10 @@ export function podSessionHost(
     // than it needs, and stays symmetric with `serve`); the real one goes to
     // the daemon's stderr log (piped + routed by the laptop, never inherited).
     ...(log ? { onTurnError: (error: Error) => log(`error: ${error.message}`) } : {}),
-    createAgent: (cwd, { modelLink, settings, reuse, attachments, artifacts, hop }) => {
+    createAgent: (
+      cwd,
+      { modelLink, settings, reuse, attachments, attachmentFiles, artifacts, hop },
+    ) => {
       if (!options.modelProxy) {
         // It reports nothing: a settings sync answers `applied: false`.
         return buildAgent(
@@ -1653,6 +1665,8 @@ export function podSessionHost(
         ...(log ? { log } : {}),
         skillScan,
         ...(reuse ? { reuse } : {}),
+        // NOT `attachments`: the model's bytes are the laptop's (design step 3).
+        ...(attachmentFiles ? { attachmentFiles } : {}),
         ...(artifacts ? { artifacts } : {}),
         // The same rule as above: the pod daemon is hop-capable, this SESSION is
         // only if its client can put the proposal to its owner (D8/D9).

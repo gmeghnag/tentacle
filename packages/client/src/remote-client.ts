@@ -3033,7 +3033,10 @@ export class RemoteClient {
    * - `upload` (the daemon runs the model): the bytes go by `blob/open`,
    *   and the ref is built from THIS laptop's bytes, never from a daemon answer;
    * - `laptop` (this laptop runs the model for a pod): the bytes stay here, in
-   *   `this.images`, and no frame is sent at all (upload Owner Q2).
+   *   `this.images`, and a BEST-EFFORT copy goes up so the pod can write the
+   *   photo as a file in its workspace (docs/fix/image-attachment-pod.md, owner
+   *   2026-12-02). A failed copy is silent: the ref is returned anyway and only
+   *   the file is missing (never a line the model would read).
    *
    * Everything checkable without a daemon is checked first and sends zero
    * frames: the mode (`ImagesUnavailableError`), the size against the mode's cap
@@ -3078,6 +3081,15 @@ export class RemoteClient {
     // Held BEFORE the ref can be named: a prompt that raced ahead of this would
     // otherwise reach the provider as a placeholder for a real image.
     this.images.add(id, bytes);
+    // The pod's own copy, for the file slice A writes in its workspace
+    // (docs/fix/image-attachment-pod.md): pushed from HERE, never pulled by it.
+    // Refused (budget, hash, size), or the link dropped: no file, and no word
+    // to the model — the photo itself still reaches it from this laptop.
+    try {
+      await this.upload(sessionId, bytes, options);
+    } catch {
+      // Deliberately silent: see above.
+    }
     options.onProgress?.(size, size);
     return ref;
   }

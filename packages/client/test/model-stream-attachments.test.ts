@@ -284,7 +284,10 @@ describe("T8 — the laptop's scoped source at every serving cast", () => {
     t.laptop.close();
   });
 
-  test("attachImage sent no upload frame (the bytes stayed here)", async () => {
+  // docs/fix/image-attachment-pod.md: the laptop still holds the bytes the MODEL
+  // reads, and now also pushes a COPY up so the pod can write the photo as a
+  // file in its workspace. One frame, naming that blob — nothing else.
+  test("attachImage pushes exactly one upload frame: a copy for the pod's workspace", async () => {
     const model = new RecordingModel();
     const [daemonCh, clientCh] = createChannelPair();
     const sent: string[] = [];
@@ -308,8 +311,11 @@ describe("T8 — the laptop's scoped source at every serving cast", () => {
     });
     await laptop.initialize();
     const before = sent.length;
-    await laptop.attachImage("S", bytesOf("local only"), { mimeType: "image/png" });
-    expect(sent.slice(before)).toEqual([]);
+    const bytes = bytesOf("local only");
+    const ref = await laptop.attachImage("S", bytes, { mimeType: "image/png" });
+    expect(sent.slice(before)).toEqual(["blob/open"]);
+    // The model's bytes did not move: this laptop still holds them.
+    expect(laptop.images.holds(ref.id, bytes.length)).toBe(true);
     connection.close();
     laptop.close();
   });

@@ -23,6 +23,7 @@ import type {
 } from "@tentacle/core";
 import { PermissionBroker } from "@tentacle/core";
 import { Connection, ProxyModelProvider, SessionHost } from "@tentacle/daemon";
+import { JsonRpcErrorCode } from "@tentacle/protocol";
 import { ToolRegistry } from "@tentacle/tools";
 import { type DuplexChannel, createChannelPair } from "@tentacle/transport";
 import { RemoteClient } from "../src/remote-client.ts";
@@ -119,8 +120,138 @@ describe("T13 — a seeded image survives the pod shape", () => {
   });
 });
 
+/**
+ * docs/fix/image-attachment-pod.md B4 — **no pull**: the ONLY laptop → pod byte
+ * flow is the copy of a photo the user attached here, pushed by the laptop's own
+ * `attachImage`. A pod-originated request never gets bytes: it cannot name a
+ * blob and receive it (AGENTS §7 "a pod is not trusted").
+ */
+describe("B4 — a pod can name a blob but never pull one", () => {
+  test("only the attached photo crosses; another id gets no bytes and a blob read is MethodNotFound", async () => {
+    /** What the laptop's provider read, as base64: the model's own byte path. */
+    const bodies: string[] = [];
+    const provider: ModelProvider = {
+      id: "fake-anthropic",
+      async *stream(request: ChatRequest): AsyncIterable<StreamEvent> {
+        for (const image of request.messages.flatMap((m) => m.attachments ?? [])) {
+          const data = request.attachments ? await request.attachments.read(image) : null;
+          if (data != null) bodies.push(Buffer.from(data).toString("base64"));
+        }
+        yield { type: "text", delta: "a cat" };
+        yield { type: "done", stopReason: "stop" };
+      },
+    };
+
+    const [daemonCh, clientCh] = createChannelPair();
+    const proxyRef: { current?: ProxyModelProvider } = {};
+    const pod = new SessionHost({
+      defaultCwd: "/pod/work",
+      images: { source: "client" },
+      createAgent: () => ({
+        agent: new Agent({
+          model: proxyRef.current as ModelProvider,
+          tools: new ToolRegistry(),
+          env: {
+            id: "noop",
+            exec: () => Promise.resolve({ stdout: "", stderr: "", exitCode: 0 }),
+            readFile: () => Promise.resolve(""),
+            writeFile: () => Promise.resolve(),
+          },
+        }),
+        permissions: new PermissionBroker(),
+      }),
+    });
+    const connection = new Connection(daemonCh, pod);
+    proxyRef.current = new ProxyModelProvider(
+      (request) => connection.requestModelStream(request),
+      (request, handlers) => connection.requestModelStreamChunked(request, handlers),
+    );
+
+    // Every frame the laptop sends the pod, plus the pod's way IN: the handler
+    // the laptop registered, so a pod-originated request can be forged exactly
+    // as a hostile pod would send one.
+    const towardPod: string[] = [];
+    const byteFrames: Uint8Array[] = [];
+    const inbound: { handler?: (data: string) => void } = {};
+    const tap: DuplexChannel = {
+      send: (data: string) => {
+        towardPod.push(data);
+        clientCh.send(data);
+      },
+      close: () => clientCh.close(),
+      setOnMessage: (handler) => {
+        inbound.handler = handler;
+        clientCh.setOnMessage(handler);
+      },
+      sendBytes: (d) => {
+        byteFrames.push(d);
+        clientCh.sendBytes(d);
+      },
+      setOnBytes: (h) => clientCh.setOnBytes(h),
+      setOnClose: (handler: () => void) => clientCh.setOnClose(handler),
+    };
+
+    const laptop = new RemoteClient(tap, new PermissionBroker(), provider, {
+      localImages: { vision: true, maxBytes: 4 * 1024 * 1024 },
+      sha256Bytes: (bytes) => createHash("sha256").update(bytes).digest("hex"),
+    });
+    await laptop.initialize();
+    const sessionId = await laptop.openSession("/pod/work");
+
+    // A: the photo the user attached HERE, in this session.
+    const a = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 42, 43, 44]);
+    const aRef = await laptop.attachImage(sessionId, a, { mimeType: "image/png" });
+    // B: bytes this laptop holds for ANOTHER session (the pod never saw them).
+    const b = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 99, 98, 97]);
+    const bRef = ref({ id: createHash("sha256").update(b).digest("hex"), size: b.length });
+    laptop.images.add(bRef.id, b);
+
+    // (i) the pod asks the tunnel for a round that names B.
+    await connection.requestModelStream({
+      messages: [
+        {
+          role: "user",
+          content: "look",
+          attachments: [{ id: bRef.id, mimeType: "image/png", size: bRef.size }],
+        },
+      ],
+    });
+    // The laptop's provider DID read B's bytes — on the laptop, for the model.
+    expect(bodies).toContain(Buffer.from(b).toString("base64"));
+
+    // (ii) a pod-originated request for a blob: not a method the laptop serves.
+    const handler = inbound.handler;
+    if (handler === undefined) throw new Error("the laptop registered no handler");
+    handler(JSON.stringify({ jsonrpc: "2.0", id: 7777, method: "blob/read", params: {} }));
+    const deadline = Date.now() + 3000;
+    const answer = () =>
+      towardPod
+        .map((frame) => JSON.parse(frame) as { id?: number; error?: { code?: number } })
+        .find((frame) => frame.id === 7777);
+    while (answer() === undefined && Date.now() < deadline) await tick(2);
+    expect(answer()?.error?.code).toBe(JsonRpcErrorCode.MethodNotFound);
+
+    // THE property: only A was ever pushed, and no frame toward the pod carried
+    // B's bytes (nor A's base64).
+    const openIds = towardPod
+      .map((frame) => JSON.parse(frame) as { method?: string; params?: { id?: string } })
+      .filter((frame) => frame.method === "blob/open")
+      .map((frame) => frame.params?.id);
+    expect(openIds).toEqual([aRef.id]);
+    // B's id is not even echoed toward the pod: the laptop's answer carries text only.
+    expect(towardPod.filter((frame) => frame.includes(bRef.id))).toEqual([]);
+    for (const frame of towardPod) {
+      expect(frame).not.toContain(Buffer.from(b).toString("base64"));
+      expect(frame).not.toContain(Buffer.from(a).toString("base64"));
+    }
+
+    connection.close();
+    laptop.close();
+  });
+});
+
 describe("T9 — the whole pod path, with the laptop holding the bytes", () => {
-  test("attachImage → send{attachments} → the provider gets the bytes; no bytes go to the pod", async () => {
+  test("attachImage → send{attachments} → the provider gets the laptop's bytes, and the pod gets a copy", async () => {
     const bodies: Record<string, unknown>[] = [];
     // A stand-in for the real provider, implementing the SAME contract the
     // anthropic provider uses: it reads the refs' bytes through the request's
@@ -221,10 +352,16 @@ describe("T9 — the whole pod path, with the laptop holding the bytes", () => {
     expect(serialised).toContain("image");
     expect(serialised).toContain("what is this?");
 
-    // (b) The laptop held the bytes: no `blob/open` went to the pod, and
-    // no frame toward the pod carried the base64 (only the ref crossed).
-    const parsed = towardPod.map((frame) => JSON.parse(frame) as { method?: string });
-    expect(parsed.filter((f) => f.method === "blob/open")).toEqual([]);
+    // (b) The laptop pushed a COPY up (docs/fix/image-attachment-pod.md): exactly
+    // one `blob/open`, naming this ref, so the pod can write the photo as a file
+    // in its own workspace. The bytes still cross as binary frames, never as
+    // base64 in a JSON frame.
+    const parsed = towardPod.map(
+      (frame) => JSON.parse(frame) as { method?: string; params?: { id?: string } },
+    );
+    expect(parsed.filter((f) => f.method === "blob/open").map((f) => f.params?.id)).toEqual([
+      ref.id,
+    ]);
     for (const frame of towardPod) {
       expect(frame).not.toContain(b64);
     }
