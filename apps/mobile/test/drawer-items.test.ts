@@ -146,7 +146,7 @@ describe("drawerComputers (the computer menu)", () => {
     expect(items[1]).toEqual({
       id: "b",
       name: "Box",
-      tone: "offline",
+      tone: "wait",
       status: "Connecting…",
       checked: false,
     });

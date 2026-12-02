@@ -78,12 +78,7 @@ import type { ChartSettings } from "./src/chart-settings-store.ts";
 import type { ComposeHandle, PickedPhoto } from "./src/compose-controller.ts";
 import { composeHandleOf, foldingOutboxSession } from "./src/compose-handle.ts";
 import { type ComputerMemory, forgetComputer, withForgottenRecord } from "./src/computer-memory.ts";
-import {
-  type ComputerRecordLike,
-  type ComputerRow,
-  computerRows,
-  probeComputer,
-} from "./src/computer-rows.ts";
+import type { ComputerRecordLike, ComputerRow } from "./src/computer-rows.ts";
 import {
   type ComputerEntry,
   type ComputerSource,
@@ -135,6 +130,7 @@ import { LOCK_SETTING_STORE } from "./src/lock-settings-expo.ts";
 import { type UnopenedReason, withRecordProjects } from "./src/notification-action.ts";
 import { MemoryAnswers, unopenedNotice } from "./src/notification-dispatch.ts";
 import { createRouteQueue } from "./src/notification-route-queue.ts";
+import { type ObserveDeps, observeOne as observeRecord } from "./src/observe-record.ts";
 import { createDraftStore } from "./src/outbox-drafts.ts";
 import { createOutboxDriver } from "./src/outbox-driver.ts";
 import { createExpoOutboxFs, outboxRoot } from "./src/outbox-fs-expo.ts";
@@ -155,7 +151,14 @@ import { inUseCopies, prunePhotoCopies } from "./src/photo-copies.ts";
 import { PHOTO_SETTINGS } from "./src/photo-settings-expo.ts";
 import type { PhotoSettings } from "./src/photo-settings-store.ts";
 import { photosRoot, pickFromLibrary, takePhoto } from "./src/photo-source.ts";
-import { type SectionInputs, probeRound, withObservation } from "./src/probe-round.ts";
+import { trackLink } from "./src/probe-link.ts";
+import {
+  type SectionInputs,
+  mergeRow,
+  probeRound,
+  probeRows,
+  withObservation,
+} from "./src/probe-round.ts";
 import {
   openCreatedSession,
   projectNewSessionTap,
@@ -188,6 +191,7 @@ import type { PushPermission } from "./src/push-registration.ts";
 import { createPushToggleStore } from "./src/push-toggle-store.ts";
 import type { PushLog } from "./src/push-trace.ts";
 import { queueTrace } from "./src/queue-trace.ts";
+import { reprobeOnUp } from "./src/reprobe-on-up.ts";
 import {
   type ArtifactGalleryRoute,
   type RootStackParams,
@@ -810,6 +814,9 @@ const LINKS = createLinkRegistry<ComputerLink>({
     if (foregroundAction(AppState.currentState) === "suspend") {
       link.suspend();
     }
+    // Tracked from its first moment, so a link that drops before any probe is
+    // known to be reconnecting (docs/fix/mobile-offline-scope.md).
+    trackLink(link);
     LIVE_LINKS.add(link);
     CLIENTS.set(id, link.client);
     // P9: a link coming UP is the ONE moment a phone registers for push
@@ -887,26 +894,12 @@ function errorText(error: unknown): string {
   return error instanceof Error && error.message !== "" ? error.message : String(error);
 }
 
-/** How many sessions a project row's probe reads (its count says "N+" past this). */
-const PROBE_PAGE = 20;
-
-/** One record's probe, with what its diagnoser says AS IT LANDS. */
-async function observeOne(
+/** One record's probe: its link is waited for while it reconnects (`observe-record.ts`). */
+const OBSERVE_DEPS: ObserveDeps = { links: LINKS, diagnoser: diagnoserFor };
+function observeOne(
   entry: Extract<ComputerEntry, { state: "paired" }>,
 ): Promise<ProjectObservation> {
-  let more = false;
-  const probe = await probeComputer(async () => {
-    const link = await LINKS.get(entry.id);
-    const page = await link.client.sessionList({ limit: PROBE_PAGE });
-    more = page.cursor !== undefined;
-    return [...(page.pinned ?? []), ...page.sessions];
-  });
-  const diagnoser = diagnoserFor(entry.id);
-  return {
-    probe: probe.ok && more ? { ...probe, more: true } : probe,
-    diagnosis: diagnoser.current(),
-    absent: diagnoser.absent(),
-  };
+  return observeRecord(entry, OBSERVE_DEPS);
 }
 
 /** Told of one record's probe as it settles, with the records of ITS read. */
@@ -1018,20 +1011,19 @@ async function foldDiscovery(id: string, link: ComputerLink): Promise<void> {
 }
 
 /** The rows for the source's entries: a `broken` one never dialled (F-K2). */
-async function loadRows(): Promise<readonly ComputerRow[]> {
-  const { entries, observations } = await probeAll();
-  // The wording is decided in `computer-rows.ts`, never here: a ChannelError's
-  // own text names a cause iOS could not tell apart (review round 1 finding 5),
-  // and on `/e2e` the diagnosis is the authenticated truth.
-  return computerRows(
-    entries.map((entry) => ({
-      id: entry.id,
-      name: entry.state === "broken" ? entry.name : entry.computer.name,
-      ...(entry.state === "broken" ? { broken: true } : {}),
-    })),
-    observations.map((observation) => observation.probe),
-    entries.map((entry) => (entry.state === "broken" ? "ok" : diagnoserFor(entry.id).current())),
-  );
+async function loadRows(onRow?: (row: ComputerRow) => void): Promise<readonly ComputerRow[]> {
+  const entries = await SOURCE.list();
+  RECORDS.clear();
+  for (const entry of entries) {
+    if (entry.state === "paired") {
+      RECORDS.set(entry.id, entry.computer);
+    }
+  }
+  // The wording is decided in `computer-rows.ts` (through `probeRows`), never
+  // here: a ChannelError's own text names a cause iOS could not tell apart
+  // (review round 1 finding 5), and on `/e2e` the diagnosis is the authenticated
+  // truth. `onRow` is told of each row as ITS probe lands.
+  return probeRows(entries, observeOne, onRow);
 }
 
 /**
@@ -1337,7 +1329,39 @@ function ComputersRoute({
           setError(undefined);
         }
       };
-      void readSectionInputs(showRecords, showLanded).then(
+      // A link coming UP asks again about that ONE record when its last answer
+      // was a failure: a reconnect slower than the probe's wait must not read
+      // offline until the 15 s look (docs/fix/mobile-offline-scope.md).
+      let stopWatching: (() => void) | undefined;
+      const watchUp = (records: readonly ProjectRecordLike[]): void => {
+        stopWatching?.();
+        stopWatching = reprobeOnUp({
+          ids: records.filter((r) => r.broken !== true).map((r) => r.id),
+          links: LINKS,
+          live: () => live,
+          wants: (id) => {
+            const current = inputsRef.current;
+            const at = current?.records.findIndex((r) => r.id === id) ?? -1;
+            return current?.observations[at]?.probe.ok === false;
+          },
+          reprobe: (id) => {
+            const stored = RECORDS.get(id);
+            if (stored === undefined) {
+              return;
+            }
+            void observeOne({ id, state: "paired", computer: stored }).then((observation) => {
+              const records = inputsRef.current?.records;
+              if (live && records !== undefined) {
+                showLanded(records, id, observation);
+              }
+            });
+          },
+        });
+      };
+      void readSectionInputs((records) => {
+        showRecords(records);
+        watchUp(records);
+      }, showLanded).then(
         (inputs) => {
           if (!live) {
             return;
@@ -1384,6 +1408,7 @@ function ComputersRoute({
       sentOffscreen.current = wasBackgrounded(AppState.currentState);
       return () => {
         live = false;
+        stopWatching?.();
         if (timer !== undefined) {
           clearTimeout(timer);
         }
@@ -1772,7 +1797,12 @@ function SessionDrawerHost({
     let live = true;
     // A failed probe keeps the last rows: the title then says what it last
     // knew (or "Connecting…"); the list below reports its own failure (F2).
-    void loadRows().then(
+    // Each row is painted as ITS probe lands (docs/fix/mobile-offline-scope.md).
+    void loadRows((row) => {
+      if (live) {
+        setRows((known) => mergeRow(known, row));
+      }
+    }).then(
       (built) => {
         if (live) {
           setRows(built);

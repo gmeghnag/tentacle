@@ -7,8 +7,8 @@
  */
 import type { ComputerRow } from "./computer-rows.ts";
 
-/** The header dot: filled green, a grey ring, or orange (needs the person). */
-export type ComputerTone = "online" | "offline" | "attention";
+/** The header dot: green, a grey ring, orange (needs the person), or neutral `wait` (not asked yet). */
+export type ComputerTone = "online" | "offline" | "attention" | "wait";
 
 export interface ComputerStatus {
   readonly tone: ComputerTone;

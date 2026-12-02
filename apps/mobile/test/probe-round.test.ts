@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { ComputerEntry } from "../src/computer-store.ts";
-import { type SectionInputs, probeRound, withObservation } from "../src/probe-round.ts";
+import { type SectionInputs, probeRound, probeRows, withObservation } from "../src/probe-round.ts";
 import {
   type ProjectObservation,
   type ProjectRecordLike,
@@ -159,5 +159,36 @@ describe("withObservation (F6)", () => {
       answered,
       answered,
     ]);
+  });
+});
+
+describe("probeRows (the drawer's round, row by row)", () => {
+  test("T4: a hanging project holds back only its own row", async () => {
+    const hang = Promise.withResolvers<ProjectObservation>();
+    const delivered: string[] = [];
+    const round = probeRows(
+      [paired("a"), paired("b"), paired("c")],
+      (entry) => (entry.id === "a" ? hang.promise : Promise.resolve(answered)),
+      (row) => delivered.push(`${row.id}=${row.state}`),
+    );
+    for (let i = 0; i < 5; i++) {
+      await Promise.resolve();
+    }
+    expect([...delivered].sort()).toEqual(["b=ok", "c=ok"]);
+    hang.resolve(failed);
+    const all = await round;
+    expect(all.map((r) => `${r.id}=${r.state}`)).toEqual(["a=unreachable", "b=ok", "c=ok"]);
+    expect(delivered).toHaveLength(3);
+  });
+
+  test("a broken entry is a row at once and is never dialled", async () => {
+    const dialled: string[] = [];
+    const broken: ComputerEntry = { id: "x", state: "broken", name: "x" };
+    const rows = await probeRows([broken], (entry) => {
+      dialled.push(entry.id);
+      return Promise.resolve(answered);
+    });
+    expect(dialled).toEqual([]);
+    expect(rows[0]?.id).toBe("x");
   });
 });

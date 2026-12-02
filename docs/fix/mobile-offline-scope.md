@@ -238,6 +238,59 @@ Mutations: drop the wait → T1 and T6 red; drop the per-row delivery → T4 red
 
 ## Execution
 
+*— claude-sonnet-5-5, 2026-12-02*
+
+**Load-bearing check:** the read-rejects-at-once assumption was re-confirmed by
+T1/T6 red runs below (a reconnecting link rejects with "not connected to the
+daemon" and the probe records it as a failure).
+
+**As built (dependency order).**
+
+1. `computer-status.ts:11` `ComputerTone` gains `wait`; `drawer-list.ts` (`drawerTitle`,
+   `drawerComputers`) use it for "not asked yet". T5: `drawer-list.test.ts`,
+   `drawer-items.test.ts` changed to `wait`, red on the assertion first.
+2. `probe-round.ts`: `probeRows` (per-row `onRow`), `mergeRow`. T4 red against an
+   all-at-once baseline, then green.
+3. `probe-link.ts` (new): `trackLink` (WeakMap per link), `linkSettled`.
+4. `observe-record.ts` (new): `observeOne` moved out of `App.tsx` with deps injected,
+   plus the wait. T1-T3 in `observe-record.test.ts`, red with the wait line
+   disabled, green with it.
+5. `reprobe-on-up.ts` (new) + `reprobe-on-up.test.ts` (T7).
+6. `App.tsx`: wiring only: `OBSERVE_DEPS`, `trackLink(link)` in the registry's `open`,
+   `loadRows(onRow)` over `probeRows`, drawer merges rows by id, Computers screen
+   `reprobeOnUp`.
+7. T6 `offline-scope-relay.test.ts`: three real in-process daemons, one real relay,
+   real links; suspend, stop A, resume, one round.
+
+**Drift from the plan.**
+
+- `linkSettled` also returns at once when the link is ALREADY `reconnecting` with an
+  `error` (an attempt already failed): a dead project in backoff would otherwise
+  wait the full 3 s on every look.
+- `reprobeOnUp` takes a `wants(id)` predicate (App passes: the record's last probe
+  failed), so a normal `up` does not double the probe that is already waiting.
+- `SessionsDrawer.tsx` needed no change (`StatusDot` already has `wait`).
+- T6 loads the daemon packages by computed path so `tsc -p apps/mobile` does not
+  follow the CLI. After `suspend()` it polls until the tracked status leaves `up`
+  (an immediate resume reads "connection closed" from a still-open socket, a
+  different, unrealistic sequence).
+- `bun install` was run in the worktree for the mobile packages.
+
+**Mutations.**
+
+- Drop the wait (`observe-record.ts` `linkSettled` call): T1, T2, T3 and T6 red
+  (T6: B and C "not connected to the daemon").
+- Drop per-row delivery (`probeRows` `onRow` in the landing callback): T4 red.
+- Drop `options.live()` in `reprobeOnUp`: T7 "not when the screen has left" red.
+  All three reverted; the final run is green.
+
+**Evidence.** `bun test` on probe-round, observe-record, reprobe-on-up,
+offline-scope-relay, drawer-items, drawer-list: 64 pass, 0 fail; 9 App/computer
+wiring files: 89 pass. `tsc -p apps/mobile` clean; biome clean on `apps/mobile`.
+
+**Not verified.** The simulator gate and screenshots were not run, and the owner's
+live check (Validation) is still open.
+
 ## Review
 
 ## Appendix — history
