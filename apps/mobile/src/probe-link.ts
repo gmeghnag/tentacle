@@ -49,15 +49,18 @@ export function trackLink(link: StatusSource): TrackedLink {
   return tracked;
 }
 
-/** Up, stopped, or an attempt that already failed: nothing left to wait for. */
+/**
+ * Up or stopped: nothing left to wait for. A `reconnecting` carrying an `error`
+ * is NOT settled: it says a held attempt gave up (e.g. "no connection after
+ * 15s" after a long absence), not that the project is unreachable.
+ */
 function settled(status: LinkStatus): boolean {
-  return status.state !== "reconnecting" || status.error !== undefined;
+  return status.state !== "reconnecting";
 }
 
 /**
  * Resolves when the link is worth asking: at once when it is up or stopped; when
- * it is reconnecting, on the first of `up`, `stopped`, an attempt that failed
- * (a `reconnecting` carrying an `error`) or `limitMs`. The listener and the
+ * it is reconnecting, on the first of `up`, `stopped` or `limitMs`. The listener and the
  * timer are removed however it ends.
  */
 export function linkSettled(

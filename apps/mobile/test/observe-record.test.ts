@@ -131,19 +131,22 @@ describe("observeOne waits for a reconnecting link", () => {
     expect(landed.get("a")?.probe.ok).toBe(true);
   });
 
-  test("T2: an attempt that failed settles at once: A alone fails, no 3 s wait", async () => {
+  test("T2: an error on a reconnecting link does not end the wait (long absence)", async () => {
     const { links, timer, deps } = setup(["a", "b"]);
-    links.get("a")?.emit(RECONNECTING);
+    // A held attempt gave up while the app was away: the error is already stored.
+    links.get("a")?.emit({ ...RECONNECTING, error: "no connection after 15s" });
     links.get("b")?.emit(RECONNECTING);
     const a = observeOne(paired("a"), deps);
     const b = observeOne(paired("b"), deps);
     await flush();
-    links.get("a")?.emit({ ...RECONNECTING, error: "no address opened" });
-    const landedA = await a;
-    expect(landedA.probe.ok).toBe(false);
-    // B is still waiting, and the timer was never fired.
+    // A late timer error arrives during the wait.
+    links.get("b")?.emit({ ...RECONNECTING, error: "no connection after 15s" });
+    await flush();
+    expect(links.get("a")?.reads).toBe(0);
     expect(links.get("b")?.reads).toBe(0);
+    links.get("a")?.emit({ state: "up" });
     links.get("b")?.emit({ state: "up" });
+    expect((await a).probe.ok).toBe(true);
     expect((await b).probe.ok).toBe(true);
     expect(timer.pending.size).toBe(0);
   });

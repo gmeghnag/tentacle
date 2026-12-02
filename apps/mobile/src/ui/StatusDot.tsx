@@ -5,6 +5,7 @@
  */
 import type { JSX } from "react";
 import { View } from "react-native";
+import { FAINT_OPACITY, dotShape } from "../status-dot-shape.ts";
 import type { Palette } from "../theme.ts";
 
 export type StatusTone = "online" | "offline" | "attention" | "running" | "wait";
@@ -33,15 +34,17 @@ export function StatusDot({
   readonly size?: number;
 }): JSX.Element {
   const color = toneColor(palette, tone);
+  const shape = dotShape(tone);
   return (
     <View
       style={{
         width: size,
         height: size,
         borderRadius: size / 2,
-        ...(tone === "offline" || tone === "wait"
+        ...(shape === "ring"
           ? { borderWidth: 1.5, borderColor: color }
           : { backgroundColor: color }),
+        ...(shape === "faint" ? { opacity: FAINT_OPACITY } : {}),
       }}
     />
   );

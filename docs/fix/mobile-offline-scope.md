@@ -291,6 +291,30 @@ wiring files: 89 pass. `tsc -p apps/mobile` clean; biome clean on `apps/mobile`.
 **Not verified.** The simulator gate and screenshots were not run, and the owner's
 live check (Validation) is still open.
 
+### Fix round 1
+
+**F1 (HIGH) — FIXED.** `probe-link.ts` `settled()` now ends the wait only on
+`up`/`stopped` (or the limit); a `reconnecting` carrying an `error` no longer ends
+it (`"no connection after 15s"` after a long absence is not an answer about the
+project). Cost: a truly down daemon reads "Not reachable" up to 3 s later.
+Test: `observe-record.test.ts` T2 rewritten (stored error before the wait + a late
+error during it; no read until `up`). RED on the old rule (`reads` 1, expected 0),
+GREEN after. Mutation: restoring `|| status.error !== undefined` = the red run.
+
+**F2 (MEDIUM) — FIXED.** `wait` is now drawn as a faint filled dot (opacity 0.4),
+`offline` stays a ring: the shape differs, not only the hue. Pure rule in
+`status-dot-shape.ts` (`dotShape`), used by `StatusDot.tsx`; test
+`status-dot-shape.test.ts`. Mutation: `wait` → `"ring"` makes it fail (seen), reverted.
+Changelog fragment reworded ("faint dot").
+
+**Evidence.** observe-record, status-dot-shape, probe-round, reprobe-on-up,
+offline-scope-relay: 20 pass, 0 fail; biome clean on the 5 touched files.
+Not run: simulator gate, full gate (the script runs it).
+Housekeeping: the Review noted the signature mismatch; the exec commit says
+deepseek, the Execution section was signed `claude-sonnet-5-5`.
+
+*— claude-sonnet-5-5, 2026-12-02*
+
 ## Review
 
 **Verdict: REQUEST-CHANGES.** The fix works after a short absence. After about
