@@ -5,6 +5,8 @@ the rest are "value-add" improvements layered on the harness.
 
 ## Owner review queue
 
+- [ ] **fix/mobile-offline-scope** (owner 2026-12-02 ~16:50 «si aggiungi la fix») — stopping ONE project's daemon made all 3 paired folders on the phone go offline for ~1 s; only the stopped one should. Repro first (app per-computer state vs shared relay link), then fix + red-first test. After fix/mobile-stale-running. Type: fix · Size: S–M · Blast: cross-module · Suited: Sonnet plan/review, DeepSeek exec.
+
 - [ ] **fix/desktop-indicator-single** (owner 2026-12-02 ~16:40 «grazie per il fix») — every tentacle process spawns its own desktop helper, each with its own menu-bar/tray icon (owner saw 4–5). One indicator per user session; its menu lists every armed session and stop / kill switch / hotkey stop EVERY process. macOS + Windows. Type: fix · Size: M · Blast: load-bearing (the stop path is a safety control) · Suited: Opus plan/review, Sonnet exec.
 
 - [ ] **fix/mobile-turn-error** (owner 2026-12-02 D10) — owner decisions D1–D15 in docs/eval/notices-audit.md. Phone shows the real model error. Type: fix · Size: S · Blast: contained · Suited: any.
