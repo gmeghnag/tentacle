@@ -432,3 +432,69 @@ repo-wide by mistake (against the budget rule); the only errors in the touched p
 fixed (`local-url.ts` URL typing).
 
 ## Review
+
+### Round 1
+
+**Verdict: REQUEST-CHANGES.** The queue (S3-B) works, with one bug in how titles
+are counted. The other three parts of the approved plan are not built.
+
+**Findings**
+
+1. **HIGH: S3-A, S3-C and S3-D are missing** (`model-providers-s3.md:384`). There
+   is no `list-models.ts`, `home-probe.ts`, migrate change or `config docs`. If
+   this merges as "S3 done", a new user still gets the old first-run file, and
+   `"model": "home"` is still refused. Nobody approved splitting the plan. Build
+   the rest here, or have the orchestrator split it and cut this plan to S3-B.
+2. **MEDIUM: waiting in line can still use up a title's two tries**
+   (`hosted-session.ts:5501`). The 30 s clock starts before the wait. A title that
+   waits 25 s and needs 6 s is stopped by the clock and counted as a failure. Two
+   of these and the session keeps its first message as its title. The plan says
+   a long sub-agent run cannot cause this. Start the clock when the title gets
+   its slot, or do not count a try that had to wait.
+3. **MEDIUM: four safety lines have no test.** Each can be removed and the tests
+   stay green:
+   - `|| timedOut` in `hosted-session.ts` `generateTitle`. Without it, a title
+     that waits too long does not ask again by itself. The plan lists this case.
+   - `yieldRequested` (`local-gate.ts`). Without it, a title that has just been
+     given the slot does not give way.
+   - The release after a late grant in `acquire` (`local-gate.ts`).
+   - The second `outer?.aborted` check in `stream` (`local-gate.ts`).
+
+   Test each one, or delete it if it can never matter.
+
+**Proof of finding 2** (`review-late.ts`: 300 ms clock, a title that needs 60 ms)
+
+```text
+line busy 100 ms: title ok
+line busy 270 ms: FAILURE counted: AbortError
+line busy 400 ms: gave way (not counted)
+```
+
+**Checks run.** Five test files: 107 pass, 0 fail. Lint and typecheck are clean.
+The full suite was not run. 16 mutations: 12 caught, 4 not (finding 3). All were
+reverted, and the code matches the commit.
+
+**Premises checked**
+
+| Premise | Result |
+| --- | --- |
+| Symptom: three requests at once | `overlap.ts` gives 1 here; the plan recorded 3. Not re-run on `main` |
+| Retry wrapper is outermost; it passes unknown errors on | TRUE (`retry.ts:199-212`) |
+| A round reads the whole answer before tools run | TRUE (`agent.ts:1854`) |
+| The title clock starts before the request | TRUE, and still so (finding 2) |
+
+**Attacks tried**
+
+- Deadlock, with a request holding the slot while it waits for another: none
+  found in the agent loop, the final report or compaction.
+- A pod choosing its own priority: dropped on both tunnel paths.
+- A dead pod link on the batch path: the request is now aborted.
+- Freeing one slot twice: counted once.
+- A title waiting near its time limit: finding 2.
+
+**How the executor behaved.** It said openly that the work is partial and that it
+changed the order. Its four claimed mutations match what I saw. The commit says
+`deepseek` but the Execution is signed `claude-sonnet-5-5`; if the signature is
+right, it is the same model family as this reviewer.
+
+*— claude-opus-5-5, 2026-12-02*
