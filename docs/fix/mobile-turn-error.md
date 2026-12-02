@@ -26,6 +26,8 @@ Owner decision D10 (`docs/eval/notices-audit.md`, «Owner decisions», and defec
 
 ## Implementation
 
+**APPROVED** — orchestrator, 2026-12-02 (contained plan, no owner questions; owner's standing permission for contained plans).
+
 *— claude-sonnet-5-5, 2026-12-02*
 
 ### Load-bearing assumption
