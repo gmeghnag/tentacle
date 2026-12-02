@@ -132,6 +132,19 @@ export interface SessionFeedDeps {
     readonly clock: () => number;
     readonly schedule: (fn: () => void, ms: number) => () => void;
   };
+  /**
+   * One event of `turnId`'s stream was folded (docs/fix/mobile-stale-running.md):
+   * the stamp the bracket's reconcile compares with its read. A stream that
+   * folded anything after the `session/list` read was issued is ALIVE, so its
+   * bracket is never closed.
+   */
+  readonly onTurnFold?: (turnId: string) => void;
+  /**
+   * The daemon ACKED `turnId`'s prompt (the own send's `accepted`). The
+   * reconcile never closes an own bracket whose prompt is not yet acked: the
+   * daemon may not have seen it at all when its `running: false` was read.
+   */
+  readonly onTurnAcked?: (turnId: string) => void;
 }
 
 /**
@@ -187,6 +200,15 @@ export interface SessionFeed {
   successorTurn(turnId: string, events: AsyncIterable<SessionEvent>): Promise<void>;
   /** A stream this feed already folded ended (`link` drops flush nothing: events are immediate). */
   link(up: boolean): void;
+  /**
+   * Stop folding `turnId`'s stream, because the daemon already reported the turn
+   * over (docs/fix/mobile-stale-running.md). Its remaining events and its own end
+   * put NOTHING (a late `turn_end` must not speak for a turn this feed stopped
+   * watching), its GATE SLOT is released at once so a queued stream proceeds, the
+   * stream is `return()`-ed (best effort: only asked), and the fold's promise
+   * settles, so a successor turn is not left waiting on a stream that ended.
+   */
+  abandon(turnId: string): void;
 }
 
 /**
@@ -349,9 +371,21 @@ function foldStream(
   stream: AsyncIterable<SessionEvent>,
   prompt?: OwnPrompt,
   accepted?: Promise<void>,
+  /** Handed the fold's `abandon` (the feed keeps it by turn id). */
+  register?: (abandon: () => void) => void,
 ): Promise<void> {
   deps.put(apply(deps.state(), { type: "turn_started", turnId, own }));
   deps.trace?.({ kind: "turn-start", turnId, own });
+  /** The stream was stopped by the screen (the daemon says its turn is over). */
+  let abandoned = false;
+  /** Resolves the fold's promise early; see `abandon`. */
+  let wake: (() => void) | null = null;
+  const stopped = new Promise<void>((resolve) => {
+    wake = resolve;
+  });
+  // Held explicitly so `abandon` can ask the producer to stop: `for await`
+  // hides the iterator.
+  const iterator = stream[Symbol.asyncIterator]();
   /**
    * The receipt time of a row this fold CREATES (slice B). `apply` only stamps a
    * row it creates, so an upsert (a later delta of the same message) keeps the
@@ -367,7 +401,7 @@ function foldStream(
       ? prompt
       : null;
   const drawPrompt = (first: SessionEvent | null): void => {
-    if (pending === null) {
+    if (pending === null || abandoned) {
       return;
     }
     const own = pending;
@@ -398,14 +432,18 @@ function foldStream(
   /** The bracket closed: a late ack draws nothing after the turn's end. */
   let closed = false;
   void accepted?.then(() => {
+    deps.onTurnAcked?.(turnId);
     if (!closed) {
       drawPrompt(null);
     }
   });
   const finish = (facts: TurnEndFacts): void => {
+    if (abandoned) {
+      return; // the screen already closed it: a late end puts nothing
+    }
     closed = true;
     const outcome = turnOutcome(facts);
-    deps.put(apply(deps.state(), { type: "turn_ended", outcome }));
+    deps.put(apply(deps.state(), { type: "turn_ended", turnId, outcome }));
     deps.trace?.({
       kind: "turn-end",
       turnId,
@@ -419,6 +457,10 @@ function foldStream(
   };
   /** One event (or a backlog's merged prose) into the transcript. */
   const fold = (event: SessionEvent): void => {
+    if (abandoned) {
+      return;
+    }
+    deps.onTurnFold?.(turnId);
     // The receipt clock: a row this event CREATES takes it (a delta that only
     // extends an existing row keeps that row's own time). A `history_reset`
     // ignores it — its rows take the daemon's `times`.
@@ -432,11 +474,36 @@ function foldStream(
     }
   };
   const pace = deps.slice === undefined ? null : createPace(deps.slice, fold, gate);
-  return (async () => {
+  /**
+   * The screen stopped this fold (docs/fix/mobile-stale-running.md): nothing it
+   * still receives is folded, its suspended fold gets its gate slot back NOW
+   * (closing the bracket alone would leave a queued stream waiting behind it),
+   * the producer is asked to stop, and the fold's promise SETTLES — a stream the
+   * feed no longer folds must not keep a successor turn waiting behind it.
+   */
+  const abandon = (): void => {
+    if (abandoned) {
+      return;
+    }
+    abandoned = true;
+    closed = true;
+    pace?.end();
+    // Best effort, never awaited: an async generator queues `return` behind a
+    // pending `next`, so the settle below is what actually ends the fold here.
+    void Promise.resolve(iterator.return?.(undefined)).catch(() => {});
+    wake?.();
+  };
+  register?.(abandon);
+  const loop = (async () => {
     let ended = false;
     let reason: StopReason | undefined;
     try {
-      for await (const event of stream) {
+      while (true) {
+        const step = await iterator.next();
+        if (step.done === true) {
+          break;
+        }
+        const event = step.value;
         pace?.arrive();
         drawPrompt(event);
         if (event.type === "turn_end") {
@@ -466,6 +533,9 @@ function foldStream(
     finish(ended ? { ended, ...(reason === undefined ? {} : { reason }) } : { ended: false });
     pace?.end();
   })();
+  // An abandoned fold's loop can still wake and throw: the race holds both, so
+  // nothing is an unhandled rejection and the caller sees the fold settle.
+  return Promise.race([loop, stopped]);
 }
 
 export function createSessionFeed(deps: SessionFeedDeps): SessionFeed {
@@ -483,6 +553,32 @@ export function createSessionFeed(deps: SessionFeedDeps): SessionFeed {
   const gate = createGate(deps.slice);
   /** Fold one stream, in its turn: at once unless something is ahead of it. */
   const inOrder = (start: () => Promise<void>): Promise<void> => track(gate.stream(start));
+  /** How each running turn's fold can be stopped, by turn id (the reconcile's `abandon`). */
+  const abandoners = new Map<string, () => void>();
+  /**
+   * `inOrder`, keeping the fold's `abandon` reachable by turn id. Dropped when
+   * the fold settles, unless a newer fold of the same turn took the slot.
+   */
+  const inOrderTurn = (
+    turnId: string,
+    start: (register: (abandon: () => void) => void) => Promise<void>,
+  ): Promise<void> => {
+    let mine: (() => void) | null = null;
+    const done = inOrder(() =>
+      start((abandon) => {
+        mine = abandon;
+        abandoners.set(turnId, abandon);
+      }),
+    );
+    void done
+      .catch(() => {})
+      .then(() => {
+        if (mine !== null && abandoners.get(turnId) === mine) {
+          abandoners.delete(turnId);
+        }
+      });
+    return done;
+  };
   const applyActivity = (activity: Exclude<SessionActivity, { kind: "turn" }>): void => {
     switch (activity.kind) {
       case "history":
@@ -522,20 +618,36 @@ export function createSessionFeed(deps: SessionFeedDeps): SessionFeed {
       }
       // Its failure is folded as LOST inside `foldStream`; nothing of OURS
       // comes back to the field, so the rejection is not for a caller here.
-      void inOrder(() => {
+      void inOrderTurn(activity.turnId, (register) => {
         const turn: ForeignTurn = { turnId: activity.turnId, cancel: activity.cancel };
         deps.setForeign(turn);
-        return foldStream(deps, gate, activity.turnId, false, activity.events);
+        return foldStream(
+          deps,
+          gate,
+          activity.turnId,
+          false,
+          activity.events,
+          undefined,
+          undefined,
+          register,
+        );
       }).catch(() => {});
     },
     ownTurn: (turnId, events, prompt, accepted) =>
-      inOrder(() => foldStream(deps, gate, turnId, true, events, prompt, accepted)),
+      inOrderTurn(turnId, (register) =>
+        foldStream(deps, gate, turnId, true, events, prompt, accepted, register),
+      ),
     successorTurn: (turnId, events) =>
       track(
         Promise.all([...folding]).then(() =>
-          gate.stream(() => foldStream(deps, gate, turnId, true, events)),
+          inOrderTurn(turnId, (register) =>
+            foldStream(deps, gate, turnId, true, events, undefined, undefined, register),
+          ),
         ),
       ),
+    abandon(turnId) {
+      abandoners.get(turnId)?.();
+    },
     // About now, not about any place in the transcript: never waits.
     link(up) {
       deps.trace?.({ kind: "link", state: up ? "up" : "down" });

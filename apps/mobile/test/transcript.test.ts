@@ -259,21 +259,39 @@ describe("a turn's stream", () => {
     const running = fold([{ type: "turn_started", turnId: "t9", own: true }]);
     expect(running.turn?.turnId).toBe("t9");
     expect(running.rows).toHaveLength(0); // the bracket is NOT a row
-    const ended = apply(running, { type: "turn_ended", outcome: "ended" });
+    const ended = apply(running, { type: "turn_ended", turnId: "t9", outcome: "ended" });
     expect(ended.turn).toBe(null);
     expect(ended.rows).toHaveLength(0); // a clean end needs no notice
-    const lost = apply(running, { type: "turn_ended", outcome: "lost" });
+    const lost = apply(running, { type: "turn_ended", turnId: "t9", outcome: "lost" });
     const lostNotice = lost.rows.at(-1);
     expect(lostNotice?.kind === "notice" ? lostNotice.text : undefined).toBe(TURN_LOST_NOTICE);
-    const interrupted = apply(running, { type: "turn_ended", outcome: "interrupted" });
+    const interrupted = apply(running, {
+      type: "turn_ended",
+      turnId: "t9",
+      outcome: "interrupted",
+    });
     const stopped = interrupted.rows.at(-1);
     expect(stopped?.kind === "notice" ? stopped.text : undefined).toBe(TURN_INTERRUPTED_NOTICE);
+  });
+
+  test("a turn's end names ITS turn: a late end never closes a newer bracket (T4)", () => {
+    // docs/fix/mobile-stale-running.md: a stream that ends LATE (a reconnect's
+    // stale fold) must not clear the bracket of the turn that started after it.
+    // Mutation: drop the `turnId` comparison in `endTurn` → red (B is closed).
+    const state = fold([
+      { type: "turn_started", turnId: "A", own: false },
+      { type: "turn_started", turnId: "B", own: false },
+    ]);
+    expect(state.turn?.turnId).toBe("B");
+    const late = apply(state, { type: "turn_ended", turnId: "A", outcome: "ended" });
+    expect(late.turn?.turnId).toBe("B");
+    expect(late).toBe(state); // unchanged, not merely equal
   });
 
   test("a failed turn surfaces the daemon's words as a WARNING notice", () => {
     const state = fold([
       { type: "turn_started", turnId: "t", own: true },
-      { type: "turn_ended", outcome: "failed", message: "the model refused" },
+      { type: "turn_ended", turnId: "t", outcome: "failed", message: "the model refused" },
     ]);
     expect(state.rows.at(-1)).toEqual({
       kind: "notice",
@@ -289,7 +307,7 @@ describe("a turn's stream", () => {
     const state = fold([
       { type: "turn_started", turnId: "t", own: true },
       text("half an ans"),
-      { type: "turn_ended", outcome: "cancelled" },
+      { type: "turn_ended", turnId: "t", outcome: "cancelled" },
     ]);
     expect(state.rows.map((row) => row.kind)).toEqual(["assistant"]);
   });
@@ -299,7 +317,7 @@ describe("the LOST notice is per LOSS, not per throw (docs/fix/mobile-stream-los
   const lostIn = (turnId: string, own = false) =>
     [
       { type: "turn_started" as const, turnId, own },
-      { type: "turn_ended" as const, outcome: "lost" as const },
+      { type: "turn_ended" as const, turnId, outcome: "lost" as const },
     ] as const;
   const lost = (state: State): readonly string[] =>
     state.rows.flatMap((row) =>
@@ -316,10 +334,10 @@ describe("the LOST notice is per LOSS, not per throw (docs/fix/mobile-stream-los
     // Each re-subscription is a fresh bracket for the SAME turn (the relay's
     // reconnect, docs/fix/mobile-stream-lost-repeat.md Context).
     let state = fold([{ type: "turn_started", turnId: "T", own: true }, text("partial ")]);
-    state = apply(state, { type: "turn_ended", outcome: "lost" });
+    state = apply(state, { type: "turn_ended", turnId: "T", outcome: "lost" });
     for (let i = 0; i < 2; i += 1) {
       state = apply(state, { type: "turn_started", turnId: "T", own: false });
-      state = apply(state, { type: "turn_ended", outcome: "lost" });
+      state = apply(state, { type: "turn_ended", turnId: "T", outcome: "lost" });
     }
     expect(lost(state)).toHaveLength(1); // one loss, never three stacked rows
     // …and the row names the turn ONCE (a duplicate entry would be invisible to a
@@ -328,7 +346,7 @@ describe("the LOST notice is per LOSS, not per throw (docs/fix/mobile-stream-los
     expect(notice?.kind === "notice" ? notice.lostTurns : undefined).toEqual(["T"]);
     state = apply(state, { type: "turn_started", turnId: "T", own: false });
     state = apply(state, text("full reply"));
-    state = apply(state, { type: "turn_ended", outcome: "ended" });
+    state = apply(state, { type: "turn_ended", turnId: "T", outcome: "ended" });
     // The turn completed and the phone has the full reply: nothing is lost.
     expect(lost(state)).toHaveLength(0);
   });
@@ -358,6 +376,7 @@ describe("the LOST notice is per LOSS, not per throw (docs/fix/mobile-stream-los
       const after = apply(lostFirst, { type: "turn_started", turnId: "T", own: false });
       const ended = apply(after, {
         type: "turn_ended",
+        turnId: "T",
         outcome,
         ...(outcome === "failed" ? { message: "boom" } : {}),
       });
@@ -370,7 +389,7 @@ describe("the LOST notice is per LOSS, not per throw (docs/fix/mobile-stream-los
     const state = fold([
       ...lostIn("T"),
       { type: "turn_started", turnId: "U", own: false },
-      { type: "turn_ended", outcome: "ended" },
+      { type: "turn_ended", turnId: "U", outcome: "ended" },
     ]);
     expect(lost(state)).toHaveLength(1);
   });
@@ -394,7 +413,7 @@ describe("the LOST notice is per LOSS, not per throw (docs/fix/mobile-stream-los
       ...lostIn("A"),
       ...lostIn("B"),
       { type: "turn_started", turnId: "A", own: false },
-      { type: "turn_ended", outcome: "ended" },
+      { type: "turn_ended", turnId: "A", outcome: "ended" },
     ]);
     expect(lost(state)).toHaveLength(1);
     expect(lostTurnsOf(state)).toEqual([["B"]]);
@@ -403,9 +422,9 @@ describe("the LOST notice is per LOSS, not per throw (docs/fix/mobile-stream-los
     // `lostTurns` too" → red.
     const unattributed = fold([
       ...lostIn("A"),
-      { type: "turn_ended", outcome: "lost" }, // no open bracket: plain notice
+      { type: "turn_ended", turnId: "Z", outcome: "lost" }, // no open bracket: plain notice
       { type: "turn_started", turnId: "A", own: false },
-      { type: "turn_ended", outcome: "ended" },
+      { type: "turn_ended", turnId: "A", outcome: "ended" },
     ]);
     expect(lost(unattributed)).toHaveLength(1);
     expect(lostTurnsOf(unattributed)).toEqual([[]]);
@@ -675,15 +694,20 @@ describe("harness levels: the TUI's table, so the phone can draw `▲` vs `◇`"
 
   test("the phone-only notices: a LOST turn's stream warns, the rest are info (Owner Q3)", () => {
     const lost = fold([{ type: "turn_started", turnId: "t1", own: false }]);
-    const ended = apply(lost, { type: "turn_ended", outcome: "lost" });
+    const ended = apply(lost, { type: "turn_ended", turnId: "t1", outcome: "lost" });
     expect(levelOfRow(ended.rows[0])).toBe("warn");
-    const interrupted = apply(lost, { type: "turn_ended", outcome: "interrupted" });
+    const interrupted = apply(lost, { type: "turn_ended", turnId: "t1", outcome: "interrupted" });
     expect(levelOfRow(interrupted.rows[0])).toBeUndefined();
     const closed = fold([{ type: "closed", reason: "deleted" }]);
     expect(levelOfRow(closed.rows[0])).toBeUndefined();
     const unsupported = fold([{ type: "unsupported", kind: "brand_new_update" }]);
     expect(levelOfRow(unsupported.rows[0])).toBeUndefined();
-    const failed = apply(lost, { type: "turn_ended", outcome: "failed", message: "boom" });
+    const failed = apply(lost, {
+      type: "turn_ended",
+      turnId: "t1",
+      outcome: "failed",
+      message: "boom",
+    });
     expect(failed.rows[0]?.kind === "notice" ? failed.rows[0].text : "").toBe("boom");
     // ...and it is a fault, so it warns like a lost stream (Review round 1).
     expect(levelOfRow(failed.rows[0])).toBe("warn");
@@ -766,7 +790,7 @@ describe("the truncation merge is scoped to the re-ask's OWN round (Review round
       { type: "turn_started", turnId: "t1", own: true },
       text("part one"),
       { type: "truncated_reply", reason: "length", retrying: true },
-      { type: "turn_ended", outcome: "ended" },
+      { type: "turn_ended", turnId: "t1", outcome: "ended" },
       { type: "user_message", text: "another question" },
       { type: "turn_started", turnId: "t2", own: true },
       { type: "truncated_reply", reason: "length", retrying: false },
@@ -891,7 +915,7 @@ describe("a server-side model error (docs/fix/model-stream-error.md)", () => {
     const message = "model server error: Context size has been exceeded.";
     const state = fold([
       { type: "turn_started", turnId: "t", own: true },
-      { type: "turn_ended", outcome: "failed", message },
+      { type: "turn_ended", turnId: "t", outcome: "failed", message },
     ]);
     const last = state.rows.at(-1);
     expect(last?.kind === "notice" ? last.text : undefined).toBe(message);

@@ -89,7 +89,7 @@ describe("a failed step stays failed on reload (bug 2)", () => {
         name: "bash",
         result: { content: "ls: missing-dir: No such file", isError: true },
       },
-      { type: "turn_ended", outcome: "ended" },
+      { type: "turn_ended", turnId: "t", outcome: "ended" },
     ]);
     const reload = fold([{ type: "history", messages: history, reason: null }]);
     const statusOf = (rows: readonly Row[]) =>
