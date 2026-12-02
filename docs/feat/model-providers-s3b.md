@@ -305,3 +305,79 @@ Final gate: `bun run docs:config`, `bun run skills:gen`, then `bun run check`.
 **Not verified:** a real Ollama / llama.cpp answer; the two Claude ids against `/v1/models`; `link` on Windows or a network folder (the injected failing `link` covers the fallback); the `attach` reload at `main.ts:2653` has no mutation-proof test (the recorded id replaces its result). `/model` list keeps the address after a late answer (the catalogue is read from the start config).
 
 **Gate (executor's narrow runs):** config, providers and every touched/related cli file pass file by file. A serial single-process run of `packages/{cli,daemon,client,agent,transport,tui}` gave 12177 pass / 23 fail; the 23 are `a2a-wiring`, `args` (set `TENTACLE_MODEL=default`/`model: "default"` — a fresh config now means `home`), and files (`logs-watch`, `tui-version-option`, `serve-signal-record`, `connect-voice`, `voice-tui-config`, `worker-version-marker`) that pass when run alone (cross-file env leakage of a serial run, which the parallel gate does not share). Whole-repo `bun run check` is the orchestrator's.
+
+## Review
+
+### Round 1
+
+*— claude-opus-5-5, 2026-12-02* · fresh context, different model from the executor.
+
+**Verdict: REQUEST-CHANGES** (1 HIGH, 5 MEDIUM). Only HIGH and MEDIUM are listed.
+
+Proof scripts: `.tentacle/tmp/model-providers-s3b/review1.ts`, `review2.ts`, `mutate.ts`.
+
+1. **HIGH: the started daemon can still use the cloud server** (`serve-start.ts:194-197`).
+   With `TENTACLE_MODEL` set, `tentacle --model home` runs on `127.0.0.1:11434`, as asked.
+   The daemon it starts gets no `--model`, so it reads `TENTACLE_MODEL` instead:
+
+   | `TENTACLE_MODEL` | The run uses | The daemon uses |
+   | --- | --- | --- |
+   | `big` (alias) | `127.0.0.1:11434`, `llama3` | `cloud.example`, `big-1` |
+   | `gpt-x` (id) | `127.0.0.1:11434`, `llama3` | `cloud.example`, `gpt-x` |
+
+   A local chat then goes to the cloud. This is the fault A1 says must be fixed.
+   The `TENTACLE_MODEL: "my-id"` line in `serve-start.test.ts` expects the wrong result.
+   Fix: if `--model` named the provider, always pass its name. Test by loading the
+   config with what the daemon gets and comparing the servers (the S3 plan asks for this).
+
+2. **MEDIUM: a model id given with `--model` is lost** (`load.ts:1184`, `serve-start.ts:194`).
+   With `"model": "home"` or `--profile local`, `tentacle --model qwen` runs `qwen`.
+   The daemon gets `--model home` and runs `llama3`: same server, wrong model.
+   Cause: `namedProvider` is set even when the user gave an id.
+
+3. **MEDIUM: a pod daemon can stop at start** (`load.ts:104-117`).
+   If it may not enter the config folder, `main` starts with defaults. This branch
+   throws `exists but cannot be read`. The same happens when a parent is a file.
+   The rule at `main.ts:1398-1406` says the pod daemon needs nothing from that folder.
+   `ps` and `rm` stop too. Fix: keep the old behaviour for `podDaemon` loads.
+   The message also says "exists" when that is not known.
+
+4. **MEDIUM: an empty Ollama is reported as down** (`list-models.ts:97-100`).
+   The port check accepts `{"object":"list","data":null}`; `listModels` calls it
+   `unreachable`. The user is told to start a server that is already running.
+   The plan's answer for this case is `lists no model`.
+
+5. **MEDIUM: some planned behaviour has no test that can fail.** These changes left
+   every test I ran for them green:
+
+   | Change made | Where |
+   | --- | --- |
+   | The move to a container does not ask again | `hop-targets.ts:501` (all `hop*` tests) |
+   | `attach` with no recorded id goes on | `main.ts:2706-2710` |
+   | `attach` profile reload without `resolveModel` (A2) | `main.ts:2722` |
+   | `run` no longer stops on an unknown model | `main.ts:1472` |
+   | Hooks get the start id, so `""` (A5) | `wiring.ts:1056` |
+   | The port check has no size limit (C2) | `home-probe.ts:58` |
+
+6. **MEDIUM: a planned line is missing and not listed as drift.**
+   `○ home has N models · using <id>` (S3 plan, S3-A, "On screen") is not in the code.
+
+**Mutations:** 17 tried, 9 caught, 8 survived. Six are in finding 5. The other two do
+no harm: for the link to nothing, `link` itself refuses; for `-p`, the request fails
+with the same line and exit 1 (read from the code and its test). All reverted;
+`git status` was clean.
+
+**Attacks that found nothing:** the key command runs once; a key never follows a
+redirect or a changed server; the port check sends no header; a file that appears
+during the check keeps its bytes; main's current first-run text is recognised, and one
+more byte is not.
+
+**Gate:** touched test files: 990 pass, 0 fail (config and `list-models` 639, cli 351).
+`bun run lint` and `bun run typecheck` are clean. The full `bun run check` was not run.
+
+**Not checked:** the 11 older first-run texts against git tags; real Ollama, llama.cpp
+and Claude ids; Windows.
+
+**Executor:** its as-built notes are under the first `## Review`, and `## Execution` is
+empty. They are signed claude-sonnet-5-5, but the commits say deepseek. Its list of
+drift and unverified items is useful, and it did admit the `attach` reload gap.
