@@ -453,3 +453,40 @@ drift and unverified items is useful, and it did admit the `attach` reload gap.
 `bun run typecheck` and `bun run lint` are clean. The full `bun run check` was not run.
 
 Proof scripts: `review4.ts` and `mutate2.ts` in `.tentacle/tmp/model-providers-s3b/`.
+
+### Round 3
+
+*— claude-opus-5-5, 2026-12-02*
+
+**Verdict: REQUEST-CHANGES** (1 MEDIUM). Diff reviewed: `88dd0ed6..c96ab3f2`.
+
+| Round 2 finding | Now |
+| --- | --- |
+| 1. Daemon loses the key and limits | Fixed in 3 of 4 cases; the last one is below |
+| 2. `/model` text, and one model | Fixed |
+| 3. `attach` reload not tested | Fixed |
+
+1. **MEDIUM: the daemon still loses the key when the server's model is an alias**
+   (`serve-start.ts:213`). This is row 4 of Round 2, finding 1. Example:
+
+   - Config: `"model": "home"`, and `home` has the alias `small` for the model `s1`.
+   - `TENTACLE_MODEL_API_KEY` is set. The server answers `s1`.
+   - The run has the key. The daemon gets `--model small` and has **no key**.
+
+   A server that needs the key then refuses the moved session. Execution says this case
+   "takes the unchanged alias/label branch". It does, and that branch drops the key.
+
+   Fix: remember that `--model` did not choose, also when the answer is an alias, and
+   pass no flag. Do not fix it by dropping the alias and passing `--model s1`: with
+   `TENTACLE_MODEL=home` over a cloud main model, the daemon would send `s1` to the
+   cloud (read from the code, not run). Add this case to `daemon-same-server.test.ts`,
+   with `"model": "home"` and with `TENTACLE_MODEL=home`.
+
+**Mutations:** 7 tried, all caught. All reverted; `git status` was clean.
+
+**Regressions:** none found. The Round 1 daemon cases still use the run's server.
+
+**Gate:** 934 pass, 0 fail (same files as Round 2). `bun run typecheck` and
+`bun run lint` are clean. The full `bun run check` was not run.
+
+Proof: `review4.ts` (case D) and `mutate3.ts` in `.tentacle/tmp/model-providers-s3b/`.
