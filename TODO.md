@@ -5,6 +5,8 @@ the rest are "value-add" improvements layered on the harness.
 
 ## Owner review queue
 
+- [ ] **feat/auto-title-default** (owner 2026-12-02 ~12:00 «sì») — `model.autoTitle` default true; the title call runs after the first turn ends and always yields to a real turn (single-slot local servers); bench pins it off. Type: feat · Size: S · Blast: cross-module · Suited: any.
+
 - [ ] **fix/mobile-stale-running** (owner 2026-12-02 ~11:45, screenshot) — phone kept a finished turn «running» (spinner, hub ring, ■ that stops nothing) and the title «(new)» after a missed turn end / daemon restart + re-attach; daemon said `running:false`; leaving and re-entering fixed it. Re-attach must apply the daemon's turn state + title. Type: fix · Size: M · Blast: cross-module · Suited: strong model.
 
 - [ ] **feat/mobile-tool-group-live** (owner 2026-12-02 ~10:00, mockups `.tentacle/mockups/tool-group-live/` V1 chosen) — phone only: tool group from the 1st call as ONE live row (current tool intent or «Thinking», in place), no «· N done», closes into «❯ Ran N …»; TUI unchanged. Type: feat · Size: M · Blast: cross-module · Suited: strong model.
