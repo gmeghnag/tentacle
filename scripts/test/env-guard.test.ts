@@ -53,3 +53,20 @@ describe("the guard's engine endpoints", () => {
     expect(guarded.DOCKER_HOST).toBe(guardedEngineUrl(process.platform, "docker"));
   });
 });
+
+// docs/fix/ci-test-green-2.md group A: GitHub sets `CI=true`, under which Ink
+// (`is-in-ci`) writes no frame while mounted and `@colors/colors` turns colour off.
+describe("the guard's CI mode", () => {
+  test("removes every variable `is-in-ci` reads, and nothing else", () => {
+    const guarded: Record<string, string | undefined> = {
+      CI: "true",
+      CONTINUOUS_INTEGRATION: "1",
+      CI_JOB_ID: "9",
+      GITHUB_ACTIONS: "true",
+    };
+    applyTestEnvGuard(guarded, "/scratch");
+    expect(Object.keys(guarded).filter((key) => key === "CI" || key.startsWith("CI_"))).toEqual([]);
+    expect(guarded.CONTINUOUS_INTEGRATION).toBeUndefined();
+    expect(guarded.GITHUB_ACTIONS).toBe("true");
+  });
+});

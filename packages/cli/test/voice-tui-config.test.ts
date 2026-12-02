@@ -144,7 +144,8 @@ describe("tui-voice-off-despite-config: the local TUI gets the file's `voice` bl
  */
 describe("tui-voice-off-despite-config: `voice status` agrees with the file", () => {
   // `voice` is a macOS feature (cli/src/voice-cmd.ts gates on darwin): off-darwin
-  // the command says so on stderr and writes nothing to stdout.
+  // the command says so on stderr and writes nothing to stdout — each arm below
+  // asserts what its OS can see (Linux CI runs the second one).
   posixOnly("os")(
     "a file with `enabled: true` reports enabled, not 'set it in the config'",
     async () => {
@@ -152,12 +153,20 @@ describe("tui-voice-off-despite-config: `voice status` agrees with the file", ()
       // `voice: disabled — set "voice": { "enabled": true } …` → red.
       await withConfig('{ "voice": { "enabled": true } }', async () => {
         const out: string[] = [];
+        const err: string[] = [];
         await main(["bun", "cli", "voice", "status"], {
           out: (t) => out.push(t),
-          err: () => {},
+          err: (t) => err.push(t),
           terminal: { stdin: false, stdout: false },
         });
         const said = out.join("");
+        // Off darwin the command can only say so; the config projection itself is
+        // pinned on every OS by the TUI tests above.
+        if (process.platform !== "darwin") {
+          expect(said).toBe("");
+          expect(err.join("")).toContain("voice dictation is a macOS feature");
+          return;
+        }
         expect(said).toContain("voice: enabled");
         // The helper binary is absent in a test: that error is expected and is not
         // what this asserts.

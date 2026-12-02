@@ -220,7 +220,9 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     ["packages/cli/test/voice-tui-config.test.ts", 1],
     // The main-thread forwarding check: win32 never forwards (D8).
     ["packages/cli/test/worker-exit-net.test.ts", 1],
-    ["packages/docker/test/byte-duplex.test.ts", 2],
+    // +1 (fix/ci-test-green-2): a symlink to a stale unix socket (win32 needs a
+    // privilege to link, and cannot tell a socket file by `stat`).
+    ["packages/docker/test/byte-duplex.test.ts", 3],
     ["packages/docker/test/ssh-dialer.test.ts", 1],
     // pid == ref, the worker message and the worker forwarding: POSIX process
     // groups only (win32 never forwards, `process-group.ts` D8).
