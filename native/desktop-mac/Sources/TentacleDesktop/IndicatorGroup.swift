@@ -49,7 +49,7 @@ enum GroupLockNames {
     /// How long `busy` outlives the last token.
     static let busySeconds: TimeInterval = 10
     /// How long an arm waits for `armed` before it is refused `busy`.
-    static let armRetrySeconds: TimeInterval = 0.5
+    static let armRetrySeconds: TimeInterval = 0.1
 }
 
 // MARK: - the lock protocol
@@ -116,11 +116,17 @@ final class IndicatorGroup: @unchecked Sendable {
     /// Take `armed`, retrying up to 500 ms (a short check by another helper must
     /// not count). NEVER call this while holding the latch's lock: a stop must
     /// not wait on the retry. A lock error throws (fail closed).
-    func takeArmed(retryFor: TimeInterval = GroupLockNames.armRetrySeconds) async throws -> TakeArmed {
+    func takeArmed(
+        retryFor: TimeInterval = GroupLockNames.armRetrySeconds,
+        cancelled: () -> Bool = { false }
+    ) async throws -> TakeArmed {
         if isArmedHere { return .acquired }
         // Real time, not the injectable clock: the wait is a wall-clock bound.
         let deadline = ProcessInfo.processInfo.systemUptime + retryFor
         while true {
+            // A stop of this helper ends the wait: it must not take the lock the
+            // stopped holder just freed.
+            if cancelled() { return .busy }
             if try tryTakeArmed() { return .acquired }
             if ProcessInfo.processInfo.systemUptime >= deadline { return .busy }
             try? await Task.sleep(nanoseconds: 25_000_000)
@@ -244,12 +250,19 @@ final class FlockLocks: GroupLocks, @unchecked Sendable {
     }
 
     /// Is `name` held (exclusively or shared) by an fd other than mine?
-    private func probe(_ name: String) -> Bool {
+    /// `armed` / `idle` are held exclusively, so a SHARED look never collides with
+    /// another helper's own look. `busy` is held shared, so it needs an exclusive
+    /// look, which collides with another look: a refusal is believed only after
+    /// `confirm` more tries (a look lasts microseconds).
+    private func probe(_ name: String, shared: Bool = true, confirm: Int = 0) -> Bool {
         guard let fd = openLock(name) else { return false }
         defer { close(fd) }
-        if flock(fd, LOCK_EX | LOCK_NB) == 0 {
-            flock(fd, LOCK_UN)
-            return false
+        for attempt in 0...confirm {
+            if flock(fd, (shared ? LOCK_SH : LOCK_EX) | LOCK_NB) == 0 {
+                flock(fd, LOCK_UN)
+                return false
+            }
+            if attempt < confirm { usleep(2000) }
         }
         return true
     }
@@ -304,11 +317,19 @@ final class FlockLocks: GroupLocks, @unchecked Sendable {
     func othersBusy() -> Bool {
         mutex.lock()
         defer { mutex.unlock() }
-        guard busyFd >= 0 else { return probe(GroupLockNames.busy) }
+        guard busyFd >= 0 else { return probe(GroupLockNames.busy, shared: false, confirm: 3) }
         // `busy` is shared, so my own shared hold would hide the others: drop it,
-        // look, and take it back (the next evaluation retakes it if that failed).
+        // look (believing a refusal only after retries: another look collides),
+        // and take it back (the next evaluation retakes it if that failed).
         flock(busyFd, LOCK_UN)
-        let others = flock(busyFd, LOCK_EX | LOCK_NB) != 0
+        var others = true
+        for attempt in 0...3 {
+            if flock(busyFd, LOCK_EX | LOCK_NB) == 0 {
+                others = false
+                break
+            }
+            if attempt < 3 { usleep(2000) }
+        }
         flock(busyFd, LOCK_UN)
         if flock(busyFd, LOCK_SH | LOCK_NB) != 0 {
             close(busyFd)

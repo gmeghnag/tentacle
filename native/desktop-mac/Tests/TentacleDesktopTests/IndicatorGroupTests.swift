@@ -99,8 +99,8 @@ final class IndicatorRulesTests: XCTestCase {
         }}}}
     }
 
-    // Mutation: never release `idle` (skip `releaseIdle`) → a helper that lost its
-    // reason to show keeps the lock and the icon sticks → red.
+    // Not caught here by «never release `idle`» (it still shows one icon); that one
+    // is caught by `testTheIconStaysWithTheLastHelperThatActed`.
     func testSimulationOfFiveHelpersKeepsOneArmedAndOneIcon() async throws {
         for seed in [1, 7, 42] {
             let hub = LockHub()
@@ -227,6 +227,14 @@ final class IndicatorGroupTests: XCTestCase {
                 rig.clock.now += 1000
                 _ = rig.latch.lookup("a")
             }),
+            ("expiry by live", { rig in
+                rig.clock.now += 1000
+                _ = rig.latch.live()
+            }),
+            ("expiry by isArmed", { rig in
+                rig.clock.now += 1000
+                _ = rig.latch.isArmed
+            }),
             ("expiry by tick", { rig in
                 rig.clock.now += 1000
                 rig.control.tick()
@@ -302,7 +310,7 @@ final class IndicatorGroupTests: XCTestCase {
         let a = await armOutcome(token("a"), control: holder.control)
         XCTAssertEqual(a, .armed(updated: false))
         let pending = Task { await armOutcome(token("b", session: "other"), control: waiter.control) }
-        try await Task.sleep(nanoseconds: 100_000_000)
+        try await Task.sleep(nanoseconds: 30_000_000)
         let started = ProcessInfo.processInfo.systemUptime
         waiter.control.stopAll(reason: StopReason.menu)
         XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - started, 0.15)
@@ -376,6 +384,82 @@ final class IndicatorGroupTests: XCTestCase {
                 atPath: (folder as NSString).appendingPathComponent(name))
             XCTAssertEqual((file[.posixPermissions] as? Int) ?? 0, 0o600, name)
         }
+    }
+
+    // Review 1, HIGH 1. A Stop of B ends B's wait: when A then frees the lock, B
+    // must not take it. Mutation: ignore `cancelled` in `takeArmed` → B is armed.
+    func testAStopOfTheWaiterEndsItsWaitSoItNeverTakesTheFreedLock() async throws {
+        let folder = newFolder()
+        let holder = Rig(folder: folder)
+        let waiter = Rig(folder: folder)
+        let a = await armOutcome(token("a"), control: holder.control)
+        XCTAssertEqual(a, .armed(updated: false))
+        let pending = Task { await armOutcome(token("b", session: "other"), control: waiter.control) }
+        try await Task.sleep(nanoseconds: 20_000_000)
+        waiter.control.stopAll(reason: StopReason.hotkey)
+        holder.control.stopAll(reason: StopReason.hotkey)
+        let outcome = await pending.value
+        XCTAssertFalse(outcome == .armed(updated: false), "\(outcome)")
+        XCTAssertTrue(waiter.latch.live().isEmpty)
+        XCTAssertFalse(waiter.group.isArmedHere)
+    }
+
+    // The wait itself: a cancelled wait never takes a FREE lock (the second layer,
+    // `since:` in the latch, would hide this at the arm level).
+    func testACancelledWaitDoesNotTakeAFreeLock() async throws {
+        let group = IndicatorGroup(locks: FlockLocks(folder: newFolder()))
+        let result = try await group.takeArmed(cancelled: { true })
+        XCTAssertEqual(result, .busy)
+        XCTAssertFalse(group.isArmedHere)
+    }
+
+    // Review 1, HIGH 2. A disarm or a stop that lands while the arm waits for the
+    // icon must not be undone by the arm. Mutation: drop `since:` from the final
+    // `latch.arm` → the token is live again.
+    func testADisarmOrAStopDuringTheIconWaitIsNotUndone() async throws {
+        for (name, act) in [
+            ("disarm", { (rig: Rig) in _ = rig.latch.disarm("a") }),
+            ("stop", { (rig: Rig) in rig.control.stopAll(reason: StopReason.hotkey) }),
+        ] as [(String, (Rig) -> Void)] {
+            let rig = Rig(folder: newFolder(), confirm: {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                return true
+            })
+            let pending = Task { await armOutcome(self.token("a"), control: rig.control) }
+            try await Task.sleep(nanoseconds: 40_000_000)
+            act(rig)
+            let outcome = await pending.value
+            XCTAssertFalse(outcome == .armed(updated: false), "\(name): \(outcome)")
+            XCTAssertTrue(rig.latch.live().isEmpty, name)
+            XCTAssertFalse(rig.group.isArmedHere, "\(name): the lock is freed")
+        }
+    }
+
+    // Review 1, MEDIUM 3. Helpers looking at the locks at once must not read each
+    // other's look as a holder. Mutation: probe `armed`/`idle` with LOCK_EX, or
+    // believe a `busy` refusal at the first try → false positives.
+    func testLooksOfOtherHelpersAreNotMistakenForHolders() {
+        let folder = newFolder()
+        let sets = (0..<4).map { _ in FlockLocks(folder: folder) }
+        let falsePositives = NSLock()
+        var count = 0
+        DispatchQueue.concurrentPerform(iterations: sets.count) { index in
+            for _ in 0..<400 {
+                let seen = sets[index].othersBusy() || sets[index].othersArmed()
+                if seen {
+                    falsePositives.lock()
+                    count += 1
+                    falsePositives.unlock()
+                }
+            }
+        }
+        XCTAssertEqual(count, 0, "nobody holds anything")
+        // And a real holder is still seen.
+        sets[0].setBusy(true)
+        XCTAssertTrue(sets[1].othersBusy())
+        XCTAssertFalse(sets[0].othersBusy())
+        XCTAssertTrue(try sets[2].takeArmed())
+        XCTAssertTrue(sets[3].othersArmed())
     }
 
     // The icon follows the last helper that acted, and only one is shown.

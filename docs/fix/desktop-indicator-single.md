@@ -241,6 +241,22 @@ Red before green, red on the assertion (stub the new types so the code compiles)
 
 **Not verified.** The real status item on the bar (4 helpers → one icon; position stable after it passes between processes): owner's glance, arranged by the orchestrator. `hide()` / `show()` and `isShown` run only in a real app, so no test covers them.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+Honest order note: I edited the code first and showed «red» by mutation afterwards (reverting each fix), not by running the new tests on the old code.
+
+- **HIGH 1 (stop then take):** `ActionLatch` has `stopSeq` (bumped by every `clearAll`); `IndicatorGroup.takeArmed(cancelled:)` returns `.busy` without trying the lock once a stop landed since the arm began (`armOutcome` passes `stoppedSince(since)`). The retry is 100 ms (`armRetrySeconds`), not 500 ms.
+- **HIGH 2 (token back after disarm/stop):** `beginArm()` returns a sequence; `disarm` (while an arm is in flight) records the token, and `latch.arm(…, since:)` refuses (`not_armed`, «stopped while arming») if a stop or a disarm of that token happened since. `endArm` then releases the lock (empty latch).
+- **MEDIUM 3 (looks collide):** `armed`/`idle` are looked at with `LOCK_SH`; `busy` (held shared) needs `LOCK_EX`, so a refusal is believed only after 4 tries 2 ms apart (also in the own-hold path of `othersBusy`).
+- **Test gap:** M2 gains «expiry by live» and «expiry by isArmed» (the `dropExpiredLocked` path). The wrong T2 mutation comment is replaced.
+- **MEDIUM 4 (S2, Windows):** NOT done (no PC access in this run; unchanged from the Execution status above).
+
+Tests added: `testAStopOfTheWaiter…`, `testACancelledWaitDoesNotTakeAFreeLock`, `testADisarmOrAStopDuringTheIconWaitIsNotUndone`, `testLooksOfOtherHelpersAreNotMistakenForHolders`; M5's sleep 100→30 ms. `swift test`: 97 pass, 0 fail.
+
+Mutations (each red, then reverted): ignore `cancelled` → `testACancelledWait…` red; drop `since:` from the final arm → disarm and stop rows of `…DuringTheIconWait…` red; probe with `LOCK_EX` → 26 false positives; busy confirm 3→0 → 34 false positives; remove release in `dropExpiredLocked` → «expiry by live» row red. Not measured with real processes at 0.5 s ticks.
+
 ## Review
 
 ### S0 (orchestrator, on the PC)

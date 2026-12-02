@@ -98,6 +98,12 @@ final class ActionLatch: @unchecked Sendable {
     private let clock: () -> TimeInterval
     /// Arms between «took `armed`» and «token stored or refused».
     private var inflight = 0
+    /// Bumped by every stop (`clearAll`) and every removal of a token while an arm
+    /// is in flight: an arm that began before a stop, or before a disarm of ITS
+    /// token, must not store the token afterwards.
+    private var seq = 0
+    private var stopSeq = 0
+    private var disarmSeq: [String: Int] = [:]
     /// Called (under the latch's lock; it must not block) when the latch becomes
     /// empty with no arm in flight: the group releases `armed` there.
     var onIdle: (() -> Void)?
@@ -112,9 +118,12 @@ final class ActionLatch: @unchecked Sendable {
 
     /// Arm one token (O13: no live controls, no arm; one session at a time; a
     /// re-arm of a token this session already holds is only a new expiry).
-    func arm(_ candidate: ArmedToken, controls: ControlFacts) -> ArmOutcome {
+    func arm(_ candidate: ArmedToken, controls: ControlFacts, since: Int? = nil) -> ArmOutcome {
         lock.lock()
         defer { lock.unlock() }
+        if let since, stopSeq > since || (disarmSeq[candidate.token] ?? 0) > since {
+            return .refused(code: FailureCode.notArmed, message: "stopped while arming")
+        }
         dropExpiredLocked()
         if let missing = controlsMissingReason(controls) {
             return .refused(code: FailureCode.notArmed, message: missing)
@@ -136,16 +145,26 @@ final class ActionLatch: @unchecked Sendable {
     }
 
     /// An arm starts (before it takes the group's `armed` lock) / ends.
-    func beginArm() {
+    @discardableResult
+    func beginArm() -> Int {
         lock.lock()
+        defer { lock.unlock() }
         inflight += 1
-        lock.unlock()
+        return seq
+    }
+
+    /// Has a stop landed since `since` (an arm in flight gives up waiting)?
+    func stoppedSince(_ since: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stopSeq > since
     }
 
     func endArm() {
         lock.lock()
         defer { lock.unlock() }
         inflight -= 1
+        if inflight == 0 { disarmSeq.removeAll() }
         idleCheckLocked()
     }
 
@@ -157,6 +176,10 @@ final class ActionLatch: @unchecked Sendable {
     func disarm(_ token: String) -> ArmedToken? {
         lock.lock()
         defer { lock.unlock() }
+        if inflight > 0 {
+            seq += 1
+            disarmSeq[token] = seq
+        }
         let removed = tokens.removeValue(forKey: token)
         if removed != nil { idleCheckLocked() }
         return removed
@@ -198,6 +221,8 @@ final class ActionLatch: @unchecked Sendable {
     func clearAll() -> [ArmedToken] {
         lock.lock()
         defer { lock.unlock() }
+        seq += 1
+        stopSeq = seq
         let cleared = tokens.values.sorted { $0.token < $1.token }
         tokens.removeAll()
         if !cleared.isEmpty { idleCheckLocked() }
@@ -677,14 +702,14 @@ func armOutcome(_ candidate: ArmedToken, control: DesktopControl) async -> ArmOu
     guard let group = control.group else {
         return control.latch.arm(candidate, controls: control.refreshFacts())
     }
-    control.latch.beginArm()
+    let since = control.latch.beginArm()
     defer { control.latch.endArm() }
     let facts = control.refreshFacts()
     if let missing = controlsMissingReason(facts) {
         return .refused(code: FailureCode.notArmed, message: missing)
     }
     do {
-        if try await group.takeArmed() == .busy {
+        if try await group.takeArmed(cancelled: { control.latch.stoppedSince(since) }) == .busy {
             return .refused(
                 code: FailureCode.busy,
                 message: "another tentacle process is controlling the desktop"
@@ -696,5 +721,5 @@ func armOutcome(_ candidate: ArmedToken, control: DesktopControl) async -> ArmOu
     guard await control.confirmIcon() else {
         return .refused(code: FailureCode.notArmed, message: "the indicator could not be shown")
     }
-    return control.latch.arm(candidate, controls: control.refreshFacts())
+    return control.latch.arm(candidate, controls: control.refreshFacts(), since: since)
 }
