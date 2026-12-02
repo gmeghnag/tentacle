@@ -242,3 +242,16 @@ Red before green, red on the assertion (stub the new types so the code compiles)
 **Not verified.** The real status item on the bar (4 helpers → one icon; position stable after it passes between processes): owner's glance, arranged by the orchestrator. `hide()` / `show()` and `isShown` run only in a real app, so no test covers them.
 
 ## Review
+
+### S0 (orchestrator, on the PC)
+
+*— claude-opus-5-5 (orchestrator), 2026-12-02*
+
+Owner OK'd two helpers on the Windows PC. `native/desktop-win` built from `main` (release), two helpers started in the interactive session 1 (one-shot `schtasks /it` task, PowerShell driving both over live pipes, B started 1.5 s after A, both alive together for ~8 s), `probe` on each:
+
+- A: `controls {hotkey:true, inputTap:true}`, `state ok`, session 1, `WinSta0\Default`.
+- B: `controls {hotkey:false, inputTap:false}`, `state ok`, same session.
+
+**The second helper reports `hotkey:false` → the plan's Windows hotkey premise HOLDS; S2 may proceed.** Not foreseen by the plan: B's `inputTap` is ALSO false — the second low-level hook fails too. S2 must state what that means for B's «own input stops it» path (a second helper cannot see the person's input) and cover it in the design (only the icon holder needs the tap, or it is a gap to close). Both helpers exited cleanly; no tentacle-desktop process left on the PC.
+
+**For S2's executor:** the orchestrator gives the Windows test-PC access in the run's brief (not in the repo). Interactive-session runs need a one-shot `schtasks /it` task — over plain ssh the helper is in session 0 and answers `no_desktop`. Light load, never reboot or log off, delete the scheduled task afterwards.
