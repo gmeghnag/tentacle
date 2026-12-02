@@ -294,3 +294,30 @@ Owner OK'd two helpers on the Windows PC. `native/desktop-win` built from `main`
 **Not verified:** the real menu bar, `show()`/`hide()`, and whether removing the item makes macOS forget its place in the bar (owner's glance).
 
 **Executor:** honest. It declared the missing Windows half and the mutations it did not run.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-02* (same reviewer as round 1)
+
+**Verdict: REQUEST-CHANGES, for one reason: the Windows half (S2) is still missing.** The macOS part passes: every macOS finding from round 1 is fixed.
+
+| Round 1 finding | Now | How I checked |
+|---|---|---|
+| 1 HIGH: a waiting process arms after Stop | Fixed for ⌃⌥⎋; the wait is 100 ms instead of 500 | ⌃⌥⎋ sent to both helpers, two timings: in both, nothing was left armed. Stop check and cancelled wait broken together: 3 tests fail |
+| 2 HIGH: a removed token comes back | Fixed | disarm and Stop during a re-arm: both refused, and a later arm works. Disarm check broken: test fails |
+| 3 MEDIUM: icon flicker | Fixed | Same measurement as round 1: 147 → 1 and 420 → 2 icon changes. Shared look and repeated `busy` look each broken: test fails |
+| 4 MEDIUM: Windows half missing | **Open** | The branch changes nothing in `native/desktop-win` |
+| Test gap: `dropExpiredLocked` | Fixed | Release removed: the `live` and `isArmed` rows fail |
+
+**Still open (MEDIUM):** S2 is part of the approved Implementation, and S0's `inputTap: false` is not in the plan. The fixer cannot do it without the PC. The orchestrator must choose: give the next run PC access, or move S2 to its own task and cut it from this one.
+
+**Minor (LOW), none blocks:**
+- A menu Stop on A, or a key press, still lets B arm if B's arm was already waiting (at most 100 ms). I saw both. After a key press, the next input stops B.
+- If another helper is busy, one icon check takes about 9 ms on the main thread, with the group's lock held (`IndicatorGroup.swift`, `usleep`). A stop could wait that long.
+- After your own Stop, a waiting arm is refused with «another tentacle process is controlling the desktop», which is the wrong reason.
+- Two new tests rely on fixed sleeps (20 and 40 ms), against AGENTS §9: on a loaded Mac the stop could come before the arm starts, and the test would fail.
+- The comment on `takeArmed` and the plan still say 500 ms.
+
+**Gate:** `bun run desktop:test` 97 pass, 0 fail. `lint` and `typecheck` clean. Full `bun run test` not run. All code edits reverted (`git status` was clean before this section).
+
+**Not tried:** breaking the retry in `othersBusy` for a helper that holds `busy` itself. **Not verified:** the real menu bar.
