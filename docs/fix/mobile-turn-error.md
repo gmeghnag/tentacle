@@ -263,6 +263,18 @@ Attacks with nothing HIGH/MEDIUM: other `RpcError` throws stay LOST; trace stays
 
 Executor: unit work and pins are sound; e2e left failing and unreported.
 
+### Round 2
+
+*— claude-opus-5-5, 2026-12-02*
+
+**Verdict: PASS.** Reviewed `git diff HEAD~1`; no new HIGH/MEDIUM.
+
+- Finding 1 fixed. The round-1 trace (restart end on the prompt ack) now folds the LOST line. Mutation `DAEMON_CUT_CODES` emptied → 2 client tests fail and the trace shows the model headline again.
+- Finding 2 fixed. HEAD: run 1796242536537 `54-turn-error PASS 81s` · `GATE PASS — 1 passed, 0 failed`. Red with the feed's `failed` branch disabled (app rebuilt): run 1796242767749 `54-turn-error FAIL 187s` · `GATE FAIL — 0 passed, 1 failed`, `Assertion is false: id: notice-detail is visible`.
+- `untilSettled` mutation (returns without the fact) → 2 tests fail. The hooks server has `idleTimeout: 0`, so a long wait is not cut by Bun.
+- Gate: 7 touched test files 199 pass / 0 fail; `bun run typecheck` and `bun run lint` clean. Full `bun run check` and full e2e gate not run. Mutations reverted.
+- Accepted limits: a code-less non-model failure (e.g. a sink error) keeps the model wording; the flow's 401 leg checks daemon truth, not its own drawn row.
+
 ---
 
 **Orchestrator decisions** (delegated by the owner; recommended option taken):
