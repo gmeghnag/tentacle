@@ -730,6 +730,13 @@ export interface BuildAgentOptions {
    */
   readonly attachments?: AttachmentSource;
   /**
+   * Where the SAVE step reads a ref's bytes to write it as a file in the
+   * workspace (docs/fix/image-attachment-pod.md): set by the pod daemon's
+   * `--model-proxy` branch, where the laptop pushed a copy up and no source on
+   * the provider path exists. Never reaches a provider's request.
+   */
+  readonly attachmentFiles?: AttachmentSource;
+  /**
    * The session's artifact store (docs/feat/model-artifacts.md D2/D4): set ⇒
    * the agent is offered `present`, writing into it. Every SESSION-hosting
    * build passes `AgentContext.artifacts` (the worker, `serve`, both pod
@@ -1638,6 +1645,8 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
     agentJobs,
     // The session's bytes, where this side holds them (docs/feat/attachments-prompt.md D4).
     ...(options.attachments ? { attachments: options.attachments } : {}),
+    // The save step's source where the provider has none (a `--model-proxy` pod).
+    ...(options.attachmentFiles ? { attachmentFiles: options.attachmentFiles } : {}),
     ...(options.artifacts ? { artifacts: options.artifacts } : {}),
     ...(toolImages !== undefined ? { toolImages } : {}),
     // The per-provider image cost of the loop's own counter (docs/feat/image-view.md D7).

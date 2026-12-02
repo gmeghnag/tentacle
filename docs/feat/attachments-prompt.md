@@ -751,6 +751,11 @@ not re-run by this reviewer.
    flaw is in the D5 table itself. *Fix:* `servesModel && input === "upload"`
    → `off` (or `laptop`), with a T5 row plus a T8 case (a fake pod declaring
    `upload` to a serving laptop → zero `attachment/put` frames).
+   > **Superseded in part, 2026-12-02** (`docs/fix/image-attachment-pod.md`): the
+   > gate above STILL stands (a pod's claim never causes an upload), but a laptop
+   > in `--model-proxy` mode now pushes a copy of a photo the USER attached, so the
+   > pod can write it as a file in its workspace. Laptop-initiated only; the pod
+   > can never ask for one.
 2. **MEDIUM — the "factory forgets `ctx.attachments`" failure mode is pinned
    for 1 of 3 hosts, and the worker's policy line not at all.** The plan's T10
    asks for a turn's `ChatRequest.attachments` per host. As built, only

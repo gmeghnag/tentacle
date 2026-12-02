@@ -719,6 +719,14 @@ export interface AgentConfig {
    */
   readonly attachments?: AttachmentSource;
   /**
+   * Where the save step reads a ref's bytes to write it as a FILE in the
+   * workspace, where `attachments` cannot (docs/fix/image-attachment-pod.md):
+   * a `--model-proxy` pod does not hold the model's bytes, but the laptop
+   * pushed a copy up. Used ONLY by that save step — never on a provider's
+   * request, never as `toolImages` (the model's images stay on the laptop).
+   */
+  readonly attachmentFiles?: AttachmentSource;
+  /**
    * The session's tool-image store (docs/feat/image-view.md D1/D9): handed to
    * every tool call as `ctx.images` (`fs_read` keeps a PDF's pictures in it,
    * `image_view` picks one). The SAME object as `attachments`; absent = off.
@@ -1742,15 +1750,12 @@ export class Agent {
     };
     // Attached images become files the model can open — BEFORE the loop, so the
     // drain → request stretch of each round stays synchronous; a cancel ends the
-    // turn at the loop's first check and the rest is tried next turn.
-    if (this.config.attachments !== undefined && this.config.env !== undefined) {
-      await saveImages(
-        messages,
-        this.config.env,
-        this.config.attachments,
-        this.savedImages,
-        signal,
-      );
+    // turn at the loop's first check and the rest is tried next turn. The source
+    // is `attachmentFiles` where the model's bytes are not here (a pod
+    // `--model-proxy`: only the save step may read the laptop's copy).
+    const fileSource = this.config.attachmentFiles ?? this.config.attachments;
+    if (fileSource !== undefined && this.config.env !== undefined) {
+      await saveImages(messages, this.config.env, fileSource, this.savedImages, signal);
     }
     for (let iteration = 0; iteration - budgetFrom < maxIterations && !overBudget(); iteration++) {
       if (signal?.aborted) {

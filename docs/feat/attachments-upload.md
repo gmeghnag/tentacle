@@ -659,6 +659,12 @@ Reviewer: claude-opus-5-5, fresh context. Different family from the executor
 
 Q1 (a) 100 MiB per session / 256 MiB per daemon, kept until session end, explicit refusal when full. Q2 (a) no bytes in a pod: pod runtimes send refs only; `attachment/put` for worker, `serve`, mobile. Q3 (a) a stalled partial (≥ 10 min) is evicted only when space is needed, no timer. Implementation APPROVED.
 
+**Q2 changed for PHOTOS on 2026-12-02** (owner, `docs/fix/image-attachment-pod.md`);
+Q2 still holds for PDFs and every other blob: a `--model-proxy` pod gets a COPY
+of an image the user attached in that session, pushed by the laptop, so it can
+write the file in its own workspace. It can read that copy; it can never ask for
+one (`blob/open` is laptop-initiated only).
+
 ### Fix round 1
 
 *— deepseek-v4.1-flash, 2026-11-12* (via `tentacle --profile deepseek`; the
