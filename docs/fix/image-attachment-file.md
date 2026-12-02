@@ -311,3 +311,75 @@ there until it is deleted or the pod is removed.
 **Checked:** `bun test` on the new files, `packages/core`, `exec/test/host-execution.test.ts`, the agent image/context tests, `cli/test/image-hosts.test.ts` all green; `biome check` clean on `packages/core exec agent` and the cli test; `tsc` shows no error in touched files (pre-existing unrelated `URL`/`RequestInfo` errors in a2a files and missing mobile modules). Full gate not run (orchestrator's script).
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-02* (fresh context; the plan was written by the same
+model, so blind spots in the plan may be shared)
+
+**Verdict: REQUEST-CHANGES.** The main fix works. One case still gives a photo
+with no file, and three promised behaviours have no test.
+
+**Findings**
+
+1. **MEDIUM: attaching the same photo again can still give no file**
+   (`agent/src/saved-images.ts:109`). A failed save is remembered as "no file" for
+   the agent's whole life, even if the user attaches that photo again later.
+   - *Example:* a resumed worker session gets back only its 5 newest photos. The
+     user attaches an older one again. Its bytes are now there, but it is skipped:
+     no file, no path.
+   - *Proof:* probe 2 below. A full disk that is later freed ends the same way.
+   - *Wanted:* a new message that carries the photo gets another try. Messages
+     already sent must keep their bytes (no new line added to them).
+2. **MEDIUM: T5 does not test old images** (`agent/test/saved-images.test.ts:167`).
+   Its agent has no `toolImages` and no `image_view`, so no image ever ages.
+   Moving the path lines after `projectOldImages` loses them for old images, and
+   every test stays green. Use the setup in `loop-old-images.test.ts`.
+3. **MEDIUM: two more behaviours have no test** (`saved-images.ts:116`, `:148`).
+   Both work today (probes 3 and 4), but breaking either turns no test red:
+   - the file is already there with the same bytes (every daemon restart);
+   - a cancel during the save must leave the image for the next turn.
+
+**Mutations** (each run on the agent, exec and cli test files; files restored
+after each, `git status` clean)
+
+| Change | Result |
+|---|---|
+| No save step | red: T3, T5, T7, T8 (worker and serve) |
+| No cache | red: T6 |
+| Anchor keeps the stored message | red: T6 |
+| No hash check | red: T4 |
+| `.gitignore` failure ignored | red: T4 |
+| `placeFile` overwrites | red: T2, T7 |
+| Lines added after `projectOldImages` | **still green** (finding 2) |
+| `same` treated as not saved | **still green** (finding 3) |
+| Cancel records a result | **still green** (finding 3) |
+
+**Probes** (real `Agent` and `HostExecution`; scratch `probe.ts`)
+
+| # | Case | Result |
+|---|---|---|
+| 1 | Old image, with `image_view` on | path line kept: good |
+| 2 | Bytes missing, then the same photo attached again | no line, no file: **finding 1** |
+| 3 | Second agent, file already there | line present: good |
+| 4 | Cancel during the save, then a new turn | saved on the next turn: good |
+
+**Attacks that found nothing**
+- *Photo added mid-turn:* steering carries text only, so it cannot skip the save.
+- *§7, pods:* with `--model-proxy` the agent gets no `attachments`
+  (`session-host.ts:1986`), so nothing is written there.
+- *§7, history and protocol:* only the model's copy changes; nothing new is
+  stored or sent on the wire.
+- *`writeFile`:* its body moved to a helper unchanged.
+- *Secret-name filter:* a saved name starts with the hash and ends in an image
+  extension, so it cannot match.
+- *Token anchor:* it survives the message being replaced by `noteContextUsage`.
+
+**Premises checked:** `attachments` and `env` on the agent, the single
+`requestHistory`, the anchor's identity check and the confined write are all TRUE.
+Not checked: the other cited lines, and the repro on `main`.
+
+**Gate:** touched files 25 pass, 0 fail. `packages/agent`, `exec` and `core`
+together 3041 pass, 0 fail. Lint and typecheck clean. The full `bun run check` was
+not run (outside this review's brief).
+
+**Executor:** stayed in scope and said openly that tests came after the code. The
+commit says DeepSeek but Execution is signed `claude-sonnet-5-5`: one is wrong.
