@@ -71,12 +71,11 @@ describe("fold: a thought joins the NEXT tool across thought-only gaps", () => {
     const { cells } = stepLayout([user("u"), think("r1"), tool("t1")], false);
     // Since mobile-tool-group-live every call groups, and the batch folded into
     // it is an item of the group's expanded list (D4) — drawn only when open.
-    expect(cells.get("r1")).toEqual({
-      kind: "groupThought",
-      groupKey: "group:t1",
-      ms: undefined,
-      thread: UP_DOWN(false, true),
-    });
+    // A LEADING thought is the anchor's (`lead`), drawn under the header.
+    expect(cells.get("r1")).toEqual({ kind: "hidden" });
+    expect(
+      groupedLayout([user("u"), think("r1"), tool("t1")], false).cells.get("t1"),
+    ).toMatchObject({ kind: "group", lead: { ms: undefined, thread: UP_DOWN(false, true) } });
     expect(cells.get("t1")).toMatchObject({ kind: "step", thought: "thinking r1" });
     // Rows that are not steps are hidden: drawn as today.
     expect(cells.has("u")).toBe(false);
@@ -84,7 +83,7 @@ describe("fold: a thought joins the NEXT tool across thought-only gaps", () => {
 
   test("several reasoning rows in a row fold together, joined by a blank line", () => {
     const { cells } = stepLayout([think("r1", "a"), think("r2", "b"), tool("t1")], false);
-    expect(cells.get("r1")).toMatchObject({ kind: "groupThought" });
+    expect(cells.get("r1")).toEqual({ kind: "hidden" });
     expect(cells.get("r2")).toEqual({ kind: "hidden" });
     expect(cells.get("t1")).toMatchObject({ thought: "a\n\nb" });
   });
@@ -413,7 +412,7 @@ describe("a resync: the same rows without reasoning", () => {
     }
     // The thought is ONE extra item of the group's list (`ms` unknown after a
     // reload), and no step is invented on its account.
-    expect(live.cells.get("r1")).toMatchObject({ kind: "groupThought", ms: undefined });
+    expect(live.cells.get("r1")).toEqual({ kind: "hidden" });
     expect(reloaded.cells.get("r1")).toBeUndefined();
   });
 });
@@ -430,16 +429,10 @@ describe("the expanded list: steps and thoughts in order (mobile-tool-group-live
     ];
     const { cells } = groupedLayout(rows, false);
     const order = ["r1", "a", "r2", "r3", "b", "r4"].map((k) => cells.get(k)?.kind);
-    expect(order).toEqual([
-      "groupThought",
-      "group",
-      "groupThought",
-      "hidden",
-      "member",
-      "groupThought",
-    ]);
+    // The leading thought is the ANCHOR's (finding 3): its own row is hidden.
+    expect(order).toEqual(["hidden", "group", "groupThought", "hidden", "member", "groupThought"]);
     // One continuous thread through the list: up = not first, down = not last.
-    expect(cells.get("r1")).toMatchObject({ thread: UP_DOWN(false, true), ms: undefined });
+    expect(cells.get("a")).toMatchObject({ lead: { thread: UP_DOWN(false, true), ms: undefined } });
     expect(cells.get("a")).toMatchObject({ step: { thread: UP_DOWN(true, true) } });
     expect(cells.get("r2")).toMatchObject({ thread: UP_DOWN(true, true), ms: 3000 });
     expect(cells.get("b")).toMatchObject({ step: { thread: UP_DOWN(true, true) } });
@@ -698,6 +691,39 @@ describe("tool groups: a run of calls is one group row (docs/feat/tool-group.md)
     expect(cellOf(split, false, "c")).toMatchObject({ kind: "group", groupKey: "group:c" });
   });
 
+  // Review round 1, finding 3: think → call → text, then tap. The header must
+  // stay FIRST: the leading thought is drawn by the anchor under it.
+  test("a leading thought is drawn under the header, never above it", () => {
+    const rows = [think("r1"), tool("a"), tool("b"), text("t")];
+    const { cells } = groupedLayout(rows, false);
+    expect(cells.get("r1")).toEqual({ kind: "hidden" });
+    const anchor = cells.get("a");
+    if (anchor?.kind !== "group") {
+      throw new Error("expected the anchor");
+    }
+    expect(groupCellView(anchor, false).lead).toBeNull();
+    const open = groupCellView(anchor, true);
+    expect(open.header).toMatchObject({ kind: "summary", expanded: true });
+    expect(open.lead).toMatchObject({ thread: UP_DOWN(false, true) });
+  });
+
+  // Review round 1, finding 4: a call that has not finished never reads `Ran …`.
+  test("a closed run with a call still running draws it live, not `Ran`", () => {
+    const rows = [tool("a", "running"), tool("s", "running", { name: "agent_task" })];
+    const cell = groupedLayout(rows, true).cells.get("a");
+    expect(cell).toMatchObject({ kind: "group", phase: "tool" });
+    expect(cell?.kind === "group" && cell.current.key).toBe("a");
+    // The ask is on the 2nd of two parallel calls: the 1st is only queued.
+    const asked = groupedLayout([tool("a", "queued"), tool("b", "queued")], true, undefined, "b");
+    expect(asked.cells.get("a")).toMatchObject({ kind: "group", phase: "tool" });
+    // Settled → `Ran …` as before.
+    expect(
+      groupedLayout([tool("a"), tool("s", "running", { name: "agent_task" })], true).cells.get("a"),
+    ).toMatchObject({
+      phase: null,
+    });
+  });
+
   test("only the tail run of a running turn is live; its current is the running call", () => {
     const rows = [tool("a"), tool("b", "running"), tool("c", "queued")];
     const cell = cellOf(rows, true, "a");
@@ -745,10 +771,14 @@ describe("tool groups: a run of calls is one group row (docs/feat/tool-group.md)
       header: { kind: "summary", text: "Ran 2 commands", expanded: false },
       step: null,
     });
-    expect(groupCellView(second, false)).toEqual({ header: null, step: null });
+    expect(groupCellView(second, false)).toEqual({ header: null, step: null, lead: null });
     expect(groupCellView(first, true).header).toMatchObject({ kind: "summary", expanded: true });
     expect(groupCellView(first, true).step).toBe(first.step);
-    expect(groupCellView(second, true)).toEqual({ header: null, step: second.step });
+    expect(groupCellView(second, true)).toEqual({
+      header: null,
+      step: second.step,
+      lead: null,
+    });
   });
 
   test("a running group draws the CURRENT call until tapped open", () => {

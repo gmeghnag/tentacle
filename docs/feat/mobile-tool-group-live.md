@@ -549,6 +549,34 @@ nothing).
   assertions, and the new ones (29's slot, 53's slot/lone/thoughts, 08's
   waiting row) assert behaviour main's code lacks (repro above).
 
+### Fix round 1
+
+1. **HIGH 1 (trust test).** `toolCallId` is DISPLAY-ONLY (it draws the phone's
+   `waiting for you` row; no approval is keyed on it). `foreign-turns.test.ts:778`
+   now pins `toolCallId === "t1"` and keeps `origin` undefined; the comment at
+   `core/src/permission.ts:328` says display-only. Mutation: dropping the
+   pass-through in `remote-client.ts` → that test red (reverted).
+2. **HIGH 2 (kit).** `bun run mockup-kit` run (twice: the source moved);
+   `scripts/test/mockup-kit.test.ts` 42 pass.
+3. **MEDIUM 3 (leading thought).** The group anchor carries `lead` (the thought
+   before the first call); its own row stays `hidden`; `groupCellView.lead` is
+   drawn by `GroupRows` under the header. Tests: «a leading thought is drawn
+   under the header». Mutation (leading thought kept as a `groupThought` row)
+   → 5 red (reverted).
+4. **MEDIUM 4 (`Ran` on live calls).** In `groupCells`, a CLOSED run of a running
+   turn that still has a queued/running call gets `phase: "tool"` and that call
+   as `current`. Tests: «a closed run with a call still running…» (solo
+   agent_task; ask on the 2nd of two parallel calls). Mutation (`stillLive`
+   off) → red (reverted).
+5. Low (`up` under an open thinking group): not touched.
+
+Gate: `bun test` tool-steps + transcript-cell + foreign-turns + mockup-kit: green;
+`tsc -p apps/mobile` clean; biome clean on touched files. E2e
+`53-tool-group` on 0B43D716: `GATE PASS — 1 passed, 0 failed` (run 1796215020214).
+No red e2e run on main (not run). `ps-cmd.test.ts` fails not investigated.
+
+*— claude-sonnet-5-5, 2026-12-02*
+
 ## Review
 
 **Verdict: REQUEST-CHANGES** — 2 HIGH, 2 MEDIUM.

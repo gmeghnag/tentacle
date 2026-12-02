@@ -774,8 +774,11 @@ describe("permission attribution at the laptop requester", () => {
     expect(seen[0]?.turnId).toBe("T");
     expect(seen[0]?.agent).toEqual({ type: "explore", description: "find callers" });
     expect(seen[0]?.signal).toBeInstanceOf(AbortSignal);
-    // Laptop-internal attribution never comes from the wire.
-    expect(seen[0]?.toolCallId).toBeUndefined();
+    // `toolCallId` is DISPLAY-ONLY (the phone's `waiting for you` row,
+    // mobile-tool-group-live D5): the wire's id passes through, no approval
+    // is keyed on it. Mutation: drop it in remote-client → red.
+    expect(seen[0]?.toolCallId).toBe("t1");
+    // The trust-bearing attribution never comes from the wire.
     expect(seen[0]?.origin).toBeUndefined();
     client.close();
   });

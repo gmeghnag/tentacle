@@ -79,6 +79,12 @@ export type StepCell =
       readonly phase: "tool" | "thinking" | null;
       readonly current: ToolRow;
       readonly step: StepNodeCell;
+      /**
+       * A thought that came BEFORE the group's first call: the anchor draws it
+       * right under the header (the list follows the header, D4), so the header
+       * never moves down on tap. Absent: none.
+       */
+      readonly lead?: { readonly ms: number | undefined; readonly thread: ThreadPos };
     }
   /** Any other row of that run: today's step when the group is open, else nothing. */
   | { readonly kind: "member"; readonly groupKey: string; readonly step: StepNodeCell }
@@ -410,7 +416,7 @@ export function stepLayout(
     });
   }
 
-  groupCells(rows, groups, cells, liveTail);
+  groupCells(rows, groups, cells, liveTail, running);
   // The call the ask is for leaves the slot for its own row: the steady ring and
   // «waiting for you» (D5). It cannot be a group member (`solo` ends the run).
   // The ask names the CALL id (`row.id`); a cell is keyed by the row's own key.
@@ -531,6 +537,7 @@ function groupCells(
   groups: readonly ToolRunGroup[],
   cells: Map<string, StepCell>,
   liveTail: string | undefined,
+  running: boolean,
 ): void {
   for (const g of groups) {
     const keys = g.members.map((i) => rows[i]?.key ?? "");
@@ -542,16 +549,34 @@ function groupCells(
     const groupKey = `group:${first}`;
     // The slot is ONE row: the current call's own step while one runs, else the
     // footer «Thinking» (D2). Two live rows is the bug this task fixes.
+    // A CLOSED run (a solo row ended it: a sub-agent launch, an ask) whose call
+    // has not settled is still live: it draws its own step, never `Ran …`.
+    const stillLive = !running
+      ? undefined
+      : g.members
+          .map((i) => rows[i])
+          .find((r): r is ToolRow => r?.kind === "tool" && isLiveStatus(r.status));
+    const shown = g.open ? current : (stillLive ?? current);
     const phase: "tool" | "thinking" | null = !g.open
-      ? null
+      ? stillLive === undefined
+        ? null
+        : "tool"
       : isLiveStatus(current.status)
         ? "tool"
         : "thinking";
     // The expanded list is one continuous thread, computed HERE (§7: not in the
     // component): the first item opens it, the last closes it.
     const items = groupItems(rows, g, keys, liveTail);
+    const head = items[0];
+    const lead =
+      head?.kind === "thought"
+        ? { ms: head.ms, thread: { up: false, down: items.length > 1 } }
+        : undefined;
     items.forEach((item, i) => {
       const thread: ThreadPos = { up: i > 0, down: i < items.length - 1 };
+      if (item.kind === "thought" && i === 0) {
+        return; // its row stays hidden: the anchor draws it under the header
+      }
       if (item.kind === "thought") {
         cells.set(item.key, { kind: "groupThought", groupKey, ms: item.ms, thread });
         return;
@@ -564,7 +589,15 @@ function groupCells(
       cells.set(
         item.key,
         item.n === 0
-          ? { kind: "group", groupKey, summary: groupSummary(g), phase, current, step: own }
+          ? {
+              kind: "group",
+              groupKey,
+              summary: groupSummary(g),
+              phase,
+              current: shown,
+              step: own,
+              ...(lead !== undefined ? { lead } : {}),
+            }
           : { kind: "member", groupKey, step: own },
       );
     });
@@ -579,6 +612,11 @@ export interface GroupCellView {
     | null;
   /** The row's own step (today's), or null: nothing. */
   readonly step: StepNodeCell | null;
+  /** The thought before the first call, drawn under the header while expanded; else null. */
+  readonly lead: {
+    readonly view: ReturnType<typeof thoughtRowView>;
+    readonly thread: ThreadPos;
+  } | null;
 }
 
 /**
@@ -594,15 +632,19 @@ export function groupCellView(
 ): GroupCellView {
   const step = open ? cell.step : null;
   if (cell.kind === "member") {
-    return { header: null, step };
+    return { header: null, step, lead: null };
   }
   if (!open && cell.phase === "tool") {
-    return { header: { kind: "live", current: cell.current }, step };
+    return { header: { kind: "live", current: cell.current }, step, lead: null };
   }
   if (!open && cell.phase === "thinking") {
-    return { header: null, step };
+    return { header: null, step, lead: null };
   }
-  return { header: { kind: "summary", text: cell.summary, expanded: open }, step };
+  const lead =
+    open && cell.lead !== undefined
+      ? { view: thoughtRowView(cell.lead), thread: cell.lead.thread }
+      : null;
+  return { header: { kind: "summary", text: cell.summary, expanded: open }, step, lead };
 }
 
 /**

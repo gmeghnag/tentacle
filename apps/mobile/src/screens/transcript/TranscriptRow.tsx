@@ -818,6 +818,24 @@ function GroupRows(props: RowProps): JSX.Element | null {
       ) : (
         <GroupLiveRow current={view.header.current} props={props} onToggle={toggle} />
       )}
+      {view.lead === null ? null : (
+        <StepShell row={props.row} thread={view.lead.thread}>
+          <StepNode
+            palette={props.palette}
+            node="thought"
+            reduceMotion={step.reduceMotion ?? false}
+            name={{ tool: "Thought" }}
+            subtitle={view.lead.view.subtitle}
+            subtitleItalic
+            trailing=""
+            trailingRed={false}
+            thread={view.lead.thread}
+            open={false}
+            a11yLabel={view.lead.view.a11yLabel}
+            labelTestID={`thought-lead-${props.row.key}`}
+          />
+        </StepShell>
+      )}
       {view.step === null ? null : <ToolRowView {...props} step={{ ...step, cell: view.step }} />}
     </>
   );

@@ -165,6 +165,9 @@ export function sameStepCell(a: StepCell | undefined, b: StepCell | undefined): 
         a.summary === o.summary &&
         a.phase === o.phase &&
         a.current === o.current &&
+        a.lead?.ms === o.lead?.ms &&
+        a.lead?.thread.up === o.lead?.thread.up &&
+        a.lead?.thread.down === o.lead?.thread.down &&
         sameStepNode(a.step, o.step)
       );
     }
