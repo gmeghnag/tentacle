@@ -1584,7 +1584,7 @@ describe("cli main: --engine", () => {
         wakeHanded?: unknown;
         tuiOptionKeys?: string[];
         confirmed?: boolean;
-        config?: { model?: string; baseURL?: string; cwd?: string };
+        config?: { model?: string; baseURL?: string; cwd?: string; contextWindow?: number };
         tuiModel?: string;
         resumeMessages?: unknown;
         resume?: { id: string; messages: unknown[] } | null;
@@ -1611,7 +1611,7 @@ describe("cli main: --engine", () => {
         residentUse: async () => null,
       };
       const fakeAttach = (async (
-        config: { model?: string; baseURL?: string; cwd?: string },
+        config: { model?: string; baseURL?: string; cwd?: string; contextWindow?: number },
         deps: {
           permissions: unknown;
           sessionId?: string;
