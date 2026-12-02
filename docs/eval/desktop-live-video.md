@@ -567,7 +567,7 @@ fallbacks that are not listed.
 | E1 | ffmpeg VideoToolbox vs x264 zerolatency, frame-in → packet-out | this Mac | VT p95 ≤ 40 ms at 1080p60 | **run: FAIL** (VT p50 118–234 ms, a ~7-frame queue; x264 21 ms) |
 | E1b | native VT `EnableLowLatencyRateControl` (`vtlat.swift`), synthetic frames | this Mac + `swiftc` | p95 ≤ 16 ms at 1080p30/60 | **run: PASS** (H.264 p95 5.9–6.1 ms, HEVC 6.3 ms at 1080p; 1440p60 10.2 ms; Retina 30 fps 15.3/16.3 ms = edge) |
 | E2 | Noise cipher throughput at video rates | this Mac | ≤ 5 % of a core at 20 Mbit/s | **run: PASS** (2.9–3.8 %) |
-| E3 | SCStream window stream: occluded / moved / minimised window, Space switch, **locked screen** | Mac + Screen Recording grant | occluded window keeps streaming its own pixels; lock → a clean `locked` stop | to run (owner grants TCC) |
+| E3 | SCStream window stream: occluded / moved / minimised window, Space switch, **locked screen** | Mac + Screen Recording grant | occluded window keeps streaming its own pixels; lock → a clean `locked` stop | **run 02/12: FAIL** on covered / minimised / other Space (0 frames, no stop), cause not attributed; lock not run (see «LV0 results») |
 | E4 | Custom Cast receiver with `RTCPeerConnection` receiving H.264 from a Chrome tab on the Mac; glass-to-glass by filming a ms clock on both screens | a Chromecast/Google TV + $5 account (unpublished receiver, registered serial) | plays ≥ 30 fps, ≤ 250 ms on LAN | to run — **the load-bearing assumption for (3)** |
 | E5 | LG C2 browser (launched via SSAP) on a receive-only WebRTC test page | the owner's LG | `RTCPeerConnection` exists, H.264 1080p30 decodes | to run |
 | E6 | Cross-home ICE: phone on 5G/CGNAT ↔ Mac at home; candidate-pair type; Network Link Conditioner 2 % loss → freeze/recovery time | phone + Mac | P2P or TURN connects < 3 s; recovery < 1 s at 2 % loss | to run |
@@ -637,3 +637,29 @@ Recording to `.tentacle/tmp/live-lv0/bin/lv0-e3` (no rebuild after), re-run E3,
 then the E9 arms; LV1 is chosen from those.
 
 *— claude-opus-5-5, 2026-12-02*
+
+### LV0 results (2026-12-02, day run)
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+**E3: FAIL as measured; cause not attributed.** Harness: its own 640x320 AppKit
+window, SCStream `desktopIndependentWindow`, 1280x640 30 fps `420v`,
+whole-plane luma hash; the freeze control gives 1 distinct hash.
+
+| scenario | frames/s | stop or status |
+|---|---|---|
+| visible (baseline) | 28–31 | — |
+| moved about half off-screen / clamped at x=1478 | 29–32 | — |
+| fully covered (full-display or ordinary window) | 0 | none |
+| minimised | 0 | one `suspended`, then silence |
+| on another Space | 0 | none |
+| screen locked | not run (owner) | — |
+
+The covered window's `draw()` is still called (checked without capture), but
+whether a third-party window also stops is unknown: that needs a new capture
+binary and its grant (`docs/feat/live-lv0.md`, «Ask»).
+
+**E9: not run** (ordered after the E3 premise), so there is no (a)/(b)/(c)
+table and **no LV1 stack recommendation**. Encoder-only synthetic numbers are
+in the night-run note above. Open owner question if real windows also stop:
+stream only visible windows (recommended) or whole display with `neverCapture`.

@@ -267,3 +267,58 @@ recovery, then «LV0 results» + the LV1 stack recommendation. Anything needing 
 person → `~/Desktop/prova-lv0.html` (the owner is at the Mac today).
 
 *— claude-opus-5-5 (orchestrator), 2026-12-02*
+
+## Execution (day scope, run 2)
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+**STOPPED at the load-bearing check: an SCStream on the harness window delivers NO frames while that window is fully covered, minimised or on another Space.** E9 not started (Implementation, Load-bearing assumption: verdict `stop` + owner question, no stack pick).
+
+As built, in order:
+
+1. `bin/lv0-e3b` (granted, not rebuilt) run through `bin/disclaim-run`. Screen unlocked (`lv0-winlist`: `locked=false` in every sample).
+2. New no-TCC helpers in `.tentacle/tmp/live-lv0/`: `lv0-winlist` (per second: lock flag, E3 window on screen, position, % covered; Dock/Window Server excluded after a first run showed their transparent full-screen windows as 100 % cover); `lv0-cover` rebuilt with a delay and a `box` mode (ordinary window over the E3 window only); `lv0-draw` (the same painter, **no capture**, counts `draw()` calls).
+3. Drift from Design 1: the harness is `lv0-e3b` at 1280x640 (not 1080p), scenarios are in-process modes plus `lv0-cover` (no `osascript`), frames judged by a whole-plane luma hash (`distinct`/s).
+
+E3 results (frames and `distinct` hashes per second; the harness counter advanced ~30/s in every non-freeze run):
+
+| scenario | window state (winlist) | frames/s | stream stop / status | verdict |
+|---|---|---|---|---|
+| baseline, 20 s | covered 0 % | 28–31, distinct 26–31 | none | PASS |
+| freeze (control) | not logged | distinct 1 (2 in one second) | none | control detects frozen content |
+| covered by full-display window | 100 % for 8 s | **0** (t=6..11; 1 at t=5) | **none, no callbacks** | **FAIL** |
+| covered by ordinary window (`box`) | 100 % for 8 s | **0** (1 frame at t=8) | **none** | **FAIL** |
+| minimised (t=5..10) | not logged | **0** | one `suspended`, then silence | **FAIL** (recovers on restore) |
+| other Space (`fs` cover) | not on screen for ~10 s | **0** (t=8..13) | **none** | **FAIL** (recovers) |
+| moved to x=-294 (about half off) | covered 0 % | 29–31 | none | PASS |
+| `offscreen`: AppKit clamped to x=1478, y=39 | covered 0 % | 30–32 | none | PASS (not fully off-screen; the clamp prevents it) |
+| screen locked | needs the owner | — | — | NOT RUN |
+
+Key lines (full-display cover; the `box`, `min` and `fs` runs have the same shape):
+
+```
+t=4 frames=28 distinct=28 hist=["complete:28"] counter=125 stopped=-
+t=5 frames=1 distinct=1 hist=["complete:1"] counter=155 stopped=-
+t=6 frames=0 distinct=0 hist=[] counter=187 stopped=-
+...
+t=12 frames=13 distinct=13 hist=["complete:13"] counter=376 stopped=-
+w=5 locked=false onscreen=yes covered=0% by=[]
+w=6 locked=false onscreen=yes covered=100% by=["lv0-cover"]
+lv0-draw (no capture), same cover: t=5..12 draws=30 visible=false
+```
+
+Unattributed (no window log, or log showed nothing): the first baseline went to 0 frames from t=9; a second baseline and the freeze run dropped to ~10 frames/s for some seconds. A later 20 s baseline held 28–31.
+
+**Not attributed.** What is measured: no frames reach the stream when this window is not visible, and `draw()` is still called for a covered window (without capture). What is NOT known: whether this is SCStream/WindowServer behaviour for any window, or an artefact of the harness (same process captures its own AppKit `drawRect` window; AppKit may not commit the surface of a hidden window). No frames also means the consumer sees a stale picture with no signal, so LV1 would need a frame-arrival watchdog either way.
+
+**Ask (new capture binary, needs its own grant; not built):** `lv0-e3c` = `lv0-e3b`'s capture and hash, but picking ANOTHER process's window by title substring (argument) and painting nothing itself. Run it on (i) `lv0-draw` given a title, in its own process, and (ii) a real third-party window with moving content (Terminal running a ms counter; a Chrome video), each under `lv0-cover box`, minimise and `fs`. Frames there ⇒ harness artefact, E3 re-judged; no frames ⇒ the LV1 premise is refuted.
+
+**Owner question:** if a real window also stops when hidden, which premise does LV1 take: (A) stream only while the leased window is visible and show "window hidden" on the phone (recommended: no wider capture), or (B) whole-display capture with `neverCapture` exclusion (a covered window is still not visible in it)?
+
+**LV1 stack recommendation: none.** There are no (a)/(b)/(c) numbers.
+
+NOT run: lock scenario; E9 (a)/(b)/(c), encoder levers beyond the earlier synthetic run, loss recovery, glass-to-glass; the NAT desk-research section. Morning checklist: `~/Desktop/prova-lv0.html` (lock run and the ask). «LV0 results» added to the eval.
+
+No product code, no schema change (`protocol.json` untouched), no repo test (plan: spike) and so no code mutation; the measurement control is the freeze run above. No changelog fragment: the Implementation and the eval's owner rule forbid announcing it. Gate: left to the orchestrator's script.
+
+Drift: `~/Desktop/prova-lv0.html` was not written (this session may only access the worktree and `.tentacle/tmp`). The checklist is at `/Users/gmeghnag/tentacle/.tentacle/tmp/live-lv0/prova-lv0.html`; copy it with `cp /Users/gmeghnag/tentacle/.tentacle/tmp/live-lv0/prova-lv0.html ~/Desktop/`.
