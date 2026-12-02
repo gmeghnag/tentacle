@@ -5,6 +5,8 @@ the rest are "value-add" improvements layered on the harness.
 
 ## Owner review queue
 
+- [ ] **feat/mobile-tool-group-live** (owner 2026-12-02 ~10:00, mockups `.tentacle/mockups/tool-group-live/` V1 chosen) — phone only: tool group from the 1st call as ONE live row (current tool intent or «Thinking», in place), no «· N done», closes into «❯ Ran N …»; TUI unchanged. Type: feat · Size: M · Blast: cross-module · Suited: strong model.
+
 - [ ] **fix/image-attachment-file** (owner 2026-12-02 01:19 phone report + 09:30 «fix foto allegate», copy into pods too) — an attached photo reaches the model only as vision input, never as a file: materialise it in the workspace `.tentacle/attachments/` and tell the model the path. Type: fix · Size: M · Blast: load-bearing · Suited: strong model.
 
 - [ ] **fix/ci-test-green** (owner 2026-12-02 09:30 «ok test green») — GitHub `test` workflow red on main since ≥ 30/11: Windows `realpath` probe (8.3 short TEMP path) + 2 timing-sensitive Linux TUI tests. Type: fix · Size: S · Blast: contained · Suited: any.
