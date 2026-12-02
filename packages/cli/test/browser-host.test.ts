@@ -94,7 +94,7 @@ describe("browser hub: origin, stale socket, second profile", () => {
     "a stale socket file is replaced; a LIVE hub makes the second host exit",
     async () => {
       mkdirSync(browserDir(dir), { recursive: true });
-      writeFileSync(hubSocketPath(dir, POSIX_PLATFORM), "stale");
+      writeFileSync(hubSocketPath(dir), "stale");
       const first = fakeChrome();
       expect(await first.hub.start()).toBe(true);
       const second = fakeChrome();
@@ -278,7 +278,7 @@ describe("browser hub: failure modes", () => {
     await c.hub.start();
     const reply = await new Promise<string>((resolve) => {
       const { createConnection } = require("node:net") as typeof import("node:net");
-      const s = createConnection(hubSocketPath(dir, POSIX_PLATFORM));
+      const s = createConnection(hubSocketPath(dir));
       s.on("connect", () =>
         s.write(`${JSON.stringify({ version: BROWSER_LINK_VERSION + 1, daemonId: "x" })}\n`),
       );
@@ -303,7 +303,7 @@ describe("browser hub: failure modes", () => {
   test("a dead listener that is not a hub (never answers) times the dial out", async () => {
     mkdirSync(browserDir(dir), { recursive: true });
     const silent = createServer(() => {});
-    await new Promise<void>((r) => silent.listen(hubSocketPath(dir, POSIX_PLATFORM), () => r()));
+    await new Promise<void>((r) => silent.listen(hubSocketPath(dir), () => r()));
     const l = createBrowserLink({
       configDir: dir,
       daemonId: "d1",
@@ -333,7 +333,7 @@ describe("browser hub: the per-tab network ring (B4)", () => {
     const mine = await claimed(c, "d1", "s1");
     const other = await claimed(c, "d2", "s2");
     // Another daemon's RAW bytes: what reaches its socket, not what its link parses.
-    const raw = createConnection(hubSocketPath(dir, POSIX_PLATFORM));
+    const raw = createConnection(hubSocketPath(dir));
     let bytes = "";
     raw.on("data", (d) => {
       bytes += d.toString();
@@ -404,7 +404,7 @@ describe("win32: the hub is a pipe behind a token (docs/feat/windows-local-ipc.m
     expect(hubEndpoint(dir, "win32")).toEqual(readHubRecord(dir));
     expect(hubEndpoint(dir, "darwin")).toEqual({
       kind: "socket",
-      path: hubSocketPath(dir, "darwin"),
+      path: hubSocketPath(dir),
     });
     await hub.stop();
     expect(readHubRecord(dir)).toBeNull();
