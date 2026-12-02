@@ -35,6 +35,16 @@ const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const strip = (s: string | undefined) =>
   // biome-ignore lint/suspicious/noControlCharactersInRegex: SGR stripping
   (s ?? "").replace(/\x1b\[[0-9;]*m/g, "");
+/**
+ * Every frame painted so far, stripped. Under `CI` Ink's `unmount` leaves the
+ * LITERAL `"\n"` as the last frame (`ink.js` `unmount` writes `lastOutput +
+ * "\n"`, and the debug mode `ink-testing-library` renders in never sets
+ * `lastOutput`), so a frame painted by a test whose exit follows within the
+ * keystroke settle is read here, not from `lastFrame()` (fix round 1, Review
+ * round 1 MEDIUM: the runner was not slow, `unmount` blanked the frame).
+ * Positive assertions only: a `join` cannot prove an absence.
+ */
+const painted = (r: { readonly frames: string[] }) => strip(r.frames.join(""));
 const ENTER = "\r";
 
 interface Log {
@@ -286,7 +296,7 @@ describe("D3: a daemon-hosted session's `/quit` ENDS it (closeOnQuit)", () => {
     expect(strip(app.app.lastFrame())).toContain("the agent is still working — end it?");
     expect(closed).toEqual([]);
     await type(app.app.stdin, "y");
-    expect(strip(app.app.lastFrame())).toContain("Stopping the turn so it is saved");
+    expect(painted(app.app)).toContain("Stopping the turn so it is saved");
     // The exit came from the SETTLE (the notice above), and it closed the
     // session on the way out; the unmount adds nothing.
     await delay(120);
@@ -332,7 +342,7 @@ describe("S8: /quit executes through the hook (live refs, the same decision)", (
     expect(strip(r.app.lastFrame())).toContain("Working…");
     await type(r.app.stdin, "/quit");
     // Mid-turn on a worker/pod runtime: stop first, exit when it has settled.
-    expect(strip(r.app.lastFrame())).toContain("Stopping the turn so it is saved");
+    expect(painted(r.app)).toContain("Stopping the turn so it is saved");
     await delay(120);
     // The abort resolved the turn, and the settle took `exitPending`: the App
     // exited (unmounted) instead of staying up on an ended turn.

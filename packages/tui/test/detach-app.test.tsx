@@ -7,6 +7,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { render } from "ink-testing-library";
+import { until } from "../../client/test/support/fakes.ts";
 import {
   App,
   type DetachFeed,
@@ -323,13 +324,24 @@ describe("T5/D4 the other places' rows", () => {
   test("a bad word is the usage line, and nothing moves", async () => {
     // Mutation: accepting `/detach now` → an accepted-and-ignored command.
     const r = rig();
-    await delay(40);
-    await type(r.app.stdin, "/detach now", 60);
-    expect(frame(r.app)).toContain("Usage: /detach · /detach cancel");
+    // A fixed sleep is not a sync point under the gate's CPU contention
+    // (AGENTS §9): poll the frame the assertion reads — first the idle
+    // composer (mounted), then the usage line.
+    await until(() => frame(r.app).includes("Type a task or /command"), 3_000);
+    // A keystroke settle (what `type` itself does): writing before Ink's
+    // `useInput` has subscribed would drop the line, and the frame cannot say
+    // when that effect ran. The poll above replaces the old blind `delay(40)`
+    // for the PAINT, which is what the runner's frame assertions race on.
+    await delay(20);
+    await type(r.app.stdin, "/detach now", 0);
+    await until(() => frame(r.app).includes("Usage: /detach · /detach cancel"), 3_000);
     expect(r.hop.specs).toEqual([]);
     expect(r.exited()).toBe(false);
-    r.app.unmount();
     // (one row per place is `detach-command.test.ts`'s; this is the wiring)
+    // Read the rows while the app is MOUNTED: after `unmount()` the last frame
+    // is not guaranteed to still hold them (that is what was red on the
+    // runner, docs/fix/ci-test-green.md).
     expect(rows(r.app.lastFrame()).length).toBeGreaterThan(0);
+    r.app.unmount();
   });
 });

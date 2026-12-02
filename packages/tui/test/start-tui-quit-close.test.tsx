@@ -15,11 +15,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { PermissionBroker } from "@tentacle/core";
+import { until } from "../../client/test/support/fakes.ts";
 import type { SessionController } from "../src/App.tsx";
 import { startTui } from "../src/run.tsx";
 import { inertSession } from "./session-stub.ts";
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const strip = (text: string) =>
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: SGR stripping
+  text.replace(/\x1b\[[0-9;]*m/g, "");
 
 /** The terminal Ink is handed: no TTY (no alt-screen), frames collected. */
 class FakeStdout extends EventEmitter {
@@ -122,12 +126,24 @@ describe("D3: `/quit` reaches the runtime through the REAL `startTui`", () => {
       createSession: () => inertSession() as unknown as SessionController,
       closeOnQuit: (forAll) => closed.push(forAll),
     });
-    await delay(120);
-    // Mounted: the TUI painted something before the keystrokes.
-    expect(terminal.stdout.frames.length).toBeGreaterThan(0);
+    // Mounted AND reading input, which is what the keystrokes need. Polled, not
+    // slept on (AGENTS §9), and NOT on a frame: under `CI` a non-debug Ink
+    // writes no dynamic frame while mounted (`ink.js` `onRender`: the `isInCi`
+    // branch only stores `lastOutput`), so on the runner the frame count stayed
+    // 0 and the poll timed out (fix round 1, Review round 1 HIGH). Ink subscribes
+    // stdin when the App's `useInput` turns raw mode on (`components/App.js`
+    // `handleSetRawMode` → `addListener("readable")`) — the exact condition a
+    // keystroke needs, and the same in CI and out. 3 s, not 5: Bun's default
+    // per-test timeout is 5000 ms, so a longer poll could never report its own
+    // timeout here.
+    await until(() => terminal.stdin.listenerCount("readable") > 0, 3_000);
     await type("/quit");
     await type("\r");
     await untilExit(running);
     expect(closed).toEqual([false]);
+    // It DID paint, and the keystroke reached the composer. Under `CI` that
+    // frame is written at unmount (`ink.js` `unmount` → `write(lastOutput)`),
+    // elsewhere while mounted, so every frame is read, after the exit.
+    expect(strip(terminal.stdout.frames.join(""))).toContain("❯ /quit");
   });
 });
