@@ -308,6 +308,13 @@ Touched test files: 343 pass, 0 fail (main.test.ts alone 136). Biome clean on th
 
 Touched files: 840 pass, 0 fail (main, daemon-same-server, no-model-notice, serve-start, wiring, config/test). Biome clean on touched files. Whole-repo gate: the orchestrator's.
 
+### Fix round 4
+
+*— deepseek, 2026-12-02*
+
+1. **FIXED** (MEDIUM, Review round 3): the daemon lost the key when the server's answer mapped to an alias. `load.ts` now derives `namedProvider` from the file BEFORE the answer (`mainProviderName(firstPick.file)`, next to `providerChosen`) instead of from the post-answer `lowered.mainProvider`: an answer that names one of the provider's aliases left only an alias there, so the "`--model` did not choose" fact was lost and `daemonModel` fell through to `modelLabel` → `--model small` (which clears `MODEL_VARIABLES`, the key included). Now the daemon gets no flag for a file/`TENTACLE_MODEL=<provider>` choice and re-reads the same file and environment (asking the same server, as `main.ts`'s daemon load passes `listModels`); `--model <provider>` still passes the name (`namedByFlag`). `--model s1` was NOT used (it would go to the main provider over `TENTACLE_MODEL=home`). `providerChoseNotice` also recovers the `○ home has N models · using s1` line in that case.
+   Test: `cli/test/daemon-same-server.test.ts` "an answer that names an alias leaves the daemon the key (round 4)" — `"model": "home"` and `TENTACLE_MODEL=home`, resolver answering `s1` (alias `small`), `TENTACLE_MODEL_API_KEY` set. RED before: `Expected "… s1 key=sekret win=128000" / Received "… s1 key=- win=128000"`. GREEN after. Same test file (4 pass), `packages/config/test` + the three `namedProvider` files: 656 pass, 0 fail. `bun run typecheck` and `bun run lint` clean. Whole-repo `bun run check`: the orchestrator's.
+
 ## Review
 
 *— claude-sonnet-5-5, 2026-12-02 (interim; updated at the end of the task)*

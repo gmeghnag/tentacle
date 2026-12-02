@@ -319,8 +319,8 @@ export interface TentacleConfig {
   readonly mainProviderModels?: number;
   /**
    * The provider the main model NAMED, known or not (`"model": "home"`): what a
-   * daemon this run starts is given (`--model home`), never the discovered id,
-   * which it would look up on its own main provider.
+   * daemon this run starts is given (`--model home`) when `--model` chose it,
+   * never the discovered id, which it would look up on its own main provider.
    */
   readonly namedProvider?: string;
   /** `namedProvider` came from `--model` (not the file, profile or environment). */
@@ -1020,6 +1020,14 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
   // is a provider): only then does a started daemon need the name (review 1.2).
   const providerChosen =
     !firstPick.env.TENTACLE_MODEL && mainProviderName(firstPick.file) !== undefined;
+  // The provider NAME this run named, kept from BEFORE the server's answer: an
+  // answer that maps to one of the provider's aliases makes the run that alias,
+  // and `lowered.mainProvider` then sees only an alias — losing the fact that
+  // `--model` did NOT choose. A daemon must then read this same file and
+  // environment (and ask the same server), never be given `--model <alias>`,
+  // which would clear the key and the limits that came with the file (review
+  // round 4).
+  const namedByProvider = providerChosen ? mainProviderName(firstPick.file) : undefined;
   const asked = await askMainProvider(firstPick, interpolated.keys, options, runCommand);
   const picked = asked.picked;
   // Both shapes become the ONE internal form here (D2), before anything reads
@@ -1192,10 +1200,8 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
       ? { mainEntry: resolved.mainEntry }
       : {}),
     ...(unknownProvider !== undefined ? { mainProvider: unknownProvider } : {}),
-    ...(providerChosen && lowered.mainProvider !== undefined
-      ? { namedProvider: lowered.mainProvider }
-      : {}),
-    ...(providerChosen && lowered.mainProvider !== undefined && options.model !== undefined
+    ...(providerChosen && namedByProvider !== undefined ? { namedProvider: namedByProvider } : {}),
+    ...(providerChosen && namedByProvider !== undefined && options.model !== undefined
       ? { namedByFlag: true as const }
       : {}),
     ...(providerChosen && asked.count !== undefined ? { mainProviderModels: asked.count } : {}),

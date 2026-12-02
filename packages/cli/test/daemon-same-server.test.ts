@@ -18,13 +18,15 @@ const FILE = {
   model: "big",
   profiles: { local: { model: "home" } },
 };
-const resolveModel = async () => ({ kind: "ok" as const, ids: ["llama3"], id: "llama3" });
+type Resolver = () => Promise<{ kind: "ok"; ids: string[]; id: string }>;
+const resolveModel: Resolver = async () => ({ kind: "ok" as const, ids: ["llama3"], id: "llama3" });
 
 async function servers(opts: {
   model?: string;
   profile?: string;
   file?: unknown;
   env?: Record<string, string>;
+  resolveModel?: Resolver;
 }): Promise<{ run: string; daemon: string }> {
   const show = (c: { baseURL: string; model: string; apiKey?: string; contextWindow: number }) =>
     `${c.baseURL} ${c.model} key=${c.apiKey ?? "-"} win=${c.contextWindow}`;
@@ -39,7 +41,7 @@ async function servers(opts: {
         cwd: base,
         env,
         scaffold: false,
-        resolveModel,
+        resolveModel: opts.resolveModel ?? resolveModel,
         ...(opts.profile !== undefined ? { profile: opts.profile } : {}),
         ...(model !== undefined ? { model } : {}),
       });
@@ -96,6 +98,21 @@ describe("a started daemon runs on the server of the run", () => {
       await servers({ env: { ...env, TENTACLE_MODEL: "home" } }),
     ]) {
       expect(got.run).toContain("win=5000");
+      expect(got.daemon).toBe(got.run);
+    }
+  });
+
+  test("an answer that names an alias leaves the daemon the key (round 4)", async () => {
+    // `home` answers `s1`, which its alias `small` names: the run IS that alias,
+    // and nothing chose it, so the daemon must read the same file and env.
+    const onHome = { ...FILE, model: "home" };
+    const answered = async () => ({ kind: "ok" as const, ids: ["s1"], id: "s1" });
+    const env = { TENTACLE_MODEL_API_KEY: "sekret" };
+    for (const got of [
+      await servers({ file: onHome, env, resolveModel: answered }),
+      await servers({ env: { ...env, TENTACLE_MODEL: "home" }, resolveModel: answered }),
+    ]) {
+      expect(got.run).toContain("http://127.0.0.1:11434/v1 s1 key=sekret");
       expect(got.daemon).toBe(got.run);
     }
   });
