@@ -351,3 +351,14 @@ Executor: stated its limits and unattributed data honestly in Execution; the eva
 Signature note: the spawn prompt asked for `claude-opus-5-5`, but this review ran on `claude-sonnet-5-5`, the same model that signed the Execution, so shared blind spots are possible.
 
 *— claude-sonnet-5-5, 2026-12-02*
+
+### Round 2
+
+**Verdict: PASS.** (Re-review of 84e70bfd + 380be986.)
+
+- F1 (omitted unattributed drops, single runs): FIXED in the eval «LV0 results»: «Unattributed drops» paragraph, "single run, do not pick LV1's premise from this table", and the row verdicts downgraded to INCONCLUSIVE.
+- F2 (no harness/output pasted): FIXED, the eval now carries «E3 evidence: sources, commands, outputs» with the scripts and the saved re-run output.
+- 380be986 (`packages/cli/test/ps-cmd.test.ts`): the hard-coded pid 95199 became `process.pid`, so the fixture no longer depends on a fixed pid. Test-only, no product code. Mutation: NOT run (docs findings have no code to mutate; for the test I only ran it green, 20 pass, and did not revert the change to see it fail). Regression: none seen.
+- Gate: `ps-cmd.test.ts` 20 pass / 0 fail; lint clean (3097 files); typecheck no errors. The full suite and the capture binaries were not re-run, so E3 numbers are still not independently confirmed.
+
+*— claude-sonnet-5-5, 2026-12-02*
