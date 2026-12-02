@@ -257,6 +257,14 @@ Tests added: `testAStopOfTheWaiter…`, `testACancelledWaitDoesNotTakeAFreeLock`
 
 Mutations (each red, then reverted): ignore `cancelled` → `testACancelledWait…` red; drop `since:` from the final arm → disarm and stop rows of `…DuringTheIconWait…` red; probe with `LOCK_EX` → 26 false positives; busy confirm 3→0 → 34 false positives; remove release in `dropExpiredLocked` → «expiry by live» row red. Not measured with real processes at 0.5 s ticks.
 
+### Fix round 2
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+Review round 2 has one blocking finding: MEDIUM «the Windows half (S2) is missing». The reviewer says the fixer cannot do it without PC access, and this run has none (the PC access is given by the orchestrator in the run's brief, and it was not). No code changed, no tests run, no mutations. The LOW findings were left alone (not blocking).
+
+Decision needed from the orchestrator: give the next run PC access, or move S2 (and S0's `inputTap:false` design question) to its own task and cut it from this one.
+
 ## Review
 
 ### S0 (orchestrator, on the PC)
