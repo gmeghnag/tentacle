@@ -318,3 +318,69 @@ clean.
 - The prompt-cache cost on a one-slot local server is not measured (the plan's accepted limit).
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-02* (fresh context; the executor was another model)
+
+**Verdict: REQUEST-CHANGES.** One session can block every other session's title.
+
+### Findings
+
+**1. MEDIUM — A session that declines its turn does not pass it on.**
+`hosted-session.ts:5444-5447`, `title-gate.ts:79-84`. The gate picks one waiting
+session. If `startTitle` declines, it clears that session's wish and returns. It
+does not call `wake()`, so the next session waits for another turn somewhere in
+the daemon. Reproduced twice:
+
+- **S1:** A's first turn is cancelled with no reply while B waits. The daemon goes
+  quiet, and B is never titled. The same test passes if A's turn ends normally.
+- **S3:** A has already failed twice. Each A turn cancels B's call, then A is
+  picked first and declines. B gets no title if only A keeps running.
+
+Fix: after a decline, continue to the next waiting session.
+
+**2. MEDIUM — A session that loses its title model blocks all the others.**
+`hosted-session.ts:4302`, `:5490-5491`. A's call is cancelled, so its wish stays.
+A settings sync then turns titles off, and `swapAgent` sets `titleModel` to
+undefined. `mayGenerate` does not check the model, so `startTitle` accepts.
+`generateTitle` returns early and keeps the wish. A is picked first every time
+until it closes or is renamed. Reproduced (**S2**): B had 5 turns and no title.
+Fix: clear the wish in that early return (and in `swapAgent`), then continue.
+
+**3. MEDIUM — OD1 is tested for a prompt only.** Replacing `gate.takeSlot()` with
+`abortTitle()` survives in a resumed turn (`:1654`), send-now (`:4186`) and
+compaction (`:5640`). Add a cross-session test for each.
+
+**4. MEDIUM — The "next session goes" wakes are untested, and Execution gives a
+wrong reason.** Removing the wake after a success (`:5543`), a failure (`:5534`),
+a rename (`:5582`) or a close (`:5860`) leaves the suite green. Execution says
+the close case cannot be caught and two waiting sessions cannot be set up. Both
+are false: hold A's turn, let B's turn end, then release A. With that setup,
+removing the success wake fails S1's control, and removing the close wake fails
+**S4** (A closes while its title call runs).
+
+The four repro tests are in `.tentacle/tmp/auto-title-default/stall.test.ts`.
+
+### Mutations
+
+| Result | Mutations |
+|---|---|
+| Caught | M1 and M8 (abort), M2 and M4 (`free`), M3 (wake always), M6b (never leaves the gate), M7 (error channel), e2e pin |
+| Survived | Findings 3 and 4 |
+
+Every mutation was reverted; `git status` was clean afterwards.
+
+### Gate
+
+- Nine touched test files: 219 pass, 0 fail.
+- `e2e-preflight.test.ts`: 30 pass, 0 fail. Execution could not run it; it runs now.
+- Lint and typecheck: clean.
+- Not run: the full suite, the simulator gate, and M5.
+
+### What holds
+
+- A prompt cancels title calls in every session before its own model call.
+- Archive, release, delete and eviction all reach `close()`, which leaves the gate.
+- A provider that refuses `reasoning: "off"` gets one retry without it. What it
+  remembers affects only other requests that ask for "off".
+- Title failures never reach the turn-error channel.
+- A compaction's end does not wake the gate. The plan accepts this.
