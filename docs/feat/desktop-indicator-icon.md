@@ -132,7 +132,16 @@ Review round 1 has no HIGH/MEDIUM finding (APPROVE), so no production code or te
 
 *— claude-sonnet-5-5, 2026-12-01*
 
-## Review
+### Finish (deepseek)
+
+- **Merge: clean, no conflict.** `git merge main` → `06858b7d`, one merge commit, tree clean; `node_modules` already present, no install needed (`bun run typecheck` resolves the merged deps).
+- **Windows: NOT RUN — the PC is unreachable.** `ssh -i ~/.ssh/win-pc-key giuli@192.168.1.2` → `connect … port 22: Operation timed out`, then `No route to host`; `ping 192.168.1.2` 3/3 lost. The host is off or asleep, so `sync.sh` never ran and there are **no `cargo build` / `cargo test` numbers** for `native/desktop-win` on this branch. No cargo on this Mac either (`which cargo` empty). Still outstanding: sync `native/desktop-win` to `C:/Users/giuli/tentacle-icon` and run `cargo build` + `cargo test` there.
+- **macOS helper:** `swift test` in `native/desktop-mac` → **81 tests, 0 failures**, suite `TentacleDesktopTests` passed (includes `IconFrameTests`).
+- **Gate (`bun run check` parts):** `bun run typecheck` clean; `bun run lint` clean (3102 files, no fixes); `bun run test` (full, parallel, 14 workers) → **24111 pass, 16 skip, 0 fail** across 1652 files, 91.9 s. Parity test on its own: 3 pass / 0 fail.
+- **Fails also on main: none** — the full suite had zero failures, so nothing to attribute to the base branch.
+- Not done by design: the visual check (helper app not launched, no screenshots) is the orchestrator's with the owner.
+
+*— deepseek, 2026-12-02*
 
 *— (reviewer to sign)*
 
