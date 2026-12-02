@@ -247,7 +247,7 @@ Record all results as counts and `file:line` only.
 
 **Drift:**
 - `scan` skips range names (`.0.0`) in the helper, not only in the pattern, as the plan said.
-- Kept values: `192.168.1.1`/`192.168.1.7` became the first host `192.168.0.1` (a2a-map:542, local-url:11).
+- Kept values: two home-LAN test hosts were replaced by a neutral first host (a2a-map:542, local-url:11).
 - Tailnet addresses in docs became `198.51.100.7` (table 1), in tests `203.0.113.N`.
 - Biome reformatted 3 test files after the shorter `10.0.0.N` values.
 - No changelog fragment (plan decision 6).
