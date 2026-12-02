@@ -1,8 +1,9 @@
 # fix/ci-test-green — GitHub `test` workflow green again
 
-> **Status:** Execution round 1 done — 4 of the runner's 10 failure clusters fixed
-> (10 of 31 red tests + the Windows probe step); **Round 2 proposed, needs approval**
-> (the failing set was 31 tests, not the 2 this plan listed)
+> **Status:** Execution round 1 + **fix round 1** done (Review round 1's HIGH and
+> MEDIUM both fixed, plus the 2 further tests that shared the MEDIUM's cause);
+> **Round 2 still proposed, needs approval** (the failing set was 31 tests, not
+> the 2 this plan listed)
 > **Branch:** `fix/ci-test-green`
 > **Size:** S · **Blast:** contained · **Suited:** any (test/script-only; standard in-context Review)
 > **Changelog:** `changelog.d/ci-test-green.fixed.md` (as built; the plan said none — executor brief mandates one)
@@ -31,6 +32,13 @@ Other jobs of `test`: only `linux` and `windows` exist. The windows job also has
 *— claude-sonnet-5-5, 2026-12-02*
 
 ### Load-bearing assumption
+
+> **Correction (fix round 1, Review round 1 MEDIUM):** (b) below was WRONG — the
+> two TUI failures were never contention. `CI` blanks the last frame: Ink's
+> `unmount()` ends by writing `lastOutput + "\n"` and `debug` mode never sets
+> `lastOutput`, so a frame read after an unmount is the literal `"\n"`; and
+> while mounted, a non-debug Ink under `CI` writes no dynamic frame at all. See
+> Execution (b) for the corrected cause and Fix round 1 for the fixes.
 
 (a) For the probe: `scripts/windows-probe.ts:205-214` compares `realpathSync(dir)` with `realpathSync.native(dir)` where `dir` comes from `tempDir` (`scripts/windows-probe.ts:108-111`, `mkdtempSync(join(tmpdir(), …))`) — i.e. whatever spelling `os.tmpdir()` yields. On a GitHub Windows runner `TEMP` is the short `RUNNER~1` spelling, so the *input* is non-canonical. Node's JS `realpathSync` does not expand 8.3 short names; `.native` (GetFinalPathNameByHandle) does. So the failure is the fixture (a non-canonical base), not a disagreement on a canonical path. (b) For the TUI tests: the failing assertions are the only two non-polled "painted already" checks after a fixed `delay` (`start-tui-quit-close.test.tsx:~125` `delay(120)` then `frames.length > 0`; `detach-app.test.tsx:337` `rows(lastFrame()).length > 0` taken after `unmount()`).
 
@@ -105,11 +113,19 @@ start-tui-quit-close.tsx:127 expect(terminal.stdout.frames.length).toBeGreaterTh
 
 **Red-before-green, honestly:** CPU saturation did **not** reproduce it locally —
 10 then 40 busy loops on 14 cores, 3 runs, all green; copies of both files with
-the sleeps set to 0 were green too. The red evidence is therefore the CI log
-above (the property: the assertion reads a paint that a fixed sleep budget
-assumed), plus the four mutations below. The plan's Repro (saturate the cores) is
+the sleeps set to 0 were green too. The plan's Repro (saturate the cores) is
 **not a reliable red producer on this machine** — recorded, not attempted a third
 time (AGENTS §0).
+
+**Corrected (fix round 1) — not contention, `CI` itself.** With `CI=true` and no
+load at all, both assertions fail deterministically here, and on `main`'s copy of
+`detach-app.test.tsx` (frame read AFTER `unmount()`) the reviewer measured
+`Expected: > 0  Received: 0` in 139 ms. Ink under `CI`: while mounted, `onRender`
+writes nothing dynamic (`ink.js` `onRender`, the `isInCi` branch stores
+`lastOutput` and returns); `unmount()` writes `lastOutput + "\n"`, and the
+`debug: true` branch `ink-testing-library` renders in never sets `lastOutput` — so
+the last write of a run is `"\n"`. Reading the frame before `unmount()` (item 3)
+is the fix; the paint is still asserted.
 
 ### What changed (as built, in order)
 
@@ -131,7 +147,9 @@ time (AGENTS §0).
 3. **D3 — `packages/tui/test/detach-app.test.tsx`** (`a bad word`). `delay(40)` →
    `until(idle composer painted)`; then a 20 ms keystroke settle, `type(…, 0)`,
    then `until(usage line)`; the rows are read **before** `unmount()`, and
-   `toBeGreaterThan(0)` is kept. Drift, proven: the mount poll alone is not
+   `toBeGreaterThan(0)` is kept. (The read-before-unmount is the real fix — a
+   `CI` run's `lastFrame()` is the `"\n"` its `unmount` wrote; the poll is what
+   makes the *usage line* itself race-free. See the correction above.) Drift, proven: the mount poll alone is not
    enough to type safely — "the frame is painted" ≠ "Ink's `useInput` has
    subscribed"; with no settle the typed line was dropped and the test hit Bun's
    5 s test timeout (`[5000.07ms]`), so the poll is followed by the same 20 ms
@@ -178,8 +196,10 @@ scripts/test/windows-probe.test.ts` → 38 pass / 0 fail.
 
 ### NOT done here — 21 red tests that need a plan, not a guess
 
-31 fails, 10 fixed above. The rest, by file, with the log's own words (root cause
-**not** proven — guessing is what the two-strike rule forbids):
+31 fails, 10 fixed by round 1. **Re-triaged under `CI=true` in fix round 1**
+(see its table): 9 of the 21 reproduce on a laptop with `CI` set, 7 of those for
+`CI`'s own frame behaviour (2 already fixed there), and 12 are runner-specific.
+Round 1's copy, for the ones still open:
 
 | file / test | log evidence |
 |---|---|
@@ -197,6 +217,65 @@ throwing-timeout poll **only where a poll is the right fix**; the relay CAP one
 may be a genuine bound violation and must not be papered over.
 
 Expected green after the orchestrator runs the workflow on the merged result: **linux / Check** and **windows / Probe native Windows behaviour** and **windows / Probe and build-outfile tests** (plus Install, Typecheck, which were not reported red). Not verifiable from a laptop; the Windows result is only proven by that run.
+
+### Fix round 1
+
+*— claude-code_2-1-332_agent (Claude), 2026-12-02*
+
+**HIGH (Review 1) — FIXED.** `start-tui-quit-close.test.tsx:139` now polls Ink's
+INPUT subscription — `terminal.stdin.listenerCount("readable") > 0` — not a frame
+count. Under `CI` a non-debug Ink writes no dynamic frame while mounted (`ink.js`
+`onRender`: the `isInCi` branch stores `lastOutput` and returns), so the old
+predicate could never be satisfied on a runner. The `readable` listener is added
+by `components/App.js` `handleSetRawMode` when `useInput` turns raw mode on: the
+exact condition typing needs, and the same in CI and out. The paint assertion is
+KEPT (not dropped) and read after the exit, where it is observable both ways —
+`:147` requires the run's frames to contain the composer with the typed text
+(`❯ /quit`); under `CI` that frame is written by `unmount`, elsewhere while
+mounted. Run both ways: `CI=true` 1 pass, plain 1 pass.
+
+**MEDIUM (Review 2) — FIXED, both halves.**
+(a) The wrong cause is corrected where it was recorded: Implementation's
+load-bearing assumption, Execution (b) and the changelog fragment now say `CI`
+blanks the last frame (`unmount()` writes `lastOutput + "\n"`, and `debug` mode —
+what `ink-testing-library` renders in — never sets `lastOutput`), not a slow
+runner.
+(b) The reviewer's unverified point, re-triaged: with `CI=true` and no load, the
+whole remaining set was re-run. 9 of the 21 reproduce locally, 7 of them for
+`CI`'s own frame behaviour; **2 share the MEDIUM's exact cause and are fixed the
+same way**: `app-quit-clear-layer.test.tsx:47` adds `painted()` (the run's frames,
+stripped — positive assertions only) and `:299`/`:345` read the mid-turn notice
+through it instead of `lastFrame()`, which under `CI` is the `"\n"` the test's own
+unmount left. 15 pass / 0 fail both ways.
+
+| red set | reproduces under `CI` here? | cause |
+|---|---|---|
+| `start-tui-quit-close` (1), `app-quit-clear-layer` (2) | yes | `CI` blanks the frame — **fixed here** |
+| `markdown-tables` LOW 4 (2) | yes, `CI` alone (`GITHUB_ACTIONS` alone: green) | colour level: light borders paint `38;2;140;140;140` but the head row loses its bold; dark `\x1b[31m` → `\x1b[0m` |
+| `sync-output` T1/T2 (2), `line-diff-render` T1/T6 (4) | yes | frame COUNT under `CI` (want ≥3 / ≥10, get 0–3): the `isInCi` no-write path — these harnesses drive real Ink, not `ink-testing-library` |
+| `session-picker-ui` (1) | yes | `expect(received).toBe(expected)` on the frame — not yet read |
+| `ps-cmd` (3), `connect-voice` (1), `server-backpressure` (3), `pod-binary-build` (1), `version-marker` (1), `process-group` (1), `socketDialer` (1) | **no** — all 97 pass with `CI=true GITHUB_ACTIONS=true` | runner-specific (no presence tty, relay timing, release-build version), not a `CI` env difference |
+
+**Mutations (non-vacuity, §9) — RED, then reverted (tree restored from a copy,
+no `git checkout`):**
+
+```text
+MUT A1  start-tui-quit-close: readiness poll back on a frame count
+  error: until: timed out after 3000 ms waiting for () => terminal.stdout.frames.length > 0
+  (fail) … a typed `/quit` calls `closeOnQuit` …  [3001.50ms]
+MUT A2  start-tui-quit-close: FakeStdout records no frames (readiness still passes)
+  error: expect(received).toContain(expected)  Expected to contain: "❯ /quit"  Received: ""
+MUT B   app-quit-clear-layer: painted() reads only the last frame (== lastFrame())
+  error: Expected to contain: "Stopping the turn so it is saved"  Received: "\n"
+  (fail) both mid-turn tests
+```
+
+**Narrow runs:** `CI=true bun test` on the two files → 16 pass / 0 fail; without
+`CI` → 16 pass / 0 fail; `bunx biome check` on both → clean. Full gate: the
+orchestrator's.
+
+**Not verified:** the Windows probe (no Windows host here); the 7 remaining
+`CI`-reproducing reds are Round 2 (unread or a different cause).
 
 ## Review
 
