@@ -35,8 +35,8 @@ describe("model.autoTitle", () => {
       defaultCwd: "/w",
     }) as unknown as { autoTitle?: unknown; titleModel?: string };
 
-  test("default false; true only when the file says so", () => {
-    expect(resolve({}).autoTitle).toBe(false);
+  test("default true (docs/feat/auto-title-default.md); false only when the file says so", () => {
+    expect(resolve({}).autoTitle).toBe(true);
     expect(resolve({ autoTitle: true }).autoTitle).toBe(true);
     expect(resolve({ autoTitle: false, titleModel: "small" }).autoTitle).toBe(false);
   });
@@ -45,8 +45,8 @@ describe("model.autoTitle", () => {
     expect(FileConfigSchema.safeParse({ model: { autoTitle: "yes" } }).success).toBe(false);
   });
 
-  test("the config template documents both keys, autoTitle defaulting to false", () => {
-    expect(DEFAULT_CONFIG_JSONC).toContain('// "autoTitle": false');
+  test("the config template documents both keys, autoTitle defaulting to true", () => {
+    expect(DEFAULT_CONFIG_JSONC).toContain('// "autoTitle": true');
     expect(DEFAULT_CONFIG_JSONC).toContain('// "titleModel": ');
   });
 

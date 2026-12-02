@@ -112,6 +112,7 @@ import type { ShareStarter } from "./session-previews.ts";
 import { type Expired, type ReapPolicy, selectEvictable, selectExpired } from "./session-reaper.ts";
 import { releaseRefusal, releaseRefusedText } from "./session-release.ts";
 import { type TitleState, renameText, seedState } from "./session-title.ts";
+import { TitleGate } from "./title-gate.ts";
 import type { DaemonIdentity } from "./version-mismatch.ts";
 
 /** `serve`'s defaults (the exposure boundary sets the limits; unset = none). */
@@ -127,7 +128,11 @@ export const DEFAULT_MAX_DETACHED_SESSIONS = 16;
  * uploads them (`blob/open`) and the provider reads them from the
  * session's store; `maxBytes` is the advertised per-image cap.
  * `client`: the LAPTOP runs the model (a pod `--model-proxy`), so it keeps the
- * bytes; the pod receives refs only and checks nothing (upload Owner Q2).
+ * bytes the provider reads; on the provider path the pod gets refs only and
+ * checks nothing (upload Owner Q2). It still receives a COPY of each image the
+ * user attaches, written into its own workspace as a file
+ * (`AgentContext.attachmentFiles`, owner 2026-12-02) — the pod can read it, and
+ * can never ask for one.
  */
 export type ImagePolicy =
   | { readonly source: "store"; readonly maxBytes: number }
@@ -154,6 +159,16 @@ export interface AgentContext {
    * the bytes itself (`"client"`, docs/feat/attachments-prompt.md D2/D6).
    */
   readonly attachments?: AttachmentSource;
+  /**
+   * Where the agent reads an image ref's bytes to save it as a FILE in its
+   * workspace (docs/fix/image-attachment-pod.md), when THIS daemon does not hold
+   * the model's bytes (`images.source === "client"`, a pod `--model-proxy`):
+   * the laptop pushed a copy up on its own (`RemoteClient.attachImage`), so the
+   * session's store has it. NEVER on a provider path — the model's images still
+   * come from the laptop (that is `attachments`, absent here). Absent under
+   * `"store"`, where `attachments` already covers the save step.
+   */
+  readonly attachmentFiles?: AttachmentSource;
   /**
    * The SAME store as `attachments`, under its write-capable type, for the
    * `fs_read`/`image_view` pair (docs/feat/image-view.md D1). Set under the
@@ -675,6 +690,12 @@ function isLaptopMarker(text: string, id: string): boolean {
 
 export class SessionHost {
   private readonly opts: SessionHostOptions;
+  /**
+   * ONE per host, shared by every session it builds (docs/feat/auto-title-default.md
+   * OD1/OD3): a turn in ANY session aborts the title calls, and only one title
+   * call runs at a time — a local model server has one slot.
+   */
+  private readonly titleGate = new TitleGate();
   /**
    * ONE per daemon, shared by every session's store (owner Q1): the process's
    * byte allowance, not a connection's or a session's.
@@ -1986,6 +2007,9 @@ export class SessionHost {
       ...(this.opts.images?.source === "store"
         ? { attachments: uploads, toolImages: uploads }
         : {}),
+      // A `client` policy: the store holds only what the laptop pushed (the
+      // photos the user attached), for the save step — never the provider.
+      ...(this.opts.images?.source === "client" ? { attachmentFiles: uploads } : {}),
       artifacts,
       // D8/D9: the client that CREATED this session can ask its owner about a
       // `move_session` proposal, so this factory may offer the tool. Unset →
@@ -1998,7 +2022,7 @@ export class SessionHost {
     });
     // core `ChatMessage` is structurally the wire schema.
     const session = new Session(agent, id, messages && messages.length > 0 ? { messages } : {});
-    const { exposeTurnErrors, onTurnError } = this.opts;
+    const { exposeTurnErrors, onTurnError, onTitleError } = this.opts;
     const hosted = new HostedSession(
       id,
       session,
@@ -2007,6 +2031,7 @@ export class SessionHost {
       {
         ...(exposeTurnErrors ? { exposeTurnErrors } : {}),
         ...(onTurnError ? { onTurnError } : {}),
+        ...(onTitleError ? { onTitleError } : {}),
         // A trust bit, and a CONSTRUCTOR input because a reload's resumed turn
         // re-asks inside the constructor (docs/fix/serve-autoaccept-unattended.md D1).
         ...(this.opts.answersAutoAccept === true ? { answersAutoAccept: true } : {}),
@@ -2025,6 +2050,7 @@ export class SessionHost {
         // A reload's title too: it does not depend on persisting from here on.
         ...((seed ?? restored?.title) ? { seed: seed ?? restored?.title } : {}),
         ...(this.opts.titleTimeoutMs !== undefined ? { timeoutMs: this.opts.titleTimeoutMs } : {}),
+        gate: this.titleGate,
       },
       this.opts.wakeOnJobExit
         ? {
@@ -2152,6 +2178,8 @@ export class SessionHost {
       ...(this.opts.images?.source === "store"
         ? { attachments: hosted.uploads, toolImages: hosted.uploads }
         : {}),
+      // The same store a create handed the save step (docs/fix/image-attachment-pod.md).
+      ...(this.opts.images?.source === "client" ? { attachmentFiles: hosted.uploads } : {}),
       // The session's artifacts are its own, not the agent's: the same store.
       artifacts: hosted.artifacts,
       // A settings sync rebuilds the agent: the session's `hop` fact is its own

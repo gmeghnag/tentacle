@@ -94,6 +94,9 @@ describe("serve: the daemon wakes a detached session on a job exit (its own auto
       baseURL: `http://127.0.0.1:${server.port}/v1`,
       model: "fake",
       apiKey: "k",
+      // These tests COUNT model requests: a title call is not a turn's
+      // (docs/feat/auto-title-default.md OD1) — pinned off here.
+      autoTitle: false,
     };
   });
 
@@ -322,6 +325,9 @@ describe("T3: connect's TUI auto-accepts the session's own wake turn", () => {
       baseURL: `http://127.0.0.1:${server.port}/v1`,
       model: "fake",
       apiKey: "k",
+      // These tests COUNT model requests: a title call is not a turn's
+      // (docs/feat/auto-title-default.md OD1) — pinned off here.
+      autoTitle: false,
     };
   });
 

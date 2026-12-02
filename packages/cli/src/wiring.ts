@@ -730,6 +730,13 @@ export interface BuildAgentOptions {
    */
   readonly attachments?: AttachmentSource;
   /**
+   * Where the SAVE step reads a ref's bytes to write it as a file in the
+   * workspace (docs/fix/image-attachment-pod.md): set by the pod daemon's
+   * `--model-proxy` branch, where the laptop pushed a copy up and no source on
+   * the provider path exists. Never reaches a provider's request.
+   */
+  readonly attachmentFiles?: AttachmentSource;
+  /**
    * The session's artifact store (docs/feat/model-artifacts.md D2/D4): set ⇒
    * the agent is offered `present`, writing into it. Every SESSION-hosting
    * build passes `AgentContext.artifacts` (the worker, `serve`, both pod
@@ -1638,6 +1645,8 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
     agentJobs,
     // The session's bytes, where this side holds them (docs/feat/attachments-prompt.md D4).
     ...(options.attachments ? { attachments: options.attachments } : {}),
+    // The save step's source where the provider has none (a `--model-proxy` pod).
+    ...(options.attachmentFiles ? { attachmentFiles: options.attachmentFiles } : {}),
     ...(options.artifacts ? { artifacts: options.artifacts } : {}),
     ...(toolImages !== undefined ? { toolImages } : {}),
     // The per-provider image cost of the loop's own counter (docs/feat/image-view.md D7).
@@ -1700,9 +1709,10 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
   }
   const agent = new Agent(agentConfig);
   // Names the session after its first exchange (docs/feat/session-titles.md),
-  // only with `model.autoTitle` (opt-in; off → no title model, no call):
-  // `model.titleModel` on the same endpoint, else the main model. Over the pod
-  // model tunnel the title tunnel answers — the laptop picks its model.
+  // ON by default (`model.autoTitle`; docs/feat/auto-title-default.md — off →
+  // no title model, no call): `model.titleModel` on the same endpoint, else
+  // the main model. Over the pod model tunnel the title tunnel answers — the
+  // laptop picks its model.
   const titleModel = config.autoTitle
     ? (options.titleModelOverride ??
       options.modelOverride ??

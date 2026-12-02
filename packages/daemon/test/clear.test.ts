@@ -360,7 +360,7 @@ describe("session.clear — the daemon's own steps (T9–T13)", () => {
   });
 
   test("L5 a title being generated from the OLD chat does not land after the clear", async () => {
-    // Mutation: drop `abortTitle()` + the `titleKick` clear in `clear()` → the
+    // Mutation: drop `abortTitle()` + the `wantsTitle` clear in `clear()` → the
     // old chat's title lands after the clear (review M5 survived before this test).
     const started = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();

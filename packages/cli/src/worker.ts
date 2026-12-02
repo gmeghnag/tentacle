@@ -220,6 +220,11 @@ export function workerSessionHost(
     onTurnError: (error) => {
       logDaemonError(config.configDir, error);
     },
+    // Its own channel (OD5): a background title that failed is not a failed
+    // turn, but it is not silent either — the worker's log file takes it.
+    onTitleError: (error) => {
+      logDaemonError(config.configDir, error);
+    },
     createAgent: (_cwd, ctx) => {
       const wired = workerAgentFactory(config, ctx, {
         skillScan,

@@ -72,7 +72,10 @@ describe("session-title (pure)", () => {
     expect(messages[1]?.role).toBe("user");
     expect(messages[1]?.content).toContain("fix the login");
     expect(messages[1]?.content).toContain("Fixed it.");
-    expect(request.maxTokens).toBe(256);
+    // A title needs ~10–30 tokens: 64 with reasoning OFF, never a thinking budget
+    // (docs/feat/auto-title-default.md OD2).
+    expect(request.maxTokens).toBe(64);
+    expect(request.reasoning).toBe("off");
     expect(request.tools).toEqual([]);
   });
 

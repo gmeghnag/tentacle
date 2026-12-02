@@ -61,8 +61,12 @@ export const MAX_AGENT_TASK_DESCRIPTION_BYTES = 4096;
  * turn so the model reacts to the exit without the user prompting. On by default.
  */
 export const DEFAULT_AUTO_WAKE = true;
-/** Model-generated session titles are opt-in (docs/feat/session-titles.md). */
-export const DEFAULT_AUTO_TITLE = false;
+/**
+ * A model names each session after its first exchange, on by default
+ * (docs/feat/auto-title-default.md): one small call per session, aborted the
+ * moment a turn starts, and the first message stays the title if it fails.
+ */
+export const DEFAULT_AUTO_TITLE = true;
 /** Token budget used for the TUI context-fill meter and the model's context line. */
 export const DEFAULT_CONTEXT_WINDOW = 128000;
 /** The model is told how full its context is (docs/feat/context-awareness.md). */
@@ -279,9 +283,11 @@ export const DEFAULT_CONFIG_JSONC = `{
     // Model id sent to the endpoint.
     // "model": "${DEFAULT_MODEL}",
 
-    // Ask a model to name each session after its first exchange. Off: the title
-    // is the first message you typed (rename it with /rename). On a pod
-    // (run/attach) this laptop's setting decides.
+    // Ask a model to name each session after its first exchange. On by default:
+    // one small call per session, right after the exchange, and it is cancelled
+    // the moment a turn starts. Set false to name sessions after the first
+    // message you typed (rename either with /rename). On a pod (run/attach)
+    // this laptop's setting decides.
     // "autoTitle": ${DEFAULT_AUTO_TITLE},
 
     // Model id (same endpoint) that writes those titles when "autoTitle" is on,

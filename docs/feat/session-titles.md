@@ -1202,6 +1202,9 @@ safety guards, but neither got a test that turns red without it.
 
 ### Owner decisions after Review round 1
 
+> **Superseded (2026-12-02):** the first bullet below is replaced by
+> `docs/feat/auto-title-default.md` — `model.autoTitle` is now ON by default.
+
 *— recorded by the orchestrator (claude-opus-5-5), 2026-10-24, owner's words: "di default il titolo non deve essere generato automaticamente da un modello, la funzione deve poter essere attivabile ma di default è false, e poi si, si può far generare anche da un altro modello"*
 
 - **Model-generated titles are OPT-IN, default off.** New config boolean
