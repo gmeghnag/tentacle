@@ -335,3 +335,18 @@ Owner OK'd two helpers on the Windows PC. `native/desktop-win` built from `main`
 *— claude-opus-5-5 (orchestrator), 2026-12-02*
 
 Review r1/r2 asked how S2 (Windows) gets the test PC. Decision: **this branch is S1 (macOS) only**; S2 moves unchanged to `fix/desktop-indicator-single-win`, queued after this merge, run by an executor that has the Windows test PC. A reviewer judges this branch against S1 and the shared plan; the missing Windows slice is closed by this decision, not by code. The S0 finding (second helper: `hotkey:false`, `inputTap:false`) travels with S2.
+
+### Round 3
+
+*— claude-opus-5-5, 2026-12-02* (same reviewer as rounds 1 and 2)
+
+**Verdict: PASS for macOS (S1), the scope set by O-split-win.**
+
+- **Windows half missing (MEDIUM):** closed by the orchestrator's decision. Windows still shows one icon per process until `fix/desktop-indicator-single-win` is merged.
+- **Code:** unchanged since round 2; the two commits since then edit only this doc. So there was nothing new to break, and I did not repeat round 2's mutations. Each of them made a test fail then.
+- **Minor points (LOW) from round 2:** all five are still open. None blocks.
+- **Changelog:** correctly names only macOS for the single icon. «Its Stop stops everything» has one small exception: an arm already waiting in another process can still win for up to 100 ms.
+
+**Gate, run again:** `IndicatorGroupTests`, `IndicatorRulesTests` and `ControlTests`: 32 pass, 0 fail. `lint` and `typecheck` clean. The full macOS suite (97 pass) was last run in round 2, on this same code. Full `bun run test` not run.
+
+**Not verified:** the real menu bar with several processes. The plan asks for the owner's look before «done».
