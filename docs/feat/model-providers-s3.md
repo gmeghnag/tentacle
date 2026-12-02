@@ -524,3 +524,55 @@ changed the order. Its four claimed mutations match what I saw. The commit says
 right, it is the same model family as this reviewer.
 
 *— claude-opus-5-5, 2026-12-02*
+
+### Round 2
+
+**Verdict: PASS**, for S3-B only (decision O-split). The code fix is `e4447c8e`;
+the last commit only records the split. I reviewed both.
+
+**Round 1 findings**
+
+| Finding | Result |
+| --- | --- |
+| 1. S3-A, S3-C, S3-D missing | Closed by O-split, not by code. The changelog claims only S3-B |
+| 2. Waiting in line uses up a title's tries | Fixed. The clock restarts when the title gets its slot |
+| 3. Four untested safety lines | Fixed. Three now have a test; the fourth was not needed and is gone |
+
+**Proof of finding 2** (`review2-race.ts`, same numbers as round 1)
+
+```text
+line busy 100 ms: title ok
+line busy 270 ms: title ok          (round 1: FAILURE counted)
+line busy 400 ms: gave way (not counted)
+```
+
+**Is it safe to delete the fourth line?** Yes. An abort before the grant takes the
+request out of the line. An abort after it is caught by the check in `stream`.
+300 random rounds of mixed requests and aborts all finished, and never had two
+requests open at once.
+
+**Mutations.** 13 run, 12 caught, all reverted.
+
+**Low, does not block**
+
+- The surviving mutation: no test checks that the restarted clock still stops a
+  title (`hosted-session.ts:5510`). The code does this correctly today.
+- `onSlot` is documented as "called once" (`core/model.ts`), but each retry calls
+  it again. A failing title can therefore run longer than 30 s in total. The
+  number of retries is limited.
+
+**Checks run.** 387 pass, 0 fail (all `providers` tests plus the four other test
+files). Typecheck and lint are clean. The full suite was not run.
+
+**Attacks tried**
+
+- `onSlot` crossing the pod tunnel: it does not. `toWireRequest` copies only named
+  fields.
+- Losing a slot when the abort and the grant happen together: not possible to
+  trigger.
+- A late restart leaving a timer behind: `finally` clears the current one.
+
+**How the executor behaved.** Its report matches the code. It gave its reason for
+deleting a line, and it left finding 1 for the orchestrator.
+
+*— claude-opus-5-5, 2026-12-02*
