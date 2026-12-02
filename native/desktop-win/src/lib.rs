@@ -27,6 +27,7 @@ pub mod controls;
 pub mod fail;
 #[cfg(windows)]
 pub mod group_os;
+#[cfg(windows)]
 pub mod input;
 #[cfg(windows)]
 pub mod probe;
