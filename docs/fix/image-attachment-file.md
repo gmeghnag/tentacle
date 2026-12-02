@@ -274,7 +274,9 @@ there until it is deleted or the pod is removed.
   you attach yourself are copied).
 - (b) No: in these pods the model keeps seeing the photo but gets no file.
 
-**Slice B: NOT APPROVED until Q1 is answered.** PDFs are not part of this question.
+**OWNER ANSWER Q1 (2026-12-02 ~10:05): (a) Yes, always** — told explicitly that it reverses the 2026-11-12 «no bytes in a pod» answer and that whoever controls the pod can read the photo until it is deleted or the pod is removed. **Slice B: APPROVED** → built as `fix/image-attachment-pod` (photos only; PDFs not part of it).
+
+~~Slice B: NOT APPROVED until Q1 is answered.~~ PDFs are not part of this question.
 
 ### Notes / debt
 
