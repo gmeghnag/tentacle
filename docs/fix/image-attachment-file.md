@@ -1,0 +1,287 @@
+# fix/image-attachment-file — An attached photo is also a file the model can open
+
+> **Status:** context · implementation (slice A APPROVED, slice B waits for the owner)
+> **Branch:** `fix/image-attachment-file`
+> **Type:** fix · **Size:** M · **Blast:** load-bearing · **Suited:** strong model + mandatory fresh-context Review
+> **Changelog:** `changelog.d/image-attachment-file.fixed.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-02*
+
+**What went wrong.** The owner attached a photo from the phone and asked for an
+outline of the face (owner, 2026-12-02 01:19; `serve` in `~/assistant`, Qwen).
+The model could see the photo but had no file to run PIL or ffmpeg on. It
+searched the whole home folder and opened another photo.
+
+**Why.** An image reaches the model only as something to look at. The user
+message keeps a short reference to it (id, type, size, name:
+`agent/src/session.ts:230-239`). The bytes stay in the daemon's store, outside
+the workspace and with no extension (`daemon/src/session-blobs.ts:3`). Nothing
+tells the model a path.
+
+**What the owner approved** (09:30, «fix foto allegate»): also save a copy in the
+workspace, tell the model where it is, and do the same in pods.
+
+**One fact in the brief is wrong.** It says other attached files already go into
+the pod's workspace. They do not:
+
+- The plan to copy files into the workspace was never built: it is still an open
+  eval (`docs/feat/attachments.md:57`).
+- A PDF becomes text. In a pod, its bytes are refused
+  (`daemon/src/prompt-documents.ts:122-128`).
+- Image bytes are kept out of `--model-proxy` pods by an earlier owner answer,
+  "Q2 (a) no bytes in a pod" (`docs/feat/attachments-upload.md:660`).
+
+So there is no seam to reuse for this, and the pod half needs one answer (see
+*Owner questions*).
+
+**Repro** (2026-12-02, `.tentacle/tmp/image-attachment-file/repro.ts`): a real
+`Agent` with a real `HostExecution` on an empty folder, one turn, one attached
+image. The model is a fake that records each request. The script:
+
+```ts
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync } from "node:fs";
+import { join } from "node:path";
+import { Agent } from "../../worktrees/image-attachment-file/packages/agent/src/agent.ts";
+import { Session } from "../../worktrees/image-attachment-file/packages/agent/src/session.ts";
+import { HostExecution } from "../../worktrees/image-attachment-file/packages/exec/src/host-execution.ts";
+import { ToolRegistry } from "../../worktrees/image-attachment-file/packages/tools/src/index.ts";
+
+const cwd = mkdtempSync(join(import.meta.dir, "ws-"));
+const bytes = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
+const id = createHash("sha256").update(bytes).digest("hex");
+const ref = { id, mimeType: "image/png", size: bytes.length, name: "../me.png" };
+const requests: any[] = [];
+const model: any = {
+  id: "spy",
+  async *stream(r: any) {
+    requests.push(r);
+    yield { type: "text", delta: "ok" };
+    yield { type: "done" };
+  },
+};
+const agent = new Agent({
+  model,
+  tools: new ToolRegistry(),
+  env: new HostExecution({ cwd, root: cwd }),
+  systemPrompt: "sys",
+  attachments: { read: async () => bytes },
+});
+const turn = new Session(agent, "s").send("outline my face", undefined, { attachments: [ref] });
+for await (const _ of turn) {
+  // drain
+}
+const user = requests[0].messages.find((m: any) => m.role === "user");
+console.log("text sent:", JSON.stringify(user.content));
+console.log("images sent:", user.attachments?.length);
+console.log("folder exists:", existsSync(join(cwd, ".tentacle", "attachments")));
+```
+
+Output: the image is sent, but there is no path and no file.
+
+```
+text sent: "outline my face"
+images sent: 1
+folder exists: false
+```
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-02*
+
+The work is split in two:
+
+- **Slice A: wherever the daemon already holds the image.** That is `serve`
+  (Mac and phone), the local worker, and a pod that runs its own model. It fixes
+  the reported bug. **APPROVED.**
+- **Slice B: `--model-proxy` pods**, where the laptop runs the model. **NOT
+  APPROVED**: it waits for the owner question below.
+
+### Load-bearing assumption
+
+**The agent already has both things it needs: the image bytes and the workspace.**
+
+- Bytes: `AgentConfig.attachments` (`agent/src/agent.ts:719`), set when the daemon
+  holds them (`daemon/src/session-host.ts:1986-1988`) and forwarded by the worker
+  (`cli/src/worker.ts:104`), `serve` (`cli/src/serve.ts:309`) and the own-model
+  pod (`cli/src/serve.ts:1639`).
+- Workspace: `AgentConfig.env` (`agent/src/agent.ts:683`), a `HostExecution` whose
+  root is the session's folder (`cli/src/wiring.ts:979-981`).
+
+So the fix lives in the agent, once, for every runtime. There is no new send path
+and no protocol change.
+
+### Preconditions
+
+1. **There is a safe place to wait.** The loop already awaits before each round's
+   steering drain (`agent/src/agent.ts:1739`). Our wait goes just before the loop
+   (`:1730`), so the drain-to-request stretch stays synchronous. The prompt is
+   already in the history by then (`agent/src/session.ts:230`).
+2. **What the model is sent can differ from what is stored.** `requestHistory`
+   (`agent/src/agent.ts:1222-1231`) builds the model's copy for normal rounds,
+   the final report and token counts. `projectOldImages` already edits only that
+   copy.
+3. **Writes are already confined.** `HostExecution.writeFile` refuses paths outside
+   the workspace and replaces files atomically
+   (`exec/src/host-execution.ts:744-808`). `readConfinedBytes` refuses symlinks
+   out, FIFOs and files that are too big (`:624-685`).
+4. **A missing file has its own error reason**, `"missing"` (`:637`).
+5. **Sizes are bounded:** 15 MiB per image, 5 per message
+   (`protocol/src/attachment.ts:30,38`), 100 MiB per session
+   (`daemon/src/attachment-store.ts:44`).
+6. **Resume gives bytes back.** `serve` reloads them from disk
+   (`daemon/src/session-host.ts:1963-1964`). The worker re-uploads the newest 5
+   before the first turn (`cli/src/local-runtime.ts:878-904`,
+   `client/src/restore-images.ts:15`).
+7. **The token anchor compares object identity**
+   (`agent/src/context-awareness.ts:154`, set at `agent/src/agent.ts:2337-2341`).
+   Changing the newest message naively would break it; see step 5.
+
+### Design
+
+**Slice A**
+
+1. **File name.** A pure function in `core`, `attachmentFileName(ref)`, returns
+   `<first 12 hex of id>-<clean name>.<ext>`.
+   - Extension from the MIME type: `png`, `jpg`, `gif`, `webp`. Any other type: no
+     file.
+   - Clean name: drop a known image extension; replace every character outside
+     `[A-Za-z0-9._-]` with `-`; collapse repeats of `-` or `.`; trim both from the
+     ends; cut at 64 characters. If nothing is left: `<12 hex>.<ext>`.
+   - The result never has a separator or `..`, and always starts with the hash.
+2. **Writing.** A new optional method on `ExecutionEnvironment`:
+   `placeFile?(path, bytes): Promise<"written" | "same" | "taken">`.
+   - File missing → write it, with the same checks as `writeFile`.
+   - Same bytes already there → `same`.
+   - Anything else there → `taken`, and it is left untouched.
+   - Optional, so environments without it simply give no line.
+3. **When.** Just before the round loop, the agent looks at every image on a `user`
+   message it has not handled yet (tool pictures are not included). For each:
+   1. Read the bytes from `config.attachments` and check the size and sha256.
+   2. Place `.tentacle/attachments/.gitignore` (content `*`) if it is missing. A
+      `.gitignore` already there is kept. If this step throws, skip the image: a
+      photo must not become committable.
+   3. Place the image. `written` and `same` count as saved.
+
+   The outcome is remembered per image id for this agent's life, so a line never
+   appears or disappears between turns. An aborted turn leaves the rest for the
+   next turn. Same id twice → one file, named after the first reference.
+4. **The line.** For each saved image, the model's copy of that message starts with
+   `[image saved at .tentacle/attachments/<file>]`. The stored message, the log and
+   the screens do not change. It is added before `projectOldImages`, so the path
+   survives when an old image is no longer resent.
+5. **The token anchor.** The edited copy is cached per stored message (`WeakMap`),
+   and the anchor records that same copy. Both sides of the comparison then match.
+
+**Slice B (only after the owner's yes)**
+
+1. Client: in `laptop` mode, `attachImage` keeps the bytes as today and then also
+   uploads them with the existing `upload()` (`blob/open`). A failed upload never
+   blocks the message; the pod just has no file.
+2. Daemon: a second source, `attachmentFiles`, passed to the agent for `client`
+   pods too. The agent uses `attachmentFiles ?? attachments` **for files only**;
+   the model's images still come from the laptop.
+3. `tunnelledAgent` forwards it. The pod computes the path itself; the laptop never
+   opens a path sent by the pod. The laptop's refusal of a pod that claims
+   `upload` while the laptop runs the model (`client/src/image-input.ts`) stays.
+
+### Files
+
+Slice A, in order:
+
+1. `packages/core/src/project-paths.ts` — `PROJECT_PATHS.attachments`
+2. `packages/core/src/attachments.ts` — `attachmentFileName`
+3. `packages/core/src/execution.ts` — `placeFile?`
+4. `packages/exec/src/host-execution.ts` — `placeFile`; `writeFile`'s body becomes a
+   private helper taking `string | Uint8Array`
+5. `packages/agent/src/saved-images.ts` (new, pure) — adds the lines to the model's copy
+6. `packages/agent/src/agent.ts` — the step before the loop, `requestHistory`,
+   `anchorContext`
+7. `changelog.d/image-attachment-file.fixed.md`
+
+Slice B, if approved: `daemon/src/session-host.ts` (both agent builds: `:1986`,
+`:2152`), `agent/src/agent.ts`, `cli/src/wiring.ts`, `cli/src/serve.ts`,
+`client/src/remote-client.ts` (`attachImage`), the "bytes never leave" comments, and
+`docs/feat/attachments-upload.md` (a note that Q2 changed).
+
+### Failure modes
+
+| Case | What happens |
+|---|---|
+| Name with `/`, `\`, `..`, control or non-ASCII characters | Cleaned; the file stays in the folder |
+| Image over the limit | Refused before the turn, as today |
+| Same image twice, or two sessions at once | One file; the write is atomic and the bytes are equal |
+| Read-only or full disk, or no `placeFile` | No line; the turn runs normally |
+| `.tentacle` or `attachments` is a link out of the workspace | Write refused; no line |
+| A different file already has that name (for example, the model edited it) | Never overwritten; no line after a resume |
+| Resumed session, file gone | Written again from the stored bytes |
+| Resumed session, bytes gone too | No line |
+| Bytes do not match the id | Not written; no line |
+| File deleted mid-session | The line stays; opening it gives a clear "no such file" (debt below) |
+| Cancel while saving | The loop's first check ends the turn; the rest is tried next turn |
+| Slice B: upload fails or the pod restarts | No line; the model still sees the image |
+
+**§7 check, slice A:** no pod input reaches the laptop, no credentials move, the
+broker is untouched, nothing new is logged, and no protocol change.
+
+### Tests
+
+Red first. A red must fail on its assertion, not on a missing import.
+
+| # | File | What it proves |
+|---|---|---|
+| T1 | `core/test/attachment-file-name.test.ts` (new) | Hostile names stay one safe name; extension from MIME; empty and 255-character names |
+| T2 | `exec/test/place-file.test.ts` (new) | `written` / `same` / `taken` (content untouched); link out refused; read-only folder throws |
+| T3 | `agent/test/saved-images.test.ts` (new) | First request has the line and the file has the exact bytes; stored message unchanged |
+| T4 | same | Null bytes, wrong hash, throwing or missing `placeFile`, `.gitignore` failure: no line, turn ends normally |
+| T5 | same | Later rounds and turns send identical earlier bytes; an aged image keeps its path line |
+| T6 | same | After a one-round image turn the next count still uses the anchor (red without step 5) |
+| T7 | same | New agent: file deleted → back; bytes gone → no line; edited file → untouched, no line |
+| T8 | `cli/test/image-hosts.test.ts` | Worker and `serve` factories: a real turn writes the file in the session's folder |
+| T9 (B) | `client/test/attach-image.test.ts`, `client/test/pod-attachments-e2e.test.ts` | The pod gets bytes only on attach; a failed upload does not block. Replaces "no frame at all" (`attach-image.test.ts:219`) and "no `blob/open`" (`pod-attachments-e2e.test.ts:224`) |
+
+Non-vacuity checks: drop the hash check (T4), make `placeFile` overwrite (T2, T7),
+drop the cache (T6). Each must turn a test red.
+
+#### Orchestrator decisions
+
+Delegated by the owner; the recommended option was taken.
+
+1. **Line on the model's copy, not in the stored text.** Nothing new is saved, and
+   screens and titles stay clean.
+2. **In the agent, not in the prompt handler.** One place for every runtime, and
+   resume works by itself.
+3. **Own `.gitignore` inside `.tentacle/attachments/`.** The user's own
+   `.gitignore` is never edited.
+4. **Never overwrite an existing file.** The model may have edited it.
+5. **No new permission prompt.** The user attached the photo, and the write is
+   limited to this one folder.
+
+**Slice A: Implementation APPROVED.**
+
+### Owner questions
+
+**Q1. May a photo you attach be copied into a `--model-proxy` pod?**
+You said yes at 09:30, but the reason given was wrong: no attached file enters
+these pods today. A yes reverses your 2026-11-12 answer, "no bytes in a pod", and
+weakens the code's "a pod is not trusted" rule.
+*What a yes means:* anyone who controls the pod can read the photo, and it stays
+there until it is deleted or the pod is removed.
+
+- **(a) Yes, always** (recommended: it matches your 09:30 answer, and only photos
+  you attach yourself are copied).
+- (b) No: in these pods the model keeps seeing the photo but gets no file.
+
+**Slice B: NOT APPROVED until Q1 is answered.** PDFs are not part of this question.
+
+### Notes / debt
+
+- A file deleted mid-session is not written again until the agent is rebuilt.
+- After a compaction the path is known only if the summary kept it.
+- Copies are not removed with the session; they stay in the workspace.
+
+## Execution
+
+## Review
