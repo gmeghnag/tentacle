@@ -8,7 +8,7 @@ describe("isLocalURL", () => {
     ["http://127.5.5.5/v1", true],
     ["http://[::1]:1234/v1", true],
     ["http://10.0.0.5/v1", true],
-    ["http://192.168.1.7:8000/v1", true],
+    ["http://192.168.0.1:8000/v1", true],
     ["http://172.15.0.1/v1", false],
     ["http://172.16.0.1/v1", true],
     ["http://172.31.255.1/v1", true],

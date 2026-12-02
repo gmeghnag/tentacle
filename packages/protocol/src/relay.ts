@@ -128,7 +128,7 @@ export function isRelayId(value: string): boolean {
  * `true` iff `value` is a phone's address THROUGH a relay — `<relay>[/prefix]/d/<id>/e2e`
  * (what {@link relayAddress} builds).
  *
- * It exists to be told apart from the DIRECT kind (`ws://192.168.1.8:4000/e2e`),
+ * It exists to be told apart from the DIRECT kind (`ws://203.0.113.8:4000/e2e`),
  * because the two are not worth the same to the phone: a relay address is a
  * fallback by construction (docs/feat/mobile-relay.md Design §5, "direct first,
  * relay last"), so anything ordering addresses — `pair`'s QR, the daemon's

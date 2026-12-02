@@ -23,7 +23,7 @@ import {
 } from "../src/index.ts";
 
 const KEY = new Uint8Array(32).fill(7);
-const ADDRESS = "ws://192.168.1.8:4001/e2e";
+const ADDRESS = "ws://203.0.113.8:4001/e2e";
 const payload = (over: Partial<Parameters<typeof formatPairingPayload>[0]> = {}) => ({
   v: PAIRING_PAYLOAD_VERSION,
   key: KEY,
@@ -90,7 +90,7 @@ describe("payload round trip", () => {
   });
 
   test("several addresses keep their order and are deduped", () => {
-    const second = "wss://100.64.0.2:4001/e2e";
+    const second = "wss://198.51.100.2:4001/e2e";
     const text = formatPairingPayload(payload({ addresses: [ADDRESS, second, ADDRESS] }));
     const result = parse(text);
     if (!result.ok) throw new Error(`refused: ${result.reason}`);
@@ -159,8 +159,8 @@ describe("refusals carry a reason", () => {
 
   test("an address that is not a ws(s) URL ending in /e2e", () => {
     for (const address of [
-      "http://192.168.1.8:4001/e2e",
-      "ws://192.168.1.8:4001/",
+      "http://203.0.113.8:4001/e2e",
+      "ws://203.0.113.8:4001/",
       "ws:///e2e",
       "nonsense",
     ]) {
@@ -237,7 +237,7 @@ describe("the project label `p=` (docs/feat/mobile-projects.md §4)", () => {
   });
 
   test("the serve-scoped direct address `/s/<serveId>/e2e` is a pairing address", () => {
-    const scoped = "ws://192.168.1.20:4001/s/AAAAAAAAAAAAAAAAAAAAAA/e2e";
+    const scoped = "ws://203.0.113.20:4001/s/AAAAAAAAAAAAAAAAAAAAAA/e2e";
     expect(isPairingAddress(scoped)).toBe(true);
     const many = Array.from(
       { length: MAX_PAIRING_ADDRESSES },

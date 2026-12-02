@@ -494,7 +494,7 @@ Red first (§9); each names the property and its mutation.
   (the 9d `pair-e2e` pattern): `startWsServer` with a `DeviceAuthority` on a
   temp `configDir`, in-process `pairCommand` with an injected `ask`, the app's
   `runPairing` + `openComputer` dialling through `rnWebSocketCtor` around a
-  Bun `WebSocket` that **sends `Origin: http://192.168.1.8:4001`**:
+  Bun `WebSocket` that **sends `Origin: http://203.0.113.8:4001`**:
   - happy path: `onCompare`'s SAS equals the one in `ask`'s prompt; the store
     holds the record with `id = deviceIdOf(identity)`; then `openComputer` →
     `sessionList` returns a session created by a token client (**red today**:
@@ -603,7 +603,7 @@ seeded sessions and an in-process `pairCommand` answering `y`:
 ```
 {"parseMs":20,"keypairMs":86,"compareAtMs":59,"pairDeviceMs":371,
  "sas":"907869","deviceId":"34953038a1071263",
- "computerId":"27ed48215d916376","computerName":"gmeghnag-mac",
+ "computerId":"27ed48215d916376","computerName":"my-mac",
  "handshakeMs":99,"protocolVersion":24,"sessionListMs":111,"sessions":50}
 ```
 

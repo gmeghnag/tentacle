@@ -539,7 +539,7 @@ describe("address classifier", () => {
     ["172.16.0.1", "private"],
     ["172.31.255.1", "private"],
     ["172.32.0.1", "public"],
-    ["192.168.1.1", "private"],
+    ["192.168.0.1", "private"],
     ["fc00::1", "private"],
     ["fd12:3456::1", "private"],
     ["169.254.169.254", "link-local"],

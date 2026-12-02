@@ -385,11 +385,7 @@ describe("A2A adapter — a proposed agent's network rules (C11)", () => {
     });
 
   test("a host resolving to a private address (or ANY private record) is refused before any request", async () => {
-    for (const addrs of [
-      ["10.0.0.5"],
-      ["93.184.216.34", "192.168.1.2"],
-      ["::ffff:169.254.169.254"],
-    ]) {
+    for (const addrs of [["10.0.0.5"], ["93.184.216.34", "10.0.0.2"], ["::ffff:169.254.169.254"]]) {
       const fake = createFakeA2A({ origin: ORIGIN });
       const probe = await proposed(fake, async () => addrs).probe(never);
       expect(probe.ok).toBe(false);

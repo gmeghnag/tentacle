@@ -42,7 +42,7 @@ afterEach(() => {
 });
 
 const key = (fill: number) => new Uint8Array(32).fill(fill);
-const IOS_ORIGIN = "http://192.168.1.8:4001";
+const IOS_ORIGIN = "http://203.0.113.8:4001";
 
 const dummyHost = new SessionHost({
   defaultCwd: "/tmp",

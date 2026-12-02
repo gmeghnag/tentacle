@@ -1,6 +1,6 @@
 /**
  * Slice-6 visual review N4: Pair's sheet copy used straight quotes
- * (`Pair with 'gmeghnag-mac'?`), "don't" and "...". The copy is typographic.
+ * (`Pair with 'my-mac'?`), "don't" and "...". The copy is typographic.
  */
 import { describe, expect, test } from "bun:test";
 import { PAIR_COPY, pairSheetHeading } from "../src/pair-copy.ts";
@@ -19,10 +19,10 @@ describe("pairSheetHeading", () => {
     const h = pairSheetHeading(
       view({
         stage: "review",
-        review: { computerName: "gmeghnag-mac", addressCount: 2 },
+        review: { computerName: "my-mac", addressCount: 2 },
       } as Partial<PairingView>),
     );
-    expect(h.title).toBe("Pair with gmeghnag-mac?");
+    expect(h.title).toBe("Pair with my-mac?");
     expect(h.subtitle).toBe("It answers on 2 addresses.");
     expect(
       pairSheetHeading(

@@ -779,7 +779,7 @@ describe("daemon records: liveness, sweep, addresses (sibling discovery)", () =>
 
   test("`addresses` round-trips, and invalid ones are refused (never truncated silently)", () => {
     const configDir = scratch();
-    const addresses = ["ws://192.168.1.5:4001/e2e", "wss://mac.tailnet.ts.net/e2e"];
+    const addresses = ["ws://203.0.113.5:4001/e2e", "wss://mac.tailnet.ts.net/e2e"];
     expect(writeDaemonRecord(configDir, record({ addresses }))).toEqual({ ok: true });
     expect(readDaemonRecords(configDir)[0]?.addresses).toEqual(addresses);
     // A record WITHOUT the field still reads (an older writer): no `addresses`.

@@ -8,7 +8,7 @@
 
 *— claude-opus-5-5, 2026-11-04*
 
-Owner, live 2026-11-04: the default endpoint `http://192.168.1.17:8080/v1` is on
+Owner, live 2026-11-04: the default endpoint `http://10.0.0.17:8080/v1` is on
 a machine that is OFF — SYNs get no answer at all (no RST; curl exit 28 after
 20 s). A turn (`tentacle run … "ciao"`, or a typed message) sits in "working"
 for minutes.
@@ -21,7 +21,7 @@ fails only when the OS gives up — **75 s**, with `ETIMEDOUT` (Repro). And
 before any error.
 
 **Owner decision:** a CONNECT timeout of ~15 s, then a clear error
-(`model unreachable: 192.168.1.17:8080 did not answer in 15s`). It must never
+(`model unreachable: 10.0.0.17:8080 did not answer in 15s`). It must never
 cut a slow model: once the TCP connection is up, time-to-headers / first token /
 thinking are unlimited. A refused connection already fails fast — keep it.
 Constraints: laptop side, every provider, one seam; HTTPS and proxies must not
@@ -84,7 +84,7 @@ const slowPort = (slow.address() as { port: number }).port;
 console.log("bun", Bun.version);
 console.log("--- tcp probe (15 s budget)");
 console.log("10.255.255.1:8080", await tcpProbe("10.255.255.1", 8080, 15_000));
-console.log("192.168.1.17:8080", await tcpProbe("192.168.1.17", 8080, 15_000));
+console.log("10.0.0.17:8080", await tcpProbe("10.0.0.17", 8080, 15_000));
 console.log("127.0.0.1:1 (refused)", await tcpProbe("127.0.0.1", 1, 15_000));
 console.log(`127.0.0.1:${slowPort} (slow headers)`, await tcpProbe("127.0.0.1", slowPort, 15_000));
 console.log("--- fetch abort during connect (abort at 2 s)");
@@ -96,7 +96,7 @@ await fetchFor(`http://127.0.0.1:${slowPort}/v1/chat/completions`);
 console.log("--- fetch blackhole, no abort (how long until Bun/OS gives up?)");
 await Promise.all([
   fetchFor("http://10.255.255.1:8080/v1/chat/completions"),
-  fetchFor("http://192.168.1.17:8080/v1/chat/completions"),
+  fetchFor("http://10.0.0.17:8080/v1/chat/completions"),
 ]);
 slow.close();
 ```
@@ -105,7 +105,7 @@ slow.close();
 bun 1.4.3
 --- tcp probe (15 s budget)
 10.255.255.1:8080 timeout after 15.00
-192.168.1.17:8080 timeout after 15.00
+10.0.0.17:8080 timeout after 15.00
 127.0.0.1:1 (refused) error ECONNREFUSED after 0.00
 127.0.0.1:54346 (slow headers) connected after 0.00
 --- fetch abort during connect (abort at 2 s)
@@ -115,7 +115,7 @@ http://127.0.0.1:1/v1/chat/completions error TypeError ECONNREFUSED "ECONNREFUSE
 --- fetch slow headers (30 s) must succeed
 http://127.0.0.1:54346/v1/chat/completions status 200 after 30.00
 --- fetch blackhole, no abort (how long until Bun/OS gives up?)
-http://192.168.1.17:8080/v1/chat/completions error TypeError ETIMEDOUT "ETIMEDOUT: Unable to connect. Is the computer able to access the url?" after 75.00
+http://10.0.0.17:8080/v1/chat/completions error TypeError ETIMEDOUT "ETIMEDOUT: Unable to connect. Is the computer able to access the url?" after 75.00
 http://10.255.255.1:8080/v1/chat/completions error TypeError ETIMEDOUT "ETIMEDOUT: Unable to connect. Is the computer able to access the url?" after 75.00
 ```
 
@@ -283,7 +283,7 @@ As built, in order:
    the real `createModelProvider`, default 15 s, no fakes):
 
    ```
-   http://192.168.1.17:8080/v1 ModelUnreachableError ECONNTIMEOUT "model unreachable: 192.168.1.17:8080 did not answer in 15s" after 15.01 retries []
+   http://10.0.0.17:8080/v1 ModelUnreachableError ECONNTIMEOUT "model unreachable: 10.0.0.17:8080 did not answer in 15s" after 15.01 retries []
    http://10.255.255.1:8080/v1 ModelUnreachableError ECONNTIMEOUT "model unreachable: 10.255.255.1:8080 did not answer in 15s" after 15.00 retries []
    http://10.255.255.1:8080/v1 AbortError 20 "The operation was aborted." after 2.00 retries []
    http://127.0.0.1:1/v1 ModelConnectionError ECONNREFUSED "could not connect to the model endpoint (ECONNREFUSED), gave up after 3 attempt(s): …" after 1.21 retries [ "ECONNREFUSED", "ECONNREFUSED" ]
@@ -306,7 +306,7 @@ As built, in order:
 | M6 | https default port 80 | "probe dials the URL's host and port" |
 | M7 | `ECONNTIMEOUT` added to `TRANSIENT_CODES` | both `createModelProvider` cases (got a `ModelConnectionError` after 3 attempts) |
 | C1 | `connectionLost` ignores `ModelUnreachableError` (= `main`) | pod test: `Received: "internal error"` |
-| C2 | pod text appends the laptop message | pod test: `Expected to not contain: "192.168.1.17"` |
+| C2 | pod text appends the laptop message | pod test: `Expected to not contain: "10.0.0.17"` |
 
 **Drift from Implementation:**
 - The wrapper first also registered an abort listener on the caller's signal
@@ -479,7 +479,7 @@ Open / for the owner:
 checks as expected): Q1 proxy fail-open **accepted**; Q2 the extra TCP probe
 **accepted**; Q3 **no config key**; Q5 the theoretical false cut **accepted**;
 **Q4: a pod run shows the SAME full message as a local run**
-(`model unreachable: 192.168.1.17:8080 did not answer in 15s`), but the laptop
+(`model unreachable: 10.0.0.17:8080 did not answer in 15s`), but the laptop
 must not send the endpoint into the pod (§7).
 
 **Q4 design — the host never leaves the laptop.** The pod still gets only
@@ -498,7 +498,7 @@ itself raise: only a text the laptop produced is a map key. Files:
 **Red first.** `remote.test.ts` "the pod never receives the endpoint; the
 laptop's turn error shows it": `clientCh.send` is wrapped to log every frame the
 laptop sends toward the pod; asserts (a) the turn error `toBe` the full
-local-run message, (b) no sent frame contains `192.168.1.17`, (c) `onError` got
+local-run message, (b) no sent frame contains `10.0.0.17`, (c) `onError` got
 the full error. Red on the assertion: `Received: "model unreachable: the model
 endpoint did not answer (ECONNTIMEOUT)"`. Green after the change.
 

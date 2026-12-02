@@ -404,7 +404,7 @@ In dependency order:
 
 | Case | Convergence |
 |---|---|
-| Visitor tries a pivot: `GET http://192.168.1.1/`, `//evil/x`, `CONNECT host:22`, `TRACE` | `400` on the serve; nothing dialled. The upstream origin is fixed and re-asserted; redirects are never followed. |
+| Visitor tries a pivot: `GET http://10.0.0.1/`, `//evil/x`, `CONNECT host:22`, `TRACE` | `400` on the serve; nothing dialled. The upstream origin is fixed and re-asserted; redirects are never followed. |
 | The container is itself an open proxy or reaches the LAN | Not preventable by us: the ask says so (OD1). Access needs the secret; a stricter container gate applies (OD2). Q4 covers enforcing an internal-only network. |
 | Container replaced or stopped, and the port is taken by something else | Re-inspect by full id per request → the row is removed and the share ends with a `DELETE`. A raw stored port is never dialled. |
 | Engine unreachable | `502` for that request; the row is kept (S1 transient rule). |

@@ -6,7 +6,7 @@ Type: fix · Size: S · Blast: cross-module (providers stream parsing + TUI erro
 
 *— claude-opus-5-5 (orchestrator), 2026-11-23*
 
-Owner 23/11 ~15:00, on the `~/assistant` serve (Qwen3.8 27B on llama.cpp at 192.168.1.17:8080, `-c 120000 --parallel 2 -kvu`: two slots sharing ONE 120k KV cache): the TUI showed «▲ the model's stream was cut before it produced anything» and «⚠ the model's stream was cut before it produced a reply (no stop reason) — the daemon runs its own model: check its config and key with "tentacle config" on that host». The llama.cpp log (read by the orchestrator over ssh) says the real cause:
+Owner 23/11 ~15:00, on the `~/assistant` serve (Qwen3.8 27B on llama.cpp at 10.0.0.17:8080, `-c 120000 --parallel 2 -kvu`: two slots sharing ONE 120k KV cache): the TUI showed «▲ the model's stream was cut before it produced anything» and «⚠ the model's stream was cut before it produced a reply (no stop reason) — the daemon runs its own model: check its config and key with "tentacle config" on that host». The llama.cpp log (read by the orchestrator over ssh) says the real cause:
 ```
 E srv    send_error: task id = 257210, error: Context size has been exceeded.
 E srv    send_error: task id = 259320, error: Context size has been exceeded.

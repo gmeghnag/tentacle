@@ -235,10 +235,11 @@ describe("an unreachable laptop model, end to end (docs/fix/model-connect-timeou
       id: "off",
       // biome-ignore lint/correctness/useYield: fails before any event, like a dead host
       async *stream(): AsyncIterable<StreamEvent> {
-        throw Object.assign(
-          new Error("model unreachable: 192.168.1.17:8080 did not answer in 15s"),
-          { name: "ModelUnreachableError", code: "ECONNTIMEOUT", phase: "pre-stream" },
-        );
+        throw Object.assign(new Error("model unreachable: 10.0.0.17:8080 did not answer in 15s"), {
+          name: "ModelUnreachableError",
+          code: "ECONNTIMEOUT",
+          phase: "pre-stream",
+        });
       },
     };
     const host = new SessionHost({
@@ -271,12 +272,12 @@ describe("an unreachable laptop model, end to end (docs/fix/model-connect-timeou
       failure = (error as Error).message;
     }
     // The laptop's TUI shows the SAME text as a local run...
-    expect(failure).toBe("model unreachable: 192.168.1.17:8080 did not answer in 15s");
+    expect(failure).toBe("model unreachable: 10.0.0.17:8080 did not answer in 15s");
     // ...while the pod never got the host: no frame the laptop sent names it.
     expect(wire.length).toBeGreaterThan(0);
-    expect(wire.filter((f) => f.includes("192.168.1.17"))).toEqual([]);
+    expect(wire.filter((f) => f.includes("10.0.0.17"))).toEqual([]);
     // The laptop keeps the full error for its own log, with the host.
-    expect(seen.some((e) => (e as Error).message.includes("192.168.1.17:8080"))).toBe(true);
+    expect(seen.some((e) => (e as Error).message.includes("10.0.0.17:8080"))).toBe(true);
     connection.close();
     client.close();
   });

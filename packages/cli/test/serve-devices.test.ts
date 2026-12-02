@@ -206,7 +206,7 @@ describe("the device route is on for a serve daemon", () => {
     expect(added.ok).toBe(true);
     const raw = await new Promise<Parameters<typeof noiseInitiator>[0]>((resolve, reject) => {
       const ws = new WebSocket(`${handle.url}/e2e`, {
-        headers: { Origin: "http://192.168.1.8:4001" },
+        headers: { Origin: "http://203.0.113.8:4001" },
       } as never);
       let onMessage: ((d: CarrierFrame) => void) | undefined;
       ws.binaryType = "arraybuffer";

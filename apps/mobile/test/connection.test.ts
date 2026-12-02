@@ -58,7 +58,7 @@ const TOKEN = "e2e-token";
 const PROMPT = "CANARY-PROMPT deploy the secret";
 const TITLE = "CANARY-TITLE refactor the auth layer";
 const COMPUTER = "CANARY-COMPUTER-MacBook";
-const IOS_ORIGIN = "http://192.168.1.8:4001";
+const IOS_ORIGIN = "http://203.0.113.8:4001";
 const CWD = tmpdir();
 
 const env = {

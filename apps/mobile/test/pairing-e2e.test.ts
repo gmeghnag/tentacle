@@ -74,7 +74,7 @@ function recordIdOf(computerPublicKey: Uint8Array): string {
   return projectRecordId(deviceIdOf(computerPublicKey), TEST_PROJECT.key);
 }
 
-const IOS_ORIGIN = "http://192.168.1.8:4001";
+const IOS_ORIGIN = "http://203.0.113.8:4001";
 const dirs: string[] = [];
 const servers: { stop(): void }[] = [];
 const authorities: DeviceAuthority[] = [];
@@ -141,7 +141,7 @@ function configDir(): string {
 function computerConfigDir(): string {
   const dir = configDir();
   const created = loadOrCreateIdentity(dir, {
-    name: "gmeghnag-mac",
+    name: "my-mac",
     now: 1_000,
     random: () => new Uint8Array(32).fill(9),
   });
@@ -738,7 +738,7 @@ describe("pairing over /e2e, as the phone does it", () => {
       err: () => {},
       now: () => Date.now(),
       yes: true,
-      name: "gmeghnag-mac",
+      name: "my-mac",
     });
     expect(resetCode).toBe(0);
     // Let the daemon NOTICE the new identity (its store stamp poll), else the

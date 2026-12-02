@@ -89,7 +89,7 @@ describe("isRelayUrl", () => {
 
   test("refuses ws to anything that is not loopback — the secret never crosses a network in clear", () => {
     expect(isRelayUrl("ws://relay.example")).toBe(false);
-    expect(isRelayUrl("ws://192.168.1.5:4100")).toBe(false);
+    expect(isRelayUrl("ws://203.0.113.5:4100")).toBe(false);
     expect(isRelayUrl("ws://relay.tentacle.so")).toBe(false);
     // A loopback-LOOKING name is not loopback.
     expect(isRelayUrl("ws://127.0.0.1.evil.example")).toBe(false);
@@ -166,7 +166,7 @@ describe("isRelayDeviceAddress", () => {
     // The whole point: `isPairingAddress` accepts both (the app dials both), so
     // only this predicate can order them "direct first, relay last".
     for (const direct of [
-      "ws://192.168.1.8:4000/e2e",
+      "ws://203.0.113.8:4000/e2e",
       "wss://mac.tailnet.ts.net/e2e",
       "ws://[fd00::1]:4000/e2e",
     ]) {

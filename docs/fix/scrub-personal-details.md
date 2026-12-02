@@ -234,3 +234,24 @@ Record all results as counts and `file:line` only.
 ## Execution
 
 ## Review
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+**Load-bearing check:** re-run. `isLocalURL` (`packages/core/src/local-url.ts:6`) and `classifyAddress` (`packages/agent/src/harness/a2a-map.ts:498`) are the only range-aware code (line numbers drifted from the plan, behaviour as described). Holds.
+
+**Done, in order:**
+1. Added `scripts/test/support/personal-details.ts` (`scan`, `loadDenylist`) and `scripts/test/no-personal-details.test.ts` (file-floor, address, denylist-readable, denylist-skipIf, 8 helper cases, allowlist of 7 `(file, value)` pairs).
+2. Red: `bun test scripts/test/no-personal-details.test.ts` → 2 fail: addresses in 58 files, denylist in 7 files (matches the plan).
+3. Replacements by a scratch script (not in the repo) over the plan's tables: 63 files changed. Comments only in `packages/cli/src/pair-addresses.ts` and `packages/protocol/src/relay.ts`; no other `src` change.
+4. Green: same file, 12 pass, 0 fail.
+
+**Drift:**
+- `scan` skips range names (`.0.0`) in the helper, not only in the pattern, as the plan said.
+- Kept values: `192.168.1.1`/`192.168.1.7` became the first host `192.168.0.1` (a2a-map:542, local-url:11).
+- Tailnet addresses in docs became `198.51.100.7` (table 1), in tests `203.0.113.N`.
+- Biome reformatted 3 test files after the shorter `10.0.0.N` values.
+- No changelog fragment (plan decision 6).
+
+**Mutations (each red, then reverted):** an untracked doc with a range address → address test fails (`docs/mut1.md:1`); a second range value in `local-url.test.ts` → fails at the new line; the allowlisted value changed in `local-url.test.ts:11` → fails; a denylist word in an untracked doc → denylist test fails (`entry #1`); the file list emptied → floor test and address test fail.
+
+**Tests:** 725 pass / 1 skip in the touched non-mobile files + `task-doc-signatures`. The 5 touched `apps/mobile/test` files cannot run in this worktree (`Cannot find module '@tentacle/agent'`, `@noble/hashes`: dependencies not installed here); the orchestrator gate must run them. Biome clean on `apps packages scripts`. No protocol schema changed. The full suite, typecheck and baseline counts were not run (budget rule).
