@@ -720,7 +720,7 @@ describe("one daemon, many sessions (docs/feat/auto-title-default.md)", () => {
     b.prompt("t1", go("b's first message"));
     expect(title.signal(0)?.aborted).toBe(true);
     await until(() => !b.running);
-    await until(() => titleOf(a).text === "A title");
+    await until(() => titleOf(a)?.text === "A title");
     expect(title.calls).toBe(2);
     // The abort was the slot's, not a failure: neither channel hears of it.
     expect(r.errors).toEqual([]);
@@ -773,7 +773,7 @@ describe("one daemon, many sessions (docs/feat/auto-title-default.md)", () => {
     a.close();
     // A leaves the gate: B's call goes (OD3, the close's own wake) — waited on
     // the TITLE, not on the call's start (the stream settles a tick later).
-    await until(() => titleOf(b).text === "B title");
+    await until(() => titleOf(b)?.text === "B title");
   });
 
   test("T7 a title failure reaches onTitleError only: no turn error, no failure frame", async () => {
