@@ -529,8 +529,15 @@ describe("plain ps: the workloads, in parallel with the daemons, under a short b
 
 describe("`ps` gathers the tty and the paired names (T7)", () => {
   const TUI = "6d821d00-0000-4000-8000-000000000003";
+  /**
+   * The terminal's pid: the runner's OWN, because presence prunes a holder the
+   * real process table says is gone (`holderAlive` → `process.kill(pid, 0)`)
+   * whatever `procOf` is injected. A made-up pid would be dropped from the
+   * listing on any machine that number is free on.
+   */
+  const TUI_PID = process.pid;
 
-  /** `ps` over a live terminal (pid 95199) and a paired local daemon on /work. */
+  /** `ps` over a live terminal and a paired local daemon on /work. */
   async function ps(
     over: Partial<PsDeps>,
     options: Parameters<typeof psSessionsCommand>[0] = {},
@@ -561,12 +568,12 @@ describe("`ps` gathers the tty and the paired names (T7)", () => {
       },
       "blog",
     );
-    const procOf: ProcOf = (pid) => (pid === 95199 ? { state: "S", start: "1" } : undefined);
+    const procOf: ProcOf = (pid) => (pid === TUI_PID ? { state: "S", start: "1" } : undefined);
     trackPresence({
       configDir,
       cwd: CWD,
       place: { kind: "local" },
-      pid: 95199,
+      pid: TUI_PID,
       start: "1",
       procOf,
       sessionId: TUI,
@@ -587,10 +594,10 @@ describe("`ps` gathers the tty and the paired names (T7)", () => {
     const text = await ps({
       ttysOf: (pids) => {
         asked.push([...pids]);
-        return new Map([[95199, "ttys007"]]);
+        return new Map([[TUI_PID, "ttys007"]]);
       },
     });
-    expect(asked).toEqual([[95199]]);
+    expect(asked).toEqual([[TUI_PID]]);
     expect(text).toMatch(/\n6d821d +tui +\/work +idle now +1 · ttys007\n/);
     expect(text).toMatch(/\nblog +daemon +\/work +relay off +1\n/);
     expect(text).toEndWith("\nopen: tentacle attach blog\n");
@@ -603,7 +610,7 @@ describe("`ps` gathers the tty and the paired names (T7)", () => {
         throw new Error("no ps here");
       },
     });
-    expect(text).toContain("1 · pid 95199");
+    expect(text).toContain(`1 · pid ${TUI_PID}`);
   });
 
   test("`--sessions -q`: the daemon's, then the terminal's short ids", async () => {

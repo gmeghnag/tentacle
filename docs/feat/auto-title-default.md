@@ -313,7 +313,8 @@ clean.
   verify on a checkout where `apps/mobile` is installed.
 - `packages/cli/test/ps-cmd.test.ts`: 3 failures (`ps gathers the tty and the paired names`),
   **pre-existing and unrelated** — they fail standalone, and that file touches nothing here
-  (presence/tty listing: no config load, no model call).
+  (presence/tty listing: no config load, no model call). Root cause found and fixed in the
+  gate round below: the tests pinned a made-up pid that the real process table must hold.
 - The bench pin (Design 6, `harness-compare`) is outside this repo — the orchestrator's.
 - The prompt-cache cost on a one-slot local server is not measured (the plan's accepted limit).
 
@@ -385,6 +386,33 @@ suite. With mutation 1 it is **3 pass / 2 fail** (S1, S3). Both fixes present:
 `bun test packages/daemon/test/session-titles.test.ts
 packages/daemon/test/title-gate.test.ts` → **41 pass, 0 fail, 141 expect()
 calls**. `bunx biome check` on the four touched files: clean.
+
+### Gate failures after fix round 1 — two TEST-only fixes
+
+*— claude-code (child agent), 2026-12-02*
+
+No production code changed; both failures were assertions the new default
+exposed or machine state decided.
+
+1. **`packages/cli/test/serve-autoaccept-unattended.test.ts:160`** waited for
+   `requests.length === 2`, but a session now titles itself by default, so the
+   fake model sees round 1 (the ask), round 2 (the tool result) and then a
+   **title call** — logged: `REQ 2 …role: tool…`, `REQ 3 …<assistant_reply>done
+   …Tit…`. The count steps 1 → 3 between polls, so `=== 2` was never observed
+   (`timed out: () => requests.length === 2`, reproduced 2/2 with the log, and it
+   passed once the log slowed the poll — the definition of a race). The assertion
+   is now the property it meant: some request carries a `role: "tool"` message
+   (monotone, so no race) → **2 pass / 0 fail**; `packages/daemon`'s sibling file
+   **14 pass / 0 fail**.
+2. **`packages/cli/test/ps-cmd.test.ts` (T7, 3 tests)** used a made-up pid
+   `95199`. Presence is pruned by `holderAlive` (`pod-resident.ts:189`), which
+   asks the REAL process table (`pod-resident.ts:603`, `process.kill(pid, 0)`) —
+   the injected `procOf` cannot save it. A probe wrote a presence file for 95199
+   and `readPresence` deleted it (`terminals/`: `["95199-1.json"]` → `[]`,
+   `live: []`), so the row vanished on any host where that pid is free. Pre-existing
+   (identical at `96a16a09`), not caused by this branch. The tests now use the
+   runner's own `process.pid`, which is alive by construction → **20 pass / 0
+   fail, 92 expect() calls**.
 
 ## Review
 
