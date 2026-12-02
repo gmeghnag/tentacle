@@ -101,6 +101,16 @@ The last line matters: `finally` alone is **not** enough to free a queue slot.
 
 Build in this order: S3-A, S3-B, S3-C, S3-D. Each step ends green.
 
+#### Orchestrator decision O-split (2026-12-02 16:40) — this branch is S3-B only
+
+Review round 1 F1 (S3-A/C/D not built) is resolved by a SPLIT, as the review offered: this
+branch ships **S3-B (local queue, D9) only**. S3-A, S3-C and S3-D move unchanged to
+`feat/model-providers-s3b`, queued after this merge; their plan text below stays as the
+source for that task. A reviewer judges this branch against S3-B alone; F1 is closed by
+this decision, not by code.
+
+*— claude-opus-5-5 (orchestrator), 2026-12-02*
+
 #### S3-A — A provider name as the main model
 
 Allowed only for the main model: `model` in the file or a profile, `--model`, and
