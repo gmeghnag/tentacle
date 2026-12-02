@@ -280,6 +280,7 @@ import {
 } from "./session-title.ts";
 import { SettledAnswers } from "./settled-answers.ts";
 import { sameRows, subagentRows } from "./subagents-view.ts";
+import { TitleGate, type TitleGateMember } from "./title-gate.ts";
 import { SessionWatchers } from "./watchers.ts";
 
 /**
@@ -532,11 +533,14 @@ export interface RestoredSessionState {
  * provider that answers the title request (absent → never generated: the
  * title stays `auto` unless renamed). `seed`: the title of a session created
  * by `open{title}`. `timeoutMs`: the request's bound (default `TITLE_TIMEOUT_MS`).
+ * `gate`: the daemon-wide arbiter (absent → one of its own, structurally
+ * alone: docs/feat/auto-title-default.md).
  */
 export interface SessionTitling {
   readonly model?: ModelProvider;
   readonly seed?: TitleState;
   readonly timeoutMs?: number;
+  readonly gate?: TitleGate;
 }
 
 /**
@@ -690,6 +694,12 @@ export interface TurnErrorPolicy {
   readonly exposeTurnErrors?: boolean;
   /** Receives every turn failure, unredacted — never silent. */
   readonly onTurnError?: (error: Error) => void;
+  /**
+   * Receives a title request's failure (OD5): its OWN optional channel, so a
+   * background title never reaches the turn-error log (nor a client) as if the
+   * user's turn had failed. Absent → the failure is simply not reported.
+   */
+  readonly onTitleError?: (error: Error) => void;
   /**
    * A TRUST bit: this daemon itself answers an auto-accepted ask
    * (docs/fix/serve-autoaccept-unattended.md). Only `startDaemon` (the user's
@@ -1002,7 +1012,7 @@ export function untilAborted(done: Promise<unknown>, signal: AbortSignal): Promi
   });
 }
 
-export class HostedSession {
+export class HostedSession implements TitleGateMember {
   readonly id: string;
   /**
    * This session's image store (`blob/open`, docs/feat/attachments-upload.md):
@@ -1245,8 +1255,17 @@ export class HostedSession {
   private readonly titleTimeoutMs: number;
   /** The title request in flight; aborted by whatever takes the slot (never in the user's way). */
   private titleJob: AbortController | null = null;
-  /** A title request scheduled at a turn's end (after the steering window), not started yet. */
-  private titleKick: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * A title is wanted at the next quiet moment of the daemon
+   * (docs/feat/auto-title-default.md): set at a turn's end, KEPT across an
+   * abort by the slot (that is what makes the retry happen), cleared by a
+   * settle (a title, a failure), a rename, a clear — or a start that declines.
+   */
+  private wantsTitle = false;
+  /** The daemon-wide arbiter: one title call at a time, aborted by any turn (OD1/OD3). */
+  private readonly gate: TitleGate;
+  /** Leaves the gate when this session ends (it is joined at construction). */
+  private readonly leaveGate: () => void;
   /** Failed title requests in this incarnation (an abort by the slot is not one). */
   private titleFailures = 0;
   /** The autonomous wake (`SessionWake`); absent = never. */
@@ -1375,6 +1394,10 @@ export class HostedSession {
     this.title = restored?.title ?? titling.seed ?? { source: "auto" };
     this.titleModel = titling.model;
     this.titleTimeoutMs = titling.timeoutMs ?? TITLE_TIMEOUT_MS;
+    // Joined BEFORE anything can wake it: the host's one arbiter, or one of its
+    // own when the embedder gave none (a lone session, the old behaviour).
+    this.gate = titling.gate ?? new TitleGate();
+    this.leaveGate = this.gate.join(this);
     this.createdAt = restored?.createdAt ?? now();
     this.lastActiveAt = restored?.lastActiveAt ?? now();
     this.lastDetachAt = this.lastActiveAt;
@@ -1626,6 +1649,9 @@ export class HostedSession {
         this.queue.push({ id, text });
         this.restoredIds.delete(id);
       });
+      // A resumed turn holds the slot from here: no title call survives it, in
+      // any session of this daemon (OD1), exactly as `prompt` does.
+      this.gate.takeSlot();
       this.controller = new AbortController();
       this.activeTurnId = resume.turnId;
       this.turns.set(resume.turnId, {});
@@ -3969,8 +3995,11 @@ export class HostedSession {
       );
     }
     this.assertIdle();
-    // Accepted: a title request never competes with the user's turn.
-    this.abortTitle();
+    // Accepted: no title call survives a turn, in ANY session of this daemon
+    // (OD1): a local server has one slot, so another session's title call would
+    // put this turn behind a background request. Synchronous, before this
+    // turn's own model call.
+    this.gate.takeSlot();
     const controller = new AbortController();
     this.controller = controller;
     this.activeTurnId = turnId;
@@ -4154,7 +4183,7 @@ export class HostedSession {
 
   /** Start the reserved turn: one path, like `prompt` past its checks. */
   private startSuccessor(next: Successor): void {
-    this.abortTitle();
+    this.gate.takeSlot();
     const remaining = next.messages.filter((m) => !this.isDelivered(m.id));
     const ours = new Set(remaining.map((m) => m.id));
     // The cancelled turn's undrained steers carry over (foreign or resumed
@@ -4622,6 +4651,15 @@ export class HostedSession {
     } catch {
       // The embedder's log sink failed: there is nowhere left to report it,
       // and it must not strand the turn as running or reject `drive`.
+    }
+  }
+
+  /** A title request's failure: its OWN channel (OD5), never the turn one. */
+  private reportTitleError(error: unknown): void {
+    try {
+      this.errorPolicy.onTitleError?.(error instanceof Error ? error : new Error(String(error)));
+    } catch {
+      // A failed log sink leaves nothing to report it to — and never a turn error.
     }
   }
 
@@ -5384,27 +5422,40 @@ export class HostedSession {
   }
 
   /**
-   * After a turn's end: ask for a title on the next macrotask — outside the
-   * steering window (`drive`'s INVARIANT) — if the session may still get one.
-   * The macrotask re-checks everything: the slot may be taken by then (a
-   * send-now successor, a new prompt), the title renamed, the session closed.
+   * After a turn's end: a title is wanted at the daemon's next quiet moment.
+   * Outside the steering window (`drive`'s INVARIANT): `gate.wake()` only
+   * schedules one macrotask, which re-reads everything then. The wake is
+   * UNCONDITIONAL — this session may have nothing to ask for, but another's
+   * call was aborted by this turn and waits for exactly this moment (T3).
    */
   private kickTitle(): void {
-    if (
-      this.closed ||
-      !this.titleModel ||
-      this.titleKick !== null ||
-      this.title.source !== "auto"
-    ) {
+    if (!this.closed && this.titleModel && this.title.source === "auto") {
+      this.wantsTitle = true;
+    }
+    this.gate.wake();
+  }
+
+  /**
+   * The gate's start: run this session's title call if it still may. Declining
+   * drops the wish (the next turn end asks again); an ABORT later on keeps it
+   * (the retry is the point) — the wish is cleared where a call SETTLES.
+   */
+  startTitle(): void {
+    if (this.closed || this.running || !this.mayGenerate()) {
+      this.wantsTitle = false;
       return;
     }
-    this.titleKick = setTimeout(() => {
-      this.titleKick = null;
-      if (this.running || !this.mayGenerate()) {
-        return;
-      }
-      void this.generateTitle();
-    }, 0);
+    void this.generateTitle();
+  }
+
+  /** A title call is in flight (the gate's view). */
+  get titling(): boolean {
+    return this.titleJob !== null;
+  }
+
+  /** This session wants a title at the next quiet moment (the gate's view). */
+  get titleWanted(): boolean {
+    return this.wantsTitle;
   }
 
   private mayGenerate(): boolean {
@@ -5417,8 +5468,8 @@ export class HostedSession {
     });
   }
 
-  /** Abort the title request in flight (synchronous). Not a failure: the next turn end retries. */
-  private abortTitle(): void {
+  /** Abort the title request in flight (synchronous). Not a failure: the next quiet moment retries. */
+  abortTitle(): void {
     const job = this.titleJob;
     this.titleJob = null;
     job?.abort();
@@ -5428,14 +5479,19 @@ export class HostedSession {
    * One title request, fire-and-forget: never awaited by anything, never
    * throws out. Success over an `auto` title → `model`, persisted, streamed.
    * An error, a timeout or an unusable reply → still `auto` (the first
-   * message — never untitled), logged through the turn-error sink (the
-   * daemon's log, never a terminal), counted. An abort by the slot (or a
-   * rename, a close) → nothing, not counted.
+   * message — never untitled), reported through `onTitleError` (OD5: never the
+   * turn channel — a client is never told its turn failed over a title),
+   * counted. An abort by the slot → nothing, not counted, and the wish
+   * survives so the next quiet moment retries it.
    */
   private async generateTitle(): Promise<void> {
     const model = this.titleModel;
     const input = titleInput(this.session.messages);
     if (!model || !input) {
+      // Nothing to ask with or about (a settings sync took the model away): the
+      // wish is dropped here, never left standing first in the gate's queue
+      // (Review round 1, F2).
+      this.wantsTitle = false;
       return;
     }
     const job = new AbortController();
@@ -5462,9 +5518,13 @@ export class HostedSession {
       this.titleJob = null;
     }
     // Taken over (a turn, a compaction, a rename, a close): not ours to finish.
+    // The wish SURVIVES a slot's abort — the next quiet moment retries it (OD1).
     if ((job.signal.aborted && !timedOut) || this.closed) {
       return;
     }
+    // Settled on its own, one way or the other: this session stops waiting, and
+    // the next waiting session goes (one call at a time, OD3).
+    this.wantsTitle = false;
     // A provider may end its stream quietly on an abort.
     if (timedOut) {
       failure = `no answer within ${this.titleTimeoutMs}ms`;
@@ -5472,16 +5532,19 @@ export class HostedSession {
     const text = failure === null ? cleanTitle(raw) : null;
     if (text === null) {
       this.titleFailures++;
-      this.reportTurnError(
+      this.reportTitleError(
         new Error(`title generation failed: ${failure ?? "the model returned no usable title"}`),
       );
+      this.gate.wake();
       return;
     }
     const next = applyGenerated(this.title, text);
     if (next === this.title || next.source === "auto") {
+      this.gate.wake();
       return;
     }
     this.setTitle(next);
+    this.gate.wake();
   }
 
   /** A chosen title is now the session's: on disk (a capture), then to every client. */
@@ -5517,7 +5580,10 @@ export class HostedSession {
       );
     }
     this.abortTitle();
+    // The user chose a name: no model title for this session until it is cleared.
+    this.wantsTitle = false;
     this.setTitle(applyRename(this.title, text));
+    this.gate.wake();
     return { text, source: "user" };
   }
 
@@ -5575,7 +5641,7 @@ export class HostedSession {
       throw new RpcError(DomainErrorCode.Cancelled, "compaction cancelled");
     }
     // The compaction's model call goes first (one slot on a local server).
-    this.abortTitle();
+    this.gate.takeSlot();
     const controller = new AbortController();
     this.controller = controller;
     this.compacting = true;
@@ -5646,10 +5712,7 @@ export class HostedSession {
         }
       : null;
     this.abortTitle();
-    if (this.titleKick !== null) {
-      clearTimeout(this.titleKick);
-      this.titleKick = null;
-    }
+    this.wantsTitle = false;
     // BEFORE the barrier: its segment's `title` entry must reflect the reset. A
     // `user` rename stays (it names the session, which goes on).
     // An `auto` title's PIN drops too: the fresh chat has no first message yet,
@@ -5686,6 +5749,8 @@ export class HostedSession {
     this.persist();
     this.log.checkpoint();
     this.publishQueue();
+    // This session dropped its wish; another may have been waiting on it.
+    this.gate.wake();
     this.kickWake();
     return result;
   }
@@ -5793,10 +5858,10 @@ export class HostedSession {
     this.closed = true;
     this.controller?.abort();
     this.abortTitle();
-    if (this.titleKick !== null) {
-      clearTimeout(this.titleKick);
-      this.titleKick = null;
-    }
+    // Out of the arbiter, then the others go: a session that closed mid-turn
+    // was what they were waiting for (T6).
+    this.leaveGate();
+    this.gate.wake();
     if (this.wakeKick !== null) {
       clearTimeout(this.wakeKick);
       this.wakeKick = null;

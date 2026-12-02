@@ -181,6 +181,38 @@ describe("light Markdown paints the md.* tokens", () => {
     expect(out).not.toContain("\u001b[34m");
   });
 
+  test("a chalk level raised after the first render still paints the tokens", async () => {
+    // `chalk.hex(…)` bakes the level in force when it is CALLED (chalk 5 reads it
+    // in the `hex` getter), so a renderer cached at level 0 emits ansi16 codes
+    // forever. The gate's `--parallel` run had already rendered light Markdown at
+    // level 0 in another file of the SAME process, so its `chalk.level = 3` met a
+    // poisoned renderer and every token assertion in this block fell. Only a
+    // fresh process can show it: this file's own renders already built the cache
+    // at level 3.
+    const tuiDir = fileURLToPath(new URL("..", import.meta.url));
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `const { default: chalk } = await import("chalk");
+         const { renderMarkdown } = await import("./src/markdown.ts");
+         const { tokens } = await import("./src/theme.ts");
+         chalk.level = 0;
+         const tick = String.fromCharCode(96);
+         const md = tick + "code" + tick;
+         renderMarkdown(md, "light");
+         chalk.level = 3;
+         const out = renderMarkdown(md, "light");
+         const open = chalk.hex(tokens.light.md.code)("X").replace("X\u001b[39m", "");
+         process.stdout.write(out.includes(open + "code") ? "ok" : "bad " + JSON.stringify(out));`,
+      ],
+      { cwd: tuiDir, stdout: "pipe", stderr: "pipe" },
+    );
+    const out = await new Response(child.stdout).text();
+    expect(await child.exited).toBe(0);
+    expect(out).toBe("ok");
+  });
+
   test("switching back to dark restores the dark rendering", () => {
     setThemeMode("light");
     renderMarkdown("`code`");

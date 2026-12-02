@@ -278,7 +278,10 @@ export async function missingPrerequisites(
 export function harnessConfigText(): string {
   return `${JSON.stringify(
     {
-      model: { images: true },
+      // Titles are ON by default (docs/feat/auto-title-default.md OD6): pin them
+      // OFF here. The mock model answers a script, so a title call would spend a
+      // scripted reply, and the flows that read the title would read that reply.
+      model: { images: true, autoTitle: false },
       // docs/feat/mobile-session-info.md flow 25: one working stdio server and one
       // that cannot start, so Session info has a `connected` row with tools AND a
       // `failed` row with an error. MCP connects OFF the start path, so this costs

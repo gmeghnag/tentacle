@@ -54,7 +54,7 @@ card cannot disagree; the long notes a row cannot hold are on the card.
 | `mcpServers.*.url` | — | — | The server's MCP endpoint (an http server). |
 | `model.apiKey` | `TENTACLE_MODEL_API_KEY` | — | A literal API key — stored in plaintext (prefer `apiKeyCommand`). |
 | `model.apiKeyCommand` | — | — | A shell command whose stdout is the key; never written to disk. |
-| `model.autoTitle` | — | false | Ask a model to name each session after its first exchange. |
+| `model.autoTitle` | — | true | Ask a model to name each session after its first exchange. |
 | `model.baseURL` | `TENTACLE_MODEL_BASE_URL` | `http://localhost:8080/v1` (openai) or `https://api.anthropic.com/v1` (anthropic) | The endpoint, including its API version. |
 | `model.contextWindow` | `TENTACLE_CONTEXT_WINDOW` | 128000 | The context window in tokens: the fill meter and the model's context line. |
 | `model.imageDetail` | — | — | The detail image_view sends a PDF's picture at: auto, low or high. |

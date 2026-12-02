@@ -156,8 +156,11 @@ describe("serve: the daemon answers an auto-accepted ask itself", () => {
       await until(() => phone.updates.some((u) => u.type === "permission_request"));
       await phone.request("session/detach", { sessionId: "S" });
       phone.ws.close();
-      // The daemon answers it itself: the turn ends and the tool ran (round 2).
-      await until(() => requests.length === 2, 8000);
+      // The daemon answers it itself: the turn ends and the tool ran (a round
+      // carrying the tool's result). Not `requests.length === 2`: a session that
+      // is on titles by default (`autoTitle`, docs/feat/auto-title-default.md)
+      // adds one later call, so the count can step 1 → 3 between polls.
+      await until(() => requests.some((msgs) => msgs.some((m) => m.role === "tool")), 8000);
 
       const later = await client(handle.url);
       const opened = await later.request("session/open", { sessionId: "S" });

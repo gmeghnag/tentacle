@@ -954,6 +954,11 @@ async function reloadedHost(
     toolsReady: () => mcpHub.ready(),
     // A remote client gets an opaque turn error; the real one is logged here.
     ...(options.onError ? { onTurnError: options.onError } : {}),
+    // A failed title request is a NOTICE, not an error (OD5): its own line,
+    // never through `onError`, so the daemon log does not read like a breakage.
+    ...(options.onNotice
+      ? { onTitleError: (error: Error) => options.onNotice?.(`title: ${error.message}`) }
+      : {}),
     // ITS host is the user's own machine (AGENTS §7 — the only daemon that
     // persists for that reason), so a client attached to it may see the real
     // text of a failed turn — sanitized and bounded, never a raw upstream body
@@ -1634,6 +1639,8 @@ export function podSessionHost(
     // than it needs, and stays symmetric with `serve`); the real one goes to
     // the daemon's stderr log (piped + routed by the laptop, never inherited).
     ...(log ? { onTurnError: (error: Error) => log(`error: ${error.message}`) } : {}),
+    // No `onTitleError` here (OD5): a pod omits a title failure — a background
+    // title that failed is not worth a line per pod session in the laptop's log.
     createAgent: (
       cwd,
       { modelLink, settings, reuse, attachments, attachmentFiles, artifacts, hop },

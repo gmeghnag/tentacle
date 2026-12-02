@@ -42,8 +42,10 @@ export const ModelConfigSchema = z
     model: z.string().min(1).optional(),
     /**
      * Ask a model for each session's title after its first exchange. Default
-     * false: the title is the first user message (and `/rename`). On a pod
-     * (`run`/`attach`) the LAPTOP's value decides.
+     * true (docs/feat/auto-title-default.md): one small call per session,
+     * aborted the moment a turn starts. `false`: the title is the first user
+     * message (and `/rename`). On a pod (`run`/`attach`) the LAPTOP's value
+     * decides — and a pod with no carried settings never turns it on.
      */
     autoTitle: z.boolean().optional(),
     /**
