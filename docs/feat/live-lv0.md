@@ -208,3 +208,10 @@ Attacks tried: a §7 invariant touched (none); whether the stop was legitimate (
 - Regressions: none. Mutation n/a (no code). Lint clean (3079 files), typecheck no errors.
 
 *— claude-opus-5-5, 2026-12-02*
+
+### Executor re-run (load-bearing check)
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+Re-ran `.tentacle/tmp/live-lv0/bin/lv0-e3 5`: still `SCStreamErrorDomain Code=-3801 "The user declined TCCs for application, window, display capture"`. The load-bearing check (occluded window keeps its pixels) cannot run without the Screen Recording grant for `bin/lv0-e3`; per the TCC stop rule I STOP. No code, no changelog fragment, no schema change, no mutations (docs only). Unchanged from "Fix round 1 (review round 4)": E3, arms (a)/(b)/(c), loss/glass-to-glass, «LV0 results», NAT section and `~/Desktop/prova-lv0.html` remain to do.
+Owner action: System Settings → Privacy & Security → Screen & System Audio Recording → ON for `/Users/gmeghnag/tentacle/.tentacle/tmp/live-lv0/bin/lv0-e3`, then re-run.
