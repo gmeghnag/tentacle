@@ -310,6 +310,37 @@ there until it is deleted or the pod is removed.
 
 **Checked:** `bun test` on the new files, `packages/core`, `exec/test/host-execution.test.ts`, the agent image/context tests, `cli/test/image-hosts.test.ts` all green; `biome check` clean on `packages/core exec agent` and the cli test; `tsc` shows no error in touched files (pre-existing unrelated `URL`/`RequestInfo` errors in a2a files and missing mobile modules). Full gate not run (orchestrator's script).
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+1. **Retry (finding 1): fixed.** `agent/saved-images.ts`: only successes are
+   remembered per image id (`files`). The decision is per sent message
+   (`messages`, keyed by its `attachments` array, which survives the copies made
+   by compaction and context lines). A new message with a failed photo tries
+   again; messages already sent never gain a line. **Drift** from Design step 3
+   ("outcome per image id").
+2. **Old images (finding 2): fixed.** T5 now has `toolImages` + `image_view` and
+   asserts the picture is gone while the path line stays (after the placeholder).
+3. **Missing tests (finding 3): fixed.** T11 (file already there, same bytes) and
+   T12 (cancel during the save).
+
+**Red first:** T10 failed on the old code on its assertion (third request had
+`"three"` with no path line). T5, T11, T12 cover behaviour that already worked, so
+their red is the mutation.
+
+| Mutation (restored after each) | Red |
+|---|---|
+| Failures cached per image id | T10 |
+| Decision keyed by the message object, not its `attachments` array | T6, T10 |
+| Lines added after `projectOldImages` | T5 |
+| `same` treated as not saved | T11 |
+| Cancel records a result | T12 |
+
+**Checked:** `saved-images`, `loop-old-images`, `old-images`, cli `image-hosts`,
+`place-file`, `attachment-file-name`: 51 pass, 0 fail. `biome check` clean on the
+3 changed code files. Typecheck and full gate not run (orchestrator's script).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-02* (fresh context; the plan was written by the same

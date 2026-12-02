@@ -19,8 +19,21 @@ import {
   attachmentFileName,
 } from "@tentacle/core";
 
-/** Image id → the saved file name, or `null` = decided: no file (so no line), for the agent's life. */
-export type SavedImages = Map<string, string | null>;
+/**
+ * What the agent has decided, for its life. A message is keyed by its
+ * `attachments` ARRAY: copies of a message (compaction, context lines) keep it,
+ * a newly sent message brings a new one.
+ */
+export interface SavedImages {
+  /** Image id → its saved file name. Successes only: a failure is tried again. */
+  readonly files: Map<string, string>;
+  /** A handled message → its saved files (maybe none). Its lines never change. */
+  readonly messages: WeakMap<readonly AttachmentRef[], readonly string[]>;
+}
+
+export function createSavedImages(): SavedImages {
+  return { files: new Map(), messages: new WeakMap() };
+}
 
 const IGNORE_FILE = `${PROJECT_PATHS.attachments}/.gitignore`;
 
@@ -34,34 +47,21 @@ export function savedImageLine(file: string): string {
  * lines in front of its content (ref order; an empty content gets the lines
  * only). A copy per such message, cached in `copies` so it keeps its identity
  * across requests (the context anchor compares by identity); every other
- * message, and a history with nothing saved, comes back AS ITSELF. A message
- * is cached only once every one of its refs is decided.
+ * message, and a history with nothing saved, comes back AS ITSELF.
  */
 export function withSavedImageLines(
   history: readonly ChatMessage[],
-  saved: ReadonlyMap<string, string | null>,
+  saved: SavedImages,
   copies: WeakMap<ChatMessage, ChatMessage>,
 ): readonly ChatMessage[] {
   let out: ChatMessage[] | undefined;
   history.forEach((message, index) => {
-    const refs = message.role === "user" ? (message.attachments ?? []) : [];
-    if (refs.length === 0) {
+    if (message.role !== "user" || message.attachments === undefined) {
       return;
     }
     let copy = copies.get(message);
     if (copy === undefined) {
-      const lines: string[] = [];
-      const seen = new Set<string>();
-      let decided = true;
-      for (const ref of refs) {
-        const file = saved.get(ref.id);
-        if (file === undefined) {
-          decided = false;
-        } else if (file !== null && !seen.has(ref.id)) {
-          seen.add(ref.id);
-          lines.push(savedImageLine(file));
-        }
-      }
+      const lines = (saved.messages.get(message.attachments) ?? []).map(savedImageLine);
       if (lines.length === 0) {
         return;
       }
@@ -70,9 +70,7 @@ export function withSavedImageLines(
         content:
           message.content === "" ? lines.join("\n") : `${lines.join("\n")}\n${message.content}`,
       };
-      if (decided) {
-        copies.set(message, copy);
-      }
+      copies.set(message, copy);
     }
     out ??= [...history];
     out[index] = copy;
@@ -85,10 +83,10 @@ function sha256Hex(bytes: Uint8Array): string {
 }
 
 /**
- * Save every image of a user message not decided yet. Each outcome is recorded
- * in `saved` (a failure of any kind records `null` and never throws: a photo
- * that cannot be saved just gets no line). An aborted `signal` stops at once
- * and records nothing for the image in hand, so the next turn tries it again.
+ * Save the images of every user message not decided yet, and decide it. A
+ * failure of any kind never throws: that photo just gets no line on that
+ * message, and a later message carrying it tries again. An aborted `signal`
+ * stops at once and leaves the message in hand undecided, for the next turn.
  */
 export async function saveImages(
   messages: readonly ChatMessage[],
@@ -102,22 +100,28 @@ export async function saveImages(
     return;
   }
   for (const message of messages) {
-    if (message.role !== "user") {
+    const refs = message.role === "user" ? message.attachments : undefined;
+    if (refs === undefined || saved.messages.has(refs)) {
       continue;
     }
-    for (const ref of message.attachments ?? []) {
-      if (saved.has(ref.id)) {
-        continue;
+    const files = new Set<string>();
+    for (const ref of refs) {
+      let file = saved.files.get(ref.id) ?? null;
+      if (file === null) {
+        if (signal?.aborted) {
+          return;
+        }
+        file = await saveOne(ref, place, source, signal);
+        if (signal?.aborted) {
+          return;
+        }
       }
-      if (signal?.aborted) {
-        return;
+      if (file !== null) {
+        saved.files.set(ref.id, file);
+        files.add(file);
       }
-      const outcome = await saveOne(ref, place, source, signal);
-      if (signal?.aborted) {
-        return;
-      }
-      saved.set(ref.id, outcome);
     }
+    saved.messages.set(refs, [...files]);
   }
 }
 

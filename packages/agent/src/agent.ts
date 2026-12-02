@@ -132,7 +132,7 @@ import {
   spawnDependencies,
   spawnKindOf,
 } from "./round-plan.ts";
-import { type SavedImages, saveImages, withSavedImageLines } from "./saved-images.ts";
+import { createSavedImages, saveImages, withSavedImageLines } from "./saved-images.ts";
 import type { SessionGrants } from "./session-grants.ts";
 import { EMPTY_SKILL_LISTING, type SkillListing, userRescanListing } from "./session-skills.ts";
 import { ThinkingClock } from "./thinking-clock.ts";
@@ -976,10 +976,10 @@ export class Agent {
   private readonly anchors = new WeakMap<ChatMessage[], ContextAnchor>();
   /**
    * Attached images saved in the workspace (docs/fix/image-attachment-file.md):
-   * image id → file name, or `null` = no file. Decided once per id, for this
-   * agent's life, so a path line never appears or disappears between requests.
+   * decided once per sent message, for this agent's life, so a path line never
+   * appears or disappears between requests.
    */
-  private readonly savedImages: SavedImages = new Map();
+  private readonly savedImages = createSavedImages();
   /** The model's copy of each user message that got path lines (stable identity). */
   private readonly savedCopies = new WeakMap<ChatMessage, ChatMessage>();
   /**

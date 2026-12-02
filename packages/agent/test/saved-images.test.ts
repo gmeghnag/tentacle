@@ -18,9 +18,10 @@ import {
   type ModelProvider,
   type StreamEvent,
   type TokenCounter,
+  type ToolImageStore,
 } from "@tentacle/core";
 import { HostExecution } from "@tentacle/exec";
-import { ToolRegistry } from "@tentacle/tools";
+import { ToolRegistry, createImageViewTool } from "@tentacle/tools";
 import { Agent } from "../src/agent.ts";
 import { Session } from "../src/session.ts";
 
@@ -56,19 +57,33 @@ function spyModel(promptTokens = 0): { model: ModelProvider; requests: ChatReque
   return { model, requests };
 }
 
+/** Holds everything: with `image_view` registered, it turns image ageing on. */
+const toolImages: ToolImageStore = {
+  putTool: async () => ({ refused: "not used" }),
+  resolve: () => ({ kind: "none" }),
+  holds: () => true,
+  read: async () => null,
+};
+
 function build(
   images: ReadonlyArray<{ ref: AttachmentRef; bytes: Uint8Array }>,
   options: {
     env?: ExecutionEnvironment;
     model?: ModelProvider;
     counter?: TokenCounter;
+    ageing?: boolean;
   } = {},
 ): { agent: Agent; requests: ChatRequest[] } {
   const spy = spyModel(options.counter ? 1000 : 0);
   const byId = new Map(images.map((i) => [i.ref.id, i.bytes]));
+  const tools = new ToolRegistry();
+  if (options.ageing) {
+    tools.register(createImageViewTool());
+  }
   const agent = new Agent({
     model: options.model ?? spy.model,
-    tools: new ToolRegistry(),
+    tools,
+    ...(options.ageing ? { toolImages } : {}),
     env: options.env ?? new HostExecution({ cwd, root: cwd }),
     systemPrompt: "sys",
     attachments: { read: async (ref) => byId.get(ref.id) ?? null },
@@ -166,7 +181,7 @@ describe("saved images", () => {
 
   test("T5: later rounds and turns send identical earlier text; an aged image keeps its path line", async () => {
     const first = image(3, "a.png");
-    const { agent, requests } = build([first]);
+    const { agent, requests } = build([first], { ageing: true });
     const session = new Session(agent, "s");
     await turn(session, "one", [first.ref]);
     await turn(session, "two");
@@ -177,7 +192,11 @@ describe("saved images", () => {
     expect(userContents(requests[1])[0]).toBe(userContents(requests[0])[0] ?? "");
     // After enough answered turns the picture itself is not resent, the path stays.
     const last = requests[requests.length - 1];
-    expect(userContents(last)[0]).toContain(line);
+    const aged = last?.messages.find((m) => m.role === "user");
+    expect(aged?.attachments).toBeUndefined();
+    // Placeholder first (the picture is gone), then the path line and the text.
+    expect(userContents(last)[0]?.endsWith(`\n${line}\none`)).toBe(true);
+    expect(userContents(last)[0]).toContain(`image_view ${first.ref.id.slice(0, 12)}`);
   });
 
   test("T6: after a one-round image turn the next count still uses the anchor", async () => {
@@ -239,6 +258,81 @@ describe("saved images", () => {
     mkdirSync(join(cwd, dir), { recursive: true });
     expect((await run(null))[0]).toBe("old");
     expect(existsSync(path)).toBe(false);
+  });
+});
+
+describe("saved images: retries", () => {
+  test("T10: a photo that failed is tried again when attached again; sent messages keep their bytes", async () => {
+    const img = image(6, "r.png");
+    let available = false;
+    const spy = spyModel();
+    const agent = new Agent({
+      model: spy.model,
+      tools: new ToolRegistry(),
+      env: new HostExecution({ cwd, root: cwd }),
+      systemPrompt: "sys",
+      attachments: { read: async () => (available ? img.bytes : null) },
+    });
+    const session = new Session(agent, "s");
+    await turn(session, "one", [img.ref]);
+    expect(userContents(spy.requests[0])).toEqual(["one"]);
+    available = true;
+    // No new attach: the message already sent is not touched.
+    await turn(session, "two");
+    expect(userContents(spy.requests[1])).toEqual(["one", "two"]);
+    // A copy of the sent message (as compaction makes) is still that message.
+    const index = session.messages.findIndex((m) => m.role === "user");
+    const sent = session.messages[index];
+    if (sent !== undefined) {
+      session.messages[index] = { ...sent };
+    }
+    await turn(session, "three", [img.ref]);
+    const line = `[image saved at ${dir}/${img.ref.id.slice(0, 12)}-r.png]`;
+    expect(userContents(spy.requests[2])).toEqual(["one", "two", `${line}\nthree`]);
+    expect([...readFileSync(join(cwd, dir, `${img.ref.id.slice(0, 12)}-r.png`))]).toEqual([
+      ...img.bytes,
+    ]);
+    await turn(session, "four");
+    expect(userContents(spy.requests[3])).toEqual(["one", "two", `${line}\nthree`, "four"]);
+  });
+
+  test("T11: a new agent finds the file already there with the same bytes: the line is there", async () => {
+    const img = image(7, "s.png");
+    const line = `[image saved at ${dir}/${img.ref.id.slice(0, 12)}-s.png]`;
+    for (const text of ["first", "again"]) {
+      const { agent, requests } = build([img]);
+      await turn(new Session(agent, "s"), text, [img.ref]);
+      expect(userContents(requests[0])).toEqual([`${line}\n${text}`]);
+    }
+  });
+
+  test("T12: a cancel during the save leaves the image for the next turn", async () => {
+    const img = image(8, "c.png");
+    const controller = new AbortController();
+    const spy = spyModel();
+    const agent = new Agent({
+      model: spy.model,
+      tools: new ToolRegistry(),
+      env: new HostExecution({ cwd, root: cwd }),
+      systemPrompt: "sys",
+      attachments: {
+        read: async () => {
+          if (!controller.signal.aborted) {
+            controller.abort();
+            throw new Error("aborted");
+          }
+          return img.bytes;
+        },
+      },
+    });
+    const session = new Session(agent, "s");
+    for await (const _ of session.send("look", controller.signal, { attachments: [img.ref] })) {
+      // drain
+    }
+    expect(spy.requests.length).toBe(0);
+    await turn(session, "next");
+    const line = `[image saved at ${dir}/${img.ref.id.slice(0, 12)}-c.png]`;
+    expect(userContents(spy.requests[0])).toEqual([`${line}\nlook`, "next"]);
   });
 });
 
