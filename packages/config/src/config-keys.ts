@@ -394,6 +394,8 @@ export function nearestKeys(input: string, paths: readonly string[], max = 3): r
  */
 export const NON_KEY_ENV: readonly string[] = [
   "TENTACLE_CONFIG_DIR",
+  // The ports a first start asks for a model server (not documented; tests set it).
+  "TENTACLE_HOME_PORTS",
   "TENTACLE_PACKAGE_DIR",
   "TENTACLE_PROFILE",
   "TENTACLE_PROJECT_DIR",

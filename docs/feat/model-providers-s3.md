@@ -576,3 +576,5 @@ files). Typecheck and lint are clean. The full suite was not run.
 deleting a line, and it left finding 1 for the orchestrator.
 
 *— claude-opus-5-5, 2026-12-02*
+
+**S3-A, S3-C and S3-D:** built on `feat/model-providers-s3b`; their Execution and Review are in [`model-providers-s3b.md`](model-providers-s3b.md).

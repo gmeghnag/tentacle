@@ -22,10 +22,11 @@ import { ChannelError, explainVersionMismatch, webSocketChannelFactory } from "@
 import type { PermissionBroker } from "@tentacle/core";
 import { type DaemonRecord, processAlive, readDaemonRecords } from "@tentacle/daemon";
 import type { EngineEndpoint } from "@tentacle/docker";
+import { listModels } from "@tentacle/providers";
 import type { DuplexChannel } from "@tentacle/transport";
 import type { HopSpec, HopWorkload } from "@tentacle/tui";
 import { workloadText } from "@tentacle/tui";
-import { type TentacleConfig, networkValueProblem } from "./config.ts";
+import { type TentacleConfig, networkValueProblem, withRunModel } from "./config.ts";
 import { DEFAULT_STALE_AFTER_MS } from "./discovery.ts";
 import { WorkloadNotFoundError } from "./engine-host.ts";
 import type { EngineHost, EngineKind } from "./engine-host.ts";
@@ -53,6 +54,7 @@ import {
   createLocalRuntime,
   startWorkerRuntime,
 } from "./local-runtime.ts";
+import { unknownModelLine } from "./model-provider.ts";
 import { DAEMON_TOKEN_REFUSAL, type DaemonPick, pickDaemon } from "./serve-pick.ts";
 import type { EnsureDaemonResult } from "./serve-start.ts";
 import { type HopBuild, type HopBuilt, errorText } from "./session-hop.ts";
@@ -125,6 +127,12 @@ export interface HopTargetDeps {
    * and D7(a) then reads as "no run" — which is why `main.ts` always passes it.
    */
   readonly detachedRun?: (workload: HopWorkload) => boolean;
+  /**
+   * Asks a server for its models (S3-A: a main model that names a provider and
+   * has no id yet is asked AGAIN before a container records it). Production:
+   * `listModels`.
+   */
+  readonly listModels?: typeof listModels;
   /**
    * Test seam: how the local target constructs its worker (production leaves it
    * out — `startWorkerRuntime`'s URL form). A hop's failure path is otherwise
@@ -484,6 +492,31 @@ function containerPlan(deps: {
 }
 
 /**
+ * The config a container may record: a main model with no id yet (a provider
+ * name) is asked AGAIN first, before any question or any container, so a refused
+ * move creates nothing. A string is the refusal line.
+ */
+async function withKnownModel(deps: HopTargetDeps): Promise<TentacleConfig | string> {
+  const { config } = deps;
+  if (config.mainProvider === undefined) {
+    return config;
+  }
+  const found = await (deps.listModels ?? listModels)({
+    kind: config.provider,
+    baseURL: config.baseURL,
+    ...(config.apiKey ? { apiKey: config.apiKey } : {}),
+  });
+  const id = found.kind === "ok" ? (found.id ?? found.ids[0]) : undefined;
+  if (id === undefined) {
+    return unknownModelLine({
+      ...config,
+      ...(found.kind === "ok" ? { mainProviderAnswer: "empty" as const } : {}),
+    });
+  }
+  return withRunModel(config, id);
+}
+
+/**
  * A NEW docker/podman container (D1 step 2, D5, D6): the mount plan and its gate
  * first (nothing is created for a refusal), then `startEngineRuntime` — kept.
  * A pod is attach-only (decision 1), so it is refused here rather than built.
@@ -494,7 +527,11 @@ async function containerTarget(
   _sessionId: string,
   opts: HopBuildOpts = {},
 ): Promise<HopBuild> {
-  const { config } = deps;
+  const known = await withKnownModel(deps);
+  if (typeof known === "string") {
+    return { kind: "failed", notice: `not moved: ${untrustedText(known)}` };
+  }
+  const config = known;
   const engine = containerEngine(config);
   if (engine === null) {
     return { kind: "failed", notice: "not moved: no docker or podman engine is set" };

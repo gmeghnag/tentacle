@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_CONFIG_JSONC } from "../src/defaults.ts";
+import { keyDoc } from "../src/key-docs.ts";
 import { loadConfig } from "../src/load.ts";
 import { applyProfile } from "../src/profile.ts";
 import { resolveConfig } from "../src/resolve.ts";
@@ -67,6 +67,6 @@ describe("mount.hide / mount.hideExtra", () => {
   });
 
   test("the config template documents the keys", () => {
-    expect(DEFAULT_CONFIG_JSONC).toContain('"hideExtra"');
+    expect(keyDoc("mount.hideExtra")).toBeDefined();
   });
 });

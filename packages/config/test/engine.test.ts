@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_CONFIG_JSONC } from "../src/defaults.ts";
+import { keyDoc } from "../src/key-docs.ts";
 import { applyProfile } from "../src/profile.ts";
 import { resolveConfig } from "../src/resolve.ts";
 import { FileConfigSchema } from "../src/schema.ts";
@@ -41,6 +41,6 @@ describe("engine", () => {
   });
 
   test("the config template documents the key", () => {
-    expect(DEFAULT_CONFIG_JSONC).toContain('// "engine": "kubernetes",');
+    expect(keyDoc("engine")).toBeDefined();
   });
 });

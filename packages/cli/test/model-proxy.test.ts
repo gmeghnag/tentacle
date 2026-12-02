@@ -217,7 +217,7 @@ describe("the pod daemon's agent (serve --stdio --model-proxy): the LAPTOP's aut
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), "model-proxy-titles-"));
     process.env.TENTACLE_CONFIG_DIR = join(dir, "config");
-    config = await loadConfig({ cwd: dir });
+    config = await loadConfig({ cwd: dir, model: "default" });
   });
   afterAll(async () => {
     if (saved === undefined) Reflect.deleteProperty(process.env, "TENTACLE_CONFIG_DIR");
@@ -290,7 +290,7 @@ describe("the pod daemon's agent: context lines on the laptop's window", () => {
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), "model-proxy-context-"));
     process.env.TENTACLE_CONFIG_DIR = join(dir, "config");
-    config = await loadConfig({ cwd: dir });
+    config = await loadConfig({ cwd: dir, model: "default" });
   });
   afterAll(async () => {
     if (saved === undefined) Reflect.deleteProperty(process.env, "TENTACLE_CONFIG_DIR");

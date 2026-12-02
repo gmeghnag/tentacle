@@ -56,6 +56,70 @@ const run = (
 
 const backups = () => readdirSync(dir).filter((name) => name.includes(".bak-"));
 
+describe("config migrate: an untouched first-run file (S3-C C4)", () => {
+  const folder = join(import.meta.dir, "../../config/test/fixtures/former-defaults");
+  const former = (): string =>
+    readFileSync(join(folder, readdirSync(folder).sort()[0] ?? ""), "utf8");
+  const probing = (ports: number[], over: Parameters<typeof run>[0] = {}) =>
+    runConfig({
+      env: over.env ?? {},
+      op: { kind: "migrate" },
+      configPath: path,
+      json: false,
+      yes: true,
+      isStdinTerminal: true,
+      now: () => new Date(2026, 11, 2, 9, 8, 7),
+      probeHome: async () => ports,
+    });
+
+  test("a local server on 8080 stays local with a cloud key set; the backup holds the old bytes", async () => {
+    const old = former();
+    writeFileSync(path, old);
+    const result = await probing([8080], { env: { ANTHROPIC_API_KEY: "sk-ant-secret" } });
+    expect(result.code).toBe(0);
+    expect(readFileSync(path, "utf8")).toContain(
+      '"home": { "baseURL": "http://127.0.0.1:8080/v1" }',
+    );
+    expect(readFileSync(path, "utf8")).toContain('"model": "home"');
+    expect(result.out).not.toContain("this changes the model server");
+    expect(result.out).not.toContain("sk-ant-secret");
+    const [backup] = backups();
+    expect(readFileSync(join(dir, backup ?? ""), "utf8")).toBe(old);
+  });
+
+  test("8080 silent and a key set: sonnet, and the preview names both servers", async () => {
+    writeFileSync(path, former());
+    const result = await probing([], { env: { ANTHROPIC_API_KEY: "sk-ant-secret" } });
+    expect(result.code).toBe(0);
+    expect(readFileSync(path, "utf8")).toContain('"model": "sonnet"');
+    expect(result.out).toContain(
+      "this changes the model server from http://localhost:8080/v1 to https://api.anthropic.com/v1",
+    );
+    expect(result.out + result.err).not.toContain("sk-ant-secret");
+  });
+
+  test("a file the user changed is not offered the new one, and no port is asked", async () => {
+    writeFileSync(path, `${former()}\n// mine\n`);
+    let asked = 0;
+    const result = await runConfig({
+      env: {},
+      op: { kind: "migrate" },
+      configPath: path,
+      json: false,
+      yes: true,
+      isStdinTerminal: true,
+      probeHome: async () => {
+        asked++;
+        return [];
+      },
+    });
+    expect(asked).toBe(0);
+    expect(result.out + result.err).not.toContain("this changes the model server");
+    expect(readFileSync(path, "utf8")).toBe(`${former()}\n// mine\n`);
+    expect(backups()).toEqual([]);
+  });
+});
+
 describe("config migrate", () => {
   const KEYLESS = '{ "model": { "model": "big" }, "models": { "fast": { "model": "small" } } }';
 

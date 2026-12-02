@@ -6,10 +6,21 @@
  * blip shows nothing on screen, and this line is its only trace.
  */
 import type { AgentType, SubagentModel } from "@tentacle/agent";
-import { type PublishedModels, type TentacleConfig, pickSubagentModel } from "@tentacle/config";
+import {
+  type PublishedModels,
+  type TentacleConfig,
+  addressLabel,
+  pickSubagentModel,
+} from "@tentacle/config";
 import type { ModelProvider } from "@tentacle/core";
 import type { ModelSwitch } from "@tentacle/daemon";
-import { type CreateModelProviderOptions, createModelProvider } from "@tentacle/providers";
+import {
+  type CreateModelProviderOptions,
+  type ListModelsOptions,
+  type ModelList,
+  createModelProvider,
+  listModels,
+} from "@tentacle/providers";
 import { logModelRetry } from "./daemon-log.ts";
 
 /** How a provider is built; tests inject a spy (`BuildAgentOptions.createProvider`). */
@@ -134,7 +145,8 @@ export interface LiveModelSwitch extends ModelSwitch {
   readonly provider: ModelProvider;
   /** The selected target's window and model id, read at each use. */
   contextWindow(): number;
-  modelId(): string;
+  /** `undefined` while the start model's id is not known yet (never `""`). */
+  modelId(): string | undefined;
 }
 
 /**
@@ -144,17 +156,27 @@ export interface LiveModelSwitch extends ModelSwitch {
  * reasoning is then skipped by its `source`.
  */
 export function createModelSwitch(
-  config: Pick<TentacleConfig, "model" | "contextWindow" | "models" | "mainEntry">,
+  config: Pick<TentacleConfig, "model" | "contextWindow" | "models" | "mainEntry" | "baseURL">,
   base: ModelProvider,
   providers: ModelProviders,
 ): LiveModelSwitch {
-  const start = {
+  interface Target {
+    readonly name: string | null;
+    readonly provider: ModelProvider;
+    readonly model: string | undefined;
+    readonly contextWindow: number;
+  }
+  // The start model's id may be learnt after the start (a provider name): read
+  // it at each use, never the empty string.
+  const start: Target = {
     name: config.mainEntry ?? null,
     provider: base,
-    model: config.model,
+    get model() {
+      return knownModelId(base, config.model);
+    },
     contextWindow: config.contextWindow,
   };
-  let target = start;
+  let target: Target = start;
   return {
     provider: {
       get id() {
@@ -188,7 +210,10 @@ export function createModelSwitch(
           contextWindow: entry?.contextWindow ?? start.contextWindow,
         };
       }
-      return { model: target.model, contextWindow: target.contextWindow };
+      return {
+        model: target.model ?? addressLabel(config.baseURL),
+        contextWindow: target.contextWindow,
+      };
     },
   };
 }
@@ -271,6 +296,92 @@ export function tunnelSubagentResolver(
   };
 }
 
+/** A main provider whose model id the server has not said yet (`"model": "home"`). */
+export interface AskingModelProvider extends ModelProvider {
+  /** The id once the server said it; `undefined` before. */
+  knownId(): string | undefined;
+}
+
+/** The id this provider really uses, or `fallback` when it has no question to ask. */
+export function knownModelId(provider: ModelProvider, fallback: string): string | undefined {
+  const asking = provider as Partial<AskingModelProvider>;
+  if (typeof asking.knownId === "function") {
+    return asking.knownId();
+  }
+  return fallback === "" ? undefined : fallback;
+}
+
+/** The one line for a main model that has no id: `home (127.0.0.1:11434) does not answer`. */
+export function unknownModelLine(
+  config: Pick<TentacleConfig, "baseURL" | "mainProvider" | "mainProviderAnswer">,
+): string {
+  return `${config.mainProvider ?? "model server"} (${addressLabel(config.baseURL)}) ${
+    config.mainProviderAnswer === "empty" ? "lists no model" : "does not answer"
+  }`;
+}
+
+/**
+ * The main provider of a model whose id is not known: it asks the server at the
+ * first request (one question at a time, shared by all callers), builds the
+ * normal provider once it has an id and keeps it. A failure is not remembered,
+ * so the next message asks again. An empty id is never sent to a server.
+ */
+export function askingModelProvider(
+  config: Parameters<typeof configuredModelProvider>[0] &
+    Partial<Pick<TentacleConfig, "mainProvider">>,
+  create: ProviderFactory = createModelProvider,
+  ask: (options: ListModelsOptions) => Promise<ModelList> = listModels,
+): AskingModelProvider {
+  let built: ModelProvider | undefined;
+  let known: string | undefined;
+  let pending: Promise<ModelProvider> | undefined;
+  const ensure = (): Promise<ModelProvider> => {
+    if (built !== undefined) {
+      return Promise.resolve(built);
+    }
+    pending ??= (async () => {
+      try {
+        const found = await ask({
+          kind: config.provider,
+          baseURL: config.baseURL,
+          ...(config.apiKey ? { apiKey: config.apiKey } : {}),
+        });
+        const id = found.kind === "ok" ? (found.id ?? found.ids[0]) : undefined;
+        if (id === undefined) {
+          throw new Error(
+            unknownModelLine({
+              baseURL: config.baseURL,
+              ...(config.mainProvider !== undefined ? { mainProvider: config.mainProvider } : {}),
+              ...(found.kind === "ok" ? { mainProviderAnswer: "empty" as const } : {}),
+            }),
+          );
+        }
+        known = id;
+        built = configuredModelProvider(config, id, create);
+        return built;
+      } finally {
+        pending = undefined;
+      }
+    })();
+    return pending;
+  };
+  return {
+    get id() {
+      return built?.id ?? `${config.provider}:${addressLabel(config.baseURL)}`;
+    },
+    knownId: () => known,
+    get maxOutputTokens() {
+      return built !== undefined ? built.maxOutputTokens : config.maxTokens;
+    },
+    async *stream(request) {
+      const real = await ensure();
+      yield* real.stream(request);
+    },
+    countTokens: async (request) => (await ensure()).countTokens?.(request),
+    serverContextWindow: async () => built?.serverContextWindow?.(),
+  };
+}
+
 export function configuredModelProvider(
   config: Pick<
     TentacleConfig,
@@ -282,11 +393,16 @@ export function configuredModelProvider(
     | "maxImageBytes"
     | "images"
     | "configDir"
-  >,
+  > &
+    Partial<Pick<TentacleConfig, "mainProvider">>,
   /** A model id on the same endpoint (the title model); defaults to `config.model`. */
   model: string = config.model,
   create: ProviderFactory = createModelProvider,
 ): ModelProvider {
+  if (model === "") {
+    // No id yet: ask the server when a request needs it. Never send an empty id.
+    return askingModelProvider(config, create);
+  }
   return create({
     provider: config.provider,
     baseURL: config.baseURL,

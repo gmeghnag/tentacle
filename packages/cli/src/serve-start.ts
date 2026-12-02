@@ -187,6 +187,13 @@ function daemonModel(
   // provider, and `--model <alias>` clears the limit variables, so the daemon
   // gets no flag and reads the same environment (review round 2, D4).
   const fromEnv = env.TENTACLE_MODEL;
+  // A provider name chose the model (S3-A): the daemon gets the NAME, never the
+  // id the server answered (it would look that id up on its own main provider).
+  // `TENTACLE_MODEL` (an id on it) is read by the daemon from the same environment.
+  const named = config.namedProvider ?? config.mainProvider;
+  if (named !== undefined) {
+    return fromEnv !== undefined && fromEnv !== "" ? undefined : named;
+  }
   if (
     config.mainEntry === undefined &&
     fromEnv !== undefined &&
@@ -269,7 +276,9 @@ export async function ensureDaemon(
         // A new-shape file: the alias, since a bare server id would be sent to the
         // main provider, which may be another server (docs/feat/model-providers.md
         // D4). An old one: the id, because `daemon --model <entry>` is refused.
-        ...(daemonModel(config, env) !== undefined && config.model !== ""
+        // An unknown model (empty id) of a new-shape file still names its provider.
+        ...(daemonModel(config, env) !== undefined &&
+        (config.model !== "" || (config.namedProvider ?? config.mainProvider) !== undefined)
           ? ["--model", daemonModel(config, env) ?? ""]
           : []),
         // D2: a detach's daemon is for THIS laptop's background work, not for a

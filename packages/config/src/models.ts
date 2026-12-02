@@ -137,6 +137,9 @@ export function withRunModel<
     model: string;
     models: Readonly<Record<string, ResolvedModel>>;
     mainEntry?: string;
+    mainProvider?: string;
+    mainProviderAnswer?: "unreachable" | "empty";
+    namedProvider?: string;
   },
 >(config: C, model: string): C {
   // `?? {}`: a partial config (a test fixture) has no `models`.
@@ -147,7 +150,14 @@ export function withRunModel<
     return config;
   }
   // Another id than the alias's: the screen must not show that alias (D4).
-  const { mainEntry, ...rest } = config;
+  // A known id also ends "unknown": the provider name and its answer go with it.
+  const {
+    mainEntry,
+    mainProvider: _p,
+    mainProviderAnswer: _a,
+    namedProvider: _n,
+    ...rest
+  } = config;
   const base = (config.model === model && mainEntry !== undefined
     ? { ...rest, mainEntry }
     : rest) as unknown as C;
@@ -164,9 +174,19 @@ export function withRunModel<
 /** The main model's name on screen: the alias, else the server id (D4). */
 export function modelLabel(config: {
   readonly model: string;
+  readonly baseURL?: string | undefined;
   readonly mainEntry?: string | undefined;
 }): string {
-  return config.mainEntry ?? config.model;
+  return config.mainEntry ?? (config.model !== "" ? config.model : addressLabel(config.baseURL));
+}
+
+/** `127.0.0.1:11434` — what stands for a model whose id is not known yet (never the word `home`). */
+export function addressLabel(baseURL: string | undefined): string {
+  try {
+    return baseURL === undefined ? "" : new URL(baseURL).host;
+  } catch {
+    return "";
+  }
 }
 
 /** What `/model` may list: names, model ids and windows — never a URL or a key. */
@@ -237,7 +257,7 @@ export function withMainEntry<C extends MainModelFields>(config: C, name: string
 export function modelCatalogue(config: MainModelFields): ModelCatalogue {
   return {
     start: {
-      model: config.model,
+      model: config.model !== "" ? config.model : addressLabel(config.baseURL),
       contextWindow: config.contextWindow,
       ...(config.mainEntry !== undefined ? { entry: config.mainEntry } : {}),
     },

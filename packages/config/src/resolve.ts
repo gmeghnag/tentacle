@@ -957,7 +957,9 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
   // and the NAME are what the message and a relay's `unavailable` need. An env
   // key still wins (it is not this file's).
   const mainInterpolated =
-    ctx.lowered?.mainEntry !== undefined ? ctx.lowered.aliasKey[ctx.lowered.mainEntry] : undefined;
+    ctx.lowered?.mainEntry !== undefined
+      ? ctx.lowered.aliasKey[ctx.lowered.mainEntry]
+      : ctx.lowered?.mainProviderKey;
   const apiKeyVariable = mainInterpolated?.variable;
   if (mainInterpolated !== undefined && apiKeySource !== "env") {
     apiKeySource = "interpolated";

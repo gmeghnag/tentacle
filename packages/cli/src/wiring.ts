@@ -143,6 +143,7 @@ import {
   configuredModelProvider,
   createModelProviders,
   createModelSwitch,
+  knownModelId,
   subagentModelResolver,
   titleProvider,
   tunnelSubagentResolver,
@@ -1051,7 +1052,8 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
           // Hooks find the repo from a subfolder (docs/feat/hook-env-dirs.md).
           projectDir: config.projectDir,
           ...(options.log ? { log: options.log } : {}),
-          modelId: config.model,
+          // Read at each event: a provider name's id is learnt after the start (A5).
+          modelId: () => knownModelId(startModel, config.model),
           // Only when this process calls the provider itself: over the pod
           // model tunnel the request is built in the untrusted pod (D2).
           modelRequestHooks: options.modelOverride === undefined,

@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_CONFIG_JSONC } from "../src/defaults.ts";
 import { keyDoc } from "../src/key-docs.ts";
 import { applyProfile } from "../src/profile.ts";
 import { resolveConfig } from "../src/resolve.ts";
@@ -67,6 +66,6 @@ describe("network: the config key", () => {
   });
 
   test("the commented example is in the shipped config.jsonc", () => {
-    expect(DEFAULT_CONFIG_JSONC).toContain('"network":');
+    expect(keyDoc("network")).toBeDefined();
   });
 });

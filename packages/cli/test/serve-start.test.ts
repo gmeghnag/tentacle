@@ -364,6 +364,30 @@ describe("feat/tui-detach D2: a detach's start is LOCAL-ONLY (`--no-relay`)", ()
     expect(await modelArg({ ...started, model: "other" }, env)).toBe("other");
   });
 
+  test("an UNKNOWN model of a new-shape file still names its provider; an old-shape empty one passes nothing (S3-A A1)", async () => {
+    // Mutation: put `&& config.model !== ""` back → the daemon starts on the
+    // file's main (cloud) model after `tentacle --model home`.
+    const providers = {
+      home: { name: "home" },
+    } as unknown as (typeof config)["providers"];
+    const unknown = {
+      ...config,
+      model: "",
+      providers,
+      models: {},
+      mainProvider: "home",
+    } as unknown as typeof config;
+    expect(await modelArg(unknown)).toBe("home");
+    // Known after the server answered: still the NAME, never the discovered id.
+    expect(
+      await modelArg({ ...unknown, model: "llama3", namedProvider: "home" } as typeof config),
+    ).toBe("home");
+    // `TENTACLE_MODEL=<id>` chose the id: the daemon reads the same environment.
+    expect(await modelArg(unknown, { TENTACLE_MODEL: "my-id" })).toBeUndefined();
+    // An old-shape file with an empty model: no flag, as before.
+    expect(await modelArg({ ...config, model: "", providers: {} })).toBeUndefined();
+  });
+
   async function modelArg(
     started: typeof config,
     env: Record<string, string> = {},

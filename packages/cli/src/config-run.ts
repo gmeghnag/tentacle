@@ -42,12 +42,15 @@ import {
   docForKey,
   flattenStored,
   isArgvRefusedSecret,
+  isFormerDefaultConfig,
   isSecretReference,
   maskStored,
   nearestKeys,
   parseConfigText,
+  parseHomePorts,
   planConfigEdit,
   planMigration,
+  probeHomePorts,
   readPath,
   renderStored,
   resolveKeyPath,
@@ -139,6 +142,8 @@ export const nodeConfigFs: ConfigFs = {
 
 export interface ConfigRunInput {
   readonly op: ConfigOp;
+  /** The port check `migrate` runs for an untouched first-run file (a test injects its own). */
+  readonly probeHome?: (ports: readonly number[]) => Promise<readonly number[]>;
   /** The user file: `<configDir>/config.jsonc`. */
   readonly configPath: string;
   /** `--profile <name>`: target `profiles.<name>.` in the same file. */
@@ -1022,6 +1027,9 @@ export async function runConfig(input: ConfigRunInput): Promise<ConfigRunResult>
       return get(input, op);
     case "migrate":
       return migrate(input);
+    case "docs":
+      // Printed by `main` BEFORE this runs (it reads no file); never reached.
+      return { code: 0, out: "", err: "" };
     case "set":
     case "unset":
       return write(op, input);
@@ -1081,7 +1089,16 @@ async function migrate(input: ConfigRunInput): Promise<ConfigRunResult> {
   if (!snapshot.ok) {
     return snapshot.result;
   }
-  const plan = planMigration(snapshot.text, envOf(input));
+  // The port check runs only for an untouched first-run file (S3-C C5): the
+  // plan itself stays pure and gets the answer.
+  const former = isFormerDefaultConfig(snapshot.text)
+    ? {
+        ports: await (input.probeHome ?? probeHomePorts)(
+          parseHomePorts(envOf(input).TENTACLE_HOME_PORTS),
+        ),
+      }
+    : undefined;
+  const plan = planMigration(snapshot.text, envOf(input), former);
   if (plan.kind === "nothing") {
     return { code: 0, out: line("nothing to migrate"), err: "" };
   }
@@ -1096,6 +1113,7 @@ async function migrate(input: ConfigRunInput): Promise<ConfigRunResult> {
     };
   }
   const notes = [
+    ...(plan.serverChange !== undefined ? [line(plan.serverChange)] : []),
     ...plan.renamed.map((r) =>
       line(`renamed: ${r.from} → ${r.to} (check agents/*.md, where "model:" may use the old name)`),
     ),

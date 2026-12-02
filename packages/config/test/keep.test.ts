@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_CONFIG_JSONC } from "../src/defaults.ts";
+import { keyDoc } from "../src/key-docs.ts";
 import { applyProfile } from "../src/profile.ts";
 import { resolveConfig } from "../src/resolve.ts";
 import { FileConfigSchema } from "../src/schema.ts";
@@ -38,9 +38,9 @@ describe("rm", () => {
   });
 
   test("the config template documents the key, not the old one", () => {
-    expect(DEFAULT_CONFIG_JSONC).toContain('// "rm": false,');
-    expect(DEFAULT_CONFIG_JSONC).not.toContain('"keep"');
-    expect(DEFAULT_CONFIG_JSONC).not.toContain("--keep");
+    expect(keyDoc("rm")).toBeDefined();
+    expect(keyDoc("keep")).toBeUndefined();
+    expect(JSON.stringify(keyDoc("rm"))).not.toContain("--keep");
   });
 });
 
@@ -70,6 +70,6 @@ describe("L26 detach.keepAwake", () => {
   });
 
   test("the config template documents the key", () => {
-    expect(DEFAULT_CONFIG_JSONC).toContain('// "detach": { "keepAwake": true },');
+    expect(keyDoc("detach.keepAwake")).toBeDefined();
   });
 });

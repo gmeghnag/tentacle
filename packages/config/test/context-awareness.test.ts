@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CONFIG_FILENAME, DEFAULT_CONFIG_JSONC } from "../src/defaults.ts";
+import { CONFIG_FILENAME } from "../src/defaults.ts";
+import { keyDoc } from "../src/key-docs.ts";
 import { loadConfig } from "../src/load.ts";
 import { applyProfile } from "../src/profile.ts";
 import { type ResolveContext, resolveConfig } from "../src/resolve.ts";
@@ -64,9 +65,7 @@ describe("contextAwareness config", () => {
   });
 
   test("the generated template documents it, commented out", () => {
-    expect(DEFAULT_CONFIG_JSONC).toContain(
-      '// "contextAwareness": { "enabled": true, "stepPercent": 1 },',
-    );
+    expect(keyDoc("contextAwareness")).toBeDefined();
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_CONFIG_JSONC } from "../src/defaults.ts";
+import { keyDoc } from "../src/key-docs.ts";
 import * as resolveModule from "../src/resolve.ts";
 import { resolveConfig } from "../src/resolve.ts";
 import { FileConfigSchema } from "../src/schema.ts";
@@ -46,8 +46,8 @@ describe("model.autoTitle", () => {
   });
 
   test("the config template documents both keys, autoTitle defaulting to true", () => {
-    expect(DEFAULT_CONFIG_JSONC).toContain('// "autoTitle": true');
-    expect(DEFAULT_CONFIG_JSONC).toContain('// "titleModel": ');
+    expect(keyDoc("autoTitle")).toBeDefined();
+    expect(keyDoc("titleModel")).toBeDefined();
   });
 
   test("titleModel without autoTitle → exactly one startup notice; otherwise none", () => {

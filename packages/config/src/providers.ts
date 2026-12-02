@@ -92,6 +92,8 @@ export interface LoweredProvider {
   /** The aliases it defines, in file order. */
   readonly models: readonly string[];
   readonly apiKeySource: "interpolated" | "file" | "command" | "none";
+  /** Whether the provider has a key at all (a `${VAR}` that is set, a file key, a command). */
+  readonly hasKey?: boolean;
   /** The `${VAR}` NAME when the key came from the environment (never the value). */
   readonly apiKeyVariable?: string;
   /** The command whose stdout is the key: its file is hidden from a container. */
@@ -104,6 +106,10 @@ export interface LoweredProviders {
   readonly fileConfig: FileConfig;
   /** The alias the main model came from (the status bar shows it, D4). */
   readonly mainEntry?: string;
+  /** The provider the main model names (`"model": "home"`): its model id is not known yet. */
+  readonly mainProvider?: string;
+  /** That provider's `${VAR}` key (for the missing-key line). */
+  readonly mainProviderKey?: AliasKey;
   /** Every provider, including those with NO alias (their key file is hidden too). */
   readonly providers: Readonly<Record<string, LoweredProvider>>;
   /** Per alias: the limits the user really set (never a tentacle default). */
@@ -151,18 +157,7 @@ function limitIssues(
     : [];
 }
 
-/** D5: a provider name where an alias belongs. */
-function providerAsModel(
-  name: string,
-  providers: Readonly<Record<string, ProviderConfig>>,
-): string {
-  const own = aliasesOf(providers[name]);
-  return `${JSON.stringify(name)} is a provider: name one of its aliases (${
-    own.length > 0 ? own.join(", ") : "it defines none"
-  })`;
-}
-
-/** The main model of a new-shape file: an alias, never a raw server id (D1/D5). */
+/** The main model of a new-shape file: an alias or a provider name, never a raw server id (D1/D5). */
 function mainRefIssues(
   name: string,
   aliases: ReadonlyMap<string, string>,
@@ -172,7 +167,8 @@ function mainRefIssues(
     return [];
   }
   if (has(providers, name)) {
-    return [providerAsModel(name, providers)];
+    // A provider name is the MAIN model only (S3-A): the server says which model.
+    return [];
   }
   return [`model: ${JSON.stringify(name)} is not a model alias (${definedAliases(aliases)})`];
 }
@@ -435,6 +431,41 @@ function lowerAlias(provider: ProviderConfig, model: ProviderModelConfig): Model
   };
 }
 
+/**
+ * A provider as the MAIN model (S3-A): its kind, address, key and shared limits,
+ * with an EMPTY model id (the server says which one; `pick` keeps the empty
+ * string, so the built-in `localhost:8080` / `default` never comes back).
+ */
+function providerAsMain(provider: ProviderConfig, file: FileConfig): ModelConfig {
+  const end = providerEndpoints(provider);
+  const limits = limitsOf(provider);
+  return {
+    provider: end.provider,
+    baseURL: end.baseURL,
+    model: "",
+    ...(limits.contextWindow !== undefined ? { contextWindow: limits.contextWindow } : {}),
+    ...(limits.maxTokens !== undefined ? { maxTokens: limits.maxTokens } : {}),
+    ...(limits.maxImageBytes !== undefined ? { maxImageBytes: limits.maxImageBytes } : {}),
+    ...(limits.imageTokens !== undefined ? { imageTokens: limits.imageTokens } : {}),
+    ...(limits.images !== undefined ? { images: limits.images } : {}),
+    ...(provider.apiKey !== undefined ? { apiKey: provider.apiKey } : {}),
+    ...(provider.apiKeyCommand !== undefined ? { apiKeyCommand: provider.apiKeyCommand } : {}),
+    ...(file.autoTitle !== undefined ? { autoTitle: file.autoTitle } : {}),
+    ...(file.imageDetail !== undefined ? { imageDetail: file.imageDetail } : {}),
+  };
+}
+
+/** The provider a new-shape file's main model names, when it is one (not an alias). */
+export function mainProviderName(file: FileConfig): string | undefined {
+  const text = typeof file.model === "string" ? file.model : undefined;
+  return text !== undefined &&
+    file.providers !== undefined &&
+    has(file.providers, text) &&
+    aliasOwnerOf(file.providers, text) === undefined
+    ? text
+    : undefined;
+}
+
 /** Which limits a level really set (`input` counts as `images`). */
 function setLimits(level: {
   readonly contextWindow?: number | undefined;
@@ -485,6 +516,10 @@ export function lowerProviders(
             : provider.apiKeyCommand !== undefined
               ? "command"
               : "none",
+      hasKey:
+        key !== undefined
+          ? key.value !== undefined
+          : provider.apiKey !== undefined || provider.apiKeyCommand !== undefined,
       ...(key !== undefined ? { apiKeyVariable: key.variable } : {}),
       ...(provider.apiKeyCommand !== undefined ? { apiKeyCommand: provider.apiKeyCommand } : {}),
     };
@@ -502,34 +537,41 @@ export function lowerProviders(
   const owner = mainEntry !== undefined ? aliasOwnerOf(providers, mainEntry) : undefined;
   const mainProvider = owner !== undefined ? providers[owner] : undefined;
   const mainModel = mainEntry !== undefined ? models[mainEntry] : undefined;
+  const providerName =
+    mainAlias !== undefined && mainEntry === undefined && has(providers, mainAlias)
+      ? mainAlias
+      : undefined;
+  const named = providerName !== undefined ? providers[providerName] : undefined;
   const model: ModelConfig | undefined =
-    mainModel === undefined
-      ? undefined
-      : {
-          provider: mainModel.provider,
-          baseURL: mainModel.baseURL,
-          model: mainModel.model,
-          ...(mainModel.contextWindow !== undefined
-            ? { contextWindow: mainModel.contextWindow }
-            : {}),
-          ...(mainModel.maxTokens !== undefined ? { maxTokens: mainModel.maxTokens } : {}),
-          ...(mainModel.maxImageBytes !== undefined
-            ? { maxImageBytes: mainModel.maxImageBytes }
-            : {}),
-          ...(mainModel.images !== undefined ? { images: mainModel.images } : {}),
-          ...(mainEntry !== undefined && limitsSet[mainEntry]?.includes("imageTokens") === true
-            ? {
-                imageTokens:
-                  mainProvider?.models?.[mainEntry]?.imageTokens ?? mainProvider?.imageTokens,
-              }
-            : {}),
-          ...(mainModel.apiKey !== undefined ? { apiKey: mainModel.apiKey } : {}),
-          ...(mainModel.apiKeyCommand !== undefined
-            ? { apiKeyCommand: mainModel.apiKeyCommand }
-            : {}),
-          ...(file.autoTitle !== undefined ? { autoTitle: file.autoTitle } : {}),
-          ...(file.imageDetail !== undefined ? { imageDetail: file.imageDetail } : {}),
-        };
+    named !== undefined
+      ? providerAsMain(named, file)
+      : mainModel === undefined
+        ? undefined
+        : {
+            provider: mainModel.provider,
+            baseURL: mainModel.baseURL,
+            model: mainModel.model,
+            ...(mainModel.contextWindow !== undefined
+              ? { contextWindow: mainModel.contextWindow }
+              : {}),
+            ...(mainModel.maxTokens !== undefined ? { maxTokens: mainModel.maxTokens } : {}),
+            ...(mainModel.maxImageBytes !== undefined
+              ? { maxImageBytes: mainModel.maxImageBytes }
+              : {}),
+            ...(mainModel.images !== undefined ? { images: mainModel.images } : {}),
+            ...(mainEntry !== undefined && limitsSet[mainEntry]?.includes("imageTokens") === true
+              ? {
+                  imageTokens:
+                    mainProvider?.models?.[mainEntry]?.imageTokens ?? mainProvider?.imageTokens,
+                }
+              : {}),
+            ...(mainModel.apiKey !== undefined ? { apiKey: mainModel.apiKey } : {}),
+            ...(mainModel.apiKeyCommand !== undefined
+              ? { apiKeyCommand: mainModel.apiKeyCommand }
+              : {}),
+            ...(file.autoTitle !== undefined ? { autoTitle: file.autoTitle } : {}),
+            ...(file.imageDetail !== undefined ? { imageDetail: file.imageDetail } : {}),
+          };
   const fileConfig: FileConfig = {
     ...file,
     ...(model !== undefined ? { model } : {}),
@@ -538,6 +580,15 @@ export function lowerProviders(
   return {
     fileConfig,
     ...(mainEntry !== undefined ? { mainEntry } : {}),
+    ...(providerName !== undefined ? { mainProvider: providerName } : {}),
+    ...(providerName !== undefined && keys[providerName] !== undefined
+      ? {
+          mainProviderKey: {
+            variable: keys[providerName].variable,
+            hasKey: keys[providerName].value !== undefined,
+          },
+        }
+      : {}),
     providers: lowered,
     limitsSet,
     aliasKey,
@@ -566,10 +617,10 @@ export function usesOldModelShape(file: FileConfig): boolean {
 /** How `--model <text>` / `TENTACLE_MODEL` reads on a new-shape file (D2). */
 export type ModelText =
   | { readonly kind: "alias"; readonly alias: string; readonly id: string }
-  | { readonly kind: "provider"; readonly message: string }
+  | { readonly kind: "provider"; readonly name: string }
   | { readonly kind: "id" };
 
-/** An alias, then a provider name (refused until discovery, D5), then a server id. */
+/** An alias, then a provider name (the server says the model, S3-A), then a server id. */
 export function readModelText(
   providers: Readonly<Record<string, ProviderConfig>>,
   text: string,
@@ -579,9 +630,7 @@ export function readModelText(
   if (model !== undefined) {
     return { kind: "alias", alias: text, id: model.id };
   }
-  return has(providers, text)
-    ? { kind: "provider", message: providerAsModel(text, providers) }
-    : { kind: "id" };
+  return has(providers, text) ? { kind: "provider", name: text } : { kind: "id" };
 }
 
 /** The provider that defines `alias` (the first, as `aliasOwners` resolves it). */

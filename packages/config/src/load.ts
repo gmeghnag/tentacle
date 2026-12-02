@@ -4,7 +4,7 @@
  * `resolveConfig` and, if needed, resolve the API key by running
  * `apiKeyCommand`. The secret is only ever held in memory and never logged.
  */
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { link as fsLink, lstat, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import { expandHomeTilde } from "@tentacle/core";
@@ -13,12 +13,15 @@ import { type ParseError, parse, printParseErrorCode } from "jsonc-parser";
 import {
   AGENTS_FILENAME,
   CONFIG_FILENAME,
-  DEFAULT_CONFIG_JSONC,
+  DEFAULT_ANTHROPIC_BASE_URL,
+  DEFAULT_BASE_URL,
+  DEFAULT_PROVIDER,
   DEFAULT_SYSTEM_PROMPT,
   FORMER_DEFAULT_SYSTEM_PROMPTS,
   MAX_AGENT_TASK_DESCRIPTION_BYTES,
   PROMPT_FILENAME,
 } from "./defaults.ts";
+import { HOME_PORTS, firstRunConfig } from "./home-probe.ts";
 import { type ProjectHooks, discoverProjectHooks } from "./hooks-scan.ts";
 import {
   type PublishedModels,
@@ -41,6 +44,7 @@ import {
   interpolateProviderKeys,
   isLocalURL,
   lowerProviders,
+  mainProviderName,
   readModelText,
   usesOldModelShape,
 } from "./providers.ts";
@@ -98,10 +102,20 @@ export async function readFileConfig(options: {
  * issue. Shared by `loadConfig` and `readFileConfig`.
  */
 async function readAndValidateConfigFile(configPath: string): Promise<FileConfig> {
-  if (!(await pathExists(configPath))) {
-    return {};
+  let text: string;
+  try {
+    text = await readFile(configPath, "utf8");
+  } catch (error) {
+    // No file at all is an empty config. A name that is there but cannot be read
+    // (a link to nothing, no permission) stops the start: running on the built-in
+    // defaults would silently pick another server, and writing through the link
+    // would put a file where the user pointed it (S3-C C1).
+    if ((error as { code?: string }).code === "ENOENT" && !(await entryExists(configPath))) {
+      return {};
+    }
+    throw new ConfigError(`${configPath} exists but cannot be read`);
   }
-  const raw = parseConfigFile(await readFile(configPath, "utf8"), configPath);
+  const raw = parseConfigFile(text, configPath);
   const parsed = FileConfigSchema.safeParse(raw);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
@@ -114,8 +128,32 @@ async function readAndValidateConfigFile(configPath: string): Promise<FileConfig
   return parsed.data;
 }
 
+/** What a model server answered when asked for its models (S3-A). */
+export type ModelDiscovery =
+  | {
+      readonly kind: "ok";
+      readonly ids: readonly string[];
+      /** The id to use: the loaded one on a local server, else the first. */
+      readonly id?: string;
+    }
+  | { readonly kind: "unreachable" };
+
+/** Asks a server which models it has (the CLI passes `listModels`: `config` never imports `providers`). */
+export type ModelResolver = (server: {
+  readonly kind: "openai" | "anthropic";
+  readonly baseURL: string;
+  readonly apiKey?: string;
+}) => Promise<ModelDiscovery>;
+
 export interface LoadConfigOptions {
   readonly env?: Env;
+  /**
+   * The port check of a first run (S3-C): which port a model server answers on,
+   * else undefined. Only a model command with NO config file calls it, and only
+   * when the caller passed it (the CLI does; a test injects its own). Absent: no
+   * request is made and `home` gets the first port.
+   */
+  readonly probeHome?: () => Promise<number | undefined>;
   /** Explicit config directory (overrides env / XDG / `~/.config`). */
   readonly configDir?: string;
   /** Launch directory, used as the default workspace. */
@@ -164,6 +202,12 @@ export interface LoadConfigOptions {
    * `-p`, `ps`): a provider nobody uses costs no command.
    */
   readonly otherProviderKeys?: true;
+  /**
+   * A main model that names a PROVIDER (`"model": "home"`) has no id yet: this
+   * asks the provider's server (docs/feat/model-providers-s3b.md A2). Absent
+   * (a pod daemon, a relay, `ps`): nothing is asked and the id stays empty.
+   */
+  readonly resolveModel?: ModelResolver;
 }
 
 export interface TentacleConfig {
@@ -259,6 +303,19 @@ export interface TentacleConfig {
   readonly apiKeyVariable?: string;
   /** The `models` entry the run started on (`--model <entry>`); never carried to a pod. */
   readonly mainEntry?: string;
+  /**
+   * The provider the main model names while its id is UNKNOWN (`model` is `""`):
+   * the server has not said which model to use. Absent once known.
+   */
+  readonly mainProvider?: string;
+  /**
+   * The provider the main model NAMED, known or not (`"model": "home"`): what a
+   * daemon this run starts is given (`--model home`), never the discovered id,
+   * which it would look up on its own main provider.
+   */
+  readonly namedProvider?: string;
+  /** Why it is unknown: the server did not answer, or listed no model. Absent: not asked. */
+  readonly mainProviderAnswer?: "unreachable" | "empty";
   readonly maxInlineOutputChars: number;
   /** Days a spilled tool output is kept; `<= 0` = never swept. */
   readonly toolOutputRetentionDays: number;
@@ -365,6 +422,55 @@ export interface TentacleConfig {
 function expandTilde(p: string, home: string): string {
   // `~` and `~/x` on POSIX; `~\x` too on win32 (`config/src/load.ts` D4, W2).
   return expandHomeTilde(p, home, process.platform);
+}
+
+/** Whether the NAME is there: a link to nothing counts (`pathExists` follows links). */
+async function entryExists(p: string): Promise<boolean> {
+  try {
+    await lstat(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Write the first-run file without ever replacing anything: a temp file in the
+ * folder, then `link` it to the name (fails when the name is taken, and never
+ * shows half a file). Where links do not work the `wx` flag does the same job
+ * (a crash there leaves half a file: the next start says it is invalid and never
+ * overwrites it). The temp file is always deleted. Taken by someone else: theirs
+ * stays, and the caller reads it.
+ */
+export async function writeFirstRun(
+  configPath: string,
+  configDir: string,
+  text: string,
+  link: (existing: string, created: string) => Promise<void> = fsLink,
+): Promise<void> {
+  const temp = join(
+    configDir,
+    `.${CONFIG_FILENAME}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`,
+  );
+  await writeFile(temp, text, { encoding: "utf8", flag: "wx" });
+  try {
+    try {
+      await link(temp, configPath);
+    } catch (error) {
+      if ((error as { code?: string }).code === "EEXIST") {
+        return;
+      }
+      try {
+        await writeFile(configPath, text, { encoding: "utf8", flag: "wx" });
+      } catch (second) {
+        if ((second as { code?: string }).code !== "EEXIST") {
+          throw second;
+        }
+      }
+    }
+  } finally {
+    await rm(temp, { force: true });
+  }
 }
 
 async function pathExists(p: string): Promise<boolean> {
@@ -851,7 +957,18 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
   const home = base.HOME ?? homedir();
   const launchCwd = options.cwd ?? process.cwd();
   const scaffold = options.scaffold ?? true;
-  const runCommand = options.runCommand ?? defaultRunner;
+  const rawRunCommand = options.runCommand ?? defaultRunner;
+  // One run per command: the key the model question used is the key the run uses.
+  const answers = new Map<string, Promise<string>>();
+  const runCommand: CommandRunner = (command, signal) => {
+    const known = answers.get(command);
+    if (known !== undefined) {
+      return known;
+    }
+    const started = rawRunCommand(command, signal);
+    answers.set(command, started);
+    return started;
+  };
 
   const configDir = resolveConfigDir(options.configDir, base, home);
   const configPath = join(configDir, CONFIG_FILENAME);
@@ -859,8 +976,15 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
 
   if (scaffold) {
     await mkdir(configDir, { recursive: true });
-    if (!(await pathExists(configPath))) {
-      await writeFile(configPath, DEFAULT_CONFIG_JSONC, "utf8");
+    // A command that never calls a model (`ps`, `rm`, ...) writes no config
+    // file: the port check would never run (S3-C OD4). PROMPT.md stays as today.
+    if (options.podDaemon !== true && !(await entryExists(configPath))) {
+      const port = (await options.probeHome?.()) ?? HOME_PORTS[0] ?? 11434;
+      await writeFirstRun(
+        configPath,
+        configDir,
+        firstRunConfig({ port, anthropicKey: Boolean(base.ANTHROPIC_API_KEY) }),
+      );
     }
     if (!(await pathExists(defaultPromptPath))) {
       await writeFile(defaultPromptPath, DEFAULT_SYSTEM_PROMPT, "utf8");
@@ -880,7 +1004,13 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
     throw new ConfigError(`${configPath}: ${applied.reason}`);
   }
   const newShape = applied.config.providers !== undefined;
-  const picked = pickNewShapeModel(applied.config, options.model, base);
+  const asked = await askMainProvider(
+    pickNewShapeModel(applied.config, options.model, base),
+    interpolated.keys,
+    options,
+    runCommand,
+  );
+  const picked = asked.picked;
   // Both shapes become the ONE internal form here (D2), before anything reads
   // the model part; an old-shape file comes back untouched, so its behaviour
   // cannot move.
@@ -979,11 +1109,14 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
           interpolated.file,
           interpolated.keys,
           env,
+          lowered.mainProvider,
         );
   if (missingKey !== undefined) {
     throw new ConfigError(missingKey);
   }
 
+  const unknownProvider =
+    resolved.model === "" && lowered.mainProvider !== undefined ? lowered.mainProvider : undefined;
   let apiKey = resolved.apiKey;
   if (resolved.apiKeySource === "command" && resolved.apiKeyCommand && options.podDaemon !== true) {
     try {
@@ -1046,6 +1179,11 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Tenta
     ...(resolved.titleAlias !== undefined ? { titleAlias: resolved.titleAlias } : {}),
     ...(resolved.mainEntry !== undefined && !picked.dropMainEntry
       ? { mainEntry: resolved.mainEntry }
+      : {}),
+    ...(unknownProvider !== undefined ? { mainProvider: unknownProvider } : {}),
+    ...(lowered.mainProvider !== undefined ? { namedProvider: lowered.mainProvider } : {}),
+    ...(unknownProvider !== undefined && asked.answer !== undefined
+      ? { mainProviderAnswer: asked.answer }
       : {}),
     providers: resolved.providers,
     ...(usesOldModelShape(parsedFile) ? { oldShape: true as const } : {}),
@@ -1150,9 +1288,82 @@ const MODEL_VARIABLES = [
   "TENTACLE_MAX_TOKENS",
 ] as const;
 
+/** Never send a key to a server the variables changed, just to ask it a question. */
+function refuseChangedServer(name: string, base: Env): void {
+  const changed = (["TENTACLE_PROVIDER", "TENTACLE_MODEL_BASE_URL"] as const).find((variable) =>
+    Boolean(base[variable]),
+  );
+  if (changed !== undefined) {
+    throw new ConfigError(
+      `${JSON.stringify(name)} is a provider name, and ${changed} changes its server: set TENTACLE_MODEL too`,
+    );
+  }
+}
+
+type NewShapePick = ReturnType<typeof pickNewShapeModel>;
+
+/**
+ * The main model names a provider and no model id was given: ask the provider's
+ * server which model to use (S3-A). The key comes first (its command runs once),
+ * and a missing `${VAR}` key is not asked with (the load stops on it right after).
+ * A listed id that one of the provider's aliases names makes the run that alias.
+ */
+async function askMainProvider(
+  picked: NewShapePick,
+  keys: Readonly<Record<string, ProviderKey>>,
+  options: LoadConfigOptions,
+  runCommand: CommandRunner,
+): Promise<{ readonly picked: NewShapePick; readonly answer?: "unreachable" | "empty" }> {
+  const name = picked.env.TENTACLE_MODEL ? undefined : mainProviderName(picked.file);
+  const provider = name !== undefined ? picked.file.providers?.[name] : undefined;
+  if (
+    name === undefined ||
+    provider === undefined ||
+    options.resolveModel === undefined ||
+    options.podDaemon === true
+  ) {
+    return { picked };
+  }
+  const keyed = keys[name];
+  const interpolatedMissing = keyed !== undefined && keyed.value === undefined;
+  const envKey = picked.env.TENTACLE_MODEL_API_KEY;
+  if (interpolatedMissing && !envKey) {
+    return { picked };
+  }
+  const apiKey = envKey
+    ? envKey
+    : provider.apiKey !== undefined
+      ? provider.apiKey
+      : provider.apiKeyCommand !== undefined
+        ? (await runCommand(provider.apiKeyCommand)).trim()
+        : undefined;
+  const kind = provider.provider ?? DEFAULT_PROVIDER;
+  const found = await options.resolveModel({
+    kind,
+    baseURL:
+      provider.baseURL ?? (kind === "anthropic" ? DEFAULT_ANTHROPIC_BASE_URL : DEFAULT_BASE_URL),
+    ...(apiKey !== undefined && apiKey !== "" ? { apiKey } : {}),
+  });
+  if (found.kind === "unreachable") {
+    return { picked, answer: "unreachable" };
+  }
+  const id = found.id ?? found.ids[0];
+  if (id === undefined) {
+    return { picked, answer: "empty" };
+  }
+  const alias = Object.entries(provider.models ?? {}).find(([, entry]) => entry.id === id)?.[0];
+  return {
+    picked: {
+      ...picked,
+      file: alias !== undefined ? { ...picked.file, model: alias } : picked.file,
+      env: { ...picked.env, TENTACLE_MODEL: id },
+    },
+  };
+}
+
 /**
  * `--model <text>` / `TENTACLE_MODEL` on a new-shape file (D2): an alias, then a
- * provider name (an error until discovery, D5), then a server id on the main
+ * provider name (the server says the model, S3-A), then a server id on the main
  * provider. An alias becomes the file's `model`, so its whole connection
  * follows. `--model <alias>` ignores the `TENTACLE_MODEL_*` connection, as
  * `--model <entry>` always did: a key stays with its server.
@@ -1169,11 +1380,26 @@ function pickNewShapeModel(
     return { file, env: base, dropMainEntry: false };
   }
   if (text === undefined) {
+    const named = mainProviderName(file);
+    if (named !== undefined) {
+      refuseChangedServer(named, base);
+      // An exported but empty TENTACLE_MODEL is no id: the provider's server says it.
+      return { file, env: { ...base, TENTACLE_MODEL: undefined }, dropMainEntry: false };
+    }
     return { file, env: base, dropMainEntry: set(MODEL_VARIABLES) };
   }
   const read = readModelText(file.providers, text);
   if (read.kind === "provider") {
-    throw new ConfigError(read.message);
+    if (model === undefined) {
+      refuseChangedServer(read.name, base);
+    }
+    const env: Record<string, string | undefined> = { ...base, TENTACLE_MODEL: undefined };
+    if (model !== undefined) {
+      for (const name of MODEL_VARIABLES) {
+        env[name] = undefined;
+      }
+    }
+    return { file: { ...file, model: read.name }, env, dropMainEntry: false };
   }
   if (read.kind === "id") {
     return { file, env: { ...base, TENTACLE_MODEL: text }, dropMainEntry: true };
@@ -1235,7 +1461,17 @@ function missingProviderKeyIssue(
   file: FileConfig,
   keys: Readonly<Record<string, ProviderKey>>,
   env: Env,
+  mainProvider?: string,
 ): string | undefined {
+  if (
+    mainProvider !== undefined &&
+    config.apiKeySource === "interpolated" &&
+    config.apiKey === undefined &&
+    config.apiKeyVariable !== undefined
+  ) {
+    const other = profileWithKey(file, env, keys);
+    return `${mainProvider} needs ${config.apiKeyVariable}${other !== undefined ? ` (or start with --profile ${other})` : ""}`;
+  }
   for (const alias of [...used].sort()) {
     const entry = config.models[alias];
     if (entry === undefined || entry.apiKeySource !== "interpolated") {
@@ -1274,7 +1510,9 @@ function profileWithKey(
     const provider =
       lowered.mainEntry !== undefined
         ? providerOfAlias(lowered.providers, lowered.mainEntry)
-        : undefined;
+        : lowered.mainProvider !== undefined
+          ? lowered.providers[lowered.mainProvider]
+          : undefined;
     if (provider === undefined) {
       continue;
     }

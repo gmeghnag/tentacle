@@ -33,7 +33,7 @@ describe("serve persistence (end to end, real disk)", () => {
     dir = await mkdtemp(join(tmpdir(), "serve-persist-"));
     for (const key of ["TENTACLE_CONFIG_DIR"]) saved[key] = process.env[key];
     process.env.TENTACLE_CONFIG_DIR = join(dir, "config"); // never the user's config
-    config = await loadConfig({ cwd: dir });
+    config = await loadConfig({ cwd: dir, model: "default" });
   });
 
   afterEach(async () => {
@@ -1039,7 +1039,7 @@ describe("the store an old `tentacle serve` wrote (docs/feat/serve-to-daemon.md 
     const savedDir = process.env.TENTACLE_CONFIG_DIR;
     process.env.TENTACLE_CONFIG_DIR = join(dir, "config");
     try {
-      const config = await loadConfig({ cwd: dir });
+      const config = await loadConfig({ cwd: dir, model: "default" });
       // The literal path, not `daemonStoreDir`: where the OLD daemon wrote.
       const store = join(config.configDir, "daemon", projectKey(config.cwd));
       const sessions = sessionStoreDir(config.configDir, config.cwd);

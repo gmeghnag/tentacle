@@ -38,7 +38,7 @@ beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "harness-wiring-"));
   for (const key of ["TENTACLE_CONFIG_DIR"]) saved[key] = process.env[key];
   process.env.TENTACLE_CONFIG_DIR = join(dir, "config"); // never the user's config
-  config = await loadConfig({ cwd: dir });
+  config = await loadConfig({ cwd: dir, model: "default" });
 });
 
 afterAll(async () => {

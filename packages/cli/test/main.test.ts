@@ -1865,6 +1865,54 @@ describe("cli main: --engine", () => {
       }
     });
 
+    test("S3-A A2: an attach from the run's own folder asks the provider's server again (the folder reload passes resolveModel)", async () => {
+      // Mutation: drop `resolveModel` from the `moveTo` reload → its model stays
+      // empty (`home (…) does not answer`, exit 1) instead of the server's id.
+      const server = Bun.serve({
+        port: 0,
+        fetch: () => Response.json({ data: [{ id: "served-id" }] }),
+      });
+      const config = join(dir, "config");
+      const path = join(config, "config.jsonc");
+      await mkdir(config, { recursive: true });
+      const before = (await Bun.file(path).exists()) ? await readFile(path, "utf8") : undefined;
+      await writeFile(
+        path,
+        JSON.stringify({
+          providers: { home: { baseURL: `http://127.0.0.1:${server.port}/v1` } },
+          model: "home",
+          profiles: { p: { model: "home" } },
+        }),
+      );
+      try {
+        setup(`${2 ** 30} 1`);
+        const folder = join(dir, "run-folder");
+        await mkdir(folder, { recursive: true });
+        ownerIn(folder);
+        const env = {
+          ...unreachable,
+          TENTACLE_MODEL: undefined,
+          TENTACLE_PROFILE: undefined,
+          TENTACLE_PROVIDER: undefined,
+          TENTACLE_MODEL_BASE_URL: undefined,
+        };
+        await withEnv(env, async () => {
+          // An explicit --profile: the run's recorded id does not replace the model.
+          const r = await attached(["attach", "box", "--profile", "p"]);
+          expect(r.text).not.toContain("does not answer");
+          expect(r.text).toBe("");
+          expect(r.code).toBe(0);
+          expect(r.seen.config?.cwd).toBe(folder);
+          expect(r.seen.config?.model).not.toBe("");
+        });
+      } finally {
+        server.stop(true);
+        if (before === undefined) await rm(path, { force: true });
+        else await writeFile(path, before);
+        rmSync(keptIndexDir(config), { recursive: true, force: true });
+      }
+    });
+
     test("H17 a detached run's attach: the broker the runtime gets IS the TUI's (single broker)", async () => {
       // Mutation: a second broker for the TUI → the runtime's asks never reach the prompt.
       setup(`${2 ** 30} 1`);

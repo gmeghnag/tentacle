@@ -21,7 +21,7 @@ const saved = process.env.TENTACLE_CONFIG_DIR;
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "models-wiring-"));
   process.env.TENTACLE_CONFIG_DIR = join(dir, "config"); // never the user's config
-  base = await loadConfig({ cwd: dir });
+  base = await loadConfig({ cwd: dir, model: "default" });
 });
 
 afterAll(async () => {

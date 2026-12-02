@@ -38,8 +38,9 @@ describe("loadConfig scaffolding", () => {
     const prompt = await readFile(join(configDir, PROMPT_FILENAME), "utf8");
     expect(prompt).toBe(DEFAULT_SYSTEM_PROMPT);
     const raw = await readFile(join(configDir, CONFIG_FILENAME), "utf8");
-    expect(raw).toContain("tentacle configuration");
-    // With everything commented out, resolved values are the defaults.
+    // The short first-run file: one comment line, then the providers (S3-C).
+    expect(raw).toContain("// tentacle config — every key: tentacle config docs");
+    expect(raw.split("\\n").filter((line) => line.trimStart().startsWith("//"))).toHaveLength(1);
     expect(cfg.systemPrompt).toBe(DEFAULT_SYSTEM_PROMPT);
     expect(cfg.cwd).toBe(resolve("/launch"));
     expect(cfg.sources.apiKey).toBe("none");
