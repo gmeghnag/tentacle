@@ -5,7 +5,7 @@
  *
  * 1. a reply cut at the model's output limit showed the partial text as if it
  *    were the complete answer — no notice at all;
- * 2. a turn that produced nothing showed `› hi` and then NOTHING: no error, no
+ * 2. a turn that produced nothing showed `❯ hi` and then NOTHING: no error, no
  *    notice, no `stopped` line. The owner read it as hung.
  *
  * These drive a `createSession` whose events are the ones the agent loop

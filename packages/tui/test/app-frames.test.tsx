@@ -161,7 +161,7 @@ describe("S0 frame set", () => {
       m · /tmp/work
       /help for commands
 
-      › hang
+      ❯ hang
 
       ● reply to hang
 
@@ -269,7 +269,7 @@ describe("S0 frame set", () => {
       m · /tmp/work
       /help for commands
 
-      › /sessions
+      ❯ /sessions
 
 
 
@@ -300,7 +300,7 @@ describe("S0 frame set", () => {
       m · /tmp/work
       /help for commands
 
-      › /mcp
+      ❯ /mcp
 
 
 
@@ -331,7 +331,7 @@ describe("S0 frame set", () => {
       m · /tmp/work
       /help for commands
 
-      › /skills
+      ❯ /skills
 
 
 

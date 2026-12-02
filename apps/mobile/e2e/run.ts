@@ -1999,6 +1999,9 @@ export const FLOWS: readonly string[] = [
   // table or code block scrolls the block; on plain text it reveals the time —
   // on a session of its own.
   "52-hscroll-swipe",
+  // docs/feat/tool-group.md: a run of consecutive calls is one group row (closed,
+  // expanded, closed) — the mock model's `TOOLGROUP53` turn, on a session of its own.
+  "53-tool-group",
   // docs/feat/mobile-hub.md H3: the floating button as the hub (sticky fan,
   // Attach, Stop on a HOLD turn, a tapped empty Activity saying "Nothing
   // running") — on a session of its own.
@@ -2161,6 +2164,7 @@ const COMPOSE_SESSION_VARS: Readonly<Record<string, string>> = {
   "31-chart-inline": "CHART_ID",
   "32-chart-interact": "CHART2_ID",
   "52-hscroll-swipe": "HSCROLL_ID",
+  "53-tool-group": "TOOLGROUP_ID",
   "33-hub": "HUB_ID",
   // docs/feat/mobile-e2e-gate.md: ONE variable, a fresh session per flow.
   "34-hub-workflows": "HUBITEM_ID",

@@ -30,6 +30,7 @@ import { truncateCells } from "./cells.ts";
 import { type ChartGlyphs, chartToolBody } from "./chart-lines.ts";
 import { diagramToolBody } from "./diagram-lines.ts";
 import { formatDurationMs } from "./format.ts";
+import { glyphs as hostGlyphs } from "./glyphs.ts";
 import { harnessKey, isHarness, joinsPrevious, showsGlyph } from "./harness-group.ts";
 import { expandTabs } from "./input-view.ts";
 import { type LinkSpan, carriesCodes, linkRows, linkableUrls, underlineRow } from "./links.ts";
@@ -62,6 +63,7 @@ import {
 } from "./subagent-view.ts";
 import { dashedRule, theme, themeMode } from "./theme.ts";
 import { EXPAND_HINT, fitSubtitle, isExpanded } from "./tool-expand.ts";
+import type { ShownItem, ToolGroupItem } from "./tool-group-items.ts";
 import { queuedRow } from "./tool-phase-view.ts";
 import { type WordOp, changeRatio, diffWords } from "./word-diff.ts";
 
@@ -995,6 +997,31 @@ function diagramRow(
   return shown;
 }
 
+/** The options a group's CURRENT step is drawn with: collapsed, whatever the transcript's. */
+function collapsedOpts(opts: RenderOptions): RenderOptions {
+  return { ...opts, expandAll: false, expandedIds: [] };
+}
+
+/**
+ * A tool group's rows (docs/feat/tool-group.md D4). Open + collapsed: today's
+ * header (and a shell's `⎿ $ cmd` rows, from the same renderer) of the CURRENT
+ * step, plus the dim `· N done` note. Closed: one dim row, no hint. Expanded:
+ * a `⌄` header — the members follow as their own items. Dim, never red: the
+ * WORD (`1 error`) carries the failure.
+ */
+function groupLines(group: ToolGroupItem, opts: RenderOptions): string[] {
+  const cols = Math.max(1, Math.floor(opts.width ?? DEFAULT_WIDTH));
+  const glyph = group.expanded ? hostGlyphs().expanded : hostGlyphs().pointer;
+  if (group.open && !group.expanded) {
+    const co = collapsedOpts(opts);
+    const rows = toolLines(group.current, co).slice(0, toggleRowsOf(group.current, co));
+    const [first = "", ...rest] = rows;
+    return [group.doneNote === "" ? first : `${first} ${theme.subtle(group.doneNote)}`, ...rest];
+  }
+  const text = group.open ? toolTitle(group.current).label : group.summary;
+  return [theme.subtle(`${glyph} ${fitSubtitle(text, cols - stringWidth(glyph) - 1)}`)];
+}
+
 function toolLines(tool: ToolItem, opts: RenderOptions): string[] {
   const cols = Math.max(1, Math.floor(opts.width ?? DEFAULT_WIDTH));
   // A chart draws ITSELF in the row's place: no bullet, no `● Chart …` header, no
@@ -1453,7 +1480,7 @@ function headGlyph(mark: "info" | "warn" | "ring"): string {
 }
 
 /** Logical (pre-wrap) lines for a single display item. */
-export function itemLines(item: DisplayItem, opts: RenderOptions): string[] {
+export function itemLines(item: ShownItem, opts: RenderOptions): string[] {
   return itemLinesAt(item, opts, true);
 }
 
@@ -1463,8 +1490,10 @@ export function itemLines(item: DisplayItem, opts: RenderOptions): string[] {
  * opening with `◇` (`harness-group.showsGlyph`). The default `true` keeps
  * `itemLines` the item-in-isolation view (a renamed body row, a single notice).
  */
-export function itemLinesAt(item: DisplayItem, opts: RenderOptions, glyph: boolean): string[] {
+export function itemLinesAt(item: ShownItem, opts: RenderOptions, glyph: boolean): string[] {
   switch (item.kind) {
+    case "group":
+      return groupLines(item, opts);
     case "user": {
       // A fired scheduled wake is a harness-grey timeline row, not a `>` row the
       // person typed (docs/feat/scheduled-fire-row.md) — the same rows live and
@@ -1529,11 +1558,11 @@ export function itemLinesAt(item: DisplayItem, opts: RenderOptions, glyph: boole
  * between two harness lines, which group into one block
  * (`harness-group.joinsPrevious`; docs/feat/harness-notices.md S2.5).
  */
-export function transcriptLines(items: readonly DisplayItem[], opts: RenderOptions): string[] {
+export function transcriptLines(items: readonly ShownItem[], opts: RenderOptions): string[] {
   const out: string[] = [];
   // The last item that DREW rows: an item with none is not a neighbour (it is
   // invisible), so grouping looks past it — and this stays one O(n) pass.
-  let prev: DisplayItem | undefined;
+  let prev: ShownItem | undefined;
   for (const item of items) {
     const lines = itemLinesAt(item, opts, showsGlyph(prev, item));
     if (lines.length === 0) {
@@ -1655,7 +1684,7 @@ interface RowCacheEntry {
   expanded?: readonly string[];
   command?: readonly string[];
 }
-const rowCache = new WeakMap<DisplayItem, RowCacheEntry>();
+const rowCache = new WeakMap<ShownItem, RowCacheEntry>();
 
 // --- links (docs/feat/tui-clickable-links.md) -------------------------------
 
@@ -1666,6 +1695,7 @@ const rowCache = new WeakMap<DisplayItem, RowCacheEntry>();
  */
 const linkCache = new WeakMap<readonly string[], readonly LinkSpan[]>();
 const NO_LINKS: readonly LinkSpan[] = [];
+const NO_URLS: ReadonlySet<string> = new Set();
 
 /** A derived array of equal cell geometry (blink, hang) has its source's links. */
 function inheritLinks(from: readonly string[], to: readonly string[]): void {
@@ -1765,7 +1795,7 @@ function hangRows(rows: readonly string[], mark: "info" | "warn" | "ring"): read
 }
 
 /** This item's final wrapped rows, memoised on its identity + layout options. */
-function itemRows(item: DisplayItem, opts: RenderOptions): readonly string[] {
+function itemRows(item: ShownItem, opts: RenderOptions): readonly string[] {
   const width = Math.max(1, Math.floor(opts.width ?? DEFAULT_WIDTH));
   const expand = opts.expandAll;
   const threshold = opts.collapseThreshold ?? DEFAULT_THRESHOLD;
@@ -1802,7 +1832,7 @@ function itemRows(item: DisplayItem, opts: RenderOptions): readonly string[] {
     rowCache.set(item, entry);
   }
   const lines = itemLines(item, opts);
-  const allowed = linkableUrls(item, lines);
+  const allowed = item.kind === "group" ? NO_URLS : linkableUrls(item, lines);
   const rows = wrapLinkedLines(
     lines,
     width,
@@ -1821,11 +1851,16 @@ function itemRows(item: DisplayItem, opts: RenderOptions): readonly string[] {
  * as the very same array (the cache-hit identity the tests pin).
  */
 function withPhase(
-  item: DisplayItem,
+  item: ShownItem,
   rows: readonly string[],
   opts: RenderOptions,
 ): readonly string[] {
-  if (item.kind !== "tool" || item.status !== "running") {
+  // A group blinks while it shows a running CURRENT step (open, collapsed).
+  const blinks =
+    item.kind === "tool"
+      ? item.status === "running"
+      : item.kind === "group" && item.open && !item.expanded && item.current.status === "running";
+  if (!blinks) {
     return rows;
   }
   return blinkOn(opts.blinkPhase ?? 0) ? rows : offPhaseRows(rows);
@@ -1875,7 +1910,7 @@ export interface TranscriptLayout {
 }
 
 export function layoutTranscript(
-  items: readonly DisplayItem[],
+  items: readonly ShownItem[],
   opts: RenderOptions,
 ): TranscriptLayout {
   const laid: LaidItem[] = [];
@@ -1883,7 +1918,7 @@ export function layoutTranscript(
   // The last item that DREW rows — the same neighbour rule `transcriptLines`
   // uses (`harness-group.ts`), because the two must agree row for row (a parity
   // test pins it): the scroll/selection maths reads THIS layout.
-  let prev: DisplayItem | undefined;
+  let prev: ShownItem | undefined;
   for (const item of items) {
     const own = itemRows(item, opts);
     const rows = showsGlyph(prev, item) || !isHarness(item) ? own : hangRows(own, harnessKey(item));
@@ -1897,9 +1932,14 @@ export function layoutTranscript(
     laid.push({
       rows,
       start: cursor,
-      id: item.kind === "tool" ? item.id : "",
+      id: item.kind === "tool" || item.kind === "group" ? item.id : "",
       gap,
-      toggleRows: item.kind === "tool" ? toggleRowsOf(item, opts) : 1,
+      toggleRows:
+        item.kind === "tool"
+          ? toggleRowsOf(item, opts)
+          : item.kind === "group" && item.open && !item.expanded
+            ? toggleRowsOf(item.current, collapsedOpts(opts))
+            : 1,
       links: linkCache.get(rows) ?? NO_LINKS,
     });
     cursor += rows.length;
@@ -1945,7 +1985,7 @@ export function sliceLaid(laid: readonly LaidItem[], start: number, end: number)
  * re-wrap never blocks a frame; once warm, the committing render is all hits.
  */
 export function warmRowsChunk(
-  items: readonly DisplayItem[],
+  items: readonly ShownItem[],
   opts: RenderOptions,
   from: number,
   budgetMs: number,

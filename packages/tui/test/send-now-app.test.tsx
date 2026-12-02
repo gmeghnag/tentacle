@@ -1023,7 +1023,7 @@ describe("D3c — queue while /compact runs (docs/feat/send-now-d.md)", () => {
     const frame = lastFrame() ?? "";
     expect(frame).toContain("another device started a turn — your message is back in the input");
     expect(frame).toContain("❯ A");
-    expect(frame).not.toContain("› A");
+    expect(frame.split(/\n─{4,}/)[0]).not.toContain("❯ A"); // transcript part: not a bubble
     unmount();
   });
 

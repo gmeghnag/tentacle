@@ -9,7 +9,14 @@
  * a row draws — a reasoning row folded into a step draws nothing (`hidden`); the
  * live "Thinking…" node is the list's footer (`tail`).
  */
-import { type JobRowView, shellExitCode, shellRowParts } from "@tentacle/core";
+import {
+  type GroupInput,
+  type JobRowView,
+  groupSummary,
+  shellExitCode,
+  shellRowParts,
+  toolRunGroups,
+} from "@tentacle/core";
 import { chartRowSpec } from "./chart-row.ts";
 import { type FileBodyView, fileBodyView } from "./file-body.ts";
 import {
@@ -31,6 +38,13 @@ export interface ThreadPos {
   readonly down: boolean;
 }
 
+export interface StepNodeCell {
+  readonly kind: "step";
+  readonly thought: string | null;
+  readonly thoughtFirst: boolean;
+  readonly thread: ThreadPos;
+}
+
 export type StepCell =
   /** A reasoning row folded into a step, or into the live tail. */
   | { readonly kind: "hidden" }
@@ -39,12 +53,23 @@ export type StepCell =
    * only); `thoughtFirst` = a thought preceded it, text or stored placeholder
    * (docs/fix/thought-placeholder.md — "thought first" in its label).
    */
+  | StepNodeCell
+  /**
+   * The FIRST row of a run of ≥ 2 calls (docs/feat/tool-group.md): the anchor
+   * that draws the group's row (`groupCellView`), so keys and indices never move.
+   * `step` is what the row would draw alone; `current` the call a live row shows.
+   */
   | {
-      readonly kind: "step";
-      readonly thought: string | null;
-      readonly thoughtFirst: boolean;
-      readonly thread: ThreadPos;
+      readonly kind: "group";
+      readonly groupKey: string;
+      readonly summary: string;
+      readonly live: boolean;
+      readonly current: ToolRow;
+      readonly done: number;
+      readonly step: StepNodeCell;
     }
+  /** Any other row of that run: today's step when the group is open, else nothing. */
+  | { readonly kind: "member"; readonly groupKey: string; readonly step: StepNodeCell }
   /**
    * An orphan thought: reasoning with no tool to fold into (Owner Q1), drawn
    * `Thought · 12 s`, collapsed and not expandable (owner decision 2,
@@ -342,6 +367,8 @@ export function stepLayout(
     });
   }
 
+  groupCells(rows, running, isBlock, merged, cells);
+
   if (!thinking) {
     return { cells, tail: null };
   }
@@ -350,6 +377,91 @@ export function stepLayout(
     cells,
     tail: { thought: tailThought, up: tailJoins, ...(since === undefined ? {} : { since }) },
   };
+}
+
+/**
+ * Runs of ≥ 2 calls become one group (docs/feat/tool-group.md; the rule is
+ * core's `toolRunGroups`): the first row's cell turns into the `group` anchor,
+ * the others into `member`s. A sub-agent launch and a block draw alone.
+ * (The phone's ask card is a sheet, not a row, so no call is solo for an ask.)
+ */
+function groupCells(
+  rows: readonly Row[],
+  running: boolean,
+  isBlock: (row: ToolRow) => boolean,
+  merged: ReadonlySet<string>,
+  cells: Map<string, StepCell>,
+): void {
+  const input: GroupInput[] = rows.map((row) => {
+    if (row.kind === "reasoning") {
+      return "transparent";
+    }
+    if (row.kind !== "tool") {
+      return "gap";
+    }
+    if (merged.has(row.key)) {
+      return "transparent";
+    }
+    return {
+      id: row.key,
+      name: row.name,
+      status: row.status,
+      solo: isBlock(row) || row.name === "agent_task",
+    };
+  });
+  for (const g of toolRunGroups(input, running)) {
+    const keys = g.members.map((i) => rows[i]?.key ?? "");
+    const first = keys[0];
+    const current = rows[g.current];
+    if (first === undefined || current?.kind !== "tool") {
+      continue;
+    }
+    const groupKey = `group:${first}`;
+    keys.forEach((key, n) => {
+      const step = cells.get(key);
+      if (step?.kind !== "step") {
+        return;
+      }
+      cells.set(
+        key,
+        n === 0
+          ? {
+              kind: "group",
+              groupKey,
+              summary: groupSummary(g),
+              live: g.open,
+              current,
+              done: g.done,
+              step,
+            }
+          : { kind: "member", groupKey, step },
+      );
+    });
+  }
+}
+
+/** What one cell of a run draws (the cell only maps it; `open` = the group's tap state). */
+export interface GroupCellView {
+  readonly header:
+    | { readonly kind: "summary"; readonly text: string; readonly expanded: boolean }
+    | { readonly kind: "live"; readonly current: ToolRow; readonly done: number }
+    | null;
+  /** The row's own step (today's), or null: nothing. */
+  readonly step: StepNodeCell | null;
+}
+
+export function groupCellView(
+  cell: Extract<StepCell, { kind: "group" | "member" }>,
+  open: boolean,
+): GroupCellView {
+  const step = open ? cell.step : null;
+  if (cell.kind === "member") {
+    return { header: null, step };
+  }
+  if (cell.live && !open) {
+    return { header: { kind: "live", current: cell.current, done: cell.done }, step };
+  }
+  return { header: { kind: "summary", text: cell.summary, expanded: open }, step };
 }
 
 const STATUS_WORD: Readonly<Record<ToolStatus, string>> = {

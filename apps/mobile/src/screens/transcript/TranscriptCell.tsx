@@ -82,6 +82,8 @@ function TranscriptCellView(props: TranscriptCellProps): JSX.Element {
             compactShell: props.compactShell,
             onToggle: () => actions.current.onToggle(row.key),
             onShowAll: () => actions.current.onShowAll(row.key),
+            groupOpen: props.groupOpen,
+            onToggleGroup: (groupKey) => actions.current.onToggle(groupKey),
           }}
           {...(child === null
             ? {}

@@ -172,7 +172,7 @@ describe("a CLASS session (the `connect` path) keeps its `this`", () => {
     const session = new ClassSession();
     const app = await mount(session);
     await type(app, "hello");
-    expect(strip(app.lastFrame())).toContain("› hello");
+    expect(strip(app.lastFrame())).toContain("❯ hello");
     await type(app, "/clear");
     // The open came first, then the clear — both on the session, in that order.
     expect(session.ran.opens).toBeGreaterThanOrEqual(1);
@@ -182,7 +182,7 @@ describe("a CLASS session (the `connect` path) keeps its `this`", () => {
     // The cleared history arrives through the activity, not the command.
     session.raise({ kind: "history", messages: [], reason: "clear" });
     await delay(60);
-    expect(strip(app.lastFrame())).not.toContain("› hello");
+    expect(strip(app.lastFrame())).not.toContain("❯ hello");
     app.unmount();
   });
 

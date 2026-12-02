@@ -701,6 +701,8 @@
   --m-transcript-row-documents-gap: 2px;
   --m-transcript-row-document-gap: 6px;
   --m-transcript-row-step-padding-horizontal: 16px;
+  --m-transcript-row-group-row-padding-horizontal: 16px;
+  --m-transcript-row-group-row-padding-vertical: 8px;
   --m-transcript-row-run-start-margin-top: 6px;
   --m-transcript-row-run-end-margin-bottom: 6px;
   --m-transcript-row-below-gap: 4px;
@@ -716,6 +718,7 @@
   --m-transcript-row-context-body-padding-bottom: 7px;
   --m-transcript-row-context-more-padding-top: 2px;
   --m-transcript-row-k-long-press-ms: 400;
+  --m-transcript-row-k-done-note-tick-ms: 1000;
   --m-markdown-paragraph-font-size: 16px;
   --m-markdown-paragraph-line-height: 23px;
   --m-markdown-bold-font-weight: 700;

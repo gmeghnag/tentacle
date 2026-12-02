@@ -191,7 +191,7 @@ describe("T5 `/detach` rides the hop's machine and EXITS when it lands", () => {
     await type(r.app.stdin, "/detach", 40);
     expect(r.hop.specs).toEqual([{ target: "daemon", keep: true, detach: true }]);
     // The echo is the typed line, as every command's is: nothing else said yet.
-    expect(frame(r.app)).toContain("› /detach");
+    expect(frame(r.app)).toContain("❯ /detach");
     r.hop.settle({ moved: r.second, view: DAEMON });
     r.announce(DAEMON);
     await delay(90);

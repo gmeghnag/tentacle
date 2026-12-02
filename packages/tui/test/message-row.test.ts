@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { Chalk } from "chalk";
 import stringWidth from "string-width";
+import { setGlyphHost } from "../src/glyphs.ts";
 import { messageRows, queuedRows } from "../src/message-row.ts";
-import { itemLines, transcriptRows, wrapLines } from "../src/render-lines.ts";
+import { itemLines, stripAnsi, transcriptRows, wrapLines } from "../src/render-lines.ts";
 import { type MessageStyle, theme, tokens } from "../src/theme.ts";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping ANSI SGR codes
@@ -38,7 +39,7 @@ describe("sent user message", () => {
     for (const row of rows) {
       expect(cells(row)).toBe(width);
     }
-    expect(strip(rows[0] ?? "").startsWith("› ")).toBe(true);
+    expect(strip(rows[0] ?? "").startsWith("❯ ")).toBe(true);
     // the blank line inside the message is a padded row, not ""
     expect(rows.some((r) => strip(r).trim() === "")).toBe(true);
     // the transcript path is exactly the pure builder's rows
@@ -70,7 +71,7 @@ describe("sent user message", () => {
   test("wide characters still fill the row exactly", () => {
     const [row] = messageRows("日本語", 12);
     // 2 prefix + 3 wide chars (6 cells) + 4 pad = 12 cells
-    expect(strip(row ?? "")).toBe("› 日本語    ");
+    expect(strip(row ?? "")).toBe("❯ 日本語    ");
   });
 });
 
@@ -88,14 +89,14 @@ describe("queued message rows", () => {
     const rows = queuedRows(["one", "x".repeat(200), "multi\nline"], 40, "send now");
     expect(rows).toHaveLength(4);
     expect(rows.slice(0, 3).map(cells)).toEqual([40, 40, 40]);
-    expect(strip(rows[0] ?? "").trim()).toBe("› one");
+    expect(strip(rows[0] ?? "").trim()).toBe("❯ one");
     expect(strip(rows[1] ?? "")).toContain("…");
     expect(strip(rows[1] ?? "")).not.toContain("send now");
-    expect(strip(rows[2] ?? "").trim()).toBe("› multi line");
+    expect(strip(rows[2] ?? "").trim()).toBe("❯ multi line");
     expect(strip(rows[3] ?? "")).toBe("  send now");
     expect(rows[3]).toBe(theme.subtle("  send now"));
     const [only] = queuedRows(["y".repeat(200)], 40, "send now");
-    expect(strip(only ?? "")).toBe(`› ${"y".repeat(40 - 2 - 1)}…`);
+    expect(strip(only ?? "")).toBe(`❯ ${"y".repeat(40 - 2 - 1)}…`);
     expect(queuedRows([], 40, "send now")).toEqual([]);
   });
 });
@@ -143,11 +144,25 @@ describe("cell widths match string-width (what wrap-ansi and Ink measure)", () =
 });
 
 describe("queued marker", () => {
-  test("the queued › is the sent one (accent, bold): only the text differs", () => {
+  test("the queued ❯ is the sent one (accent, bold): only the text differs", () => {
     const sent = messageRows("hi", 20, "sent", dark)[0] ?? "";
     const queued = queuedRows(["hi"], 20, undefined, dark)[0] ?? "";
-    const marker = (row: string): string => row.slice(0, row.indexOf("›") + 1);
+    const marker = (row: string): string => row.slice(0, row.indexOf("❯") + 1);
     expect(marker(queued)).toBe(marker(sent));
+  });
+});
+
+describe("the user prefix is the input pointer (docs/feat/tool-group.md D6)", () => {
+  test("`❯ ` on Unicode hosts, `> ` on ASCII hosts; width stays 2", () => {
+    const rows = (): string[] => messageRows("hi", 20, "sent", dark).map((r) => stripAnsi(r));
+    expect(rows()[0]?.startsWith("❯ hi")).toBe(true);
+    setGlyphHost({ platform: "win32", env: {} });
+    try {
+      expect(rows()[0]?.startsWith("> hi")).toBe(true);
+      expect(stringWidth(rows()[0] ?? "")).toBe(20);
+    } finally {
+      setGlyphHost(null);
+    }
   });
 });
 

@@ -19,6 +19,7 @@
  * parity test pins them and neither is allowed its own rule.
  */
 import type { DisplayItem } from "./state.ts";
+import type { ShownItem } from "./tool-group-items.ts";
 
 /**
  * Whether `item` is a harness line: a notice that is not a full-width separator
@@ -27,7 +28,7 @@ import type { DisplayItem } from "./state.ts";
  * styling (Q5).
  */
 export function isHarness(
-  item: DisplayItem | undefined,
+  item: ShownItem | undefined,
 ): item is Extract<DisplayItem, { kind: "notice" }> & { separator?: undefined } {
   return item !== undefined && item.kind === "notice" && item.separator !== true;
 }
@@ -38,7 +39,7 @@ export function isHarness(
  * otherwise. The mark is not a LEVEL: it re-opens the glyph exactly as a level
  * change does, so a ring line never hides under a neighbouring `◇`.
  */
-export function harnessKey(item: DisplayItem | undefined): "info" | "warn" | "ring" {
+export function harnessKey(item: ShownItem | undefined): "info" | "warn" | "ring" {
   if (!isHarness(item)) {
     return "info";
   }
@@ -52,7 +53,7 @@ export function harnessKey(item: DisplayItem | undefined): "info" | "warn" | "ri
  * Whether these two items are drawn as ONE block: two harness lines running
  * together get no blank row between them.
  */
-export function joinsPrevious(prev: DisplayItem | undefined, item: DisplayItem): boolean {
+export function joinsPrevious(prev: ShownItem | undefined, item: ShownItem): boolean {
   return isHarness(prev) && isHarness(item);
 }
 
@@ -63,7 +64,7 @@ export function joinsPrevious(prev: DisplayItem | undefined, item: DisplayItem):
  * predecessor, not the block's first key, is what makes `◇ ◇ ▲ ◇` show two `◇`:
  * each key change re-opens the glyph.)
  */
-export function showsGlyph(prev: DisplayItem | undefined, item: DisplayItem): boolean {
+export function showsGlyph(prev: ShownItem | undefined, item: ShownItem): boolean {
   if (!isHarness(item)) {
     return false;
   }

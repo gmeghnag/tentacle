@@ -6,12 +6,12 @@
     "apps/mobile/src/screens/PermissionSheet.tsx": "c4b86419472a066070f2d8e80a5a0538588770ae",
     "apps/mobile/src/screens/SessionsDrawer.tsx": "32084b81ebf112ae65e1d2c347ed4feeb04e0296",
     "apps/mobile/src/screens/transcript/Markdown.tsx": "5a07398e06cce03b885dd37204b5b1cb32c42a97",
-    "apps/mobile/src/screens/transcript/TranscriptRow.tsx": "ea3be4513dd5538b7132761636c895b98afd3d8b",
+    "apps/mobile/src/screens/transcript/TranscriptRow.tsx": "9db60b57bf151e32c68e284cf8aad7e5dc83ce0c",
     "apps/mobile/src/step-rail.ts": "83bd11f3b10e19be6edd27a835ef90252f69f46e",
     "apps/mobile/src/theme-beta.ts": "c92c3760cdb40afa20e49dcd25bbb1f9ee4ac0c3",
     "apps/mobile/src/theme.ts": "61272af6520f7f5a3e01d1844fd434fe95ef4df8",
     "apps/mobile/src/thinking-motion.ts": "27506f08c10c3a33f2c94d49b67d1b4c26d8cc81",
-    "apps/mobile/src/tool-steps.ts": "416e119a940f8143f6e82b92a4ba87d6e882e3a7",
+    "apps/mobile/src/tool-steps.ts": "84783ffe006581a41f37dbd25897f2f4ab1b8617",
     "apps/mobile/src/ui/AskCard.tsx": "641133a0115a58705837544a82cfc529b3cf2abb",
     "apps/mobile/src/ui/AskSlim.tsx": "c0e6dcafb1866037f5afc597564affc6d628171a",
     "apps/mobile/src/ui/BandSection.tsx": "7b65870db2faa7a51663560d2641476973ed7b2a",
@@ -1567,6 +1567,10 @@
         "step": {
           "paddingHorizontal": 16
         },
+        "groupRow": {
+          "paddingHorizontal": 16,
+          "paddingVertical": 8
+        },
         "runStart": {
           "marginTop": 6
         },
@@ -1615,7 +1619,8 @@
           "up": false,
           "down": false
         },
-        "LONG_PRESS_MS": 400
+        "LONG_PRESS_MS": 400,
+        "DONE_NOTE_TICK_MS": 1000
       }
     },
     "markdown": {
@@ -2790,7 +2795,7 @@
       "rows": {
         "dark": {
           "user": [
-            "\u001b[48;2;55;55;55m\u001b[38;2;6;182;212m\u001b[1m› \u001b[22m\u001b[39mWhy does the build fail on CI?                            \u001b[49m"
+            "\u001b[48;2;55;55;55m\u001b[38;2;6;182;212m\u001b[1m❯ \u001b[22m\u001b[39mWhy does the build fail on CI?                            \u001b[49m"
           ],
           "assistant": [
             "● \u001b[0mThe lockfile is stale: run \u001b[33mbun install\u001b[39m and commit it.\u001b[0m"
@@ -2809,11 +2814,16 @@
           "toolError": [
             "\u001b[38;2;237;84;84m●\u001b[39m \u001b[1mBash\u001b[22m \u001b[38;2;140;140;140mbun run build\u001b[39m",
             "\u001b[38;2;140;140;140m⎿\u001b[39m \u001b[38;2;237;84;84merror: lockfile is out of date\u001b[39m"
-          ]
+          ],
+          "groupOpen": [
+            "\u001b[38;2;140;140;140m●\u001b[39m \u001b[1mBash\u001b[22m \u001b[38;2;140;140;140mbun test\u001b[39m"
+          ],
+          "groupClosed": ["\u001b[38;2;140;140;140m❯ Ran 1 tool · 1 command · 1 error\u001b[39m"],
+          "groupExpanded": ["\u001b[38;2;140;140;140m⌄ Ran 1 tool · 1 command · 1 error\u001b[39m"]
         },
         "light": {
           "user": [
-            "\u001b[48;2;238;238;238m\u001b[38;2;14;116;144m\u001b[1m› \u001b[22m\u001b[39mWhy does the build fail on CI?                            \u001b[49m"
+            "\u001b[48;2;238;238;238m\u001b[38;2;14;116;144m\u001b[1m❯ \u001b[22m\u001b[39mWhy does the build fail on CI?                            \u001b[49m"
           ],
           "assistant": [
             "● \u001b[0mThe lockfile is stale: run \u001b[38;2;149;56;0mbun install\u001b[39m and commit it.\u001b[0m"
@@ -2832,7 +2842,12 @@
           "toolError": [
             "\u001b[38;2;178;20;40m●\u001b[39m \u001b[1mBash\u001b[22m \u001b[38;2;107;107;107mbun run build\u001b[39m",
             "\u001b[38;2;107;107;107m⎿\u001b[39m \u001b[38;2;178;20;40merror: lockfile is out of date\u001b[39m"
-          ]
+          ],
+          "groupOpen": [
+            "\u001b[38;2;107;107;107m●\u001b[39m \u001b[1mBash\u001b[22m \u001b[38;2;107;107;107mbun test\u001b[39m"
+          ],
+          "groupClosed": ["\u001b[38;2;107;107;107m❯ Ran 1 tool · 1 command · 1 error\u001b[39m"],
+          "groupExpanded": ["\u001b[38;2;107;107;107m⌄ Ran 1 tool · 1 command · 1 error\u001b[39m"]
         }
       },
       "input": {

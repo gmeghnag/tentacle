@@ -125,7 +125,7 @@ describe("grouping: consecutive harness lines are one block", () => {
     const rows = plain(transcriptLines([user("a"), user("b")], opts));
     expect(rows.length).toBe(3);
     expect(rows[1]).toBe("");
-    expect(rows[0]?.startsWith("›")).toBe(true);
+    expect(rows[0]?.startsWith("❯")).toBe(true);
   });
 
   test("PARITY: layoutTranscript lays out exactly what transcriptLines makes", () => {

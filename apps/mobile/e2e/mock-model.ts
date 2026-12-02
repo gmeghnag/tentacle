@@ -260,6 +260,12 @@ export const CHART_SPEC = {
  * round 3 thinks SLOWLY (the live `Thinking…` footer) and answers.
  */
 export const TOOLROWS_PROMPT = "TOOLROWS29";
+/**
+ * Flow 53 (docs/feat/tool-group.md): two rounds of four calls (a command, three
+ * reads; a command, two reads, an unknown MCP tool that errors) and an answer:
+ * ONE group row, `Ran 6 tools · 2 commands · 1 error`.
+ */
+export const TOOLGROUP_PROMPT = "TOOLGROUP53";
 /** Round 3's thinking spacing (ms): long enough for a flow to shoot the footer. */
 export const TOOLROWS_THINK_MS = 2500;
 /**
@@ -561,6 +567,31 @@ function stream(
           }
           send(frame({ content: "The workspace has **notes.txt** (40 lines). " }));
           send(frame({ content: "`missing-dir` is not there, and no browser tool is set up." }));
+          send(frame({}, "stop"));
+        }
+        send(DONE_FRAME);
+        controller.close();
+        return;
+      }
+      // Flow 53: eight consecutive calls (6 tools, 2 commands, 1 error), one answer.
+      if (promptLine(prompt, TOOLGROUP_PROMPT)) {
+        const done = toolResultsThisTurn(body);
+        if (done === 0 || done === 4) {
+          const calls: [string, object][] = [
+            ["shell", { command: done === 0 ? "seq 1 40 > notes.txt" : "wc -l notes.txt" }],
+            ["fs_read", { path: "notes.txt", offset: 1, limit: 5 }],
+            ["fs_read", { path: "notes.txt", offset: 6, limit: 5 }],
+            done === 0
+              ? ["fs_read", { path: "notes.txt", offset: 11, limit: 5 }]
+              : ["mcp__demo__browser_resize", { width: 430, height: 932 }],
+          ];
+          const chunks = calls.flatMap(([name, args], i) => toolCallFrames(i, mint(), name, args));
+          for (const chunk of chunks) {
+            send(chunk);
+          }
+          send(frame({}, "tool_calls"));
+        } else {
+          send(frame({ content: "All eight calls ran." }));
           send(frame({}, "stop"));
         }
         send(DONE_FRAME);

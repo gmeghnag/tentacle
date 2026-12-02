@@ -131,7 +131,7 @@ describe("S1 `/pair`: a modal window over the same path a typed command takes", 
     await delay(40);
     await type(r.app.stdin, "/pair", 60);
     const frame = strip(r.app.lastFrame());
-    expect(frame).toContain("› /pair");
+    expect(frame).toContain("❯ /pair");
     expect(frame).toContain(PAYLOAD);
     expect(frame).toContain("▀▀▀▀▀▀▀");
     expect(frame).toContain("project work (/tmp/work)");

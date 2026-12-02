@@ -109,7 +109,25 @@ function mount(items: DisplayItem[], rows: readonly object[] = [], agents: reado
   // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping SGR is the point
   const frame = () => (app.lastFrame() ?? "").replace(/\u001b\[[0-9;]*m/g, "");
   const shows = (text: string) => until(() => frame().includes(text), frame);
+  /**
+   * Consecutive calls are one closed group row (docs/feat/tool-group.md): click
+   * every closed `❯ Ran …` row open, one at a time (a click shifts the rows below).
+   */
+  const openGroups = async () => {
+    const stdin = app.stdin as unknown as { listenerCount(event: string): number };
+    await until(() => stdin.listenerCount("readable") > 0, frame);
+    for (let guard = 0; guard < 10; guard++) {
+      const y = frame()
+        .split("\n")
+        .findIndex((l) => l.startsWith("❯ Ran "));
+      if (y < 0) return;
+      app.stdin.write(`\u001B[<0;3;${y + 1}M`);
+      app.stdin.write(`\u001B[<0;3;${y + 1}m`);
+      await until(() => !frame().split("\n")[y]?.startsWith("❯ Ran "), frame);
+    }
+  };
   return {
+    openGroups,
     app,
     frame,
     shows,
@@ -130,6 +148,7 @@ describe("the App's job rows", () => {
   test("the repro transcript: intent rows, folded, collapsed, no ids", async () => {
     // The status read's child has no launch row: the live report names it.
     const t = mount(history(...REPRO), [], [{ id: "sa-1", description: "Map the auth flow" }]);
+    await t.openGroups();
     await t.shows(`● Read output · job #2  ${INTENT} ×2 · exited (code 0)`);
     await t.shows("● Status · agent #1  Map the auth flow · running");
     await t.exit({
@@ -151,6 +170,7 @@ describe("the App's job rows", () => {
 
   test("Ctrl+O shows both reads' outputs in order, their heads without the id", async () => {
     const t = mount(history(...REPRO.slice(0, 3)));
+    await t.openGroups();
     await t.shows("×2");
     const stdin = t.app.stdin as unknown as { listenerCount(event: string): number };
     await until(() => stdin.listenerCount("readable") > 0, t.frame);
@@ -175,6 +195,7 @@ describe("the App's job rows", () => {
         read("c3", "bg-2", "running", "b"),
       ),
     );
+    await t.openGroups();
     await t.shows("still going");
     expect(
       t.heads().filter((l) => l === `● Read output · job #2  ${INTENT} · running`),
@@ -194,6 +215,7 @@ describe("the App's job rows", () => {
       history(read("c2", "bg-5", "running", "a"), read("c3", "bg-6", "running", "b")),
       [row("bg-5"), row("bg-6")],
     );
+    await t.openGroups();
     await t.shows("● Read output · job #5  Watch the build · running");
     await t.shows("● Read output · job #6  Watch the build · running");
     t.app.unmount();
@@ -220,6 +242,7 @@ describe("the App's job rows", () => {
     const t = mount(
       history(LAUNCH, ["c9", "shell_kill", { job_id: "bg-2" }, "killed background job bg-2"]),
     );
+    await t.openGroups();
     await t.shows("● BashKill job #2");
     expect(t.frame()).not.toContain("bg-2");
     t.app.unmount();
@@ -241,6 +264,7 @@ describe("the App's job rows", () => {
         read("c3", "bg-1", "exited (exit=0)", "b"),
       ),
     );
+    await t.openGroups();
     await t.shows("● nap  Wait a bit");
     await t.shows("● Read output · nap  Wait a bit ×2 · exited (code 0)");
     await t.exit({

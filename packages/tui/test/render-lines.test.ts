@@ -43,7 +43,7 @@ const opts = { expandAll: false };
 describe("itemLines", () => {
   test("renders a user prompt with a prefix", () => {
     const lines = itemLines({ kind: "user", text: "do a thing" }, opts).map(strip);
-    expect(lines[0]?.trimEnd()).toBe("› do a thing"); // the rest is the full-width pad
+    expect(lines[0]?.trimEnd()).toBe("❯ do a thing"); // the rest is the full-width pad
   });
 
   test("renders assistant markdown", () => {
@@ -803,7 +803,7 @@ describe("transcriptLines", () => {
       ],
       opts,
     ).map(strip);
-    expect(lines[0]?.trimEnd()).toBe("› hi");
+    expect(lines[0]?.trimEnd()).toBe("❯ hi");
     expect(lines[1]).toBe("");
     expect(lines[2]).toContain("yo");
   });
@@ -2085,7 +2085,7 @@ describe("user prompt image rows", () => {
       { kind: "user", text: "what is this?", images: ["[image: a.png]"] },
       opts,
     ).map((r) => strip(r).trimEnd());
-    expect(rows).toEqual(["› what is this?", "[image: a.png]"]);
+    expect(rows).toEqual(["❯ what is this?", "[image: a.png]"]);
     expect(rows.filter((r) => r.includes("[image: a.png]"))).toHaveLength(1);
   });
 
@@ -2107,7 +2107,7 @@ describe("user prompt image rows", () => {
 
   test("a prompt with no images renders exactly as before", () => {
     expect(itemLines({ kind: "user", text: "hi" }, opts).map((r) => strip(r).trimEnd())).toEqual([
-      "› hi",
+      "❯ hi",
     ]);
   });
 
