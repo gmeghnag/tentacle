@@ -1,0 +1,110 @@
+# fix/windows-test-triage-2 — second triage of the native-Windows test failures
+
+> **Status:** implementation (APPROVED — see Orchestrator decisions)
+> **Branch:** `fix/windows-test-triage-2`
+> **Type:** fix · **Size:** M · **Blast:** contained · **Suited:** Sonnet plan + DeepSeek exec (per-file iteration on the Windows test PC), standard review
+> **Changelog:** `none` — tests and test helpers only; nothing user-visible.
+
+## Context
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+After the Windows slices W3–W8 merged, the native serial suite still fails. Baseline
+(main 303f6a29; clean env: full `bun install` incl. mobile, Developer Mode ON, serial
+`bun test`, the Windows test PC): **24121 pass / 148 skip / 109 fail / 10 errors, 1156 s**
+(log kept off-repo). This task makes the POSIX-assuming tests portable (or honestly
+gated, with a reason) and lists real Windows product bugs as follow-ups. No product code
+changes.
+
+**Planner limit (stated, not hidden):** this planning session could not reach the Windows
+test PC (the `ssh` call needs an approval it could not get). The table below comes from
+the baseline log (file, test name, first error line) plus source reading. Each row is
+**V** (log error + current source agree: cited) or **H** (hypothesis from the error text;
+Execution step 0 re-runs the file on the PC and confirms before editing). Per AGENTS §0,
+an H row whose experiment disagrees is re-classified, not forced.
+
+### Failures by cause (109 + 10 errors)
+
+| # | Cause | Files (fails) | Class | |
+|---|---|---|---|---|
+| A | The test injects no `platform`, so the SOURCE takes its **win32 branch** (token-guarded pipe / win32 stop) while the test drives the POSIX shape | `relay` 24, `daemon-stop` 13, `browser-host` 6, `control-socket` 3, `ps-dispatch` 1 (+ `ps-how` 1, `launch-flags` 3, `pair` 1: H) | (a) | V for the first four |
+| B | A POSIX literal path (`/etc`, `/tmp/…`, `/…`) the win32 gate rightly refuses (`cannot mount "/etc": not a path on a local drive letter`) or resolves differently | `session-hop-targets` 5, `hop-prompt-facts` 2, `main` 4, `launch-flags` 3 (`--path`), `packages-cmd` 1, `project-paths` 1, `confinement` 1 (case variant), `skills-builtin` 1 | (a) | V for `session-hop-targets`, H for the rest |
+| C | The TEST spawns `pgrep`/`pkill` (absent on Windows) | `apps/mobile/test/e2e-gate` 2 | (a) `posixOnly("bin")` | V |
+| D | POSIX permission/uid/HOME semantics | `tool-output` 1, `tool-output-round2` 1, `tool-output-wiring` 1, `test-env-guard` 1, `update` (sudo uid/gid) 1, `run-state` 3, `control-socket` mode rows | (a) | H |
+| E | Path separators / CRLF in text the test parses or compares | `mockup-kit` 4, `apps/mobile` `app-config` 1 + `clock-wiring` 1, `discovery` 1, `byte-duplex` 1 (`not a socket` text), `render-lines` 1 | (a) | H |
+| F | Env / ANSI colour level in the harness (SGR kept or stripped) | `target-badge` 3, `attach-connect.e2e` 1 (T9) | (a) or (b) | H |
+| G | Timeouts of live processes: the 10 «Unhandled error between tests» are the follow-on of A (`browser-host` ×5, `relay` ×1) and of helper/docker rows (`desktop-actions-e2e`, `desktop-link`, `engine-docker`, `engine-keep`) | — | follows its parent | H |
+| H | Possible real product behaviour on Windows | `serve-log-store` S11 (200 SIGKILLs: win32 has no signals, `windows-signals.md`), `ws-server` backpressure, `tls-trust` 2 / `ws-factory` 1 (socket error codes/messages), `heic-convert` 1 (`sips`, macOS), `pod-binary-build` 2 (compiled binary), `desktop-actions-e2e`/`desktop-link` helper rows, `e2e-desktop` 1 (flow 51) | (b) unless step 0 shows a test-side cause | H |
+
+**Repro (per file, on the PC; Execution step 0):** `bun test <file>` in `%USERPROFILE%\tentacle`,
+launched detached (`schtasks` one-shot or `Start-Process` with output to a file), after
+`tasklist | findstr /i "bun cargo tentacle-desktop"` shows nobody else running. Baseline
+output for each row: the log named above (first error line used in the table).
+
+## Implementation
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+### Load-bearing assumption
+
+**A test that does not inject `platform` runs the win32 branch of the source on a Windows
+host, and the existing seam to inject it is already there.** Proven:
+
+- `packages/cli/src/daemon-stop.ts:142` (`platform?: string`) and `:165-167` (`platform === "win32"` refuses the SIGTERM path: «SIGTERM is not wired there»). `packages/cli/test/daemon-stop.test.ts:118-142` builds `deps` with no `platform` ⇒ 13 fails, all the `kill`-recording rows.
+- `packages/cli/src/relay.ts:154,200` (`deps.platform ?? process.platform`), `:204` (`controlSocketPath(…, { platform })`), `:211` (`endpointAuth(platform) === "token" ? newToken()`): on win32 the relay mints a token and `serveControl` requires it (`control-socket.ts:248-256`, `:337-340`). The relay tests call `rig({}, { controlPath: () => path })` with no `platform` (e.g. `relay.test.ts:1389`) and `dialControl(path)` with no token ⇒ `the control connection closed` (`control-socket.ts:391`) in 24 tests. The win32 describe (`relay.test.ts:3085-3108`) already passes `platform: "win32"` explicitly and is NOT in the fail list, so the win32 shape is covered separately.
+- The browser hub: the win32 describe passes `platform: "win32"` and `mint` and passes on the PC (`browser-host.test.ts:363-379`, with «on POSIX the test's "pipe" is a real socket» at `:365`), which also shows **Bun on Windows listens on an AF_UNIX file path** — the POSIX-shaped tests can run there once they pin `platform` to a POSIX value. The 6 fails dial `hub.sock` (`ENOENT …\browser\hub.sock`) because the source, on win32, wrote a pipe record instead.
+
+The fix for class A is therefore to **pin the platform in the test rig** (a fixed POSIX
+value for the POSIX-shaped blocks), not to skip: the win32 behaviour keeps its own explicit
+tests, and no coverage is lost.
+
+### Preconditions
+
+- Skips go ONLY through `scripts/test/support/posix-only.ts` (`posixOnly("bin"|"mode"|"os")`) and every use is pinned by count in `scripts/test/posix-only.test.ts` (`PINS`, `:162-200`). Any new skip changes that pin in the SAME commit, with a one-line reason comment, and is allowed only for a test whose failure is exactly that reason (helper header, `posix-only.ts:1-15`). A hand-written `process.platform` conditional is refused by that pin (`posix-only.test.ts:1-26`).
+- No product code (`packages/*/src`, `apps/*/src`) changes. A required source edit means the row is class (b): list it, do not fix it.
+- Repo style: double quotes, trailing commas, no `!`; lint baseline clean (AGENTS §6).
+
+### Design
+
+Per class, the smallest test-side change:
+
+- **A — inject, don't skip.** `daemon-stop.test.ts` `rig()` gets `platform: "linux"` in the default `deps` (the seam at `daemon-stop.ts:142`); `relay.test.ts` `rig(...)` and `removing(...)` default `platform: "linux"` (below the caller's overrides, so the win32 describe still sets `"win32"`); `browser-host.test.ts` POSIX blocks pass `platform: "linux"` to `createHub`/`createBrowserLink`/status; `control-socket.test.ts` and `ps-dispatch.test.ts` likewise. A `keepAwake.platform` stays `"darwin"` where it is.
+- **B — portable paths.** A POSIX literal that the win32 gate refuses becomes a helper path: `mkdtemp` under `tmpdir()` (a drive-letter path) for the rows that need a real directory, and `join(...)` / `path.resolve` for expected values. For `session-hop-targets` the `/etc` fixture is replaced by the temp dir; the gate's own refusal of `/etc` on win32 is already covered by `workspace-mount.test.ts` (the `c:` rows) — step 0 confirms and does not duplicate.
+- **C — gate.** `e2e-gate.test.ts` two rows use `posixOnly("bin")` (they spawn `pgrep`/`pkill`/`sleep` as fixtures: `e2e-gate.test.ts:340,348,400,423`). `PINS.bin` gets `["apps/mobile/test/e2e-gate.test.ts", 2]`.
+- **D–F — per row after step 0:** permission bits → the existing `expectPosixMode` (`PINNED_MODE_ASSERTS`) or `posixOnly("mode")`; separators/CRLF → normalise in the test (`replaceAll("\\", "/")`, `\r\n`) never in the source; SGR/colour → the harness's existing level seam (copy the pattern of the passing rows of the same file).
+- **G — nothing to do:** the 10 errors disappear with their parents; step 5 recounts them. A row that still errors after its parent is green gets its own cause.
+- **H — list, don't fix:** each stays red or is skipped under the reason that is TRUE (`os`/`bin`), and appears in **Follow-up proposals** in Execution, written for the owner to approve as new TODO items.
+
+### Files
+
+Tests and test helpers only, in this order: `scripts/test/support/` (only if a shared path helper is needed — prefer the existing ones in `packages/cli/test/support/`), the test files in the table above, `scripts/test/posix-only.test.ts` (pins, only for the real skips), this doc. `changelog.d/`: none. `docs/fix/windows-test-triage-2.md`: Execution + Review.
+
+### Failure modes
+
+- **A pinned `platform: "linux"` hides a real win32 bug.** The win32 branches have their own explicit describes (`relay.test.ts:3085`, `control-socket.test.ts:185`, `browser-host.test.ts:363`, `daemon-stop` win32 refusal); step 4 checks each still passes on the PC. If a POSIX-shaped block cannot work on Windows (AF_UNIX listen fails), the row is gated `posixOnly("os")` with the cause, not left red.
+- **A skip that grows quietly.** The pin test fails on any unpinned skip; the doc's Execution lists every new one with its count.
+- **A fix that makes the test green on Windows and red on POSIX.** `bun run check` on the Mac (serial gate is parallel there) is the guard; the platform pin is `"linux"`/`"darwin"` values the Mac already exercises.
+- **Flakes on a 2-core / 8 GB Surface:** a timeout row (G) that passes alone and fails in the suite is recorded as load, not skipped; recount once before classing it.
+- **No access / PC busy:** stop and report (AGENTS §0); never reboot, never leave a process running.
+
+### Tests
+
+Red before green (§9), on the PC, per file: the baseline run IS the red; after the edit the same file is green; then **mutation** for class A: drop the `platform` pin from the rig and confirm the 13/24/6 rows fail again with the baseline error, then restore. For class C: `bun test scripts/test/posix-only.test.ts` is red on the Mac until the pin is added with the marker, green after (the marker is a no-op on POSIX, so the Mac gate stays full). Final: the full SERIAL suite on the PC (before 24121/148/109/10, after in Execution) and a green `bun run check` on the Mac.
+
+### Orchestrator decisions
+
+1. **Inject `platform` rather than skip (class A).** Recommended and chosen: no coverage is lost (win32 shapes have their own tests), no pin grows. Alternative (skip with `posixOnly("os")`) rejected: it would hide the POSIX path on Windows for no reason.
+2. **No new `posixOnly` reason** (e.g. an «ipc» one): W5 is merged, the unix-socket blocks are fixed by pinning the platform, so there is nothing to track.
+3. **Class H is not fixed here**; each row goes to the follow-up list. None of these choices weakens an AGENTS §7 trust rule (tests and fixtures only), so no owner question.
+
+**Follow-up proposals (filled at Execution; owner approves any new TODO item):** candidates so far, all H: Windows behaviour of `serve-log-store` crash recovery under `taskkill` (S11), `ws-server` backpressure on Windows sockets, `tls-trust`/`ws-factory` error classification on Windows, compiled-binary version marker (`pod-binary-build`), `confinement` case variant under 8.3/short temp names.
+
+## Execution
+
+*— (empty until executed)*
+
+Step 0: on the PC (idle check first), update the clone from a `git bundle` of the branch, run each failing file alone, detached, and mark every H row V or re-classify. 1: class A. 2: B. 3: C (+ pin). 4: D–F per row; re-run the win32 describes. 5: full serial suite on the PC, before/after in this section; `bun run check` on the Mac.
+
+## Review
+
+*— (empty until reviewed)*
