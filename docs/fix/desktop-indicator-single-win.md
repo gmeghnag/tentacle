@@ -169,4 +169,10 @@ Tests that use real locks pass a test-only name prefix with the process id. None
 
 ## Execution
 
+*— claude-sonnet-5-5, 2026-12-02*
+
+**STOPPED before any edit.** The load-bearing check (S0b: two helpers at once on the Windows test PC, hooks and hotkey measured separately) could not run. `ssh` to the PC was refused by the permission layer in this session, and there is no `cargo` on this Mac, so neither S0b nor `cargo build` / `cargo test` can run here. No code, test or changelog was written. Without S0b, decision 1 (one hook pair per helper, installed at start) is unverified. A Rust-only change that nobody can compile or test would also break the red-before-green rule.
+
+Needed: an executor session that is allowed to `ssh` to the Windows test PC (or an owner-run S0b and the result pasted here).
+
 ## Review
