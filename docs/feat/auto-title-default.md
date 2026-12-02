@@ -661,3 +661,35 @@ green after. Targeted: `bun test packages/tui/test/markdown.test.ts` → 18 pass
 packages/tui/test/read-highlight.test.ts packages/tui/test/render-lines.test.ts`
 → 183 pass, 0 fail. `bunx biome check` on both changed files: clean. Full gate:
 not run here (the orchestrator's script runs it).
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-02* (checks the fixes for "Review — Round 3" above; commits `0e139b55` and `601b1130`)
+
+**Verdict: PASS.** My finding is fixed, and I found no new problem.
+
+| Fix | How I checked it | Result |
+|---|---|---|
+| Test C turns titles off for itself | Removed that setting | C fails, as it should |
+| New test C2 covers titles on | Turned the default off | C2 fails, as it should |
+| Markdown cache also depends on the color level | Went back to the old cache key | The new test fails, as it should |
+
+**Full suite:** 24134 pass, 16 skip, 0 fail. An earlier run had one failure: a
+5-second timeout in `harness-permissions.test.ts`. I was running lint and
+typecheck at the same time. Alone, that file passes (17 of 17), and this branch
+does not change it.
+
+**Other checks:** lint and typecheck are clean. The two changed test files pass
+3 times in a row (60 pass, 0 fail). I undid every mutation and checked that the
+tree was clean.
+
+**LOW, no fix needed:**
+
+- The Markdown change is not part of this task. It is small and safe: the cache
+  holds at most 8 entries.
+- The executor says test files share loaded modules in the parallel run.
+  AGENTS §6 says each file gets its own. The six Markdown failures did not
+  appear in my Round 3 run, which used the old code. So the bug is real, but I
+  could not confirm that it caused those failures.
+
+**Not run:** the simulator gate.
