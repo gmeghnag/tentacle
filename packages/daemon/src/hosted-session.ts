@@ -77,6 +77,7 @@ import {
   type JobController,
   type MessageMedia,
   type ModelProvider,
+  ModelYieldError,
   NOTE_KIND,
   PROJECT_PATHS,
   type PermissionBroker,
@@ -5497,25 +5498,56 @@ export class HostedSession implements TitleGateMember {
     const job = new AbortController();
     this.titleJob = job;
     let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      job.abort();
-    }, this.titleTimeoutMs);
+    const arm = (): ReturnType<typeof setTimeout> =>
+      setTimeout(() => {
+        timedOut = true;
+        job.abort();
+      }, this.titleTimeoutMs);
+    let timer = arm();
+    // A request that waited in a local line gets its full time once it has the
+    // slot: the wait never eats the clock (S3-B review round 1, F2). A wait that
+    // outlasts the first clock still gives way, uncounted.
+    const restartClock = (): void => {
+      clearTimeout(timer);
+      if (!timedOut) {
+        timer = arm();
+      }
+    };
     let raw = "";
     let failure: string | null = null;
+    let gaveWay = false;
     try {
-      for await (const event of model.stream({ ...titleRequest(input), signal: job.signal })) {
+      for await (const event of model.stream({
+        ...titleRequest(input),
+        signal: job.signal,
+        onSlot: restartClock,
+      })) {
         if (event.type === "text") {
           raw += event.delta;
         }
       }
     } catch (error) {
-      failure = error instanceof Error ? error.message : String(error);
+      if (error instanceof ModelYieldError) {
+        gaveWay = true;
+      } else {
+        failure = error instanceof Error ? error.message : String(error);
+      }
     } finally {
       clearTimeout(timer);
     }
     if (this.titleJob === job) {
       this.titleJob = null;
+    }
+    // The local line gave this low-priority request way (a normal request came,
+    // or the wait ran out the clock): not a failure and not counted. The wish
+    // stays; the title waits again, last in line (model-providers S3-B).
+    if (gaveWay) {
+      // An abort by the slot (a turn took over) is handled below as before:
+      // the wish survives, the next quiet moment retries it.
+      if (!this.closed && (!job.signal.aborted || timedOut)) {
+        this.gate.wake();
+      }
+      return;
     }
     // Taken over (a turn, a compaction, a rename, a close): not ours to finish.
     // The wish SURVIVES a slot's abort — the next quiet moment retries it (OD1).

@@ -4,6 +4,7 @@ import {
   type ChatRequest,
   type ExecutionEnvironment,
   type ModelProvider,
+  ModelYieldError,
   PermissionBroker,
   type StreamEvent,
   type Tool,
@@ -63,6 +64,12 @@ class TurnModel implements ModelProvider {
 type Step =
   | { readonly text: string }
   | { readonly throws: string }
+  /** The local line gave this low-priority request way (model-providers S3-B). */
+  | { readonly yields: true }
+  /** Waits `lineMs` in a local line (then `onSlot`), runs `runMs`, answers `text`; an abort while in line gives way. */
+  | { readonly lineMs: number; readonly runMs: number; readonly text: string }
+  /** Waits in line until its clock aborts it, then gives way (the wait outlasted the clock). */
+  | { readonly lineOut: true }
   /** Waits until aborted (then throws), or until `release`d with `text` — ignoring the abort if `ignoreAbort`. */
   | { readonly hang: true; readonly ignoreAbort?: boolean };
 
@@ -91,6 +98,24 @@ class TitleModel implements ModelProvider {
     request.signal?.addEventListener("abort", () => this.order.push("title-aborted"));
     await tick();
     if ("throws" in step) throw new Error(step.throws);
+    if ("yields" in step) throw new ModelYieldError();
+    if ("lineOut" in step) {
+      await new Promise<void>((resolve) => {
+        if (request.signal?.aborted) resolve();
+        request.signal?.addEventListener("abort", () => resolve());
+      });
+      throw new ModelYieldError();
+    }
+    if ("lineMs" in step) {
+      await new Promise((r) => setTimeout(r, step.lineMs));
+      if (request.signal?.aborted) throw new ModelYieldError();
+      request.onSlot?.();
+      await new Promise((r) => setTimeout(r, step.runMs));
+      if (request.signal?.aborted) throw new Error("aborted");
+      yield { type: "text", delta: step.text };
+      yield { type: "done" };
+      return;
+    }
     if ("hang" in step) {
       const text = await new Promise<string>((resolve, reject) => {
         this.releases.push(resolve);
@@ -445,6 +470,48 @@ describe("generation (docs/feat/session-titles.md)", () => {
     expect(slow.signal(0)?.aborted).toBe(true);
     expect(b.titles()).toEqual([]);
     expect(late.summary(CWD).title).toBe("please fix the login bug");
+  });
+
+  test("S3-B a title that gives way is no failure: not counted, not reported, asked again, low priority", async () => {
+    // Mutation: count a ModelYieldError as a failure -> titleErrors/failures move.
+    const title = new TitleModel([
+      { yields: true },
+      { yields: true },
+      { yields: true },
+      { text: "Fixed login" },
+    ]);
+    const r = rig(title);
+    const a = sink();
+    const hosted = await firstExchange(r, a);
+    await until(() => a.titles().length === 1);
+    expect(title.calls).toBe(4);
+    expect(r.titleErrors).toEqual([]);
+    expect(r.errors).toEqual([]);
+    expect(title.requests.every((q) => q.priority === "low")).toBe(true);
+    expect(titleOf(hosted)).toEqual({ text: "Fixed login", source: "model" });
+  });
+
+  test("S3-B the clock starts at the slot: a title that waited in line still gets its full time", async () => {
+    // Mutation: drop `onSlot: restartClock` -> 150 ms line + 100 ms run > 200 ms clock -> a counted failure.
+    const title = new TitleModel([{ lineMs: 150, runMs: 100, text: "Waited then ran" }]);
+    const r = rig(title, { titleTimeoutMs: 200 });
+    const a = sink();
+    const hosted = await firstExchange(r, a);
+    await until(() => a.titles().length === 1);
+    expect(r.titleErrors).toEqual([]);
+    expect(titleOf(hosted)).toEqual({ text: "Waited then ran", source: "model" });
+  });
+
+  test("S3-B a wait that outlasts the clock gives way: not counted, asked again by itself", async () => {
+    // Mutation: drop `|| timedOut` in generateTitle -> no wake after the timed-out give-way -> no second call.
+    const title = new TitleModel([{ lineOut: true }, { text: "Second try" }]);
+    const r = rig(title, { titleTimeoutMs: 30 });
+    const a = sink();
+    const hosted = await firstExchange(r, a);
+    await until(() => a.titles().length === 1);
+    expect(title.calls).toBe(2);
+    expect(r.titleErrors).toEqual([]);
+    expect(titleOf(hosted)).toEqual({ text: "Second try", source: "model" });
   });
 
   test("a factory without a title model never generates (tests, any embedder that omits it)", async () => {

@@ -1,0 +1,1 @@
+- **A local model server answers one request at a time.** Requests to a server on this computer or your private network (Ollama, llama.cpp, LM Studio, vLLM) now wait in a line, so a fast local server is no longer flooded by sub-agents. Session titles go last and give way to your messages. Cloud providers are not queued.
