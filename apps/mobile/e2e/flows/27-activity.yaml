@@ -179,8 +179,16 @@ appId: so.tentacle.app
     visible:
       id: "turn-idle"
     timeout: 30000
+# While job #1 runs, the hub rests at the screen's centre (mobile-hub-center)
+# and, at 402 pt, over this row: the tap opened nothing (02/12 build-6 gate +
+# QA, 2 of 2). Wait for the job to end (the hub goes back to its corner) first.
+- extendedWaitUntil:
+    notVisible:
+      id: "session-activity"
+    timeout: 45000
 - tapOn:
     id: "group-group:.*"
+    text: "Ran 1 tool · 1 command.*"
 # The step's accessible text is its whole label (`Read output, nap, Wait a bit,
 # read 2 times, running`): Maestro's match is a FULL regex.
 - extendedWaitUntil:
