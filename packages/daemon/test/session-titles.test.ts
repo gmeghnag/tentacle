@@ -115,6 +115,8 @@ class MemStore extends SpyDaemonStore {}
 interface Rig {
   host: SessionHost;
   errors: Error[];
+  /** Title failures have their OWN channel (OD5): never the turn one, never a client. */
+  titleErrors: Error[];
   turnModel: TurnModel;
   store: MemStore | undefined;
 }
@@ -143,6 +145,10 @@ class GatedStore extends MemStore {
 class GatedTurnModel extends TurnModel {
   private gate: (() => void) | null = null;
   private readonly opened: Promise<void>;
+  /** True once the gated call has REACHED the hold (a real sync point, not a sleep). */
+  held = false;
+  /** The gate is used ONCE: later calls (a held turn keeps `calls` still) must not re-hit it. */
+  private gatedDone = false;
   constructor(
     private readonly gated: number,
     order: string[],
@@ -156,7 +162,9 @@ class GatedTurnModel extends TurnModel {
     this.gate?.();
   }
   override async *stream(request: ChatRequest): AsyncIterable<StreamEvent> {
-    if (this.calls + 1 === this.gated) {
+    if (!this.gatedDone && this.calls + 1 === this.gated) {
+      this.gatedDone = true;
+      this.held = true;
       await this.opened;
     }
     yield* super.stream(request);
@@ -173,6 +181,7 @@ function rig(
   } = {},
 ): Rig {
   const errors: Error[] = [];
+  const titleErrors: Error[] = [];
   const turnModel = opts.turnModel ?? new TurnModel(opts.order);
   const persister = opts.store
     ? new SessionPersister({
@@ -186,6 +195,7 @@ function rig(
     defaultCwd: CWD,
     ...(persister ? { persister } : {}),
     onTurnError: (e) => errors.push(e),
+    onTitleError: (e) => titleErrors.push(e),
     ...(opts.titleTimeoutMs !== undefined ? { titleTimeoutMs: opts.titleTimeoutMs } : {}),
     createAgent: () => {
       const permissions = new PermissionBroker();
@@ -193,7 +203,7 @@ function rig(
       return { agent, permissions, ...(titleModel ? { titleModel } : {}) };
     } /* `titleModel`: absent on a tree without titles (ignored there) */,
   } as ConstructorParameters<typeof SessionHost>[0]);
-  return { host, errors, turnModel, store: opts.store };
+  return { host, errors, titleErrors, turnModel, store: opts.store };
 }
 
 function sink() {
@@ -244,7 +254,8 @@ describe("generation (docs/feat/session-titles.md)", () => {
     const request = title.requests[0];
     expect(request?.messages.at(-1)?.content).toContain("please fix the login bug");
     expect(request?.messages.at(-1)?.content).toContain("reply 1");
-    expect(request?.maxTokens).toBe(256);
+    expect(request?.maxTokens).toBe(64);
+    expect(request?.reasoning).toBe("off");
     expect(request?.tools).toEqual([]);
     expect(request?.signal).toBeInstanceOf(AbortSignal);
     // One call per session: the next turn end does not ask again.
@@ -328,7 +339,7 @@ describe("generation (docs/feat/session-titles.md)", () => {
     const r = rig(title, { order, turnModel });
     const hosted = await firstExchange(r, sink());
     // The first attempt fails: the session may still get a title (1 < 2).
-    await until(() => r.errors.length === 1);
+    await until(() => r.titleErrors.length === 1);
     hosted.prompt("t2", go("more"));
     await until(() => turnModel.calls === 2);
     // A send-now during t2: t2 is cancelled, and ITS finishTurn starts t3
@@ -375,8 +386,9 @@ describe("generation (docs/feat/session-titles.md)", () => {
     const r = rig(title);
     const a = sink();
     const hosted = await firstExchange(r, a);
-    await until(() => r.errors.length === 1);
-    expect(r.errors[0]?.message).toBe("title generation failed: boom");
+    await until(() => r.titleErrors.length === 1);
+    expect(r.titleErrors[0]?.message).toBe("title generation failed: boom");
+    expect(r.errors).toEqual([]);
     // Each turn end's attempt is awaited by its own OUTCOME, never by a fixed
     // sleep: under load the sleep ended while the attempt was still in flight,
     // the next prompt aborted it (an abort is not a failure, D3) and a third
@@ -384,14 +396,14 @@ describe("generation (docs/feat/session-titles.md)", () => {
     hosted.prompt("t2", go("more"));
     await until(() => !hosted.running);
     // The unusable reply is the second failure: the cap is now reached.
-    await until(() => r.errors.length === 2);
+    await until(() => r.titleErrors.length === 2);
     // A turn end past the cap still kicks, and must not call again: a bounded
     // wait for the violation (the file's negative-wait idiom), not a fence.
     hosted.prompt("t3", go("more"));
     await until(() => !hosted.running);
     await until(() => title.calls !== 2, 500).catch(() => {});
     expect(title.calls).toBe(2);
-    expect(r.errors.map((e) => e.message)).toEqual([
+    expect(r.titleErrors.map((e) => e.message)).toEqual([
       "title generation failed: boom",
       "title generation failed: the model returned no usable title",
     ]);
@@ -403,8 +415,8 @@ describe("generation (docs/feat/session-titles.md)", () => {
     const timed = rig(slow, { titleTimeoutMs: 20 });
     const b = sink();
     const late = await firstExchange(timed, b);
-    await until(() => timed.errors.length === 1);
-    expect(timed.errors[0]?.message).toStartWith("title generation failed:");
+    await until(() => timed.titleErrors.length === 1);
+    expect(timed.titleErrors[0]?.message).toStartWith("title generation failed:");
     expect(slow.signal(0)?.aborted).toBe(true);
     expect(b.titles()).toEqual([]);
     expect(late.summary(CWD).title).toBe("please fix the login bug");
@@ -649,6 +661,134 @@ describe("seed, persistence, archive", () => {
     });
     await until(() => store.durable.get("s1")?.archivedAt !== undefined);
     expect(store.durable.get("s1")?.title).toEqual({ text: "Named", source: "model" });
+  });
+});
+
+// One `SessionHost` serves every session of a process (a local server often has
+// ONE slot), so the title rule is daemon-wide, not per session: a turn ANYWHERE
+// aborts every title call, nothing starts while anything runs, and one call at a
+// time (docs/feat/auto-title-default.md OD1/OD3/OD4). The gate's own unit tests
+// are title-gate.test.ts; these prove the wiring.
+describe("one daemon, many sessions (docs/feat/auto-title-default.md)", () => {
+  test("T1 a prompt in ANOTHER session aborts A's title call first; the order is title, title-aborted, turn", async () => {
+    const order: string[] = [];
+    const title = new TitleModel([{ hang: true }, { text: "A title" }], order);
+    const r = rig(title, { order });
+    await firstExchange(r, sink(), "a1");
+    await until(() => title.calls === 1);
+    const b = r.host.open({ sessionId: "b1", create: true }, sink().attachment).hosted;
+    b.prompt("t1", go("b's first message"));
+    // Synchronously, inside B's `prompt`: A's request is already aborted (OD1).
+    expect(title.signal(0)?.aborted).toBe(true);
+    expect(order.at(-1)).toBe("title-aborted");
+    await until(() => !b.running);
+    // A's turn, A's title, then B's: the abort lands before B's own model call.
+    expect(order.slice(0, 4)).toEqual(["turn", "title", "title-aborted", "turn"]);
+  });
+
+  test("T2 a turn in another session holds the queue: nothing starts until it ends", async () => {
+    const order: string[] = [];
+    const turnModel = new GatedTurnModel(1, order);
+    const title = new TitleModel([{ text: "A title" }], order);
+    const r = rig(title, { order, turnModel });
+    const a = r.host.open({ sessionId: "a1", create: true }, sink().attachment).hosted;
+    const b = r.host.open({ sessionId: "b1", create: true }, sink().attachment).hosted;
+    // B's only turn is held in its model call: the daemon is busy.
+    b.prompt("t1", go("b's long turn"));
+    await until(() => turnModel.held);
+    a.prompt("t1", go("a's message"));
+    await until(() => !a.running);
+    // A's turn ended while B runs: A wants a title and must WAIT (OD3).
+    await tick(10);
+    expect(title.calls).toBe(0);
+    turnModel.open();
+    await until(() => !b.running);
+    await until(() => title.calls === 1);
+    expect(title.requests[0]?.messages.at(-1)?.content).toContain("a's message");
+  });
+
+  test("T3 a turn end retries another session's aborted title even when THIS one is already titled", async () => {
+    const order: string[] = [];
+    const title = new TitleModel([{ hang: true }, { text: "A title" }], order);
+    const r = rig(title, { order });
+    const a = await firstExchange(r, sink(), "a1");
+    await until(() => title.calls === 1);
+    const b = r.host.open({ sessionId: "b1", create: true }, sink().attachment).hosted;
+    // B is named by the user: its own turn end has no title to ask for, and must
+    // STILL wake the gate (OD1: A's call was aborted by B's prompt).
+    b.rename("B chosen");
+    b.prompt("t1", go("b's first message"));
+    expect(title.signal(0)?.aborted).toBe(true);
+    await until(() => !b.running);
+    await until(() => titleOf(a).text === "A title");
+    expect(title.calls).toBe(2);
+    // The abort was the slot's, not a failure: neither channel hears of it.
+    expect(r.errors).toEqual([]);
+    expect(r.titleErrors).toEqual([]);
+  });
+
+  test("T5 reloaded sessions get no title until one of them has a turn (OD4)", async () => {
+    const store = new MemStore();
+    const off = rig(undefined, { store });
+    const ids = ["r1", "r2", "r3"];
+    for (const id of ids) {
+      await firstExchange(off, sink(), id);
+    }
+    const recs: Array<Parameters<SessionHost["restore"]>[0]> = [];
+    for (const id of ids) {
+      await until(() => store.durable.get(id) !== undefined);
+      const rec = store.durable.get(id);
+      if (rec === undefined) throw new Error(`no record for ${id}`);
+      recs.push(rec);
+    }
+    const title = new TitleModel([{ text: "R2 title" }]);
+    const back = rig(title, { store: new MemStore() });
+    const hosts = recs.map((rec) => back.host.restore(rec));
+    await tick(20);
+    // Start-up writes no title call for a session that had no turn here.
+    expect(title.calls).toBe(0);
+    hosts[1]?.prompt("t2", go("more"));
+    await until(() => hosts[1]?.running === false);
+    await until(() => title.calls === 1);
+    await tick(20);
+    expect(title.calls).toBe(1);
+  });
+
+  test("T6 a session closing mid-turn lets the waiting session's title run", async () => {
+    const order: string[] = [];
+    const turnModel = new GatedTurnModel(2, order);
+    const title = new TitleModel([{ hang: true }, { text: "B title" }], order);
+    const r = rig(title, { order, turnModel });
+    const a = await firstExchange(r, sink(), "a1");
+    await until(() => title.calls === 1);
+    // A's second turn is held: the daemon is busy (its prompt aborted the title).
+    a.prompt("t2", go("a's second turn"));
+    await until(() => turnModel.held);
+    const b = r.host.open({ sessionId: "b1", create: true }, sink().attachment).hosted;
+    b.prompt("t1", go("b's first message"));
+    await until(() => !b.running);
+    await tick(10);
+    // B wants a title and waits for the quiet moment A holds.
+    expect(title.calls).toBe(1);
+    a.close();
+    // A leaves the gate: B's call goes (OD3, the close's own wake) — waited on
+    // the TITLE, not on the call's start (the stream settles a tick later).
+    await until(() => titleOf(b).text === "B title");
+  });
+
+  test("T7 a title failure reaches onTitleError only: no turn error, no failure frame", async () => {
+    const title = new TitleModel([{ throws: "boom" }]);
+    const r = rig(title);
+    const a = sink();
+    const hosted = await firstExchange(r, a);
+    await until(() => r.titleErrors.length === 1);
+    expect(r.titleErrors[0]?.message).toBe("title generation failed: boom");
+    // OD5: the turn-error channel is not a title channel (it is the user's).
+    expect(r.errors).toEqual([]);
+    expect(a.titles()).toEqual([]);
+    const failed = a.updates.filter((u) => u.update.type === "turn_end" && "error" in u.update);
+    expect(failed).toEqual([]);
+    expect(hosted.summary(CWD).title).toBe("please fix the login bug");
   });
 });
 

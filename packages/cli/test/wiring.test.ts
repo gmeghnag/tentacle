@@ -814,16 +814,16 @@ describe("session titles: which model names a session (docs/feat/session-titles.
     expect(titleModelOf(buildAgent(on()))?.id).toBe(`${config.provider}:${config.model}`);
   });
 
-  test("model.autoTitle off (the default): NO title model at all, whatever else is set", () => {
-    expect(config.autoTitle).toBe(false);
+  test("model.autoTitle false: NO title model at all, whatever else is set", () => {
+    // Pinned OFF explicitly: the default is ON now (docs/feat/auto-title-default.md).
+    const off: TentacleConfig = { ...config, autoTitle: false };
+    expect(off.autoTitle).toBe(false);
     const tunnel: ModelProvider = { id: "tunnel", stream: () => (async function* () {})() };
-    expect(titleModelOf(buildAgent(config))).toBeUndefined();
-    expect(titleModelOf(buildAgent({ ...config, titleModel: "small" }))).toBeUndefined();
-    expect(titleModelOf(buildAgent(config, { modelOverride: tunnel }))).toBeUndefined();
+    expect(titleModelOf(buildAgent(off))).toBeUndefined();
+    expect(titleModelOf(buildAgent({ ...off, titleModel: "small" }))).toBeUndefined();
+    expect(titleModelOf(buildAgent(off, { modelOverride: tunnel }))).toBeUndefined();
     expect(
-      titleModelOf(
-        buildAgent(config, { modelOverride: tunnel, titleModelOverride: tunnel } as never),
-      ),
+      titleModelOf(buildAgent(off, { modelOverride: tunnel, titleModelOverride: tunnel } as never)),
     ).toBeUndefined();
   });
 

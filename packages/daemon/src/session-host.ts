@@ -112,6 +112,7 @@ import type { ShareStarter } from "./session-previews.ts";
 import { type Expired, type ReapPolicy, selectEvictable, selectExpired } from "./session-reaper.ts";
 import { releaseRefusal, releaseRefusedText } from "./session-release.ts";
 import { type TitleState, renameText, seedState } from "./session-title.ts";
+import { TitleGate } from "./title-gate.ts";
 import type { DaemonIdentity } from "./version-mismatch.ts";
 
 /** `serve`'s defaults (the exposure boundary sets the limits; unset = none). */
@@ -689,6 +690,12 @@ function isLaptopMarker(text: string, id: string): boolean {
 
 export class SessionHost {
   private readonly opts: SessionHostOptions;
+  /**
+   * ONE per host, shared by every session it builds (docs/feat/auto-title-default.md
+   * OD1/OD3): a turn in ANY session aborts the title calls, and only one title
+   * call runs at a time — a local model server has one slot.
+   */
+  private readonly titleGate = new TitleGate();
   /**
    * ONE per daemon, shared by every session's store (owner Q1): the process's
    * byte allowance, not a connection's or a session's.
@@ -2015,7 +2022,7 @@ export class SessionHost {
     });
     // core `ChatMessage` is structurally the wire schema.
     const session = new Session(agent, id, messages && messages.length > 0 ? { messages } : {});
-    const { exposeTurnErrors, onTurnError } = this.opts;
+    const { exposeTurnErrors, onTurnError, onTitleError } = this.opts;
     const hosted = new HostedSession(
       id,
       session,
@@ -2024,6 +2031,7 @@ export class SessionHost {
       {
         ...(exposeTurnErrors ? { exposeTurnErrors } : {}),
         ...(onTurnError ? { onTurnError } : {}),
+        ...(onTitleError ? { onTitleError } : {}),
         // A trust bit, and a CONSTRUCTOR input because a reload's resumed turn
         // re-asks inside the constructor (docs/fix/serve-autoaccept-unattended.md D1).
         ...(this.opts.answersAutoAccept === true ? { answersAutoAccept: true } : {}),
@@ -2042,6 +2050,7 @@ export class SessionHost {
         // A reload's title too: it does not depend on persisting from here on.
         ...((seed ?? restored?.title) ? { seed: seed ?? restored?.title } : {}),
         ...(this.opts.titleTimeoutMs !== undefined ? { timeoutMs: this.opts.titleTimeoutMs } : {}),
+        gate: this.titleGate,
       },
       this.opts.wakeOnJobExit
         ? {

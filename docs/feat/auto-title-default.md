@@ -217,4 +217,104 @@ the setting off, not by loosening its assertion.
 
 ## Execution
 
+*— claude-sonnet-5-5, 2026-12-02*
+
+**Load-bearing check, re-run first.** `bun test packages/daemon/test/session-titles.test.ts`
+on the branch base: **18 pass, 0 fail** — D3 still pins `turn, title, title-aborted, turn`,
+i.e. the abort is synchronous and precedes the turn's own model call.
+
+**As built, in order** (each slice: test written first, shown RED on the property, then green)
+
+1. `packages/daemon/src/title-gate.ts` (new, no I/O): `join`/`leave`, `takeSlot` (aborts
+   every member, synchronously, keeping their wish), `free`, `wake` (ONE 0-ms timer, re-reads
+   the live state, starts the first waiting member only when free). Its unit test
+   `packages/daemon/test/title-gate.test.ts` (7 tests) went in first: RED as
+   `Cannot find module '../src/title-gate.ts'` — the feat's missing capability.
+2. `session-title.ts`: `TITLE_MAX_TOKENS = 64` and `reasoning: "off"` (T8 RED:
+   `Expected: 64, Received: 256`).
+3. `defaults.ts` (`DEFAULT_AUTO_TITLE = true` + the template comment), `schema.ts`,
+   `key-docs.ts` details/example (T9 RED: `Expected: true, Received: false`, and the
+   template lacked `// "autoTitle": true`). `docs/guide/configuration.md` regenerated with
+   `bun run docs:config` (never by hand).
+4. `hosted-session.ts`: `wantsTitle` + `titling`/`titleWanted` getters, `startTitle`,
+   `kickTitle` (sets the wish, then ALWAYS `gate.wake()`), `gate.takeSlot()` at all four slot
+   takers (prompt, send-now successor, compaction, a reload's resumed turn), `gate.wake()` on
+   every settle, `rename`/`clear` drop the wish, `close` leaves the gate then wakes, and
+   `onTitleError`/`reportTitleError`. `session-host.ts`: ONE `TitleGate` per host (passed
+   through `SessionTitling.gate`) and `onTitleError` from its opts.
+5. `worker.ts` → `logDaemonError`; `serve.ts` (`startDaemon`) → `onNotice("title: …")`, never
+   `onError`; the pod daemon deliberately passes no `onTitleError` (OD5); `wiring.ts` comment.
+6. `apps/mobile/e2e/run.ts`: `model.autoTitle: false` in the harness `config.jsonc` (OD6),
+   with its assertion in `e2e-preflight.test.ts`.
+7. `docs/feat/session-titles.md`: the 2026-10-24 "default off" decision marked superseded.
+8. `changelog.d/auto-title-default.changed.md`.
+
+**Tests added** (all in `session-titles.test.ts` unless noted): T1 (cross-session abort, order
+`turn, title, title-aborted, turn`), T2 (nothing starts while another session's turn runs),
+T3 (a titled session's turn end still retries the other's aborted call), T5 (three reloaded
+sessions: no call until one has a turn, then exactly one), T6 (a session closing mid-turn lets
+the waiter's call run), T7 (`onTitleError` only — `onTurnError` empty, no `turn_end.error`),
+plus the gate's own T4 (never two calls at once) and single-timer / leave-then-wake cases. D5
+moved to `onTitleError`; D1–D8 and F2 stay green.
+
+**Drift from the Implementation (and why)**
+
+- **T4 is a unit test of `TitleGate`**, not a session-level one. Two real sessions cannot be
+  made to race a wake deterministically: a turn start aborts the other's call by design, so
+  two "waiting" sessions can only arise from two turn ends, which happen after an await. The
+  property `free()` enforces is proved directly on the pure module with fake members.
+- **`startTitle` does not clear the wish when it STARTS**, only when it declines; the plan's
+  "an aborted call stays wanted" needs that (cleared on a settle, a rename, a clear).
+- **`rename`/`clear` also `gate.wake()`** (the plan lists a wake only for `close`): both abort
+  this session's call without taking the slot, so a member waiting for quiet would otherwise
+  stall until the next turn end.
+- **`abortTitle()` is now public** — it must satisfy `TitleGateMember`.
+- **Test-fake additions** in `session-titles.test.ts`: `GatedTurnModel.held` (a real sync
+  point: the gated call reached its hold) and `gatedDone`. Without `gatedDone` the fake re-hit
+  its gate on every later call (a held call never increments `calls`), which held the second
+  session's turn too.
+- **Predicted fallout, one file more than the plan's**: `wiring.test.ts`'s "off" test now pins
+  `autoTitle: false` explicitly; `serve-autowake.test.ts` (both configs) and
+  `connect-model-error.test.ts` (`bodies.length` 2 → 3) count model requests, so they are
+  pinned off too — the assertions were not loosened.
+
+**Mutations (pasted; each reverted immediately, tree checked)**
+
+```
+M1 takeSlot aborts nobody:                          RED   (T1)
+M2 free() ignores a running member (any session):    RED   (T2)
+M4 free() ignores an in-flight call:                 RED   (title-gate: "free: false while any
+                                                            member runs a turn or has a call in flight")
+M3 kickTitle wakes only if it wants a title itself:  RED   (T3)
+M5 a restored session is titled with no turn:        RED   (T5)
+M6 close leaves the gate without a wake:             GREEN — not caught (see below)
+M7 a title failure goes through onTurnError:         RED   (T7)
+```
+
+- **T5 is green before the change** (OD4 already held), so its non-vacuity comes from M5.
+- **M6 is not caught, and cannot be**: `close()` calls `finishTurn` for a turn in flight, and
+  `finishTurn` → `kickTitle` → `gate.wake()`. A session closing with NO turn in flight is not
+  holding the slot, so no waiter can be blocked by it. The close's own `wake()` is kept as
+  belt-and-braces with the intent stated, not as the only path.
+- **T10** (pod: no settings / no key → still off) and **T9** (unset is true, `false` stays
+  false) stay as they were; **T8**'s red is `Expected: 64, Received: 256`, **T9**'s is
+  `Expected: true, Received: false`.
+
+**Gate status.** Not run here (the orchestrator's script runs it). Targeted:
+`bun test packages/daemon packages/config packages/cli/test/{wiring,carried-settings,serve-autowake,connect-model-error}.test.ts`
+→ **2953 pass, 1 skip (the opt-in one), 0 fail**. `bunx biome check` on every changed file:
+clean.
+
+**Unverified, with how to verify**
+
+- `apps/mobile/test/e2e-preflight.test.ts` cannot run in this worktree — `apps/mobile` has no
+  `node_modules` (`Cannot find module '@tentacle/client'` from `apps/mobile/e2e/run.ts`), a
+  pre-existing environment gap, not this change. The pin and its assertion are in place;
+  verify on a checkout where `apps/mobile` is installed.
+- `packages/cli/test/ps-cmd.test.ts`: 3 failures (`ps gathers the tty and the paired names`),
+  **pre-existing and unrelated** — they fail standalone, and that file touches nothing here
+  (presence/tty listing: no config load, no model call).
+- The bench pin (Design 6, `harness-compare`) is outside this repo — the orchestrator's.
+- The prompt-cache cost on a one-slot local server is not measured (the plan's accepted limit).
+
 ## Review

@@ -1709,9 +1709,10 @@ export function buildAgent(config: TentacleConfig, options: BuildAgentOptions = 
   }
   const agent = new Agent(agentConfig);
   // Names the session after its first exchange (docs/feat/session-titles.md),
-  // only with `model.autoTitle` (opt-in; off → no title model, no call):
-  // `model.titleModel` on the same endpoint, else the main model. Over the pod
-  // model tunnel the title tunnel answers — the laptop picks its model.
+  // ON by default (`model.autoTitle`; docs/feat/auto-title-default.md — off →
+  // no title model, no call): `model.titleModel` on the same endpoint, else
+  // the main model. Over the pod model tunnel the title tunnel answers — the
+  // laptop picks its model.
   const titleModel = config.autoTitle
     ? (options.titleModelOverride ??
       options.modelOverride ??

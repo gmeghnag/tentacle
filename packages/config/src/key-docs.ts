@@ -230,8 +230,8 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
     resolved: (c) => c.autoTitle,
     sourceKey: "autoTitle",
     details:
-      "Off by default: the title is the first user message (rename it with `/rename`). Costs one small model call per session. On `run`/`attach` the LAPTOP's value decides, so a pod's own config never turns it on.",
-    example: "true",
+      "On by default (docs/feat/auto-title-default.md): one small model call per session, after the first exchange, cancelled when a turn starts. `false`: the title is the first user message (rename it with `/rename`). On `run`/`attach` the LAPTOP's value decides, so a pod's own config never turns it on.",
+    example: "false",
   },
   "model.titleModel": {
     summary: "The model id that writes those titles, e.g. a cheaper one.",

@@ -238,6 +238,15 @@ describe("harnessConfigText (the serve's config.jsonc)", () => {
     expect(parsed.success ? parsed.data.model?.images : undefined).toBe(true);
   });
 
+  test("titles are OFF: the mock model answers a script, and flows read the title", () => {
+    // The default is ON (docs/feat/auto-title-default.md OD6): a harness that did
+    // not pin it would spend a model call per session on the mock, and a flow that
+    // reads the title would read the mock's answer to the title prompt.
+    const parsed = FileConfigSchema.safeParse(JSON.parse(harnessConfigText()));
+    expect(parsed.success).toBe(true);
+    expect(parsed.success ? parsed.data.model?.autoTitle : undefined).toBe(false);
+  });
+
   test("main writes it into the serve's config dir BEFORE serve starts", () => {
     const run = readFileSync(join(import.meta.dir, "..", "e2e", "run.ts"), "utf8");
     const written = run.indexOf("harnessConfigText()");
