@@ -386,6 +386,38 @@ come from the same model, so they may share blind spots.
 
 *— claude-opus-5-5, 2026-12-02*
 
+### Round 2
+
+**Verdict: PASS.** Both findings are fixed. No new HIGH or MEDIUM.
+
+| Round 1 finding | Now | Proof |
+|---|---|---|
+| 1. Long absence skipped the wait | Fixed | My round 1 test: 1 s away, 18.5 s away and 16 s frozen all read ok (2 of 3 failed before) |
+| 2. Waiting dot looked like offline | Fixed in code | `wait` is a faint filled dot, `offline` a ring; the changelog now matches |
+
+**Mutations.** Old error rule put back → T2 fails (1 read, expected 0). `wait`
+drawn as a ring → the dot test fails. Both reverted, code tree clean.
+
+**Regressions checked.**
+
+- The Computers screen also draws `wait`, for "checking" rows. They get the faint
+  dot too. The meaning is the same, so this is fine.
+- A tap still works: the 3 s limit is under the 4 s tap wait.
+- A project that is really down now takes up to 3 s to say so. D2 accepts this.
+
+**LOW, not blocking.**
+
+- The hub's "New session" waits for every project (`App.tsx:2029`). With one
+  project down and its link retrying, it can now take up to 3 s each time. The
+  plan's Notes already list this wait as debt; this makes it more visible.
+- Design 1 and T2 in the Implementation still say an error ends the wait.
+
+**Gate.** Seven touched test files: 65 pass, 0 fail. Typecheck and lint clean.
+Not run: full `bun run check`, simulator gate, screenshots, a real iPhone. The
+owner's live check is still open.
+
+*— claude-opus-5-5, 2026-12-02*
+
 ## Appendix — history
 
 ### Repro scripts
