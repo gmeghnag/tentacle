@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { ToolResultEvent, ToolStartEvent } from "@tentacle/agent";
+import type { AgentEvent } from "@tentacle/agent";
 import { PermissionBroker } from "@tentacle/core";
 import type { PermissionRequest } from "@tentacle/core";
 import { render } from "ink-testing-library";
@@ -12,6 +12,9 @@ const delay = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 const press = (x: number, y: number): string => `\u001B[<0;${x};${y}M`;
 const release = (x: number, y: number): string => `\u001B[<0;${x};${y}m`;
 const rows = (f: string): string[] => f.split("\n").map(stripAnsi);
+// `AgentEvent` is the exported union; these two are its members.
+type ToolStartEvent = Extract<AgentEvent, { type: "tool_start" }>;
+type ToolResultEvent = Extract<AgentEvent, { type: "tool_result" }>;
 
 const groupSession = () => ({
   ...inertSession(),
@@ -111,6 +114,7 @@ const ASK: PermissionRequest = {
   level: "ask",
   title: "Run a shell command",
   detail: "curl x",
+  input: { command: "curl x" },
 };
 
 // docs/feat/mobile-tool-group-live.md D6: the TUI must NOT feed the plumbed ask
