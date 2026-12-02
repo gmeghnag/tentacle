@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Fragment, isValidElement } from "react";
-import { apply, initialState as foldInitial } from "../src/transcript.ts";
+import { TURN_FAILED_HEADLINE, apply, initialState as foldInitial } from "../src/transcript.ts";
 
 interface Node {
   readonly type: unknown;
@@ -249,15 +249,60 @@ describe("a failed turn is drawn as a warning block, not an info footnote", () =
     expect((glyph?.props.style as readonly unknown[])[2]).toEqual({
       color: theme.lightPalette.orange,
     });
-    expect(textNode(nodes, "boom")?.props.accessibilityLabel).toBe("Warning: boom");
+    // The fault is NAMED, and the daemon's own words hang under it on a `⎿`
+    // line (docs/fix/mobile-turn-error.md) — drawn always, not on expand.
+    expect(texts(nodes)).toContain(TURN_FAILED_HEADLINE);
+    expect(texts(nodes)).toContain("⎿ boom");
+    // The headline IS «Warning · …»: the label must not say «Warning» twice.
+    expect(textNode(nodes, TURN_FAILED_HEADLINE)?.props.accessibilityLabel).toBeUndefined();
     // No info glyph anywhere in the failure's own tree: one signal, not two.
     expect(texts(nodes)).not.toContain(group.NOTICE_GLYPHS.info);
+
     // The lost line is a CONTINUATION: empty column, no second `▲`.
     const cont = draw(
       lost as unknown as Record<string, unknown>,
       looks.get(lost?.key ?? "") as { glyph: string | null; joined: boolean },
     );
     expect(texts(cont)).not.toContain(group.NOTICE_GLYPHS.warn);
+  });
+});
+
+/**
+ * A failed turn's own words (docs/fix/mobile-turn-error.md): the row draws the
+ * notice's `detail` under its headline, ALWAYS (unlike `body`, which waits for a
+ * tap), wrapping and never truncated — it is the answer to «why did that turn
+ * fail?». Mutation: drop the `detail` branch from `NoticeRowView` → red; pass it
+ * to `numberOfLines` → the truncation pin goes red.
+ */
+describe("a notice's detail hangs under its headline", () => {
+  const failed = {
+    kind: "notice",
+    key: "k",
+    text: TURN_FAILED_HEADLINE,
+    level: "warn",
+    detail: "model request failed with status 429: rate limited",
+  } as const;
+
+  test("drawn on its own `⎿` line, in full and never truncated", () => {
+    const nodes = draw(failed as unknown as Record<string, unknown>);
+    const detail = textNode(nodes, "⎿ model request failed with status 429: rate limited");
+    expect(detail).toBeDefined();
+    // No clamp: a warning is shown whole (D5 — the cap belongs to the fold's text,
+    // not to the layout).
+    expect(detail?.props.numberOfLines).toBeUndefined();
+    expect(detail?.props.ellipsizeMode).toBeUndefined();
+    // Under the headline, in that order.
+    expect(texts(nodes)).toEqual([
+      group.NOTICE_GLYPHS.warn,
+      TURN_FAILED_HEADLINE,
+      "⎿ model request failed with status 429: rate limited",
+    ]);
+  });
+
+  test("a notice without a detail draws no `⎿` line", () => {
+    expect(texts(draw({ text: "compaction cancelled" })).some((t) => t.startsWith("⎿ "))).toBe(
+      false,
+    );
   });
 });
 

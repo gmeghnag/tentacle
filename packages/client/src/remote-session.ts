@@ -109,6 +109,35 @@ import {
 /** `/model` on a pod session: its model is the laptop's, never its daemon's (AGENTS §7). */
 const MODEL_SWITCH_UNTRUSTED = "model switching is not available in a container session";
 
+/**
+ * A turn the DAEMON said failed: `turn_end{stopReason:"error", error:{…}}`
+ * (`end()` below is its ONLY producer).
+ *
+ * Its own class because it is the one failure a stream STATES as a fault, and a
+ * consumer has to tell it from every other throw its iterator can make — a cut
+ * link, a session lost or closed elsewhere, a cancelled send-now, all of them
+ * plain `RpcError`s (docs/fix/mobile-turn-error.md). Those keep saying «the
+ * stream was lost»; this one shows the model's own error. `code` and `message`
+ * are the turn's, exactly as the base class carried them, so every existing
+ * `RpcError` consumer (the TUI included) sees no change.
+ */
+export class TurnFailedError extends RpcError {
+  constructor(code: number, message: string) {
+    super(code, message);
+    this.name = "TurnFailedError";
+  }
+}
+
+/**
+ * The turn-end codes the DAEMON minted for a turn IT cut short, so they are NO
+ * model failure and keep the plain `RpcError` (`end()` below): today the cached
+ * end of a turn a `serve` restart interrupted (`RESTART_TURN_END`,
+ * `persisted-session.ts:429`, code `DaemonRestarted`) — its turn was not cut by
+ * the model, and a phone folding it as «the model returned an error» would blame
+ * the wrong thing for a daemon that restarted (review round 1, finding 1).
+ */
+const DAEMON_CUT_CODES: ReadonlySet<number> = new Set([DomainErrorCode.DaemonRestarted]);
+
 /** Own turns remembered by `ownsTurn` after they end (the oldest fall off). */
 const MINTED_TURNS_MAX = 256;
 
@@ -3031,12 +3060,15 @@ export class RemoteSession implements SessionStreamListener {
     }
     turn.ended = true;
     if (outcome.stopReason === "error") {
-      // Same class the old `prompt` rejection had, so the TUI renders it alike.
+      // Same class the old `prompt` rejection had, so the TUI renders it alike —
+      // named, so a consumer can tell the model's failure from a lost link. A turn
+      // the DAEMON cut (a restart) is not one: it keeps the plain `RpcError`.
+      const code = outcome.error?.code ?? JsonRpcErrorCode.InternalError;
+      const message = this.client.laptopText(outcome.error?.message ?? "turn failed");
       turn.queue.fail(
-        new RpcError(
-          outcome.error?.code ?? JsonRpcErrorCode.InternalError,
-          this.client.laptopText(outcome.error?.message ?? "turn failed"),
-        ),
+        DAEMON_CUT_CODES.has(code)
+          ? new RpcError(code, message)
+          : new TurnFailedError(code, message),
       );
     } else {
       turn.queue.push({ type: "turn_end", reason: stopReasonFromProtocol(outcome.stopReason) });

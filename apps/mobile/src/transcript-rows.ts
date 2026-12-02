@@ -176,6 +176,13 @@ export interface NoticeRow {
   /** A longer body (a tentacle note's rest), shown only when expanded. */
   readonly body?: string;
   /**
+   * A failed turn's OWN words, on their own line under the headline
+   * (`docs/fix/mobile-turn-error.md`): always shown, unlike `body`. Text the
+   * daemon supplied, already cleaned and capped by the fold's
+   * `turnErrorDetail` — the row only draws it.
+   */
+  readonly detail?: string;
+  /**
    * `warn` for something that went WRONG and the person should see (a reply cut
    * at its output limit, an empty turn — the TUI's own table,
    * `packages/tui/src/state.ts`): it picks the glyph (`▲` vs `◇`,

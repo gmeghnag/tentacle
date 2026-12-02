@@ -2180,6 +2180,9 @@ export const FLOWS: readonly string[] = [
   // docs/feat/tool-group.md: a run of consecutive calls is one group row (closed,
   // expanded, closed) — the mock model's `TOOLGROUP53` turn, on a session of its own.
   "53-tool-group",
+  // docs/fix/mobile-turn-error.md: a turn that fails ON THE MODEL shows the
+  // model's own error, not «the stream was lost» — the mock's `MODELFAIL` turn.
+  "54-turn-error",
   // docs/feat/mobile-hub.md H3: the floating button as the hub (sticky fan,
   // Attach, Stop on a HOLD turn, a tapped empty Activity saying "Nothing
   // running") — on a session of its own.

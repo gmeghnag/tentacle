@@ -8,6 +8,7 @@
  * The actions are injected, so this module stays the tiny HTTP surface and is
  * testable without a simulator.
  */
+import { promptLine } from "./mock-model.ts";
 
 export type HookName =
   | "add-delta"
@@ -45,6 +46,14 @@ export type HookName =
   | "history"
   | "file-exists"
   | "model-prompts"
+  /**
+   * Flow 54 (docs/fix/mobile-turn-error.md, review round 1 finding 2): wait —
+   * server-side — until the mock was really asked `prompt` AND the session
+   * stopped running. A failing turn is over in ~3 s, which a Maestro
+   * `turn-running` snapshot can miss (it did), so the flow waits on this DURABLE
+   * daemon truth instead of on the screen's transient spinner.
+   */
+  | "turn-settled"
   /** Ends the mock's waiting `GATED` turn (flow 12, docs/fix/mobile-e2e-reds.md). */
   | "model-release"
   | "model-replies"
@@ -371,6 +380,7 @@ export function hookFor(path: string): HookName | undefined {
     case "history":
     case "file-exists":
     case "model-prompts":
+    case "turn-settled":
     case "model-release":
     case "model-replies":
     case "edit-calls":
@@ -471,6 +481,42 @@ export function answerOf(value: string | undefined): LaptopAnswer | null {
   return value === "deny" ? "deny" : null;
 }
 
+/** How long a `turn-settled` wait runs before it THROWS (a flow bounds it too). */
+export const SETTLED_TIMEOUT_MS = 90_000;
+/** How often it re-reads the daemon's truth while it waits. */
+const SETTLED_POLL_MS = 200;
+
+/**
+ * Poll `settled` until it answers true and report how long that took; THROW when
+ * `timeoutMs` runs out. The repo's rule for a wait (AGENTS §9): poll the very
+ * fact the next assertion reads, with a timeout that throws — never a fixed
+ * sleep as a synchronisation point. The clock and the sleep are injectable, so it
+ * is tested without real time.
+ */
+export async function untilSettled(
+  settled: () => Promise<boolean>,
+  what: string,
+  options: {
+    readonly timeoutMs?: number;
+    readonly now?: () => number;
+    readonly sleep?: (ms: number) => Promise<void>;
+  } = {},
+): Promise<{ readonly waitedMs: number }> {
+  const timeoutMs = options.timeoutMs ?? SETTLED_TIMEOUT_MS;
+  const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? ((ms: number) => Bun.sleep(ms));
+  const startedAt = now();
+  for (;;) {
+    if (await settled()) {
+      return { waitedMs: now() - startedAt };
+    }
+    if (now() - startedAt >= timeoutMs) {
+      throw new Error(`${what} never settled within ${timeoutMs} ms`);
+    }
+    await sleep(SETTLED_POLL_MS);
+  }
+}
+
 export function startHooks(deps: { readonly actions: HookActions }): Hooks {
   let ready: () => void = () => {};
   const bound = new Promise<void>((resolve) => {
@@ -565,6 +611,21 @@ export function startHooks(deps: { readonly actions: HookActions }): Hooks {
           }
           case "model-prompts":
             return Response.json({ ok: true, hook, prompts: deps.actions.modelPrompts() });
+          case "turn-settled": {
+            const session = required(query.session, "session");
+            const prompt = required(query.prompt, "prompt");
+            const waited = await untilSettled(
+              async () => {
+                // The mock records a prompt when the request ARRIVES (before it
+                // answers the failure), so "asked" says the turn really started;
+                // `running` then says it is over.
+                const asked = deps.actions.modelPrompts().some((seen) => promptLine(seen, prompt));
+                return asked && (await deps.actions.sessionState(session))?.running !== true;
+              },
+              `the turn ${JSON.stringify(prompt)} (asked at the mock, then gone from its running state)`,
+            );
+            return Response.json({ ok: true, hook, waitedMs: waited.waitedMs });
+          }
           case "model-release":
             return Response.json({ ok: true, hook, released: deps.actions.modelRelease() });
           case "desktop-helper": {
