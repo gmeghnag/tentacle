@@ -391,7 +391,7 @@ describe("every fact wakes exactly its slices", () => {
         id: `call-${key}`,
         name: "shell",
         args: '{"command":"ls"}',
-        status: "running",
+        status: key === "c1" ? "done" : "running",
       }) as never;
     const state = (sheet: unknown): SessionScreenState => ({
       ...base,

@@ -561,12 +561,12 @@ describe("`ps` gathers the tty and the paired names (T7)", () => {
       },
       "blog",
     );
-    const procOf: ProcOf = (pid) => (pid === 95199 ? { state: "S", start: "1" } : undefined);
+    const procOf: ProcOf = (pid) => (pid === process.pid ? { state: "S", start: "1" } : undefined);
     trackPresence({
       configDir,
       cwd: CWD,
       place: { kind: "local" },
-      pid: 95199,
+      pid: process.pid,
       start: "1",
       procOf,
       sessionId: TUI,
@@ -587,10 +587,10 @@ describe("`ps` gathers the tty and the paired names (T7)", () => {
     const text = await ps({
       ttysOf: (pids) => {
         asked.push([...pids]);
-        return new Map([[95199, "ttys007"]]);
+        return new Map([[process.pid, "ttys007"]]);
       },
     });
-    expect(asked).toEqual([[95199]]);
+    expect(asked).toEqual([[process.pid]]);
     expect(text).toMatch(/\n6d821d +tui +\/work +idle now +1 · ttys007\n/);
     expect(text).toMatch(/\nblog +daemon +\/work +relay off +1\n/);
     expect(text).toEndWith("\nopen: tentacle attach blog\n");
@@ -603,7 +603,7 @@ describe("`ps` gathers the tty and the paired names (T7)", () => {
         throw new Error("no ps here");
       },
     });
-    expect(text).toContain("1 · pid 95199");
+    expect(text).toContain(`1 · pid ${process.pid}`);
   });
 
   test("`--sessions -q`: the daemon's, then the terminal's short ids", async () => {
