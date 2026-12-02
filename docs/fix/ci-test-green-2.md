@@ -361,4 +361,19 @@ until exit; proposed follow-up `fix/tui-under-ci-env`.
 
 ## Review
 
-*(reviewer)*
+*— claude-opus-5-5, 2026-12-02* (fresh context; same model as the planner, different from the executor)
+
+**Verdict: APPROVE-WITH-NITS.** No HIGH/MEDIUM findings.
+
+- **Checks run:** the 11 touched/group-A test files with `CI=true`: 102 pass, 0 fail. `bun run lint` clean, `bun run typecheck` clean. Full `bun run test` not run here (that is the gate's job).
+- **Mutation (A):** I turned the guard's `delete env[key]` into a no-op and ran with `CI=true`: 8 red (the new guard case plus the 7 group-A TUI/markdown tests). Reverted; `cmp` shows the file identical, `git status` clean. B/C/D/E mutations: I took the Execution table's word for them and did not re-run them.
+- **Attacks tried:**
+  1. Does anything read `CI`? `rg` finds only the guard and its test, so nothing loses it.
+  2. Test 2 ordering: the leg cap (512 KiB) is above the client share (400 KiB), and the sum of both legs is never below either leg, so the share always crosses first. Holds.
+  3. Test 4 bound: what gets delivered is at most `sentByPeer` minus the relay queue (≥ CAP) minus whatever is unread upstream, so the bound holds whatever the kernel buffers.
+  4. Symlink to a stale socket: `statSync` follows the link, so it is never called "not a socket".
+- **Nits:**
+  1. `dialFacts` reads `process.platform`, not the injected `platform` (`byte-duplex.ts:83`). Untestable seam, harmless.
+  2. `setDefaultTimeout` is file-level, not per test (`install.test.ts:29`). This drifts from the plan but matches `release.test.ts`. Under serial `bun test` it can leak to later files, which only lengthens their timeouts.
+  3. The `dialFail` plain-file wiring is proven only by the Linux run (stated honestly).
+- **Executor:** followed the plan; recorded its drifts (win32 excluded from the fact, the file-level timeout) with reasons.
