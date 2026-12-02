@@ -1,0 +1,1 @@
+- **The desktop indicator is now an icon.** The tentacle mascot sits in a ring that empties with the lease time left (macOS menu bar and Windows tray), instead of the word "tentacle"; the app name and time stay in the menu.

@@ -73,6 +73,9 @@ struct ArmedToken: Equatable {
     var kind: String = "lease"
     /// On the monotonic clock (`ProcessInfo.systemUptime`), never wall time.
     var expiresAt: TimeInterval = 0
+    /// When the latch armed it (same clock): the ring's denominator. Stamped by
+    /// `ActionLatch.arm`, so a re-arm (an extend) starts a fresh span.
+    var armedAt: TimeInterval = 0
 
     var isLease: Bool { kind == "lease" }
 }
@@ -108,6 +111,8 @@ final class ActionLatch: @unchecked Sendable {
         if let missing = controlsMissingReason(controls) {
             return .refused(code: FailureCode.notArmed, message: missing)
         }
+        var candidate = candidate
+        candidate.armedAt = clock()
         if let existing = tokens[candidate.token] {
             if existing.session != candidate.session {
                 return .refused(code: FailureCode.busy, message: "armed for another session")
@@ -302,6 +307,9 @@ final class DesktopControl: @unchecked Sendable {
     let latch: ActionLatch
     private let emitEvent: (DesktopEvent) -> Void
     private let tapIsLive: (CFMachPort?) -> Bool
+    private let stoppedLock = NSLock()
+    /// When the last stop happened (latch clock): the icon's 10 s strike.
+    private var stoppedAt: TimeInterval?
     private let factsLock = NSLock()
     private var current = ControlFacts(hotkey: false, inputTap: false)
     private var hotKeyRef: EventHotKeyRef?
@@ -384,21 +392,45 @@ final class DesktopControl: @unchecked Sendable {
             emitEvent(DesktopEvent(event: DesktopEvent.stopped, token: token.token, reason: reason))
         }
         if !stopped.isEmpty {
+            noteStopped()
             closeMenuOnMain()
             refresh()
         }
     }
 
+    /// The 10 s «stopped» strike starts now (any stop: kill switch, input, menu,
+    /// expiry, controls lost).
+    private func noteStopped() {
+        stoppedLock.lock()
+        stoppedAt = latch.now
+        stoppedLock.unlock()
+    }
+
     /// Repaint the indicator from the latch's live tokens.
     func refresh() {
-        let view = statusView(latch.live(), now: latch.now)
+        let tokens = latch.live()
+        let now = latch.now
+        let view = statusView(tokens, now: now)
+        // A live token ends the strike: a new arm clears it.
+        stoppedLock.lock()
+        if !tokens.isEmpty { stoppedAt = nil }
+        let stamp = stoppedAt
+        stoppedLock.unlock()
         // An op answers from its own detached Task; the item is AppKit's.
+        let paint = { [weak self] in
+            // Read per render: Reduce motion can be toggled live.
+            let frame = iconFrame(
+                tokens,
+                now: now,
+                stoppedAt: stamp,
+                reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            )
+            self?.indicator?.render(view, frame: frame)
+        }
         if Thread.isMainThread {
-            indicator?.render(view)
+            paint()
         } else {
-            DispatchQueue.main.async { [weak self] in
-                self?.indicator?.render(view)
-            }
+            DispatchQueue.main.async(execute: paint)
         }
     }
 
@@ -440,6 +472,7 @@ final class DesktopControl: @unchecked Sendable {
 
     private func tick() {
         let expired = latch.collectExpired()
+        if !expired.isEmpty { noteStopped() }
         for token in expired {
             emitEvent(
                 DesktopEvent(event: DesktopEvent.stopped, token: token.token, reason: StopReason.expired)
@@ -489,6 +522,7 @@ final class DesktopControl: @unchecked Sendable {
             // O13: with the tap gone no token can be trusted, so clear them all
             // BEFORE re-enabling it — a respawned or recovered helper holds nothing.
             let cleared = latch.clearAll()
+            if !cleared.isEmpty { noteStopped() }
             for token in cleared {
                 emitEvent(
                     DesktopEvent(
