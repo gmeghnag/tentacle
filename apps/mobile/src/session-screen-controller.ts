@@ -24,6 +24,7 @@ import type {
   JobRow,
   ScheduleRow,
   SessionContextResult,
+  SessionListResult,
   SessionSkillsResult,
   SubagentRow,
   WorkflowCatalogueResult,
@@ -806,10 +807,16 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       return;
     }
     cwdAsking = true;
-    void infoPort
+    const port = infoPort;
+    // The reconcile's R, taken BEFORE the request leaves (docs/fix/mobile-stale-
+    // running.md): this ONE read is both the folder lookup and the daemon's own
+    // truth — never a second `session/list` at an attach.
+    const readIssuedAtSeq = nextStamp();
+    void port
       .sessionList()
       .then((page) => {
-        lookedUpCwd = page.sessions.find((row) => row.sessionId === infoPort.sessionId)?.cwd ?? "";
+        lookedUpCwd = page.sessions.find((row) => row.sessionId === port.sessionId)?.cwd ?? "";
+        applyRead(page, "attach", readIssuedAtSeq);
         emit();
       })
       .catch(() => {})
@@ -938,7 +945,10 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
   let lastFoldSeq = 0;
   /** The turn whose prompt the daemon ACKED (`session-feed.ts`'s `accepted`). */
   let ackedTurn: string | null = null;
-  /** The stamp of the last LIVE title notice this screen applied. */
+  /**
+   * The stamp of the last title this screen learned LIVE — a notice, or its own
+   * rename's answer: both are newer news than any read already issued.
+   */
   let titleNoticeSeq = 0;
 
   /**
@@ -1667,13 +1677,13 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
   let queuedReopen = false;
 
   /**
-   * This screen's listener for the attach NOW: its identity is how the session
-   * controller tells this screen's `leave` from another screen's on the same
-   * session (docs/fix/mobile-session-open-empty.md S). A FRESH one per attach:
-   * the reconcile's re-attach is a TAKEOVER (D2), and one identity must never be
-   * served the stale entry's stream by `adopt`.
+   * This screen's ONE listener: its identity is how the session controller tells
+   * this screen's `leave` from another screen's on the same session
+   * (docs/fix/mobile-session-open-empty.md S). Kept for the screen's whole life:
+   * a re-attach reuses the live entry when it can (the reconcile's own re-attach
+   * leaves first, so it always takes over — D2).
    */
-  let watcher: Watch = (activity) => feed.activity(activity);
+  const watcher: Watch = (activity) => feed.activity(activity);
 
   /**
    * Attach. `reopen` is the person's explicit Reopen button (Owner Q4) — the
@@ -1688,7 +1698,6 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       return;
     }
     attaching = true;
-    watcher = (activity) => feed.activity(activity);
     status = { phase: "opening", ...(reopen ? { reopenRequested: true as const } : {}) };
     deps.trace?.({ kind: "attach", state: "start", reopen });
     emit();
@@ -1771,11 +1780,6 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
         void compose.runOutbox();
       }
     }
-    // The daemon's own truth, at EVERY attach (docs/fix/mobile-stale-running.md):
-    // the title this screen only ever heard once, and a bracket the fold can no
-    // longer close by itself. One read through the one client stack — the same
-    // one the route's cwd lookup makes, and no protocol change (D1).
-    void reconcile("attach");
     emit();
   }
 
@@ -1978,17 +1982,87 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
   let reconcileAgain = false;
 
   /**
-   * Compare what this screen SHOWS with the daemon's own truth
-   * (docs/fix/mobile-stale-running.md): the bracket the fold can no longer close
-   * by itself, and the header title it only ever heard once. Runs at every
-   * attach, at every link-up and after Stop (D3); no protocol change (D1), and
-   * it grants nothing — what it reads only changes what the screen DRAWS.
+   * Apply one `session/list` page taken at `readIssuedAtSeq` to what this screen
+   * SHOWS (docs/fix/mobile-stale-running.md): the header title it only ever heard
+   * once, and the bracket the fold can no longer close by itself. Shared by the
+   * attach's own folder read and every later reconcile — ONE read, never two. It
+   * changes only what is drawn: it grants nothing and answers no ask.
+   */
+  function applyRead(
+    page: SessionListResult,
+    reason: "attach" | "link" | "stop",
+    readIssuedAtSeq: number,
+  ): void {
+    const port = infoPort;
+    if (port === null || disposed) {
+      return;
+    }
+    const row = page.sessions.find((entry) => entry.sessionId === port.sessionId);
+    const title = reconcileTitle({ row, readIssuedAtSeq, noticeSeq: titleNoticeSeq });
+    if (title !== null && title !== shownTitle) {
+      shownTitle = title;
+      deps.trace?.({ kind: "reconcile", state: "title", reason });
+      emit();
+    }
+    const bracket = transcript.turn;
+    const decision = reconcileTurn({
+      bracket:
+        bracket === null
+          ? null
+          : { turnId: bracket.turnId, own: bracket.own, openedAtSeq: bracketOpenedAtSeq },
+      readIssuedAtSeq,
+      lastFoldSeq:
+        bracket !== null && lastFoldTurn === bracket.turnId ? lastFoldSeq : bracketOpenedAtSeq,
+      // The daemon took this prompt once it acked it, or once any event of the
+      // turn reached the fold (an event is proof it started).
+      acked:
+        bracket !== null &&
+        (ackedTurn === bracket.turnId ||
+          (lastFoldTurn === bracket.turnId && lastFoldSeq > bracketOpenedAtSeq)),
+      row,
+    });
+    if (decision.close === null) {
+      deps.trace?.({ kind: "reconcile", state: "keep", reason });
+      return;
+    }
+    const closedOwn = bracket?.own === true;
+    deps.trace?.({ kind: "reconcile", state: "close", reason });
+    // The daemon reported that turn over: outcome `ended`, no notice row (D4 —
+    // "interrupted" would be a lie in the transcript). The stream is ABANDONED,
+    // not merely closed: one that never settles would hold its gate slot and
+    // every successor turn for ever (session-feed `abandon`).
+    feed.abandon(decision.close.turnId);
+    foldPut(
+      apply(transcript, {
+        type: "turn_ended",
+        turnId: decision.close.turnId,
+        outcome: "ended",
+      }),
+    );
+    if (closedOwn) {
+      ownControl = null;
+    }
+    foreign = null;
+    emit();
+    // D2: the owner's own recovery (leave, enter) IS a fresh attach — the ONE
+    // session path (AGENTS §7) — and it restores a reply's tail a missed stream
+    // never got. Released first, so the new attach's own read is not mistaken
+    // for a second trigger.
+    reconciling = false;
+    void holder.current?.resync(true);
+  }
+
+  /**
+   * Ask the daemon for its own truth and apply it (D1: `session/list`, the two
+   * facts the screen's bracket and title come from). Runs at every link-up and
+   * after Stop (D3); the ATTACH's own read is the folder lookup's — the same
+   * request, applied by `applyRead`, never a second one. No protocol change.
    *
    * ONE read at a time (a flapping link must not storm the daemon): a trigger
    * while one is in flight re-runs it once after. A failed read changes NOTHING
    * and is traced, never thrown — no answer is not an answer.
    */
-  async function reconcile(reason: "attach" | "link" | "stop"): Promise<void> {
+  async function reconcile(reason: "link" | "stop"): Promise<void> {
     if (infoPort === null || disposed) {
       return;
     }
@@ -2001,66 +2075,9 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
     deps.trace?.({ kind: "reconcile", state: "start", reason });
     try {
       const page = await infoPort.sessionList();
-      if (disposed) {
-        return;
-      }
-      const row = page.sessions.find((entry) => entry.sessionId === infoPort.sessionId);
-      const title = reconcileTitle({ row, readIssuedAtSeq, noticeSeq: titleNoticeSeq });
-      if (title !== null && title !== shownTitle) {
-        shownTitle = title;
-        deps.trace?.({ kind: "reconcile", state: "title", reason });
-        emit();
-      }
-      const bracket = transcript.turn;
-      const decision = reconcileTurn({
-        bracket:
-          bracket === null
-            ? null
-            : { turnId: bracket.turnId, own: bracket.own, openedAtSeq: bracketOpenedAtSeq },
-        readIssuedAtSeq,
-        lastFoldSeq:
-          bracket !== null && lastFoldTurn === bracket.turnId ? lastFoldSeq : bracketOpenedAtSeq,
-        // The daemon took this prompt once it acked it, or once any event of the
-        // turn reached the fold (an event is proof it started).
-        acked:
-          bracket !== null &&
-          (ackedTurn === bracket.turnId ||
-            (lastFoldTurn === bracket.turnId && lastFoldSeq > bracketOpenedAtSeq)),
-        row,
-      });
-      if (decision.close === null) {
-        deps.trace?.({ kind: "reconcile", state: "keep", reason });
-        return;
-      }
-      const closedOwn = bracket?.own === true;
-      deps.trace?.({ kind: "reconcile", state: "close", reason });
-      // The daemon reported that turn over: outcome `ended`, no notice row (D4 —
-      // "interrupted" would be a lie in the transcript). The stream is
-      // ABANDONED, not merely closed: one that never settles would hold its gate
-      // slot and every successor turn for ever (session-feed `abandon`).
-      feed.abandon(decision.close.turnId);
-      foldPut(
-        apply(transcript, {
-          type: "turn_ended",
-          turnId: decision.close.turnId,
-          outcome: "ended",
-        }),
-      );
-      if (closedOwn) {
-        ownControl = null;
-      }
-      foreign = null;
-      emit();
-      // D2: the owner's own recovery (leave, enter) IS a fresh attach — the ONE
-      // session path (AGENTS §7) — and it restores a reply's tail a missed stream
-      // never got. Released first, so the new attach's own read is not mistaken
-      // for a second trigger.
-      reconciling = false;
-      void holder.current?.resync(true);
-      return;
+      applyRead(page, reason, readIssuedAtSeq);
     } catch (error) {
       deps.trace?.({ kind: "reconcile", state: "fail", reason, cause: errorShape(error) });
-      return;
     } finally {
       reconciling = false;
       if (reconcileAgain) {
@@ -2408,6 +2425,9 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       try {
         const stored = await session.rename(plan.title);
         shownTitle = titleAfterRename(stored);
+        // The person's own rename is the NEWEST title news there is: a read
+        // issued before it must never undo it (docs/fix/mobile-stale-running.md).
+        titleNoticeSeq = nextStamp();
         renaming = null;
       } catch (error) {
         // The field stays open with the person's text and the reason: a failed

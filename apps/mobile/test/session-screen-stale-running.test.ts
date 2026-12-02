@@ -76,6 +76,10 @@ interface Harness {
 function harness(
   options: {
     readonly list?: () => Promise<SessionListResult>;
+    /** What the handle's `send` streams (default: an immediate `turn_end`). */
+    readonly send?: () => AsyncIterable<SessionEvent>;
+    /** What the daemon's rename answers with (default: the text it was given). */
+    readonly rename?: (title: string) => Promise<string>;
   } = {},
 ): Harness {
   const calls = { list: 0, opens: 0, cancels: 0 };
@@ -100,8 +104,13 @@ function harness(
       };
     },
     async *send(): AsyncIterable<SessionEvent> {
+      if (options.send !== undefined) {
+        yield* options.send();
+        return;
+      }
       yield { type: "turn_end", reason: "end_turn" } as never;
     },
+    rename: (title) => options.rename?.(title) ?? Promise.resolve(title),
   });
   const session: InfoSession = {
     skills: () => Promise.resolve({ slash: [], skills: [], problems: [], moreProblems: 0 }),
@@ -237,5 +246,171 @@ describe("a stale bracket meets the daemon's own truth (docs/fix/mobile-stale-ru
     expect(h.screen.state().transcript.turn?.turnId).toBe("t1");
     expect(h.screen.state().view.title).toBe("(new)");
     expect(h.calls.opens).toBe(1);
+  });
+});
+
+/** Let every already-queued continuation run (a read's `.then`, an `emit`). */
+async function flush(n = 20): Promise<void> {
+  for (let i = 0; i < n; i += 1) {
+    await Promise.resolve();
+  }
+}
+
+/** A `session/list` whose answers land only when a test hands one over, in order. */
+function deferredList(): {
+  readonly list: () => Promise<SessionListResult>;
+  readonly answer: (result: SessionListResult) => void;
+} {
+  const waiting: ((value: SessionListResult) => void)[] = [];
+  return {
+    list: () =>
+      new Promise<SessionListResult>((resolve) => {
+        waiting.push(resolve);
+      }),
+    answer: (result) => {
+      waiting.shift()?.(result);
+    },
+  };
+}
+
+/** A foreign turn's stream a test feeds one event at a time (nothing ends it). */
+function controlled(): {
+  readonly stream: AsyncIterable<SessionEvent>;
+  readonly push: (event: SessionEvent) => void;
+} {
+  const queue: SessionEvent[] = [];
+  let wake: (() => void) | null = null;
+  const stream = (async function* run(): AsyncIterable<SessionEvent> {
+    while (true) {
+      if (queue.length === 0) {
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+        });
+        wake = null;
+      }
+      const next = queue.shift();
+      if (next !== undefined) {
+        yield next;
+      }
+    }
+  })();
+  return {
+    stream,
+    push: (event) => {
+      queue.push(event);
+      wake?.();
+    },
+  };
+}
+
+describe("the reconcile's guards keep a LIVE turn (Review round 1, finding 4)", () => {
+  test("T10a: a turn the daemon still runs is kept (mutation: drop the `running` guard)", async () => {
+    const h = harness({ list: () => Promise.resolve(page(DAEMON_TITLE, true)) });
+    await h.screen.open();
+    h.fire(turn("t1", stale()));
+    await flush();
+    expect(h.screen.state().transcript.turn?.turnId).toBe("t1");
+    const before = h.calls.list;
+    h.screen.link(true);
+    await until(() => h.calls.list > before);
+    await flush();
+    expect(h.screen.state().transcript.turn?.turnId).toBe("t1");
+    expect(h.calls.opens).toBe(1);
+  });
+
+  test("T10b: a bracket opened AFTER the read was issued is kept (mutation: drop `openedAtSeq`)", async () => {
+    const deferred = deferredList();
+    const h = harness({ list: deferred.list });
+    await h.screen.open();
+    deferred.answer(page(DAEMON_TITLE));
+    await flush();
+    const before = h.calls.list;
+    h.screen.link(true); // the read is issued NOW; its answer is still pending
+    await until(() => h.calls.list > before);
+    // The turn starts while the read is in flight: the read cannot speak for it.
+    h.fire(turn("t1", stale()));
+    await flush();
+    expect(h.screen.state().transcript.turn?.turnId).toBe("t1");
+    deferred.answer(page(DAEMON_TITLE));
+    await flush();
+    expect(h.screen.state().transcript.turn?.turnId).toBe("t1");
+    expect(h.calls.opens).toBe(1);
+  });
+
+  test("T10c: a bracket that folds an event after the read is kept (mutation: drop `lastFoldSeq`)", async () => {
+    const deferred = deferredList();
+    const stream = controlled();
+    const h = harness({ list: deferred.list });
+    await h.screen.open();
+    deferred.answer(page(DAEMON_TITLE));
+    await flush();
+    h.fire(turn("t1", stream.stream));
+    await flush();
+    expect(h.screen.state().transcript.turn?.turnId).toBe("t1");
+    const before = h.calls.list;
+    h.screen.link(true);
+    await until(() => h.calls.list > before);
+    // An event of that turn reaches the fold WHILE the read is in flight: alive.
+    stream.push({ type: "text", delta: "still here" } as never);
+    await flush();
+    deferred.answer(page(DAEMON_TITLE));
+    await flush();
+    expect(h.screen.state().transcript.turn?.turnId).toBe("t1");
+    expect(h.calls.opens).toBe(1);
+  });
+
+  test("T10d: this phone's own turn whose prompt is not acked is kept (mutation: drop `acked`)", async () => {
+    const deferred = deferredList();
+    const h = harness({ list: deferred.list, send: () => stale() });
+    await h.screen.open();
+    deferred.answer(page(DAEMON_TITLE));
+    await flush();
+    h.screen.setDraft("go");
+    h.screen.press(); // the phone's OWN turn: its stream answers nothing at all
+    await flush();
+    expect(h.screen.state().transcript.turn?.own).toBe(true);
+    const before = h.calls.list;
+    h.screen.link(true);
+    await until(() => h.calls.list > before);
+    deferred.answer(page(DAEMON_TITLE));
+    await flush();
+    // The daemon may simply not have this prompt yet: never close it.
+    expect(h.screen.state().transcript.turn?.own).toBe(true);
+    expect(h.calls.opens).toBe(1);
+  });
+});
+
+describe("the read never undoes newer title news (Review round 1, findings 2 and 3)", () => {
+  test("T8: a read issued before the person's rename never undoes it", async () => {
+    const deferred = deferredList();
+    const h = harness({ list: deferred.list });
+    await h.screen.open();
+    deferred.answer(page("OLD"));
+    await flush();
+    expect(h.screen.state().view.title).toBe("OLD");
+    const before = h.calls.list;
+    h.screen.link(true); // this read is issued while OLD is in flight
+    await until(() => h.calls.list > before);
+    h.screen.beginRename();
+    h.screen.setRenameText("MINE");
+    await h.screen.submitRename();
+    expect(h.screen.state().view.title).toBe("MINE");
+    deferred.answer(page("OLD"));
+    await flush();
+    // The person's own rename is newer news than the read that crossed it.
+    expect(h.screen.state().view.title).toBe("MINE");
+  });
+
+  test("T9: a session the daemon has no name for yet keeps «(new)»", async () => {
+    const h = harness({ list: () => Promise.resolve(page("(empty)")) });
+    await h.screen.open();
+    await flush();
+    expect(h.calls.list).toBe(1);
+    // The daemon's «(empty)» is not a title: a phone-created session says «(new)»
+    // until its first prompt names it.
+    expect(h.screen.state().view.title).toBe("(new)");
+    h.screen.link(true);
+    await flush();
+    expect(h.screen.state().view.title).toBe("(new)");
   });
 });

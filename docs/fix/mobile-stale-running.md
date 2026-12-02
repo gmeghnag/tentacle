@@ -386,6 +386,76 @@ turn. The executor must pin each premise with a test (T3).
 
 *—*
 
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-02*
+
+**1 (HIGH) — the branch no longer breaks the 4 existing tests.** Red first, on this
+branch:
+`bun test apps/mobile/test/session-screen-info.test.ts apps/mobile/test/session-screen-activity-actions.test.ts`
+→ `50 pass, 4 fail`: "opening it starts all four pulls" (list `3 !== 2`), "the
+route's cwd … costs no session/list" (`1 !== 0`), "ONE session/list after the
+attach" (`2 !== 1`), "a re-attach … one echo is recorded ONCE" (`phase "opening"
+!== "open"`).
+- *The read:* the reconcile's page is now applied by a shared `applyRead(page,
+  reason, readIssuedAtSeq)`, and the ATTACH's read is `lookUpCwd`'s own
+  (`session-screen-controller.ts:804-830`) — the Design 4 shape. The stamp R is
+  taken before that request leaves; `void reconcile("attach")` is gone, and
+  `reconcile()` now only serves `link`/`stop`.
+- *The listener:* `watcher` is a `const` again (`:1672`); the D2 re-attach goes
+  through `resync`'s `leave` + `attach`, which already takes over.
+Green: same command → `54 pass, 0 fail`; `bun test apps/mobile/test/session-screen`
+→ `227 pass, 0 fail`.
+
+**2 (MEDIUM) — an older read no longer undoes the person's rename.** A successful
+`session.rename` bumps `titleNoticeSeq` (`:2426-2429`), the same stamp a live
+notice takes. T8 (`session-screen-stale-running.test.ts`): read issued, rename to
+MINE, read answers OLD → header MINE. Mutation (the bump removed) → `T8` red,
+`9 pass 1 fail`.
+
+**3 (MEDIUM) — a new session keeps «(new)» on a reconnect.** `reconcileTitle`
+keeps the shown title when the row's title is the daemon's «(empty)»
+placeholder (`turn-reconcile.ts`, `DAEMON_UNTITLED`): it is the daemon's "no name
+yet", not news. T9 (controller) + the read stays one. Mutation (the guard
+disabled) → `T9` red.
+
+**4 (MEDIUM) — the guards that protect a live turn are tested.** New controller
+tests T10a–d, each red under its own mutation (run of
+`apps/mobile/test/session-screen-stale-running.test.ts`):
+- `running: true` → keep. Mutation: `row.running` dropped from the guard → T10a red.
+- a bracket opened AFTER R → keep. Mutation (joint, and the only form that is
+  reachable here: the fold's fallback IS the opening stamp, so the two premises
+  coincide at the controller) — `openedAtSeq` and the fallback `lastFoldSeq`
+  both forced to 0 → T10b red. Alone, the `openedAtSeq` premise is pinned by the
+  pure test "a bracket opened at/after the read → keep", red when that guard is
+  dropped.
+- a fold after R → keep. Mutation: `onTurnFold` stops stamping → T10c red.
+- own + unacked → keep. Mutation: `acked: true` → T10d red.
+- the Stop path: mutation (the `void reconcile("stop")` removed) → T2 red
+  (`condition not reached in time`).
+*Drift:* T2's planned "■ with no `foreign`/`ownControl` at all" is not reachable
+from the screen's surface — a bracket only opens with a foreign/own control set,
+`finish` nulls the foreign one only as it closes the bracket, and `closed` makes
+the composer's action `none` (so the Stop never runs). The early no-cancel path is
+therefore pinned by the mutation above plus `foreign?.cancel()` staying optional.
+Noted as debt for the next round rather than faked with a test-only backdoor.
+
+**5 (MEDIUM) — planned files.** `changelog.d/mobile-stale-running.fixed.md`
+added. **e2e flow 11b is NOT added — PARTIAL, with the blocker named:** a red
+run needs the phone's leg cut while the daemon keeps running, and no harness hook
+can do that (`stop-serve` kills the daemon, so its reloaded turn is closed by the
+resync — flow 11's world, green on `main`); Maestro cannot background without a
+relaunching cold start, and the header title has no `testID` to assert on. The
+planner's own fallback applies: T1–T10 are the red evidence, and the property is
+proven at the boundary they drive. Suggested next step: a proxy hook in
+`apps/mobile/e2e/hooks.ts` that closes the phone's sockets, plus a title
+`testID` — both outside this Implementation's files, hence not written here.
+
+**Verification:** `bunx tsc -p apps/mobile --noEmit` clean; `bunx biome check` on
+the touched files clean; the touched test files `199 pass, 0 fail`, all
+`session-screen*` `227 pass, 0 fail`. The full gate is the orchestrator's. All
+mutations were reverted; `git status` shows only the intended files.
+
 ## Review
 
 **Verdict: REQUEST-CHANGES** (round 1)

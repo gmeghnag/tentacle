@@ -89,8 +89,18 @@ export interface TitleReconcileInput {
 }
 
 /**
+ * The daemon's word for "this session has no name yet" — the first line of a
+ * fresh session, before any prompt names it (`packages/protocol/src/session.ts`,
+ * `daemon/src/session-list.ts`). It is NOT a title: a read carrying it has no
+ * news about what this screen shows.
+ */
+const DAEMON_UNTITLED = "(empty)";
+
+/**
  * The title to show, or `null` to keep what is shown. A live notice that arrived
- * AFTER the read wins (the read is older news than the notice).
+ * AFTER the read wins (the read is older news than the notice), and a row the
+ * daemon has no name for says nothing (a session created on the phone keeps the
+ * route's «(new)» until its first prompt names it).
  */
 export function reconcileTitle(input: TitleReconcileInput): string | null {
   if (input.row === undefined) {
@@ -98,6 +108,9 @@ export function reconcileTitle(input: TitleReconcileInput): string | null {
   }
   if (input.noticeSeq > input.readIssuedAtSeq) {
     return null;
+  }
+  if (input.row.title.trim() === DAEMON_UNTITLED) {
+    return null; // the daemon has no name for it yet: keep what is shown
   }
   return input.row.title;
 }
