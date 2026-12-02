@@ -155,6 +155,51 @@ describe("workerAgentFactory", () => {
   });
 });
 
+describe("an attached image is also a file in the session's folder (docs/fix/image-attachment-file.md T8)", () => {
+  test("the worker's host: a real turn writes the file and tells the model", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "worker-host-file-"));
+    const config = await configIn(dir, { provider: "anthropic" });
+    const model = new Recorder();
+    const host = workerSessionHost(config, { version: "test", createProvider: () => model });
+    const seen = await turn(host, model, ref);
+    const file = join(dir, ".tentacle", "attachments", `${ref.id.slice(0, 12)}.png`);
+    expect(new Uint8Array(await Bun.file(file).arrayBuffer())).toEqual(IMAGE);
+    const user = seen.messages.find((m) => m.role === "user");
+    expect(typeof user?.content === "string" ? user.content : "").toContain(
+      `[image saved at .tentacle/attachments/${ref.id.slice(0, 12)}.png]`,
+    );
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  test("the serve daemon: a real turn writes the file in the session's folder", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "serve-file-turn-"));
+    const config = await configIn(dir, { provider: "anthropic" });
+    const model = new Recorder();
+    const server = await startDaemon(config, {
+      host: "127.0.0.1",
+      port: 0,
+      createProvider: () => model,
+    });
+    const channel = await connectWebSocket(`ws://127.0.0.1:${server.port}`);
+    const laptop = new RemoteClient(channel, new PermissionBroker());
+    try {
+      await laptop.initialize();
+      const sessionId = await laptop.openSession(dir, undefined, "S");
+      const imageRef = await laptop.attachImage(sessionId, IMAGE, { mimeType: "image/png" });
+      await laptop.prompt(sessionId, "t1", "what is this?", undefined, undefined, [imageRef]);
+      const deadline = Date.now() + 5000;
+      while (model.requests.length === 0 && Date.now() < deadline) await tick();
+      if (model.requests.length === 0) throw new Error("the provider was never called");
+      const file = join(dir, ".tentacle", "attachments", `${imageRef.id.slice(0, 12)}.png`);
+      expect(new Uint8Array(await Bun.file(file).arrayBuffer())).toEqual(IMAGE);
+    } finally {
+      laptop.close();
+      await server.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("podSessionHost", () => {
   test("a pod without --model-proxy is a `store` daemon (it runs its own model)", async () => {
     const dir = await mkdtemp(join(tmpdir(), "pod-images-store-"));
