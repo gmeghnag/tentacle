@@ -388,4 +388,49 @@ turn. The executor must pin each premise with a test (T3).
 
 ## Review
 
-*—*
+**Verdict: REQUEST-CHANGES** (round 1)
+
+1. **HIGH: the branch breaks 4 existing tests.** They fail on the clean branch,
+   alone and in the full suite. main itself was not run; removing each line
+   below turns its tests green.
+   - Three come from the extra read on attach
+     (`session-screen-controller.ts:1778`, `void reconcile("attach")`): "opening
+     it starts all four pulls", "the route's cwd … costs no session/list", "ONE
+     session/list after the attach". The plan (Design 4) said to extend the
+     `lookUpCwd` read; the code adds a second one.
+   - One comes from the new listener on every attach (`:1691`): "a re-attach …
+     one echo is recorded ONCE". Reopening an open session is now a full
+     takeover, where before the live entry was reused. Only the stale-turn
+     re-attach needs a new listener.
+2. **MEDIUM: an older read undoes the person's own rename** (`:2410`). Only a
+   live notice bumps `titleNoticeSeq`; a successful rename does not. Probe: read
+   issued, rename to MINE, read answers OLD: the header shows OLD.
+3. **MEDIUM: a new session's header becomes "(empty)"** (`:2009`). The daemon's
+   list says "(empty)" before the first prompt (`protocol/session.ts:2650`), and
+   it replaces "(new)". Probe: the header shows "(empty)".
+4. **MEDIUM: nothing tests the controller's guards that protect a live turn**
+   (`:2015-2029`). With the opened/read stamps, then the fold and ack guards,
+   disabled, the `session-screen*` tests caught none of it (the pure-module
+   tests only check the function). T2's case "■ with no foreign/ownControl" is
+   missing too.
+5. **MEDIUM: planned work is missing.** No e2e flow 11b, so T0 (mandatory first)
+   has no red or green run; no `changelog.d/mobile-stale-running.fixed.md`;
+   Execution is empty.
+
+**Gate:** lint clean, typecheck clean. Touched test files 139 pass, 0 fail.
+Full suite 24165 pass, 16 skip, 6 fail: the 4 above, plus 2 outside the diff (RA4
+real spawn, the run wrapper's TERM test) that passed in the previous full run.
+That run had the per-attach listener removed (24168 pass, 3 fail). e2e not run:
+flow 11b does not exist.
+
+**Attacks that found nothing:** a turn opened after the read is kept; T6 fails
+without its notice stamp; T1 fails without the attach read; a hung read blocks
+later ones, but a closed connection rejects it; the daemon's `running` covers
+the whole turn (`hosted-session.ts:2581`); no re-attach loop in the code read.
+
+**§7:** one session path kept, decision in a pure module, no protocol change.
+**Executor:** the pure module follows the plan; the suite was left red. The
+executor was DeepSeek, a different model family. All mutations were reverted;
+`git status` was clean before this section.
+
+*— claude-opus-5-5, 2026-12-02*
