@@ -317,6 +317,75 @@ clean.
 - The bench pin (Design 6, `harness-compare`) is outside this repo — the orchestrator's.
 - The prompt-cache cost on a one-slot local server is not measured (the plan's accepted limit).
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-02*
+
+All four MEDIUM findings FIXED. Two production changes, no drift:
+
+1. **`title-gate.ts:79-91` — `wake()` moves on after a DECLINE.** It called one
+   waiting member and returned unconditionally; now it returns only when that
+   member actually STARTED (`member.titling`), else continues in the same
+   macrotask. Fixes findings 1 (S1/S3: `startTitle` clears the wish and returns
+   without a `wake()`) and, with 2, finding 2.
+2. **`hosted-session.ts:5491-5495` — `generateTitle`'s early return drops the
+   wish.** `mayGenerate` cannot see the model, so `startTitle` accepted a session
+   whose `titleModel` a settings sync had removed; the call returned kept the
+   wish, standing first in the queue forever (S2). The wish is cleared there.
+
+Deliberately NOT changed: `swapAgent`. Clearing the wish on the swap itself is
+redundant — the gate's own pass reaches the same early return on the next wake —
+and a mutation removing it changes no test. `startTitle`'s existing decline path
+(`mayGenerate` false) already cleared the wish; only the queue was stranded.
+
+**Red → green (fixes).** Reviewer's repro
+(`.tentacle/tmp/auto-title-default/stall.test.ts`, copied to
+`.tentacle/tmp/auto-title-default/fix1/`): on the tree the reviewer measured
+(both fixes reverted) `2 pass / 3 fail` (S1-cancel, S2, S3); with the fixes in
+`5 pass / 0 fail`. In the suite, three new tests are the per-fix red — `F1`
+(cap ⇒ decline), `F2` (model taken away) and the pure gate test `a member that
+declines passes the run to the next waiting one` (`38 pass / 3 fail` under the
+first mutation, `41 pass / 0 fail` with both fixes).
+
+**Finding 3 — the other three slot takers (cross-session, added).** `F3` ×3
+(`session-titles.test.ts`): a send-now (`:4186`), a compaction (`:5644`) and a
+resumed turn (`:1654`, a real suspended-on-its-own-ask record through
+`host.restore`, which needs a persisting host for `restored` to be passed). Each
+asserts the OTHER session's `signal.aborted` synchronously, inside the call.
+
+**Finding 4 — the four "next session goes" wakes (added).** `F4` ×4: hold A's
+turn, let B's turn end, release A — A is first in join order and is picked; the
+success, the failure, the rename (A's own call aborted by the rename) and the
+close (A closing while its title call runs, S4) each must let B go.
+
+| Mutation (re-verified in this round) | Result |
+|---|---|
+| `wake()` returns after one `startTitle` again (loop reverted) | caught — `F1`, `F2`, the pure gate test: **38 pass / 3 fail** |
+| drop `wantsTitle = false` in `generateTitle`'s early return | caught — `F2` (`a.titleWanted` still true): **40 pass / 1 fail** |
+| `gate.takeSlot()` → `this.abortTitle()` at `:1654`, `:4186`, `:5644` | caught — the three `F3` tests: **30 pass / 3 fail** |
+| remove the `gate.wake()` after a success (`:5547` only) | caught — `F4` success: **32 pass / 1 fail** |
+| remove it after a failure (`:5538`) and an unusable reply (`:5543`) | caught — `F4` failure: **1 fail** |
+| remove it after a rename (`:5586`) and a close (`:5864`) | caught — `F4` rename and `F4` close (S4): **31 pass / 2 fail** |
+
+Every mutation was reverted by editing back (no git checkout/stash);
+`git diff packages/daemon/src` shows only changes 1 and 2.
+
+**Resumed run.** This step's first attempt was cut by a connection reset after
+the edits landed; the second run re-ran every mutation above and the suite
+rather than trusting the first run's numbers. Two corrections to the first
+run's wording: the six wake removals are caught in three groups, not four (the
+success wake must be removed ALONE — with the failure wake also gone the
+success test's 5 s stall hides it), and the reviewer's `stall.test.ts` is not
+per-fix discriminating: with the wish-clear mutated away it still reports 5
+pass, because `F2`'s property (`a.titleWanted` false) is asserted only in the
+suite. With mutation 1 it is **3 pass / 2 fail** (S1, S3). Both fixes present:
+**5 pass / 0 fail**.
+
+**Gate.** Not run here (the orchestrator's script runs it). Targeted:
+`bun test packages/daemon/test/session-titles.test.ts
+packages/daemon/test/title-gate.test.ts` → **41 pass, 0 fail, 141 expect()
+calls**. `bunx biome check` on the four touched files: clean.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-02* (fresh context; the executor was another model)

@@ -13,6 +13,8 @@ class FakeMember implements TitleGateMember {
   titleWanted = false;
   aborts = 0;
   starts = 0;
+  /** Declines instead of starting: `HostedSession.startTitle` drops the wish (a cap, a closed session, no model). */
+  declines = false;
   constructor(readonly name: string) {}
   abortTitle(): void {
     this.aborts++;
@@ -21,6 +23,10 @@ class FakeMember implements TitleGateMember {
   /** What `HostedSession.startTitle` does: take the slot. The wish survives a start — it is cleared when the call SETTLES (or a rename, a clear). */
   startTitle(): void {
     this.starts++;
+    if (this.declines) {
+      this.titleWanted = false;
+      return;
+    }
     this.titling = true;
   }
 }
@@ -118,6 +124,21 @@ describe("TitleGate (docs/feat/auto-title-default.md)", () => {
     await macrotask();
     await macrotask();
     expect(a.starts).toBe(1);
+  });
+
+  // Review round 1, F1: a member that DECLINES (a failure cap, no model, a
+  // closed session) drops its wish and the queue moves on in the same
+  // macrotask — a decline must never strand the ones behind it.
+  test("a member that declines passes the run to the next waiting one", async () => {
+    const { gate, a, b } = pair();
+    a.titleWanted = true;
+    b.titleWanted = true;
+    a.declines = true;
+    gate.wake();
+    await macrotask();
+    expect(a.starts).toBe(1);
+    expect(a.titleWanted).toBe(false);
+    expect(b.starts).toBe(1);
   });
 
   // T6's half: a session that ends leaves the gate, and the next one goes.

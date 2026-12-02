@@ -6,6 +6,7 @@ import {
   type ModelProvider,
   PermissionBroker,
   type StreamEvent,
+  type Tool,
 } from "@tentacle/core";
 import {
   DomainErrorCode,
@@ -15,12 +16,13 @@ import {
 } from "@tentacle/protocol";
 import { ToolRegistry } from "@tentacle/tools";
 import { RpcError, RpcPeer, createChannelPair } from "@tentacle/transport";
+import { z } from "zod";
 import { Connection } from "../src/connection.ts";
 import { type Attachment, HostedSession } from "../src/hosted-session.ts";
 import { SessionHost } from "../src/session-host.ts";
 import type { LogWrite } from "../src/session-log-store.ts";
 import { SessionPersister } from "../src/session-persister.ts";
-import { SpyDaemonStore } from "./support/daemon-store-spy.ts";
+import { SpyDaemonStore, decodeFiles, filesOf } from "./support/daemon-store-spy.ts";
 
 // Session titles (docs/feat/session-titles.md): the daemon generates a title
 // after the first exchange, in the background, never in the user's way; a
@@ -112,12 +114,30 @@ class TitleModel implements ModelProvider {
 /** The two-file in-memory store (`support/daemon-store-spy.ts`, the persistence suite's). */
 class MemStore extends SpyDaemonStore {}
 
+/** Plays one scripted round per model call (the persistence suite's model): one call per `title` step. */
+class Scripted implements ModelProvider {
+  readonly id = "scripted";
+  private call = 0;
+  constructor(private readonly script: readonly (readonly StreamEvent[])[]) {}
+  async *stream(): AsyncIterable<StreamEvent> {
+    for (const event of this.script[this.call++] ?? [{ type: "done" as const }]) yield event;
+  }
+}
+
+/** One tool call as a stream event (the persistence suite's `call`). */
+const call = (id: string, name: string, args: Record<string, unknown> = {}): StreamEvent => ({
+  type: "tool_call",
+  toolCall: { id, name, arguments: JSON.stringify(args) },
+});
+
 interface Rig {
   host: SessionHost;
   errors: Error[];
   /** Title failures have their OWN channel (OD5): never the turn one, never a client. */
   titleErrors: Error[];
   turnModel: TurnModel;
+  /** Every agent the host built, in order (a `swapAgent` needs one). */
+  agents: Agent[];
   store: MemStore | undefined;
 }
 
@@ -178,10 +198,12 @@ function rig(
     titleTimeoutMs?: number;
     order?: string[];
     turnModel?: TurnModel;
+    register?: (registry: ToolRegistry) => void;
   } = {},
 ): Rig {
   const errors: Error[] = [];
   const titleErrors: Error[] = [];
+  const agents: Agent[] = [];
   const turnModel = opts.turnModel ?? new TurnModel(opts.order);
   const persister = opts.store
     ? new SessionPersister({
@@ -199,11 +221,14 @@ function rig(
     ...(opts.titleTimeoutMs !== undefined ? { titleTimeoutMs: opts.titleTimeoutMs } : {}),
     createAgent: () => {
       const permissions = new PermissionBroker();
-      const agent = new Agent({ model: turnModel, tools: new ToolRegistry(), env });
+      const registry = new ToolRegistry();
+      opts.register?.(registry);
+      const agent = new Agent({ model: turnModel, tools: registry, env });
+      agents.push(agent);
       return { agent, permissions, ...(titleModel ? { titleModel } : {}) };
     } /* `titleModel`: absent on a tree without titles (ignored there) */,
   } as ConstructorParameters<typeof SessionHost>[0]);
-  return { host, errors, titleErrors, turnModel, store: opts.store };
+  return { host, errors, titleErrors, turnModel, agents, store: opts.store };
 }
 
 function sink() {
@@ -789,6 +814,212 @@ describe("one daemon, many sessions (docs/feat/auto-title-default.md)", () => {
     const failed = a.updates.filter((u) => u.update.type === "turn_end" && "error" in u.update);
     expect(failed).toEqual([]);
     expect(hosted.summary(CWD).title).toBe("please fix the login bug");
+  });
+});
+
+// Fix round 1: the Review's stall cases. A session that cannot or may not
+// generate must never strand the ones waiting behind it, and every way into
+// the slot — not only a prompt — cancels another session's call (OD1).
+describe("a decline never strands the queue (docs/feat/auto-title-default.md, fix round 1)", () => {
+  test("F1 a session past the failure cap declines; the next waiting one goes (S3)", async () => {
+    const order: string[] = [];
+    const turnModel = new GatedTurnModel(3, order);
+    const title = new TitleModel(
+      [{ throws: "boom" }, { throws: "boom" }, { text: "B title" }],
+      order,
+    );
+    const r = rig(title, { order, turnModel });
+    const a = r.host.open({ sessionId: "a1", create: true }, sink().attachment).hosted;
+    const b = r.host.open({ sessionId: "b1", create: true }, sink().attachment).hosted;
+    a.prompt("t1", go("a's first message"));
+    await until(() => r.titleErrors.length === 1);
+    a.prompt("t2", go("a's second message"));
+    // Two failed attempts: A may never generate again in this incarnation.
+    await until(() => r.titleErrors.length === 2);
+    a.prompt("t3", go("a's third message"));
+    await until(() => turnModel.held);
+    b.prompt("t1", go("b's first message"));
+    await until(() => !b.running);
+    await tick(10);
+    // A holds the slot: B wants its title and waits (A's two failures were its own).
+    expect(title.calls).toBe(2);
+    expect(b.titleWanted).toBe(true);
+    turnModel.open();
+    await until(() => !a.running);
+    // A is first in join order and DECLINES (the cap): B must go anyway.
+    await until(() => titleOf(b)?.text === "B title", 5000);
+    expect(title.calls).toBe(3);
+  });
+
+  test("F2 a session whose title model was taken away drops its wish: the others go (S2)", async () => {
+    const title = new TitleModel([{ hang: true }, { text: "B title" }]);
+    const r = rig(title);
+    const a = r.host.open({ sessionId: "a1", create: true }, sink().attachment).hosted;
+    const b = r.host.open({ sessionId: "b1", create: true }, sink().attachment).hosted;
+    a.prompt("t1", go("a's first message"));
+    await until(() => title.calls === 1);
+    b.prompt("t1", go("b's first message"));
+    expect(title.signal(0)?.aborted).toBe(true);
+    // The abort was the slot's: A's wish survives and waits for the quiet moment.
+    expect(a.titleWanted).toBe(true);
+    // A settings sync turns titles off: A has no model to run its wish with.
+    const fresh = r.agents[0];
+    if (!fresh) throw new Error("no agent");
+    a.swapAgent(fresh, { settingsReport: {} as never, id: "a1" });
+    await until(() => !b.running);
+    await until(() => titleOf(b)?.text === "B title", 5000);
+    // An impossible wish is not left standing first in the queue.
+    expect(a.titleWanted).toBe(false);
+  });
+
+  test("F4 a settled title call lets the next waiting session go (a success)", async () => {
+    const order: string[] = [];
+    const turnModel = new GatedTurnModel(1, order);
+    const title = new TitleModel([{ text: "A title" }, { text: "B title" }], order);
+    const r = rig(title, { order, turnModel });
+    const a = r.host.open({ sessionId: "a1", create: true }, sink().attachment).hosted;
+    const b = r.host.open({ sessionId: "b1", create: true }, sink().attachment).hosted;
+    a.prompt("t1", go("a's first message"));
+    await until(() => turnModel.held);
+    b.prompt("t1", go("b's first message"));
+    await until(() => !b.running);
+    await tick(10);
+    // A's turn holds the slot: B waits.
+    expect(title.calls).toBe(0);
+    turnModel.open();
+    await until(() => !a.running);
+    // A, first in join order, is picked and SUCCEEDS; B must still go.
+    await until(() => titleOf(a)?.text === "A title", 5000);
+    await until(() => titleOf(b)?.text === "B title", 5000);
+    expect(title.calls).toBe(2);
+  });
+
+  test("F4 a settled title call lets the next waiting session go (a failure)", async () => {
+    const order: string[] = [];
+    const turnModel = new GatedTurnModel(1, order);
+    const title = new TitleModel([{ throws: "boom" }, { text: "B title" }], order);
+    const r = rig(title, { order, turnModel });
+    const a = r.host.open({ sessionId: "a1", create: true }, sink().attachment).hosted;
+    const b = r.host.open({ sessionId: "b1", create: true }, sink().attachment).hosted;
+    a.prompt("t1", go("a's first message"));
+    await until(() => turnModel.held);
+    b.prompt("t1", go("b's first message"));
+    await until(() => !b.running);
+    await tick(10);
+    turnModel.open();
+    await until(() => !a.running);
+    // A's attempt FAILS (its own channel, OD5) and B's turn comes anyway.
+    await until(() => r.titleErrors.length === 1, 5000);
+    await until(() => titleOf(b)?.text === "B title", 5000);
+    expect(title.calls).toBe(2);
+    expect(r.errors).toEqual([]);
+  });
+
+  test("F4 a rename aborts its own call and lets the next waiting session go", async () => {
+    const title = new TitleModel([{ hang: true }, { hang: true }, { text: "B title" }]);
+    const r = rig(title);
+    const a = await firstExchange(r, sink(), "a1");
+    await until(() => title.calls === 1);
+    const b = r.host.open({ sessionId: "b1", create: true }, sink().attachment).hosted;
+    b.prompt("t1", go("b's first message"));
+    // B's prompt aborted A's call; at B's turn end A, first in join order, is
+    // picked again — and its retry hangs, so B is still waiting.
+    await until(() => title.calls === 2);
+    expect(b.titleWanted).toBe(true);
+    a.rename("A chosen");
+    // A's wish is gone with the name and its call is aborted: B goes.
+    await until(() => titleOf(b)?.text === "B title", 5000);
+    expect(title.calls).toBe(3);
+  });
+
+  test("F4 a session closing while its TITLE call runs lets the waiting one go (S4)", async () => {
+    const title = new TitleModel([{ hang: true }, { hang: true }, { text: "B title" }]);
+    const r = rig(title);
+    const a = await firstExchange(r, sink(), "a1");
+    await until(() => title.calls === 1);
+    const b = r.host.open({ sessionId: "b1", create: true }, sink().attachment).hosted;
+    b.prompt("t1", go("b's first message"));
+    await until(() => title.calls === 2);
+    a.close();
+    await until(() => titleOf(b)?.text === "B title", 5000);
+    expect(title.calls).toBe(3);
+  });
+
+  test("F3 a send-now in another session aborts A's title call first (OD1)", async () => {
+    const title = new TitleModel([{ hang: true }, { hang: true }]);
+    const r = rig(title);
+    await firstExchange(r, sink(), "a1");
+    await until(() => title.calls === 1);
+    const b = r.host.open({ sessionId: "b1", create: true }, sink().attachment).hosted;
+    b.sendNow("t1", { kind: "turn", turnId: "t0" }, [{ id: "m1", text: "now" }]);
+    // Synchronously, inside `sendNow`: A's request is already aborted.
+    expect(title.signal(0)?.aborted).toBe(true);
+  });
+
+  test("F3 a compaction in another session aborts A's title call first (OD1)", async () => {
+    const title = new TitleModel([{ hang: true }, { hang: true }, { hang: true }]);
+    const r = rig(title);
+    const a = await firstExchange(r, sink(), "a1");
+    await until(() => title.calls === 1);
+    const b = r.host.open({ sessionId: "b1", create: true }, sink().attachment).hosted;
+    b.prompt("t1", go("b's first message"));
+    await until(() => title.calls === 2);
+    void b.compact().catch(() => {});
+    // Synchronously, before its own model call: A's request is aborted.
+    expect(title.signal(1)?.aborted).toBe(true);
+    // ... and A is still wanted: the compaction's end does not retry it (D3).
+    await until(() => !b.running);
+    expect(a.titleWanted).toBe(true);
+  });
+
+  test("F3 a resumed turn in another session aborts A's title call first (OD1)", async () => {
+    // The record, on a first host: a turn suspended on its own call's permission.
+    const store = new MemStore();
+    const runTool: Tool = {
+      name: "run",
+      description: "run",
+      inputSchema: z.object({}).passthrough(),
+      permission: "ask",
+      async execute() {
+        return { content: "ok" };
+      },
+    };
+    const first = new SessionHost({
+      defaultCwd: CWD,
+      persister: new SessionPersister({ store, cwd: CWD, model: "m", onError: () => {} }),
+      createAgent: () => {
+        const permissions = new PermissionBroker();
+        const registry = new ToolRegistry();
+        registry.register(runTool);
+        const agent = new Agent({
+          model: new Scripted([[call("c1", "run"), { type: "done" }]]),
+          tools: registry,
+          env,
+          requestPermission: (req, options) => permissions.request(req, options),
+        });
+        return { agent, permissions };
+      },
+    } as ConstructorParameters<typeof SessionHost>[0]);
+    const c = sink();
+    const { hosted } = first.open({ sessionId: "s1", create: true }, c.attachment);
+    hosted.prompt("t1", go("please run it"));
+    await until(() => c.updates.some((u) => u.update.type === "permission_request"));
+    await hosted.persisted();
+    const fixture = store.durable.get("s1");
+    if (!fixture) throw new Error("no durable record");
+    const record = decodeFiles(fixture.id, filesOf(fixture));
+    // The restarted daemon (a persisting host: only it takes `restored` state).
+    const title = new TitleModel([{ hang: true }]);
+    const r = rig(title, { store: new MemStore() });
+    await firstExchange(r, sink(), "a1");
+    await until(() => title.calls === 1);
+    // The resumed turn holds the slot from its first synchronous stretch on.
+    const back = r.host.restore(record);
+    // The suspension resumed: a turn is running from this first stretch.
+    expect(back.running).toBe(true);
+    expect(title.signal(0)?.aborted).toBe(true);
+    back.cancel();
+    await until(() => !back.running);
   });
 });
 

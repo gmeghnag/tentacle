@@ -77,8 +77,15 @@ export class TitleGate {
         return;
       }
       for (const member of this.members) {
-        if (member.titleWanted) {
-          member.startTitle();
+        if (!member.titleWanted) {
+          continue;
+        }
+        member.startTitle();
+        // It started: one call at a time (OD3). It DECLINED — a failure cap, a
+        // session that may not, a model taken away — and drops its wish with
+        // the decline, so the next waiting one goes in this same macrotask. A
+        // decline must never strand the queue (Review round 1, F1/F2).
+        if (member.titling) {
           return;
         }
       }

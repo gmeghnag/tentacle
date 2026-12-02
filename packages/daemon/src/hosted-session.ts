@@ -5488,6 +5488,10 @@ export class HostedSession implements TitleGateMember {
     const model = this.titleModel;
     const input = titleInput(this.session.messages);
     if (!model || !input) {
+      // Nothing to ask with or about (a settings sync took the model away): the
+      // wish is dropped here, never left standing first in the gate's queue
+      // (Review round 1, F2).
+      this.wantsTitle = false;
       return;
     }
     const job = new AbortController();
