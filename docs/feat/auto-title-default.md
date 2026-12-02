@@ -511,3 +511,48 @@ declines (`:5445`) fails no test. The gate now moves on either way.
 **Gate:** 12 test files, 281 pass, 0 fail. `session-titles.test.ts` run 10 times:
 330 pass, 0 fail. Lint and typecheck are clean. All mutations were reverted.
 Not run: the full suite and the simulator gate.
+
+## Review — Round 3
+
+*— claude-opus-5-5, 2026-12-02* (fresh context, same model as Rounds 1 and 2)
+
+**Verdict: REQUEST-CHANGES.** The product code holds. One existing test now
+fails every time, so `bun run check` cannot pass.
+
+### Finding
+
+**1. HIGH: the new default breaks an existing test**
+(`packages/tui/test/connect-functest-c.test.tsx:76`).
+
+- **What happens:** the test's fake model answers by request number. Reply 2 is
+  meant for `/compact`, but the title call now takes it. The title becomes
+  "the gist of it" instead of "fix the login bug".
+- **How often:** it failed in the full run and in 6 of 6 runs alone.
+- **Cause, proven:** with `DEFAULT_AUTO_TITLE = false`, it passes.
+- **Fix:** add `autoTitle: false` before `...config` in
+  `packages/tui/test/connect-functest-stack.tsx:157`. With that line, all six
+  test files that use this setup pass (7 pass, 0 fail). I removed it again.
+- **Why it was missed:** Round 2 did not run the full suite.
+
+### Gate
+
+| Check | Result |
+|---|---|
+| Full suite | 24131 pass, 16 skip, **1 fail** |
+| Touched test files (11) | 176 pass, 0 fail |
+| Lint, typecheck | Clean |
+| Simulator gate | Not run; its titles are pinned off |
+
+The branch adds no skips. I did not compare the 16 with `main`.
+
+### Attacks tried
+
+| Attack | Result |
+|---|---|
+| `free()` ignores running turns | 7 tests fail, as they should |
+| `takeSlot()` aborts nothing | 11 tests fail, as they should |
+| A session leaves the host without `close` | None found: delete, archive and release all reach `close` |
+| A refused `reasoning: "off"` changes normal turns | It does not: only requests that ask for "off" read that flag |
+| A compaction cancels a title and no turn follows | The first message stays as title, as the plan says |
+
+I reverted every mutation and checked that the tree was clean.
