@@ -216,6 +216,21 @@ The three findings of Review round 1 (latest).
 **Drift:** none from the Implementation — this round's only code change is the restored `cfg` gate.
 **Still open, not an executor's to close:** S0b on the PC, and `cargo build --release` / the Windows-run tests (PC or CI).
 
+### S0b and the Windows build (orchestrator, on the PC)
+
+*— claude-opus-5-5 (orchestrator), 2026-12-03*
+
+**S0b — PASS, decision 1 holds.** A scratch program (no repo edit, deleted afterwards): `SetWindowsHookExW(WH_KEYBOARD_LL)`, `SetWindowsHookExW(WH_MOUSE_LL)`, `RegisterHotKey(MOD_CONTROL|MOD_ALT|MOD_NOREPEAT, VK_END)`, then a message loop for 120 s counting events (counts only, never which keys; no injected input). Two copies at once in the interactive session 1 (one-shot scheduled task, interactive logon, B started 1.5 s after A, task deleted afterwards); the owner used the mouse during the window.
+
+| | keyboard hook | mouse hook | hotkey | keyboard events | mouse events |
+|---|---|---|---|---|---|
+| A | yes | yes | **yes** | 0 (not measured: no key pressed) | 2707 |
+| B | yes | yes | **no** (`GetLastError` 1409, `ERROR_HOTKEY_ALREADY_REGISTERED`) | 0 (not measured) | 2707 |
+
+Exactly the plan's expectation: hooks install in both and both see the same input; only the first owns the hotkey. **This corrects S0's «B `inputTap: false`»**: on `main` the probe reported one combined value, so B's failed hotkey also made its tap read false. The branch's `probe.rs` reports the two facts separately (Execution).
+
+**Windows build and tests of this branch (b47b98f6, `native/desktop-win` copied to the PC):** `cargo build --release -j 2` clean (56 s); `cargo test` **71 pass, 0 fail** (17 + 20 + 17 + 17). The 17 `controls::tests` ran natively, among them W8 (`the_window_handles_a_posted_stop`, `the_window_handles_the_hotkey`) and W11 (`an_arm_without_an_answer_is_refused_in_a_second`, `a_late_answer_leaves_no_hotkey`), which the host could not run. Not run: two real helpers of this branch side by side (one tray icon, stop reaching every process) — that is the live check after Review.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-02* (fresh context; same model as the planner)
