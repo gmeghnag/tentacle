@@ -283,11 +283,81 @@ Red before green, each on the property's assertion:
 
 ## Execution
 
-*(executor)*
+*— claude-sonnet-5-5, 2026-12-02*
 
-State here which of the 21 you expect green on the next linux run: A 7, B 1,
-C 1, D 1, E 3, G 3, plus H; F 5 only if step 0 finds (ii). List anything not
-reproduced.
+**Step 0 NOT done.** `gh run view 46859219091 --log-failed` was denied by the
+permission mode, and no local copy of that log exists. The quotes in Context are
+still checked only against run 46836484967.
+
+**Load-bearing check (A): holds.** Before any edit,
+`CI=true bun test` on the four TUI files: `10 pass, 7 fail` (the 7 group A
+names). After: green.
+
+**Expected on the next linux run: 16 of the 21 green** — A 7, B 1, C 1, D 1,
+E 3, G 3. B, C, D and E are Linux behaviour: **not reproduced on this Mac**,
+proven only by the CI run. G: `ps-cmd.test.ts` passes here.
+
+**F (5): not reproduced, nothing changed, expect no improvement.** In the OLD
+run 46836484967 these tests PASSED (e.g. `workflowsGitIgnored` 4–7 ms, T-S4
+walk 21 ms, F3 13 ms). The failing times in the new run are shorter
+(≈1–4 ms), which fits Design F's early-throw hypothesis but does not prove it.
+Neither branch (i) nor (ii) was taken; `docs/library-bugs.md` is untouched (D's
+negative-slice finding included). **Needs:** someone with `gh` to read the five
+errors in run 46859219091.
+
+As built, in plan order:
+- **A** `scripts/test-env-guard.ts` deletes `CI`, `CONTINUOUS_INTEGRATION`, `CI_*`;
+  case in `env-guard.test.ts`.
+- **B** `byte-duplex.ts`: `DialFacts`, `dialFacts()` (`statSync`), fourth argument
+  of `dialError`; two tests.
+- **C** two arms in `voice-tui-config.test.ts`. **D** positive-offset tail read.
+- **E** `server-backpressure.test.ts`: `PUMP_MAX` 32 MiB, `pump(…, stop)`.
+- **H** `install.test.ts` budget. Changelog fragment written.
+
+**Drift from Implementation** (these supersede the Design text):
+1. B uses `statSync` (Failure modes), not `lstatSync` (Design B).
+2. B: **no fact on a win32 host.** The Design applied it there, but a win32
+   `stat` is not known to report a socket file as a socket (unverified), which
+   would turn a stale socket into "not a socket". The win32 wording is as before.
+3. B: the symlink test dials a link to a **stale** socket (a live one never
+   fails). It is `posixOnly("os")`, so the `byte-duplex` pin in
+   `posix-only.test.ts` goes 2 → 3.
+4. D precondition: `readBinaryVersion` reads its tail with `fs` `read` at a
+   positive position (`version-marker.ts:190`); `:146` is `readBinaryBuildId`.
+5. E client share: the client verdict closes the leg whose frame **crossed**, so
+   with alternating pumps it can be either stream. The test asserts the first
+   `buffer-close` line is `client` and takes whichever phone closes.
+6. H: one file-level `setDefaultTimeout(30_000)` instead of an argument on each
+   `onSh` (it also covers the file's two or three non-`onSh` tests).
+
+**Red → green**
+- A: guard case red (`["CI","CI_JOB_ID"]` survived); e2e 7 fail, as above.
+- B: `dialError(…, { notSocket: true })` red (`nothing is listening on …`).
+- H: `bun test --timeout 50 scripts/test/install.test.ts`: `3 pass, 21 fail`
+  before, `24 pass` after. `--rerun-each 5`: `120 pass, 0 fail` (not run
+  alongside the gate).
+
+**Mutations** (each reverted)
+
+| mutation | result |
+|---|---|
+| B `statSync` → `lstatSync` | symlink test red: `… dead-link.sock (test) is not a socket` |
+| C drop the `voice` projection (`config/src/load.ts:1001`) | 3 red, `voice status` included |
+| D `readBinaryVersion` never scans past the tail | fallback test red (+ chunk-boundary test) |
+| E `terminate()` → `close()` (`relay/src/server.ts`) | doubly-stuck red on `closeFrame` (`[17, 77]`); with that line removed, red on the new bound: `Expected < 1376672, Received 1900635` |
+| E client share disabled | red: `Received: "buffer-close leg s4"` |
+| E global budget disabled | red: `timed out waiting for a global-budget close` |
+
+A's mutation is its red-before run. **Not mutation-checked:** the `dialFail` →
+`dialFacts` wiring for a plain file; macOS gives `ENOTSOCK`, so only the Linux
+run (`byte-duplex.test.ts` "a path that is not a socket") proves it.
+
+**Checks:** the touched and group F/G test files, with `CI=true`:
+`157 pass, 0 fail` (16 files); `biome check` on the 9 changed files clean.
+Typecheck and full suite: left to the gate script.
+
+**Finding (not fixed):** a user with `CI` set gets a TUI that paints nothing
+until exit; proposed follow-up `fix/tui-under-ci-env`.
 
 ## Review
 

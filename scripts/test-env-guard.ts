@@ -19,6 +19,8 @@ import { join } from "node:path";
  *   outside Windows Terminal) is the Unicode set on EVERY host: the TUI tests
  *   assert Unicode, and a native Windows runner over ssh has no `WT_SESSION`.
  *   `glyphs.test.tsx` pins the ASCII fallback through `setGlyphHost`, not env.
+ * - `CI`, `CONTINUOUS_INTEGRATION` and `CI_*` are deleted, so a CI runner's TUI
+ *   renders as an interactive one does (docs/fix/ci-test-green-2.md).
  *
  * Explicit opt-ins keep their own variables (the live tests read them at load):
  * `TENTACLE_K8S_SERVER` (+ `_TOKEN`, `_NAMESPACE`) for live-k8s,
@@ -85,6 +87,13 @@ export function applyTestEnvGuard(
     env.DOCKER_CONFIG = join(scratch, "docker");
     env.HOME = scratch;
     env.USERPROFILE = scratch;
+  }
+  // CI mode (exactly `is-in-ci`'s inputs) is removed: the TUI tests assert the
+  // interactive renderer, and Ink (no frame while mounted) and `@colors/colors`
+  // (colour off) freeze it at import. A test that wants CI mode sets it itself
+  // (`withEnv`), and gets it only for code it imports after setting it.
+  for (const key of Object.keys(env)) {
+    if (key === "CI" || key === "CONTINUOUS_INTEGRATION" || key.startsWith("CI_")) delete env[key];
   }
   env.WT_SESSION = "tentacle-test-guard";
   env.XDG_CONFIG_HOME = join(scratch, "config");

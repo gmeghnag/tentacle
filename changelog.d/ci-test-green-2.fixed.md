@@ -1,0 +1,1 @@
+- **Docker host that is not a socket, on Linux.** A Docker/Podman host path that is a plain file now says "is not a socket" instead of "nothing is listening".

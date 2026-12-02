@@ -6,9 +6,11 @@
  *
  * The bound is measured through real sockets: the phone leg is an ordinary
  * WebSocket that pushes frames at the relay, and the accept leg is a raw
- * `node:net` socket that HANDSHAKES and then stops reading, so every frame the
- * relay forwards to it stays queued in the relay's own memory. `trustProxy` +
- * `X-Forwarded-For` give each leg a distinct limiter key on one machine.
+ * `node:net` socket that HANDSHAKES and then stops reading, so what the relay
+ * forwards to it fills the kernel's buffers FIRST (MBs on Linux loopback) and
+ * only then queues in the relay's own memory: a test pumps until the relay acts,
+ * never a small fixed total. `trustProxy` + `X-Forwarded-For` give each leg a
+ * distinct limiter key on one machine.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
@@ -243,8 +245,8 @@ function maskedFrame(payload: Uint8Array, opcodeByte: number): Uint8Array {
 }
 
 /**
- * An accept leg that handshakes, splices and then STOPS READING: everything the
- * relay forwards to it stays in the relay's own outbound buffer.
+ * An accept leg that handshakes, splices and then STOPS READING: what the relay
+ * forwards to it fills the kernel's buffers, then the relay's own outbound one.
  */
 async function stuckAccept(server: RunningRelay, stream: string, ip: string): Promise<Socket> {
   return stuckLeg(server, "/v1/accept", ip, JSON.stringify({ t: "accept", v: 1, stream }));
@@ -360,11 +362,14 @@ async function drainClosedLeg(socket: Socket): Promise<{
   return { bytes, closeFrame };
 }
 
-/** Push 64 KiB frames at the relay until it is told to stop (or `total` is spent). */
-async function pump(leg: Leg, total: number): Promise<void> {
+/** The most one leg pushes while waiting for a budget: past any kernel's buffers. */
+const PUMP_MAX = 32 * 1024 * 1024;
+
+/** Push 64 KiB frames at the relay until `stop` is true (or `total` is spent). */
+async function pump(leg: Leg, total: number, stop?: () => boolean): Promise<void> {
   const frame = "x".repeat(FRAME);
   for (let sent = 0; sent < total; sent += FRAME) {
-    if (leg.ws.readyState !== WebSocket.OPEN) {
+    if (leg.ws.readyState !== WebSocket.OPEN || stop?.() === true) {
       return;
     }
     leg.send(frame);
@@ -405,14 +410,18 @@ describe("the relay bounds what it buffers (fix/relay-resource-bounds)", () => {
     const second = await phone(server, daemon, KEY);
     await stuckAccept(server, first.stream, KEY);
     await stuckAccept(server, second.stream, KEY);
-    // Feed the first leg past half the share, then the second: the sum crosses.
-    await pump(first.phone, 2 * 1024 * 1024);
-    await pump(second.phone, 2 * 1024 * 1024);
-    await until(
-      () => lines.some((line) => line.startsWith("buffer-close client")),
-      "a client-share close",
+    // One frame to each in turn, so both legs hold bytes when the sum crosses.
+    const cut = () => lines.some((line) => line.startsWith("buffer-close"));
+    for (let sent = 0; sent < PUMP_MAX && !cut(); sent += FRAME) {
+      await pump(first.phone, FRAME, cut);
+      await pump(second.phone, FRAME, cut);
+    }
+    await until(cut, "a budget close");
+    expect(lines.find((line) => line.startsWith("buffer-close"))).toStartWith(
+      "buffer-close client",
     );
-    const close = await first.phone.closed();
+    // The stream closed is the one whose frame crossed the share: either of them.
+    const close = await Promise.race([first.phone.closed(), second.phone.closed()]);
     expect(close.code).toBe(RELAY_CLOSE_REFUSED);
   }, 30_000);
 
@@ -466,11 +475,19 @@ describe("the relay bounds what it buffers (fix/relay-resource-bounds)", () => {
       await Bun.sleep(1);
     }
     expect(lines.some((line) => line.startsWith("buffer-close leg"))).toBe(true);
-    // Neither stuck reader may be handed a flushed queue or a close frame.
-    for (const leg of [acceptLeg, phoneLeg]) {
+    // What each side had handed to the kernel at the cut, read before any drain.
+    const handed = (leg: Socket) => leg.bytesWritten - leg.writableLength;
+    const legs = [
+      { leg: acceptLeg, sentByPeer: handed(phoneLeg) },
+      { leg: phoneLeg, sentByPeer: handed(acceptLeg) },
+    ];
+    // Neither stuck reader may be handed a flushed queue or a close frame. A
+    // graceful close delivers about everything its peer sent; a cut withholds the
+    // queue (≥ the cap), whatever the kernel's own buffers had already taken.
+    for (const { leg, sentByPeer } of legs) {
       const after = await drainClosedLeg(leg);
       expect(after.closeFrame).toBeUndefined();
-      expect(after.bytes).toBeLessThan(CAP);
+      expect(after.bytes).toBeLessThan(sentByPeer - CAP / 2);
     }
   }, 60_000);
 
@@ -513,13 +530,11 @@ describe("the relay bounds what it buffers (fix/relay-resource-bounds)", () => {
         await Bun.sleep(1);
       }
     })();
-    await Promise.all(stuck.map((leg) => pump(leg, 2 * 1024 * 1024)));
+    const cut = () => lines.some((line) => line.startsWith("buffer-close global"));
+    await Promise.all(stuck.map((leg) => pump(leg, PUMP_MAX, cut)));
     await pushing;
 
-    await until(
-      () => lines.some((line) => line.startsWith("buffer-close global")),
-      "a global-budget close",
-    );
+    await until(cut, "a global-budget close");
     // The healthy transfer is intact: every byte queued on it arrived.
     await until(() => reader.received >= healthyBytes, "the healthy transfer");
     expect(reader.received).toBe(healthyBytes);

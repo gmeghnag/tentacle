@@ -16,6 +16,7 @@
  * probed yet (docs/feat/windows-containers, load-bearing assumption) — so its
  * `end()` only flushes, never shuts down, and `close()` is the peer's EOF.
  */
+import { statSync } from "node:fs";
 import type { Socket } from "bun";
 import type { EngineEndpoint } from "./engine-endpoint.ts";
 
@@ -48,6 +49,7 @@ export interface SocketDialerOptions {
   /**
    * The host platform (`process.platform`): it decides two MESSAGES only — a
    * win32 `unix` dial gives `ECONNREFUSED` for a plain file. Absent → the POSIX row.
+   * (Linux refuses a plain file too: on POSIX the dialer reads the file type.)
    */
   readonly platform?: string;
 }
@@ -64,12 +66,40 @@ function certHint(ep: SocketEndpoint, dir: string | undefined): string {
   return `${where(ep)} (${ep.source}) closed the TLS connection without responding — if it requires a client certificate, provide cert.pem/key.pem${dir ? ` in ${dir}` : ""}`;
 }
 
+/** What the caller found out about a failed endpoint, beyond the error itself. */
+export interface DialFacts {
+  /** A `unix` path exists and is not a socket (Linux refuses such a dial). */
+  readonly notSocket?: boolean;
+}
+
+/**
+ * Whether a refused `unix` path is known not to be a socket. Follows links, and
+ * claims nothing when the path cannot be read. Never on a win32 host, whose
+ * `stat` cannot tell a socket file from a plain one.
+ */
+function dialFacts(ep: SocketEndpoint, error: unknown): DialFacts {
+  const code = (error as { code?: unknown } | undefined)?.code;
+  if (ep.kind !== "unix" || code !== "ECONNREFUSED" || process.platform === "win32") {
+    return {};
+  }
+  try {
+    return { notSocket: !statSync(ep.path).isSocket() };
+  } catch {
+    return {};
+  }
+}
+
 /**
  * Translate a dial/handshake failure into an actionable message naming the endpoint.
  * `platform` only picks the WORDING (a win32 unix dial to a plain file is refused,
- * not unsupported), never the rule.
+ * not unsupported), never the rule; a `notSocket` fact overrides a `unix` code.
  */
-export function dialError(ep: SocketEndpoint, error: unknown, platform?: string): Error {
+export function dialError(
+  ep: SocketEndpoint,
+  error: unknown,
+  platform?: string,
+  facts: DialFacts = {},
+): Error {
   const err = error as { code?: unknown; message?: unknown } | undefined;
   const code = typeof err?.code === "string" ? err.code : "";
   const detail = typeof err?.message === "string" ? err.message : String(error);
@@ -102,7 +132,7 @@ export function dialError(ep: SocketEndpoint, error: unknown, platform?: string)
     );
   }
   if (ep.kind === "unix") {
-    switch (code) {
+    switch (facts.notSocket === true ? "ENOTSOCK" : code) {
       case "ENOENT":
         return new Error(
           `Docker engine socket not found at ${at} — is Docker Desktop running / \`podman machine start\`?`,
@@ -356,7 +386,7 @@ export function socketDialer(ep: SocketEndpoint, options: SocketDialerOptions = 
   const verify = ep.kind === "tcp" && !ep.insecure;
   const mtls = { useTls, hasClientCert: tls?.cert !== undefined, dir: tls?.dir };
   // Every failure is worded once: the endpoint, the platform's wording.
-  const dialFail = (error: unknown): Error => dialError(ep, error, platform);
+  const dialFail = (error: unknown): Error => dialError(ep, error, platform, dialFacts(ep, error));
 
   return (signal) =>
     new Promise<ByteDuplex>((resolve, reject) => {

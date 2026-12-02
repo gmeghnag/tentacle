@@ -9,7 +9,7 @@ import { afterAll, describe, expect, test } from "bun:test";
  * self-contained; `server.pem` doubles as the CA (it is self-signed) and as the
  * mTLS client certificate. `other-ca.pem` is an unrelated CA.
  */
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Socket, TCPSocketListener, UnixSocketListener } from "bun";
@@ -318,6 +318,27 @@ describe("socketDialer: dial errors are actionable", () => {
     expect(err?.message).toContain("podman machine start");
   });
 
+  // A symlinked socket is still a socket: the file-type probe follows the link.
+  posixOnly("os")("a symlink to a stale socket is never called 'not a socket'", async () => {
+    const target = join(dir, "dead-target.sock");
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `Bun.listen({unix:${JSON.stringify(target)},socket:{data(){}}});console.log("ready")`,
+      ],
+      { stdout: "pipe", stderr: "ignore" },
+    );
+    await child.stdout.getReader().read(); // "ready"
+    child.kill("SIGKILL");
+    await child.exited;
+    const path = join(dir, "dead-link.sock");
+    symlinkSync(target, path);
+    const err = await dialErr({ kind: "unix", path, local: true, source: "test" });
+    expect(err?.message).toContain("nothing is listening on");
+    expect(err?.message).not.toContain("is not a socket");
+  });
+
   test("a path that is not a socket → says so", async () => {
     const path = join(dir, "plain-file");
     writeFileSync(path, "");
@@ -393,6 +414,19 @@ describe("socketDialer: npipe endpoints and the mTLS alert", () => {
     expect(dialError(pipeEp, err("EIO", "broken")).message).toContain(
       "cannot connect to the Docker engine at",
     );
+  });
+
+  test("a refused unix path known not to be a socket says so, whatever the platform", () => {
+    const unixEp: SocketEndpoint = {
+      kind: "unix",
+      path: "/home/u/plain-file",
+      local: true,
+      source: "DOCKER_HOST",
+    };
+    for (const platform of ["linux", "win32"]) {
+      const worded = dialError(unixEp, err("ECONNREFUSED"), platform, { notSocket: true });
+      expect(worded.message).toContain("/home/u/plain-file (DOCKER_HOST) is not a socket");
+    }
   });
 
   test("a win32 unix dial mentions the non-socket case; the POSIX wording is unchanged", () => {
