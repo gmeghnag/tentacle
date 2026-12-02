@@ -332,6 +332,24 @@ describe("feat/tui-detach D2: a detach's start is LOCAL-ONLY (`--no-relay`)", ()
     expect(await argvOf(undefined)).not.toContain("--no-relay");
   });
 
+  test("the daemon is started on the ALIAS, not the server id (model-providers D4)", async () => {
+    // Mutation: pass `config.model` → the id would go to the main provider.
+    const s = spawner(childOf(4242));
+    await ensureDaemon(
+      { config: { ...config, mainEntry: "fast" } },
+      {
+        ...clock().deps,
+        records: recordsOf([], [RECORD]),
+        spawn: s.spawn,
+        command: () => ["/opt/tentacle"],
+        env: {},
+        alive: () => true,
+      },
+    );
+    const argv = s.seen[0]?.argv ?? [];
+    expect(argv[argv.indexOf("--model") + 1]).toBe("fast");
+  });
+
   // The "an already running daemon is reused as it is" half of D2 is NOT this
   // function's: `ensureDaemon` is only reached when `daemonTarget`'s own
   // `pickDaemon` answered `none` (`hop-targets.ts`), so the rule is asserted

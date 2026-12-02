@@ -337,6 +337,30 @@ describe("hideList / apiKeyFileOf (D-2)", () => {
     expect(main).not.toMatch(/hideList\([^)]*config\.apiKeyCommand/);
   });
 
+  test("D3: a provider's key file is hidden too, and named when it cannot be", () => {
+    // A provider holds ONE key for several models: no alias runs the command, so
+    // `providers.<name>` is the owner (docs/feat/model-providers.md D3).
+    expect(
+      keyCommandsOf({
+        models: {},
+        providers: {
+          anthropic: { apiKeyCommand: "cat ~/.config/tentacle/anthropic.key" },
+          home: { apiKeyCommand: "cat ./keys/home" },
+          cloud: {},
+        },
+      }),
+    ).toEqual(["cat ~/.config/tentacle/anthropic.key", "cat ./keys/home"]);
+    expect(
+      keyFileUnknownOwners({
+        models: {},
+        providers: {
+          anthropic: { apiKeyCommand: "pass show anthropic" },
+          ok: { apiKeyCommand: "cat ./keys/ok" },
+        },
+      }),
+    ).toEqual(["providers.anthropic"]);
+  });
+
   test("keyCommandsOf: the main command and every entry's own, once each", () => {
     expect(
       keyCommandsOf({

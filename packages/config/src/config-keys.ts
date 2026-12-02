@@ -90,6 +90,16 @@ type Desc =
       readonly type: string;
       readonly fields: readonly (readonly [string, Desc])[];
     }
+  /**
+   * Settable BOTH ways (`model`: an alias string, or the old settings object —
+   * docs/feat/model-providers.md D1): a leaf whose type is its scalar branch,
+   * plus the object branches' children, which stay addressable.
+   */
+  | {
+      readonly kind: "mixed";
+      readonly type: string;
+      readonly fields: readonly (readonly [string, Desc])[];
+    }
   | { readonly kind: "leaf"; readonly type: string; readonly values?: readonly string[] };
 
 const unique = <T>(values: readonly T[]): T[] => [...new Set(values)];
@@ -160,6 +170,22 @@ function describe(raw: ZodLike): Desc {
       .filter((o) => typeName(o) === "ZodObject");
     if (sections.length === options.length && sections.length > 0) {
       return mergeSections(sections);
+    }
+    if (sections.length > 0) {
+      // A scalar OR an object: settable as a leaf (`config set model sonnet`)
+      // and its sub-keys stay addressable (`config set model.baseURL …`).
+      const merged = mergeSections(sections);
+      const scalars = options
+        .map((option) => unwrap(option))
+        .filter((o) => typeName(o) !== "ZodObject")
+        .map((o) => describe(o));
+      return {
+        kind: "mixed",
+        // `object` FIRST: `config set model '{"baseURL":…}'` types as the object
+        // it is (the old shape); a bare alias falls through to the string.
+        type: `object|${mergeLeaves(scalars).type}`,
+        fields: merged.kind === "section" ? merged.fields : [],
+      };
     }
     return leafType(t);
   }
@@ -276,6 +302,12 @@ function pushField(key: string, desc: Desc, path: string, out: KeyNode[]): void 
   const childPath = join(path, key);
   if (desc.kind === "section") {
     out.push({ path: childPath, kind: "section", type: desc.type });
+    pushFields(desc.fields, childPath, out);
+    return;
+  }
+  if (desc.kind === "mixed") {
+    // The path is settable as a value AND as a section: both, in that order.
+    out.push({ path: childPath, kind: "leaf", type: desc.type });
     pushFields(desc.fields, childPath, out);
     return;
   }

@@ -175,10 +175,14 @@ describe("T1: every schema path is documented, and nothing else", () => {
 });
 
 describe("T1b: the profiles.* mirror is faithful", () => {
-  test("the profile subtree is the base tree minus $schema/profiles", () => {
+  test("the profile subtree is the base tree minus $schema/profiles/providers", () => {
     const all = paths();
+    // `providers` is top-level only (docs/feat/model-providers.md D1): a
+    // profile names an alias, never a server.
+    const baseOnly = (p: string): boolean =>
+      p === "$schema" || p === "providers" || p.startsWith("providers.");
     const { base, profile } = {
-      base: all.filter((p) => !p.startsWith("profiles") && p !== "$schema"),
+      base: all.filter((p) => !p.startsWith("profiles") && !baseOnly(p)),
       profile: all
         .filter((p) => p.startsWith("profiles.*."))
         .map((p) => p.slice("profiles.*.".length)),
@@ -195,10 +199,15 @@ describe("T1b: the profiles.* mirror is faithful", () => {
     expect(wrong).toEqual([]);
   });
 
-  test("scope is derivable from the path: user only for $schema and profiles*", () => {
+  test("scope is derivable from the path: user only for $schema/profiles/providers", () => {
     const wrong = Object.entries(KEY_DOCS)
       .filter(([path, doc]) => {
-        const topOnly = path === "$schema" || path === "profiles" || path === "profiles.*";
+        const topOnly =
+          path === "$schema" ||
+          path === "profiles" ||
+          path === "profiles.*" ||
+          path === "providers" ||
+          path.startsWith("providers.");
         const depthOne = !topOnly && path.split(".").length === 1;
         if (topOnly) return doc.scope !== "user";
         return depthOne ? doc.scope !== "both" : doc.scope !== "profile" && doc.scope !== "both";

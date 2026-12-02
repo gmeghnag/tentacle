@@ -1048,7 +1048,7 @@ export const USAGE: Readonly<Record<Exclude<CliMode, "prompt" | "empty">, string
   package: "tentacle package install <path|git-url>[#ref] | list | remove <name> | update [<name>]",
   explain: "tentacle explain [key] [--all] [--json]",
   config:
-    "tentacle config set <key> <value> | <key>=<value> | unset <key> | get <key> | list [--set] | path [--profile <name>] [--json] [--yes]",
+    "tentacle config set <key> <value> | <key>=<value> | unset <key> | get <key> | list [--set] | path | migrate [--profile <name>] [--json] [--yes]",
   update: "tentacle update [--check] [--version vX.Y.Z]",
   pair: "tentacle pair ['<tentacle://pair?…>'|-] [--project <dir>] [--address ws(s)://host:port/e2e]... [--name <name>] | pair --forget <name>",
   devices:

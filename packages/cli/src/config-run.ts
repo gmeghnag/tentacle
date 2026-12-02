@@ -42,10 +42,12 @@ import {
   docForKey,
   flattenStored,
   isArgvRefusedSecret,
+  isSecretReference,
   maskStored,
   nearestKeys,
   parseConfigText,
   planConfigEdit,
+  planMigration,
   readPath,
   renderStored,
   resolveKeyPath,
@@ -89,6 +91,8 @@ export interface ConfigFs {
   writeTemp(path: string, text: string, mode: number): string;
   rename(from: string, to: string): void;
   remove(path: string): void;
+  /** Create `path` with mode 0600; throws when it exists (a migrate's backup). */
+  createNew(path: string, text: string): void;
 }
 
 const codeOf = (error: unknown): string =>
@@ -130,6 +134,7 @@ export const nodeConfigFs: ConfigFs = {
   },
   rename: (from, to) => renameSync(from, to),
   remove: (path) => rmSync(path, { force: true }),
+  createNew: (path, text) => writeFileSync(path, text, { flag: "wx", mode: 0o600 }),
 };
 
 export interface ConfigRunInput {
@@ -156,6 +161,10 @@ export interface ConfigRunInput {
    * key). Default: `process.env` — the same environment the loader will see.
    */
   readonly env?: Env;
+  /** The clock a migrate's backup is named with. */
+  readonly now?: () => Date;
+  /** Print before a question (`migrate` shows its diff, then asks). */
+  readonly show?: (text: string) => void;
 }
 
 export interface ConfigRunResult {
@@ -599,7 +608,13 @@ async function write(
   if (doc === undefined) {
     return unknownKey(op.key);
   }
-  if (op.kind === "set" && op.value.from === "argv" && isArgvRefusedSecret(op.key)) {
+  if (
+    op.kind === "set" &&
+    op.value.from === "argv" &&
+    isArgvRefusedSecret(op.key) &&
+    // `${NAME}` names where the key is read, it is not the key (D3).
+    !isSecretReference(op.value.text)
+  ) {
     return secretOnArgv(op.key, [op.key]);
   }
 
@@ -1005,10 +1020,136 @@ export async function runConfig(input: ConfigRunInput): Promise<ConfigRunResult>
       return op.setOnly ? listSet(input) : listAll(input);
     case "get":
       return get(input, op);
+    case "migrate":
+      return migrate(input);
     case "set":
     case "unset":
       return write(op, input);
   }
+}
+
+/** `YYYYMMDD-HHMMSS` in local time. */
+function backupStamp(now: Date): string {
+  const two = (n: number): string => String(n).padStart(2, "0");
+  const day = `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}`;
+  return `${day}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
+}
+
+/** A line diff: unchanged lines with two spaces, removed `- `, added `+ `. */
+function lineDiff(before: readonly string[], after: readonly string[]): string[] {
+  const rows = before.length;
+  const columns = after.length;
+  // common[i][j]: the longest common run of before[i..] and after[j..].
+  const common = Array.from({ length: rows + 1 }, () => new Array<number>(columns + 1).fill(0));
+  const at = (i: number, j: number): number => common[i]?.[j] ?? 0;
+  for (let i = rows - 1; i >= 0; i--) {
+    const row = common[i] ?? [];
+    for (let j = columns - 1; j >= 0; j--) {
+      row[j] = before[i] === after[j] ? at(i + 1, j + 1) + 1 : Math.max(at(i + 1, j), at(i, j + 1));
+    }
+  }
+  const out: string[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < rows || j < columns) {
+    if (i < rows && j < columns && before[i] === after[j]) {
+      out.push(`  ${before[i]}`);
+      i++;
+      j++;
+    } else if (j >= columns || (i < rows && at(i + 1, j) >= at(i, j + 1))) {
+      out.push(`- ${before[i]}`);
+      i++;
+    } else {
+      out.push(`+ ${after[j]}`);
+      j++;
+    }
+  }
+  return out;
+}
+
+/** The change as a person reviews it: the two documents, every secret masked. */
+function maskedDiff(before: unknown, after: unknown): string {
+  const lines = (value: unknown): string[] =>
+    JSON.stringify(maskStored(value), null, 2).split("\n");
+  return lineDiff(lines(before), lines(after)).map(line).join("");
+}
+
+/** `tentacle config migrate` (docs/feat/model-providers.md D7). */
+async function migrate(input: ConfigRunInput): Promise<ConfigRunResult> {
+  const fs = input.fs ?? nodeConfigFs;
+  const snapshot = readSnapshot(fs, input.configPath);
+  if (!snapshot.ok) {
+    return snapshot.result;
+  }
+  const plan = planMigration(snapshot.text);
+  if (plan.kind === "nothing") {
+    return { code: 0, out: line("nothing to migrate"), err: "" };
+  }
+  if (plan.kind === "refused") {
+    return {
+      code: 1,
+      out: "",
+      err:
+        line(`[error] cannot migrate ${shown(input.configPath)}: ${plan.error}`) +
+        plan.details.map((detail) => line(`  ${detail}`)).join("") +
+        line("nothing was changed"),
+    };
+  }
+  const notes = [
+    ...plan.renamed.map((r) =>
+      line(`renamed: ${r.from} → ${r.to} (check agents/*.md, where "model:" may use the old name)`),
+    ),
+    ...(plan.hasComments
+      ? [line("comments inside the rewritten parts are kept only in the backup")]
+      : []),
+  ].join("");
+  const preview = maskedDiff(plan.before, plan.after) + notes;
+  const refuse = (reason: string, out = ""): ConfigRunResult => ({
+    code: 1,
+    out,
+    err: line(`[error] ${reason} — nothing was changed`),
+  });
+  let shownPreview = preview;
+  if (!input.yes) {
+    if (input.ask === undefined) {
+      return refuse("there is no terminal to ask on: pass --yes to migrate", preview);
+    }
+    if (input.show !== undefined) {
+      input.show(preview);
+      shownPreview = "";
+    }
+    const answer = await input.ask("write this? [y/N] ");
+    if (!yesAnswer(answer)) {
+      return { code: 1, out: shownPreview, err: line("not changed.") };
+    }
+  }
+  const backup = join(
+    dirname(snapshot.real),
+    `${basename(snapshot.real)}.bak-${backupStamp((input.now ?? (() => new Date()))())}`,
+  );
+  try {
+    fs.createNew(backup, snapshot.text);
+  } catch (error) {
+    return refuse(
+      `cannot make the backup ${shown(backup)}: ${error instanceof Error ? error.message : String(error)}`,
+      shownPreview,
+    );
+  }
+  const written = writeOnce(fs, snapshot.real, plan.text, snapshot.mode, snapshot.stamp);
+  if (written.kind !== "written") {
+    fs.remove(backup);
+    return written.kind === "failed"
+      ? written.result
+      : refuse(
+          `${shown(input.configPath)} changed while you were looking; try again`,
+          shownPreview,
+        );
+  }
+  return {
+    code: 0,
+    out: `${shownPreview}${line(`migrated ${shown(input.configPath)}; backup: ${shown(backup)}`)}`,
+    err: "",
+  };
 }
 
 /** Re-exported so `main.ts` needs one import for the run's input type only. */

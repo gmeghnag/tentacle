@@ -529,4 +529,156 @@ slice.
 
 ## Execution
 
+*— claude-opus-5-5, 2026-12-02*
+
+**Load-bearing check, re-run first (passed).** `resolveConfig` is still the one
+place that turns the file's `model`/`models` into connections
+(`config/src/resolve.ts:978`), `loadConfig` merges the profile and then calls it
+(`load.ts:892`), and providers are built from the loaded config
+(`cli/src/model-provider.ts:26-82`). The repro (`.tentacle/tmp/model-providers/repro.ts`)
+reproduced on this branch: the new shape is refused with the three errors the
+Context quotes, and the local entry inherits the cloud main's
+`contextWindow: 1000000, maxTokens: 64000, images: true`.
+
+**S1 as built so far** (in dependency order):
+
+1. `schema.ts` — `providers.<name>` (`provider`/`baseURL`/`apiKey`/`apiKeyCommand`/
+   `models` + the shared limits), `providers.<name>.models.<alias>`
+   (`id`/`description` + limits, no connection keys), `model` = string OR the old
+   object, top-level `autoTitle`/`titleModel`/`imageDetail` (also settable in a
+   profile), `input: ["text","image"]` on every level that takes limits, and
+   `providers` top-level only.
+2. `providers.ts` (new, pure) — `modelShapeIssues` (D1's rules, each naming the
+   exact keys), `interpolateProviderKeys` (`${VAR}`, in memory only) and
+   `lowerProviders` (D2: both shapes → the one internal form, old shape returned
+   untouched; records `aliasKey`, the resolved `providers`, `mainEntry` and
+   `limitsSet` for S2's server-wins rule).
+3. `models.ts` — `resolveModelEntry` gained `inherit`: a new-shape alias resolves
+   against blank limits, which closes the Context's trap; `modelRefIssues` steps
+   aside for a new-shape file (aliases are checked by `modelShapeIssues`).
+4. `resolve.ts` — `ResolvedConfig` gained `providers`, `mainEntry`, `titleAlias`,
+   `apiKeyVariable`, and the `interpolated` key source.
+5. `load.ts` — interpolate → merge profile → lower → resolve; the used-provider
+   missing-key line (with the profile that would work); unused providers' commands
+   run only where `options.otherProviderKeys` says so (local TUI/daemon), bounded
+   and tolerantly, never in a pod; `--model <alias>` works through lowering.
+6. `config-edit.ts` — a union issue is expanded onto the branch that got furthest,
+   so `config set` still names `model.provider` (and never echoes a value).
+7. `config-keys.ts` — a new `mixed` description: `model` stays settable as a leaf
+   (an alias) AND keeps its sub-keys addressable.
+
+Tests: `config/test/providers.test.ts` (24, all green; red first — the new shape
+was refused before the schema change).
+
+**S1 continued — keys, masking, the readers (done, `bun test packages/config/test`
+575 pass / 0 fail; `cli` config-run + workspace-mount + models-providers +
+explain + carried green):**
+
+8. `key-docs.ts` — 26 new entries (`autoTitle`, `titleModel`, `imageDetail`,
+   `model.input`, `models.*.input`, and `providers` + `providers.*` with its
+   `provider`/`baseURL`/`apiKey`/`apiKeyCommand`/`models`/`models.*` (+`id`,
+   `description`) and the six limits at both levels). `model` is now `kind: "leaf"`,
+   `type: "object | string"`; `model.autoTitle` lost `default`/`resolved`/
+   `sourceKey` to the top-level `autoTitle` (the canonical key), and
+   `carried-settings.ts`'s `autoTitle` row's `configKey` moved to `autoTitle`.
+   `providers`/`providers.*` are scope `user` (a profile names an alias, never a
+   server), so the `profiles.*` mirror skips them; `key-docs.test.ts`'s scope and
+   mirror tests learned that, and `docs/guide/configuration.md`'s generated table
+   was regenerated (`bun run docs:config`).
+9. **Drift from the plan, found by an existing test:** `config set model
+   '{"apiKey":"sk-x"}'` was being stored as a STRING literal (the mixed node typed
+   as `string`, so `typeConfigValue` never parsed the JSON), which re-opened
+   HIGH-1: the key was echoed back by `set` and written in clear. Fixed in the
+   walker: a `mixed` node's type is `object|string`, `object` FIRST, so a JSON
+   object types as the object and a bare alias falls through to the string
+   (`config-keys.ts`, `config-keys.test.ts`, `config-value.test.ts`'s known-type
+   list).
+10. `explain.ts` — children are listed whenever the key HAS sub-keys, not only
+    when its kind is `section` (`model` is a leaf with 14), plus the sub-key
+    counts the change moved (`explain.test.ts`).
+11. `config-value.ts` — `isSecretReference` (`${NAME}`), and `secretPathsIn` is
+    value-aware: a `${VAR}` is a name, not a credential, so it is the ONE value
+    `config set` accepts on argv for a secret key (`config-run.ts`).
+    `providers.*.apiKey` is masked in `get`/`list` by the registry alone.
+12. `workspace-mount.ts` — `keyCommandsOf`/`keyFileUnknownOwners` read
+    `config.providers` too (owner `providers.<name>`, no alias needed), so a
+    provider's key file is hidden from a container even when no model uses it.
+13. `engine-runtime.ts` — the relay's keyless check covers `interpolated`: a
+    missing variable answers `unavailable`, never a keyless request.
+
+### S1, last part
+
+*— claude-opus-5-5, 2026-12-02*
+
+**Faults found in the partial code above, and fixed**
+
+| Fault | Now |
+| --- | --- |
+| Every key command had a 10 s limit, old files too | Only a command that may fail has the limit |
+| An unused alias could hide the failed key command of a used one | The used alias decides |
+| `--model <alias>` still needed the main provider's key | It needs only its own provider's key |
+| `TENTACLE_MODEL` did not read aliases | It does, and `--model` wins over it |
+| `"model": "sonnet"` with no `providers` ran the default model | Start-up error |
+| `titleModel` was ignored when its alias was on another server | Titles use that alias's own server and key |
+| A model with no key could be called from `/model` or a sub-agent | Refused; the message names the variable |
+| `config list` did not understand the new shape | It does, and lists `model` as the alias |
+| `otherProviderKeys` was never switched on | On for local sessions, `-p` and `daemon` |
+
+**Built**
+
+- **D4:** `modelLabel` in the status bar, startup header and phone header. The
+  daemon gets the alias. `run` and `attach` refuse one and say to use a profile.
+- **D6:** `cli/src/config-notices.ts` (new). The line shows in the TUI and in the
+  daemon log, never in `-p`.
+- **D7:** `config/src/migrate.ts` (new), `planConfigEdits` in `config-edit.ts`,
+  and `tentacle config migrate` in `config-run.ts`.
+
+**Different from the plan**
+
+1. Key commands of unused providers also run for `-p`: an `agents/*.md` file may
+   name any alias.
+2. The run list shows no model today, so it has no label to change.
+3. `TENTACLE_MODEL=<alias>` is refused for `run` and `attach` too. Their record
+   holds a server id, so a later `attach` would ask the wrong server.
+4. `--model <alias>` ignores the `TENTACLE_MODEL_*` key and URL, as
+   `--model <entry>` always did. A key stays with its server.
+5. A relay stops if its **main** model has no key. Other models answer
+   `unavailable`.
+6. An empty `{ "model": {} }` gets no notice and has nothing to migrate.
+7. A provider with no alias does not run its key command yet. Nothing uses that
+   key before S2.
+8. In an old-shape profile, `images` and `input` replace each other.
+9. `isLocalURL` (D9's address list) is in `providers.ts` already: migrate needs
+   it to name a provider `home`.
+10. `scripts/test/posix-only.test.ts` has one new line: its list of permission
+    checks counts the new test.
+
+**Good to know.** In an old file, an entry takes missing limits from the main
+model of each profile. So one entry can become two aliases after a migration
+(`haiku`, `haiku-2`). The command prints each new name.
+
+**Mutations** (each put back; every one made its own test fail)
+
+| Broken on purpose | Test that failed |
+| --- | --- |
+| `keyCommandsOf` without `providers` | `D3: a provider's key file is hidden too` |
+| `entryLacksKey` without `interpolated` | `a published ${VAR} entry … is unavailable`, plus two more |
+| `serve-start` passes the server id | `the daemon is started on the ALIAS` |
+| The first alias owns a shared key command | `its failure still stops the start` |
+| `--model <alias>` keeps the environment's key | `never carries the environment's key or server` |
+| Migrate drops an inherited `maxTokens` | `inherited limits are written out` |
+| A new-shape alias inherits `maxTokens` | `an alias inherits NOTHING` |
+
+Not shown red first: the migrate, label and notice tests were written with their
+code. The mutations above cover migrate and the daemon's alias. The notice and
+the on-screen label have no mutation.
+
+**Tests run:** `config`, the `cli` files touched, and `scripts/test`: 1812 pass,
+4 fail. One failure was the `posix-only` list (fixed). The other three are
+`scripts/test/mockup-kit*`, which could not find `@tentacle/core` from
+`apps/mobile`; this slice changes nothing there. The full gate is the script's.
+
+S2, S3 and S4 are not started. Each has its own branch; S2 and S4 wait for the
+owner's mockup choice.
+
 ## Review

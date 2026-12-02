@@ -59,6 +59,8 @@ import {
   type ProviderFactory,
   configuredModelProvider,
   createModelProviders,
+  entryLacksKey,
+  titleProvider,
 } from "./model-provider.ts";
 import {
   POD_BINARY_TARGETS,
@@ -143,8 +145,9 @@ export function laptopModels(
                 return undefined;
               }
               const entry = config.models[name];
-              // A relay whose key command failed: never a request with no key.
-              if (entry?.apiKeySource === "command" && entry.apiKey === undefined) {
+              // A relay whose key command failed, or whose `${VAR}` is missing:
+              // never a request with no key (docs/feat/model-providers.md D3).
+              if (entry !== undefined && entryLacksKey(entry)) {
                 return "unavailable";
               }
               return providers.forEntry(name);
@@ -154,10 +157,12 @@ export function laptopModels(
   if (!config.autoTitle) {
     return { modelProvider, localImages, ...named };
   }
-  const titleModelProvider =
-    config.titleModel !== undefined
-      ? configuredModelProvider(config, config.titleModel, create)
-      : modelProvider;
+  const titleEntry = config.titleAlias !== undefined ? config.models[config.titleAlias] : undefined;
+  if (titleEntry !== undefined && entryLacksKey(titleEntry)) {
+    // A relay without the title model's key: no titles, never a keyless call.
+    return { modelProvider, localImages, ...named };
+  }
+  const titleModelProvider = titleProvider(config, providers, create) ?? modelProvider;
   return { modelProvider, titleModelProvider, localImages, ...named };
 }
 

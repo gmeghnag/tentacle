@@ -95,6 +95,10 @@ function tracedFs(
       calls.push(`remove ${path}`);
       real.remove(path);
     },
+    createNew: (path, text) => {
+      calls.push(`createNew ${path}`);
+      real.createNew(path, text);
+    },
   };
   return { fs, trace: { calls } };
 }
@@ -532,6 +536,44 @@ describe("HIGH-2/Q-B: get and list render only the masked tree", () => {
     // `apiKeyCommand` is a secret in the registry too: masked on read.
     const profiles = await run({ kind: "get", key: "profiles" }, { json: true });
     expect(profiles.out).not.toContain(API_CMD);
+  });
+
+  test("D3: a provider's key is masked on read, and its `${VAR}` is the one argv value", async () => {
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(
+      configPath,
+      `{
+  "model": "sonnet",
+  "providers": {
+    "anthropic": {
+      "apiKey": "${SECRET}",
+      "models": { "sonnet": { "id": "claude-sonnet-5-5" } }
+    },
+    "home": { "apiKeyCommand": "${API_CMD}" }
+  }
+}
+`,
+    );
+    for (const got of [
+      await run({ kind: "get", key: "providers" }),
+      await run({ kind: "get", key: "providers" }, { json: true }),
+      await run({ kind: "get", key: "providers.anthropic.apiKey" }, { json: true }),
+      await run({ kind: "list", setOnly: true }),
+      await run({ kind: "list", setOnly: true }, { json: true }),
+    ]) {
+      expect(got.code).toBe(0);
+      expect(`${got.out}${got.err}`).not.toContain(SECRET);
+      expect(`${got.out}${got.err}`).not.toContain(API_CMD);
+      expect(got.out).toContain("***");
+    }
+    // A `${VAR}` names WHERE the key is read: not the secret, so argv may carry it.
+    const set = await run(setOp("providers.local.apiKey", "${LOCAL_API_KEY}"));
+    expect(set.code).toBe(0);
+    expect(readFileSync(configPath, "utf8")).toContain('"${LOCAL_API_KEY}"');
+    // A literal key is still refused, and never echoed.
+    const refused = await run(setOp("providers.local.apiKey", "sk-LEAK30"));
+    expect(refused.code).toBe(1);
+    expect(`${refused.out}${refused.err}`).not.toContain("sk-LEAK30");
   });
 
   test("an unknown/misplaced key's value is IN CLEAR, its path still shown", async () => {

@@ -9,7 +9,7 @@ import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { EMPTY_SKILL_LISTING, projectKey } from "@tentacle/agent";
 import type { TentacleConfig } from "@tentacle/config";
-import { DEFAULT_PUSH_GRACE_SECONDS, modelCatalogue } from "@tentacle/config";
+import { DEFAULT_PUSH_GRACE_SECONDS, modelCatalogue, modelLabel } from "@tentacle/config";
 import type {
   AppsLink,
   ArtifactSink,
@@ -978,7 +978,7 @@ async function reloadedHost(
     // The user's own Chrome (B5b): the switches and `browser/status` exist here.
     ...(browserPort ? { browser: browserPort } : {}),
     identity: { tentacle: APP_VERSION, kind: "serve" },
-    modelInfo: { name: config.model, contextWindow: config.contextWindow },
+    modelInfo: { name: modelLabel(config), contextWindow: config.contextWindow },
     // ITS OWN model, told to a client for DISPLAY only (a `connect` TUI's ctx
     // meter and input rule, docs/fix/connect-model-error-drops-connection.md
     // round 2): this daemon runs its own config's model, so the laptop's window

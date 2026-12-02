@@ -9,6 +9,7 @@
  *   tentacle config get <key> [--json]
  *   tentacle config list [--set] [--json]
  *   tentacle config path
+ *   tentacle config migrate [--yes]
  *
  * `list` shows every known key with its effective value and origin; `--set`
  * shows only what the file holds (docs/feat/config-list-effective.md).
@@ -31,7 +32,9 @@ export type ConfigOp =
   | { readonly kind: "get"; readonly key: string }
   /** `list`: every known key with its effective value and origin; `setOnly` = only what the FILE holds (the old output). */
   | { readonly kind: "list"; readonly setOnly: boolean }
-  | { readonly kind: "path" };
+  | { readonly kind: "path" }
+  /** The old model format → the new one (docs/feat/model-providers.md D7). */
+  | { readonly kind: "migrate" };
 
 export type ConfigArgs =
   | {
@@ -46,7 +49,7 @@ export type ConfigArgs =
   | { readonly ok: false; readonly error: string };
 
 const FORMS =
-  "usage: tentacle config set <key> <value> | <key>=<value> | unset <key> | get <key> | list [--set] | path";
+  "usage: tentacle config set <key> <value> | <key>=<value> | unset <key> | get <key> | list [--set] | path | migrate [--yes]";
 
 const fail = (error: string): ConfigArgs => ({ ok: false, error });
 
@@ -125,6 +128,18 @@ export function parseConfigArgs(
 
   if (first === undefined) {
     return fail(`no command: ${FORMS}`);
+  }
+
+  if (first === "migrate") {
+    if (words.length > 1) {
+      return fail(`unexpected argument ${JSON.stringify(words[1])}; ${FORMS}`);
+    }
+    if (profile !== undefined || json) {
+      return fail(
+        `migrate changes the whole file: it takes no ${json ? "--json" : "--profile"}; ${FORMS}`,
+      );
+    }
+    return out({ kind: "migrate" });
   }
 
   if (first === "list" || first === "path") {

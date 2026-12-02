@@ -173,9 +173,30 @@ function issueLines(error: {
     readonly code?: string;
     readonly expected?: unknown;
     readonly options?: readonly unknown[];
+    readonly unionErrors?: readonly {
+      readonly issues: readonly {
+        readonly path: readonly (string | number)[];
+        readonly message: string;
+        readonly code?: string;
+        readonly expected?: unknown;
+        readonly options?: readonly unknown[];
+      }[];
+    }[];
   }[];
 }): string[] {
-  return error.issues.map((issue) => issueLine(issue));
+  return error.issues.flatMap((issue) => {
+    // A union (`model`: an alias string OR the old settings object,
+    // docs/feat/model-providers.md D1) otherwise collapses every branch into one
+    // `model: Invalid input`. The branch that got FURTHEST names the real
+    // mistake (`model.provider`), so report those instead — a branch that failed
+    // on the value's own type says nothing the path does not.
+    const branches = issue.unionErrors?.flatMap((one) => one.issues) ?? [];
+    const deeper = branches.filter((branch) => branch.path.length > issue.path.length);
+    if (deeper.length > 0) {
+      return deeper.map((branch) => issueLine(branch));
+    }
+    return [issueLine(issue)];
+  });
 }
 
 /**
@@ -478,6 +499,48 @@ function repairOrphanComma(text: string): string | undefined {
     return `${text.slice(0, lineStart)}${text.slice(lineEnd + 1)}`;
   }
   return `${text.slice(0, error.offset)}${text.slice(error.offset + 1)}`;
+}
+
+/**
+ * Several edits as ONE change (`tentacle config migrate`): each is applied in
+ * memory and to the text, and only the final file is validated, because a file
+ * halfway between two shapes is never valid. Same re-check as `planConfigEdit`.
+ */
+export function planConfigEdits(
+  text: string,
+  edits: readonly { readonly segments: readonly string[]; readonly op: EditOp }[],
+): PlanResult {
+  const parsed = parseConfigText(text);
+  if (!parsed.ok) {
+    return parsed;
+  }
+  let value = parsed.value;
+  let edited = text;
+  for (const { segments, op } of edits) {
+    const applied = applyEdit(value, segments, op);
+    if (!applied.ok) {
+      return applied;
+    }
+    value = applied.value;
+    try {
+      edited = editedText(edited, segments, op);
+    } catch (error) {
+      return fail(
+        `cannot edit the file: ${error instanceof Error ? error.message : String(error)}`,
+        { hint: "fix the file by hand — nothing was changed" },
+      );
+    }
+    edited = repairOrphanComma(edited) ?? edited;
+  }
+  const validated = validateFileConfig(value);
+  if (!validated.ok) {
+    return validated;
+  }
+  const recheck = parseConfigText(edited);
+  if (!recheck.ok || !sameValue(recheck.value, value)) {
+    return fail("the edit would not write the value that was validated — nothing was changed");
+  }
+  return { ok: true, text: edited, value, config: validated.config };
 }
 
 /**
