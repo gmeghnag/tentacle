@@ -21,9 +21,13 @@ describe("createModelSwitch forwards the window members", () => {
     const config = {
       model: "main",
       contextWindow: 115_000,
+      baseURL: "http://x",
       mainEntry: undefined,
       models: { small: { model: "small-id", contextWindow: 32_000 } },
-    } as unknown as Pick<TentacleConfig, "model" | "contextWindow" | "models" | "mainEntry">;
+    } as unknown as Pick<
+      TentacleConfig,
+      "model" | "contextWindow" | "models" | "baseURL" | "mainEntry"
+    >;
     const other = fake("small", 4096, 30_000);
     const sw = createModelSwitch(config, fake("main", 32_768, 130_048), {
       forEntry: () => other,
@@ -40,9 +44,13 @@ describe("createModelSwitch forwards the window members", () => {
     const config = {
       model: "main",
       contextWindow: 1000,
+      baseURL: "http://x",
       mainEntry: undefined,
       models: {},
-    } as unknown as Pick<TentacleConfig, "model" | "contextWindow" | "models" | "mainEntry">;
+    } as unknown as Pick<
+      TentacleConfig,
+      "model" | "contextWindow" | "models" | "baseURL" | "mainEntry"
+    >;
     const bare = fake("main", undefined, undefined);
     const sw = createModelSwitch(config, bare, { forEntry: () => bare, forId: () => bare });
     expect(sw.provider.maxOutputTokens).toBeUndefined();
