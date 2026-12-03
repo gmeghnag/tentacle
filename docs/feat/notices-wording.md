@@ -223,4 +223,11 @@ Not done:
 
 ## Review
 
-*(empty — fresh-context Review after Execution)*
+*— claude-opus-5-5, 2026-12-03*
+
+**Verdict: REQUEST-CHANGES.** Lint clean; `bun test` over apps/mobile/test, tui/test, core truncation, cli truncated-render: 10009 pass, 0 fail. E2E gate not run (mock model cannot produce a length cut; slice incomplete).
+
+- HIGH: `bun run typecheck` fails: `apps/mobile/test/reask-parity.test.ts:72` TS2367 (`row.kind !== "turn"` has no overlap with the row kind union). The gate is red.
+- MEDIUM: the task is PARTIAL by the Execution's own account. D14, D15, the HIDE rows, the REWORD/MERGE sweep, the sweep guard test, the frame-width tests, the mockup kit, the e2e flows and the doc pointers are not done. `unavailableHere` and `needsNewer` have no caller. Not mergeable as a whole task.
+- MEDIUM: mutations (a), (c) and (f) were not run, and the D9 `dropLeakedRound` and D1/D7 hides have no recorded mutation.
+- No privacy findings (no IPs, user names or key paths in the diff).
