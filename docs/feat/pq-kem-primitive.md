@@ -275,3 +275,15 @@ The `.slice()` mutation survives. The "returned buffers are copies" test is vacu
 - **Review 2 (full e2e gate red, 24 pair flows): not changed, not a code defect.** The slice changes no behaviour a flow can observe; the rerun of `05-daemon-down` was GATE PASS. I did not rerun the full gate (the Mac allows one build at a time and it takes ~95 min). The red-before-green baseline on `main` is still not done: orchestrator or owner decision.
 - **Review 3 (changelog, TODO): PARTIAL.** `changelog.d/pq-kem-primitive.added.md` deleted. `TODO.md` has no item for this slice, so no mark was added (new TODO items need the owner's yes).
 - **Nit (`.slice()` test vacuous): left.** noble already returns fresh buffers; the test stays as a pin only.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-03*
+
+**Verdict: PASS.** Review 1's ACVP finding is fixed and the changelog fragment is gone.
+
+- ACVP vectors: committed keyGen entries match the NIST source files in scratch byte for byte (25/25, script `verify.ts`). The other four groups were not re-compared. `kem-acvp` is 7/7.
+- Mutations (all reverted, tree clean): shared secret taken from the ciphertext, decaps output reversed, keygen public key reversed, and each key-check `KemError` replaced by a plain `Error`. Every one fails exactly 1 ACVP test.
+- `bun run lint` is clean and `bun run typecheck` is clean. The changelog fragment is deleted. The `TODO.md` mark is skipped, which is acceptable because no item exists.
+- Open, not a code defect: no full e2e gate run on `main` for the baseline. The orchestrator should rerun the full gate at merge.
+- Nit: the "not vacuous" ACVP test only compares a flipped copy and never exercises `kem.ts` (low value; the real mutations above prove non-vacuity).
