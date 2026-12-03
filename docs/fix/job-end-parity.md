@@ -233,6 +233,17 @@ Right after, a gate from another worktree was found running on the same simulato
 
 **Executor:** honest about what it did not run and flagged finding 1 itself. Most tests were written after the code; the mutations cover that.
 
+### Round 2
+
+*— claude-opus-5-5, 2026-12-03*
+
+**Verdict: PASS.** Finding 1 is fixed: `NoticeRowView` draws `detail` under the headline, then `body`.
+
+- **Mutation** (`body` back above `detail`): the new test in `notice-row.test.ts` fails (12 pass, 1 fail). Reverted; the tree was clean before this section.
+- **Regressions on the round's diff** (`9cabaf8d..HEAD`): rows with only a detail or only a body draw as before; the `kit-data.json` change is the hash of the edited file. `notice-row`, `context-row-render`, `row-a11y`, `transcript-parity`: 43 pass, 0 fail.
+- **Gate:** `bun run test` 24388 pass, 16 skip, 0 fail. `bun run typecheck` and `bun run lint`: clean.
+- **Simulator gate: still not green.** `--only 27-activity`: `GATE FAIL — 0 passed, 1 failed, 0 known-bug, 0 quarantined (of 1; 35 s)`, `maestro.DeviceUnreachableException: Device became unreachable during inputText`. It died early, as in the executor's run; a shared simulator is the likely cause, not proven. I pass without it because no flow asserts the new order and the render test pins it. This replaces round 1's «the next round needs a green run»: the phone change is unverified on a device until `27-activity` passes with the simulator free.
+
 ## Appendix — history
 
 **Debt, left on purpose:** `tentacle -p` still prints `[background] job …` on stdout (`packages/cli/src/render.ts:49-52`: headless output, not a TUI or phone line). Workflow end notes and sub-agent messages keep today's rendering (not job ends). The attach count «N background jobs ended while you were away» belongs to `feat/notices-wording`. The snapshot-cut gap above needs a daemon change of its own.
