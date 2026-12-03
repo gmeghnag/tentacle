@@ -1,0 +1,165 @@
+# feat/pq-kem-primitive — ML-KEM-768 primitive (`kem.ts`) for the hybrid key exchange
+
+> **Status:** implementation (APPROVED 2026-12-03 — owner delegated the details; no §7 trust rule is weakened)
+> **Branch:** `feat/pq-kem-primitive`
+> **Size:** S · **Blast:** contained · **Suited:** a weaker model executes; standard in-context Review. Type: feat · Size: S · Blast: contained · Suited: DeepSeek exec, Sonnet review.
+> **Changelog:** none (no user-visible change: nothing calls the primitive until slice 2, `feat/e2e-pq-kex`).
+
+Slice 1 of 3 from `docs/eval/relay-pq-kex.md` (owner «ok» 2026-11-30, GO for slices 1–3; moved to the head of the queue 2026-12-03, owner «Si»).
+
+## Context
+
+*— claude-sonnet-5-5, 2026-12-03*
+
+The device↔daemon Noise channel (`Noise_IK_25519_ChaChaPoly_SHA256`) is classical only: traffic recorded at the relay today could be decrypted by a future quantum computer (harvest-now-decrypt-later). The eval (`docs/eval/relay-pq-kex.md` §2a, §3) recommends a hybrid X25519 + ML-KEM-768 handshake. Hermes has no WebCrypto (`apps/mobile/src/connection.ts:86` — randomness is injected from `expo-crypto`), so the phone needs pure JS. This slice adds only the **primitive**, so that slice 2 (the handshake, load-bearing) builds on a vector-checked, timed, bundled dependency.
+
+**This slice proves four things, and nothing else:**
+1. `@noble/post-quantum` bundles with Metro into the app.
+2. A pure sync `kem.ts` wrapper matches NIST ACVP ML-KEM-768 vectors (FIPS 203 final).
+3. It agrees with Bun's native ML-KEM (an independent second implementation).
+4. Keygen + decaps on Hermes has a recorded p95 (gate: ≤ 100 ms on a real iPhone — an owner step, see Execution).
+
+**Repro (feature missing):** `ls packages/transport/src/kem.ts` → no such file; `packages/transport/package.json` has no `@noble/post-quantum`. Costs already measured (eval Repro, 2026-11-30): noble 0.7.1 with JIT: keygen 0.43 / encaps 0.48 / decaps 0.46 ms; JIT off (Hermes proxy): 11.1 / 11.9 / 14.8 ms; Bun native encaps/decaps ≈ 0.01 ms.
+
+## Implementation
+
+*— claude-sonnet-5-5, 2026-12-03*
+
+### Load-bearing assumption
+
+`@noble/post-quantum` 0.7.1 is **sync, seedable, and needs no randomness or Node built-in at call time**: `ml_kem768.keygen(seed64)` and `encapsulate(pk, msg32)` take explicit seeds, so `randomBytes` (WebCrypto, absent in Hermes) is never reached. And its dependencies are the exact `@noble/curves` / `@noble/hashes` 2.4.0 we pin. Source: eval §3 (`docs/eval/relay-pq-kex.md:159-163`), the pins at `packages/transport/package.json` (`"@noble/curves": "2.4.0"`, `"@noble/hashes": "2.4.0"`).
+**First executor step, before any edit:** `bun add -E @noble/post-quantum@0.7.1` in `packages/transport`, then `bun -e` a keygen with a fixed 64-byte seed and an encaps with a fixed 32-byte message, with `crypto.getRandomValues` replaced by a function that throws — it must still work. If it needs randomness or pulls a second `@noble/hashes`, STOP and fix this plan (`bun.lock` must show one copy of each noble package).
+
+### Preconditions
+
+- `noise.ts` is "the only module that touches `@noble/*`", pure and synchronous, every key injected (`packages/transport/src/noise.ts:1-6`). `kem.ts` follows the same rule: no I/O, no randomness of its own. (Slice 2 relaxes the "only module" sentence in this comment to "only modules".)
+- The phone reaches transport only through its exports map: `@tentacle/transport/noise`, `/push`, `/relay-id` (`packages/transport/package.json` `exports`; imports at `apps/mobile/src/connection.ts:41`, `pairing-flow.ts:43`, `notification-action.ts:32`). A new `./kem` subpath export is the matching seam. `bundle-node-free.test.ts` walks workspace packages through that exports map and treats third-party packages as leaves (`apps/mobile/test/bundle-node-free.test.ts:1-12`), so it covers `kem.ts` itself and will follow the new subpath without change.
+- **No Metro config exists** (`apps/mobile/metro.config.js`: absent), so Metro uses Expo defaults; noble packages are ESM with `exports` maps, already consumed that way for `@noble/curves`.
+- Bun is 1.4.3 (`bun --version`; `engines.bun`), which has native ML-KEM-768 in WebCrypto (eval Repro: `raw-seed` export/import OK, pk 1184 B, ct 1088 B).
+- No AGENTS §7 invariant is touched: no protocol, persistence, broker, or pod change. Nothing in the daemon or client imports `kem.ts`.
+
+### Design
+
+**`packages/transport/src/kem.ts`** — a thin pure wrapper over `ml_kem768`, fixed-size constants and explicit errors:
+
+```ts
+export const KEM_SEED_BYTES = 64;      // d ‖ z (FIPS 203 §6.1)
+export const KEM_MESSAGE_BYTES = 32;   // m, the encapsulation randomness (injected)
+export const KEM_PUBLIC_KEY_BYTES = 1184;
+export const KEM_SECRET_KEY_BYTES = 2400;
+export const KEM_CIPHERTEXT_BYTES = 1088;
+export const KEM_SHARED_SECRET_BYTES = 32;
+export class KemError extends Error {}   // message names the check; never includes key material
+export function kemKeygen(seed: Uint8Array): { publicKey: Uint8Array; secretKey: Uint8Array };
+export function kemEncapsulate(publicKey: Uint8Array, message: Uint8Array): { cipherText: Uint8Array; sharedSecret: Uint8Array };
+export function kemDecapsulate(cipherText: Uint8Array, secretKey: Uint8Array): Uint8Array;
+```
+
+Input checks (each throws `KemError`, checked **before** calling noble, exact lengths, not minimums):
+- `seed` ≠ 64 B, `message` ≠ 32 B, `publicKey` ≠ 1184 B, `cipherText` ≠ 1088 B, `secretKey` ≠ 2400 B;
+- an argument that is not a `Uint8Array`;
+- **FIPS 203 encapsulation-key check** (§7.2: every 12-bit coefficient < q = 3329, i.e. the `ByteEncode₁₂(ByteDecode₁₂(ek)) == ek` round-trip): if noble 0.7.1 performs it, the wrapper turns its throw into `KemError`; if it does NOT (test decides — see Tests), the wrapper implements it (≈15 lines over the 384-byte polynomial chunks) so slice 2's "a bad `ek` is refused before any further work" (eval §5 failure mode 2) already holds here.
+- Decapsulation never throws on a well-formed but wrong ciphertext: implicit rejection returns a pseudo-random secret (FIPS 203 §6.3). The caller (slice 2) detects it through the AEAD tag, so the wrapper does not try to.
+
+The wrapper returns **copies** (`.slice()`) so a caller zeroing its buffer cannot corrupt noble's internal state; it does not hold state. No caching, no module-level randomness.
+
+**`package.json` of `@tentacle/transport`:** add `"@noble/post-quantum": "0.7.1"` (exact pin, no caret — matches the siblings) and the export `"./kem": "./src/kem.ts"`. `index.ts` is NOT changed (the barrel does not re-export crypto; the daemon will import `@tentacle/transport/kem` as the app does). The mobile `package.json` gets **no** new line: it already lists only `@noble/hashes`, and `curves`/`ciphers` reach it through the workspace package; `post-quantum` does the same.
+
+**The Hermes timing harness (dev-only, pure + injected):**
+- `apps/mobile/src/kem-timing.ts` — pure: `measureKem({ now, keygen, decapsulate, encapsulate, runs, warmup, seed })` runs keygen and decaps per iteration (the phone's cost per connection: eval §2a), with the seed drawn from an injected `Random`, and returns `{ runs, keygen: stats, decaps: stats, total: stats }` where `stats = { p50, p95, max }` in ms (nearest-rank percentile, defined and unit-tested). `formatKemTiming(result)` → one log line `kem-timing runs=50 keygen p50=… p95=… decaps p50=… p95=… total p95=… budget=100 ok|OVER`.
+- `apps/mobile/src/kem-timing-expo.ts` — the thin Expo wiring: `performance.now`, `expo-crypto` `getRandomBytes`, `@tentacle/transport/kem`, the app log. It is **statically imported** from `App.tsx` and **invoked only when `__DEV__`** (same rule as `notification-dev-inject.ts`: a release build never runs it). The static import is the point: Metro's dependency graph (and so the Release e2e bundle, the shippable config) now includes `@noble/post-quantum`, which is what gate (a) proves. Slice 2 will import `kem.ts` from the connection anyway, so this adds no code the app will not ship.
+- The log line goes to the app's single log (`app-log.ts`), readable on the simulator from the app container, as the other dev probes do; it must never reach `process.stdout` or a hard-coded path.
+
+### Files
+
+In dependency order:
+1. `packages/transport/package.json` — dependency + `./kem` export.
+2. `bun.lock` — regenerated by `bun add -E` (the diff must add only `@noble/post-quantum` and nothing under `@noble/curves`/`@noble/hashes`).
+3. `packages/transport/src/kem.ts` — new.
+4. `packages/transport/src/noise.ts:1-6` — comment only if needed: not in this slice (slice 2 owns that line).
+5. `packages/transport/test/kem.test.ts` — new (unit + failure modes).
+6. `packages/transport/test/kem-acvp.test.ts` — new (ACVP vectors).
+7. `packages/transport/test/kem-bun-crosscheck.test.ts` — new (Bun native, tests only).
+8. `packages/transport/test/vectors/mlkem768-acvp.json` — new, plus a section in `test/vectors/README.md` (source, FIPS 203 final, how to refresh, a trimmed set — see Tests).
+9. `apps/mobile/src/kem-timing.ts`, `apps/mobile/src/kem-timing-expo.ts`, `apps/mobile/App.tsx` (import + `__DEV__` call) — new/edit.
+10. `apps/mobile/test/kem-timing.test.ts` — new.
+11. `TODO.md` — status mark only (existing item).
+
+Not touched: `noise.ts`, `noise-channel.ts`, protocol, daemon, client, cli, tui, `CHANGELOG.md`, `changelog.d/`.
+
+### Failure modes
+
+| Failure | Behaviour |
+|---|---|
+| Wrong-length seed / message / pk / ct / sk, or a non-`Uint8Array` | `KemError` naming the field and the expected length, before noble runs; never a silent truncation or padding. |
+| Public key with a coefficient ≥ q (bad modulus), right length | `KemError` from `kemEncapsulate` (FIPS 203 check); no ciphertext is produced. |
+| Valid-length but corrupted ciphertext | Decaps returns the implicit-rejection secret (≠ the sender's); no throw. Pinned by a test so slice 2 can rely on the AEAD tag as the detector. |
+| Wrong secret key (another keypair's) for a valid ciphertext | Same: a different 32-byte secret, no throw. |
+| noble releases a changed behaviour | The exact pin plus the ACVP vectors and the Bun cross-check fail loudly at `bun run test`; a bump is a conscious edit. |
+| Caller reuses/zeroes a returned buffer | Outputs are copies; a test mutates a result and re-runs. |
+| Randomness: wrapper has none | Seeds/messages come from the caller (`Random` in slice 2). A test replaces `crypto.getRandomValues` with a throwing stub and runs all three operations, proving the primitive can never fall back to it (Hermes has none). |
+| Hermes is slower than the proxy | The gate (≤ 100 ms p95, keygen + decaps) is measured, not assumed; failure → eval fallback is a native Expo module (eval §5 item 7), a last resort that reintroduces a second implementation. Slice 2 does not start before the owner records the device p95. |
+| Metro cannot resolve the new package | The Release e2e (`bun run e2e:mobile`) fails at the build; also checked by `expo export` (Execution step 6). |
+| Dev harness runs in a release build | Not reachable: call guarded by `__DEV__`; a wiring-guard test asserts the call site is inside the `__DEV__` branch (pattern: `apps/mobile/test/push-wiring-guards.test.ts`). |
+
+### Tests
+
+Red before green (AGENTS §9): write each test file first against a stub `kem.ts` that throws "not implemented" (or the missing import), show it failing on the **assertion** where possible (for the ACVP and cross-check files the red is the unimplemented export; state that honestly in Execution), then implement.
+
+1. **`kem.test.ts`** — behaviour at the wrapper's boundary:
+   - sizes: pk 1184, sk 2400, ct 1088, ss 32; keygen is deterministic for a fixed seed and differs for another;
+   - encaps → decaps round-trip equals the shared secret (20 random seeds/messages from a seeded PRNG in the test, never `Math.random`);
+   - each wrong length/type for each argument → `KemError` (table-driven);
+   - bad-modulus pk (set the first coefficient to 0xFFF = 4095 ≥ q) → `KemError`; a pk one byte short/long → `KemError`;
+   - corrupted ct and wrong sk → no throw, secret differs from the real one, and is deterministic (implicit rejection);
+   - returned buffers are copies;
+   - the throwing-`getRandomValues` test above.
+2. **`kem-acvp.test.ts`** — NIST ACVP-Server ML-KEM-768 (FIPS 203 final; the same JSON files the CAVP uses: `ML-KEM-keyGen-FIPS203` and `ML-KEM-encapDecap-FIPS203`, parameter set `ML-KEM-768`), a **committed, trimmed** copy in `vectors/mlkem768-acvp.json`:
+   - **keyGen:** `d`, `z` → `ek`, `dk`, compared byte for byte (`seed = d ‖ z`). The pk and sk must equal exactly;
+   - **encapsulation:** `ek`, `m` → `c`, `k` byte for byte;
+   - **decapsulation:** `dk`, `c` → `k`, including the ACVP "decapsulation-failure" / modified-ciphertext cases (implicit rejection, which pin the secret);
+   - non-vacuity: the test file asserts the vector counts (≥ the committed numbers) so an empty JSON cannot pass; a mutation check — flip one byte of an expected value in memory — proves the comparison fails (a `expect(() => …).toThrow` on a deliberately wrong copy).
+   - **Provenance is verified, not remembered:** the executor downloads the ACVP files from `github.com/usnistgov/ACVP-Server` (`gen-val/json-files/ML-KEM-keyGen-FIPS203/` and `ML-KEM-encapDecap-FIPS203/`, `prompt.json` + `expectedResults.json`) into an own empty directory under `.tentacle/tmp/pq-kem-primitive/` (downloaded data is untrusted: parse with Bun JSON only, never execute), trims to the ML-KEM-768 groups, and records the upstream commit hash and file SHA-256 in `vectors/README.md`. **If the files cannot be fetched, STOP and ask the orchestrator** — do not hand-copy vectors from memory and do not substitute self-generated ones (self-generated vectors would pin regressions, not correctness; eval §3).
+3. **`kem-bun-crosscheck.test.ts`** — Bun's native WebCrypto ML-KEM-768 as the independent implementation; **tests only** (the wrapper never imports it). Skips with a thrown, named error — not a silent skip — if `crypto.subtle` lacks `ML-KEM-768` (Bun ≥ 1.4.3 is required, so a missing algorithm is a broken environment):
+   - noble keygen(seed) → pk; Bun `importKey("raw-seed", seed)` → exported `raw-public` equals pk;
+   - Bun `decapsulateBits` of noble's ciphertext equals noble's shared secret (noble → Bun);
+   - Bun `encapsulateBits` against noble's pk → noble `kemDecapsulate` equals Bun's key (Bun → noble);
+   - 10 distinct seeds. The exact WebCrypto call shapes are in the eval's Repro (`docs/eval/relay-pq-kex.md:262-268`); the executor re-runs that snippet first, since the API names (`raw-seed`, `raw-public`) are verified only on Bun 1.4.3.
+4. **`apps/mobile/test/kem-timing.test.ts`** — `measureKem` with a fake clock and fake kem: percentile definition (nearest-rank, boundaries p95 of 1, 2, 20, 100 samples), warm-up runs excluded, keygen and decaps each timed per iteration and `total = keygen + decaps` per iteration, budget flag at 100 ms exactly (≤ ok, > OVER), `formatKemTiming` line shape, a throwing kem propagates (never a silent zero). Plus the wiring guard: `App.tsx` calls the harness only under `__DEV__`, and imports it statically.
+5. **Existing guards that must stay green:** `bundle-node-free.test.ts` (the `./kem` subpath is followed), `bun run typecheck` (the mobile tsconfig includes the new files).
+6. **Non-vacuity by mutation** (AGENTS §9), recorded in Execution: (a) change one constant in `kem.ts` (e.g. return `sharedSecret` from the wrong half) → ACVP and cross-check fail; (b) drop the modulus check → the bad-modulus test fails; (c) loosen a length check to `<` → the table test fails.
+
+### Gate (this slice)
+
+- **(a) Metro bundles the dependency.** `bun run e2e:mobile` (the 2-sim gate, Release build) green with the static import in place; plus, as the narrow cheap proof during iteration, `cd apps/mobile && bunx expo export --platform ios --output-dir <dir under .tentacle/tmp/pq-kem-primitive/>` succeeds and the emitted Hermes bundle contains an ML-KEM symbol (e.g. a `grep -c` of a noble-specific string such as `ML-KEM` in the JS bundle before bytecode, if the export keeps it; otherwise the e2e result is the proof — record which).
+- **(b) Hermes timing, simulator.** Dev build on the simulator, harness run (50 runs, 5 warm-up), the log line pasted in Execution. The simulator runs Hermes on the Mac's CPU: it proves the harness works and gives an **upper-fidelity-lost** number, not the device number; label it as such.
+- **(c) On-device p95 ≤ 100 ms (owner step; the merge does NOT wait for it, slice 2 does).** Exact steps for the owner, to be copied into Execution by the executor:
+  1. On the Mac, build the dev client for a real iPhone (Debug config): `cd apps/mobile && bunx expo run:ios --device` and choose the phone (an iPhone as old as the app's minimum iOS 18.0 supports, ideally the oldest one owned).
+  2. Start Metro for the dev client (`bunx expo start --dev-client`) and open the app on the phone; the harness runs once at launch under `__DEV__` and writes one `kem-timing …` line to the app log.
+  3. Read the log through Settings → the app-log export (or the Xcode device console, filter `kem-timing`). Repeat 3 launches (a cold launch each; keep the phone unplugged from low-power mode: Low Power Mode throttles the CPU and must be OFF).
+  4. Pass: `total p95 ≤ 100` in every launch. Record the three lines and the phone model + iOS version in the Review (no serial numbers, no names).
+  5. If it is OVER: do not start slice 2; the fallback is the native-module path (eval §5 item 7), an owner decision.
+- `bun run check` green against the lint baseline (clean); `bun run test` baseline unchanged (five opt-in skips).
+
+### Orchestrator decisions
+
+Taken under the owner's delegation (none weakens a §7 trust rule; all are the recommended option):
+1. **Exact pin `0.7.1`**, not a range — matches how `transport` pins every `@noble/*`; an update is a deliberate edit gated by ACVP + cross-check. *(Recommended.)*
+2. **Wrapper at `@tentacle/transport/kem`, a new subpath export, `index.ts` untouched** — same seam as `noise`/`push`; keeps crypto out of the barrel. *(Recommended over re-exporting from `noise.ts`, which would mix a second primitive into the file that must stay "Noise only".)*
+3. **Bun native ML-KEM only in tests** (eval Q2 owner-approved 2026-11-30): never a runtime second implementation.
+4. **Timing harness lives in the app, `__DEV__`-only, statically imported** — so the Release e2e proves the Metro bundle. *(Recommended over a throwaway script outside the graph, which would prove nothing about Metro.)*
+5. **ACVP vectors are fetched from NIST, trimmed, with recorded provenance; no fallback to self-generated vectors.**
+6. **Encapsulation-key (modulus) check lives in the wrapper if noble 0.7.1 does not enforce it** — slice 2's DoS argument (eval §5 item 2) relies on it.
+7. **No changelog fragment** (nothing user-visible until slice 2).
+
+### Owner questions
+
+None blocking. (Owner step, non-blocking for merge: the on-device p95 in Gate (c).)
+
+## Execution
+
+*— (empty until executed)*
+
+## Review
+
+*— (empty until executed)*
