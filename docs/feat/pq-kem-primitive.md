@@ -158,7 +158,66 @@ None blocking. (Owner step, non-blocking for merge: the on-device p95 in Gate (c
 
 ## Execution
 
-*— (empty until executed)*
+*— claude-sonnet-5-5, 2026-12-03*
+
+**State: PARTIAL. The NIST ACVP slice is not done, so claim 2 (FIPS 203 vectors) is unproven. Do not merge as complete.**
+
+### Open items
+
+1. **ACVP vectors (Files 6 and 8, Tests 2).** Fetching them was not possible: `gh api repos/usnistgov/ACVP-Server/…` and `curl https://api.github.com/…` both stopped at «This command requires approval», which nobody could grant in this run. Per Tests 2 the step stopped: no hand-copied or self-generated vectors; `kem-acvp.test.ts`, `mlkem768-acvp.json` and the README section do not exist. Needed: someone allows the download, or puts the four files (`prompt.json` + `expectedResults.json` for `ML-KEM-keyGen-FIPS203` and `ML-KEM-encapDecap-FIPS203`) with the upstream commit hash under `.tentacle/tmp/pq-kem-primitive/`.
+2. **Gate (b), simulator Hermes timing: not run.** It needs a Debug build; this run was allowed only the Release e2e script. No timing number exists yet.
+3. **Gate (c), on-device p95: owner step** (below).
+4. **Full 2-sim `e2e:mobile`: not run**, one flow only.
+
+### Repro and load-bearing check (holds)
+
+Before: no `packages/transport/src/kem.ts`, no `@noble/post-quantum` in `package.json`. After `bun add -E @noble/post-quantum@0.7.1`, a scratch script (`.tentacle/tmp/pq-kem-primitive/load-bearing.ts`) replaced `crypto.getRandomValues` with a throwing stub, then ran `ml_kem768.keygen(new Uint8Array(64).fill(7))`, `encapsulate(pk, new Uint8Array(32).fill(9))`, `decapsulate`, and `encapsulate` on a pk whose first coefficient was 0xFFF:
+
+```
+1184 2400 1088 32 true
+bad ek refused: ML-KEM.encapsulate: wrong publicKey modulus
+```
+
+`bun.lock`: +3 lines, only `@noble/post-quantum` (deps ciphers/curves/hashes 2.4.0); one copy of each noble package.
+
+### As built
+
+- `packages/transport/package.json`: exact pin and `./kem` export. `src/kem.ts`: the wrapper.
+- noble 0.7.1 **does** enforce the modulus check, so the wrapper only turns its throw into `KemError`. noble also refuses a secret key with a bad key hash; that becomes `KemError` too (not in the plan's list; tested).
+- `test/kem.test.ts` (22) and `test/kem-bun-crosscheck.test.ts` (3). Red against a throwing stub: `0 pass, 10 fail, 1 error` (the errors are the stub's «not implemented», not property assertions; the `refusals` block failed at load). Green: 25/25.
+- `apps/mobile/src/kem-timing.ts`, `kem-timing-expo.ts`, `App.tsx` (static import, one `__DEV__` effect), `test/kem-timing.test.ts`. Red against a zero-returning stub: `0 pass, 12 fail`. Green: 12/12.
+
+### Drift from Implementation
+
+- The app log takes no free text (fields are capped at 24 characters), so the probe logs **structured fields** (`kemTimingFields`): `… info timing probe=kem-timing runs=50 keygenP50=… keygenP95=… decapsP50=… decapsP95=… totalP95=… budget=100 verdict=ok|OVER`. `formatKemTiming` exists and is tested, but the wiring does not call it. Nothing goes to the console, so owner step 3 uses the app-log export, not the Xcode console.
+- The probe starts 3 s after mount: it blocks the JS thread while it measures.
+- `changelog.d/pq-kem-primitive.added.md` was written on the spawn instruction, although the header and decision 7 say none. The orchestrator may delete it.
+- `TODO.md` untouched (spawn instruction), against Files 11.
+
+### Mutations (each reverted)
+
+| Mutation | Result |
+|---|---|
+| (a) `sharedSecret` taken from the ciphertext | 3 fail: cross-check «we encapsulate, Bun decapsulates», round-trip, no-`getRandomValues`. ACVP half not checkable (open item 1). |
+| (b) modulus refusal replaced (the wrapper encapsulates to an all-zero key instead of throwing) | 3 fail: the three bad-coefficient tests |
+| (c) length check `!==` → `<` | 5 fail: every «any length but N» test |
+| `__DEV__` guard removed in `App.tsx` | 1 fail: wiring guard |
+
+The «returned buffers are copies» test pins the behaviour, but noble already returns fresh buffers, so it was not shown to fail without `.slice()`.
+
+### Gate
+
+- Covering tests (`kem`, `kem-bun-crosscheck`, `kem-timing`, `bundle-node-free`): 39 pass, 0 fail. `bun test scripts/test`: 345 pass, 0 fail. `biome check` on the changed files: clean. `tsc -p apps/mobile --noEmit`: clean. Full `bun run check`: left to the orchestrator.
+- (a) `expo export --platform ios --no-bytecode`: succeeded; the JS bundle holds noble's `wrong publicKey modulus`.
+- (a) Release build on the simulator, `scripts/e2e-gate.sh <udid> --only 01-shell`, run `1796287798654`: `01-shell PASS 52 s` / `GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 52 s)`. No red run on the base commit: this slice changes no behaviour a flow can observe.
+
+### Owner step: on-device p95 (does not block this merge; blocks slice 2)
+
+1. `cd apps/mobile && bunx expo run:ios --device`, choose the phone (ideally the oldest one on iOS ≥ 18.0).
+2. `bunx expo start --dev-client`, open the app; the probe runs once, 3 s after launch.
+3. Wait a few seconds, then Settings → Export logs; find `probe=kem-timing`. Do 3 cold launches with Low Power Mode OFF.
+4. Pass: `totalP95` ≤ 100 (`verdict=ok`) in every launch. Record the three lines, phone model and iOS version in Review.
+5. If OVER: do not start slice 2; the native-module fallback (eval §5 item 7) is an owner decision.
 
 ## Review
 
