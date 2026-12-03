@@ -5,6 +5,7 @@ the rest are "value-add" improvements layered on the harness.
 
 ## Owner review queue
 
+- [ ] **fix/desktop-win-arm-refused** (owner 2026-12-03 «ok aprilo»; regression of fix/desktop-indicator-single-win, never released) — every Windows `arm` refused: `wire.rs:350` reads the controls before `request_arm()` registers the hotkey. Red test on the real arm path (PC), move the read, mutation for the missing-tap case. Type: fix · Size: S · Blast: load-bearing · Suited: DeepSeek exec + PC, Opus review.
 - [ ] **feat/pq-kem-primitive** (owner 2026-12-03 «Si»: post-quantum to the head of the queue; slice 1 of docs/eval/relay-pq-kex.md) — `@noble/post-quantum` (exact pin) in `@tentacle/transport`, pure `kem.ts` (ML-KEM-768), ACVP vectors, cross-check with Bun native; Hermes timing harness — on-device p95 ≤ 100 ms is the owner's step before slice 2. Type: feat · Size: S · Blast: contained · Suited: Sonnet.
 - [ ] **feat/e2e-pq-kex** (owner 2026-12-03, after pq-kem-primitive; slice 2) — hybrid Noise `IKhfs` (X25519 + ML-KEM-768) on the device↔daemon channel, `E2E_CHANNEL_VERSION` 3, no fallback; closes harvest-now-decrypt-later on the relay. Type: feat · Size: M · Blast: load-bearing · Suited: Opus plan/review.
 - [ ] **feat/push-psk** (owner 2026-12-03, after e2e-pq-kex; slice 3) — HPKE AuthPSK for pushes and Live Activities, PSK carried over the PQ channel. Type: feat · Size: L · Blast: load-bearing · Suited: Opus plan/review.
