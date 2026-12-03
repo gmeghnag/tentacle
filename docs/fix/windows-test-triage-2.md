@@ -302,3 +302,28 @@ The Windows symptom itself cannot be reproduced on this Mac.
 in the diff — none; new private data (IP, user, host, key path) — none found.
 
 **Executor:** honest about the partial scope and the drift; stopped well short of the plan.
+
+### Round 2
+
+*— claude-sonnet-5-5, 2026-12-03* (same context as round 1; diff `HEAD~1`.)
+
+**REQUEST-CHANGES.** No new HIGH/MEDIUM defect in the diff; both round-1 MEDIUMs remain.
+
+1. **MEDIUM, partly fixed — scope.** 21 more rows edited; 39 baseline rows stay open
+   (109 − 49 − 21). They are now listed under Fix round 1, but there is no owner-approved
+   split or TODO item for them.
+2. **MEDIUM, not fixed — no Windows run** (`docs/fix/windows-test-triage-2.md:92`). The 21
+   new rows have no win32 red or green, and there is no full serial after count. Needs the
+   owner: `ssh` approval for the test PC, or an approved deferral.
+
+Round-1 LOWs: unused import gone; `control-socket` row split; skip count corrected in the
+Fix round 1 text.
+
+**Mutations** (restored; tree clean before this section): `"linux"` → `"win32"`:
+`session-hop-targets` 5 fail, `hop-prompt-facts` 1, `test-env-guard` 1, `control-socket`
+run-dir row 1; broken stub/expectation: `launch-flags` 2, `pair` 1, `run-state` 1; removed
+or lowered pins (`update`, `tool-output-wiring`, `run-state`): 4 `posix-only` fails. The
+`main` container spellings are identities on POSIX, so no Mac mutation exercises them.
+
+**Gate (Mac):** the 13 test files in the diff 362 pass, 0 fail; `bun run typecheck` and
+`bun run lint` clean. Full `bun run check` not run.
