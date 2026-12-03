@@ -287,3 +287,20 @@ The `.slice()` mutation survives. The "returned buffers are copies" test is vacu
 - `bun run lint` is clean and `bun run typecheck` is clean. The changelog fragment is deleted. The `TODO.md` mark is skipped, which is acceptable because no item exists.
 - Open, not a code defect: no full e2e gate run on `main` for the baseline. The orchestrator should rerun the full gate at merge.
 - Nit: the "not vacuous" ACVP test only compares a flipped copy and never exercises `kem.ts` (low value; the real mutations above prove non-vacuity).
+
+### Owner step result: on-device p95 (Gate (c)) — PASS
+
+*— claude-opus-5-5 (orchestrator), 2026-12-03, numbers read by the owner on the phone*
+
+iPhone 12 Pro (A14), iOS 18.3.1, Low Power Mode off. Measured with a standalone Release probe app (Hermes, `__DEV__` false) built from the same `kem.ts` and `measureKem` (50 runs, 5 warm-up, `expo-crypto` randomness), installed beside the beta instead of a dev build of the app, because a dev client shares the app's bundle id and would have replaced the TestFlight install on the owner's only iPhone. Six cold launches (3 on Wi-Fi, 3 on cellular: the work is CPU-only, so the network does not matter):
+
+| Launch | keygen p50 / p95 | decaps p50 / p95 | **total p95** (max) | verdict |
+|---|---|---|---|---|
+| 1 | 9.3 / 9.5 | 12.9 / 13.2 | **22.5** (23.5) | ok |
+| 2 | 9.3 / 9.6 | 12.9 / 13.4 | **22.9** (23.8) | ok |
+| 3 | 9.3 / 9.5 | 12.9 / 13.3 | **22.7** (23.4) | ok |
+| 4 | 9.3 / 9.5 | 12.9 / 13.3 | **22.7** (23.3) | ok |
+| 5 | 9.3 / 9.5 | 12.9 / 13.3 | **22.7** (23.5) | ok |
+| 6 | 9.3 / 9.6 | 12.9 / 13.3 | **22.8** (23.4) | ok |
+
+All ms. **total p95 ≤ 22.9 ms against the 100 ms budget (4.4× margin): slice 2 (`feat/e2e-pq-kex`) may proceed.** A Debug dev build would add dev-mode overhead; the Release number is what users run.
