@@ -202,7 +202,14 @@ None.
 
 ## Execution
 
-*— (pending)*
+*— claude-sonnet-5-5, 2026-12-04*
+
+**STOPPED at Gate G1; no product edit made.**
+
+- Swift works here: `bun run test:swift` passes (19 tests, 0 failures).
+- The RFC 9180 A.2.4 vector could not be fetched. `curl` to rfc-editor.org needed an approval this non-interactive session cannot get. The web-fetch agent also failed (WebFetch permission not granted).
+- The plan forbids inventing or recalling the vector bytes, so G1 (open A.2.4 with CryptoKit's AuthPSK initializer and compare with `seal.ts`) was not run.
+- Needed to continue: either the owner/orchestrator puts `rfc9180.txt` into `.tentacle/tmp/push-psk/`, or grants network access for `https://www.rfc-editor.org/rfc/rfc9180.txt`.
 
 ## Review
 
