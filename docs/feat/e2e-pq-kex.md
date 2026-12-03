@@ -7,7 +7,7 @@
 
 Slice 2 of 3 from `docs/eval/relay-pq-kex.md` (§2a and the slice table). The owner put it at the head of the queue on 2026-12-03 («Si»).
 
-**Gate G0 — OPEN (owner).** Slice 1 says this slice starts only after the owner records the iPhone timing: `totalP95` ≤ 100 ms in 3 cold launches (`docs/feat/pq-kem-primitive.md`, "Owner step"). No number is recorded there, in `TODO.md`, or on `main`. The plan is ready, but execution waits for that record. If the timing is over 100 ms, stop: a native module is then an owner decision (eval §5 item 7).
+**Gate G0 — CLEARED 2026-12-03 (owner, iPhone 12 Pro iOS 18.3.1: total p95 22.5–22.9 ms in 6 cold launches, verdict ok; full table in docs/feat/pq-kem-primitive.md «Owner step result»). Was: OPEN (owner).** Slice 1 says this slice starts only after the owner records the iPhone timing: `totalP95` ≤ 100 ms in 3 cold launches (`docs/feat/pq-kem-primitive.md`, "Owner step"). No number is recorded there, in `TODO.md`, or on `main`. The plan is ready, but execution waits for that record. If the timing is over 100 ms, stop: a native module is then an owner decision (eval §5 item 7).
 
 ## Context
 
