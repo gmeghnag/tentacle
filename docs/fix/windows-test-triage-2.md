@@ -576,3 +576,63 @@ settles it.
 run above is the Windows evidence; `git diff` touches tests, one mockup-kit script, `TODO.md` and
 this doc — no `packages/*/src` or `apps/*/src`.
 Nothing is left running on the Windows test PC.
+
+### Round 5
+
+*— claude-opus-5-5, 2026-12-03* (fresh context. Reviewed the whole branch against `main`, with
+most attention on `290cdc6c` and `a73bc605`. No Windows run by me.)
+
+**REQUEST-CHANGES.** The test edits are good. Three things are not settled: one skip, one
+missing follow-up and three new failures.
+
+1. **MEDIUM — the new skip in `packages/cli/test/main.test.ts:1924` has an unproven reason.** The
+   comment says the dial «never settles» on Windows. Evidence in this doc points the other way:
+   - `control-socket.test.ts:159` makes the same kind of dial (a missing `control.sock`, no token),
+     expects `null`, and that file is green on the PC.
+   - The baseline run finished in 1156 s. Its 4 `main` fails are fully explained by other rows
+     (3 from Fix round 1 + 1 mask), so this row appears to have passed there. `attach-run.ts`,
+     `control-socket.ts` and `main.test.ts` did not change between the baseline and the merge base.
+   - The row has a 15 s timeout, which does not fit a file that never ends.
+
+   If the dial really hangs, `tentacle attach` can hang for a Windows user: `attach-run.ts:174`
+   sends this path to a dial without a token. That would be a product bug, and it is not in the
+   follow-ups. Needed: one PC run that shows where it stops. Then either remove the skip, or correct
+   its reason and add the follow-up. `attach-run.test.ts:1058` is a partial replacement only: its
+   injected `dial` returns `null` at once, so it cannot see a hang.
+2. **MEDIUM — `packages-cmd` N2 is red and has no follow-up.** The after-count sends it to item 10,
+   but item 10 is `serve-log-store`. No cause is recorded.
+3. **MEDIUM — three new failures were not re-run.** The plan says «recount once before classing it».
+   The load explanation also rests on a false statement: not all three are real-process rows.
+   `devices-cmd.test.ts:418` only writes small files inside one process. Run each file once on the PC.
+4. LOW — numbers: the list adds up to 22, not «total 21» (22 + 3 = 25 is right). The 3 remaining
+   errors are not named. Item 10 says S11 hangs per file, yet the full run ended and S11 is not among
+   the 25 fails; say what happened.
+5. NIT — `render-lines.test.ts:34`: the comment says the dark pin avoids truecolor grey. The pin
+   itself produces it (`38;2;140;140;140`), which is why the old assertion had to change.
+6. NIT — `pdf-worker-entry` and `connect` (mcp) need the same one-line result as finding 3.
+
+**Round-4 findings:** 1 closed (Fix round 4 written, after-count recorded). 2 closed (lint clean).
+3 closed: re-classified with a run, and `ps-cmd.ts:376` does pass its own `home`. 4 closed (allowed
+with a reason). 5 closed (all palette tones checked).
+
+**Counts:** plausible. 24196 + 159 + 25 = 24380. The 2 extra tests are the two split rows. The 11
+extra skips match the pins exactly (6 + 4 + 1).
+
+**Skips:** the other ten have a true reason, and all eleven still run on the Mac.
+
+**Scope:** no product code changed; `TODO.md` is unchanged against `main`. A search of the added
+lines for addresses, home paths, key paths and the account name found nothing.
+
+**Gate (Mac):** 23 touched test files 789 pass / 0 fail; `scripts/test` + `tools/mockup-kit`
+345 / 0; `typecheck` and `lint` clean. Full `bun run check` not run.
+
+**Mutations** (undone by hand, `git status` clean): `daemon-stop` pin → `win32`: 13 fail.
+`browser-install.ts` mode → `0o644`: 1 fail. `main` pin 1 → 0: `posix-only` 1 fail.
+`render-lines`, old `38;2;` assertion added back: 1 fail (see 5).
+
+**Attacks:** Mac coverage lost through a skip — none; product code in the diff — none; the hang
+explanation checked against other rows — fails (1); after-count arithmetic — small errors (4).
+
+**Executor:** honest about reverted edits and unverified rows; too quick on the causes in 1 and 3.
+
+VERDICT: RC
