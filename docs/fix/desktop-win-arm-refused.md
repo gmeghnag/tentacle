@@ -275,3 +275,27 @@ scheduled task was deleted.
   concurrent disarm, and neither showed it.
 
 ## Review
+
+*— claude-opus-5-5, 2026-12-03* — fresh context, same model family as the planner (not the executor, DeepSeek).
+
+**Verdict: APPROVE** (no HIGH/MEDIUM finding).
+
+**Gate (this Mac):** `bun run lint` clean (3142 files, 0 issues); `bun run typecheck` green. The diff touches no TS/JSON, so `bun test` is unaffected. **Not run here:** `cargo test` and the mutations. This Mac has no `cargo`, and the tests need a signed-in Windows desktop. Rust correctness and red/green rest on the executor's Windows logs (Execution §3–§5) and on the static checks below.
+
+**Premise table:**
+| Premise | Result |
+|---|---|
+| read at old `wire.rs:350` before `request_arm()` | TRUE (diff removes it) |
+| `latch.arm` checks the stop/disarm mark before the controls (`latch.rs:149-160`) | TRUE |
+| `probe::controls_live` = `controls::controls_live` = `HOTKEY_LIVE && TAP_LIVE` (`probe.rs:158`, `controls.rs:105`) | TRUE |
+| CI runs `cargo test` on Windows (`build.yml:197`) | TRUE |
+
+**Attacks tried:**
+1. *Test isolation (§9):* `wire.rs` tests start the REAL pump, while `controls.rs` tests assume "no pump thread runs in this process" (`controls.rs:782`) and use a DIFFERENT `SERIAL`. No problem: `wire` lives only in the bin (`main.rs:11`) and `controls` in the lib (`lib.rs:25`), so each runs in its own test process. Nothing found.
+2. *A stop that lands between `request_arm()` and the read:* the ticket is taken before both, and `latch.arm` tests it first, so the result is `Stopped`. T4 pins this, and the executor's mutation 1 also turned T4 red. Nothing found.
+3. *Can a test switch fake a control in production?* `arm_with` is private, and `arm` always passes `probe::controls_live`. No env var or flag was added. Nothing found.
+4. *Privacy:* no IP, user name, host name or key path in the diff or the doc. Nothing found.
+5. *Vacuity of T2:* with the read before `request_arm()`, the recorded `hotkey_live()` is false, so T2 is red. That matches the executor's mutation log, but it was not re-run here.
+
+**Holds:** the one-line move matches the plan, and no §7 invariant is weakened (it still fails closed: T3 still refuses and gives everything back). The "Left out" bugs are unchanged. #2 is now reachable and needs its own task soon.
+**Executor:** stayed in scope, showed T1 red first, logged 4 mutations and a two-process run. It openly noted the drift to a debug build and the missing `cargo fmt`.
