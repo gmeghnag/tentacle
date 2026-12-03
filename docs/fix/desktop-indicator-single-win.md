@@ -312,6 +312,20 @@ The one finding of Review round 2 — **HIGH «the precondition and the Windows 
 
 VERDICT: RC
 
+### Round 3
+
+*— claude-opus-5-5, 2026-12-03* (fresh context; same model as the planner, the orchestrator who ran S0b, and the earlier reviewer, so shared blind spots are possible)
+
+**Verdict: APPROVE.**
+
+- **Round-2 HIGH: closed, and it was my mistake.** The S0b results and the Windows build/test results were already committed in `d34f674d`, before my round-2 commit `8e638be5`. I read only `HEAD~1`, so I missed them. On the PC, both helpers installed both hooks. Only the first got the hotkey (error 1409, `ERROR_HOTKEY_ALREADY_REGISTERED`). So decision 1 holds. Also on the PC: `cargo build --release` clean, and `cargo test` 71 pass, including W8 and W11.
+- **Same code as the Windows run.** `git diff b47b98f6..HEAD -- native changelog.d packages` is empty: everything since is doc text.
+- **Mutations:** the three listed in the executor's table each break one assert in `tests/group.rs`, at the lines checked in round 2. I did not run them myself: `cargo` was refused in this session.
+- **Gaps that remain, none blocking:** the plan says W8 should fail if the stop is posted to the thread again; nobody has checked that on Windows. The live check with two real helpers comes after Review, as the plan says.
+
+**Gate:** `bun run lint` clean (3126 files), `bun run typecheck` clean. No TS changed.
+**Privacy:** no IP address, user name, host name or key path in the doc. `~/.rustup/...` is a generic path.
+
 ## Appendix — history
 
 Superseded Execution note (round 1, wrong: the tree *did* have ~1800 Rust lines, and a toolchain is on the Mac):
