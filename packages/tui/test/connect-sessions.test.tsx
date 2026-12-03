@@ -544,7 +544,7 @@ describe("an in-flight switch is latched (Review R1)", () => {
     app.stdin.write("x");
     await delay(40);
     expect(journal).not.toContain("dir.remove:B");
-    expect(app.lastFrame() ?? "").toContain("This is the session you are in");
+    expect(app.lastFrame() ?? "").toContain("You are in this session");
     app.unmount();
   });
 
@@ -563,7 +563,7 @@ describe("an in-flight switch is latched (Review R1)", () => {
     app.stdin.write("x"); // cursor on A, no longer the session being viewed
     await delay(30);
     expect(app.lastFrame() ?? "").toContain("press x again to delete title A");
-    expect(app.lastFrame() ?? "").not.toContain("This is the session you are in");
+    expect(app.lastFrame() ?? "").not.toContain("You are in this session");
     app.unmount();
   });
 
@@ -644,7 +644,7 @@ describe("/sessions current is always the live session (Review R3-1)", () => {
     app.stdin.write("x");
     await delay(40);
     expect(journal).not.toContain("dir.remove:N");
-    expect(app.lastFrame() ?? "").toContain("This is the session you are in");
+    expect(app.lastFrame() ?? "").toContain("You are in this session");
     app.unmount();
   });
 

@@ -105,7 +105,7 @@ describe("routeDecision", () => {
     );
     expect(r.insert).toBeUndefined();
     expect(r.draft.chips).toEqual([]);
-    expect(r.notices).toEqual([info("images are off: this daemon does not take images")]);
+    expect(r.notices).toEqual([info("Images are off", "this daemon does not take images")]);
   });
 
   test("images OFF still explains a refused file", () => {
@@ -115,7 +115,7 @@ describe("routeDecision", () => {
       OFF,
     );
     expect(r.notices).toHaveLength(2);
-    expect(plain(r.notices[0])).toContain("images are off");
+    expect(plain(r.notices[0])).toContain("Images are off");
     expect(plain(r.notices[1])).toContain("huge.png");
   });
 
@@ -371,7 +371,7 @@ describe("attachErrorText", () => {
       code: -32016,
       data: { reason: "images_off" },
     });
-    expect(plain(attachErrorText(e))).toContain("images are off");
+    expect(plain(attachErrorText(e))).toContain("Images are off");
   });
 
   test("an `invalid_ref` refusal shows the daemon's own words", () => {
@@ -379,7 +379,7 @@ describe("attachErrorText", () => {
       code: -32016,
       data: { reason: "invalid_ref" },
     });
-    expect(attachErrorText(e)).toEqual(warning("the daemon refused the image: bad ref"));
+    expect(attachErrorText(e)).toEqual(warning("Couldn't attach the image", "bad ref"));
   });
 
   test("a non-Error is still a sentence", () => {

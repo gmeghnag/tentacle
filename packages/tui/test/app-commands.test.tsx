@@ -242,11 +242,11 @@ describe("S0 command smoke: every built-in command answers", () => {
       "tentacle\nm · /tmp/work\n/help for commands\n\n❯ /sessions\n\n○ Sessions isn't available in this session\n\n❯ /compact\n\n○ Compaction isn't available in this session\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
     );
     await t.line("/rename x");
-    expect(t.frame()).toContain("renaming this session");
+    expect(t.frame()).toContain("Renaming this session isn't available in this session");
     await t.line("/mcp");
-    expect(t.frame()).toContain("MCP status isn't available on this runtime.");
+    expect(t.frame()).toContain("MCP status isn't available in this session");
     await t.line("/tools");
-    expect(t.frame()).toContain("The tool list isn't available on this runtime.");
+    expect(t.frame()).toContain("The tool list isn't available in this session");
     t.app.unmount();
   });
 
@@ -435,7 +435,7 @@ describe("S0 command smoke: the session-mutating commands are refused mid-turn",
       await t.line("hang");
       await t.line(cmd);
       expect(t.frame()).toContain(
-        `Can't run ${cmd} while a turn is running — stop it first (esc).`,
+        `Can't run ${cmd} while a turn is running\n  ⎿ stop it first (esc)`,
       );
       expect(f.prompts).toEqual(["hang"]);
       expect(f.closes()).toBe(0);

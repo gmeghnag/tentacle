@@ -154,7 +154,8 @@ describe("/browser in the App (B6a)", () => {
     const d = browserSession({ fail: new Error("this session has no browser") });
     const app = mount(d.session);
     await app.type("/browser clear");
-    await app.see("Could not turn clear on: this session has no browser");
+    await app.see("Couldn't turn clear on");
+    await app.see("this session has no browser");
     expect(d.sets).toEqual([{ kind: "browser", name: "clear", enabled: true }]);
     expect(app.frame()).not.toContain("SECRETS VISIBLE");
     app.unmount();
@@ -273,11 +274,11 @@ describe("/browser in the App (B6a)", () => {
     });
     const app = mount(d.session);
     await app.type("/browser");
-    await app.see("No browser in this session.");
+    await app.see("The browser isn't available in this session");
     await app.type("/browser auto");
     // Both commands answered: the notice twice.
     await until(
-      () => app.frame().split("No browser in this session.").length === 3,
+      () => app.frame().split("The browser isn't available in this session").length === 3,
       () => app.frame(),
     );
     expect(d.sets).toEqual([]);

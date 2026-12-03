@@ -279,7 +279,7 @@ describe("T2 (F14): a key during `starting` queues, and cancel before listening"
     const r = drive([key("toggle"), key("finish")]);
     // Nothing to transcribe yet: it must not produce a stop against an id that
     // has not started, and it must not silently swallow the key either.
-    expect(plain(r.notices.join(" "))).toContain("still starting");
+    expect(plain(r.notices.join(" "))).toContain("Still starting the voice helper");
     expect(r.commands.filter((c) => c.kind === "insert")).toEqual([]);
   });
 });
@@ -293,7 +293,9 @@ describe("T2 (F3): version skew refuses the helper and kills it", () => {
     ]);
     expect(r.model.phase).toBe("idle");
     expect(r.commands).toContainEqual({ kind: "kill" });
-    expect(plain(r.notices.join(" "))).toContain("speaks 9");
+    expect(
+      plain(r.commands.flatMap((c) => (c.kind === "notice" ? [c.text] : []))).join(" "),
+    ).toContain("speaks 9");
   });
 });
 

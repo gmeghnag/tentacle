@@ -3032,7 +3032,7 @@ describe("durable images on the laptop (docs/feat/attachments-durable.md T7/T8)"
       b.ref.id,
     );
     expect(notices).toEqual([
-      "Warning · image a.png could not be saved on this laptop — after a restart the model will see it as unavailable — no space left on device (ENOSPC)",
+      "Warning · Couldn't save image a.png — no space left on device (ENOSPC) · after a restart the model will see it as unavailable",
     ]);
     await runtime.dispose();
   });

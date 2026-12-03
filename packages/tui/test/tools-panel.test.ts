@@ -170,7 +170,7 @@ describe("tools-panel.ts view-model", () => {
     expect(view.rows.map((r) => r.text)).toContain("❯       [✓] chart  ~1299");
     expect(plain(panelNoSwitchNotice(panel, NOT_OPEN))).toContain("send a first message");
     expect(panelNoSwitchNotice(panel, on(caps()))).toEqual(
-      info("Tool on/off needs a newer tentacle on this computer."),
+      info("Tool on/off needs a newer tentacle on that computer"),
     );
     expect(panelNoSwitchNotice(panel, phase)).toBeNull();
   });

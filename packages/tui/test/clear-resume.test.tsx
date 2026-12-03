@@ -185,9 +185,8 @@ test("REPRO (App): a /clear that resets NOTHING on a chat that is on screen says
   await type(app.stdin, "/clear");
   await delay(200);
   expect(calls.clears).toBe(1);
-  expect(strip(app.lastFrame())).toContain(
-    "❯ map the repo\n\n● done mapping\n\n❯ /clear\n\n○ Nothing to clear\n  ⎿ the messages on screen are unchanged\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n…m6rbqp00000gn/T/clear-resume-app-7Cxgh4 · ctx –/128k                ⏵⏵ auto-accept off (shift+tab)",
-  );
+  expect(strip(app.lastFrame())).toContain("○ Nothing to clear");
+  expect(strip(app.lastFrame())).toContain("⎿ the messages on screen are unchanged");
   app.unmount();
 });
 

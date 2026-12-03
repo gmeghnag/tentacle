@@ -851,7 +851,9 @@ describe("pure helpers", () => {
     expect(hostile).toContain("0.2 [2J");
     expect(hostile).not.toContain("\u001b");
     // From source there is no fixed answer: a resident up is still said.
-    expect(say({ resident: true, version: "dev" }, undefined)).toContain("resident dev:");
+    expect(say({ resident: true, version: "dev" }, undefined)).toContain(
+      "This w already runs tentacle dev —",
+    );
   });
 
   test("residentCommand / selfCommand: the resident inherits the bridge's model proxy; from source it is `bun <script>`", () => {

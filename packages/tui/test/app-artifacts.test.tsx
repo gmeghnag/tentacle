@@ -651,7 +651,7 @@ describe("S6b: the panel's `s` and an `other` artifact", () => {
     const t = await mount(session, { artifactOpener: spy.opener });
     await t.line("/artifacts");
     await t.line("", 80);
-    expect(t.frame()).toContain("isn't opened (unknown type)");
+    expect(t.frame()).toContain('"build.zip" isn\'t opened · unknown type');
     expect(reads).toEqual([]);
     expect(spy.opened).toEqual([]);
     t.app.unmount();
@@ -737,7 +737,7 @@ describe("tui-present-row: clicking `● Present <title>` opens the artifact (sa
     const t = await mount(session, { artifactOpener: spy.opener });
     await t.line("show me");
     await clickRow(t, screenRow(t.frame(), "● Present build"));
-    expect(t.frame()).toContain("isn't opened (unknown type)");
+    expect(t.frame()).toContain('"build.zip" isn\'t opened · unknown type');
     expect(reads).toEqual([]);
     expect(spy.opened).toEqual([]);
     t.app.unmount();

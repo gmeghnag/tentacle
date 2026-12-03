@@ -2595,10 +2595,10 @@ describe("idle warm of the other Ctrl+O view", () => {
         app.stdout.emit("resize"); // chunk 1 here; chunk 2 (the throw) in a timer
         const frame = () => app.lastFrame() ?? "";
         const start = Date.now();
-        while (!frame().includes("a background layout failed") && Date.now() - start < 1000) {
+        while (!frame().includes("A background layout failed") && Date.now() - start < 1000) {
           await delay(10); // the throw, the notice and a frame, one or two ticks later
         }
-        expect(frame()).toContain("a background layout failed");
+        expect(frame()).toContain("A background layout failed");
         expect(frame()).toContain("boom-resize-chunk-2"); // the real error, not a generic one
         expect(unhandled).toEqual([]);
       } finally {

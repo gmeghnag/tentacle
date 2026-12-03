@@ -96,7 +96,7 @@ describe("modelSwitchFailedNotice", () => {
       "Model not switched",
     );
     expect(modelSwitchFailedNotice(coded(DomainErrorCode.CompactInProgress, "x"))).toEqual(
-      warning("Model not switched: a compaction is running — switch the model after it ends"),
+      warning("Model not switched", "a compaction is running — switch the model after it ends"),
     );
   });
 
@@ -110,7 +110,7 @@ describe("modelSwitchFailedNotice", () => {
         "Model not switched",
       );
     }
-    expect(modelSwitchFailedNotice("plain")).toEqual(warning("Model not switched: plain"));
+    expect(modelSwitchFailedNotice("plain")).toEqual(warning("Model not switched", "plain"));
   });
 });
 

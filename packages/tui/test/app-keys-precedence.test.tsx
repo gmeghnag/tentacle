@@ -441,9 +441,8 @@ describe("S0 uncovered key clusters (pinned before the move)", () => {
     );
     await a.keys(...stopFirstRow);
     expect(killed).toEqual(["sa-1"]);
-    expect(a.frame()).toContain(
-      "tentacle\nm · /tmp/work\n/help for commands\n\n○ sa-1 had already finished\n  ⎿ nothing was stopped\n\n\n\n\n\n\n\n\n\n\n\n─ background · 1 ───────────────────────────────────────────── enter open · ctrl+x stop · esc back ─\n› ● agent #1  explore  find callers of parseConfig   m   19 tools · 12k · 1m 16s\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                 ⏵⏵ auto-accept off (shift+tab)  ·  1 agent ▴",
-    );
+    expect(a.frame()).toContain("○ sa-1 had already finished");
+    expect(a.frame()).toContain("⎿ nothing was stopped");
     a.app.unmount();
 
     const b = await mount(
@@ -453,16 +452,15 @@ describe("S0 uncovered key clusters (pinned before the move)", () => {
       }),
     );
     await b.keys(...stopFirstRow);
-    expect(b.frame()).toContain(
-      "tentacle\nm · /tmp/work\n/help for commands\n\n○ Warning · Couldn't stop it\n  ⎿ link down\n\n\n\n\n\n\n\n\n\n\n\n─ background · 1 ───────────────────────────────────────────── enter open · ctrl+x stop · esc back ─\n› ● agent #1  explore  find callers of parseConfig   m   19 tools · 12k · 1m 16s\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                 ⏵⏵ auto-accept off (shift+tab)  ·  1 agent ▴",
-    );
+    expect(b.frame()).toContain("○ Warning · Couldn't stop it");
+    expect(b.frame()).toContain("⎿ link down");
     b.app.unmount();
 
     const c = await mount(
       fake({ agents: [BACKGROUND_ROW.sa1], extra: { killSubagent: undefined } }),
     );
     await c.keys(...stopFirstRow);
-    expect(c.frame()).toContain("stopping background sub-agents");
+    expect(c.frame()).toContain("Stopping background sub-agents");
     c.app.unmount();
   });
 
@@ -481,23 +479,21 @@ describe("S0 uncovered key clusters (pinned before the move)", () => {
     );
     await a.keys(...stopFirstRow);
     expect(killed).toEqual(["bg-3"]);
-    expect(a.frame()).toContain(
-      "tentacle\nm · /tmp/work\n/help for commands\n\n○ bg-3 had already finished\n  ⎿ nothing was stopped\n\n\n\n\n\n\n\n\n\n\n\n─ background · 1 ───────────────────────────────────────────── enter open · ctrl+x stop · esc back ─\n› ◆ job #3  shell  watch: tail -f log   running · 1m 4s\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                 ⏵⏵ auto-accept off (shift+tab)  ·  1 shell ▴",
-    );
+    expect(a.frame()).toContain("○ bg-3 had already finished");
+    expect(a.frame()).toContain("⎿ nothing was stopped");
     a.app.unmount();
 
     const b = await mount(
       fake({ jobs: [JOB], extra: { killJob: () => Promise.reject(new Error("gone")) } }),
     );
     await b.keys(...stopFirstRow);
-    expect(b.frame()).toContain(
-      "tentacle\nm · /tmp/work\n/help for commands\n\n○ Warning · Couldn't stop it\n  ⎿ gone\n\n\n\n\n\n\n\n\n\n\n\n─ background · 1 ───────────────────────────────────────────── enter open · ctrl+x stop · esc back ─\n› ◆ job #3  shell  watch: tail -f log   running · 1m 4s\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                 ⏵⏵ auto-accept off (shift+tab)  ·  1 shell ▴",
-    );
+    expect(b.frame()).toContain("○ Warning · Couldn't stop it");
+    expect(b.frame()).toContain("⎿ gone");
     b.app.unmount();
 
     const c = await mount(fake({ jobs: [JOB], extra: { killJob: undefined } }));
     await c.keys(...stopFirstRow);
-    expect(c.frame()).toContain("stopping background jobs");
+    expect(c.frame()).toContain("Stopping background jobs isn't available in this session");
     c.app.unmount();
   });
 

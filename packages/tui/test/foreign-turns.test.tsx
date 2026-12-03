@@ -278,10 +278,10 @@ describe("foreign turns in the TUI", () => {
     const frame = app.lastFrame() ?? "";
     expect(frame.split(/\n─{4,}/)[0]).not.toContain("❯ mine-lost"); // transcript part: not a bubble
     expect(frame).toContain("❯ mine-lost");
-    expect(frame).toContain("another device started a turn");
+    expect(frame).toContain("Another device started a turn");
     expect(frame).toContain("❯ theirs");
     expect(frame).toContain("their answer");
-    expect(frame.indexOf("another device started a turn")).toBeLessThan(frame.indexOf("❯ theirs"));
+    expect(frame.indexOf("Another device started a turn")).toBeLessThan(frame.indexOf("❯ theirs"));
     f.push({ type: "turn_end", reason: "end_turn" });
     f.end();
     app.unmount();

@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
  * rows, keys, the status words, the quit warning. A state this build does not
  * know is never shown as up.
  */
-import { info } from "@tentacle/core";
+import { info, warning } from "@tentacle/core";
 import type { AppRow } from "@tentacle/protocol";
 import {
   appConfirmText,
@@ -22,7 +22,6 @@ import {
 } from "../src/apps-view.ts";
 import { quitCommandStep, quitConfirmText } from "../src/commands.ts";
 import { buildPermissionChoices } from "../src/permission-ui.ts";
-import { words } from "./support/notice-plain.ts";
 
 const row = (i: number, over: Partial<AppRow> = {}): AppRow => ({
   app: `app${i}`,
@@ -144,11 +143,9 @@ describe("an offline app: Republish or Remove, one confirmation each", () => {
   });
 
   test("the republish notice says what happened", () => {
-    expect(appRepublishNotice("a", { ok: true, row: off })).toEqual(
-      info(`Republished ${off.url}.`),
-    );
-    expect(words(appRepublishNotice("a", { ok: false, reason: "gone" }))).toBe(
-      "a was not republished: gone",
+    expect(appRepublishNotice("a", { ok: true, row: off })).toEqual(info(`Republished ${off.url}`));
+    expect(appRepublishNotice("a", { ok: false, reason: "gone" })).toEqual(
+      warning("Couldn't republish it", "gone"),
     );
   });
 
@@ -173,9 +170,9 @@ describe("a synced app", () => {
     expect(appsKey("u", {})).toBe("unsync");
     expect(appsPress(synced, "unsync")).toEqual({ kind: "unsync", app: "app1" });
     expect(appsPress(row(2), "unsync")).toMatchObject({ kind: "notice" });
-    expect(appSyncNotice("a", { ok: true })).toEqual(info("a is no longer kept updated."));
-    expect(words(appSyncNotice("a", { ok: false, reason: "gone" }))).toBe(
-      "a is still kept updated: gone",
+    expect(appSyncNotice("a", { ok: true })).toEqual(info("a is no longer kept updated"));
+    expect(appSyncNotice("a", { ok: false, reason: "gone" })).toEqual(
+      warning("a is still kept updated", "gone"),
     );
   });
 
@@ -209,9 +206,9 @@ describe("the status line and the stop notice", () => {
   });
 
   test("the stop notice says what happened", () => {
-    expect(appStopNotice("a", { ok: true })).toEqual(info("Stopped a."));
-    expect(words(appStopNotice("a", { ok: false, reason: "no app" }))).toBe(
-      "a was not stopped: no app",
+    expect(appStopNotice("a", { ok: true })).toEqual(info("Stopped a"));
+    expect(appStopNotice("a", { ok: false, reason: "no app" })).toEqual(
+      warning("Couldn't stop it", "no app"),
     );
   });
 });

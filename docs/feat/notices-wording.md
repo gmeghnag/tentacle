@@ -309,6 +309,70 @@ flows, the mockup-kit regeneration, the doc pointers, and mutations (f)'s
 recorded run. Round 4 is therefore a partial sweep, honestly: sources done,
 goldens 94 short.
 
+### Fix round 1
+
+*— claude, Anthropic (my runtime does not expose the exact version string), 2026-12-04*
+
+**HIGH (red gate, 94 stale goldens): FIXED.**
+`bun test --parallel packages/{tui,cli,core}/test apps/mobile/test` goes 94 fail →
+**0 fail** (15338 tests, 13 skips — the known opt-in ones;
+`.tentacle/tmp/notices-wording/run1..4.log`). 43 test files touched, **no src file**.
+
+Most goldens just moved to the new shape (`info(headline, detail)` /
+`warning(headline, detail)`), matcher and specificity unchanged. Three classes needed more:
+
+- **Round 4's mechanical pass had replaced short assertions with whole captured
+  frames**, which baked a live clock or a random path and so could not pass twice:
+  `use-dock.test.tsx:294` (`498982h 54m`), `app-keys-precedence.test.tsx:445-497`
+  (`1m 16s`, `1m 4s`), `send-now-app.test.tsx` (`⠹`/`⠸ Compacting… 0s`),
+  `clear-resume.test.tsx:188` (a tmpdir name), `session-saver.test.ts:93`
+  (a literal `/var/folders/…/tentacle-saver-9MxlAs/…`). Restored to
+  headline+detail plus the concrete reason, or to the `join(dir, …)` fixture, so
+  they now pin the wording *and* stay deterministic.
+- `app-model-switch.test.tsx:126` waited on the OLD string, so its `until` threw
+  `timed out` (3055 ms); it now waits on the new one.
+- `schedule-panel-frames.test.tsx:208,241` asserted `Deleted sc-1.`, which D14 made
+  silent: the panel test asserts the panel emptied, the dock one that no line, no
+  failure and no «is no longer scheduled» is printed.
+
+**MEDIUM (slice E open): DONE, except the template table.**
+
+- e2e: no flow asserts notice TEXT — every notice assertion is by testID
+  (`rg 'text: "' apps/mobile/e2e/flows` finds only tool-group counts), so the sweep
+  breaks none. Simulator gate on the two flows that pin the notice *shape*:
+  `scripts/e2e-gate.sh 0B43D716-9670-421A-BE51-9162004F2963 --only 15-returned-other,54-turn-error`
+  → `GATE PASS — 2 passed, 0 failed, 0 known-bug, 0 quarantined (of 2; 137 s)`.
+  No red-before-green is available for them (they never asserted wording), and the
+  mock model cannot produce a length cut (`mock-model.ts` has no `max_tokens`
+  path), so «Reply cut · asking it to continue» is **not covered by e2e**, as the
+  Implementation allows.
+- `bun run mockup-kit` → `wrote 3 files to tools/mockup-kit/generated`; `git status
+  tools/mockup-kit` is empty (no drift).
+- doc pointers: one line each in `docs/feat/harness-notices.md:4` and
+  `docs/feat/mobile-harness-notices.md:4`.
+- changelog fragment extended with the sweep and the now-silent delete.
+
+Mutations (applied, run, reverted; `bun test packages/tui/test/notice-wording.test.ts`):
+
+- (f) a `.` at the end of one headline (`previews-view.ts:87`) →
+  `+ "packages/tui/src/previews-view.ts:87 Copied the public address of ${row.name}."`,
+  1 fail.
+- a headline lowercased (`tools-panel.ts:171`) → 5 pass, 1 fail (the capital rule).
+- the shared template not capitalised (`core/src/notice.ts`, `unavailableHere`) →
+  5 pass, 1 fail («the shared templates say it once»).
+
+Not done / debt:
+
+- Tests 8(b)/(c) as a table of real producers: only `unavailableHere` is pinned as
+  a template; `needsNewer` and the three «keep the condition» rows are pinned by
+  each producer's own test (the `attach-run.ts` one is inline and not exported), so
+  «the premise table» has no separate target to mutate — recorded, not built.
+- Source nit, out of scope: an empty line reports `info("Unknown command ", "try
+  /help")` — a headline with a trailing space (`tui/src/commands/dispatch.ts:91`);
+  its golden pins it (`commands-registry.test.ts:299`).
+- I did not run the whole gate (the orchestrator does). biome on the 43 touched
+  files: clean; the sweep guard: 6 pass.
+
 ## Review
 
 ### Round 5

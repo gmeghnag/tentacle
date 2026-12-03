@@ -154,7 +154,7 @@ describe("a click on a link in the transcript", () => {
     const spy = spyOpener({ ssh: true });
     const t = await mount(SHORT, { linkOpener: spy.opener });
     t.click(3, t.yOf(HEAD) + 1);
-    await until(() => t.yOf("Not opened: this TUI runs over SSH") > 0, "the notice");
+    await until(() => t.yOf("Not opened · this TUI runs over SSH") > 0, "the notice");
     expect(spy.opened).toEqual([]);
     t.app.unmount();
   });

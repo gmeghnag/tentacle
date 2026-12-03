@@ -391,15 +391,15 @@ describe("RA5 the App: `❯ /cmd` for EVERY command", () => {
     const builtinEcho = builtin.findIndex((row) => row.includes("❯ /artifacts"));
     expect(builtinEcho).toBeGreaterThanOrEqual(0);
     // The built-in's own outcome follows the echo, below it.
-    expect(builtin.findIndex((row) => row.includes("Artifacts aren't available"))).toBeGreaterThan(
-      builtinEcho,
-    );
+    expect(
+      builtin.findIndex((row) => row.includes("Listing artifacts isn't available")),
+    ).toBeGreaterThan(builtinEcho);
 
     await type(r.app.stdin, "/nope", 40);
     let lines = rows(r.app.lastFrame());
     const unknownEcho = lines.findIndex((row) => row.includes("❯ /nope"));
     expect(unknownEcho).toBeGreaterThanOrEqual(0);
-    expect(lines.findIndex((row) => row.includes("Unknown command: /nope"))).toBeGreaterThan(
+    expect(lines.findIndex((row) => row.includes("Unknown command /nope"))).toBeGreaterThan(
       unknownEcho,
     );
 

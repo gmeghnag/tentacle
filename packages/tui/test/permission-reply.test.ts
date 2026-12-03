@@ -319,7 +319,7 @@ describe("orphanNotice: the hand-back says what really happened (fix round 1 F2)
     expect(plain(orphanNotice("session-lost"))).toContain(
       "Warning · Reply not delivered — the session was lost · it is back in the input",
     );
-    expect(plain(orphanNotice("failed"))).toContain("could not be sent");
+    expect(plain(orphanNotice("failed"))).toContain("the send failed");
     expect(plain(orphanNotice("unreplyable"))).toContain("does not take a reply");
   });
 });

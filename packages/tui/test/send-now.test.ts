@@ -94,7 +94,7 @@ describe("onCompactionSettled (D3c)", () => {
     // A failure is the ONE harness line the person must notice: `level: "warn"`
     // (docs/feat/harness-notices.md S2.2). Success carries none.
     expect(onCompactionSettled({ ...idle, result: failed(new Error("down")) })).toEqual({
-      notice: warning("Compact failed: Error: down"),
+      notice: warning("Couldn't compact", "down"),
       send: "A\n\nB",
       restore: null,
     });
@@ -111,7 +111,7 @@ describe("onCompactionSettled (D3c)", () => {
     const cancelled = failed(rpc(DomainErrorCode.Cancelled));
     // A cancel is the person's own doing: info, never `warn` (S2.2).
     expect(onCompactionSettled({ ...idle, result: cancelled, sendNowOwns: true })).toEqual({
-      notice: info("Compaction cancelled — sending now."),
+      notice: info("Compaction cancelled · sending now"),
       send: null,
       restore: null,
     });
@@ -126,7 +126,7 @@ describe("onCompactionSettled (D3c)", () => {
 
   test("Cancelled with no send-now of ours (another client's cancel) → a failure; the rows are sent", () => {
     const out = onCompactionSettled({ ...idle, result: failed(rpc(DomainErrorCode.Cancelled)) });
-    expect(plain(out.notice)).toContain("Compact failed");
+    expect(plain(out.notice)).toContain("Couldn't compact");
     expect(out.send).toBe("A\n\nB");
   });
 

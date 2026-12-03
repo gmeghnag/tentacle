@@ -205,10 +205,12 @@ describe("S5 fix round 1: a deliberate delete is never blamed on a failure", () 
     api.report([]);
     await delay(120);
     const frame = t.frame();
-    expect(frame).toContain("Deleted sc-1.");
+    // D14: a deliberate delete is silent — the row leaves and no line is printed.
+    expect(frame).toContain("No scheduled wakes in this session");
+    expect(frame).not.toContain("Deleted");
     expect(frame).not.toContain("repeated failures");
     expect(frame).not.toContain("fired and is done");
-    // And no second line about the same wake: `Deleted sc-1.` is the whole story.
+    // And no second line about the same wake.
     expect(frame).not.toContain("is no longer scheduled");
     t.term.unmount();
   });
@@ -238,7 +240,8 @@ describe("S5 fix round 1: a deliberate delete is never blamed on a failure", () 
     api.report([]);
     await delay(120);
     const frame = t.frame();
-    expect(frame).toContain("Deleted sc-1.");
+    // D14: a deliberate delete is silent — the row leaves the dock, no line is printed.
+    expect(frame).not.toContain("Deleted");
     expect(frame).not.toContain("repeated failures");
     expect(frame).not.toContain("is no longer scheduled");
     t.term.unmount();

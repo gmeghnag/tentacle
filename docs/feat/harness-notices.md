@@ -1,6 +1,7 @@
 # feat/harness-notices — one grey voice for harness lines, grouped; compaction as a slot + separator
 
 > **Look superseded by [fix/notice-typed](../fix/notice-typed.md)** (one `○`, warnings say «Warning · »; no `◇`/`▲`).
+> **Words superseded by [feat/notices-wording](notices-wording.md)** (one headline + `⎿` reason, capitalised, `·` not `—`; the hides and merges).
 
 > **Status:** implementation approved (owner 17/11) — executing S1 → S2 → S3
 > **Branch:** `feat/harness-notices`

@@ -63,7 +63,7 @@ describe("nextSaveState", () => {
     const back = nextSaveState(again.state, "abcdef0123456789", { ok: true });
     expect(back).toEqual({
       state: { failing: false },
-      notice: info("Session abcdef01 saved again."),
+      notice: info("Session saved again"),
     });
     expect(nextSaveState(ok, "x", { ok: true })).toEqual({ state: ok, notice: null });
   });
@@ -90,14 +90,14 @@ describe("SessionSaver", () => {
       await saver.drain();
       expect(notices).toHaveLength(1);
       expect(notices[0]).toContain(
-        "Warning · Session not saved — couldn't write /var/folders/gf/v81rbpnx5pj5r3h9vm6rbqp00000gn/T/tentacle-saver-9MxlAs/flaky/s1.jsonl: EACCES: permission denied · the conversation continues · tentacle retries after the next turn",
+        `Warning · Session not saved — couldn't write ${join(dir, "flaky", "s1.jsonl")}: EACCES: permission denied · the conversation continues · tentacle retries after the next turn`,
       );
-      expect(notices[0]).toContain("s1.jsonl: EACCES: permission denied.");
+      expect(notices[0]).toContain("s1.jsonl: EACCES: permission denied");
 
       control.failing = null;
       saver.write(recordWrite(rec("s1", 3)));
       expect(await saver.drain()).toEqual([]);
-      expect(notices[1]).toBe("Session s1 saved again.");
+      expect(notices[1]).toBe("Session saved again");
       const loaded = await store.load("s1");
       // The recovering save landed (a log's updatedAt is its mtime, Q4).
       expect(loaded.status === "ok" ? loaded.record.messages : null).toEqual(rec("s1", 3).messages);
@@ -203,14 +203,14 @@ describe("SessionSaver", () => {
     saver.failed("abcdef0123", "could not read the history back: connection closed");
     saver.failed("abcdef0123", "again"); // still failing: no second notice
     expect(plain(notices)).toEqual([
-      "Warning · Session abcdef01 not saved — could not read the history back: connection closed. The conversation continues; tentacle retries after the next turn.",
+      "Warning · Session not saved — could not read the history back: connection closed · the conversation continues · tentacle retries after the next turn",
     ]);
     expect(await saver.drain()).toEqual([
       "[session] not saved: abcdef0123 — again (any file on disk is from an earlier save)\n",
     ]);
     saver.write(recordWrite(rec("abcdef0123", 2)));
     expect(await saver.drain()).toEqual([]);
-    expect(notices.at(-1)).toBe("Session abcdef01 saved again.");
+    expect(notices.at(-1)).toBe("Session saved again");
   });
 
   test("remove (a session deleted elsewhere): after a save in flight, never written back, nothing left to report", async () => {
@@ -241,7 +241,7 @@ describe("SessionSaver", () => {
     broken.remove("abcdef0123");
     expect(await broken.drain()).toEqual([]);
     expect(plain(notices)).toEqual([
-      "Warning · Session abcdef01's local copy could not be removed — EACCES.",
+      "Warning · Couldn't remove the local copy of the session — EACCES",
     ]);
   });
 });
