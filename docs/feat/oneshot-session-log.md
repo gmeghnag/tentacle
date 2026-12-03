@@ -1,0 +1,181 @@
+# feat/oneshot-session-log — One-shot runs save their session and their cost
+
+> **Status:** implementation (APPROVED — the owner delegated the details, 2026-12-04)
+> **Branch:** `feat/oneshot-session-log`
+> **Size:** M · **Blast:** load-bearing (AGENTS §7 persistence) · **Suited:** DeepSeek executes, Opus reviews in a fresh context
+> **Changelog:** `changelog.d/oneshot-session-log.added.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-04*
+
+**Problem.** A one-shot run (`tentacle -- <prompt>`) and the plain REPL (`--plain`) save nothing. When the run ends, its history is gone. The only trace is what it printed.
+
+**Why it matters.** In the DeepSeek slowness analysis, 11 of 126 runs died with `ContextFullError`. The cause could not be measured: there was no token count per request, so context growth had to be estimated. `eval/prune-real-usage` in `TODO.md` notes the same gap.
+
+**Why it happens.** Both commands call the agent directly and skip the code that saves sessions:
+- one-shot: `packages/cli/src/main.ts:3423` builds the agent, `:3443` runs it;
+- `--plain`: `packages/cli/src/main.ts:3000` → `packages/cli/src/repl.ts:38` (`new Session(agent)`).
+
+**Goal.**
+1. Save the session like an interactive one: same file, same writer, same locks. It can be resumed and listed.
+2. Record for each model request: prompt, cached and completion tokens, and model time. Record the time of each tool call. Make both cheap to read later.
+
+**Out of scope.** Auto-compaction. `contextPrune` defaults.
+
+**Repro.** A throwaway script (`proto.ts`, in the gitignored task scratch folder) ran the same prompt against one fake model in two ways: today's one-shot, and the design below. The fake model waits 300 ms, then asks for `sleep 0.4; echo hi`, then answers. The core of the new way:
+
+```ts
+const [a, b] = createChannelPair();
+const host = new SessionHost({ defaultCwd, identity, exposeTurnErrors: true, onTurnError,
+  createAgent: () => workerSessionBuild(buildAgent({ ...config, autoTitle: false }, {})) });
+new Connection(b, host, onError, { exposeInternalErrors: true });
+const saver = new SessionSaver(laptopSessionStore(sessionStoreDir(configDir, cwd)), notice);
+const rt = await createLocalRuntime({ channel: a, disposeTransport: () => b.close(),
+  permissions: new PermissionBroker(), saver, cwd, model, resume: null, interactive: false, sessionId: uid });
+const c = rt.createSession();
+for await (const ev of c.send("go")) { /* AnswerSplit, as today */ }
+await c.saveNow(); await rt.dispose(); await saver.drain();
+```
+
+Output, 2026-12-04 (shortened):
+
+```text
+===== ok =====
+out equal true "done 42\n"
+old trace: [tool] shell {"command": "sleep 0.4; echo hi"}     new trace: [tool] shell {"command":"sleep 0.4; echo hi"}
+requests 2 2 — the only field that differs is messages:
+  old user "go…"      new user "[Fri 2026-12-04 00:45 CET]\ngo…"
+drained []   files [ "<uid>.jsonl" ]   listed [[true,"go"]]
+turn_start ts …5077
+usage      ts …5384  round 0  promptTokens 100  completionTokens 10  cachedPromptTokens 60   messages 2
+message    ts …5384  user, then assistant
+call_started ts …5385
+message    ts …5840  tool, durationMs 454
+usage      ts …6146  round 1  promptTokens 200  completionTokens 20  cachedPromptTokens 150  messages 4
+message    ts …6146  assistant
+turn_end   ts …6146  end_turn
+===== fail0 (the first model call answers 400) =====
+err equal true   [error] ModelRequestError: model request failed with status 400: boom
+                 (the client itself throws "TurnFailedError: …"; the original came from onTurnError)
+file saved: user message, assistant note, turn_end stopReason "error"
+```
+
+The script imported the packages of the main checkout, because the worktree has no `node_modules`. The executor re-runs this check on the branch first.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-04 · **APPROVED** (delegated by the owner)*
+
+### Load-bearing assumption
+
+**The existing session path can run a one-shot unchanged, and that alone saves the session and its token counts.** The repro proves it. The code behind it:
+- `createLocalRuntime` accepts any channel (`packages/cli/src/local-runtime.ts:1373`), including an in-memory pair (`packages/transport/src/channel.ts:125`).
+- It saves through `SessionSaver` → `LogSessionStore` (`local-runtime.ts:1542`).
+- The daemon side already logs one `usage` entry per model request (`packages/daemon/src/hosted-session.ts:4605`).
+
+### Preconditions
+
+- **Tool time is already saved.** Each tool message carries `durationMs` (`packages/agent/src/agent.ts:339`, `packages/protocol/src/session.ts:126`). It measures only the tool's own run (`agent.ts:3547-3552`).
+- **Token counts are already saved.** The `usage` entry holds prompt, cached and completion tokens, model and message count (`packages/protocol/src/session-log.ts:314-331`).
+- **Model time can be computed from saved timestamps.** In the repro it gave 307 ms and 306 ms for a 300 ms model. No new field is needed.
+- **A reader exists.** `tentacle logs <uid> --usage [--json]` (`packages/cli/src/logs-cmd.ts:1011`, `packages/cli/src/usage-report.ts`).
+- **The daemon side saves nothing here.** Only a host given a `persister` writes (`packages/daemon/src/session-host.ts:406`). We give none, so the main thread is the only writer, as §7 requires.
+- **Approvals do not change.** Today's broker approves everything (`packages/cli/src/wiring.ts:1016`, `packages/core/src/permission.ts:414`). The client broker will do the same.
+- **The live usage update has no cached count** (`packages/daemon/src/mapping.ts:335-340`). The `[usage]` line must get it elsewhere (design step 5).
+- **A failure before the first event is not saved by the normal hooks** (`local-runtime.ts`, `saved()`: it flushes only if something changed). `saveNow()` (`:1156`) covers it.
+
+### Design
+
+1. **One new module, `packages/cli/src/oneshot-session.ts`.** It builds, in this process: a channel pair, a `SessionHost`, a `Connection`, the saver and `createLocalRuntime`. There is no second agent loop and no second writer.
+2. **No worker thread.** A worker protects the TUI's drawing; here nothing is drawn. The worker host also adds tools a one-shot does not offer today (move, schedules, apps, workflows, browser, desktop). So `createAgent` calls `buildAgent` with today's options and nothing from the host context.
+3. **No extra model call.** Pass `autoTitle: false`. The title is then the first prompt, as in the repro.
+4. **Broker.** One `PermissionBroker()` on the client and `interactive: false`. No hooks trust store, so project hooks stay declined as today.
+5. **`[usage]` line.** Wrap the `SaveTarget` given to `SessionSaver`. The wrapper collects `usage` entries (by entry id, so none counts twice) and passes every write on. `RunUsage` uses those rows; if there are none, it uses the live events. Format and position stay the same: last line of stderr.
+6. **Error line.** Keep the original error from `onTurnError` and print that. `[error] ContextFullError: …` then reads as today. Existing log searches depend on it.
+7. **End of run, on every path.** In order: `saveNow()` if the session opened, `dispose()`, `saver.drain()`, print any `[session] not saved: …` line, print `[usage]`, close MCP. The exit code is still decided by the run, not by the save.
+8. **Show the id at the start.** One stderr line: `[session] <uid> — resume: tentacle --resume <uid>`. It comes first so that a killed run still leaves its id.
+9. **MCP.** Connect before the first prompt, as today. Split the registering half out of `connectConfiguredMcp` (`wiring.ts:1743`) so that each agent build gets the tools. `--plain` connects none, as today.
+10. **`--plain`.** It uses the same module. `runRepl` takes an object with `send(prompt, signal)` instead of an `Agent`. A REPL closed with no prompt writes no file.
+11. **Events.** A small pure function drops the client-only events (for example `history_reset`) before `AnswerSplit`.
+12. **Report.** `usage-report.ts` gains:
+    - `modelMs` per row: the `usage` timestamp minus the timestamp of the nearest earlier `turn_start`, `base`, `message`, `media_message`, `replace`, `media_replace`, `truncate` or `usage` entry. Never below 0; absent if there is none.
+    - `tools`: one row per tool message with `callId`, `name` and `durationMs`. The name comes from the assistant message's `toolCalls`. Names go through `untrustedText` in the text table.
+    - totals `modelMs` and `toolMs`.
+    - the text table gains a model-time column and a per-tool summary (calls, total time). `--json` carries every row.
+
+    This works for saved interactive sessions too.
+
+#### Orchestrator decisions
+
+| Question | Decision | Reason |
+|---|---|---|
+| Normal or archived in lists? | **Normal** | `archivedAt` exists only in the daemon's sidecar (`packages/daemon/src/daemon-state-file.ts:161`). A daemon sidecar would hand the file to the daemon (§7). Consequence: `--continue` may pick a one-shot run if it is the newest. |
+| Which runs are saved? | **One-shot and `--plain`** | The TODO item asks for one-shot and the brief names both. |
+| A switch to turn it off? | **No** | Interactive sessions have none. Consequence: prompts given to scripts are now kept on disk. The changelog says so. |
+| New field for model time? | **No** | It can be computed. No `protocol.d` note. Limit: it includes the small harness work before the request, and retries. |
+| Date line in the prompt | **Accept** | Interactive sessions add it (`hosted-session.ts:769`). It is the one change the model sees. |
+| `[tool]` arguments re-spaced | **Accept** | The arguments pass through JSON. Only spacing changes. |
+| Sub-agent requests | **Not per row** | Same limit as interactive sessions. `[usage]` still counts them from live events. |
+
+No choice weakens a §7 trust rule, so there are no owner questions.
+
+### Files
+
+1. `packages/cli/src/usage-report.ts` — model time, tool rows, totals.
+2. `packages/cli/src/run-usage.ts` — accept rows from the log.
+3. `packages/cli/src/wiring.ts` — split out MCP registration.
+4. `packages/cli/src/oneshot-session.ts` — new.
+5. `packages/cli/src/repl.ts`, `packages/cli/src/terminal.ts` — take a sender.
+6. `packages/cli/src/main.ts` — both call sites. Keep the comment `// A one-shot prompt`: `wiring.test.ts:627` and `:1222` search for it.
+7. Tests (below) and `changelog.d/oneshot-session-log.added.md`.
+
+No change in `protocol`, `daemon`, `client` or `tui`.
+
+### Failure modes
+
+| Case | What happens |
+|---|---|
+| Model fails on the first call | `saveNow()` saves prompt, note and `turn_end: error`. Exit 1. |
+| `ContextFullError` mid-run | All finished rounds are on disk. Exit 1, same error text. |
+| Ctrl+C | The turn is cancelled and saved. Exit code as today. |
+| SIGKILL or crash | The file ends at the last saved round. Loading closes the cut turn. |
+| Disk full or no permission | The answer still prints. One `[session] not saved` line. Exit code unchanged. |
+| Slow disk | Waits are bounded: 3 s in `dispose`, 10 s in `drain`. |
+| Session cannot open | `[error]`, `[usage]`, exit 1. No "not saved" line for a session that never existed. |
+| Resumed while still running | Existing lock and set-aside rules. Nothing new. |
+| Two runs at once | Each has its own uid and file. |
+| Provider reports no usage | No `usage` entry, `rounds=0` as today, `modelMs` absent. |
+| Context reset mid-run | With `keepSuperseded` off the report covers the current segment. `[usage]` still counts every round collected. |
+| Background job ends mid-run | One line, never two. |
+
+### Tests
+
+Write each test first and show it red. Then break the code as noted and check that it fails again.
+
+- `packages/cli/test/oneshot-session.test.ts` (new, fake HTTP model as in `output-streams.test.ts`):
+  1. A run leaves one `<uid>.jsonl` with the messages and one `usage` entry per request. *Red today: no file.*
+  2. `--resume <uid>` resolves the same history, the list shows it, and no sidecar exists.
+  3. First call fails: the file exists and ends with `turn_end` `error`. *Break: remove `saveNow()`.*
+  4. The error line keeps the original class name. *Break: print the client's error.*
+  5. The request offers exactly today's tools, and no title request is sent. *Break: use the worker's host; leave `autoTitle` on.*
+  6. The sessions folder is not writable: the answer prints, one `not saved` line, exit 0.
+  7. Ctrl+C mid-turn: saved and closed as cancelled.
+  8. A tool that needs approval runs without a prompt; project hooks do not run.
+  9. A background job's exit prints once.
+  10. An MCP tool is in the first request.
+- `output-streams.test.ts` — must stay green as it is: answer alone on stdout, `[usage]` last with `cached=210`. *Break: skip the collector → `cached=—`.*
+- `run-usage.test.ts` — log rows beat live rows; the same entry twice counts once; no log rows → live rows.
+- `usage-report.test.ts` — model time after `turn_start`, after a tool message and after another `usage`; a `title` entry in between does not move it; two parallel tools keep their own times; a tool with no `durationMs` is absent, not 0; totals.
+- `repl.test.ts` — adapt to the sender; two prompts land in one file; no prompt leaves no file.
+
+**Gate.** The narrow file while working. `bun run check` before done. Baseline for `output-streams`, `repl` and `usage-report` in this worktree: 34 pass, 0 fail.
+
+### Notes / debt
+
+- Nothing is purged automatically, so frequent one-shot runs grow the sessions folder.
+- Review must attack: single writer, one broker, the last save on every exit path, and the tool list staying as it is today.
+
+## Execution
+
+## Review
