@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import chalk from "chalk";
+import { resolve } from "node:path";
 import { render } from "ink-testing-library";
 import stringWidth from "string-width";
 import { App, type SessionController } from "../src/App.tsx";
 import { StatusBar } from "../src/components/StatusBar.tsx";
 import type { ContextOpen } from "../src/status-view.ts";
 import type { TargetBadge } from "../src/target-view.ts";
-import { tokens } from "../src/theme.ts";
+import { setThemeMode, themeMode, tokens } from "../src/theme.ts";
 import type { SessionActivity } from "../src/turn-feed.ts";
 import { inertSession } from "./session-stub.ts";
 
@@ -97,6 +98,11 @@ describe("target badge (left of the status bar)", () => {
   test("final pass (6): the prefix (colon included) is dim, the name keeps the accent colour (SGR kept)", async () => {
     const level = chalk.level;
     chalk.level = 3;
+    // The SGR runs asserted here are the DARK palette's AT LEVEL 3: pin the mode
+    // after the level, so an ambient light-terminal signal (COLORFGBG, the probe)
+    // cannot swap the dim attribute for the light palette's grey.
+    const mode = themeMode();
+    setThemeMode("dark");
     const app = render(
       <App
         createSession={session()}
@@ -117,6 +123,7 @@ describe("target badge (left of the status bar)", () => {
       expect(raw).not.toContain(`${ACCENT}docker:`);
     } finally {
       chalk.level = level;
+      setThemeMode(mode);
       app.unmount();
     }
   });
@@ -124,6 +131,8 @@ describe("target badge (left of the status bar)", () => {
   test("final pass (6): the same split for `kubernetes:` and for the cut `k8s:`", () => {
     const level = chalk.level;
     chalk.level = 3;
+    const mode = themeMode();
+    setThemeMode("dark");
     try {
       const pod = "etcd-guard-sharedocp419-f84rv-master-0";
       const target = { engine: "kubernetes" as const, name: pod, container: "guard" };
@@ -135,12 +144,15 @@ describe("target badge (left of the status bar)", () => {
       expect(narrow).toContain(`${ACCENT}etcd…er-0/guard`);
     } finally {
       chalk.level = level;
+      setThemeMode(mode);
     }
   });
 
   test("final pass (7): `auto-accept on` is golden yellow (autoAcceptHex), `off` stays dim", () => {
     const level = chalk.level;
     chalk.level = 3;
+    const mode = themeMode();
+    setThemeMode("dark");
     try {
       const on = render(<StatusBar {...bar} columns={120} autoApprove />).lastFrame() ?? "";
       expect(on).toContain(`${GOLD} ⏵⏵ auto-accept on `);
@@ -151,6 +163,7 @@ describe("target badge (left of the status bar)", () => {
       expect(tokens.dark.autoAccept).not.toBe(tokens.dark.accent);
     } finally {
       chalk.level = level;
+      setThemeMode(mode);
     }
   });
 

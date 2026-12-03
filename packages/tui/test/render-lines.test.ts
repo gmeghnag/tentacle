@@ -22,7 +22,7 @@ import {
   wrapLines,
 } from "../src/render-lines.ts";
 import type { DisplayItem, ToolItem } from "../src/state.ts";
-import { theme } from "../src/theme.ts";
+import { setThemeMode, theme, themeMode } from "../src/theme.ts";
 import { FIXTURES } from "./chart-fixtures.ts";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping ANSI SGR codes
@@ -31,11 +31,17 @@ const strip = (s: string): string => s.replace(/\x1b\[[0-9;]*m/g, "");
 // The harness has no TTY, so chalk is off; the conceal bytes of the OFF phase
 // are the property under test (same seam as `read-highlight.test.ts`).
 const level = chalk.level;
+// The SGR bytes below are the DARK palette's: pin the mode, so an ambient
+// light-terminal signal (`COLORFGBG`, the probe) cannot turn the header's dim
+// rows into the light palette's truecolor grey.
+const initialMode = themeMode();
 beforeAll(() => {
   chalk.level = 3;
+  setThemeMode("dark");
 });
 afterAll(() => {
   chalk.level = level;
+  setThemeMode(initialMode);
 });
 
 const opts = { expandAll: false };
@@ -2324,8 +2330,10 @@ describe("the startup header (docs/feat/tui-mascot.md D4)", () => {
     expect(strip(lines[0] ?? "")).toBe("tentacle 0.7.1");
     expect(strip(lines[1] ?? "")).toBe("deepseek-v4 · ~/tentacle");
     expect(strip(lines[2] ?? "")).toBe("/help for commands");
-    // No sprite colour either: not one truecolor SGR sequence in the header.
-    expect(lines.join("\n")).not.toContain("38;2;");
+    // No sprite colour either: not one of the SPRITE's own SGR sequences (the
+    // text rows are deliberately grey, so `38;2;` alone is not the property).
+    expect(lines.join("\n")).not.toContain("38;2;123;63;192"); // #7B3FC0, the soft outline
+    expect(lines.join("\n")).not.toContain("48;2;");
   });
 
   test("narrow: three text rows, no sprite glyph", () => {

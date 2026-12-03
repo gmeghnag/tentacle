@@ -2956,8 +2956,8 @@ describe("cli main: --engine", () => {
         // (`process.cwd()` after a chdir is already physical, so target = realpath here.)
         const real = realpathSync(dir);
         expect(r.workspace?.masks).toEqual([
-          { path: join(real, "secret.txt"), file: true, label: secret },
-          { path: join(real, "config"), file: false, label: "tentacle's config" },
+          { path: inContainer(join(real, "secret.txt")), file: true, label: secret },
+          { path: inContainer(join(real, "config")), file: false, label: "tentacle's config" },
         ]);
       } finally {
         if (before === undefined) await rm(path, { force: true });
