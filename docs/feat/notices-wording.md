@@ -257,3 +257,9 @@ Not done (unchanged): `carried-settings` «Container config» line (shared with 
 *— claude-opus-5-5, 2026-12-03*
 
 Typecheck and lint clean. The HIGH finding is fixed (the impossible `"turn"` filter removed). Mutation (c), `dsml_leak` a no-op on the TUI fold: reask-parity 19 pass, 1 fail (non-vacuous; reverted, tree clean). The MEDIUM scope findings are unchanged: the task is still PARTIAL (D14, D15, HIDE rows, sweep, sweep guard, frame tests, e2e, mockup kit, doc pointers), and the D1/D7 and (f) mutations are not run. Not mergeable as a whole task.
+
+### Round 3
+
+*— claude-opus-5-5, 2026-12-03*
+
+Typecheck and lint clean; the touched tests give 231 pass, 0 fail. Mutation: the `/copy` success path made a no-op gives 1 fail in `app-commands` (reverted, tree clean). D14 for `/copy`, pairing and mouse, and D15 for the container replace and the attach auto-accept, hold. The MEDIUM scope findings stay open: the REWORD/MERGE sweep, the sweep-guard and frame tests, the remaining HIDE rows and the «Deleted …» lines, the `carried-settings` line, e2e, the mockup kit, the doc pointers and mutation (f). The task is still PARTIAL.
