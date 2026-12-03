@@ -263,6 +263,46 @@ which differ only on win32. Natural red: the pin test failed on a mis-ordered `u
 **Needs:** approval for `ssh`/`scp` to the Windows test PC (per-file runs, then the full
 serial suite), or an owner-approved split with a TODO item for the open rows.
 
+### Fix round 2
+
+*— claude-code agent (`AI_AGENT=claude-code_2-1-332_agent`; the model id is not exposed to this
+session), 2026-12-03*
+
+**This round answers the two MEDIUMs of Review round 2. No test or product file changed:** both
+findings are about scope and verification, not about a defect the reviewed diff introduces, so the
+round-1 diff stands as measured (388 pass / 0 fail on the Mac).
+
+1. **MEDIUM (scope) — FIXED on this side, the owner's OK is the missing half.** `TODO.md` now
+   carries the split as **`fix/windows-test-triage-3`**, naming all 39 open rows by file and count:
+   26 test-side rows whose cause needs a run + 13 class-H product candidates (26 + 13 = 39 =
+   109 − 49 − 21), with the Windows-PC run as its step 0. That is the review's option B («an
+   owner-approved split with a TODO item naming them»). Its option A («do them») is blocked by
+   finding 2 — an edit made with no run is exactly what round 1 did; extending it by 39 more rows
+   would multiply unverified changes instead of removing them.
+2. **MEDIUM (no Windows run) — NOT FIXED; blocked, escalated to the owner.** The per-file red for
+   round 1's 21 rows, their green, and the full-serial after count all need the Windows test PC.
+   This session has no usable route to it: an ssh key for that PC exists in the ssh directory, but
+   no `Host` entry, address or user name for it is recorded anywhere in the tree (a search of the
+   worktree finds none; the scrub task removed them), and guessing an address/user is not something
+   I will do. Decision needed: the owner gives an address+user (or approves `ssh`/`scp`)
+   for one round of per-file runs and then one full serial run — or approves the deferral, which is
+   already written down as that split task's step 0, so no row is silently lost. Nothing in this doc
+   claims a win32 result it does not have.
+
+**Red before green / mutations:** no code or test changed in this round, so there is no red of a
+product property to show — the only edits are `TODO.md` and this section. `TODO.md` has exactly one
+consumer, `apps/mobile/test/e2e-gate.test.ts:318-330` (it requires a `e2e flow `<name>`` TODO line
+per quarantined/known-bug flow); no flow was added or re-tagged, so the new line is inert for it.
+That dependency is not vacuous — hiding the file (`mv TODO.md TODO.md.mut`) makes that test file
+error out (`39 tests, 1 error`, against `41 pass` with it present), and `TODO.md` was moved straight
+back. That file also RUNS in this worktree (round 1 said it did not): `41 pass / 0 fail` with the
+new line in place. The split's numbers come from the `Fix round 1` ledger (49 in the first round +
+21 here = 70 of the 109 baseline fails).
+
+**Gate (Mac, narrow — the full one is the orchestrator's):** `scripts/test/posix-only.test.ts`
+7 pass / 0 fail; `apps/mobile/test/e2e-gate.test.ts` 41 pass / 0 fail. No file outside documentation
+changed since Round 2's measured 388 pass / 0 fail.
+
 ## Review
 
 *— claude-sonnet-5-5, 2026-12-03* (fresh context. The brief asked for a `claude-opus-5-5`
