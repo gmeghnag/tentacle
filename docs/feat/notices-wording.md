@@ -308,3 +308,19 @@ object diffs, which a string swap cannot update safely). Also not done: e2e
 flows, the mockup-kit regeneration, the doc pointers, and mutations (f)'s
 recorded run. Round 4 is therefore a partial sweep, honestly: sources done,
 goldens 94 short.
+
+## Review
+
+### Round 5
+
+**Verdict: REQUEST-CHANGES**
+
+1. HIGH — the gate is red: `bun run test` gives 24316 pass / 16 skip / 94 fail (re-run here). Typecheck and lint are clean. The failures are goldens that still assert the OLD strings (for example `voice-session.test.ts:282` and `:296`, `engine-runtime.test.ts`, `send-now-app.test.tsx`), so the sources and the tests disagree.
+2. MEDIUM — e2e flows, the mockup-kit regeneration, doc pointers and the mutation (f) record are still not done (Fix round 4 says so). The simulator gate was not run, since the unit gate is red.
+3. Not run: mutation of `notice-wording.test.ts` and the premise table. Neither means anything while the gate is red.
+
+Attacks tried: gate re-run (found the 94 failures); lint and typecheck (clean). The sweep guard's red-before-green is claimed in the doc, not re-verified.
+
+Executor: honest about the red gate (DeepSeek, Fix round 4).
+
+*— claude-opus-5-5, 2026-12-04*
