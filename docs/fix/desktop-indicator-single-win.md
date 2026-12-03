@@ -286,6 +286,32 @@ The one finding of Review round 2 — **HIGH «the precondition and the Windows 
 **Gate:** `bun run lint` clean (3126 files), `bun run typecheck` clean. `cargo` was refused in this session, so I ran no Rust tests.
 **Regressions in `HEAD~1`:** none. The change is one `cfg` line, a changelog fragment and doc text. The doc mentions `~/.rustup`, a generic path, not a user path: privacy OK.
 
+### Round 2 (code) — first review of the Rust diff
+
+*— claude-opus-5-5, 2026-12-03* (fresh context; same model family as the planner and the earlier reviewers, so shared blind spots are possible)
+
+**Verdict: REQUEST-CHANGES.** All round-1 findings are closed: the code is committed, `lib.rs:30` has its gate back, and the fragment is present. But no arm can succeed on Windows (finding 1).
+
+1. **HIGH: the first arm is always refused.** `wire.rs:350` reads `controls_live = probe::controls_live()`, which is `HOTKEY_LIVE && TAP_LIVE`, **before** `controls::request_arm()` (`wire.rs:374`) registers the hotkey. The branch no longer registers the hotkey at start: the trial registers and then unregisters at once (`controls.rs` `pump`). On a helper with no token, `HOTKEY_LIVE` is therefore false. `latch.arm(…, false, …)` returns `ControlsLost`, so the arm is refused with `stopped` («no kill switch or input tap»). The refusal empties the latch, the latch's release unregisters the hotkey again, and every later arm fails the same way. It fails closed, so it is not unsafe, but the feature cannot work. None of the 71 tests drives `wire::arm`, so none caught it. Fix: read the controls after `request_arm` returns true (the hotkey is then live, and `TAP_LIVE` too). Add a test that shows it red today.
+2. **MEDIUM: one lost arm post breaks every later arm.** `one_arm_request` (`controls.rs:269`) leaves its `Sender` in the queue when it times out. Each `WM_APP_ARM` answers the OLDEST sender (`:298`). If a post is lost (`post` with no window yet, or `PostMessageW` failing), the queue holds one sender more than there are messages, and from then on each arm's message answers the previous, dead sender. Every arm then waits 1 s and is refused, until the helper restarts. Also, `drain(..1)` **panics** on an empty Vec (end 1 > len 0), so the `else return` after it never runs. A panic in an `extern "system"` `window_proc` aborts the process, and any process in the session can post `WM_APP+3` to the window. Fix: one request id or slot per arm, and a timed-out arm removes its own sender.
+3. **MEDIUM: the release check is not taken under the latch lock** (`controls.rs:364`, `:369`). D4 says «checks again under the latch lock». The code reads `latch_empty()` and `in_flight()` in two separate `with_latch` calls. Here is the sequence. The pump answers an arm `true` and moves on to a queued `WM_APP_RELEASE`. The arm stores its token and ends its in-flight count between those two reads. The first check passes, and the hotkey is unregistered. The second check sees the token and re-registers, but it ignores the result of `register_hotkey()`. Another new helper's start-up trial (which calls `RegisterHotKey` before it looks at `armed`) can take the keys in that window. A token is then live with no kill switch, and only the input hooks still stop it. The window is narrow, but this is the stop path. Fix: one `state::latch_idle()` read for each check, and if re-registering fails, `stop_all`.
+4. **LOW: the 1 s timer does not release** (`tray.rs:399` runs only `flush_stop` and `tick`). D4 says the timer repairs a lost `WM_APP_RELEASE`. It works today only by a side effect: `tick` → `add_icon` → `state::view()` → `with_latch` posts the release again. Call `release_armed_if_idle()` explicitly.
+5. **NIT:** `group_os.rs:52`: `impl Drop for MutexLocks {    fn drop` is not formatted by rustfmt.
+
+**Race classes (Implementation failure modes, and the macOS round-1 classes):**
+- Stop during an in-flight arm: **handled** (`latch.rs` `stop_seq`; `stop_all` bumps it even with no tokens).
+- Disarm during the arm's wait: **handled** while the arm is in flight (`disarm_seq`). A disarm that arrives **before** the arm begins is not recorded. `wire.rs` runs one thread per request, so «arm, then disarm» can be reordered and a removed token can come back. This is the same as macOS, but I did not verify that macOS closes it. Open.
+- Lock released while an arm is in flight: refused, fail closed (a cached `holds_armed` that is freed before `handle_arm_request` leads to `false`). See finding 3 for the hotkey window.
+- A helper's check mistaken for a real hold: `OpenMutexW` creates nothing, `others_*` is never asked about a lock I hold (D7), and a transient wrong `busy` is the documented case. **OK.**
+- Stop, then another process arms: B never waits (D2), so a B that asked before the stop got `busy`. **OK.**
+- Exit of the armed process: the kernel closes its handles and its window, so the hotkey goes with it. **OK.** The dead icon is documented debt.
+- Pump not answering: refused after about 1.1 s. A late answer finds `in_flight == 0` and undoes itself. **OK**, apart from finding 2.
+
+**Mutations: NOT RUN.** The permission layer refused every `cargo` invocation in this session, by full path too. So host `cargo test`, the msvc `cargo check` and the three mutations I planned (`latch.rs` `stop_seq` check, `controls.rs:369` second check, `wire.rs:350` order) are unverified by me. Tree untouched (`git status` clean apart from this doc).
+**Could not verify:** any Windows run, and the live two-helper check.
+
+VERDICT: RC
+
 ## Appendix — history
 
 Superseded Execution note (round 1, wrong: the tree *did* have ~1800 Rust lines, and a toolchain is on the Mac):
