@@ -221,6 +221,10 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
     // (EACCES), so "a stale socket vs a live hub" is a POSIX property; the pipe's
     // own second-start row still runs.
     ["packages/cli/test/browser-host.test.ts", 1],
+    // +1 (fix/windows-test-triage-2): the live-relay hand-over dials the run's
+    // control socket — an AF_UNIX path on POSIX, a named pipe (recorded in
+    // owner.json) on win32, which this fixture writes none of.
+    ["packages/cli/test/main.test.ts", 1],
     // +1 (fix/windows-test-triage-2): `daemon stop` is the SIGTERM path, which
     // win32 refuses (`daemon-stop.ts`); daemon-stop.test.ts pins the refusal.
     ["packages/cli/test/ps-dispatch.test.ts", 1],
@@ -262,6 +266,9 @@ const PINS: Readonly<Record<Reason, readonly [string, number][]>> = {
 const PINNED_MODE_ASSERTS: readonly [string, number][] = [
   ["packages/agent/test/tool-output-round2.test.ts", 1],
   ["packages/agent/test/tool-output.test.ts", 4],
+  // +1 (fix/windows-test-triage-2): the browser wrapper's executable bit; the
+  // rest of that row (the script's text) still runs on Windows.
+  ["packages/cli/test/browser-install.test.ts", 1],
   ["packages/cli/test/config-main.test.ts", 1],
   ["packages/cli/test/config-migrate.test.ts", 1],
   ["packages/cli/test/config-run.test.ts", 3],

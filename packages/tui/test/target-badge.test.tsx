@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import chalk from "chalk";
 import { resolve } from "node:path";
+import chalk from "chalk";
 import { render } from "ink-testing-library";
 import stringWidth from "string-width";
 import { App, type SessionController } from "../src/App.tsx";

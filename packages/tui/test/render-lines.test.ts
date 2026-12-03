@@ -22,7 +22,7 @@ import {
   wrapLines,
 } from "../src/render-lines.ts";
 import type { DisplayItem, ToolItem } from "../src/state.ts";
-import { setThemeMode, theme, themeMode } from "../src/theme.ts";
+import { setThemeMode, theme, themeMode, tokens } from "../src/theme.ts";
 import { FIXTURES } from "./chart-fixtures.ts";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping ANSI SGR codes
@@ -2330,10 +2330,18 @@ describe("the startup header (docs/feat/tui-mascot.md D4)", () => {
     expect(strip(lines[0] ?? "")).toBe("tentacle 0.7.1");
     expect(strip(lines[1] ?? "")).toBe("deepseek-v4 · ~/tentacle");
     expect(strip(lines[2] ?? "")).toBe("/help for commands");
-    // No sprite colour either: not one of the SPRITE's own SGR sequences (the
-    // text rows are deliberately grey, so `38;2;` alone is not the property).
-    expect(lines.join("\n")).not.toContain("38;2;123;63;192"); // #7B3FC0, the soft outline
-    expect(lines.join("\n")).not.toContain("48;2;");
+    // No sprite colour either: not one of the SPRITE's own SGR sequences — every
+    // tone of every mascot palette, foreground and background (the text rows are
+    // deliberately grey, so a bare `38;2;` is not the property).
+    const spriteTones = new Set(
+      Object.values(tokens.dark.mascot.tones).flatMap((tone) =>
+        Object.values(tone).flatMap((hex) => {
+          const rgb = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)).join(";");
+          return [`38;2;${rgb}`, `48;2;${rgb}`];
+        }),
+      ),
+    );
+    for (const sgr of spriteTones) expect(lines.join("\n")).not.toContain(sgr);
   });
 
   test("narrow: three text rows, no sprite glyph", () => {

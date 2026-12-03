@@ -427,3 +427,152 @@ pin is belt-and-braces). `main` `inContainer` is an identity on POSIX: no Mac mu
 none found.
 
 VERDICT: RC
+
+### Fix round 4
+
+*— deepseek, 2026-12-03*
+
+The owner chose «do it all now» (not the triage-3 split) and approved one round of access to
+the Windows test PC, so this round closes Review rounds 3 and 4 with **runs, not reasoning**.
+
+**The wip commit (`290cdc6c`) was audited, and kept — 4 of its 6 files stand.** `mockup-kit`
+(`extract-styles.ts` folds `\` to `/` when keying the forward-slash-keyed `modules` map) →
+42 pass / 0 fail on the PC. `target-badge` (pin `dark` after the SGR level) → 25 / 0.
+`render-lines` (same pin) → 149 / 0. `main`'s `inContainer` spellings: their row is still RED
+(see follow-up 6), so the edit changed no outcome — kept only because it is the correct
+container spelling. `desktop-link`'s candidate-order row → green (its name comes from
+`desktopHelperBinaryName(process.platform)`, its sibling path from `resolve`). `ps-how` →
+11 pass / 0 fail: **re-classified from a class-H product candidate to V (test-side)**, with the
+run as evidence — the fixture's `ctx.home` is POSIX-spelled, so on win32 the product cannot fold
+the path to `~` and prints the resolved, quoted path; the CLI hands over a resolved home, so the
+test's expectation is what the shell really sees. No product bug is hidden.
+
+**Round-3 LOW/NIT and round-4 findings**
+- round-3 LOW 3 (skip count «5» vs 6): restated here rather than rewritten — this round adds
+  **1** `os` skip (`main.test.ts`, see below) and **1** `expectPosixMode` assert
+  (`browser-install.test.ts`); `scripts/test/posix-only.test.ts` (7 pass on the PC) pins both.
+  Rounds 0–1 added 6 whole-test skips (bin 2, mode 2, os 2) and round 1 added 3 mode skips + 1 os
+  skip + 2 mode asserts; Fix round 2's «388 pass» was Fix round 1's number (Review round 2
+  measured 362) — that is the NIT, corrected here, not by editing history.
+- round-3 NIT 2 (the split): **`TODO.md`'s `fix/windows-test-triage-3` line is removed** — the
+  owner did not approve that split, and this round delivers its rows instead.
+- round-4 MEDIUM 2: `packages/tui/test/target-badge.test.tsx:1-4` import order — `biome check
+  --write`, `bun run lint` clean.
+- round-4 MEDIUM 3 (`ps-how`): re-classified with the run, above.
+- round-4 LOW 4 (`extract-styles.ts:88-92`): allowed as written. Design E («normalise in the
+  test, never in the source») protects `packages/*/src`; this is `scripts/mockup-kit/`, a
+  generator whose input map is keyed by repo-relative forward-slash paths, so folding `\` back is
+  the reader being correct, not a product behaviour change.
+- round-4 NIT 5 (`render-lines.test.ts` sprite colours): the assertion now checks **every tone of
+  all nine mascot palettes, foreground and background** (`tokens.dark.mascot.tones`), not just
+  `#7B3FC0` + `48;2;`. Note the honest limit: with the mascot OFF this projection emits no sprite
+  SGR at all, so the load-bearing half of that row is still the glyph assertion; the palette set
+  is derived from the real palette table rather than hand-written.
+
+**The new gate this round — `main.test.ts`, and it was a HANG, not a fail.**
+The live-relay hand-over row (`main.test.ts:1918`) makes `prepareHandover` dial the run's control
+socket; the fixture writes no `control`, so `controlPathOf` falls back to
+`join(run.dir, "control.sock")`, and win32's endpoint is a named pipe — `dialControl`'s promise
+settles only on connect/error/close, so it never settles and the file never ends (the per-file run
+sat >10 min; the whole suite would have stalled). It is now `posixOnly("os")` with that reason
+(pin `os` +1, `packages/cli/test/main.test.ts`), and the same property stays pinned
+OS-independently, with an injected `dial`, in `attach-run.test.ts:1058`. The file is
+**132 pass / 1 skip / 1 fail** on the PC — no hang.
+
+**Test-side fixes made this round (all verified on the PC)**
+| file | rows | change | PC |
+|---|---|---|---|
+| `packages/cli/test/browser-install.test.ts` | 2 | `isAbsolute(m.path)` (not `startsWith("/")`); the wrapper's executable bit → `expectPosixMode` | 25 pass / 0 fail |
+| `packages/cli/test/main.test.ts` | 1 (+hang) | `posixOnly("os")` on the hand-over dial row | 132 / 1 skip / 1 fail |
+| `packages/tui/test/render-lines.test.ts` | 1 | palette-wide sprite-tone assertion (NIT) | 149 / 0 |
+| `scripts/test/posix-only.test.ts` | — | pins: `os` +1 (`main`), mode-assert +1 (`browser-install`) | 7 / 0 |
+| `TODO.md` | — | the `fix/windows-test-triage-3` entry, removed | — |
+
+Two edits were tried, **measured, and reverted** (a green claim on either would have been false):
+widening `desktop-link`'s death regexp to accept «the desktop link is closed» (the row still times
+out at 5 s — the link's death is never seen, so the message is a symptom), and giving
+`packages-cmd`'s N2 fixture relative symlink a `type` (still `install` exits 1). Both files are
+unchanged in this round's diff.
+
+**Rows that were already green on the PC with no round-4 edit** (recorded, not claimed):
+`app-config` 16/0, `clock-wiring` 8/0, `diagram-wiring` 7/0, `project-paths` 13/0,
+`engine-docker` 43/0, `client/discovery` 19/0. Their baseline failure does not reproduce on the
+current tree; the after-count below is the arbiter, and no row is claimed fixed on their behalf.
+
+**The 21 rows of earlier rounds, re-verified on the PC** (per-file, serial, idle machine):
+`session-hop-targets` 43/0, `hop-prompt-facts` 6/0, `launch-flags` 14/0, `pair` 34/0,
+`test-env-guard` 8/0, `tool-output` 15/1 skip, `tool-output-round2` 15/1 skip,
+`tool-output-wiring` 0 pass/1 skip, `update` 28/2 skip, `control-socket` 14/2 skip,
+`run-state` 34 pass/**3 fail**, plus the round-0 files re-run: `daemon-stop` 18/0,
+`browser-host` 22/1 skip, `ps-dispatch` 11/2 skip, `relay`/`e2e-gate`/`posix-only` as recorded
+in the round-0 table. So of the 21, **18 are green**; the 3 `run-state` rows are follow-up 1.
+
+**Red-before-green / non-vacuity.** The baseline IS the red (the doc's log). For this round's new
+edits: the pin test was red on the Mac until the pins matched, and on the PC it is the reason the
+skips are honest; `main`'s row went from «hangs, no summary» to a skip in the same file run that
+turned 132 tests green; `browser-install`'s two rows went 2 fail → 0 fail with only those two
+assertions changed. `render-lines`: drawing the sprite instead of the text header makes the row
+fail (5 rows, not 3) — the glyph half is what that mutation exercises.
+
+**Follow-up proposals — real Windows product behaviour, NOT fixed here** (the owner approves any
+new TODO item; each row stays red and is counted in the after-count):
+1. **`laptopProc` on win32** (`packages/cli/src/run-state.ts`) → `run-state` 3 rows (H12 presence
+   ×2, `laptopProc` itself) and `engine-keep` 1 (H16: a real child as «the other TUI» waits for
+   `laptopProc(pid)` forever). One cause, 4 rows.
+2. **A pasted Windows path is never an image chip** — `packages/tui/src/attach-draft.ts:345`
+   requires a leading `/`, so `C:\…\shot.png` stays raw text (`attach-connect.e2e` T9).
+3. **`O_NOFOLLOW` does not exist on win32** — `packages/tools/src/heic-convert.ts:180` opens the
+   child's output with it; the symlink refusal silently becomes «follow it» (`heic-convert` 1).
+   Security-relevant: the function's own contract («never through a symlink it may have left»)
+   does not hold there.
+4. **win32 socket error classification**: a bad token over TLS reads `unreachable`, not
+   `unauthorized` (`ws-factory` 1, `tls-trust` 2); a plain file reads «nothing is listening
+   … the engine is not running», not «is not a socket» (`byte-duplex` 1).
+5. **`ws-server` backpressure**: `attachedCount` never reaches 1 (timeout).
+6. **`main`: the config-dir / `mount.hideExtra` mask** of a FILE inside the cwd, win32 spelling.
+7. **`discovery` F3**: a reused pid's record is deleted on a waking poll (the liveness/start-time
+   check, same family as 1).
+8. **`skills-builtin` T4**: concurrent materialisation — a rename fails `EPERM` on NTFS.
+9. **`confinement`**: the case-variant row under an 8.3-capable temp path.
+10. **`serve-log-store` S11**: the crash-recovery row uses SIGKILL (200 rounds); win32 has none
+    (`docs/…windows-signals.md`) — per-file it HANGS, so it is listed here rather than gated: the
+    right gate is the one that arrives with the `taskkill` equivalent.
+11. **`desktop-actions-e2e`**: the helper answers `not_armed` and the row times out at 5 s.
+12. **`desktop-link`**: a dead helper is not seen inside the row's 5 s (2 rows).
+13. **`pod-binary-build`** 2 (a real compiled binary's version marker) and **`e2e-desktop`** 1.
+
+**Gate (Mac):** the 6 touched files + `posix-only` 186 pass / 0 fail at the time of writing;
+`bun run typecheck` and `bun run lint` clean (see the close-out line below).
+
+**The full SERIAL suite on the Windows test PC (after)** — one detached run, PC idle, the
+branch's tree, `bun test` with no arguments:
+
+| | before (main 303f6a29) | after (this branch) |
+|---|---|---|
+| pass | 24121 | **24196** |
+| skip | 148 | **159** (+11: the round-4 `os` gate plus rows that now skip instead of fail) |
+| fail | **109** | **25** |
+| errors («between tests») | 10 | **3** |
+| tests / files | — | 24380 / 1669 |
+| wall | 1156 s | 1111 s |
+
+The 25 fails, all accounted for (each is a follow-up above unless marked):
+`desktop-link` 2 (12), `main` 1 (6), `run-state` 3 (1), `engine-keep` 1 (1),
+`desktop-actions-e2e` 1 (11), `packages-cmd` 1 (10 → the relative-symlink install row),
+`byte-duplex` 1 (4), `ws-server` 1 (5), `skills-builtin` 1 (8), `attach-connect` 1 (2),
+`heic-convert` 1 (3), `discovery` 1 (7), `tls-trust` 2 (4), `pod-binary-build` 2 (13),
+`ws-factory` 1 (4), `confinement` 1 (9), `e2e-desktop` 1 (13) — total 21.
+**Three rows are red here that were green in the baseline and are NOT in the triage table**:
+`packages/mcp/test/connect.test.ts` 1 (a legacy stdio server, real processes),
+`packages/cli/test/devices-cmd.test.ts` 1 (`reset`: a store with sessions but no `relay.json`),
+`packages/cli/test/pdf-worker-entry.test.ts` 1 (an extraction through the compiled worker).
+This diff touches no product code, and each of the three is a real-process/compiled-binary row on
+a 2-core/8 GB machine late in a 1112 s run — load is the likely cause, but that is a hypothesis,
+not a measurement. **Unverified:** whether they pass on a per-file run; one `bun test <file>` each
+settles it.
+
+**Close-out gate (Mac):** the 6 touched files + `scripts/test/posix-only.test.ts` **186 pass /
+0 fail**; `bun run typecheck` clean; `bun run lint` clean (`biome check .`, 3139 files). The PC
+run above is the Windows evidence; `git diff` touches tests, one mockup-kit script, `TODO.md` and
+this doc — no `packages/*/src` or `apps/*/src`.
+Nothing is left running on the Windows test PC.

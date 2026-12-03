@@ -10,13 +10,14 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import {
   BROWSER_EXTENSION_ID,
   BROWSER_HOST_NAME,
   BROWSER_HOST_SUBCOMMAND,
   browserExtensionIds,
 } from "@tentacle/browser";
+import { expectPosixMode } from "../../../scripts/test/support/posix-only.ts";
 import { EXTENSION_ASSETS } from "../src/browser-extension-assets.ts";
 import {
   browserCommand,
@@ -119,7 +120,8 @@ describe("tentacle browser install / status / uninstall", () => {
       allowed_origins: browserExtensionIds().map((id) => `chrome-extension://${id}/`),
     });
     expect(m.allowed_origins[0]).toBe(`chrome-extension://${BROWSER_EXTENSION_ID}/`);
-    expect(m.path.startsWith("/")).toBe(true);
+    // Absolute, not POSIX-spelled: a drive-letter path is absolute too.
+    expect(isAbsolute(m.path)).toBe(true);
     expect(JSON.stringify(m)).not.toContain("*");
   });
 
@@ -168,7 +170,8 @@ describe("tentacle browser install / status / uninstall", () => {
   test("the wrapper is executable, quotes the command, pins the config dir, forwards argv", () => {
     installBrowser(env);
     const w = wrapperPath(env.configDir);
-    expect(statSync(w).mode & 0o111).not.toBe(0);
+    // NTFS has no POSIX bits, so the executable bit is a POSIX-side assertion.
+    expectPosixMode(() => statSync(w).mode & 0o777, 0o755);
     const text = readFileSync(w, "utf8");
     expect(text).toBe(wrapperScript(env.self, env.configDir));
     expect(text).toContain("'/opt/my bin/bun' '/src/main.ts' __browser-host \"$@\"");
