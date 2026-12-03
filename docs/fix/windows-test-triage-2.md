@@ -367,3 +367,26 @@ or lowered pins (`update`, `tool-output-wiring`, `run-state`): 4 `posix-only` fa
 
 **Gate (Mac):** the 13 test files in the diff 362 pass, 0 fail; `bun run typecheck` and
 `bun run lint` clean. Full `bun run check` not run.
+
+### Round 3
+
+*— claude-sonnet-5-5, 2026-12-03* (same context as rounds 1–2; diff `HEAD~1`: `TODO.md` and
+this doc only.)
+
+**REQUEST-CHANGES — only owner decisions are left.** No code finding is open from this diff.
+
+1. **MEDIUM, open — no Windows run** (`docs/fix/windows-test-triage-2.md:92`). The 21 rows of
+   Fix round 1 have no win32 red or green, and there is no full serial after count.
+2. **LOW, pending the owner — split.** `fix/windows-test-triage-3` in `TODO.md` names the open
+   rows; the counts add up (26 + 13 = 39 = 109 − 49 − 21). It is marked as needing the owner's
+   OK, which is not recorded. Its step 0 would carry finding 1 if the owner approves the
+   deferral.
+3. NIT — that TODO line says the split was carved out «by its round-2 review»; the review only
+   asked for an approved split or TODO item. Fix round 2 also credits «388 pass» to Review
+   Round 2, which measured 362 (388 is Fix round 1's number).
+
+**Mutation:** none applicable, no code or test changed; the tree was not mutated.
+
+**Gate (Mac):** `e2e-gate` + `posix-only` 48 pass, 0 fail; `bun run typecheck` and
+`bun run lint` clean. A pattern search of the diff for addresses, user or host names and key
+file paths found none. Full `bun run check` not run.
