@@ -1,11 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { SessionController } from "../src/App.tsx";
 import { command } from "../src/commands/context-window.ts";
-import {
-  describeContextWindow,
-  meterWindow,
-  serverWindowNotice,
-} from "../src/context-window-view.ts";
+import { describeContextWindow, meterWindow } from "../src/context-window-view.ts";
 
 // docs/feat/context-exhaustion-s2.md D6.
 const SMALLER = { configured: 115_000, server: 32_000, effective: 32_000 };
@@ -25,18 +21,6 @@ describe("describeContextWindow", () => {
     expect(describeContextWindow(undefined, 500, 128_000)).toBe(
       "in use 128k (server window unknown) · 0% full (500)",
     );
-  });
-});
-
-describe("serverWindowNotice", () => {
-  test("only when the server is SMALLER than configured", () => {
-    expect(serverWindowNotice(SMALLER)).toBe(
-      "Server context is 32k (config says 115k) · using 32k",
-    );
-    expect(serverWindowNotice(LARGER)).toBeNull();
-    expect(serverWindowNotice(UNKNOWN)).toBeNull();
-    expect(serverWindowNotice({ configured: 8192, server: 8192, effective: 8192 })).toBeNull();
-    expect(serverWindowNotice(undefined)).toBeNull();
   });
 });
 

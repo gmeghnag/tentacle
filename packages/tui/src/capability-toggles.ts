@@ -319,44 +319,6 @@ export function capsDiff(prev: CapsView | undefined, next: CapsView): CapOp[] {
 const sameOp = (a: CapOp, b: CapOp): boolean =>
   a.kind === b.kind && a.name === b.name && a.enabled === b.enabled;
 
-/**
- * Which part of a reported change is news (owner Q4): a change another DEVICE
- * made. `by` is set only on a change (a snapshot is never news: an attach
- * adopts a state, nobody pressed anything). A changed item matching one of
- * this TUI's own sets still awaiting its answer (`pending`) is that set's echo
- * and says nothing — the row already flipped in front of the person.
- */
-export function remoteChangeNotices(
-  prev: CapsView | undefined,
-  next: CapsView | undefined,
-  by: string | undefined,
-  pending: readonly CapOp[],
-): string[] {
-  if (next === undefined || by === undefined) {
-    return [];
-  }
-  // A `/tools` group set is ONE op that echoes as one change per member: its
-  // own echo is matched member by member.
-  const own: CapOp[] = pending.flatMap((p) =>
-    p.members === undefined
-      ? [p]
-      : p.members.map((name) => ({ kind: p.kind, name, enabled: p.enabled })),
-  );
-  const notices: string[] = [];
-  for (const op of capsDiff(prev, next)) {
-    const i = own.findIndex((p) => sameOp(p, op));
-    if (i >= 0) {
-      own.splice(i, 1);
-      continue;
-    }
-    const what = op.kind === "mcp" ? "MCP server" : op.kind === "skill" ? "skill" : "tool";
-    notices.push(
-      `${what} ${oneLine(op.name)} turned ${op.enabled ? "on" : "off"} on ${oneLine(by) || "another device"} · applies to the next model call`,
-    );
-  }
-  return notices;
-}
-
 /** `pending` without one entry equal to `op` (its answer arrived). */
 export function settled(pending: readonly CapOp[], op: CapOp): CapOp[] {
   const i = pending.findIndex((p) => sameOp(p, op));

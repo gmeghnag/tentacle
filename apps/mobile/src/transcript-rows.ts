@@ -173,6 +173,8 @@ export interface NoticeRow {
   readonly kind: "notice";
   readonly key: string;
   readonly text: string;
+  /** A re-ask is running for this cut reply: settled at the turn's end (the TUI's `reask`). */
+  readonly reask?: "answered" | "empty";
   /** A longer body (a tentacle note's rest), shown only when expanded. */
   readonly body?: string;
   /**

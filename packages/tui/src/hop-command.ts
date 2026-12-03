@@ -248,8 +248,7 @@ export function parseHopCommand(raw: string): HopParse {
  * leaves no workload behind, and under the unified store there is no stale laptop
  * copy to resume from (D6).
  */
-export const REMOTE_CONTROL_USAGE =
-  "Usage: /remote-control · /remote-control off · /remote-control cancel";
+export const REMOTE_CONTROL_USAGE = "Usage: /remote-control · /remote-control off";
 
 /** `/remote-control <text>` → the hop it names, or the one line to show instead. */
 export function parseRemoteControl(raw: string): HopParse {
@@ -359,6 +358,8 @@ export function hopStep(input: {
   readonly hopping: boolean;
   /** A `/move` already waits for the turn boundary (D4): the last one typed does not silently win. */
   readonly hopQueued: boolean;
+  /** WHAT waits, when the caller holds it: `/remote-control off` may take it back (D8). */
+  readonly hopQueuedSpec?: HopSpec | null;
   readonly running: boolean;
   readonly queued: number;
 }): HopStep {
@@ -376,6 +377,14 @@ export function hopStep(input: {
     case "spec":
       if (input.hopping) {
         return { kind: "notice", text: "a move is already running" };
+      }
+      // D8: `/remote-control off` while remote control waits takes it back.
+      if (
+        input.parse.spec.remoteOff === true &&
+        input.hopQueuedSpec?.target === "daemon" &&
+        input.hopQueuedSpec.detach !== true
+      ) {
+        return { kind: "cancel" };
       }
       if (input.hopQueued) {
         return { kind: "notice", text: "a move is already queued" };

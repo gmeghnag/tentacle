@@ -302,17 +302,17 @@ describe("RA5 the App: `/remote-control` on the hop's machine", () => {
     r.app.unmount();
   });
 
-  test("c: mid-turn it QUEUES; `/remote-control cancel` takes it back, nothing starts", async () => {
+  test("c: mid-turn it QUEUES; `/remote-control off` takes it back, nothing starts", async () => {
     // Mutation: let the queue branch start the hop → `started` is not empty.
     const r = rig({ hold: true, pairedPhones: () => 1 });
     await delay(40);
     await type(r.app.stdin, "a long job");
     await type(r.app.stdin, "/remote-control", 40);
     expect(r.hop.started).toEqual([]);
-    expect(strip(r.app.lastFrame())).toContain(
-      "○ remote control queued · runs when this turn ends (/remote-control cancel)",
+    expect(strip(r.app.lastFrame()).replace(/\s+/g, " ")).toContain(
+      "○ remote control queued · runs when this turn ends (/remote-control off to cancel)",
     );
-    await type(r.app.stdin, "/remote-control cancel", 40);
+    await type(r.app.stdin, "/remote-control off", 40);
     expect(strip(r.app.lastFrame())).toContain("○ remote control cancelled · nothing changed");
     expect(r.hop.started).toEqual([]);
     expect(r.hop.cancelled()).toBe(1);

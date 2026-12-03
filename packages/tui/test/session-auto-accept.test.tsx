@@ -159,7 +159,7 @@ describe("T4: the session's auto-accept across two terminals", () => {
     await delay(60);
     const frame = app.lastFrame() ?? "";
     expect(frame).toContain("auto-accept on");
-    expect(frame).not.toContain("auto-accept turned on from");
+    expect(frame).not.toContain("Auto-accept on · from");
     app.unmount();
   });
 
@@ -171,7 +171,7 @@ describe("T4: the session's auto-accept across two terminals", () => {
     session.receive(true, "phone");
     await delay(60);
     const frame = app.lastFrame() ?? "";
-    expect(frame).toContain("auto-accept turned on from phone");
+    expect(frame).toContain("Auto-accept on · from phone");
     expect(frame).toContain("auto-accept on");
     app.unmount();
   });
@@ -185,7 +185,7 @@ describe("T4: the session's auto-accept across two terminals", () => {
     session.receive(true, "po\u001b[2Jd\u202eevil");
     await delay(60);
     const frame = app.lastFrame() ?? "";
-    expect(frame).toContain("auto-accept turned on from");
+    expect(frame).toContain("Auto-accept on · from");
     // No escape byte and no bidi override reached the screen.
     expect(frame).not.toContain("\u001b");
     expect(frame).not.toContain("\u202e");

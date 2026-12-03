@@ -65,7 +65,7 @@ function remoteText(line: RemoteLine, phones?: number | null): string {
     case "off":
       return `remote control off · local again${noteSuffix(line.note)}`;
     case "queued":
-      return "remote control queued · runs when this turn ends (/remote-control cancel)";
+      return "remote control queued · runs when this turn ends (/remote-control off to cancel)";
     case "cancelled":
       return "remote control cancelled · nothing changed";
   }

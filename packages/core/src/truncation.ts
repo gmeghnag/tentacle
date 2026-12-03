@@ -15,6 +15,8 @@
  * no I/O — the error type for a cut stream lives here too, beside its wording.
  */
 
+import { type Notice, info, warning } from "./notice.ts";
+
 /** Why a reply was cut, as the wire carries it. */
 export type TruncationReason = "length" | "cut";
 
@@ -33,36 +35,49 @@ export interface TruncationContext {
   readonly again?: boolean;
 }
 
+/** The headline of a reply cut because the connection died (no re-ask follows). */
+export const CONNECTION_DROPPED_HEADLINE = "Connection to the model dropped";
+
 /**
- * The one user-facing line for a cut reply. Names the limit (the owner's
- * incident was a server slot `n_ctx` far below the configured window) and says
- * what happens NEXT, because a silent partial answer is the bug being fixed.
+ * The one user-facing line for a cut reply. Says what happens NEXT, because a
+ * silent partial answer is the bug being fixed. A retry that is running is news
+ * (info), not a warning: the fold marks that line `reask` and settles it at the
+ * turn's end (docs/feat/notices-wording.md D13).
  */
-export function describeTruncation(reason: TruncationReason, context: TruncationContext): string {
+export function truncationNotice(reason: TruncationReason, context: TruncationContext): Notice {
   if (reason === "cut") {
     // Never `again`: the loop does not re-ask a stream that was cut outright
     // (`agent.ts`, owner Q2a), so claiming a continuation would be a lie.
-    return context.answered
-      ? "the model's stream was cut before it finished — this answer is incomplete"
-      : "the model's stream was cut before it produced anything";
+    return warning(
+      CONNECTION_DROPPED_HEADLINE,
+      context.answered ? "answer incomplete" : "nothing arrived",
+    );
   }
   if (context.again) {
     return context.answered
-      ? "the reply was cut at the model's output limit — asked it to continue, cut again; this answer is incomplete"
-      : "the model returned nothing: it hit its output limit, and was cut again when asked to continue — nothing was produced";
+      ? warning("Reply cut twice at the output limit", "this answer is incomplete")
+      : warning("Empty reply", "output limit reached twice");
   }
-  const what = context.answered
-    ? "the reply was cut at the model's output limit — this answer is incomplete"
-    : "the model returned nothing: it hit its output limit before writing anything";
-  return context.retrying ? `${what}; asking it to continue` : what;
+  if (context.retrying) {
+    return info(
+      context.answered
+        ? "Reply cut · asking it to continue"
+        : "Empty reply · asking it to continue",
+    );
+  }
+  return cutReplyNotice(context.answered);
+}
+
+/** The warning a cut reply leaves when nothing continues it (any more). */
+export function cutReplyNotice(answered: boolean): Notice {
+  return answered
+    ? warning("Reply cut at the output limit", "this answer is incomplete — ask it to continue")
+    : warning("Empty reply", "output limit reached");
 }
 
 /** The one user-facing line for a turn that ended with the model saying nothing. */
-export function describeEmptyTurn(): string {
-  return (
-    "the model returned an empty reply and did not continue when asked — " +
-    "nothing was produced for this turn (check the model's context window and the server's logs)"
-  );
+export function emptyTurnNotice(): Notice {
+  return warning("Empty reply", "retry failed");
 }
 
 /** What a cut tool call looked like, for the error's message (never the args). */

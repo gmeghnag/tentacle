@@ -47,14 +47,15 @@ describe("the truncated pair collapses into ONE line (S2.6)", () => {
     expect(notices[0]).toEqual({
       kind: "notice",
       level: "warn",
-      text: "the reply was cut at the model's output limit — asked it to continue, cut again; this answer is incomplete",
+      text: "Reply cut twice at the output limit",
+      detail: "this answer is incomplete",
     });
     // REPLACED at its own index, not re-appended below the reply.
     expect(s.items.length).toBe(afterFirst);
     expect(s.items.map((i) => i.kind)).toEqual(["user", "assistant", "notice"]);
   });
 
-  test("re-ask then success: the single `asking it to continue` line stays", () => {
+  test("re-ask then success: the line is gone (D13)", () => {
     let s = startTurn(initialState, "q", 1);
     s = fold(s, [
       { type: "text", delta: "partial " },
@@ -62,13 +63,7 @@ describe("the truncated pair collapses into ONE line (S2.6)", () => {
       { type: "text", delta: "and the rest" },
       { type: "turn_end", reason: "end_turn" },
     ]);
-    expect(s.items.filter((i) => i.kind === "notice")).toEqual([
-      {
-        kind: "notice",
-        level: "warn",
-        text: "the reply was cut at the model's output limit — this answer is incomplete; asking it to continue",
-      },
-    ]);
+    expect(s.items.filter((i) => i.kind === "notice")).toEqual([]);
   });
 
   test("a LATER cut of the same turn is a NEW line, never a rewrite far up the transcript", () => {
@@ -88,11 +83,7 @@ describe("the truncated pair collapses into ONE line (S2.6)", () => {
     ]);
     const notices = s.items.filter((i) => i.kind === "notice");
     expect(notices).toHaveLength(2);
-    expect(notices[0]).toEqual({
-      kind: "notice",
-      level: "warn",
-      text: "the reply was cut at the model's output limit — this answer is incomplete; asking it to continue",
-    });
+    expect(notices[0]).toMatchObject({ text: "Reply cut · asking it to continue" });
     expect(notices[1]).toMatchObject({ level: "warn" });
     expect(s.items.at(-1)).toMatchObject({ kind: "notice", level: "warn" });
   });
@@ -109,8 +100,8 @@ describe("the truncated pair collapses into ONE line (S2.6)", () => {
       { type: "truncated_reply", reason: "cut", retrying: false },
     ]);
     expect(s.items.filter((i) => i.kind === "notice").map((i) => i.text)).toEqual([
-      "the reply was cut at the model's output limit — this answer is incomplete; asking it to continue",
-      "the model's stream was cut before it finished — this answer is incomplete",
+      "Reply cut · asking it to continue",
+      "Connection to the model dropped",
     ]);
   });
 
@@ -128,10 +119,7 @@ describe("the truncated pair collapses into ONE line (S2.6)", () => {
     s = startTurn(s, "q2", 2);
     s = fold(s, [{ type: "truncated_reply", reason: "length", retrying: false }]);
     const notices = s.items.filter((i) => i.kind === "notice").map((i) => i.text);
-    expect(notices).toEqual([
-      "the reply was cut at the model's output limit — this answer is incomplete; asking it to continue",
-      "the model returned nothing: it hit its output limit before writing anything",
-    ]);
+    expect(notices).toEqual(["Reply cut · asking it to continue", "Empty reply"]);
     expect(s.items.length).toBe(first + 2); // the new user item + the new notice
   });
 
@@ -139,7 +127,7 @@ describe("the truncated pair collapses into ONE line (S2.6)", () => {
     let s = startTurn(initialState, "q", 1);
     s = fold(s, [
       { type: "truncated_reply", reason: "cut", retrying: false },
-      { type: "truncated_reply", reason: "length", retrying: true },
+      { type: "truncated_reply", reason: "length", retrying: false },
     ]);
     // `cut` was never re-asked, so the second one is a NEW fact: no merge.
     expect(s.items.filter((i) => i.kind === "notice")).toHaveLength(2);
@@ -153,12 +141,12 @@ describe("the level of each harness line (S2.2)", () => {
     expect(s.items.at(-1)).toMatchObject({ kind: "notice", level: "warn" });
   });
 
-  test("dsml_leak and history_repaired are info", () => {
+  test("dsml_leak and history_repaired add no line (D1, D9)", () => {
     const leak = fold(startTurn(initialState, "q", 1), [{ type: "dsml_leak", text: "re-asked" }]);
-    expect(leak.items.at(-1)).toEqual({ kind: "notice", text: "re-asked" });
+    expect(leak.items).toHaveLength(1);
     const repaired = fold(startTurn(initialState, "q", 1), [
       { type: "history_repaired", repaired: 1, answered: 0, dropped: 0 },
     ] as unknown as readonly AgentEvent[]);
-    expect(repaired.items.at(-1)).not.toMatchObject({ level: "warn" });
+    expect(repaired.items).toHaveLength(1);
   });
 });

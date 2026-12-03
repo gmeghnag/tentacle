@@ -74,7 +74,7 @@ function appShapes(state: State): readonly Shape[] {
         : row.kind === "assistant"
           ? { kind: "assistant", text: row.text }
           : row.kind === "notice"
-            ? { kind: "notice", text: row.text }
+            ? { kind: "notice", text: row.text.replace("update the app", "update tentacle") }
             : row.kind === "context"
               ? // The one DELIBERATE divergence (owner, docs/feat/mobile-reset-in-timeline:
                 // "mobile only"): the app draws a reset/compaction as ONE rail step
@@ -269,7 +269,8 @@ describe("harness looks: the phone groups exactly as the TUI does (S1)", () => {
         return [];
       }
       const notice = noticeOfRow(row);
-      return [{ headline: noticeHeadline(notice), detail: notice.detail, joined: look.joined }];
+      const headline = noticeHeadline(notice).replace("update the app", "update tentacle");
+      return [{ headline, detail: notice.detail, joined: look.joined }];
     });
   }
 

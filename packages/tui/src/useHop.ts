@@ -387,6 +387,7 @@ export function useHop(host: HopHost): HopLayer {
         available: hop !== undefined,
         hopping: hopRef.current !== null,
         hopQueued: hopQueuedRef.current !== null,
+        hopQueuedSpec: hopQueuedRef.current,
         ...boundary(stateRef, rowsRef, daemonQueueRef),
       });
       if (step.kind === "notice") {

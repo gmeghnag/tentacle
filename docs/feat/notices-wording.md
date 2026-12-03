@@ -174,7 +174,52 @@ None. No choice here weakens an AGENTS §7 rule: no wire, persistence, pod-trust
 
 ## Execution
 
-*(empty — filled by the executor)*
+*— claude-sonnet-5-5, 2026-12-03*
+
+**PARTIAL: Slice A done; Slice B done for D8 and D12, not D14; Slices C, D, E not started** (executor stopped at its context budget). Not ready for Review as a whole task.
+
+Load-bearing check: holds (`reaskContinueAt` on both surfaces matched `text.endsWith("asking it to continue")`; no other notice-text match found).
+
+Red on the base (repro `.tentacle/tmp/notices-wording/repro.ts`, 2026-12-03):
+
+```
+2 D7 "Server context is 32k (config says 200k) · using 32k"
+4 D13 "the reply was cut at the model's output limit — this answer is incomplete; asking it to continue"
+6 D8 {"kind":"notice","text":"a move is already queued"}
+6b {"level":"info","text":"remote control queued · runs when this turn ends (/remote-control cancel)"}
+7 "The turn ended early: your queued message is back in the input"
+1 D1 [{"kind":"user","text":"q"},{"kind":"notice","text":"history repaired for the model: … — the saved session is unchanged"}]
+3 D9 [{"kind":"user","text":"q"},{"kind":"assistant","text":"LEAK"},{"kind":"notice","text":"reply discarded"}]
+```
+
+Line 7: the banner string has no underscores today; only its wording is left (Slice D).
+`apps/mobile/test/reask-parity.test.ts` on the base: 0 pass, 20 fail. `remote-off-queued.test.ts` on the base: 2 pass, 2 fail.
+
+Done:
+- A: `truncationNotice`/`cutReplyNotice`/`emptyTurnNotice` (core), typed `reask`, `settleReask`, `dropLeakedRound`, cut + failed turn = one line (both folds), D1, D7 (`serverWindowNotice` removed), `cli/render.ts`.
+- B (D8): `/remote-control off` cancels a queued remote control; usage, description and queued line.
+- B (D12): `autoAcceptNotice` (core), TUI text, phone producer `auto-accept-news.ts` wired in `session-screen-controller.ts`; `remoteChangeNotices` removed.
+- Ahead of C/D: «unsupported» once per session on both surfaces; phone `closed`/`gone` rows hidden, `deleted` reworded; phone interrupted/lost texts. `unavailableHere`/`needsNewer` added to core, **no caller yet**.
+
+Drift:
+- `reask` is `"answered" | "empty"`, not `true`: settling needs to know which warning to leave.
+- An unanswered `cut` says detail «nothing arrived» («answer incomplete» would claim an answer).
+- `hopStep` keeps `hopQueued: boolean` and gains optional `hopQueuedSpec` (`queued` is already the daemon queue count; `/detach` callers unchanged).
+- `core/test/truncation-again.test.ts` folded into `truncation.test.ts`.
+- `bun install --frozen-lockfile` was needed in the worktree (no `node_modules`).
+
+Mutations (applied, run, reverted):
+- `settleReask` (TUI) a no-op → `reask-parity` 17 pass, 3 fail.
+- D8 arm disabled → `remote-off-queued` 3 pass, 1 fail.
+- phone watcher no longer updates `seen` → `auto-accept-news` 2 pass, 2 fail.
+- Plan mutations (a), (c), (f) not run.
+
+Not done:
+- D14 (`/copy`, pairing copy, «Deleted …», copy-link), D15, the HIDE rows other than the two phone `closed` ones.
+- The REWORD/MERGE sweep (C, D), the sweep guard and frame-width tests (tests 7, 8, 10, 11), App-level tests for the D12 phone controller wiring.
+- E: mockup kit, e2e flows (not run), docs pointers. The kind of an unsupported update is not logged by the TUI/phone.
+- The changelog fragment covers only what is done; extend it with the sweep.
+- Whole-repo typecheck and full suite not run (orchestrator's gate).
 
 ## Review
 

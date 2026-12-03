@@ -11,6 +11,6 @@ type Ctx = Pick<CommandContext, "requestHop">;
 
 export const command = {
   name: "/remote-control",
-  description: "let your phones follow and drive this session (off · cancel)",
+  description: "let your phones follow and drive this session (off)",
   run: (ctx: Ctx, raw: string): void => ctx.requestHop(raw, "remote-control"),
 };

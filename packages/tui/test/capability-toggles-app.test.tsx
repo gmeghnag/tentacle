@@ -107,15 +107,13 @@ describe("/mcp on/off in the App (docs/feat/session-capabilities.md S4)", () => 
     unmount();
   });
 
-  test("another device's change flips the row and says so in the transcript", async () => {
+  test("another device's change flips the row and says nothing (D12)", async () => {
     const d = capsSession();
     const { lastFrame, unmount } = await openMcp(d.session);
     d.echo({ disabledMcp: ["github"], disabledSkills: [] }, "iPhone");
     await delay(30);
     const frame = lastFrame() ?? "";
-    expect(frame).toContain(
-      "MCP server github turned off on iPhone · applies to the next model call",
-    );
+    expect(frame).not.toContain("from iPhone");
     expect(frame).toContain("❯ ▸ [ ] github");
     expect(d.sets).toEqual([]);
     unmount();

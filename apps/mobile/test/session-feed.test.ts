@@ -310,7 +310,7 @@ describe("ingestion budget: arrival order (a later input waits for a stream catc
     const h = budgetHarness();
     await h.drive(
       () => h.feed.activity(foreignTurn("A", gen(turnA))),
-      () => h.feed.activity({ kind: "closed", reason: "closed" }),
+      () => h.feed.activity({ kind: "closed", reason: "deleted" }),
     );
     expect(kinds(h.state())).toEqual(["reasoning", "notice"]);
     expect(textOf(h.state(), "reasoning")).toBe(joined(turnA));
