@@ -1244,13 +1244,11 @@ function NoticeRowView({ row, palette, look, step }: RowProps): JSX.Element {
               {headline}
             </Pressable>
           )}
-          {notice.body === undefined ? null : (
-            <Text style={[typography.footnote, { color: palette.sec }]}>{notice.body}</Text>
-          )}
           {!notice.detail ? null : (
             // The reason (a failed turn's own words, docs/fix/mobile-turn-error.md):
-            // ALWAYS shown (unlike `body`), on its own line under the headline,
-            // wrapping and never truncated — it is the answer to «why?».
+            // ALWAYS shown, on its own line directly under the headline (above a
+            // `body`, e.g. a sub-agent's report), wrapping and never truncated —
+            // it is the answer to «why?».
             <View style={styles.noticeDetail}>
               <Text
                 // The flow's handle on «the fault was NAMED» (flow 54): a LOST
@@ -1260,6 +1258,9 @@ function NoticeRowView({ row, palette, look, step }: RowProps): JSX.Element {
                 style={[typography.footnote, { color: palette.sec }]}
               >{`${NOTICE_CONNECTOR} ${notice.detail}`}</Text>
             </View>
+          )}
+          {notice.body === undefined ? null : (
+            <Text style={[typography.footnote, { color: palette.sec }]}>{notice.body}</Text>
           )}
         </View>
       </View>

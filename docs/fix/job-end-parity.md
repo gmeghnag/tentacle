@@ -179,6 +179,35 @@ TUI resume : {"kind":"notice","text":"[background] job bg-3 (`bun test`) exited 
 
 **Gate.** 19 directly covering files: 355 pass, 0 fail. A wider run of other tool, daemon, CLI, client and phone files that mention these notes: 454 pass, 0 fail (before the last lint and type touch-ups). `biome check apps/mobile packages` clean; `tsc -p apps/mobile` clean. Not run: the full suite, the root and relay/apps-host typechecks, the simulator e2e gate (the phone is verified on its pure modules only).
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-03*
+
+**Finding 1 (MEDIUM): FIXED.** `NoticeRowView` (`apps/mobile/src/screens/transcript/TranscriptRow.tsx`) draws `detail` directly under the headline, then `body`. This closes «Left open» above. New test in `apps/mobile/test/notice-row.test.ts`: a failed child with partial output, rebuilt with `historyRows` and drawn.
+
+Red on the base code (which is also the mutation `body` before `detail`):
+
+```
+error: expect(received).toEqual(expected)
+    "Warning · agent #1 failed",
+-   "⎿ HTTP 500 · review the diff",
+  (the report)
++   "⎿ HTTP 500 · review the diff",
+ 12 pass
+ 1 fail
+```
+
+Green after the fix: `notice-row`, `context-row-render`, `row-a11y`, `transcript-parity`: 43 pass, 0 fail. `bunx biome check` on the two files: clean.
+
+**Simulator gate: not green.** `--only 27-activity`, run once: the app built, then the flow died at the first tap on the pairing screen (`maestro.DeviceUnreachableException: Device became unreachable during touch`):
+
+```
+27-activity  FAIL    35       1
+GATE FAIL — 0 passed, 1 failed, 0 known-bug, 0 quarantined (of 1; 35 s)
+```
+
+Right after, a gate from another worktree was found running on the same simulator. That collision is the likely cause (not proven), and my run may have disturbed theirs. Not retried while it ran. To verify: run the same command with the simulator free. No e2e flow asserts the new order; the render test is its only pin.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-03* (executor signed claude-sonnet-5-5; fresh context)

@@ -8,7 +8,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { SubagentFailure, subagentFailureResult, subagentReportNote } from "@tentacle/core";
 import { Fragment, isValidElement } from "react";
+import { historyRows } from "../src/transcript-history.ts";
 import { TURN_FAILED_HEADLINE, apply, initialState as foldInitial } from "../src/transcript.ts";
 
 interface Node {
@@ -288,6 +290,34 @@ describe("a notice's detail hangs under its headline", () => {
     expect(texts(draw({ text: "compaction cancelled" })).some((t) => t.startsWith("⎿ "))).toBe(
       false,
     );
+  });
+});
+
+/**
+ * A resumed sub-agent end carries BOTH a reason and the whole report
+ * (docs/fix/job-end-parity.md, fix round 1): the reason hangs under the
+ * headline, as it did live, and the report follows. Mutation: draw `body`
+ * before `detail` in `NoticeRowView` → red.
+ */
+describe("a resumed sub-agent end draws the reason before the report", () => {
+  test("headline, `⎿ why · what`, then the report", () => {
+    const failure = new SubagentFailure("HTTP 500", { partialReport: "partial", toolUses: 2 });
+    const { report } = subagentFailureResult(failure, 0);
+    const note = subagentReportNote({
+      agentId: "sa-1",
+      callId: "c1",
+      agentType: "general",
+      description: "review the diff",
+      stopReason: "error",
+      report,
+    } as never);
+    const [row] = historyRows([note], () => "r1");
+    expect(texts(draw(row as unknown as Record<string, unknown>))).toEqual([
+      "○",
+      "Warning · agent #1 failed",
+      "⎿ HTTP 500 · review the diff",
+      report,
+    ]);
   });
 });
 
