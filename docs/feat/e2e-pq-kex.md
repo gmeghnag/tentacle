@@ -545,3 +545,61 @@ agent should be one that owns the gate, not another fixer.
 **Confirmed:** the simulator gate builds Release (`apps/mobile/e2e/run.ts:1577`, `:1624`). The probe's header says it runs in development builds only, so that gate cannot produce the timing.
 
 **Checks:** the same 4 transport test files: 95 pass, 0 fail. `bun run typecheck` and `bun run lint`: clean. Timing script with the JIT on: 1.20, 0.98 and 1.07 ms. With the JIT off: I did not re-run it, so 24.6–25.0 ms is the executor's number only. **Mutations:** none possible, because there is no new code or test.
+
+### Round 4
+
+*— claude-opus-5-5, 2026-12-03* (fresh context; code written by deepseek)
+
+**Verdict: PASS (APPROVE-WITH-NITS).** No HIGH or MEDIUM finding. This is the first round with code to review.
+
+**Earlier findings:** rounds 1 to 3 are closed. The code exists, and Gate G0 is recorded on `main` (commit f584cfd3).
+
+**Checks**
+
+| Check | Result |
+|---|---|
+| `bun run test` | 24465 pass, 16 skip, 0 fail |
+| Six touched test files | 157 pass, 0 fail |
+| Eight parity test files | 121 pass, 0 fail |
+| `bun run typecheck`, `bun run lint` | clean |
+| Simulator: `01-shell`, `05-daemon-down`, `11-disconnect-mid-turn` | GATE PASS — 3 passed, 0 failed, 0 known-bug, 0 quarantined (of 3; 232 s) |
+
+The simulator run covers pairing and reconnect. Only three flows ran. No failing "before" run exists for it, because the app's behaviour should not change.
+
+**Mutations.** I broke a copy of the package, so the real tree was never edited. The unbroken copy gave 98 pass, 0 fail.
+
+| What I broke | Failing tests |
+|---|---|
+| KEM secret not mixed, both roles / responder only | 4 / 38 |
+| KEM secret mixed after `se`, both roles | 3 |
+| `ek` sent unencrypted, both roles | 6 |
+| Length check loosened, message 1 / message 2 | 1 / 1 |
+| `KemError` not converted | 1 |
+| Channel version back to 2 | 8 |
+| Prologue fixed at `/2` / not mixed | 1 / 5 |
+| KEM seed / KEM message made constant | 1 / 1 |
+| Low-order DH check removed | **0** |
+
+The last row is not a finding. The check is older than this branch, and the library is meant to refuse those keys as well.
+
+**Attacks tried, nothing found**
+
+- **Fall back to the old handshake:** `src/` has no classical IK left. A `[2]` reply is redialled as v3 every time.
+- **Bad `ek` after `authorize`:** `writeMessage2` throws inside the `try` at `noise-channel.ts:582`, so nothing is sent and no channel is built.
+- **Wrong `ct` read as "denied":** the status tag fails first, so the result is `handshake-failed`.
+- **First message too big for a limit:** 1297 B is far below the relay's limits (64 KiB and 96 KiB). The real-socket and relay tests pass.
+- **Privacy:** no IP address, user name, host name or key path in the added lines.
+
+**Premises.** Checked in code: the version is read before any crypto, exact lengths come before any DH, and `kem.ts` is synchronous and takes its randomness from the caller. All true.
+
+**LOW, optional**
+
+1. `noise-vectors.test.ts:7-10` says the vectors prove the shared `SymmetricState`. They now drive only the reference, which shares no code with `src/`. Plan test 1's step-by-step comparison was not written. The cross-checks in `noise-ikhfs.test.ts` cover the same risk.
+2. The bad-`ek` test stops at the handshake class. No test checks at channel level that no message 2 is sent.
+3. Some comments still say "E2E v2", for example `device-accept.ts:4` and `connection.ts:345`.
+
+**Not verified:** the Noise HFS spec text (web search was refused here). The docs do not claim to follow it.
+
+**Before merge:** the app build and every daemon restart must land together, because v2 and v3 refuse each other.
+
+**Executor:** the full-suite count in Execution matched mine, and drift was reported. Some mutation counts differ (I ran fewer test files, and some of my edits were different), but every one of its mutations that I repeated still fails a test. It skipped the simulator run and said so.
