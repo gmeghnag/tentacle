@@ -390,3 +390,40 @@ this doc only.)
 **Gate (Mac):** `e2e-gate` + `posix-only` 48 pass, 0 fail; `bun run typecheck` and
 `bun run lint` clean. A pattern search of the diff for addresses, user or host names and key
 file paths found none. Full `bun run check` not run.
+### Round 4
+
+*— claude-opus-5-5, 2026-12-03* (fresh context; reviewed the UNCOMMITTED working tree on top of
+`1c9150d6`: 6 files — 5 tests + `scripts/mockup-kit/extract-styles.ts`.)
+
+**REQUEST-CHANGES.**
+
+1. **MEDIUM — no «Fix round 3» exists.** Execution has no such section; the 6 edits are uncommitted
+   and undocumented (no rows, no red, no reason). Round-3 finding 1 (no Windows run) is still open:
+   no PC per-file red/green, **no full-serial after count** (only the 24121/148/109/10 before).
+   Round-3 finding 2 (owner OK for the split) is not recorded; the NIT is not fixed.
+2. **MEDIUM — `bun run lint` fails**: `packages/tui/test/target-badge.test.tsx:1-3`
+   organizeImports (1 error), against the clean baseline.
+3. **MEDIUM — `packages/cli/test/ps-how.test.ts:179,188`** writes the win32 output (expanded, quoted
+   path) as expected, with no run. Fix round 1 and `TODO.md` (triage-3) list `ps-how` as a class-H
+   PRODUCT candidate; turning it green on win32 with a `process.platform` ternary hides that bug
+   unless it is re-classified with evidence. `TODO.md` triage-3 still lists `ps-how`, `target-badge`,
+   `render-lines`, `desktop-link`, `mockup-kit`, `main` (mask) as open: update it.
+4. LOW — `scripts/mockup-kit/extract-styles.ts:88-92` normalises `\` in the source; Design E says
+   «normalise in the test, never in the source». It is a script, not `packages/*/src`, so allowed if
+   the doc says so.
+5. NIT — `render-lines.test.ts:2335`: «no truecolor in the header» narrowed to K (`#7B3FC0`) and
+   `48;2;`; the other sprite colours (`theme.ts:189`) are no longer checked.
+
+**Gate (Mac):** 5 touched test files + `posix-only` 345 pass / 0 fail; `mockup-kit` 42 / 0;
+`typecheck` clean; `lint` 1 error. Full `bun run check` not run.
+
+**Mutations** (restored by hand; `git diff --stat` identical): `desktop-link` name →
+`desktopHelperBinaryName("win32")`: 1 fail; `target-badge` pin `dark` → `light`: 1 fail;
+`render-lines` pin `dark` → `light`: 0 fail (its new assertion no longer depends on the mode, so that
+pin is belt-and-braces). `main` `inContainer` is an identity on POSIX: no Mac mutation.
+
+**Attacks:** new win32 skip gates — none added (no `posixOnly` change); product code in
+`packages/*/src`/`apps/*/src` — none; private data (address, user, host, key path) in the diff —
+none found.
+
+VERDICT: RC
