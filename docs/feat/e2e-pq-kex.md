@@ -295,3 +295,24 @@ into `docs/feat/pq-kem-primitive.md` → Review, then clear G0 here — or waive
 **Privacy:** no owner address, user name, host name or key path in the diff.
 
 **Executor:** the stop was correct and the evidence is honest. The signature says "Claude-family", but the commit says "deepseek"; correct whichever is wrong.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-03*
+
+**Verdict: REQUEST-CHANGES — do not merge. Still no code.** The fix round added 45 lines to this doc and nothing else.
+
+| Finding | Status | Evidence |
+|---|---|---|
+| Round 1 #1: not implemented (HIGH) | OPEN | `git diff main...HEAD --stat`: this doc only |
+| Round 1 #2: Gate G0 open (HIGH) | OPEN | still no measured iPhone `totalP95` on `main`, and no waiver |
+
+3. **MEDIUM — the iPhone estimate has no source** (Fix round 1, item 2: "2–4x slower", "~50–100 ms expected"). Nobody measured it. The Mac run with the JIT off uses Bun's engine, but the phone uses Hermes. Do not use this estimate to waive G0: mark it as a guess or remove it.
+
+**New Mac timing:** I re-ran the script with the JIT on: `totalP95` 1.21, 1.01 and 1.00 ms, in line with the doc. I could not re-run it with the JIT off (the command was not approved), so 25.1–25.3 ms is **not confirmed**.
+
+**Checks:** the same 4 transport test files: 95 pass, 0 fail. `bun run typecheck` and `bun run lint`: clean. **Mutations:** none possible, because there is no new code or test.
+
+**Executor:** again honest that nothing was built. Two gaps: the signature mismatch from round 1 is still there, and the timing script is not pasted in this doc (AGENTS §6).
+
+**Left on disk:** a Hermes toolchain in `.tentacle/tmp/e2e-pq-kex/hermes/`. The doc does not mention it, and I found no result from it.
