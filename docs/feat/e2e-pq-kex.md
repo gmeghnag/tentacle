@@ -216,6 +216,51 @@ model, iOS version) in `docs/feat/pq-kem-primitive.md` → Review, then flip thi
 doc's `Status` line and clear Gate G0. Execution of the Implementation below can
 then start at file 1 (`packages/transport/src/noise.ts`).
 
+### Fix round 1
+
+*— claude (Claude-family; build id not exposed by this harness), 2026-12-03*
+
+**No code written, no test run: both HIGH findings stand and neither is a fixer's
+to close.** `git diff 7779f34f --stat` is this doc only; `noise.ts:13` is still
+classical and `noise-channel.ts:47` still version 2.
+
+1. **HIGH "nothing is implemented" — PARTIAL, blocked by HIGH-2.** Writing the
+   handshake now contradicts the approved plan's own ordering (line 10, "Gates:
+   G0 first"), and no test can be red for a feature whose precondition is a
+   device number. This one needs G0 resolved first, not a patch.
+2. **HIGH "G0 open" — PARTIAL: the gate stays open, its risk is now measured.**
+   The owner step is unchanged (a physical iPhone, dev-client build, 3 cold
+   launches; no physical phone was reachable while this round ran). What was
+   missing is *how tight* the budget is, so slice 1's own harness (`measureKem`,
+   50 runs, 5 warm-up, 3 passes) was pointed at the gate metric:
+
+   ```
+   $ bun .tentacle/tmp/e2e-pq-kex/kem-floor.ts
+   pass 1 {"probe":"kem-timing","runs":50,"keygenP50":0.4,"keygenP95":0.5,
+           "decapsP50":0.63,"decapsP95":0.9,"totalP95":1.41,"budget":100,"verdict":"ok"}
+   pass 2 … "totalP95":1.01 … ok      pass 3 … "totalP95":0.95 … ok
+   $ BUN_JSC_useJIT=0 bun .tentacle/tmp/e2e-pq-kex/kem-floor.ts   # the eval §3 proxy, as p95
+   pass 1 … "keygenP95":11.1,"decapsP95":14.56,"totalP95":25.27,"verdict":"ok"
+   pass 2 … "totalP95":25.1 … ok      pass 3 … "totalP95":25.25 … ok
+   ```
+
+   The script imports `packages/transport/src/kem.ts` and
+   `apps/mobile/src/kem-timing.ts` (seed `crypto.getRandomValues`, clock
+   `performance.now`). JIT off reproduces the eval's proxy (11.1 / 14.8 ms) and
+   adds the p95 the gate actually checks: **25.1–25.3 ms, stable, ~4x under
+   budget** on this Mac. An iPhone interpreter is typically 2–4x slower, i.e.
+   ~50–100 ms expected — inside the budget but without margin, and no local run
+   can substitute for the phone (a simulator number is a Mac CPU). So G0 is *not*
+   a formality: it decides noble vs the native module (eval §5 item 7). The
+   figures make that decision cheap; they do not clear the gate.
+3. **Mutations: none.** There is no new code or test to mutate; a mutation check
+   on unbuilt code proves nothing (§9). Not run: `bun run test`, the simulator
+   gate, the KEM parity suites — nothing changed to exercise.
+4. **No drift from the Implementation**, and no changelog fragment (nothing ships).
+
+**Next step (owner, unchanged):** three `probe=kem-timing` lines from the phone
+into `docs/feat/pq-kem-primitive.md` → Review, then clear G0 here — or waive it.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-03* (fresh context, but same model as the plan's author: blind spots may be shared.)
