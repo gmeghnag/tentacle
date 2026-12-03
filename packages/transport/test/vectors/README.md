@@ -104,3 +104,25 @@ Then do the same for `cacophony.txt` and diff each result against this file's
   carries no notice of its own.
 
 No repository `NOTICE` is needed: the MIT notice travels with the file, here.
+
+## `mlkem768-acvp.json`
+
+Drives `../kem-acvp.test.ts` (docs/feat/pq-kem-primitive.md). The NIST ACVP
+ML-KEM-768 vectors (FIPS 203 final), trimmed from `usnistgov/ACVP-Server`
+`gen-val/json-files/ML-KEM-keyGen-FIPS203` and `ML-KEM-encapDecap-FIPS203`
+(`prompt.json` joined to `expectedResults.json` by `tgId`/`tcId`), upstream
+commit `c719d09ba78c58c8a2083f0967c23fafb2e088bc`:
+
+| Source file | SHA-256 | Bytes |
+|---|---|---|
+| `ML-KEM-keyGen-FIPS203/prompt.json` | `41fba17a98bd1f1964b0aadc5ea0c719a25c2a147a953a8671e55a5008363fec` | 16066 |
+| `ML-KEM-keyGen-FIPS203/expectedResults.json` | `f88e02c023e01202529f4701fcfd81426ba6a074c0d2a64df044fbadf01e170f` | 544032 |
+| `ML-KEM-encapDecap-FIPS203/prompt.json` | `ace9bd00814c71c9b1043438533c28c81f57b880d795ff1ab0d0b5a5edc2f29d` | 624189 |
+| `ML-KEM-encapDecap-FIPS203/expectedResults.json` | `47709884b4d8b462f5fa7de8b5f88a06b9a774e223c55f32c004351c65fcf122` | 190940 |
+
+Kept: all ML-KEM-768 groups — 25 keyGen, 25 encapsulation, 10 decapsulation,
+10 encapsulation-key checks and 10 decapsulation-key checks (5 pass / 5 fail
+each). Hex is NIST's (upper case). To refresh: download the four files into an
+empty directory, parse them as JSON only (untrusted data), keep the 768 groups,
+and update the commit and hashes above; the test pins the counts. Never
+hand-edit or self-generate this file: it is the independent check.
