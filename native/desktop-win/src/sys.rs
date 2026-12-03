@@ -376,6 +376,9 @@ pub const WTS_ACTIVE: u32 = 0;
 pub const MB_ICONWARNING: u32 = 0x0000_0030;
 pub const MB_SETFOREGROUND: u32 = 0x0001_0000;
 pub const ERROR_ALREADY_EXISTS: u32 = 183;
+pub const ERROR_ACCESS_DENIED: u32 = 5;
+/// The right `OpenMutexW` needs for a look (we only ask whether it exists).
+pub const SYNCHRONIZE: u32 = 0x0010_0000;
 pub const CW_USEDEFAULT: i32 = 0x8000_0000u32 as i32;
 
 /// The tag every injected event carries (OD7): the LL hooks test
@@ -460,6 +463,7 @@ extern "system" {
         rect: *const Rect,
     ) -> Bool;
     pub fn DestroyMenu(menu: Hmenu) -> Bool;
+    pub fn EndMenu() -> Bool;
     pub fn SetMenuDefaultItem(menu: Hmenu, item: u32, by_position: u32) -> Bool;
     pub fn OpenInputDesktop(flags: u32, inherit: Bool, access: u32) -> Handle;
     pub fn CloseDesktop(desktop: Handle) -> Bool;
@@ -511,6 +515,8 @@ extern "system" {
     ) -> Bool;
     pub fn ProcessIdToSessionId(pid: u32, session: *mut u32) -> Bool;
     pub fn CloseHandle(handle: Handle) -> Bool;
+    pub fn CreateMutexW(attributes: *const c_void, owner: Bool, name: *const u16) -> Handle;
+    pub fn OpenMutexW(access: u32, inherit: Bool, name: *const u16) -> Handle;
     pub fn GlobalAlloc(flags: u32, bytes: usize) -> Handle;
     pub fn GlobalLock(memory: Handle) -> *mut c_void;
     pub fn GlobalUnlock(memory: Handle) -> Bool;
