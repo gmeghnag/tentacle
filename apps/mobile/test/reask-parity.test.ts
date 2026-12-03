@@ -69,7 +69,7 @@ function phone(events: readonly SessionEvent[], ending?: Ending): Line[] {
     } as never);
   }
   return s.rows
-    .filter((row) => row.kind !== "user" && row.kind !== "reasoning" && row.kind !== "turn")
+    .filter((row) => row.kind !== "user" && row.kind !== "reasoning")
     .map((row) => line(row as Line));
 }
 

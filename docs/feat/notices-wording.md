@@ -231,3 +231,11 @@ Not done:
 - MEDIUM: the task is PARTIAL by the Execution's own account. D14, D15, the HIDE rows, the REWORD/MERGE sweep, the sweep guard test, the frame-width tests, the mockup kit, the e2e flows and the doc pointers are not done. `unavailableHere` and `needsNewer` have no caller. Not mergeable as a whole task.
 - MEDIUM: mutations (a), (c) and (f) were not run, and the D9 `dropLeakedRound` and D1/D7 hides have no recorded mutation.
 - No privacy findings (no IPs, user names or key paths in the diff).
+
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-03*
+
+- HIGH (typecheck TS2367, `apps/mobile/test/reask-parity.test.ts:72`): FIXED — removed the impossible `row.kind !== "turn"` filter; `tsc -p apps/mobile` clean, 20 pass.
+- Mutations (applied, run, reverted): (c) `dsml_leak` handler a no-op on both folds → `reask-parity` 18 pass, 2 fail (the D9 tests); (a) `reaskContinueAt` always `-1` on both folds → 18 pass, 2 fail.
+- Not done (PARTIAL, unchanged): D14, D15, HIDE rows, REWORD/MERGE sweep, sweep guard and frame-width tests, mockup kit, e2e flows, doc pointers; mutation (f) needs the sweep; D1/D7 hide mutations not run. Too large for this round.
