@@ -239,3 +239,9 @@ Not done:
 - HIGH (typecheck TS2367, `apps/mobile/test/reask-parity.test.ts:72`): FIXED — removed the impossible `row.kind !== "turn"` filter; `tsc -p apps/mobile` clean, 20 pass.
 - Mutations (applied, run, reverted): (c) `dsml_leak` handler a no-op on both folds → `reask-parity` 18 pass, 2 fail (the D9 tests); (a) `reaskContinueAt` always `-1` on both folds → 18 pass, 2 fail.
 - Not done (PARTIAL, unchanged): D14, D15, HIDE rows, REWORD/MERGE sweep, sweep guard and frame-width tests, mockup kit, e2e flows, doc pointers; mutation (f) needs the sweep; D1/D7 hide mutations not run. Too large for this round.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-03*
+
+Typecheck and lint clean. The HIGH finding is fixed (the impossible `"turn"` filter removed). Mutation (c), `dsml_leak` a no-op on the TUI fold: reask-parity 19 pass, 1 fail (non-vacuous; reverted, tree clean). The MEDIUM scope findings are unchanged: the task is still PARTIAL (D14, D15, HIDE rows, sweep, sweep guard, frame tests, e2e, mockup kit, doc pointers), and the D1/D7 and (f) mutations are not run. Not mergeable as a whole task.
