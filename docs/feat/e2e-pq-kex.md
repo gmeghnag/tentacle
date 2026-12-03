@@ -179,7 +179,42 @@ None about the design. Owner step: Gate G0.
 
 ## Execution
 
-*— (empty until Gate G0 is recorded)*
+*— claude (model build id not exposed by this harness; Claude-family executor), 2026-12-03*
+
+**STOP at Gate G0. No code was written, no test run, no file changed except this section.**
+
+1. **Re-ran the plan's load-bearing check first** (it holds; every citation in
+   `Implementation` → `Load-bearing assumption` verified in this worktree, branch
+   `feat/e2e-pq-kex` off `7779f34f`):
+   - `packages/transport/src/noise.ts:13` `PROTOCOL_NAME = "Noise_IK_25519_ChaChaPoly_SHA256"` — classical only, unchanged.
+   - `packages/transport/src/noise-channel.ts:47` `E2E_CHANNEL_VERSION = 2`; both roles call `readVersioned(frame, E2E_CHANNEL_VERSION)` before any Noise step (`:495`, `:538`), and `readVersioned` compares the version byte before crypto (`packages/transport/src/noise-frame.ts:149-153`).
+   - Two source handshake sites only: `noiseInitiator` (`noise-channel.ts:480`, reached via `secureChannelFactory`, `packages/client/src/secure-channel.ts:52`) and `noiseResponder` (`noise-channel.ts:521`); no third site in `packages/` or `apps/`.
+   - So the assumption is sound: one `noise.ts` change upgrades every device channel and a wrong version is refused pre-crypto.
+2. **Gate G0 is still open, so execution cannot start** (`Status` line, and slice 1's `docs/feat/pq-kem-primitive.md:214-219`). Evidence:
+   ```
+   $ rg -n "totalP95|kem-timing|verdict=ok" -g '!node_modules' -g '!.tentacle' -g '!*.lock' .
+   … only code, tests and the plan text: no recorded on-device number. The single
+   value in the tree is the unit test's fake `totalP95: 90` (apps/mobile/test/kem-timing.test.ts:135).
+   $ git log --oneline -3 -- docs/feat/pq-kem-primitive.md
+   04c21e1c docs(pq-kem-primitive): review round 2 (opus)   ← last touch; its Review holds no timing lines
+   ```
+   `docs/feat/pq-kem-primitive.md` "Owner step: on-device p95" step 4 asks for three
+   `probe=kem-timing` lines (phone model + iOS version); none is present there, in
+   `TODO.md` (`:9` still says the p95 is "the owner's step before slice 2") or in
+   `docs/eval/relay-pq-kex.md`.
+3. **Why this is not mine to clear:** the check needs a physical iPhone, a dev-client
+   build and 3 cold launches by the owner; the simulator gate here cannot produce it
+   (`__DEV__` probe + device build), and a wrong answer flips the design — a
+   `totalP95 > 100` makes the native module an owner decision (eval §5 item 7).
+   Nothing in the Implementation can substitute for it: the plan's failure table
+   defers "slow phone" to G0.
+4. **No drift from the Implementation.** Nothing to reconcile; the plan is untouched
+   and still approved, and no changelog fragment was written because nothing ships.
+
+**Next step (owner):** record the three `probe=kem-timing` lines (`totalP95`, phone
+model, iOS version) in `docs/feat/pq-kem-primitive.md` → Review, then flip this
+doc's `Status` line and clear Gate G0. Execution of the Implementation below can
+then start at file 1 (`packages/transport/src/noise.ts`).
 
 ## Review
 
