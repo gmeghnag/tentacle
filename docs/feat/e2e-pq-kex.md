@@ -218,4 +218,35 @@ then start at file 1 (`packages/transport/src/noise.ts`).
 
 ## Review
 
-*— (empty until executed)*
+*— claude-opus-5-5, 2026-12-03* (fresh context, but same model as the plan's author: blind spots may be shared.)
+
+**Verdict: REQUEST-CHANGES — do not merge. The feature is not built.** The diff against `main` is this doc only, and the executor was right to stop. A fixer round cannot help: the next step is the owner's.
+
+1. **HIGH — nothing is implemented.** `packages/transport/src/noise.ts:13` is still X25519 only and `noise-channel.ts:47` is still version 2. Merging would let the chain mark the task done while recorded relay traffic stays exposed.
+2. **HIGH — Gate G0 is open** (line 10). `main` (46d43b4f) has no measured `totalP95`: none in `docs/`, `TODO.md` or the changelog. The owner must record the 3 iPhone launches, or explicitly waive the gate.
+
+**Checks run:** `noise-vectors`, `noise-channel`, `kem` and `kem-acvp` tests: 95 pass, 0 fail. `bun run lint` and `bun run typecheck`: clean. These only show the baseline is healthy.
+
+**Not run:** full `bun run test`, the simulator gate and mutations. There is no code or new test to exercise.
+
+**Plan premises opened:**
+
+| Premise | Result |
+|---|---|
+| One initiator and one responder call in source; three users of `secureChannelFactory` | TRUE |
+| Both roles check the version before any Noise step (`noise-channel.ts:495`, `:538`) | TRUE |
+| `draw()` refuses a wrong length; a socket closed during `authorize` builds nothing (`:570`) | TRUE |
+| `authorize` has no side effects (`device-authority.ts:8`) | TRUE |
+| Long protocol names are hashed (`noise.ts:165-170`) | TRUE |
+| Length minimums at `noise.ts:258`, `:307`; `local=2` at `ws-device-route.test.ts:853` | TRUE |
+| `ws-server.ts:527`, `relay-link.ts:789`, `relay.ts:101`, `kem.ts`, `handshake-limit.ts` | not opened |
+
+**Attacks on the plan** (by reading; no defect found):
+
+- Bad `ek` after `authorize`: `writeMessage2` runs inside the `try` at `noise-channel.ts:572`, so the channel fails before message 2 is sent.
+- A second handshake path that would stay classical: none in `packages/` or `apps/`.
+- Missing randomness: both `draw()` calls run before the first send.
+
+**Privacy:** no owner address, user name, host name or key path in the diff.
+
+**Executor:** the stop was correct and the evidence is honest. The signature says "Claude-family", but the commit says "deepseek"; correct whichever is wrong.
