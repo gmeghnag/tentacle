@@ -124,8 +124,8 @@ export async function openSharedAutoAccept(deps: {
       } catch (error) {
         deps.onWriteError?.(
           warning(
-            `auto-accept ${text} only in this terminal: the shared state could not be written`,
-            error instanceof Error ? error.message : String(error),
+            `Auto-accept ${text} · only in this terminal`,
+            `the shared state could not be written · ${error instanceof Error ? error.message : String(error)}`,
           ),
         );
       }

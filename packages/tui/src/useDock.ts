@@ -1,4 +1,4 @@
-import { type Notice, info, warning } from "@tentacle/core";
+import { type Notice, info, unavailableHere, warning } from "@tentacle/core";
 import type { WorkflowRow } from "@tentacle/protocol";
 /**
  * The dock's STATE and ACTIONS (docs/feat/app-decomposition.md S5): the
@@ -45,13 +45,7 @@ import {
   toggleList,
 } from "./background-focus.ts";
 import { type DockJobRow, frozenAgent, frozenJob, listVisible } from "./background-list.ts";
-import {
-  type BackgroundAgentRow,
-  agentLabel,
-  sameIds,
-  sameJobIds,
-  sameReads,
-} from "./background-view.ts";
+import { type BackgroundAgentRow, sameIds, sameJobIds, sameReads } from "./background-view.ts";
 import type { LineEditor } from "./hooks.ts";
 import { JOB_REFRESH_MS } from "./job-drawer.ts";
 import { type ScheduleDockRow, departedScheduleNotice } from "./schedule-view.ts";
@@ -411,20 +405,18 @@ export function useDock(host: DockHost): DockLayer {
     (id: string): void => {
       const session = sessionRef.current;
       if (!session?.killSubagent) {
-        pushNotice(info("this session cannot stop background sub-agents: no agent kill here"));
+        pushNotice(info(unavailableHere("stopping background sub-agents")));
         return;
       }
       void session.killSubagent(id).then(
         (result) => {
           if (!result.killed) {
-            pushNotice(info(`${id} was not running any more: nothing was stopped`));
+            pushNotice(info(`${id} had already finished`, "nothing was stopped"));
           }
         },
         (error: unknown) =>
           pushNotice(
-            warning(
-              `${id} was not stopped: ${error instanceof Error ? error.message : String(error)}`,
-            ),
+            warning("Couldn't stop it", error instanceof Error ? error.message : String(error)),
           ),
       );
     },
@@ -441,7 +433,7 @@ export function useDock(host: DockHost): DockLayer {
     (id: string): void => {
       const session = sessionRef.current;
       if (!session?.killJob) {
-        pushNotice(info("this session cannot stop background jobs: no job kill here"));
+        pushNotice(info(unavailableHere("stopping background jobs")));
         return;
       }
       void session.killJob(id).then(
@@ -451,14 +443,12 @@ export function useDock(host: DockHost): DockLayer {
             // the user's own stop (`✗ stopped`, owner B).
             dockStoppedRef.current.add(id);
           } else {
-            pushNotice(info(`${id} was not running any more: nothing was stopped`));
+            pushNotice(info(`${id} had already finished`, "nothing was stopped"));
           }
         },
         (error: unknown) =>
           pushNotice(
-            warning(
-              `${id} was not stopped: ${error instanceof Error ? error.message : String(error)}`,
-            ),
+            warning("Couldn't stop it", error instanceof Error ? error.message : String(error)),
           ),
       );
     },
@@ -476,7 +466,7 @@ export function useDock(host: DockHost): DockLayer {
       return;
     }
     if (!dockVisible()) {
-      pushNotice(info("Nothing is running in the background."));
+      pushNotice(info("Nothing is running in the background"));
       return;
     }
     setDock((prev) => toggleList(prev, dockIds()));
@@ -509,7 +499,7 @@ export function useDock(host: DockHost): DockLayer {
         // `messageSubagent` (`RemoteClient`), never a missing member. A missing
         // one means THIS runtime's session has no sub-agent panel at all, which
         // is what the notice says.
-        pushNotice(info("this session's runtime cannot write to sub-agents"));
+        pushNotice(info(unavailableHere("writing to sub-agents")));
         return true;
       }
       field.reset();
@@ -521,14 +511,12 @@ export function useDock(host: DockHost): DockLayer {
         const placement = refusalPlacement(dockRef.current, id, fieldValueRef.current);
         if (placement === "field") {
           field.set(value);
-          pushNotice(warning(`not sent to ${agentLabel(id, subagentsRef.current)}: ${reason}`));
+          pushNotice(warning("Couldn't send it to the sub-agent", reason));
           return;
         }
         setDock((prev) => restoreRefused(prev, id, value));
         pushNotice(
-          warning(
-            `not sent to ${agentLabel(id, subagentsRef.current)}: ${reason} — kept as a draft: ${value}`,
-          ),
+          warning("Couldn't send it to the sub-agent", `${reason} · kept as a draft: ${value}`),
         );
       };
       void session.messageSubagent(id, text).then(
@@ -557,7 +545,7 @@ export function useDock(host: DockHost): DockLayer {
     (id: string): void => {
       const session = sessionRef.current;
       if (!session?.deleteSchedule) {
-        pushNotice(info("this session cannot delete scheduled wakes: none are reported here"));
+        pushNotice(info(unavailableHere("deleting scheduled wakes")));
         return;
       }
       void session.deleteSchedule(id).then(
@@ -567,17 +555,18 @@ export function useDock(host: DockHost): DockLayer {
             // failure or a fire (fix round 1, finding 1). Recorded BEFORE the
             // frame that drops it can arrive.
             ownScheduleDeletesRef.current.add(id);
-            pushNotice(info(`Deleted ${id}.`));
+            // D14: the row leaves; a successful delete needs no line.
             return;
           }
           pushNotice(
-            warning(`${id} was not deleted: ${result.reason ?? "the daemon no longer has it"}`),
+            warning("Couldn't delete that schedule", result.reason ?? "it is no longer there"),
           );
         },
         (error: unknown) =>
           pushNotice(
             warning(
-              `${id} was not deleted: ${error instanceof Error ? error.message : String(error)}`,
+              "Couldn't delete that schedule",
+              error instanceof Error ? error.message : String(error),
             ),
           ),
       );

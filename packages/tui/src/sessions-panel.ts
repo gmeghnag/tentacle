@@ -15,6 +15,7 @@ import {
   ambiguousSessionText,
   info,
   matchSessionRef,
+  needsNewer,
   shortSessionId,
   shortSessionIds,
   warning,
@@ -100,13 +101,15 @@ export type SessionsDelete =
 const HINT = "↑↓ select · enter switch · x delete · esc close";
 
 export const SWITCH_BUSY_NOTICE = info(
-  "Can't switch while a turn is running — stop it (esc), or wait.",
+  "Can't switch while a turn is running",
+  "stop it (esc), or wait",
 );
 
-export const SWITCHING_NOTICE = info("A session switch is in progress — wait until it finishes.");
+export const SWITCHING_NOTICE = info("A session switch is in progress · wait until it finishes");
 
 export const SWITCHING_PROMPT_NOTICE = info(
-  "A session switch is in progress — your message is back in the input; send it once the switch finishes.",
+  "A session switch is in progress",
+  "your message is back in the input · send it once the switch finishes",
 );
 
 /**
@@ -358,10 +361,10 @@ export function sessionsByRef(view: SessionsView, ref: string): SessionsByRef {
     case "short":
       return {
         kind: "notice",
-        text: info(`Give at least ${MIN_SESSION_REF} characters of the session id.`),
+        text: info(`Give at least ${MIN_SESSION_REF} characters of the session id`),
       };
     case "none":
-      return { kind: "notice", text: info(`No session matches "${shown}" on this daemon.`) };
+      return { kind: "notice", text: info(`No session matches "${shown}"`) };
   }
 }
 
@@ -374,7 +377,7 @@ export function sessionsDelete(
   if (entry.id === currentId) {
     return {
       kind: "refused",
-      text: info("This is the session you are in — /close it first."),
+      text: info("You are in this session", "/quit it first"),
       state: { ...state, armed: null },
     };
   }
@@ -390,17 +393,19 @@ const Code = { MethodNotFound: -32601, SessionArchived: -32014 } as const;
 /** Why `/sessions` could not list (decided by CODE, never text). */
 export function sessionsListError(error: unknown): Notice {
   if (errorCode(error) === Code.MethodNotFound) {
-    return info("This daemon is too old to list sessions.");
+    return info(needsNewer("listing sessions"));
   }
   return warning(
-    `Couldn't list sessions: ${oneLine(error instanceof Error ? error.message : String(error))}`,
+    "Couldn't list sessions",
+    oneLine(error instanceof Error ? error.message : String(error)),
   );
 }
 
 /** A `/sessions` delete that failed. */
 export function deleteFailedNotice(error: unknown): Notice {
   return warning(
-    `Couldn't delete the session: ${oneLine(error instanceof Error ? error.message : String(error))}`,
+    "Couldn't delete the session",
+    oneLine(error instanceof Error ? error.message : String(error)),
   );
 }
 
@@ -412,17 +417,19 @@ export function switchRefusedNotice(id: string): Notice {
   // D1: one verb for "get into a live session") comes back to it — `/quit`
   // would END it, which is the opposite of what this hint is for.
   return info(
-    `This daemon can't switch sessions on one connection — /detach here, then tentacle attach ${oneLine(id)}.`,
+    "Can't switch sessions on one connection",
+    `/detach here, then tentacle attach ${oneLine(id)}`,
   );
 }
 
 /** Why the session the view switched to could not be opened (a fresh one takes its place). */
 export function openFailedNotice(error: unknown): Notice {
   if (errorCode(error) === Code.SessionArchived) {
-    return warning("could not open the session: it was ended meanwhile — /sessions to reopen it");
+    return warning("Couldn't open the session", "it was ended meanwhile · /sessions to reopen it");
   }
   return warning(
-    `could not open the session: ${oneLine(error instanceof Error ? error.message : String(error))}`,
+    "Couldn't open the session",
+    oneLine(error instanceof Error ? error.message : String(error)),
   );
 }
 
@@ -431,7 +438,9 @@ export function stayingNotice(count: number): Notice | null {
   if (count <= 0) {
     return null;
   }
-  return info(`${count} queued ${count === 1 ? "message stays" : "messages stay"} on the daemon`);
+  return info(
+    `${count} queued ${count === 1 ? "message stays" : "messages stay"} on the old session`,
+  );
 }
 
 function errorCode(error: unknown): number | undefined {

@@ -55,7 +55,7 @@ export const appsKind: PanelKind<AppsPanel> = {
     if (action !== "stop" && action !== "republish" && action !== "unsync") return NOTHING;
     const row = panel.data?.[clampCursor(panel.cursor, panel.data.length)];
     if (row === undefined)
-      return consumed({ kind: "pushNotice", text: info("No app on that row.") });
+      return consumed({ kind: "pushNotice", text: info("No app on that row") });
     const press = appsPress(row, action);
     if (press.kind === "notice") return consumed({ kind: "pushNotice", text: press.text });
     if (press.kind === "unsync") return consumed({ kind: "stopAppSync", app: press.app });

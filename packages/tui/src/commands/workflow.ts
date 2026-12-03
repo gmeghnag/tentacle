@@ -61,7 +61,7 @@ function runFromCatalogue(ctx: Ctx, name: string, typed: number): string | null 
       ctx.pushNotice(info(start.text));
     } else {
       ctx.prefill(start.text);
-      ctx.pushNotice(info(`${oneLine(name)} needs input — fill in the values and press enter`));
+      ctx.pushNotice(info(`${oneLine(name)} needs input`, "fill in the values and press enter"));
     }
     return "";
   }

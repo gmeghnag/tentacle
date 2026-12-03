@@ -666,7 +666,7 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
       if (rowsRef.current.length > 0) {
         restoreInput(
           takeAll(rowsRef.current).text,
-          info("your queued messages are back in the input"),
+          info("Your queued messages are back in the input"),
         );
         setRows(() => []);
       }

@@ -400,9 +400,7 @@ export function hopStep(input: {
 }
 
 /** The one line a queued `/move` gets (it is not forgotten, and not started). */
-export const HOP_QUEUED_NOTICE = info(
-  "Move queued: it starts when the turn ends and the queued messages have run.",
-);
+export const HOP_QUEUED_NOTICE = info("Move queued · starts when this turn ends");
 
 /**
  * `<engine>:<name>[/<container>]` → the workload, or the line explaining what was

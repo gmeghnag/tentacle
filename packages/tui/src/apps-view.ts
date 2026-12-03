@@ -72,12 +72,12 @@ export function appsPress(row: AppRow, action: "stop" | "republish" | "unsync"):
   if (action === "unsync") {
     return row.sync
       ? { kind: "unsync", app: row.app }
-      : { kind: "notice", text: info("This app is not kept updated.") };
+      : { kind: "notice", text: info("This app is not kept updated") };
   }
   if (action === "republish") {
     return offline
       ? { kind: "ask", confirm: { app: row.app, action: "republish" } }
-      : { kind: "notice", text: info("Only an offline app can be republished.") };
+      : { kind: "notice", text: info("Only an offline app can be republished") };
   }
   return offline
     ? { kind: "ask", confirm: { app: row.app, action: "remove" } }
@@ -89,9 +89,8 @@ export function appRepublishNotice(
   app: string,
   result: { readonly ok: boolean; readonly reason?: string; readonly row?: AppRow },
 ): Notice {
-  if (!result.ok)
-    return warning(`${app} was not republished: ${result.reason ?? "the daemon refused"}`);
-  return info(`Republished ${result.row?.url ?? app}.`);
+  if (!result.ok) return warning("Couldn't republish it", result.reason ?? "it was refused");
+  return info(`Republished ${result.row?.url ?? app}`);
 }
 
 /** What the user is told after «stop syncing». */
@@ -100,8 +99,8 @@ export function appSyncNotice(
   result: { readonly ok: boolean; readonly reason?: string },
 ): Notice {
   return result.ok
-    ? info(`${app} is no longer kept updated.`)
-    : warning(`${app} is still kept updated: ${result.reason ?? "the daemon refused"}`);
+    ? info(`${app} is no longer kept updated`)
+    : warning(`${app} is still kept updated`, result.reason ?? "it was refused");
 }
 
 /** What the user is told after a stop. */
@@ -109,9 +108,8 @@ export function appStopNotice(
   app: string,
   result: { readonly ok: boolean; readonly reason?: string },
 ): Notice {
-  if (!result.ok)
-    return warning(`${app} was not stopped: ${result.reason ?? "the daemon refused"}`);
-  return result.reason ? info(`Stopped ${app} (${result.reason}).`) : info(`Stopped ${app}.`);
+  if (!result.ok) return warning("Couldn't stop it", result.reason ?? "it was refused");
+  return result.reason ? info(`Stopped ${app} · ${result.reason}`) : info(`Stopped ${app}`);
 }
 
 const fit = (text: string, width: number): string =>

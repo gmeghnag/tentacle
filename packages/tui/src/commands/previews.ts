@@ -3,14 +3,14 @@
  * (docs/feat/session-apps-container-ports.md S4). No request goes out: this TUI
  * follows the list for the session's whole life (`onPreviews`).
  */
-import { info } from "@tentacle/core";
+import { info, unavailableHere } from "@tentacle/core";
 import { previewsPanel } from "../panel.ts";
 import type { CommandContext } from "./context.ts";
 
 type Ctx = Pick<CommandContext, "openPanel" | "pushNotice" | "sessionRef" | "previewsRef">;
 
 /** Shown where this session cannot report any (a pod, an older client). */
-export const PREVIEWS_UNSUPPORTED = info("Shared containers are not supported by this session.");
+export const PREVIEWS_UNSUPPORTED = info(unavailableHere("shared containers"));
 
 export const command = {
   name: "/previews",

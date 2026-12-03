@@ -19,7 +19,7 @@ export const command = {
   run: (ctx: Ctx, raw: string): void => {
     const session = ctx.sessionRef.current;
     if (!session?.models || !session.setModel) {
-      ctx.pushNotice(info(`Model: ${ctx.shownModel} — switching isn't available on this runtime.`));
+      ctx.pushNotice(info(`Model: ${ctx.shownModel}`, "switching isn't available in this session"));
       return;
     }
     const parsed = parseModelArg(raw);

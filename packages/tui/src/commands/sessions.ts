@@ -5,7 +5,7 @@
  * an id or a unique prefix names (docs/feat/session-short-id.md D7), under the
  * same refusals as Enter in the panel.
  */
-import { info } from "@tentacle/core";
+import { info, unavailableHere } from "@tentacle/core";
 import { sessionsPanel } from "../panel.ts";
 import {
   sessionsArg,
@@ -33,7 +33,7 @@ export const command = {
   run: (ctx: Ctx, raw = ""): void => {
     const sessions = ctx.sessions;
     if (!sessions) {
-      ctx.pushNotice(info("Sessions aren't available on this runtime."));
+      ctx.pushNotice(info(unavailableHere("sessions")));
       return;
     }
     const ref = sessionsArg(raw);
@@ -64,7 +64,7 @@ export const command = {
         if (choice.kind === "refused") {
           ctx.pushNotice(choice.text);
         } else if (choice.kind === "stay") {
-          ctx.pushNotice(info("Already in that session."));
+          ctx.pushNotice(info("Already in that session"));
         } else {
           ctx.switchTo(choice.id, choice.reopen);
         }

@@ -7,6 +7,7 @@ import {
   autoAcceptNotice,
   info,
   initialWake,
+  needsNewer,
   noticePlainText,
   wakeStep,
   warning,
@@ -1469,7 +1470,7 @@ export function App({
     const read = session?.jobOutput === undefined ? undefined : session.jobOutput.bind(session);
     if (read === undefined) {
       // An older daemon: one notice, the drawer stays open and its frame intact.
-      pushNotice(info("this session cannot show a job's output (older daemon)"));
+      pushNotice(info(needsNewer("a job's output")));
       return;
     }
     let cancelled = false;
@@ -2690,7 +2691,10 @@ export function App({
         (error: unknown) => {
           pullingRef.current.delete(id);
           pushNotice(
-            warning(`not taken back: ${error instanceof Error ? error.message : String(error)}`),
+            warning(
+              "Couldn't take it back",
+              error instanceof Error ? error.message : String(error),
+            ),
           );
         },
       );

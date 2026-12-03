@@ -257,7 +257,8 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
       exitPendingRef.current = true;
       pushNotice(
         info(
-          "Stopping the turn so it is saved before exiting — /quit or Ctrl+C again to quit now.",
+          "Stopping the turn so it is saved before exiting",
+          "/quit or Ctrl+C again to quit now",
         ),
       );
       abortRef.current?.abort();
@@ -444,9 +445,9 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
       clearing: clearingRef.current,
     });
     if (step === "busy") {
-      pushNotice(info("A /clear is already running."));
+      pushNotice(info("A /clear is already running"));
     } else if (step === "compacting") {
-      pushNotice(info("Can't clear while a compaction is running."));
+      pushNotice(info("Can't clear while a compaction is running"));
     } else if (step === "stop_then_clear" && abortRef.current) {
       // Stop the own turn like Esc; the clear runs when it has settled.
       clearAfterTurnRef.current = true;

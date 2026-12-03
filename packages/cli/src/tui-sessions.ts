@@ -102,11 +102,7 @@ export async function openTuiSessions(
   const store = laptopSessionStore(join(where.root, key), {
     keepSuperseded: where.keepSuperseded === true,
     onAside: (aside) =>
-      notices.notify(
-        warning(
-          `Session ${aside.id.slice(0, 8)}: ${aside.reason} — that content was saved aside in ${aside.file}`,
-        ),
-      ),
+      notices.notify(warning(`Part of this session is kept in ${aside.file}`, aside.reason)),
   });
   for (const text of startup) {
     notices.notify(text);

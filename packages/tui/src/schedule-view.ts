@@ -260,7 +260,7 @@ export function scheduleDeleteStep(
   if (row === undefined) {
     return {
       kind: "refused",
-      text: info("No scheduled wake on that row."),
+      text: info("No scheduled wake on that row"),
       state: { ...state, armed: null },
     };
   }

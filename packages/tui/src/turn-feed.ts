@@ -115,20 +115,18 @@ export function compactionSeparatorOf(messages: readonly ChatMessage[]): string 
  * it; a deleted one cannot come back.
  */
 export function closedNotice(reason: "closed" | "deleted" | "gone", canList = false): Notice {
-  const next = "what you type next starts a new session";
+  const next = "your next message starts a new session";
   if (reason === "gone") {
-    return warning(`this session ended on the daemon while the link was down — ${next}`);
+    return warning("This session ended while the link was down", next);
   }
   return reason === "deleted"
-    ? warning(`this session was deleted on another device — ${next}`)
-    : warning(
-        `this session was closed on another device — ${next}${canList ? " (/sessions to reopen it)" : ""}`,
-      );
+    ? warning(`Deleted on another device · ${next}`)
+    : warning(`Closed on another device · ${next}${canList ? " · /sessions to reopen it" : ""}`);
 }
 
 /** An own prompt that lost the slot: its text is back in the input (decision 15). */
 export const SLOT_LOST_NOTICE = info(
-  "another device started a turn — your message is back in the input (Enter now queues it)",
+  "Another device started a turn · your message is back in the input",
 );
 
 /**
@@ -137,7 +135,7 @@ export const SLOT_LOST_NOTICE = info(
  * not only an unhandled rejection (docs/feat/tui-run-chunked.md, Review R1).
  */
 export function warmFailureNotice(error: unknown): Notice {
-  return warning(`a background layout failed: ${String(error)}`);
+  return warning("A background layout failed", String(error));
 }
 
 /**

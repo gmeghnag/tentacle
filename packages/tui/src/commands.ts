@@ -561,10 +561,10 @@ function requestError(command: string, what: string, error: unknown): Notice {
     error !== null &&
     (error as { code?: unknown }).code === -32601
   ) {
-    return info(`This daemon doesn't support ${command} (it predates it).`);
+    return info(`Can't use ${command} here`, "it needs a newer tentacle");
   }
   const message = error instanceof Error ? error.message : String(error);
-  return warning(`${what} unavailable: ${mcpSafe(message)}`);
+  return warning(`Couldn't use ${what}`, mcpSafe(message));
 }
 
 /** The `/mcp` notice when the status request itself failed. */

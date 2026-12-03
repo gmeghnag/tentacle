@@ -15,7 +15,7 @@
  * Names and the `by` label are daemon strings (a pod may send them): every one
  * shown passes through `oneLine`.
  */
-import { type Notice, TOOL_GROUPS, info, warning } from "@tentacle/core";
+import { type Notice, TOOL_GROUPS, info, needsNewer, warning } from "@tentacle/core";
 import { oneLine } from "./commands.ts";
 
 /** The session's switches (structurally `SessionCapabilitiesWire`): disabled names. */
@@ -236,9 +236,9 @@ export function switchOp(kind: CapKind, name: string, state: SwitchState | null)
 export function noSwitchNotice(phase: CapsPhase): Notice | null {
   switch (phase.kind) {
     case "not-open":
-      return info("On/off applies to a started session: send a first message, then try again.");
+      return info("On/off applies to a started session", "send a first message, then try again");
     case "unsupported":
-      return info("MCP/skill on/off is not supported by this computer.");
+      return info(needsNewer("MCP and skill on/off"));
     default:
       return null;
   }
@@ -247,9 +247,8 @@ export function noSwitchNotice(phase: CapsPhase): Notice | null {
 /** A set the daemon refused (or a dropped link). */
 export const switchFailedNotice = (op: CapOp, error: unknown): Notice =>
   warning(
-    `Could not turn ${oneLine(op.name)} ${op.enabled ? "on" : "off"}: ${oneLine(
-      error instanceof Error ? error.message : String(error),
-    )}`,
+    `Couldn't turn ${oneLine(op.name)} ${op.enabled ? "on" : "off"}`,
+    oneLine(error instanceof Error ? error.message : String(error)),
   );
 
 /**
@@ -269,7 +268,8 @@ export function switchesNotApplied(error: unknown): boolean {
  */
 export const switchesNotAppliedNotice = (): Notice =>
   warning(
-    "Message not sent: a switch could not be applied (above). The session has started: the panels now show its real switches. Enter sends it as it is.",
+    "Message not sent · a switch could not be applied",
+    "the session has started · the panels now show its real switches · Enter sends it as it is",
   );
 
 /**

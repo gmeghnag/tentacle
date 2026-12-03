@@ -178,9 +178,7 @@ export function createHooksTrustResolver(opts: {
     }
     if (pre === "declined") {
       if (!opts.interactive) {
-        opts.notify?.(
-          info(`project hooks of ${p.folder} not run: no one to ask (non-interactive)`),
-        );
+        opts.notify?.(info("Project hooks not run", "no one to ask · non-interactive"));
       }
       return { trusted: false };
     }

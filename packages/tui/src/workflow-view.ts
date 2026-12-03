@@ -14,7 +14,7 @@ import { type WorkflowStepView, runProjection } from "@tentacle/client";
  * an unknown state (a newer daemon's) is painted as its own word with a neutral
  * glyph, never coerced into one this build happens to know.
  */
-import { type Notice, info } from "@tentacle/core";
+import { type Notice, info, needsNewer, unavailableHere } from "@tentacle/core";
 import type {
   WorkflowCatalogueResult,
   WorkflowDefRow,
@@ -42,10 +42,9 @@ import {
 export const WORKFLOW_RAIL_MAX_STEPS = 7;
 
 /** Shown where this session has no run feed at all (a pod, an older daemon). */
-export const WORKFLOW_UNSUPPORTED = info("Workflows are not supported by this session.");
+export const WORKFLOW_UNSUPPORTED = info(unavailableHere("workflows"));
 /** `session/workflow_step` refused: the daemon predates the method. */
-export const WORKFLOW_DETAIL_UNSUPPORTED =
-  "this daemon cannot show a step's prompt (update tentacle)";
+export const WORKFLOW_DETAIL_UNSUPPORTED = needsNewer("a step's prompt");
 /** `o` on a step whose record the retained log no longer has. */
 export const WORKFLOW_DETAIL_GONE =
   "detail no longer available (the step never ran, or a compaction dropped it)";
@@ -940,15 +939,14 @@ export function catalogueSection(cat: CatalogueView, width: number): PanelViewRo
 // --- approve and delete (docs/feat/mobile-workflows-landing.md D6) ---------------
 
 /** A name the catalogue does not list: there is no hash to pin, so nothing is sent. */
-export const WORKFLOW_NOT_LISTED = "not in this project's workflows — /workflow to re-read";
+export const WORKFLOW_NOT_LISTED = "not in this project's workflows · /workflow to re-read";
 
 /** An older daemon's `{unsupported}` for approve / delete. */
-export const WORKFLOW_ACT_OLD_DAEMON =
-  "this daemon cannot approve or delete workflows (update tentacle)";
+export const WORKFLOW_ACT_OLD_DAEMON = needsNewer("approving or deleting workflows");
 
 /** What a `delete` without `confirm` says, beside the pre-filled line. */
 export const workflowDeletePrompt = (path: string): string =>
-  `Deletes ${oneLine(path)} (prompt files stay) — press enter to confirm`;
+  `Deletes ${oneLine(path)} · prompt files stay · press enter to confirm`;
 
 /** The notice for an `approve` reply: asked, already approved, or the refusal. */
 export function approveReplyNotice(

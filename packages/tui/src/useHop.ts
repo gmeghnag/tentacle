@@ -401,7 +401,7 @@ export function useHop(host: HopHost): HopLayer {
         if (remote) {
           pushNotice(remoteLine({ kind: "cancelled" }));
         } else {
-          pushNotice(info("Move cancelled."));
+          pushNotice(info("Move cancelled"));
         }
         return;
       }
