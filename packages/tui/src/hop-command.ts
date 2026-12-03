@@ -380,6 +380,7 @@ export function hopStep(input: {
       }
       // D8: `/remote-control off` while remote control waits takes it back.
       if (
+        input.parse.spec.target === "local" &&
         input.parse.spec.remoteOff === true &&
         input.hopQueuedSpec?.target === "daemon" &&
         input.hopQueuedSpec.detach !== true
