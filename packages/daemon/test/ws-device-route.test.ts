@@ -823,7 +823,7 @@ describe("the attempt cap over a real socket (F6/F16)", () => {
   });
 });
 
-describe("E2E v2 on the route (docs/feat/noise-binary-carrier.md)", () => {
+describe("E2E v3 on the route (docs/feat/e2e-pq-kex.md)", () => {
   test("T-D1: a v1 app's `t1:` text message 1 is closed with an `update the app` audit; no Connection, slot released", async () => {
     const configDir = store();
     const identity = readIdentity(configDir);
@@ -847,12 +847,12 @@ describe("E2E v2 on the route (docs/feat/noise-binary-carrier.md)", () => {
       ws.addEventListener("error", () => resolve(false));
     });
     expect(closed).toBe(true);
-    // A v1 peer cannot read a v2 refusal: nothing is answered.
+    // A v1 peer cannot read a v3 refusal: nothing is answered.
     expect(replies).toEqual([]);
     await until(() => audit.some((l) => l.startsWith("e2e-version-mismatch")));
-    expect(audit).toContain("e2e-version-mismatch remote=1 local=2 (update the app)");
+    expect(audit).toContain("e2e-version-mismatch remote=1 local=3 (update the app)");
     expect(audit.some((l) => l.startsWith("device-open"))).toBe(false);
-    // The slot came back: a real v2 handshake + initialize right after.
+    // The slot came back: a real v3 handshake + initialize right after.
     const client = await connect(url, key(2), identity.identity.publicKey);
     try {
       const result = (await client.init()) as { protocolVersion: number };

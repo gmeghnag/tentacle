@@ -1,6 +1,6 @@
 # feat/e2e-pq-kex — Hybrid post-quantum handshake (`IKhfs`) on the E2E channel
 
-> **Status:** implementation (APPROVED 2026-12-03: the owner delegated the details and no §7 trust rule is weakened). **Execution is blocked by Gate G0 below.**
+> **Status:** implementation (APPROVED 2026-12-03: the owner delegated the details and no §7 trust rule is weakened). **Built 2026-12-03 (see Execution); awaiting the fresh-context review.**
 > **Branch:** `feat/e2e-pq-kex`
 > Type: feat · **Size:** M · **Blast:** load-bearing · **Suited:** strong executor; mandatory fresh-context Opus review
 > **Changelog:** `changelog.d/e2e-pq-kex.security.md`
@@ -179,42 +179,139 @@ None about the design. Owner step: Gate G0.
 
 ## Execution
 
-*— claude (model build id not exposed by this harness; Claude-family executor), 2026-12-03*
+*— deepseek, 2026-12-03*
 
-**STOP at Gate G0. No code was written, no test run, no file changed except this section.**
+Gate G0 was cleared before this round (owner's iPhone: `totalP95` 22.5–22.9 ms,
+6 cold launches). Built slice 2 in the plan's file order, one green slice at a
+time; `bun run check`-grade gates at the end.
 
-1. **Re-ran the plan's load-bearing check first** (it holds; every citation in
-   `Implementation` → `Load-bearing assumption` verified in this worktree, branch
-   `feat/e2e-pq-kex` off `7779f34f`):
-   - `packages/transport/src/noise.ts:13` `PROTOCOL_NAME = "Noise_IK_25519_ChaChaPoly_SHA256"` — classical only, unchanged.
-   - `packages/transport/src/noise-channel.ts:47` `E2E_CHANNEL_VERSION = 2`; both roles call `readVersioned(frame, E2E_CHANNEL_VERSION)` before any Noise step (`:495`, `:538`), and `readVersioned` compares the version byte before crypto (`packages/transport/src/noise-frame.ts:149-153`).
-   - Two source handshake sites only: `noiseInitiator` (`noise-channel.ts:480`, reached via `secureChannelFactory`, `packages/client/src/secure-channel.ts:52`) and `noiseResponder` (`noise-channel.ts:521`); no third site in `packages/` or `apps/`.
-   - So the assumption is sound: one `noise.ts` change upgrades every device channel and a wrong version is refused pre-crypto.
-2. **Gate G0 is still open, so execution cannot start** (`Status` line, and slice 1's `docs/feat/pq-kem-primitive.md:214-219`). Evidence:
-   ```
-   $ rg -n "totalP95|kem-timing|verdict=ok" -g '!node_modules' -g '!.tentacle' -g '!*.lock' .
-   … only code, tests and the plan text: no recorded on-device number. The single
-   value in the tree is the unit test's fake `totalP95: 90` (apps/mobile/test/kem-timing.test.ts:135).
-   $ git log --oneline -3 -- docs/feat/pq-kem-primitive.md
-   04c21e1c docs(pq-kem-primitive): review round 2 (opus)   ← last touch; its Review holds no timing lines
-   ```
-   `docs/feat/pq-kem-primitive.md` "Owner step: on-device p95" step 4 asks for three
-   `probe=kem-timing` lines (phone model + iOS version); none is present there, in
-   `TODO.md` (`:9` still says the p95 is "the owner's step before slice 2") or in
-   `docs/eval/relay-pq-kex.md`.
-3. **Why this is not mine to clear:** the check needs a physical iPhone, a dev-client
-   build and 3 cold launches by the owner; the simulator gate here cannot produce it
-   (`__DEV__` probe + device build), and a wrong answer flips the design — a
-   `totalP95 > 100` makes the native module an owner decision (eval §5 item 7).
-   Nothing in the Implementation can substitute for it: the plan's failure table
-   defers "slow phone" to G0.
-4. **No drift from the Implementation.** Nothing to reconcile; the plan is untouched
-   and still approved, and no changelog fragment was written because nothing ships.
+### Slice 1 — `noise.ts` (+ its tests), red then green
 
-**Next step (owner):** record the three `probe=kem-timing` lines (`totalP95`, phone
-model, iOS version) in `docs/feat/pq-kem-primitive.md` → Review, then flip this
-doc's `Status` line and clear Gate G0. Execution of the Implementation below can
-then start at file 1 (`packages/transport/src/noise.ts`).
+1. **Skeleton first, so the red is on the property, not on an import.** Added
+   `IkHfsInitiator`/`IkHfsResponder` (classical IK deleted from `src/`), kept
+   `e1`/`ekem1` OUT of the transcript, and enforced the exact lengths. Wrote
+   `test/noise-ikhfs.test.ts` against it: **16 fail / 9 pass** — every failure a
+   real assertion (message 1 was 96 B where 1296 is required, no KEM secret in
+   the hash), none a compile error.
+2. **The independent reference** (`test/support/ik-reference.ts`, new):
+   X25519/SHA-256/HMAC from `node:crypto` (OpenSSL, DER-imported), ChaCha20-Poly1305
+   from `@noble/ciphers` (Bun's `node:crypto` has none), ML-KEM from Bun's
+   `crypto.subtle`. It implements IK and IKhfs; `noise-vectors.test.ts` now drives
+   the **reference**, and the published snow + cacophony IK vectors pass byte for
+   byte (2 pass) — that is what makes the reference evidence rather than a copy.
+3. **Added the KEM steps**: `kemKeygen(seed)` in `writeMessage1` →
+   `encryptAndHash(ek)` → `s` → `ss`; `decryptAndHash(ct)` → `kemDecapsulate` →
+   `mixKey(secret)` → `se`. Every `KemError` leaves as
+   `NoiseError("handshake-failed")` (`noise.ts`: `kem()`), and the initiator
+   drops its decapsulation key and the responder its `ek` on use. 27 pass.
+4. **Pinned transcript** `test/vectors/noise-ikhfs-v3.json`, generated from the
+   built code with the plan's fixed inputs (`si=02…`, `ei=09…`, `sr=01…`,
+   `er=08…`, seed `07×64`, m `06×32`), README section says plainly that it is
+   self-generated and proves change, not correctness.
+
+### Slice 2 — `noise-channel.ts` (v3, the draws)
+
+`E2E_CHANNEL_VERSION = 3`, so `PROLOGUE` follows (`tentacle-e2e/3`); the four
+draws happen when the handshake is BUILT — initiator 32 + 64 (`kemSeed`),
+responder 32 + 32 (`kemMessage`) — so bad randomness fails before the first
+send. The "message 1 carries no payload" check is gone (`noise-channel.ts:564`):
+the handshake's exact-length check is the same guarantee, one layer down.
+
+### Slice 3 — the channel's own tests (v3) and the parity set
+
+`noise-channel.test.ts` moved to v3: wire sizes **1297 / 1154 / 17**, T-N2
+version + prologue, T-V1 `[1, 4]` → one refusal `[3]`, T-V2 `[4]`/lone `[2]` →
+`version-mismatch 2`/lone `[3]` → `bad-frame`, a real 1296-byte low-order
+message 1, and new cases:
+
+- **version skew, both directions, real v2 peers**: a classical reference
+  initiator on the wire → exactly `[3]`, `authorize` never runs; a v3 initiator
+  fed a complete classical v2 message 2 (49 B) → `version-mismatch 2`.
+- **no fallback** (`packages/client/test/secure-channel.test.ts`, through
+  `secureChannelFactory`): a daemon that answers `[2]` is redialled three times
+  and **every frame sent is 1297 B starting with `3`**; the link then comes up
+  and the session works. In `noise-ikhfs.test.ts` a v2 reference responder
+  refuses our message 1, and our initiator cannot read a classical message 2.
+- **exact lengths** at −1/+1/0/v2-size for both messages, asserting the error
+  NAMES the exact size while `e` is an all-zero (low-order) point — so the check
+  provably runs before any DH.
+- **each of the four draws** requested at exactly its length, and one short draw
+  of either one leaving the socket untouched.
+- tamper (first/middle/last of `e1` and of `ekem1`), a bad `ek` under a valid tag
+  (coefficient ≥ q → no message 2), and a well-formed `ct` for another key →
+  `handshake-failed`, never `denied`.
+
+Parity, green on v3: `client/pairing`, `client/secure-channel`, `daemon/device-accept`,
+`ws-device-route` (`local=3`), `relay-link`, `pairing-responder`, mobile
+`connection`, `pairing-e2e`, `e2e-pairing`, `link-diagnosis`, `pairing-flow`,
+`bundle-node-free`.
+
+### Drift from the Implementation (and why)
+
+1. **The reference's ML-KEM is Bun's WebCrypto and therefore async** — the
+   reference handshake methods are `Promise`s. Forced: Bun has no synchronous
+   native ML-KEM, and using noble would have made the cross-check circular.
+2. **`needs` added beyond the plan's exact-length reads**: `writeMessage1`
+   refuses a non-empty payload and `writeMessage2` a payload that is not the one
+   status byte (`STATUS_PAYLOAD_BYTES`, exported), so the exact wire sizes cannot
+   be produced wrong from inside; `readMessage2` also requires message 1 first.
+3. **`link-diagnosis.test.ts`**: the skew fixtures moved `3 → 4` (a *newer* app).
+   Not in the plan's file list, but the old fixture meant "remote is newer than
+   us" and 3 is now our own version; without it the test asserts the wrong thing.
+4. **`ws-device-route.test.ts`**: the describe name and its `v2` comments became
+   v3 along with `local=2 → local=3`.
+5. **Test 9 (no fallback) lives in the client package**, where
+   `secureChannelFactory` and the redial loop actually are; the transport half of
+   it (a v2 peer refusing our message 1) is in `noise-ikhfs.test.ts`.
+6. New tests replaced two now-unreachable ones rather than deleting the property:
+   "a message 1 with a payload is refused" (now: refused at write AND 3 extra
+   bytes on the wire refused before any DH) and the non-one-byte status cases
+   (`[0,0]`, `[]` can no longer exist; kept `[7]`/`[2]` and added the ±1-byte
+   message-2 flights).
+
+### The vector generator (it does not survive in `.tentacle/tmp`)
+
+```ts
+// .tentacle/tmp/e2e-pq-kex/gen-vector.ts — writes test/vectors/noise-ikhfs-v3.json
+const SI = fill(32, 2), SR = fill(32, 1), EI = fill(32, 9), ER = fill(32, 8);
+const SEED = fill(64, 7), MESSAGE = fill(32, 6);              // KEM seed / m
+const i = new IkHfsInitiator({ staticKey: SI, ephemeralKey: EI, kemSeed: SEED,
+  remoteStatic: refPublicKey(SR), prologue: enc("tentacle-e2e/3") });
+const r = new IkHfsResponder({ staticKey: SR, ephemeralKey: ER, kemMessage: MESSAGE,
+  prologue: enc("tentacle-e2e/3") });
+const m1 = i.writeMessage1(EMPTY); r.readMessage1(m1);
+const m2 = r.writeMessage2(ALLOW); i.readMessage2(m2);
+// then: hex(m1), hex(m2), split().handshakeHash, and four alternating
+// encryptWithAd(EMPTY, …)/decryptWithAd cross-checks → the JSON fields.
+```
+
+### Mutations (each broke a test, then reverted)
+
+| Mutation | Result |
+|---|---|
+| drop `mixKey(kemSecret)` in both roles | 4 fail (reference agreement, pinned transcript) |
+| swap `ekem1` and `se` | 46 fail |
+| send `ek` unencrypted | 63 fail |
+| loosen message 1's length check to `<` | 1 fail (the length check's message, only after the test was tightened to name the size) |
+| `E2E_CHANNEL_VERSION` back to 2 | 9 fail (sizes, skew, no-fallback) |
+| ignore the `KemError` | 1 fail (the bad-`ek` case) |
+
+### Gates
+
+```
+$ bun run typecheck   → clean (tsc --noEmit, mobile, relay, apps-host)
+$ bun run lint        → clean (biome check ., 3157 files)
+$ bun run test        → 24465 pass · 16 skip · 0 fail · 24481 tests, 1678 files, 85.75 s
+```
+
+The 16 skips are the documented opt-in ones. No `protocol.d/` note: no wire
+schema, no method changed (the QR payload version stays 2, per decision 3). No
+`PROTOCOL_VERSION` edit. `changelog.d/e2e-pq-kex.security.md` written.
+
+**Not verified:** the Noise HFS spec text was still not read (no web access), so
+the token order is the eval's, as the plan says; nothing here claims spec
+conformance. The simulator run of the pairing/reconnect flows (the plan's last
+gate) was **not** run in this round.
 
 ### Fix round 1
 

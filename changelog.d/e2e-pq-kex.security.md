@@ -1,0 +1,1 @@
+- **Sessions between your devices now use hybrid post-quantum encryption.** The channel between the iPhone or `tentacle connect` and the daemon combines X25519 with ML-KEM-768, so traffic recorded today stays private even if X25519 is broken later. Update the app and tentacle together; no new pairing is needed.

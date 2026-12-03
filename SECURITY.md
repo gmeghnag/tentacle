@@ -50,7 +50,7 @@ Out of scope:
 
 ## How tentacle is built to be safe (short version)
 
-- **Phone ↔ computer traffic is end-to-end encrypted** with the Noise protocol. Each side is pinned to the other's key at pairing time, and a pairing must be confirmed on the computer. The relay only forwards ciphertext and cannot read or alter sessions. Design: `docs/feat/e2e-channel.md`, `docs/feat/device-pairing.md`, `docs/feat/mobile-relay.md`.
+- **Phone ↔ computer traffic is end-to-end encrypted** with the Noise protocol, over a hybrid X25519 + ML-KEM-768 key exchange, so traffic recorded today stays private even if X25519 is broken later. Each side is pinned to the other's key at pairing time, and a pairing must be confirmed on the computer. The relay only forwards ciphertext and cannot read or alter sessions. Design: `docs/feat/e2e-channel.md`, `docs/feat/e2e-pq-kex.md`, `docs/feat/device-pairing.md`, `docs/feat/mobile-relay.md`.
 - **Push notifications are encrypted for the phone** (HPKE) before they reach Apple. Design: `docs/feat/mobile-push.md`.
 - **A container or pod is not trusted.** Model keys and account tokens stay on your laptop. Every effect a pod asks for on the laptop is checked and approved on the laptop. Design: `docs/eval/remote-execution-model.md`.
 - **Permissions are decided in one place,** and a tool that needs approval waits for it. See `AGENTS.md` §7 for the invariants we treat as bugs if broken.
