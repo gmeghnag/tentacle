@@ -1317,6 +1317,23 @@ export function App({
     [flushNow],
   );
   pushNoticeRef.current = pushNotice;
+  // A copy's confirmation lives in the status bar for a moment. It is NOT a
+  // transcript notice: `pushNotice` resets scrollOffset (the viewport jump).
+  const [copiedNote, setCopiedNote] = useState<string | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flashCopied = useCallback((label: string) => {
+    setCopiedNote(label);
+    if (copiedTimerRef.current) {
+      clearTimeout(copiedTimerRef.current);
+    }
+    copiedTimerRef.current = setTimeout(() => {
+      copiedTimerRef.current = null;
+      setCopiedNote(null);
+    }, COPIED_NOTE_MS);
+  }, []);
+  const onCopied = useCallback((chars: number) => flashCopied(copiedLabel(chars)), [flashCopied]);
+  // No unmount effect (the structural tests pin App's effect count): the 2 s timer
+  // only sets state, a no-op after unmount.
 
   /** A command's multi-line ANSWER: the one path to the model's look. */
   const pushReply = useCallback(
@@ -2154,6 +2171,7 @@ export function App({
           toggleAgents,
           attachCommand,
           clipboard,
+          onCopied,
           saveFile,
           cwd,
           shownModel,
@@ -2178,6 +2196,7 @@ export function App({
       sendSwitch,
       attachCommand,
       clipboard,
+      onCopied,
       contextTokens,
       cwd,
       echoCommand,
@@ -2234,22 +2253,6 @@ export function App({
     (artifact: ArtifactMeta) => openArtifactRef.current(artifact),
     [],
   );
-  // A copy's confirmation lives in the status bar for a moment. It is NOT a
-  // transcript notice: `pushNotice` resets scrollOffset (the viewport jump).
-  const [copiedNote, setCopiedNote] = useState<string | null>(null);
-  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const onCopied = useCallback((chars: number) => {
-    setCopiedNote(copiedLabel(chars));
-    if (copiedTimerRef.current) {
-      clearTimeout(copiedTimerRef.current);
-    }
-    copiedTimerRef.current = setTimeout(() => {
-      copiedTimerRef.current = null;
-      setCopiedNote(null);
-    }, COPIED_NOTE_MS);
-  }, []);
-  // No unmount effect (the structural tests pin App's effect count): the 2 s timer
-  // only sets state, a no-op after unmount.
   // A click on a URL (docs/feat/tui-clickable-links.md): success is silent (a
   // notice would pull the view to the tail), everything else says why inline.
   const openLink = useCallback(
@@ -2430,10 +2433,10 @@ export function App({
       return;
     }
     void clipboard(shown.payload).then(
-      () => pushNoticeRef.current(info("Pairing line copied.")),
-      () => pushNoticeRef.current(warning("Clipboard unavailable.")),
+      () => flashCopied("Copied · pairing line"),
+      () => pushNoticeRef.current(warning("Couldn't copy", "no clipboard here")),
     );
-  }, [clipboard]);
+  }, [clipboard, flashCopied]);
   // Never leave a window open behind the TUI (failure mode S1): the unmount
   // cancels the run, and the feed's `exit` hook is the net if the process
   // leaves before `done` settles.
@@ -2510,7 +2513,7 @@ export function App({
             insertIntoReply(clean);
           }
         },
-        () => pushNotice(warning("Clipboard unavailable.")),
+        () => pushNotice(warning("Couldn't paste", "no clipboard here")),
       );
     },
     exit,
@@ -2662,7 +2665,7 @@ export function App({
             routeAttachRef.current(clean);
           }
         },
-        () => pushNotice(warning("Clipboard unavailable.")),
+        () => pushNotice(warning("Couldn't paste", "no clipboard here")),
       );
     },
     submit: (text) => submit(text),

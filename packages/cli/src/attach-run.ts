@@ -516,9 +516,7 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
     fallback: deps.owner.autoAccept,
     onWriteError: (notice) => sessions.notices.notify(notice),
   });
-  if (autoAccept.current()) {
-    sessions.notices.notify(info("auto-accept on", "(Shift+Tab to turn it off)"));
-  }
+  // Auto-accept on at attach is not announced (D15): the footer shows it.
   // What the TUI's `/quit` chose and what happened to its session (A2): read
   // by `finish`; neither changes once it began.
   let finishing = false;

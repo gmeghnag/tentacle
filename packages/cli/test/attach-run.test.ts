@@ -634,7 +634,7 @@ describe("D23 auto-accept on attach: the bit is owner.json's only (docs/fix/deta
     const on = await rig({ owner: { autoAccept: true } });
     const joined = await on.join();
     expect(joined.autoAccept.current()).toBe(true);
-    expect(on.notices).toContain(ON);
+    expect(on.notices).not.toContain(ON); // D15: the footer says it; no notice
     const read = readOwner(on.dir);
     expect(read.kind === "owner" && read.owner.autoAccept).toBe(true); // copied, not `false`
     joined.autoAccept.stop();

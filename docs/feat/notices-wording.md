@@ -221,6 +221,18 @@ Not done:
 - The changelog fragment covers only what is done; extend it with the sweep.
 - Whole-repo typecheck and full suite not run (orchestrator's gate).
 
+### Fix round 2
+
+*— claude-sonnet-5-5, 2026-12-03*
+
+Still PARTIAL (the sweep is not done). Done this round:
+- D14 (`/copy`, pairing copy): success goes to the status bar (`onCopied` on `CommandContext`, `flashCopied` in `App.tsx`; the copy-note state moved above `handleCommand` so the command context can use it); «Pairing line copied» → «Copied · pairing line». Failures are warnings: `Couldn't copy` ⎿ `no clipboard here` (`/copy`, mouse copy, pairing), `Couldn't paste` (the two paste paths). Red first: 3 tests failed on the old frames (`app-commands`, `app-command-failure-arms`, `app-keys-precedence`), green after.
+- D15: a done container replace is log-only (`engine-runtime.ts`), except when two binaries now differ (`installedAt`: news, kept as a notice); «auto-accept on» at attach removed (`attach-run.ts`; the footer shows it). Red first: 4 + 1 test failures, green after (`engine-runtime` 114 pass, `attach-run` 63 pass).
+- Mutations (applied, run, reverted): D1 `history_repaired` pushes a notice → `harness-lines` fails on the length assertion (1 fail); D7 notice re-added in `askContext` → `app-context-window` fails on `not.toContain` (1 fail); D14 `/copy` pushes the old notice → `app-commands` 1 fail.
+- Changelog fragment extended.
+
+Not done (unchanged): `carried-settings` «Container config» line (shared with the `/settings` view: not a plain hide), D14 «Deleted …»/copy-link lines, the other HIDE rows, the REWORD/MERGE sweep, the sweep guard and frame tests, mockup kit, e2e flows (not run: the mock model cannot cut a reply), doc pointers; mutation (f) needs the sweep. Typecheck and full suite: orchestrator's gate (only biome on touched files ran: clean).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-03*

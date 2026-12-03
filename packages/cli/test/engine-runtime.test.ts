@@ -2030,8 +2030,9 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
           );
           expect(kube.calls).toContain(`exec:mypod:-:${POD_BIN_PATH} serve --bridge --model-proxy`);
           const line = `the container had tentacle ${had}; replaced with 0.3.0 (this laptop's)`;
-          expect(notices).toEqual([line]);
-          expect(logs).toContain(`${line}\n`); // piped: the same line on the log
+          // D15: a done replace is not a transcript notice; the log (piped) has it.
+          expect(notices).toEqual([]);
+          expect(logs).toContain(`${line}\n`);
           expect(kube.calls.some((c) => c.startsWith("delete:"))).toBe(false);
           runtime.dispose();
         },
@@ -2052,9 +2053,7 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
           podName: "mypod",
           notify: (text) => notices.push(noticePlainText(text)),
         });
-        expect(notices).toEqual([
-          "the container had tentacle of an unknown version; replaced with 0.3.0 (this laptop's)",
-        ]);
+        expect(notices).toEqual([]); // D15: success is not a notice
         runtime.dispose();
       },
     );
@@ -2133,9 +2132,7 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
           }),
         );
         expect(kube.calls.some((c) => c.includes("head -c"))).toBe(true);
-        expect(notices).toEqual([
-          "the container had tentacle 0.3.0 (an older build); replaced with 0.3.0 (this laptop's)",
-        ]);
+        expect(notices).toEqual([]); // D15: success is not a notice
         runtime.dispose();
       },
       "1a2b3c4d5e6f",
@@ -2247,9 +2244,7 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
           }),
         );
         expect(older.calls.some((c) => c.includes("head -c"))).toBe(true);
-        expect(notices).toEqual([
-          "the container had tentacle 0.2.0; replaced with 0.3.0 (this laptop's)",
-        ]);
+        expect(notices).toEqual([]); // D15: success is not a notice
         rt2.dispose();
       },
       "8b9c0d1e2f3a",

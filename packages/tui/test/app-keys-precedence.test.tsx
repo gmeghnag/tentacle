@@ -521,7 +521,7 @@ describe("S0 uncovered key clusters (pinned before the move)", () => {
     const u = await mount(fake(), { paste: () => Promise.reject(new Error("no")) });
     await u.ask(replyReq);
     await u.keys("t", CTRL_V);
-    expect(u.frame()).toContain("Clipboard unavailable.");
+    expect(u.frame()).toContain("Couldn't paste");
     expect(u.answers).toEqual([]);
     u.app.unmount();
   });

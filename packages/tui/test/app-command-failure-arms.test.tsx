@@ -134,7 +134,7 @@ describe("S2 command failure arms (commands/<name>.ts)", () => {
     const t = await mount({ clipboard: () => Promise.reject(new Error("nope")) });
     await t.line("hello");
     await t.line("/copy");
-    expect(t.frame()).toContain("Clipboard unavailable.");
+    expect(t.frame()).toContain("Couldn't copy");
     t.app.unmount();
   });
 });

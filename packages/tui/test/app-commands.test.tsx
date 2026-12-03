@@ -186,18 +186,20 @@ describe("S0 command smoke: every built-in command answers", () => {
       },
     });
     await t.line("/copy");
-    expect(t.frame()).toContain("No assistant reply to copy.");
+    expect(t.frame()).toContain("No assistant reply to copy yet");
     expect(copied).toEqual([]);
     await t.line("hello");
     await t.line("/copy");
     expect(copied).toEqual(["reply to hello"]);
-    expect(t.frame()).toContain("Copied last reply to the clipboard.");
+    // D14: success is the status bar's line, never a transcript notice.
+    expect(t.frame()).toContain("Copied · 14 chars");
+    expect(t.frame()).not.toContain("Copied last reply");
     t.app.unmount();
 
     const u = await mount(fake(), { clipboard: () => Promise.reject(new Error("no")) });
     await u.line("hello");
     await u.line("/copy");
-    expect(u.frame()).toContain("Clipboard unavailable.");
+    expect(u.frame()).toContain("Couldn't copy");
     u.app.unmount();
   });
 
