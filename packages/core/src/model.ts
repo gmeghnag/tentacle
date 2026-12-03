@@ -185,6 +185,28 @@ export interface MessageNote {
   readonly kind: string;
   /** The job (`sh-N`) or sub-agent (`sa-N`) it is about. */
   readonly id?: string;
+  /** How that job or sub-agent ended: what both frontends draw (job-end.ts). */
+  readonly end?: JobEndFacts;
+}
+
+/**
+ * The facts of one job's or sub-agent's end, as a note stores them
+ * (docs/fix/job-end-parity.md). Display only; the model reads `content`.
+ */
+export interface JobEndFacts {
+  /** A shell job's status (`exited`, `killed`). */
+  readonly status?: string;
+  /** A shell job's exit code; absent when it has none. */
+  readonly exitCode?: number;
+  /** A sub-agent's stop reason. */
+  readonly stopReason?: string;
+  readonly name?: string;
+  readonly description?: string;
+  readonly command?: string;
+  /** Why a sub-agent that ended `error` failed (`failureWhy`). */
+  readonly why?: string;
+  /** A sub-agent a restart found unfinished. */
+  readonly lost?: boolean;
 }
 
 /** The `note.kind` values this build writes. They are constants, never a schema enum. */

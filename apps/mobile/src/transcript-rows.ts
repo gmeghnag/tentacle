@@ -176,12 +176,14 @@ export interface NoticeRow {
   /** A longer body (a tentacle note's rest), shown only when expanded. */
   readonly body?: string;
   /**
-   * A failed turn's OWN words, on their own line under the headline
-   * (`docs/fix/mobile-turn-error.md`): always shown, unlike `body`. Text the
-   * daemon supplied, already cleaned and capped by the fold's
-   * `turnErrorDetail` — the row only draws it.
+   * The reason, on its own line under the headline: a failed turn's own words
+   * (`docs/fix/mobile-turn-error.md`) or a job end's why. Always shown, unlike
+   * `body`. Text the daemon supplied, already cleaned and capped by the fold —
+   * the row only draws it.
    */
   readonly detail?: string;
+  /** A LIVE job end's id: dedupes a replayed frame. A history row has none. */
+  readonly jobId?: string;
   /**
    * `warn` for something that went WRONG and the person should see (a reply cut
    * at its output limit, an empty turn — the TUI's own table,

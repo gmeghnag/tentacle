@@ -301,31 +301,29 @@ describe("display state reducer", () => {
       null,
       { stopReason: "end_turn", toolUses: 4 },
     );
-    expect(done.text).toBe(
-      "sub-agent · repo-map · map repo · finished · 4 tool uses — the agent gets its report at its next step",
-    );
+    expect(done.text).toBe("repo-map finished · map repo");
     expect(done.jobId).toBe("sa-1");
     const stopped = backgroundExitNotice("sa-2", { label: "agent #2", note: "x" }, "killed", null, {
       stopReason: "cancelled",
-      toolUses: 1,
     });
-    expect(stopped.text).toBe(
-      "sub-agent · agent #2 · x · ended (cancelled) · 1 tool uses — the agent gets its report at its next step",
-    );
-    // A child that THREW: `failed`, and the notice no longer claims a report was
-    // sent — it says what the agent actually gets (owner Q2, root cause D).
+    expect(stopped.text).toBe("agent #2 stopped · x");
+    // A child that THREW: a warning whose reason says why (D11).
     const failed = backgroundExitNotice(
       "sa-3",
       { label: "agent #3", note: "trace smem" },
       "exited",
       null,
-      { stopReason: "error", toolUses: 77 },
+      { stopReason: "error", error: "HTTP 500" },
     );
-    expect(failed.text).toBe(
-      "sub-agent · agent #3 · trace smem · failed · 77 tool uses — the agent gets its error and partial output at its next step",
-    );
+    expect(failed).toEqual({
+      kind: "notice",
+      jobId: "sa-3",
+      level: "warn",
+      text: "agent #3 failed",
+      detail: "HTTP 500 · trace smem",
+    });
     expect(backgroundExitNotice("bg-1", { label: "job #1", note: "ls" }, "exited", 0).text).toBe(
-      "background job · job #1 · ls · exited (code 0)",
+      "job #1 finished · ls",
     );
     // Through the event path too (the agent's own `background_exit`).
     const s = applyEvent(
@@ -340,9 +338,7 @@ describe("display state reducer", () => {
       },
       1000,
     );
-    expect((s.items.at(-1) as NoticeItem).text).toContain(
-      "sub-agent · agent #1 · map repo · finished",
-    );
+    expect((s.items.at(-1) as NoticeItem).text).toBe("agent #1 finished · map repo");
   });
 
   test("background_exit appends one notice and does not duplicate by jobId", () => {
@@ -359,7 +355,7 @@ describe("display state reducer", () => {
     const notice = s.items.at(-1) as NoticeItem;
     expect(notice.kind).toBe("notice");
     expect(notice.jobId).toBe("bg-1");
-    expect(notice.text).toContain("exited (code 0)");
+    expect(notice.text).toBe("job #1 finished · python3 -m http.server");
 
     // …then the agent's event for the same job is deduped (no second notice).
     s = applyEvent(
@@ -382,7 +378,7 @@ describe("display state reducer", () => {
       2100,
     );
     expect(s.items.filter((i) => i.kind === "notice")).toHaveLength(2);
-    expect((s.items.at(-1) as NoticeItem).text).toContain("killed");
+    expect((s.items.at(-1) as NoticeItem).text).toBe("job #2 stopped · serve");
   });
 });
 

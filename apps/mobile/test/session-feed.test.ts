@@ -945,3 +945,45 @@ describe("the own prompt is drawn at the daemon's ACK (docs/fix/mobile-chat-glit
     expect(userTexts(h.states())).toEqual([]);
   });
 });
+
+// docs/fix/job-end-parity.md: a live end draws ONE line, and a reload the same one.
+describe("job_end: the phone's line", () => {
+  const exit = { jobId: "bg-3", command: "bun test", status: "exited", exitCode: 1 };
+  const notices = (state: State) => state.rows.flatMap((r) => (r.kind === "notice" ? [r] : []));
+  const shown = (row: ReturnType<typeof notices>[number] | undefined) => ({
+    text: row?.text,
+    level: row?.level,
+    detail: row?.detail,
+  });
+  const note: ChatMessage = {
+    role: "user",
+    content:
+      '[background] job bg-3 (`bun test`) exited with exit code 1. Read its output with shell_output({ job_id: "bg-3" }) if relevant.',
+    note: { kind: "background_exit", id: "bg-3" },
+  };
+
+  test("adds one row; the same frame again adds none", async () => {
+    const h = harness();
+    await h.activity({ kind: "job_end", exit });
+    await h.activity({ kind: "job_end", exit });
+    expect(notices(h.states()).map(shown)).toEqual([
+      { text: "job #3 failed", level: "warn", detail: "exit code 1 · bun test" },
+    ]);
+  });
+
+  test("the history rebuilds the live row; a reused id after it still shows", async () => {
+    const h = harness();
+    await h.activity({ kind: "job_end", exit });
+    const live = notices(h.states())[0];
+    await h.activity({ kind: "history", reason: null, messages: [note] });
+    const rows = notices(h.states());
+    expect(rows).toHaveLength(1);
+    expect(shown(rows[0])).toEqual(shown(live));
+    expect(rows[0]?.body).toBeUndefined();
+    await h.activity({ kind: "job_end", exit: { ...exit, exitCode: 0 } });
+    expect(notices(h.states()).map((r) => r.text)).toEqual([
+      "job #3 failed",
+      "job #3 finished · bun test",
+    ]);
+  });
+});

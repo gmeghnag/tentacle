@@ -142,6 +142,43 @@ Mutations for Review: put `jobId` on history items → 6 fails; take `name` off 
 
 ## Execution
 
+*— claude-sonnet-5-5, 2026-12-03*
+
+**Load-bearing check: holds.** The agent frame sent no `name` and no error, the note was `{kind, id}` only; the Context repro reproduced on the base commit:
+
+```
+TUI live   : warn | background job · job #3 · bun test · exited (code 1)
+TUI resume : {"kind":"notice","text":"[background] job bg-3 (`bun test`) exited with exit code 1. Read its output with shell_output({ job_id: \"bg-3\" }) if relevant.","noteKind":"background_exit"}
+```
+
+**As built, slices A → B → C**, per the Design. New: `core/src/job-end.ts` (`jobEndNotice`, `jobEndOfNote`, `failureWhy`, `boundJobEnd`), `JobEndFacts` in `core/src/model.ts`. `protocol.json` regenerated; no `protocol.d/` note. Changelog `changelog.d/job-end-parity.fixed.md`.
+
+**Red before green.** `core/test/job-end.test.ts` against a stub: 8 of 9 fail on the assertion (the ninth is the `null` case, which a stub satisfies). The other tests were written after their code; their non-vacuity is the mutations below.
+
+**Mutations** (each applied, run, reverted):
+
+| Mutation | Result |
+|---|---|
+| `jobId` on TUI history items | `job-end-parity.test.tsx` 2 fail |
+| `name` off the daemon's agent frame | `daemon/subagent-background.test.ts` 1 fail |
+| phone `noteRow` ignores `jobEndOfNote` | 3 fail (parity history, lost reason, history rebuild) |
+| phone fold ignores `job_end` (the base behaviour: 0 rows) | 3 fail |
+| `route` does not raise `job_end` | `exit-notice-gate.test.ts` 2 fail |
+| client gate passes `error` raw | `exit-notice-gate.test.ts` 1 fail |
+| `.catch(undefined)` off `note.end` | `protocol/job-end.test.ts` 1 fail |
+
+**Drift and additions.**
+
+- `FeedStep` gained `"ignore"` for `job_end`; `useSessionLink` returns on it.
+- The two client doors share new helpers in `client/src/mapping.ts`: `exitNoticeOf` (whole frame) and `gateExitAgent`.
+- The phone's row builder is `jobEndRow` in `transcript-history.ts`, used live and from history.
+- Existing tests updated for the new words and for `note.end` in note-shape assertions (core, agent, daemon, TUI). New files: `core/test/job-end.test.ts`, `protocol/test/job-end.test.ts`, `tui/test/job-end-parity.test.tsx`.
+- `bun install --frozen-lockfile` in the worktree (it had no `apps/mobile/node_modules`); `bun.lock` unchanged.
+
+**Left open (not changed: outside the file list).** On the phone, `NoticeRowView` (`apps/mobile/src/screens/transcript/TranscriptRow.tsx:1247`) draws `body` above `detail`, and always: a resumed sub-agent end reads headline, whole report, then `⎿ why · what`. The report was always shown there before; the order is for Review to decide.
+
+**Gate.** 19 directly covering files: 355 pass, 0 fail. A wider run of other tool, daemon, CLI, client and phone files that mention these notes: 454 pass, 0 fail (before the last lint and type touch-ups). `biome check apps/mobile packages` clean; `tsc -p apps/mobile` clean. Not run: the full suite, the root and relay/apps-host typechecks, the simulator e2e gate (the phone is verified on its pure modules only).
+
 ## Review
 
 ## Appendix — history

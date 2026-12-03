@@ -33,10 +33,12 @@ export type SessionActivity =
       readonly messages: readonly ChatMessage[];
       readonly reason: "compact" | "context_reset" | "clear" | null;
     }
+  /** A job or sub-agent ended: not the TUI's feed (`jobs.onExit` draws it). */
+  | { readonly kind: "job_end"; readonly exit: unknown }
   /** The session ended daemon-side (another device's close / delete, the reaper). */
   | { readonly kind: "closed"; readonly reason: "closed" | "deleted" | "gone" };
 
-export type FeedStep = "consume" | "hold" | "history" | "closed";
+export type FeedStep = "consume" | "hold" | "history" | "closed" | "ignore";
 
 /**
  * One activity, now. `inFlight`: one of this TUI's runs is streaming (or a
@@ -58,6 +60,8 @@ export function nextStep(input: {
       return inFlight ? "hold" : "consume";
     case "history":
       return inFlight && activity.reason !== "compact" ? "hold" : "history";
+    case "job_end":
+      return "ignore";
     case "closed":
       return "closed";
   }

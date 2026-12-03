@@ -5,7 +5,7 @@
  * snapshot never duplicates.
  */
 import { describe, expect, test } from "bun:test";
-import { NOTE_KIND } from "@tentacle/core";
+import { NOTE_KIND, subagentLostNote } from "@tentacle/core";
 import type { SubagentRow } from "@tentacle/protocol";
 import {
   FINISHED_CAP,
@@ -141,5 +141,22 @@ describe("reportsOf: the join by note.id", () => {
     let m = onSubagents(emptyMemory, [child("sa-1")], 1);
     m = onSubagents(m, [], 2);
     expect(early.get(m.finished[0]?.row.id ?? "")?.text).toBe("Report");
+  });
+});
+
+describe("job-end-parity: a lost child's reason is not lost", () => {
+  test("the report is the line, then its reason", () => {
+    const lost = {
+      agentId: "sa-9",
+      callId: "c9",
+      agentType: "explore",
+      description: "map repo",
+      state: "running" as const,
+    };
+    let n = 0;
+    const rows = historyRows([subagentLostNote(lost)], () => `k${++n}`);
+    expect(reportsOf(rows).get("sa-9")?.text).toBe(
+      "agent #9 failed\nlost: the session restarted before it finished · map repo",
+    );
   });
 });

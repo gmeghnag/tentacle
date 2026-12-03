@@ -12,14 +12,16 @@ import { join } from "node:path";
  * does not depend on `@tentacle/tui`). This file is the pin: if the app's fold
  * drifts from the rule the TUI already implements, this fails.
  */
-import { noticeHeadline } from "@tentacle/core";
+import { jobNaming, noticeHeadline, subagentLostNote, subagentReportNote } from "@tentacle/core";
 import { DomainErrorCode } from "@tentacle/protocol";
 import { RpcError } from "@tentacle/transport";
 import { isHarness, joinsPrevious } from "../../../packages/tui/src/harness-group.ts";
+import { messagesToItems } from "../../../packages/tui/src/resume.ts";
 import { onCompactionSettled } from "../../../packages/tui/src/send-now.ts";
 import {
   type DisplayState,
   applySessionEvent,
+  backgroundExitNotice,
   failTurn,
   initialState as tuiInitial,
 } from "../../../packages/tui/src/state.ts";
@@ -366,5 +368,54 @@ describe("compaction outcome wording (mobile-hub-commands C2, harness-notices Q4
     });
     expect(tui.notice).toBeNull();
     expect(compactOutcome({ ok: true })).toBeNull();
+  });
+});
+
+describe("job ends: the same lines on both frontends (docs/fix/job-end-parity.md)", () => {
+  const children = ["end_turn", "cancelled", "error", "max_iterations", "refused"];
+  const exits = [
+    { jobId: "bg-1", command: "bun test", status: "exited", exitCode: 0 },
+    { jobId: "bg-2", command: "ls", description: "list", status: "exited", exitCode: 2 },
+    { jobId: "bg-3", command: "sleep 9", name: "nap", status: "killed", exitCode: null },
+    ...children.map((stopReason, i) => ({
+      jobId: `sa-${i + 1}`,
+      command: "map repo",
+      description: "map repo",
+      status: stopReason === "cancelled" ? "killed" : "exited",
+      exitCode: null,
+      agent: { stopReason, toolUses: 1, ...(stopReason === "error" ? { error: "HTTP 500" } : {}) },
+    })),
+  ];
+
+  test("live", () => {
+    for (const exit of exits) {
+      const tui = backgroundExitNotice(
+        exit.jobId,
+        jobNaming(exit, exit.jobId),
+        exit.status,
+        exit.exitCode,
+        "agent" in exit ? exit.agent : undefined,
+      );
+      const [row] = apply(initialState, { type: "job_end", exit }).rows;
+      const phone = row?.kind === "notice" ? row : undefined;
+      expect([phone?.text, phone?.level, phone?.detail]).toEqual([tui.text, tui.level, tui.detail]);
+    }
+  });
+
+  test("history: a report and a lost child", () => {
+    const child = { agentId: "sa-1", callId: "c1", agentType: "explore", description: "map repo" };
+    const messages = [
+      subagentReportNote({ ...child, state: "ended", stopReason: "end_turn", report: "R" }),
+      subagentLostNote({ ...child, state: "running" }),
+    ];
+    const rows = apply(initialState, { type: "history", messages, reason: null }).rows;
+    const phone = rows.map((r) =>
+      r.kind === "notice" ? [r.text, r.level, r.detail, r.body] : r.kind,
+    );
+    const tui = messagesToItems(messages).map((i) =>
+      i.kind === "notice" ? [i.text, i.level, i.detail, i.body] : i.kind,
+    );
+    expect<unknown>(phone).toEqual(tui);
+    expect(phone[0]).toEqual(["agent #1 finished · map repo", undefined, undefined, "R"]);
   });
 });
