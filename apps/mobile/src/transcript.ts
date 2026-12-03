@@ -1,4 +1,4 @@
-import type { EndReason, SessionEvent } from "@tentacle/client";
+import type { BackgroundExitNotice, EndReason, SessionEvent } from "@tentacle/client";
 /**
  * The transcript model (docs/feat/mobile-session-view.md 12b): a pure fold from
  * what a session yields into the ROWS a virtualised `FlatList` renders.
@@ -13,9 +13,15 @@ import type { EndReason, SessionEvent } from "@tentacle/client";
  * the session's end. No React, no client, no I/O.
  */
 import type { AttachmentRef, ChatMessage, Notice, ToolDiffDetail } from "@tentacle/core";
-import { describeEmptyTurn, describeRepairs, describeTruncation, toolLabel } from "@tentacle/core";
+import {
+  describeEmptyTurn,
+  describeRepairs,
+  describeTruncation,
+  jobEndNotice,
+  toolLabel,
+} from "@tentacle/core";
 import type { ArtifactMeta } from "@tentacle/protocol";
-import { compactionRow, historyRows, restartPromptOf } from "./transcript-history.ts";
+import { compactionRow, historyRows, jobEndRow, restartPromptOf } from "./transcript-history.ts";
 import {
   type ImageRef,
   type LocalPhoto,
@@ -115,6 +121,8 @@ export type TranscriptInput =
       readonly message?: string;
     }
   | { readonly type: "closed"; readonly reason: EndReason }
+  /** A job or sub-agent ended (the session's `job_end` activity, pod strings gated). */
+  | { readonly type: "job_end"; readonly exit: BackgroundExitNotice }
   | { readonly type: "link"; readonly status: "up" | "down" }
   /**
    * A line THIS phone's own command leaves (docs/feat/mobile-hub-commands.md C2
@@ -314,6 +322,8 @@ export function apply(stateIn: State, input: TranscriptInput, now?: number): Sta
         key,
         text: closedNotice(input.reason),
       }));
+    case "job_end":
+      return foldJobEnd(state, input.exit);
     case "link":
       return state.link === input.status ? state : { ...state, link: input.status };
     case "local_notice":
@@ -823,11 +833,31 @@ function applyAgentEvent(state: State, event: StreamEvent, at: At): State {
         },
       }));
     default:
-      // Background exits, `turn_end`: the phone has no job dock in this slice
-      // (later tasks decide it) — and neither is a silent drop, since each is
-      // either a counter or (for `turn_end`) the turn bracket's job.
+      // An agent's `background_exit` (the line comes from the `job_end`
+      // activity) and `turn_end` (the turn bracket's job): not a silent drop.
       return state;
   }
+}
+
+/**
+ * A job's or sub-agent's end, live (docs/fix/job-end-parity.md): core's line,
+ * the one a history rebuilds from the note. A replayed frame adds nothing.
+ */
+function foldJobEnd(state: State, exit: BackgroundExitNotice): State {
+  if (state.rows.some((row) => row.kind === "notice" && row.jobId === exit.jobId)) {
+    return state;
+  }
+  const notice = jobEndNotice({
+    id: exit.jobId,
+    command: exit.command,
+    status: exit.status,
+    ...(exit.exitCode === null ? {} : { exitCode: exit.exitCode }),
+    ...(exit.name === undefined ? {} : { name: exit.name }),
+    ...(exit.description === undefined ? {} : { description: exit.description }),
+    ...(exit.agent === undefined ? {} : { stopReason: exit.agent.stopReason }),
+    ...(exit.agent?.error === undefined ? {} : { why: exit.agent.error }),
+  });
+  return push(state, (key) => ({ ...jobEndRow(key, notice), jobId: exit.jobId }));
 }
 
 /** Append a standalone notice (the TUI's `appendNotice`, same wording).

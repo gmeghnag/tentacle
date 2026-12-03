@@ -331,6 +331,9 @@ export function useSessionLink(host: SessionLinkHost): SessionLinkLayer {
       const inFlight =
         streamCtrlRef.current !== null || sendNowRef.current !== null || warmingRef.current;
       const step = nextStep({ inFlight, activity });
+      if (step === "ignore" || activity.kind === "job_end") {
+        return;
+      }
       if (step === "hold") {
         heldRef.current.push(activity);
         return;

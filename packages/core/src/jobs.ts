@@ -57,7 +57,12 @@ export interface BackgroundJob {
   /** Exit code once finished; null while running, or if killed by signal. */
   readonly exitCode: number | null;
   /** Set on a sub-agent's exit event (`id` is its `sa-N`), never on a shell job. */
-  readonly agent?: { readonly stopReason: string; readonly toolUses: number };
+  readonly agent?: {
+    readonly stopReason: string;
+    readonly toolUses: number;
+    /** Why it failed (`stopReason: "error"` only). */
+    readonly error?: string;
+  };
 }
 
 export interface JobOutput {

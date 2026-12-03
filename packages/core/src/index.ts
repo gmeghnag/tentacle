@@ -21,6 +21,7 @@ export * from "./agent-jobs.ts";
 export * from "./agent-inbox.ts";
 export * from "./env.ts";
 export * from "./execution.ts";
+export * from "./job-end.ts";
 export * from "./jobs.ts";
 export * from "./item-name.ts";
 export * from "./auto-wake.ts";

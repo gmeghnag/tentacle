@@ -64,7 +64,7 @@ export function markOpened(memory: ActivityMemory, id: string): ActivityMemory {
 }
 
 export interface ChildReport {
-  /** The note as markdown: its first line, then its body. */
+  /** The note as markdown: its line, then its report (else its reason). */
   readonly text: string;
   /** A `subagent_lost` note: the child's work is gone. */
   readonly lost: boolean;
@@ -86,8 +86,10 @@ export function reportsOf(rows: readonly Row[]): ReadonlyMap<string, ChildReport
     if (!REPORT_NOTE_KINDS.has(row.note.kind)) {
       continue;
     }
+    // The report, else the reason (a lost child has only that).
+    const rest = row.body ?? row.detail;
     out.set(row.note.id, {
-      text: row.body === undefined ? row.text : `${row.text}\n${row.body}`,
+      text: rest === undefined ? row.text : `${row.text}\n${rest}`,
       lost: row.note.kind === "subagent_lost",
       key: row.key,
     });

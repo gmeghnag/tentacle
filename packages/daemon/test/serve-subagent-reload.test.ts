@@ -59,9 +59,9 @@ describe("serve reload: the sub-agent load derivation (docs/feat/subagent-ledger
     const entries = [...log.base(messages), log.subagentBackground("sa-1")];
     const record = reload(entries, { messages });
     expect(record.loadNotes).toHaveLength(1);
-    expect(record.loadNotes[0]?.note).toEqual({ kind: "subagent_lost", id: "sa-1" });
+    expect(record.loadNotes[0]?.note).toMatchObject({ kind: "subagent_lost", id: "sa-1" });
     const reconciled = reconcileOnReload(record);
-    expect(reconciled.messages.at(-1)?.note).toEqual({ kind: "subagent_lost", id: "sa-1" });
+    expect(reconciled.messages.at(-1)?.note).toMatchObject({ kind: "subagent_lost", id: "sa-1" });
     // The loaded history is otherwise the capture's, untouched.
     expect(reconciled.messages.slice(0, messages.length)).toEqual(messages);
   });
@@ -138,6 +138,8 @@ describe("serve reload: the sub-agent load derivation (docs/feat/subagent-ledger
     });
     expect(record.paired).toBe(false);
     expect(record.messages).toEqual(messages);
-    expect(record.loadNotes.map((m) => m.note)).toEqual([{ kind: "subagent_lost", id: "sa-1" }]);
+    expect(record.loadNotes.map((m) => m.note)).toMatchObject([
+      { kind: "subagent_lost", id: "sa-1" },
+    ]);
   });
 });

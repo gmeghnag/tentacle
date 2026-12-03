@@ -333,7 +333,11 @@ describe("subagentLoadNotes — THE load derivation (laptop load + serve reload)
     expect(notes).toHaveLength(1);
     const lost = notes[0];
     expect(lost?.role).toBe("user");
-    expect(lost?.note).toEqual({ kind: NOTE_KIND.subagentLost, id: "sa-1" });
+    expect(lost?.note).toEqual({
+      kind: NOTE_KIND.subagentLost,
+      id: "sa-1",
+      end: { description: "map the repo", lost: true },
+    });
     expect(lost?.content).toContain("sa-1 (map the repo) was lost");
     expect(lost?.content).toContain("restarted before it finished");
   });
@@ -342,7 +346,11 @@ describe("subagentLoadNotes — THE load derivation (laptop load + serve reload)
     // Mutation: return the lost note for an ended child → the report is lost → red.
     const notes = subagentLoadNotes([bg("sa-1"), endEntry("sa-1", { report: "THE REPORT" })], []);
     expect(notes).toHaveLength(1);
-    expect(notes[0]?.note).toEqual({ kind: NOTE_KIND.subagentReport, id: "sa-1" });
+    expect(notes[0]?.note).toEqual({
+      kind: NOTE_KIND.subagentReport,
+      id: "sa-1",
+      end: { description: "map the repo", stopReason: "end_turn" },
+    });
     expect(notes[0]?.content).toContain("finished (end_turn) before the session restarted:");
     expect(notes[0]?.content).toContain("THE REPORT");
   });
@@ -444,6 +452,7 @@ describe("subagentLoadNotes — THE load derivation (laptop load + serve reload)
     expect(subagentLostNote(job("sa-2")).note).toEqual({
       kind: NOTE_KIND.subagentLost,
       id: "sa-2",
+      end: { description: "map the repo", lost: true },
     });
   });
 });

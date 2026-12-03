@@ -174,7 +174,7 @@ import {
   liveness,
   stopped,
 } from "./link-machine.ts";
-import { gateExitMeta, gateExitText } from "./mapping.ts";
+import { exitNoticeOf } from "./mapping.ts";
 import {
   answerLostCause,
   normalizePermissionReply,
@@ -417,7 +417,12 @@ export interface BackgroundExitNotice {
    */
   readonly name?: string;
   /** Set when a sub-agent exited (`jobId` is its `sa-N`); absent for a shell job. */
-  readonly agent?: { readonly stopReason: string; readonly toolUses: number };
+  readonly agent?: {
+    readonly stopReason: string;
+    readonly toolUses: number;
+    /** Why it failed (`stopReason: "error"`), gated like the rest. */
+    readonly error?: string;
+  };
 }
 
 /**
@@ -5046,15 +5051,7 @@ export class RemoteClient {
         // notice and the dock's pill — so they take the SAME gate a job's row and
         // output do (`gateExitText`), because this is the one place that sees them
         // before Ink (§7: never write raw).
-        const { status, exitCode, agent } = update;
-        const notice: BackgroundExitNotice = {
-          ...gateExitText(update.jobId, update.command),
-          status,
-          exitCode,
-          ...(agent ? { agent } : {}),
-          // The launch labels take the SAME gate, from the one helper beside it.
-          ...gateExitMeta(update.description, update.callId, update.name),
-        };
+        const notice = exitNoticeOf(update);
         if (this.exitListeners.size === 0) {
           // Kept for the first subscriber: one per job, the newest 64.
           if (!this.exitBacklog.some((n) => n.jobId === notice.jobId)) {
@@ -5068,7 +5065,7 @@ export class RemoteClient {
           listener(notice);
         }
         // A sub-agent's exit also tells whoever keeps the session's copy (M5).
-        if (agent) {
+        if (update.agent) {
           for (const listener of [...this.agentExitListeners]) {
             listener(entry.id);
           }

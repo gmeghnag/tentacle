@@ -111,7 +111,7 @@ describe("failures are warnings, their success or refused twins are not", () => 
   test("a failed job says the word", () => {
     const item = backgroundExitNotice("bg-1", { label: "build", note: "" }, "exited", 1);
     expect(strip(itemLines(item, { width: 80, expandAll: false })[0] ?? "")).toStartWith(
-      "○ Warning · background job",
+      "○ Warning · build failed",
     );
   });
 });

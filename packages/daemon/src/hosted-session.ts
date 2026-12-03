@@ -102,6 +102,7 @@ import {
   browserAutoAnswers,
   checkAttachmentRefs,
   daemonWakeGate,
+  failureWhy,
   formatBytes,
   isBuiltinSkillName,
   isDefaultOffTool,
@@ -1607,13 +1608,21 @@ export class HostedSession implements TitleGateMember {
       // to the transcript row that launched the child (docs/feat/job-rows-s1.md).
       const agentDescription = wireLine(exit.description, 512);
       const agentCallId = wireLine(exit.callId, JOB_CALL_ID_MAX);
+      // Why it failed, for the line a person reads (docs/fix/job-end-parity.md):
+      // the SAME function the note's `end.why` uses.
+      const why = exit.stopReason === "error" ? failureWhy(exit.report) : undefined;
       this.emit({
         type: "background_exit",
         jobId: exit.agentId,
         command: agentDescription,
         status: exit.stopReason === "cancelled" ? "killed" : "exited",
         exitCode: null,
-        agent: { stopReason: exit.stopReason, toolUses: exit.toolUses },
+        agent: {
+          stopReason: exit.stopReason,
+          toolUses: exit.toolUses,
+          ...(why !== undefined ? { error: why } : {}),
+        },
+        ...jobMetaWire({ name: exit.name }),
         ...(agentDescription ? { description: agentDescription } : {}),
         ...(agentCallId ? { callId: agentCallId } : {}),
       });

@@ -23,7 +23,7 @@ import {
   describeEmptyTurn,
   describeRepairs,
   describeTruncation,
-  exitStateText,
+  jobEndNotice,
   jobNaming,
   warning,
 } from "@tentacle/core";
@@ -256,38 +256,21 @@ export function backgroundExitNotice(
   status: string,
   exitCode: number | null,
   /** Set for a sub-agent's exit: `jobId` is its `sa-N`. */
-  agent?: { readonly stopReason: string; readonly toolUses: number },
+  agent?: { readonly stopReason: string; readonly error?: string },
 ): NoticeItem {
-  const { label, note } = naming;
-  const named = (kind: string, rest: string) =>
-    [kind, label, note, rest].filter(Boolean).join(" · ");
-  if (agent) {
-    // A child that THREW `failed`, and never "report sent": at queue time the
-    // note only reaches the model at its next step, and a failure's "report" is
-    // the error plus whatever partial output it had (owner Q2, root cause D).
-    const failed = agent.stopReason === "error";
-    const how = failed
-      ? "failed"
-      : agent.stopReason === "end_turn"
-        ? "finished"
-        : `ended (${agent.stopReason})`;
-    const gets = failed
-      ? "the agent gets its error and partial output at its next step"
-      : "the agent gets its report at its next step";
-    return {
-      kind: "notice",
-      jobId,
-      ...(failed ? { level: "warn" as const } : {}),
-      text: `${named("sub-agent", `${how} · ${agent.toolUses} tool uses`)} — ${gets}`,
-    };
-  }
-  const failedJob = exitCode !== null && exitCode !== 0;
-  return {
-    kind: "notice",
-    jobId,
-    ...(failedJob ? { level: "warn" as const } : {}),
-    text: named("background job", exitStateText(status, exitCode)),
-  };
+  // The words are core's (`jobEndNotice`), the same a resume rebuilds from the
+  // note (docs/fix/job-end-parity.md). `label` is a valid name or the unnamed
+  // label, which the function derives from the id itself.
+  const n = jobEndNotice({
+    id: jobId,
+    name: naming.label,
+    description: naming.note,
+    status,
+    ...(exitCode !== null ? { exitCode } : {}),
+    ...(agent ? { stopReason: agent.stopReason } : {}),
+    ...(agent?.error !== undefined ? { why: agent.error } : {}),
+  });
+  return { ...noticeItemOf(n), jobId };
 }
 
 /** A caller's typed {@link Notice} as a transcript item: the ONE level mapping. */

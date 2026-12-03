@@ -884,6 +884,9 @@
         "agent": {
           "additionalProperties": true,
           "properties": {
+            "error": {
+              "type": "string"
+            },
             "stopReason": {
               "type": "string"
             },
@@ -3759,6 +3762,42 @@
     "MessageNote": {
       "additionalProperties": true,
       "properties": {
+        "end": {
+          "additionalProperties": true,
+          "properties": {
+            "command": {
+              "maxLength": 1000,
+              "type": "string"
+            },
+            "description": {
+              "maxLength": 512,
+              "type": "string"
+            },
+            "exitCode": {
+              "type": "integer"
+            },
+            "lost": {
+              "type": "boolean"
+            },
+            "name": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "status": {
+              "maxLength": 32,
+              "type": "string"
+            },
+            "stopReason": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "why": {
+              "maxLength": 2000,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
         "id": {
           "maxLength": 64,
           "minLength": 1,

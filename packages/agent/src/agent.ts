@@ -56,11 +56,13 @@ import {
   type VoiceTurn,
   allowAll,
   answerOutstandingCalls,
+  boundJobEnd,
   browserSwitchesOf,
   checkAttachmentRefs,
   classifyStop,
   countTokensBounded,
   effectiveWindow,
+  failureWhy,
   isContextFull,
   planContextBudget,
   subagentReportNote,
@@ -571,7 +573,11 @@ export type AgentEvent =
       readonly status: string;
       readonly exitCode: number | null;
       /** Set for a sub-agent's exit (`jobId` is its `sa-N`). */
-      readonly agent?: { readonly stopReason: string; readonly toolUses: number };
+      readonly agent?: {
+        readonly stopReason: string;
+        readonly toolUses: number;
+        readonly error?: string;
+      };
     }
   // A user message queued mid-turn ("steering") was injected into the loop.
   // `id`: its enqueue id — set by the daemon (the loop knows only texts).
@@ -3350,13 +3356,18 @@ export class Agent {
     readonly message: ChatMessage;
   } {
     const status = job.stopReason === "cancelled" ? "killed" : "exited";
+    const why = job.stopReason === "error" ? failureWhy(job.report) : undefined;
     const event: AgentEvent = {
       type: "background_exit",
       jobId: job.agentId,
       command: job.description,
       status,
       exitCode: null,
-      agent: { stopReason: job.stopReason, toolUses: job.toolUses },
+      agent: {
+        stopReason: job.stopReason,
+        toolUses: job.toolUses,
+        ...(why !== undefined ? { error: why } : {}),
+      },
     };
     // The record `agent_control status` reads now says its report is in hand.
     this.config.agentJobs?.delivered(job.agentId);
@@ -3441,10 +3452,17 @@ export class Agent {
       const note = `[background] job ${job.id} (\`${job.command}\`) ${job.status}${code}. Read its output with shell_output({ job_id: "${job.id}" }) if relevant.`;
       // `note`: a resume renders it as a notice, not as a row the person typed
       // (docs/feat/subagent-ledger-log.md, M3). The model still sees `content`.
+      const end = boundJobEnd({
+        status: job.status,
+        ...(job.exitCode !== null ? { exitCode: job.exitCode } : {}),
+        ...(job.name !== undefined ? { name: job.name } : {}),
+        ...(job.description !== undefined ? { description: job.description } : {}),
+        command: job.command,
+      });
       messages.push({
         role: "user",
         content: note,
-        note: { kind: NOTE_KIND.backgroundExit, id: job.id },
+        note: { kind: NOTE_KIND.backgroundExit, id: job.id, end },
       });
       events.push({ type: "context_note", text: note, reason: "background_exit" });
     }
