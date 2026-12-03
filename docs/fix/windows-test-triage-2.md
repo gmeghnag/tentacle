@@ -209,4 +209,40 @@ compiled-binary marker; `confinement`'s case variant under 8.3 short names; `hei
 
 ## Review
 
-*— (empty until reviewed)*
+*— claude-sonnet-5-5, 2026-12-03* (fresh context. The brief asked for a `claude-opus-5-5`
+signature; the running model reports `claude-sonnet-5-5`, the planner's model, so shared
+blind spots are possible.)
+
+**REQUEST-CHANGES.** The delivered test edits hold; the approved scope is not delivered.
+
+1. **MEDIUM — classes B and D–F of the approved plan are not done** (only the `control-socket`
+   mode rows of D). Execution says PARTIAL; 49 of 109 baseline fails are addressed. Example:
+   `packages/cli/test/session-hop-targets.test.ts:555` still uses `/etc`, so its 5 rows stay
+   red on win32. The follow-up list holds only class H, so merging as is loses these rows.
+   Do them, or have the owner approve a split with a TODO item naming them.
+2. **MEDIUM — the full serial PC suite (Tests; TODO's before/after count) was not run.**
+   There is no after count, and the drop of the 10 unhandled errors is shown per file only.
+3. LOW — `scripts/test/support/posix-only.ts:18`: unused `statSync` import.
+4. LOW — Execution says «New skips: 5»; the pins add 6 (bin 2, mode 2, os 2).
+5. LOW — `packages/cli/test/control-socket.test.ts:85`: the whole row is gated `mode`,
+   including its first assertion (path fits ⇒ run dir), which a `platform: "linux"` pin
+   with `join` expectations might keep on win32.
+
+**Gate (Mac):** 7 touched test files 220 pass, 0 fail; `bun run lint` clean;
+`bun run typecheck` clean. Full `bun run check`, the Windows runs and the simulator gate
+(no mobile source in the diff) were not run.
+
+**Mutations** (reverted, `git status` clean before this section): `daemon-stop` pin → win32:
+5 pass / 13 fail; `relay`: 79 pass / 24 fail / 1 error; `browser-host`: 21 pass / 2 fail
+(macOS takes the win32 pipe path as a socket, so fewer than on the PC); `control-socket`
+expected mode 0601: 1 fail; e2e-gate `bin` pin 2 → 1: `posix-only` 1 fail.
+
+**Premises:** `daemon-stop.ts` win32 refusal before any candidate read TRUE (so the
+`ps-dispatch` skip is justified); `controlSocketPath` win32 returns a pipe name TRUE;
+«the relay win32 describe passes `platform`» FALSE for one row (declared in Execution).
+The Windows symptom itself cannot be reproduced on this Mac.
+
+**Attacks:** rig default overriding win32 callers — no, `...more` follows it; product code
+in the diff — none; new private data (IP, user, host, key path) — none found.
+
+**Executor:** honest about the partial scope and the drift; stopped well short of the plan.
