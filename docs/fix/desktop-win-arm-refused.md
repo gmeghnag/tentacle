@@ -147,4 +147,131 @@ The earlier «Round 2 (code)» review also found these. They are still in the co
 
 ## Execution
 
+*— deepseek, 2026-12-03*
+
+As-built, in the plan's order. Everything below ran on the Windows test PC, in
+the signed-in desktop session (a one-shot `schtasks … /it` task, so the helper
+really gets a desktop); nothing here is read-only reasoning.
+
+### 1. The load-bearing check, before any edit
+
+T1 alone, on unmodified `main` (`cargo test`, the bin's test binary):
+
+```
+test wire::tests::t1_two_arms_in_a_row_both_succeed ... FAILED
+assertion `left == right` failed: the first arm must be accepted
+  left: Err(Failure { code: "stopped", message: "the helper has no kill switch or input tap: nothing may be armed" })
+ right: Ok(Object {})
+```
+
+That is the reported symptom, word for word: the check reproduces.
+
+Run over plain ssh instead, the same test panicked earlier with
+`the desktop controls never came up: run this on a signed-in desktop` — exactly
+decision 4's guard (a session-0 ssh helper has no hotkey and no hooks), so the
+interactive session is what the tests need, and the panic message is the one to
+give the next person.
+
+So the load-bearing assumption held where the plan says it must: the only thing
+missing at the old read was the registration the arm itself asks for.
+
+### 2. The fix
+
+`native/desktop-win/src/wire.rs`:
+
+- `arm` is now `arm_with(spec, probe::controls_live)`; `arm_with` is the private
+  body and takes the check as `impl FnOnce() -> bool` (`wire.rs:329-336`).
+- The read left the top of the function and sits immediately AFTER
+  `controls::request_arm()` succeeded, outside `with_latch`
+  (`wire.rs:387-394`), so a test's closure can take the latch itself. The
+  `armed` struct, `begin_in_flight()`, `group_take_armed()` and
+  `request_arm()` are unchanged and in the same order — the mark is still taken
+  before the moved read, which is what keeps a stop during the arm visible.
+- No environment variable, no public switch, no new failure code.
+
+`native/desktop-win/src/controls.rs`: no production change (T5 only).
+
+### 3. Tests (red first, then the failure modes)
+
+All five are new. T1 was written and run alone first (§1).
+
+| Test | Where | Shows |
+|---|---|---|
+| `t1_two_arms_in_a_row_both_succeed` | `wire.rs` | arm ok · disarm · arm ok, both through `protocol::parse` → `run` |
+| `t2_the_read_happens_after_the_arm_asked_for_the_controls` | `wire.rs` | the closure records `hotkey_live()` = `true` at the read, arm `Ok` |
+| `t3_a_missing_control_still_refuses_the_arm` | `wire.rs` | closure `false` → `stopped`, nothing stored, at rest again |
+| `t4_a_stop_during_the_arm_leaves_nothing_armed` | `wire.rs` | `stop_all`, then a disarm of the same token, inside the closure → `not_armed` both times, nothing stored |
+| `t5_the_gate_needs_both_controls` | `controls.rs` | all four flag combinations; `controls_live()` true only for both |
+
+Shared set-up (the plan's): ONE `SERIAL` lock (the latch, the group and the
+controls are one set of globals), `controls::start()` once in a `OnceLock`, wait
+≤ 5 s for `hotkey_report() && tap_report()` (panic, or `SKIPPED: no desktop
+controls` when `CI` is set), and `at_rest()` (≤ 5 s, then it THROWS) before and
+after every arm. No fixed sleep anywhere.
+
+Green, final state (`cargo test`, whole crate):
+
+```
+18 passed (lib, was 17 + t5) · 4 passed (bin, t1–t4) · 20 passed (group) ·
+17 passed (icon) · 17 passed (pure) · 0 failed
+```
+
+### 4. Mutations (each applied, run, reverted)
+
+| Mutation | Result |
+|---|---|
+| read moved back before `request_arm()` | **t1 and t2 red**: `left: Err(Failure { code: "stopped", message: "the helper has no kill switch or input tap…" })`, `right: Ok(Object {})`. **t4 also red**: `left: Ok(Object {})`, `right: Err("not_armed")` — with the read that early the closure runs before the mark is taken, so a stop during the arm is invisible. Same refusal, second cost. |
+| `latch.arm(armed, true, …)` instead of the read | **t3 red**: `left: Ok(Object {})`, `right: Err("stopped")` — a missing input tap arms anyway. |
+| `&& TAP_LIVE` dropped from `controls_live()` | **t5 red**: `left: true`, `right: false` (hotkey true / tap false). |
+| `Some(ticket)` → `None` | **t4 red**: `left: Ok(Object {})`, `right: Err("not_armed")` — the stop during the arm lands a token. |
+
+### 5. Two real helpers (the plan's step 4)
+
+Debug binary of the fixed sources, two helper processes in the interactive
+session, a driver writing one JSON line per step:
+
+```
+A probe: ok          B probe: ok
+A arm   -> ok        B arm   -> refused busy
+A disarm-> ok        B arm   -> ok
+A arm   -> refused busy
+exit 0 · exit 0
+```
+
+That is the scratch fix's after-state the Context cites, on the real binary.
+Both helpers exited 0, no `tentacle-desktop` process was left, and the
+scheduled task was deleted.
+
+### Drift from the Implementation (and why)
+
+1. **Step 4 ran the debug binary, not a release one.** The debug build was
+   already on the PC and the multi-process path is identical code; a release
+   build adds only the profile/lto, which CI does
+   (`.github/workflows/build.yml`). Unverified in this task: the release
+   profile of this crate on Windows.
+2. **Changelog: none**, as this doc's metadata says — the bug arrived with
+   fix/desktop-indicator-single-win, whose fragment
+   (`changelog.d/desktop-indicator-single-win.fixed.md`) is still unreleased, so
+   no release ever carried it. If the orchestrator wants a bullet anyway, it is
+   a one-line `changelog.d/desktop-win-arm-refused.fixed.md` and belongs at
+   merge, not here.
+3. **No `cargo fmt`.** `cargo fmt --check` already fails at baseline on
+   untouched files (`actions.rs`, `build.rs`, much of `controls.rs`), so
+   formatting is not a gate for this crate; the new hunks follow the file's own
+   style.
+4. Nothing else drifted: no TS, no schema, no `PROTOCOL_VERSION`, so no
+   `protocol.json` regeneration and no Biome run (no file Biome checks changed).
+
+### Notes for Review
+
+- The refusal path still gives the keys and the lock back (t3 asserts «at
+  rest»), so a refused arm leaves no hotkey behind — W11's second half, now
+  covered for the controls case too.
+- `probe.controls` still reports the start-up trial, not «registered now»: an
+  idle helper has no hotkey, and that is by design (D1). Only the ARM's gate
+  moved.
+- The three out-of-scope bugs under «Left out» are unchanged. Number 2 is now
+  reachable, as the plan warned; T1 arms twice in a row and T4 arms under a
+  concurrent disarm, and neither showed it.
+
 ## Review
