@@ -33,13 +33,16 @@ import {
   imagesToRestore,
 } from "@tentacle/client";
 import type { TentacleConfig } from "@tentacle/config";
-import type {
-  AttachmentRef,
-  ChatMessage,
-  JobController,
-  JobStatus,
-  ModelProvider,
-  PermissionBroker,
+import {
+  type AttachmentRef,
+  type ChatMessage,
+  type JobController,
+  type JobStatus,
+  type ModelProvider,
+  type Notice,
+  type PermissionBroker,
+  info,
+  warning,
 } from "@tentacle/core";
 import { forkWrite, forkableMessages } from "@tentacle/daemon";
 import { applyGroupMessage } from "@tentacle/exec";
@@ -512,7 +515,7 @@ function titleState(title: SessionTitle): TitleState {
  * keep is a smaller loss than a turn that cannot be saved).
  */
 export class LaptopArtifacts {
-  private readonly notice: (text: string) => void;
+  private readonly notice: (notice: Notice) => void;
   /** The ONE notice this session shows (a disk that stays full must not print after every turn). */
   private warned = false;
 
@@ -525,7 +528,7 @@ export class LaptopArtifacts {
     readonly read: (meta: ArtifactMeta) => Promise<Uint8Array>;
     /** `LogSessionStore.putArtifact`'s bound half: rejects when the write failed. */
     readonly write: (meta: ArtifactMeta, bytes: Uint8Array) => Promise<void>;
-    readonly notice: (text: string) => void;
+    readonly notice: (notice: Notice) => void;
     /**
      * Whether this session's copy is still ours to write: a hand-over
      * (`stopSaving`), a session deleted elsewhere, an older daemon with no
@@ -542,7 +545,7 @@ export class LaptopArtifacts {
     readonly list: () => Promise<ArtifactListResult>;
     readonly read: (meta: ArtifactMeta) => Promise<Uint8Array>;
     readonly write: (meta: ArtifactMeta, bytes: Uint8Array) => Promise<void>;
-    readonly notice: (text: string) => void;
+    readonly notice: (notice: Notice) => void;
     readonly saving: () => boolean;
   };
 
@@ -580,9 +583,10 @@ export class LaptopArtifacts {
     if (this.warned) return;
     this.warned = true;
     this.notice(
-      `⚠ the artifacts this session presents are not being saved on this laptop (${
-        error instanceof Error ? error.message : String(error)
-      }), so after a restart they will read as unavailable`,
+      warning(
+        "the artifacts this session presents are not being saved on this laptop",
+        `${error instanceof Error ? error.message : String(error)}, so after a restart they will read as unavailable`,
+      ),
     );
   }
 }
@@ -1251,7 +1255,7 @@ export interface LocalRuntimeDeps {
    * An in-TUI notice (the session's `NoticeHub`): e.g. a reconnect that could
    * not restore the latest turn. Absent → dropped (tests, no TUI).
    */
-  readonly notify?: (text: string, hint?: string) => void;
+  readonly notify?: (notice: Notice) => void;
   /** Where each turn's history goes; its failures are reported, never thrown. */
   readonly saver: SessionSaver;
   /**
@@ -1437,7 +1441,7 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
       notifier.forget(sessionId);
       const text = changedNotice(mine, previous, report);
       if (text !== null) {
-        notify(text);
+        notify(info(text));
       }
     });
   }
@@ -1446,9 +1450,11 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
     : undefined;
   client.onHistoryLost(({ turns }) => {
     deps.notify?.(
-      `⚠ The daemon lost the session while the link was down; it was restored without your last ${
-        turns === 1 ? "turn" : `${turns} turns`
-      } (no longer in the model's context, and not saved).`,
+      warning(
+        `The daemon lost the session while the link was down; it was restored without your last ${
+          turns === 1 ? "turn" : `${turns} turns`
+        } (no longer in the model's context, and not saved).`,
+      ),
     );
   });
   /**
@@ -1467,9 +1473,11 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
       deps.saver.remove(sessionId);
     }
     deps.notify?.(
-      saving
-        ? "⚠ This session was deleted from another device: it was not restored, and its local copy was removed."
-        : "⚠ This session was deleted from another device: it was not restored.",
+      warning(
+        saving
+          ? "This session was deleted from another device: it was not restored, and its local copy was removed."
+          : "This session was deleted from another device: it was not restored.",
+      ),
     );
   });
 
@@ -1591,13 +1599,13 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
           used: () => keptBytes(deps.saver.blobIndex(uid)),
           maxBytes: LAPTOP_IMAGE_BYTES,
           timeoutMs: FLUSH_ON_EXIT_TIMEOUT_MS,
-          notice: (text) => deps.notify?.(text),
+          notice: (notice) => deps.notify?.(notice),
         });
         return {
           pending: imagesToRestore(record?.messages ?? []),
           read: (id) => deps.saver.readBlob(uid, id),
           keep: (ref, bytes, label) => keeper.keep(ref, bytes, label),
-          notify: (text) => deps.notify?.(text),
+          notify: (notice) => deps.notify?.(notice),
         };
       })(),
       // D11: this session's artifacts on THIS laptop's disk. Absent
@@ -1613,7 +1621,7 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
             // A hand-over (`stopSaving`): whoever saves the log owns the copy.
             write: (meta, bytes) =>
               saving ? deps.saver.putArtifact(uid, meta, bytes) : Promise.resolve(),
-            notice: (text) => deps.notify?.(text),
+            notice: (notice) => deps.notify?.(notice),
             saving: () => saving && !deps.saver.isRemoved(uid),
           })
         : undefined,

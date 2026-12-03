@@ -1,35 +1,34 @@
 import { describe, expect, test } from "bun:test";
+import { type Notice, info, warning } from "@tentacle/core";
 import { NoticeHub } from "../src/notice-hub.ts";
 
 describe("NoticeHub", () => {
   test("buffers until the first subscriber, then delivers live; unsubscribe stops delivery", () => {
     const hub = new NoticeHub();
-    hub.notify("before mount");
+    hub.notify(info("before mount"));
     const seen: string[] = [];
-    const off = hub.onNotice((t) => seen.push(t));
+    const off = hub.onNotice((n) => seen.push(n.text));
     expect(seen).toEqual(["before mount"]);
-    hub.notify("live");
+    hub.notify(info("live"));
     expect(seen).toEqual(["before mount", "live"]);
     off();
-    hub.notify("after unmount");
+    hub.notify(info("after unmount"));
     expect(seen).toEqual(["before mount", "live"]);
     // Buffered again for a later subscriber, delivered once.
     const later: string[] = [];
-    hub.onNotice((t) => later.push(t));
+    hub.onNotice((n) => later.push(n.text));
     expect(later).toEqual(["after unmount"]);
   });
 
-  test("the hint travels beside the text, buffered or live", () => {
+  test("the typed notice keeps its level and reason, buffered or live", () => {
     const hub = new NoticeHub();
-    hub.notify("early", "(h1)");
-    const seen: Array<[string, string | undefined]> = [];
-    hub.onNotice((t, h) => seen.push([t, h]));
-    hub.notify("live");
-    hub.notify("live2", "(h2)");
+    hub.notify(warning("Save failed", "disk full"));
+    const seen: Notice[] = [];
+    hub.onNotice((n) => seen.push(n));
+    hub.notify(info("live", "(h2)"));
     expect(seen).toEqual([
-      ["early", "(h1)"],
-      ["live", undefined],
-      ["live2", "(h2)"],
+      { level: "warning", text: "Save failed", detail: "disk full" },
+      { level: "info", text: "live", detail: "(h2)" },
     ]);
   });
 });

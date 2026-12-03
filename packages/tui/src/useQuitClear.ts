@@ -1,3 +1,4 @@
+import { type Notice, info } from "@tentacle/core";
 import type { AppRow } from "@tentacle/protocol";
 /**
  * `/quit` (`/exit`) and `/clear` — the two ways this TUI ends something
@@ -134,8 +135,8 @@ export interface QuitClearHost {
    * source for a fact the App already owns the refs of.
    */
   readonly othersProbeRef: MutableRefObject<number | null>;
-  /** `level: "warn"` marks a harness line the person should notice (docs/feat/harness-notices.md S2). */
-  readonly pushNotice: (text: string, level?: "warn") => void;
+  /** A system line (`○`); a command's multi-line answer goes through `pushReply`. */
+  readonly pushNotice: (notice: Notice) => void;
   readonly wakeIfPending: () => void;
   /** Quit the TUI (Ink's `useApp().exit`). */
   readonly exit: () => void;
@@ -255,7 +256,9 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
       quitForAllRef.current = forAll;
       exitPendingRef.current = true;
       pushNotice(
-        "_Stopping the turn so it is saved before exiting — /quit or Ctrl+C again to quit now._",
+        info(
+          "Stopping the turn so it is saved before exiting — /quit or Ctrl+C again to quit now.",
+        ),
       );
       abortRef.current?.abort();
     },
@@ -441,9 +444,9 @@ export function useQuitClear(host: QuitClearHost): QuitClearLayer {
       clearing: clearingRef.current,
     });
     if (step === "busy") {
-      pushNotice("_A /clear is already running._");
+      pushNotice(info("A /clear is already running."));
     } else if (step === "compacting") {
-      pushNotice("_Can't clear while a compaction is running._");
+      pushNotice(info("Can't clear while a compaction is running."));
     } else if (step === "stop_then_clear" && abortRef.current) {
       // Stop the own turn like Esc; the clear runs when it has settled.
       clearAfterTurnRef.current = true;

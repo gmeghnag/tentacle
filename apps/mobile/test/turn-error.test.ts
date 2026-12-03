@@ -20,7 +20,7 @@ import { describe, expect, test } from "bun:test";
 import { MODEL_ERROR_MAX, modelErrorNotice } from "../../../packages/tui/src/model-error.ts";
 import { type State, apply, initialState } from "../src/transcript.ts";
 
-const FAILED_HEADLINE = "Warning · The model returned an error";
+const FAILED_HEADLINE = "The model returned an error";
 
 /** The module's new surface, reached through a cast (see the header). */
 async function turnError(): Promise<{

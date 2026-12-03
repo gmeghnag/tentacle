@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { info } from "@tentacle/core";
 import {
   PALETTE_MAX_ROWS,
   SLASH_COMMANDS,
@@ -19,6 +20,7 @@ import {
   transcriptToMarkdown,
 } from "../src/commands.ts";
 import type { DisplayItem } from "../src/state.ts";
+import { words } from "./support/notice-plain.ts";
 
 const items: DisplayItem[] = [
   { kind: "user", text: "first" },
@@ -345,11 +347,11 @@ describe("/mcp (docs/feat/mcp-status.md; the panel: mcp-panel.test.ts)", () => {
   });
 
   test("errors: MethodNotFound → unsupported daemon; anything else → its message", () => {
-    expect(mcpStatusError(Object.assign(new Error("unknown method"), { code: -32601 }))).toBe(
-      "_This daemon doesn't support /mcp (it predates it)._",
+    expect(mcpStatusError(Object.assign(new Error("unknown method"), { code: -32601 }))).toEqual(
+      info("This daemon doesn't support /mcp (it predates it)."),
     );
-    expect(mcpStatusError(new Error("not connected to the daemon"))).toBe(
-      "_MCP status unavailable: not connected to the daemon_",
+    expect(words(mcpStatusError(new Error("not connected to the daemon")))).toBe(
+      "MCP status unavailable: not connected to the daemon",
     );
   });
 });

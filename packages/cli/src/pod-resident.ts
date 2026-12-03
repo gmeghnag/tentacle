@@ -1,23 +1,3 @@
-/**
- * The RESIDENT pod daemon (docs/feat/detached-runs.md S1): the pod daemon
- * outlives the exec that started it, so a dropped link (a Mac asleep, Wi-Fi)
- * or a laptop process handing the run to another one keeps the session in the
- * pod. Two modes of `tentacle serve`, both inside the pod:
- *
- * - `--resident`: ONE `SessionHost` (`podSessionHost`, the same as `--stdio`)
- *   served on a unix socket in a private state dir; each accepted socket is a
- *   `Connection`, exactly like the `serve` WebSocket. No new session logic.
- * - `--bridge`: what every exec runs — a dumb byte pipe stdin ⇄ socket ⇄
- *   stdout (no frame parsing). With no resident listening it spawns one,
- *   detached and with its stdio on a log file (never the exec's), and retries.
- *
- * The resident is memory-only (a pod daemon never persists, AGENTS §7): it
- * exits after `idleExitMs` with no connection and no attached or running
- * session — a laptop killed without `session/close` included — and a detached
- * idle session expires on that same bound. `--resident-status` /
- * `--resident-stop` let a laptop about to replace the binary see whether a run
- * is still using it (`residentGuard`).
- */
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -38,6 +18,27 @@ import { type Server, type Socket, connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TentacleConfig } from "@tentacle/config";
+/**
+ * The RESIDENT pod daemon (docs/feat/detached-runs.md S1): the pod daemon
+ * outlives the exec that started it, so a dropped link (a Mac asleep, Wi-Fi)
+ * or a laptop process handing the run to another one keeps the session in the
+ * pod. Two modes of `tentacle serve`, both inside the pod:
+ *
+ * - `--resident`: ONE `SessionHost` (`podSessionHost`, the same as `--stdio`)
+ *   served on a unix socket in a private state dir; each accepted socket is a
+ *   `Connection`, exactly like the `serve` WebSocket. No new session logic.
+ * - `--bridge`: what every exec runs — a dumb byte pipe stdin ⇄ socket ⇄
+ *   stdout (no frame parsing). With no resident listening it spawns one,
+ *   detached and with its stdio on a log file (never the exec's), and retries.
+ *
+ * The resident is memory-only (a pod daemon never persists, AGENTS §7): it
+ * exits after `idleExitMs` with no connection and no attached or running
+ * session — a laptop killed without `session/close` included — and a detached
+ * idle session expires on that same bound. `--resident-status` /
+ * `--resident-stop` let a laptop about to replace the binary see whether a run
+ * is still using it (`residentGuard`).
+ */
+import { type Notice, warning } from "@tentacle/core";
 import { Connection, type SessionHost, startReaper, sweepIntervalFor } from "@tentacle/daemon";
 import {
   type InitializeResult,
@@ -730,7 +731,7 @@ export function residentSkewWarning(
   name: string,
   binPath: string,
   expected: string | undefined,
-): string | undefined {
+): Notice | undefined {
   let status: { readonly resident?: unknown; readonly version?: unknown } | null;
   try {
     status = JSON.parse(probe?.stdout.trim().split("\n").at(-1) ?? "");
@@ -743,7 +744,9 @@ export function residentSkewWarning(
   const version =
     typeof status.version === "string" ? untrustedText(status.version) : "of an unknown version";
   const laptop = expected !== undefined ? `, this laptop ${expected}` : "";
-  return `⚠ ${name} already runs a tentacle resident ${version}${laptop}: this attach joins it (a protocol mismatch is still refused). If it runs from a binary outside ${binPath} (another --bin-dir at \`run\`?), attach with that --bin-dir`;
+  return warning(
+    `${name} already runs a tentacle resident ${version}${laptop}: this attach joins it (a protocol mismatch is still refused). If it runs from a binary outside ${binPath} (another --bin-dir at run?), attach with that --bin-dir`,
+  );
 }
 
 function busyVerdict(status: ResidentStatus, name: string): ResidentVerdict {

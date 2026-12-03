@@ -6,6 +6,7 @@
  *
  * Meaning is never carried by colour alone: who may open a row is a WORD.
  */
+import { type Notice, info, warning } from "@tentacle/core";
 import type { PreviewRow } from "@tentacle/protocol";
 import { clampCursor } from "./apps-view.ts";
 import { paletteWindow } from "./commands.ts";
@@ -80,19 +81,19 @@ export function previewsKey(input: string, key: PanelKeyState): PreviewsKeyActio
 }
 
 /** What the user is told after a copy (`failed`: why it did not happen). */
-export function previewCopyNotice(row: PreviewRow, failed: string | undefined): string {
-  if (failed !== undefined) return `_The link of ${row.name} was not copied: ${failed}_`;
+export function previewCopyNotice(row: PreviewRow, failed: string | undefined): Notice {
+  if (failed !== undefined) return warning(`The link of ${row.name} was not copied: ${failed}`);
   return row.link?.public
-    ? `_Copied the public address of ${row.name}._`
-    : `_Copied the secret link of ${row.name}. Whoever has it can use the service._`;
+    ? info(`Copied the public address of ${row.name}.`)
+    : info(`Copied the secret link of ${row.name}. Whoever has it can use the service.`);
 }
 
 /** What the user is told after a stop. */
 export function previewStopNotice(
   name: string,
   result: { readonly ok: boolean; readonly reason?: string },
-): string {
+): Notice {
   return result.ok
-    ? `_Stopped sharing ${name}._`
-    : `_${name} was not stopped: ${result.reason ?? "the daemon refused"}_`;
+    ? info(`Stopped sharing ${name}.`)
+    : warning(`${name} was not stopped: ${result.reason ?? "the daemon refused"}`);
 }

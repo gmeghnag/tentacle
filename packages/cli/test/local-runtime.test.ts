@@ -5,17 +5,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent, type SessionRecord } from "@tentacle/agent";
 import { ChannelError, type RemoteSession } from "@tentacle/client";
-import type {
-  AttachmentRef,
-  BackgroundJob,
-  ChatMessage,
-  ChatRequest,
-  ExecutionEnvironment,
-  JobController,
-  ModelProvider,
-  PermissionRequester,
-  StreamEvent,
-  ToolContext,
+import {
+  type AttachmentRef,
+  type BackgroundJob,
+  type ChatMessage,
+  type ChatRequest,
+  type ExecutionEnvironment,
+  type JobController,
+  type ModelProvider,
+  type PermissionRequester,
+  type StreamEvent,
+  type ToolContext,
+  noticePlainText,
 } from "@tentacle/core";
 import { DISMISSED, PermissionBroker } from "@tentacle/core";
 import {
@@ -36,6 +37,7 @@ import { stripped } from "../../daemon/test/support/model-prompt.ts";
 import { createLocalRuntime, persistingController } from "../src/local-runtime.ts";
 import { SessionSaver } from "../src/session-saver.ts";
 import { recordWrite, saveFixture } from "./session-fixture.ts";
+import { plain } from "./support/notice-plain.ts";
 
 /**
  * Wait for an ASYNC condition; THROWS on a timeout (the shared `until` contract,
@@ -571,13 +573,13 @@ describe("createLocalRuntime (local over RPC)", () => {
     };
     await saveFixture(store, record);
     const notices: string[] = [];
-    const saver = new SessionSaver(store, (t) => notices.push(t));
+    const saver = new SessionSaver(store, (t) => notices.push(noticePlainText(t)));
     const runtime = await createLocalRuntime({
       channel,
       disposeTransport: dispose,
       permissions: new PermissionBroker(),
       saver,
-      notify: (t) => notices.push(t),
+      notify: (t) => notices.push(noticePlainText(t)),
       cwd: "/tmp/work",
       model: "qwen3",
       resume: record,
@@ -590,7 +592,7 @@ describe("createLocalRuntime (local over RPC)", () => {
     await runtime.dispose();
     expect(await saver.drain()).toEqual([]);
     expect(notices).toEqual([
-      "⚠ This session was deleted from another device: it was not restored, and its local copy was removed.",
+      "Warning · This session was deleted from another device: it was not restored, and its local copy was removed.",
     ]);
     expect((await store.load("S")).status).toBe("absent");
     expect(host.get("S")).toBeUndefined();
@@ -1129,7 +1131,7 @@ describe("createLocalRuntime (local over RPC)", () => {
     const { channel, dispose } = daemon(model);
     const notices: string[] = [];
     const saver = new SessionSaver(new LogSessionStore(join(dir, "flush-fail")), (t) =>
-      notices.push(t),
+      notices.push(noticePlainText(t)),
     );
     const runtime = await createLocalRuntime({
       channel,
@@ -1149,7 +1151,7 @@ describe("createLocalRuntime (local over RPC)", () => {
     dispose();
     await runtime.dispose();
     expect(notices).toHaveLength(1);
-    expect(notices[0]).toMatch(/not saved — could not read the history back: .*closed/);
+    expect(plain(notices[0])).toMatch(/not saved — could not read the history back: .*closed/);
     const report = await saver.drain();
     expect(report).toHaveLength(1);
     expect(report[0]).toMatch(/^\[session\] not saved: /);
@@ -2346,7 +2348,7 @@ describe("per-round save inside a turn", () => {
     const pod = podLike(rounds);
     const store = new LogSessionStore(join(dir, name));
     const notices: string[] = [];
-    const saver = new SessionSaver(store, (t) => notices.push(t));
+    const saver = new SessionSaver(store, (t) => notices.push(noticePlainText(t)));
     const observed: string[] = [];
     saver.observe((record) => observed.push(record.id));
     const runtime = await createLocalRuntime({
@@ -2559,7 +2561,7 @@ describe("session/log on the laptop (docs/feat/session-log.md)", () => {
     const p = pod(new ScriptedProvider([[{ type: "text", delta: "A-answer" }, { type: "done" }]]));
     const store = new LogSessionStore(join(dir, "fork"));
     const notices: string[] = [];
-    const saver = new SessionSaver(store, (text) => notices.push(text));
+    const saver = new SessionSaver(store, (text) => notices.push(noticePlainText(text)));
     const runtime = await createLocalRuntime({
       channel: p.dial(),
       channelFactory: async () => p.dial(),
@@ -2810,7 +2812,7 @@ describe("durable images on the laptop (docs/feat/attachments-durable.md T7/T8)"
     const logStore = new LogSessionStore(where);
     const notices: string[] = [];
     const saver = new SessionSaver(opts.store ? opts.store(where) : logStore, (t) =>
-      notices.push(t),
+      notices.push(noticePlainText(t)),
     );
     const runtime = await createLocalRuntime({
       channel: daemon.channel,
@@ -2820,7 +2822,7 @@ describe("durable images on the laptop (docs/feat/attachments-durable.md T7/T8)"
       cwd: "/tmp/work",
       model: "m",
       resume: opts.resume ?? null,
-      notify: (t) => notices.push(t),
+      notify: (t) => notices.push(noticePlainText(t)),
       ...(policy === "client"
         ? { modelProvider: model, localImages: { vision: true, maxBytes: 4 << 20 } }
         : {}),
@@ -2947,7 +2949,7 @@ describe("durable images on the laptop (docs/feat/attachments-durable.md T7/T8)"
     await drain(session.send("and again"));
     expect(daemon.sent.filter((s) => s.method === "session/prompt")).toHaveLength(2);
     expect(notices).toEqual([
-      "⚠ 1 earlier image(s) of this session are not on this laptop — the model sees them as unavailable",
+      "Warning · 1 earlier image(s) of this session are not on this laptop — the model sees them as unavailable",
     ]);
     const last = model.requests.at(-1);
     expect(await last?.attachments?.read(a.ref)).toBeNull();
@@ -3030,7 +3032,7 @@ describe("durable images on the laptop (docs/feat/attachments-durable.md T7/T8)"
       b.ref.id,
     );
     expect(notices).toEqual([
-      "⚠ image a.png could not be saved on this laptop — after a restart the model will see it as unavailable (no space left on device (ENOSPC))",
+      "Warning · image a.png could not be saved on this laptop — after a restart the model will see it as unavailable — no space left on device (ENOSPC)",
     ]);
     await runtime.dispose();
   });

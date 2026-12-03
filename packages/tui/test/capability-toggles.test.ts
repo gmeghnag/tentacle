@@ -29,6 +29,7 @@ import {
 } from "../src/panel.ts";
 import { treeStep } from "../src/panels/tree.ts";
 import type { SkillView, SkillsListView } from "../src/skills-panel.ts";
+import { plain } from "./support/notice-plain.ts";
 
 const caps = (disabledMcp: string[] = [], disabledSkills: string[] = []): CapsView => ({
   disabledMcp,
@@ -90,8 +91,8 @@ describe("the phase: what the panels can do with the switches now", () => {
     expect(switchesNotApplied(held)).toBe(true);
     expect(switchesNotApplied(new Error("boom"))).toBe(false);
     expect(switchesNotApplied("SwitchesNotAppliedError")).toBe(false);
-    expect(switchesNotAppliedNotice()).toContain("Message not sent");
-    expect(switchesNotAppliedNotice()).toContain("Enter sends it as it is");
+    expect(plain(switchesNotAppliedNotice())).toContain("Message not sent");
+    expect(plain(switchesNotAppliedNotice())).toContain("Enter sends it as it is");
   });
 
   test("of a controller: no `setCapability` → unsupported; no `opened` → taken as open", () => {

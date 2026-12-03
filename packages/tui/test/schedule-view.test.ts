@@ -21,6 +21,7 @@ import {
   schedulesLabel,
   schedulesView,
 } from "../src/schedule-view.ts";
+import { plain } from "./support/notice-plain.ts";
 
 const NOW = 1_764_000_000_000; // a fixed clock: nothing here reads the wall clock
 
@@ -195,7 +196,7 @@ describe("S5: deleting a wake is an arm, then a delete", () => {
     const step = scheduleDeleteStep(SCHEDULES_START, undefined, NOW);
     expect(step.kind).toBe("refused");
     if (step.kind !== "refused") return;
-    expect(step.text).toContain("schedule");
+    expect(plain(step.text)).toContain("schedule");
   });
 });
 

@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Agent } from "@tentacle/agent";
 import { RemoteClient } from "@tentacle/client";
-import type { ChatRequest, ExecutionEnvironment, ModelProvider, StreamEvent } from "@tentacle/core";
+import {
+  type ChatRequest,
+  type ExecutionEnvironment,
+  type ModelProvider,
+  type StreamEvent,
+  noticePlainText,
+} from "@tentacle/core";
 import { PermissionBroker } from "@tentacle/core";
 import { type AgentFactory, Connection, ProxyModelProvider, SessionHost } from "@tentacle/daemon";
 import type { SessionSettings } from "@tentacle/protocol";
@@ -14,6 +20,7 @@ import { stampLine, stripped } from "../../daemon/test/support/model-prompt.ts";
 import { createSettingsNotifier, settingsNotices } from "../src/carried-settings.ts";
 import { type TentacleConfig, loadConfig } from "../src/config.ts";
 import * as serve from "../src/serve.ts";
+import { plain } from "./support/notice-plain.ts";
 
 /** The listed skill names, without the ones that ship inside tentacle. */
 const ownNames = (view: { skills: readonly { name: string; builtin?: true }[] }): string[] =>
@@ -542,12 +549,10 @@ describe("the laptop's settings reach the pod's agents, per session", () => {
     await b.initialize();
     await say(a, "S");
     const said: string[] = [];
-    b.onSessionSettings(
-      createSettingsNotifier(mineB, (text, hint) => said.push(`${text} ${hint}`)),
-    );
+    b.onSessionSettings(createSettingsNotifier(mineB, (n) => said.push(`${n.text} ${n.detail}`)));
     await say(b, "S", "again");
     expect(toolsOf(modelB.seen[0])).not.toContain("agent_task");
-    expect(said).toEqual([
+    expect(plain(said)).toEqual([
       `Session settings: { "subagents.enabled": false, "maxIterations": 4 } (/settings sync to use this terminal's values, or /clear)`,
     ]);
     conn1.close();
@@ -665,7 +670,9 @@ describe("the laptop's settings reach the pod's agents, per session", () => {
       expect(second.laptop.seen).toHaveLength(before + 1);
       // A fresh attach with the same settings has nothing to report.
       const third = await another(first.host, mine);
-      third.client.onSessionSettings(createSettingsNotifier(mine, (text) => said.push(text)));
+      third.client.onSessionSettings(
+        createSettingsNotifier(mine, (text) => said.push(noticePlainText(text))),
+      );
       expect(
         settingsNotices(mine, third.client.settingsOf("S") ?? { carried: {}, overridden: {} }),
       ).toEqual([]);

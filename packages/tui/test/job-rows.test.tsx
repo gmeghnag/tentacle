@@ -139,7 +139,7 @@ function mount(items: DisplayItem[], rows: readonly object[] = [], agents: reado
     heads: () =>
       frame()
         .split("\n")
-        .filter((l) => /^[●◇]/.test(l))
+        .filter((l) => /^[●○]/.test(l))
         .map((l) => l.trimEnd()),
   };
 }
@@ -159,7 +159,7 @@ describe("the App's job rows", () => {
       status: "exited",
       exitCode: 0,
     });
-    await t.shows(`◇ background job · job #2 · ${INTENT} · exited (code 0)`);
+    await t.shows(`○ background job · job #2 · ${INTENT} · exited (code 0)`);
     // The TIMELINE only: the dock under the composer keeps its id column (D11).
     const frame = t.frame().split("───")[0] ?? "";
     for (const gone of ["bg-", "sa-", "BashOutput", "TTWO: exit 0", "MRVL: exit 0", "last 1"]) {
@@ -234,7 +234,7 @@ describe("the App's job rows", () => {
       status: "killed",
       exitCode: null,
     });
-    await t.shows("◇ background job · job #7 · Wait a bit · killed");
+    await t.shows("○ background job · job #7 · Wait a bit · killed");
     t.app.unmount();
   });
 
@@ -276,7 +276,7 @@ describe("the App's job rows", () => {
       status: "exited",
       exitCode: 0,
     });
-    await t.shows("◇ background job · nap · Wait a bit · exited (code 0)");
+    await t.shows("○ background job · nap · Wait a bit · exited (code 0)");
     const frame = t.frame().split("───")[0] ?? "";
     for (const gone of ["bg-1", "BashOutput", "shell_output({", "started background job"]) {
       expect(frame).not.toContain(gone);

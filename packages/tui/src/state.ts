@@ -19,15 +19,16 @@ import type {
 } from "@tentacle/core";
 import {
   type JobRowView,
+  type Notice,
   describeEmptyTurn,
   describeRepairs,
   describeTruncation,
   exitStateText,
   jobNaming,
+  warning,
 } from "@tentacle/core";
 import { imageRowText } from "./attach-draft.ts";
 import { oneLine } from "./commands.ts";
-import { stripInlineMarkdown } from "./harness-text.ts";
 import { HOP_WAKE_ROW } from "./hop-wake.ts";
 import type { PaletteName } from "./mascot.ts";
 import { type ArtifactCardMap, messagesToItems } from "./resume.ts";
@@ -80,11 +81,13 @@ export interface AssistantItem {
 export interface NoticeItem {
   readonly kind: "notice";
   readonly text: string;
+  /** The reason under `⎿` (`Notice.detail`): its own field, never parsed from `text`. */
+  readonly detail?: string;
   /**
    * `warn` for something that went WRONG and the person should see (a reply cut
    * at its output limit, an empty turn, a failed compaction); absent means info.
-   * It picks the glyph (`▲` vs `◇`, docs/feat/harness-notices.md S2) — the
-   * owner is colour-blind, so the SHAPE is the signal and amber only a cue.
+   * It adds the WORD «Warning» to the line (docs/fix/notice-typed.md) — the
+   * owner is colour-blind, so the word is the signal and amber only a cue.
    */
   readonly level?: "warn";
   /** A grey aside after the text (`(/settings sync to use this terminal's values, or /clear)`): its own field, never parsed from `text`. */
@@ -106,14 +109,6 @@ export interface NoticeItem {
   readonly body?: string;
   /** Which `ChatMessage.note.kind` this notice came from (display only). */
   readonly noteKind?: string;
-  /**
-   * The `○` ring (docs/feat/remote-access-ra5.md OD5): a NOTICE MARK, not a
-   * level — `/remote-control`'s outcomes are the machine's own statements, said
-   * quietly behind the grey ring of «Thought». It picks the head glyph the way
-   * `level` does, and it is its own grouping key, so a ring line opens its own
-   * block instead of hanging under a `◇`.
-   */
-  readonly mark?: "ring";
 }
 
 /** Live progress of a sub-agent spawned by an `agent_task` tool call. */
@@ -282,10 +277,27 @@ export function backgroundExitNotice(
     return {
       kind: "notice",
       jobId,
+      ...(failed ? { level: "warn" as const } : {}),
       text: `${named("sub-agent", `${how} · ${agent.toolUses} tool uses`)} — ${gets}`,
     };
   }
-  return { kind: "notice", jobId, text: named("background job", exitStateText(status, exitCode)) };
+  const failedJob = exitCode !== null && exitCode !== 0;
+  return {
+    kind: "notice",
+    jobId,
+    ...(failedJob ? { level: "warn" as const } : {}),
+    text: named("background job", exitStateText(status, exitCode)),
+  };
+}
+
+/** A caller's typed {@link Notice} as a transcript item: the ONE level mapping. */
+export function noticeItemOf(n: Notice): NoticeItem {
+  return {
+    kind: "notice",
+    text: n.text,
+    ...(n.level === "warning" ? { level: "warn" as const } : {}),
+    ...(n.detail ? { detail: n.detail } : {}),
+  };
 }
 
 /** Append a standalone system notice (e.g. a failed session save). */
@@ -296,8 +308,7 @@ export function appendNotice(
     readonly host?: true;
     readonly hint?: string;
     readonly level?: "warn";
-    /** The `○` ring mark (docs/feat/remote-access-ra5.md OD5): a quiet machine line. */
-    readonly mark?: "ring";
+    readonly detail?: string;
     /**
      * Drawn as a full-width grey rule instead of a harness line: the context
      * reset's separator and a compaction's (docs/feat/harness-notices.md S3).
@@ -313,7 +324,7 @@ export function appendNotice(
     ...(opts.hint ? { hint: opts.hint } : {}),
     ...(opts.host ? { host: true as const } : {}),
     ...(opts.level ? { level: opts.level } : {}),
-    ...(opts.mark ? { mark: opts.mark } : {}),
+    ...(opts.detail ? { detail: opts.detail } : {}),
     ...(opts.separator ? { separator: true as const } : {}),
     ...(opts.body === undefined || opts.body === "" ? {} : { body: opts.body }),
   };
@@ -461,11 +472,14 @@ function updateTool(
   return { ...state, items };
 }
 
+/** A failed turn's headline; its reason is the detail. */
+const TURN_FAILED_HEADLINE = "The model returned an error";
+
 /** End a turn abnormally (e.g. a model/network error), surfacing a message. */
 export function failTurn(state: DisplayState, message: string, _now: number): DisplayState {
   return {
     ...state,
-    items: append(state.items, { kind: "assistant", text: `⚠ ${message}` }),
+    items: append(state.items, noticeItemOf(warning(TURN_FAILED_HEADLINE, message))),
     running: false,
     reasoning: false,
     reasoningStartedAt: null,
@@ -556,54 +570,19 @@ export function endWithoutOutcome(state: DisplayState): DisplayState {
   };
 }
 
-/**
- * Whether a `pushNotice` text is a HARNESS line, and its text without the
- * italics marks: ONE line wholly wrapped in `_…_` (the convention 40+ call sites
- * use: `pushNotice("_Can't compact while a turn is running._")`).
- *
- * Everything else stays a command reply — the multi-line markdown of `/help`,
- * `/model`, `/mcp`, `/tokens` keeps the model's styling (owner Q5) — and so does
- * a bare text with no italics, or a half-wrapped one. The rule is deliberately
- * syntactic and narrow: a misclassified reply would repaint a whole panel as a
- * grey aside.
- *
- * `null` = not a harness line. An empty `__` is not one either: there is nothing
- * to say, and an empty notice would draw a glyph with no text.
- */
-export function harnessNoticeOf(text: string): string | null {
-  if (text.includes("\n") || text.length < 3) {
-    return null;
-  }
-  if (!text.startsWith("_") || !text.endsWith("_")) {
-    return null;
-  }
-  const inner = text.slice(1, -1);
-  // `__` (empty) and `___` (a bare mark left by an odd caller) say nothing; a
-  // lone `_` pair around real text is the shape we want.
-  if (inner === "" || inner.startsWith("_") || inner.endsWith("_")) {
-    return null;
-  }
-  // The source is markdown (the module this text used to be drawn by): a
-  // harness line is PLAIN, so the inline markers and escapes go
-  // (`harness-text.ts` — the `/attachment` usage's backticks, the hop's `\_`).
-  return stripInlineMarkdown(inner);
+/** Append a system line (tentacle speaking): always a notice, never the model's look. */
+export function pushNoticeItem(state: DisplayState, notice: Notice): DisplayState {
+  return { ...state, items: append(state.items, noticeItemOf(notice)) };
 }
 
-/** Append a command's reply (see `AssistantItem.notice`). */
-export function pushNoticeItem(
-  state: DisplayState,
-  text: string,
-  level?: "warn" | "ring",
-): DisplayState {
-  if (level === "ring") {
-    // A ring line is the machine's own words, drawn literally (never `_…_`, so
-    // no markdown stripping): `○ remote control on · live on your phone`.
-    return appendNotice(state, text, { mark: "ring" });
-  }
-  const harness = harnessNoticeOf(text);
-  if (harness !== null) {
-    return appendNotice(state, harness, level === "warn" ? { level: "warn" } : {});
-  }
+/** A host-feed notice: typed, and marked to outlive the history that follows it. */
+export function appendHostNotice(state: DisplayState, notice: Notice): DisplayState {
+  const item: NoticeItem = { ...noticeItemOf(notice), host: true };
+  return { ...state, items: append(state.items, item) };
+}
+
+/** Append a command's multi-line ANSWER (`/help`, `/mcp`, …; see `AssistantItem.notice`). */
+export function pushReply(state: DisplayState, text: string): DisplayState {
   return { ...state, items: append(state.items, { kind: "assistant", text, notice: true }) };
 }
 

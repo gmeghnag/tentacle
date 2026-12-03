@@ -958,7 +958,9 @@ describe("D3c — queue while /compact runs (docs/feat/send-now-d.md)", () => {
     });
     const { stdin, lastFrame, unmount } = await compactingWithRows(ctrl, ["A", "B"]);
     await chord(stdin);
-    expect(lastFrame() ?? "").toContain("your queued messages are back in the input");
+    expect((lastFrame() ?? "").replace(/\s+/g, " ")).toContain(
+      "your queued messages are back in the input",
+    );
     c.resolve();
     await delay(80);
     expect(log.sends).toEqual(["first"]);

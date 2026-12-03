@@ -1,14 +1,11 @@
 /**
- * S2 (feat/harness-notices): harness lines get ONE grey voice, a glyph by kind,
- * and they GROUP — plus the truncation pair collapses into one line and a
- * one-line `_…_` notice stops being an italic markdown command reply.
- *
- * RED before the fix: `harnessNoticeOf` did not exist (a one-line `_…_` notice was
- * an `AssistantItem{notice:true}`, drawn with the model's accent `●`), and a
- * second cut appended a second notice beside the first.
+ * S2 (feat/harness-notices): harness lines are their own items that model text
+ * never merges into, and the truncation pair collapses into one line. How a line
+ * is typed: `notice-typed.test.ts`.
  */
 import { describe, expect, test } from "bun:test";
 import type { AgentEvent } from "@tentacle/agent";
+import { info } from "@tentacle/core";
 import {
   type DisplayState,
   applyEvent,
@@ -20,66 +17,12 @@ import {
 const fold = (state: DisplayState, events: readonly AgentEvent[]): DisplayState =>
   events.reduce((s, e) => applyEvent(s, e, 1000), state);
 
-describe("harnessNoticeOf: what a `pushNotice` text becomes", () => {
-  test("a one-line `_…_` notice is a HARNESS line, underscores stripped", () => {
-    // Mutation: keep the AssistantItem path → `kind: "assistant"` here and the
-    // text still carries its underscores, drawn as italics with the model's `●`.
-    const s = pushNoticeItem(initialState, "_Can't compact while a turn is running._");
-    expect(s.items.at(-1)).toEqual({
-      kind: "notice",
-      text: "Can't compact while a turn is running.",
-    });
-  });
-
-  test("inline code inside the italics survives, the wrapping underscores do not", () => {
-    // Mutation: drop the `stripInlineMarkdown` call → the backticks reach the row
-    // (the `/attach` smoke test in `app-commands.test.tsx` caught exactly this).
-    const s = pushNoticeItem(initialState, "_Usage: `/attach <path>` (a path may be dragged in)_");
-    expect(s.items.at(-1)).toEqual({
-      kind: "notice",
-      text: "Usage: /attach <path> (a path may be dragged in)",
-    });
-  });
-
-  test("a `warn` level is carried onto the notice", () => {
-    const s = pushNoticeItem(initialState, "_Compact failed: down_", "warn");
-    expect(s.items.at(-1)).toEqual({ kind: "notice", text: "Compact failed: down", level: "warn" });
-  });
-
-  test("a MULTI-LINE command reply stays a command reply (Q5: /help, /model, /mcp)", () => {
-    // Mutation: accept any text starting/ending with `_` → this becomes a notice.
-    const help = "_**tentacle** commands_\n\n- `/mcp` — panel\n- `/model` — pick_";
-    const s = pushNoticeItem(initialState, help);
-    expect(s.items.at(-1)).toEqual({ kind: "assistant", text: help, notice: true });
-  });
-
-  test("a partially wrapped or bare text stays a command reply", () => {
-    for (const text of [
-      "Model: `m`",
-      "_starts only",
-      "ends only_",
-      "__",
-      "***MCP** — 1 of 1_",
-      "",
-    ]) {
-      expect(pushNoticeItem(initialState, text).items.at(-1)).toEqual({
-        kind: "assistant",
-        text,
-        notice: true,
-      });
-    }
-  });
-
-  test("an EMPTY `__` is not a harness line: there is nothing to say", () => {
-    const s = pushNoticeItem(initialState, "__");
-    expect(s.items.at(-1)).toEqual({ kind: "assistant", text: "__", notice: true });
-  });
-
+describe("a system line is typed by its caller", () => {
   test("model text never merges into a harness line, nor it into model text", () => {
     // Mutation: drop the `kind === "assistant"` guard on the text case → the
     // notice is extended, and its level/glyph follows the model's text.
     let s = startTurn(initialState, "q", 1);
-    s = pushNoticeItem(s, "_noted._");
+    s = pushNoticeItem(s, info("noted."));
     s = fold(s, [{ type: "text", delta: "reply" }]);
     expect(s.items.slice(1)).toEqual([
       { kind: "notice", text: "noted." },

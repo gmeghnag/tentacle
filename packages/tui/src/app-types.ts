@@ -5,7 +5,7 @@
  * controller method is one edit in one file — never an edit to the render tree.
  */
 import type { Agent } from "@tentacle/agent";
-import type { AttachmentRef, JobController, PermissionBroker } from "@tentacle/core";
+import type { AttachmentRef, JobController, Notice, PermissionBroker } from "@tentacle/core";
 import type {
   AppRow,
   ArtifactListResult,
@@ -540,7 +540,7 @@ export interface SessionDirectory {
  * as a system line even while idle. Returns the unsubscribe function.
  */
 export interface NoticeFeed {
-  onNotice(listener: (text: string, hint?: string) => void): () => void;
+  onNotice(listener: (notice: Notice) => void): () => void;
 }
 
 /** Where the session is, as the badge paints it (`local`: no badge, today's rule). */

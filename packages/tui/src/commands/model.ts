@@ -1,4 +1,5 @@
 /** `/model` — list the models, or switch this session's (docs/feat/model-switch.md). */
+import { info } from "@tentacle/core";
 import {
   modelListLines,
   modelSwitchFailedNotice,
@@ -9,7 +10,7 @@ import type { CommandContext } from "./context.ts";
 
 type Ctx = Pick<
   CommandContext,
-  "pushNotice" | "sessionRef" | "shownModel" | "modelSwitched" | "contextTokens"
+  "pushNotice" | "pushReply" | "sessionRef" | "shownModel" | "modelSwitched" | "contextTokens"
 >;
 
 export const command = {
@@ -18,7 +19,7 @@ export const command = {
   run: (ctx: Ctx, raw: string): void => {
     const session = ctx.sessionRef.current;
     if (!session?.models || !session.setModel) {
-      ctx.pushNotice(`Model: ${ctx.shownModel} — switching isn't available on this runtime.`);
+      ctx.pushNotice(info(`Model: ${ctx.shownModel} — switching isn't available on this runtime.`));
       return;
     }
     const parsed = parseModelArg(raw);
@@ -28,7 +29,7 @@ export const command = {
     }
     if ("list" in parsed) {
       void session.models().then(
-        (result) => ctx.pushNotice(modelListLines(result).join("\n")),
+        (result) => ctx.pushReply(modelListLines(result).join("\n")),
         (error: unknown) => ctx.pushNotice(modelSwitchFailedNotice(error, "list")),
       );
       return;

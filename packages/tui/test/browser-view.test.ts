@@ -4,7 +4,7 @@
  * the `/browser <word>` shortcuts, and the `⊘ N tools off` marker.
  */
 import { describe, expect, test } from "bun:test";
-import { TOOL_GROUPS } from "@tentacle/core";
+import { TOOL_GROUPS, info } from "@tentacle/core";
 import type { BrowserStatusResult } from "@tentacle/protocol";
 import {
   browserCommandStep,
@@ -16,6 +16,7 @@ import {
 import { type CapsPhase, type CapsView, capsMarker } from "../src/capability-toggles.ts";
 import { statusLayout } from "../src/status-line.ts";
 import { contextMeterView } from "../src/status-line.ts";
+import { plain } from "./support/notice-plain.ts";
 
 const MEMBERS = TOOL_GROUPS.browser ?? [];
 
@@ -235,21 +236,23 @@ describe("browserSubcommand", () => {
 describe("browserCommandStep", () => {
   const on = (c: CapsView, firstMessage = false): CapsPhase =>
     firstMessage ? { kind: "on", caps: c, firstMessage: true } : { kind: "on", caps: c };
-  const notice = (raw: string, phase: CapsPhase): string => {
+  const notice = (raw: string, phase: CapsPhase) => {
     const step = browserCommandStep(raw, phase);
     return step.kind === "notice" ? step.text : `(${step.kind})`;
   };
 
   test("no browser in the session: said, nothing sent", () => {
     for (const raw of ["/browser", "/browser auto"]) {
-      expect(notice(raw, on(caps({ noBrowser: true })))).toBe("_No browser in this session._");
-      expect(notice(raw, { kind: "unsupported" })).toBe("_No browser in this session._");
+      expect(notice(raw, on(caps({ noBrowser: true })))).toEqual(
+        info("No browser in this session."),
+      );
+      expect(notice(raw, { kind: "unsupported" })).toEqual(info("No browser in this session."));
     }
   });
 
   test("not open yet: it applies to a started session (never «no browser»)", () => {
-    expect(notice("/browser", { kind: "not-open" })).toContain("send a first message");
-    expect(notice("/browser", on(caps({ noBrowser: true }), true))).toContain(
+    expect(plain(notice("/browser", { kind: "not-open" }))).toContain("send a first message");
+    expect(plain(notice("/browser", on(caps({ noBrowser: true }), true)))).toContain(
       "send a first message",
     );
   });
@@ -260,15 +263,15 @@ describe("browserCommandStep", () => {
       kind: "op",
       op: { kind: "browser", name: "auto", enabled: true },
     });
-    expect(notice("/browser nope", on(caps()))).toBe(
-      "_Usage: `/browser [on|off|auto|ask|clear|masked]`_",
+    expect(notice("/browser nope", on(caps()))).toEqual(
+      info("Usage: /browser [on|off|auto|ask|clear|masked]"),
     );
   });
 
   test("tools off: auto/clear refused, ask/masked (the safe way) and on are sent", () => {
     const off = on(caps({ off: MEMBERS }));
     for (const raw of ["/browser auto", "/browser clear"]) {
-      expect(notice(raw, off)).toBe("_Turn the browser tools on first: `/browser on`._");
+      expect(notice(raw, off)).toEqual(info("Turn the browser tools on first: /browser on."));
     }
     for (const raw of ["/browser ask", "/browser masked", "/browser on"]) {
       expect(browserCommandStep(raw, off).kind).toBe("op");

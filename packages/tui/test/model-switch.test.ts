@@ -1,5 +1,7 @@
-/** `/model`'s pure rules (docs/feat/model-switch.md T5). */
 import { describe, expect, test } from "bun:test";
+import { warning } from "@tentacle/core";
+/** `/model`'s pure rules (docs/feat/model-switch.md T5). */
+import { info } from "@tentacle/core";
 import { DomainErrorCode, JsonRpcErrorCode } from "../../protocol/src/jsonrpc.ts";
 import {
   MODEL_USAGE,
@@ -9,6 +11,8 @@ import {
   switchedNotice,
   viewModel,
 } from "../src/model-switch.ts";
+import { words } from "./support/notice-plain.ts";
+import { plain } from "./support/notice-plain.ts";
 
 const RESULT = {
   start: { model: "main-id", contextWindow: 111_000 },
@@ -32,8 +36,8 @@ describe("parseModelArg", () => {
 
   test("two words are the usage", () => {
     expect(parseModelArg("/model haiku now")).toEqual({ usage: MODEL_USAGE });
-    expect(MODEL_USAGE).toContain("/model <name>");
-    expect(MODEL_USAGE).toContain("/model default");
+    expect(plain(MODEL_USAGE)).toContain("/model <name>");
+    expect(plain(MODEL_USAGE)).toContain("/model default");
   });
 });
 
@@ -72,15 +76,15 @@ describe("switchedNotice", () => {
   const next = { active: "haiku", model: "haiku-id", contextWindow: 22_000 };
 
   test("old → new, for this session", () => {
-    expect(switchedNotice("main-id", next)).toBe(
-      "Model: `main-id` → `haiku-id` (for this session)",
+    expect(words(switchedNotice("main-id", next))).toBe(
+      "Model: main-id → haiku-id (for this session)",
     );
-    expect(switchedNotice("main-id", next, 22_000)).not.toContain("/compact");
-    expect(switchedNotice("main-id", next, null)).not.toContain("/compact");
+    expect(words(switchedNotice("main-id", next, 22_000))).not.toContain("/compact");
+    expect(words(switchedNotice("main-id", next, null))).not.toContain("/compact");
   });
 
   test("a context past the new window says to compact first", () => {
-    expect(switchedNotice("main-id", next, 50_000)).toContain(
+    expect(plain(switchedNotice("main-id", next, 50_000))).toContain(
       "context ~50k exceeds haiku-id's window 22k: /compact first",
     );
   });
@@ -88,11 +92,11 @@ describe("switchedNotice", () => {
 
 describe("modelSwitchFailedNotice", () => {
   test("a running turn or compaction says when to retry", () => {
-    expect(modelSwitchFailedNotice(coded(DomainErrorCode.TurnInProgress, "x"))).toBe(
-      "_Model not switched: a turn is running — switch the model after it ends (Esc stops it)_",
+    expect(words(modelSwitchFailedNotice(coded(DomainErrorCode.TurnInProgress, "x")))).toBe(
+      "Model not switched: a turn is running — switch the model after it ends (Esc stops it)",
     );
-    expect(modelSwitchFailedNotice(coded(DomainErrorCode.CompactInProgress, "x"))).toBe(
-      "_Model not switched: a compaction is running — switch the model after it ends_",
+    expect(modelSwitchFailedNotice(coded(DomainErrorCode.CompactInProgress, "x"))).toEqual(
+      warning("Model not switched: a compaction is running — switch the model after it ends"),
     );
   });
 
@@ -102,11 +106,11 @@ describe("modelSwitchFailedNotice", () => {
       JsonRpcErrorCode.InvalidParams,
       JsonRpcErrorCode.InvalidRequest,
     ]) {
-      expect(modelSwitchFailedNotice(coded(code, "no\nsuch thing"))).toBe(
-        "_Model not switched: no such thing_",
+      expect(words(modelSwitchFailedNotice(coded(code, "no\nsuch thing")))).toBe(
+        "Model not switched: no such thing",
       );
     }
-    expect(modelSwitchFailedNotice("plain")).toBe("_Model not switched: plain_");
+    expect(modelSwitchFailedNotice("plain")).toEqual(warning("Model not switched: plain"));
   });
 });
 

@@ -456,7 +456,7 @@ describe("H3 the App: the transcript rows keep their position across a hop", () 
     expect(log.sends).toEqual(["a long turn"]);
     await type(app.stdin, "/move container", 60);
     expect(hop.started).toEqual([]);
-    expect(strip(app.lastFrame())).toContain(HOP_QUEUED_NOTICE.replace(/_/g, ""));
+    expect(strip(app.lastFrame())).toContain(HOP_QUEUED_NOTICE.text.slice(0, 40));
     release();
     await delay(160);
     expect(hop.started).toEqual(["container"]);

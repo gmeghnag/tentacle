@@ -25,7 +25,7 @@ import { closeSync, openSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, withRunModel } from "@tentacle/config";
-import { PermissionBroker } from "@tentacle/core";
+import { PermissionBroker, noticePlainText } from "@tentacle/core";
 import { DomainErrorCode } from "@tentacle/protocol";
 import {
   type ControlPeer,
@@ -377,7 +377,7 @@ export async function runRelay(deps: RelayDeps): Promise<number> {
     return leave();
   }
   const { saver, notices } = sessions;
-  notices.onNotice((text, hint) => log(hint ? `${text} ${hint}` : text));
+  notices.onNotice((notice) => log(noticePlainText(notice)));
 
   let runtime: LocalRuntime;
   try {
@@ -391,7 +391,7 @@ export async function runRelay(deps: RelayDeps): Promise<number> {
       interactive: false,
       sessionId: spec.sessionId,
       log,
-      notify: log,
+      notify: (notice) => log(noticePlainText(notice)),
     });
   } catch (error) {
     emit({

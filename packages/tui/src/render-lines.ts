@@ -9,11 +9,15 @@
  * Pure and framework-free: no React, no Ink — just strings in, strings out.
  */
 import {
+  NOTICE_CONNECTOR,
+  NOTICE_GLYPH,
+  type NoticeLevel,
   type ShellRowParts,
   type ToolResultDetail,
   type ToolResultSpill,
   argsLine,
   artifactCard,
+  noticeHeadline,
   readTarget,
   scheduleSubtitle,
   shellExitCode,
@@ -31,7 +35,7 @@ import { type ChartGlyphs, chartToolBody } from "./chart-lines.ts";
 import { diagramToolBody } from "./diagram-lines.ts";
 import { formatDurationMs } from "./format.ts";
 import { glyphs as hostGlyphs } from "./glyphs.ts";
-import { harnessKey, isHarness, joinsPrevious, showsGlyph } from "./harness-group.ts";
+import { joinsPrevious } from "./harness-group.ts";
 import { expandTabs } from "./input-view.ts";
 import { type LinkSpan, carriesCodes, linkRows, linkableUrls, underlineRow } from "./links.ts";
 import { renderMarkdown } from "./markdown.ts";
@@ -52,6 +56,7 @@ import {
   titleRoom,
 } from "./shell-row.ts";
 import { type SpillView, spillView } from "./spill-view.ts";
+import type { NoticeItem } from "./state.ts";
 import type { DisplayItem, HeaderItem, ToolItem } from "./state.ts";
 import {
   subAgentEarlierRow,
@@ -1430,42 +1435,33 @@ function separatorLines(text: string, width: number, body?: string, expanded = f
 }
 
 /**
- * The harness glyphs: info `◇`, warn `▲`, and the quiet ring `○` of a
- * `/remote-control` outcome (docs/feat/remote-access-ra5.md OD5).
+ * One system line's rows (`NoticeItem`, docs/fix/notice-typed.md): `○` on every
+ * one (the model is `●`); a warning reads `○ Warning · <what>`, the WORD telling
+ * it from an info (the owner is colour-blind; amber on its glyph is only a cue).
+ * The reason hangs under `⎿`, wrapped here so every continuation row starts at
+ * its text column, and is never truncated.
  */
-export const HARNESS_GLYPHS = { info: "◇", warn: "▲", ring: "○" } as const;
-
-/**
- * One harness line's rows (`NoticeItem`, docs/feat/harness-notices.md S2).
- *
- * `glyph` is what `harness-group.showsGlyph` decided for this item: the block's
- * head carries `◇`/`▲` (a warn's glyph painted amber, the extra cue beside the
- * SHAPE that carries the meaning — the owner is colour-blind), and every
- * continuation row hangs two spaces under it. `glyph: false` (a run of the same
- * level) keeps the cells OCCUPIED with two spaces, so nothing re-flows when the
- * glyph appears or disappears: the swap is post-wrap, exactly like the tool
- * bullet's OFF phase (`offPhaseRows`).
- */
-function noticeLines(
-  text: string,
-  expanded: boolean,
-  hint?: string,
-  body?: string,
-  mark: "info" | "warn" | "ring" = "info",
-  glyph = true,
-): string[] {
-  const [first = "", ...rest] = text.split("\n");
-  const head = glyph ? `${headGlyph(mark)} ` : "  ";
-  const lines = [`${head}${theme.harness(first)}`, ...rest.map((l) => `  ${theme.harness(l)}`)];
-  if (hint) {
+function noticeLines(item: NoticeItem, expanded: boolean, width: number): string[] {
+  const level: NoticeLevel = item.level === "warn" ? "warning" : "info";
+  const [first = "", ...rest] = noticeHeadline({ level, text: item.text }).split("\n");
+  const glyph = level === "warning" ? theme.warn(NOTICE_GLYPH) : theme.harness(NOTICE_GLYPH);
+  const lines = [`${glyph} ${theme.harness(first)}`, ...rest.map((l) => `  ${theme.harness(l)}`)];
+  if (item.hint) {
     // The hint ends the last line, grey: a separate field, never cut out of the text.
-    lines[lines.length - 1] += ` ${theme.subtle(hint)}`;
+    lines[lines.length - 1] += ` ${theme.subtle(item.hint)}`;
   }
-  if (body) {
+  if (item.detail) {
+    const lead = `  ${theme.subtle(NOTICE_CONNECTOR)} `;
+    const wrapped = wrapLines(item.detail.split("\n"), Math.max(1, width - DETAIL_INDENT.length));
+    lines.push(
+      ...wrapped.map((row, i) => `${i === 0 ? lead : DETAIL_INDENT}${theme.harness(row)}`),
+    );
+  }
+  if (item.body) {
     // A note's body (a finished sub-agent's report): shown when expanded (Ctrl+O),
     // else only hinted at, so a resume stays compact.
     if (expanded) {
-      lines.push(...body.split("\n").map((l) => `  ${theme.harness(l)}`));
+      lines.push(...item.body.split("\n").map((l) => `  ${theme.harness(l)}`));
     } else {
       lines[lines.length - 1] += ` ${theme.subtle(EXPAND_HINT)}`;
     }
@@ -1473,24 +1469,11 @@ function noticeLines(
   return lines;
 }
 
-/** A harness line's glyph cell: the grey `◇`/`○`, or a warn's amber `▲`. */
-function headGlyph(mark: "info" | "warn" | "ring"): string {
-  const glyph = HARNESS_GLYPHS[mark];
-  return mark === "warn" ? theme.warn(glyph) : theme.harness(glyph);
-}
+/** The cells before a detail's text: two spaces, the connector, one space. */
+const DETAIL_INDENT = "    ";
 
 /** Logical (pre-wrap) lines for a single display item. */
 export function itemLines(item: ShownItem, opts: RenderOptions): string[] {
-  return itemLinesAt(item, opts, true);
-}
-
-/**
- * `itemLines` with the harness glyph decided by the CALLER: a notice whose
- * neighbour is a harness line of its own level hangs two spaces instead of
- * opening with `◇` (`harness-group.showsGlyph`). The default `true` keeps
- * `itemLines` the item-in-isolation view (a renamed body row, a single notice).
- */
-export function itemLinesAt(item: ShownItem, opts: RenderOptions, glyph: boolean): string[] {
   switch (item.kind) {
     case "group":
       return groupLines(item, opts);
@@ -1538,14 +1521,7 @@ export function itemLinesAt(item: ShownItem, opts: RenderOptions, glyph: boolean
             item.body,
             opts.expandAll === true,
           )
-        : noticeLines(
-            item.text,
-            opts.expandAll === true,
-            item.hint,
-            item.body,
-            item.mark === "ring" ? "ring" : item.level === "warn" ? "warn" : "info",
-            glyph,
-          );
+        : noticeLines(item, opts.expandAll === true, Math.floor(opts.width ?? DEFAULT_WIDTH));
     case "command":
       // The `› /cmd` echo (docs/feat/remote-access-ra5.md OD2): a prompt row,
       // painted by the same `userLines`, and scrolled like one.
@@ -1564,7 +1540,7 @@ export function transcriptLines(items: readonly ShownItem[], opts: RenderOptions
   // invisible), so grouping looks past it — and this stays one O(n) pass.
   let prev: ShownItem | undefined;
   for (const item of items) {
-    const lines = itemLinesAt(item, opts, showsGlyph(prev, item));
+    const lines = itemLines(item, opts);
     if (lines.length === 0) {
       continue;
     }
@@ -1697,7 +1673,7 @@ const linkCache = new WeakMap<readonly string[], readonly LinkSpan[]>();
 const NO_LINKS: readonly LinkSpan[] = [];
 const NO_URLS: ReadonlySet<string> = new Set();
 
-/** A derived array of equal cell geometry (blink, hang) has its source's links. */
+/** A derived array of equal cell geometry (blink) has its source's links. */
 function inheritLinks(from: readonly string[], to: readonly string[]): void {
   const links = linkCache.get(from);
   if (links) {
@@ -1763,34 +1739,6 @@ function offPhaseRows(rows: readonly string[]): readonly string[] {
   const swapped = [first.replace(BULLET, hiddenBullet()), ...rest];
   inheritLinks(rows, swapped);
   offPhaseCache.set(rows, swapped);
-  return swapped;
-}
-
-/**
- * The HANG variant of a harness line's wrapped rows: the head glyph cell (the
- * glyph plus its one space) becomes two spaces, so a run of same-level lines
- * reads as one block under a single `◇`. Memoised on the row array — which is
- * itself cached per item + width + slot — exactly like `offPhaseCache`, so
- * `itemRows`' cache key stays item identity while the glyph follows its
- * NEIGHBOUR (docs/feat/harness-notices.md S2.5, the failure mode "cache
- * staleness": the flag is computed per layout from `prev`, never stored on the
- * item).
- */
-const hangCache = new WeakMap<readonly string[], readonly string[]>();
-
-/** The same rows with the head glyph cell concealed (two spaces, same width). */
-function hangRows(rows: readonly string[], mark: "info" | "warn" | "ring"): readonly string[] {
-  const hit = hangCache.get(rows);
-  if (hit) {
-    return hit;
-  }
-  const [first = "", ...rest] = rows;
-  // The glyph is single-width and so is the cell it sits in (AGENTS §6: `◇` and
-  // `▲` measure 1), so this cannot re-flow a row: only the first cell's bytes
-  // change, and the swap is made after the wrap.
-  const swapped = [first.replace(`${headGlyph(mark)} `, "  "), ...rest];
-  inheritLinks(rows, swapped);
-  hangCache.set(rows, swapped);
   return swapped;
 }
 
@@ -1920,8 +1868,7 @@ export function layoutTranscript(
   // test pins it): the scroll/selection maths reads THIS layout.
   let prev: ShownItem | undefined;
   for (const item of items) {
-    const own = itemRows(item, opts);
-    const rows = showsGlyph(prev, item) || !isHarness(item) ? own : hangRows(own, harnessKey(item));
+    const rows = itemRows(item, opts);
     if (rows.length === 0) {
       continue;
     }

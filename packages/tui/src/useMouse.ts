@@ -17,6 +17,7 @@
  * `App` and arrives here as a field of the port — no use-site edit, no reorder.
  */
 
+import { type Notice, warning } from "@tentacle/core";
 import type { ArtifactMeta } from "@tentacle/protocol";
 import type { Key } from "ink";
 import { useCallback, useRef } from "react";
@@ -58,8 +59,8 @@ export interface MouseHost {
   readonly setSelection: (next: Selection | null) => void;
   readonly field: LineEditor;
   readonly clipboard: (text: string) => Promise<void>;
-  /** `level: "warn"` marks a harness line the person should notice (docs/feat/harness-notices.md S2). */
-  readonly pushNotice: (text: string, level?: "warn") => void;
+  /** A system line (`○`); a command's multi-line answer goes through `pushReply`. */
+  readonly pushNotice: (notice: Notice) => void;
   /** A copy landed: `chars` characters are on the clipboard (the status bar says so). */
   readonly onCopied: (chars: number) => void;
   readonly setScrollOffset: (f: (offset: number) => number) => void;
@@ -148,7 +149,7 @@ export function useMouse(host: MouseHost): MouseLayer {
       // Failures still surface as a notice.
       clipboard(text).then(
         () => onCopied(text.length),
-        () => pushNotice("_Clipboard unavailable._"),
+        () => pushNotice(warning("Clipboard unavailable.")),
       );
     },
     [clipboard, onCopied, pushNotice, selectionRef, setSelection],

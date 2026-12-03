@@ -1,5 +1,7 @@
 # feat/harness-notices — one grey voice for harness lines, grouped; compaction as a slot + separator
 
+> **Look superseded by [fix/notice-typed](../fix/notice-typed.md)** (one `○`, warnings say «Warning · »; no `◇`/`▲`).
+
 > **Status:** implementation approved (owner 17/11) — executing S1 → S2 → S3
 > **Branch:** `feat/harness-notices`
 > **Size:** L (3 slices on this branch + 1 follow-up task) · **Blast:** load-bearing (S1: persisted message field, `session/compact` result) · contained (S2, S3: TUI rendering only) · **Suited:** S1 Opus + mandatory fresh-context Review; S2/S3 DeepSeek + standard Review (S3 Review red-teams the resume/foreign paths)

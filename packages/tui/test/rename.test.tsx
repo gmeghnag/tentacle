@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { info } from "@tentacle/core";
 import { render } from "ink-testing-library";
 import { App } from "../src/App.tsx";
 import * as commands from "../src/commands.ts";
 import { inertSession } from "./session-stub.ts";
+import { plain } from "./support/notice-plain.ts";
 
 // `/rename` (docs/feat/session-titles.md): a protocol method the daemon
 // answers with the stored title; the TUI only parses and shows the answer.
@@ -17,8 +19,8 @@ describe("parseRename", () => {
     expect(typeof parseRename).toBe("function");
     expect(parseRename?.("/rename Fix the login")).toEqual({ title: "Fix the login" });
     expect(parseRename?.("/rename   spaced   out  ")).toEqual({ title: "spaced   out" });
-    expect(parseRename?.("/rename")).toEqual({ usage: "_Usage: `/rename <title>`_" });
-    expect(parseRename?.("/rename    ")).toEqual({ usage: "_Usage: `/rename <title>`_" });
+    expect(parseRename?.("/rename")).toEqual({ usage: info("Usage: /rename <title>") });
+    expect(parseRename?.("/rename    ")).toEqual({ usage: info("Usage: /rename <title>") });
   });
 
   test("T1 /rename is a built-in (in the palette and /help) and not session-mutating", () => {

@@ -1,3 +1,4 @@
+import { type Notice, info } from "@tentacle/core";
 /**
  * The messages the user queued while a turn runs (steering), shown above the
  * input until the agent injects them. Pure. Each row keeps the id it was
@@ -176,12 +177,12 @@ export function afterUnqueue(
   rows: QueuedRows,
   target: QueuedMessage,
   answer: UnqueueAnswer,
-): { readonly rows: QueuedRows; readonly text: string | null; readonly notice: string | null } {
+): { readonly rows: QueuedRows; readonly text: string | null; readonly notice: Notice | null } {
   if (answer === "unsupported") {
     return {
       rows,
       text: null,
-      notice: "_this daemon can't cancel queued messages (older version)_",
+      notice: info("this daemon can't cancel queued messages (older version)"),
     };
   }
   if (answer.removed.includes(target.id)) {
@@ -190,7 +191,7 @@ export function afterUnqueue(
     // this is its only way back. One answer per id is the caller's job (review R2-1).
     return { rows: dropIds(rows, [target.id]), text: target.text, notice: null };
   }
-  return { rows, text: null, notice: "_already sent to the model — not taken back_" };
+  return { rows, text: null, notice: info("already sent to the model — not taken back") };
 }
 
 /** The rows minus `ids` (the ones the daemon gave back). */
@@ -207,18 +208,18 @@ export type ReturnedCause = "cancelled" | "failed" | "ended";
  * `stoppedHere`: this TUI stopped that turn itself (a client fact) — then
  * "from another device" would be false.
  */
-export function returnedNotice(n: number, cause: ReturnedCause, stoppedHere: boolean): string {
+export function returnedNotice(n: number, cause: ReturnedCause, stoppedHere: boolean): Notice {
   const rows =
     n === 1
       ? "your queued message is back in the input"
       : `your ${n} queued messages are back in the input`;
   switch (cause) {
     case "cancelled":
-      return stoppedHere ? `_${upper(rows)}_` : `_Turn stopped from another device: ${rows}_`;
+      return stoppedHere ? info(upper(rows)) : info(`Turn stopped from another device: ${rows}`);
     case "failed":
-      return `_The turn ended early: ${rows}_`;
+      return info(`The turn ended early: ${rows}`);
     case "ended":
-      return `_The session ended: ${rows}_`;
+      return info(`The session ended: ${rows}`);
   }
 }
 
@@ -237,7 +238,7 @@ export function handBackRows(
   back: readonly { readonly id: string; readonly text: string; readonly cause: ReturnedCause }[],
   stoppedHere: boolean,
   restored: ReadonlySet<string> = new Set(),
-): { readonly rows: QueuedRows; readonly text: string; readonly notice: string } {
+): { readonly rows: QueuedRows; readonly text: string; readonly notice: Notice | null } {
   const give = back.filter((r) => !restored.has(r.id));
   const first = give[0];
   return {
@@ -246,7 +247,7 @@ export function handBackRows(
       back.map((r) => r.id),
     ),
     text: give.map((r) => r.text).join("\n\n"),
-    notice: first ? returnedNotice(give.length, first.cause, stoppedHere) : "",
+    notice: first ? returnedNotice(give.length, first.cause, stoppedHere) : null,
   };
 }
 

@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { refreshSessionContext } from "@tentacle/config";
-import { PermissionBroker } from "@tentacle/core";
+import { PermissionBroker, noticePlainText } from "@tentacle/core";
 import { LogSessionStore } from "@tentacle/daemon";
 import {
   Method,
@@ -27,6 +27,7 @@ import {
 import { type TentacleConfig, loadConfig } from "../src/config.ts";
 import { createLocalRuntime } from "../src/local-runtime.ts";
 import { SessionSaver } from "../src/session-saver.ts";
+import { plain } from "./support/notice-plain.ts";
 
 const made: string[] = [];
 function dir(files: Record<string, string> = {}): string {
@@ -574,7 +575,7 @@ describe("createLocalRuntime: the report reaches the user through `notify`", () 
       cwd: "/tmp/work",
       model: "m",
       resume: null,
-      notify: (text) => notices.push(text),
+      notify: (text) => notices.push(noticePlainText(text)),
       ...(sessionSettings ? { sessionSettings } : {}),
     });
     const iterator = runtime.createSession().send("hi")[Symbol.asyncIterator]();
@@ -732,7 +733,7 @@ describe("settingsNotices: only what differs, as one line of JSON under the conf
 
   test("once per session and text: a reconnect's re-open repeats nothing", () => {
     const said: string[] = [];
-    const notify = createSettingsNotifier(mine, (text) => said.push(text));
+    const notify = createSettingsNotifier(mine, (text) => said.push(noticePlainText(text)));
     const report = { carried: mine, overridden: { dedupOutput: false } };
     notify({ sessionId: "a", report });
     notify({ sessionId: "a", report });
@@ -741,13 +742,13 @@ describe("settingsNotices: only what differs, as one line of JSON under the conf
     expect(said).toHaveLength(2);
     notify({ sessionId: "a", report: { carried: { maxIterations: 1 }, overridden: {} } });
     expect(said).toHaveLength(3);
-    expect(said[2]).toContain("Session settings:");
+    expect(plain(said[2])).toContain("Session settings:");
   });
 
   test("forget(session): after an apply, the same drift is news again (that session only)", () => {
     // Mutation: forget nothing → the second "a" notice is swallowed.
     const said: string[] = [];
-    const notify = createSettingsNotifier(mine, (text) => said.push(text));
+    const notify = createSettingsNotifier(mine, (text) => said.push(noticePlainText(text)));
     const report = { carried: { maxIterations: 1 }, overridden: {} };
     notify({ sessionId: "a", report });
     notify({ sessionId: "b", report });

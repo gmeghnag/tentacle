@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { noticePlainText } from "@tentacle/core";
 import { replaceFailedWarning } from "../src/container-version.ts";
 import { main } from "../src/index.ts";
 import { UNTRUSTED_TEXT_MAX, untrustedText } from "../src/untrusted-text.ts";
@@ -27,9 +28,10 @@ describe("the failed-replacement warning (R2-1)", () => {
       cause: `${HOSTILE}${"y".repeat(10_240)}`,
       localBinary: false,
     });
-    expect(warning).not.toMatch(CONTROL);
-    expect(warning.length).toBeLessThan(UNTRUSTED_TEXT_MAX + 600);
-    expect(warning).toContain("replacing it failed: boom [2J ]0;pwned ok nextevil");
+    const line = noticePlainText(warning);
+    expect(line).not.toMatch(CONTROL);
+    expect(line.length).toBeLessThan(UNTRUSTED_TEXT_MAX + 600);
+    expect(line).toContain("replacing it failed — boom [2J ]0;pwned ok nextevil");
   });
 });
 

@@ -151,7 +151,125 @@ None. No choice here weakens an AGENTS §7 rule: no wire, persistence, pod-trust
 
 ## Execution
 
-*— (empty until executed)*
+*— claude-sonnet-5-5, 2026-12-03*
+
+### Load-bearing check (re-run first: it holds)
+
+`harnessNoticeOf` had one caller, `pushNoticeItem`, whose only caller was the
+App's `pushNotice`. Besides the 8 listed prop types, two other string-typed
+declarations of the channel existed (`useDock`'s `pushNoticeRef`, `useVoice`'s
+`notice`); both were added to the list. No notice update exists in the protocol,
+and `failTurn` only builds display state (its one caller is `useTurnDriver`), so
+nothing of it reaches `session/log`.
+
+### Repro (base code)
+
+`.tentacle/tmp/notice-typed/repro.ts` (gitignored):
+
+```ts
+const s = await import("../../../packages/tui/src/state.ts");
+const st = s.initialState;
+const show = (n, r) => console.log(n, "→", JSON.stringify(r.items.at(-1)));
+show("pushNoticeItem(warn)", s.pushNoticeItem(st, "Server context is 32k (config says 200k)", "warn"));
+show("failTurn", s.failTurn(st, "boom", 0));
+show("pushNoticeItem(bare)", s.pushNoticeItem(st, "No link opener in this session."));
+```
+
+```
+pushNoticeItem(warn) → {"kind":"assistant","text":"Server context is 32k (config says 200k)","notice":true}
+failTurn → {"kind":"assistant","text":"⚠ boom"}
+pushNoticeItem(bare) → {"kind":"assistant","text":"No link opener in this session.","notice":true}
+```
+
+Other red runs:
+
+- `core/test/notice.test.ts` against a stub whose headline returned the text:
+  `Expected "Warning · Rename failed" Received "Rename failed"` (2 pass, 2 fail),
+  then 4 pass.
+- The `⚠` scan over the base commit (`git show HEAD:<file>`): 17 literal lines
+  with a baked `⚠` (16 in `packages/cli/src`, 1 in `tui/src/state.ts`).
+- Phone: the updated tests before the source change, 7 files: 67 pass, 23 fail,
+  3 errors (missing exports).
+- The TUI tests of `notice-typed.test.ts` were not run on the base commit (their
+  imports do not exist there); the repro above and the mutations below stand for it.
+
+### As built
+
+**Slice A.** `core/src/notice.ts` (`Notice`, `info`, `warning`, `noticeHeadline`,
+`noticePlainText` for plain sinks). TUI: `pushNotice(notice)`, `pushReply(text)`,
+`appendHostNotice`, `NoticeItem.detail`, `mark` removed, `harnessNoticeOf` and the
+`_…_` convention removed, `failTurn` is a warning with the error as its reason;
+every producer and view-model returns `Notice`; `noticeLines` draws `○`,
+«Warning · », `⎿` wrapped. CLI: `NoticeHub.notify(notice)`, the producers typed,
+plain sinks print `noticePlainText`.
+
+**Slice B.** `local_notice` carries a `Notice`; `TURN_FAILED_HEADLINE` lost the
+baked «Warning · »; `NoticeRowView` draws `○`, `noticeHeadline`, `⎿ detail`;
+`noticeClamp` + the cell's existing `open`/`onToggle` seam give D5 (no new modal);
+the `◇`/`▲` look and the VoiceOver label hack are gone.
+
+**Slice C.** `changelog.d/notice-typed.changed.md`; pointers in
+`docs/feat/harness-notices.md` and `docs/feat/mobile-harness-notices.md`.
+
+### Drift from Implementation
+
+1. A bug found while converting: a `Notice` interpolated into a template string
+   compiles silently (`[resume] [object Object]` on stderr, `session-resume.ts`,
+   `tui-sessions.ts`). Fixed, and a type-checker scan of `tui`/`cli` sources for a
+   `Notice` in a template span, `+` or `String()` then found nothing else. The scan
+   is a scratch script, **not** a committed test: a future one would not be caught
+   by the compiler.
+2. Mockup `5-pallino` predates D6 on indent and on info without `○`; D6 and the
+   plan win: `○ text` at column 0, grouping unchanged.
+3. `glyphs.ts` got no ASCII rows (`⎿` was already drawn unconditionally by tool
+   groups; `○` is in WGL4). **Not verified on a Windows console.**
+4. Deleted as unused: `tui/src/harness-text.ts` (and its test), the hop
+   `noticeText` helper.
+5. Levels: the window notice, auto-accept and «N background jobs ended while you
+   were away» are info; a few lines that were grey and report a loss are warnings
+   (audit writing rule 4).
+6. Forced by the split: backticks dropped from a few notice texts; where a
+   producer's reason became `detail`, `: ` or `(why)` now reads as the `⎿` row
+   (plain sinks: ` — `). Stderr and the relay log say «Warning · » where they said `⚠`.
+7. Only the reason hangs under `⎿`; a headline that wraps is not indented.
+8. `truncated-reply-notice.test.tsx` did **not** stay unchanged (the plan said it
+   would): the line now wraps at 100 columns and `⚠` is gone.
+9. `noticeClamp(notice, maxLines)` takes the level too, and decides from an
+   estimate (32 characters a line, below any phone's width): it may make a line
+   that fits in two tappable, never cut one that has no tap.
+10. Phone `compose-queue.ts` `returnedNotice` (a composer banner drawn as plain
+    text) lost its literal `_…_`, which parity with the TUI now requires.
+11. `scripts/mockup-kit/sources.ts` imported the removed glyph tables; it now
+    reads core's two glyphs, and `tools/mockup-kit/generated` was regenerated.
+12. `TODO.md` untouched (orchestrator's instruction).
+
+### Mutations (each applied alone, then restored)
+
+| mutation | result |
+|---|---|
+| a. `failTurn` pushes `assistant` again | 25 pass, 2 fail |
+| b1. an info line goes back to the model look | 25 pass, 2 fail |
+| b2. a string literal passed to `pushNotice` | 9 pass, 1 fail (scan) |
+| c. `noticeHeadline` drops «Warning · » (TUI + core) | 20 pass, 7 fail |
+| c'. the same, phone tests | 88 pass, 6 fail |
+| d. `noticeLines` truncates the detail | 26 pass, 1 fail |
+| e. a warning is clamped on the phone | 92 pass, 2 fail |
+| f. `local_notice` loses the level | 93 pass, 1 fail |
+| g. an `_wrapped_` literal given to `warning()` | 9 pass, 1 fail (scan) |
+
+### Checks run here (not the gate)
+
+- `bun test --parallel packages/cli packages/tui packages/core packages/client
+  apps/mobile scripts`: 16713 pass, 13 skip, 0 fail.
+- `tsc -p apps/mobile`: clean. A scoped `tsc` over `tui`/`cli`/`core` tests (and
+  one over `scripts`): only errors that come from the scoped config itself
+  (`a2a-map.ts`, `a2a-wiring`/`serve-mcp-e2e` tests, `marked-terminal` types).
+- `biome check` on the changed files: clean.
+- `bun install --frozen-lockfile` was needed once in this worktree (the phone's
+  sources did not resolve `@tentacle/core`).
+- **Not run:** the full `bun run check` (the orchestrator's gate) and the iOS
+  simulator gate, so the phone row has not been seen on a device: the `○` column,
+  the two-line clamp and its tap are proven only by the render tests.
 
 ## Review
 

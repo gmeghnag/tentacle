@@ -19,11 +19,14 @@ import {
 } from "@tentacle/agent";
 import {
   MIN_SESSION_REF,
+  type Notice,
   type SessionRefRow,
   ambiguousSessionText,
   isFullSessionId,
   isHexRef,
   matchSessionRef,
+  noticePlainText,
+  warning as warn,
 } from "@tentacle/core";
 import type { LogSessionStore, SessionSummary } from "@tentacle/daemon";
 import type { SessionChoice, SessionPick } from "@tentacle/tui";
@@ -60,7 +63,7 @@ export interface ResumeResolution {
   /** Lines to write before the TUI mounts. */
   readonly lines: readonly string[];
   /** Notices to show inside the TUI. */
-  readonly notices: readonly string[];
+  readonly notices: readonly Notice[];
   /** Don't start: the requested session exists but can't be read. */
   readonly fatal: boolean;
   /** Don't start: the user cancelled the picker (not an error). */
@@ -145,9 +148,10 @@ export async function resolveResume(
   const warning =
     skipped.length > 0
       ? [
-          `⚠ Skipped ${skipped.length} unreadable session file(s): ${skipped
-            .map((s) => `${s.file} (${s.reason})`)
-            .join(", ")}`,
+          warn(
+            `Skipped ${skipped.length} unreadable session file(s)`,
+            skipped.map((s) => `${s.file} (${s.reason})`).join(", "),
+          ),
         ]
       : [];
   const choices = [...records.map(toChoice), ...onDaemon];
@@ -180,7 +184,7 @@ export async function resolveResume(
     return {
       record: null,
       lines: [
-        ...warning.map((w) => `[resume] ${w}\n`),
+        ...warning.map((w) => `[resume] ${noticePlainText(w)}\n`),
         scope
           ? `[resume] no saved sessions for ${scope.cwd} yet; starting fresh\n`
           : "[resume] no saved sessions yet; starting fresh\n",
@@ -196,7 +200,7 @@ export async function resolveResume(
 async function loadChosen(
   store: ResumeStore,
   chosen: SessionSummary,
-  warning: readonly string[],
+  warning: readonly Notice[],
 ): Promise<ResumeResolution> {
   const result = await store.load(chosen.id);
   switch (result.status) {
@@ -228,11 +232,11 @@ async function hostedChoices(store: ResumeStore): Promise<SessionChoice[]> {
 }
 
 /** The daemon's session: attach to it, say nothing else (D1). */
-function hosted(id: string, warning: readonly string[] = []): ResumeResolution {
+function hosted(id: string, warning: readonly Notice[] = []): ResumeResolution {
   return {
     record: null,
     hosted: id,
-    lines: warning.map((w) => `[resume] ${w}\n`),
+    lines: warning.map((w) => `[resume] ${noticePlainText(w)}\n`),
     notices: warning,
     fatal: false,
   };
@@ -316,11 +320,11 @@ async function expandRef(
   }
 }
 
-function found(record: SessionRecord, warning: readonly string[]): ResumeResolution {
+function found(record: SessionRecord, warning: readonly Notice[]): ResumeResolution {
   return {
     record,
     lines: [
-      ...warning.map((w) => `[resume] ${w}\n`),
+      ...warning.map((w) => `[resume] ${noticePlainText(w)}\n`),
       `[resume] ${record.id} — ${recordTitleText(record)}\n`,
     ],
     notices: warning,

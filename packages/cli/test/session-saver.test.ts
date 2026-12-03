@@ -4,9 +4,11 @@ import { appendFile, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionRecord } from "@tentacle/agent";
+import { info, noticePlainText } from "@tentacle/core";
 import { LogSessionStore } from "@tentacle/daemon";
 import { SessionSaver, nextSaveState } from "../src/session-saver.ts";
 import { recordWrite } from "./session-fixture.ts";
+import { plain } from "./support/notice-plain.ts";
 
 let dir: string;
 beforeAll(async () => {
@@ -53,11 +55,14 @@ describe("nextSaveState", () => {
     const ok = { failing: false } as const;
     const first = nextSaveState(ok, "abcdef0123456789", { ok: false, error: "ENOSPC" });
     expect(first.state).toEqual({ failing: true, error: "ENOSPC" });
-    expect(first.notice).toContain("Session abcdef01 not saved — ENOSPC.");
+    expect(plain(first.notice)).toContain("Session abcdef01 not saved — ENOSPC.");
     const again = nextSaveState(first.state, "abcdef0123456789", { ok: false, error: "EIO" });
     expect(again).toEqual({ state: { failing: true, error: "EIO" }, notice: null });
     const back = nextSaveState(again.state, "abcdef0123456789", { ok: true });
-    expect(back).toEqual({ state: { failing: false }, notice: "Session abcdef01 saved again." });
+    expect(back).toEqual({
+      state: { failing: false },
+      notice: info("Session abcdef01 saved again."),
+    });
     expect(nextSaveState(ok, "x", { ok: true })).toEqual({ state: ok, notice: null });
   });
 });
@@ -73,7 +78,7 @@ describe("SessionSaver", () => {
     try {
       const { store, control } = flakyStore("flaky");
       const notices: string[] = [];
-      const saver = new SessionSaver(store, (t) => notices.push(t));
+      const saver = new SessionSaver(store, (t) => notices.push(noticePlainText(t)));
       control.failing = new Error("EACCES: permission denied");
       saver.write(recordWrite(rec("s1", 1)));
       expect(await saver.drain()).toEqual([
@@ -102,7 +107,7 @@ describe("SessionSaver", () => {
   test("failure state is per uid: another session's success is not reported as a recovery", async () => {
     const { store, control } = flakyStore("per-uid");
     const notices: string[] = [];
-    const saver = new SessionSaver(store, (t) => notices.push(t));
+    const saver = new SessionSaver(store, (t) => notices.push(noticePlainText(t)));
     control.failing = new Error("ENOSPC");
     saver.write(recordWrite(rec("old", 1)));
     await saver.drain();
@@ -188,13 +193,13 @@ describe("SessionSaver", () => {
 
   test("failed(): a save that never reached the store is reported like a failed write (notice + drain)", async () => {
     const notices: string[] = [];
-    const saver = new SessionSaver(new LogSessionStore(join(dir, "failed")), (t) =>
-      notices.push(t),
+    const saver = new SessionSaver(new LogSessionStore(join(dir, "failed")), (n) =>
+      notices.push(noticePlainText(n)),
     );
     saver.failed("abcdef0123", "could not read the history back: connection closed");
     saver.failed("abcdef0123", "again"); // still failing: no second notice
-    expect(notices).toEqual([
-      "⚠ Session abcdef01 not saved — could not read the history back: connection closed. The conversation continues; tentacle retries after the next turn.",
+    expect(plain(notices)).toEqual([
+      "Warning · Session abcdef01 not saved — could not read the history back: connection closed. The conversation continues; tentacle retries after the next turn.",
     ]);
     expect(await saver.drain()).toEqual([
       "[session] not saved: abcdef0123 — again (any file on disk is from an earlier save)\n",
@@ -209,7 +214,7 @@ describe("SessionSaver", () => {
     // `settle` ignores it → the failing in-flight save is reported.
     const { store, control } = flakyStore("removed");
     const notices: string[] = [];
-    const saver = new SessionSaver(store, (t) => notices.push(t));
+    const saver = new SessionSaver(store, (t) => notices.push(noticePlainText(t)));
     saver.write(recordWrite(rec("gone", 1)));
     saver.remove("gone");
     saver.write(recordWrite(rec("gone", 2))); // a turn's late save
@@ -227,11 +232,13 @@ describe("SessionSaver", () => {
         write: async () => {},
         remove: () => Promise.reject(new Error("EACCES")),
       },
-      (t) => notices.push(t),
+      (t) => notices.push(noticePlainText(t)),
     );
     broken.remove("abcdef0123");
     expect(await broken.drain()).toEqual([]);
-    expect(notices).toEqual(["⚠ Session abcdef01's local copy could not be removed — EACCES."]);
+    expect(plain(notices)).toEqual([
+      "Warning · Session abcdef01's local copy could not be removed — EACCES.",
+    ]);
   });
 });
 
@@ -281,7 +288,7 @@ describe("image blobs (docs/feat/attachments-durable.md T6)", () => {
           throw new Error("ENOSPC");
         },
       },
-      (t) => notices.push(t),
+      (t) => notices.push(noticePlainText(t)),
     );
     await expect(saver.putBlob("S", ID, png)).rejects.toThrow("ENOSPC");
     expect(await saver.drain()).toEqual([]);

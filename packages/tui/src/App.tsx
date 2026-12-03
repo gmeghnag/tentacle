@@ -2,9 +2,13 @@ import { homedir } from "node:os";
 import {
   type AttachmentRef,
   DISMISSED,
+  type Notice,
   type WakeModel,
+  info,
   initialWake,
+  noticePlainText,
   wakeStep,
+  warning,
 } from "@tentacle/core";
 import type {
   AppRow,
@@ -134,10 +138,12 @@ import {
   type SessionEvent,
   appendBackgroundExit,
   appendCommandEcho,
+  appendHostNotice,
   appendNotice,
   backgroundExitNotice,
   initialState,
   pushNoticeItem,
+  pushReply as pushReplyItem,
 } from "./state.ts";
 import type { ContextOpen } from "./status-view.ts";
 
@@ -648,7 +654,7 @@ export function App({
   // `pushNotice` is declared BELOW this hook (it needs `flushNow`, and this
   // block's refs are needed by an effect declared above it): it travels as a ref,
   // the same late binding `routeAttachRef`/`runRef`/`warmErrorRef` already use.
-  const pushNoticeRef = useRef<(text: string, level?: "warn" | "ring") => void>(() => {});
+  const pushNoticeRef = useRef<(notice: Notice) => void>(() => {});
   const dockLayer = useDock({
     sessionRef,
     field,
@@ -917,9 +923,9 @@ export function App({
       // The setter's label is daemon-supplied text: sanitized, never rendered raw.
       const by = autoAcceptShared?.lastBy();
       const who = by === undefined ? "another device" : oneLine(by);
-      stateRef.current = appendNotice(
+      stateRef.current = pushNoticeItem(
         stateRef.current,
-        `auto-accept turned ${on ? "on" : "off"} from ${who}`,
+        info(`auto-accept turned ${on ? "on" : "off"} from ${who}`),
       );
       setScrollOffset(0);
       flushNow();
@@ -930,12 +936,9 @@ export function App({
       announceAutoAccept(autoAcceptShared.current());
       offAutoAccept = autoAcceptShared.onChange(announceAutoAccept);
     }
-    const offNotices = notices?.onNotice((text, hint) => {
+    const offNotices = notices?.onNotice((notice) => {
       // `host`: an attach's notice outlives the history that follows it (A6).
-      stateRef.current = appendNotice(stateRef.current, text, {
-        host: true,
-        ...(hint ? { hint } : {}),
-      });
+      stateRef.current = appendHostNotice(stateRef.current, notice);
       setScrollOffset(0);
       flushNow();
     });
@@ -953,12 +956,12 @@ export function App({
     // A client stops once; the last text guards a re-subscribe all the same.
     let last: string | null = null;
     return link.onLinkStatus((status) => {
-      const text = stoppedNotice(status);
-      if (text === null || text === last) {
+      const notice = stoppedNotice(status);
+      if (notice === null || noticePlainText(notice) === last) {
         return;
       }
-      last = text;
-      stateRef.current = appendNotice(stateRef.current, text);
+      last = noticePlainText(notice);
+      stateRef.current = pushNoticeItem(stateRef.current, notice);
       setScrollOffset(0);
       flushNow();
     });
@@ -1033,7 +1036,7 @@ export function App({
     // the appended part only (Review round 1, HIGH 1: passing the WHOLE joined
     // field duplicated everything already typed).
     insert: (text: string) => field.insert(dictationInsertion(field.value, text)),
-    notice: (text: string) => pushNoticeRef.current(text),
+    notice: (n: Notice) => pushNoticeRef.current(n),
     // The world the availability check reads. Passed explicitly so a test pins it
     // instead of inheriting the host's (Review MEDIUM 6: T7 failed over SSH).
     platform: voiceHost?.platform ?? process.platform,
@@ -1309,14 +1312,24 @@ export function App({
   }, [total, viewport, scrollOffset]);
 
   const pushNotice = useCallback(
-    (text: string, level?: "warn" | "ring") => {
-      stateRef.current = pushNoticeItem(stateRef.current, text, level);
+    (notice: Notice) => {
+      stateRef.current = pushNoticeItem(stateRef.current, notice);
       setScrollOffset(0);
       flushNow();
     },
     [flushNow],
   );
   pushNoticeRef.current = pushNotice;
+
+  /** A command's multi-line ANSWER: the one path to the model's look. */
+  const pushReply = useCallback(
+    (text: string) => {
+      stateRef.current = pushReplyItem(stateRef.current, text);
+      setScrollOffset(0);
+      flushNow();
+    },
+    [flushNow],
+  );
 
   /**
    * The `› /cmd` echo (docs/feat/remote-access-ra5.md OD2/OD3): a prompt-like row
@@ -1401,7 +1414,7 @@ export function App({
       capsRef.current = next;
       setCapsState(next);
       for (const text of notices) {
-        pushNotice(text);
+        pushNotice(info(text));
       }
     },
     [pushNotice],
@@ -1449,7 +1462,7 @@ export function App({
     const read = session?.jobOutput === undefined ? undefined : session.jobOutput.bind(session);
     if (read === undefined) {
       // An older daemon: one notice, the drawer stays open and its frame intact.
-      pushNotice("_this session cannot show a job's output (older daemon)_");
+      pushNotice(info("this session cannot show a job's output (older daemon)"));
       return;
     }
     let cancelled = false;
@@ -1529,7 +1542,7 @@ export function App({
   /** Put texts a send-now did not deliver back in the input field (after any draft), and say why. */
   fieldSetRef.current = (text) => field.set(text);
   const restoreInput = useCallback(
-    (text: string, why: string) => {
+    (text: string, why: Notice) => {
       if (text !== "") {
         field.update((draft) => withRestored(draft, text));
       }
@@ -1589,7 +1602,7 @@ export function App({
             restoredRef.current,
           );
           setRows(() => step.rows);
-          if (step.notice !== "") {
+          if (step.notice !== null) {
             restoreInput(step.text, step.notice);
           }
         }) ?? null;
@@ -1765,7 +1778,7 @@ export function App({
           const notice = serverWindowNotice(open.window);
           if (notice !== null && session !== null && !windowNoticedRef.current.has(session)) {
             windowNoticedRef.current.add(session);
-            pushNoticeRef.current?.(notice, "warn");
+            pushNoticeRef.current?.(info(notice));
           }
         }
       },
@@ -2115,6 +2128,7 @@ export function App({
       dispatchCommand(
         {
           pushNotice,
+          pushReply,
           echoCommand,
           restoreInput,
           historyRef,
@@ -2186,6 +2200,7 @@ export function App({
       mcpStatus,
       openPanel,
       pushNotice,
+      pushReply,
       requestClear,
       requestDetach,
       requestHop,
@@ -2260,7 +2275,7 @@ export function App({
       }
       void linkOpener
         ?.open(step.url)
-        .catch((error: unknown) => pushNotice(linkOpenError(step.url, error)));
+        .catch((error: unknown) => pushNotice(warning(linkOpenError(step.url, error))));
     },
     [linkOpener, pushNotice],
   );
@@ -2354,9 +2369,9 @@ export function App({
           ? opener.open(step.plan, bytes)
           : opener
               .save({ name: step.name, wrap: step.wrap }, bytes)
-              .then((path) => pushNotice(`Saved "${artifact.title}" to ${path}`)),
+              .then((path) => pushNotice(info(`Saved "${artifact.title}" to ${path}`))),
       )
-      .catch((error: unknown) => pushNotice(artifactOpenError(artifact, error)));
+      .catch((error: unknown) => pushNotice(warning(artifactOpenError(artifact, error))));
   };
   const artifactOrigin = shownInPod ? "pod" : "local";
   // A `present` header click: the SAME decision as `^X^O` / `/artifacts` Enter.
@@ -2385,7 +2400,7 @@ export function App({
       },
       // `pair`'s one-liners (an error, the outcome, the offline hint) are
       // notices: they reach Ink's state, never `err` (P1).
-      line: (text) => pushNoticeRef.current(oneLine(text)),
+      line: (text) => pushNoticeRef.current(info(oneLine(text))),
       ask: (prompt) =>
         new Promise<boolean>((resolve) => {
           pairAnswerRef.current = resolve;
@@ -2429,8 +2444,8 @@ export function App({
       return;
     }
     void clipboard(shown.payload).then(
-      () => pushNoticeRef.current("_Pairing line copied._"),
-      () => pushNoticeRef.current("_Clipboard unavailable._"),
+      () => pushNoticeRef.current(info("Pairing line copied.")),
+      () => pushNoticeRef.current(warning("Clipboard unavailable.")),
     );
   }, [clipboard]);
   // Never leave a window open behind the TUI (failure mode S1): the unmount
@@ -2509,7 +2524,7 @@ export function App({
             insertIntoReply(clean);
           }
         },
-        () => pushNotice("_Clipboard unavailable._"),
+        () => pushNotice(warning("Clipboard unavailable.")),
       );
     },
     exit,
@@ -2555,7 +2570,7 @@ export function App({
     openNewestArtifact: () => {
       const newest = newestArtifact(stateRef.current.items);
       if (newest === undefined) {
-        pushNotice(NO_ARTIFACT_IN_TRANSCRIPT);
+        pushNotice(info(NO_ARTIFACT_IN_TRANSCRIPT));
         return;
       }
       runArtifact(newest, artifactStep(newest, artifactOrigin, "open"));
@@ -2661,7 +2676,7 @@ export function App({
             routeAttachRef.current(clean);
           }
         },
-        () => pushNotice("_Clipboard unavailable._"),
+        () => pushNotice(warning("Clipboard unavailable.")),
       );
     },
     submit: (text) => submit(text),
@@ -2685,7 +2700,9 @@ export function App({
         },
         (error: unknown) => {
           pullingRef.current.delete(id);
-          pushNotice(`_not taken back: ${error instanceof Error ? error.message : String(error)}_`);
+          pushNotice(
+            warning(`not taken back: ${error instanceof Error ? error.message : String(error)}`),
+          );
         },
       );
     },

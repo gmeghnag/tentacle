@@ -24,6 +24,7 @@
  * the hop the user already queued.
  */
 import { describe, expect, test } from "bun:test";
+import { type Notice, noticePlainText } from "@tentacle/core";
 import { render } from "ink-testing-library";
 import { createElement } from "react";
 import type { SessionController } from "../src/app-types.ts";
@@ -34,6 +35,8 @@ import type { PermissionController } from "../src/permission-ui.ts";
 import type { DaemonQueue, QueuedRows } from "../src/queued.ts";
 import type { DisplayState } from "../src/state.ts";
 import { type HopLayer, useHop } from "../src/useHop.ts";
+import { words } from "./support/notice-plain.ts";
+import { plain } from "./support/notice-plain.ts";
 
 /**
  * The two facts the boundary reads, as the host holds them at the moment a
@@ -82,7 +85,7 @@ function harness(opts: Boundary = {}) {
     place: () => ({ kind: "local" as const }),
     exitDetached: () => {},
     swapSession: () => {},
-    pushNotice: (text: string) => notices.push(text),
+    pushNotice: (notice: Notice) => notices.push(noticePlainText(notice)),
     flushNow: () => {},
   };
   function Probe() {
@@ -129,7 +132,7 @@ describe("S11 freshness: two `/move`s with NO render between them", () => {
     h.hop.requestHop("/move container");
     // Both calls ran against the same committed state (no render between them),
     // so only the NOTICES can differ — and the second one is the refusal.
-    expect(h.notices).toEqual([HOP_QUEUED_NOTICE, "_a move is already queued_"]);
+    expect(words(h.notices)).toEqual([HOP_QUEUED_NOTICE.text, "a move is already queued"]);
     expect(h.started).toEqual([]);
     // …and the spec the first call queued is the one that survived.
     expect(h.show()?.hopQueued).toEqual({ target: "local", keep: true });
@@ -144,7 +147,11 @@ describe("S11 freshness: two `/move`s with NO render between them", () => {
     h.hop.requestHop("/move local");
     h.hop.requestHop("/move cancel");
     h.hop.requestHop("/move container");
-    expect(h.notices).toEqual([HOP_QUEUED_NOTICE, "_Move cancelled._", HOP_QUEUED_NOTICE]);
+    expect(words(h.notices)).toEqual([
+      HOP_QUEUED_NOTICE.text,
+      "Move cancelled.",
+      HOP_QUEUED_NOTICE.text,
+    ]);
     expect(h.show()?.hopQueued).toEqual({ target: "container", keep: true });
     h.app.unmount();
   });
@@ -152,7 +159,7 @@ describe("S11 freshness: two `/move`s with NO render between them", () => {
   test("the control: a single `/move` on a running turn queues (`hopReady`, not a start)", () => {
     const h = harness();
     h.hop.requestHop("/move local");
-    expect(h.notices).toEqual([HOP_QUEUED_NOTICE]);
+    expect(words(h.notices)).toEqual([HOP_QUEUED_NOTICE.text]);
     expect(h.started).toEqual([]);
     h.app.unmount();
   });
@@ -230,7 +237,7 @@ describe("S11 boundary: the daemon's queue blocks a hop even with no turn runnin
     // moved/started path and `started` is non-empty.
     const h = harness({ running: false, daemonQueue: { entries: [{ id: "q1", text: "next" }] } });
     h.hop.requestHop("/move local");
-    expect(h.notices).toEqual([HOP_QUEUED_NOTICE]);
+    expect(words(h.notices)).toEqual([HOP_QUEUED_NOTICE.text]);
     expect(h.started).toEqual([]);
     h.app.unmount();
   });
@@ -242,7 +249,7 @@ describe("S11 boundary: the daemon's queue blocks a hop even with no turn runnin
     // the daemon still has a message waiting.
     const h = harness({ running: false, daemonQueue: { entries: [{ id: "q1", text: "next" }] } });
     h.hop.requestHop("/move local");
-    expect(h.notices).toEqual([HOP_QUEUED_NOTICE]);
+    expect(words(h.notices)).toEqual([HOP_QUEUED_NOTICE.text]);
 
     // Idle effect #1, daemon still busy: the hop stays queued.
     const first = h.show();

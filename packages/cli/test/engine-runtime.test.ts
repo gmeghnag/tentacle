@@ -5,14 +5,16 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Agent } from "@tentacle/agent";
 import type { LinkStatus } from "@tentacle/client";
-import type {
-  ChatRequest,
-  ExecutionEnvironment,
-  ModelProvider,
-  PermissionRequest,
-  PermissionRequestOptions,
-  PermissionResponse,
-  StreamEvent,
+import {
+  type ChatRequest,
+  type ExecutionEnvironment,
+  type ModelProvider,
+  type Notice,
+  type PermissionRequest,
+  type PermissionRequestOptions,
+  type PermissionResponse,
+  type StreamEvent,
+  noticePlainText,
 } from "@tentacle/core";
 import { PermissionBroker } from "@tentacle/core";
 import { Connection, LogSessionStore, SessionHost, versionMismatch } from "@tentacle/daemon";
@@ -1900,7 +1902,7 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
       const runtime = await startAttachRuntime(config, {
         ...runDeps(kube, "attach-has"),
         podName: "mypod",
-        notify: (text) => notices.push(text),
+        notify: (text) => notices.push(noticePlainText(text)),
       });
       expect(kube.calls).toContain(`exec:mypod:-:${POD_BIN_PATH} serve --bridge --model-proxy`);
       expect(kube.calls.some((c) => c.includes("head -c"))).toBe(false);
@@ -2020,7 +2022,7 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
             ...runDeps(kube, `attach-${label}`),
             podName: "mypod",
             log: (line) => logs.push(line),
-            notify: (text) => notices.push(text),
+            notify: (text) => notices.push(noticePlainText(text)),
           });
           const size = `ELF___${formatVersionMarker("0.3.0")}___`.length;
           expect(kube.calls.some((c) => c.includes(`head -c ${size} > ${POD_BIN_PATH}.new`))).toBe(
@@ -2048,7 +2050,7 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
         const runtime = await startAttachRuntime(config, {
           ...runDeps(kube, "attach-unknown"),
           podName: "mypod",
-          notify: (text) => notices.push(text),
+          notify: (text) => notices.push(noticePlainText(text)),
         });
         expect(notices).toEqual([
           "the container had tentacle of an unknown version; replaced with 0.3.0 (this laptop's)",
@@ -2126,7 +2128,9 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
         const notices: string[] = [];
         const runtime = await startAttachRuntime(
           config,
-          buildDeps(kube, "build-missing", { notify: (text: string) => notices.push(text) }),
+          buildDeps(kube, "build-missing", {
+            notify: (text: Notice) => notices.push(noticePlainText(text)),
+          }),
         );
         expect(kube.calls.some((c) => c.includes("head -c"))).toBe(true);
         expect(notices).toEqual([
@@ -2238,7 +2242,9 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
         const notices: string[] = [];
         const rt2 = await startAttachRuntime(
           config,
-          buildDeps(older, "build-one-no-id-b", { notify: (text: string) => notices.push(text) }),
+          buildDeps(older, "build-one-no-id-b", {
+            notify: (text: Notice) => notices.push(noticePlainText(text)),
+          }),
         );
         expect(older.calls.some((c) => c.includes("head -c"))).toBe(true);
         expect(notices).toEqual([
@@ -2366,7 +2372,7 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
       const runtime = await startAttachRuntime(config, {
         ...runDeps(kube, "guard-readonly"),
         podName: "mypod",
-        notify: (text) => notices.push(text),
+        notify: (text) => notices.push(noticePlainText(text)),
       });
       expect(kube.calls.some((c) => c.includes("--resident-stop"))).toBe(false);
       expect(notices[0]).toContain("replacing it failed");
@@ -2402,7 +2408,7 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
         startAttachRuntime(config, {
           ...runDeps(kube, "guard-race"),
           podName: "mypod",
-          notify: (text) => notices.push(text),
+          notify: (text) => notices.push(noticePlainText(text)),
         }),
       ).rejects.toThrow("a detached run is using tentacle 0.2.0 in mypod");
       expect(kube.calls.some((c) => c.includes(`rm -f ${POD_BIN_PATH}.new`))).toBe(true);
@@ -2424,7 +2430,7 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
         const runtime = await startAttachRuntime(config, {
           ...runDeps(kube, label),
           podName: "mypod",
-          notify: (text) => said.push(text),
+          notify: (text) => said.push(noticePlainText(text)),
         });
         expect(kube.calls.some((c) => c.startsWith("exec:"))).toBe(true);
         expect(kube.calls.some((c) => c.includes("--resident-stop"))).toBe(false);
@@ -2547,7 +2553,7 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
         ...runDeps(kube, "bindir-reuse"),
         podName: "mypod",
         binDir: "/tmp",
-        notify: (text) => notices.push(text),
+        notify: (text) => notices.push(noticePlainText(text)),
       });
       expect(kube.calls).toContain("exec:mypod:-:/tmp/tentacle serve --bridge --model-proxy");
       expect(kube.calls.some((c) => c.includes("--resident-stop"))).toBe(false);
@@ -2569,7 +2575,7 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
         const runtime = await startAttachRuntime(config, {
           ...runDeps(kube, `path-first-${i}`),
           podName: "mypod",
-          notify: (text) => notices.push(text),
+          notify: (text) => notices.push(noticePlainText(text)),
         });
         expect(kube.calls).toContain(`exec:mypod:-:${POD_BIN_PATH} serve --bridge --model-proxy`);
         expect(kube.calls.some((c) => c.includes("--resident-stop"))).toBe(false);
@@ -2590,7 +2596,7 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
       const runtime = await startAttachRuntime(config, {
         ...runDeps(kube, "path-other"),
         podName: "mypod",
-        notify: (text) => notices.push(text),
+        notify: (text) => notices.push(noticePlainText(text)),
       });
       expect(kube.calls).toContain(`exec:mypod:-:${POD_BIN_PATH} serve --bridge --model-proxy`);
       expect(notices).toEqual([
@@ -2664,7 +2670,7 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
         ...runDeps(kube, "bindir-path-other"),
         podName: "mypod",
         binDir: "/tmp",
-        notify: (text) => notices.push(text),
+        notify: (text) => notices.push(noticePlainText(text)),
       });
       expect(kube.calls).toContain("exec:mypod:-:/tmp/tentacle serve --bridge --model-proxy");
       expect(notices).toEqual([
@@ -2696,11 +2702,11 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
       const runtime = await startAttachRuntime(config, {
         ...runDeps(kube, "bindir-stray"),
         podName: "mypod",
-        notify: (text) => notices.push(text),
+        notify: (text) => notices.push(noticePlainText(text)),
       });
       expect(kube.calls.some((c) => c.includes("--resident-stop"))).toBe(false);
       expect(notices).toEqual([
-        `⚠ mypod already runs a tentacle resident 0.2.0, this laptop 0.3.0: this attach joins it (a protocol mismatch is still refused). If it runs from a binary outside ${POD_BIN_PATH} (another --bin-dir at \`run\`?), attach with that --bin-dir`,
+        `Warning · mypod already runs a tentacle resident 0.2.0, this laptop 0.3.0: this attach joins it (a protocol mismatch is still refused). If it runs from a binary outside ${POD_BIN_PATH} (another --bin-dir at run?), attach with that --bin-dir`,
       ]);
       runtime.dispose();
     });
@@ -2769,10 +2775,10 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
         ...runDeps(kube, "attach-replace-fails"),
         podName: "mypod",
         log: (line) => logs.push(line),
-        notify: (text) => notices.push(text),
+        notify: (text) => notices.push(noticePlainText(text)),
       });
       const warning =
-        '⚠ the container has tentacle 0.2.0, this laptop 0.3.0; replacing it failed: [pod mypod] no install dir in the pod is writable and exec-able (/usr/local/bin: write · /root/.local/bin: write · /tmp/tentacle-0/bin: write) — pass --bin-dir <a writable, exec-able dir> — continuing with the container\'s tentacle 0.2.0 (a protocol mismatch is still refused). To replace it: re-run "tentacle attach" with --bin-dir <a writable directory, e.g. /tmp>, or install tentacle 0.3.0 in the container image';
+        'Warning · the container has tentacle 0.2.0, this laptop 0.3.0; replacing it failed — [pod mypod] no install dir in the pod is writable and exec-able (/usr/local/bin: write · /root/.local/bin: write · /tmp/tentacle-0/bin: write) — pass --bin-dir <a writable, exec-able dir> — continuing with the container\'s tentacle 0.2.0 (a protocol mismatch is still refused). To replace it: re-run "tentacle attach" with --bin-dir <a writable directory, e.g. /tmp>, or install tentacle 0.3.0 in the container image';
       expect(notices).toEqual([warning]);
       expect(logs).toContain(`${warning}\n`);
       // The container's own tentacle: no dir could take ours, so nothing was
@@ -2797,10 +2803,10 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
       const runtime = await startAttachRuntime(config, {
         ...runDeps(kube, "attach-replace-fails-path"),
         podName: "mypod",
-        notify: (text) => notices.push(text),
+        notify: (text) => notices.push(noticePlainText(text)),
       });
       expect(notices).toEqual([
-        '⚠ the container has tentacle 0.2.0, this laptop 0.3.0; replacing it failed: [pod mypod] no install dir in the pod is writable and exec-able (/usr/local/bin: write · /root/.local/bin: write · /tmp/tentacle-0/bin: write) — pass --bin-dir <a writable, exec-able dir> — continuing with the container\'s tentacle 0.2.0 (a protocol mismatch is still refused). To replace it: re-run "tentacle attach" with --bin-dir <a writable directory, e.g. /tmp>, or install tentacle 0.3.0 in the container image',
+        'Warning · the container has tentacle 0.2.0, this laptop 0.3.0; replacing it failed — [pod mypod] no install dir in the pod is writable and exec-able (/usr/local/bin: write · /root/.local/bin: write · /tmp/tentacle-0/bin: write) — pass --bin-dir <a writable, exec-able dir> — continuing with the container\'s tentacle 0.2.0 (a protocol mismatch is still refused). To replace it: re-run "tentacle attach" with --bin-dir <a writable directory, e.g. /tmp>, or install tentacle 0.3.0 in the container image',
       ]);
       expect(kube.calls).toContain("exec:mypod:-:tentacle serve --bridge --model-proxy");
       runtime.dispose();
@@ -2832,7 +2838,7 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
       const runtime = await startAttachRuntime(config, {
         ...runDeps(kube, "attach-replace-landed"),
         podName: "mypod",
-        notify: (text) => notices.push(text),
+        notify: (text) => notices.push(noticePlainText(text)),
       });
       expect(notices).toHaveLength(1);
       expect(notices[0]).toContain("the container has tentacle 0.2.0, this laptop 0.3.0");
@@ -2849,11 +2855,11 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
       const runtime = await startAttachRuntime(config, {
         ...runDeps(kube, "attach-replace-stale"),
         podName: "mypod",
-        notify: (text) => notices.push(text),
+        notify: (text) => notices.push(noticePlainText(text)),
       });
       expect(notices).toHaveLength(1);
       expect(notices[0]).toMatch(
-        /^⚠ the container has tentacle 0\.1\.0, this laptop 0\.3\.0; replacing it failed: .*x64 is at version 0\.2\.0.* — continuing with the container's tentacle 0\.1\.0 \(a protocol mismatch is still refused\)\. To replace it: run "tentacle update" on this laptop, then "tentacle attach" again$/,
+        /^Warning · the container has tentacle 0\.1\.0, this laptop 0\.3\.0; replacing it failed — .*x64 is at version 0\.2\.0.* — continuing with the container's tentacle 0\.1\.0 \(a protocol mismatch is still refused\)\. To replace it: run "tentacle update" on this laptop, then "tentacle attach" again$/,
       );
       expect(kube.calls.some((c) => c.includes("head -c"))).toBe(false);
       expect(kube.calls).toContain(`exec:mypod:-:${POD_BIN_PATH} serve --bridge --model-proxy`);
@@ -2891,7 +2897,7 @@ describe("pod binary version check (D1/D2: offline, before any cluster mutation)
         startAttachRuntime(config, {
           ...runDeps(kube, "attach-replace-skew"),
           podName: "mypod",
-          notify: (text) => notices.push(text),
+          notify: (text) => notices.push(noticePlainText(text)),
         }),
       ).rejects.toThrow(
         `protocol version mismatch: client ${PROTOCOL_VERSION} (tentacle 0.3.0), daemon ${PROTOCOL_VERSION - 1} (tentacle 0.2.0) — update the container's tentacle: run "tentacle attach" again from an up-to-date laptop (it replaces an older one)`,
@@ -3112,7 +3118,7 @@ describe("pod reconnect (docs/feat/client-reattach-frontends.md §2)", () => {
     const saver = new SessionSaver(store, () => {});
     const runtime = await startPodRuntime(baseConfig("/pod/work"), {
       ...runDeps(kube, saver),
-      notify: (text: string) => notices.push(text),
+      notify: (text) => notices.push(noticePlainText(text)),
     });
     const statuses: LinkStatus[] = [];
     runtime.link.onLinkStatus((s) => statuses.push(s));
@@ -3145,7 +3151,7 @@ describe("pod reconnect (docs/feat/client-reattach-frontends.md §2)", () => {
     const notices: string[] = [];
     const runtime = await startPodRuntime(baseConfig("/pod/work"), {
       ...runDeps(kube, new LogSessionStore(join(dir, "reconnect-window"))),
-      notify: (text: string) => notices.push(text),
+      notify: (text) => notices.push(noticePlainText(text)),
     });
     const session = runtime.createSession();
     await drain(session.send("hello"));
@@ -3153,7 +3159,7 @@ describe("pod reconnect (docs/feat/client-reattach-frontends.md §2)", () => {
     expect(await until(() => notices.length > 0)).toBe(true);
     await drain(session.send("again")); // the session itself works again
     expect(notices).toEqual([
-      "⚠ The daemon lost the session while the link was down; it was restored without your last turn (no longer in the model's context, and not saved).",
+      "Warning · The daemon lost the session while the link was down; it was restored without your last turn (no longer in the model's context, and not saved).",
     ]);
     await runtime.dispose();
   });

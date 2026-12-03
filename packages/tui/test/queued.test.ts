@@ -16,6 +16,7 @@ import {
   takeAll,
   takeForSendNow,
 } from "../src/queued.ts";
+import { plain } from "./support/notice-plain.ts";
 
 const three = (): QueuedRows => addRow(addRow(addRow([], "A", "a"), "B", "b"), "C", "c");
 
@@ -171,11 +172,11 @@ describe("pull a queued message back (docs/feat/queue-unqueue.md)", () => {
     const delivered = afterUnqueue(three(), target, { removed: [], delivered: ["b"] });
     expect(delivered.rows).toEqual(three());
     expect(delivered.text).toBeNull();
-    expect(delivered.notice).toContain("already sent");
+    expect(plain(delivered.notice)).toContain("already sent");
     const old = afterUnqueue(three(), target, "unsupported");
     expect(old.rows).toEqual(three());
     expect(old.text).toBeNull();
-    expect(old.notice).toContain("can't cancel queued messages");
+    expect(plain(old.notice)).toContain("can't cancel queued messages");
   });
 
   test("removed with the row already cleared (turn end raced the answer) still gives the text back (review R2-1)", () => {

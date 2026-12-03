@@ -1,9 +1,10 @@
+import { describe, expect, test } from "bun:test";
 /**
  * `/tools` (docs/feat/tool-toggles.md D7): the pure switch decisions in
  * `capability-toggles.ts` for the third kind, and the `tools-panel.ts`
  * view-model (rows, expansion, `~tokens`, the off count, what Space asks).
  */
-import { describe, expect, test } from "bun:test";
+import { info } from "@tentacle/core";
 import {
   type CapsPhase,
   type CapsView,
@@ -29,6 +30,7 @@ import {
   toolsSwitchOp,
   toolsTitle,
 } from "../src/tools-panel.ts";
+import { plain } from "./support/notice-plain.ts";
 
 const caps = (disabledTools?: string[]): CapsView => ({
   disabledMcp: [],
@@ -186,9 +188,9 @@ describe("tools-panel.ts view-model", () => {
     });
     const view = panelView(panel, 80, 20, null, phase);
     expect(view.rows.map((r) => r.text)).toContain("❯       [✓] chart  ~1299");
-    expect(panelNoSwitchNotice(panel, NOT_OPEN)).toContain("send a first message");
-    expect(panelNoSwitchNotice(panel, on(caps()))).toBe(
-      "_Tool on/off needs a newer tentacle on this computer._",
+    expect(plain(panelNoSwitchNotice(panel, NOT_OPEN))).toContain("send a first message");
+    expect(panelNoSwitchNotice(panel, on(caps()))).toEqual(
+      info("Tool on/off needs a newer tentacle on this computer."),
     );
     expect(panelNoSwitchNotice(panel, phase)).toBeNull();
   });

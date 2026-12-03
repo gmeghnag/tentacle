@@ -1,4 +1,12 @@
-import { type AttachmentRef, DISMISSED, type WakeModel, wakeStep } from "@tentacle/core";
+import {
+  type AttachmentRef,
+  DISMISSED,
+  type Notice,
+  type WakeModel,
+  info,
+  wakeStep,
+  warning,
+} from "@tentacle/core";
 import type { DocumentContent } from "@tentacle/protocol";
 /**
  * The TURN DRIVER (docs/feat/app-decomposition.md S9a): how one turn of the
@@ -326,9 +334,9 @@ export interface TurnHost {
   /** A new turn starts at the bottom of the transcript. */
   readonly setScrollOffset: (offset: number) => void;
   readonly scheduleFlush: () => void;
-  /** `level: "warn"` marks a harness line the person should notice (docs/feat/harness-notices.md S2). */
-  readonly pushNotice: (text: string, level?: "warn") => void;
-  readonly restoreInput: (text: string, why: string) => void;
+  /** A system line (`○`); a command's multi-line answer goes through `pushReply`. */
+  readonly pushNotice: (notice: Notice) => void;
+  readonly restoreInput: (text: string, why: Notice) => void;
 
   // --- the neighbours a turn hands off to
   /**
@@ -598,7 +606,9 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
       if (step === "restore") {
         restoreInput(
           text,
-          "_send-now (older daemon): the transcript was resynced — your queued messages are back in the input; check them before sending_",
+          info(
+            "send-now (older daemon): the transcript was resynced — your queued messages are back in the input; check them before sending",
+          ),
         );
       }
       return false;
@@ -825,7 +835,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
           // A send-now took over and started a new turn: the `/clear` that
           // stopped this one is not run — said, never dropped silently (M3).
           if (clearNow) {
-            pushNotice("_/clear not run: a send-now started a new turn — run /clear again_");
+            pushNotice(info("/clear not run: a send-now started a new turn — run /clear again"));
           }
         }
       }
@@ -1224,7 +1234,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
       // survives `--resume` (a replay builds the same rule from the history).
       // A failure and a cancel keep their harness line.
       if (out.notice !== null) {
-        pushNotice(out.notice, out.level);
+        pushNotice(out.notice);
       }
       if (out.separator !== undefined) {
         pushSeparator(out.separator);
@@ -1239,7 +1249,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
       }
       if (out.restore !== null) {
         setRows(() => []);
-        restoreInput(out.restore, "_your queued messages are back in the input_");
+        restoreInput(out.restore, info("your queued messages are back in the input"));
       }
       wakeIfPending(); // a wake deferred during the compaction
     };
@@ -1393,7 +1403,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
               }
               setRows(() => res.rows);
               const reason = error instanceof Error ? error.message : String(error);
-              pushNotice(`_message not queued: ${reason}_`);
+              pushNotice(warning(`message not queued: ${reason}`));
             },
           );
         }

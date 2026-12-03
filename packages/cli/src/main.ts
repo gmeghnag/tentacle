@@ -28,7 +28,14 @@ import {
   recordFromSnapshot,
 } from "@tentacle/agent";
 import { type ConnectOptions, type TlsOptions, webSocketChannelFactory } from "@tentacle/client";
-import { type ChatMessage, PermissionBroker, isFullSessionId } from "@tentacle/core";
+import {
+  type ChatMessage,
+  type Notice,
+  PermissionBroker,
+  info as infoNotice,
+  isFullSessionId,
+  warning,
+} from "@tentacle/core";
 import {
   processAlive,
   readAdoptions,
@@ -2078,7 +2085,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       pick ? (choices) => pick(choices, { theme: config.tui?.theme ?? "auto" }) : undefined,
       // This laptop's config decides titles in every TUI runtime (worker, pod
       // `run`/`attach`): a `titleModel` that does nothing is said once, in the TUI.
-      configNotices(config),
+      configNotices(config).map((text) => infoNotice(text)),
       { hosted },
     );
   // `run` and `attach` both end in the same local TUI over the pod runtime. The
@@ -2120,7 +2127,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     const unflushed = runtime.unflushedExits();
     const awayNotice = unflushedExitsNotice(unflushed);
     if (awayNotice !== null) {
-      sessions.notices.notify(awayNotice);
+      sessions.notices.notify(infoNotice(awayNotice));
     }
     await runSessionTui(sessions, {
       start: async (sessionOptions) => {
@@ -2505,7 +2512,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         permissions,
         saver: sessions.saver,
         resume: sessions.resume,
-        notify: (text, hint) => sessions.notices.notify(text, hint),
+        notify: (notice) => sessions.notices.notify(notice),
       });
     } catch (error) {
       err(failedLine(noun, error));
@@ -2797,7 +2804,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             { wanted: true, uid: plan.sessionId, live: true },
             err,
             undefined,
-            configNotices(config),
+            configNotices(config).map((text) => infoNotice(text)),
           ),
         readRecord: () =>
           readSessionRecord(
@@ -2830,7 +2837,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             logTerm: errTerm,
             info,
             daemonLogPath: () => join(run.dir, "daemon.log"),
-            notify: (text, hint) => sessions.notices.notify(text, hint),
+            notify: (notice) => sessions.notices.notify(notice),
           });
         },
         armNet: (host, othersAlive, saved, onKept) =>
@@ -2882,7 +2889,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       resume: attachBools.has("resume") || attachFlags.has("resume"),
       continue: attachBools.has("continue"),
     });
-    let reopenNote: string | undefined;
+    let reopenNote: Notice | undefined;
     let reopen: string | undefined;
     if (reopenUid !== undefined) {
       try {
@@ -2892,10 +2899,14 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         );
         reopen = found === null ? undefined : reopenUid;
         if (found === null) {
-          reopenNote = `The conversation of this container (session ${reopenUid.slice(0, 8)}) is not among the saved sessions of ${untrustedText(config.cwd)}: starting a new one.`;
+          reopenNote = infoNotice(
+            `The conversation of this container (session ${reopenUid.slice(0, 8)}) is not among the saved sessions of ${untrustedText(config.cwd)}: starting a new one.`,
+          );
         }
       } catch (error) {
-        reopenNote = `The conversation of this container (session ${reopenUid.slice(0, 8)}) could not be read (${untrustedText(error instanceof Error ? error.message : String(error))}): starting a new one.`;
+        reopenNote = warning(
+          `The conversation of this container (session ${reopenUid.slice(0, 8)}) could not be read (${untrustedText(error instanceof Error ? error.message : String(error))}): starting a new one.`,
+        );
       }
     }
     const sessions = await openSessions(
@@ -2949,7 +2960,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
           keptEntry
             ? join(runDirFor(config.configDir, keptEntry), "daemon.log")
             : join(config.configDir, "logs", workload, "daemon.log"),
-        notify: (text, hint) => sessions.notices.notify(text, hint),
+        notify: (notice) => sessions.notices.notify(notice),
       });
     } catch (error) {
       // A name that is neither in `ps` nor on the engine: one plain line.
@@ -2971,7 +2982,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       (await runtime.attachTo(sessions.resume.id, sessions.resume).catch((error: unknown) => {
         const notice = attachFailureNotice(error);
         if (notice !== null) {
-          sessions.notices.notify(notice);
+          sessions.notices.notify(warning(notice));
         }
         return false;
       }));
@@ -3037,7 +3048,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
       // D6: the engine's lines go to the hop's sinks — never a raw write
       // while Ink owns the terminal (AGENTS §7, P8).
       status: (line) => hopStatus(line),
-      notify: (text) => sessions.notices.notify(text),
+      notify: (notice) => sessions.notices.notify(notice),
       // OD1/OD2: the namespace the build dials is the one the owner SAW — a
       // typed `/move`'s build resolves it once here, a proposal's at its
       // turn's end (`pinNamespace`) — never a fresh read at build time.
@@ -3112,7 +3123,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         // The startup `/remote-control` is NOT dispatched after this: a hop of a
         // session with no log fails by Step 0's P4 check — one line is enough.
         freshRemoteTried = true;
-        sessions.notices.notify(onDaemon.line);
+        sessions.notices.notify(warning(onDaemon.line));
       }
       if (onDaemon?.kind === "opened") {
         runtime = onDaemon.runtime;
@@ -3171,7 +3182,7 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     const hopView = createHopFeed({
       facade,
       place: () => place.current,
-      notify: (text) => sessions.notices.notify(text),
+      notify: (notice) => sessions.notices.notify(notice),
       // D5: the ONE place that decides a leave, through the verified delete.
       leave: (before, keep) => hopLeave(before, keep),
       // D9/H5: a proposed move is asked on the SAME broker the TUI installs its

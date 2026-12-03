@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { projectKey } from "@tentacle/agent";
 import { RemoteClient, webSocketChannelFactory } from "@tentacle/client";
-import { PermissionBroker } from "@tentacle/core";
+import { PermissionBroker, noticePlainText } from "@tentacle/core";
 import { LogSessionStore, processAlive } from "@tentacle/daemon";
 import type { SessionController } from "@tentacle/tui";
 import { loadConfig } from "../src/config.ts";
@@ -156,7 +156,7 @@ describe("remote-control live check (opt-in: set TENTACLE_SLOW_TESTS=1)", () => 
         config,
         status: () => {},
         notify: (text) => {
-          notices.push(text);
+          notices.push(noticePlainText(text));
         },
         host: () => {
           throw new Error("no engine in this check");
@@ -186,7 +186,7 @@ describe("remote-control live check (opt-in: set TENTACLE_SLOW_TESTS=1)", () => 
       const laptop = () => {
         const store = new LogSessionStore(storeDir, { laptop: true });
         const saver = new SessionSaver(store, (text) => {
-          notices.push(text);
+          notices.push(noticePlainText(text));
         });
         return { store, shared: { permissions: new PermissionBroker(), saver } };
       };

@@ -1,3 +1,4 @@
+import { type Notice, info, warning } from "@tentacle/core";
 import type { WorkflowRow } from "@tentacle/protocol";
 /**
  * The dock's STATE and ACTIONS (docs/feat/app-decomposition.md S5): the
@@ -72,7 +73,7 @@ export interface DockHost {
    * by-value port would either move the dock's refs below that effect or churn
    * this hook's callbacks. The ref keeps both impossible.
    */
-  readonly pushNoticeRef: { current: (text: string) => void };
+  readonly pushNoticeRef: { current: (notice: Notice) => void };
   /** The test seam for the job-output cadence (`AppProps.jobRefreshMs`). */
   readonly jobRefreshMs: number | undefined;
 }
@@ -161,7 +162,7 @@ export function useDock(host: DockHost): DockLayer {
   const { sessionRef, field, fieldValueRef, pushNoticeRef, jobRefreshMs } = host;
 
   const pushNotice = useCallback(
-    (text: string): void => pushNoticeRef.current(text),
+    (notice: Notice): void => pushNoticeRef.current(notice),
     [pushNoticeRef],
   );
 
@@ -233,7 +234,7 @@ export function useDock(host: DockHost): DockLayer {
         const gone = departedScheduleNotice(before, rows, Date.now(), own);
         if (gone !== null) {
           for (const text of gone.split("\n")) {
-            pushNotice(`_${text}_`);
+            pushNotice(info(text));
           }
         }
         // Each of our own ids is spent once its departure has been read: a later
@@ -410,18 +411,20 @@ export function useDock(host: DockHost): DockLayer {
     (id: string): void => {
       const session = sessionRef.current;
       if (!session?.killSubagent) {
-        pushNotice("_this session cannot stop background sub-agents: no agent kill here_");
+        pushNotice(info("this session cannot stop background sub-agents: no agent kill here"));
         return;
       }
       void session.killSubagent(id).then(
         (result) => {
           if (!result.killed) {
-            pushNotice(`_${id} was not running any more: nothing was stopped_`);
+            pushNotice(info(`${id} was not running any more: nothing was stopped`));
           }
         },
         (error: unknown) =>
           pushNotice(
-            `_${id} was not stopped: ${error instanceof Error ? error.message : String(error)}_`,
+            warning(
+              `${id} was not stopped: ${error instanceof Error ? error.message : String(error)}`,
+            ),
           ),
       );
     },
@@ -438,7 +441,7 @@ export function useDock(host: DockHost): DockLayer {
     (id: string): void => {
       const session = sessionRef.current;
       if (!session?.killJob) {
-        pushNotice("_this session cannot stop background jobs: no job kill here_");
+        pushNotice(info("this session cannot stop background jobs: no job kill here"));
         return;
       }
       void session.killJob(id).then(
@@ -448,12 +451,14 @@ export function useDock(host: DockHost): DockLayer {
             // the user's own stop (`✗ stopped`, owner B).
             dockStoppedRef.current.add(id);
           } else {
-            pushNotice(`_${id} was not running any more: nothing was stopped_`);
+            pushNotice(info(`${id} was not running any more: nothing was stopped`));
           }
         },
         (error: unknown) =>
           pushNotice(
-            `_${id} was not stopped: ${error instanceof Error ? error.message : String(error)}_`,
+            warning(
+              `${id} was not stopped: ${error instanceof Error ? error.message : String(error)}`,
+            ),
           ),
       );
     },
@@ -471,7 +476,7 @@ export function useDock(host: DockHost): DockLayer {
       return;
     }
     if (!dockVisible()) {
-      pushNotice("_Nothing is running in the background._");
+      pushNotice(info("Nothing is running in the background."));
       return;
     }
     setDock((prev) => toggleList(prev, dockIds()));
@@ -492,7 +497,7 @@ export function useDock(host: DockHost): DockLayer {
       }
       if (target.kind === "refused") {
         field.set(value);
-        pushNotice(`_${target.text}_`);
+        pushNotice(info(target.text));
         return true;
       }
       const id = target.id;
@@ -504,7 +509,7 @@ export function useDock(host: DockHost): DockLayer {
         // `messageSubagent` (`RemoteClient`), never a missing member. A missing
         // one means THIS runtime's session has no sub-agent panel at all, which
         // is what the notice says.
-        pushNotice("_this session's runtime cannot write to sub-agents_");
+        pushNotice(info("this session's runtime cannot write to sub-agents"));
         return true;
       }
       field.reset();
@@ -516,12 +521,14 @@ export function useDock(host: DockHost): DockLayer {
         const placement = refusalPlacement(dockRef.current, id, fieldValueRef.current);
         if (placement === "field") {
           field.set(value);
-          pushNotice(`_not sent to ${agentLabel(id, subagentsRef.current)}: ${reason}_`);
+          pushNotice(warning(`not sent to ${agentLabel(id, subagentsRef.current)}: ${reason}`));
           return;
         }
         setDock((prev) => restoreRefused(prev, id, value));
         pushNotice(
-          `_not sent to ${agentLabel(id, subagentsRef.current)}: ${reason} — kept as a draft: ${value}_`,
+          warning(
+            `not sent to ${agentLabel(id, subagentsRef.current)}: ${reason} — kept as a draft: ${value}`,
+          ),
         );
       };
       void session.messageSubagent(id, text).then(
@@ -550,7 +557,7 @@ export function useDock(host: DockHost): DockLayer {
     (id: string): void => {
       const session = sessionRef.current;
       if (!session?.deleteSchedule) {
-        pushNotice("_this session cannot delete scheduled wakes: none are reported here_");
+        pushNotice(info("this session cannot delete scheduled wakes: none are reported here"));
         return;
       }
       void session.deleteSchedule(id).then(
@@ -560,14 +567,18 @@ export function useDock(host: DockHost): DockLayer {
             // failure or a fire (fix round 1, finding 1). Recorded BEFORE the
             // frame that drops it can arrive.
             ownScheduleDeletesRef.current.add(id);
-            pushNotice(`_Deleted ${id}._`);
+            pushNotice(info(`Deleted ${id}.`));
             return;
           }
-          pushNotice(`_${id} was not deleted: ${result.reason ?? "the daemon no longer has it"}_`);
+          pushNotice(
+            warning(`${id} was not deleted: ${result.reason ?? "the daemon no longer has it"}`),
+          );
         },
         (error: unknown) =>
           pushNotice(
-            `_${id} was not deleted: ${error instanceof Error ? error.message : String(error)}_`,
+            warning(
+              `${id} was not deleted: ${error instanceof Error ? error.message : String(error)}`,
+            ),
           ),
       );
     },

@@ -61,7 +61,8 @@ describe("a reply cut at the output limit (case 1)", () => {
     // ...and it is no longer presented as a complete answer.
     expect(frames).toContain("cut at the model's output limit");
     expect(frames).toContain("incomplete");
-    expect(frames).toContain("asking it to continue");
+    // the line is wider than 100 columns now («Warning · »): read across the wrap
+    expect(frames.replace(/\s+/g, " ")).toContain("asking it to continue");
   });
 
   test("a notice survives to the LAST frame, not only a transient one", async () => {
@@ -267,7 +268,7 @@ describe("a stream cut with no stop reason (case 2) fails the turn loudly", () =
       const last = app.lastFrame() ?? "";
       // Both halves: why it is incomplete, and that the turn FAILED.
       expect(last).toContain("stream was cut");
-      expect(last).toContain("⚠");
+      expect(last).toContain("Warning · The model returned an error");
       expect(last).toContain("no stop reason");
     } finally {
       app.unmount();

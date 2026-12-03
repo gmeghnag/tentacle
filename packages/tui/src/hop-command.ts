@@ -6,6 +6,7 @@
  * docs/feat/session-hop-ux OD1) lives here too, beside the grammar that parses it,
  * so every other module prints a workload the same way.
  */
+import { info } from "@tentacle/core";
 import { oneLine } from "./commands.ts";
 
 /** The engines a hop can join (the same union as `TargetBadge`'s). */
@@ -389,8 +390,9 @@ export function hopStep(input: {
 }
 
 /** The one line a queued `/move` gets (it is not forgotten, and not started). */
-export const HOP_QUEUED_NOTICE =
-  "_Move queued: it starts when the turn ends and the queued messages have run._";
+export const HOP_QUEUED_NOTICE = info(
+  "Move queued: it starts when the turn ends and the queued messages have run.",
+);
 
 /**
  * `<engine>:<name>[/<container>]` → the workload, or the line explaining what was
