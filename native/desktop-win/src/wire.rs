@@ -323,6 +323,13 @@ fn run(request: Request) -> Answer<Value> {
 }
 
 fn arm(spec: ArmSpec) -> Answer<Value> {
+    arm_with(spec, probe::controls_live)
+}
+
+/// `arm`, with the controls read as a parameter: a test can then act at the
+/// EXACT moment of the read (a missing input hook, a stop landing). Production
+/// always passes the real check, and there is no switch that can fake one.
+fn arm_with(spec: ArmSpec, controls_live: impl FnOnce() -> bool) -> Answer<Value> {
     // OD4: the window must be this process's, right now.
     if let Some(window) = spec.window {
         probe::readable()?;
@@ -347,7 +354,6 @@ fn arm(spec: ArmSpec) -> Answer<Value> {
         armed_at_ms: now,
         expires_at_ms: now.saturating_add(spec.expires_in_ms),
     };
-    let controls_live = probe::controls_live();
     // D2: `armed` is taken ONCE and never waited for — on Windows only the armed
     // helper hears the hotkey, so a waiting helper would take control the moment
     // the person pressed stop. A look at a free lock creates nothing, so helpers
@@ -378,6 +384,13 @@ fn arm(spec: ArmSpec) -> Answer<Value> {
             "the kill switch could not be registered: nothing may be armed",
         ));
     }
+    // The read belongs HERE, not at the top: at rest the hotkey is NOT
+    // registered (`controls.rs:174` gives it back), so only now does
+    // `controls_live()` say anything about this arm. Reading it first refused
+    // every arm on Windows.
+    //
+    // Outside `with_latch` on purpose: a test's closure takes that lock itself.
+    let controls_live = controls_live();
     let stored = state::with_latch(|latch| latch.arm(armed, controls_live, now, Some(ticket)));
     // The arm is over: a refused one leaves the latch idle, and THAT is what asks
     // the pump to free `armed` and give the keys back (D4).
@@ -460,4 +473,190 @@ fn windows_result() -> Value {
         })
         .collect();
     json!({ "windows": listed, "displays": displays })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Mutex, MutexGuard, OnceLock};
+    use std::time::{Duration, Instant};
+
+    /// The latch, the group and the controls are ONE set of globals: the tests
+    /// below share the process, so they take turns.
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    fn serial() -> MutexGuard<'static, ()> {
+        match SERIAL.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    /// The REAL pump thread, started once for the whole test binary: an arm is
+    /// answered by the pump's message loop (D4), so without it nothing can arm.
+    /// `false` = this runner has no desktop controls at all (decision 4: only a
+    /// CI runner is allowed to go on without them).
+    fn controls_up() -> bool {
+        static UP: OnceLock<bool> = OnceLock::new();
+        *UP.get_or_init(|| {
+            controls::start();
+            let live = || controls::hotkey_report() && controls::tap_report();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !live() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if live() {
+                return true;
+            }
+            if std::env::var("CI").is_ok() {
+                eprintln!("SKIPPED: no desktop controls");
+                return false;
+            }
+            panic!("the desktop controls never came up: run this on a signed-in desktop");
+        })
+    }
+
+    /// «At rest»: no hotkey registered and nobody holds the desktop lock. The
+    /// limit THROWS — a fixed sleep would only hide a release that was lost.
+    fn at_rest() {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let rest = || !controls::hotkey_live() && !state::group_holds_armed();
+        while !rest() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!controls::hotkey_live(), "the hotkey must be back at rest");
+        assert!(!state::group_holds_armed(), "`armed` must be free at rest");
+    }
+
+    /// One arm, through the path the daemon uses (`protocol::parse` → `run`),
+    /// with no window and no pid: nothing here probes the desktop.
+    fn arm_line(id: u64, token: &str) -> Answer<Value> {
+        let line = format!(
+            r#"{{"id":{id},"op":"arm","token":"{token}","kind":"lease","expiresInMs":60000,"session":"s","app":"notepad","title":"untitled"}}"#
+        );
+        let parsed = protocol::parse(&line).expect("the arm line parses");
+        run(parsed.request)
+    }
+
+    /// The same request as a spec, for the tests that drive `arm_with` itself.
+    fn spec(token: &str) -> ArmSpec {
+        match protocol::parse(&format!(
+            r#"{{"id":1,"op":"arm","token":"{token}","kind":"lease","expiresInMs":60000,"session":"s","app":"notepad","title":"untitled"}}"#
+        ))
+        .expect("the arm line parses")
+        .request
+        {
+            Request::Arm(spec) => spec,
+            other => panic!("not an arm: {other:?}"),
+        }
+    }
+
+    /// T1 (the bug): at rest the hotkey is NOT registered, so an arm may read
+    /// the controls only AFTER it has asked for them. Two arms in a row, with a
+    /// disarm between: both must be accepted.
+    /// Mutation: read the controls before `request_arm()` → red with
+    /// `stopped: the helper has no kill switch or input tap`.
+    #[test]
+    fn t1_two_arms_in_a_row_both_succeed() {
+        let _turn = serial();
+        if !controls_up() {
+            return;
+        }
+        state::stop_all(protocol::STOP_MENU);
+        at_rest();
+        assert_eq!(arm_line(1, "a"), Ok(json!({})), "the first arm must be accepted");
+        assert!(state::with_latch(|latch| latch.get("a").is_some()), "its token is stored");
+        state::with_latch(|latch| latch.disarm("a"));
+        at_rest();
+        assert_eq!(arm_line(2, "b"), Ok(json!({})), "the second arm must be accepted too");
+        state::with_latch(|latch| latch.disarm("b"));
+        at_rest();
+    }
+
+    /// T2: the read happens AFTER the arm has asked for the controls, and it is
+    /// the real check — so at that moment the kill switch IS registered.
+    /// Mutation: read before `request_arm()` → the recorded value is `false`,
+    /// and the arm is refused.
+    #[test]
+    fn t2_the_read_happens_after_the_arm_asked_for_the_controls() {
+        let _turn = serial();
+        if !controls_up() {
+            return;
+        }
+        state::stop_all(protocol::STOP_MENU);
+        at_rest();
+        let registered_at_the_read = std::cell::Cell::new(false);
+        let read = || {
+            registered_at_the_read.set(controls::hotkey_live());
+            probe::controls_live()
+        };
+        assert_eq!(arm_with(spec("tok"), read), Ok(json!({})), "the arm is accepted");
+        assert!(
+            registered_at_the_read.get(),
+            "the kill switch must be registered at the moment of the read"
+        );
+        state::with_latch(|latch| latch.disarm("tok"));
+        at_rest();
+    }
+
+    /// T3: a control that is really missing still refuses the arm, and the
+    /// refusal leaves nothing armed — the keys and the lock come back.
+    /// Mutation: `latch.arm(armed, true, …)` instead of the read → red.
+    #[test]
+    fn t3_a_missing_control_still_refuses_the_arm() {
+        let _turn = serial();
+        if !controls_up() {
+            return;
+        }
+        state::stop_all(protocol::STOP_MENU);
+        at_rest();
+        let refused = arm_with(spec("tok"), || false);
+        assert_eq!(
+            refused.map_err(|failure| failure.code),
+            Err(protocol::STOPPED),
+            "no control, no arm"
+        );
+        assert!(
+            state::with_latch(|latch| latch.get("tok").is_none()),
+            "nothing may be stored"
+        );
+        at_rest();
+    }
+
+    /// T4: a stop, or a disarm of THIS token, that lands during the arm wins —
+    /// the token must not appear, even though the controls read true.
+    /// Mutation: `None` instead of `Some(ticket)` → the stop is invisible → red.
+    #[test]
+    fn t4_a_stop_during_the_arm_leaves_nothing_armed() {
+        let _turn = serial();
+        if !controls_up() {
+            return;
+        }
+        state::stop_all(protocol::STOP_MENU);
+        at_rest();
+        let stopped = arm_with(spec("tok"), || {
+            state::stop_all(protocol::STOP_MENU);
+            true
+        });
+        assert_eq!(
+            stopped.map_err(|failure| failure.code),
+            Err(protocol::NOT_ARMED),
+            "a stop during the arm wins"
+        );
+        assert!(state::with_latch(|latch| latch.get("tok").is_none()), "nothing is stored");
+        at_rest();
+
+        // …and the same for a disarm of the very token being armed (D3/W9).
+        let disarmed = arm_with(spec("tok"), || {
+            state::with_latch(|latch| latch.disarm("tok"));
+            true
+        });
+        assert_eq!(
+            disarmed.map_err(|failure| failure.code),
+            Err(protocol::NOT_ARMED),
+            "a disarm during the arm wins"
+        );
+        assert!(state::with_latch(|latch| latch.get("tok").is_none()), "nothing is stored");
+        at_rest();
+    }
 }

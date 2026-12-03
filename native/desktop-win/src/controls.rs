@@ -806,4 +806,26 @@ mod tests {
         assert!(!hotkey_live(), "a late answer must not leave a hotkey");
         assert!(!state::group_holds_armed(), "and not the lock either");
     }
+
+    /// T5 (W3): the arm's gate needs BOTH controls — the kill switch AND the
+    /// input tap. Mutation: drop `&& TAP_LIVE` (or `HOTKEY_LIVE`) from
+    /// `controls_live` → the `(true, false)` combination says «live» → red.
+    #[test]
+    fn t5_the_gate_needs_both_controls() {
+        let _turn = serial();
+        // The two flags are global: put back exactly what was there.
+        let hotkey_before = hotkey_live();
+        let tap_before = tap_report();
+        for (hotkey, tap) in [(false, false), (true, false), (false, true), (true, true)] {
+            HOTKEY_LIVE.store(hotkey, Ordering::SeqCst);
+            TAP_LIVE.store(tap, Ordering::SeqCst);
+            assert_eq!(
+                controls_live(),
+                hotkey && tap,
+                "hotkey {hotkey} / input tap {tap}: only the pair may say live"
+            );
+        }
+        HOTKEY_LIVE.store(hotkey_before, Ordering::SeqCst);
+        TAP_LIVE.store(tap_before, Ordering::SeqCst);
+    }
 }
