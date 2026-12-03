@@ -181,6 +181,29 @@ TUI resume : {"kind":"notice","text":"[background] job bg-3 (`bun test`) exited 
 
 ## Review
 
+*— claude-opus-5-5, 2026-12-03* (executor signed claude-sonnet-5-5; fresh context)
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM).
+
+1. **MEDIUM — a resumed sub-agent end on the phone puts the «why» after the whole report.** `apps/mobile/src/screens/transcript/TranscriptRow.tsx:1247-1263` draws `body` before `detail`, always. This diff is the first to set both on one notice (`apps/mobile/src/transcript-history.ts`, `noteRow`). A child that failed after much partial output reloads as `○ Warning · agent #1 failed`, then the full report, then `⎿ why · what` at the bottom. Live it is two lines. D5 and D11 want the reason under the headline, the same live and after a resume. `transcript-parity` compares row data, so it cannot see this. Fix: draw `detail` directly under the headline, then `body`.
+
+**Gate.** `bun run test`: 24387 pass, 16 skip (skips not itemised), 0 fail. 21 touched test files: 335 pass, 0 fail. `bun run lint` and `bun run typecheck`: clean.
+
+**Simulator gate: not obtained (infrastructure, not attributed to the diff).**
+- Full gate: PushCore 19 tests passed, app «Build Succeeded», then `build/install failed for iOS 26 (exit 1)` (`No development build (so.tentacle.app) … is installed`). No flow ran.
+- `--only 27-activity`: `GATE FAIL — 0 passed, 1 failed (of 1; 153 s)`, `maestro.DeviceUnreachableException` (XCTest driver port refused). Steps through the sub-agent report and `activity-finished` completed; it died after `composer-send` of `SHELLJOB27`, before the shell job ended.
+- Not retried a third time. No base-commit run: the diff adds no flow. The next round needs a green run.
+
+**Mutations (mine; all caught, reverted, tree clean before this section):** phone dedupe off; unwatched cap off; `updateToEvent` door passes `agent` raw; shell note drops `name` (5 failures across the four).
+
+**Premises** (against the diff's base lines): frame lacked sub-agent `name`/error TRUE; `agent` ungated at both doors TRUE; `route` dropped the frame TRUE; phone fold dropped it TRUE; note was `{kind, id}` TRUE. Context repro on `main`: not re-run.
+
+**Attacks, nothing at HIGH/MEDIUM:** TUI live vs resume `what` on multi-line commands (live strings are gated to one line; the double cut is stable); bad `note.end` (dropped alone, `id` kept); pod strings (cleaned at both doors and in `jobEndNotice`; the model's `content` unchanged; no new effect or approval); history after a live line, buffered order, cap; reused `bg-1` (history rows carry no `jobId`); privacy scan of the diff (clean).
+
+**Below the bar:** the turn-start flush frame of a shell job carries no `name`/`description`, so a client that attaches between exit and flush reads the plainer line until the next history load.
+
+**Executor:** honest about what it did not run and flagged finding 1 itself. Most tests were written after the code; the mutations cover that.
+
 ## Appendix — history
 
 **Debt, left on purpose:** `tentacle -p` still prints `[background] job …` on stdout (`packages/cli/src/render.ts:49-52`: headless output, not a TUI or phone line). Workflow end notes and sub-agent messages keep today's rendering (not job ends). The attach count «N background jobs ended while you were away» belongs to `feat/notices-wording`. The snapshot-cut gap above needs a daemon change of its own.
