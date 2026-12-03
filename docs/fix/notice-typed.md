@@ -273,4 +273,37 @@ the `◇`/`▲` look and the VoiceOver label hack are gone.
 
 ## Review
 
-*— (empty until executed)*
+**Verdict: APPROVE** (no HIGH or MEDIUM finding).
+
+*— claude-sonnet-5-5, 2026-12-03* (fresh context). The review brief asked for a
+`claude-opus-5-5` signature; the running model is Sonnet, so it is signed as such.
+It is the model Execution is signed with: shared blind spots may survive.
+
+**Gate.** `bun run typecheck` and `bun run lint` clean. `bun test --parallel
+packages/core packages/tui packages/cli apps/mobile scripts`: 16713 pass, 13 skip,
+0 fail. Full `bun run check` not run. Simulator, this branch only:
+`GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 85 s)`
+(`54-turn-error`). It is a regression check, not a red-before-green for this change;
+the `○` column, the info clamp and its tap have no e2e proof.
+
+**Premises.** TRUE: a bare string took the model's look and lost `warn`, and
+`failTurn` appended an assistant `⚠` item (removed lines of the diff, pasted base
+repro; not re-run on `main`). TRUE: the phone cell passes `step` (the clamp's
+toggle) to every row, notices included (`TranscriptCell.tsx`). TRUE: no protocol
+file in the diff.
+
+**Mutations** (each reverted, tree clean after): `/help` sent as a notice → 1 fail;
+host listener loses `host` → 2 D15 tests fail (plus the unused-import pin);
+`noticeHeadline` without «Warning · » → 13 fail; detail cut to 2 rows → 1 fail.
+
+**Attacks tried.** Type-checker scan of core/tui/cli sources for a `Notice` in a
+template, `+`, `String`, `JSON.stringify`, `write`/`console` or `===`: 0 hits.
+Temporary probe on `noticeItemOf` over the tui+cli tests for newlines or leftover
+markdown: one multi-line line (the ambiguous-session refusal), drawn hung, fine.
+Former `"warn"` producers: the server-window line is now info, as the plan says.
+Added lines searched for owner names, hosts, addresses, key paths: none.
+
+**Nits (not blocking).** A failed turn's raw message keeps `\r` in the detail rows
+(the old assistant path broke a lone CR into a new line); escape bytes pass through
+both before and after. The `⚠` scan allowlists whole files, not exact lines as
+planned. The `[object Object]` scan is still not a committed test.
