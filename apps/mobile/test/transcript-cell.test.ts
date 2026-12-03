@@ -25,7 +25,7 @@ function data(over: Partial<CellData> = {}): CellData {
   return {
     row,
     cell: { kind: "step", thought: null, thoughtFirst: false, thread: { up: false, down: true } },
-    look: { glyph: null, joined: false },
+    look: { joined: false },
     open: false,
     groupOpen: false,
     full: false,
@@ -107,7 +107,7 @@ describe("sameCellData", () => {
       },
       { cell: { kind: "thought", ms: 10, thread: { up: false, down: true } } },
       { cell: undefined },
-      { look: { glyph: null, joined: true } },
+      { look: { joined: true } },
       { look: undefined },
       { open: true },
       { full: true },
@@ -188,7 +188,7 @@ describe("sameCellData", () => {
     expect(sameStepCell(a, { ...a, ms: undefined })).toBe(false);
     expect(sameStepCell({ kind: "hidden" }, { kind: "hidden" })).toBe(true);
     expect(sameStepCell(undefined, undefined)).toBe(true);
-    expect(sameLook(undefined, { glyph: null, joined: false })).toBe(false);
+    expect(sameLook(undefined, { joined: false })).toBe(false);
   });
 });
 
@@ -223,8 +223,8 @@ describe("cellDataOf (docs/feat/mobile-ui-fluidity-s4.md)", () => {
     },
     cells: new Map([["t1", { kind: "context", thread: { up: true, down: false } }]]),
     looks: new Map([
-      ["n", { glyph: null, joined: true }],
-      ["t1", { glyph: null, joined: false }],
+      ["n", { joined: true }],
+      ["t1", { joined: false }],
     ]),
     openSteps: ["t1"],
     fullSteps: [],
@@ -251,7 +251,7 @@ describe("cellDataOf (docs/feat/mobile-ui-fluidity-s4.md)", () => {
       diagramStyle: e.diagramStyle,
       chartLabels: e.chartLabels,
     });
-    expect(cellDataOf(noticeRow, e, false).look).toEqual({ glyph: null, joined: true });
+    expect(cellDataOf(noticeRow, e, false).look).toEqual({ joined: true });
     expect(cellDataOf(userRow, e, false).child).toBeNull();
     expect(cellDataOf(userRow, e, false).open).toBe(false);
   });

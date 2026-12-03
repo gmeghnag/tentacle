@@ -1,8 +1,9 @@
+import { describe, expect, test } from "bun:test";
 /**
  * `/previews` (docs/feat/session-apps-container-ports.md S4): who may open each
  * row is said in WORDS (never by colour), and the keys.
  */
-import { describe, expect, test } from "bun:test";
+import { info, warning } from "@tentacle/core";
 import type { PreviewRow } from "@tentacle/protocol";
 import {
   previewCopyNotice,
@@ -10,6 +11,7 @@ import {
   previewsKey,
   previewsView,
 } from "../src/previews-view.ts";
+import { words } from "./support/notice-plain.ts";
 
 const row = (id: string, link?: PreviewRow["link"]): PreviewRow => ({
   id,
@@ -70,19 +72,19 @@ describe("previewsKey", () => {
 
 describe("notices", () => {
   test("a copy says which link it was, never the link", () => {
-    expect(previewCopyNotice(secret, undefined)).toBe(
-      "_Copied the secret link of web-a. Whoever has it can use the service._",
+    expect(previewCopyNotice(secret, undefined)).toEqual(
+      info("Copied the secret link of web-a. Whoever has it can use the service."),
     );
-    expect(previewCopyNotice(open, undefined)).toBe("_Copied the public address of web-b._");
-    expect(previewCopyNotice(secret, "no clipboard")).toBe(
-      "_The link of web-a was not copied: no clipboard_",
+    expect(previewCopyNotice(open, undefined)).toEqual(info("Copied the public address of web-b."));
+    expect(words(previewCopyNotice(secret, "no clipboard"))).toBe(
+      "The link of web-a was not copied: no clipboard",
     );
   });
 
   test("a stop", () => {
-    expect(previewStopNotice("web-a", { ok: true })).toBe("_Stopped sharing web-a._");
-    expect(previewStopNotice("web-a", { ok: false, reason: "no such preview" })).toBe(
-      "_web-a was not stopped: no such preview_",
+    expect(previewStopNotice("web-a", { ok: true })).toEqual(info("Stopped sharing web-a."));
+    expect(words(previewStopNotice("web-a", { ok: false, reason: "no such preview" }))).toBe(
+      "web-a was not stopped: no such preview",
     );
   });
 });

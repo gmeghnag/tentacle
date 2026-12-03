@@ -7,7 +7,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { Agent } from "@tentacle/agent";
-import type { ChatRequest, ExecutionEnvironment, ModelProvider, StreamEvent } from "@tentacle/core";
+import {
+  type ChatRequest,
+  type ExecutionEnvironment,
+  type ModelProvider,
+  type StreamEvent,
+  noticePlainText,
+} from "@tentacle/core";
 import { PermissionBroker } from "@tentacle/core";
 import { SessionHost } from "@tentacle/daemon";
 import {
@@ -819,13 +825,15 @@ describe("pure helpers", () => {
 
   test("residentSkewWarning: a resident of another or unknown build warns, sanitised; the same build and a failed probe are silent", () => {
     // Mutation: skip `untrustedText` → the pod's ESC reaches the terminal.
-    const say = (status: object | null, expected: string | undefined) =>
-      residentSkewWarning(
+    const say = (status: object | null, expected: string | undefined) => {
+      const notice = residentSkewWarning(
         status === null ? null : { stdout: `${JSON.stringify(status)}\n` },
         "w",
         "/usr/local/bin/tentacle",
         expected,
       );
+      return notice && noticePlainText(notice);
+    };
     expect(say({ resident: true, version: "0.3.0" }, "0.3.0")).toBeUndefined();
     expect(say({ resident: false }, "0.3.0")).toBeUndefined();
     expect(say({ resident: null, error: "boom" }, "0.3.0")).toBeUndefined();

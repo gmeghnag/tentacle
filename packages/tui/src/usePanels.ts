@@ -1,3 +1,4 @@
+import { type Notice, info, warning } from "@tentacle/core";
 import type { BrowserStatusResult, WorkflowRow } from "@tentacle/protocol";
 import type { AppRow, PreviewRow } from "@tentacle/protocol";
 /**
@@ -81,8 +82,8 @@ export interface PanelsHost {
   readonly switchingRef: { readonly current: boolean };
   /** A panel's width, for `applyPanel` (a render value, as it was inline). */
   readonly columns: number;
-  /** `level: "warn"` marks a harness line the person should notice (docs/feat/harness-notices.md S2). */
-  readonly pushNotice: (text: string, level?: "warn") => void;
+  /** A system line (`○`); a command's multi-line answer goes through `pushReply`. */
+  readonly pushNotice: (notice: Notice) => void;
   /** The live session (the `/schedule` delete goes through its client). */
   readonly sessionRef: { readonly current: SessionController | null };
   /**
@@ -109,7 +110,7 @@ export interface PanelsLayer {
   openPanel(
     initial: OpenPanel,
     load: () => Promise<OpenPanel>,
-    describe: (error: unknown) => string,
+    describe: (error: unknown) => Notice,
   ): void;
   /** Delete a `/sessions` row, then refresh the panel if it is still the same one. */
   sessionsDelete(id: string, startedGen: number): void;
@@ -202,7 +203,7 @@ export function usePanels(host: PanelsHost): PanelsLayer {
    * says why.
    */
   const openPanel = useCallback(
-    (initial: OpenPanel, load: () => Promise<OpenPanel>, describe: (e: unknown) => string) => {
+    (initial: OpenPanel, load: () => Promise<OpenPanel>, describe: (e: unknown) => Notice) => {
       panelGenRef.current += 1;
       const gen = panelGenRef.current;
       setPanel(() => initial);
@@ -289,7 +290,7 @@ export function usePanels(host: PanelsHost): PanelsLayer {
     (runId: string, stepId: string, startedGen: number): void => {
       const session = sessionRef.current;
       if (!session?.workflowStep) {
-        pushNotice(WORKFLOW_DETAIL_UNSUPPORTED);
+        pushNotice(info(WORKFLOW_DETAIL_UNSUPPORTED));
         return;
       }
       const applies = (): boolean =>
@@ -314,7 +315,7 @@ export function usePanels(host: PanelsHost): PanelsLayer {
           // Back to "ask for it", plus why: an empty right column would read as
           // "this step produced nothing".
           setPanel((p) => withWorkflowDetail(p, { runId, stepId, phase: "done" }));
-          pushNotice(`_Could not read ${stepIdText(stepId)}: ${oneLine(String(e))}_`);
+          pushNotice(warning(`Could not read ${stepIdText(stepId)}: ${oneLine(String(e))}`));
         },
       );
     },
@@ -339,7 +340,7 @@ export function usePanels(host: PanelsHost): PanelsLayer {
         },
         (e: unknown) => {
           if (panelGenRef.current !== startedGen || !isWorkflowOpen(panelRef.current)) return;
-          pushNotice(`_${oneLine(String(e))}_`);
+          pushNotice(warning(oneLine(String(e))));
         },
       );
     },
@@ -386,10 +387,12 @@ export function usePanels(host: PanelsHost): PanelsLayer {
             // failure (fix round 1, finding 1). Recorded BEFORE that frame can
             // arrive, as the dock's own delete does.
             ownScheduleDeletesRef.current.add(id);
-            pushNotice(`_Deleted ${id}._`);
+            pushNotice(info(`Deleted ${id}.`));
             return;
           }
-          pushNotice(`_${id} was not deleted: ${result.reason ?? "the daemon no longer has it"}_`);
+          pushNotice(
+            warning(`${id} was not deleted: ${result.reason ?? "the daemon no longer has it"}`),
+          );
         },
         (e: unknown) => {
           if (!applies()) return;

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { info, warning } from "@tentacle/core";
 // By path: the TUI does not depend on @tentacle/protocol; this pins its copy of the codes.
 import { DomainErrorCode, JsonRpcErrorCode } from "../../protocol/src/jsonrpc.ts";
 import { addRow, takeForSendNow } from "../src/queued.ts";
@@ -16,6 +17,8 @@ import {
   planTurnStart,
   withRestored,
 } from "../src/send-now.ts";
+import { words } from "./support/notice-plain.ts";
+import { plain } from "./support/notice-plain.ts";
 
 const base = {
   hasQueued: true,
@@ -91,8 +94,7 @@ describe("onCompactionSettled (D3c)", () => {
     // A failure is the ONE harness line the person must notice: `level: "warn"`
     // (docs/feat/harness-notices.md S2.2). Success carries none.
     expect(onCompactionSettled({ ...idle, result: failed(new Error("down")) })).toEqual({
-      notice: "_Compact failed: Error: down_",
-      level: "warn",
+      notice: warning("Compact failed: Error: down"),
       send: "A\n\nB",
       restore: null,
     });
@@ -109,7 +111,7 @@ describe("onCompactionSettled (D3c)", () => {
     const cancelled = failed(rpc(DomainErrorCode.Cancelled));
     // A cancel is the person's own doing: info, never `warn` (S2.2).
     expect(onCompactionSettled({ ...idle, result: cancelled, sendNowOwns: true })).toEqual({
-      notice: "_Compaction cancelled — sending now._",
+      notice: info("Compaction cancelled — sending now."),
       send: null,
       restore: null,
     });
@@ -124,7 +126,7 @@ describe("onCompactionSettled (D3c)", () => {
 
   test("Cancelled with no send-now of ours (another client's cancel) → a failure; the rows are sent", () => {
     const out = onCompactionSettled({ ...idle, result: failed(rpc(DomainErrorCode.Cancelled)) });
-    expect(out.notice).toContain("Compact failed");
+    expect(plain(out.notice)).toContain("Compact failed");
     expect(out.send).toBe("A\n\nB");
   });
 
@@ -225,14 +227,14 @@ describe("refusals (follow-up 2: the daemon reports what it holds)", () => {
   test("planRefusal: TurnInProgress restores only what the daemon does not hold", () => {
     const step = planRefusal(withData(DomainErrorCode.TurnInProgress, { held: ["a"] }), rows, true);
     expect(step).toMatchObject({ kind: "restore", text: "B" });
-    expect(step.kind === "restore" && step.notice).toContain("back in the input");
+    expect(plain(step.kind === "restore" && step.notice)).toContain("back in the input");
     const all = planRefusal(
       withData(DomainErrorCode.CompactInProgress, { held: ["a", "b"] }),
       rows,
       true,
     );
     expect(all).toMatchObject({ kind: "restore", text: "" });
-    expect(all.kind === "restore" && all.notice).toContain("the daemon holds");
+    expect(plain(all.kind === "restore" && all.notice)).toContain("the daemon holds");
     // No report: everything comes back (an older daemon; a possible duplicate, never a loss).
     expect(planRefusal(rpc(DomainErrorCode.TurnInProgress), rows, true)).toMatchObject({
       text: "A\n\nB",
@@ -258,6 +260,6 @@ describe("withRestored", () => {
 
 describe("fallbackNotice", () => {
   test("names why it is not atomic, and it is the daemon's limit", () => {
-    expect(fallbackNotice()).toContain("this daemon can't send-now atomically");
+    expect(plain(fallbackNotice())).toContain("this daemon can't send-now atomically");
   });
 });

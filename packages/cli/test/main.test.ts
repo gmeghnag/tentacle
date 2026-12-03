@@ -5,6 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { type SessionRecord, projectKey } from "@tentacle/agent";
+import { type Notice, noticePlainText } from "@tentacle/core";
 import { LogSessionStore, type LogWrite } from "@tentacle/daemon";
 import { DELETE_CONTAINER_SUBCOMMAND } from "@tentacle/docker";
 import { DELETE_POD_SUBCOMMAND } from "@tentacle/k8s";
@@ -1646,10 +1647,10 @@ describe("cli main: --engine", () => {
             wakeHanded?: unknown;
             model?: string;
             resumeMessages?: unknown;
-            notices?: { onNotice: (listener: (text: string) => void) => unknown };
+            notices?: { onNotice: (listener: (notice: Notice) => void) => unknown };
           },
         ) => {
-          options.notices?.onNotice((text) => seen.notices.push(text));
+          options.notices?.onNotice((text) => seen.notices.push(noticePlainText(text)));
           seen.resumeMessages = options.resumeMessages;
           seen.tuiModel = options.model;
           seen.tuiBroker = options.permissions;

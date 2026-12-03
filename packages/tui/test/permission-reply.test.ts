@@ -18,6 +18,7 @@ import {
   stepPermissionKey,
 } from "../src/permission-reply.ts";
 import { buildPermissionChoices } from "../src/permission-ui.ts";
+import { plain } from "./support/notice-plain.ts";
 
 // docs/feat/permission-reply.md: the dialog's fourth answer "No, let's talk
 // about it" — every key decision here, pure; `App` only executes the action.
@@ -307,16 +308,16 @@ describe("the transcript row", () => {
 
 describe("orphanNotice: the hand-back says what really happened (fix round 1 F2)", () => {
   test("'already settled' only when the request really was settled", () => {
-    expect(orphanNotice("settled")).toContain("already settled");
+    expect(plain(orphanNotice("settled"))).toContain("already settled");
     for (const cause of ["session-lost", "failed", "unreplyable"] as const) {
-      expect(orphanNotice(cause)).not.toContain("already settled");
-      expect(orphanNotice(cause)).toContain("back in the input");
+      expect(plain(orphanNotice(cause))).not.toContain("already settled");
+      expect(plain(orphanNotice(cause))).toContain("back in the input");
     }
   });
 
   test("a lost session says it MAY have arrived; a failure says it was not sent; an older daemon says it takes no reply", () => {
-    expect(orphanNotice("session-lost")).toContain("may not have reached the agent");
-    expect(orphanNotice("failed")).toContain("could not be sent");
-    expect(orphanNotice("unreplyable")).toContain("does not take a reply");
+    expect(plain(orphanNotice("session-lost"))).toContain("may not have reached the agent");
+    expect(plain(orphanNotice("failed"))).toContain("could not be sent");
+    expect(plain(orphanNotice("unreplyable"))).toContain("does not take a reply");
   });
 });

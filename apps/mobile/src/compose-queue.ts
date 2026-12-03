@@ -323,11 +323,11 @@ export function returnedNotice(n: number, cause: ReturnCause, stoppedHere: boole
       : `your ${n} queued messages are back in the input`;
   switch (cause) {
     case "cancelled":
-      return stoppedHere ? `_${upper(rows)}_` : `_Turn stopped from another device: ${rows}_`;
+      return stoppedHere ? upper(rows) : `Turn stopped from another device: ${rows}`;
     case "failed":
-      return `_The turn ended early: ${rows}_`;
+      return `The turn ended early: ${rows}`;
     case "ended":
-      return `_The session ended: ${rows}_`;
+      return `The session ended: ${rows}`;
   }
 }
 

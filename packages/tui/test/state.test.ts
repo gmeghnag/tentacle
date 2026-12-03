@@ -12,6 +12,7 @@ import {
   endWithoutOutcome,
   initialState,
   pushNoticeItem,
+  pushReply,
   resetHistory,
   startTurn,
   withdrawUserTurn,
@@ -449,7 +450,7 @@ describe("reconnect events (docs/feat/client-reattach.md)", () => {
 describe("a command notice is never extended by model text (docs/feat/mcp-status.md F1)", () => {
   test("text after a notice starts a new assistant item; the notice is untouched", () => {
     let s = fold(startTurn(initialState, "q", 1), [{ type: "text", delta: "part one " }]);
-    s = pushNoticeItem(s, "**MCP servers** — 1 of 1 reachable");
+    s = pushReply(s, "**MCP servers** — 1 of 1 reachable");
     s = fold(s, [{ type: "text", delta: "part two" }]);
     expect(s.items.slice(1)).toEqual([
       { kind: "assistant", text: "part one " },
@@ -459,7 +460,7 @@ describe("a command notice is never extended by model text (docs/feat/mcp-status
   });
 
   test("a notice pushed while idle is not the start of the next reply", () => {
-    let s = pushNoticeItem(initialState, "Model: `m`");
+    let s = pushReply(initialState, "Model: `m`");
     s = fold(s, [{ type: "text", delta: "reply" }]);
     expect(s.items).toEqual([
       { kind: "assistant", text: "Model: `m`", notice: true },

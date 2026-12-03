@@ -46,7 +46,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Agent } from "@tentacle/agent";
-import { PermissionBroker } from "@tentacle/core";
+import { PermissionBroker, noticePlainText } from "@tentacle/core";
 import { Connection, LogSessionStore, SessionHost } from "@tentacle/daemon";
 import { ToolRegistry, shellTool } from "@tentacle/tools";
 import { createChannelPair } from "@tentacle/transport";
@@ -265,7 +265,7 @@ describe(`live session hop (opt-in: TENTACLE_DOCKER_TESTS=1) — image ${IMAGE}`
         config,
         shared: { permissions: broker, saver },
         status: (line) => statuses.push(line),
-        notify: (text) => notices.push(text),
+        notify: (text) => notices.push(noticePlainText(text)),
         host: () => liveHost(),
         defaultImage: () => IMAGE,
       });

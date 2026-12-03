@@ -1,4 +1,5 @@
 import { appStateOf } from "@tentacle/client";
+import { type Notice, info, warning } from "@tentacle/core";
 /**
  * The TUI's view of the session's published apps
  * (docs/feat/session-apps-publish.md D10): the `/apps` panel's rows and keys,
@@ -60,7 +61,7 @@ export type AppsPress =
   | { readonly kind: "ask"; readonly confirm: AppsConfirm }
   | { readonly kind: "unpublish"; readonly app: string }
   | { readonly kind: "unsync"; readonly app: string }
-  | { readonly kind: "notice"; readonly text: string };
+  | { readonly kind: "notice"; readonly text: Notice };
 
 /**
  * An offline app takes Republish or Remove, each confirmed once; any other one
@@ -71,12 +72,12 @@ export function appsPress(row: AppRow, action: "stop" | "republish" | "unsync"):
   if (action === "unsync") {
     return row.sync
       ? { kind: "unsync", app: row.app }
-      : { kind: "notice", text: "This app is not kept updated." };
+      : { kind: "notice", text: info("This app is not kept updated.") };
   }
   if (action === "republish") {
     return offline
       ? { kind: "ask", confirm: { app: row.app, action: "republish" } }
-      : { kind: "notice", text: "Only an offline app can be republished." };
+      : { kind: "notice", text: info("Only an offline app can be republished.") };
   }
   return offline
     ? { kind: "ask", confirm: { app: row.app, action: "remove" } }
@@ -87,28 +88,30 @@ export function appsPress(row: AppRow, action: "stop" | "republish" | "unsync"):
 export function appRepublishNotice(
   app: string,
   result: { readonly ok: boolean; readonly reason?: string; readonly row?: AppRow },
-): string {
-  if (!result.ok) return `_${app} was not republished: ${result.reason ?? "the daemon refused"}_`;
-  return `_Republished ${result.row?.url ?? app}._`;
+): Notice {
+  if (!result.ok)
+    return warning(`${app} was not republished: ${result.reason ?? "the daemon refused"}`);
+  return info(`Republished ${result.row?.url ?? app}.`);
 }
 
 /** What the user is told after «stop syncing». */
 export function appSyncNotice(
   app: string,
   result: { readonly ok: boolean; readonly reason?: string },
-): string {
+): Notice {
   return result.ok
-    ? `_${app} is no longer kept updated._`
-    : `_${app} is still kept updated: ${result.reason ?? "the daemon refused"}_`;
+    ? info(`${app} is no longer kept updated.`)
+    : warning(`${app} is still kept updated: ${result.reason ?? "the daemon refused"}`);
 }
 
 /** What the user is told after a stop. */
 export function appStopNotice(
   app: string,
   result: { readonly ok: boolean; readonly reason?: string },
-): string {
-  if (!result.ok) return `_${app} was not stopped: ${result.reason ?? "the daemon refused"}_`;
-  return result.reason ? `_Stopped ${app} (${result.reason})._` : `_Stopped ${app}._`;
+): Notice {
+  if (!result.ok)
+    return warning(`${app} was not stopped: ${result.reason ?? "the daemon refused"}`);
+  return result.reason ? info(`Stopped ${app} (${result.reason}).`) : info(`Stopped ${app}.`);
 }
 
 const fit = (text: string, width: number): string =>

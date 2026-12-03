@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 /**
  * A detached run's auto-accept, per SESSION and shared by every TUI on it
  * (docs/fix/detach-live.md B3, owner D3): the laptop file
@@ -11,7 +12,7 @@
  * person's OFF must survive its damage. A write that fails is said and stays
  * this TUI's.
  */
-import { readFile } from "node:fs/promises";
+import { type Notice, warning } from "@tentacle/core";
 import type { AutoAcceptFeed } from "@tentacle/tui";
 import { autoAcceptPath, parseAutoAccept, writeAutoAccept } from "./run-state.ts";
 
@@ -59,7 +60,7 @@ export async function openSharedAutoAccept(deps: {
   readonly every?: (fn: () => void, ms: number) => () => void;
   readonly pollMs?: number;
   /** A flip that could not be written (said through the notice hub). */
-  readonly onWriteError?: (text: string) => void;
+  readonly onWriteError?: (notice: Notice) => void;
 }): Promise<SharedAutoAccept> {
   const fs = deps.fs ?? realFs;
   let key = autoAcceptPath(deps.dir, deps.sessionId);
@@ -122,9 +123,10 @@ export async function openSharedAutoAccept(deps: {
         seen = text;
       } catch (error) {
         deps.onWriteError?.(
-          `⚠ auto-accept ${text} only in this terminal: the shared state could not be written (${
-            error instanceof Error ? error.message : String(error)
-          }).`,
+          warning(
+            `auto-accept ${text} only in this terminal: the shared state could not be written`,
+            error instanceof Error ? error.message : String(error),
+          ),
         );
       }
     },

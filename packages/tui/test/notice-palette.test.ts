@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
-import { HARNESS_GLYPHS } from "../src/render-lines.ts";
+import { NOTICE_GLYPH } from "@tentacle/core";
 import { appendNotice, initialState } from "../src/state.ts";
 
 // The escape codes are the property, and chalk bakes its colour level in when a
@@ -53,19 +53,19 @@ describe("harness colours: one grey, the hint grey", () => {
     // Mutation: leave noticeLines on theme.subtle for the text → no distinct
     // grey; on theme.notice (the old token) → no GREY at all.
     expect(probe.hinted).toEqual([
-      `${GREY}${HARNESS_GLYPHS.info}${CLOSE} ${GREY}Session settings: {}${CLOSE} ${SUBTLE}(/clear to reset)${CLOSE}`,
+      `${GREY}${NOTICE_GLYPH}${CLOSE} ${GREY}Session settings: {}${CLOSE} ${SUBTLE}(/clear to reset)${CLOSE}`,
     ]);
   });
 
   test("no hint: no subtle run, no trailing space", () => {
     expect(probe.plain).toEqual([
-      `${GREY}${HARNESS_GLYPHS.info}${CLOSE} ${GREY}Container config: {}${CLOSE}`,
+      `${GREY}${NOTICE_GLYPH}${CLOSE} ${GREY}Container config: {}${CLOSE}`,
     ]);
   });
 
   test("a multi-line notice: the hint ends the last line, text lines stay grey", () => {
     expect(probe.multi).toEqual([
-      `${GREY}${HARNESS_GLYPHS.info}${CLOSE} ${GREY}a${CLOSE}`,
+      `${GREY}${NOTICE_GLYPH}${CLOSE} ${GREY}a${CLOSE}`,
       `  ${GREY}b${CLOSE} ${SUBTLE}(h)${CLOSE}`,
     ]);
   });
@@ -73,8 +73,8 @@ describe("harness colours: one grey, the hint grey", () => {
   test("the separator keeps its grey rule, with no harness glyph", () => {
     const [line] = probe.separator;
     expect(line?.startsWith(SUBTLE)).toBe(true);
-    expect(line).not.toContain(HARNESS_GLYPHS.info);
-    expect(line).not.toContain(HARNESS_GLYPHS.warn);
+    expect(line).not.toContain(NOTICE_GLYPH);
+    expect(line).not.toContain("▲");
   });
 });
 

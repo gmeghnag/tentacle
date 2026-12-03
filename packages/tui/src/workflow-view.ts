@@ -1,3 +1,4 @@
+import { type WorkflowStepView, runProjection } from "@tentacle/client";
 /**
  * A workflow run as this TUI paints it (docs/feat/workflows-ui.md D3, mockup
  * `agent-workflows/view.html` TUI 1 + TUI 2): the rail in the live area, the
@@ -13,7 +14,7 @@
  * an unknown state (a newer daemon's) is painted as its own word with a neutral
  * glyph, never coerced into one this build happens to know.
  */
-import { type WorkflowStepView, runProjection } from "@tentacle/client";
+import { type Notice, info } from "@tentacle/core";
 import type {
   WorkflowCatalogueResult,
   WorkflowDefRow,
@@ -41,7 +42,7 @@ import {
 export const WORKFLOW_RAIL_MAX_STEPS = 7;
 
 /** Shown where this session has no run feed at all (a pod, an older daemon). */
-export const WORKFLOW_UNSUPPORTED = "_Workflows are not supported by this session._";
+export const WORKFLOW_UNSUPPORTED = info("Workflows are not supported by this session.");
 /** `session/workflow_step` refused: the daemon predates the method. */
 export const WORKFLOW_DETAIL_UNSUPPORTED =
   "this daemon cannot show a step's prompt (update tentacle)";
@@ -742,11 +743,11 @@ export function workflowTarget(
 export function workflowReplyNotice(
   asked: string,
   result: { readonly ok: boolean; readonly reason?: string },
-): string {
+): Notice {
   if (!result.ok) {
-    return `_${oneLine(result.reason ?? "the daemon refused it")}_`;
+    return info(oneLine(result.reason ?? "the daemon refused it"));
   }
-  return `_${asked}_`;
+  return info(asked);
 }
 
 /** A `notice`-safe form of a step's id (a daemon's label, cut before it paints). */
@@ -955,9 +956,9 @@ export function approveReplyNotice(
   result:
     | { readonly ok: boolean; readonly approved?: boolean; readonly reason?: string }
     | { readonly unsupported: true },
-): string {
+): Notice {
   if ("unsupported" in result) {
-    return `_${WORKFLOW_ACT_OLD_DAEMON}_`;
+    return info(WORKFLOW_ACT_OLD_DAEMON);
   }
   const asked =
     result.approved === true
@@ -977,9 +978,9 @@ export function deleteReplyNotice(
         readonly schedules?: readonly string[];
       }
     | { readonly unsupported: true },
-): string {
+): Notice {
   if ("unsupported" in result) {
-    return `_${WORKFLOW_ACT_OLD_DAEMON}_`;
+    return info(WORKFLOW_ACT_OLD_DAEMON);
   }
   const count = result.schedules?.length ?? 0;
   const left =

@@ -24,6 +24,7 @@
  */
 
 import { resolve } from "node:path";
+import { type Notice, info } from "@tentacle/core";
 import type { AttachmentRef } from "@tentacle/core";
 import type { DocumentContent } from "@tentacle/protocol";
 import { type MutableRefObject, type RefObject, useCallback, useRef } from "react";
@@ -87,9 +88,9 @@ export interface AttachHost {
   readonly uploadCtrlRef: MutableRefObject<AbortController | null>;
   readonly sessionRef: RefObject<SessionController | null>;
   readonly runRef: RefObject<AttachRun | null>;
-  /** `level: "warn"` marks a harness line the person should notice (docs/feat/harness-notices.md S2). */
-  readonly pushNotice: (text: string, level?: "warn") => void;
-  readonly restoreInput: (text: string, why: string) => void;
+  /** A system line (`○`); a command's multi-line answer goes through `pushReply`. */
+  readonly pushNotice: (notice: Notice) => void;
+  readonly restoreInput: (text: string, why: Notice) => void;
   readonly fileProbe: FileProbe;
   /** `~` expansion for a pasted path (`undefined` on a host that cannot answer). */
   readonly home: string | undefined;
@@ -182,7 +183,7 @@ export function useAttachments(host: AttachHost): AttachLayer {
   );
   /** Say each notice as its own row (never joined: one refusal per line). */
   const showNotices = useCallback(
-    (notices: readonly string[]) => {
+    (notices: readonly Notice[]) => {
       for (const notice of notices) {
         pushNotice(notice);
       }
@@ -253,7 +254,7 @@ export function useAttachments(host: AttachHost): AttachLayer {
     (raw: string): void => {
       const parsed = parseAttachCommand(raw, home !== undefined ? { home } : {});
       if (parsed === null) {
-        pushNotice("_Usage: `/attachment <path>` (a path may be dragged into the terminal)_");
+        pushNotice(info("Usage: /attachment <path> (a path may be dragged into the terminal)"));
         return;
       }
       const paths = parsed.paths.map((path) => resolve(localCwd, path));
@@ -325,7 +326,9 @@ export function useAttachments(host: AttachHost): AttachLayer {
         // Said only when something WAS attached: a refusal already spoke.
         if (routed.draft.chips.length > attachRef.current.chips.length) {
           pushNotice(
-            `_attached ${routed.draft.chips.length} image${routed.draft.chips.length === 1 ? "" : "s"} — type your message and press Enter_`,
+            info(
+              `attached ${routed.draft.chips.length} image${routed.draft.chips.length === 1 ? "" : "s"} — type your message and press Enter`,
+            ),
           );
         }
       });
@@ -365,7 +368,7 @@ export function useAttachments(host: AttachHost): AttachLayer {
     ): void => {
       const session = sessionRef.current;
       if (session === null) {
-        restoreInput(text, "_images are off: this session does not take images_");
+        restoreInput(text, info("images are off: this session does not take images"));
         return;
       }
       // Every controller has the seam (docs/feat/remove-in-process.md): a session

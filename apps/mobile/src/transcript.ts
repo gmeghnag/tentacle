@@ -12,7 +12,7 @@ import type { EndReason, SessionEvent } from "@tentacle/client";
  * `SessionEvent`s, its `history` activity, the turn bracket, the link status and
  * the session's end. No React, no client, no I/O.
  */
-import type { AttachmentRef, ChatMessage, ToolDiffDetail } from "@tentacle/core";
+import type { AttachmentRef, ChatMessage, Notice, ToolDiffDetail } from "@tentacle/core";
 import { describeEmptyTurn, describeRepairs, describeTruncation, toolLabel } from "@tentacle/core";
 import type { ArtifactMeta } from "@tentacle/protocol";
 import { compactionRow, historyRows, restartPromptOf } from "./transcript-history.ts";
@@ -119,9 +119,9 @@ export type TranscriptInput =
   /**
    * A line THIS phone's own command leaves (docs/feat/mobile-hub-commands.md C2
    * item 12): a compaction's or a clear's outcome, Retry's "photos not re-sent".
-   * Never from the daemon; `warn` draws `▲`, absent draws `◇`.
+   * Never from the daemon; its level is the caller's (docs/fix/notice-typed.md).
    */
-  | { readonly type: "local_notice"; readonly text: string; readonly level?: "warn" };
+  | { readonly type: "local_notice"; readonly notice: Notice };
 
 /** A turn's token figures (the TUI's shape, `state.ts`'s `TokenTotals`). */
 export interface TokenTotals {
@@ -188,7 +188,7 @@ export const TURN_LOST_NOTICE = "that turn's stream was lost — what reached th
  * carries the level in WORDS, because the owner is colour-blind and a glyph is
  * not spoken (D6 — the `○` shape for every system line is a later audit task).
  */
-export const TURN_FAILED_HEADLINE = "Warning · The model returned an error";
+export const TURN_FAILED_HEADLINE = "The model returned an error";
 
 /** The most of a failed turn's own words the transcript shows (the Mac's cap). */
 export const TURN_ERROR_MAX = 600;
@@ -308,7 +308,7 @@ export function apply(stateIn: State, input: TranscriptInput, now?: number): Sta
     case "turn_ended":
       return endTurn(state, input);
     case "closed":
-      // A session ending elsewhere is news, not a fault (Owner Q3: `◇`).
+      // A session ending elsewhere is news, not a fault (Owner Q3: info).
       return push({ ...state, closed: input.reason }, (key) => ({
         kind: "notice",
         key,
@@ -317,7 +317,12 @@ export function apply(stateIn: State, input: TranscriptInput, now?: number): Sta
     case "link":
       return state.link === input.status ? state : { ...state, link: input.status };
     case "local_notice":
-      return pushNotice(state, input.text, input.level);
+      return pushNotice(
+        state,
+        input.notice.text,
+        input.notice.level === "warning" ? "warn" : undefined,
+        input.notice.detail,
+      );
     case "history_reset":
       // A reset REPLACED the history (the branch below appends): the measured
       // fill goes with it, the session's totals stay.
@@ -502,10 +507,9 @@ function isLostNotice(row: Row): row is NoticeRow {
 /**
  * The line an unexplained outcome leaves, with its harness level
  * (docs/feat/mobile-harness-notices.md Owner Q3): a LOST turn stream is something
- * that went wrong (`▲`), an interrupted one is news (`◇`). A `failed` turn went
- * wrong too, so it WARNS as well — the glyph is its warning shape, so its text
- * carries the daemon's words with no `⚠` of its own (Review round 1: a `◇ ⚠ …`
- * line mixed the two signals, and `▲ ⚠ …` would draw the same marker twice).
+ * that went wrong (a warning), an interrupted one is news (info). A `failed`
+ * turn went wrong too, so it WARNS as well — the level carries the word
+ * «Warning» (`noticeHeadline`), so its text has no marker of its own.
  *
  * A `failed` turn is the daemon STATING the fault, so its headline names it and
  * the daemon's words become the notice's `detail`, cleaned once by
@@ -829,12 +833,13 @@ function applyAgentEvent(state: State, event: StreamEvent, at: At): State {
 /** Append a standalone notice (the TUI's `appendNotice`, same wording).
  * `level` is the TUI's own table (`packages/tui/src/state.ts:724`, `:730`): a
  * cut reply and an empty turn WARN, everything else is info. */
-function pushNotice(state: State, text: string, level?: "warn"): State {
+function pushNotice(state: State, text: string, level?: "warn", detail?: string): State {
   return push(state, (key) => ({
     kind: "notice",
     key,
     text,
     ...(level === "warn" ? { level } : {}),
+    ...(detail === undefined ? {} : { detail }),
   }));
 }
 /** Whether this turn's MODEL text reached the screen (a cut reply with none must not claim an answer). */

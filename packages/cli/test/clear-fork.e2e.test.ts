@@ -10,6 +10,7 @@ import {
   type ModelProvider,
   PermissionBroker,
   type StreamEvent,
+  noticePlainText,
 } from "@tentacle/core";
 import { Connection, LogSessionStore, SessionHost } from "@tentacle/daemon";
 import { ToolRegistry } from "@tentacle/tools";
@@ -68,7 +69,7 @@ for (const keepSuperseded of [false, true]) {
     const connection = new Connection(daemonCh, host);
     const store = new LogSessionStore(join(dir, "sessions"), { keepSuperseded });
     const notices: string[] = [];
-    const saver = new SessionSaver(store, (t) => notices.push(t));
+    const saver = new SessionSaver(store, (t) => notices.push(noticePlainText(t)));
     const runtime = await createLocalRuntime({
       channel: clientCh,
       disposeTransport: () => connection.close(),

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { noticePlainText } from "@tentacle/core";
 import { expectPosixMode } from "../../../scripts/test/support/posix-only.ts";
 import { type AutoAcceptFs, openSharedAutoAccept } from "../src/shared-auto-accept.ts";
 
@@ -62,7 +63,7 @@ const open = async (
     fallback,
     fs: m.fs,
     every: c.every,
-    onWriteError: (text) => notes.push(text),
+    onWriteError: (text) => notes.push(noticePlainText(text)),
   });
 
 describe("D20 the shared auto-accept file", () => {

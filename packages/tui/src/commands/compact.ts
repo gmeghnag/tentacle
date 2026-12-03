@@ -5,6 +5,7 @@
  * because it owns the compaction refs and later moves with S9a
  * (docs/feat/app-decomposition.md M5).
  */
+import { info } from "@tentacle/core";
 import type { CommandContext } from "./context.ts";
 
 type Ctx = Pick<
@@ -18,15 +19,15 @@ export const command = {
   run: (ctx: Ctx): void => {
     const session = ctx.sessionRef.current;
     if (!session?.compact) {
-      ctx.pushNotice("_Compaction isn't available for this session._");
+      ctx.pushNotice(info("Compaction isn't available for this session."));
       return;
     }
     if (ctx.stateRef.current.running) {
-      ctx.pushNotice("_Can't compact while a turn is running._");
+      ctx.pushNotice(info("Can't compact while a turn is running."));
       return;
     }
     if (ctx.busyCompacting()) {
-      ctx.pushNotice("_A compaction is already running._");
+      ctx.pushNotice(info("A compaction is already running."));
       return;
     }
     // The notice is NOT pushed here: `startCompaction()` owns it, because it is

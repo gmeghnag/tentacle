@@ -1,3 +1,4 @@
+import { info, warning } from "@tentacle/core";
 import { oneLine } from "../commands.ts";
 /**
  * `/workflow` (docs/feat/workflows-ui.md D3, and D8 for the project's own files):
@@ -51,16 +52,16 @@ function runFromCatalogue(ctx: Ctx, name: string, typed: number): string | null 
   }
   const start = startCommandFor(row);
   if (start.kind === "refused") {
-    ctx.pushNotice(`_${start.text}_`);
+    ctx.pushNotice(info(start.text));
     return "";
   }
   if (start.kind === "prefill" && typed === 0) {
     // Nothing was typed for the required inputs: hand back the command, filled in.
     if (ctx.prefill === undefined) {
-      ctx.pushNotice(`_${start.text}_`);
+      ctx.pushNotice(info(start.text));
     } else {
       ctx.prefill(start.text);
-      ctx.pushNotice(`_${oneLine(name)} needs input — fill in the values and press enter_`);
+      ctx.pushNotice(info(`${oneLine(name)} needs input — fill in the values and press enter`));
     }
     return "";
   }
@@ -78,23 +79,23 @@ function runFromCatalogue(ctx: Ctx, name: string, typed: number): string | null 
 function approve(ctx: Ctx, name: string): void {
   const session = ctx.sessionRef.current;
   if (session?.workflowApprove === undefined) {
-    ctx.pushNotice(`_${WORKFLOW_ACT_OLD_DAEMON}_`);
+    ctx.pushNotice(info(WORKFLOW_ACT_OLD_DAEMON));
     return;
   }
   const row = catalogueRowFor(ctx.workflowCatalogueRef.current, name);
   if (row === undefined) {
-    ctx.pushNotice(`_${oneLine(name)}: ${WORKFLOW_NOT_LISTED}_`);
+    ctx.pushNotice(info(`${oneLine(name)}: ${WORKFLOW_NOT_LISTED}`));
     return;
   }
   if (!row.ok || row.hash === undefined) {
     // No hash, nothing to approve: say what is wrong with the file.
     const start = startCommandFor(row);
-    ctx.pushNotice(`_${start.kind === "refused" ? start.text : WORKFLOW_ACT_OLD_DAEMON}_`);
+    ctx.pushNotice(info(start.kind === "refused" ? start.text : WORKFLOW_ACT_OLD_DAEMON));
     return;
   }
   void session.workflowApprove(name, row.hash).then(
     (result) => ctx.pushNotice(approveReplyNotice(name, result)),
-    (error: unknown) => ctx.pushNotice(`_${oneLine(String(error))}_`),
+    (error: unknown) => ctx.pushNotice(warning(oneLine(String(error)))),
   );
 }
 
@@ -106,23 +107,23 @@ function approve(ctx: Ctx, name: string): void {
 function remove(ctx: Ctx, name: string, confirmed: boolean): void {
   const session = ctx.sessionRef.current;
   if (session?.workflowDelete === undefined) {
-    ctx.pushNotice(`_${WORKFLOW_ACT_OLD_DAEMON}_`);
+    ctx.pushNotice(info(WORKFLOW_ACT_OLD_DAEMON));
     return;
   }
   const row = catalogueRowFor(ctx.workflowCatalogueRef.current, name);
   if (row === undefined) {
-    ctx.pushNotice(`_${oneLine(name)}: ${WORKFLOW_NOT_LISTED}_`);
+    ctx.pushNotice(info(`${oneLine(name)}: ${WORKFLOW_NOT_LISTED}`));
     return;
   }
   if (!confirmed) {
     const line = `/workflow delete ${row.name} confirm`;
     const said = workflowDeletePrompt(row.path);
     if (ctx.prefill === undefined) {
-      ctx.pushNotice(`_${said}: ${oneLine(line)}_`);
+      ctx.pushNotice(info(`${said}: ${oneLine(line)}`));
       return;
     }
     ctx.prefill(line);
-    ctx.pushNotice(`_${said}_`);
+    ctx.pushNotice(info(said));
     return;
   }
   void session.workflowDelete(name, row.ok ? row.hash : undefined).then(
@@ -130,7 +131,7 @@ function remove(ctx: Ctx, name: string, confirmed: boolean): void {
       ctx.pushNotice(deleteReplyNotice(name, result));
       ctx.refreshCatalogue?.();
     },
-    (error: unknown) => ctx.pushNotice(`_${oneLine(String(error))}_`),
+    (error: unknown) => ctx.pushNotice(warning(oneLine(String(error)))),
   );
 }
 
@@ -151,7 +152,7 @@ export const command = {
     ctx.refreshCatalogue?.();
     switch (parsed.kind) {
       case "refused":
-        ctx.pushNotice(`_${parsed.text}_`);
+        ctx.pushNotice(info(parsed.text));
         return;
       case "open":
         ctx.openPanel(
@@ -189,7 +190,7 @@ export const command = {
             ctx.pushNotice(
               workflowReplyNotice(`Started workflow ${oneLine(parsed.name)}.`, result),
             ),
-          (error: unknown) => ctx.pushNotice(`_${oneLine(String(error))}_`),
+          (error: unknown) => ctx.pushNotice(warning(oneLine(String(error)))),
         );
         return;
       }
@@ -203,13 +204,13 @@ export const command = {
       case "resume": {
         const target = workflowTarget(ctx.workflowsRef.current, parsed.kind);
         if ("refused" in target) {
-          ctx.pushNotice(`_${target.refused}_`);
+          ctx.pushNotice(info(target.refused));
           return;
         }
         const asked = parsed.kind === "stop" ? "Stopping" : "Resuming";
         void session.workflow({ action: parsed.kind, runId: target.runId }).then(
           (result) => ctx.pushNotice(workflowReplyNotice(`${asked} ${target.runId}.`, result)),
-          (error: unknown) => ctx.pushNotice(`_${oneLine(String(error))}_`),
+          (error: unknown) => ctx.pushNotice(warning(oneLine(String(error)))),
         );
         return;
       }

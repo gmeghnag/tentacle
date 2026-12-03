@@ -7,7 +7,7 @@
  * Tab titles and addresses are page text: every one passes through `oneLine`.
  */
 import { browserOffered, linkLabel, statusRefreshDue, tabSubtitle } from "@tentacle/client";
-import { TOOL_GROUPS } from "@tentacle/core";
+import { type Notice, TOOL_GROUPS, info } from "@tentacle/core";
 import type { BrowserStatusResult } from "@tentacle/protocol";
 import {
   type CapOp,
@@ -23,11 +23,12 @@ import { oneLine } from "./commands.ts";
 
 const MEMBERS: readonly string[] = TOOL_GROUPS.browser ?? [];
 
-export const NO_BROWSER_NOTICE = "_No browser in this session._";
-const NOT_OPEN_NOTICE =
-  "_The browser applies to a started session: send a first message, then try again._";
-const TOOLS_OFF_NOTICE = "_Turn the browser tools on first: `/browser on`._";
-const USAGE_NOTICE = "_Usage: `/browser [on|off|auto|ask|clear|masked]`_";
+export const NO_BROWSER_NOTICE = info("No browser in this session.");
+const NOT_OPEN_NOTICE = info(
+  "The browser applies to a started session: send a first message, then try again.",
+);
+const TOOLS_OFF_NOTICE = info("Turn the browser tools on first: /browser on.");
+const USAGE_NOTICE = info("Usage: /browser [on|off|auto|ask|clear|masked]");
 
 /** One panel row: its text, whether it is drawn dim, and what Space asks (null: nothing). */
 export interface BrowserRow {
@@ -162,8 +163,8 @@ export function browserCommandStep(
 ):
   | { readonly kind: "panel" }
   | { readonly kind: "op"; readonly op: CapOp }
-  | { readonly kind: "notice"; readonly text: string } {
-  const say = (text: string) => ({ kind: "notice", text }) as const;
+  | { readonly kind: "notice"; readonly text: Notice } {
+  const say = (text: Notice) => ({ kind: "notice", text }) as const;
   // Before the open nothing says whether the host has the browser (the preview
   // carries no `browser`): never claim it has none.
   if (phase.kind === "not-open" || (phase.kind === "on" && phase.firstMessage === true)) {

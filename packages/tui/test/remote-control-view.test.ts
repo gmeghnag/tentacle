@@ -10,6 +10,8 @@ import {
   remoteSide,
   remoteStepText,
 } from "../src/remote-control-view.ts";
+import { words } from "./support/notice-plain.ts";
+import { plain } from "./support/notice-plain.ts";
 
 describe("RA5 `remoteSide`: what a settled spec changed", () => {
   test("the daemon is `on`; a local hop carrying `remoteOff` is `off`", () => {
@@ -30,39 +32,43 @@ describe("RA5 `remoteSide`: what a settled spec changed", () => {
 describe("RA5 `remoteLine`: the owner's four lines, without the glyph", () => {
   test("on: with a phone, with none, and with an unreadable registry", () => {
     // Mutation: printing "live on your phone" for 0 or for `null` → both fail.
-    expect(remoteLine({ kind: "on" }, 1)).toBe("remote control on · live on your phone");
-    expect(remoteLine({ kind: "on" }, 3)).toBe("remote control on · live on your phone");
-    expect(remoteLine({ kind: "on" }, 0)).toBe(`remote control on · ${NO_PHONE_YET}`);
-    expect(remoteLine({ kind: "on" }, null)).toBe("remote control on");
-    expect(remoteLine({ kind: "on" })).toBe("remote control on");
+    expect(words(remoteLine({ kind: "on" }, 1))).toBe("remote control on · live on your phone");
+    expect(words(remoteLine({ kind: "on" }, 3))).toBe("remote control on · live on your phone");
+    expect(words(remoteLine({ kind: "on" }, 0))).toBe(`remote control on · ${NO_PHONE_YET}`);
+    expect(words(remoteLine({ kind: "on" }, null))).toBe("remote control on");
+    expect(words(remoteLine({ kind: "on" }))).toBe("remote control on");
   });
 
   test("no phone line names the command that pairs one (RA5b)", () => {
     // Mutation: back to `(no phone yet)` — the hint would stop saying how.
-    expect(remoteLine({ kind: "on" }, 0)).toContain("/pair");
+    expect(plain(remoteLine({ kind: "on" }, 0))).toContain("/pair");
   });
 
   test("off, queued, cancelled: one line each, exactly the owner's words", () => {
-    expect(remoteLine({ kind: "off" })).toBe("remote control off · local again");
-    expect(remoteLine({ kind: "queued" })).toBe(
+    expect(words(remoteLine({ kind: "off" }))).toBe("remote control off · local again");
+    expect(words(remoteLine({ kind: "queued" }))).toBe(
       "remote control queued · runs when this turn ends (/remote-control cancel)",
     );
-    expect(remoteLine({ kind: "cancelled" })).toBe("remote control cancelled · nothing changed");
+    expect(words(remoteLine({ kind: "cancelled" }))).toBe(
+      "remote control cancelled · nothing changed",
+    );
   });
 
   test("the hop's note is appended, one line, never dropped", () => {
-    expect(remoteLine({ kind: "on", note: "the old session did not close" }, 1)).toBe(
+    expect(words(remoteLine({ kind: "on", note: "the old session did not close" }, 1))).toBe(
       "remote control on · live on your phone — the old session did not close",
     );
-    expect(remoteLine({ kind: "off", note: "the pod was kept" })).toBe(
+    expect(words(remoteLine({ kind: "off", note: "the pod was kept" }))).toBe(
       "remote control off · local again — the pod was kept",
     );
     // An engine's text reaches this line: control bytes must not split a row.
-    expect(remoteLine({ kind: "off", note: "a\nb" })).toBe(
+    expect(words(remoteLine({ kind: "off", note: "a\nb" }))).toBe(
       "remote control off · local again — a b",
     );
     // Nothing to say: no dangling ` — `.
-    expect(remoteLine({ kind: "off", note: "   " })).toBe("remote control off · local again");
+    expect(words(remoteLine({ kind: "off", note: "   " }))).toBe(
+      "remote control off · local again",
+    );
   });
 });
 

@@ -1,4 +1,4 @@
-import type { PermissionBroker } from "@tentacle/core";
+import { type Notice, type PermissionBroker, info } from "@tentacle/core";
 /**
  * The bridge between the cli's `HopRuntime` facade (D2) and the TUI's two props
  * (`hop` / `targetFeed`, D3 — slice H4's "`main.ts` worker path uses
@@ -40,7 +40,7 @@ export interface HopFeedDeps {
   /** The place the session is at now, as the PLAN's `HopPlace` (`local` = no badge). */
   readonly place: () => HopPlace;
   /** One notice for a line the hop itself must report (a delete's fate). */
-  readonly notify?: (text: string) => void;
+  readonly notify?: (notice: Notice) => void;
   /** The D5 decision for the place we LEAVE, after the commit; `null` = nothing to say. */
   readonly leave?: (before: HopPlace, keep: boolean) => Promise<string | null>;
   /**
@@ -221,7 +221,7 @@ export function createHopFeed(deps: HopFeedDeps): HopFeedView {
           if (deps.leave && before.kind !== "local") {
             const notice = await deps.leave(before, spec.keep);
             if (notice !== null) {
-              deps.notify?.(notice);
+              deps.notify?.(info(notice));
             }
           }
           // M7/OD6: the model is told, at the start of its next prompt, that the

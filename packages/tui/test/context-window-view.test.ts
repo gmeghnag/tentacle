@@ -54,7 +54,7 @@ describe("/context", () => {
     return {
       notices,
       ctx: {
-        pushNotice: (text: string) => notices.push(text),
+        pushReply: (text: string) => notices.push(text),
         sessionRef: { current: session as SessionController | null },
         contextTokens: () => tokens,
         contextWindow: () => 115_000,

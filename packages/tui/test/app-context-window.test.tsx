@@ -48,6 +48,9 @@ describe("server window smaller than configured", () => {
     try {
       await until(() => screen().includes(NOTICE), "the notice");
       expect(screen()).toContain("(16k/32k)");
+      // tentacle speaking, never the model (docs/fix/notice-typed.md).
+      expect(screen()).toContain(`○ ${NOTICE}`);
+      expect(screen()).not.toContain(`● ${NOTICE}`);
       // Ask again (/compact re-reads the context): no second notice.
       app.stdin.write("/compact");
       await until(() => screen().includes("/compact"), "the typed command");

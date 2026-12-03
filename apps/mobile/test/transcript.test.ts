@@ -7,8 +7,9 @@
  * notices for an error / a lost turn.
  */
 import { describe, expect, test } from "bun:test";
-import type { ChatMessage } from "@tentacle/core";
-import { NOTICE_GLYPHS, noticeLooks } from "../src/notice-group.ts";
+import { type ChatMessage, info, noticeHeadline, warning } from "@tentacle/core";
+import { noticeOfRow } from "../src/notice-group.ts";
+import { noticeLooks } from "../src/notice-group.ts";
 import { stepLayout } from "../src/tool-steps.ts";
 import {
   type Row,
@@ -297,9 +298,9 @@ describe("a turn's stream", () => {
       kind: "notice",
       key: state.rows.at(-1)?.key as string,
       // The HEADLINE names the fault, the daemon's words hang under it as the
-      // detail (docs/fix/mobile-turn-error.md); the WARNING marker is the `▲`
-      // glyph (Review round 1, finding 1 — `◇ ⚠ boom` mixed the two signals).
-      text: "Warning · The model returned an error",
+      // detail (docs/fix/mobile-turn-error.md); the warning's WORD comes from
+      // `noticeHeadline` (docs/fix/notice-typed.md).
+      text: "The model returned an error",
       level: "warn",
       detail: "the model refused",
     });
@@ -711,7 +712,7 @@ describe("harness levels: the TUI's table, so the phone can draw `▲` vs `◇`"
       message: "boom",
     });
     expect(failed.rows[0]?.kind === "notice" ? failed.rows[0].text : "").toBe(
-      "Warning · The model returned an error",
+      "The model returned an error",
     );
     // ...and it is a fault, so it warns like a lost stream (Review round 1).
     expect(levelOfRow(failed.rows[0])).toBe("warn");
@@ -755,10 +756,10 @@ describe("harness levels: the TUI's table, so the phone can draw `▲` vs `◇`"
     const notices = reloaded.rows.filter((r) => r.kind === "notice");
     expect(notices).toHaveLength(2);
     expect(notices.every((r) => r.level === undefined)).toBe(true);
-    // One block: the second note hangs under the first (no glyph of its own).
+    // One block: no blank row between the two notes.
     const looks = noticeLooks(reloaded.rows);
-    expect(looks.get(notices[0]?.key ?? "")).toEqual({ glyph: NOTICE_GLYPHS.info, joined: false });
-    expect(looks.get(notices[1]?.key ?? "")).toEqual({ glyph: null, joined: true });
+    expect(looks.get(notices[0]?.key ?? "")).toEqual({ joined: false });
+    expect(looks.get(notices[1]?.key ?? "")).toEqual({ joined: true });
   });
 });
 
@@ -901,13 +902,17 @@ describe("a foreground sub-agent's progress lands on its Agent row (docs/fix/mob
 describe("local_notice (docs/feat/mobile-hub-commands.md C2 item 12)", () => {
   test("a command's outcome is ONE notice row with its level, outside any turn", () => {
     const s = fold([
-      { type: "local_notice", text: "Compact failed: a turn is already running", level: "warn" },
-      { type: "local_notice", text: "compaction cancelled" },
+      { type: "local_notice", notice: warning("Compact failed: a turn is already running") },
+      { type: "local_notice", notice: info("compaction cancelled", "by you") },
     ]);
     const shown = s.rows.map((r) => (r.kind === "notice" ? [r.text, r.level ?? "info"] : r.kind));
     expect(shown).toEqual([
       ["Compact failed: a turn is already running", "warn"],
       ["compaction cancelled", "info"],
+    ]);
+    expect(s.rows.map((r) => (r.kind === "notice" ? r.detail : r.kind))).toEqual([
+      undefined,
+      "by you",
     ]);
     expect(s.turn).toBeNull();
   });
@@ -923,7 +928,9 @@ describe("a server-side model error (docs/fix/model-stream-error.md)", () => {
       { type: "turn_ended", turnId: "t", outcome: "failed", message },
     ]);
     const last = state.rows.at(-1);
-    expect(last?.kind === "notice" ? last.text : undefined).toBe(
+    expect(last?.kind === "notice" ? last.text : undefined).toBe("The model returned an error");
+    // The word «Warning» is the headline function's, as on the Mac.
+    expect(last?.kind === "notice" ? noticeHeadline(noticeOfRow(last)) : undefined).toBe(
       "Warning · The model returned an error",
     );
     expect(last?.kind === "notice" ? last.detail : undefined).toBe(message);

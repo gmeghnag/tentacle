@@ -11,6 +11,8 @@ import {
 } from "../src/links.ts";
 import { stripAnsi, wrapLines } from "../src/render-lines.ts";
 import type { DisplayItem } from "../src/state.ts";
+import { words } from "./support/notice-plain.ts";
+import { plain } from "./support/notice-plain.ts";
 
 const urls = (s: string): string[] => findUrls(s).map((m) => m.url);
 /** The raw text each match covers. */
@@ -261,11 +263,11 @@ describe("linkOpenStep / linkOpenError", () => {
   });
 
   test("says why it does not open", () => {
-    expect(linkOpenStep(url, undefined)).toEqual({
+    expect(words(linkOpenStep(url, undefined))).toEqual({
       kind: "notice",
       text: "No link opener in this session.",
     });
-    expect(linkOpenStep(url, { ssh: true })).toEqual({
+    expect(words(linkOpenStep(url, { ssh: true }))).toEqual({
       kind: "notice",
       text: `Not opened: this TUI runs over SSH, so a browser would open on the remote host — ${url}`,
     });

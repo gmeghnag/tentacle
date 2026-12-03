@@ -534,7 +534,7 @@ describe("a stream that threw: which kind of failure it was", () => {
     await expect(stream).rejects.toThrow(reason);
     // What arrived before the throw is kept: the prompt and the half answer.
     expect(h.states().rows.map((r) => r.kind)).toEqual(["user", "assistant", "notice"]);
-    expect(shownText(h.states())).toBe("Warning · The model returned an error");
+    expect(shownText(h.states())).toBe("The model returned an error");
     const last = h.states().rows.at(-1);
     expect(last?.kind === "notice" ? last.detail : undefined).toBe(reason);
     expect(last?.kind === "notice" ? last.level : undefined).toBe("warn");

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 /**
  * The voice hook: the reducer plus the world (docs/feat/voice-dictation.md §5).
  *
@@ -11,7 +12,7 @@
  * an idle TUI holds no process and no mic (F13). A helper's stderr is piped to a
  * file, never to the terminal (F10).
  */
-import { existsSync } from "node:fs";
+import type { Notice } from "@tentacle/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { HelperCommand, HelperMessage } from "./voice-protocol.ts";
 import {
@@ -42,7 +43,7 @@ export interface UseVoiceOptions {
   /** Insert the transcript into the input field at the cursor. */
   readonly insert: (text: string) => void;
   /** One status line, through the App's existing notice channel. */
-  readonly notice: (text: string) => void;
+  readonly notice: (notice: Notice) => void;
   /** Where the helper binary and its log live. */
   readonly execPath?: string | undefined;
   readonly configDir?: string | undefined;

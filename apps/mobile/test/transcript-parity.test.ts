@@ -1,3 +1,6 @@
+import { describe, expect, test } from "bun:test";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 /**
  * Parity with the TUI's fold (docs/feat/mobile-session-view.md 12b, Owner Q5):
  * the SAME event fixtures through `packages/tui/src/state.ts`'s
@@ -9,25 +12,19 @@
  * does not depend on `@tentacle/tui`). This file is the pin: if the app's fold
  * drifts from the rule the TUI already implements, this fails.
  */
-import { describe, expect, test } from "bun:test";
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { noticeHeadline } from "@tentacle/core";
 import { DomainErrorCode } from "@tentacle/protocol";
 import { RpcError } from "@tentacle/transport";
-import {
-  harnessKey,
-  isHarness,
-  joinsPrevious,
-  showsGlyph,
-} from "../../../packages/tui/src/harness-group.ts";
+import { isHarness, joinsPrevious } from "../../../packages/tui/src/harness-group.ts";
 import { onCompactionSettled } from "../../../packages/tui/src/send-now.ts";
 import {
   type DisplayState,
   applySessionEvent,
+  failTurn,
   initialState as tuiInitial,
 } from "../../../packages/tui/src/state.ts";
 import { COMPACT_FAILED_PREFIX, compactOutcome } from "../src/compact-slot.ts";
-import { harnessLevel, noticeLooks } from "../src/notice-group.ts";
+import { noticeLooks, noticeOfRow } from "../src/notice-group.ts";
 import { type State, apply, imageRowText, initialState } from "../src/transcript.ts";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "transcript");
@@ -252,16 +249,13 @@ describe("the app's fold agrees with the TUI's on shared fixtures", () => {
 
 describe("harness looks: the phone groups exactly as the TUI does (S1)", () => {
   /**
-   * One row's `(text, level, glyph-shown, joined)` as BOTH sides see it. The app
-   * gives the look directly (`noticeLooks`); the TUI's is its own four functions
-   * over the items — so a divergence in either the level table or the grouping
-   * rule shows up here, not in a screenshot.
+   * One row's headline, reason and grouping as BOTH sides see it: the same
+   * `noticeHeadline` over the app's rows and the TUI's items, so a divergence in
+   * the level table or the grouping rule shows up here, not in a screenshot.
    */
   interface Look {
-    readonly text: string;
-    /** The TUI's key has a third value, `ring`, which the phone never shows. */
-    readonly level: "info" | "warn" | "ring";
-    readonly glyph: boolean;
+    readonly headline: string;
+    readonly detail: string | undefined;
     readonly joined: boolean;
   }
 
@@ -272,15 +266,8 @@ describe("harness looks: the phone groups exactly as the TUI does (S1)", () => {
       if (look === undefined || row.kind !== "notice") {
         return [];
       }
-      // A `null` glyph from the projection IS "no glyph shown".
-      return [
-        {
-          text: row.text,
-          level: harnessLevel(row),
-          glyph: look.glyph !== null,
-          joined: look.joined,
-        },
-      ];
+      const notice = noticeOfRow(row);
+      return [{ headline: noticeHeadline(notice), detail: notice.detail, joined: look.joined }];
     });
   }
 
@@ -289,10 +276,10 @@ describe("harness looks: the phone groups exactly as the TUI does (S1)", () => {
     let prev: DisplayState["items"][number] | undefined;
     for (const item of state.items) {
       if (isHarness(item)) {
+        const level = item.level === "warn" ? "warning" : "info";
         out.push({
-          text: item.text,
-          level: harnessKey(item),
-          glyph: showsGlyph(prev, item),
+          headline: noticeHeadline({ level, text: item.text }),
+          detail: item.detail,
           joined: joinsPrevious(prev, item),
         });
       }
@@ -332,10 +319,20 @@ describe("harness looks: the phone groups exactly as the TUI does (S1)", () => {
       }
       return tuiLooks(tui);
     });
-    expect(all.some((look) => look.level === "warn")).toBe(true);
-    expect(all.some((look) => look.level === "info")).toBe(true);
+    expect(all.some((look) => look.headline.startsWith("Warning · "))).toBe(true);
+    expect(all.some((look) => !look.headline.startsWith("Warning · "))).toBe(true);
     expect(all.some((look) => look.joined)).toBe(true);
-    expect(all.some((look) => look.glyph)).toBe(true);
+  });
+
+  test("a failed turn: the same headline and the same reason on both", () => {
+    const app = [
+      { type: "turn_started", turnId: "t", own: true },
+      { type: "turn_ended", turnId: "t", outcome: "failed", message: "boom" },
+    ].reduce((state, event) => apply(state, event as never), initialState);
+    expect(appLooks(app)).toEqual(tuiLooks(failTurn(tuiInitial, "boom", 1)));
+    expect(appLooks(app)).toEqual([
+      { headline: "Warning · The model returned an error", detail: "boom", joined: false },
+    ]);
   });
 });
 
@@ -352,13 +349,13 @@ describe("compaction outcome wording (mobile-hub-commands C2, harness-notices Q4
       turnRunning: false,
     });
     const phone = compactOutcome({ ok: false, error });
-    const tuiText = (tui.notice ?? "").replace(/^_|_$/g, "");
+    const tuiText = tui.notice?.text ?? "";
     expect(tuiText.startsWith(COMPACT_FAILED_PREFIX)).toBe(true);
     expect(phone?.text.startsWith(COMPACT_FAILED_PREFIX)).toBe(true);
     expect(tuiText.endsWith(error.message)).toBe(true);
     expect(phone?.text.endsWith(error.message)).toBe(true);
-    expect(tui.level).toBe("warn");
-    expect(phone?.level).toBe("warn");
+    expect(tui.notice?.level).toBe("warning");
+    expect(phone?.level).toBe("warning");
   });
   test("a success: neither writes a line (the slot and the separator say it)", () => {
     const tui = onCompactionSettled({

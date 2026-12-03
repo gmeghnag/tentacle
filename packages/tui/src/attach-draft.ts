@@ -12,7 +12,13 @@
  * paths?), `decideAttachment` (sniff, caps, refusals — needs the disk, so it
  * stays outside) and `refusalText`. This module never reads a file.
  */
-import { MAX_ATTACHMENTS_PER_MESSAGE, formatBytes } from "@tentacle/core";
+import {
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  type Notice,
+  formatBytes,
+  info,
+  warning,
+} from "@tentacle/core";
 import { attachmentCandidateText } from "./attach-candidates.ts";
 import type { AttachedDocument, AttachedImage } from "./attach-files.ts";
 import {
@@ -76,7 +82,7 @@ export interface RouteResult {
   /** Text to insert at the cursor — only a `text` decision inserts anything. */
   readonly insert?: string;
   /** One line per refusal (or the ONE reason images are off), in the order read. */
-  readonly notices: readonly string[];
+  readonly notices: readonly Notice[];
 }
 
 /**
@@ -106,14 +112,17 @@ export function routeDecision(
       draft,
       notices: [
         ...(mode.kind === "off" ? [offNotice(mode.reason)] : []),
-        ...decision.refusals.map(refusalText),
+        ...decision.refusals.map((r) => info(refusalText(r))),
       ],
     };
   }
   // Images first: an image the session cannot take is refused WHOLE (today's
   // behaviour), never half attached.
   if (decision.images.length > 0 && mode.kind === "off") {
-    return { draft, notices: [offNotice(mode.reason), ...decision.refusals.map(refusalText)] };
+    return {
+      draft,
+      notices: [offNotice(mode.reason), ...decision.refusals.map((r) => info(refusalText(r)))],
+    };
   }
   const kept = withChips(draft, decision.images).draft;
   // A PDF with the session taking none: the chip is NOT added and the sentence
@@ -132,16 +141,16 @@ export function routeDecision(
     draft: next,
     notices: [
       ...(documentsOff ? [documentsOffNotice(reason)] : []),
-      ...decision.refusals.map(refusalText),
+      ...decision.refusals.map((r) => info(refusalText(r))),
     ],
   };
 }
 
 /** `_<reason>_`: the italic shape every notice row uses. */
-const offNotice = (reason: string): string => `_images are off: ${reason}_`;
+const offNotice = (reason: string): Notice => info(`images are off: ${reason}`);
 
 /** The same shape for a PDF: it is refused WHOLE, never half-attached. */
-const documentsOffNotice = (reason: string): string => `_PDFs are off: ${reason}_`;
+const documentsOffNotice = (reason: string): Notice => info(`PDFs are off: ${reason}`);
 
 /**
  * Append chips, honouring the per-message cap for the whole MESSAGE (the
@@ -244,7 +253,7 @@ export type SubmitPlan =
   /** The input is only attachment PATHS: become chips, send nothing (decision 5). */
   | { readonly kind: "convert" }
   /** Refused, with the reason: the text and the chips stay where they are. */
-  | { readonly kind: "refuse"; readonly notice: string }
+  | { readonly kind: "refuse"; readonly notice: Notice }
   /** No chips and not only paths: today's path (queue, command, send). */
   | { readonly kind: "text" };
 
@@ -265,16 +274,18 @@ export interface SubmitInput {
 }
 
 /** Enter while an upload runs: nothing new starts (the upload's own send follows). */
-export const UPLOADING_NOTICE =
-  "_an image is still uploading — wait for it to finish, or press Esc to cancel_";
+export const UPLOADING_NOTICE = info(
+  "an image is still uploading — wait for it to finish, or press Esc to cancel",
+);
 
 /**
  * A typed drag whose bytes turned out NOT to be an image: the text goes back to
  * the input and says why, so nothing is silently swallowed — and the next Enter
  * sends it as a message instead of probing the disk again.
  */
-export const NOT_AN_IMAGE_NOTICE =
-  "_that is not an image — the text is kept; Enter again sends it as a message_";
+export const NOT_AN_IMAGE_NOTICE = info(
+  "that is not an image — the text is kept; Enter again sends it as a message",
+);
 
 /**
  * Enter's plan. Enter WITH chips is never queued: enqueue/steer are text-only
@@ -309,8 +320,9 @@ export function submitPlan(input: SubmitInput): SubmitPlan {
   if (input.running || input.compacting || input.dockOpen) {
     return {
       kind: "refuse",
-      notice:
-        "_can't send an attachment while a turn runs — the message is kept here (stop it first)_",
+      notice: info(
+        "can't send an attachment while a turn runs — the message is kept here (stop it first)",
+      ),
     };
   }
   return {
@@ -468,32 +480,34 @@ export function imageRowText(ref: {
 }
 
 /** One sentence for an upload/refusal failure (matching by name/code/reason, never by message text). */
-export function attachErrorText(error: unknown): string {
+export function attachErrorText(error: unknown): Notice {
   if (typeof error !== "object" || error === null) {
     return error === undefined || error === null || error === ""
-      ? "_the image could not be attached_"
-      : `_attachment failed: ${String(error)}_`;
+      ? warning("the image could not be attached")
+      : warning(`attachment failed: ${String(error)}`);
   }
   const name = (error as { name?: unknown }).name;
   const code = (error as { code?: unknown }).code;
   const reason = (error as { data?: { reason?: unknown } }).data?.reason;
   const message = (error as { message?: unknown }).message;
   if (name === "UploadAbortedError") {
-    return "_upload cancelled_";
+    return info("upload cancelled");
   }
   if (code === -32016 /* AttachmentRefused */) {
     if (reason === "not_uploaded") {
-      return "_the daemon no longer has these bytes — press Enter to upload them again_";
+      return warning("the daemon no longer has these bytes — press Enter to upload them again");
     }
     if (reason === "images_off") {
-      return "_images are off for this session — nothing was sent_";
+      return info("images are off for this session — nothing was sent");
     }
-    return `_the daemon refused the image: ${typeof message === "string" ? message : "invalid ref"}_`;
+    return warning(
+      `the daemon refused the image: ${typeof message === "string" ? message : "invalid ref"}`,
+    );
   }
   if (typeof message === "string" && message !== "") {
-    return `_${message}_`;
+    return info(message);
   }
-  return "_the image could not be attached_";
+  return warning("the image could not be attached");
 }
 
 // Re-exported so callers do not reach past this module for the three shapes it owns.

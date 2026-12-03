@@ -1,0 +1,1 @@
+- **System lines have one look, and failures say «Warning».** Every line tentacle itself writes now carries `○` (the model keeps `●`), on the Mac and the iPhone; a failure reads `○ Warning · <what happened>` with the reason under `⎿`, never cut, including a model error that used to look like a model reply. On the iPhone a long information line shows two lines until tapped.

@@ -31,6 +31,7 @@ import {
 } from "../src/panel.ts";
 import { artifactsKind } from "../src/panels/artifacts.ts";
 import { type PanelAt, kindOf, panelStep } from "../src/panels/registry.ts";
+import { plain } from "./support/notice-plain.ts";
 
 const NO_KEY: Key = {
   upArrow: false,
@@ -382,13 +383,13 @@ describe("S6a: the panel's keys are its own decision", () => {
 
 describe("S6a: an old daemon's refusal is the user's words, not a stack", () => {
   test("MethodNotFound says the daemon needs a newer tentacle", () => {
-    expect(artifactsListError({ code: -32601 })).toContain("newer tentacle");
+    expect(plain(artifactsListError({ code: -32601 }))).toContain("newer tentacle");
   });
 
   test("anything else keeps its message, flattened onto one line", () => {
     const text = artifactsListError(new Error("link down\nretrying"));
-    expect(text).toContain("Couldn't list artifacts: link down retrying");
-    expect(text.startsWith("_")).toBe(true);
+    expect(plain(text)).toContain("Couldn't list artifacts: link down retrying");
+    expect(text.level).toBe("warning");
   });
 });
 

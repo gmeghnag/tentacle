@@ -185,9 +185,9 @@ export interface NoticeRow {
   /**
    * `warn` for something that went WRONG and the person should see (a reply cut
    * at its output limit, an empty turn — the TUI's own table,
-   * `packages/tui/src/state.ts`): it picks the glyph (`▲` vs `◇`,
-   * docs/feat/mobile-harness-notices.md S1), and the owner is colour-blind, so
-   * the SHAPE is the signal. Absent means info.
+   * `packages/tui/src/state.ts`): the row then SAYS «Warning · » before its
+   * text (`noticeHeadline`, docs/fix/notice-typed.md) — the owner is
+   * colour-blind, so a word carries it. Absent means info.
    */
   readonly level?: "warn";
   /**

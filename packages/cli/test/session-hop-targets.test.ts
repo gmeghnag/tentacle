@@ -28,6 +28,7 @@ import {
   type PermissionRequestOptions,
   type PermissionResponse,
   type StreamEvent,
+  noticePlainText,
 } from "@tentacle/core";
 import { Connection, LogSessionStore, SessionHost } from "@tentacle/daemon";
 import type { EngineEndpoint } from "@tentacle/docker";
@@ -399,7 +400,7 @@ function rig(
     config: config(opts.cwd ?? dir, opts.network === undefined ? {} : { network: opts.network }),
     shared: pair,
     status: (line) => statuses.push(line),
-    notify: (text) => notices.push(text),
+    notify: (text) => notices.push(noticePlainText(text)),
     ...(opts.mount === false ? { mount: false } : {}),
     ...(opts.failWorker
       ? {
@@ -1635,7 +1636,7 @@ describe("RA4 a hop with no daemon for the folder starts one, then dials it", ()
       config: config(dir),
       shared: sharedPair(),
       status: statuses.push.bind(statuses),
-      notify: (text) => notices.push(text),
+      notify: (text) => notices.push(noticePlainText(text)),
       host: () => {
         throw new Error("no engine in this rig");
       },
@@ -1680,7 +1681,7 @@ describe("RA4 a hop with no daemon for the folder starts one, then dials it", ()
       config: config(dir),
       shared: sharedPair(),
       status: () => {},
-      notify: (text) => notices.push(text),
+      notify: (text) => notices.push(noticePlainText(text)),
       host: () => {
         throw new Error("no engine in this rig");
       },

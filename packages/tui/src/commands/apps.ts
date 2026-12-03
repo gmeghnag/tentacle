@@ -4,13 +4,14 @@
  * the list for the session's whole life (`onApps`), so the panel opens on what
  * it holds and follows every later change.
  */
+import { info } from "@tentacle/core";
 import { appsPanel } from "../panel.ts";
 import type { CommandContext } from "./context.ts";
 
 type Ctx = Pick<CommandContext, "openPanel" | "pushNotice" | "sessionRef" | "appsRef">;
 
 /** Shown where this session cannot report any (a pod, an older client). */
-export const APPS_UNSUPPORTED = "_Published apps are not supported by this session._";
+export const APPS_UNSUPPORTED = info("Published apps are not supported by this session.");
 
 export const command = {
   name: "/apps",

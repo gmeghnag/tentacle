@@ -8,6 +8,7 @@ import { ChatMessageSchema } from "@tentacle/protocol";
 import type { SessionChoice } from "@tentacle/tui";
 import { resolveResume } from "../src/session-resume.ts";
 import { saveFixture } from "./session-fixture.ts";
+import { plain } from "./support/notice-plain.ts";
 
 let dir: string;
 beforeAll(async () => {
@@ -75,9 +76,12 @@ describe("resolveResume", () => {
     const result = await resolveResume(store, undefined);
     expect(result.record?.id).toBe("old");
     expect(result.notices).toHaveLength(1);
-    expect(result.notices[0]).toContain("Skipped 1 unreadable session file(s)");
-    expect(result.notices[0]).toContain("newer.jsonl");
-    expect(result.lines).toEqual([`[resume] ${result.notices[0]}\n`, "[resume] old — title old\n"]);
+    expect(plain(result.notices[0])).toContain("Skipped 1 unreadable session file(s)");
+    expect(plain(result.notices[0])).toContain("newer.jsonl");
+    expect(result.lines).toEqual([
+      `[resume] ${plain(result.notices[0])}\n`,
+      "[resume] old — title old\n",
+    ]);
   });
 
   test("no uid, nothing valid: starts fresh but still reports what was skipped", async () => {
@@ -195,7 +199,7 @@ describe("resolveResume with a picker", () => {
     const result = await resolveResume(store, undefined, undefined, spyPick(() => "s1").pick);
     expect(result.record?.id).toBe("s1");
     expect(result.notices).toHaveLength(1);
-    expect(result.notices[0]).toContain("bad.jsonl");
+    expect(plain(result.notices[0])).toContain("bad.jsonl");
   });
 });
 

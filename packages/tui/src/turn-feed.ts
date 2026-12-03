@@ -4,8 +4,8 @@
  * daemon-side (docs/feat/tui-foreign-turns.md C2/C6/C8). Pure, React-free:
  * `App.tsx` only executes these decisions.
  */
-import type { ChatMessage } from "@tentacle/core";
-import { compactionOf, compactionSeparatorText } from "@tentacle/core";
+import type { ChatMessage, Notice } from "@tentacle/core";
+import { compactionOf, compactionSeparatorText, info, warning } from "@tentacle/core";
 import { SendNowErrorCode, errorCode } from "./send-now.ts";
 import type { DisplayItem, SessionEvent } from "./state.ts";
 
@@ -110,27 +110,30 @@ export function compactionSeparatorOf(messages: readonly ChatMessage[]): string 
  * closed one is archived, so `/sessions` (when the runtime lists) can reopen
  * it; a deleted one cannot come back.
  */
-export function closedNotice(reason: "closed" | "deleted" | "gone", canList = false): string {
+export function closedNotice(reason: "closed" | "deleted" | "gone", canList = false): Notice {
   const next = "what you type next starts a new session";
   if (reason === "gone") {
-    return `_this session ended on the daemon while the link was down — ${next}_`;
+    return warning(`this session ended on the daemon while the link was down — ${next}`);
   }
   return reason === "deleted"
-    ? `_this session was deleted on another device — ${next}_`
-    : `_this session was closed on another device — ${next}${canList ? " (/sessions to reopen it)" : ""}_`;
+    ? warning(`this session was deleted on another device — ${next}`)
+    : warning(
+        `this session was closed on another device — ${next}${canList ? " (/sessions to reopen it)" : ""}`,
+      );
 }
 
 /** An own prompt that lost the slot: its text is back in the input (decision 15). */
-export const SLOT_LOST_NOTICE =
-  "_another device started a turn — your message is back in the input (Enter now queues it)_";
+export const SLOT_LOST_NOTICE = info(
+  "another device started a turn — your message is back in the input (Enter now queues it)",
+);
 
 /**
  * A background warm's chunk threw (a resize re-layout or the idle warm, neither
  * of which a turn awaits). Surfaced as a visible system line, so the failure is
  * not only an unhandled rejection (docs/feat/tui-run-chunked.md, Review R1).
  */
-export function warmFailureNotice(error: unknown): string {
-  return `_a background layout failed: ${String(error)}_`;
+export function warmFailureNotice(error: unknown): Notice {
+  return warning(`a background layout failed: ${String(error)}`);
 }
 
 /**
