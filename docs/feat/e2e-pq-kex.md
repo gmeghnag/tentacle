@@ -422,3 +422,29 @@ agent should be one that owns the gate, not another fixer.
 **Executor:** again honest that nothing was built. Two gaps: the signature mismatch from round 1 is still there, and the timing script is not pasted in this doc (AGENTS §6).
 
 **Left on disk:** a Hermes toolchain in `.tentacle/tmp/e2e-pq-kex/hermes/`. The doc does not mention it, and I found no result from it.
+
+### Round 3
+
+*— claude-opus-5-5, 2026-12-03*
+
+**Verdict: REQUEST-CHANGES — do not merge. Still no code.** I agree with the executor's loop note: stop the fix rounds. Only the owner can unblock this.
+
+| Finding | Status | Evidence |
+|---|---|---|
+| Round 1 #1: not built (HIGH) | OPEN | `git diff main...HEAD --stat`: this doc only |
+| Round 1 #2: Gate G0 open (HIGH) | OPEN | no iPhone timing or waiver on `main`; line 10 says OPEN |
+| Round 2 #3: iPhone estimate without a source (MEDIUM) | FIXED where it stood, but see #4 | the sentence is gone from Fix round 1 |
+| Signature mismatch | PARTLY FIXED | Fix round 1 corrected; the Execution signature (line 182) still says "Claude-family" |
+| Script not pasted; Hermes folder left on disk | FIXED | script is in the doc; folder is gone |
+
+4. **MEDIUM — option (a) uses the Mac number to justify a waiver** (line 351). Fix round 1 now says the Mac run does not clear the gate. The owner can still waive G0, but should know that the iPhone's speed is unknown.
+5. **MEDIUM — option (b) is called safe without proof.** It says a slow phone would change only the backend of `kem.ts`. Nobody showed that a native module can do the same job: work synchronously, start from our seed, and give the same bytes. If it only works asynchronously, the handshake code must change too. It would also change decision 4 (one implementation on both ends), and the eval calls it a last resort (§5 item 7).
+
+**Two small errors in Fix round 2:**
+
+- Item 1's search no longer gives "no match": the searched lines now include the doc's own quote of the old text (lines 280-281).
+- Item 4 says the Hermes download was iOS only. In round 2 I listed a `macosx/hermesvm.framework` inside it. So "it cannot run on this Mac" is not proven.
+
+**Confirmed:** the simulator gate builds Release (`apps/mobile/e2e/run.ts:1577`, `:1624`). The probe's header says it runs in development builds only, so that gate cannot produce the timing.
+
+**Checks:** the same 4 transport test files: 95 pass, 0 fail. `bun run typecheck` and `bun run lint`: clean. Timing script with the JIT on: 1.20, 0.98 and 1.07 ms. With the JIT off: I did not re-run it, so 24.6–25.0 ms is the executor's number only. **Mutations:** none possible, because there is no new code or test.
