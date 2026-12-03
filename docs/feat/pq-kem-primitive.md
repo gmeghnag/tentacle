@@ -222,3 +222,39 @@ The «returned buffers are copies» test pins the behaviour, but noble already r
 ## Review
 
 *— (empty until executed)*
+
+## Review
+
+*— claude-opus-5-5, 2026-12-03* (Claude-family reviewer, fresh context; the plan author is Sonnet, so blind spots may be shared. The task is contained, so this is acceptable.)
+
+**Verdict: REQUEST-CHANGES.** There is no code defect. Two things block merge: the ACVP vectors are missing, and the full e2e gate is unreliable.
+
+1. **The ACVP half of the plan is missing** (Tests 2, Files 6 and 8). `kem-acvp.test.ts`, `vectors/mlkem768-acvp.json` and the README section do not exist. FIPS 203 correctness of `kem.ts` rests only on the Bun native cross-check. Execution says so honestly. The primitive is correct today because noble matches Bun, but the plan's claim 2 is unproven. Needed: fetch the NIST files, or the owner explicitly waives ACVP for this slice.
+2. **The full e2e gate on this branch is GATE FAIL**, run `1796289149703`: `52 passed, 24 failed, 7 quarantined (of 84; 5724 s)`. The failures are the pair-dependent flows (05, 12-20, 08b/c, 09-16, 33, 34-workflows). Re-running `05-daemon-down` alone is GATE PASS, run `1796295038524`, so these look like environment or pair flakiness. I could not run the same full gate on `main` to confirm, so the red-before-green baseline is not done. I did not diagnose the 24 flows beyond that one rerun.
+3. **Decision 7 is contradicted.** `changelog.d/pq-kem-primitive.added.md` exists although nothing is user-visible yet. Execution flags it; delete it. `TODO.md` status mark is also missing (Files 11).
+
+**Gate:** `kem`, `kem-bun-crosscheck`, `kem-timing` and `bundle-node-free` give 39 pass, 0 fail. `bun run lint` is clean and `bun run typecheck` is clean. I did not run the full `bun run test`.
+
+**Mutations (each reverted; tree clean):**
+
+| Mutation | Result |
+|---|---|
+| drop the message check | 2 fail |
+| drop the `instanceof` check | 5 fail |
+| decaps catch no longer a `KemError` | 1 fail |
+| encaps catch no longer a `KemError` | 3 fail |
+| warm-up kept in the stats | 2 fail |
+| budget exclusive | 1 fail |
+| percentile uses `floor` | 3 fail |
+| drop `.slice()` on the keygen outputs | 0 fail |
+
+The `.slice()` mutation survives. The "returned buffers are copies" test is vacuous, because noble already returns fresh buffers. It is a low-severity nit.
+
+**Attacks tried:**
+- Implicit rejection against Bun native: 200 random single-bit-flipped ciphertexts. Noble's secret equals Bun's in 200 of 200 cases (script `reject.ts`, kept in the scratch folder). Nothing found.
+- Randomness fallback: `crypto.getRandomValues` is replaced by a throwing stub and the primitive never reaches it. Holds.
+- Privacy grep over the diff for owner IPs, user names, hosts and key paths: nothing found. The `grep` for `/Users/`, `gmeghnag`, IPs and `.pem` in `git diff main...HEAD` was empty.
+- Dev harness reaching a Release build: the call sits inside `if (__DEV__)`. The Release build, as the e2e gate installs it, still bundles the noble dependency, so gate (a) holds.
+- `bun.lock` adds only `@noble/post-quantum`, and the other noble packages stay at 2.4.0 (one copy each). Holds.
+
+**Executor:** DeepSeek stopped honestly at the unfetchable vectors rather than inventing them, which is correct. It reported the drift in the app-log fields and the extra changelog file faithfully.
