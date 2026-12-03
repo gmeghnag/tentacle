@@ -28,8 +28,10 @@ import { line } from "./text-line.ts";
 /**
  * The payload's own version (independent of `PROTOCOL_VERSION`). 2 since E2E v2
  * (docs/feat/noise-binary-carrier.md): the QR says how to USE the payload, and
- * the e2e channel version is part of that, so a skewed app refuses the QR at scan
- * time ("update the app, or tentacle on the computer") instead of failing a dial.
+ * that shape is unchanged by the e2e channel's own version — which has moved on
+ * (v3, docs/feat/e2e-pq-kex.md) without touching this. A skewed app therefore
+ * discovers the skew at the dial ("update the app, or tentacle on the computer"),
+ * not at the scan.
  */
 export const PAIRING_PAYLOAD_VERSION = 2;
 /** `tentacle://pair?…` */

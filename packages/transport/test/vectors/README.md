@@ -20,7 +20,29 @@ To regenerate the `tentacle` block, re-derive it with any second implementation;
 the test compares bytes, so a copying error fails rather than passes. The
 `hpke` block must never be regenerated — it is the RFC's.
 
+# `noise-ikhfs-v3.json`
+
+Drives `../noise-ikhfs.test.ts` (docs/feat/e2e-pq-kex.md, Tests 3). One handshake
+of the E2E channel's own protocol,
+`Noise_IKhfs_25519+MLKEM768_ChaChaPoly_SHA256` with prologue `tentacle-e2e/3`,
+from fixed inputs: both static keys, both ephemerals, the initiator's 64-byte
+ML-KEM seed and the responder's 32-byte ML-KEM message. It records both
+handshake messages, the handshake hash and two transport messages each way.
+
+**It is self-generated** — from `packages/transport/src/noise.ts`, with fixed
+inputs. It therefore proves nothing by itself: it exists to catch a CHANGE in
+the handshake (a reordered token, a dropped `mixKey`, another message layout),
+which it does loudly. Correctness comes from the two tests above it: the
+published snow/cacophony IK vectors drive the independent reference
+(`../support/ik-reference.ts`), and that reference agrees with this
+implementation both ways, in both roles.
+
+To regenerate honestly, re-derive it and compare: a self-regenerated file
+cannot prove itself. A diff here means the transcript changed and every peer
+must move together.
+
 # `noise-ik-25519-chachapoly-sha256.json`
+
 
 `noise-ik-25519-chachapoly-sha256.json` drives `../noise-vectors.test.ts`
 (docs/feat/e2e-channel.md, decision 20). It holds published vectors from two
