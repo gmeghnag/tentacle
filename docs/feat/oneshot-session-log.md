@@ -178,4 +178,39 @@ Write each test first and show it red. Then break the code as noted and check th
 
 ## Execution
 
+*— claude-sonnet-5-5, 2026-12-04*
+
+**Load-bearing check.** Re-run (`proto.ts` from the task scratch folder) on the branch: it holds. One `<uid>.jsonl`, `usage` entries with cached tokens, tool `durationMs`, and `turn_end: error` on a failing first call.
+
+**As built, in order.**
+1. `usage-report.ts`: `modelMs` per row (anchors: `turn_start`, `base`, `message`, `media_message`, `replace`, `media_replace`, `truncate`, `usage`; clamped at 0; absent with no anchor), `toolRows`, report `tools`, totals `modelMs`/`toolMs`, a `model s` column and a `tools:` summary line (names through `untrustedText`). Tests: `usage-report-time.test.ts` (new file). Existing table assertions in `usage-report.test.ts` updated for the extra column.
+2. `run-usage.ts`: `pushLog(entries)` (by entry id, once); log rows beat live rows.
+3. `wiring.ts`: `registerMcpTools` split out of `connectConfiguredMcp`.
+4. `oneshot-session.ts` (new): channel pair + `SessionHost` (no persister) + `Connection` + `SessionSaver` over a store wrapper that feeds `usage` entries to `RunUsage` + `createLocalRuntime`. `autoTitle: false`, one `PermissionBroker`, `interactive: false`, no trust store. `finish()`: `saveNow` only if opened, `dispose` (3 s bound), `drain` (10 s).
+5. `repl.ts`/`terminal.ts`: `runRepl` takes a `ReplSender`; `--plain` uses the session, no MCP.
+6. `main.ts`: one-shot and `--plain` call sites; `// A one-shot prompt` kept.
+7. `changelog.d/oneshot-session-log.added.md`.
+
+**Drift from the plan.**
+- **Job exits.** Over RPC a job exit is not in the turn stream (it is the session-wide `job_end` notice, `remote-session.ts:2951`), so the direct one-shot's `[background] job …` line would have vanished. `send` now buffers `runtime.jobs.onExit` and yields it as the same `background_exit` event, once. Not in the plan; test 9 pins it (red first run: 0 lines).
+- `createOneshotSession` takes `mcp` as a getter, so the `[session]` line prints before MCP connects (design step 8). If the runtime itself fails to start: `[error]` + `[usage]`, exit 1.
+- `--plain` prints its `[session] <uid> — resume` line at the END, and only if a prompt was sent (no file otherwise); a killed REPL leaves no id.
+- Model-time tests live in `usage-report-time.test.ts`, not appended to `usage-report.test.ts` (a heredoc append was blocked).
+- Test 8 checks the approval-free run and the written file; the "project hooks do not run" half is not asserted separately (no trust store is passed, as in the design).
+
+**Owner constraint (timing must not slow the stream).** No protocol, daemon or client change; tool times are the existing `durationMs` on tool messages in the log only; no new `session/update`; no daemon persister (the main thread is the only writer).
+
+**Mutations** (each reverted):
+- remove `saveNow()` → test 3 red; print client error (`throw error`) → test 3 red.
+- `autoTitle` left on → red in the two-prompt test (a title request arrives between turns); test 5's single-run count did NOT catch it (the title races `dispose`), so the title guard is the two-prompt test.
+- skip `registerMcpTools` → test 10 red.
+- skip `usage.pushLog` in the store wrapper → test 1+2 and `output-streams` B5 (`cached=—`) red.
+- `title` as an anchor → `usage-report-time` red; no id guard / always live rows in `RunUsage` → `run-usage` red.
+
+**Gate.** Not run (the script runs it). Narrow files: `oneshot-session`, `usage-report-time`, `usage-report`, `run-usage`, `repl`, `output-streams`, `logs-cmd`, `wiring` — 133 pass, 0 fail; `biome check` on the changed files clean; `tsc` shows no error in the touched files (pre-existing unrelated errors elsewhere in the worktree: missing mobile modules, `RequestInfo`).
+
 ## Review
+
+### Owner constraint (2026-12-04, added by the orchestrator after planning — binding for Execution and Review)
+
+The new timing metadata (model latency per round, per-tool wall time) must **not slow the live stream to a remote / mobile client**: tool wall times go into the on-disk session log only (no new `session/update` traffic); a latency field on the existing `usage` update only if this plan justifies it; the persister write stays off the stream path (`SessionPersister.schedule`, never awaited). Review checks this explicitly. If the Implementation above contradicts it, the executor STOPS and reports.
