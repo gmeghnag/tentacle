@@ -299,7 +299,7 @@ describe("display state reducer", () => {
       { label: "repo-map", note: "map repo" },
       "exited",
       null,
-      { stopReason: "end_turn", toolUses: 4 },
+      { stopReason: "end_turn" },
     );
     expect(done.text).toBe("repo-map finished · map repo");
     expect(done.jobId).toBe("sa-1");

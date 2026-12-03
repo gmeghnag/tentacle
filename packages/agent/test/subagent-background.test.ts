@@ -172,7 +172,7 @@ describe("a sub-agent's exit in the parent agent (T16, T17)", () => {
     const messages: ChatMessage[] = [{ role: "user", content: "hi" }];
     const events = await drain(agent, messages);
     const exit = events.find((e) => e.type === "background_exit");
-    expect(exit?.agent?.error).toBe(how === "error" ? "HTTP 500" : undefined);
+    expect<string | undefined>(exit?.agent?.error).toBe(how === "error" ? "HTTP 500" : undefined);
     const live = jobEndNotice({
       id: exit?.jobId ?? "",
       description: exit?.command ?? "",

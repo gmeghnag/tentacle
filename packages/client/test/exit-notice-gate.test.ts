@@ -230,7 +230,7 @@ describe("job-end-parity: `agent.error` and the ordered activity", () => {
     r.session.watch((a) => seen.push(a));
     expect(seen.map((a) => a.kind)).toEqual(["job_end", "turn", "job_end"]);
     const first = seen[0]?.kind === "job_end" ? seen[0].exit : undefined;
-    expect(first).toEqual(r.exits[0]);
+    expect<BackgroundExitNotice | undefined>(first).toEqual(r.exits[0]);
     r.send(failed("sa-3"));
     await tick();
     expect(seen.at(-1)?.kind).toBe("job_end");
