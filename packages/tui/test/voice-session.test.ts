@@ -294,7 +294,7 @@ describe("T2 (F3): version skew refuses the helper and kills it", () => {
     expect(r.model.phase).toBe("idle");
     expect(r.commands).toContainEqual({ kind: "kill" });
     expect(
-      plain(r.commands.flatMap((c) => (c.kind === "notice" ? [c.text] : []))).join(" "),
+      String(plain(r.commands.flatMap((c) => (c.kind === "notice" ? [c.text] : [])))),
     ).toContain("speaks 9");
   });
 });
