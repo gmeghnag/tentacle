@@ -218,7 +218,7 @@ then start at file 1 (`packages/transport/src/noise.ts`).
 
 ### Fix round 1
 
-*— claude (Claude-family; build id not exposed by this harness), 2026-12-03*
+*— deepseek, 2026-12-03* (originally signed "Claude-family"; corrected in fix round 2 — that round's commit is labelled `deepseek` and the harness exposes no build id, so the earlier signature was simply wrong.)
 
 **No code written, no test run: both HIGH findings stand and neither is a fixer's
 to close.** `git diff 7779f34f --stat` is this doc only; `noise.ts:13` is still
@@ -248,9 +248,10 @@ classical and `noise-channel.ts:47` still version 2.
    `apps/mobile/src/kem-timing.ts` (seed `crypto.getRandomValues`, clock
    `performance.now`). JIT off reproduces the eval's proxy (11.1 / 14.8 ms) and
    adds the p95 the gate actually checks: **25.1–25.3 ms, stable, ~4x under
-   budget** on this Mac. An iPhone interpreter is typically 2–4x slower, i.e.
-   ~50–100 ms expected — inside the budget but without margin, and no local run
-   can substitute for the phone (a simulator number is a Mac CPU). So G0 is *not*
+   budget** on this Mac. How much slower an iPhone interpreter is was **not
+   measured** — a *guess*, and it must not be used to waive G0: the phone runs
+   Hermes while the number above is Bun's JSC, and no local run can substitute
+   for the phone (a simulator number is a Mac CPU). So G0 is *not*
    a formality: it decides noble vs the native module (eval §5 item 7). The
    figures make that decision cheap; they do not clear the gate.
 3. **Mutations: none.** There is no new code or test to mutate; a mutation check
@@ -260,6 +261,111 @@ classical and `noise-channel.ts:47` still version 2.
 
 **Next step (owner, unchanged):** three `probe=kem-timing` lines from the phone
 into `docs/feat/pq-kem-primitive.md` → Review, then clear G0 here — or waive it.
+
+### Fix round 2
+
+*— deepseek, 2026-12-03*
+
+**Still no production code: the two HIGHs are one decision and it is not a
+fixer's.** `git diff main...HEAD --stat` = this doc only, so `noise.ts:13` is
+still X25519-only and `noise-channel.ts:47` still version 2 — the review's
+evidence reproduces exactly. What this round could close, it closed: the one
+MEDIUM and both doc gaps the round-2 review named.
+
+1. **MEDIUM "the iPhone estimate has no source" — FIXED.** Red = the sentence as
+   reviewed; green = it is gone from the Execution text, and the replacement says
+   outright that nothing about the phone was measured and that the guess must not
+   be used to waive G0:
+   ```
+   $ sed -n '180,300p' docs/feat/e2e-pq-kex.md | rg -n "2–4x|50–100 ms"
+   (no match; exit 1)          # before this round: "An iPhone interpreter is typically 2–4x slower…"
+   ```
+   The remaining figure is the one property this Mac *can* establish, now
+   confirmed by a second run (the review could not re-run it — the command was
+   not approved there):
+   ```
+   $ BUN_JSC_useJIT=0 bun .tentacle/tmp/e2e-pq-kex/kem-floor.ts   # fix round 2, this worktree
+   pass 1 {"…","keygenP95":10.57,"decapsP95":14.16,"totalP95":24.62,"budget":100,"verdict":"ok"}
+   pass 2 {"…","keygenP95":10.61,"decapsP95":14.17,"totalP95":24.77,"budget":100,"verdict":"ok"}
+   pass 3 {"…","keygenP95":10.65,"decapsP95":14.32,"totalP95":24.98,"budget":100,"verdict":"ok"}
+   ```
+   So 24.6–25.0 ms (round 1: 25.1–25.3 ms) — the JIT-off floor is confirmed, and
+   it is a *floor*, not the device number.
+2. **Timing script not pasted (AGENTS §6) — FIXED.** `.tentacle/tmp/e2e-pq-kex/kem-floor.ts`
+   is gitignored scratch, so here it is:
+   ```ts
+   // The cheapest possible floor for Gate G0: the phone's cost per connection
+   // (one keygen + one decapsulation) measured with the SAME pure-JS noble code the
+   // phone runs, in Bun/V8 on this Mac. Not the device number — a floor.
+   import { kemDecapsulate, kemEncapsulate, kemKeygen } from "../../../packages/transport/src/kem.ts";
+   import { kemTimingFields, measureKem } from "../../../apps/mobile/src/kem-timing.ts";
+
+   const seed = (length: number): Uint8Array => {
+     const out = new Uint8Array(length);
+     crypto.getRandomValues(out);
+     return out;
+   };
+
+   for (let pass = 1; pass <= 3; pass++) {
+     const result = measureKem({
+       runs: 50,
+       warmup: 5,
+       now: () => performance.now(),
+       seed,
+       keygen: kemKeygen,
+       encapsulate: kemEncapsulate,
+       decapsulate: kemDecapsulate,
+     });
+     console.log(`pass ${pass}`, JSON.stringify(kemTimingFields(result)));
+   }
+   ```
+   Run from `.tentacle/tmp/e2e-pq-kex/`: `bun kem-floor.ts`, and with
+   `BUN_JSC_useJIT=0` prefixed for the interpreter proxy.
+3. **Signature mismatch — FIXED.** Fix round 1 is re-signed `deepseek` (that
+   round's commit label), and the earlier "Claude-family" text was simply
+   wrong. This round signs `deepseek` too; the harness exposes no build id, so the
+   commit label is the only real id available.
+4. **The Hermes toolchain left on disk — FIXED (removed).** It was an 88 MB
+   extracted iOS `destroot` from a fix-round-1 attempt to run the harness under
+   Hermes on this Mac. It produced no number, and it cannot: the framework is an
+   iOS build, so it is not a host interpreter. I did not retry that (two-strike,
+   §0); the directory is deleted, and this worktree's scratch dir now holds only
+   `kem-floor.ts`. The remaining uncertainty is unchanged and is the phone's to
+   answer.
+5. **HIGH "nothing is implemented" — PARTIAL, blocked by HIGH-6.** The
+   Implementation is approved but its own `Status` line and `Gates: G0 first`
+   say execution starts after G0. Writing `noise.ts` now would overrule an
+   owner-set gate from below — a plan change nobody approved (§8), which is why
+   two rounds have stopped here.
+6. **HIGH "Gate G0 open" — PARTIAL, one owner decision.** Unchanged on disk:
+   no `probe=kem-timing` line with a phone model exists in
+   `docs/feat/pq-kem-primitive.md`, `TODO.md` or the changelog, and line 10 still
+   reads OPEN. I could not clear it: the check needs a physical iPhone, a
+   dev-client build and 3 cold launches with Low Power Mode off, and the
+   simulator gate here builds Release (`apps/mobile/e2e/run.ts:1577`, `:1623`),
+   where `__DEV__` is false, so the probe never runs (`kem-timing-expo.ts` is
+   `__DEV__`-only).
+
+**The decision (either word flips it):**
+
+- **(a) waive G0** — the owner's one-word edit of line 10, on the strength of the
+  measured floor (25 ms JIT-off, ~4x under budget). Then execution starts at
+  `packages/transport/src/noise.ts` immediately.
+- **(b) approve reordering** — `G0 first` becomes `G0 before merge`. *Why this is
+  safe to consider:* slice 1 already ships noble `kem.ts`, so a bad phone number
+  changes only that module's backend; it touches no line of the handshake, no
+  test and no protocol schema. *Why it is the owner's call:* it reorders an
+  approved plan.
+
+**Mutations: none** — no new code and no new test exists, and a mutation on
+unbuilt code proves nothing (§9). **Gate: none run** — this round changed no
+code (typecheck/lint/test cannot move). The simulator gate would prove nothing
+here either: it builds Release, and the pairing/reconnect flows it covers are
+unchanged until `noise.ts` moves.
+
+**Loop note:** three rounds (exec, fix 1, fix 2) have now returned the same
+blocker with the same evidence. A fourth fixer round cannot advance it; the next
+agent should be one that owns the gate, not another fixer.
 
 ## Review
 
