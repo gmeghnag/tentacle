@@ -207,6 +207,62 @@ Implementation, all class H: `serve-log-store` S11 crash recovery under `taskkil
 compiled-binary marker; `confinement`'s case variant under 8.3 short names; `heic-convert`
 (`sips`, macOS); `e2e-desktop` flow 51.
 
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-03*
+
+**No Windows run in this round:** the `ssh` call to the Windows test PC needs an approval the
+session did not have; it was not worked around. Every win32 claim below rests on the baseline
+log plus source, **not on a run**. DeepSeek's partial edits were checked and kept, except a
+`packages-cmd` edit (reverted: it changed a test that is not in the baseline fail list).
+
+**Review findings.** 1 (B, D–F): **PARTIAL**. 2 (full serial PC suite): **NOT FIXED**.
+3 (unused import), 5 (`control-socket` split): fixed. 4: the first round added **6** skips,
+not 5.
+
+**Edited for 21 baseline rows** (not verified on win32):
+
+| file (rows) | change |
+|---|---|
+| `session-hop-targets` (5), `hop-prompt-facts` (2) | `platform: "linux"` on the `/etc` rows; the mount row compares with `workspaceTargetFor` |
+| `main` (3) | expected mounts in the container spelling; `/` in the shell `apiKeyCommand` |
+| `launch-flags` (3) | the `stat` stub and expectations use `resolve(...)` |
+| `pair` (1) | `view.cwd` is the serve's record cwd, verbatim |
+| `test-env-guard` (1) | POSIX endpoint row pins `"linux"` |
+| `run-state` (2) | `expectPosixMode` |
+| `tool-output`, `tool-output-round2`, `tool-output-wiring` (3) | `posixOnly("mode")`; in round2 the «never relative» assertion still runs everywhere |
+| `update` (1) | `posixOnly("os")`: `sudo` uid:gid |
+
+Skips added this round: 3 `mode`, 1 `os`, plus 2 `expectPosixMode` assertions (pins updated).
+
+**Mac mutations** (each restored): `"linux"` → `"win32"`: `session-hop-targets` 5 fail,
+`hop-prompt-facts` 1, `test-env-guard` 1. Broken expectation or stub: `launch-flags` 2,
+`pair` 1, `run-state` 1, `control-socket` 1. Marker removed: `tool-output-round2` (pin test)
+1, `update` (pin test) 1. No Mac mutation can show the `main` rows or the mount-target row,
+which differ only on win32. Natural red: the pin test failed on a mis-ordered `update` pin.
+
+**Gate (Mac):** the 14 touched or covering test files 388 pass, 0 fail; `biome check` on the
+15 files clean. Full gate: the orchestrator's script.
+
+**Still open: 39 baseline rows** (109 − 49 first round − 21 here, the 21 pending a PC run):
+
+- From the log, looks like product behaviour (follow-up candidates): `skills-builtin` 1
+  (`EPERM` on concurrent rename), `byte-duplex` 1 (a plain file reads as «nothing is
+  listening»), `run-state` 1 (`laptopProc` returns nothing), `ps-how` 1 (hint prints the
+  expanded, quoted path).
+- Cause not settled without the PC: `mockup-kit` 4, `app-config` 1 and `clock-wiring` 1
+  (symlink not seen as one), `target-badge` 3, `render-lines` 1, `attach-connect` 1, `main` 1
+  (config-dir mask), `packages-cmd` 1, `project-paths` 1, `confinement` 1, `discovery` 1,
+  `browser-install` 2, `desktop-actions-e2e` 2, `desktop-link` 3, `diagram-wiring` 1,
+  `engine-docker` 1, `engine-keep` 1.
+- Class H as listed above: `serve-log-store` 1, `ws-server` 1, `tls-trust` 2, `ws-factory` 1,
+  `pod-binary-build` 2, `heic-convert` 1, `e2e-desktop` 1.
+- Also a candidate: the tool-output tmp fallback can never be trusted on win32 (it requires
+  mode `0700`), so a session whose cwd is the home gets no spill file there.
+
+**Needs:** approval for `ssh`/`scp` to the Windows test PC (per-file runs, then the full
+serial suite), or an owner-approved split with a TODO item for the open rows.
+
 ## Review
 
 *— claude-sonnet-5-5, 2026-12-03* (fresh context. The brief asked for a `claude-opus-5-5`

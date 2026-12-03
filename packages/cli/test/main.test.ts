@@ -27,6 +27,7 @@ import {
   writeOwner,
 } from "../src/run-state.ts";
 import type { SessionSaver } from "../src/session-saver.ts";
+import { workspaceTargetFor } from "../src/workspace-mount.ts";
 import { recordWrite, saveFixture } from "./session-fixture.ts";
 import { simulateSilentTerminal } from "./silent-terminal.ts";
 
@@ -2775,9 +2776,13 @@ describe("cli main: --engine", () => {
       });
     });
 
+    /** A laptop path as the container spells it: itself on POSIX, `/mnt/<drive>/…` on win32. */
+    const inContainer = (path: string): string =>
+      workspaceTargetFor(path, process.platform) ?? path;
+
     test("a local engine mounts the cwd: source = its realpath, target = the cwd", async () => {
       const r = await seenWith(base);
-      expect(r.workspace?.target).toBe(process.cwd());
+      expect(r.workspace?.target).toBe(inContainer(process.cwd()));
       expect(r.workspace?.source).toBe(realpathSync(process.cwd()));
     });
 
@@ -2921,7 +2926,12 @@ describe("cli main: --engine", () => {
       const real = realpathSync(proj);
       expect(ok.reached).toBe(true);
       expect(ok.workspace?.masks).toEqual([
-        { path: join(real, "k.pem"), file: true, label: ".tentacle/hide", fromFile: true },
+        {
+          path: inContainer(join(real, "k.pem")),
+          file: true,
+          label: ".tentacle/hide",
+          fromFile: true,
+        },
       ]);
       expect(ok.text).toContain('[container] warning: ".tentacle/hide": "../escape" ignored');
 
@@ -3007,8 +3017,10 @@ describe("cli main: --engine", () => {
         await writeFile(join(proj, "Key"), "sk-test");
         const real = realpathSync(proj);
         for (const extra of [[], ["--confirm-mount"]]) {
-          const r = await withConfig({ model: { apiKeyCommand: `cat ${join(real, "Key")}` } }, () =>
-            seenWith([...base, ...extra], { cwd: proj }, keyFromConfig),
+          const r = await withConfig(
+            // `/`: the command runs in a shell, which eats a backslash.
+            { model: { apiKeyCommand: `cat ${join(real, "Key").replaceAll("\\", "/")}` } },
+            () => seenWith([...base, ...extra], { cwd: proj }, keyFromConfig),
           );
           expect(r.reached).toBe(false);
           expect(r.text).toContain(

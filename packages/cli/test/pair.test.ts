@@ -971,7 +971,8 @@ describe("the seams a host drives (docs/feat/remote-access-pair.md S1.1)", () =>
     expect(view.payload).toContain("tentacle://");
     expect(view.qr).toContain("\u2588"); // the QR really was rendered
     expect(view.label).toBe("elsewhere");
-    expect(view.cwd).toBe(resolve(PROJECT_DIR));
+    // The serve's own record, verbatim (no host `resolve`).
+    expect(view.cwd).toBe(PROJECT_DIR);
     expect(view.expiresAt).toBeGreaterThan(Date.now() - 1_000);
     // No QR, no payload, no instruction line reached the terminal's writers.
     const written = [...out, ...err].join("");

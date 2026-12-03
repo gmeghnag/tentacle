@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
-import { expectPosixMode } from "../../../scripts/test/support/posix-only.ts";
+import { expectPosixMode, posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { createToolOutputStore, resolveToolOutputRoot, segment } from "../src/tool-output.ts";
 
 const dirs: string[] = [];
@@ -198,7 +198,8 @@ describe("resolveToolOutputRoot", () => {
     );
   });
 
-  test("an unwritable first candidate falls back to tmp/tentacle-<uid>", () => {
+  // The tmp fallback is trusted only under a 0700 parent: NTFS cannot say so.
+  posixOnly("mode")("an unwritable first candidate falls back to tmp/tentacle-<uid>", () => {
     const blocker = join(temp(), "file");
     writeFileSync(blocker, "");
     const tmp = temp();

@@ -80,21 +80,32 @@ describe("H24 parseControl: newline JSON, 4 KiB, strict (docs/feat/detached-hand
 });
 
 describe("H24 controlSocketPath", () => {
-  // The fallback is guarded by a 0700 dir and a uid nobody else has: NTFS has
-  // neither (W6 brings the ACL check), so the guard's own property is POSIX-only.
-  posixOnly("mode")("in the run dir when it fits; past 103 bytes, the private fallback", () => {
+  // The run-dir half is a PATH decision, not a mode one: it runs everywhere with
+  // the POSIX vocabulary pinned (the win32 branch is the pipe name, H24's other
+  // axis, and `join` keeps the expected value in this host's separators).
+  test("in the run dir when it fits", () => {
     const tmp = mkdtempSync(join(tmpdir(), "ctl-"));
     const short = join(tmp, "r");
-    expect(controlSocketPath(short, "abc", { tmp, uid: 501 })).toBe(join(short, "control.sock"));
+    expect(controlSocketPath(short, "abc", { tmp, uid: 501, platform: "linux" })).toBe(
+      join(short, "control.sock"),
+    );
+  });
+
+  // The fallback is guarded by a 0700 dir and a uid nobody else has: NTFS has
+  // neither (W6 brings the ACL check), so the guard's own property is POSIX-only.
+  posixOnly("mode")("past 103 bytes, the private fallback", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "ctl-"));
     const long = join(tmp, "x".repeat(120));
     const fallback = controlSocketPath(long, "0123456789abcdef", {
       tmp,
       uid: process.getuid?.() ?? 0,
+      platform: "linux",
     });
     expect(fallback).toBe(
       join(tmp, `tentacle-${process.getuid?.() ?? 0}`, "0123456789abcdef.sock"),
     );
-    expect(statSync(join(tmp, `tentacle-${process.getuid?.() ?? 0}`)).mode & 0o777).toBe(0o700);
+    const fallbackDir = join(tmp, `tentacle-${process.getuid?.() ?? 0}`);
+    expect(statSync(fallbackDir).mode & 0o777).toBe(0o700);
   });
 
   posixOnly("mode")("a fallback dir of the wrong mode, or not ours: no socket", () => {

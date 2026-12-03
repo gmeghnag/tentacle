@@ -15,7 +15,6 @@
  * `skipIf(false)` on POSIX: the macOS/Linux gate keeps its 3 opt-in skips.
  */
 import { expect, test } from "bun:test";
-import { statSync } from "node:fs";
 
 /**
  * Why a test cannot run on native Windows.
