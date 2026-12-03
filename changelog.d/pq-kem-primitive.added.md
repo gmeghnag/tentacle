@@ -1,1 +1,0 @@
-- **Groundwork for a post-quantum key exchange.** The ML-KEM-768 primitive now ships with the transport package; the phone↔computer channel does not use it yet.

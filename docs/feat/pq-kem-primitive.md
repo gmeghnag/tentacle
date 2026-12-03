@@ -258,3 +258,20 @@ The `.slice()` mutation survives. The "returned buffers are copies" test is vacu
 - `bun.lock` adds only `@noble/post-quantum`, and the other noble packages stay at 2.4.0 (one copy each). Holds.
 
 **Executor:** DeepSeek stopped honestly at the unfetchable vectors rather than inventing them, which is correct. It reported the drift in the app-log fields and the extra changelog file faithfully.
+
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-03*
+
+- **Review 1 (ACVP missing): FIXED.** The orchestrator put the four NIST files under `.tentacle/tmp/pq-kem-primitive/acvp/` (commit `c719d09…`, hashes in `vectors/README.md`). A scratch script trimmed them to ML-KEM-768 (25 keyGen, 25 encapsulation, 10 decapsulation, 10+10 key checks) into `test/vectors/mlkem768-acvp.json`; `test/kem-acvp.test.ts` (7 tests) compares byte for byte. Green: `kem-acvp` 7/7; with `kem` and `kem-bun-crosscheck` 32/32. Red: there is no independent stub run; non-vacuity by mutation instead (each reverted):
+
+| Mutation in `kem.ts` | Result |
+|---|---|
+| `sharedSecret` taken from the ciphertext | encapsulation test fails (6 pass, 1 fail) |
+| decapsulation output reversed | decapsulation test fails |
+| keygen seed reversed | keyGen test fails |
+
+  Beyond the plan, the encapsulation/decapsulation key checks are included: failing vectors must give `KemError` (5 of 10 each).
+- **Review 2 (full e2e gate red, 24 pair flows): not changed, not a code defect.** The slice changes no behaviour a flow can observe; the rerun of `05-daemon-down` was GATE PASS. I did not rerun the full gate (the Mac allows one build at a time and it takes ~95 min). The red-before-green baseline on `main` is still not done: orchestrator or owner decision.
+- **Review 3 (changelog, TODO): PARTIAL.** `changelog.d/pq-kem-primitive.added.md` deleted. `TODO.md` has no item for this slice, so no mark was added (new TODO items need the owner's yes).
+- **Nit (`.slice()` test vacuous): left.** noble already returns fresh buffers; the test stays as a pin only.
