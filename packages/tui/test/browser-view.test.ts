@@ -271,7 +271,7 @@ describe("browserCommandStep", () => {
   test("tools off: auto/clear refused, ask/masked (the safe way) and on are sent", () => {
     const off = on(caps({ off: MEMBERS }));
     for (const raw of ["/browser auto", "/browser clear"]) {
-      expect(notice(raw, off)).toEqual(info("Turn the browser tools on first: /browser on."));
+      expect(notice(raw, off)).toEqual(info("The browser tools are off"));
     }
     for (const raw of ["/browser ask", "/browser masked", "/browser on"]) {
       expect(browserCommandStep(raw, off).kind).toBe("op");

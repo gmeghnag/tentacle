@@ -360,7 +360,9 @@ describe("S5 M3: the /schedule panel", () => {
     (api.session as unknown as { onSchedules?: unknown }).onSchedules = undefined;
     const t = await mount(api);
     await t.line("/schedule");
-    expect(t.frame()).toContain("not supported by this session");
+    expect(t.frame()).toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n❯ /schedule\n\n○ Scheduled wakes isn't available in this session\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                                                   ⏵⏵ auto-accept off (shift+tab)",
+    );
     t.term.unmount();
   });
 });

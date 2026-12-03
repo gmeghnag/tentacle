@@ -55,7 +55,9 @@ describe("nextSaveState", () => {
     const ok = { failing: false } as const;
     const first = nextSaveState(ok, "abcdef0123456789", { ok: false, error: "ENOSPC" });
     expect(first.state).toEqual({ failing: true, error: "ENOSPC" });
-    expect(plain(first.notice)).toContain("Session abcdef01 not saved — ENOSPC.");
+    expect(plain(first.notice)).toContain(
+      "Warning · Session not saved — ENOSPC · the conversation continues · tentacle retries after the next turn",
+    );
     const again = nextSaveState(first.state, "abcdef0123456789", { ok: false, error: "EIO" });
     expect(again).toEqual({ state: { failing: true, error: "EIO" }, notice: null });
     const back = nextSaveState(again.state, "abcdef0123456789", { ok: true });
@@ -87,7 +89,9 @@ describe("SessionSaver", () => {
       saver.write(recordWrite(rec("s1", 2))); // still failing: silent
       await saver.drain();
       expect(notices).toHaveLength(1);
-      expect(notices[0]).toContain("Session s1 not saved — couldn't write");
+      expect(notices[0]).toContain(
+        "Warning · Session not saved — couldn't write /var/folders/gf/v81rbpnx5pj5r3h9vm6rbqp00000gn/T/tentacle-saver-9MxlAs/flaky/s1.jsonl: EACCES: permission denied · the conversation continues · tentacle retries after the next turn",
+      );
       expect(notices[0]).toContain("s1.jsonl: EACCES: permission denied.");
 
       control.failing = null;

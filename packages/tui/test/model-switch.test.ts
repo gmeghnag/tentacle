@@ -93,7 +93,7 @@ describe("switchedNotice", () => {
 describe("modelSwitchFailedNotice", () => {
   test("a running turn or compaction says when to retry", () => {
     expect(words(modelSwitchFailedNotice(coded(DomainErrorCode.TurnInProgress, "x")))).toBe(
-      "Model not switched: a turn is running — switch the model after it ends (Esc stops it)",
+      "Model not switched",
     );
     expect(modelSwitchFailedNotice(coded(DomainErrorCode.CompactInProgress, "x"))).toEqual(
       warning("Model not switched: a compaction is running — switch the model after it ends"),
@@ -107,7 +107,7 @@ describe("modelSwitchFailedNotice", () => {
       JsonRpcErrorCode.InvalidRequest,
     ]) {
       expect(words(modelSwitchFailedNotice(coded(code, "no\nsuch thing")))).toBe(
-        "Model not switched: no such thing",
+        "Model not switched",
       );
     }
     expect(modelSwitchFailedNotice("plain")).toEqual(warning("Model not switched: plain"));

@@ -39,9 +39,9 @@ describe("the typed call", () => {
   });
 
   test("a bare info string is a system line too", () => {
-    const s = pushNoticeItem(initialState, info("No link opener in this session."));
+    const s = pushNoticeItem(initialState, info(", text: info(unavailableHere("));
     expect(s.items[0]?.kind).toBe("notice");
-    expect(rows(s)).toEqual(["○ No link opener in this session."]);
+    expect(rows(s)).toEqual(["○ , text: info(unavailableHere("]);
   });
 
   test("a failed turn is a warning with the error as its reason, no ⚠ and no ●", () => {

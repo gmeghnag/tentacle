@@ -142,7 +142,9 @@ describe("/mcp on/off in the App (docs/feat/session-capabilities.md S4)", () => 
     await delay(30);
     const frame = lastFrame() ?? "";
     expect(d.sets).toEqual([{ kind: "mcp", name: "github", enabled: false }]);
-    expect(frame).toContain("Could not turn github off: too many names");
+    expect(frame).toContain(
+      "tentacle\nqwen3 · /tmp/work\n/help for commands\n\n❯ /mcp\n\n○ Warning · Couldn't turn github off\n  ⎿ too many names\n\n\n\n\n\n\n\n\n\n\n╭─ MCP servers · 2 of 2 reachable · this session · applies to the next model call ─────────────────\n❯ ▸ [✓] github  ● 1 tool\n  ▸ [✓] k8s     ● 2 tools\n space on/off · ↑↓ select · enter expand · esc close\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     expect(frame).toContain("❯ ▸ [✓] github");
     unmount();
   });

@@ -63,7 +63,9 @@ describe("App /rename", () => {
     );
     await delay(30);
     await type(stdin, "/rename x");
-    expect(lastFrame() ?? "").toContain("Renaming isn't available on this runtime.");
+    expect(lastFrame() ?? "").toContain(
+      "tentacle\nm · /w\n/help for commands\n\n❯ /rename x\n\n○ Renaming this session isn't available in this session\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/w · ctx –/128k                                                      ⏵⏵ auto-accept off (shift+tab)",
+    );
     unmount();
 
     const failing = render(

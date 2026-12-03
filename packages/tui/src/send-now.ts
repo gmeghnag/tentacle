@@ -171,7 +171,10 @@ export function onCompactionSettled(input: {
   const state = input.sendNowOwns && errorCode(result.error) === SendNowErrorCode.Cancelled;
   const notice = state
     ? info("Compaction cancelled · sending now")
-    : warning("Couldn't compact", String(result.error));
+    : warning(
+        "Couldn't compact",
+        result.error instanceof Error ? result.error.message : String(result.error),
+      );
   const { text } = takeAll(input.rows);
   if (input.sendNowOwns || text === "") {
     return { notice, send: null, restore: null };

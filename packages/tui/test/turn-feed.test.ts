@@ -130,16 +130,14 @@ describe("closedNotice (docs/feat/connect-sessions.md)", () => {
   test("says the next prompt starts a new session; only a closed one (listable runtime) offers /sessions", () => {
     expect(closedNotice("closed", true)).toEqual(
       warning(
-        "this session was closed on another device — what you type next starts a new session (/sessions to reopen it)",
+        "this session was closed on another device — your next message starts a new session (/sessions to reopen it)",
       ),
     );
     expect(closedNotice("closed")).toEqual(
-      warning(
-        "this session was closed on another device — what you type next starts a new session",
-      ),
+      warning("this session was closed on another device — your next message starts a new session"),
     );
     expect(words(closedNotice("deleted", true))).toBe(
-      "this session was deleted on another device — what you type next starts a new session",
+      "this session was deleted on another device — your next message starts a new session",
     );
   });
 });

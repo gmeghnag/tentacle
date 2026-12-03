@@ -268,7 +268,9 @@ describe("S6a: `/artifacts` opens the panel, and Enter reaches the opener port",
   test("a runtime with no artifact list says the panel is unavailable", async () => {
     const t = await mount(presenting(meta()));
     await t.line("/artifacts");
-    expect(t.frame()).toContain("Artifacts aren't available on this runtime.");
+    expect(t.frame()).toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n❯ /artifacts\n\n○ Listing artifacts isn't available in this session\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     t.app.unmount();
   });
 });
@@ -354,7 +356,9 @@ describe("S6b: Ctrl+X Ctrl+O opens the newest artifact", () => {
     const t = await mount(session);
     await t.line("show me");
     await chord(t);
-    expect(t.frame()).toContain("Opening artifacts isn't available on this runtime.");
+    expect(t.frame()).toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n❯ show me\n\n● Present latency-p99\n⎿ latency-p99 · PNG · 1280×720 · 240 KB\n\n○ Opening artifacts isn't available in this session\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     expect(reads).toEqual([]);
     t.app.unmount();
   });

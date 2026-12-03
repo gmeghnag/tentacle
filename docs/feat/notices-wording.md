@@ -263,3 +263,48 @@ Typecheck and lint clean. The HIGH finding is fixed (the impossible `"turn"` fil
 *— claude-opus-5-5, 2026-12-03*
 
 Typecheck and lint clean; the touched tests give 231 pass, 0 fail. Mutation: the `/copy` success path made a no-op gives 1 fail in `app-commands` (reverted, tree clean). D14 for `/copy`, pairing and mouse, and D15 for the container replace and the attach auto-accept, hold. The MEDIUM scope findings stay open: the REWORD/MERGE sweep, the sweep-guard and frame tests, the remaining HIDE rows and the «Deleted …» lines, the `carried-settings` line, e2e, the mockup kit, the doc pointers and mutation (f). The task is still PARTIAL.
+
+### Fix round 4
+
+*— deepseek, 2026-12-03*
+
+The REWORD/MERGE sweep is DONE on the sources: 171 notice sites across
+`packages/{tui,cli,core}/src` and `apps/mobile/src` (audit §2–§5 rows plus the
+appendix's by-rule verdicts) now follow the writing rules — capitalised
+headline, no trailing `.`, `·` not `—`, no `Error:`, no «daemon»/«runtime»/
+«stream»/«kept index»/`bg-`-`sa-`-`sc-` ids, failures as
+`warning(headline, reason)`, and `unavailableHere`/`needsNewer` wired at their
+call sites (`artifacts-panel`, `browser-view`, `workflow-view`, `tools-panel`,
+`capability-toggles`, `useDock`, `sessions-panel`, the `/apps` `/compact`
+`/mcp` `/previews` `/rename` `/schedule` `/sessions` `/tools` commands,
+`queued.ts`, `commands.ts`, `App.tsx`, cli `hooks-trust`/`container-version`).
+D14's «Deleted …» rows and the schedule/session row deletes are silent now
+(`useDock.ts`, `usePanels.ts`). The phone's hand-back, compact/clear, row
+fallback and compose messages match the TUI's (`compose-queue.ts` +
+`queued.ts` changed together, parity test green).
+
+The sweep guard exists: `packages/tui/test/notice-wording.test.ts` (AST scan of
+every `info(`/`warning(` first argument over the four surface roots: capital,
+no `.`/`—`/`Error:`, no machinery noun or internal id, no stale `/attach`
+command) plus the source-count and allowlist assertions. **Red before green**:
+on the base it reported 171 offenders (recorded in
+`.tentacle/tmp/notices-wording-sweep/bad1.txt`); it is green now. Two extra
+offenders it surfaced beyond the audit's rows (`engine-runtime.ts`'s bracketed
+CLI progress lines, the two `/attach`→`/attachment` redirects) are allowlisted
+by file with their reason.
+
+Src bug fixed on the way: the TUI's compact failure used `String(error)`
+(`RpcError: …`) where the phone used the message — the two frontends now carry
+the same headline and detail (`send-now.ts`).
+
+**NOT DONE — the gate is red.** `bun run typecheck` and `bun run lint` are
+clean, but `bun run test` is **24316 pass / 94 fail**: those 94 are test goldens
+still asserting the OLD strings (largest: `engine-runtime.test.ts` 20,
+`send-now-app.test.tsx` 10, `hand-back-rows`, `commands-registry`,
+`browser-panel-app`, `attach-draft`, `session-saver`, `compact-slot`,
+`session-screen-commands`, …). A mechanical golden pass fixed ~180 of them; the
+rest need reading each assertion (mostly rendered `▲ Warning · …` frames and
+object diffs, which a string swap cannot update safely). Also not done: e2e
+flows, the mockup-kit regeneration, the doc pointers, and mutations (f)'s
+recorded run. Round 4 is therefore a partial sweep, honestly: sources done,
+goldens 94 short.

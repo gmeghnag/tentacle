@@ -316,7 +316,9 @@ describe("orphanNotice: the hand-back says what really happened (fix round 1 F2)
   });
 
   test("a lost session says it MAY have arrived; a failure says it was not sent; an older daemon says it takes no reply", () => {
-    expect(plain(orphanNotice("session-lost"))).toContain("may not have reached the agent");
+    expect(plain(orphanNotice("session-lost"))).toContain(
+      "Warning · Reply not delivered — the session was lost · it is back in the input",
+    );
     expect(plain(orphanNotice("failed"))).toContain("could not be sent");
     expect(plain(orphanNotice("unreplyable"))).toContain("does not take a reply");
   });

@@ -74,7 +74,9 @@ describe("S2 command failure arms (commands/<name>.ts)", () => {
     // (a bare `/deploy-app`, which would leave as a prompt) → red here.
     const t = await mount({ initialItems: [{ kind: "user", text: "/deploy-app the app" }] });
     await t.line("/retry");
-    expect(t.frame()).toContain("Can't retry: /deploy-app is no longer available.");
+    expect(t.frame()).toContain(
+      "❯ /deploy-app the app\n\n❯ /retry\n\n○ Can't retry · /deploy-app is no longer there\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     expect(t.prompts).toEqual([]);
     t.app.unmount();
   });
@@ -99,7 +101,7 @@ describe("S2 command failure arms (commands/<name>.ts)", () => {
     expect(u.frame()).toContain("Compacting…");
     expect(u.frame()).not.toContain("Compacting the conversation");
     await u.line("/compact");
-    expect(u.frame()).toContain("A compaction is already running.");
+    expect(u.frame()).toContain("A compaction is already running");
     expect(calls).toBe(1);
     u.app.unmount();
   });

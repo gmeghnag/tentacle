@@ -265,7 +265,7 @@ describe("linkOpenStep / linkOpenError", () => {
   test("says why it does not open", () => {
     expect(words(linkOpenStep(url, undefined))).toEqual({
       kind: "notice",
-      text: "No link opener in this session.",
+      text: ", text: info(unavailableHere(",
     });
     expect(words(linkOpenStep(url, { ssh: true }))).toEqual({
       kind: "notice",

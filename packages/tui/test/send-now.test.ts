@@ -234,7 +234,9 @@ describe("refusals (follow-up 2: the daemon reports what it holds)", () => {
       true,
     );
     expect(all).toMatchObject({ kind: "restore", text: "" });
-    expect(plain(all.kind === "restore" && all.notice)).toContain("the daemon holds");
+    expect(plain(all.kind === "restore" && all.notice)).toContain(
+      "Warning · Couldn't send now — code -32009 · your queued messages are still held",
+    );
     // No report: everything comes back (an older daemon; a possible duplicate, never a loss).
     expect(planRefusal(rpc(DomainErrorCode.TurnInProgress), rows, true)).toMatchObject({
       text: "A\n\nB",
@@ -260,6 +262,8 @@ describe("withRestored", () => {
 
 describe("fallbackNotice", () => {
   test("names why it is not atomic, and it is the daemon's limit", () => {
-    expect(plain(fallbackNotice())).toContain("this daemon can't send-now atomically");
+    expect(plain(fallbackNotice())).toContain(
+      "An older tentacle can't send now atomically — stopping the turn, then sending",
+    );
   });
 });

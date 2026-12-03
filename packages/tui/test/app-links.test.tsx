@@ -175,7 +175,7 @@ describe("a click on a link in the transcript", () => {
   test("(g) a session with no opener says so", async () => {
     const t = await mount(SHORT);
     t.click(3, t.yOf(HEAD) + 1);
-    await until(() => t.yOf("No link opener in this session.") > 0, "the notice");
+    await until(() => t.yOf("Opening links isn't available in this session") > 0, "the notice");
     t.app.unmount();
   });
 });

@@ -206,7 +206,10 @@ describe("submitPlan", () => {
       running: true,
     });
     expect(plan.kind).toBe("refuse");
-    if (plan.kind === "refuse") expect(plain(plan.notice)).toContain("can't send an attachment");
+    if (plan.kind === "refuse")
+      expect(plain(plan.notice)).toContain(
+        "Can't send an attachment while a turn runs — the message is kept here · stop the turn first",
+      );
   });
 
   test("chips during a /compact, or with a child open: refuse too", () => {
@@ -352,7 +355,7 @@ describe("attachErrorText", () => {
 
   test("an aborted upload says so", () => {
     const e = Object.assign(new Error("the upload was aborted"), { name: "UploadAbortedError" });
-    expect(attachErrorText(e)).toEqual(info("upload cancelled"));
+    expect(attachErrorText(e)).toEqual(info("Upload cancelled"));
   });
 
   test("`not_uploaded` (a serve restart) tells the user to press Enter again", () => {
@@ -381,7 +384,7 @@ describe("attachErrorText", () => {
 
   test("a non-Error is still a sentence", () => {
     expect(plain(attachErrorText("boom"))).toContain("boom");
-    expect(plain(attachErrorText(undefined))).toContain("could not be attached");
+    expect(plain(attachErrorText(undefined))).toContain("Warning · Couldn't attach the image");
   });
 
   test("matching is by code/name, never by message text: an unrelated error keeps its message", () => {

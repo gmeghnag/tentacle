@@ -237,7 +237,7 @@ describe("returned rows (D3)", () => {
       stoppedHere: true,
     });
     expect(step.text).toBe("one\n\ntwo");
-    expect(step.notice).toBe("Your 2 queued messages are back in the input");
+    expect(step.notice).toBe("2 queued messages are back in the input");
   });
 
   test("an id I never minted is ignored, and another writer's row is never reclaimed", () => {
@@ -290,10 +290,8 @@ describe("returned rows (D3)", () => {
   });
 
   test("the banner wording is the TUI's", () => {
-    expect(returnedNotice(1, "cancelled", true)).toBe("Your queued message is back in the input");
-    expect(returnedNotice(2, "failed", false)).toBe(
-      "The turn ended early: your 2 queued messages are back in the input",
-    );
+    expect(returnedNotice(1, "cancelled", true)).toBe("Queued message is back in the input");
+    expect(returnedNotice(2, "failed", false)).toBe("2 queued messages are back in the input");
     expect(returnedNotice(1, "ended", false)).toBe(
       "The session ended: your queued message is back in the input",
     );

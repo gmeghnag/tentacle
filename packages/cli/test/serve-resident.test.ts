@@ -841,9 +841,11 @@ describe("pure helpers", () => {
     expect(residentSkewWarning({ stdout: "not json" }, "w", "/b", "0.3.0")).toBeUndefined();
 
     expect(say({ resident: true, version: "0.2.0" }, "0.3.0")).toContain(
-      "w already runs a tentacle resident 0.2.0, this laptop 0.3.0",
+      "Warning · This w already runs tentacle 0.2.0, this laptop 0.3.0 — this attach joins it (a protocol mismatch is still refused) · if it runs from a binary outside /usr/local/bin/tentacle (another --bin-dir at run?), attach with that --bin-dir",
     );
-    expect(say({ resident: true }, "0.3.0")).toContain("resident of an unknown version");
+    expect(say({ resident: true }, "0.3.0")).toContain(
+      "Warning · This w already runs tentacle of an unknown version, this laptop 0.3.0 — this attach joins it (a protocol mismatch is still refused) · if it runs from a binary outside /usr/local/bin/tentacle (another --bin-dir at run?), attach with that --bin-dir",
+    );
     expect(say({ resident: true, version: 7 }, "0.3.0")).toContain("of an unknown version");
     const hostile = say({ resident: true, version: "0.2\u001b[2J" }, "0.3.0");
     expect(hostile).toContain("0.2 [2J");

@@ -119,7 +119,9 @@ describe("the reply field in the App", () => {
     expect(t.answers).toEqual([{ allowed: true, scope: "once" }]);
     expect(count(t.frame(), "maybe later")).toBe(1);
     expect(inputRow(t.frame())).toContain("maybe later");
-    expect(t.frame()).toContain("the request was approved; your reply is back in the input");
+    expect(t.frame()).toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n○ Auto-accept approved it\n  ⎿ your reply is back in the input\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯ maybe later\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                                            ⏵⏵ auto-accept on",
+    );
     t.app.unmount();
   });
 
@@ -144,7 +146,9 @@ describe("the reply field in the App", () => {
     expect(t.frame()).not.toContain("Tell the agent why");
     expect(count(t.frame(), "not this one")).toBe(1);
     expect(inputRow(t.frame())).toContain("not this one");
-    expect(t.frame()).toContain("your reply was not sent (the request was withdrawn)");
+    expect(t.frame()).toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n○ Reply not delivered\n  ⎿ the request was withdrawn · it is back in the input\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯ not this one\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     t.app.unmount();
   });
 
@@ -158,7 +162,7 @@ describe("the reply field in the App", () => {
     expect(count(t.frame(), "lost words")).toBe(1);
     expect(inputRow(t.frame())).toContain("lost words");
     expect(t.frame()).toContain(
-      "your reply did not reach the agent (the request was already settled)",
+      "tentacle\nm · /tmp/work\n/help for commands\n\n○ Reply not delivered\n  ⎿ the request was already settled · it is back in the input\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯ lost words\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
     );
     t.app.unmount();
   });
@@ -170,7 +174,9 @@ describe("the reply field in the App", () => {
     t.answers[0]?.onAnswerLost?.("session-lost");
     await delay(40);
     expect(inputRow(t.frame())).toContain("lost words");
-    expect(t.frame()).toContain("your reply may not have reached the agent (the session was lost)");
+    expect(t.frame()).toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n○ Warning · Reply not delivered\n  ⎿ the session was lost · it is back in the input\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯ lost words\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     expect(t.frame()).not.toContain("already settled");
     t.app.unmount();
   });

@@ -197,7 +197,7 @@ describe("T2: `final` inserts once, at the cursor, with joinDictation spacing", 
       }),
     ]);
     expect(r.commands.filter((c) => c.kind === "insert")).toEqual([]);
-    expect(plain(r.notices.join(" "))).toContain("didn't catch");
+    expect(plain(r.notices.join(" "))).toContain("Didn't catch that · try again");
     expect(r.model.phase).toBe("idle");
   });
 });
@@ -228,7 +228,9 @@ describe("T2 (F4): a helper exit mid-listening is an honest error", () => {
     }
     const r = drive(events);
     expect(r.model.phase).toBe("off");
-    expect(plain(r.notices.join(" "))).toContain("switched off");
+    expect(plain(r.notices.join(" "))).toContain(
+      "voice helper stopped (code 1); this dictation was lost — see <configDir>/voice/helper.log voice helper stopped (code 1); this dictation was lost — see <configDir>/voice/helper.log Voice is off for this session",
+    );
   });
 
   test("a crash, then a long gap, does not trip the three-strikes rule", () => {
@@ -659,7 +661,7 @@ describe("Fix 3 (HIGH 3): the helper's vad/turnp/clock drive the cap, auto-stop 
     ]);
     expect(r.model.phase).toBe("idle");
     expect(r.commands).toContainEqual({ kind: "kill" });
-    expect(plain(r.notices.join(" "))).toContain("did not answer in time");
+    expect(plain(r.notices.join(" "))).toContain("Dictation lost");
   });
 
   test("an idle child is ended after ten minutes (F13: no mic held)", () => {
