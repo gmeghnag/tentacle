@@ -46,6 +46,7 @@ import {
   publicKeyOf,
   systemRandom,
 } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { ChannelError } from "../src/link-machine.ts";
 import { PairingRefused, pairDevice } from "../src/pairing.ts";
 
@@ -217,6 +218,7 @@ describe("pairDevice, per project (docs/feat/mobile-projects.md §4)", () => {
     });
     if (!opened.ok) throw new Error(opened.reason);
     const failure = await pairDevice({
+      kem: bunPq,
       payload: payloadFor(identity, url),
       deviceKey: key(7),
       name: "iPhone",
@@ -241,6 +243,7 @@ describe("pairDevice, per project (docs/feat/mobile-projects.md §4)", () => {
     const seen: (string | undefined)[] = [];
     const answering = human(configDir, opened.session.sid, { accept: true });
     const result = await pairDevice({
+      kem: bunPq,
       perProject: true,
       payload: { ...payloadFor(identity, url), project: "proj" },
       deviceKey: key(7),
@@ -272,6 +275,7 @@ describe("pairDevice, the happy path", () => {
     const compares: string[] = [];
     const answering = human(configDir, opened.session.sid, { accept: true });
     const result = await pairDevice({
+      kem: bunPq,
       perProject: true,
       payload: payloadFor(identity, url),
       deviceKey,
@@ -298,6 +302,7 @@ describe("pairDevice, the happy path", () => {
       staticKey: deviceKey,
       remoteStatic: identity.publicKey,
       random: systemRandom,
+      kem: bunPq,
     });
     const peer = new RpcPeer(secure, {
       onRequest: async () => {
@@ -336,6 +341,7 @@ describe("pairDevice, the happy path", () => {
     let claimAtCompare: boolean | undefined;
     const answering = human(configDir, opened.session.sid, { accept: true });
     await pairDevice({
+      kem: bunPq,
       perProject: true,
       payload: payloadFor(identity, url),
       deviceKey: key(7),
@@ -374,6 +380,7 @@ describe("pairDevice, the refusals", () => {
         name: "iPhone di Gabriel",
       });
       const result = await pairDevice({
+        kem: bunPq,
         perProject: true,
         payload: payloadFor(identity, url),
         deviceKey: key(7),
@@ -395,6 +402,7 @@ describe("pairDevice, the refusals", () => {
     const { identity } = store();
     const [clientEnd, serverEnd] = createByteCarrierPair();
     void noiseResponder(serverEnd, {
+      kem: bunPq,
       staticKey: identity.privateKey,
       random: systemRandom,
       authorize: () => true,
@@ -406,6 +414,7 @@ describe("pairDevice, the refusals", () => {
       });
     });
     const failure = await pairDevice({
+      kem: bunPq,
       perProject: true,
       payload: payloadFor(identity, "ws://127.0.0.1:1/e2e"),
       deviceKey: key(7),
@@ -433,6 +442,7 @@ describe("pairDevice, the refusals", () => {
     if (!opened.ok) throw new Error(opened.reason);
     const answering = humanAfter(configDir, opened.session.sid, 300, { accept: false });
     const failure = await pairDevice({
+      kem: bunPq,
       perProject: true,
       payload: payloadFor(identity, url),
       deviceKey: key(7),
@@ -457,6 +467,7 @@ describe("pairDevice, the refusals", () => {
       pid: process.pid,
     });
     const failure = await pairDevice({
+      kem: bunPq,
       perProject: true,
       payload: payloadFor(identity, url),
       deviceKey: key(7),
@@ -480,6 +491,7 @@ describe("pairDevice, the refusals", () => {
     if (!opened.ok) throw new Error(opened.reason);
     const answering = human(configDir, opened.session.sid, { accept: false });
     const failure = await pairDevice({
+      kem: bunPq,
       perProject: true,
       payload: payloadFor(identity, url),
       deviceKey: key(7),
@@ -513,6 +525,7 @@ describe("pairDevice, the refusals", () => {
       now: Date.now(),
     });
     const failure = await pairDevice({
+      kem: bunPq,
       perProject: true,
       payload: payloadFor(identity, url),
       deviceKey: key(7),
@@ -527,6 +540,7 @@ describe("pairDevice, the refusals", () => {
     const { identity } = store();
     // A port nothing listens on: the payload's address is unreachable.
     const failure = await pairDevice({
+      kem: bunPq,
       perProject: true,
       payload: payloadFor(identity, "ws://127.0.0.1:1/e2e"),
       deviceKey: key(7),
@@ -556,6 +570,7 @@ describe("pairDevice, the refusals", () => {
     });
     if (!opened.ok) throw new Error(opened.reason);
     const failure = await pairDevice({
+      kem: bunPq,
       perProject: true,
       // The pin is the OTHER computer's key.
       payload: payloadFor(other.identity, url),
@@ -589,6 +604,7 @@ describe("pairDevice races the payload's addresses (docs/fix/relay-pairing.md)",
     const compares: string[] = [];
     const answering = human(configDir, opened.session.sid, { accept: true });
     const result = await pairDevice({
+      kem: bunPq,
       perProject: true,
       payload: { ...payloadFor(identity, url), addresses: [dead, url] },
       deviceKey: key(7),
@@ -611,6 +627,7 @@ describe("pairDevice races the payload's addresses (docs/fix/relay-pairing.md)",
     // human for minutes, F3).
     const { identity } = store();
     const failure = await pairDevice({
+      kem: bunPq,
       perProject: true,
       payload: {
         ...payloadFor(identity, "ws://127.0.0.1:1/e2e"),
@@ -641,6 +658,7 @@ describe("pairDevice races the payload's addresses (docs/fix/relay-pairing.md)",
       pid: process.pid,
     });
     const failure = await pairDevice({
+      kem: bunPq,
       perProject: true,
       payload: {
         ...payloadFor(identity, url),
@@ -686,6 +704,7 @@ describe("pairDevice races the payload's addresses (docs/fix/relay-pairing.md)",
         }, 200);
       });
     const result = await pairDevice({
+      kem: bunPq,
       perProject: true,
       payload: {
         ...payloadFor(identity, winner.url),
@@ -730,6 +749,7 @@ describe("pairDevice is a one-shot RPC, not a session (§7)", () => {
     if (!opened.ok) throw new Error(opened.reason);
     const answering = human(configDir, opened.session.sid, { accept: true });
     const result = await pairDevice({
+      kem: bunPq,
       perProject: true,
       payload: payloadFor(identity, url),
       deviceKey: key(7),

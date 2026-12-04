@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { PROTOCOL_VERSION } from "@tentacle/protocol";
 import { type ByteCarrier, type CarrierFrame, RpcPeer, carrierFrameOf } from "@tentacle/transport";
 import { noiseInitiator, publicKeyOf, systemRandom } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { relayIdOf } from "@tentacle/transport/relay-id";
 import { startRelay } from "../../../apps/relay/src/server.ts";
 import {
@@ -143,6 +144,7 @@ interface Phone {
 async function connectPhone(url: string, deviceKey: Uint8Array): Promise<Phone> {
   const raw = await dialPhone(url);
   const secure = await noiseInitiator(raw.channel, {
+    kem: bunPq,
     staticKey: deviceKey,
     remoteStatic: publicKeyOf(key(1)),
     random: systemRandom,
@@ -233,6 +235,7 @@ describe("the pairing-only responder", () => {
     // close that follows it, before a `Connection` is built — so the initiator
     // may resolve and then lose the socket.
     await noiseInitiator(phone.channel, {
+      kem: bunPq,
       staticKey: key(3),
       remoteStatic: publicKeyOf(key(1)),
       random: systemRandom,

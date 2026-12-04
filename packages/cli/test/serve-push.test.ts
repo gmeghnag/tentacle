@@ -30,6 +30,7 @@ import {
 } from "@tentacle/protocol";
 import { type CarrierFrame, DomainErrorCode, RpcPeer, carrierFrameOf } from "@tentacle/transport";
 import { noiseInitiator, publicKeyOf, systemRandom } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { openPush } from "@tentacle/transport/push";
 import { type ApnsClient, createApnsClient } from "../../../apps/relay/src/apns-client.ts";
 import type { ApnsJwtSource } from "../../../apps/relay/src/apns.ts";
@@ -216,6 +217,7 @@ async function phone(url: string, configDir: string) {
     },
   };
   const secure = await noiseInitiator(channel, {
+    kem: bunPq,
     staticKey: DEVICE_KEY,
     remoteStatic: identity.identity.publicKey,
     random: systemRandom,
@@ -569,6 +571,7 @@ async function phoneDirect(url: string, configDir: string) {
     },
   };
   const secure = await noiseInitiator(channel, {
+    kem: bunPq,
     staticKey: DEVICE_KEY,
     remoteStatic: identity.identity.publicKey,
     random: systemRandom,

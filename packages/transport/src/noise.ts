@@ -3,10 +3,12 @@
  * protocol: `Noise_IKhfs_25519+MLKEM768_ChaChaPoly_SHA256` — IK with a hybrid
  * X25519 + ML-KEM-768 key exchange in the HFS shape (tokens `e1`/`ekem1`,
  * docs/feat/e2e-pq-kex.md). Pure and synchronous: no I/O, no timers, no
- * randomness of its own — every key and every KEM input is injected, which is
- * what lets a fixed transcript drive it byte for byte (docs/feat/e2e-channel.md).
- * The only module that touches `@noble/*` for the channel; the ML-KEM primitive
- * itself lives in `kem.ts`.
+ * randomness of its own — every key is injected, and so is every ML-KEM INPUT or
+ * OUTPUT (the encapsulation key and the ciphertext/secret pair), which is what
+ * lets a fixed transcript drive it byte for byte (docs/feat/e2e-channel.md) and
+ * what keeps it free of any KEM implementation (docs/feat/pq-native-computer.md):
+ * the async native ops run in `noise-channel.ts`, between the steps here.
+ * The only module that touches `@noble/*` for the channel.
  */
 import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { x25519 } from "@noble/curves/ed25519.js";
@@ -14,14 +16,9 @@ import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import {
   KEM_CIPHERTEXT_BYTES,
-  KEM_MESSAGE_BYTES,
   KEM_PUBLIC_KEY_BYTES,
-  KEM_SEED_BYTES,
-  KemError,
-  kemDecapsulate,
-  kemEncapsulate,
-  kemKeygen,
-} from "./kem.ts";
+  KEM_SHARED_SECRET_BYTES,
+} from "./pq-native.ts";
 
 export const PROTOCOL_NAME = "Noise_IKhfs_25519+MLKEM768_ChaChaPoly_SHA256";
 export const DHLEN = 32;
@@ -243,18 +240,10 @@ export interface IkRoleOptions {
 }
 
 /**
- * A `KemError` names the check that failed and never carries key material; it
- * leaves here as `handshake-failed`, the only kind the channel reports.
+ * A `KemError`/`PqError` names the check that failed and never carries key
+ * material — `kemFailureMessage` keeps that message and leaves it to
+ * `noise-channel.ts` to report as `handshake-failed`.
  */
-function kem<T>(step: string, op: () => T): T {
-  try {
-    return op();
-  } catch (error) {
-    if (error instanceof KemError) throw new NoiseError("handshake-failed", error.message);
-    throw new NoiseError("handshake-failed", `ml-kem ${step} failed`);
-  }
-}
-
 export interface Transport {
   readonly send: CipherState;
   readonly recv: CipherState;
@@ -263,8 +252,9 @@ export interface Transport {
 
 /**
  * IKhfs, `<- s` then `-> e, es, e1, s, ss` then `<- e, ee, ekem1, se`: the
- * initiator. `e1` carries an ML-KEM-768 encapsulation key generated from
- * `kemSeed`; its secret key never leaves this object and is dropped on use.
+ * initiator. `e1` carries an ML-KEM-768 encapsulation key the CALLER generated;
+ * its decapsulation key never enters this object, and the ciphertext read from
+ * message 2 leaves it again as the caller's input to the KEM.
  */
 export class IkHfsInitiator {
   private readonly ss = new SymmetricState(PROTOCOL_NAME);
@@ -273,42 +263,35 @@ export class IkHfsInitiator {
   private readonly e: Uint8Array;
   private readonly ePub: Uint8Array;
   private readonly rs: Uint8Array;
-  private kemSeed: Uint8Array | null;
-  private decapsulationKey: Uint8Array | null = null;
+  private re: Uint8Array | null = null;
+  private status: Uint8Array | null = null;
   private step = 0;
 
-  constructor(
-    options: IkRoleOptions & { readonly remoteStatic: Uint8Array; readonly kemSeed: Uint8Array },
-  ) {
+  constructor(options: IkRoleOptions & { readonly remoteStatic: Uint8Array }) {
     need(options.remoteStatic, DHLEN, "the remote static key");
-    need(options.kemSeed, KEM_SEED_BYTES, "the ML-KEM seed");
     this.s = options.staticKey;
     this.sPub = publicKeyOf(options.staticKey);
     this.e = options.ephemeralKey;
     this.ePub = publicKeyOf(options.ephemeralKey);
     this.rs = options.remoteStatic;
-    this.kemSeed = options.kemSeed;
     this.ss.mixHash(options.prologue);
     this.ss.mixHash(this.rs);
   }
 
-  writeMessage1(payload: Uint8Array): Uint8Array {
+  writeMessage1(payload: Uint8Array, encapsulationKey: Uint8Array): Uint8Array {
     this.advance(0);
     need(payload, 0, "message 1's payload");
-    const seed = this.kemSeed;
-    if (!seed) throw new NoiseError("handshake-failed", "message 1 already written");
-    const keys = kem("key generation", () => kemKeygen(seed));
-    this.kemSeed = null;
-    this.decapsulationKey = keys.secretKey;
+    need(encapsulationKey, KEM_PUBLIC_KEY_BYTES, "the ML-KEM encapsulation key");
     this.ss.mixHash(this.ePub);
     this.ss.mixKey(dh(this.e, this.rs));
     // `e1`: a key is set, so the encapsulation key is encrypted and in the hash.
-    const e1 = this.ss.encryptAndHash(keys.publicKey);
+    const e1 = this.ss.encryptAndHash(encapsulationKey);
     const s = this.ss.encryptAndHash(this.sPub);
     this.ss.mixKey(dh(this.s, this.rs));
     return concat(this.ePub, e1, s, this.ss.encryptAndHash(payload));
   }
 
+  /** Message 2 up to the KEM ciphertext: what it returns is the caller's `kemDecaps` input. */
   readMessage2(message: Uint8Array): Uint8Array {
     this.advance(1);
     if (message.length !== IKHFS_MESSAGE_2_BYTES) {
@@ -317,24 +300,34 @@ export class IkHfsInitiator {
         `handshake message 2 must be ${IKHFS_MESSAGE_2_BYTES} bytes`,
       );
     }
-    const dk = this.decapsulationKey;
-    if (!dk) throw new NoiseError("handshake-failed", "message 1 not written yet");
-    const re = message.subarray(0, DHLEN);
+    const re = Uint8Array.from(message.subarray(0, DHLEN));
     this.ss.mixHash(re);
     this.ss.mixKey(dh(this.e, re));
-    // `ekem1`: the ciphertext, then the secret it yields.
+    // `ekem1`: the ciphertext, then (in `finishMessage2`) the secret it yields.
     const ct = this.ss.decryptAndHash(
       message.subarray(DHLEN, DHLEN + KEM_CIPHERTEXT_BYTES + TAGLEN),
     );
-    const secret = kem("decapsulation", () => kemDecapsulate(ct, dk));
-    this.decapsulationKey = null;
-    this.ss.mixKey(secret);
+    this.re = re;
+    this.status = Uint8Array.from(message.subarray(DHLEN + KEM_CIPHERTEXT_BYTES + TAGLEN));
+    return ct;
+  }
+
+  /** The decapsulated secret, then the rest of the transcript: message 2's payload. */
+  finishMessage2(sharedSecret: Uint8Array): Uint8Array {
+    this.advance(2);
+    need(sharedSecret, KEM_SHARED_SECRET_BYTES, "the ML-KEM shared secret");
+    const re = this.re;
+    const status = this.status;
+    if (!re || !status) throw new NoiseError("handshake-failed", "message 2 not read yet");
+    this.re = null;
+    this.status = null;
+    this.ss.mixKey(sharedSecret);
     this.ss.mixKey(dh(this.s, re));
-    return this.ss.decryptAndHash(message.subarray(DHLEN + KEM_CIPHERTEXT_BYTES + TAGLEN));
+    return this.ss.decryptAndHash(status);
   }
 
   split(): Transport {
-    this.advance(2);
+    this.advance(3);
     const [c1, c2] = this.ss.split();
     return { send: c1, recv: c2, handshakeHash: this.ss.handshakeHash };
   }
@@ -347,26 +340,23 @@ export class IkHfsInitiator {
 
 /**
  * IKhfs, the responder: learns the initiator's static key and KEM key from
- * message 1, and encapsulates to that key in message 2.
+ * message 1, and is handed the ciphertext/secret pair to put in message 2.
  */
 export class IkHfsResponder {
   private readonly ss = new SymmetricState(PROTOCOL_NAME);
   private readonly s: Uint8Array;
   private readonly e: Uint8Array;
   private readonly ePub: Uint8Array;
-  private kemMessage: Uint8Array | null;
   private rs: Uint8Array | null = null;
   private re: Uint8Array | null = null;
   private ek: Uint8Array | null = null;
   private step = 0;
 
-  constructor(options: IkRoleOptions & { readonly kemMessage: Uint8Array }) {
-    need(options.kemMessage, KEM_MESSAGE_BYTES, "the ML-KEM message");
+  constructor(options: IkRoleOptions) {
     this.s = options.staticKey;
     const sPub = publicKeyOf(options.staticKey);
     this.e = options.ephemeralKey;
     this.ePub = publicKeyOf(options.ephemeralKey);
-    this.kemMessage = options.kemMessage;
     this.ss.mixHash(options.prologue);
     this.ss.mixHash(sPub);
   }
@@ -375,6 +365,12 @@ export class IkHfsResponder {
   get remoteStatic(): Uint8Array {
     if (!this.rs) throw new NoiseError("handshake-failed", "message 1 not read yet");
     return this.rs;
+  }
+
+  /** The initiator's ML-KEM encapsulation key: the caller's `kemEncaps` input. */
+  get encapsulationKey(): Uint8Array {
+    if (!this.ek) throw new NoiseError("handshake-failed", "message 1 not read yet");
+    return this.ek;
   }
 
   readMessage1(message: Uint8Array): Uint8Array {
@@ -408,24 +404,27 @@ export class IkHfsResponder {
     return payload;
   }
 
-  writeMessage2(payload: Uint8Array): Uint8Array {
+  writeMessage2(
+    payload: Uint8Array,
+    encapsulated: { readonly ct: Uint8Array; readonly ss: Uint8Array },
+  ): Uint8Array {
     this.advance(1);
     need(payload, STATUS_PAYLOAD_BYTES, "message 2's payload");
+    need(encapsulated.ct, KEM_CIPHERTEXT_BYTES, "the ML-KEM ciphertext");
+    need(encapsulated.ss, KEM_SHARED_SECRET_BYTES, "the ML-KEM shared secret");
     const re = this.re;
     const rs = this.rs;
-    const ek = this.ek;
-    const message = this.kemMessage;
-    if (!re || !rs || !ek || !message) {
+    if (!re || !rs || !this.ek) {
       throw new NoiseError("handshake-failed", "message 1 not read yet");
     }
-    const sent = kem("encapsulation", () => kemEncapsulate(ek, message));
+    // The encapsulation key is used once: this is where the sync handshake
+    // encapsulated with it (see `encapsulationKey`).
     this.ek = null;
-    this.kemMessage = null;
     this.ss.mixHash(this.ePub);
     this.ss.mixKey(dh(this.e, re));
     // `ekem1`: the ciphertext in the transcript, then the secret it carries.
-    const ekem1 = this.ss.encryptAndHash(sent.cipherText);
-    this.ss.mixKey(sent.sharedSecret);
+    const ekem1 = this.ss.encryptAndHash(encapsulated.ct);
+    this.ss.mixKey(encapsulated.ss);
     this.ss.mixKey(dh(this.e, rs));
     return concat(this.ePub, ekem1, this.ss.encryptAndHash(payload));
   }

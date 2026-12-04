@@ -26,6 +26,7 @@ import {
   publicKeyOf,
   systemRandom,
 } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { ChannelError, type LinkStatus, terminalReason } from "../src/link-machine.ts";
 import { RemoteClient } from "../src/remote-client.ts";
 import { channelErrorFromNoise, secureChannelFactory } from "../src/secure-channel.ts";
@@ -88,6 +89,7 @@ function daemon(model: ModelProvider) {
       });
     } else {
       noiseResponder(d, {
+        kem: bunPq,
         staticKey,
         random: systemRandom,
         authorize: (k) => {
@@ -114,7 +116,7 @@ function daemon(model: ModelProvider) {
   return { host, raws, ctl, dial };
 }
 
-const options = { staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: systemRandom };
+const options = { staticKey: DEVICE, remoteStatic: DAEMON_PUB, random: systemRandom, kem: bunPq };
 
 async function client(model: ModelProvider) {
   const d = daemon(model);
@@ -303,9 +305,12 @@ describe("the error mapping", () => {
   test("the factory maps a handshake failure and passes a dial failure through untouched", async () => {
     const denied = secureChannelFactory(async () => {
       const [a, b] = createByteCarrierPair();
-      noiseResponder(b, { staticKey: DAEMON, random: systemRandom, authorize: () => false }).catch(
-        () => {},
-      );
+      noiseResponder(b, {
+        kem: bunPq,
+        staticKey: DAEMON,
+        random: systemRandom,
+        authorize: () => false,
+      }).catch(() => {});
       return a;
     }, options);
     const e1 = await denied().then(

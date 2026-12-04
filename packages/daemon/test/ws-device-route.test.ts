@@ -13,6 +13,7 @@ import { PROTOCOL_VERSION } from "@tentacle/protocol";
 import { type ByteCarrier, type CarrierFrame, carrierFrameOf } from "@tentacle/transport";
 import { RpcPeer } from "@tentacle/transport";
 import { NoiseError, noiseInitiator, publicKeyOf, systemRandom } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { DeviceAuthority, PAIRING_MAX_MESSAGE_BYTES } from "../src/device-authority.ts";
 import {
   addDevice,
@@ -135,6 +136,7 @@ async function connect(
 ): Promise<Client> {
   const raw = await dial(url, { Origin: IOS_ORIGIN }, onClose)();
   const secure = await noiseInitiator(raw, {
+    kem: bunPq,
     staticKey: privateKey,
     remoteStatic,
     random: systemRandom,
@@ -323,6 +325,7 @@ describe("a pairing connection is pairing-only (F16)", () => {
     const { url, audit } = serve(configDir);
     const raw = await dial(url)();
     const secure = await noiseInitiator(raw, {
+      kem: bunPq,
       staticKey: key(9),
       remoteStatic: identity.identity.publicKey,
       random: systemRandom,
@@ -404,6 +407,7 @@ describe("revoke over a real socket", () => {
     };
     // A COMPLETE first handshake: it is what legitimately records "seen".
     const secure = await noiseInitiator(tapped, {
+      kem: bunPq,
       staticKey: key(2),
       remoteStatic: identity.identity.publicKey,
       random: systemRandom,

@@ -19,6 +19,7 @@ import {
   publicKeyOf,
   systemRandom,
 } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { acceptDevice } from "../src/device-accept.ts";
 import { DeviceAuthority } from "../src/device-authority.ts";
 import {
@@ -164,6 +165,7 @@ async function connect(
   remoteStatic: Uint8Array,
 ): Promise<RpcPeer> {
   const secure = await noiseInitiator(phone, {
+    kem: bunPq,
     staticKey: privateKey,
     remoteStatic,
     random: systemRandom,

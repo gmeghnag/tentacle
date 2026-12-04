@@ -38,6 +38,7 @@ import {
   isRelayDeviceAddress,
 } from "@tentacle/protocol";
 import type { ByteCarrier, DuplexChannel } from "@tentacle/transport";
+import { nobleKem } from "@tentacle/transport/kem";
 import type { Random } from "@tentacle/transport/noise";
 import { type AppLog, type AppLogField, createAppLog, errorShape } from "./app-log.ts";
 import type { StoredComputer } from "./computers.ts";
@@ -377,6 +378,8 @@ export async function openComputer(
           staticKey: deviceKey,
           remoteStatic,
           random: deps.random,
+          // The phone's ML-KEM stays noble until its native backends ship (D1).
+          kem: nobleKem(deps.random),
         })();
         phase("dial-confirm", { ok: true });
         return secure;
