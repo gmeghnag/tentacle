@@ -290,3 +290,21 @@ None.
 - Review 2 (packages part): `push-register.test.ts` and `push-registered-audit.test.ts` now send `psk`; `hpke-reference.ts:125` typed `Uint8Array`; `push-notifier.test.ts` import order fixed by biome. `tsc --noEmit` at the root is clean; those files plus `push-seal`, `serve-push` pass (90 tests).
 - Review 4: `serve.ts` takes the file name with `split(/[\\/]/)`. Not regression-tested: the path comes from the store's `join`, so a backslash cannot be injected on this host. No mutation run for it.
 - Left to the other executor: review 1 (phone half), review 3 (Swift tests), `apps/mobile` type errors (e2e, push-contract, push-manager.test:231).
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-04*
+
+**Verdict: PASS.** Reviewed all of `main...HEAD` at `00fdb901`, not only the last commit, because the phone half is spread over several commits.
+
+**Round 1 findings**
+1. Phone half missing: **fixed.** The phone makes, saves, reads back and then sends the secret. All three openers require it. The e2e harness, `SECURITY.md` and the changelog are there.
+2. Red gate: **fixed.** Typecheck and lint are clean. Full suite: 24511 pass, 0 fail, 16 skipped.
+3. Swift tests: **fixed.** 21 of 21 pass, and Gate G1 is now a permanent test.
+4. Windows log line: **fixed by reading the code.** No test covers it.
+
+**Planted bugs, all caught, none left behind:** no per-computer queue · raw secret in the fingerprint · `broken` record ignored · no second look before a delete · answer path loses the secret · wrong secret on a tap · daemon stores another secret · Swift opens pushes without the secret.
+
+**Simulator.** The Release app builds. `49-push-ask-undetermined`: `GATE PASS — 1 passed, 0 failed`. `22-notify-render`, `22-notify-forged` and `push-placeholder` did not run: they are quarantined, so their "GATE PASS" lines (0 passed) prove nothing.
+
+**Not proven.** No real notification was opened on an iPhone. The owner step at release covers it: one real banner and one Approve. Same model as the one that signed the third pass, so shared blind spots are possible.
