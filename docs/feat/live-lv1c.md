@@ -504,4 +504,49 @@ one, as at LV1b.
 
 ## Review
 
-*— (reviewer), YYYY-MM-DD*
+*— claude-opus-5-5, 2026-12-04* (fresh context; the executor was DeepSeek, so
+another model family, as the header asks)
+
+**Verdict: APPROVE-WITH-NITS.** No HIGH or MEDIUM finding.
+
+**Gate (narrow + static):** the 11 touched TS test files pass (140 tests, 0
+fail). `bun run desktop:test` passes (177 tests, 1 skipped, 0 fail).
+`bun run lint` is clean and `bun run typecheck` is green. The full
+`bun run check` is the merge gate.
+
+**Mutations** (each one reverted; `git status` clean afterwards):
+- The store extends on any non-`stopped` event → the d4 test fails (OD-C1).
+- `disownToken` sends `disarm` for `stream_start` → the link test fails (OD-C2).
+- `requireDesktopDevice` removed from live start → the rpc test fails.
+- `Connection.close` stops nothing → the "only its own stream" test fails.
+- `stillLeased`: `&&` → `||` → the re-arm test fails (OD-C8). `{ true }` →
+  the expiry, disarm and re-arm tests fail.
+
+**§7 checks that hold:**
+- Pod: only `serve` passes a `DesktopPort`; with no port the answer is `gone`.
+- Single broker: no broker or prompt is added.
+- Signalling: both methods require the socket's `device` principal.
+- Lease binding: the window comes from the token. `stillLeased` checks a
+  `lease` token on the same window, and every stop path in the pipeline
+  (`StreamPipeline.stop`) calls `onStop`, even before arm, so the sidecar is
+  always stopped.
+- Privacy: no IP, user, host or key path appears in the added lines.
+
+**LOW / nits (none blocks):**
+1. `desktop.ts` `liveStart`: two concurrent starts from two devices on one
+   lease can leave the helper running the earlier request's stream while TS has
+   forgotten every entry. `liveStop` and `close` then cannot reach it. It still
+   ends with the lease, or when its peer's ICE fails, and stays on the leased
+   window.
+2. `LiveStreams.swift:124`: the per-frame `latch.lookup` drops an expired
+   token before `tick` sees it. During a stream, the helper's
+   `stopped{expired}` event and `noteStopped` are then usually skipped. This
+   was already possible through `live()` and `isArmed`. The TS store expires on
+   its own timer.
+3. The helper caps the offer at 16 384 BYTES, and the protocol caps it at
+   16 384 CHARACTERS. A non-ASCII offer near the cap answers `failed`, not
+   invalid params.
+
+**Executor:** followed the plan and the file order, and made the parent-doc
+corrections. Its tests pin the exact properties: every planned mutation turns
+a test red.
