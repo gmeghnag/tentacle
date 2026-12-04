@@ -10,12 +10,18 @@
  */
 import type { SessionDesktopLeaseNotice } from "@tentacle/client";
 import { LEASE_DEFAULT_MINUTES, parseLeaseMinutes } from "@tentacle/core";
-import type { DesktopThumbnailResult } from "@tentacle/protocol";
+import {
+  DESKTOP_LIVE_SDP_MAX,
+  type DesktopLiveStartResult,
+  type DesktopThumbnailResult,
+} from "@tentacle/protocol";
 import { sanitizeDisplay } from "./display-text.ts";
 
 /** How often the live thumbnail is pulled while someone looks. */
 export const DESKTOP_POLL_MS = 3_000;
 const TICK_MS = 1_000;
+/** From the Mac's answer to ICE `connected`, and the grace for a `disconnected` blip (OD-D7). */
+export const LIVE_ICE_MS = 5_000;
 /** How long "control already ended" stays after the lease is gone. */
 export const DESKTOP_ENDED_NOTE_MS = 5_000;
 
@@ -31,6 +37,48 @@ export interface DesktopBannerSession {
     of: { kind: "lease"; id: string },
     have?: string,
   ): Promise<DesktopThumbnailResult>;
+  /** Live video of the leased window (docs/feat/live-lv1d.md): names the lease only. */
+  desktopLiveStart(
+    leaseId: string,
+    offer: string,
+  ): Promise<DesktopLiveStartResult | { ok: false; reason: string }>;
+  desktopLiveStop(leaseId: string): Promise<{ ok: boolean; reason?: string }>;
+}
+
+/** One line under the picture: a glyph AND words, never colour alone. */
+export interface DesktopLiveStatus {
+  readonly glyph: string;
+  readonly text: string;
+}
+
+/** What the live part of the banner shows; present only when the lease says `live.available`. */
+export interface DesktopLiveView {
+  /** `live`: the WebView takes the picture's place; `thumbnail`: today's poll. */
+  readonly mode: "thumbnail" | "live";
+  readonly mount: boolean;
+  /** The attempt the page's messages must carry back. */
+  readonly attempt: number;
+  readonly status: DesktopLiveStatus | null;
+  /** The Mac's answer for this attempt, once it came. */
+  readonly answer: { readonly attempt: number; readonly sdp: string } | null;
+  /** The video's size as the page reported it. */
+  readonly size: { readonly w: number; readonly h: number } | null;
+}
+
+/** What the page (or the WebView around it) reports to the banner. */
+export type DesktopLiveEvent =
+  | { readonly t: "ice"; readonly state: string }
+  | { readonly t: "size"; readonly w: number; readonly h: number }
+  | { readonly t: "error"; readonly code?: string };
+
+/** The live view starts only for a lease that offers it, expanded, in the foreground. */
+export function livePlan(facts: {
+  available: boolean;
+  expanded: boolean;
+  active: boolean;
+  hasLease: boolean;
+}): boolean {
+  return facts.available && facts.expanded && facts.active && facts.hasLease;
 }
 
 export interface DesktopPicture {
@@ -61,6 +109,8 @@ export type DesktopBannerView =
       readonly canStop: boolean;
       readonly thumbnail: DesktopPicture | null;
       readonly note: string | null;
+      /** Absent unless the lease offers live video (flag off ⇒ today's view exactly). */
+      readonly live?: DesktopLiveView;
     }
   | { readonly kind: "ended"; readonly note: string };
 
@@ -95,8 +145,14 @@ export function formatLeft(ms: number): string {
 }
 
 /** Poll (and capture on the computer) only while someone can see the picture. */
-export function pollPlan(facts: { live: boolean; visible: boolean; active: boolean }): boolean {
-  return facts.live && facts.visible && facts.active;
+export function pollPlan(facts: {
+  live: boolean;
+  visible: boolean;
+  active: boolean;
+  /** The live video is the picture now: no thumbnail is captured meanwhile. */
+  liveBusy?: boolean;
+}): boolean {
+  return facts.live && facts.visible && facts.active && facts.liveBusy !== true;
 }
 
 /** A window title is any text an app chose: shown as inert text. */
@@ -124,6 +180,10 @@ export interface DesktopBanner {
   /** The app is in the foreground. */
   setActive(active: boolean): void;
   view(): DesktopBannerView | null;
+  /** The page's offer for this attempt: sent once to the Mac. */
+  liveOffer(attempt: number, sdp: string): void;
+  /** The page's (or the WebView's) report for this attempt. */
+  liveEvent(attempt: number, event: DesktopLiveEvent): void;
   /** The banner's tap / chevron. View state only; a new lease starts compact. */
   toggle(): void;
   stop(leaseId: string): Promise<void>;
@@ -163,9 +223,210 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
   let extendText = String(LEASE_DEFAULT_MINUTES);
 
   const lease = () => notice?.state.lease;
-  // The picture is on screen only in the expanded banner.
+
+  // --- the live video (docs/feat/live-lv1d.md) -------------------------------
+  type LiveMode = "off" | "starting" | "connected" | "failed";
+  let liveMode: LiveMode = "off";
+  /** Monotonic: only the newest attempt may start, answer or report. */
+  let attemptNo = 0;
+  let attemptLease = "";
+  let attemptSession: DesktopBannerSession | null = null;
+  /** `inflight`: the start RPC is out; `done`: the Mac answered (a stop is owed on exit). */
+  let startState: "none" | "inflight" | "done" = "none";
+  let liveAnswer: { attempt: number; sdp: string } | null = null;
+  let liveSize: { w: number; h: number } | null = null;
+  let failStatus: DesktopLiveStatus | null = null;
+  let iceTimer: { cancel(): void } | null = null;
+  let graceTimer: { cancel(): void } | null = null;
+
+  const wantsLive = (): boolean =>
+    !disposed &&
+    session !== null &&
+    livePlan({
+      available: lease()?.live?.available === true,
+      expanded,
+      active,
+      hasLease: lease() !== undefined,
+    });
+  // The picture is on screen only in the expanded banner, and not while live video is it.
   const polls = (): boolean =>
-    !disposed && pollPlan({ live: lease() !== undefined, visible: expanded, active });
+    !disposed &&
+    pollPlan({
+      live: lease() !== undefined,
+      visible: expanded,
+      active,
+      liveBusy: wantsLive() && liveMode !== "failed",
+    });
+
+  const NO_PATH: DesktopLiveStatus = { glyph: "⚠", text: "No direct path" };
+  const FAILED: DesktopLiveStatus = { glyph: "⚠", text: "Live view failed" };
+  const LOST: DesktopLiveStatus = { glyph: "⚠", text: "Connection lost" };
+  const BUSY: DesktopLiveStatus = { glyph: "⚠", text: "Live view busy" };
+
+  function stopQuietly(from: DesktopBannerSession, leaseId: string): void {
+    try {
+      void from.desktopLiveStop(leaseId).catch(() => {});
+    } catch {
+      // Best effort: the Mac's per-frame lease check ends the stream anyway.
+    }
+  }
+  function cancelLiveTimers(): void {
+    iceTimer?.cancel();
+    iceTimer = null;
+    graceTimer?.cancel();
+    graceTimer = null;
+  }
+  /** Leave the live view: one stop if the Mac holds a stream (an in-flight start stops on arrival). */
+  function endLive(): void {
+    cancelLiveTimers();
+    if (startState === "done" && attemptSession !== null) {
+      stopQuietly(attemptSession, attemptLease);
+    }
+    startState = "none";
+    liveMode = "off";
+    liveAnswer = null;
+    liveSize = null;
+    failStatus = null;
+  }
+  function failLive(status: DesktopLiveStatus | null): void {
+    if (liveMode !== "starting" && liveMode !== "connected") return;
+    endLive();
+    // Latched for this expand cycle (no retry loop); the thumbnail poll resumes.
+    liveMode = "failed";
+    failStatus = status;
+    pulledAt = Number.NEGATIVE_INFINITY;
+    arm();
+    void pull();
+    deps.onChange();
+  }
+  /** Reconcile the live state with the plan: start, or leave, as the facts say. */
+  function syncLive(): void {
+    if (liveMode !== "off" && (!wantsLive() || lease()?.leaseId !== attemptLease)) {
+      endLive();
+    }
+    if (liveMode === "off" && wantsLive()) {
+      attemptNo += 1;
+      attemptLease = lease()?.leaseId ?? "";
+      attemptSession = session;
+      startState = "none";
+      liveMode = "starting";
+    }
+  }
+  function reasonStatus(reason: string | undefined): DesktopLiveStatus | null {
+    if (reason === "busy") return BUSY;
+    // Nothing the person can act on: the thumbnail takes over without a word.
+    if (reason === "disabled" || reason === "gone" || reason === "unsupported") return null;
+    return FAILED;
+  }
+  function liveStatus(): DesktopLiveStatus | null {
+    if (liveMode === "starting") return { glyph: "◌", text: "Connecting…" };
+    if (liveMode === "failed") return failStatus;
+    if (liveMode === "connected") {
+      return lease()?.live?.state === "hidden"
+        ? { glyph: "⏸", text: "Window hidden" }
+        : { glyph: "●", text: "Live" };
+    }
+    return null;
+  }
+  function liveView(): DesktopLiveView | undefined {
+    if (lease()?.live?.available !== true) return undefined;
+    const mounted = liveMode === "starting" || liveMode === "connected";
+    return {
+      mode: mounted ? "live" : "thumbnail",
+      mount: mounted,
+      attempt: attemptNo,
+      status: liveStatus(),
+      answer: mounted ? liveAnswer : null,
+      size: mounted ? liveSize : null,
+    };
+  }
+  const isCurrent = (attempt: number): boolean =>
+    attempt === attemptNo && (liveMode === "starting" || liveMode === "connected");
+
+  /** A stop names only the lease: a newer attempt on it that has sent its start owns the stream. */
+  const newerHolds = (attempt: number, leaseId: string): boolean =>
+    attempt !== attemptNo &&
+    attemptLease === leaseId &&
+    (liveMode === "starting" || liveMode === "connected") &&
+    startState !== "none";
+
+  function liveOffer(attempt: number, sdp: string): void {
+    if (!isCurrent(attempt) || liveMode !== "starting" || startState !== "none") return;
+    const from = attemptSession;
+    if (from === null) return;
+    if (sdp.length === 0 || sdp.length > DESKTOP_LIVE_SDP_MAX) {
+      failLive(FAILED);
+      return;
+    }
+    const leaseId = attemptLease;
+    startState = "inflight";
+    from.desktopLiveStart(leaseId, sdp).then(
+      (result) => {
+        if (!isCurrent(attempt) || startState !== "inflight") {
+          // Cancelled while the request was out: the stream it opened is stopped, its answer dropped.
+          if (result.ok && !newerHolds(attempt, leaseId)) stopQuietly(from, leaseId);
+          return;
+        }
+        if (result.ok && typeof result.answer === "string" && result.answer.length > 0) {
+          startState = "done";
+          liveAnswer = { attempt, sdp: result.answer };
+          iceTimer = schedule(() => {
+            iceTimer = null;
+            if (isCurrent(attempt) && liveMode === "starting") failLive(NO_PATH);
+          }, LIVE_ICE_MS);
+          deps.onChange();
+          return;
+        }
+        // An ok without an answer holds a stream nobody can finish: stop it.
+        startState = result.ok ? "done" : "none";
+        failLive(result.ok ? FAILED : reasonStatus(result.reason));
+      },
+      () => {
+        if (!isCurrent(attempt) || startState !== "inflight") {
+          if (!newerHolds(attempt, leaseId)) stopQuietly(from, leaseId);
+          return;
+        }
+        // The Mac may have started it before the link broke.
+        stopQuietly(from, leaseId);
+        startState = "none";
+        failLive(FAILED);
+      },
+    );
+  }
+
+  function liveEvent(attempt: number, event: DesktopLiveEvent): void {
+    if (!isCurrent(attempt)) return;
+    if (event.t === "size") {
+      liveSize = { w: event.w, h: event.h };
+      deps.onChange();
+      return;
+    }
+    if (event.t === "error") {
+      failLive(FAILED);
+      return;
+    }
+    const state = event.state;
+    if (state === "connected" || state === "completed") {
+      graceTimer?.cancel();
+      graceTimer = null;
+      if (liveMode === "starting" && startState === "done") {
+        iceTimer?.cancel();
+        iceTimer = null;
+        liveMode = "connected";
+        deps.onChange();
+      }
+    } else if (state === "disconnected") {
+      // A blip: five seconds' grace before it counts (OD-D7).
+      if (liveMode === "connected" && graceTimer === null) {
+        graceTimer = schedule(() => {
+          graceTimer = null;
+          if (isCurrent(attempt)) failLive(LOST);
+        }, LIVE_ICE_MS);
+      }
+    } else if (state === "failed" || state === "closed") {
+      failLive(liveMode === "connected" ? LOST : NO_PATH);
+    }
+  }
   /** The clock runs for the countdown, or while a closing note is up. */
   const wantsTick = (): boolean =>
     !disposed && active && (lease() !== undefined || endedUntil > deps.now());
@@ -256,6 +517,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       } else if (now?.extensions !== before?.extensions) {
         note = null;
       }
+      syncLive();
       arm();
       void pull();
       deps.onChange();
@@ -263,6 +525,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
     setActive(next) {
       if (active === next) return;
       active = next;
+      syncLive();
       arm();
       if (next) {
         pulledAt = Number.NEGATIVE_INFINITY;
@@ -276,6 +539,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
         return note !== null && endedUntil > deps.now() ? { kind: "ended", note } : null;
       }
       const leftMs = notice.receivedAt + current.expiresInMs - deps.now();
+      const live = liveView();
       return {
         kind: "live",
         leaseId: current.leaseId,
@@ -295,12 +559,16 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
             ? { uri: picture.uri, width: picture.width, height: picture.height }
             : null,
         note,
+        ...(live === undefined ? {} : { live }),
       };
     },
+    liveOffer,
+    liveEvent,
     toggle() {
       if (lease() === undefined) return;
       expanded = !expanded;
       if (expanded) pulledAt = Number.NEGATIVE_INFINITY;
+      syncLive();
       arm();
       void pull();
       deps.onChange();
@@ -321,6 +589,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
     },
     clear() {
       extendText = String(LEASE_DEFAULT_MINUTES);
+      endLive();
       session = null;
       notice = null;
       picture = null;
@@ -331,6 +600,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
     },
     dispose() {
       disposed = true;
+      endLive();
       picture = null;
       arm();
     },
