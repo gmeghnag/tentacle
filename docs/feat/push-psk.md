@@ -226,7 +226,41 @@ None.
 
 *Mutations run and reverted (each broke the named test):* ignore `psk` in `secret` (11 fail) · mode `0x02` (8) · empty `psk_id` (9) · swap `publicKey`/`psk` (9) · accept a v1 record via a defaulted psk (1) · accept v1 by version (1) · envelope `v: 2` (12, after adding the `PushEnvelopeSchema` check the daemon's payload needed).
 
-**S3–S5 — pending** (mobile TS, Swift, e2e harness, SECURITY.md, changelog).
+### Execution (third pass: S3–S5)
+
+*— claude-opus-5-5, 2026-12-04*
+
+**S3, app TypeScript: done.** New `push-psk.ts` makes one secret per computer, saves it, reads it back, and runs one job at a time per computer. Registration sends the secret only after it is saved. A removed computer's secret is deleted, after a second look at the store.
+
+**S4, Swift: done.** `openPush` and `openActivityState` need the 32-byte secret. `bun run test:swift`: 21 tests, 0 failures. Gate G1 is now a permanent test (`testCryptoKitOpensThePublishedAuthPskVector`).
+
+**S5: code done, simulator not run.** The e2e harness, `SECURITY.md` and the changelog are updated.
+
+**Choices the plan left open**
+- `push-manager.ts` looks up the computer's key. If the record is gone, no secret is made and nothing is sent.
+- The second look before a delete reads the computer store, not the directory, because the store is updated first when a computer is paired again.
+- A secret whose `v` is present but not 1 counts as unknown: it throws and stays as it is. A record with no `v` is garbage and is replaced.
+
+**Checks run:** 19 app test files covering this change, 259 pass, 0 fail. After that, one type fix (`push-manager.test.ts`, re-run: 49 pass), formatting and comments. `tsc -p apps/mobile` and Biome on `apps/mobile`: clean. The full gate was not run here.
+
+**Mutations, applied in memory so the tree never changed. All caught:**
+
+| Broken on purpose | Failing tests |
+|---|---|
+| No per-computer queue | 3 |
+| Registered before the save finished | 3 |
+| Raw secret in the fingerprint | 2 |
+| Deleted despite a `broken` record | 1 |
+| No second look before a delete | 1 |
+| Deleted after a refused directory write | 1 |
+| Read error treated as absent | 1 |
+
+**Not done**
+- **Mutation "Swift falls back to the old initializer".** It needs an edit in the tree, and a reviewer was working there.
+- **Simulator flows 22 and push-placeholder.** Same reason: the build could have included the reviewer's deliberate breakage. Run `scripts/e2e-gate.sh` with `--only` for each once the tree is quiet.
+- **Red before green, as the plan describes it.** The new app tests were written after the code. Only the mutations above show that they can fail.
+
+**Chain problem:** other agents reviewed, fixed and committed on this branch while this pass was still running. So `f044da00`, `4999ec3b` and `06bedda1` contain parts of S3–S5 under other labels, and `git diff HEAD~1` does not show all of it.
 
 ## Review
 

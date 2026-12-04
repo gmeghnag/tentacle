@@ -44,9 +44,7 @@ describe("sealPushMessage + payloadFor", () => {
   test("the payload really opens with the device key and the computer's pinned key", () => {
     // Mutation: hand-write `tp` → the app's decrypt path is never exercised, and
     // every notification flow would pass on a payload nothing can open.
-    const sealed = sealPushMessage(message(), computerSk, device, (n) =>
-      new Uint8Array(n).fill(3),
-    );
+    const sealed = sealPushMessage(message(), computerSk, device, (n) => new Uint8Array(n).fill(3));
     const payload = payloadFor(sealed);
     const tp = payload.tp as { v: number; k: string; e: string; c: string };
     expect(tp.v).toBe(1);
@@ -62,16 +60,12 @@ describe("sealPushMessage + payloadFor", () => {
   });
 
   test("the outer `aps` carries mutable-content so the NSE runs (task 16 P4)", () => {
-    const sealed = sealPushMessage(message(), computerSk, device, (n) =>
-      new Uint8Array(n).fill(3),
-    );
+    const sealed = sealPushMessage(message(), computerSk, device, (n) => new Uint8Array(n).fill(3));
     expect(payloadFor(sealed).aps["mutable-content"]).toBe(1);
   });
 
   test("a flow can place a HOSTILE aps (F5), and the envelope is unchanged", () => {
-    const sealed = sealPushMessage(message(), computerSk, device, (n) =>
-      new Uint8Array(n).fill(3),
-    );
+    const sealed = sealPushMessage(message(), computerSk, device, (n) => new Uint8Array(n).fill(3));
     const plain = payloadFor(sealed);
     const hostile = payloadFor(sealed, { category: "tentacle.ask", alert: { body: "rm -rf /" } });
     expect(hostile.tp).toEqual(plain.tp);

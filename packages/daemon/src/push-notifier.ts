@@ -11,7 +11,7 @@ import { scheduleOutcomeNeedsHuman } from "@tentacle/core";
  *  2. **The message** (`@tentacle/protocol`'s `PushMessage` + `fitPushMessage`):
  *     what a phone shows once it has opened the seal, clipped to what one
  *     sealed push can carry.
- *  3. **The seal** (`@tentacle/transport/push`): HPKE Auth mode, sender = this
+ *  3. **The seal** (`@tentacle/transport/push`): HPKE AuthPSK, sender = this
  *     computer's static key, recipient = the DEVICE's push key. Apple and the
  *     relay only ever carry a ciphertext (F5/F6).
  *  4. **The sink** (P8's relay link): the transport, injected.

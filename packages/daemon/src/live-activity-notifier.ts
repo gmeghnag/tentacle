@@ -11,7 +11,7 @@
  *     to the 1024-byte bucket by the rules — L2's gate).
  *  3. **The seal** (`@tentacle/transport/push`'s `sealActivity`): HPKE AuthPSK,
  *     sender = this computer's static key, recipient = the DEVICE's push key,
- *     `info` = "tentacle-la/1", `aad` = `kid ‖ slot`. Apple and the relay only
+ *     `info` = "tentacle-la/2", `aad` = `kid ‖ slot`. Apple and the relay only
  *     ever carry a ciphertext (F5), and a state cannot be moved to another
  *     activity (F7).
  *  4. **The sink** (the relay link, injected): a `liveactivity` frame.

@@ -6,8 +6,8 @@ import { normalizePermissionReply } from "@tentacle/client";
  * The security rule this file exists for: **nothing a notification carries can
  * make the phone send an answer.** `userInfo.tn` (the relay-visible hints) is
  * never trusted — the response's `userInfo.tp` is re-OPENED here with the app's
- * own push keys and the computer key pinned at pairing (task 16's `openPush`,
- * HPKE Auth), and `requestId`, the offered option kinds and the reply bound come
+ * own push keys, the secret shared with that computer and the computer key pinned
+ * at pairing (task 16's `openPush`, HPKE AuthPSK), and `requestId`, the offered option kinds and the reply bound come
  * from THAT plaintext. A forged push, a rewritten payload or a notification the
  * NSE never touched therefore yields `refuse: unverified`, and nothing is sent
  * (F4/F5/F6).

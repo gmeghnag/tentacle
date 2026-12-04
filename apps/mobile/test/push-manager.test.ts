@@ -228,7 +228,7 @@ describe("the push secret (docs/feat/push-psk.md)", () => {
     const client = fakeClient();
     await Promise.all([manager.sync("c1.a", () => client), manager.sync("c1.b", () => client)]);
     expect(client.registers).toHaveLength(2);
-    expect(client.registers[1]?.psk).toBe(client.registers[0]?.psk);
+    expect(new Set(client.registers.map((sent) => sent.psk)).size).toBe(1);
     expect(phone.order).toEqual(["saved"]);
   });
 
