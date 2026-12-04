@@ -803,3 +803,97 @@ green are the PC runs.
 Only the 5 rows were left as «untriaged».
 
 VERDICT: RC
+
+### Fix round 7
+
+*— deepseek, 2026-12-04*
+
+The owner approved one more round on the Windows test PC. The clone was updated from a `git bundle`
+of this branch (no GitHub there) and `git checkout`ed, so this time the tree is the branch itself, not
+a patch on top of the merge. Long runs went through a one-shot scheduled task (a bare `Start-Process`
+child dies with the ssh session — measured: two runs stopped that way, mid-file, with no summary).
+Every run below is serial, per file unless said otherwise, `tasklist` idle first, nothing left running.
+
+**The ONE open item (5 `resolvePodBinary` rows) — cause: a leaked `TENTACLE_POD_BIN`; the rows are now
+order-independent. Closed, test-only, no product bug, no new follow-up.**
+
+The 5 rows could not be reproduced by anything about this file or about load:
+- alone, PC idle: **17 pass / 2 fail in 4.87 s** — the 2 fails are `version marker in a real compiled
+  binary (D2)`, i.e. item 13, untouched here; all 6 `resolvePodBinary` rows `(pass)`.
+- again, right after the full suite (the round-6 shape): **17 / 2 in 4.90 s**.
+- the whole package in ONE process, 257 files / 3792 tests / 246 s: `pod-binary-build` **17 / 2**.
+- the full serial suite (below): `pod-binary-build` **17 / 2**, the 5 rows `(pass)`.
+
+What *does* produce exactly the round-6 shape is a leftover environment value. Bun runs every test
+file in ONE process (`--parallel` is the opt-in, and a serial full run does not use it), and
+`scripts/test-env-guard.ts` deletes every `TENTACLE_*` at process start — so a `TENTACLE_POD_BIN`
+present inside those rows can only have been left by another test file in the same process. Four files
+set it in a hook to inject a fake 8-byte binary (`engine-docker`, `engine-k8s`, `engine-runtime`,
+`session-hop-targets`), and `resolvePodBinary` reads it as its FIRST override
+(`pod-binary-build.ts:341`) — which matches the round-6 symptom exactly, 5 red and *the first row
+green*, because that row sets its own override.
+
+Red, deterministically (the mechanism, not a guess): a throwaway file in the PC clone (never committed)
+that sets `TENTACLE_POD_BIN` to a stale path in a `beforeAll` and has no restore — the same shape as a
+file whose restore hook bun drops when it aborts — run in front of the test file in one `bun test`:
+
+```
+(pass) resolvePodBinary > TENTACLE_POD_BIN override is read directly (no cache, no build)
+(fail) resolvePodBinary > a cache miss builds into the cache and returns the bytes   [Expected length: 1, Received length: 0]
+(fail) resolvePodBinary > a cache hit does not rebuild                              [Expected: "CACHED-BYTES", Received: "01234567"]
+(fail) resolvePodBinary > a prebuilt in <configDir>/bin is used before the repo cache/build …
+(fail) resolvePodBinary > configDir without the prebuilt falls through to the repo cache/build
+(fail) resolvePodBinary > a failed build throws with a helpful hint (no stale cache entry)
+13 pass / 7 fail  (5 of them these rows, 2 the known compiled-binary rows)
+```
+
+Green after the fix, same command: **18 pass / 2 fail** (only the two compiled-binary rows; the 12
+rows of this file all green, 4.29 s).
+
+The fix is `packages/cli/test/pod-binary-build.test.ts:33-46` — a `beforeEach` in the
+`resolvePodBinary` describe that deletes `TENTACLE_POD_BIN`, plus the `beforeEach` import. No
+expectation is added, relaxed or removed: the rows still assert the full resolution order, and the
+override-first behaviour is still pinned by the first row (which sets its own value after the hook).
+The release block in the same file already used `withoutPodBinEnv` for the same reason; this extends
+that precondition to the six rows that lacked it. Which file leaked in round 6's run cannot be named
+now — that run's log is gone and each of the four restores lives in a hook bun drops when it aborts a
+file — but the value can no longer reach these rows, on any host, in any order.
+
+**The full SERIAL suite on the Windows test PC at this tree, after the fix** — `bun test`, no
+arguments, one detached run, PC idle:
+
+| | round 6 (108a9eae) | round 7, before the fix | round 7, after the fix |
+|---|---|---|---|
+| pass | 24340 | 24396 | **24396** |
+| skip | 158 | 158 | **158** |
+| fail | 37 | 22 | **22** |
+| errors («between tests») | 3 | 3 | **3** |
+| tests / files | 24535 / 1684 | 24576 / 1684 | **24576 / 1684** |
+| wall | 1241.79 s | 1057.23 s | **1021.83 s** |
+
+**37 → 22 is the round-6 run's own load, and the 5 rows are part of it.** The 22 are the same families
+round 4/6 listed (desktop-link and desktop-actions-e2e timeouts, the TLS/`ws` socket-error rows,
+`confinement`'s case variant, `packages-cmd` N2 = item 14, and the 2 compiled-binary rows of item 13);
+`pod-binary-build`'s 5 `resolvePodBinary` rows are `(pass)` in **all three** runs of this round. The fix
+cannot move the count: it only removes a value from the env, and the rows were already green here — so
+the row is identical before and after, which is what the table shows.
+
+**The round-6 NIT, corrected** (Review 6, item 2): `no-personal-details`'s 40.7 s did come from that
+round's own untracked run log in the clone, so «a real test-only bug» says too much — it was a limit a
+large untracked file blew, not a defect in the scan. `SCAN_MS = 120_000` stays (it hides nothing).
+
+**Follow-up proposals:** item 13 is narrowed back to what it started as — `pod-binary-build`'s **2**
+compiled-binary rows (a real `bun build --compile` writes `tentacle.exe`; the marker read finds
+nothing, ENOENT at `version-marker.ts:174`). Its round-6 extension («also 5 `resolvePodBinary` rows»)
+is withdrawn: those were a test-side env leak, fixed here. No new item; items 1–12 and 14 unchanged.
+
+**Red before green (§9):** the red is the leak file's run quoted above (5 rows, quoted assertions), the
+green is the same command after the `beforeEach`; plus the four runs that bound the cause (alone, after
+the heavy run, whole package, full suite). The Mac gate proves the fix is not Mac-only: `bun test
+packages/cli/test/pod-binary-build.test.ts` → **19 pass / 0 fail**.
+
+**Gate (Mac):** the touched file 19 pass / 0 fail; `bun run typecheck` clean; `bun run lint` clean
+(`biome check .`, 3167 files). Full `bun run check` not run (the PC run above is the suite evidence).
+
+Nothing is left running on the Windows test PC: the one-shot tasks were deleted, and `tasklist` shows
+no `bun` / `cargo` / `tentacle-desktop`.
