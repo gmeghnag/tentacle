@@ -28,6 +28,7 @@ import {
   writeDaemonRecord,
 } from "@tentacle/daemon";
 import type { ByteCarrier } from "@tentacle/transport";
+import { nobleKem } from "@tentacle/transport/kem";
 import { generateStaticKeypair, systemRandom } from "@tentacle/transport/noise";
 import { createPairingHooks as createHooks, sasOfPrompt } from "../e2e/pairing.ts";
 import { projectRecordId } from "../src/computer-store.ts";
@@ -126,6 +127,8 @@ async function claim(
     perProject: true,
     dial,
     random: systemRandom,
+    // The phone's ML-KEM: noble, the app's backend until P2–P4.
+    kem: nobleKem(systemRandom),
     onCompare: (code) => {
       sas = code;
     },

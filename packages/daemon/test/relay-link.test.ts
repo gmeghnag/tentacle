@@ -17,6 +17,7 @@ import { PROTOCOL_VERSION } from "@tentacle/protocol";
 import { type ByteCarrier, type CarrierFrame, carrierFrameOf } from "@tentacle/transport";
 import { RpcPeer } from "@tentacle/transport";
 import { NoiseError, noiseInitiator, publicKeyOf, systemRandom } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { relayIdOf } from "@tentacle/transport/relay-id";
 import { startRelay } from "../../../apps/relay/src/server.ts";
 import { DeviceAuthority } from "../src/device-authority.ts";
@@ -458,6 +459,7 @@ describe("hostile relay: a flipped byte in a spliced frame (F5)", () => {
     const phone = await dialPhone(link.address);
     cleanups.push(() => phone.ws.close());
     const failure = await noiseInitiator(phone.channel, {
+      kem: bunPq,
       staticKey: key(2),
       remoteStatic: identity.identity.publicKey,
       random: systemRandom,
@@ -519,6 +521,7 @@ describe("the end-to-end proof: a phone reaches a session THROUGH the relay", ()
     const phone = await dialPhone(h.link.address);
     cleanups.push(() => phone.ws.close());
     const secure = await noiseInitiator(phone.channel, {
+      kem: bunPq,
       staticKey: key(2),
       remoteStatic: identity.identity.publicKey,
       random: systemRandom,
@@ -561,6 +564,7 @@ describe("revoke closes the relay stream within one authority poll (F11)", () =>
       phoneClosed = true;
     });
     const secure = await noiseInitiator(phone.channel, {
+      kem: bunPq,
       staticKey: key(2),
       remoteStatic: identity.identity.publicKey,
       random: systemRandom,
@@ -611,6 +615,7 @@ describe("today's phone over the relay: zero steps after the upgrade (Q3, review
     const phone = await dialPhone(h.link.address);
     cleanups.push(() => phone.ws.close());
     const secure = await noiseInitiator(phone.channel, {
+      kem: bunPq,
       staticKey: key(2),
       remoteStatic: identity.identity.publicKey,
       random: systemRandom,
@@ -738,6 +743,7 @@ describe("the limiter slot ends EXACTLY once per stream", () => {
     await waitFor(() => h.link.isConnected(), "the link to register");
     const phone = await dialPhone(h.link.address);
     const secure = await noiseInitiator(phone.channel, {
+      kem: bunPq,
       staticKey: key(2),
       remoteStatic: identity.identity.publicKey,
       random: systemRandom,
@@ -781,6 +787,7 @@ describe("a phone that walks away mid-handshake frees its limiter slot", () => {
     const second = await dialPhone(h.link.address);
     cleanups.push(() => second.ws.close());
     const secure = await noiseInitiator(second.channel, {
+      kem: bunPq,
       staticKey: key(2),
       remoteStatic: identity.identity.publicKey,
       random: systemRandom,
@@ -816,6 +823,7 @@ describe("a key that is not in the registry gets no session (F5/F6, unchanged de
     const phone = await dialPhone(h.link.address);
     cleanups.push(() => phone.ws.close());
     const failure = await noiseInitiator(phone.channel, {
+      kem: bunPq,
       staticKey: key(9),
       remoteStatic: identity.identity.publicKey,
       random: systemRandom,
@@ -1166,6 +1174,7 @@ describe("E2E v2 over the relay leg (docs/feat/noise-binary-carrier.md)", () => 
         setOnClose: () => {},
       };
       const secure = await noiseInitiator(phone, {
+        kem: bunPq,
         staticKey: key(2),
         remoteStatic: identity.identity.publicKey,
         random: systemRandom,

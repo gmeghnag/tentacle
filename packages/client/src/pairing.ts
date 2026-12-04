@@ -33,6 +33,7 @@ import {
 } from "@tentacle/protocol";
 import { type ByteCarrier, RpcError, RpcPeer } from "@tentacle/transport";
 import { type Random, pairingSas, publicKeyOf } from "@tentacle/transport/noise";
+import type { PqKem } from "@tentacle/transport/pq-native";
 import { type FirstAnsweringOptions, firstAnswering, isTerminalDialError } from "./address-dial.ts";
 import { channelErrorFromNoise, secureChannelFactory } from "./secure-channel.ts";
 /** A `device/pair` refusal, with the reason the daemon gave (never text-matched). */
@@ -57,6 +58,13 @@ export interface PairDeviceOptions {
    * Keychain (this-device-only), NOT by this function: the app owns its key.
    */
   readonly deviceKey: Uint8Array;
+  /**
+   * The ML-KEM backend this end runs (`PqKem`). Required, no default: the phone
+   * passes `nobleKem(random)` (Hermes has no WebCrypto) and the laptop `bunPq`
+   * (Bun's BoringSSL) — `@tentacle/client` itself imports neither
+   * (docs/feat/pq-native-computer.md O2).
+   */
+  readonly kem: PqKem;
   /** The name the human is asked to confirm on the computer. */
   readonly name: string;
   /**
@@ -189,6 +197,7 @@ async function pairOn(channel: ByteCarrier, options: PairDeviceOptions): Promise
     staticKey: options.deviceKey,
     remoteStatic: options.payload.key,
     random: options.random,
+    kem: options.kem,
   });
   // A dial failure is already the transport's own `ChannelError`, and
   // `secureChannelFactory` maps a failed handshake itself (`denied` →

@@ -85,11 +85,11 @@ the elliptic-curve cryptography it relies on is broken later ("harvest now, decr
 published session apps). Forging those would need a quantum computer at the moment of the
 attack, not a recording made today, so it is less urgent; hybrid post-quantum
 authentication is being designed now, and will ask you to pair your devices again once.
-ML-KEM-768 comes from `@noble/post-quantum`, pinned to an exact version and the same code
-on every end. It has not been independently audited; our tests check it against the NIST
-vectors and a second implementation, and we are moving to native implementations (Bun on
-the computer, the platform's own crypto on the phone) where they exist. Update the app and
-tentacle together; no new pairing is needed for v0.13.0.
+On the computer (the daemon and `tentacle connect`) ML-KEM-768 comes from Bun's built-in
+BoringSSL. The phone still uses `@noble/post-quantum`, pinned to an exact version; it has
+not been independently audited, and the app will move to the platform's own native crypto
+where it exists. Our tests check both against the NIST vectors and against each other.
+Update the app and tentacle together; no new pairing is needed for v0.13.0.
 
 Threat model and how to report a vulnerability: [SECURITY.md](SECURITY.md).
 

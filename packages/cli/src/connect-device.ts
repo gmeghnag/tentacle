@@ -33,6 +33,7 @@ import {
   generateStaticKeypair,
   systemRandom,
 } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { type KeyStores, dropKey, loadKey, storeKey } from "./connect-keys.ts";
 import {
   type ComputerRecord,
@@ -148,6 +149,8 @@ export function deviceDial(
             staticKey: deviceKey,
             remoteStatic,
             random: deps.random ?? systemRandom,
+            // This laptop's ML-KEM: Bun's BoringSSL (docs/feat/pq-native-computer.md).
+            kem: bunPq,
           })(),
       },
       memory,
@@ -458,6 +461,7 @@ export async function pairLaptop(
       name: deviceName(deps.hostname),
       dial: deps.dial ?? ((address) => webSocketCarrierFactory(address)),
       random,
+      kem: bunPq,
       // A record is per project, and a current daemon refuses a pair without it.
       perProject: true,
       onCompare: (sas) => {

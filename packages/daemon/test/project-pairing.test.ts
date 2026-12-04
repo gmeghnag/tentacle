@@ -21,6 +21,7 @@ import {
   createChannelPair,
 } from "@tentacle/transport";
 import { noiseInitiator, publicKeyOf, systemRandom } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { Connection } from "../src/connection.ts";
 import { acceptDevice } from "../src/device-accept.ts";
 import { DeviceAuthority } from "../src/device-authority.ts";
@@ -157,6 +158,7 @@ function acceptOn(a: DeviceAuthority, host: SessionHost = dummyHost) {
 
 async function handshake(phone: ByteCarrier, privateKey: Uint8Array, computer: Uint8Array) {
   const secure = await noiseInitiator(phone, {
+    kem: bunPq,
     staticKey: privateKey,
     remoteStatic: computer,
     random: systemRandom,

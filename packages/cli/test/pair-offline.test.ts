@@ -48,6 +48,7 @@ import {
 } from "@tentacle/protocol";
 import { type ByteCarrier, type CarrierFrame, RpcPeer, carrierFrameOf } from "@tentacle/transport";
 import { noiseInitiator, systemRandom } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { relayIdOf } from "@tentacle/transport/relay-id";
 import { startRelay } from "../../../apps/relay/src/server.ts";
 import type { InterfaceEntry } from "../src/pair-addresses.ts";
@@ -531,6 +532,7 @@ async function pairOverRelay(qr: string, deviceKey: Uint8Array): Promise<unknown
   const raw = await dialRelay(decodeURIComponent(address));
   try {
     const secure = await noiseInitiator(raw.channel, {
+      kem: bunPq,
       staticKey: deviceKey,
       remoteStatic,
       random: systemRandom,

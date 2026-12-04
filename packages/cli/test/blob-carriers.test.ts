@@ -19,6 +19,7 @@ import {
   noiseResponder,
   systemRandom,
 } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 
 const CHUNK = 256 * 1024;
 type Endpoint = Parameters<typeof messagePortChannel>[0];
@@ -158,6 +159,7 @@ describe("a blob upload crosses every carrier as byte frames (T7)", () => {
     const [c, d] = createByteCarrierPair();
     const [client, secured] = await Promise.all([
       noiseInitiator(c, {
+        kem: bunPq,
         staticKey: device.privateKey,
         remoteStatic: daemon.publicKey,
         random: systemRandom,
@@ -166,6 +168,7 @@ describe("a blob upload crosses every carrier as byte frames (T7)", () => {
         },
       }),
       noiseResponder(d, {
+        kem: bunPq,
         staticKey: daemon.privateKey,
         authorize: () => true,
         random: systemRandom,

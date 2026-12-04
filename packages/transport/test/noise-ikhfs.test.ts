@@ -11,6 +11,11 @@ import {
   KEM_MESSAGE_BYTES,
   KEM_PUBLIC_KEY_BYTES,
   KEM_SEED_BYTES,
+  KEM_SHARED_SECRET_BYTES,
+  KemError,
+  kemDecapsulate,
+  kemEncapsulate,
+  kemKeygen,
 } from "../src/kem.ts";
 import {
   DHLEN,
@@ -51,37 +56,77 @@ const ALLOW = Uint8Array.of(0);
 const status = (n: number): Uint8Array => new Uint8Array(n).fill(0x5a);
 
 function ours(overrides: { seed?: Uint8Array; message?: Uint8Array } = {}) {
+  // The two KEM halves the caller would compute asynchronously, injected here so
+  // this test stays sync and byte-exact: the seed gives the encapsulation key,
+  // and the responder encapsulates to exactly that key.
+  const keys = kemKeygen(overrides.seed ?? SEED);
+  const message = overrides.message ?? MESSAGE;
   const initiator = new IkHfsInitiator({
     staticKey: SI,
     ephemeralKey: EI,
     remoteStatic: refPublicKey(SR),
-    kemSeed: overrides.seed ?? SEED,
     prologue: PROLOGUE,
   });
   const responder = new IkHfsResponder({
     staticKey: SR,
     ephemeralKey: ER,
-    kemMessage: overrides.message ?? MESSAGE,
     prologue: PROLOGUE,
   });
-  return { initiator, responder };
+  return { initiator, responder, keys, message };
 }
 
-/** Both roles of one handshake, run to split. */
-function run(
-  initiator: IkHfsInitiator,
-  responder: IkHfsResponder,
-): {
+/** Both roles of one handshake, run to split — the KEM on both sides of the seam. */
+function run(parts: ReturnType<typeof ours>): {
   m1: Uint8Array;
   m2: Uint8Array;
   a: ReturnType<IkHfsInitiator["split"]>;
   b: ReturnType<IkHfsResponder["split"]>;
 } {
-  const m1 = initiator.writeMessage1(EMPTY);
+  const { initiator, responder, keys, message } = parts;
+  const m1 = initiator.writeMessage1(EMPTY, keys.publicKey);
   responder.readMessage1(m1);
-  const m2 = responder.writeMessage2(ALLOW);
-  initiator.readMessage2(m2);
+  // The responder's `kemEncaps` input is what message 1 carried.
+  expect(hex(responder.encapsulationKey)).toBe(hex(keys.publicKey));
+  const sent = kemEncapsulate(responder.encapsulationKey, message);
+  const m2 = responder.writeMessage2(ALLOW, { ct: sent.cipherText, ss: sent.sharedSecret });
+  // The initiator's `kemDecaps` input is what message 2 carried, and its secret
+  // is the one the responder mixed in: the seam's contract, both sides.
+  const ct = initiator.readMessage2(m2);
+  const shared = kemDecapsulate(ct, keys.secretKey);
+  expect(hex(shared)).toBe(hex(sent.sharedSecret));
+  expect(initiator.finishMessage2(shared)).toEqual(ALLOW);
   return { m1, m2, a: initiator.split(), b: responder.split() };
+}
+
+/** The pinned keypair: the seed's encapsulation key and its decapsulation key. */
+const PINNED_KEYS = kemKeygen(SEED);
+
+/** Our message 1, carrying the pinned encapsulation key unless a test injects another. */
+function message1(initiator: IkHfsInitiator, ek: Uint8Array = PINNED_KEYS.publicKey): Uint8Array {
+  return initiator.writeMessage1(EMPTY, ek);
+}
+
+/** The ciphertext/secret pair for a responder that already read message 1. */
+function pairFor(
+  responder: IkHfsResponder,
+  message: Uint8Array = MESSAGE,
+): { ct: Uint8Array; ss: Uint8Array } {
+  const sent = kemEncapsulate(responder.encapsulationKey, message);
+  return { ct: sent.cipherText, ss: sent.sharedSecret };
+}
+
+/** Our message 2: allow, encapsulated to the key message 1 carried. */
+function allow(responder: IkHfsResponder, message: Uint8Array = MESSAGE): Uint8Array {
+  return responder.writeMessage2(ALLOW, pairFor(responder, message));
+}
+
+/** Message 2 in, its ciphertext decapsulated, the rest of the transcript. */
+function accept(
+  initiator: IkHfsInitiator,
+  flight: Uint8Array,
+  secretKey: Uint8Array = PINNED_KEYS.secretKey,
+): Uint8Array {
+  return initiator.finishMessage2(kemDecapsulate(initiator.readMessage2(flight), secretKey));
 }
 
 const kindOf = (fn: () => unknown): string | undefined => {
@@ -133,8 +178,8 @@ describe("the hybrid protocol", () => {
   });
 
   test("our two roles agree, and each message is exactly its size", () => {
-    const { initiator, responder } = ours();
-    const { m1, m2, a, b } = run(initiator, responder);
+    const parts = ours();
+    const { m1, m2, a, b } = run(parts);
     expect(m1.length).toBe(IKHFS_MESSAGE_1_BYTES);
     expect(m2.length).toBe(IKHFS_MESSAGE_2_BYTES);
     expect(hex(a.handshakeHash)).toBe(hex(b.handshakeHash));
@@ -154,7 +199,7 @@ describe("the hybrid protocol", () => {
     const m1 = await ref.writeMessage1(EMPTY);
     expect(m1.length).toBe(IKHFS_MESSAGE_1_BYTES);
     responder.readMessage1(m1);
-    const m2 = responder.writeMessage2(ALLOW);
+    const m2 = allow(responder);
     expect(await ref.readMessage2(m2)).toEqual(ALLOW);
     const b = responder.split();
     const a = ref.split();
@@ -170,12 +215,12 @@ describe("the hybrid protocol", () => {
       kem: { ops: bunKem },
     });
     const { initiator } = ours();
-    const m1 = initiator.writeMessage1(EMPTY);
+    const m1 = message1(initiator);
     await ref.readMessage1(m1);
     expect(hex(ref.remoteStatic)).toBe(hex(refPublicKey(SI)));
     const m2 = await ref.writeMessage2(ALLOW);
     expect(m2.length).toBe(IKHFS_MESSAGE_2_BYTES);
-    expect(initiator.readMessage2(m2)).toEqual(ALLOW);
+    expect(accept(initiator, m2)).toEqual(ALLOW);
     const a = initiator.split();
     const b = ref.split();
     expect(hex(a.handshakeHash)).toBe(hex(b.handshakeHash));
@@ -197,10 +242,10 @@ describe("the pinned transcript (vectors/noise-ikhfs-v3.json)", () => {
     expect(pinned.init_remote_static).toBe(hex(refPublicKey(SR)));
 
     const { initiator, responder } = ours();
-    const m1 = initiator.writeMessage1(EMPTY);
+    const m1 = message1(initiator);
     responder.readMessage1(m1);
-    const m2 = responder.writeMessage2(ALLOW);
-    initiator.readMessage2(m2);
+    const m2 = allow(responder);
+    expect(accept(initiator, m2)).toEqual(ALLOW);
     const a = initiator.split();
     const b = responder.split();
     const [one, two] = pinned.messages;
@@ -221,7 +266,7 @@ describe("the pinned transcript (vectors/noise-ikhfs-v3.json)", () => {
 describe("no fallback", () => {
   test("a v2 reference responder refuses our message 1 (other name, other prologue)", async () => {
     const { initiator, responder } = ours();
-    const m1 = initiator.writeMessage1(EMPTY);
+    const m1 = message1(initiator);
     expect(await responder.readMessage1(m1)).toEqual(EMPTY);
     const old = new RefResponder({
       staticKey: SR,
@@ -243,7 +288,7 @@ describe("no fallback", () => {
     await oldResponder.readMessage1(await oldInitiator.writeMessage1(EMPTY));
     const oldMessage2 = await oldResponder.writeMessage2(ALLOW);
     const { initiator } = ours();
-    initiator.writeMessage1(EMPTY);
+    message1(initiator);
     expect(() => initiator.readMessage2(oldMessage2)).toThrow(NoiseError);
   });
 });
@@ -252,8 +297,8 @@ describe("the KEM secret is load-bearing", () => {
   test("the same X25519 keys with another kemMessage (32 B) give other transport keys", () => {
     const one = ours();
     const other = ours({ message: OTHER_MESSAGE });
-    const x = run(one.initiator, one.responder);
-    const y = run(other.initiator, other.responder);
+    const x = run(one);
+    const y = run(other);
     expect(hex(x.a.handshakeHash)).not.toBe(hex(y.a.handshakeHash));
     expect(transport(x.a, x.b)).not.toBe(transport(y.a, y.b));
   });
@@ -261,9 +306,7 @@ describe("the KEM secret is load-bearing", () => {
   test("the same X25519 keys with another kemSeed (64 B) give another transcript", () => {
     const one = ours();
     const other = ours({ seed: OTHER_SEED });
-    expect(hex(run(one.initiator, one.responder).a.handshakeHash)).not.toBe(
-      hex(run(other.initiator, other.responder).a.handshakeHash),
-    );
+    expect(hex(run(one).a.handshakeHash)).not.toBe(hex(run(other).a.handshakeHash));
   });
 });
 
@@ -294,7 +337,7 @@ describe("exact lengths, checked before any DH", () => {
 
     test(`message 2, ${what} → the length check, before any DH`, () => {
       const { initiator, responder } = ours();
-      responder.readMessage1(initiator.writeMessage1(EMPTY));
+      responder.readMessage1(message1(initiator));
       const error = thrown(() => initiator.readMessage2(sized(IKHFS_MESSAGE_2_BYTES, delta)));
       expect(error.kind).toBe("handshake-failed");
       expect(error.message).toContain(`${IKHFS_MESSAGE_2_BYTES} bytes`);
@@ -303,14 +346,60 @@ describe("exact lengths, checked before any DH", () => {
 
   test("a message 1 with a payload is refused when written (its size is fixed)", () => {
     const { initiator } = ours();
-    expect(kindOf(() => initiator.writeMessage1(Uint8Array.of(1, 2, 3)))).toBe("handshake-failed");
+    expect(
+      kindOf(() => initiator.writeMessage1(Uint8Array.of(1, 2, 3), PINNED_KEYS.publicKey)),
+    ).toBe("handshake-failed");
   });
 
   test("a status that is not one byte is refused when written", () => {
     const { initiator, responder } = ours();
-    responder.readMessage1(initiator.writeMessage1(EMPTY));
-    expect(kindOf(() => responder.writeMessage2(Uint8Array.of(0, 0)))).toBe("handshake-failed");
-    expect(kindOf(() => responder.writeMessage2(EMPTY))).toBe("handshake-failed");
+    responder.readMessage1(message1(initiator));
+    const pair = pairFor(responder);
+    expect(kindOf(() => responder.writeMessage2(Uint8Array.of(0, 0), pair))).toBe(
+      "handshake-failed",
+    );
+    expect(kindOf(() => responder.writeMessage2(EMPTY, pair))).toBe("handshake-failed");
+  });
+
+  test("injected KEM values are length-checked before any mixKey", () => {
+    const one = ours();
+    const shortEk = PINNED_KEYS.publicKey.subarray(1);
+    const ekError = thrown(() => message1(one.initiator, shortEk));
+    expect(ekError.kind).toBe("handshake-failed");
+    expect(ekError.message).toContain(`${KEM_PUBLIC_KEY_BYTES} bytes`);
+
+    for (const [field, value] of [
+      ["ct", new Uint8Array(KEM_CIPHERTEXT_BYTES - 1)],
+      ["ct", new Uint8Array(KEM_CIPHERTEXT_BYTES + 1)],
+      ["ss", new Uint8Array(KEM_SHARED_SECRET_BYTES - 1)],
+      ["ss", new Uint8Array(64)],
+    ] as const) {
+      // A fresh responder per case: a refused write still advances the step.
+      const case_ = ours();
+      case_.responder.readMessage1(message1(case_.initiator));
+      const valid = pairFor(case_.responder);
+      const broken = {
+        ct: field === "ct" ? value : valid.ct,
+        ss: field === "ss" ? value : valid.ss,
+      };
+      const error = thrown(() => case_.responder.writeMessage2(ALLOW, broken));
+      expect(error.kind).toBe("handshake-failed");
+      expect(error.message).toContain("ML-KEM");
+    }
+  });
+
+  test("finishMessage2 before readMessage2, or with a short secret, is refused", () => {
+    const one = ours();
+    const outOfOrder = thrown(() => one.initiator.finishMessage2(PINNED_KEYS.secretKey));
+    expect(outOfOrder.kind).toBe("handshake-failed");
+    expect(outOfOrder.message).toContain("out of order");
+
+    const { initiator, responder } = ours();
+    responder.readMessage1(message1(initiator));
+    initiator.readMessage2(allow(responder));
+    const short = thrown(() => initiator.finishMessage2(new Uint8Array(31)));
+    expect(short.kind).toBe("handshake-failed");
+    expect(short.message).toContain("shared secret must be 32 bytes");
   });
 });
 
@@ -327,7 +416,7 @@ describe("tampering with the KEM fields", () => {
   ] as const) {
     test(`e1, ${name} byte flipped → the responder refuses it (AEAD)`, () => {
       const { initiator, responder } = ours();
-      const m1 = Uint8Array.from(initiator.writeMessage1(EMPTY));
+      const m1 = Uint8Array.from(message1(initiator));
       const i =
         at === "mid"
           ? E1_START + Math.floor((E1_END - E1_START) / 2)
@@ -340,8 +429,8 @@ describe("tampering with the KEM fields", () => {
 
     test(`ekem1, ${name} byte flipped → the initiator refuses it (AEAD)`, () => {
       const { initiator, responder } = ours();
-      responder.readMessage1(initiator.writeMessage1(EMPTY));
-      const m2 = Uint8Array.from(responder.writeMessage2(ALLOW));
+      responder.readMessage1(message1(initiator));
+      const m2 = Uint8Array.from(allow(responder));
       const i =
         at === "mid"
           ? EKEM1_START + Math.floor((EKEM1_END - EKEM1_START) / 2)
@@ -355,7 +444,7 @@ describe("tampering with the KEM fields", () => {
 });
 
 describe("bad keys under a valid tag (built with the reference)", () => {
-  test("an ek with a coefficient ≥ q → no message 2, handshake-failed", async () => {
+  test("an ek with a coefficient ≥ q → no message 2, the encapsulation refuses it", async () => {
     const crafted = Uint8Array.from((await bunKem.keygen(SEED)).publicKey);
     // FIPS 203 packs e_k in 12-bit values; 0xff 0xff 0xff decodes to 4095 ≥ q = 3329.
     crafted.set([0xff, 0xff, 0xff], KEM_PUBLIC_KEY_BYTES - 35);
@@ -371,8 +460,10 @@ describe("bad keys under a valid tag (built with the reference)", () => {
     const m1 = await ref.writeMessage1(EMPTY);
     // The tag is valid, so message 1 reads (and the initiator is authenticated)…
     responder.readMessage1(m1);
-    // …and the encapsulation key check is what refuses, as handshake-failed.
-    expect(kindOf(() => responder.writeMessage2(ALLOW))).toBe("handshake-failed");
+    // …and the encapsulation key check is the backend's, which never guesses:
+    // the key reaches `encapsulationKey` as sent, and encapsulating to it throws.
+    expect(hex(responder.encapsulationKey)).toBe(hex(crafted));
+    expect(() => allow(responder)).toThrow(KemError);
   });
 
   test("a well-formed ct for another key → handshake-failed, never `denied`", async () => {
@@ -391,8 +482,12 @@ describe("bad keys under a valid tag (built with the reference)", () => {
       kem: { ops: elsewhere },
     });
     const { initiator } = ours();
-    await ref.readMessage1(initiator.writeMessage1(EMPTY));
+    await ref.readMessage1(message1(initiator));
     const m2 = await ref.writeMessage2(ALLOW);
-    expect(kindOf(() => initiator.readMessage2(m2))).toBe("handshake-failed");
+    // The ciphertext decrypts (its tag is the responder's own), but the secret it
+    // decapsulates to is not the responder's: the status tag is what refuses.
+    const ct = initiator.readMessage2(m2);
+    const wrong = kemDecapsulate(ct, PINNED_KEYS.secretKey);
+    expect(kindOf(() => initiator.finishMessage2(wrong))).toBe("handshake-failed");
   });
 });

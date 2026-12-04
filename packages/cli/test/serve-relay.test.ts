@@ -41,6 +41,7 @@ import {
 import { DEFAULT_RELAY_URL } from "@tentacle/protocol";
 import { type ByteCarrier, type CarrierFrame, carrierFrameOf } from "@tentacle/transport";
 import { publicKeyOf, systemRandom } from "@tentacle/transport/noise";
+import { bunPq } from "@tentacle/transport/pq-bun";
 import { relayIdOf } from "@tentacle/transport/relay-id";
 import { startRelay } from "../../../apps/relay/src/server.ts";
 import { relaySecretPath } from "../src/relay-secret.ts";
@@ -546,6 +547,7 @@ describe("serve: pairing from off the LAN reaches the relay (docs/fix/relay-pair
       name: "iPhone",
       dial,
       random: systemRandom,
+      kem: bunPq,
       onCompare: (sas) => {
         compares.push(sas);
       },
