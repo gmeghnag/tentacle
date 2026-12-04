@@ -8,6 +8,7 @@
  * Methods other than `initialize` are refused until the handshake completes, and
  * an incompatible protocol major is rejected — security/versioning live here.
  */
+import { randomUUID } from "node:crypto";
 import type { AskHooksTrust } from "@tentacle/agent";
 import {
   type AgentKillParams,
@@ -129,6 +130,8 @@ import {
 import type {
   DesktopLeaseExtendParams,
   DesktopLeaseStopParams,
+  DesktopLiveStartParams,
+  DesktopLiveStopParams,
   DesktopThumbnailParams,
 } from "@tentacle/protocol";
 import {
@@ -250,6 +253,14 @@ export class Connection {
   private readonly attached = new Map<string, Attached>();
   /** This connection's watchers, by `watchId`; released when it goes away. */
   private readonly watches = new Map<string, Watched>();
+  /**
+   * The live streams this connection started (docs/feat/live-lv1c.md), keyed
+   * `sessionId\0leaseId`; `close()` stops each one, owner-scoped, so a newer
+   * connection's stream on the same lease survives.
+   */
+  private readonly liveStreams = new Map<string, { hosted: HostedSession; leaseId: string }>();
+  /** This connection's opaque live-stream owner id (one device may hold two connections). */
+  private readonly liveOwner = randomUUID();
   /** The `daemon/discovery` subscription of THIS connection (at most one, F13). */
   private discoveryUnsubscribe: (() => void) | undefined;
   /**
@@ -351,6 +362,16 @@ export class Connection {
   close(): void {
     // Uploads first: nobody is left to hear why their streams end.
     this.intake.closeAll();
+    // Live video this connection started: stop it, owner-scoped (a no-op when
+    // a newer connection already replaced it).
+    for (const { hosted, leaseId } of this.liveStreams.values()) {
+      try {
+        hosted.desktopLiveStop(leaseId, this.liveOwner);
+      } catch {
+        // Best effort: the lease's own end stops the stream regardless.
+      }
+    }
+    this.liveStreams.clear();
     for (const entry of this.attached.values()) {
       this.release(entry);
     }
@@ -676,6 +697,21 @@ export class Connection {
         const hosted = this.lookup(sessionId);
         this.requireDesktopDevice("see the computer's windows");
         return hosted.desktopThumbnail(of, have);
+      }
+      case Method.DesktopLiveStart: {
+        const { sessionId, leaseId, offer } = params as DesktopLiveStartParams;
+        const hosted = this.lookup(sessionId);
+        // A paired device only: the SDP rides this E2E-authenticated socket.
+        this.requireDesktopDevice("watch the computer live");
+        this.liveStreams.set(`${sessionId}\0${leaseId}`, { hosted, leaseId });
+        return hosted.desktopLiveStart(leaseId, offer, this.liveOwner);
+      }
+      case Method.DesktopLiveStop: {
+        const { sessionId, leaseId } = params as DesktopLiveStopParams;
+        const hosted = this.lookup(sessionId);
+        this.requireDesktopDevice("stop the live view");
+        this.liveStreams.delete(`${sessionId}\0${leaseId}`);
+        return hosted.desktopLiveStop(leaseId, this.liveOwner);
       }
       case Method.PreviewLink: {
         const { sessionId, previewId } = params as PreviewLinkParams;

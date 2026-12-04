@@ -19,7 +19,12 @@ struct StatusView: Equatable {
     var canExtend: Bool
     /// Which token the menu's Stop and +10 min act on.
     var token: String?
+    /// LV1c: a paired phone is watching a leased window live.
+    var liveView: Bool = false
 }
+
+/// The status menu's live-view line: a shape AND words, never colour alone.
+let LIVE_VIEW_MENU_TEXT = "◉ Live view on a phone"
 
 /// One row of the indicator's menu.
 enum MenuEntry: Equatable {
@@ -82,6 +87,7 @@ func statusMenu(_ view: StatusView) -> [MenuEntry] {
     if !view.sessionLabel.isEmpty { entries.append(.info("session \(view.sessionLabel)")) }
     if !view.windowTitle.isEmpty { entries.append(.window(view.windowTitle)) }
     entries.append(.timeLeft("\(view.timeLeft) left"))
+    if view.liveView { entries.append(.info(LIVE_VIEW_MENU_TEXT)) }
     entries.append(.separator)
     entries.append(.stop)
     if view.canExtend { entries.append(.extend) }

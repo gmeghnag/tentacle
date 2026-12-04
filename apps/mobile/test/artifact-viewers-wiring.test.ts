@@ -150,7 +150,7 @@ describe("react-native-webview: pinned and contained", () => {
 
   // + the diagram pair (docs/feat/model-diagrams.md D6): the hidden renderer and
   // the inert display, pinned in `diagram-wiring.test.ts` the same way.
-  test("imported only by the two isolated viewers and the two diagram views", () => {
+  test("imported only by the two isolated viewers, the two diagram views and the desktop live view", () => {
     const src = join(APP, "src");
     const importers = sources(src)
       .filter((f) => read(f).includes('from "react-native-webview"'))
@@ -163,6 +163,7 @@ describe("react-native-webview: pinned and contained", () => {
       )
       .sort();
     expect(importers).toEqual([
+      "screens/DesktopLiveView.tsx",
       "screens/artifacts/HtmlViewer.tsx",
       "screens/artifacts/PdfViewer.tsx",
       "ui/diagram/DiagramRenderer.tsx",

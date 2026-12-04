@@ -132,6 +132,8 @@ export interface PreviewsConfig {
 export interface DesktopConfig {
   /** `DEFAULT_NEVER_CAPTURE` ∪ the person's entries — never a replace (Q4). */
   readonly neverCapture: readonly string[];
+  /** EXPERIMENTAL live video of the leased window (docs/feat/live-lv1c.md). Default false. */
+  readonly liveVideo: boolean;
 }
 
 /**
@@ -401,6 +403,7 @@ export interface ResolvedConfig {
     readonly previewsEnabled: Source;
     readonly previewsLinks: Source;
     readonly desktopNeverCapture: Source;
+    readonly desktopLiveVideo: Source;
     readonly appsEnabled: Source;
     readonly appsDomain: Source;
     readonly schedulesMaxJobs: Source;
@@ -863,6 +866,7 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
     source: desktopNeverCaptureFile !== undefined ? "file" : "default",
   };
   // File-only: the host that would publish decides.
+  const desktopLiveVideo = pick(undefined, fileConfig.desktop?.liveVideo, false);
   const appsEnabled = pick(undefined, fileConfig.apps?.enabled, DEFAULT_APPS_ENABLED);
   const appsDomain = pick(undefined, fileConfig.apps?.domain, DEFAULT_APPS_DOMAIN);
   // File-only, like `contextAwareness`: the host running the timer decides.
@@ -1030,7 +1034,7 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
     sessionHop: { tool: sessionHopTool.value },
     workloadShell: { tool: workloadShellTool.value },
     previews: { enabled: previewsEnabled.value, links: previewsLinks.value },
-    desktop: { neverCapture: desktopNeverCapture.value },
+    desktop: { neverCapture: desktopNeverCapture.value, liveVideo: desktopLiveVideo.value },
     apps: { enabled: appsEnabled.value, domain: appsDomain.value },
     schedules: {
       maxJobs: schedulesMaxJobs.value,
@@ -1129,6 +1133,7 @@ export function resolveConfig(ctx: ResolveContext): ResolvedConfig {
       previewsEnabled: previewsEnabled.source,
       previewsLinks: previewsLinks.source,
       desktopNeverCapture: desktopNeverCapture.source,
+      desktopLiveVideo: desktopLiveVideo.source,
       appsEnabled: appsEnabled.source,
       appsDomain: appsDomain.source,
       schedulesMaxJobs: schedulesMaxJobs.source,

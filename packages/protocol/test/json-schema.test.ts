@@ -855,6 +855,13 @@ const FIXTURES: Record<string, Json[]> = {
     { ok: true, unchanged: true },
     { ok: false, reason: "gone" },
   ],
+  "methods/session~1desktop_live_start/params": [{ sessionId: "s", leaseId: "l", offer: "v=0" }],
+  "methods/session~1desktop_live_start/result": [
+    { ok: true, answer: "v=0" },
+    { ok: false, reason: "unsupported" },
+  ],
+  "methods/session~1desktop_live_stop/params": [{ sessionId: "s", leaseId: "l" }],
+  "methods/session~1desktop_live_stop/result": [{ ok: true }],
   "notifications/preview~1data/params": [{ tunnelId: "t-1", data: "aGk=" }],
   "notifications/preview~1ack/params": [{ tunnelId: "t-1", bytes: 2 }],
   "notifications/preview~1close/params": [{ tunnelId: "t-1" }, { tunnelId: "t-1", reason: "end" }],

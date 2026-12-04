@@ -467,7 +467,11 @@ export class DesktopLeases {
       this.close(row.lease.sessionId, reason);
       return;
     }
-    this.extend(row.lease.sessionId, row.id, INDICATOR);
+    // Only a person's indicator click extends; any other kind (a `stream`
+    // event, docs/feat/live-lv1c.md OD-C1) is never a lease event.
+    if (event.event === "extend") {
+      this.extend(row.lease.sessionId, row.id, INDICATOR);
+    }
   }
 
   // ---- private ---------------------------------------------------------------

@@ -59,13 +59,15 @@ final class ProtocolTests: XCTestCase {
         guard case let .request(request) = decoded else { return XCTFail("expected a request") }
         XCTAssertEqual(request.op, "click")
         XCTAssertNil(request.known)
-        // The whole op surface, in wire order (d3b: the acting eight landed).
+        // The whole op surface, in wire order (d3b: the acting eight landed;
+        // LV1c: the live-view two).
         XCTAssertEqual(
             HelperOp.allCases.map(\.rawValue),
             [
                 "probe", "windows", "shot", "tree",
                 "arm", "disarm", "input", "focus", "launch", "close",
                 "clipboard_read", "clipboard_write",
+                "stream_start", "stream_stop",
             ]
         )
     }
@@ -167,6 +169,67 @@ final class ProtocolTests: XCTestCase {
             try encodeEvent(DesktopEvent(event: "extend", token: "t1", reason: nil)),
             #"{"event":"extend","token":"t1"}"#
         )
+    }
+
+    // MARK: - LV1c: the live-view wire (docs/feat/live-lv1c.md)
+
+    // The exact lines `packages/tools/src/desktop-wire.ts` parses (`state` enum).
+    func testEncodesStreamEventsByteForByte() throws {
+        XCTAssertEqual(
+            try encodeEvent(
+                DesktopEvent(event: DesktopEvent.stream, token: "t1", reason: "window-hidden", state: "hidden")
+            ),
+            #"{"event":"stream","reason":"window-hidden","state":"hidden","token":"t1"}"#
+        )
+        XCTAssertEqual(
+            try encodeEvent(DesktopEvent(event: DesktopEvent.stream, token: "t1", state: "visible")),
+            #"{"event":"stream","state":"visible","token":"t1"}"#
+        )
+        XCTAssertEqual(
+            try encodeEvent(
+                DesktopEvent(event: DesktopEvent.stream, token: "t1", reason: "lease-ended", state: "stopped")
+            ),
+            #"{"event":"stream","reason":"lease-ended","state":"stopped","token":"t1"}"#
+        )
+    }
+
+    // Mutation: drop the offer from the decode, or the cap → red.
+    func testDecodesTheStreamOpsAndCapsTheOffer() throws {
+        guard case let .request(start) = decodeRequest(
+            #"{"id":5,"op":"stream_start","token":"t1","offer":"v=0","window":"99"}"#
+        ) else { return XCTFail("not a request") }
+        XCTAssertEqual(start.known, .streamStart)
+        XCTAssertEqual(start.offer, "v=0")
+        XCTAssertEqual(try streamOffer(start), "v=0")
+        guard case let .request(stop) = decodeRequest(#"{"id":6,"op":"stream_stop","token":"t1"}"#)
+        else { return XCTFail("not a request") }
+        XCTAssertEqual(stop.known, .streamStop)
+
+        var capped = start
+        capped.offer = String(repeating: "x", count: STREAM_OFFER_MAX_BYTES)
+        XCTAssertEqual(try streamOffer(capped).utf8.count, 16_384)
+        for bad in [String(repeating: "x", count: STREAM_OFFER_MAX_BYTES + 1), ""] {
+            var request = start
+            request.offer = bad
+            XCTAssertThrowsError(try streamOffer(request)) { error in
+                XCTAssertEqual((error as? HelperError)?.code, "bad_request")
+            }
+        }
+        var noToken = start
+        noToken.token = nil
+        XCTAssertThrowsError(try streamOffer(noToken))
+        XCTAssertEqual(FailureCode.unsupported, "unsupported")
+    }
+
+    // The probe says `stream` only when the sidecar exists; absent otherwise.
+    func testTheProbeReportsStreamOnlyWhenTrue() {
+        var outcome = ProbeOutcome(state: .ok, detail: nil, screenRecording: true, accessibility: true)
+        XCTAssertNil(outcome.json["stream"])
+        outcome.stream = true
+        XCTAssertEqual(outcome.json["stream"] as? Bool, true)
+        XCTAssertEqual(HELPER_PROTOCOL_VERSION, 2)
+        XCTAssertFalse(SidecarStreamFactory(executable: nil).available)
+        XCTAssertFalse(SidecarStreamFactory(executable: "/nonexistent/tentacle-media").available)
     }
 
     // MARK: - reply encoding

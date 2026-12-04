@@ -56,6 +56,8 @@ import {
   type DesktopLeaseExtendResult,
   type DesktopLeaseState,
   type DesktopLeaseStopResult,
+  type DesktopLiveStartResult,
+  type DesktopLiveStopResult,
   type DesktopThumbnailParams,
   type DesktopThumbnailResult,
   type DevicePushRegisterParams,
@@ -1941,6 +1943,23 @@ export class RemoteClient {
       of,
       ...(have !== undefined ? { have } : {}),
     });
+  }
+
+  /** `session/desktop_live_start` (docs/feat/live-lv1c.md): a lease id and an SDP offer. */
+  desktopLiveStart(
+    sessionId: string,
+    leaseId: string,
+    offer: string,
+  ): Promise<DesktopLiveStartResult | { ok: false; reason: string }> {
+    return this.desktopRequest(sessionId, Method.DesktopLiveStart, { sessionId, leaseId, offer });
+  }
+
+  /** `session/desktop_live_stop`: stops this connection's stream on the lease. */
+  desktopLiveStop(
+    sessionId: string,
+    leaseId: string,
+  ): Promise<DesktopLiveStopResult | { ok: false; reason: string }> {
+    return this.desktopRequest(sessionId, Method.DesktopLiveStop, { sessionId, leaseId });
   }
 
   private desktopRequest<T>(

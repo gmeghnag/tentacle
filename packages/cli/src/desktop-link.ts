@@ -87,24 +87,31 @@ export function desktopToolsetOf(
     readonly cwd: string;
     /** The probe's OS, as the wire reports it (narrowed by `desktopKeysOsOf`). */
     readonly os: DesktopProbeResult["os"];
+    /**
+     * Live video (docs/feat/live-lv1c.md): `desktop.liveVideo` AND the probe's
+     * `stream` fact, decided by the host. Absent → off.
+     */
+    readonly liveVideo?: boolean;
   },
 ): DesktopToolset {
   const now = (): number => Date.now();
+  // One fan-out for the lease store's changes and the live view's (`changed`).
+  const fanOut = (sessionId: string): void => {
+    for (const listener of watchers) {
+      try {
+        listener(sessionId);
+      } catch {
+        // One session's banner never starves another's.
+      }
+    }
+  };
   const leases = new DesktopLeases({
     now,
     arm: (arm) => link.call("arm", { ...arm }),
     //Fire-and-forget: a lease also ends from a timer or the helper's own event.
     disarm: (token) => void link.call("disarm", { token }).catch(() => {}),
     labelOf: (sessionId) => `${basename(input.cwd)} · ${sessionId.slice(0, 8)}`,
-    onChange: (sessionId) => {
-      for (const listener of watchers) {
-        try {
-          listener(sessionId);
-        } catch {
-          // One session's banner never starves another's.
-        }
-      }
-    },
+    onChange: fanOut,
   });
   // D4: each hosted session (and the toolset's thumbnail cache) watches here.
   const watchers = new Set<(sessionId: string) => void>();
@@ -122,6 +129,8 @@ export function desktopToolsetOf(
     actions: input.actions,
     os: desktopKeysOsOf(input.os),
     now,
+    liveVideo: input.liveVideo === true,
+    changed: fanOut,
   });
   link.onEvent((event) => toolset.onHelperEvent(event));
   link.onExit(() => toolset.helperExited());
@@ -503,12 +512,17 @@ export function createDesktopLink(options: DesktopLinkOptions): DesktopLink {
    * armed on the helper — nothing else would take it back (the store's own
    * `close` only forgets it), so disarm it here, fire-and-forget. `arm`/
    * `disarm` themselves carry no token to revoke.
+   *
+   * A live-video start (docs/feat/live-lv1c.md OD-C2) is the exception: its
+   * token is the LEASE's, which the person granted, so a slow sidecar must stop
+   * the stream (`stream_stop`), never end the lease. `stream_stop` disowns
+   * nothing.
    */
   function disownToken(op: DesktopHelperOp, args: Record<string, unknown>): void {
-    if (isReadOnlyDesktopOp(op) || op === "arm" || op === "disarm") return;
+    if (isReadOnlyDesktopOp(op) || op === "arm" || op === "disarm" || op === "stream_stop") return;
     const token = args.token;
     if (typeof token !== "string" || token === "") return;
-    send(nextId++, { op: "disarm", token });
+    send(nextId++, { op: op === "stream_start" ? "stream_stop" : "disarm", token });
   }
 
   /** One op on the live child, with its deadline and its abort hook. */

@@ -1,0 +1,73 @@
+/**
+ * The leased window's live picture (docs/feat/live-lv1d.md): a dumb mount of
+ * `desktop-live-page.ts` in a WebView. It forwards the page's validated
+ * messages to the banner, injects the Mac's answer once per attempt, and
+ * reports the WebView's own failures. It holds no lease id and decides nothing.
+ *
+ * testID: `desktop-banner-live`.
+ */
+import { type JSX, useEffect, useMemo, useRef } from "react";
+import { StyleSheet } from "react-native";
+import { WebView, type WebViewMessageEvent } from "react-native-webview";
+import type { DesktopBanner, DesktopLiveView as LiveView } from "../desktop-lease-view.ts";
+import { answerScript, liveReceiverHtml, parseLiveMessage } from "../desktop-live-page.ts";
+
+export interface DesktopLiveViewProps {
+  readonly view: LiveView;
+  readonly height: number;
+  readonly label: string;
+  readonly actions: Pick<DesktopBanner, "liveOffer" | "liveEvent">;
+}
+
+export function DesktopLiveView({
+  view,
+  height,
+  label,
+  actions,
+}: DesktopLiveViewProps): JSX.Element {
+  const web = useRef<WebView<object> | null>(null);
+  const html = useMemo(() => liveReceiverHtml(), []);
+  const applied = useRef(-1);
+  const attempt = view.attempt;
+  const answer = view.answer;
+
+  useEffect(() => {
+    if (answer === null || answer.attempt !== attempt || applied.current === answer.attempt) return;
+    applied.current = answer.attempt;
+    web.current?.injectJavaScript(answerScript(answer.sdp));
+  }, [answer, attempt]);
+
+  const fail = () => actions.liveEvent(attempt, { t: "error", code: "webview" });
+  const onMessage = (event: WebViewMessageEvent) => {
+    const message = parseLiveMessage(event.nativeEvent.data);
+    if (message === null) return;
+    if (message.t === "offer") actions.liveOffer(attempt, message.sdp);
+    else actions.liveEvent(attempt, message);
+  };
+  return (
+    <WebView
+      ref={web}
+      testID="desktop-banner-live"
+      accessibilityLabel={label}
+      style={[styles.view, { height }]}
+      source={{ html, baseUrl: "about:blank" }}
+      originWhitelist={[]}
+      onShouldStartLoadWithRequest={(request: { url: string }) => request.url === "about:blank"}
+      onMessage={onMessage}
+      onError={fail}
+      onHttpError={fail}
+      onContentProcessDidTerminate={fail}
+      allowsInlineMediaPlayback
+      mediaPlaybackRequiresUserAction={false}
+      javaScriptEnabled
+      scrollEnabled={false}
+      bounces={false}
+      javaScriptCanOpenWindowsAutomatically={false}
+      setSupportMultipleWindows={false}
+    />
+  );
+}
+
+const styles = StyleSheet.create({
+  view: { width: "100%", backgroundColor: "transparent" },
+});

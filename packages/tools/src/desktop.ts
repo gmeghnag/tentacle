@@ -223,6 +223,16 @@ export interface DesktopToolsetOptions {
   readonly captureTimeoutMs?: number;
   /** Subscribe to the lease store's changes (the host fans out `onChange`). */
   readonly watch?: (listener: (sessionId: string) => void) => () => void;
+  /**
+   * Live video (docs/feat/live-lv1c.md): `desktop.liveVideo` is on AND the
+   * helper reported `stream`. Absent/false → `liveStart` is `disabled` and the
+   * banner carries no `live`.
+   */
+  readonly liveVideo?: boolean;
+  /** A session's banner changed outside the lease store (a `stream` event): the host's fan-out. */
+  readonly changed?: (sessionId: string) => void;
+  /** How long a `stream_start` may take (tests shorten it). */
+  readonly liveStartTimeoutMs?: number;
 }
 
 /** How long a banner/ask capture may take before it is given up on. */
@@ -232,6 +242,19 @@ export const DESKTOP_THUMB_EDGE = 320;
 export const DESKTOP_THUMB_MAX_BYTES = 256 * 1024;
 /** The live thumbnail is captured at most this often per lease (O7). */
 export const DESKTOP_THUMB_INTERVAL_MS = 3_000;
+/**
+ * How long a `stream_start` may take (OD-C4): above the helper's own 6 s answer
+ * bound, so the helper's `failed` normally wins.
+ */
+export const DESKTOP_LIVE_START_TIMEOUT_MS = 8_000;
+
+/** The live view as the banner shows it (docs/feat/live-lv1c.md). */
+export interface DesktopBannerLive {
+  readonly available: true;
+  /** The running stream's state; absent = none running. */
+  readonly state?: "visible" | "hidden";
+  readonly reason?: string;
+}
 
 /** A live lease as a client's banner shows it (the protocol's `DesktopLeaseView`). */
 export interface DesktopBannerLease {
@@ -242,7 +265,14 @@ export interface DesktopBannerLease {
   readonly windowId: string;
   readonly expiresInMs: number;
   readonly extensions: number;
+  /** Present only when live video is on (flag AND the helper's `stream` fact). */
+  readonly live?: DesktopBannerLive;
 }
+
+export type DesktopLiveStartReason = "disabled" | "gone" | "unsupported" | "busy" | "failed";
+export type DesktopLiveStart =
+  | { readonly ok: true; readonly answer: string }
+  | { readonly ok: false; readonly reason: DesktopLiveStartReason };
 
 export interface DesktopBannerState {
   readonly lease?: DesktopBannerLease;
@@ -286,6 +316,19 @@ export interface DesktopToolset {
   ): DesktopDeviceExtend;
   /** The live lease's window, small. Never any other window (O7). */
   thumbnail(sessionId: string, leaseId: string, have?: string): Promise<DesktopThumbnail>;
+  /**
+   * Live video of the live lease's window (docs/feat/live-lv1c.md). The caller
+   * names the lease, never a window; `owner` is opaque (a connection), and the
+   * latest start wins.
+   */
+  liveStart(
+    sessionId: string,
+    leaseId: string,
+    offer: string,
+    owner: string,
+  ): Promise<DesktopLiveStart>;
+  /** Stops the stream only while `owner` still owns it. `false`: nothing stopped. */
+  liveStop(sessionId: string, leaseId: string, owner: string): boolean;
   /** Lease changes, for the banner. Returns the unsubscribe. */
   watch(listener: (sessionId: string) => void): () => void;
   /** The read-only tools, and (with `actions`) the seven that act. */
@@ -565,6 +608,114 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
     windowId: record.lease.window.id,
     expiresInMs: Math.max(0, Math.floor(record.lease.expiresAt - now())),
     extensions: record.lease.extensions.length,
+    ...(options.liveVideo === true ? { live: liveOf(sessionId, record.id) } : {}),
+  });
+
+  // ---- live video (docs/feat/live-lv1c.md) ------------------------------------
+
+  /** One running (or starting) stream per session: the latest start wins (OD-C7). */
+  interface LiveEntry {
+    readonly leaseId: string;
+    readonly token: string;
+    readonly owner: string;
+    state?: "visible" | "hidden";
+    reason?: string;
+  }
+  const streams = new Map<string, LiveEntry>();
+
+  function liveOf(sessionId: string, leaseId: string): DesktopBannerLive {
+    const entry = streams.get(sessionId);
+    if (entry === undefined || entry.leaseId !== leaseId || entry.state === undefined) {
+      return { available: true };
+    }
+    return {
+      available: true,
+      state: entry.state,
+      ...(entry.reason !== undefined ? { reason: entry.reason } : {}),
+    };
+  }
+
+  /** Fire-and-forget: `stream_stop` is idempotent on the helper (OD-C5). */
+  const sendStreamStop = (token: string): void => {
+    void backend.call("stream_stop", { token }).catch(() => {});
+  };
+
+  const liveReasonOf = (code: string): DesktopLiveStartReason => {
+    if (code === "not_armed" || code === "no_such_window") return "gone";
+    if (code === "unsupported" || code === "busy") return code;
+    return "failed";
+  };
+
+  async function liveStart(
+    sessionId: string,
+    leaseId: string,
+    offer: string,
+    owner: string,
+  ): Promise<DesktopLiveStart> {
+    if (options.liveVideo !== true) return { ok: false, reason: "disabled" };
+    const record = liveRecord(sessionId);
+    if (record === undefined || record.id !== leaseId) return { ok: false, reason: "gone" };
+    const entry: LiveEntry = { leaseId, token: record.token, owner };
+    streams.set(sessionId, entry);
+    const forget = (): void => {
+      if (streams.get(sessionId) === entry) streams.delete(sessionId);
+    };
+    let result: unknown;
+    try {
+      // The window is the TOKEN's on the helper: the request names none.
+      result = await backend.call(
+        "stream_start",
+        { token: record.token, offer },
+        AbortSignal.timeout(options.liveStartTimeoutMs ?? DESKTOP_LIVE_START_TIMEOUT_MS),
+      );
+    } catch (error) {
+      forget();
+      return { ok: false, reason: liveReasonOf(helperFailureOf(error).code) };
+    }
+    // It may have been stopped while the helper worked (as `thumbnail`).
+    if (liveRecord(sessionId)?.id !== leaseId) {
+      forget();
+      sendStreamStop(record.token);
+      return { ok: false, reason: "gone" };
+    }
+    const answer = (result as { answer?: unknown } | null)?.answer;
+    if (typeof answer !== "string" || answer === "") {
+      forget();
+      return { ok: false, reason: "failed" };
+    }
+    return { ok: true, answer };
+  }
+
+  function liveStop(sessionId: string, leaseId: string, owner: string): boolean {
+    const entry = streams.get(sessionId);
+    if (entry === undefined || entry.leaseId !== leaseId || entry.owner !== owner) return false;
+    streams.delete(sessionId);
+    sendStreamStop(entry.token);
+    options.changed?.(sessionId);
+    return true;
+  }
+
+  function onStreamEvent(event: DesktopHelperEvent): void {
+    for (const [sessionId, entry] of streams) {
+      if (entry.token !== event.token) continue;
+      if (event.state === "stopped" || event.state === undefined) {
+        streams.delete(sessionId);
+      } else {
+        entry.state = event.state;
+        entry.reason = event.state === "hidden" ? event.reason : undefined;
+      }
+      options.changed?.(sessionId);
+      return;
+    }
+  }
+
+  // A stream dies with its lease (the helper's own latch stops it too).
+  options.watch?.((sessionId) => {
+    const entry = streams.get(sessionId);
+    if (entry !== undefined && entry.leaseId !== liveRecord(sessionId)?.id) {
+      streams.delete(sessionId);
+      sendStreamStop(entry.token);
+    }
   });
 
   interface ThumbState {
@@ -1592,6 +1743,8 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       return result.ok ? { ok: true, ...lease } : { ok: false, reason: result.reason, ...lease };
     },
     thumbnail,
+    liveStart,
+    liveStop,
     watch(listener) {
       return options.watch?.(listener) ?? (() => {});
     },
@@ -1599,10 +1752,16 @@ export function createDesktopToolset(options: DesktopToolsetOptions): DesktopToo
       options.leases?.turnFinished(sessionId, turnId);
     },
     onHelperEvent(event) {
+      // A `stream` event is the live view's, NEVER a lease event (OD-C1).
+      if (event.event === "stream") {
+        onStreamEvent(event);
+        return;
+      }
       options.leases?.onHelperEvent(event);
     },
     helperExited() {
       memory.clear();
+      streams.clear();
       options.leases?.helperExited();
     },
   };

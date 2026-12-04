@@ -160,4 +160,42 @@ final class StreamLifecycleTests: XCTestCase {
         XCTAssertTrue(pipeline.lifecycle.isStopped)
         XCTAssertFalse(pipeline.isRunning)
     }
+
+    // MARK: - LV1b: the stop callback and the peer's bitrate
+
+    private func makePipeline(onStop: @escaping () -> Void) -> StreamPipeline {
+        StreamPipeline(
+            token: "token", window: 1, stillLeased: { true }, sink: { _ in },
+            onVisibility: { _ in }, onStop: onStop
+        )
+    }
+
+    // Mutation: call `onStop` outside the `markStopped()` winner → count is 2.
+    func testOnStopFiresExactlyOnce() {
+        var calls = 0
+        let pipeline = makePipeline(onStop: { calls += 1 })
+        pipeline.lifecycle.arm()
+        pipeline.stop()
+        pipeline.captureStopped()
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testAStopBeforeStartStillTellsTheOwner() async throws {
+        var calls = 0
+        let pipeline = makePipeline(onStop: { calls += 1 })
+        pipeline.stop()
+        try await pipeline.start()
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testSetTargetBitrateIsClampedAndReadByThePolicy() {
+        let pipeline = makePipeline()
+        XCTAssertEqual(pipeline.policyTargetBitrate, STREAM_TARGET_BITRATE)
+        pipeline.setTargetBitrate(2_500_000)
+        XCTAssertEqual(pipeline.policyTargetBitrate, 2_500_000)
+        pipeline.setTargetBitrate(10)
+        XCTAssertEqual(pipeline.policyTargetBitrate, STREAM_MIN_BITRATE)
+        pipeline.setTargetBitrate(99_000_000)
+        XCTAssertEqual(pipeline.policyTargetBitrate, STREAM_MAX_BITRATE)
+    }
 }

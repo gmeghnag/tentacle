@@ -707,6 +707,11 @@ const settingsShape = {
     .object({
       /** Extra apps to never capture, case-insensitive. Added to the defaults. */
       neverCapture: z.array(z.string()).optional(),
+      /**
+       * EXPERIMENTAL (docs/feat/live-lv1c.md): live video of the leased window on
+       * a paired phone. Off by default.
+       */
+      liveVideo: z.boolean().optional(),
     })
     .strict()
     .optional(),
