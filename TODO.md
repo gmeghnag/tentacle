@@ -720,6 +720,14 @@ wired in order: redact → dedup → tabulate → (summarize | spill).
       raw paths, expandable via a dedicated `read_output(handle, grep|offset)` tool.
 - [ ] **Anchors / citations** — include the line range in a spilled file's preview
       so the model can `fs_read offset/limit` precisely.
+- [ ] **Outside-workspace write: refusal that says what to do** (owner 2026-12-04:
+      keep the boundary, TODO only). Our Qwen benchmark: 3/6 git-multibranch runs lose
+      a turn on `refusing to write outside the workspace` (`packages/exec/src/host-execution.ts:1044`)
+      and re-send the file. (1) The message names the way out: `shell` (asks permission)
+      or the user adding the dir to `writableDirs`. (2) Maybe later: in an interactive
+      session, a one-write prompt («write outside the project: <path>?») — never
+      "always", never covered by auto-accept; headless runs keep the refusal.
+      Type: fix · Size: S · Blast: cross-module · Suited: Sonnet.
 
 ## Targeted guidance (not system-prompt bloat)
 
