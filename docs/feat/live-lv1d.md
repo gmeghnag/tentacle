@@ -30,7 +30,7 @@ $ rg -n "live" apps/mobile/src/desktop-lease-view.ts
 
 ### FIRST STEP (mandatory, `docs/feat/live-lv1.md:275-278`): the spike
 
-Before any model/UI code: does WKWebView receive the LV1b sender on the LAN? Run in scratch `/Users/gmeghnag/tentacle/.tentacle/tmp/live-lv1d/` (never tracked): the real `native/media-sidecar` binary fed with `native/media-sidecar/testdata/frames.hex` access units by a throwaway driver (how a session is spawned: `session.go`, `main_test.go`), and the receive-only page (step 2's page) opened in an iOS-simulator WebView on the same Mac, then once on a real iPhone dev build (owner OK: dev builds when necessary). Record in Execution: played / not, first-frame time, candidate types the page offered. Two-strike rule applies: two failed spike variants of the same kind ⇒ stop and take the fallback below, do not iterate.
+Before any model/UI code: does WKWebView receive the LV1b sender on the LAN? Run in scratch `<repo root>/.tentacle/tmp/live-lv1d/` (never tracked): the real `native/media-sidecar` binary fed with `native/media-sidecar/testdata/frames.hex` access units by a throwaway driver (how a session is spawned: `session.go`, `main_test.go`), and the receive-only page (step 2's page) opened in an iOS-simulator WebView on the same Mac, then once on a real iPhone dev build (owner OK: dev builds when necessary). Record in Execution: played / not, first-frame time, candidate types the page offered. Two-strike rule applies: two failed spike variants of the same kind ⇒ stop and take the fallback below, do not iterate.
 
 **Known risk, predicted failing, not assumed fine.** WKWebView hides host addresses behind mDNS `.local` candidates unless capture permission was granted, and the sidecar sets `SetICEMulticastDNSMode(Disabled)` (`native/media-sidecar/session.go:504`) with UDP4 only (`:503`), so pion cannot resolve them. Decision tree, decided now:
 1. If the offer carries `.local` candidates → change the sidecar to `ice.MulticastDNSModeQueryOnly` (resolve only; never advertise our own address) — a one-line change in a LV1b file plus its test, recorded as drift from OD6 («no mDNS»; the intent «no third party learns addresses» holds: only the phone's own name is queried on the LAN).
@@ -142,6 +142,15 @@ Red before green (§9): write the model tests first against the not-yet-existing
 - Simulator screenshots (`docs/feat/live-lv1d-shots/`) and the mobile e2e gate were not run (flag-off view is pinned equal to today's by a unit test; live states need the spike rig).
 - No changelog fragment: the plan's header (owner rule, experimental flag) says none until the owner tests a dev build; this overrides the generic brief.
 - Full `bun run check` not run (budget rule: the orchestrator's gate runs it).
+
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-05*
+
+- **HIGH privacy — FIXED.** Line 33 now says `<repo root>/.tentacle/tmp/live-lv1d/`; `rg "/Users/"` on this doc is empty.
+- **MEDIUM race — FIXED.** `desktop-lease-view.ts` `newerHolds`: a late start reply (ok or rejected) of a cancelled attempt skips the lease-wide stop when a newer attempt on the same lease already sent its start. Test `a late reply of a cancelled start does not stop the newer attempt's stream` (`desktop-live-model.test.ts`): RED before (`stop` called with `L1`), green after (48 pass / 0 fail with `desktop-lease-view.test.ts`). Mutation (`attempt !== attemptNo` → `false`) → test red; reverted.
+- **MEDIUM spike — PARTIAL (unchanged).** Not run: no simulator rig or iPhone in this session. Stays an open item: this is acceptable only as a flag-off experimental slice; live playback and the mDNS `.local` risk are unverified.
+- E2E gate not run (flag-off view pinned equal by unit test; live states need the spike rig).
 
 ## Review
 

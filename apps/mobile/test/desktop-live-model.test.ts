@@ -238,6 +238,29 @@ describe("races and failures", () => {
     expect(h.live()?.status?.text).toBe("Connecting…");
   });
 
+  test("a late reply of a cancelled start does not stop the newer attempt's stream", async () => {
+    // Mutation: stop unconditionally in the late-reply branch → red.
+    const h = harness();
+    const pending: { resolve?: (r: { ok: boolean; answer?: string }) => void } = {};
+    h.startReply.value = () =>
+      new Promise((resolve) => {
+        pending.resolve = resolve;
+      });
+    h.feed(LIVE_LEASE);
+    h.banner.liveOffer(h.attempt(), "OFFER1");
+    const first = pending.resolve;
+    h.banner.toggle();
+    h.banner.toggle();
+    h.startReply.value = async () => ({ ok: true, answer: "A2" });
+    h.banner.liveOffer(h.attempt(), "OFFER2");
+    await h.settle();
+    first?.({ ok: true, answer: "A1" });
+    await h.settle();
+    expect(h.of("start").length).toBe(2);
+    expect(h.of("stop")).toEqual([]);
+    expect(h.live()?.answer?.sdp).toBe("A2");
+  });
+
   const reasons: [string, string | null][] = [
     ["busy", "Live view busy"],
     ["failed", "Live view failed"],

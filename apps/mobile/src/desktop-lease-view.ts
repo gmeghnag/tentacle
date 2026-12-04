@@ -343,6 +343,13 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
   const isCurrent = (attempt: number): boolean =>
     attempt === attemptNo && (liveMode === "starting" || liveMode === "connected");
 
+  /** A stop names only the lease: a newer attempt on it that has sent its start owns the stream. */
+  const newerHolds = (attempt: number, leaseId: string): boolean =>
+    attempt !== attemptNo &&
+    attemptLease === leaseId &&
+    (liveMode === "starting" || liveMode === "connected") &&
+    startState !== "none";
+
   function liveOffer(attempt: number, sdp: string): void {
     if (!isCurrent(attempt) || liveMode !== "starting" || startState !== "none") return;
     const from = attemptSession;
@@ -357,7 +364,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       (result) => {
         if (!isCurrent(attempt) || startState !== "inflight") {
           // Cancelled while the request was out: the stream it opened is stopped, its answer dropped.
-          if (result.ok) stopQuietly(from, leaseId);
+          if (result.ok && !newerHolds(attempt, leaseId)) stopQuietly(from, leaseId);
           return;
         }
         if (result.ok && typeof result.answer === "string" && result.answer.length > 0) {
@@ -376,7 +383,7 @@ export function createDesktopBanner(deps: DesktopBannerDeps): DesktopBanner {
       },
       () => {
         if (!isCurrent(attempt) || startState !== "inflight") {
-          stopQuietly(from, leaseId);
+          if (!newerHolds(attempt, leaseId)) stopQuietly(from, leaseId);
           return;
         }
         // The Mac may have started it before the link broke.
