@@ -486,4 +486,58 @@ minimised window — verify in LV1c with a leased window (minimise, lock, Stop).
 
 ## Review
 
-*(empty)*
+*— claude-opus-5-5, 2026-12-04 (fresh context; SAME model as planner and resuming executor — shared blind spots possible)*
+
+**Verdict: REQUEST-CHANGES**
+
+1. **HIGH — the half→full-res ramp breaks both the budget and decodability**
+   (`Stream.swift:312-317,559`; `KeyframePolicy.swift:153-156`). When
+   `halfResUntil` passes, the pipeline switches to the full-res VT session with
+   no forced IDR and no floor. *Start:* that session's first frame is VT's
+   implicit IDR at floor 0 — measured **270 964 B at frame 30 (1.8× the
+   150 000 B budget)**. *Resume:* the full-res session already exists, so frame
+   120 is a **P-frame** (`key=false`, 18 566 B) referencing a pre-hidden picture
+   under a different SPS than the receiver's last IDR → undecodable until a
+   PLI round trip. `KeyframeBudgetTests` hides this: its first request sits
+   exactly on frame 30 (= the ramp end) and the run stops at frame 100, inside
+   the resume ramp (`KeyframeBudgetTests.swift:99-101`), and it only records
+   *asked* IDRs (`:141`). Evidence: temporary mutation (request 30→40, 130
+   frames, log every AU), reverted, tree clean:
+   `MUT frame=30 scale=1.0 asked=false key=true bytes=270964` ·
+   `MUT frame=120 scale=1.0 asked=false key=false bytes=18566`.
+   Fix direction: the ramp end is a policy event (forced, floored IDR on the
+   full session), and the test must cover both ramp ends and record every
+   keyframe.
+2. **MEDIUM — `stop()` racing `start()` leaks capture + power assertion**
+   (`Stream.swift:136-151,156-171`). `stop()` during `await startCapture()`
+   sets `stopped`, finds `stream == nil`; `start()` then stores the stream,
+   starts the timer and takes `NoDisplaySleep`; every later `stop()` is a
+   no-op (`guard !stopped`). Display never sleeps; capture runs until helper
+   exit. `stop()` also mutates `stopped`/`stream`/`assertion` off `queue`
+   while `step` reads them on it (unsynchronised). LV1c will call `stop()`
+   from the latch thread, so this must be settled here.
+3. **MEDIUM — an SCStream that dies is streamed as a frozen «live» window**
+   (`Stream.swift:37`, no `stream(_:didStopWithError:)`). After an error
+   (grant revoked, display reconfig) no frame arrives; `tick` reports `idle`,
+   the window is still on screen → watchdog `noChange` → `streamRepeatDue`
+   re-encodes the last frame at 30 fps indefinitely, assertion held. Needs a
+   delegate stop path (→ `stopped` + `stop()`).
+
+**Gate:** `swift test` 123 executed, 1 skipped (opt-in sweep), 0 failures;
+`bun run lint` clean; `bun run typecheck` clean; `bun run test` run 1 = 24 630
+pass / 16 skip / 1 fail, two re-runs with no fail line — no TS file in the
+diff, so a flake not attributable to this branch. Mobile e2e not run (no mobile
+change).
+
+**Attacks tried:** ramp transitions (→ #1); start/stop concurrency (→ #2);
+SCStream error path (→ #3); watchdog stale-`complete` resume — holds (`tick`
+feeds `idle`, so resume needs a real `complete` frame); hidden-path encoding —
+holds (`noChange` returns while hidden, `requestKeyframe` guarded);
+`stillLeased` before every submit — holds (`step` and `submit`); privacy grep
+of the diff (paths, IPs, names) — clean. Mutations listed in Execution not
+re-run except via #1's harness.
+
+**Executor behaviour:** honest drift list (QP-floor restore deadlock is a good
+catch); but the budget test's event placement masks the one transition the
+policy owns, so the «number measured is the number shipped» claim
+(`KeyframeBudgetTests.swift:69-71`) does not hold.
