@@ -146,3 +146,13 @@ Red before green (§9): write the model tests first against the not-yet-existing
 ## Review
 
 *— (reviewer, pending)*
+
+*— claude-opus-5-5, 2026-12-05*
+
+**Verdict: REQUEST-CHANGES.** Gate slice: 5 touched test files 75 pass / 0 fail; `bun run lint` clean; `bun run typecheck` clean. Full `bun run check` and the e2e gate were not run.
+
+- **HIGH (privacy):** `docs/feat/live-lv1d.md:33` writes the owner's home path (`/Users/<name>/tentacle/.tentacle/tmp/live-lv1d/`) in a tracked file. Use `<repo root>/.tentacle/tmp/live-lv1d/`.
+- **MEDIUM (unverified core claim):** the spike (WKWebView receiving the sender, mDNS `.local` candidates against `session.go:504`, H.264 playback) was not run. Nothing shows live video plays. The mDNS risk is predicted to fail and is unaddressed. The Implementation says to do the spike first, so this is not mergeable as "LV1d done". It is acceptable only as a flag-off experimental slice with the spike recorded as open.
+- **MEDIUM (race):** `desktop-lease-view.ts` `liveOffer` result handler. A start from a cancelled attempt that resolves late calls `desktopLiveStop(leaseId)`, and a stop names only the lease. Sequence: start1 in flight → collapse → expand → attempt 2 sends start2 → start1's reply arrives → the stop kills attempt 2's stream. Attempt 2 then ends as "No direct path" after 5 s. It needs a late start1 reply, so it is narrow, and the test does not cover it. Fix: skip the stop when a newer attempt already holds `startState` inflight or done on the same lease.
+- Mutation checks and the e2e gate were not re-run by me. The executor reports three mutations, each red.
+- Checked and fine: `about:blank` is always whitelisted by react-native-webview, so `originWhitelist={[]}` does not block the page. The flag-off view is pinned equal to today's. The page holds no lease or session id.
