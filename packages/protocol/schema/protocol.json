@@ -1593,6 +1593,25 @@
           "minLength": 1,
           "type": "string"
         },
+        "live": {
+          "additionalProperties": true,
+          "properties": {
+            "available": {
+              "const": true,
+              "type": "boolean"
+            },
+            "reason": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "state": {
+              "enum": ["visible", "hidden"],
+              "type": "string"
+            }
+          },
+          "required": ["available"],
+          "type": "object"
+        },
         "title": {
           "type": "string"
         },
@@ -1601,6 +1620,71 @@
         }
       },
       "required": ["app", "expiresInMs", "extensions", "holder", "leaseId", "title", "windowId"],
+      "type": "object"
+    },
+    "DesktopLiveStartParams": {
+      "additionalProperties": true,
+      "properties": {
+        "leaseId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "offer": {
+          "maxLength": 16384,
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["leaseId", "offer", "sessionId"],
+      "type": "object"
+    },
+    "DesktopLiveStartResult": {
+      "additionalProperties": true,
+      "properties": {
+        "answer": {
+          "maxLength": 16384,
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "reason": {
+          "enum": ["disabled", "gone", "unsupported", "busy", "failed"],
+          "type": "string"
+        }
+      },
+      "required": ["ok"],
+      "type": "object"
+    },
+    "DesktopLiveStopParams": {
+      "additionalProperties": true,
+      "properties": {
+        "leaseId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["leaseId", "sessionId"],
+      "type": "object"
+    },
+    "DesktopLiveStopResult": {
+      "additionalProperties": true,
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        }
+      },
+      "required": ["ok"],
       "type": "object"
     },
     "DesktopThumbnailParams": {
@@ -9620,6 +9704,22 @@
       },
       "result": {
         "$ref": "#/$defs/DesktopLeaseStopResult"
+      }
+    },
+    "session/desktop_live_start": {
+      "params": {
+        "$ref": "#/$defs/DesktopLiveStartParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DesktopLiveStartResult"
+      }
+    },
+    "session/desktop_live_stop": {
+      "params": {
+        "$ref": "#/$defs/DesktopLiveStopParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DesktopLiveStopResult"
       }
     },
     "session/desktop_thumbnail": {

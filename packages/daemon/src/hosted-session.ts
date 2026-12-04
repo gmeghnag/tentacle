@@ -212,6 +212,8 @@ import {
 import type {
   DesktopLeaseExtendResult,
   DesktopLeaseStopResult,
+  DesktopLiveStartResult,
+  DesktopLiveStopResult,
   DesktopThumbnailParams,
   DesktopThumbnailResult,
 } from "@tentacle/protocol";
@@ -4943,6 +4945,28 @@ export class HostedSession implements TitleGateMember {
     return (
       this.desktop?.extend(this.id, leaseId, by, seen, minutes) ?? { ok: false, reason: "no-lease" }
     );
+  }
+
+  /**
+   * Live video of the leased window (docs/feat/live-lv1c.md). No port (a pod or
+   * worker daemon) → `gone`: nothing here can reach a helper.
+   */
+  async desktopLiveStart(
+    leaseId: string,
+    offer: string,
+    owner: string,
+  ): Promise<DesktopLiveStartResult> {
+    return (
+      (await this.desktop?.liveStart(this.id, leaseId, offer, owner)) ?? {
+        ok: false,
+        reason: "gone",
+      }
+    );
+  }
+
+  /** Stops the stream only while `owner` (a connection) still owns it. */
+  desktopLiveStop(leaseId: string, owner: string): DesktopLiveStopResult {
+    return { ok: this.desktop?.liveStop(this.id, leaseId, owner) ?? false };
   }
 
   /** The live lease's window, or a PENDING ask's frozen picture (O6). */

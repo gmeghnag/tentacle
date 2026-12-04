@@ -68,3 +68,19 @@ describe("desktop.neverCapture", () => {
     expect(applied.config.desktop?.neverCapture).toEqual(["Slack"]);
   });
 });
+
+// docs/feat/live-lv1c.md: EXPERIMENTAL, off by default, file-only, never carried.
+describe("desktop.liveVideo", () => {
+  test("off by default; `true` in the file turns it on", () => {
+    expect(resolve({}).desktop.liveVideo).toBe(false);
+    expect(resolve({}).sources.desktopLiveVideo).toBe("default");
+    const on = resolve({ desktop: { liveVideo: true } });
+    expect(on.desktop.liveVideo).toBe(true);
+    expect(on.sources.desktopLiveVideo).toBe("file");
+  });
+
+  test("strict: a boolean only", () => {
+    expect(FileConfigSchema.safeParse({ desktop: { liveVideo: true } }).success).toBe(true);
+    expect(FileConfigSchema.safeParse({ desktop: { liveVideo: "yes" } }).success).toBe(false);
+  });
+});

@@ -32,6 +32,18 @@ export const DesktopLeaseViewSchema = z.object({
   expiresInMs: z.number().int().min(0),
   /** How many times a person extended it: what an extend echoes back as `seen`. */
   extensions: z.number().int().min(0),
+  /**
+   * Live video of the leased window (docs/feat/live-lv1c.md): present only when
+   * `desktop.liveVideo` is on AND the helper can stream. `state` is the running
+   * stream's (absent = none running); `reason` a fixed token (`window-hidden`, …).
+   */
+  live: z
+    .object({
+      available: z.literal(true),
+      state: z.enum(["visible", "hidden"]).optional(),
+      reason: z.string().max(64).optional(),
+    })
+    .optional(),
 });
 export type DesktopLeaseView = z.infer<typeof DesktopLeaseViewSchema>;
 
@@ -121,3 +133,45 @@ export const DesktopThumbnailResultSchema = z.object({
   reason: z.string().optional(),
 });
 export type DesktopThumbnailResult = z.infer<typeof DesktopThumbnailResultSchema>;
+
+/** The longest SDP offer / answer a live-view request carries (characters). */
+export const DESKTOP_LIVE_SDP_MAX = 16_384;
+
+/**
+ * `session/desktop_live_start` (docs/feat/live-lv1c.md): device only. It names
+ * a live lease, NEVER a window: the helper streams the lease token's window.
+ * The SDP rides this E2E-authenticated request, so the DTLS fingerprints are
+ * authenticated end to end.
+ */
+export const DesktopLiveStartParamsSchema = z.object({
+  sessionId: z.string().min(1),
+  leaseId: z.string().min(1).max(128),
+  offer: z.string().min(1).max(DESKTOP_LIVE_SDP_MAX),
+});
+export type DesktopLiveStartParams = z.infer<typeof DesktopLiveStartParamsSchema>;
+
+export const DESKTOP_LIVE_START_REASONS = [
+  "disabled",
+  "gone",
+  "unsupported",
+  "busy",
+  "failed",
+] as const;
+export type DesktopLiveStartReason = (typeof DESKTOP_LIVE_START_REASONS)[number];
+
+export const DesktopLiveStartResultSchema = z.object({
+  ok: z.boolean(),
+  answer: z.string().max(DESKTOP_LIVE_SDP_MAX).optional(),
+  reason: z.enum(DESKTOP_LIVE_START_REASONS).optional(),
+});
+export type DesktopLiveStartResult = z.infer<typeof DesktopLiveStartResultSchema>;
+
+/** `session/desktop_live_stop`: device only; stops the caller's own stream. */
+export const DesktopLiveStopParamsSchema = z.object({
+  sessionId: z.string().min(1),
+  leaseId: z.string().min(1).max(128),
+});
+export type DesktopLiveStopParams = z.infer<typeof DesktopLiveStopParamsSchema>;
+
+export const DesktopLiveStopResultSchema = z.object({ ok: z.boolean() });
+export type DesktopLiveStopResult = z.infer<typeof DesktopLiveStopResultSchema>;

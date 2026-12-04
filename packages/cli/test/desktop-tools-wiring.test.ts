@@ -433,4 +433,71 @@ describe("the acting seven and the turn hook (d3b)", () => {
     expect(changed).toEqual(["s-9"]);
     expect(set.leaseView("s-9")).toEqual({ ended: "turn-end" });
   });
+
+  // docs/feat/live-lv1c.md: the host's flag reaches the toolset, and a helper
+  // `stream` event reaches the SAME watchers as a lease change. Mutations: drop
+  // `liveVideo` or `changed` in `desktopToolsetOf` → red.
+  test("live video: the flag gates it, and a `stream` event is announced to a watcher", async () => {
+    const build = (liveVideo?: boolean) => {
+      let emit: (event: { event: "stream"; token: string; state: "hidden" }) => void = () => {};
+      const started: string[] = [];
+      const set = desktopToolsetOf(
+        {
+          call: async (op: DesktopHelperOp, args: Record<string, unknown>) => {
+            if (op === "stream_start") started.push(String(args.token));
+            return op === "windows" ? windows : op === "stream_start" ? { answer: "v=0 a" } : {};
+          },
+          onEvent: (listener: (event: never) => void) => {
+            emit = listener as typeof emit;
+            return () => {};
+          },
+          onExit: () => () => {},
+        },
+        [],
+        { actions: true, cwd: "/work/notes", os: "darwin", liveVideo },
+      );
+      return {
+        set,
+        started,
+        emit: (token: string) => emit({ event: "stream", token, state: "hidden" }),
+      };
+    };
+    const lease = async (set: ReturnType<typeof build>["set"]) => {
+      const type = set
+        .tools({
+          maxEdge: 1568,
+          maxImageBytes: 1_000_000,
+          ask: async () => ({ allowed: true, choice: "lease" as const }),
+        })
+        .find((t) => t.name === "desktop_type") as Tool<unknown>;
+      const input = { window: "w-notes", text: "hi" } as never;
+      await type.execute(input, { ...ctx(fakeStore().store), sessionId: "s-9", turnId: "t1" });
+      const leaseId = set.leaseView("s-9").lease?.leaseId;
+      if (leaseId === undefined) throw new Error("no lease");
+      return leaseId;
+    };
+
+    const off = build();
+    const offId = await lease(off.set);
+    expect(off.set.leaseView("s-9").lease?.live).toBeUndefined();
+    expect(await off.set.liveStart("s-9", offId, "v=0", "A")).toEqual({
+      ok: false,
+      reason: "disabled",
+    });
+
+    const on = build(true);
+    const onId = await lease(on.set);
+    expect(on.set.leaseView("s-9").lease?.live).toEqual({ available: true });
+    expect(await on.set.liveStart("s-9", onId, "v=0", "A")).toEqual({
+      ok: true,
+      answer: "v=0 a",
+    });
+    const changed: string[] = [];
+    on.set.watch((sessionId) => changed.push(sessionId));
+    on.emit("not-the-lease");
+    expect(changed).toEqual([]);
+    on.emit(on.started[0] ?? "");
+    expect(changed).toEqual(["s-9"]);
+    expect(on.set.leaseView("s-9").lease?.live).toEqual({ available: true, state: "hidden" });
+  });
 });

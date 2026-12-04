@@ -338,6 +338,49 @@ describe("the helper's own news and its death (d3b)", () => {
     );
   });
 
+  // OD-C2 (docs/feat/live-lv1c.md): a slow sidecar must never end the person's
+  // lease. Mutation: disown `stream_start` like any actor op → `disarm` → red.
+  test("a timed-out or aborted `stream_start` sends `stream_stop`, never `disarm`", async () => {
+    const deadline = logOf("stream-timeout");
+    const slow = linkFor("hang-stream", {
+      env: { FAKE_DESKTOP: "hang-stream", FAKE_DESKTOP_LOG: deadline },
+      actionTimeoutMs: 200,
+    });
+    await slow.ready();
+    await arm(slow);
+    await expect(slow.call("stream_start", { token: "tok-1", offer: "v=0" })).rejects.toThrow(
+      /did not answer in time/,
+    );
+    await until(
+      async () => (await ops(deadline)).includes("stream_stop tok-1"),
+      "the deadline's stream_stop on the helper",
+    );
+
+    const aborting = logOf("stream-abort");
+    const link = linkFor("hang-stream", {
+      env: { FAKE_DESKTOP: "hang-stream", FAKE_DESKTOP_LOG: aborting },
+    });
+    await link.ready();
+    await arm(link);
+    const controller = new AbortController();
+    const inflight = link.call("stream_start", { token: "tok-1", offer: "v=0" }, controller.signal);
+    await until(
+      async () => (await ops(aborting)).some((line) => line.startsWith("stream_start")),
+      "the stream_start on the wire",
+    );
+    controller.abort();
+    await expect(inflight).rejects.toThrow(/aborted/);
+    await until(
+      async () => (await ops(aborting)).includes("stream_stop tok-1"),
+      "the abort's stream_stop on the helper",
+    );
+    // A `stream_stop` disowns nothing: the lease's token stays armed.
+    await slow.call("stream_stop", { token: "tok-1" });
+    for (const log of [deadline, aborting]) {
+      expect((await ops(log)).some((line) => line.startsWith("disarm"))).toBe(false);
+    }
+  });
+
   // Mutation: announce the death only on the next call → a lease outlives its
   // helper and every action fails unasked → red.
   test("onExit fires on a crash and on a kill", async () => {

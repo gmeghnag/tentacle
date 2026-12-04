@@ -1,0 +1,443 @@
+import CoreGraphics
+import Foundation
+
+/// Live video of a LEASED window (docs/feat/live-lv1c.md): one registry, keyed by
+/// the lease token, of streams that each pair LV1b's sidecar with LV1a's
+/// pipeline.
+///
+/// The binding (§7 «a stream exists only inside a live lease, on that lease's
+/// window»):
+/// * the window comes from the TOKEN, never from the request;
+/// * `stillLeased` is `latch.lookup(token)` still a `lease` on that same window
+///   (OD-C8), asked by the pipeline before every step, so no frame is encoded
+///   after the lease dies whatever TS does;
+/// * every latch end (`disarm`, `stopAll`, `tick`) also calls `stop` here — the
+///   prompt path; the per-frame check is the guarantee.
+
+/// One stream's two halves, as the registry drives them. The real one is a
+/// `SidecarBridge` + `StreamPipeline`; tests inject a fake.
+protocol LiveStreamHandle: AnyObject {
+    /// Hand the offer to the sidecar (`bridge.start(offer:)`).
+    func start(offer: String)
+    /// Start capture (`pipeline.start()`); `false` = it is not running (a stop
+    /// landed first).
+    func startCapture() async throws -> Bool
+    /// Idempotent: stops the pipeline, whose `onStop` stops the sidecar.
+    func stop()
+}
+
+/// What a handle reports, each at most in this order; `onEnd` / `onEncoderStop`
+/// may both fire (either side ending ends the other).
+struct LiveStreamCallbacks {
+    var onAnswer: (String) -> Void
+    var onConnected: () -> Void
+    var onVisibility: (StreamVisibility) -> Void
+    var onEnd: (SidecarEnd) -> Void
+    var onEncoderStop: () -> Void
+}
+
+protocol LiveStreamFactory {
+    /// The sidecar exists (the probe's `stream`; `unsupported` otherwise).
+    var available: Bool { get }
+    func make(
+        token: String,
+        window: CGWindowID,
+        stillLeased: @escaping () -> Bool,
+        callbacks: LiveStreamCallbacks
+    ) -> LiveStreamHandle
+}
+
+/// How long `stream_start` waits for the sidecar's answer (OD-C4: spawn +
+/// `hello` ≤ 3 s, gathering ≤ 2 s; TS aborts at 8 s).
+let STREAM_ANSWER_TIMEOUT: TimeInterval = 6
+
+final class LiveStreams: @unchecked Sendable {
+    private struct Entry {
+        let token: String
+        let handle: LiveStreamHandle
+        /// Set by an explicit stop before the handle stops: the `stopped` event's reason.
+        var endReason: String?
+        /// A superseded stream (latest start wins) or a start that failed before
+        /// its answer: ends without an event (TS already knows, or a newer
+        /// stream owns the token).
+        var silent = false
+    }
+
+    private let lock = NSLock()
+    private let latch: ActionLatch
+    private let factory: LiveStreamFactory
+    private let emit: (DesktopEvent) -> Void
+    private let windowExists: (String) -> Bool
+    private let answerTimeout: TimeInterval
+    /// Every stream not yet ended, by generation.
+    private var entries: [Int: Entry] = [:]
+    /// The live generation of each token.
+    private var current: [String: Int] = [:]
+    private var generation = 0
+    /// `stream_stop` for a token with no stream yet: a start that began before
+    /// it refuses to adopt (requests run concurrently, so a stop may overtake).
+    private var tombstones: [String: Int] = [:]
+    private var seq = 0
+    /// The indicator's refresh (the status menu's «Live view on a phone»).
+    var onChange: (() -> Void)?
+
+    init(
+        latch: ActionLatch,
+        factory: LiveStreamFactory,
+        emit: @escaping (DesktopEvent) -> Void,
+        windowExists: @escaping (String) -> Bool = { windowFact($0) != nil },
+        answerTimeout: TimeInterval = STREAM_ANSWER_TIMEOUT
+    ) {
+        self.latch = latch
+        self.factory = factory
+        self.emit = emit
+        self.windowExists = windowExists
+        self.answerTimeout = answerTimeout
+    }
+
+    /// Is any stream running or starting (the status menu's line)?
+    var isActive: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !current.isEmpty
+    }
+
+    /// Start a stream of the token's window and return the sidecar's SDP answer.
+    /// `preflight` is the desktop-usable check (`requireUsableDesktop`).
+    func start(token: String, offer: String, preflight: () throws -> Void = {}) async throws -> String {
+        let startSeq = nextSeq()
+        // 1–2: a live LEASE token with a window; a `once` token is refused.
+        guard let armed = latch.lookup(token), armed.isLease,
+              let windowString = armed.window, let window = CGWindowID(windowString)
+        else {
+            throw HelperError(code: FailureCode.notArmed, message: "no lease armed for that token")
+        }
+        // 3–5
+        guard windowExists(windowString) else {
+            throw HelperError(code: FailureCode.noSuchWindow, message: "window \(windowString) is gone")
+        }
+        try preflight()
+        guard factory.available else {
+            throw HelperError(code: FailureCode.unsupported, message: "no media sidecar")
+        }
+        let latch = self.latch
+        let stillLeased = { () -> Bool in
+            guard let held = latch.lookup(token) else { return false }
+            return held.isLease && held.window == windowString
+        }
+        let answer = OneShot<AnswerOutcome>()
+        var gen = 0
+        let callbacks = LiveStreamCallbacks(
+            onAnswer: { sdp in answer.resolve(.answer(sdp)) },
+            onConnected: { [weak self] in self?.connected(gen) },
+            onVisibility: { [weak self] visibility in self?.visibility(gen, visibility) },
+            onEnd: { [weak self] end in
+                answer.resolve(.ended)
+                self?.finish(gen, fallback: end == .failed ? StreamEventReason.failed : nil)
+            },
+            onEncoderStop: { [weak self] in
+                answer.resolve(.ended)
+                self?.finish(gen, fallback: stillLeased() ? StreamEventReason.failed : StreamEventReason.leaseEnded)
+            }
+        )
+        // 6–7, under the lock: the latest start wins; a stop that overtook this
+        // start (tombstone) or a lease that ended meanwhile adopts nothing.
+        let handle = factory.make(token: token, window: window, stillLeased: stillLeased, callbacks: callbacks)
+        let superseded: LiveStreamHandle?
+        do {
+            (gen, superseded) = try register(
+                token: token, handle: handle, startSeq: startSeq, stillLeased: stillLeased
+            )
+        } catch {
+            // Never adopted: nothing started, nothing to report (gen 0 has no entry).
+            handle.stop()
+            throw error
+        }
+        superseded?.stop()
+        onChange?()
+
+        // 8: the answer, bounded; a timeout or an end first is `failed`.
+        handle.start(offer: offer)
+        let timeout = answerTimeout
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { answer.resolve(.timeout) }
+        let outcome = await answer.wait()
+        guard case let .answer(sdp) = outcome, isCurrent(gen) else {
+            stopGeneration(gen, silent: true)
+            throw HelperError(code: FailureCode.internalError, message: "the live view did not start")
+        }
+        return sdp
+    }
+
+    /// Stop the token's stream (idempotent; no live token needed, OD-C5).
+    /// `tombstone`: a `stream_stop` from TS, which must also refuse a start of
+    /// this token still in flight.
+    func stop(token: String, reason: String = StreamEventReason.stopped, tombstone: Bool = false) {
+        lock.lock()
+        guard let gen = current.removeValue(forKey: token), var entry = entries[gen] else {
+            if tombstone {
+                seq += 1
+                tombstones[token] = seq
+            }
+            lock.unlock()
+            return
+        }
+        if entry.endReason == nil { entry.endReason = reason }
+        entries[gen] = entry
+        lock.unlock()
+        entry.handle.stop()
+        onChange?()
+    }
+
+    func stopAll(reason: String = StreamEventReason.leaseEnded) {
+        lock.lock()
+        let tokens = Array(current.keys)
+        lock.unlock()
+        for token in tokens { stop(token: token, reason: reason) }
+    }
+
+    // MARK: - private
+
+    private enum AnswerOutcome {
+        case answer(String)
+        case ended
+        case timeout
+    }
+
+    /// Adopt `handle` as the token's stream, or refuse: a `stream_stop` that
+    /// overtook this start (tombstone newer than `startSeq`), or a lease that
+    /// ended meanwhile. Returns the new generation and the superseded handle.
+    private func register(
+        token: String,
+        handle: LiveStreamHandle,
+        startSeq: Int,
+        stillLeased: () -> Bool
+    ) throws -> (Int, LiveStreamHandle?) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let tomb = tombstones.removeValue(forKey: token), tomb > startSeq {
+            throw HelperError(code: FailureCode.stopped, message: "stopped before it started")
+        }
+        guard stillLeased() else {
+            throw HelperError(code: FailureCode.notArmed, message: "the lease ended")
+        }
+        generation += 1
+        var superseded: LiveStreamHandle?
+        if let old = current[token], var oldEntry = entries[old] {
+            oldEntry.silent = true
+            entries[old] = oldEntry
+            superseded = oldEntry.handle
+        }
+        current[token] = generation
+        entries[generation] = Entry(token: token, handle: handle)
+        return (generation, superseded)
+    }
+
+    private func nextSeq() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        seq += 1
+        return seq
+    }
+
+    private func isCurrent(_ gen: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let entry = entries[gen] else { return false }
+        return current[entry.token] == gen
+    }
+
+    private func stopGeneration(_ gen: Int, silent: Bool) {
+        lock.lock()
+        guard var entry = entries[gen] else {
+            lock.unlock()
+            return
+        }
+        if silent { entry.silent = true }
+        entries[gen] = entry
+        if current[entry.token] == gen { current.removeValue(forKey: entry.token) }
+        lock.unlock()
+        entry.handle.stop()
+        onChange?()
+    }
+
+    /// 9: capture starts only once a peer exists (OD-C3).
+    private func connected(_ gen: Int) {
+        guard let handle = handleIfCurrent(gen) else { return }
+        Task {
+            let running: Bool
+            do {
+                running = try await handle.startCapture()
+            } catch {
+                running = false
+            }
+            if !running { self.endFailed(gen) }
+        }
+    }
+
+    private func endFailed(_ gen: Int) {
+        lock.lock()
+        guard var entry = entries[gen] else {
+            lock.unlock()
+            return
+        }
+        if entry.endReason == nil { entry.endReason = StreamEventReason.failed }
+        entries[gen] = entry
+        if current[entry.token] == gen { current.removeValue(forKey: entry.token) }
+        lock.unlock()
+        entry.handle.stop()
+        // A pipeline that never armed reports no `onStop`: end it here too.
+        finish(gen, fallback: StreamEventReason.failed)
+        onChange?()
+    }
+
+    private func handleIfCurrent(_ gen: Int) -> LiveStreamHandle? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let entry = entries[gen], current[entry.token] == gen else { return nil }
+        return entry.handle
+    }
+
+    private func visibility(_ gen: Int, _ visibility: StreamVisibility) {
+        lock.lock()
+        let token = entries[gen].flatMap { current[$0.token] == gen ? $0.token : nil }
+        lock.unlock()
+        guard let token else { return }
+        switch visibility {
+        case .visible:
+            emit(DesktopEvent(event: DesktopEvent.stream, token: token, state: StreamEventState.visible))
+        case let .hidden(reason):
+            let text = reason == .screenLocked ? StreamEventReason.screenLocked : StreamEventReason.windowHidden
+            emit(
+                DesktopEvent(
+                    event: DesktopEvent.stream, token: token, reason: text, state: StreamEventState.hidden
+                )
+            )
+        }
+    }
+
+    /// The ONE end of a generation: the first caller emits (unless silent).
+    private func finish(_ gen: Int, fallback: String?) {
+        lock.lock()
+        guard let entry = entries.removeValue(forKey: gen) else {
+            lock.unlock()
+            return
+        }
+        if current[entry.token] == gen { current.removeValue(forKey: entry.token) }
+        lock.unlock()
+        // Either side ending ends the other (idempotent).
+        entry.handle.stop()
+        onChange?()
+        guard !entry.silent else { return }
+        let reason = entry.endReason ?? fallback ?? StreamEventReason.stopped
+        emit(
+            DesktopEvent(
+                event: DesktopEvent.stream, token: entry.token, reason: reason, state: StreamEventState.stopped
+            )
+        )
+    }
+}
+
+/// A value set once, awaited once (the first `resolve` wins).
+final class OneShot<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value?
+    private var waiter: CheckedContinuation<Value, Never>?
+
+    func resolve(_ next: Value) {
+        lock.lock()
+        guard value == nil else {
+            lock.unlock()
+            return
+        }
+        value = next
+        let pending = waiter
+        waiter = nil
+        lock.unlock()
+        pending?.resume(returning: next)
+    }
+
+    func wait() async -> Value {
+        await withCheckedContinuation { continuation in
+            lock.lock()
+            if let value {
+                lock.unlock()
+                continuation.resume(returning: value)
+                return
+            }
+            waiter = continuation
+            lock.unlock()
+        }
+    }
+}
+
+// MARK: - the real halves
+
+/// The sidecar beside this helper + the pipeline (LV1b bridge contract).
+struct SidecarStreamFactory: LiveStreamFactory {
+    var executable: String? = ownSidecarPath()
+
+    var available: Bool {
+        guard let executable else { return false }
+        return FileManager.default.isExecutableFile(atPath: executable)
+    }
+
+    func make(
+        token: String,
+        window: CGWindowID,
+        stillLeased: @escaping () -> Bool,
+        callbacks: LiveStreamCallbacks
+    ) -> LiveStreamHandle {
+        SidecarLiveStream(
+            executable: executable ?? "", token: token, window: window,
+            stillLeased: stillLeased, callbacks: callbacks
+        )
+    }
+}
+
+final class SidecarLiveStream: LiveStreamHandle {
+    private let bridge: SidecarBridge
+    private let pipeline: StreamPipeline
+
+    init(
+        executable: String,
+        token: String,
+        window: CGWindowID,
+        stillLeased: @escaping () -> Bool,
+        callbacks: LiveStreamCallbacks
+    ) {
+        // 1. the bridge with its events
+        let bridge = SidecarBridge(
+            executable: executable,
+            events: SidecarEvents(
+                onAnswer: { sdp, _, _ in callbacks.onAnswer(sdp) },
+                onConnected: callbacks.onConnected,
+                onEnd: callbacks.onEnd
+            )
+        )
+        // 2. the pipeline: sink → bridge.send, onStop → bridge.encoderStopped
+        let pipeline = StreamPipeline(
+            token: token,
+            window: window,
+            stillLeased: stillLeased,
+            sink: { unit in bridge.send(unit) },
+            onVisibility: callbacks.onVisibility,
+            onStop: {
+                bridge.encoderStopped()
+                callbacks.onEncoderStop()
+            }
+        )
+        // 3. bind (the caller then starts with the offer)
+        bridge.bind(pipeline)
+        self.bridge = bridge
+        self.pipeline = pipeline
+    }
+
+    func start(offer: String) { bridge.start(offer: offer) }
+
+    func startCapture() async throws -> Bool {
+        try await pipeline.start()
+        return pipeline.isRunning
+    }
+
+    func stop() { pipeline.stop() }
+}

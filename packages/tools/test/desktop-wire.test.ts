@@ -6,6 +6,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import {
+  DESKTOP_FAILURE_CODES,
   DESKTOP_HELPER_PROTOCOL,
   DesktopHelperError,
   DesktopProbeResult,
@@ -18,6 +19,7 @@ import {
   encodeDesktopRequest,
   helperFailureOf,
   isBrowserApp,
+  isReadOnlyDesktopOp,
   isTerminalApp,
   offerVerdict,
   parseDesktopEvent,
@@ -295,6 +297,42 @@ describe("events (D3)", () => {
       event: "extend",
       token: "t-1",
     });
+  });
+});
+
+// docs/feat/live-lv1c.md: the live-view wire, additive (no helper protocol bump).
+describe("live view (LV1c)", () => {
+  test("a `stream` event parses with its state and reason; an unknown state is not an event", () => {
+    const line = '{"event":"stream","token":"t-1","state":"hidden","reason":"window-hidden"}';
+    expect(parseDesktopEvent(line)).toEqual({
+      event: "stream",
+      token: "t-1",
+      state: "hidden",
+      reason: "window-hidden",
+    });
+    expect(parseDesktopReply(line)).toBeNull();
+    expect(parseDesktopEvent('{"event":"stream","token":"t-1","state":"paused"}')).toBeNull();
+  });
+
+  test("the two ops are actor ops (never retried); `unsupported` is a failure code", () => {
+    expect(isReadOnlyDesktopOp("stream_start")).toBe(false);
+    expect(isReadOnlyDesktopOp("stream_stop")).toBe(false);
+    expect(DESKTOP_FAILURE_CODES).toContain("unsupported");
+    expect(helperFailureOf({ code: "unsupported", message: "no sidecar" }).code).toBe(
+      "unsupported",
+    );
+  });
+
+  test("the probe's `stream` fact reaches the offer only when true", () => {
+    const base = { protocol: DESKTOP_HELPER_PROTOCOL, os: "darwin" as const, state: "ok" as const };
+    const withStream = DesktopProbeResult.parse({ ...base, stream: true });
+    expect(withStream.stream).toBe(true);
+    expect(offerVerdict({ kind: "probe", probe: withStream })).toMatchObject({
+      offered: true,
+      stream: true,
+    });
+    const older = offerVerdict({ kind: "probe", probe: DesktopProbeResult.parse(base) });
+    expect(older.offered && "stream" in older).toBe(false);
   });
 });
 

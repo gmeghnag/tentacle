@@ -364,6 +364,8 @@ func menuDecision(_ action: MenuAction, origin: EventOrigin) -> MenuDecision {
 /// TS side never offers the acting tools (O4) — and `arm` is refused besides (O13).
 final class DesktopControl: @unchecked Sendable {
     let latch: ActionLatch
+    /// LV1c: the live streams, each bound to one lease token (docs/feat/live-lv1c.md).
+    let streams: LiveStreams
     private let emitEvent: (DesktopEvent) -> Void
     private let tapIsLive: (CFMachPort?) -> Bool
     private let stoppedLock = NSLock()
@@ -395,13 +397,19 @@ final class DesktopControl: @unchecked Sendable {
         tapIsLive: @escaping (CFMachPort?) -> Bool = { port in
             guard let port else { return false }
             return CGEvent.tapIsEnabled(tap: port)
-        }
+        },
+        streamFactory: LiveStreamFactory = SidecarStreamFactory(),
+        windowExists: @escaping (String) -> Bool = { windowFact($0) != nil }
     ) {
         self.latch = latch
         self.group = group
         self.iconConfirm = iconConfirm
         self.emitEvent = emit
         self.tapIsLive = tapIsLive
+        streams = LiveStreams(
+            latch: latch, factory: streamFactory, emit: emit, windowExists: windowExists
+        )
+        streams.onChange = { [weak self] in self?.refresh() }
         if let group {
             latch.onIdle = { [weak group] in group?.releaseArmed() }
         }
@@ -457,10 +465,21 @@ final class DesktopControl: @unchecked Sendable {
         emitEvent(event)
     }
 
+    /// The `disarm` op (idempotent: an unknown token is not an error). The
+    /// lease's live stream ends with it (LV1c prompt path; `stillLeased` is the
+    /// guarantee).
+    func disarm(_ token: String) {
+        _ = latch.disarm(token)
+        streams.stop(token: token, reason: StreamEventReason.leaseEnded)
+        refresh()
+    }
+
     /// Stop EVERYTHING armed, for one reason, and say so for each token.
     func stopAll(reason: String) {
         let stopped = latch.clearAll()
         for token in stopped {
+            // The prompt path (LV1c): the pipeline's per-frame check is the guarantee.
+            streams.stop(token: token.token, reason: StreamEventReason.leaseEnded)
             emitEvent(DesktopEvent(event: DesktopEvent.stopped, token: token.token, reason: reason))
         }
         if !stopped.isEmpty {
@@ -482,7 +501,8 @@ final class DesktopControl: @unchecked Sendable {
     func refresh() {
         let tokens = latch.live()
         let now = latch.now
-        let view = statusView(tokens, now: now)
+        var view = statusView(tokens, now: now)
+        view.liveView = streams.isActive
         // A live token ends the strike: a new arm clears it.
         stoppedLock.lock()
         if !tokens.isEmpty { stoppedAt = nil }
@@ -572,6 +592,7 @@ final class DesktopControl: @unchecked Sendable {
         let expired = latch.collectExpired()
         if !expired.isEmpty { noteStopped() }
         for token in expired {
+            streams.stop(token: token.token, reason: StreamEventReason.leaseEnded)
             emitEvent(
                 DesktopEvent(event: DesktopEvent.stopped, token: token.token, reason: StopReason.expired)
             )

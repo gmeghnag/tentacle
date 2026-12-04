@@ -28,6 +28,10 @@ import {
   DesktopLeaseExtendResultSchema,
   DesktopLeaseStopParamsSchema,
   DesktopLeaseStopResultSchema,
+  DesktopLiveStartParamsSchema,
+  DesktopLiveStartResultSchema,
+  DesktopLiveStopParamsSchema,
+  DesktopLiveStopResultSchema,
   DesktopThumbnailParamsSchema,
   DesktopThumbnailResultSchema,
 } from "./desktop.ts";
@@ -385,6 +389,12 @@ export const Method = {
   DesktopLeaseExtend: "session/desktop_lease_extend",
   DesktopThumbnail: "session/desktop_thumbnail",
   /**
+   * Live video of a leased window (docs/feat/live-lv1c.md): DEVICE ONLY, SDP
+   * over this E2E channel. An older daemon answers `MethodNotFound`.
+   */
+  DesktopLiveStart: "session/desktop_live_start",
+  DesktopLiveStop: "session/desktop_live_stop",
+  /**
    * An owner reads the link of a shared preview, secret included
    * (docs/feat/session-apps-container-ports.md). An older daemon answers
    * `MethodNotFound`.
@@ -577,6 +587,14 @@ export const RequestSchemas: Readonly<Record<MethodName, RequestSchema>> = {
   [Method.DesktopThumbnail]: {
     params: DesktopThumbnailParamsSchema,
     result: DesktopThumbnailResultSchema,
+  },
+  [Method.DesktopLiveStart]: {
+    params: DesktopLiveStartParamsSchema,
+    result: DesktopLiveStartResultSchema,
+  },
+  [Method.DesktopLiveStop]: {
+    params: DesktopLiveStopParamsSchema,
+    result: DesktopLiveStopResultSchema,
   },
   [Method.PreviewLink]: { params: PreviewLinkParamsSchema, result: PreviewLinkResultSchema },
 };

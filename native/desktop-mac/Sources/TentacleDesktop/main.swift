@@ -186,8 +186,22 @@ func perform(
         }
         // Idempotent: an unknown token is not an error (a respawned helper holds
         // none, and the store disarms anyway).
-        _ = control.latch.disarm(token)
-        control.refresh()
+        control.disarm(token)
+        return [:]
+    case .streamStart:
+        // LV1c: the window is the TOKEN's (a lease); the request carries none.
+        let offer = try streamOffer(request)
+        let token = try actingToken(request, control: control).token
+        let answer = try await control.streams.start(token: token, offer: offer) {
+            _ = try requireUsableDesktop(unisolated: unisolated)
+        }
+        return ["answer": answer]
+    case .streamStop:
+        // Idempotent, no live token needed (OD-C5): a stop after the lease ended answers {}.
+        guard let token = request.token else {
+            throw HelperError(code: FailureCode.badRequest, message: "stream_stop needs a token")
+        }
+        control.streams.stop(token: token, tombstone: true)
         return [:]
     case .input:
         return try await inputResult(request, unisolated: unisolated, control: control)
