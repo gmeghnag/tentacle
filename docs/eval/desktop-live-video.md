@@ -360,6 +360,10 @@ sender lives, and how encoded frames reach it.
 | Binary size | the prebuilt `WebRTC.xcframework` (unofficial, built from unmodified sources, current M15x: [stasel/WebRTC](https://github.com/stasel/WebRTC)) is the largest option — order of tens of MB per arch, **to measure** (E9) | +several MB on a Go static binary (the owner's Go relay measured 7.2 MB) | npm package, no native | a few MB |
 | Maintenance | follow Chrome milestones for security fixes (every ~4 weeks); dynamic framework must be signed with the helper (hardened runtime library validation: same Team ID) | active (v4), pure Go, easy cross-compile | one main maintainer, Node-targeted; Bun `dgram` compatibility unverified | active; `node-datachannel` under Bun N-API and `bun build --compile` with a `.node` addon unverified |
 
+> **Overturned by measurement (2026-12-04, «E9 results (04/12)»):** E9 picks
+> **pion** — libwebrtc lost on p95 latency and recovery, also against pion with
+> its own GCC/pacer. The reasoning below is kept as the round-2 record.
+
 **Recommendation: libwebrtc inside the Swift helper**, with our own
 VideoToolbox low-latency encoder plugged in through a custom encoder factory.
 It is the only option with **zero copies and zero hops** from capture to
@@ -552,7 +556,7 @@ fallbacks that are not listed.
 | # | Slice | Size · Blast | Suited |
 |---|---|---|---|
 | LV0 | Run E3, E4, E5, E9 (gates; no product code) | S · contained | Sonnet + owner hardware |
-| LV1 | Helper: `stream/start|stop` (SCStream window / display-minus-neverCapture, `420v` IOSurface → custom encoder factory around a low-latency VT session → libwebrtc sender with `playout-delay` min 0, Opus audio), latch + lock + Stop enforcement, power assertion, wire tests with a fake peer | L · cross-module (native helper, `WebRTC.xcframework` in the release asset, signing) | Opus plan + exec, fresh review |
+| LV1 | Helper: `stream/start|stop` (SCStream window / display-minus-neverCapture, `420v` IOSurface → custom encoder factory around a low-latency VT session → libwebrtc sender with `playout-delay` min 0, Opus audio), latch + lock + Stop enforcement, power assertion, wire tests with a fake peer. **Superseded 04/12 by E9 + premise A:** leased window only (no display filter); the helper encodes and runs the watchdog; a pion (Go) media sidecar sends; see «E9 results (04/12)» → «What LV1 must build» | L · cross-module (native helper, a Go sidecar in the release asset, signing) | Opus plan + exec, fresh review |
 | LV2 | Protocol + daemon: the `screen view` person grant (device-only, time-boxed, indicator), `session/desktop_stream_*` signalling methods, a display-class `desktop_stream` update; refuse from pods and tools | M · **load-bearing** (person grant beside the lease, §7 gating) | Opus, mandatory fresh review |
 | LV3 | Phone receiver (`react-native-webrtc`, Expo config plugin), D4 banner → live, full-screen view, cellular cap | M · cross-module | Sonnet/DeepSeek after plan |
 | LV4 | TURN beside the relay: relay-minted ephemeral credentials for registered ids, per-id byte budget, TLS 443 | M · cross-module (relay ops + abuse limits) | Opus plan, DeepSeek exec |
@@ -573,7 +577,7 @@ fallbacks that are not listed.
 | E6 | Cross-home ICE: phone on 5G/CGNAT ↔ Mac at home; candidate-pair type; Network Link Conditioner 2 % loss → freeze/recovery time | phone + Mac | P2P or TURN connects < 3 s; recovery < 1 s at 2 % loss | to run |
 | E7 | TURN on the relay host at 6 Mbit/s for 10 min | relay host | CPU < 5 %, no impact on relay p95 | to run |
 | E8 | Phone receiver on HDMI (USB-C adapter), glass-to-glass | iPhone 15+ + adapter | ≤ 200 ms over the internet | after LV3 |
-| E9 | Stack spike: a Swift helper prototype (libwebrtc + custom VT factory + SCStream) → Chrome on the LAN, vs the same NALs over a Unix socket into a pion sender; glass-to-glass (filmed ms clock) and recovery after a 2 % loss burst (Network Link Conditioner); measure the `WebRTC.xcframework` size | Mac + Screen Recording grant | libwebrtc ≤ pion on p95 latency and recovery, framework ≤ 40 MB per arch; else revisit §7 | to run |
+| E9 | Stack spike: a Swift helper prototype (libwebrtc + custom VT factory + SCStream) → Chrome on the LAN, vs the same NALs over a Unix socket into a pion sender; glass-to-glass (filmed ms clock) and recovery after a 2 % loss burst (Network Link Conditioner); measure the `WebRTC.xcframework` size | Mac + Screen Recording grant | libwebrtc ≤ pion on p95 latency and recovery, framework ≤ 40 MB per arch; else revisit §7 | **run 04/12 (synthetic source, loopback, 3 runs × 6 configs): FAIL for (a)** (p95 capture→receive 174.5 ms vs pion 9.6 / pion+GCC 86.4; recovery 9.3 s vs 0.95 / 1.5 s); framework 12.7 / 16.6 MB per arch PASS → **stack (b) pion**; glass-to-glass and real window owner-pending (see «E9 results (04/12)») |
 
 ### Owner questions (one at a time, each with a recommendation)
 
@@ -596,6 +600,7 @@ fallbacks that are not listed.
 - **Q1 (architecture): YES.** One WebRTC media plane for all three destinations, the helper as sender, signalling over Noise, TURN on the relay host.
 - **Order: B, the phone first.** LV0 → LV1 → LV2 → LV3, so the leased window is seen live on the phone instead of D4's 3 s thumbnail poll. The LAN TV (LV6) follows and reuses LV1 and LV2.
 - **Still binding:** the feature stays behind an experimental flag, off by default. No changelog fragment announces it until the owner has tested it.
+- **LV1 premise = A (owner, 2026-12-04).** Stream ONLY while the leased window is visible. When it is minimised, hidden or the screen is locked, the phone shows «window hidden», and the stream resumes by itself when the window is visible again. Never a whole-display capture (premise B is rejected). Rationale: only the window the person granted is ever captured. *— recorded by claude-opus-5-5, 2026-12-04*
 
 ### How this eval was done
 
@@ -1268,3 +1273,305 @@ t=18 draws=30 counter=540 visible=false
 t=19 draws=30 counter=570 visible=false
 t=20 draws=30 counter=600 visible=false
 ```
+
+### E9 results (04/12)
+
+*— claude-opus-5-5, 2026-12-04*
+
+**Verdict: LV1 stack = (b), the helper's own VideoToolbox NALs into a pion
+(Go) sender, by the plan's decision rule (`docs/feat/live-lv0.md` Design 9).**
+libwebrtc (a) loses on p95 latency and on recovery, also against a pion
+sender that has the same kind of congestion control and pacer (b2). Its
+framework fits the size gate. Arm (c), the native receiver, passes its own
+rule on the proxy metrics. It is still not recommended for LV1, because it is
+a second media plane that only a native app can receive. The owner decides
+(c). Every number below is from a **synthetic SCStream-like source on
+loopback**, not a real window and not a real network. The real-window run,
+the lock run and glass-to-glass are owner-pending (checklist below).
+
+#### How it was measured
+
+- **Source, the same for every arm.** `SCStream` could not be used. The new
+  prototype binary `bin/e9` is its own TCC subject and got
+  `SCStreamErrorDomain -3801` (one probe through `disclaim-run`, output in
+  `probe.ts`). Per the two-strike rule, each arm is fed by a synthetic source
+  instead: 1920×1080 `420v` IOSurface buffers at a strict 30 fps, holding E1's
+  text page scrolled 4 px per frame plus a moving block. A 64-block luma
+  barcode at the top left carries the capture wall-clock ms and a frame
+  counter. Like SCStream on a minimised window (E3), the source delivers
+  **nothing** while its target window (`E9-TARGET`, a real AppKit window of
+  the sender) is minimised. The source gates on the window's
+  `did(De)miniaturize` notifications. WindowServer's on-screen flag could not
+  be used, because **this Mac was locked during every run**: while locked,
+  WindowServer reports every window off screen (`LOCKED yes … onscreen=false`
+  in every sender log). The real-SCStream code path (`--real <title>`) is
+  built, but no TCC grant was available to run it.
+- **The page wraps every 9 s,** a hard scene cut (the whole frame changes).
+  Keyframes come every 10 s and on request. Encoder: E1b's settings
+  (hardware, `EnableLowLatencyRateControl`, `RealTime`, no reordering),
+  Constrained Baseline, target 6 Mbit/s.
+- **Arms** (one Swift binary `bin/e9 <a|b|c>`, the same front end):
+  - (a) libwebrtc M158 in-process: a custom `RTCVideoEncoderFactory` around
+    that VT session, frames entered as `RTCCVPixelBuffer`, no copy.
+    `videoSource(forScreenCast:)`, maintain-resolution. The answer's fmtp is
+    munged to `x-google-start/min/max-bitrate=6000/3000/6000`.
+  - (a2) (a) plus `RTCInitFieldTrialDictionary(WebRTC-ForcePlayoutDelay/min_ms:0,max_ms:0/)`.
+  - (b) the same NALs, length-prefixed over a Unix socket, into
+    `bin/e9b-send` (pion/webrtc v4.1.6, `TrackLocalStaticSample`, default
+    interceptors: NACK, RTCP reports, TWCC). A PLI or FIR goes back over the
+    socket and forces a VT keyframe. **No congestion control, no pacer.**
+  - (b2) (b) plus pion's GCC (`interceptor/pkg/gcc`, its leaky-bucket pacer,
+    target bitrate sent to VT) and the `playout-delay` header extension
+    (min 0, max 0) on every packet.
+  - (c) our own UDP packets (≤ 1200 B) with XOR FEC (1 parity per 4) into a
+    native receiver `bin/e9c-recv`: `VTDecompressionSession`, frame
+    reassembly, a keyframe request on an unrecoverable frame. (c0) is the
+    same without FEC. The receiver is a **macOS stand-in for the iOS app**:
+    the same VT API, but no iPhone, no signing.
+- **Receiver for (a)/(b):** headless Chrome 158.0.8127.108, receive-only
+  `<video>`. Every presented frame (`requestVideoFrameCallback`) reads the
+  barcode back. *capture→receive* = `metadata.receiveTime` (last packet) −
+  capture. *capture→display* = the rVFC callback − capture.
+  `expectedDisplayTime` is not used: with playout-delay 0 it came out earlier
+  than the receive time. The earlier (a)/(b) runs were recomputed with
+  `redisp.ts`, keeping the old values as `*_expected`. Native (c) receiver:
+  frame complete and decoded. The clocks are the same Mac's wall clock: the
+  page's measured skew is ≤ 3 ms.
+- **Path and loss:** every arm goes through the same UDP proxy, `bin/e9-proxy`
+  on `127.0.0.1:8791`. The SDP candidates are rewritten to it. The macOS
+  firewall dropped UDP to the unsigned proxy on the LAN address, so loopback
+  is used. The 2 % loss is injected in the proxy (sender → receiver media
+  packets only, not RTCP/STUN/DTLS, seeded) for 10 s, the plan's allowed
+  approximation (`live-lv0.md:55`). Measured drop: 2.2–2.5 % in all 18 bursts.
+- **Timeline of each run (95 s):** clean window 15–50 s; loss 50–60 s;
+  minimise at 78 s; restore at 84 s. **3 runs per configuration**, interleaved
+  a, b, c, c0 × 3, then a2, b2 × 3. Table cells are the **median (min–max)**
+  of the 3 runs. CPU is Δ cputime / Δ wall over the clean window, summed over
+  the sender processes (for (b): Swift and Go).
+- **Controls (§9):** the clean window is the no-loss control for each burst.
+  b → b2 isolates the pacer. c → c0 isolates FEC. Timestamp order holds:
+  capture→sent ≥ capture→encoded in every arm. The barcode had 0 misreads in
+  18 runs.
+
+#### Results (median of 3 runs, min–max)
+
+| metric | (a) libwebrtc | (a2) + playout-delay trial | (b) pion, no CC | (b2) pion + GCC/pacer + playout-delay 0 | (c) native + XOR FEC | (c0) native, no FEC |
+|---|---|---|---|---|---|---|
+| capture→encoded p95 (ms) | 8.2 (8.1–9.3) | 9.0 (8.1–9.5) | 7.8 (7.5–8.1) | 7.6 (7.5–7.8) | 7.6 (7.5–8.1) | 7.5 (7.4–7.6) |
+| **capture→receive p50 / p95 (ms)** | 8.9 / **174.5** (141–176) | 9.6 / 176.2 (175–183) | 7.3 / **9.6** (8.9–9.8) | 10.1 / 86.4 (64–157) | 8.1 / 10.2 (10.0–10.9) | 7.4 / 9.3 (9.2–10.0) |
+| capture→receive max (ms) | 1579 | 1578 | 38 (30–860) | 1425 | 43 | 43 |
+| capture→display p50 / p95 (ms) | 252 / 435 | 317 / 417 | 40 / 66 | **24** / 88 | **9.3 / 12.1** | 8.2 / 10.7 |
+| source frames encoded in the clean window | 69 % (664–821 of ~1050) | 67–82 % | 100 % | 100 % | 100 % | 100 % |
+| frames presented (Chrome) / decoded (native) | 92.7 % | 93.2 % | 97.3 % | 81.7 % | 100 % | 100 % |
+| receive pacing \|Δt − 33.3\| p95, consecutive frames (ms) | 86.2 | 84.7 | 3.7 | 26.9 | 4.8 | 2.6 |
+| encoded bitrate (kbit/s) | 3639 (GCC) | 3637 (GCC) | 4337 | 4336 | 4351 | 4366 |
+| sender CPU (% of one core) | 4.9 (4.8–5.5) | 7.1 (4.4–7.6) | 4.1 (3.9–4.6), Swift + Go | 5.3 (4.9–7.9) | 5.2 (4.5–5.4) | 3.9 (3.8–5.5) |
+| sender RSS max (MB) | 118 | 115 | 107 (Swift + Go) | 110 | 78 | 79 |
+| 2 % burst: frames received | 93 % | 93 % | 93 % | 64 % | 97 % | **18 %** |
+| 2 % burst: gaps > 100 ms / longest | 15 / 1100 ms | 16 / 1227 ms | **3 / 166 ms** | 16 / 1035 ms | 7 / 247 ms | (frames lost, see note) |
+| 2 % burst: NACK / PLI (Chrome) | 186 / 0 | 192 / 0 | 117 / 0 | 166 / 2 | — | — |
+| **recovery after the burst (ms)** | **9261** (9198–9700) | 5328 (598–9150) | **953** (948–1528) | 1506 (11–5489) | **13** (0.4–18) | 1233 (1204–2135) |
+| hide: call → watchdog «hidden» (ms) | 851 | 851 | 851 | 850 | 851 | 851 |
+| hide: call → «window hidden» on the page (ms) | 858 | 856 | 876 | 877 | — | — |
+| resume: call → first frame received (ms) | **1533** (1198–1605) | 1617 | 607 (588–607) | 594 | 594 | 593 |
+| resume: call → first frame displayed (ms) | 1538 | 1628 | 614 | 600 | 600 | 598 |
+
+How to read the rows:
+
+- **Recovery** is the time from the burst's end until a whole second of
+  frames again has capture→receive ≤ the clean p95 + 10 ms and no gap
+  > 70 ms. (a) never settles, because its clean baseline is itself unsettled
+  (the 9 s spikes, below).
+- **(c0) cannot recover inside the burst.** Without retransmission or FEC,
+  a 1080p keyframe of about 900 packets almost never arrives whole at 2 %
+  loss (0.98^900 ≈ 0). So (c0) asked for a keyframe 17 times and got 18 % of
+  the frames.
+- **Hide and resume.** Of the 851 ms from the hide call to the watchdog,
+  ~585 ms is the minimise animation and 250 ms is the watchdog's threshold.
+  Of the ~600 ms from the restore call to the first frame, 541–550 ms is the
+  restore animation. The transport's own share is **~40 ms for (b)/(c)** and
+  **~1 s for (a)**.
+
+#### Why (a) loses: evidence, and what it is not
+
+Per-second view of run `a-1` (`series.ts a-1`, abridged):
+
+```
+t=17 n=30 recvMax=95   kbit=4112  cc=[4149]
+t=18 n=5  recvMax=1134 kbit=8250  cc=[2966]    <- the page wraps: a scene cut
+t=27 n=6  recvMax=1555 kbit=10055 cc=[2867]    <- the next wrap, 9 s later
+t=36 n=6  recvMax=1343 kbit=8579  cc=[2867]
+t=45 n=14 recvMax=616  kbit=5568  cc=[2966]
+```
+
+- **Frame sizes the encoder cannot keep in budget.** Keyframes on this
+  content are **133–865 KB**. The forced keyframe at resume in `a2-1` was
+  765 KB, about 1 s of a 6 Mbit/s link. Scene cuts reach ~75 KB. These are
+  the `F … <bytes> 1` lines of `out/*-sender.log`: 803 KB first keyframe,
+  then 133–865 KB in every arm.
+- **A pacer turns them into seconds of queue.** In (a), GCC drops to its
+  floor (~2.9 Mbit/s) and libwebrtc's pacer holds the burst: capture→receive
+  reaches 1.1–1.9 s. Its frame dropper then skips 18–37 % of the source
+  frames, and Chrome's jitter buffer stays inflated: 217–308 ms per frame
+  against 14–15 ms for (b)/(b2), from `jitterBufferDelay/EmittedCount`.
+- **The same happens to pion as soon as it gets a pacer.** (b2) has
+  capture→receive max 1.4 s, p95 86 ms, and 64 % of the frames in the burst.
+  So the tail comes from **an IDR or scene-cut size × any pacer**, not from
+  libwebrtc's code. (b) has no pacer and pushes the bursts at loopback speed;
+  on a real Wi-Fi link that burst becomes delay or loss.
+- **Two fixes tried, neither worked:**
+  - (a2) `WebRTC-ForcePlayoutDelay` changed nothing measurable. It is
+    evidently not a sender-side switch, and the ObjC SDK exposes no
+    per-frame playout delay (`RTCEncodedImage.h` has no such field).
+    `playout-delay` from pion works: (b2) display p50 is 24 ms against 40 ms
+    for (b).
+  - A frame cap through VT `DataRateLimits` ([150 KB, 0.2 s]) was
+    **accepted (`status=0`) and not honoured** for keyframes in low-latency
+    mode: 748 KB and 543 KB keyframes in the `a3` smoke run. Stopped there
+    (two-strike: encoder tuning is LV1 work and hits both stacks the same).
+- **What this is not.** It is not a comparison on a real network. Loopback
+  has no bandwidth limit, so the unpaced (b) is flattered. **The tie-breaker
+  that does not depend on that:** with a pacer on both sides, (b2) still
+  beats (a) on p95 (86 vs 175 ms), on display (24 vs 252 ms p50), on resume
+  (0.59 vs 1.53 s) and on recovery (1.5 vs 9.3 s).
+
+#### Sizes (stripped binaries; framework = the macOS slice of the prebuilt)
+
+| item | arm64 | x86_64 | notes |
+|---|---|---|---|
+| `WebRTC.framework` (stasel M158, macOS slice) | **12.68 MB** | **16.62 MB** | fat 29.3 MB; iOS arm64 slice 12.47 MB; zip of all slices 46.2 MB. **≤ 40 MB per arch: PASS** |
+| pion sender `e9b-send` (v4.1.6 + GCC, `-ldflags=-s`) | **8.90 MB** | **9.25 MB** | a second signed executable in the release asset |
+| Swift sender with / without arm (a) linked | 254 KB / 217 KB | — | (a) links the framework dynamically |
+| native receiver `e9c-recv` | 111 KB | — | iOS equivalent not built |
+
+#### Decision rule (`live-lv0.md` Design 9, Design 10)
+
+| condition | measured | result |
+|---|---|---|
+| (a) ≤ (b) on p95 latency | 174.5 vs 9.6 ms (vs (b2) 86.4) | **FAIL** |
+| (a) ≤ (b) on recovery | 9261 vs 953 ms (vs (b2) 1506) | **FAIL** |
+| framework ≤ 40 MB per arch | 12.7 / 16.6 MB | PASS |
+| ⇒ stack | | **(b) pion** |
+| (b) keeps the latch/lock/Stop in one process? | yes. The helper keeps the grant, SCStream, the encoder, the watchdog and the latch. The sidecar only ever receives encoded NALs, so stopping the frames stops the stream. | no penalty |
+| (c): ≥ 30 % better p95 glass-to-glass than the better of (a)/(b), and recovery no worse | glass-to-glass **owner-pending**. Proxy: capture→display p95 12.1 vs (b) 65.5 ms (−82 %); recovery 13 vs 953 ms | passes **on the proxy only** → **owner decides** |
+
+Recommendation on (c): **not in LV1.** It would be a second media plane beside
+the WebRTC one the owner chose (Q1). It has no ICE/TURN/DTLS and no
+congestion control. It reaches only a native app: no browser, no LG page, no
+Cast receiver. Most of its display advantage is Chrome's jitter buffer, and
+`playout-delay` 0 already removes part of that (b2: 24 ms p50). FEC is the
+real lesson: (c) recovered in 13 ms, against 1.2 s for (c0). **LV1 should
+enable pion's FlexFEC interceptor beside NACK** for the internet paths.
+
+#### What LV1 must build (stack (b); premise A; flag OFF by default; no changelog fragment)
+
+1. **Helper `native/desktop-mac/Sources/TentacleDesktop/Stream.swift`
+   (new).** An `SCStream` on `SCContentFilter(desktopIndependentWindow:)` of
+   the leased window only (premise A: never a display filter), at `420v`,
+   ≤ 1440p, 30 fps. The VT session with E1b's settings and Constrained
+   Baseline. Frames go out at a constant rate, repeating the last one on
+   `idle` (the LG rule). The **frame-arrival watchdog**: no frame for 250 ms
+   **and** (window not on screen per `CGWindowListCopyWindowInfo`, **or**
+   `CGSSessionScreenIsLocked`), **or** a `suspended`/`stopped` frame status →
+   `hidden{reason}`; the first frame after that → `visible`, with a forced
+   IDR. The prototype logic is in `.tentacle/tmp/live-e9/src/Front.swift`,
+   `Pipeline.checkHidden`. Keep it a pure, testable decision function
+   (§7 "logic in pure modules").
+2. **Keyframe size is the #1 latency item:**
+   - no periodic keyframes, only on PLI and on resume;
+   - bound the IDR by other means than `DataRateLimits`, which is ignored:
+     candidates are a QP floor for IDRs, a lower resolution for the resume
+     IDR, or slices. Each must be measured;
+   - an LV1 acceptance test: "IDR ≤ 200 ms of link budget".
+3. **Media sidecar `native/media-sidecar/` (Go, pion v4).** It is spawned by
+   the helper over an inherited socketpair (no filesystem socket) and dies
+   with it:
+   - the H.264 track;
+   - NACK, **FlexFEC**, TWCC + GCC with the pacer; GCC's target goes to VT;
+   - the `playout-delay` extension (min 0, max 0);
+   - PLI/FIR → a keyframe request to the helper.
+   
+   It never captures and never sees pixels. Costs:
+   - +8.9 MB (arm64) / +9.3 MB (x86_64) in the release asset;
+   - Go in the build and CI;
+   - signing with the helper's Team ID;
+   - one more process to reap.
+
+   Start from `.tentacle/tmp/live-e9/gob/main.go`.
+4. **Helper protocol (`Protocol.swift`) and TS wire (`packages/tools/src/desktop-wire.ts`).**
+   - Requests `stream/start{token, offer…}` / `stream/stop`.
+   - The answer carries the local SDP.
+   - New unsolicited events `hidden{reason}` / `visible` / `stopped`, next to
+     today's `DesktopEvent` (`Protocol.swift:192-206`, `parseDesktopEvent`
+     `desktop-wire.ts:439`).
+   - The latch (`Control.swift`) stops the stream on lease expiry and on
+     Stop. Lock and hide are `hidden` and resume by themselves (premise A).
+5. **Flag:** a `desktop.liveVideo` boolean in the `desktop` config object
+   (`packages/config/src/schema.ts:706`), **default off**, file-only. No
+   `changelog.d/` fragment until the owner has tested it.
+6. **Tests:**
+   - a Swift unit test of the watchdog decision (every reason, and the "static
+     window, still on screen" case that must NOT be `hidden`);
+   - a Go test of the sidecar against a fake front (framing, keyframe
+     request, bitrate back-channel);
+   - TS wire tests with a fake peer.
+   
+   LV2 (signalling over Noise, the person grant) is unchanged by this result.
+
+#### Owner-pending (needs a person, the Screen Recording toggle or hardware)
+
+Checklist: `.tentacle/tmp/live-e9/owner-checklist.html` (Italian; it stores
+the typed numbers and has a copy button).
+
+1. Grant Screen Recording to `.tentacle/tmp/live-e9/bin/e9` and run
+   `probe.ts`.
+2. The real-window runs `run.ts a|b|c 1 --real "E9 CLOCK"` on `clock.html`,
+   with a manual minimise and restore. They give real SCStream latency,
+   pacing and **hide→resume** times. The sender logs WindowServer on-screen
+   transitions as the reference point.
+3. Optional: a covered window instead of a minimised one. This is E3's open
+   question.
+4. **Lock** with ctrl-cmd-Q, then unlock.
+5. **Glass-to-glass photos** for (a) and (b), 3 each.
+6. **Not prepared:** (c) on the iPhone. It needs a signed Xcode project, and
+   it is only worth building if the owner wants (c).
+
+Also not measured here: real Wi-Fi or internet loss and bandwidth (E6), and
+the LG/Cast receivers.
+
+#### Artefacts (gitignored, `.tentacle/tmp/live-e9/`)
+
+- **Sources:** `src/{Front,ArmA,ArmB,ArmC,main}.swift`,
+  `src/recvc/main.swift`, `gob/main.go` (+ `go.mod`/`go.sum`),
+  `goproxy/main.go`, `receiver.html`, `clock.html`.
+- **Drivers:** `run.ts` (broker, proxy, timeline, analysis), `matrix.ts`,
+  `summarize.ts`, `series.ts`, `redisp.ts`, `build.ts` (the exact build
+  commands), `probe.ts`.
+- **Raw logs:** `out/<cfg>-<run>-{sender,go,recv,proxy,ps}.log`, `-page.jsonl`
+  (every presented frame and the getStats samples), `-events.jsonl`, and the
+  summary `out/<cfg>-<run>.json`. Matrix logs: `out/matrix.log`,
+  `out/matrix2.log`.
+- **Downloads:**
+  - `https://github.com/stasel/WebRTC/releases/download/158.0.0/WebRTC-M158.xcframework.zip`,
+    sha256 `dd26ba28fb9c8dbc82f4be3085e8d112a4e2a4e654e1786a9977a748c24c4912`.
+    This equals the digest GitHub publishes for the asset.
+  - pion modules through `proxy.golang.org`, pinned by `go.sum` (h1 =
+    SHA-256 dirhash):
+
+    | module | h1 |
+    |---|---|
+    | `pion/webrtc/v4 v4.1.6` | `srHH2HwvCGwPba25EYJgUzgLqCQoXl1VCUnrGQMSzUw=` |
+    | `pion/interceptor v0.1.41` | `NpvX3HgWIukTf2yTBVjVGFXtpSpWgXjqz7IIpu7NsOw=` |
+    | `pion/rtp v1.8.23` | `kxX3bN4nM97DPrVBGq5I/Xcl332HnTHeP1Swx3/MCnU=` |
+    | `pion/rtcp v1.2.15` | `LZQi2JbdipLOj4eBjK4wlVoQWfrZbh3Q6eHtWtJBZBo=` |
+    | `pion/srtp/v3 v3.0.8` | `RjRrjcIeQsilPzxvdaElN0CpuQZdMvcl9VZ5UY9suUM=` |
+    | `pion/dtls/v3 v3.0.7` | `bItXtTYYhZwkPFk4t1n3Kkf5TDrfj6+4wG+CZR8uI9Q=` |
+    | `pion/ice/v4 v4.0.10` | `P59w1iauC/wPk9PdY8Vjl4fOFL5B+USq1+xbDcN6gT4=` |
+
+  - Disclosure: a first `go get …@latest` (v4.2.29 needs Go ≥ 1.24) made the
+    Go command fetch the go1.26.11 toolchain into the module cache. That
+    attempt was dropped, and everything here builds with the local Go 1.23.12.
+- **Rebuild note:** `bin/e9` was rebuilt twice after the base matrix: to add
+  `--pd` and the real-mode WindowServer log, then `--cap`. The synthetic code
+  path used by a/b/c/c0 did not change. The owner must grant the **current**
+  `bin/e9` and must not rebuild it afterwards.
