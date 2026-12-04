@@ -119,7 +119,7 @@ function lx(
 ): Uint8Array {
   const labeled = concat(i2osp2(length), HPKE_V1, suiteId, new TextEncoder().encode(label), info);
   const out = new Uint8Array(length);
-  let previous = EMPTY;
+  let previous: Uint8Array = EMPTY;
   let at = 0;
   for (let counter = 1; at < length; counter++) {
     previous = hmac(prk, concat(previous, labeled, Uint8Array.of(counter)));

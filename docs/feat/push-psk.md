@@ -246,3 +246,13 @@ None.
 **Limits.** Touched test files: 885 pass, 0 fail. `RA4 the real spawn` failed in the full run and passed alone. No simulator flow was run: there is no mobile diff to test. During this review another process edited `apps/mobile` in this worktree; that uncommitted work was not reviewed, and it may have affected the mobile part of the full-suite count. Same model as the one that signed the Execution, so shared blind spots are possible.
 
 *Orchestrator 2026-12-04 00:52:* `rfc9180.txt` (RFC Editor, 4810 lines, sha256 f45a8b7c30231b26…) is now at `.tentacle/tmp/push-psk/rfc9180.txt` in this worktree — take the A.2.4 AuthPSK vector from it and resume at G1.
+
+### Fix round 1 (packages only)
+
+*— claude-sonnet-5-5, 2026-12-04*
+
+`apps/mobile`, `SECURITY.md` and the changelog fragment belong to the executor working in parallel (S3–S5, Swift); this round took only `packages/**`.
+
+- Review 2 (packages part): `push-register.test.ts` and `push-registered-audit.test.ts` now send `psk`; `hpke-reference.ts:125` typed `Uint8Array`; `push-notifier.test.ts` import order fixed by biome. `tsc --noEmit` at the root is clean; those files plus `push-seal`, `serve-push` pass (90 tests).
+- Review 4: `serve.ts` takes the file name with `split(/[\\/]/)`. Not regression-tested: the path comes from the store's `join`, so a backslash cannot be injected on this host. No mutation run for it.
+- Left to the other executor: review 1 (phone half), review 3 (Swift tests), `apps/mobile` type errors (e2e, push-contract, push-manager.test:231).

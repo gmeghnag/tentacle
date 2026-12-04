@@ -404,7 +404,7 @@ function buildPush(
   const reportSkips = (skipped: readonly PushSkip[]): void => {
     for (const skip of skipped) {
       // The FILE's id, not its path: an audit line never carries a directory.
-      const id8 = skip.path.slice(skip.path.lastIndexOf("/") + 1).slice(0, 8);
+      const id8 = (skip.path.split(/[\\/]/).pop() ?? "").slice(0, 8);
       const where = `${id8} ${skip.reason.split(": ")[0]}`;
       if (reportedSkips.has(where)) {
         continue;
