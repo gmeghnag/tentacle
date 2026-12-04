@@ -727,3 +727,32 @@ policy owns, so the «number measured is the number shipped» claim
 **Gate:** `swift test` 134 run, 1 skipped (opt-in sweep), 0 failures;
 `bun run lint` clean; `bun run typecheck` clean. All mutations were reverted and
 `git status` is clean.
+
+### Round 3
+
+*— claude-opus-5-5, 2026-12-04 (fresh context, same model as rounds 1–2; reviewed `git diff HEAD~1` = 7c5354f4)*
+
+**Verdict: APPROVE**
+
+- **Round-2 MEDIUM fixed.** `StreamLifecycle` now has three stages
+  (`idle | running | stopped`). A `stop()` that lands before `start()` is
+  recorded, and `arm()` refuses once stopped. `start()` arms at its entry and
+  checks again after its first await. `adopt` still refuses anything that is
+  not `running`, so a stop at any point during `start()` wins. Mutation:
+  making `arm()` unconditional turns 2 tests red (5 failures in all), including
+  the new test at pipeline level, `testAPipelineStoppedBeforeStartNeverStarts`.
+- **Regressions checked:** a pipeline can no longer start again after a stop
+  (one-shot, which suits a lease); a failed `start()` leaves the stage
+  `running` with nothing adopted, and a later `stop()` releases nothing. Both
+  are harmless.
+- **Nits (no change needed):** `start()` returns without throwing when a stop
+  already landed, so LV1c must check `isRunning`, not just the absence of an
+  error. The test comment's «arm after the first await → red» no longer holds
+  under the three-stage design; that is harmless, because the stop is recorded
+  whenever it lands.
+
+**Gate:** `swift test` 135 run, 1 skipped (opt-in sweep), 0 failures;
+`bun run lint` clean; `bun run typecheck` clean. The mutation was reverted and
+`git status` is clean. Every round-1/2 finding is closed. The reviewer is the
+same model family as the planner; for this load-bearing sub-slice, LV1c should
+get a reviewer from another model family.
