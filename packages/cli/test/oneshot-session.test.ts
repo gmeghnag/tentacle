@@ -368,7 +368,7 @@ describe("a one-shot run is a saved session", () => {
       (t) => t.function.name,
     );
     expect(names.some((n) => n.includes("echo"))).toBe(true);
-  });
+  }, 30_000); // spawns a real MCP stdio server: > 5 s under the parallel gate (04/12 main gate)
 });
 
 // Keep the unused import honest for platforms where chmod is skipped.
