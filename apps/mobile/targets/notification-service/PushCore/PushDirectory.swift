@@ -1,15 +1,17 @@
 // PushDirectory.swift — read the item the app shares with this extension
 // (docs/feat/mobile-notifications.md Design 6 / N5), in shared-group Keychain form.
 //
-// The extension reads TWO items, both written by the app and both named here:
+// The extension reads THREE kinds of item, all named here:
 //  - `tentacle.push.directory`: the paired computers (id, name, PINNED key) and
 //    this phone's push private keys (current, then ≤ 24 h retired ones, F8);
+//  - `tentacle.push.psk.<kid>`: the secret the phone shares with the ONE computer
+//    an envelope names (docs/feat/push-psk.md), written by the app;
 //  - `tentacle.push.seen`: the seen ids it writes itself (PushDedupe.swift).
 //
 // It NEVER reads `tentacle.computer.<id>` (the per-computer record, which holds
 // the Noise device key that authenticates the phone): task 16 Design 2 — "the
 // extension never holds the key that authenticates the device". That is also why
-// this file names only these two constants.
+// this file names only these items.
 //
 // The Keychain access is behind a protocol so the rules (parsing, the peer/key
 // selection, an unknown version → placeholder) run under `swift test` with a fake.
@@ -21,6 +23,23 @@ import Security
 public enum PushKeychainItem {
     public static let directory = "tentacle.push.directory"
     public static let seen = "tentacle.push.seen"
+    /// Mirrors `push-psk.ts` `pushPskItem`.
+    public static func psk(kid: String) -> String { "tentacle.push.psk.\(kid)" }
+}
+
+/// One computer's shared secret item, `{v: 1, psk}` (mirrors `push-psk.ts`).
+public enum PushPsk {
+    /// The 32 bytes, or nil: absent, unreadable, an unknown version or a wrong length.
+    public static func parse(_ raw: String?) -> Data? {
+        guard let raw,
+              let object = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
+              object["v"] as? Int == 1,
+              let text = object["psk"] as? String,
+              let psk = decodeBase64Url(text),
+              psk.count == pushPskBytes
+        else { return nil }
+        return psk
+    }
 }
 
 public struct DirectoryPeer: Equatable {
