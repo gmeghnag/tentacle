@@ -218,17 +218,25 @@ and `install.sh` are NOT changed in LV1 (owner tests a dev build first).
 
 **LV1c — wire, lease binding, signalling, flag.**
 - Helper: new ops `stream_start {token, offer}` → `{answer}` and
-  `stream_stop {token}`; both need a live **lease** token (`not_armed`
-  otherwise; `kind: "once"` refused); the window is the TOKEN's, the request
-  carries none. New events `stream {token, state: "visible"|"hidden"|"stopped",
+  `stream_stop {token}`; `stream_start` needs a live **lease** token
+  (`not_armed` otherwise; `kind: "once"` refused); the window is the TOKEN's,
+  the request carries none. *(Corrected at LV1c, OD-C5: `stream_stop` needs no
+  live token and is idempotent, like `disarm`, so a stop after the lease ended
+  answers `{}`.)* New events `stream {token, state: "visible"|"hidden"|"stopped",
   reason?}` beside `stopped`/`extend` (`Protocol.swift:192-206`;
   `desktop-wire.ts:427-432`). `probe` gains `stream: true` when the sidecar is
   present. `HELPER_PROTOCOL_VERSION` is NOT bumped (additive; an old helper
   answers the unknown op `bad_request` and has no `stream` fact, so TS never
   asks it). The latch stops the stream on every token end (the per-frame
   `stillLeased` check + an explicit stop from `stopAll`/`tick`/`disarm`).
+  *(Corrected at LV1c, OD-C1: a `stream` event is routed by the toolset and
+  NEVER reaches the lease store, whose fall-through treated any non-`stopped`
+  event as an extend; the store's extend becomes an explicit `extend` check.)*
 - TS: `DesktopHelperOp` gains the two ops as actor ops (never retried,
-  `desktop-wire.ts:58-80`); `DesktopHelperEvent` gains `stream`. The desktop
+  `desktop-wire.ts:58-80`); `DesktopHelperEvent` gains `stream`. *(Corrected
+  at LV1c, OD-C2: a timed-out or aborted `stream_start` makes the link send
+  `stream_stop {token}`, never `disarm`, so a slow sidecar never ends the
+  lease.)* The desktop
   toolset (`packages/tools/src/desktop.ts`) gets `liveStart(sessionId,
   leaseId, offer)` / `liveStop(...)`: refuses unless `desktop.liveVideo` is
   on, the lease is live and its id matches (as `thumbnail`, `desktop.ts:589-590`);
@@ -285,7 +293,7 @@ model — recorded in that sub-slice's doc.
 | OD8 | Helper wire additive (`probe.stream`), no `HELPER_PROTOCOL_VERSION` bump | an old helper keeps desktop control working |
 | OD9 | Two new RPC methods + optional `live` field; no new update kind, no protocol.d note | additive = free (§7 forward compat) |
 | OD10 | One stream per lease; the latest device start wins | all callers are the owner's paired devices |
-| OD11 | Flag `desktop.liveVideo`, default off, file-only; sidecar built only by local `desktop:build`; CI/release/install untouched | owner rules |
+| OD11 | Flag `desktop.liveVideo`, default off, file-only; sidecar built only by local `desktop:build` and skipped under `CI` (LV1b D2, folded in at LV1c); CI/release/install untouched | owner rules; «build when `go` exists» alone would have built it in CI |
 | OD12 | Phone receiver = in-app WebView page (spike first; fallback `react-native-webrtc`) | no new native dependency; same page family as LV5/LV6 |
 | OD13 | No audio in LV1 | not needed to watch the leased window; adds TCC/Opus surface |
 | OD14 | FlexFEC only when the receiver negotiates it; else NACK only, recorded | receivers may not offer flexfec-03 |

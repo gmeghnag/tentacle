@@ -22,6 +22,8 @@ import {
   type CompactResult,
   type DesktopLeaseExtendResult,
   type DesktopLeaseStopResult,
+  type DesktopLiveStartResult,
+  type DesktopLiveStopResult,
   type DesktopThumbnailParams,
   type DesktopThumbnailResult,
   type DocumentContent,
@@ -1266,6 +1268,18 @@ export class RemoteSession implements SessionStreamListener {
     have?: string,
   ): Promise<DesktopThumbnailResult> {
     return this.desktopCall((id) => this.client.desktopThumbnail(id, of, have));
+  }
+
+  /** Live video of the leased window (docs/feat/live-lv1c.md): names the lease, never a window. */
+  desktopLiveStart(
+    leaseId: string,
+    offer: string,
+  ): Promise<DesktopLiveStartResult | { ok: false; reason: string }> {
+    return this.desktopCall((id) => this.client.desktopLiveStart(id, leaseId, offer));
+  }
+
+  desktopLiveStop(leaseId: string): Promise<DesktopLiveStopResult | { ok: false; reason: string }> {
+    return this.desktopCall((id) => this.client.desktopLiveStop(id, leaseId));
   }
 
   /** Not open yet, or a daemon this client does not trust: refused here (AGENTS §7). */

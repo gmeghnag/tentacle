@@ -1,0 +1,208 @@
+/**
+ * Live video through a real `Connection` and `SessionHost`
+ * (docs/feat/live-lv1c.md): who may start/stop, a session without a desktop
+ * port (a pod / worker daemon) answers `gone`, and a connection that goes away
+ * stops ONLY the streams it started. A spy port. Mutations: drop
+ * `requireDesktopDevice` → the token test fails; stop every stream at close
+ * (no owner) → the close test fails.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import { Agent } from "@tentacle/agent";
+import { type ModelProvider, PermissionBroker, type StreamEvent } from "@tentacle/core";
+import {
+  type DesktopLiveStartResult,
+  DomainErrorCode,
+  KNOWN_UPDATE_TYPES,
+  Method,
+  PROTOCOL_VERSION,
+} from "@tentacle/protocol";
+import { ToolRegistry } from "@tentacle/tools";
+import { RpcPeer, createChannelPair } from "@tentacle/transport";
+import { until } from "../../client/test/support/fakes.ts";
+import { Connection, type ConnectionPrincipal } from "../src/connection.ts";
+import type { DesktopPort } from "../src/desktop-port.ts";
+import { SessionHost } from "../src/session-host.ts";
+import { SessionPersister } from "../src/session-persister.ts";
+import { SpyDaemonStore } from "./support/daemon-store-spy.ts";
+
+class SpyPort implements DesktopPort {
+  readonly starts: unknown[][] = [];
+  readonly liveStops: unknown[][] = [];
+  /** The current owner of the one stream (latest start wins). */
+  owner: string | undefined;
+  leaseView() {
+    return {};
+  }
+  watch() {
+    return () => {};
+  }
+  stop() {
+    return false;
+  }
+  extend() {
+    return { ok: false, reason: "no-lease" };
+  }
+  async thumbnail() {
+    return { ok: false, reason: "gone" };
+  }
+  async liveStart(...args: Parameters<DesktopPort["liveStart"]>): Promise<DesktopLiveStartResult> {
+    this.starts.push(args);
+    this.owner = args[3];
+    return { ok: true, answer: "v=0 answer" };
+  }
+  liveStop(...args: Parameters<DesktopPort["liveStop"]>) {
+    this.liveStops.push(args);
+    if (args[2] !== this.owner) return false;
+    this.owner = undefined;
+    return true;
+  }
+}
+
+const connections: Connection[] = [];
+afterEach(() => {
+  for (const c of connections.splice(0)) c.close();
+});
+
+function rig(port: DesktopPort | undefined) {
+  const store = new SpyDaemonStore();
+  const persister = new SessionPersister({ store, cwd: "/tmp/p", model: "m", onError: () => {} });
+  const model: ModelProvider = {
+    id: "model",
+    async *stream(): AsyncIterable<StreamEvent> {
+      yield { type: "done" };
+    },
+  };
+  const host = new SessionHost({
+    defaultCwd: "/tmp/p",
+    persister,
+    ...(port ? { desktop: port } : {}),
+    createAgent: (_cwd, context) => {
+      const permissions = context.reuse?.permissions ?? new PermissionBroker();
+      const agent = new Agent({
+        model,
+        tools: new ToolRegistry(),
+        env: {
+          id: "noop",
+          exec: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
+          readFile: async () => "",
+          writeFile: async () => {},
+        },
+        requestPermission: (req, options) => permissions.request(req, options),
+      });
+      return { agent, permissions };
+    },
+  });
+  const connect = async (principal: ConnectionPrincipal = { kind: "device", id: "d1" }) => {
+    const [d, c] = createChannelPair();
+    const connection = new Connection(d, host, undefined, { principal });
+    connections.push(connection);
+    const client = new RpcPeer(c, {
+      onRequest: async (method) => {
+        throw new Error(`unexpected request ${method}`);
+      },
+    });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      clientCapabilities: { streaming: true, updates: [...KNOWN_UPDATE_TYPES] },
+    });
+    const request = <T>(method: string, params: Record<string, unknown> = {}) =>
+      client.request(method, { sessionId: "S", ...params }) as Promise<T>;
+    await request("session/open", { create: true });
+    return { connection, request };
+  };
+  return { connect };
+}
+
+const OFFER = { leaseId: "L1", offer: "v=0 offer" };
+
+describe("who may watch live", () => {
+  test("a token socket is refused both methods; nothing reaches the port", async () => {
+    const port = new SpyPort();
+    const r = rig(port);
+    const token = await r.connect({ kind: "token" });
+    const unauthorized = { code: DomainErrorCode.Unauthorized };
+    await expect(token.request(Method.DesktopLiveStart, OFFER)).rejects.toMatchObject(unauthorized);
+    await expect(token.request(Method.DesktopLiveStop, { leaseId: "L1" })).rejects.toMatchObject(
+      unauthorized,
+    );
+    expect(port.starts).toEqual([]);
+    expect(port.liveStops).toEqual([]);
+  });
+
+  test("a device starts with the lease and offer; a window param is never passed", async () => {
+    const port = new SpyPort();
+    const r = rig(port);
+    const phone = await r.connect();
+    const result = await phone.request<unknown>(Method.DesktopLiveStart, {
+      ...OFFER,
+      windowId: "w9",
+    });
+    expect(result).toEqual({ ok: true, answer: "v=0 answer" });
+    expect(port.starts.length).toBe(1);
+    const [sessionId, leaseId, offer, owner] = port.starts[0] ?? [];
+    expect([sessionId, leaseId, offer]).toEqual(["S", "L1", "v=0 offer"]);
+    expect(typeof owner).toBe("string");
+    expect(await phone.request<unknown>(Method.DesktopLiveStop, { leaseId: "L1" })).toEqual({
+      ok: true,
+    });
+    expect(port.liveStops).toEqual([["S", "L1", owner]]);
+  });
+
+  test("an empty or oversize offer is refused before the port", async () => {
+    const port = new SpyPort();
+    const r = rig(port);
+    const phone = await r.connect();
+    await expect(
+      phone.request(Method.DesktopLiveStart, { leaseId: "L1", offer: "" }),
+    ).rejects.toBeDefined();
+    await expect(
+      phone.request(Method.DesktopLiveStart, { leaseId: "L1", offer: "x".repeat(16_385) }),
+    ).rejects.toBeDefined();
+    expect(port.starts).toEqual([]);
+  });
+});
+
+describe("no desktop port (a pod or worker daemon)", () => {
+  test("start answers `gone`, stop `{ok: false}`", async () => {
+    const r = rig(undefined);
+    const phone = await r.connect();
+    expect(await phone.request<unknown>(Method.DesktopLiveStart, OFFER)).toEqual({
+      ok: false,
+      reason: "gone",
+    });
+    expect(await phone.request<unknown>(Method.DesktopLiveStop, { leaseId: "L1" })).toEqual({
+      ok: false,
+    });
+  });
+});
+
+describe("a connection that goes away", () => {
+  test("stops only its own stream: a newer device's survives", async () => {
+    const port = new SpyPort();
+    const r = rig(port);
+    const first = await r.connect({ kind: "device", id: "d1" });
+    const second = await r.connect({ kind: "device", id: "d1" });
+    await first.request(Method.DesktopLiveStart, OFFER);
+    const firstOwner = port.owner;
+    await second.request(Method.DesktopLiveStart, OFFER);
+    const secondOwner = port.owner;
+    expect(firstOwner).toBeDefined();
+    // One device, two connections: the owner is the CONNECTION, never the device.
+    expect(secondOwner).not.toBe(firstOwner);
+    first.connection.close();
+    await until(() => port.liveStops.length === 1);
+    expect(port.liveStops).toEqual([["S", "L1", firstOwner]]);
+    expect(port.owner).toBe(secondOwner ?? "missing");
+    second.connection.close();
+    await until(() => port.liveStops.length === 2);
+    expect(port.owner).toBeUndefined();
+  });
+
+  test("a connection that never started a stream stops nothing", async () => {
+    const port = new SpyPort();
+    const r = rig(port);
+    const idle = await r.connect();
+    idle.connection.close();
+    expect(port.liveStops).toEqual([]);
+  });
+});

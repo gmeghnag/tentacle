@@ -69,7 +69,13 @@ export type DesktopActorOp =
   | "launch"
   | "close"
   | "clipboard_read"
-  | "clipboard_write";
+  | "clipboard_write"
+  /**
+   * Live video of the token's window (docs/feat/live-lv1c.md). `stream_start`
+   * needs a live LEASE token; `stream_stop` is idempotent and needs none.
+   */
+  | "stream_start"
+  | "stream_stop";
 
 /** The ops this build sends. `list_windows` (the ASK) is a D0 op, not a helper op. */
 export type DesktopHelperOp = (typeof DESKTOP_READ_OPS)[number] | DesktopActorOp;
@@ -104,6 +110,8 @@ export const DESKTOP_FAILURE_CODES = [
   "secure_input",
   "password_field",
   "busy",
+  /** LV1c: this helper cannot stream (no media sidecar beside it). */
+  "unsupported",
 ] as const;
 
 /** A rectangle in the desktop's global, scaled coordinate space. */
@@ -188,6 +196,8 @@ export const DesktopProbeResult = z.object({
   grants: DesktopGrants.optional(),
   /** D3 (additive, no protocol bump): the kill switch and the input tap. Absent → neither exists. */
   controls: DesktopControls.optional(),
+  /** LV1c (additive): the helper can stream a leased window (its media sidecar exists). */
+  stream: z.boolean().optional(),
 });
 export type DesktopProbeResult = z.infer<typeof DesktopProbeResult>;
 
@@ -422,11 +432,16 @@ export function parseDesktopReply(line: string): DesktopReply | null {
  *   be trusted and the helper cleared them all;
  * - `extend`: a person pressed "+10 min" on the indicator (ONE person's click;
  *   no tool reaches this). TS validates the token and re-arms; the helper never
- *   extends by itself.
+ *   extends by itself;
+ * - `stream` (LV1c, docs/feat/live-lv1c.md): the live view of the token's window
+ *   is `visible`, `hidden` (`reason` `window-hidden|screen-locked`) or `stopped`
+ *   (`reason` `failed|lease-ended|stopped`). Sent only to a TS that started a
+ *   stream; it is NEVER a lease event (the toolset routes it, OD-C1).
  */
 export const DesktopHelperEvent = z.object({
-  event: z.enum(["stopped", "extend"]),
+  event: z.enum(["stopped", "extend", "stream"]),
   token: z.string().min(1),
+  state: z.enum(["visible", "hidden", "stopped"]).optional(),
   reason: z.string().optional(),
 });
 export type DesktopHelperEvent = z.infer<typeof DesktopHelperEvent>;
@@ -552,6 +567,8 @@ export type DesktopOffer =
       readonly actions: boolean;
       /** Why they are off, in the helper's own terms — `desktop status` prints it. */
       readonly actionsReason?: string;
+      /** LV1c: the helper can stream a leased window. Present (true) only then. */
+      readonly stream?: true;
     }
   | { readonly offered: false; readonly reason: string };
 
@@ -583,9 +600,16 @@ export function offerVerdict(outcome: DesktopProbeOutcome): DesktopOffer {
       }
       const actions = controlsReady(outcome.probe);
       const os = outcome.probe.os;
+      const stream = outcome.probe.stream === true ? { stream: true as const } : {};
       return actions
-        ? { offered: true, actions, os }
-        : { offered: true, actions, os, actionsReason: controlsMissingReason(outcome.probe) };
+        ? { offered: true, actions, os, ...stream }
+        : {
+            offered: true,
+            actions,
+            os,
+            actionsReason: controlsMissingReason(outcome.probe),
+            ...stream,
+          };
     }
   }
 }

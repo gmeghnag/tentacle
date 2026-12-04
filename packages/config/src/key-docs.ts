@@ -1336,6 +1336,19 @@ const FILE_KEYS: Readonly<Record<string, KeyDoc>> = {
       "The read-only desktop tools (`desktop_windows`, `desktop_shot`, `desktop_tree`, docs/feat/desktop-control.md) never list or capture these apps, case-insensitively. A starting list of password managers and credential prompts is ALWAYS in force: your entries are added to it and can never remove one, and `[]` keeps them. Read by THIS host (the local worker, `daemon`); never carried to a pod.",
     example: '["Signal", "Messages"]',
   },
+  "desktop.liveVideo": {
+    summary: "EXPERIMENTAL: live video of the leased window on a paired phone.",
+    kind: "leaf",
+    type: "boolean",
+    scope: "both",
+    carried: "no",
+    default: () => false,
+    resolved: (c) => c.desktop.liveVideo,
+    sourceKey: "desktopLiveVideo",
+    details:
+      "While the agent holds a control lease on a window, a paired phone may watch that window live (docs/feat/live-lv1c.md). The stream lives only inside the lease, on its window: it stops when the lease ends and pauses while the window is hidden. Needs the desktop helper's media sidecar (a local `bun run desktop:build` with Go). Read by `daemon` only; never carried to a pod. OFF until you turn it on.",
+    example: "true",
+  },
   "apps.enabled": {
     summary: "Offer the agent `app_publish` / `app_unpublish`.",
     kind: "leaf",

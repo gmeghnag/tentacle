@@ -29,6 +29,9 @@ struct ProbeOutcome: Equatable {
     /// d3b (O4/O11): the kill switch and the input tap, as they are NOW. Absent
     /// on a D2 helper, which is why the TS schema defaults both to false.
     var controls: ControlFacts = ControlFacts(hotkey: false, inputTap: false)
+    /// LV1c (additive): the media sidecar is beside this helper, so it can stream
+    /// a leased window. Encoded only when true (an old TS strips it anyway).
+    var stream: Bool = false
 
     var json: [String: Any] {
         var object: [String: Any] = [
@@ -44,6 +47,7 @@ struct ProbeOutcome: Equatable {
             "controls": controls.json,
         ]
         if let detail { object["detail"] = detail }
+        if stream { object["stream"] = true }
         return object
     }
 }
@@ -124,7 +128,8 @@ func liveProbe(unisolated: Bool, controls: ControlFacts? = nil) -> ProbeOutcome 
         detail: detail,
         screenRecording: screenRecording,
         accessibility: accessibility,
-        controls: facts
+        controls: facts,
+        stream: SidecarStreamFactory().available
     )
 }
 
