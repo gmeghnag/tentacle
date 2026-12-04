@@ -43,7 +43,7 @@ No read state reaches the client: `SubagentRow` has no such field
 on the laptop and a daemon-side check is UX only; a pod-originated prompt never
 creates a lasting approval; the protocol is shared truth, versioned honestly.
 
-**Repro** (2026-11-10, `/Users/gmeghnag/tentacle/.tentacle/tmp/autoaccept-wake/`).
+**Repro** (2026-11-10, `<repo>/.tentacle/tmp/autoaccept-wake/`).
 The scripts import `../../../packages/…`, which is the main checkout: this
 worktree has no `node_modules`. Main was this branch's base, `8a77ffe`. Run with
 `bun run repro.ts` and `bun run forge.ts` from that folder.

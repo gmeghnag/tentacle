@@ -196,7 +196,7 @@ Implemented in dependency order:
 - Additive guarantee: the `resolve`/`load` "absent" tests assert the prompt is
   byte-identical to today, and the disabled path returns the base verbatim.
 - End-to-end in THIS repo (temp config dir): `agentsPath =
-  /Users/gmeghnag/tentacle/AGENTS.md`, prompt starts with the `PROMPT.md`
+  <repo>/AGENTS.md`, prompt starts with the `PROMPT.md`
   identity, header present, AGENTS.md body appended (len ~20.4k); with
   `TENTACLE_NO_AGENTS_MD=1` → no `agentsPath`, base-length prompt.
 

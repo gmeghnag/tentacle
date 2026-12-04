@@ -156,7 +156,7 @@ is the fix; the paint is still asserted.
    settle `type()` always did.
 4. **Drift — `packages/agent/test/harness-worktree.test.ts:13`** (4th file,
    outside the plan's Files list). `ROOT` was the machine-specific absolute path
-   `/Users/gmeghnag/tentacle/…`, so on the runner `beforeEach` died with
+   `<repo>/…`, so on the runner `beforeEach` died with
    `EACCES: permission denied, mkdir '/Users'` and **all 9** tests of the file
    went red. Now `join(tmpdir(), "tentacle-subagent-harness-runners")` → 9 pass.
    The plan's own shape of bug (a fixture, not a behaviour) and one line, so made

@@ -55,8 +55,8 @@ run as `bun run <it>` from the repo root):
 ```ts
 // Which stream does each CLI line go to? stdout and stderr captured apart.
 import { mkdirSync } from "node:fs";
-const R = "/Users/gmeghnag/tentacle/.tentacle/tmp/cli-output-streams";
-const repo = "/Users/gmeghnag/tentacle/.tentacle/worktrees/cli-output-streams";
+const R = "<repo>/.tentacle/tmp/cli-output-streams";
+const repo = "<repo>/.tentacle/worktrees/cli-output-streams";
 mkdirSync(`${R}/home`, { recursive: true });
 const env = { ...process.env, HOME: `${R}/home`, TENTACLE_CONFIG_DIR: `${R}/home/cfg`, NO_COLOR: "1" };
 for (const c of ["ps --engine bad", "ps -q --engine bad", "hooks trust", "package bogus", "ps --nope"]) {

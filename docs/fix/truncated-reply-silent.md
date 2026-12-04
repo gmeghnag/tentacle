@@ -443,7 +443,7 @@ Q1 (a) visible notice + ONE bounded "continue" re-ask · Q2 (a) a cut stream is 
 
 The repro scripts were still in the worktree's own `.tentacle/tmp/truncated-reply/`
 (gitignored, so they are not in git). Note a tooling constraint, not a code one:
-the outer path `/Users/gmeghnag/tentacle/.tentacle/tmp/truncated-reply/` named in
+the outer path `<repo>/.tentacle/tmp/truncated-reply/` named in
 the spawn brief is outside this worktree's writable roots, so all scratch lives in
 `.tentacle/tmp/truncated-reply/` INSIDE the worktree (still gitignored, still
 outside `tsconfig`/`bun test` discovery, AGENTS §6).

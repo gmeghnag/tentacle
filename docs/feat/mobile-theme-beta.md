@@ -467,7 +467,7 @@ in `.tentacle/mockups/mobile-theme-variants/index.html` (https://claude.ai/artif
 chose **B · Figtree + abisso petrolio**. Same mechanism, same Beta switch (still OFF by default;
 it becomes the default only after the owner's phone try-out — a later one-line change):
 - **Font:** Lato → **Figtree** (SIL OFL 1.1). Static faces already downloaded to
-  `/Users/gmeghnag/tentacle/.tentacle/tmp/theme-figtree/` (Figtree-Regular/Bold/Italic/BoldItalic.ttf + OFL.txt):
+  `<repo>/.tentacle/tmp/theme-figtree/` (Figtree-Regular/Bold/Italic/BoldItalic.ttf + OFL.txt):
   copy them into `apps/mobile/assets/fonts/`, DELETE the Lato files, replace the licence/NOTICE
   entries, rename `LATO_FACES`/`loadLato`/`latoFace`/`AppFont "lato"`/`beta.lato` and the setting's
   label ("Tema Figtree (prova)") everywhere — keep the stored-setting key migration-free only if

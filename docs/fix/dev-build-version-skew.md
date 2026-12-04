@@ -37,7 +37,7 @@ Constraint: the protocol is unchanged. This task words a refusal and names a
 build; it must not touch the wire format, a persisted format or an invariant
 (hence `contained`).
 
-**Repro** (`/Users/gmeghnag/tentacle/.tentacle/tmp/version-skew/`, gitignored):
+**Repro** (`<repo>/.tentacle/tmp/version-skew/`, gitignored):
 
 _Recorded in **Execution** below (the script and its output, pasted, per
 AGENTS §6)._

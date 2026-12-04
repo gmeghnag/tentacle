@@ -402,7 +402,7 @@ PASSES. `.tentacle/tmp/sibling-discovery/load-bearing.ts` (in the worktree) impo
 branch's `configDirFromEnv` and printed:
 
 ```
-default: /Users/gmeghnag/.config/tentacle (stable: true)
+default: ~/.config/tentacle (stable: true)
 override: /explicit/dir (stable: true)
 xdg: /xdg/tentacle (stable: true)
 mentions cwd/process.cwd inside resolveConfigDir: false

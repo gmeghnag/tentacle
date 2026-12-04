@@ -1344,7 +1344,7 @@ contract, S4's per-event `dispatchMouse` and S10's verbatim JSX move must keep.
 ### Fix round 1 — `feat/app-decomp-0b-structural` (S0b review findings)
 
 *— rits/deepseek-ai/DeepSeek-V4.1-Flash-1017, 2026-11-13* (real id: `ps` shows
-this run launched as `/Users/gmeghnag/bin/tentacle --profile deepseek`, whose
+this run launched as `~/bin/tentacle --profile deepseek`, whose
 model is `rits/deepseek-ai/DeepSeek-V4.1-Flash-1017` in
 `~/.config/tentacle/config.jsonc`).
 
@@ -1764,7 +1764,7 @@ DeepSeek executor)
 ### S4 — `feat/app-decomp-4-mouse` (the mouse layer leaves `App.tsx`)
 
 *— rits/deepseek-ai/DeepSeek-V4.1-Flash-1017, 2026-11-13* (real id: `ps` shows
-this run launched as `/Users/gmeghnag/bin/tentacle --profile deepseek`, whose
+this run launched as `~/bin/tentacle --profile deepseek`, whose
 `model.model` is `rits/deepseek-ai/DeepSeek-V4.1-Flash-1017` in
 `~/.config/tentacle/config.jsonc:29`.)
 
@@ -1969,7 +1969,7 @@ Reviewer is a different family from the DeepSeek executor.
 ### Fix round 1 — `feat/app-decomp-4-mouse` (S4 review findings)
 
 *— rits/deepseek-ai/DeepSeek-V4.1-Flash-1017, 2026-11-13* (real id: this run was
-launched as `/Users/gmeghnag/bin/tentacle --profile deepseek`; that profile's
+launched as `~/bin/tentacle --profile deepseek`; that profile's
 `model.model` is `rits/deepseek-ai/DeepSeek-V4.1-Flash-1017`,
 `~/.config/tentacle/config.jsonc:29`.)
 
@@ -2078,7 +2078,7 @@ HEAD~1 -- packages` empty): one fragment deleted, the plan/Execution amended.
 ### S3 — `feat/app-decomp-3-keyroute` (the key router leaves `App.tsx`)
 
 *— rits/deepseek-ai/DeepSeek-V4.1-Flash-1017, 2026-11-14* (real id: `ps` shows this
-run launched as `/Users/gmeghnag/bin/tentacle --profile deepseek`, whose
+run launched as `~/bin/tentacle --profile deepseek`, whose
 `model.model` is that id in `~/.config/tentacle/config.jsonc:32`.)
 
 **Scope.** `packages/tui/src/keys/` (new: `contract.ts`, `effects.ts`,
@@ -2349,7 +2349,7 @@ executor, Opus reviewer), so blind spots are less likely to be shared.
 ### Fix round 1 — `feat/app-decomp-3-keyroute` (S3 review findings)
 
 *— rits/deepseek-ai/DeepSeek-V4.1-Flash-1017, 2026-11-15* (real id: this run was
-launched as `/Users/gmeghnag/bin/tentacle --profile deepseek`; that profile's
+launched as `~/bin/tentacle --profile deepseek`; that profile's
 `model.model` is `rits/deepseek-ai/DeepSeek-V4.1-Flash-1017`,
 `~/.config/tentacle/config.jsonc:29`.)
 
@@ -2882,7 +2882,7 @@ clean. The full `bun test` was not re-run.
 ### S5 — `feat/app-decomp-5-dock` (the dock leaves `App.tsx`)
 
 *— rits/deepseek-ai/DeepSeek-V4.1-Flash-1017, 2026-11-14* (real id: `ps` shows
-this run launched as `/Users/gmeghnag/bin/tentacle --profile deepseek`, whose
+this run launched as `~/bin/tentacle --profile deepseek`, whose
 `model.model` is that id in `~/.config/tentacle/config.jsonc:29` — the same
 profile S3 and S4 ran under.)
 
@@ -3094,7 +3094,7 @@ process defect an earlier slice was already corrected for.
 ### Fix round 1 — `feat/app-decomp-5-dock` (S5 review findings)
 
 *— rits/deepseek-ai/DeepSeek-V4.1-Flash-1017, 2026-11-14* (real id: this run's
-`ps` command line is `/Users/gmeghnag/bin/tentacle --profile deepseek`, and that
+`ps` command line is `~/bin/tentacle --profile deepseek`, and that
 profile's `model.model` is `rits/deepseek-ai/DeepSeek-V4.1-Flash-1017` at
 `~/.config/tentacle/config.jsonc:29`.)
 
@@ -3181,7 +3181,7 @@ changelog-guard + changelog + release tests 57 pass / 0 fail.
 ### S6 — `feat/app-decomp-6-attach` (the attachments' executor leaves `App.tsx`)
 
 *— rits/deepseek-ai/DeepSeek-V4.1-Flash-1017, 2026-11-14* (real id: the run's
-parent process is `/Users/gmeghnag/bin/tentacle --profile deepseek`, whose
+parent process is `~/bin/tentacle --profile deepseek`, whose
 `model.model` is `rits/deepseek-ai/DeepSeek-V4.1-Flash-1017` in
 `~/.config/tentacle/config.jsonc:29`.)
 
@@ -3370,7 +3370,7 @@ ref and so over-claimed the move.
 ### Fix round 1 — `feat/app-decomp-6-attach` (S6 review finding 1)
 
 *— rits/deepseek-ai/DeepSeek-V4.1-Flash-1017, 2026-11-14* (real id: the run's
-parent process is `/Users/gmeghnag/bin/tentacle --profile deepseek`, whose
+parent process is `~/bin/tentacle --profile deepseek`, whose
 `model.model` is `rits/deepseek-ai/DeepSeek-V4.1-Flash-1017` in
 `~/.config/tentacle/config.jsonc:29`.)
 
@@ -3459,7 +3459,7 @@ pin, not by a runtime test.
 ### S8 — `feat/app-decomp-8-quitclear` (quit and clear leave `App.tsx`)
 
 *— rits/deepseek-ai/DeepSeek-V4.1-Flash-1017, 2026-11-14* (real id: the run's
-parent process is `/Users/gmeghnag/bin/tentacle --profile deepseek`, whose
+parent process is `~/bin/tentacle --profile deepseek`, whose
 `model.model` is `rits/deepseek-ai/DeepSeek-V4.1-Flash-1017` in
 `~/.config/tentacle/config.jsonc:29`.)
 
@@ -3709,7 +3709,7 @@ Its claims matched the code wherever I checked them.
 ### S7 — `feat/app-decomp-7-panels` (panels become per-kind descriptors)
 
 *— rits/deepseek-ai/DeepSeek-V4.1-Flash-1017, 2026-11-14* (real id: `ps` shows this
-run launched as `/Users/gmeghnag/bin/tentacle --profile deepseek`, whose
+run launched as `~/bin/tentacle --profile deepseek`, whose
 `model.model` is `rits/deepseek-ai/DeepSeek-V4.1-Flash-1017` in
 `~/.config/tentacle/config.jsonc:29`.)
 
@@ -3957,7 +3957,7 @@ precedent. Same model family caveat: none — the executor was DeepSeek, the rev
 ### S9a — `feat/app-decomp-9a-turn` (the turn driver leaves `App.tsx`)
 
 *— rits/deepseek-ai/DeepSeek-V4.1-Flash-1017, 2026-11-14* (real id: the run's
-parent process is `/Users/gmeghnag/bin/tentacle --profile deepseek`, whose
+parent process is `~/bin/tentacle --profile deepseek`, whose
 `model.model` is `rits/deepseek-ai/DeepSeek-V4.1-Flash-1017` in
 `~/.config/tentacle/config.jsonc`.)
 
@@ -4265,7 +4265,7 @@ Different model family from the executor (DeepSeek vs Opus).
 ### S9b — `feat/app-decomp-9b-session` (the session link leaves `App.tsx`)
 
 *— rits/deepseek-ai/DeepSeek-V4.1-Flash-1017, 2026-11-14* (real id: the run's
-parent process is `/Users/gmeghnag/bin/tentacle --profile deepseek`, whose
+parent process is `~/bin/tentacle --profile deepseek`, whose
 `model.model` is `rits/deepseek-ai/DeepSeek-V4.1-Flash-1017` in
 `~/.config/tentacle/config.jsonc`.)
 
@@ -4521,7 +4521,7 @@ orchestrator's line, §10). `CHANGELOG.md` untouched;
 ### S10 — `feat/app-decomp-10-view` (the view-model and the tree leave `App.tsx`)
 
 *— rits/deepseek-ai/DeepSeek-V4.1-Flash-1017, 2026-11-15* (real id: the run's
-parent process is `/Users/gmeghnag/bin/tentacle --profile deepseek`, whose
+parent process is `~/bin/tentacle --profile deepseek`, whose
 `model.model` is `rits/deepseek-ai/DeepSeek-V4.1-Flash-1017` in
 `~/.config/tentacle/config.jsonc`.)
 
@@ -5120,7 +5120,7 @@ slice, not this one). Nothing of S11/S12/S13 was started.
 
 *— rits/deepseek-ai/DeepSeek-V4.1-Flash-1017, 2026-11-14 (executor, fix round 1
 of `feat/app-decomp-14-tidy`; real id: this run's parent process is
-`/Users/gmeghnag/bin/tentacle --profile deepseek`, whose `model.model` is
+`~/bin/tentacle --profile deepseek`, whose `model.model` is
 `rits/deepseek-ai/DeepSeek-V4.1-Flash-1017` in `~/.config/tentacle/config.jsonc`)*
 
 All three findings fixed; no code behaviour touched.

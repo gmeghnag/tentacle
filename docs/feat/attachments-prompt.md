@@ -41,7 +41,7 @@ This task wires those four seams. **No TUI change** — the producer (chips,
 defined here.
 
 **Repro** (2026-11-12, bun 1.4.3, branch base `main` @ 924186b; run as
-`bun /Users/gmeghnag/tentacle/.tentacle/tmp/attachments-prompt/seams.ts`):
+`bun <repo>/.tentacle/tmp/attachments-prompt/seams.ts`):
 
 ```ts
 // seams.ts (2026-11-12) — load-bearing check for feat/attachments-prompt:

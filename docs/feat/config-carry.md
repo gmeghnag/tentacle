@@ -51,8 +51,8 @@ column comes from reading the cited code; the same properties are pinned by the
 red-first tests (see Execution).
 
 ```ts
-// bun /Users/gmeghnag/tentacle/.tentacle/tmp/config-carry/repro.ts
-const root = "/Users/gmeghnag/tentacle/.tentacle/worktrees/main-docs/packages";
+// bun <repo>/.tentacle/tmp/config-carry/repro.ts
+const root = "<repo>/.tentacle/worktrees/main-docs/packages";
 const { OpenParamsSchema, PROTOCOL_VERSION } = await import(`${root}/protocol/src/index.ts`);
 const { loadConfig } = await import(`${root}/config/src/load.ts`);
 const { podDaemonCommand } = await import(`${root}/cli/src/engine-runtime.ts`);

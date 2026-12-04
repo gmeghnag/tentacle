@@ -64,7 +64,7 @@ branch's — `git diff --stat HEAD main -- apps/mobile/src packages/*/src` empty
 import { expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
-const W = "/Users/gmeghnag/tentacle";
+const W = "<repo>";
 const { encodeBase64Url } = await import(`${W}/packages/protocol/src/index.ts`);
 const { publicKeyOf } = await import(`${W}/packages/transport/src/push-seal.ts`);
 const { createPushNotifier } = await import(`${W}/packages/daemon/src/push-notifier.ts`);

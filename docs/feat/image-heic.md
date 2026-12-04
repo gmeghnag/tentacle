@@ -25,9 +25,9 @@ Constraints (TODO, binding): red tests first. The existing image caps, dedupe an
 ```ts
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { readImageFile } from "/Users/gmeghnag/tentacle/.tentacle/worktrees/image-heic/packages/tools/src/image-file.ts";
-import { inspectPath, nodeFileProbe } from "/Users/gmeghnag/tentacle/.tentacle/worktrees/image-heic/packages/tui/src/attach-files.ts";
-import { refusalText } from "/Users/gmeghnag/tentacle/.tentacle/worktrees/image-heic/packages/tui/src/attach-refusal.ts";
+import { readImageFile } from "<repo>/.tentacle/worktrees/image-heic/packages/tools/src/image-file.ts";
+import { inspectPath, nodeFileProbe } from "<repo>/.tentacle/worktrees/image-heic/packages/tui/src/attach-files.ts";
+import { refusalText } from "<repo>/.tentacle/worktrees/image-heic/packages/tui/src/attach-refusal.ts";
 
 const path = join(import.meta.dir, "photo.heic");
 const bytes = new Uint8Array(await readFile(path));
@@ -44,7 +44,7 @@ console.log(`attach: ok=${a.ok} · ${a.ok ? a.kind : refusalText(a.refusal)}`);
 
 ```
 fs_read: isError=true · photo.heic: HEIC/HEIF images are not readable as images yet (heic) — convert it to PNG or JPEG · putTool calls: 0
-attach: ok=false · cannot attach /Users/gmeghnag/tentacle/.tentacle/tmp/image-heic/photo.heic: HEIC/HEIF images are not supported yet — export it as PNG or JPEG first (macOS: sips -s format png "…/photo.heic" --out out.png)
+attach: ok=false · cannot attach <repo>/.tentacle/tmp/image-heic/photo.heic: HEIC/HEIF images are not supported yet — export it as PNG or JPEG first (macOS: sips -s format png "…/photo.heic" --out out.png)
 ```
 
 ## Implementation
@@ -236,7 +236,7 @@ Expected: `low` ≤ 768 px with no `HIGH_ONLY_NOTE`, and the region is an `image
 - **H5 Linux: refuse with a sentence that names the host; no Linux decoder in this task.** The TODO's own fallback. Using a user-installed `heif-convert`/`ffmpeg` is a follow-up (Notes).
 - **H6 Orientation is kept as `sips` writes it:** stored pixels + EXIF Orientation, as for `sips`'s own HEIC (probe2: displayed 48×64 on both sides). `image_view` applies EXIF (3b J5). A real iPhone portrait HEIC is **unverified**: see Notes for the one check.
 - **H7 Bounds on the child: 20 s timeout (SIGKILL), at most 2 at once, input ≤ 15 MiB, ≤ 64 MP from the size query, 64 KiB stdio bounds.** A decode bomb then costs one bounded child process, never the daemon.
-- **H8 Fixtures: two 64×48 HEICs (2 175 B each) encoded by Apple's encoder from our CC0 JPEG fixtures.** They are installed by `bun /Users/gmeghnag/tentacle/.tentacle/tmp/image-heic/install-fixtures.ts <worktree root>` (sha256-checked, refuses an existing folder; dry run verified: `2 fixtures verified`). They are not made by our code. The 12 MP `photo.heic` stays in scratch, for the bench only.
+- **H8 Fixtures: two 64×48 HEICs (2 175 B each) encoded by Apple's encoder from our CC0 JPEG fixtures.** They are installed by `bun <repo>/.tentacle/tmp/image-heic/install-fixtures.ts <worktree root>` (sha256-checked, refuses an existing folder; dry run verified: `2 fixtures verified`). They are not made by our code. The 12 MP `photo.heic` stays in scratch, for the bench only.
 
 ### Files
 

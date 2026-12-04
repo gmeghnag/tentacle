@@ -21,7 +21,7 @@ Spec: TODO.md:17 and `docs/feat/remote-access.md:606-608`. The short id is the f
 **Repro** (2026-11-29, on `a24fadd9`; script in the Appendix), run from the worktree root:
 
 ```
-$ bun test /Users/gmeghnag/tentacle/.tentacle/tmp/session-short-id/red.test.ts
+$ bun test <repo>/.tentacle/tmp/session-short-id/red.test.ts
 tui: "unexpected argument \"ab12cd34\""
 (fail) tentacle --resume <8-char prefix> parses as the resume value
 connect: "unexpected argument \"ab12cd34\""
@@ -286,7 +286,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const W = "/Users/gmeghnag/tentacle/.tentacle/worktrees/session-short-id/packages";
+const W = "<repo>/.tentacle/worktrees/session-short-id/packages";
 const { ARGS, parseArgs } = await import(`${W}/cli/src/flags.ts`);
 const { resolveResume } = await import(`${W}/cli/src/session-resume.ts`);
 const { connectTui } = await import(`${W}/cli/src/connect.ts`);

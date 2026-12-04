@@ -26,7 +26,7 @@ sends raw bytes through Ink's parser into `resolveLineInput`:
 
 ```ts
 // Run on the Mac: what each Backspace byte does today, through Ink's own parser.
-const tui = "/Users/gmeghnag/tentacle/.tentacle/worktrees/windows-tui-keys/packages/tui";
+const tui = "<repo>/.tentacle/worktrees/windows-tui-keys/packages/tui";
 const { createElement: h } = await import(`${tui}/node_modules/react/index.js`);
 const { Text, useInput } = await import(`${tui}/node_modules/ink/build/index.js`);
 const { render } = await import(`${tui}/node_modules/ink-testing-library/build/index.js`);

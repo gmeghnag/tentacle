@@ -266,7 +266,7 @@ Windows PC (clean clone from a git bundle, method in
 
 *— claude-code 2.1.332 executor (the harness exposes no model id; plan author was claude-opus-5-5), 2026-12-06*
 
-**Load-bearing check (re-run).** `probe.ts` re-run on darwin (`/Users/gmeghnag/tentacle/.tentacle/tmp/windows-persistence-fs/probe-darwin.json`,
+**Load-bearing check (re-run).** `probe.ts` re-run on darwin (`<repo>/.tentacle/tmp/windows-persistence-fs/probe-darwin.json`,
 `TMPDIR` inside the scratch dir): B-held-open `renameWhileHeld: "ok"`, `targetAfter: "new"`;
 A sections 0 failures / 0 retries. That is the POSIX row the plan predicts, so the harness
 is intact and the win32 row it was built to measure is the recorded native one

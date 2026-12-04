@@ -445,7 +445,7 @@ test first**, shown failing, then `main`'s file swapped in with `cp` from
 `git show main:<path>` to show the same test passing (= "behaves like main"),
 then swapped back and `shasum`-identical.
 
-Scratch: `/Users/gmeghnag/tentacle/.tentacle/tmp/tui-run-chunked/` (`App.main.tsx`
+Scratch: `<repo>/.tentacle/tmp/tui-run-chunked/` (`App.main.tsx`
 `bac2d5b7…`, `idle-warm.main.ts` `524b6c1d…`, and the `*.fixed.ts(x)` copies of
 the branch files; `sweep.sh` is the mutation sweep that produced the table).
 
