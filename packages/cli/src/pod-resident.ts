@@ -745,7 +745,8 @@ export function residentSkewWarning(
     typeof status.version === "string" ? untrustedText(status.version) : "of an unknown version";
   const laptop = expected !== undefined ? `, this laptop ${expected}` : "";
   return warning(
-    `${name} already runs a tentacle resident ${version}${laptop}: this attach joins it (a protocol mismatch is still refused). If it runs from a binary outside ${binPath} (another --bin-dir at run?), attach with that --bin-dir`,
+    `This ${name} already runs tentacle ${version}${laptop}`,
+    `this attach joins it (a protocol mismatch is still refused) · if it runs from a binary outside ${binPath} (another --bin-dir at run?), attach with that --bin-dir`,
   );
 }
 

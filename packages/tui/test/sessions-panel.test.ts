@@ -125,7 +125,7 @@ describe("sessionsByRef / sessionsArg (D7)", () => {
     expect(plain(text)).toContain(`tentacle attach ${id}`);
     expect(plain(text)).not.toContain("--resume");
     // `/detach` leaves the session RUNNING (`/quit` would end it).
-    expect(words(text)).toContain("/detach here");
+    expect(words(text)).toContain("Can't switch sessions on one connection");
     expect(words(text)).not.toContain("/quit here");
   });
 });
@@ -363,7 +363,7 @@ describe("sessionsDelete", () => {
     expect(sessionsDelete(armed.state, entry("c"), "a")).toMatchObject({ kind: "arm" });
     expect(sessionsDelete(SESSIONS_START, entry("a"), "a")).toMatchObject({
       kind: "refused",
-      text: info("This is the session you are in — /close it first."),
+      text: info("You are in this session"),
     });
     const panel = {
       ...sessionsPanel(NOW, { sessions: [entry("a"), entry("b")], more: false }),

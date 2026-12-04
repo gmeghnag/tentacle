@@ -9,7 +9,8 @@ import { formatTokens } from "./format.ts";
 import { type ContextOpen, contextShown, statusTokens } from "./status-view.ts";
 
 export const MODEL_USAGE = info(
-  "Usage: /model lists the models, /model <name> switches, /model default returns to the start model (an entry named default is not selectable).",
+  "Usage: /model lists the models · /model <name> switches · /model default returns to the start model",
+  "an entry named default is not selectable",
 );
 
 /** Mirrors of `DomainErrorCode` (pinned by the test): the TUI imports only protocol TYPES. */
@@ -92,7 +93,7 @@ export function modelSwitchFailedNotice(error: unknown, action: "switch" | "list
       : code === COMPACT_IN_PROGRESS
         ? "a compaction is running — switch the model after it ends"
         : oneLine(error instanceof Error ? error.message : String(error));
-  return warning(`${action === "switch" ? "Model not switched" : "Models not listed"}: ${why}`);
+  return warning(action === "switch" ? "Model not switched" : "Models not listed", why);
 }
 
 /** The model label and window on screen: the switched ones only on THAT session. */

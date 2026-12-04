@@ -87,8 +87,8 @@ export function restoreNotice(report: RestoreReport): Notice | null {
 /** The notice for an image this laptop could not keep (owner Q6). */
 export function keepFailedNotice(label: string, why: string): Notice {
   return warning(
-    `image ${label} could not be saved on this laptop — after a restart the model will see it as unavailable`,
-    why,
+    `Couldn't save image ${label}`,
+    `${why} · after a restart the model will see it as unavailable`,
   );
 }
 

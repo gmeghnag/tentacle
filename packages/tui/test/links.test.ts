@@ -11,8 +11,7 @@ import {
 } from "../src/links.ts";
 import { stripAnsi, wrapLines } from "../src/render-lines.ts";
 import type { DisplayItem } from "../src/state.ts";
-import { words } from "./support/notice-plain.ts";
-import { plain } from "./support/notice-plain.ts";
+import { plain, words } from "./support/notice-plain.ts";
 
 const urls = (s: string): string[] => findUrls(s).map((m) => m.url);
 /** The raw text each match covers. */
@@ -265,12 +264,14 @@ describe("linkOpenStep / linkOpenError", () => {
   test("says why it does not open", () => {
     expect(words(linkOpenStep(url, undefined))).toEqual({
       kind: "notice",
-      text: "No link opener in this session.",
+      text: "Opening links isn't available in this session",
     });
-    expect(words(linkOpenStep(url, { ssh: true }))).toEqual({
+    const overSsh = linkOpenStep(url, { ssh: true });
+    expect(words(overSsh)).toEqual({
       kind: "notice",
-      text: `Not opened: this TUI runs over SSH, so a browser would open on the remote host — ${url}`,
+      text: "Not opened · this TUI runs over SSH",
     });
+    expect(overSsh.kind === "notice" ? plain(overSsh.text) : overSsh).toContain(url);
   });
 
   test("the failure notice", () => {

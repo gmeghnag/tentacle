@@ -1302,8 +1302,12 @@ export async function attachEngineRuntime(
               ...(found !== binPath ? { installedAt: binPath } : {}),
             })
           : undefined;
+      // A done replace is log-only (D15): nothing for the person to do. Two
+      // binaries that now differ (`installedAt`) stay named: that is news.
       if (line !== undefined) {
-        deps.notify?.(infoNotice(line));
+        if (found !== binPath) {
+          deps.notify?.(infoNotice(line));
+        }
         if (!status) {
           deps.log(`${line}\n`);
         }

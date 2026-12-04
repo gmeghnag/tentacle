@@ -112,6 +112,6 @@ describe("rowErrorFields — the log names the class, never the message", () => 
   });
 
   test("the fallback reads as a notice", () => {
-    expect(ROW_FALLBACK_TEXT).toBe("couldn't display this item");
+    expect(ROW_FALLBACK_TEXT).toBe("Couldn't show this item");
   });
 });

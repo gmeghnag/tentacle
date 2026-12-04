@@ -153,6 +153,8 @@ export interface CommandContext {
   readonly attachCommand: (raw: string) => void;
   /** Write a text to the clipboard. */
   readonly clipboard: (text: string) => Promise<void>;
+  /** Say a copy of N characters succeeded (the status bar, not the transcript). */
+  readonly onCopied?: (chars: number) => void;
   /** Save a file (the host's or Bun's). */
   readonly saveFile: (path: string, content: string) => Promise<void>;
   /** The project directory `/save` writes under. */

@@ -4,14 +4,14 @@
  * the session's whole life (`onSchedules`, installed with the follow), so the
  * panel OPENS on what the dock holds and follows every later change.
  */
-import { info } from "@tentacle/core";
+import { info, unavailableHere } from "@tentacle/core";
 import { schedulesPanel } from "../panel.ts";
 import type { CommandContext } from "./context.ts";
 
 type Ctx = Pick<CommandContext, "openPanel" | "pushNotice" | "sessionRef" | "schedulesRef">;
 
 /** Shown where this session has no table to report (a pod, an older daemon). */
-export const SCHEDULE_UNSUPPORTED = info("Scheduled wakes are not supported by this session.");
+export const SCHEDULE_UNSUPPORTED = info(unavailableHere("scheduled wakes"));
 
 export const command = {
   name: "/schedule",

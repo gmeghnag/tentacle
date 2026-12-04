@@ -11,7 +11,6 @@ import {
   capsDiff,
   capsMarker,
   groupSwitch,
-  remoteChangeNotices,
   switchOp,
   toolSwitch,
   toolsPhase,
@@ -91,29 +90,10 @@ describe("tool switches (capability-toggles.ts)", () => {
     expect(capsMarker(caps([]))).toBeNull();
   });
 
-  test("capsDiff and notices cover the third kind; a group op's own echo is no news", () => {
+  test("capsDiff covers the third kind", () => {
     expect(capsDiff(caps([]), caps(["chart"]))).toEqual([
       { kind: "tool", name: "chart", enabled: false },
     ]);
-    // Another device switched a tool off.
-    expect(remoteChangeNotices(caps([]), caps(["chart"]), "iPhone", [])).toEqual([
-      "tool chart turned off on iPhone · applies to the next model call",
-    ]);
-    // My own GROUP op echoes one change per member: none of them is news.
-    const mine = {
-      kind: "tool" as const,
-      name: "visuals",
-      enabled: false,
-      members: ["chart", "diagram"],
-    };
-    expect(remoteChangeNotices(caps([]), caps(["chart", "diagram"]), "this-mac", [mine])).toEqual(
-      [],
-    );
-    // Without the members the echo would be mistaken for news.
-    const bare = { kind: "tool" as const, name: "visuals", enabled: false };
-    expect(
-      remoteChangeNotices(caps([]), caps(["chart", "diagram"]), "this-mac", [bare]),
-    ).toHaveLength(2);
   });
 });
 
@@ -190,7 +170,7 @@ describe("tools-panel.ts view-model", () => {
     expect(view.rows.map((r) => r.text)).toContain("❯       [✓] chart  ~1299");
     expect(plain(panelNoSwitchNotice(panel, NOT_OPEN))).toContain("send a first message");
     expect(panelNoSwitchNotice(panel, on(caps()))).toEqual(
-      info("Tool on/off needs a newer tentacle on this computer."),
+      info("Tool on/off needs a newer tentacle on that computer"),
     );
     expect(panelNoSwitchNotice(panel, phase)).toBeNull();
   });

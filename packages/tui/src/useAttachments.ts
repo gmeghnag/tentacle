@@ -327,7 +327,7 @@ export function useAttachments(host: AttachHost): AttachLayer {
         if (routed.draft.chips.length > attachRef.current.chips.length) {
           pushNotice(
             info(
-              `attached ${routed.draft.chips.length} image${routed.draft.chips.length === 1 ? "" : "s"} — type your message and press Enter`,
+              `Attached ${routed.draft.chips.length} image${routed.draft.chips.length === 1 ? "" : "s"} · type your message and press Enter`,
             ),
           );
         }
@@ -368,7 +368,7 @@ export function useAttachments(host: AttachHost): AttachLayer {
     ): void => {
       const session = sessionRef.current;
       if (session === null) {
-        restoreInput(text, info("images are off: this session does not take images"));
+        restoreInput(text, info("Images are off here", "this session does not take images"));
         return;
       }
       // Every controller has the seam (docs/feat/remove-in-process.md): a session

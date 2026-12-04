@@ -54,13 +54,13 @@ describe("compactOutcome — the line a settle leaves", () => {
   test("TurnInProgress is a ▲ with the daemon's own words", () => {
     const error = new RpcError(DomainErrorCode.TurnInProgress, "a turn is already running");
     expect(compactOutcome({ ok: false, error })).toEqual(
-      warning("Compact failed: a turn is already running"),
+      warning("Couldn't compact", "a turn is already running"),
     );
   });
   test("CompactInProgress says another device is compacting", () => {
     const error = new RpcError(DomainErrorCode.CompactInProgress, "a compaction is running");
     expect(compactOutcome({ ok: false, error })).toEqual(
-      warning("Compact failed: another device is compacting"),
+      warning("Couldn't compact", "another device is compacting"),
     );
   });
   test("an older daemon's MethodNotFound lands in the ▲ branch, honest not silent", () => {
@@ -84,10 +84,10 @@ describe("compactOutcome — the line a settle leaves", () => {
       new RpcError(JsonRpcErrorCode.InternalError, "the model endpoint answered 503"),
     ]) {
       expect(compactOutcome({ ok: false, error })).toEqual(
-        warning(`Compact failed: ${error.message}`),
+        warning("Couldn't compact", error.message),
       );
       expect(clearOutcome({ ok: false, error }, true)).toEqual(
-        warning(`Couldn't clear: ${error.message}`),
+        warning("Couldn't clear", error.message),
       );
     }
   });
@@ -117,7 +117,7 @@ describe("clearOutcome", () => {
   test("a refusal is a ▲ Couldn't clear; a transport loss is unknown", () => {
     const refused = new RpcError(DomainErrorCode.TurnInProgress, "a turn is already running");
     expect(clearOutcome({ ok: false, error: refused }, true)).toEqual(
-      warning("Couldn't clear: a turn is already running"),
+      warning("Couldn't clear", "a turn is already running"),
     );
     const dropped = new RpcError(JsonRpcErrorCode.InternalError, DROPPED_NOT_RETRIED);
     expect(clearOutcome({ ok: false, error: dropped }, true)).toEqual(info(CLEAR_LINK_DROPPED));

@@ -129,7 +129,9 @@ describe("/workflow approve", () => {
     expect(running.notices.join()).toContain("wf-2");
     const old = harness({ approve: { unsupported: true } });
     await old.run("/workflow approve task");
-    expect(old.notices.join()).toContain("update tentacle");
+    expect(old.notices.join()).toContain(
+      "Approving or deleting workflows needs a newer tentacle on that computer",
+    );
   });
 });
 
@@ -140,7 +142,7 @@ describe("/workflow delete", () => {
     expect(h.sent).toEqual([]);
     expect(h.prefills).toEqual(["/workflow delete task confirm"]);
     expect(plain(h.notices.join())).toContain(
-      "Deletes .tentacle/workflows/task.yaml (prompt files stay) — press enter to confirm",
+      "Deletes .tentacle/workflows/task.yaml · prompt files stay · press enter to confirm",
     );
   });
 

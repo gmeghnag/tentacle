@@ -18,13 +18,15 @@ import type {
   ToolResultSpill,
 } from "@tentacle/core";
 import {
+  CONNECTION_DROPPED_HEADLINE,
   type JobRowView,
   type Notice,
-  describeEmptyTurn,
-  describeRepairs,
-  describeTruncation,
+  cutReplyNotice,
+  emptyTurnNotice,
   jobEndNotice,
   jobNaming,
+  truncationNotice,
+  unsupportedText,
   warning,
 } from "@tentacle/core";
 import { imageRowText } from "./attach-draft.ts";
@@ -90,6 +92,13 @@ export interface NoticeItem {
    * owner is colour-blind, so the word is the signal and amber only a cue.
    */
   readonly level?: "warn";
+  /**
+   * A re-ask is running for this cut reply (docs/feat/notices-wording.md D13):
+   * display bookkeeping, settled at the turn's end (`settleReask`). It says
+   * whether any of the reply had reached the screen, for the wording the line
+   * takes when the turn ends any other way than completed.
+   */
+  readonly reask?: "answered" | "empty";
   /** A grey aside after the text (`(/settings sync to use this terminal's values, or /clear)`): its own field, never parsed from `text`. */
   readonly hint?: string;
   /** Identifies a background-job notice so the live + event paths dedupe. */
@@ -331,9 +340,6 @@ function noticeSeenThisTurn(state: DisplayState, text: string): boolean {
   return turnNotices(state).some((item) => item.text === text);
 }
 
-/** The shared `warn` option for `appendNotice`'s spread. */
-const WARN = { level: "warn" } as const;
-
 /**
  * The index of THIS turn's "asked it to continue" notice when the cut being
  * reported is the re-ask's OWN round — else `-1`, and the cut is a new line.
@@ -357,7 +363,7 @@ function reaskContinueAt(state: DisplayState): number {
   if (notice === undefined || notice.kind !== "notice") {
     return -1;
   }
-  if (!notice.text.endsWith("asking it to continue")) {
+  if (notice.reask === undefined) {
     return -1;
   }
   const after = state.items.slice(at + 1);
@@ -366,14 +372,53 @@ function reaskContinueAt(state: DisplayState): number {
 }
 
 /**
- * Swap the turn's "asked it to continue" notice for the merged `again` sentence,
+ * Swap the turn's "asking it to continue" line for the merged `again` warning,
  * IN PLACE: the block keeps its position in the transcript (above the reply that
  * follows the cut) instead of a second line appearing below it.
  */
-function mergeContinueNotice(state: DisplayState, at: number, text: string): DisplayState {
-  const prev = state.items[at] as NoticeItem;
-  const merged: NoticeItem = { ...prev, text };
+function mergeContinueNotice(state: DisplayState, at: number, notice: Notice): DisplayState {
+  const { reask: _spent, detail: _old, level: _level, ...prev } = state.items[at] as NoticeItem;
+  const merged: NoticeItem = { ...prev, ...noticeItemOf(notice) };
   return { ...state, items: [...state.items.slice(0, at), merged, ...state.items.slice(at + 1)] };
+}
+
+/**
+ * The turn is over: a live "asking it to continue" line is REMOVED when the
+ * reply completed, and otherwise becomes the cut warning, in place (D13). It
+ * never outlives its turn: it would claim a continuation that is not coming.
+ */
+export function settleReask(state: DisplayState, completed: boolean): DisplayState {
+  if (!state.items.some((item) => item.kind === "notice" && item.reask !== undefined)) {
+    return state;
+  }
+  const items = state.items.flatMap((item): readonly DisplayItem[] => {
+    if (item.kind !== "notice" || item.reask === undefined) {
+      return [item];
+    }
+    if (completed) {
+      return [];
+    }
+    const { reask, ...rest } = item;
+    return [{ ...rest, ...noticeItemOf(cutReplyNotice(reask === "answered")) }];
+  });
+  return { ...state, items };
+}
+
+/**
+ * The transcript without the round the model's leaked tool call streamed (D9):
+ * the trailing run of model text. An earlier round ends in a tool call, so a
+ * tool row always separates its text from this one.
+ */
+export function dropLeakedRound(state: DisplayState): DisplayState {
+  let end = state.items.length;
+  while (end > 0) {
+    const item = state.items[end - 1];
+    if (item === undefined || item.kind !== "assistant" || item.notice === true) {
+      break;
+    }
+    end -= 1;
+  }
+  return end === state.items.length ? state : { ...state, items: state.items.slice(0, end) };
 }
 
 /**
@@ -459,10 +504,15 @@ function updateTool(
 const TURN_FAILED_HEADLINE = "The model returned an error";
 
 /** End a turn abnormally (e.g. a model/network error), surfacing a message. */
-export function failTurn(state: DisplayState, message: string, _now: number): DisplayState {
+export function failTurn(stateIn: DisplayState, message: string, _now: number): DisplayState {
+  const state = settleReask(stateIn, false);
+  // A cut connection already said it: one event, one line (audit §1 MERGE).
+  const said = noticeSeenThisTurn(state, CONNECTION_DROPPED_HEADLINE);
   return {
     ...state,
-    items: append(state.items, noticeItemOf(warning(TURN_FAILED_HEADLINE, message))),
+    items: said
+      ? state.items
+      : append(state.items, noticeItemOf(warning(TURN_FAILED_HEADLINE, message))),
     running: false,
     reasoning: false,
     reasoningStartedAt: null,
@@ -545,7 +595,7 @@ export function withdrawUserTurn(state: DisplayState, item: DisplayItem | undefi
  */
 export function endWithoutOutcome(state: DisplayState): DisplayState {
   return {
-    ...state,
+    ...settleReask(state, false),
     running: false,
     reasoning: false,
     reasoningStartedAt: null,
@@ -754,10 +804,10 @@ export function applyEvent(state: DisplayState, event: AgentEvent, now: number):
       return event.reason === "hook" ? appendNotice(state, event.text) : state;
 
     // The reply was refused as a leaked DSML tool call and the model re-asked:
-    // shown, so the user knows why their answer was dropped
-    // (docs/fix/deepseek-dsml-leak.md).
+    // the wrong text is REMOVED and nothing is said (D9). The event keeps its
+    // text for the logs and the model (docs/fix/deepseek-dsml-leak.md).
     case "dsml_leak":
-      return appendNotice(state, event.text);
+      return dropLeakedRound(state);
 
     // A reply cut at the model's output limit, or a stream cut outright: shown,
     // because a partial answer presented as complete is the bug being fixed
@@ -778,26 +828,33 @@ export function applyEvent(state: DisplayState, event: AgentEvent, now: number):
       // MEDIUM-1). A `cut` reason is a different fact too (the stream died, no
       // re-ask follows), so it never merges either.
       const at = event.reason === "length" ? reaskContinueAt(state) : -1;
-      const text = describeTruncation(event.reason, {
-        answered: turnHasAnswerText(state),
+      const answered = turnHasAnswerText(state);
+      const notice = truncationNotice(event.reason, {
+        answered,
         retrying: event.retrying,
         ...(at >= 0 ? { again: true } : {}),
       });
       if (at >= 0) {
-        return mergeContinueNotice(state, at, text);
+        return mergeContinueNotice(state, at, notice);
       }
-      return noticeSeenThisTurn(state, text) ? state : appendNotice(state, text, WARN);
+      if (noticeSeenThisTurn(state, notice.text)) {
+        return state;
+      }
+      const item = noticeItemOf(notice);
+      const live = event.reason === "length" && event.retrying;
+      const reask = answered ? ("answered" as const) : ("empty" as const);
+      return { ...state, items: append(state.items, live ? { ...item, reask } : item) };
     }
 
     // The turn is ending with nothing produced: SAY so, never leave the screen
     // as it was (the reported "looks hung").
     case "empty_turn":
-      return appendNotice(state, describeEmptyTurn(), WARN);
+      return pushNoticeItem(state, emptyTurnNotice());
 
-    // The model was sent a repaired copy of the history (once per session;
-    // docs/feat/history-validity-invariant.md). The saved session is unchanged.
+    // The model was sent a repaired copy of the history: not shown (D1). The
+    // event stays for the logs and `tentacle -p`.
     case "history_repaired":
-      return appendNotice(state, describeRepairs(event));
+      return state;
 
     // A daemon-side bookkeeping marker: nothing to render.
     case "history_commit":
@@ -810,7 +867,7 @@ export function applyEvent(state: DisplayState, event: AgentEvent, now: number):
 
     case "turn_end":
       return {
-        ...state,
+        ...settleReask(state, event.reason === "end_turn"),
         running: false,
         reasoning: false,
         reasoningStartedAt: null,
@@ -845,10 +902,8 @@ export type SessionEvent =
   /** A newer daemon's update type this client does not know (once per type per session). */
   | { readonly type: "unsupported"; readonly kind: string };
 
-/** The notice for an update type this client does not know. */
-export function unsupportedNotice(kind: string): string {
-  return `the daemon uses features newer than this client (\`${kind}\`): update tentacle`;
-}
+/** The notice for an update type this client does not know: said once per session. */
+export const UNSUPPORTED_NOTICE = unsupportedText("tentacle");
 
 /**
  * Forget the MEASURED context fill after the history this TUI measured was
@@ -940,7 +995,8 @@ export function applySessionEvent(
     };
   }
   if (event.type === "unsupported") {
-    return appendNotice(state, unsupportedNotice(event.kind));
+    const said = state.items.some((i) => i.kind === "notice" && i.text === UNSUPPORTED_NOTICE);
+    return said ? state : appendNotice(state, UNSUPPORTED_NOTICE);
   }
   return applyEvent(state, event, now);
 }

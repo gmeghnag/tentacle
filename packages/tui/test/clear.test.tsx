@@ -117,7 +117,9 @@ describe("/clear (docs/feat/clear-keeps-jobs.md)", () => {
     await delay(40);
     const frame = strip(r.app.lastFrame());
     expect(frame).toContain("❯ hello");
-    expect(frame).toContain("/clear failed: a turn is already running");
+    expect(frame).toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n❯ hello\n\n● reply to hello\n\n❯ /clear\n\n○ Warning · Couldn't clear\n  ⎿ a turn is already running\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     expect(r.log.closes).toBe(0);
     // The latch is released: a second /clear asks again.
     await type(r.app.stdin, "/clear");

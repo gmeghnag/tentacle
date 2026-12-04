@@ -149,7 +149,7 @@ describe("S11 freshness: two `/move`s with NO render between them", () => {
     h.hop.requestHop("/move container");
     expect(words(h.notices)).toEqual([
       HOP_QUEUED_NOTICE.text,
-      "Move cancelled.",
+      "Move cancelled",
       HOP_QUEUED_NOTICE.text,
     ]);
     expect(h.show()?.hopQueued).toEqual({ target: "container", keep: true });

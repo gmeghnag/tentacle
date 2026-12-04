@@ -36,13 +36,13 @@ describe("clearCommandStep", () => {
 describe("notices", () => {
   test("the failure notice says the chat is still the same session", () => {
     expect(clearFailedNotice("a turn is already running")).toEqual(
-      warning("/clear failed: a turn is already running — still in this session"),
+      warning("Couldn't clear", "a turn is already running"),
     );
   });
 
   test("a dropped link is 'no answer' (the clear may have landed), any other error is 'still in this session'", () => {
     expect(clearErrorNotice("link dropped — the request was not retried")).toEqual(
-      warning("/clear: no answer — the screen follows the daemon when the link is back"),
+      warning("Couldn't clear", "no answer · the screen follows it when the link is back"),
     );
     expect(clearErrorNotice("a turn is already running")).toEqual(
       clearFailedNotice("a turn is already running"),
@@ -50,9 +50,7 @@ describe("notices", () => {
   });
 
   test("the foreign-clear notice", () => {
-    expect(CLEARED_ELSEWHERE_NOTICE).toEqual(
-      info("the conversation was cleared on another device"),
-    );
+    expect(CLEARED_ELSEWHERE_NOTICE).toEqual(info("Chat cleared on another device"));
   });
 
   test("a `{0, 0}` clear with a chat on screen is said; an empty transcript says nothing", () => {

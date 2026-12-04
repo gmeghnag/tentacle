@@ -37,7 +37,7 @@ describe("onCompactionSettled: success is a separator, not a notice", () => {
 
   test("a failure keeps its `▲` line and writes no separator", () => {
     const out = onCompactionSettled({ ...idle, result: { ok: false, error: new Error("down") } });
-    expect(out.notice).toEqual(warning("Compact failed: Error: down"));
+    expect(out.notice).toEqual(warning("Couldn't compact", "down"));
     expect(out.notice?.level).toBe("warning");
     expect(out.separator).toBeUndefined();
   });
@@ -51,7 +51,7 @@ describe("onCompactionSettled: success is a separator, not a notice", () => {
       sendNowOwns: true,
       result: { ok: false, error: cancelled },
     });
-    expect(out.notice).toEqual(info("Compaction cancelled — sending now."));
+    expect(out.notice).toEqual(info("Compaction cancelled · sending now"));
     expect(out.notice?.level).toBe("info");
     expect(out.separator).toBeUndefined();
   });

@@ -164,7 +164,8 @@ export function artifactStep(
     return {
       kind: "notice",
       text: info(
-        `"${shortTitle(meta.title)}" isn't opened (unknown type) — s in /artifacts saves a copy to ~/Downloads.`,
+        `"${shortTitle(meta.title)}" isn't opened · unknown type`,
+        "s in /artifacts saves a copy to ~/Downloads",
       ),
     };
   }

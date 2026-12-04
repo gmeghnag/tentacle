@@ -272,26 +272,6 @@ describe("display state reducer", () => {
     }
   });
 
-  test("the DSML re-ask notice is a visible notice of its own (MEDIUM-1)", () => {
-    const text = "use the tool-calling mechanism";
-    const s = applyEvent(initialState, { type: "dsml_leak", text }, 0);
-    expect(s.items.at(-1)).toEqual({ kind: "notice", text });
-  });
-
-  test("history_repaired appends exactly one notice with the shared text (docs/feat/history-validity-invariant.md)", () => {
-    // Mutation: map it to a no-op state → red.
-    const s = applyEvent(
-      initialState,
-      { type: "history_repaired", invalidArguments: 2, unansweredCalls: 1, orphanResults: 1 },
-      0,
-    );
-    expect(s.items).toHaveLength(initialState.items.length + 1);
-    expect(s.items.at(-1)).toEqual({
-      kind: "notice",
-      text: "history repaired for the model: 2 tool calls with invalid arguments, 1 unanswered tool call, 1 stray tool result — the saved session is unchanged",
-    });
-  });
-
   test("an agent exit reads as a sub-agent; a shell one is unchanged (docs/feat/subagent-background.md)", () => {
     // Mutation: ignore `agent` → the shell wording → red.
     const done = backgroundExitNotice(
@@ -466,12 +446,12 @@ describe("a command notice is never extended by model text (docs/feat/mcp-status
 });
 
 describe("unsupported update kinds (docs/feat/protocol-v10-forward-compat.md)", () => {
-  test("an 'unsupported' event shows one dim notice naming the kind", () => {
+  test("unsupported kinds are said ONCE per session, without the kind", () => {
     const next = applySessionEvent(initialState, { type: "unsupported", kind: "progress" }, 0);
-    expect(next.items.at(-1)).toEqual({
-      kind: "notice",
-      text: "the daemon uses features newer than this client (`progress`): update tentacle",
-    });
+    const again = applySessionEvent(next, { type: "unsupported", kind: "other" }, 0);
+    expect(again.items).toEqual([
+      { kind: "notice", text: "Something new can't be shown here · update tentacle" },
+    ]);
   });
 });
 

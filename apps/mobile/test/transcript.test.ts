@@ -17,9 +17,9 @@ import {
   TURN_INTERRUPTED_NOTICE,
   TURN_LOST_NOTICE,
   type ToolRow,
+  UNSUPPORTED_NOTICE,
   apply,
   initialState,
-  unsupportedNotice,
 } from "../src/transcript.ts";
 
 function fold(inputs: readonly Parameters<typeof apply>[1][]): State {
@@ -572,16 +572,14 @@ describe("history events", () => {
   });
 });
 
-test("`unsupported` is said once per kind", () => {
+test("`unsupported` is said once per session", () => {
   const once = fold([{ type: "unsupported", kind: "shiny_new_thing" }]);
   expect(once.rows).toHaveLength(1);
-  expect(once.rows[0]?.kind === "notice" && once.rows[0].text).toBe(
-    unsupportedNotice("shiny_new_thing"),
-  );
+  expect(once.rows[0]?.kind === "notice" && once.rows[0].text).toBe(UNSUPPORTED_NOTICE);
   const twice = apply(once, { type: "unsupported", kind: "shiny_new_thing" });
   expect(twice).toBe(once);
   const other = apply(once, { type: "unsupported", kind: "another_thing" });
-  expect(other.rows).toHaveLength(2);
+  expect(other.rows).toHaveLength(1);
 });
 
 test("a prompt's images are carried on its row (the owner's requirement)", () => {
@@ -643,7 +641,7 @@ test("a closed session keeps the transcript and adds one notice", () => {
   const after = apply(before, { type: "closed", reason: "deleted" });
   expect(after.closed).toBe("deleted");
   expect(after.rows).toHaveLength(2);
-  expect(after.rows[1]?.kind === "notice" && after.rows[1].text).toContain("deleted");
+  expect(after.rows[1]?.kind === "notice" && after.rows[1].text).toContain("Deleted");
 });
 
 test("the link status is state, never a row (the screen draws its banner)", () => {
@@ -661,9 +659,9 @@ test("the daemon's explanations become notices, never silence", () => {
   const repaired = fold([
     { type: "history_repaired", invalidArguments: 1, unansweredCalls: 0, orphanResults: 0 },
   ]);
-  expect(repaired.rows[0]?.kind).toBe("notice");
+  expect(repaired.rows).toHaveLength(0);
   const leak = fold([{ type: "dsml_leak", text: "the model leaked a tool call" }]);
-  expect(leak.rows[0]?.kind).toBe("notice");
+  expect(leak.rows).toHaveLength(0);
   // A hook's note is shown; the loop's own nudge is not.
   const hook = fold([{ type: "context_note", text: "hook said so", reason: "hook" }]);
   expect(hook.rows).toHaveLength(1);
@@ -678,7 +676,7 @@ const levelOfRow = (row: Row | undefined): "warn" | undefined =>
 describe("harness levels: the TUI's table, so the phone can draw `▲` vs `◇`", () => {
   // docs/feat/mobile-harness-notices.md S1 / `packages/tui/src/state.ts:724`,`:730`.
   // Mutation: drop a `"warn"` in `transcript.ts` → the matching case goes red.
-  test("a cut reply and an empty turn WARN; a repair, a leak and a hook note are info", () => {
+  test("a cut reply and an empty turn WARN; a hook note is info; a repair and a leak add no row", () => {
     const cut = fold([{ type: "truncated_reply", reason: "length", retrying: false }]);
     expect(levelOfRow(cut.rows[0])).toBe("warn");
     const empty = fold([{ type: "empty_turn" }]);
@@ -687,10 +685,9 @@ describe("harness levels: the TUI's table, so the phone can draw `▲` vs `◇`"
     const repaired = fold([
       { type: "history_repaired", invalidArguments: 1, unansweredCalls: 0, orphanResults: 0 },
     ]);
-    expect(repaired.rows[0]).toMatchObject({ kind: "notice" });
-    expect(levelOfRow(repaired.rows[0])).toBeUndefined();
+    expect(repaired.rows).toHaveLength(0);
     const leak = fold([{ type: "dsml_leak", text: "the model leaked a tool call" }]);
-    expect(levelOfRow(leak.rows[0])).toBeUndefined();
+    expect(leak.rows).toHaveLength(0);
     const hook = fold([{ type: "context_note", text: "hook said so", reason: "hook" }]);
     expect(levelOfRow(hook.rows[0])).toBeUndefined();
   });
@@ -730,7 +727,7 @@ describe("harness levels: the TUI's table, so the phone can draw `▲` vs `◇`"
     const notices = s.rows.filter((r) => r.kind === "notice");
     expect(notices).toHaveLength(1);
     expect(notices[0]).toMatchObject({ kind: "notice", level: "warn" });
-    expect(notices[0]?.text).toContain("cut again");
+    expect(notices[0]?.text).toContain("cut twice");
     // The key is the FIRST line's: a re-ask rewrites in place, never re-keys.
     const first = fold([
       { type: "turn_started", turnId: "t1", own: true },
@@ -781,8 +778,8 @@ describe("the truncation merge is scoped to the re-ask's OWN round (Review round
       { type: "truncated_reply", reason: "length", retrying: false },
     ]);
     expect(noticeTexts(s)).toEqual([
-      "the reply was cut at the model's output limit — this answer is incomplete; asking it to continue",
-      "the reply was cut at the model's output limit — this answer is incomplete",
+      "Reply cut · asking it to continue",
+      "Reply cut at the output limit",
     ]);
     expect(s.rows.at(-1)?.kind).toBe("notice");
   });
@@ -795,15 +792,12 @@ describe("the truncation merge is scoped to the re-ask's OWN round (Review round
       { type: "turn_started", turnId: "t1", own: true },
       text("part one"),
       { type: "truncated_reply", reason: "length", retrying: true },
-      { type: "turn_ended", turnId: "t1", outcome: "ended" },
+      { type: "turn_ended", turnId: "t1", outcome: "cancelled" },
       { type: "user_message", text: "another question" },
       { type: "turn_started", turnId: "t2", own: true },
       { type: "truncated_reply", reason: "length", retrying: false },
     ]);
-    expect(noticeTexts(s)).toEqual([
-      "the reply was cut at the model's output limit — this answer is incomplete; asking it to continue",
-      "the model returned nothing: it hit its output limit before writing anything",
-    ]);
+    expect(noticeTexts(s)).toEqual(["Reply cut at the output limit", "Empty reply"]);
   });
 
   test("a `cut` never merges: the output-limit line stays, the stream-cut one is appended", () => {
@@ -815,8 +809,8 @@ describe("the truncation merge is scoped to the re-ask's OWN round (Review round
       { type: "truncated_reply", reason: "cut", retrying: false },
     ]);
     expect(noticeTexts(s)).toEqual([
-      "the reply was cut at the model's output limit — this answer is incomplete; asking it to continue",
-      "the model's stream was cut before it finished — this answer is incomplete",
+      "Reply cut · asking it to continue",
+      "Connection to the model dropped",
     ]);
   });
 });

@@ -170,7 +170,7 @@ describe("D20 the shared auto-accept file", () => {
     m.broken.write = true;
     feed.set(false);
     expect(notes).toHaveLength(1);
-    expect(notes[0]).toContain("auto-accept");
+    expect(notes[0]).toContain("Auto-accept off · only in this terminal");
     await c.tick();
     expect(feed.current()).toBe(false); // the file still says on: not re-applied
   });

@@ -47,7 +47,7 @@ describe("RA5 `remoteLine`: the owner's four lines, without the glyph", () => {
   test("off, queued, cancelled: one line each, exactly the owner's words", () => {
     expect(words(remoteLine({ kind: "off" }))).toBe("remote control off · local again");
     expect(words(remoteLine({ kind: "queued" }))).toBe(
-      "remote control queued · runs when this turn ends (/remote-control cancel)",
+      "remote control queued · runs when this turn ends (/remote-control off to cancel)",
     );
     expect(words(remoteLine({ kind: "cancelled" }))).toBe(
       "remote control cancelled · nothing changed",
@@ -86,7 +86,7 @@ describe("RA5 `remoteStepText`: the refusals name THIS command", () => {
   });
 
   test("the parser's usage line passes through untouched", () => {
-    const usage = "Usage: /remote-control · /remote-control off · /remote-control cancel";
+    const usage = "Usage: /remote-control · /remote-control off";
     expect(remoteStepText(usage)).toBe(usage);
   });
 });

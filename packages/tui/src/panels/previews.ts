@@ -38,13 +38,13 @@ export const previewsKind: PanelKind<PreviewsPanel> = {
     if (action === "up" || action === "down") return consumed({ kind: "applyPanel", action });
     const row = panel.data?.[clampCursor(panel.cursor, panel.data.length)];
     if (row === undefined) {
-      return consumed({ kind: "pushNotice", text: info("Nothing on that row.") });
+      return consumed({ kind: "pushNotice", text: info("Nothing on that row") });
     }
     if (action === "stop") return consumed({ kind: "stopPreview", row });
     return row.link === undefined
       ? consumed({
           kind: "pushNotice",
-          text: info("That one has no web link: paired devices only."),
+          text: info("No web link", "open it on a paired device"),
         })
       : consumed({ kind: "copyPreviewLink", row });
   },

@@ -147,10 +147,10 @@ export function routeDecision(
 }
 
 /** `_<reason>_`: the italic shape every notice row uses. */
-const offNotice = (reason: string): Notice => info(`images are off: ${reason}`);
+const offNotice = (reason: string): Notice => info("Images are off", reason);
 
 /** The same shape for a PDF: it is refused WHOLE, never half-attached. */
-const documentsOffNotice = (reason: string): Notice => info(`PDFs are off: ${reason}`);
+const documentsOffNotice = (reason: string): Notice => info("PDFs are off", reason);
 
 /**
  * Append chips, honouring the per-message cap for the whole MESSAGE (the
@@ -275,7 +275,8 @@ export interface SubmitInput {
 
 /** Enter while an upload runs: nothing new starts (the upload's own send follows). */
 export const UPLOADING_NOTICE = info(
-  "an image is still uploading — wait for it to finish, or press Esc to cancel",
+  "An image is still uploading",
+  "wait for it to finish, or press Esc to cancel",
 );
 
 /**
@@ -284,7 +285,8 @@ export const UPLOADING_NOTICE = info(
  * sends it as a message instead of probing the disk again.
  */
 export const NOT_AN_IMAGE_NOTICE = info(
-  "that is not an image — the text is kept; Enter again sends it as a message",
+  "That is not an image",
+  "the text is kept · Enter again sends it as a message",
 );
 
 /**
@@ -321,7 +323,8 @@ export function submitPlan(input: SubmitInput): SubmitPlan {
     return {
       kind: "refuse",
       notice: info(
-        "can't send an attachment while a turn runs — the message is kept here (stop it first)",
+        "Can't send an attachment while a turn runs",
+        "the message is kept here · stop the turn first",
       ),
     };
   }
@@ -483,31 +486,35 @@ export function imageRowText(ref: {
 export function attachErrorText(error: unknown): Notice {
   if (typeof error !== "object" || error === null) {
     return error === undefined || error === null || error === ""
-      ? warning("the image could not be attached")
-      : warning(`attachment failed: ${String(error)}`);
+      ? warning("Couldn't attach the image")
+      : warning("Couldn't attach the image", String(error));
   }
   const name = (error as { name?: unknown }).name;
   const code = (error as { code?: unknown }).code;
   const reason = (error as { data?: { reason?: unknown } }).data?.reason;
   const message = (error as { message?: unknown }).message;
   if (name === "UploadAbortedError") {
-    return info("upload cancelled");
+    return info("Upload cancelled");
   }
   if (code === -32016 /* AttachmentRefused */) {
     if (reason === "not_uploaded") {
-      return warning("the daemon no longer has these bytes — press Enter to upload them again");
+      return warning(
+        "Couldn't upload the image again",
+        "this computer no longer has it · press Enter to upload it again",
+      );
     }
     if (reason === "images_off") {
-      return info("images are off for this session — nothing was sent");
+      return info("Images are off here", "nothing was sent");
     }
     return warning(
-      `the daemon refused the image: ${typeof message === "string" ? message : "invalid ref"}`,
+      "Couldn't attach the image",
+      typeof message === "string" ? message : "it was refused",
     );
   }
   if (typeof message === "string" && message !== "") {
     return info(message);
   }
-  return warning("the image could not be attached");
+  return warning("Couldn't attach the image");
 }
 
 // Re-exported so callers do not reach past this module for the three shapes it owns.

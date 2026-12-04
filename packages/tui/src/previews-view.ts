@@ -82,10 +82,10 @@ export function previewsKey(input: string, key: PanelKeyState): PreviewsKeyActio
 
 /** What the user is told after a copy (`failed`: why it did not happen). */
 export function previewCopyNotice(row: PreviewRow, failed: string | undefined): Notice {
-  if (failed !== undefined) return warning(`The link of ${row.name} was not copied: ${failed}`);
+  if (failed !== undefined) return warning(`Couldn't copy the link of ${row.name}`, failed);
   return row.link?.public
-    ? info(`Copied the public address of ${row.name}.`)
-    : info(`Copied the secret link of ${row.name}. Whoever has it can use the service.`);
+    ? info(`Copied the public address of ${row.name}`)
+    : info(`Copied the secret link of ${row.name}`, "whoever has it can use the service");
 }
 
 /** What the user is told after a stop. */
@@ -94,6 +94,6 @@ export function previewStopNotice(
   result: { readonly ok: boolean; readonly reason?: string },
 ): Notice {
   return result.ok
-    ? info(`Stopped sharing ${name}.`)
-    : warning(`${name} was not stopped: ${result.reason ?? "the daemon refused"}`);
+    ? info(`Stopped sharing ${name}`)
+    : warning(`Couldn't stop ${name}`, result.reason ?? "it was refused");
 }

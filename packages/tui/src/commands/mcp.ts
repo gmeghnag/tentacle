@@ -1,5 +1,5 @@
 /** `/mcp` — the servers' reachability and their tools, as a panel. */
-import { info } from "@tentacle/core";
+import { info, unavailableHere } from "@tentacle/core";
 import { mcpStatusError } from "../commands.ts";
 import { mcpPanel } from "../panel.ts";
 import type { CommandContext } from "./context.ts";
@@ -12,7 +12,7 @@ export const command = {
   run: (ctx: Ctx): void => {
     const mcpStatus = ctx.mcpStatus;
     if (!mcpStatus) {
-      ctx.pushNotice(info("MCP status isn't available on this runtime."));
+      ctx.pushNotice(info(unavailableHere("MCP status")));
       return;
     }
     ctx.openPanel(
