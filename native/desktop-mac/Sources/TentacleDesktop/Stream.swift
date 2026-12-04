@@ -32,6 +32,95 @@ struct StreamAccessUnit: Equatable {
     var pts: CMTime
 }
 
+/// The start/stop handshake (docs/feat/live-lv1.md Review #2). `start()` awaits
+/// ScreenCaptureKit, and `stop()` may land anywhere in the middle — LV1c calls
+/// it from the lease latch's thread, the watchdog calls it from `queue`. So
+/// «is this pipeline stopped?», the capture handle it adopted, its tick timer and
+/// its `NoDisplaySleep` assertion live behind ONE lock: a `startCapture()` that
+/// finishes after `stop()` adopts NOTHING (capture stopped by the caller, no
+/// timer, no assertion), and the first `stop()` is the only one that tears
+/// anything down.
+///
+/// Generic over the capture handle so the race is unit-tested with no screen
+/// capture and no TCC grant (`StreamLifecycleTests`).
+final class StreamLifecycle<Handle: AnyObject>: @unchecked Sendable {
+    private let lock = NSLock()
+    /// Nothing runs before `arm()`: a `stop()` on a never-started pipeline is a
+    /// no-op, and `start()` cannot adopt into a stage nobody armed.
+    private var stopped = true
+    private var handle: Handle?
+    private var tick: DispatchSourceTimer?
+    private var assertion: IOPMAssertionID = 0
+
+    /// Called by `start()` before it awaits: from here `stop()` can win.
+    func arm() {
+        lock.lock()
+        defer { lock.unlock() }
+        stopped = false
+    }
+
+    var isStopped: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stopped
+    }
+
+    var isRunning: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return handle != nil && !stopped
+    }
+
+    /// True exactly ONCE, so every stop path stays idempotent and two of them can
+    /// never both stop the capture.
+    func markStopped() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !stopped else { return false }
+        stopped = true
+        return true
+    }
+
+    /// Adopt the capture `startCapture()` produced. `false` = `stop()` landed
+    /// during the await: the caller stops it itself and starts nothing else.
+    func adopt(_ started: Handle) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !stopped else { return false }
+        handle = started
+        return true
+    }
+
+    /// Adopt the tick timer. `false` = already stopped: cancel it yourself.
+    func adopt(tick timer: DispatchSourceTimer) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !stopped else { return false }
+        tick = timer
+        return true
+    }
+
+    /// Adopt the power assertion. `false` = already stopped: release it yourself.
+    func adopt(assertion id: IOPMAssertionID) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !stopped else { return false }
+        assertion = id
+        return true
+    }
+
+    /// Everything `stop()` must release, taken exactly once.
+    func takeResources() -> (handle: Handle?, timer: DispatchSourceTimer?, assertion: IOPMAssertionID) {
+        lock.lock()
+        defer { lock.unlock() }
+        let taken = (handle, tick, assertion)
+        handle = nil
+        tick = nil
+        assertion = 0
+        return taken
+    }
+}
+
 /// One window's live pipeline. Not started until `start()` succeeds; every
 /// failure leaves nothing running (no capture, no encoder, no power assertion).
 final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
@@ -48,9 +137,10 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
 
     private let queue = DispatchQueue(label: "tentacle.live-stream")
     private let scaler = PixelScaler()
-    private var stream: SCStream?
+    /// The capture handle, the tick timer, the power assertion and «stopped».
+    /// Internal (not private) so its handshake is unit-tested without a capture.
+    let lifecycle = StreamLifecycle<SCStream>()
     private var encoders: [Int: VideoEncoder] = [:]
-    private var assertion: IOPMAssertionID = 0
     private var keyframe = KeyframeState()
     private var visibility: StreamVisibility = .visible
     /// When the last frame WITH PIXELS (`complete`) arrived: the watchdog's
@@ -58,11 +148,9 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     private var lastPixelsAt: TimeInterval = 0
     private var lastSubmitAt: TimeInterval = 0
     private var lastStatus: StreamFrameStatus = .complete
-    private var timer: DispatchSourceTimer?
     private var lastBuffer: CVPixelBuffer?
     private var fullSize: CGSize = .zero
     private var firstFrame = true
-    private var stopped = false
 
     init(
         token: String,
@@ -90,7 +178,7 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         super.init()
     }
 
-    var isRunning: Bool { stream != nil && !stopped }
+    var isRunning: Bool { lifecycle.isRunning }
 
     /// Bind the stream to the token's window and start capturing. Throws
     /// `no_such_window` (gone), `no_permission` (Screen Recording revoked) or
@@ -125,8 +213,9 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         configuration.queueDepth = STREAM_QUEUE_DEPTH
         let filter = SCContentFilter(desktopIndependentWindow: target)
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
-        // Ready before the first frame can land on `queue`.
-        stopped = false
+        // Ready before the first frame can land on `queue`, and ARMED before the
+        // await below: from here `stop()` can win the handshake.
+        lifecycle.arm()
         firstFrame = true
         visibility = .visible
         lastPixelsAt = clock()
@@ -139,7 +228,13 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
             encoders.removeAll()
             throw captureFailure(error)
         }
-        self.stream = stream
+        // `stop()` may have landed while `startCapture()` was awaited: then the
+        // capture is stopped HERE and nothing else is taken — no tick timer, no
+        // power assertion (Review #2: both used to leak past `stop()` forever).
+        guard lifecycle.adopt(stream) else {
+            stream.stopCapture { _ in }
+            return
+        }
         // The tick: the watchdog must also run when the OS stops delivering
         // (a minimised window gets no frames at all), and a static window gets
         // its constant-rate repeat from here.
@@ -147,27 +242,30 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         timer.schedule(deadline: .now(), repeating: .milliseconds(1000 / STREAM_FPS))
         timer.setEventHandler { [weak self] in self?.tick() }
         timer.resume()
-        self.timer = timer
+        guard lifecycle.adopt(tick: timer) else {
+            timer.cancel()
+            return
+        }
         preventDisplaySleep()
     }
 
-    /// Idempotent: every stop path (lease end, watchdog `stopped`, sidecar gone,
-    /// the helper quitting) may call it.
+    /// Idempotent, and callable from ANY thread (the lease latch's, `queue`, the
+    /// OS's): every stop path (lease end, watchdog `stopped`, sidecar gone, a
+    /// capture stream that died, the helper quitting) may call it.
     func stop() {
-        guard !stopped else { return }
-        stopped = true
-        timer?.cancel()
-        timer = nil
-        let stream = self.stream
-        self.stream = nil
+        guard lifecycle.markStopped() else { return }
+        // Taken exactly once, so a second stop path can neither stop a capture
+        // that is already gone nor release an assertion twice.
+        let taken = lifecycle.takeResources()
+        taken.timer?.cancel()
+        if taken.assertion != 0 { IOPMAssertionRelease(taken.assertion) }
         queue.async { [weak self] in
             guard let self else { return }
-            stream?.stopCapture { _ in }
+            taken.handle?.stopCapture { _ in }
             self.encoders.values.forEach { $0.invalidate() }
             self.encoders.removeAll()
             self.lastBuffer = nil
         }
-        allowDisplaySleep()
     }
 
     /// A peer asked for a keyframe (a PLI/FIR, forwarded by LV1b's sidecar). The
@@ -175,7 +273,7 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     func requestKeyframe() {
         queue.async { [weak self] in
             // Hidden: nothing is encoded; the resume IDR covers the request.
-            guard let self, !self.stopped, self.visibility == .visible else { return }
+            guard let self, !self.lifecycle.isStopped, self.visibility == .visible else { return }
             guard self.stillLeased() else {
                 self.stop()
                 return
@@ -204,6 +302,26 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         step(status: status, pixels: pixels)
     }
 
+    // MARK: - SCStreamDelegate
+
+    /// The capture stream died under us (Screen Recording revoked, the display
+    /// reconfigured, the window destroyed). Without this the pipeline kept
+    /// reporting «visible» off its own repeat timer and re-encoded one frozen
+    /// frame at 30 fps for as long as the helper lived, `NoDisplaySleep` held
+    /// (docs/feat/live-lv1.md Review #3): a stream that cannot deliver pixels is
+    /// stopped, not streamed.
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        captureStopped()
+    }
+
+    /// The one teardown for a capture that stopped under us: `stop()` from any
+    /// thread is safe, and the heavy part of it lands on `queue`. Internal, and
+    /// not inline in the delegate, because no test can make the OS stop a real
+    /// `SCStream` on demand.
+    func captureStopped() {
+        stop()
+    }
+
     /// The tick carries no frame: it reports `idle` (no new pixels), except that
     /// a `suspended`/`stopped` stream stays so until the OS says otherwise.
     private func tick() {
@@ -214,7 +332,7 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
 
     /// One decision, always on `queue`: a delivered frame or a tick.
     private func step(status: StreamFrameStatus, pixels: CVPixelBuffer?) {
-        guard !stopped else { return }
+        guard !lifecycle.isStopped else { return }
         // No frame is encoded after the token dies: the token's own lease is the
         // authority, checked before anything else.
         guard stillLeased() else {
@@ -273,7 +391,7 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     }
 
     private func submit(_ buffer: CVPixelBuffer, decision: KeyframeDecision, at now: TimeInterval) {
-        guard !stopped, stillLeased() else {
+        guard !lifecycle.isStopped, stillLeased() else {
             stop()
             return
         }
@@ -295,7 +413,7 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
 
     private func deliver(_ unit: VideoEncoder.AccessUnit) {
         // An access unit that was in flight when the token died is not sent.
-        guard !stopped else { return }
+        guard !lifecycle.isStopped else { return }
         let measured = keyframeDecision(
             .accessUnit(bytes: unit.data.count, keyframe: unit.isKeyframe),
             state: keyframe,
@@ -345,13 +463,10 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
             reason,
             &id
         )
-        assertion = created == kIOReturnSuccess ? id : 0
-    }
-
-    private func allowDisplaySleep() {
-        guard assertion != 0 else { return }
-        IOPMAssertionRelease(assertion)
-        assertion = 0
+        guard created == kIOReturnSuccess, id != 0 else { return }
+        // `stop()` may have won between the adopt above and here: then the
+        // assertion is released at once rather than held by nothing.
+        if !lifecycle.adopt(assertion: id) { IOPMAssertionRelease(id) }
     }
 }
 

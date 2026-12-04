@@ -160,4 +160,58 @@ final class KeyframePolicyTests: XCTestCase {
         XCTAssertEqual(next.lastIdrAt, 12)
         XCTAssertFalse(decide(.keyframeRequest, next, now: 12.2).0.forceIdr)
     }
+
+    // Mutation: let the ramp end be an ordinary frame → the full-res session's
+    // first frame is VT's implicit, FLOORLESS IDR (measured 271 KB of a 150 KB
+    // budget) and, on resume, a P-frame the receiver cannot decode at all
+    // (docs/feat/live-lv1.md Review #1, HIGH). The ramp end is a policy event:
+    // a forced, floored IDR at full size, exactly once.
+    func testTheRampEndIsAForcedFlooredIdrAtFullSize() {
+        let state = KeyframeState(qpFloor: 38, halfResUntil: 10)
+        let (decision, next) = decide(.frame, state, now: 10)
+        XCTAssertTrue(decision.forceIdr, "the ramp end owes an IDR")
+        XCTAssertEqual(decision.scale, 1.0, "…at full resolution")
+        XCTAssertEqual(decision.qpFloor, 38, "…with the learned floor installed")
+        XCTAssertNil(next.halfResUntil, "…once, not on every frame after it")
+        let after = decide(.frame, next, now: 10.04).0
+        XCTAssertFalse(after.forceIdr)
+        XCTAssertEqual(after.scale, 1.0)
+    }
+
+    // Both ramp ends, because the resume one is the one that makes the first
+    // post-hidden frame of the full session decodable.
+    func testBothRampEndsForceTheFullResIdr() {
+        for event in [StreamKeyEvent.start, .resume] {
+            let (_, ramping) = decide(event, now: 100)
+            let midRamp = decide(.frame, ramping, now: 100.5).0
+            XCTAssertFalse(midRamp.forceIdr, "\(event)")
+            XCTAssertEqual(midRamp.scale, 0.5, "\(event)")
+            let end = decide(.frame, ramping, now: 100 + KEYFRAME_HALF_RES_SECONDS).0
+            XCTAssertTrue(end.forceIdr, "\(event) ramp end")
+            XCTAssertEqual(end.scale, 1.0, "\(event) ramp end")
+        }
+    }
+
+    // A request that lands on the ramp end IS that IDR: full size, floored, and
+    // the ramp does not come back.
+    func testARequestOnTheRampEndIsTheFullResIdr() {
+        let state = KeyframeState(qpFloor: 40, halfResUntil: 10)
+        let (decision, next) = decide(.keyframeRequest, state, now: 10)
+        XCTAssertTrue(decision.forceIdr)
+        XCTAssertEqual(decision.scale, 1.0)
+        XCTAssertEqual(decision.qpFloor, 40)
+        XCTAssertNil(next.halfResUntil)
+    }
+
+    // The ramp-end IDR is full size, so unlike a half-res one its bytes DO teach
+    // the floor (otherwise the full session runs floorless after the ramp).
+    func testTheRampEndIdrTeachesTheFloor() {
+        let (_, atEnd) = decide(.frame, KeyframeState(qpFloor: 38, halfResUntil: 10), now: 10)
+        let (_, learned) = decide(
+            .accessUnit(bytes: idrBudgetBytes(targetBitrate: sixMbit) * 2, keyframe: true),
+            atEnd,
+            now: 10
+        )
+        XCTAssertEqual(learned.qpFloor, 38 + KEYFRAME_QP_STEP)
+    }
 }

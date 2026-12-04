@@ -13,7 +13,11 @@ import Foundation
 ///   dropping resolution;
 /// * **a half-resolution IDR on start/resume**, ramping back to full size over
 ///   `KEYFRAME_HALF_RES_SECONDS` (a resolution change is a fresh SPS, which
-///   WebRTC receivers accept).
+///   WebRTC receivers accept) — and **the ramp END is itself an IDR**: the full
+///   session's first frame after a half-res span is a forced, FLOORED IDR. Left
+///   to the encoder it is VT's implicit, floorless one (measured 271 KB of a
+///   150 KB budget) and, on resume, a P-frame under an older SPS that the
+///   receiver cannot decode at all (docs/feat/live-lv1.md Review #1).
 ///
 /// Pure: `(event, state, bitrate, now) → (decision, nextState)`, so the whole
 /// ladder is unit-tested with no VideoToolbox session.
@@ -99,6 +103,16 @@ func keyframeDecision(
         )
     case .keyframeRequest:
         let scale = keyframeScale(state, now: now)
+        if rampEndDue(state, now: now) {
+            // The ramp end owes an IDR whatever the coalescing window says, and
+            // it is the one at full size: this request IS that IDR.
+            return (
+                KeyframeDecision(
+                    forceIdr: true, qpFloor: installedFloor(state.qpFloor), scale: 1.0
+                ),
+                rampEnded(state)
+            )
+        }
         if let last = state.lastIdrAt, now - last < KEYFRAME_COALESCE_SECONDS {
             return (
                 KeyframeDecision(forceIdr: false, qpFloor: nil, scale: scale), state
@@ -109,6 +123,14 @@ func keyframeDecision(
             state
         )
     case .frame:
+        if rampEndDue(state, now: now) {
+            return (
+                KeyframeDecision(
+                    forceIdr: true, qpFloor: installedFloor(state.qpFloor), scale: 1.0
+                ),
+                rampEnded(state)
+            )
+        }
         return (
             KeyframeDecision(forceIdr: false, qpFloor: nil, scale: keyframeScale(state, now: now)),
             state
@@ -153,4 +175,20 @@ private func installedFloor(_ floor: Int) -> Int? {
 private func keyframeScale(_ state: KeyframeState, now: TimeInterval) -> Double {
     if let until = state.halfResUntil, now < until { return 0.5 }
     return 1.0
+}
+
+/// Is this the first frame after a half-res span? Then the full-resolution
+/// session's first picture must be an IDR: VT's own is floorless, and on resume
+/// the session emits a P-frame against pictures from before the hidden span.
+private func rampEndDue(_ state: KeyframeState, now: TimeInterval) -> Bool {
+    guard let until = state.halfResUntil else { return false }
+    return now >= until
+}
+
+/// The ramp is over: clear it, so the ramp end is ONE IDR and not a run of them,
+/// and so its (full-size) bytes teach the QP floor again.
+private func rampEnded(_ state: KeyframeState) -> KeyframeState {
+    var next = state
+    next.halfResUntil = nil
+    return next
 }

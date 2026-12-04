@@ -444,6 +444,8 @@ SWEEP floor=44 over=0 start=14670  forced@30=64710  forced@50=72157  forced@70=8
 
 **Mutations (each run, then reverted; tree re-verified):**
 - `STREAM_START_QP_FLOOR = 0` (control disabled) → `testEveryIdrFitsTheBudgetAtSixMegabits`
+  (renamed `testEveryKeyframeFitsTheBudgetAtSixMegabits` in fix round 1, when it
+  started asserting every keyframe and both ramp ends)
   red: 3 failures, forced IDRs 270 964 / 245 961 / 223 970 B > 150 000.
 - watchdog staleness `>= STREAM_HIDDEN_AFTER_MS` → `>= 0` → red:
   `testFreshFramesOffScreenAreNotHidden`, `testHiddenAfterExactlyTwoHundredFiftyMilliseconds`.
@@ -483,6 +485,93 @@ file changed.
 Recording grant and LV1c's wiring of `stillLeased` to `latch.lookup`), the
 power assertion, and the `CGWindowListCopyWindowInfo` / lock facts on a
 minimised window — verify in LV1c with a leased window (minimise, lock, Stop).
+
+### Fix round 1
+
+*— claude-opus-5-5, 2026-12-04 (executor of Review round 1)*
+
+All three findings fixed in review order, each regression test shown RED on the
+pre-fix code first (or, where a real `SCStream` is required, on the pre-fix
+behaviour reproduced as a mutation of the same property).
+
+**1 (HIGH) — the ramp end is a policy event** (`KeyframePolicy.swift`:
+`rampEndDue` / `rampEnded`, the `.frame` and `.keyframeRequest` branches). The
+first frame after the half-res span is a forced, FLOORED IDR at full size, once —
+the ramp state is cleared with that decision, so its full-size bytes teach the QP
+floor again. `KeyframeBudgetTests` now records **every** keyframe (not only the
+asked ones), drives **both** ramp ends (start at frame 30; resume at 95 → ramp
+end 125) and flags a scale change with no IDR. RED on the pre-fix code:
+
+```
+XCTAssertEqual failed: ("["start", "forced@50", "forced@70", "resume"]") is not equal to
+  ("["start", "ramp@30", "forced@50", "forced@70", "resume", "ramp@125"]")
+XCTAssertTrue failed - a resolution change with no IDR: ["frame@125 0.5→1.0"]
+XCTAssertLessThanOrEqual failed: ("270964") is greater than ("150000") - ramp@30 at scale 1.0 is 270964 B > budget 150000 B
+```
+
+— the two Review symptoms exactly (270 964 B at the start ramp end; a P-frame at
+the resume one). After the fix, `TENTACLE_KEYFRAME_SWEEP=1` (the number measured
+is the number shipped):
+
+```
+SWEEP floor=0  over=4 start=118515 ramp@30=270964 forced@50=245961 forced@70=223970 resume=85142 ramp@125=150964
+SWEEP floor=38 over=0 start=30840 ramp@30=113743 forced@50=103417 forced@70=94470 resume=20127 ramp@125=63804
+```
+
+113 743 B and 63 804 B at the two ramp ends, both inside 150 000 B; at floor 0
+(control disabled) the same test is red 4× over. New pure tests in
+`KeyframePolicyTests`: the ramp end owes a floored full-size IDR and exactly one,
+both ramp ends, a request that lands on the ramp end IS that IDR, and its bytes
+teach the floor. Mutation: drop the `.frame` ramp-end branch → red
+(`testTheRampEndIsAForcedFlooredIdrAtFullSize`,
+`testBothRampEndsForceTheFullResIdr`: «XCTAssertTrue failed - start/resume ramp
+end»); restore → green.
+
+**2 (MEDIUM) — the start/stop handshake sits behind one lock**
+(`Stream.swift`, new `StreamLifecycle<Handle>`): the capture handle, the tick
+timer, the `NoDisplaySleep` assertion and «stopped» are one locked state.
+`start()` arms before the await and adopts capture → timer → assertion through
+it, and each adopter refuses once `stop()` won (the caller then stops the capture
+it started / cancels the timer it made / releases the assertion it made);
+`stop()` marks stopped and takes all three exactly once, so every stop path stays
+idempotent and two of them can never both stop a capture. New
+`StreamLifecycleTests`. RED (`Stream.swift:adopt` mutated to the pre-fix
+unconditional `self.stream = stream`):
+
+```
+XCTAssertFalse failed - a capture that finished starting after stop() must not be adopted
+XCTAssertNil failed: "…(unknown context at $1076fd940).Handle"
+```
+
+restore → 7/7 green, including 64 concurrent `stop()`s with exactly one winner.
+
+**3 (MEDIUM) — a capture that dies stops the pipeline.** `StreamPipeline` now
+implements `stream(_:didStopWithError:)` → `captureStopped()` → `stop()`, so no
+tick, no repeat-encoding of one frozen frame, and the assertion is released.
+RED with the callback removed (the pre-fix code) — the selector assertion:
+
+```
+XCTAssertTrue failed - a capture that died must reach the pipeline
+```
+
+and RED with `captureStopped()` emptied — the teardown assertion:
+`XCTAssertTrue failed` (`testACaptureThatStopsUnderUsStopsThePipeline`).
+
+**Gate (narrow):** `swift test --package-path native/desktop-mac` → `Executed 134
+tests, with 1 test skipped and 0 failures` (the skip = the opt-in sweep). No TS
+file touched, no changelog fragment (this doc's owner rule).
+
+**Drift from Implementation:** the budget test is renamed
+`testEveryIdrFitsTheBudgetAtSixMegabits` → `testEveryKeyframeFitsTheBudgetAtSixMegabits`
+(it asserts every keyframe, asked or not); `StreamLifecycle` lives in
+`Stream.swift` (no new file for a 120-line class); `StreamPipeline.lifecycle` is
+internal so the teardown is unit-tested; `captureStopped()` calls `stop()`
+directly instead of hopping to `queue` (stop() is thread-safe now).
+
+**Unverified:** the real start/stop interleaving against a live `SCStream` (needs
+capture + the TCC grant) — covered by the seam's tests, to be re-checked in LV1c
+when `stop()` is called from the latch thread; a real stream error (grant revoked
+mid-stream) is likewise LV1c territory.
 
 ## Review
 

@@ -9,8 +9,9 @@ import XCTest
 
 /// E10, in-repo (docs/feat/live-lv1.md LV1a step 3): the REAL VideoToolbox
 /// session, on the synthetic E9 page (1920×1080 text scrolled 4 px/frame, the
-/// worst case), start + 3 forced IDRs + a resume, asserting the shipped default
-/// keeps EVERY IDR inside `idrBudgetBytes` at 6 Mbit/s.
+/// worst case), start + 2 forced IDRs + a resume, asserting the shipped default
+/// keeps EVERY keyframe inside `idrBudgetBytes` at 6 Mbit/s — including both
+/// half→full-resolution ramp ends (Review #1).
 ///
 /// Bytes out are the assertion, never a property's `status`: E9 measured VT
 /// accepting `DataRateLimits` and ignoring it for keyframes.
@@ -22,19 +23,32 @@ final class KeyframeBudgetTests: XCTestCase {
     private let bitrate = 6_000_000
     private let budget = idrBudgetBytes(targetBitrate: 6_000_000)
 
-    // The shipped default: every IDR, including a full-res one forced by the
-    // far end, fits 200 ms of a 6 Mbit/s link.
-    func testEveryIdrFitsTheBudgetAtSixMegabits() throws {
+    // The shipped default: EVERY keyframe that leaves the encoder fits 200 ms of
+    // a 6 Mbit/s link — not only the ones the policy asks for, but any the
+    // encoder produces on its own, and at BOTH half→full-res ramp ends
+    // (docs/feat/live-lv1.md Review #1, HIGH: the start ramp end was an unasked,
+    // floorless IDR and the resume ramp end a P-frame under an older SPS).
+    func testEveryKeyframeFitsTheBudgetAtSixMegabits() throws {
         let run = try encode(floor: STREAM_START_QP_FLOOR)
-        XCTAssertEqual(run.idrs.count, 5, "start, 3 forced, 1 resume: \(run.idrs.map(\.label))")
-        for idr in run.idrs {
-            XCTAssertLessThanOrEqual(
-                idr.bytes, budget,
-                "\(idr.label) at scale \(idr.scale) is \(idr.bytes) B > budget \(budget) B"
-            )
-        }
+        XCTAssertEqual(
+            run.idrs.map(\.label),
+            ["start", "ramp@30", "forced@50", "forced@70", "resume", "ramp@125"],
+            "start, the start ramp end, 2 forced, resume, the resume ramp end"
+        )
         // …and it is not vacuous: an IDR really was produced each time.
         XCTAssertEqual(run.keyframeMisses, 0, "a forced IDR came out as a non-keyframe")
+        XCTAssertTrue(
+            run.unforcedScaleChanges.isEmpty,
+            "a resolution change with no IDR: \(run.unforcedScaleChanges)"
+        )
+        XCTAssertGreaterThanOrEqual(run.keyframes.count, run.idrs.count)
+        for keyframe in run.keyframes {
+            XCTAssertLessThanOrEqual(
+                keyframe.bytes, budget,
+                "\(keyframe.label) at scale \(keyframe.scale) is "
+                    + "\(keyframe.bytes) B > budget \(budget) B"
+            )
+        }
     }
 
     // Mutation check for the budget test itself (E9's 133–865 KB): with the
@@ -46,9 +60,9 @@ final class KeyframeBudgetTests: XCTestCase {
         }
         for floor in [0, 28, 34, 38, 40, 44] {
             let run = try encode(floor: floor)
-            let sizes = run.idrs.map { "\($0.label)=\($0.bytes)" }.joined(separator: " ")
+            let sizes = run.keyframes.map { "\($0.label)=\($0.bytes)" }.joined(separator: " ")
             FileHandle.standardError.write(
-                Data("SWEEP floor=\(floor) over=\(run.idrs.filter { $0.bytes > budget }.count) \(sizes)\n".utf8)
+                Data("SWEEP floor=\(floor) over=\(run.keyframes.filter { $0.bytes > budget }.count) \(sizes)\n".utf8)
             )
         }
     }
@@ -62,8 +76,14 @@ final class KeyframeBudgetTests: XCTestCase {
     }
 
     private struct Run {
+        /// The keyframes the policy asked for, in submission order.
         var idrs: [Idr] = []
+        /// EVERY access unit that came out as a keyframe, asked or not: the
+        /// bytes a receiver pays for, which is what the budget is about.
+        var keyframes: [Idr] = []
         var keyframeMisses = 0
+        /// Frames whose scale changed with no IDR on the new session.
+        var unforcedScaleChanges: [String] = []
     }
 
     /// Drive the real encoder through the real policy: the same decisions the
@@ -95,10 +115,12 @@ final class KeyframeBudgetTests: XCTestCase {
         var run = Run()
         let scaler = PixelScaler()
         var state = KeyframeState(qpFloor: floor)
-        // Requests ≥ 0.5 s apart (20 frames), so none is coalesced away.
-        let events: [Int: StreamKeyEvent] = [30: .keyframeRequest, 50: .keyframeRequest,
-                                             70: .keyframeRequest, 90: .resume]
-        let totalFrames = 100
+        // Requests ≥ 0.5 s apart (20 frames), so none is coalesced away, and
+        // none sits on a ramp end (frame 30, and 125 after the resume at 95).
+        let events: [Int: StreamKeyEvent] = [50: .keyframeRequest, 70: .keyframeRequest,
+                                             95: .resume]
+        let totalFrames = 140
+        var lastScale: Double?
         for frame in 0..<totalFrames {
             let now = Double(frame) / Double(STREAM_FPS)
             let label: String?
@@ -109,6 +131,11 @@ final class KeyframeBudgetTests: XCTestCase {
             } else if let forced = events[frame] {
                 event = forced
                 label = forced == .resume ? "resume" : "forced@\(frame)"
+            } else if frame == 30 || frame == 125 {
+                // A ramp end reaches the pipeline as an ORDINARY frame
+                // (`encodeLast(.frame)`): the policy owes the full-res IDR.
+                event = .frame
+                label = "ramp@\(frame)"
             } else {
                 event = .frame
                 label = nil
@@ -138,19 +165,33 @@ final class KeyframeBudgetTests: XCTestCase {
             XCTAssertEqual(waited, XCTWaiter.Result.completed, "no access unit for frame \(frame)")
             guard waited == XCTWaiter.Result.completed else { return run }
             guard let output else { continue }
-            guard let label, asked else { continue }
-            guard output.keyframe else {
-                run.keyframeMisses += 1
-                continue
+            if let previous = lastScale, previous != scale, !output.keyframe {
+                // A resolution change with no IDR: the receiver's last picture
+                // was coded under another SPS, so it cannot decode this one.
+                run.unforcedScaleChanges.append("frame@\(frame) \(previous)→\(scale)")
             }
+            lastScale = scale
+            if output.keyframe {
+                run.keyframes.append(
+                    Idr(label: label ?? "unasked@\(frame)", bytes: output.bytes, scale: scale)
+                )
+            }
+            if let label, asked {
+                if output.keyframe {
+                    run.idrs.append(Idr(label: label, bytes: output.bytes, scale: scale))
+                } else {
+                    run.keyframeMisses += 1
+                }
+            }
+            // The pipeline feeds EVERY access unit to the policy (`deliver`), so
+            // the floor this run learns with is the one the pipeline would have.
             let (_, learned) = keyframeDecision(
-                .accessUnit(bytes: output.bytes, keyframe: true),
+                .accessUnit(bytes: output.bytes, keyframe: output.keyframe),
                 state: state,
                 targetBitrate: bitrate,
                 now: now
             )
             state = learned
-            run.idrs.append(Idr(label: label, bytes: output.bytes, scale: scale))
         }
         encoders.values.forEach { $0.invalidate() }
         return run
