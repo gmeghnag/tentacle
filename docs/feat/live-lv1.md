@@ -630,3 +630,36 @@ re-run except via #1's harness.
 catch); but the budget test's event placement masks the one transition the
 policy owns, so the «number measured is the number shipped» claim
 (`KeyframeBudgetTests.swift:69-71`) does not hold.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-04 (fresh context, same model as round 1; reviewed `git diff HEAD~1` = deb0fa2b)*
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM left over from #2; #1 and #3 fixed)
+
+- **#1 fixed.** The end of the half-size stretch is now a forced IDR at full
+  size with the floor installed (`rampEndDue`). Mutation `rampEndDue → false`
+  turns 3 policy tests red, and the budget test goes red three ways:
+  `ramp@30 … 270964 B > 150000`, `frame@125 0.5→1.0` (a resolution change with
+  no IDR), and labels missing `ramp@30`.
+- **#3 fixed.** `stream(_:didStopWithError:)` → `captureStopped()` → `stop()`.
+  Mutation: an empty `captureStopped` turns
+  `testACaptureThatStopsUnderUsStopsThePipeline` red.
+- **#2 mostly fixed.** `StreamLifecycle` locks the stopped flag and the
+  resources. Mutation: dropping the `!stopped` guard in `adopt(_:)` turns 2
+  lifecycle tests red. **Still open (MEDIUM):** `start()` arms the lifecycle at
+  `Stream.swift:218`, after its FIRST await (`SCShareableContent`, `:189`).
+  A `stop()` that lands during that await finds `stopped == true` (the initial
+  state), so `markStopped()` returns false and nothing is recorded. `arm()`
+  then sets `stopped = false`, and capture, the tick and `NoDisplaySleep` all
+  start. `testAStopBeforeStartLeavesTheStageDisarmed` pins this for
+  `StreamLifecycle` alone, but `start()` re-arms regardless. A lease-end
+  stop is still caught by `stillLeased` on the first tick. A non-lease stop
+  (LV1c `stream_stop`, LV1b sidecar gone) during that await is lost, and the
+  stream keeps running until the lease ends. Fix direction: arm at `start()`
+  entry, before any await, and bail out (or refuse to adopt) once stopped. Add
+  a test where a stop that lands before adopt wins.
+
+**Gate:** `swift test` 134 run, 1 skipped (opt-in sweep), 0 failures;
+`bun run lint` clean; `bun run typecheck` clean. All mutations were reverted and
+`git status` is clean.
