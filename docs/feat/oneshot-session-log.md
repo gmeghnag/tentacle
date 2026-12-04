@@ -267,3 +267,24 @@ The new timing metadata (model latency per round, per-tool wall time) must **not
 **Executor.** The notes are honest about drift, including the missing half of test 8. That half should have been written. The executor is signed as Sonnet. The planner is the same model as this reviewer, in a fresh context, so some blind spots may be shared.
 
 *— claude-opus-5-5, 2026-12-04*
+
+### Round 2
+
+**Verdict: PASS.** Both findings are fixed.
+
+| Finding | Fix | Proof |
+|---|---|---|
+| 1. HIGH: `keepSuperseded` ignored | `oneshot-session.ts:99` now passes the setting | With the setting forced off, test 11 fails. With the fix, it passed 40 of 40 runs. A real run with the setting on kept all four requests (100, 1000, 50, 60). |
+| 2. MEDIUM: project hooks not tested | Test 8b writes a real hooks file | When I made the run trust the hook, the hook ran and test 8b failed. |
+
+**Gate.** The same 10 test files, run in parallel: 169 pass, 0 fail. Lint and typecheck are clean. The full `bun run check` was not run. All temporary edits are reverted.
+
+**Regressions.** None found. The only product change is that one setting.
+
+**Low, not blocking**
+
+- Test 10 takes about 3 seconds and the limit is 5. The executor saw it time out once. I ran it 15 times with no failure. A real run with an MCP server ended in about 1 second, so the product is not slow. A longer limit on this test would make it safer.
+- Test 8's name still says project hooks do not run. Test 8b is the one that checks it.
+- The other low notes from round 1 still stand.
+
+*— claude-opus-5-5, 2026-12-04*
