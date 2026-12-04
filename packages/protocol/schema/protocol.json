@@ -1871,12 +1871,16 @@
           "pattern": "^[A-Za-z0-9_-]{43}$",
           "type": "string"
         },
+        "psk": {
+          "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$",
+          "type": "string"
+        },
         "token": {
           "pattern": "^[0-9a-f]{64,200}$",
           "type": "string"
         }
       },
-      "required": ["env", "key", "token"],
+      "required": ["env", "key", "psk", "token"],
       "type": "object"
     },
     "DevicePushRegisterResult": {

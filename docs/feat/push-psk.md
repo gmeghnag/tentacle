@@ -214,3 +214,5 @@ None.
 ## Review
 
 *— (pending)*
+
+*Orchestrator 2026-12-04 00:52:* `rfc9180.txt` (RFC Editor, 4810 lines, sha256 f45a8b7c30231b26…) is now at `.tentacle/tmp/push-psk/rfc9180.txt` in this worktree — take the A.2.4 AuthPSK vector from it and resume at G1.

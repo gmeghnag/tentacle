@@ -37,6 +37,7 @@ import {
   ProxyModelProvider,
   type PushNotifier,
   type PushRegistrationsSource,
+  type PushSkip,
   type ReapPolicy,
   type Reapable,
   type RunningRelayLink,
@@ -392,10 +393,32 @@ function buildPush(
   const pushDirOf = devices.configDir;
   let link: RunningRelayLink | undefined;
   let host: SessionHost | undefined;
+  /**
+   * Skipped push records already reported in THIS process (docs/feat/push-psk.md
+   * design 5). Every v1 record on disk becomes "skipped" at the upgrade, and a
+   * skip with no line was invisible (the store promised one, nothing read it) —
+   * so the one moment notifications stop is the one moment nothing said why.
+   * Once per process, not once per push: the answer does not change.
+   */
+  const reportedSkips = new Set<string>();
+  const reportSkips = (skipped: readonly PushSkip[]): void => {
+    for (const skip of skipped) {
+      // The FILE's id, not its path: an audit line never carries a directory.
+      const id8 = skip.path.slice(skip.path.lastIndexOf("/") + 1).slice(0, 8);
+      const where = `${id8} ${skip.reason.split(": ")[0]}`;
+      if (reportedSkips.has(where)) {
+        continue;
+      }
+      reportedSkips.add(where);
+      options.onAudit?.(`push-skipped ${where}`);
+    }
+  };
   /** The registrations (P5's store), filtered by the authority's snapshot at push time. */
   const registrations: PushRegistrationsSource = {
     registered: () => {
-      const usable = readPushRegistrations(pushDirOf).registrations;
+      const store = readPushRegistrations(pushDirOf);
+      reportSkips(store.skipped);
+      const usable = store.registrations;
       // The authority's own snapshot is the push-time check (F14): a revoke that
       // landed but whose file survived is still not pushed to.
       return [...usable.keys()].filter((id) => devices.knows(id));
@@ -531,13 +554,14 @@ function buildLiveActivity(
       const read = readLiveRegistration(storeDir, deviceId);
       return read.ok ? read.registration : undefined;
     },
-    pushKeyOf: (deviceId) => {
-      // The seal's recipient key is task 16's per-device push key: the SAME key
-      // the phone already opens a notification with, so the widget needs no
-      // second Keychain item. No banner registration → no key → the delivery is
-      // dropped with a line (never silently).
+    pushRecipientOf: (deviceId) => {
+      // The seal's recipient pair is task 16's per-device push key AND its
+      // secret: the SAME record the phone already opens a notification with, so
+      // the widget needs no second Keychain item and one read gives both. No
+      // banner registration → no pair → the delivery is dropped with a line
+      // (never silently), and never sealed in the retired Auth mode.
       const read = readPushRegistration(storeDir, deviceId);
-      return read.ok ? read.registration.key : undefined;
+      return read.ok ? { key: read.registration.key, psk: read.registration.psk } : undefined;
     },
     forget: (deviceId, token) => {
       deleteLiveRegistration(storeDir, deviceId, token);

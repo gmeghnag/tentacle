@@ -947,6 +947,7 @@ export class SessionHost {
       token: params.token,
       env: params.env,
       key: params.key,
+      psk: params.psk,
       registeredAt: this.now(),
     });
     if (!written.ok) {

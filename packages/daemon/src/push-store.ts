@@ -29,11 +29,24 @@
  */
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DevicePushRegisterParamsSchema, type PushEnvironment } from "@tentacle/protocol";
+import {
+  DevicePushRegisterParamsSchema,
+  PUSH_PSK_BYTES,
+  type PushEnvironment,
+  decodeBase64Url,
+} from "@tentacle/protocol";
 import { PUSH_DIR, deviceDir } from "./device-store.ts";
 
-/** The record's own version, apart from `PROTOCOL_VERSION` and `DEVICE_STORE_VERSION`. */
-export const PUSH_RECORD_VERSION = 1;
+/**
+ * The record's own version, apart from `PROTOCOL_VERSION` and `DEVICE_STORE_VERSION`.
+ *
+ * `2` adds `psk` (docs/feat/push-psk.md): the 32-byte secret, base64url, that
+ * every push and Live Activity state is also sealed with. A `1` record cannot be
+ * upgraded (the secret does not exist on the computer, only on the phone), so it
+ * is SKIPPED like an unknown version — one audit line, no push in the retired
+ * Auth mode — and the phone's next registration replaces it.
+ */
+export const PUSH_RECORD_VERSION = 2;
 /** A device id: 16 hex, exactly as `deviceIdOf` writes it (`DEVICE_ID_HEX`). */
 const ID_RE = /^[0-9a-f]{16}$/;
 
@@ -45,6 +58,14 @@ export interface PushRegistration {
   readonly env: PushEnvironment;
   /** The device's per-device X25519 push key, base64url — NOT its Noise key. */
   readonly key: string;
+  /**
+   * The shared secret this computer seals to THIS device with, base64url (32
+   * bytes). Kept in the same 0600 file as the token: it is not a credential for
+   * anything on its own (a push also needs the device's private key), and one
+   * file per device is one read, so a key and a secret from two different
+   * registrations can never meet.
+   */
+  readonly psk: string;
   readonly registeredAt: number;
 }
 
@@ -117,6 +138,7 @@ function parseRegistration(deviceId: string, value: unknown): PushRegistration |
     token: value.token,
     env: value.env,
     key: value.key,
+    psk: value.psk,
   });
   if (!parsed.success) {
     return undefined;
@@ -126,8 +148,33 @@ function parseRegistration(deviceId: string, value: unknown): PushRegistration |
     token: parsed.data.token,
     env: parsed.data.env,
     key: parsed.data.key,
+    psk: parsed.data.psk,
     registeredAt: at,
   };
+}
+
+/**
+ * The seal's recipient pair for one stored registration: the device's push
+ * public key AND the secret it registered for this computer, from the SAME
+ * record — the one property that keeps a key from one registration with a
+ * secret from another (`docs/feat/push-psk.md`, design 4).
+ *
+ * `undefined` means the record is unusable as read (a hand-edited file whose
+ * base64url does not decode), which the caller turns into one audit line and no
+ * push, exactly as before.
+ */
+export function pushRecipientOf(
+  registration: PushRegistration,
+): { readonly publicKey: Uint8Array; readonly psk: Uint8Array } | undefined {
+  const publicKey = decodeBase64Url(registration.key);
+  const psk = decodeBase64Url(registration.psk);
+  // The schema already pins both at 43 characters (32 bytes), so this only
+  // catches a hand-edited file — and then the device is dropped rather than
+  // sealed for with a secret no phone can match.
+  if (publicKey?.length !== 32 || psk?.length !== PUSH_PSK_BYTES) {
+    return undefined;
+  }
+  return { publicKey, psk };
 }
 
 /**
@@ -206,9 +253,9 @@ export function readPushRegistrations(configDir: string): {
 }
 
 /**
- * Write (or replace) one device's registration. The token, env and key go
- * through the wire's own schema first, so nothing the RPC would refuse can come
- * from here either (F26), and a failure leaves the old record in place (F25).
+ * Write (or replace) one device's registration. The token, env, key and secret
+ * go through the wire's own schema first, so nothing the RPC would refuse can
+ * come from here either (F26), and a failure leaves the old record in place (F25).
  */
 export function writePushRegistration(
   configDir: string,
@@ -217,6 +264,7 @@ export function writePushRegistration(
     readonly token: string;
     readonly env: string;
     readonly key: string;
+    readonly psk: string;
     readonly registeredAt: number;
   },
 ): PushStoreResult {
@@ -227,12 +275,13 @@ export function writePushRegistration(
     token: input.token,
     env: input.env,
     key: input.key,
+    psk: input.psk,
   });
   if (!parsed.success) {
     return {
       ok: false,
       path: pushPathOf(configDir, input.deviceId),
-      reason: "invalid token, environment or key",
+      reason: "invalid token, environment, key or secret",
     };
   }
   const path = pushPathOf(configDir, input.deviceId);
@@ -241,6 +290,7 @@ export function writePushRegistration(
     token: parsed.data.token,
     env: parsed.data.env,
     key: parsed.data.key,
+    psk: parsed.data.psk,
     registeredAt: input.registeredAt,
   };
   try {

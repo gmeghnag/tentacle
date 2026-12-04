@@ -50,6 +50,7 @@ import {
   type PushRules,
   createPushRules,
 } from "./push-rules.ts";
+import { pushRecipientOf } from "./push-store.ts";
 import type { PushRegistration } from "./push-store.ts";
 
 /** One delivery for one device: what the sink needs to reach Apple through the relay. */
@@ -388,11 +389,13 @@ export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
     computer: { readonly privateKey: Uint8Array; readonly name: string },
     plaintext: Uint8Array,
   ): Promise<void> => {
+    // ONE read for the key AND the secret: a key and a PSK from two different
+    // registrations would seal a push the phone cannot open (docs/feat/push-psk.md).
     const registration = options.registrations.read(deviceId);
     if (registration === undefined) {
       return;
     }
-    const recipient = decodeBase64Url(registration.key);
+    const recipient = pushRecipientOf(registration);
     if (recipient === undefined) {
       audit(`push-dropped key ${id8(deviceId)}`);
       return;
