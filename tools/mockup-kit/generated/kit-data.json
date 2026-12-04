@@ -3,7 +3,7 @@
     "apps/mobile/src/chat-header.ts": "9e509a71b3801a4486a838b353c31c96270fedcb",
     "apps/mobile/src/motion.ts": "7bb35679f8db59f5feccbc4fe5621c9c6fe0c5d5",
     "apps/mobile/src/screens/ComputersScreen.tsx": "ac1fe5dee031bc713182ae3cee279af4ebed1daf",
-    "apps/mobile/src/screens/PermissionSheet.tsx": "c4b86419472a066070f2d8e80a5a0538588770ae",
+    "apps/mobile/src/screens/PermissionSheet.tsx": "c4b687e04cbaa43c8054eb6135521a534377cd20",
     "apps/mobile/src/screens/SessionsDrawer.tsx": "32084b81ebf112ae65e1d2c347ed4feeb04e0296",
     "apps/mobile/src/screens/transcript/Markdown.tsx": "5a07398e06cce03b885dd37204b5b1cb32c42a97",
     "apps/mobile/src/screens/transcript/TranscriptRow.tsx": "5d9abb60cfc8d80656d0d427df6abb670d16df20",

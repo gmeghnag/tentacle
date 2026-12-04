@@ -460,4 +460,79 @@ describe("isTerminalApp (D3, O6)", () => {
       expect(isTerminalApp(app)).toBe(false);
     }
   });
+
+  // Review round 3 MEDIUM: on Windows `launch` of a shell lends a command line.
+  // Mutation: drop the Windows names from TERMINAL_APP_NAMES → red.
+  test("Windows shells and terminals, by name, exe or full path", () => {
+    for (const app of [
+      "cmd",
+      "cmd.exe",
+      "CMD.EXE",
+      "powershell",
+      "powershell.exe",
+      "pwsh",
+      "pwsh.exe",
+      "wt",
+      "wt.exe",
+      "WindowsTerminal.exe",
+      "conhost.exe",
+      "bash.exe",
+      "wsl.exe",
+      "ubuntu.exe",
+      "mintty.exe",
+      "wscript.exe",
+      "mshta.exe",
+      "C:\\Windows\\System32\\cmd.exe",
+      "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+    ]) {
+      expect(isTerminalApp(app)).toBe(true);
+    }
+  });
+
+  // Mutation: drop TERMINAL_ID_PREFIXES → red.
+  test("Windows Terminal / PowerShell Store ids and %ComSpec%", () => {
+    for (const app of [
+      "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App",
+      "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe!App",
+      "Microsoft.PowerShell_8wekyb3d8bbwe!PowerShell",
+      "%ComSpec%",
+      "CanonicalGroupLimited.Ubuntu_79rhkp1fndgsc!ubuntu",
+    ]) {
+      expect(isTerminalApp(app)).toBe(true);
+    }
+  });
+
+  // Mutation: drop the program-extraction in appForms → red.
+  test("a command line or quoted path names its program", () => {
+    for (const app of [
+      "cmd /c calc",
+      '"C:\\Windows\\System32\\cmd.exe" /k whoami',
+      "powershell -NoProfile -Command x",
+    ]) {
+      expect(isTerminalApp(app)).toBe(true);
+    }
+  });
+
+  // Mutation: drop SCRIPT_TARGET → red.
+  test("script and shortcut targets run commands whatever their name", () => {
+    for (const app of [
+      "C:\\Users\\me\\run.bat",
+      "deploy.cmd",
+      "setup.ps1",
+      "C:\\Users\\me\\Desktop\\Notepad.lnk",
+      "x.vbs",
+      '"C:\\Users\\me\\a b\\run.BAT" arg',
+    ]) {
+      expect(isTerminalApp(app)).toBe(true);
+    }
+    for (const app of [
+      "notepad.exe",
+      "C:\\Windows\\notepad.exe",
+      "Calculator",
+      "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
+    ]) {
+      expect(isTerminalApp(app)).toBe(false);
+    }
+  });
 });

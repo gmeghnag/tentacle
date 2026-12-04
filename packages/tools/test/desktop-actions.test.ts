@@ -1107,4 +1107,24 @@ describe("auto-accept lends the session its own desktop", () => {
       expect(h.asked.length).toBe(2);
     }
   });
+
+  // Review round 3 MEDIUM: the Windows shells are the same class.
+  // Mutation: drop the Windows names / id prefixes / script targets → fewer asks.
+  test("T12c: launching a Windows shell, Store id or script asks EVERY time", async () => {
+    for (const app of [
+      "cmd.exe",
+      "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "wt.exe",
+      "wsl.exe",
+      "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App",
+      "C:\\Users\\me\\run.bat",
+      "shortcut.lnk",
+    ]) {
+      const h = harness({ auto });
+      const launch = h.by("desktop_launch");
+      await launch.execute({ app, args: ["/c", "calc"] } as never, h.ctx("t1"));
+      await launch.execute({ app, args: ["/c", "calc2"] } as never, h.ctx("t2"));
+      expect(h.asked.length).toBe(2);
+    }
+  });
 });

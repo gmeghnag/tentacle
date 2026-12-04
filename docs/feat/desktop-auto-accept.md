@@ -550,3 +550,22 @@ so it was fixed here; no production code changed.
 **Gate:** touched files 1015 pass / 0 fail (core desktop-lease, all `packages/tools/test`, daemon
 desktop-auto-accept, cli wiring + serve-a2a-e2e); `bun run lint` clean (3040 files); typecheck 0 errors;
 tree byte-identical after the mutation (`git status` clean).
+
+### Fix round 4
+
+*— claude-sonnet-5-5, 2026-12-04*
+
+**Merge of `main`** (2 conflicts): `packages/cli/src/main.ts` — took main's `owningSignals(() => …)`
+wrapper (+ `modelLabel`, `onStopSignal`) and re-added the branch's `desktopControl: true` (D7) after
+`autoAcceptShared`; `apps/mobile/test/e2e-remote.test.ts` — kept the branch's `WAIT_MS` (30 s load-proof
+deadline) over main's literal `10_000` in `expectGone`.
+
+**Review round 3 MEDIUM (Windows `launch` lends a shell).** `isTerminalApp` (`desktop-wire.ts`) now
+also classifies, deny-by-default: Windows shells/hosts by name/`.exe` stem/full path (`cmd`, `powershell`,
+`pwsh`, `wt`, `WindowsTerminal`, `conhost`, `OpenConsole`, `bash`/`sh`/`zsh`, `wsl`, `ubuntu`/`debian`/`kali`,
+`mintty`, `cscript`/`wscript`/`mshta`); Store AUMID prefixes (`Microsoft.WindowsTerminal*`,
+`Microsoft.PowerShell*`, Ubuntu) and `%ComSpec%`; a command line or quoted path resolves to its program
+(`cmd /c x`, `"C:\…\cmd.exe" /k`); script/shortcut targets (`.bat .cmd .ps1 .psm1 .vbs .vbe .wsf .wsh .lnk`).
+Over-matching only asks more. Tests: `desktop-wire.test.ts` (4 new) and `desktop-actions.test.ts` T12c
+(launch asks every time). **Mutations, each red then restored:** names dropped → 2 fail; id-prefixes +
+script regex dropped → 2 fail; program extraction off → 1 fail.

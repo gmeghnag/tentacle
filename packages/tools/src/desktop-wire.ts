@@ -697,7 +697,45 @@ export const TERMINAL_APP_NAMES: readonly string[] = [
   "DataGrip",
   "Android Studio",
   "Fleet",
+  // Windows (docs/feat/desktop-auto-accept.md, Review round 3 MEDIUM): a shell or
+  // its host IS a terminal — `launch` of one with argv runs commands outside the
+  // shell gate, exactly the macOS Terminal class. `.exe` stems; Store/AUMID ids
+  // and script targets are matched below.
+  "cmd",
+  "powershell",
+  "powershell_ise",
+  "pwsh",
+  "wt",
+  "WindowsTerminal",
+  "conhost",
+  "OpenConsole",
+  "bash",
+  "sh",
+  "zsh",
+  "wsl",
+  "wslhost",
+  "ubuntu",
+  "debian",
+  "kali",
+  "mintty",
+  "git-bash",
+  "cscript",
+  "wscript",
+  "mshta",
 ];
+
+/** Windows ids whose app is a shell whatever the tail says (Store AUMIDs: `Microsoft.WindowsTerminal_8wekyb3d8bbwe!App`). */
+const TERMINAL_ID_PREFIXES: readonly string[] = [
+  "microsoft.windowsterminal",
+  "microsoft.powershell",
+  "microsoft.windowscommandprompt",
+  "canonicalgrouplimited.ubuntu",
+  "%comspec%",
+  "$env:comspec",
+];
+
+/** A launch target that is a script/shortcut: it runs commands (or any app) whatever its name. */
+const SCRIPT_TARGET = /\.(bat|cmd|ps1|psm1|vbs|vbe|wsf|wsh|lnk)(\s|"|'|$)/i;
 
 /** A spelling folded to letters and digits: `Visual Studio Code` = `VSCode` = `code.exe`. */
 function appToken(form: string): string {
@@ -729,6 +767,12 @@ const TERMINAL_APP_TOKENS: ReadonlySet<string> = new Set([
  */
 function appForms(app: string): readonly string[] {
   const forms = new Set<string>([app.trim()]);
+  // A quoted path or a command line (`"C:\Windows\System32\cmd.exe" /k`, `cmd /c x`):
+  // the program is the quoted run, else the first word.
+  const program = /^\s*["']([^"']+)["']/.exec(app)?.[1] ?? app.trim().split(/\s+/)[0];
+  if (program !== undefined && program !== "") {
+    forms.add(program);
+  }
   for (const form of [...forms]) {
     const cut = Math.max(form.lastIndexOf("/"), form.lastIndexOf("\\"));
     if (cut >= 0) {
@@ -761,7 +805,11 @@ function appForms(app: string): readonly string[] {
  */
 export function isTerminalApp(app: string): boolean {
   const id = app.trim().toLowerCase();
-  if (TERMINAL_BUNDLE_PREFIXES.some((prefix) => id.startsWith(prefix))) {
+  if (
+    TERMINAL_BUNDLE_PREFIXES.some((prefix) => id.startsWith(prefix)) ||
+    TERMINAL_ID_PREFIXES.some((prefix) => id.startsWith(prefix)) ||
+    SCRIPT_TARGET.test(id)
+  ) {
     return true;
   }
   return appForms(app).some((form) => {
