@@ -40,8 +40,8 @@ import {
   parsePairingPayload,
 } from "@tentacle/protocol";
 import { type ByteCarrier, RpcError } from "@tentacle/transport";
-import { nobleKem } from "@tentacle/transport/kem";
 import { type Random, generateStaticKeypair } from "@tentacle/transport/noise";
+import type { PqKem } from "@tentacle/transport/pq-native";
 import { type ComputerStore, type PairedComputer, projectRecordId } from "./computer-store.ts";
 
 /**
@@ -422,6 +422,11 @@ export interface RunPairingOptions {
   /** One address's raw channel (the app passes its RN WebSocket dial). */
   readonly dial: (address: string) => () => Promise<ByteCarrier>;
   readonly random: Random;
+  /**
+   * The ML-KEM backend for the pairing handshake, REQUIRED (no default): the
+   * app's one per-process choice, `selectPhoneKem` (docs/feat/pq-ios-cryptokit.md).
+   */
+  readonly kem: PqKem;
   /** Every state change goes through here (the screen re-renders). */
   readonly dispatch: (action: PairingAction) => void;
   readonly now?: () => number;
@@ -541,7 +546,7 @@ async function retireLegacy(
  * and resolves `ok: false`), never an exception the screen has to catch.
  */
 export async function runPairing(options: RunPairingOptions): Promise<PairingOutcome> {
-  const { payload, deviceName, store, random, dispatch } = options;
+  const { payload, deviceName, store, random, kem, dispatch } = options;
   const now = options.now ?? Date.now;
   // A fresh key per pairing: removing a computer destroys exactly its key, and
   // two computers cannot correlate this phone by it (Owner Q2).
@@ -605,9 +610,7 @@ export async function runPairing(options: RunPairingOptions): Promise<PairingOut
       perProject: true,
       dial,
       random,
-      // The phone's ML-KEM stays noble until the app's native backends ship
-      // (Hermes has no WebCrypto; docs/feat/pq-native-computer.md D1).
-      kem: nobleKem(random),
+      kem,
       // Report the code and return: the human compares it with the computer's
       // terminal and answers THERE (the phone's job is to show it).
       onCompare: (sas) => {

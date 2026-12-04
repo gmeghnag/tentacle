@@ -41,7 +41,9 @@ import {
 import type { PairingPayload } from "@tentacle/protocol";
 import { parsePairingPayload } from "@tentacle/protocol";
 import { ToolRegistry } from "@tentacle/tools";
+import { nobleKem } from "@tentacle/transport/kem";
 import { systemRandom } from "@tentacle/transport/noise";
+import type { PqKem } from "@tentacle/transport/pq-native";
 import {
   type DeviceCommands,
   type PairCommandOptions,
@@ -59,8 +61,10 @@ import { openComputer } from "../src/connection.ts";
 import { createLinkDiagnoser, diagnosisMessage } from "../src/link-diagnosis.ts";
 import { createLinkRegistry } from "../src/link-registry.ts";
 import { type PairingState, pairingView, reduce, runPairing } from "../src/pairing-flow.ts";
+import { cryptoKitKem } from "../src/pq-cryptokit.ts";
 import type { RNWebSocketCtor } from "../src/rn-websocket.ts";
 import { rnWebSocketCtor } from "../src/rn-websocket.ts";
+import { fakeNativePq } from "./fake-native-pq.ts";
 
 /**
  * The serve's project (docs/feat/mobile-projects.md §2): the key `pair` derives
@@ -313,6 +317,8 @@ async function pairThroughFlow(options: {
   readonly signal?: AbortSignal;
   /** P9: the first successful pairing's one extra step (the notification prompt). */
   readonly onPaired?: (computerId: string) => void;
+  /** The phone's ML-KEM backend (default: noble, the iOS < 26 path). */
+  readonly kem?: PqKem;
 }): Promise<{ readonly ok: boolean; readonly state: PairingState }> {
   if (options.state.name !== "review") {
     throw new Error(`not at review: ${options.state.name}`);
@@ -326,6 +332,7 @@ async function pairThroughFlow(options: {
     store: options.store,
     dial: phoneDial,
     random: systemRandom,
+    kem: options.kem ?? nobleKem(systemRandom),
     signal: options.signal,
     dispatch: (action) => {
       state = reduce(state, action);
@@ -412,7 +419,11 @@ describe("pairing over /e2e, as the phone does it", () => {
       // drain the turn: `send` is what creates AND opens the session
     }
 
-    const link = await openComputer(computer, { WebSocket: PhoneWebSocket, random: systemRandom });
+    const link = await openComputer(computer, {
+      WebSocket: PhoneWebSocket,
+      random: systemRandom,
+      kem: nobleKem(systemRandom),
+    });
     const page = await link.client.sessionList({ limit: 5 });
     // The phone sees the LAPTOP's session: a paired device has a token client's
     // rights (decision 5), over an authenticated `/e2e` channel.
@@ -424,6 +435,45 @@ describe("pairing over /e2e, as the phone does it", () => {
     // has nothing left attached.
     await laptop.drain().catch(() => {});
     laptop.close();
+  }, 30_000);
+
+  test("the CryptoKit adapter pairs and connects against the real daemon (docs/feat/pq-ios-cryptokit.md)", async () => {
+    // The iOS 26 path end to end, minus the Swift: `cryptoKitKem` over a fake
+    // module with the bridge's exact shape, against the daemon's BoringSSL.
+    // The fake's call log proves the adapter — not noble — answered the handshake.
+    const native = fakeNativePq(systemRandom);
+    const dir = computerConfigDir();
+    const { url } = serve(dir);
+    const pairing = await startPair({ dir, address: url });
+    const memory = memoryKV();
+    const store = createComputerStore({ kv: memory.kv, keychainAccessible: 1 });
+    const { ok } = await pairThroughFlow({
+      state: reviewed(pairing.text),
+      store,
+      kem: cryptoKitKem(native),
+    });
+    expect(ok).toBe(true);
+    expect(await pairing.done).toBe(0);
+    expect(native.calls).toEqual(["kemKeygen", "kemDecaps"]);
+
+    const identity = readIdentity(dir);
+    if (!identity.ok) {
+      throw new Error(identity.reason);
+    }
+    const computer = await store.get(recordIdOf(identity.identity.publicKey));
+    if (computer === undefined) {
+      throw new Error("stored computer missing");
+    }
+    const link = await openComputer(computer, {
+      WebSocket: PhoneWebSocket,
+      random: systemRandom,
+      kem: cryptoKitKem(native),
+    });
+    expect(Array.isArray((await link.client.sessionList({ limit: 5 })).sessions)).toBe(true);
+    expect(link.diagnosis.current()).toBe("ok");
+    expect(native.calls).toEqual(["kemKeygen", "kemDecaps", "kemKeygen", "kemDecaps"]);
+    expect(native.liveKeys()).toBe(0);
+    await link.close();
   }, 30_000);
 
   test("the pairing-success hook fires ONCE, after `done`, with the stored computer's id (P9)", async () => {
@@ -481,6 +531,7 @@ describe("pairing over /e2e, as the phone does it", () => {
       },
       dial: phoneDial,
       random: systemRandom,
+      kem: nobleKem(systemRandom),
       dispatch: (action) => {
         actions.push(action.type);
         current = reduce(current, action);
@@ -685,7 +736,11 @@ describe("pairing over /e2e, as the phone does it", () => {
       throw new Error("stored computer missing");
     }
     // The diagnoser is the LINK's (mounted as the screen does).
-    const link = await openComputer(computer, { WebSocket: PhoneWebSocket, random: systemRandom });
+    const link = await openComputer(computer, {
+      WebSocket: PhoneWebSocket,
+      random: systemRandom,
+      kem: nobleKem(systemRandom),
+    });
     const statuses: string[] = [];
     link.onStatus((status) => statuses.push(status.state));
     await link.client.sessionList({ limit: 1 });
@@ -754,6 +809,7 @@ describe("pairing over /e2e, as the phone does it", () => {
       const caught = await openComputer(computer, {
         WebSocket: PhoneWebSocket,
         random: systemRandom,
+        kem: nobleKem(systemRandom),
         diagnosis,
       }).catch((error: unknown) => error);
       expect(caught).toBeInstanceOf(ChannelError);
@@ -812,6 +868,7 @@ describe("pairing over /e2e, as the phone does it", () => {
         const link = await openComputer(record, {
           WebSocket: PhoneWebSocket,
           random: systemRandom,
+          kem: nobleKem(systemRandom),
           diagnosis: diagnoserFor(key),
         });
         return {

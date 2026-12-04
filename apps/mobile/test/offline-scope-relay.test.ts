@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { encodeBase64Url } from "@tentacle/protocol";
+import { nobleKem } from "@tentacle/transport/kem";
 import { publicKeyOf, systemRandom } from "@tentacle/transport/noise";
 import { type RunningRelay, startRelay } from "../../relay/src/server.ts";
 import type { StoredComputer } from "../src/computer-store.ts";
@@ -152,6 +153,7 @@ describe("one stopped project among three, app back from the background", () => 
       const link = await openComputer(record, {
         WebSocket: PhoneWebSocket,
         random: systemRandom,
+        kem: nobleKem(systemRandom),
         diagnosis: diagnosers.get(id) ?? createLinkDiagnoser(),
       });
       trackLink(link);

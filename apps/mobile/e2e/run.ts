@@ -42,6 +42,13 @@ import {
   verdictOf,
 } from "./gate.ts";
 import { startHooks } from "./hooks.ts";
+import {
+  KEM_FLOW,
+  type KemReport,
+  checkKemBackend,
+  kemOutcome,
+  kemReportText,
+} from "./kem-backend.ts";
 import { payloadFor, sealPushMessage } from "./notify-steps.ts";
 import { createPairingHooks } from "./pairing.ts";
 import {
@@ -1203,6 +1210,12 @@ async function main(): Promise<number> {
               const report = await perfCheck(device, outDir);
               outcome = perfOutcome(outcome, report);
             }
+            // docs/feat/pq-ios-cryptokit.md: the pairing flow is green with noble
+            // too, so the app's own log must name the backend this iOS requires.
+            if (flow === KEM_FLOW) {
+              const report = await kemCheck(device, outDir, major);
+              outcome = kemOutcome(outcome, report);
+            }
           } catch (error) {
             // A setup step (the flow's own session, a restart) failed: this
             // flow is red, the run goes on.
@@ -1350,6 +1363,33 @@ async function perfCheck(udid: string, outDir: string): Promise<PerfReport> {
   const text = perfReportText(report);
   await writeFile(join(outDir, "perf.txt"), `${text}\n`);
   console.log(text);
+  return report;
+}
+
+/** How long the KEM check waits for the app's drain to land a selection line. */
+const KEM_WAIT_MS = 8000;
+
+/**
+ * The KEM backend check after the pairing flow. The app is RELAUNCHED once first:
+ * the flow's own launch is on a just-cleared container, whose pre-mount log
+ * entries never reach the file (a drain issue older than this check — recorded in
+ * docs/feat/pq-ios-cryptokit.md Notes/debt), while a launch over an existing file
+ * keeps its selection line. Then it POLLS the log (both files) until a selection
+ * line has landed or `KEM_WAIT_MS` passes — no fixed sleep — and holds every
+ * line to the iOS major (`kem-backend.ts`), kept as `kem.txt`.
+ */
+async function kemCheck(udid: string, outDir: string, major: IosMajor): Promise<KemReport> {
+  await $`xcrun simctl terminate ${udid} so.tentacle.app`.quiet().nothrow();
+  await $`xcrun simctl launch ${udid} so.tentacle.app`.quiet().nothrow();
+  const deadline = Date.now() + KEM_WAIT_MS;
+  let report = checkKemBackend(await appLogText(udid), major);
+  while (report.found.length === 0 && Date.now() < deadline) {
+    await Bun.sleep(250);
+    report = checkKemBackend(await appLogText(udid), major);
+  }
+  const text = kemReportText(report);
+  await writeFile(join(outDir, "kem.txt"), `${text}\n`);
+  (report.ok ? console.log : console.error)(`  ${text}`);
   return report;
 }
 
