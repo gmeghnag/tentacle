@@ -217,7 +217,12 @@ export const ACTIVITY_UNSUPPORTED = "This computer's tentacle cannot do this.";
 export type DesktopHandle = Partial<
   Pick<
     RemoteSession,
-    "onDesktopLease" | "desktopLeaseStop" | "desktopLeaseExtend" | "desktopThumbnail"
+    | "onDesktopLease"
+    | "desktopLeaseStop"
+    | "desktopLeaseExtend"
+    | "desktopThumbnail"
+    | "desktopLiveStart"
+    | "desktopLiveStop"
   >
 >;
 
@@ -545,7 +550,10 @@ export interface SessionScreenController {
    */
   appState(state: AppStateName): boolean;
   /** The desktop banner's chevron and buttons (+10 min is a tap's alone). */
-  readonly desktop: Pick<DesktopBanner, "toggle" | "stop" | "extend" | "setExtendMinutes">;
+  readonly desktop: Pick<
+    DesktopBanner,
+    "toggle" | "stop" | "extend" | "setExtendMinutes" | "liveOffer" | "liveEvent"
+  >;
   /** Session info opened: start every pull (F1–F5 live in the controller). */
   openInfo(): Promise<void>;
   /** The sheet closed: drop in-flight answers and stop following the link (F5). */

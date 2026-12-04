@@ -122,7 +122,26 @@ Red before green (§9): write the model tests first against the not-yet-existing
 
 ## Execution
 
-*— (executor, pending)*
+*— claude-sonnet-5-5, 2026-12-04*
+
+**Load-bearing check re-run: holds.** `requireDesktopDevice` guards `desktop_live_start`/`stop` (`packages/daemon/src/connection.ts:705,712`); params name `{sessionId, leaseId, offer}` / `{sessionId, leaseId}`, no window (`packages/protocol/src/desktop.ts:146-176`). The page holds no lease/session id: only the app calls the RPC.
+
+**Repro (capability missing)** — `rg desktopLiveStart|RTCPeerConnection apps/mobile/src` → none before this branch (as in Context).
+
+**As built (in order):**
+1. Red first: `apps/mobile/test/desktop-live-model.test.ts` (new file, not appended to `desktop-lease-view.test.ts` — drift, only to keep the diff legible; the old harness got the two new session methods) against the unchanged model: `1 pass / 24 fail`, all on assertions (`live` undefined).
+2. `apps/mobile/src/desktop-live-page.ts` (pure: `parseLiveMessage`, `answerScript`, `LIVE_PAGE_SCRIPT`, `liveReceiverHtml`, CSP from OD-D8).
+3. `apps/mobile/src/desktop-lease-view.ts`: `livePlan`, `pollPlan({liveBusy})`, live sub-machine (`off|starting|connected|failed`, attempt id, ICE 5 s timer, 5 s `disconnected` grace, `failed` latched per expand cycle), `liveOffer`/`liveEvent`, optional `view.live` (key absent when the lease has no `live` ⇒ flag-off view identical). Stop is sent once per exit; an in-flight start is stopped on arrival.
+4. `session-screen-controller.ts` (`Pick` types only), `screens/DesktopLiveView.tsx` (WebView mount), `screens/DesktopLeaseBanner.tsx` (live in the picture's box, one status line under it, `desktop-banner-live-status`).
+5. Green: `bun test desktop-live-model / desktop-live-page / desktop-lease-view` → 58 pass, 0 fail. `bunx tsc -p apps/mobile` clean; `bunx biome check apps/mobile` clean.
+
+**Mutations (each red, then reverted):** ICE-timeout body removed → `no connected in 5 s ⇒ No direct path` fails; attempt check dropped (`isCurrent`) → `a stale attempt's offer and events are ignored` fails; H.264 filter dropped (`setCodecPreferences(codecs)`) → `receive-only, H.264 only` fails.
+
+**NOT done (reported PARTIAL):**
+- **The spike** (WKWebView receiving the LV1b sender on the LAN; mDNS `.local` risk; H.264 playback) was NOT run: it needs a booted simulator plus a throwaway driver speaking the sidecar's fd-3 framing and a signalling bridge, and a real iPhone for the second half. None exists in this session (no simulator booted). Consequently the contingent changes (sidecar `MulticastDNSModeQueryOnly`, `react-native-webrtc` fallback) are neither made nor ruled out: whether live video actually plays is **unverified**. Verify: run the spike per Implementation, then decide tree step 1/2.
+- Simulator screenshots (`docs/feat/live-lv1d-shots/`) and the mobile e2e gate were not run (flag-off view is pinned equal to today's by a unit test; live states need the spike rig).
+- No changelog fragment: the plan's header (owner rule, experimental flag) says none until the owner tests a dev build; this overrides the generic brief.
+- Full `bun run check` not run (budget rule: the orchestrator's gate runs it).
 
 ## Review
 
