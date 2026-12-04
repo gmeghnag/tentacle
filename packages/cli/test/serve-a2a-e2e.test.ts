@@ -337,9 +337,24 @@ describe("serve --a2a-token (e2e)", () => {
     });
     const sent = taskOf(await send(base, "ping", "ctx-a"));
     await until(() => audit.some((l) => l.startsWith("session-archived")), "archived");
-    // the archive write lands after its audit line: wait for the writer's lock to go
+    // The audit line precedes the WRITE, not merely its disk time: the reaper
+    // audits what `SessionHost.archive` queued (the persister hands the unit over
+    // on a microtask, and the store takes the session's lock only after its own
+    // mkdir/sweep awaits). So wait for the commit itself: the sidecar carries
+    // `archivedAt` and is written last (AGENTS §7: a write lands when its sidecar
+    // does), with no per-session lock left.
     const locks = () => readdirSync(store).filter((f) => f.endsWith(".lock") && f !== ".lock");
-    await until(() => locks().length === 0, "archive write settled");
+    const stamped = () =>
+      readdirSync(store)
+        .filter((f) => f.endsWith(".state.json"))
+        .some((f) => {
+          try {
+            return readFileSync(join(store, f), "utf8").includes('"archivedAt"');
+          } catch {
+            return false;
+          }
+        });
+    await until(() => stamped() && locks().length === 0, "archive write settled");
     const snapshot = () =>
       readdirSync(store)
         .filter((f) => !f.endsWith(".lock"))

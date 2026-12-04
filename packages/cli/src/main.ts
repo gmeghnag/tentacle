@@ -3282,6 +3282,13 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
             subagentsTwoWay: config.subagentsTwoWay,
             autoAccept: autoAcceptFeed,
             autoAcceptShared: autoAcceptFeed,
+            // The status bar's `(+desktop)` (feat/desktop-auto-accept D7): THIS
+            // TUI's daemon is this Mac's own worker, the one host that can hold the
+            // desktop toolset (wiring.ts: the toolset is offered only where
+            // `options.desktop` is). Whether the helper's probe said `ok` is not on
+            // the wire (D6 forbids adding it), so the suffix names the capability
+            // the session's auto-accept now has, not the helper's health.
+            desktopControl: true,
             // Voice dictation (`voice.*`): the LOCAL TUI honours the same settings
             // `run`/`attach` do (Review round 1, HIGH 4: it used to get the
             // defaults, so `voice.enabled: false` did nothing on this path).

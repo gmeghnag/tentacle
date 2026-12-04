@@ -664,8 +664,8 @@ export function isBrowserApp(app: string): boolean {
  * The apps whose window can ANSWER tentacle's own permission prompt: a terminal
  * emulator (a TUI's "y") and an IDE (its own dialog). A window of one is never
  * leased (D0 rule 5b) — a lease on it would let the model approve its own hard
- * ask. Same matching as `isBrowserApp`: the app name, case-insensitively, a
- * Windows `.exe` stem accepted.
+ * ask. `isTerminalApp` below matches these names (case- and punctuation-free,
+ * a Windows `.exe` stem accepted) and their bundle ids / `.app` paths.
  */
 export const TERMINAL_APP_NAMES: readonly string[] = [
   // Terminal emulators.
@@ -697,10 +697,123 @@ export const TERMINAL_APP_NAMES: readonly string[] = [
   "DataGrip",
   "Android Studio",
   "Fleet",
+  // Windows (docs/feat/desktop-auto-accept.md, Review round 3 MEDIUM): a shell or
+  // its host IS a terminal — `launch` of one with argv runs commands outside the
+  // shell gate, exactly the macOS Terminal class. `.exe` stems; Store/AUMID ids
+  // and script targets are matched below.
+  "cmd",
+  "powershell",
+  "powershell_ise",
+  "pwsh",
+  "wt",
+  "WindowsTerminal",
+  "conhost",
+  "OpenConsole",
+  "bash",
+  "sh",
+  "zsh",
+  "wsl",
+  "wslhost",
+  "ubuntu",
+  "debian",
+  "kali",
+  "mintty",
+  "git-bash",
+  "cscript",
+  "wscript",
+  "mshta",
 ];
 
-/** Is this app's window one that can answer tentacle's own prompts? */
+/** Windows ids whose app is a shell whatever the tail says (Store AUMIDs: `Microsoft.WindowsTerminal_8wekyb3d8bbwe!App`). */
+const TERMINAL_ID_PREFIXES: readonly string[] = [
+  "microsoft.windowsterminal",
+  "microsoft.powershell",
+  "microsoft.windowscommandprompt",
+  "canonicalgrouplimited.ubuntu",
+  "%comspec%",
+  "$env:comspec",
+];
+
+/** A launch target that is a script/shortcut: it runs commands (or any app) whatever its name. */
+const SCRIPT_TARGET = /\.(bat|cmd|ps1|psm1|vbs|vbe|wsf|wsh|lnk)(\s|"|'|$)/i;
+
+/** A spelling folded to letters and digits: `Visual Studio Code` = `VSCode` = `code.exe`. */
+function appToken(form: string): string {
+  return form.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+/**
+ * Ids whose app is a terminal/IDE whatever the tail says: `com.jetbrains.intellij`
+ * folds to `jetbrainsintellij` (not `intellijidea`), and Cursor/Windsurf ship
+ * under an opaque `com.todesktop.*` build id. Over-matching only asks more.
+ */
+const TERMINAL_BUNDLE_PREFIXES: readonly string[] = [
+  "com.jetbrains.",
+  "com.todesktop.",
+  "dev.warp.",
+];
+
+/** Every token a terminal/IDE is also spelled by: the names, plus what a bundle id's tail says. */
+const TERMINAL_APP_TOKENS: ReadonlySet<string> = new Set([
+  ...TERMINAL_APP_NAMES.map(appToken),
+  "vscode", // com.microsoft.VSCode
+  "intellij", // com.jetbrains.intellij
+]);
+
+/**
+ * Every name `app` may be spelled by: its own form, the stem of a path, one
+ * without `.app`/`.exe`, and each tail of a bundle id (`com.microsoft.VSCode`
+ * → `VSCode`, `com.google.android.studio` → `androidstudio`).
+ */
+function appForms(app: string): readonly string[] {
+  const forms = new Set<string>([app.trim()]);
+  // A quoted path or a command line (`"C:\Windows\System32\cmd.exe" /k`, `cmd /c x`):
+  // the program is the quoted run, else the first word.
+  const program = /^\s*["']([^"']+)["']/.exec(app)?.[1] ?? app.trim().split(/\s+/)[0];
+  if (program !== undefined && program !== "") {
+    forms.add(program);
+  }
+  for (const form of [...forms]) {
+    const cut = Math.max(form.lastIndexOf("/"), form.lastIndexOf("\\"));
+    if (cut >= 0) {
+      forms.add(form.slice(cut + 1));
+    }
+  }
+  for (const form of [...forms]) {
+    const stem = form.replace(/\.(app|exe)$/i, "");
+    if (stem !== form) {
+      forms.add(stem);
+    }
+  }
+  for (const form of [...forms]) {
+    if (/\s/.test(form) || !form.includes(".")) {
+      continue;
+    }
+    const parts = form.split(".").filter((part) => part !== "");
+    for (let from = 0; from < parts.length; from += 1) {
+      forms.add(parts.slice(from).join(""));
+    }
+  }
+  return [...forms];
+}
+
+/**
+ * Is this app one that can answer tentacle's own prompts? Asked of a window's
+ * app name AND of a launch's argument, which may be a bundle id or a `.app`
+ * path (`com.apple.Terminal`, `/Applications/Utilities/Terminal.app`) — the
+ * same class, or one approval would lend every later launch of it.
+ */
 export function isTerminalApp(app: string): boolean {
-  const key = desktopAppKey(app);
-  return TERMINAL_APP_NAMES.some((name) => desktopAppKey(name) === key);
+  const id = app.trim().toLowerCase();
+  if (
+    TERMINAL_BUNDLE_PREFIXES.some((prefix) => id.startsWith(prefix)) ||
+    TERMINAL_ID_PREFIXES.some((prefix) => id.startsWith(prefix)) ||
+    SCRIPT_TARGET.test(id)
+  ) {
+    return true;
+  }
+  return appForms(app).some((form) => {
+    const token = appToken(form);
+    return token !== "" && TERMINAL_APP_TOKENS.has(token);
+  });
 }

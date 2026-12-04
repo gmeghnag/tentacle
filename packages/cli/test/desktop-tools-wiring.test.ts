@@ -20,6 +20,7 @@ import {
 } from "@tentacle/core";
 import {
   DESKTOP_ACTION_TOOL_NAMES,
+  DESKTOP_BULK_FILES,
   DESKTOP_GUI_ONLY,
   DESKTOP_TOOL_NAMES,
   type DesktopHelperOp,
@@ -328,6 +329,9 @@ describe("the acting seven and the turn hook (d3b)", () => {
     expect(off).not.toContain(DESKTOP_GUI_ONLY);
     expect(off).not.toContain("osascript");
     expect(await sentText({ toolsEnabled: { desktop: true } })).toContain(DESKTOP_GUI_ONLY);
+    // The bulk-files line (feat/desktop-auto-accept D8) rides the same switch.
+    expect(off).not.toContain(DESKTOP_BULK_FILES);
+    expect(await sentText({ toolsEnabled: { desktop: true } })).toContain(DESKTOP_BULK_FILES);
   });
 
   // Mutation: pass `actions: true` unconditionally → a helper with no kill switch

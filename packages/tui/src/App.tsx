@@ -289,6 +289,7 @@ export function App({
   voiceSpawner,
   voiceHost,
   hostPlatform,
+  desktopControl,
 }: AppProps): ReactElement {
   const { exit } = useApp();
   // The TYPED `/quit` (`/exit`) of a daemon-hosted session ENDS it
@@ -2841,6 +2842,7 @@ export function App({
         linkView,
         shownModel,
         shownTarget,
+        ...(desktopControl === true ? { desktopControl: true } : {}),
         cwd: shownCwd,
         contextWindow: meterWindow(contextWindow, contextOpen?.window),
         expandAll,

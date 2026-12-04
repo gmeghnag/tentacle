@@ -18,7 +18,11 @@
  * - a lease cannot outlive its turn or its window, and a clock going backwards
  *   never lengthens it;
  * - only a PERSON extends it (`extendLease` validates the origin at runtime; no
- *   tool path reaches it, which is what makes "never by the model" structural).
+ *   tool path reaches it, which is what makes "never by the model" structural);
+ * - under the session's auto-accept (`ctx.auto`, docs/feat/desktop-auto-accept.md
+ *   D1) the session LENDS a window it was already allowed for — but only the app
+ *   the person allowed for this session, and never a terminal, a password field,
+ *   the whole screen or a clipboard read: those stay a human's, every time.
  */
 import { DESKTOP_ACTION_TOOL, type PermissionRequest } from "./permission.ts";
 
@@ -84,6 +88,18 @@ export interface DesktopAction {
    * no lease — the op itself stays lease-covered for ordinary keystrokes.
    */
   readonly hard?: true;
+  /**
+   * `launch` names an app, not a window (feat/desktop-auto-accept, amend. 1):
+   * the app whose per-session grant decides whether it is the first contact.
+   */
+  readonly app?: string;
+  /**
+   * The app `launch` names is a terminal emulator or an IDE, the classifier
+   * being the TOOL's (`isTerminalApp`, like a window's `terminal`). Amend. 2
+   * keeps that class asked EVERY time: launching one with argv runs commands
+   * outside tentacle's own shell gate, so no per-session grant may lend it.
+   */
+  readonly terminal?: true;
 }
 
 /** Why a lease is over. The first reason recorded wins. */
@@ -94,7 +110,11 @@ export type LeaseEndReason =
   | "window-closed"
   | "focus-lost"
   | "turn-end"
-  | "detach";
+  | "detach"
+  /** Auto-accept's implicit lease replaced by another window's (feat/desktop-auto-accept D1). */
+  | "moved"
+  /** Auto-accept was switched off, so the lent lease is over (OD5). */
+  | "auto-off";
 
 /** Who extended a lease: a person at the machine, or one of their paired devices. */
 export type PersonOrigin =
@@ -109,7 +129,31 @@ export interface DesktopLease {
   readonly expiresAt: number;
   readonly extensions: readonly { readonly by: PersonOrigin; readonly at: number }[];
   readonly ended?: { readonly reason: LeaseEndReason; readonly at: number };
+  /**
+   * Opened by the session's auto-accept with NO ask (feat/desktop-auto-accept
+   * D1): the session lent a window its person had already allowed the app for.
+   * A person-granted lease never carries it, and only an implicit one is ended
+   * when auto-accept is switched off (`auto-off`).
+   */
+  readonly implicit?: true;
 }
+
+/**
+ * What the person already allowed THIS session, under auto-accept (D1): one
+ * grant per app, plus the two disclosures that ask once per session (amend. 2).
+ * Held in memory by the lease store, never on the wire, never persisted.
+ */
+export interface DesktopGrants {
+  /** App identifiers (case-insensitive) the person allowed for this session. */
+  readonly apps?: readonly string[];
+  /** The whole screen was allowed once for this session. */
+  readonly display?: true;
+  /** Reading the clipboard was allowed once for this session. */
+  readonly clipboardRead?: true;
+}
+
+/** What an approval of this ask should remember for the rest of the session. */
+export type DesktopRemember = "app" | "display" | "clipboard_read";
 
 /** What a decision is made in: the turn, the clock, and the person's never-capture list. */
 export interface DesktopContext {
@@ -117,16 +161,31 @@ export interface DesktopContext {
   readonly turnId: string;
   readonly now: number;
   readonly neverCapture: readonly string[];
+  /**
+   * This action may be LENT without asking (feat/desktop-auto-accept D1): the
+   * session's auto-accept is on AND this turn is positively the person's own
+   * (the daemon decides that, `HostedSession.desktopAuto`). Absent = today.
+   */
+  readonly auto?: true;
+  /** Under `auto`: what this session's person already allowed. */
+  readonly grants?: DesktopGrants;
 }
 
-/** `ask`: the broker asks a person. `grants`: an approval opens a lease (D3). */
+/**
+ * `run`: the lease in hand covers it. `grant`: open an IMPLICIT lease, no ask
+ * (auto-accept, D1). `ask`: the broker asks a person — `grants`: an approval
+ * opens a lease (D3); `remember`: the grant that approval records for the
+ * session (auto-accept only).
+ */
 export type DesktopDecision =
-  | { readonly verdict: "run" }
+  | { readonly verdict: "run"; readonly once?: true }
+  | { readonly verdict: "grant" }
   | {
       readonly verdict: "ask";
       readonly hard: boolean;
       readonly reason: string;
       readonly grants: boolean;
+      readonly remember?: DesktopRemember;
     }
   | { readonly verdict: "refuse"; readonly reason: string };
 
@@ -195,26 +254,94 @@ export function decideDesktopAction(
   ) {
     return { verdict: "refuse", reason: "this window is never captured or controlled" };
   }
-  // 2. The whole display is never covered.
+  // Auto-accept (D1, docs/feat/desktop-auto-accept.md): the session may LEND what
+  // its person already allowed. `app` is the identifier the per-session grant is
+  // keyed by — a window's app, or the app `launch` names.
+  const auto = ctx.auto === true;
+  const app = window !== undefined ? window.app : (action.app ?? "");
+  const lent = auto && isGrantedApp(app, ctx.grants);
+  // 2. The whole display is never covered — and, under auto, asks ONCE per
+  //    session: it discloses every window, not the one that was lent.
   if (action.op === "display_capture") {
-    return { verdict: "ask", hard: true, reason: "the whole screen", grants: false };
+    if (auto && ctx.grants?.display === true) {
+      return { verdict: "run", once: true };
+    }
+    return {
+      verdict: "ask",
+      hard: true,
+      reason: "the whole screen",
+      grants: false,
+      ...(auto ? { remember: "display" as const } : {}),
+    };
   }
-  // 3. Side effects beyond a window are never covered.
+  // 3. Side effects beyond a window are never covered by a lease.
   const hardReason = HARD_REASONS[action.op];
   if (hardReason !== undefined) {
-    return { verdict: "ask", hard: true, reason: hardReason, grants: false };
+    if (!auto) {
+      return { verdict: "ask", hard: true, reason: hardReason, grants: false };
+    }
+    // A terminal or an IDE, `launch` included, is asked EVERY time (amend. 2,
+    // rule 5b's class): no grant ever lends it, and its approval never grants
+    // one — arbitrary `args` there are a command outside the shell gate.
+    if (action.terminal === true) {
+      return {
+        verdict: "ask",
+        hard: true,
+        reason: firstContact("a terminal or an editor can answer tentacle's own prompts", app),
+        grants: false,
+      };
+    }
+    // A listing only names windows, and a clipboard WRITE changes nothing the
+    // person has not already approved (OD3): one one-shot, no ask.
+    if (action.op === "list_windows" || action.op === "clipboard_write") {
+      return { verdict: "run", once: true };
+    }
+    // Reading the clipboard discloses what the person copied (a password): once
+    // per session (amend. 2).
+    if (action.op === "clipboard_read") {
+      return ctx.grants?.clipboardRead === true
+        ? { verdict: "run", once: true }
+        : {
+            verdict: "ask",
+            hard: true,
+            reason: hardReason,
+            grants: false,
+            remember: "clipboard_read",
+          };
+    }
+    // `launch` / `close`: an app's FIRST contact asks once for that app, then it
+    // is lent like any other (amend. 1).
+    return lent
+      ? { verdict: "run", once: true }
+      : {
+          verdict: "ask",
+          hard: true,
+          reason: firstContact(hardReason, app),
+          grants: false,
+          remember: "app",
+        };
   }
   // 4. A window-scoped op with no window is malformed: never guess a target
   //    (rules 2–3 took every op that is not window-scoped).
   if (window === undefined) {
     return { verdict: "refuse", reason: "the action names no window" };
   }
-  // 5. A browser window has its own tools, with their own rules.
-  if (window.browser === true) {
-    return { verdict: "ask", hard: true, reason: "use the browser tools", grants: false };
+  // 5. A browser window has its own tools, with their own rules. Under auto it
+  //    is a first contact like any app's (amend. 2), then lent.
+  if (window.browser === true && !lent) {
+    return auto
+      ? {
+          verdict: "ask",
+          hard: true,
+          reason: firstContact("use the browser tools", window.app),
+          grants: false,
+          remember: "app",
+        }
+      : { verdict: "ask", hard: true, reason: "use the browser tools", grants: false };
   }
   // 5b. A terminal or an IDE can answer tentacle's own prompt, so a lease there
-  //     would let the model type "y" to its own ask (D3 O6): always hard.
+  //     would let the model type "y" to its own ask (D3 O6): always hard, and
+  //     auto-accept never lends one (amend. 2).
   if (window.terminal === true) {
     return {
       verdict: "ask",
@@ -229,9 +356,21 @@ export function decideDesktopAction(
   }
   // 6b. D3 O10: a chord outside the lease's allowlist acts beyond the window
   //     (paste/copy touch the clipboard, ⌥⌘W closes every window of the app), so
-  //     it is asked EVERY time and its approval grants no lease.
+  //     it is asked EVERY time and its approval grants no lease. Under auto it
+  //     runs on a one-shot (OD1) — but only on an app the person lent.
   if (action.hard === true) {
-    return { verdict: "ask", hard: true, reason: "that key chord", grants: false };
+    if (!auto) {
+      return { verdict: "ask", hard: true, reason: "that key chord", grants: false };
+    }
+    return lent
+      ? { verdict: "run", once: true }
+      : {
+          verdict: "ask",
+          hard: true,
+          reason: firstContact("that key chord", window.app),
+          grants: false,
+          remember: "app",
+        };
   }
   const status = lease === null ? null : leaseStatus(lease, ctx);
   // 7. The lease's own window, an op it covers: run unasked.
@@ -244,11 +383,54 @@ export function decideDesktopAction(
     return { verdict: "run" };
   }
   // 8. Another window inside a live lease: asked every time; the lease stays put.
+  //    Under auto a lent app replaces it with a fresh implicit lease (`moved`).
   if (status?.live === true) {
-    return { verdict: "ask", hard: true, reason: "another window", grants: false };
+    if (lent) {
+      return { verdict: "grant" };
+    }
+    return auto
+      ? {
+          verdict: "ask",
+          hard: true,
+          reason: firstContact("another window", window.app),
+          grants: false,
+          remember: "app",
+        }
+      : { verdict: "ask", hard: true, reason: "another window", grants: false };
   }
-  // 9. The ordinary ask — an approval of this one opens the lease (D3).
-  return { verdict: "ask", hard: false, reason: "no control lease on this window", grants: true };
+  // 9. The ordinary ask — an approval of this one opens the lease (D3). Under
+  //    auto, a lent app gets its implicit lease; an app not lent yet is the
+  //    session's first contact with it, and that approval is what lends it.
+  if (lent) {
+    return { verdict: "grant" };
+  }
+  return {
+    verdict: "ask",
+    hard: false,
+    reason: "no control lease on this window",
+    grants: true,
+    ...(auto ? { remember: "app" as const } : {}),
+  };
+}
+
+/** Is this app one the person already allowed for this session? Case-insensitive. */
+function isGrantedApp(app: string, grants: DesktopGrants | undefined): boolean {
+  const key = appKey(app);
+  if (key === "") {
+    return false;
+  }
+  return (grants?.apps ?? []).some((entry) => appKey(entry) === key);
+}
+
+/** The key a per-session app grant is stored under (the helper's own spelling, folded). */
+export function appKey(app: string): string {
+  return app.trim().toLowerCase();
+}
+
+/** An auto-accept ask on an app not lent yet: WHY, and that one OK lends it. */
+function firstContact(reason: string, app: string): string {
+  const name = app.trim();
+  return name === "" ? reason : `${reason} (${name})`;
 }
 
 /**
@@ -280,14 +462,16 @@ export function parseLeaseMinutes(text: string): number | null {
   return minutes >= 1 && minutes <= LEASE_CAP_MINUTES ? minutes : null;
 }
 
-/** The lease a `grants: true` decision opens — D3 calls it only AFTER an approval. */
+/** The lease an `ask`-approved or `grant`ed decision opens — D3/D1 call it after the fact. */
 export function grantLease(
   decision: DesktopDecision,
   action: DesktopAction,
   ctx: DesktopContext,
   minutes?: number,
 ): DesktopLease | null {
-  if (decision.verdict !== "ask" || !decision.grants || action.window === undefined) {
+  const implicit = decision.verdict === "grant";
+  const granted = decision.verdict === "ask" && decision.grants;
+  if ((!implicit && !granted) || action.window === undefined) {
     return null;
   }
   return {
@@ -297,6 +481,7 @@ export function grantLease(
     grantedAt: ctx.now,
     expiresAt: ctx.now + leaseDurationMs(minutes),
     extensions: [],
+    ...(implicit ? { implicit: true as const } : {}),
   };
 }
 
@@ -374,7 +559,18 @@ export function desktopAskRequest(
     action.window !== undefined
       ? `${OP_LABEL[action.op]} “${action.window.title}”`
       : OP_LABEL[action.op];
-  const title = decision.grants ? base : `${base} — asked every time: ${decision.reason}`;
+  // Under auto-accept an ask is either an APP's first contact («let tentacle
+  // control <App> for this session?», amend. 1) or a disclosure the person
+  // decided to allow once per session (amend. 2) — never "asked every time".
+  const appName = action.window !== undefined ? appLabel(action.window) : (action.app ?? "").trim();
+  const title =
+    decision.remember === "app" && appName !== ""
+      ? `Let tentacle control “${appName}” for this session?`
+      : decision.remember !== undefined
+        ? `${base} — asked once per session: ${decision.reason}`
+        : decision.grants
+          ? base
+          : `${base} — asked every time: ${decision.reason}`;
   const detail = [
     action.window !== undefined ? `${appLabel(action.window)} · ${action.window.id}` : "",
     payload?.trim() ?? "",

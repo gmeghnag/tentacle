@@ -142,7 +142,7 @@ export function PermissionSheetView({
             <View style={styles.autoRow}>
               <Text style={[typography.footnote, styles.flex, { color: palette.sec }]}>
                 {link.shared()
-                  ? "Auto-accept · this session, on every device"
+                  ? "Auto-accept · this session, on every device · includes desktop control"
                   : "Auto-accept · not shared by this computer — update tentacle"}
               </Text>
               <Toggle
