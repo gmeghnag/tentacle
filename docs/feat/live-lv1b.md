@@ -667,3 +667,32 @@ finding 1's test.
 **Gate (narrow).** `media:test` ok (single run), `typecheck` and `lint` clean.
 Temporary mutations and probes reverted. Not re-run: full `bun run check`,
 Swift, `-race`, the universal build, a real phone.
+
+### Round 4
+
+*— claude-sonnet-5-5, 2026-12-04* (the model id this session's harness reports;
+rounds 1–3 of this session are signed `claude-opus-5-5`, as its first prompt
+asked. Treat the different-model check as unmet for Fix round 4.)
+
+**APPROVE-WITH-NITS** on `71e78b0b`. Round-3's MEDIUM is closed as a MEDIUM; a
+much rarer flake remains.
+
+1. **LOW: the orphan test still fails about 1 run in 1000 under stress**
+   (`native/media-sidecar/session_test.go:835`). The wait `len(sess.aus)==0` is
+   already true before the read loop has enqueued the first unit, so it does not
+   show the writer took it. `-count=600`: 600/600 pass. `-cpu 1,2,8`: 1 of 1800
+   fails; `-count=2000 -cpu 1,2`: **4 of 4000 fail** (three at `:863`, one at
+   `:853`). Both match a writer that starts late (by reading). It fails falsely;
+   no false pass was seen. Fix: have `recordTrack.WriteSample` signal on entry
+   and wait for that signal. The wait at `:869` is also still already true, so
+   this test does not show the final keyframe was written.
+
+**Mutations (reverted).** Orphan-drop branch disabled: 10/10 red (`:863`).
+Request sent but P-frame still queued (`return` removed): 200/200 red.
+
+**Gate (narrow).** `media:test` ok, `go test -race -count=1` ok, `typecheck` and
+`lint` clean, `no-personal-details` + `task-doc-signatures` 16 pass / 0 fail.
+No sleep added as sync; no owner detail in added lines; no changelog fragment;
+nothing in the helper's sources constructs a `SidecarBridge` or `StreamPipeline`,
+and no `packages/` file changed. Not re-run: full `bun run check`, Swift, the
+universal build, a real phone.
