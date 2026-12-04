@@ -3,9 +3,10 @@ package main
 // The WebRTC peer: the phone offers, we answer, and encoded access units become
 // RTP. Design: docs/feat/live-lv1b.md (A "session.go", failure modes).
 //
-// Two rules shape everything here. The fd-3 read loop never waits on pion, so an
-// EOF (the helper went away) is always seen; and nothing is ever sent to the
-// helper except fixed-token control frames — no SDP, candidate or address.
+// Two rules shape everything here. The fd-3 read loop never waits on pion — the
+// answer, the pacer and the samples all have their own goroutine — so an EOF (the
+// helper went away) is always seen; and nothing is ever sent to the helper
+// except fixed-token control frames: no SDP, candidate or address.
 
 import (
 	"encoding/json"
@@ -16,10 +17,13 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/pion/ice/v4"
 	"github.com/pion/interceptor"
+	"github.com/pion/interceptor/pkg/cc"
+	"github.com/pion/interceptor/pkg/gcc"
 	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
 	"github.com/pion/webrtc/v4/pkg/media"
@@ -38,6 +42,11 @@ const (
 	maxSampleDuration   = time.Second
 
 	rtcpReadBufferSize = 1500
+
+	// auQueueDepth bounds the access units waiting for pion. The helper's own
+	// backlog is the real bound; this one only has to be deeper than the burst a
+	// keyframe arrives in.
+	auQueueDepth = 8
 )
 
 const h264Fmtp = "packetization-mode=1;profile-level-id=42e01f"
@@ -56,6 +65,17 @@ type front interface {
 
 var errFrontClosed = errors.New("front closed")
 
+// bandwidthEstimator is the one method this sidecar needs from pion's GCC
+// estimator, so a test can stand in for it.
+type bandwidthEstimator interface {
+	GetTargetBitrate() int
+}
+
+// sampleWriter is the one method this sidecar needs from pion's local track.
+type sampleWriter interface {
+	WriteSample(media.Sample) error
+}
+
 type session struct {
 	front front
 	cfg   config
@@ -63,13 +83,34 @@ type session struct {
 	writeMu sync.Mutex
 	closed  atomic.Bool
 
-	track      *webrtc.TrackLocalStaticSample
+	// offerOnce makes the contract "one offer per stream" hold even though the
+	// answer now runs on its own goroutine.
+	offerOnce atomic.Bool
+
+	// errMu keeps the first error a helper goroutine hit. The read loop has no
+	// idea it happened — it is unblocked by teardown — so it asks here before it
+	// returns, and a failed offer still ends the process non-zero.
+	errMu sync.Mutex
+	err   error
+
+	trackMu sync.Mutex
+	track   sampleWriter
+
+	// aus is drained by one goroutine; stopAUs is closed by teardown. aus is
+	// never closed (a send racing with teardown must not panic); a unit left in
+	// it is simply never written, which is what a stopped stream wants.
+	aus              chan accessUnit
+	stopAUs          chan struct{}
+	ausOnce          sync.Once
+	awaitingKeyframe atomic.Bool
+
 	playout *playoutDelayState
 
-	pcMu sync.Mutex
-	pc   *webrtc.PeerConnection
+	pcMu      sync.Mutex
+	pc        *webrtc.PeerConnection
+	estimator bandwidthEstimator
+	sampler   *bitrateSampler
 
-	sampler *bitrateSampler
 	stopRTCP chan struct{}
 	rtcpOnce sync.Once
 
@@ -88,21 +129,37 @@ func h264Codec() webrtc.RTPCodecCapability {
 	}
 }
 
+func newSession(f front, cfg config) *session {
+	return &session{
+		front:    f,
+		cfg:      cfg,
+		aus:      make(chan accessUnit, auQueueDepth),
+		stopAUs:  make(chan struct{}),
+		playout:  &playoutDelayState{},
+		stopRTCP: make(chan struct{}),
+	}
+}
+
 // run is the whole life of the sidecar: hello, then frames until the front
 // closes, `stop` arrives, or the peer fails.
 func run(f front, cfg config) error {
-	s := &session{front: f, cfg: cfg, playout: &playoutDelayState{}, stopRTCP: make(chan struct{})}
-	defer s.teardown()
+	return newSession(f, cfg).run()
+}
 
+func (s *session) run() error {
+	defer s.teardown()
 	if err := s.sendCtrl(helloMsg{T: "hello", V: helloVersion}); err != nil {
 		return err
 	}
+	s.startSampleWriter()
 
 	for {
-		fr, err := readFrame(f)
+		fr, err := readFrame(s.front)
 		if err != nil {
 			if isFrontEnd(err) {
-				return nil
+				// Nothing went wrong on this side, but a peer goroutine may have
+				// ended the stream: that error is the process's exit code.
+				return s.failure()
 			}
 			return err // a framing violation ends the stream
 		}
@@ -112,9 +169,7 @@ func run(f front, cfg config) error {
 			if perr != nil {
 				return perr
 			}
-			if err := s.writeAU(au); err != nil {
-				return err
-			}
+			s.enqueueAU(au)
 		case frameCtrl:
 			msg, perr := parseCtrl(fr.payload)
 			if perr != nil {
@@ -123,11 +178,9 @@ func run(f front, cfg config) error {
 			// An unknown "t" is ignored, not a violation.
 			switch msg.T {
 			case "offer":
-				if err := s.startPeer(msg.SDP); err != nil {
-					return err
-				}
+				s.beginPeer(msg.SDP)
 			case "stop":
-				return nil
+				return s.failure()
 			}
 		}
 	}
@@ -154,13 +207,58 @@ func (s *session) state(state, reason string) {
 	_ = s.sendCtrl(stateMsg{T: "state", State: state, Reason: reason})
 }
 
-// writeAU hands one access unit to pion. Before the offer there is no track, and
-// those AUs are dropped: the helper starts capture on `state connected`.
-func (s *session) writeAU(au accessUnit) error {
-	if s.track == nil {
-		return nil
+func (s *session) currentTrack() sampleWriter {
+	s.trackMu.Lock()
+	defer s.trackMu.Unlock()
+	return s.track
+}
+
+// enqueueAU hands one access unit to the writer goroutine and never waits: the
+// read loop's one job is to see EOF, and pion's pacer can stall for as long as
+// the phone's link does. Before the offer there is no track and the units are
+// dropped: the helper starts capture on `state connected`.
+func (s *session) enqueueAU(au accessUnit) {
+	select {
+	case <-s.stopAUs:
+		return
+	default:
 	}
-	return s.track.WriteSample(media.Sample{Data: au.data, Duration: s.sampleDuration(au.pts)})
+	if au.keyframe {
+		s.awaitingKeyframe.Store(false)
+	}
+	select {
+	case s.aus <- au:
+		return
+	default:
+	}
+	// The queue is full. Drop this unit and ask for a fresh keyframe once, so the
+	// decoder is out of a broken reference chain at the next IDR instead of
+	// silently showing artefacts.
+	if s.awaitingKeyframe.CompareAndSwap(false, true) {
+		_ = s.sendCtrl(keyframeMsg{T: "keyframe"})
+	}
+}
+
+func (s *session) startSampleWriter() {
+	go func() {
+		for {
+			select {
+			case <-s.stopAUs:
+				// Everything still queued is dropped: nothing leaves after the
+				// window has ended (design, "no pacer drain").
+				return
+			case au := <-s.aus:
+				track := s.currentTrack()
+				if track == nil {
+					continue
+				}
+				// A failed write is not this goroutine's business: a closed track
+				// at the end of the lease reports one, and the connection-state
+				// callback — not a media write — decides when the stream is over.
+				_ = track.WriteSample(media.Sample{Data: au.data, Duration: s.sampleDuration(au.pts)})
+			}
+		}
+	}()
 }
 
 // sampleDuration is the pts delta to the previous AU, clamped: a hidden-window
@@ -203,14 +301,40 @@ func answerHasH264(sdpText string) bool {
 	return false
 }
 
-func (s *session) startPeer(sdpText string) error {
-	s.pcMu.Lock()
-	already := s.pc != nil
-	s.pcMu.Unlock()
-	if already {
+// beginPeer answers the offer on its own goroutine, so the read loop keeps
+// reading while pion sets the peer up: gathering is bounded by
+// answerGatherTimeout, and an EOF from the helper must not wait that long.
+func (s *session) beginPeer(sdpText string) {
+	if !s.offerOnce.CompareAndSwap(false, true) {
 		// The contract is one offer per stream; a second one is ignored.
-		return nil
+		return
 	}
+	go func() {
+		if err := s.startPeer(sdpText); err != nil {
+			s.abort(err)
+		}
+	}()
+}
+
+// abort records why the stream ended and wakes the read loop.
+func (s *session) abort(err error) {
+	s.errMu.Lock()
+	if s.err == nil {
+		s.err = err
+	}
+	s.errMu.Unlock()
+	s.teardown()
+}
+
+// failure is the error the stream ended with: nil when it ended because the
+// helper or the phone said so.
+func (s *session) failure() error {
+	s.errMu.Lock()
+	defer s.errMu.Unlock()
+	return s.err
+}
+
+func (s *session) startPeer(sdpText string) error {
 	if len(sdpText) > maxOfferBytes {
 		s.state(stateFailed, reasonBadOffer)
 		return fmt.Errorf("offer too large: %d bytes", len(sdpText))
@@ -240,7 +364,9 @@ func (s *session) startPeer(sdpText string) error {
 		s.state(stateFailed, reasonInternal)
 		return err
 	}
+	s.trackMu.Lock()
 	s.track = track
+	s.trackMu.Unlock()
 	s.pcMu.Lock()
 	s.pc = pc
 	s.pcMu.Unlock()
@@ -276,16 +402,25 @@ func (s *session) startPeer(sdpText string) error {
 		return errors.New("no H.264 video negotiated")
 	}
 
-	s.sampler = newBitrateSampler(s.targetBitrate, func(bps int) {
+	sampler := newBitrateSampler(s.targetBitrate, func(bps int) {
 		_ = s.sendCtrl(bitrateMsg{T: "bitrate", Bps: bps})
 	})
-	go s.sampler.run()
+	s.pcMu.Lock()
+	s.sampler = sampler
+	s.pcMu.Unlock()
+	go sampler.run()
 
 	return s.sendCtrl(answerMsg{
-		T:            "answer",
-		SDP:          local.SDP,
-		FEC:          false, // step 0: NACK only (docs/feat/live-lv1b.md, Execution)
-		PlayoutDelay: offerHasPlayoutDelay(sdpText),
+		T:   "answer",
+		SDP: local.SDP,
+		// Step 0 (docs/feat/live-lv1b.md, Execution "Fix round 1"): the pinned
+		// modules encode FlexFEC-03 but nothing at the receiver sees the repair
+		// stream, so LV1b ships NACK only and says so.
+		FEC: false,
+		// The answer is what we agreed to, so the answer is where the extension
+		// is a fact: answering from the offer claimed one no packet carried
+		// (docs/feat/live-lv1b.md, Review 1).
+		PlayoutDelay: offerHasPlayoutDelay(local.SDP),
 	})
 }
 
@@ -303,16 +438,40 @@ func (s *session) newPeerConnection() (*webrtc.PeerConnection, error) {
 		return nil, err
 	}
 	registry := &interceptor.Registry{}
+	// GCC, with the same estimator the sampler reads: register the factory's
+	// callback before anything else so `targetBitrate` is never the constant on
+	// a live connection. Without this registry entry nothing estimates the link
+	// and the encoder never backs off (docs/feat/live-lv1b.md, Review 2).
+	ccFactory, err := cc.NewInterceptor(func() (cc.BandwidthEstimator, error) {
+		return gcc.NewSendSideBWE(
+			gcc.SendSideBWEInitialBitrate(initialTargetBps),
+			gcc.SendSideBWEMinBitrate(minTargetBps),
+			gcc.SendSideBWEMaxBitrate(maxTargetBps),
+		)
+	})
+	if err != nil {
+		return nil, err
+	}
+	ccFactory.OnNewPeerConnection(func(_ string, estimator cc.BandwidthEstimator) {
+		s.pcMu.Lock()
+		s.estimator = estimator
+		s.pcMu.Unlock()
+	})
+	registry.Add(ccFactory)
+	// The playout-delay interceptor stamps every packet min 0 / max 0 (a live
+	// window, not a stream to smooth) — but it has to be registered, or the
+	// answer claims an extension no packet ever carries.
+	registry.Add(newPlayoutDelayFactory(s.playout))
 	if err := webrtc.ConfigureNack(me, registry); err != nil {
 		return nil, err
 	}
 	if err := webrtc.ConfigureRTCPReports(registry); err != nil {
 		return nil, err
 	}
-	// ConfigureTWCCSender, not ConfigureTWCCHeaderExtensionSender: the extension
-	// alone leaves GCC's pacer with no feedback path and NOTHING is ever sent
-	// (measured, docs/feat/live-lv1b.md Execution).
-	if err := webrtc.ConfigureTWCCSender(me, registry); err != nil {
+	// TWCC feedback for the estimator above, and the transport-wide header the
+	// receiver echoes. ConfigureTWCCSender would only add this generator: no
+	// estimator, no pacer, no target.
+	if err := webrtc.ConfigureTWCCHeaderExtensionSender(me, registry); err != nil {
 		return nil, err
 	}
 	se := webrtc.SettingEngine{}
@@ -383,12 +542,36 @@ func (s *session) end() {
 func (s *session) teardown() {
 	s.teardownOnce.Do(func() {
 		s.rtcpOnce.Do(func() { close(s.stopRTCP) })
-		if s.sampler != nil {
-			s.sampler.close()
+		s.ausOnce.Do(func() { close(s.stopAUs) })
+		s.pcMu.Lock()
+		sampler := s.sampler
+		s.pcMu.Unlock()
+		if sampler != nil {
+			sampler.close()
 		}
 		s.closePeer()
 		s.closed.Store(true)
+		shutdownFront(s.front)
 		_ = s.front.Close()
+	})
+}
+
+// shutdownFront wakes a read blocked in the kernel, before the descriptor goes.
+// Closing an fd does NOT interrupt a read already blocked on it (measured: `run`
+// kept reading for the full 15 s probe window after Close alone), while
+// shutdown(SHUT_RDWR) on a socket makes that read return EOF at once. The front
+// is a socketpair in production; a front that is not a socket is left to Close.
+func shutdownFront(f front) {
+	conn, ok := f.(syscall.Conn)
+	if !ok {
+		return
+	}
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return
+	}
+	_ = raw.Control(func(fd uintptr) {
+		_ = syscall.Shutdown(int(fd), syscall.SHUT_RDWR)
 	})
 }
 
@@ -410,11 +593,28 @@ func (s *session) closePeer() {
 	}
 }
 
-// targetBitrate is what the sampler reads. LV1b ships NO GCC estimator: with
-// pion's `cc` interceptor registered, no packet ever reached the wire on this
-// build (see Execution), and the plan's own rule is that the stream must never
-// depend on feedback. The target therefore stays where the helper put it and no
-// `bitrate` message is sent. LV1c wires a real estimator here.
+// peer is the connection the offer built (nil before one): a test closes it to
+// reach the peer-failed path.
+func (s *session) peer() *webrtc.PeerConnection {
+	s.pcMu.Lock()
+	defer s.pcMu.Unlock()
+	return s.pc
+}
+
+// targetBitrate is what the sampler reads: pion's GCC target, clamped to the
+// encoder's budget. Without an estimate (no TWCC negotiated, or before the first
+// feedback) the offer's initial target stands, so the stream never depends on
+// feedback.
 func (s *session) targetBitrate() int {
-	return initialTargetBps
+	s.pcMu.Lock()
+	estimator := s.estimator
+	s.pcMu.Unlock()
+	if estimator == nil {
+		return initialTargetBps
+	}
+	bps := estimator.GetTargetBitrate()
+	if bps <= 0 {
+		return initialTargetBps
+	}
+	return clampTarget(bps)
 }

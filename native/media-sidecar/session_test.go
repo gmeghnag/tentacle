@@ -20,6 +20,7 @@ import (
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v4/pkg/media"
 )
 
 const testTimeout = 15 * time.Second
@@ -643,4 +644,169 @@ func directionLines(sdpText string) []string {
 		}
 	}
 	return out
+}
+
+// startSession runs one session and hands the test its own handle, so it can
+// reach what only a pion callback would otherwise reach.
+func startSession(t *testing.T, pair *frontPair) (*session, <-chan error) {
+	t.Helper()
+	sess := newSession(pair.sidecar, config{loopback: true})
+	done := make(chan error, 1)
+	go func() { done <- sess.run() }()
+	t.Cleanup(func() {
+		_ = pair.sidecar.Close()
+		_ = pair.helper.Close()
+	})
+	return sess, done
+}
+
+// TestSessionEndsWhenThePeerCloses: the phone's side fails or closes on its own,
+// and the process must end. Closing the front is not enough by itself — a read
+// already blocked on the descriptor outlives Close — so this is the assertion
+// that the pion callback really reaches the read loop.
+func TestSessionEndsWhenThePeerCloses(t *testing.T) {
+	pair := newFrontPair(t)
+	sess, done := startSession(t, pair)
+	msgs := pair.collector(t)
+	if hello := msgs.next(t); hello.T != "hello" {
+		t.Fatalf("first message = %q", hello.T)
+	}
+
+	side := newPhone(t, true)
+	pair.sendCtrl(t, ctrlIn{T: "offer", SDP: side.offer(t)})
+	answer := msgs.waitFor(t, "answer")
+	side.accept(t, answer.SDP)
+	side.waitConnected(t)
+	if connected := msgs.waitFor(t, "state"); connected.State != stateConnected {
+		t.Fatalf("state = %+v, want connected", connected)
+	}
+
+	peer := sess.peer()
+	if peer == nil {
+		t.Fatal("no peer connection to close")
+	}
+	if err := peer.Close(); err != nil {
+		t.Fatalf("close the peer: %v", err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("run returned %v after the peer closed, want nil", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("run kept running after the peer closed: the read loop was not woken")
+	}
+}
+
+// blockingTrack is a track whose writes never finish, which is what a stalled
+// pacer looks like from the read loop's point of view.
+type blockingTrack struct {
+	release chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingTrack) WriteSample(media.Sample) error {
+	<-b.release
+	return nil
+}
+
+func (b *blockingTrack) unblock() {
+	b.once.Do(func() { close(b.release) })
+}
+
+// TestSessionKeepsReadingWhileTheSampleWriterStalls: a media write must never
+// hold the read loop, or the helper's EOF and `stop` are unseen for as long as
+// the phone's link stalls. And a unit dropped by the full queue asks for one
+// keyframe, so the stream recovers instead of showing artefacts.
+func TestSessionKeepsReadingWhileTheSampleWriterStalls(t *testing.T) {
+	pair := newFrontPair(t)
+	sess, done := startSession(t, pair)
+	msgs := pair.collector(t)
+	if hello := msgs.next(t); hello.T != "hello" {
+		t.Fatalf("first message = %q", hello.T)
+	}
+
+	stall := &blockingTrack{release: make(chan struct{})}
+	t.Cleanup(stall.unblock)
+	sess.trackMu.Lock()
+	sess.track = stall
+	sess.trackMu.Unlock()
+
+	idr := idrAU(t)
+	for i := 0; i < auQueueDepth+4; i++ {
+		pair.sendAU(t, idr)
+	}
+	// Frames keep being read while the write is stuck: the overflow asks for a
+	// keyframe.
+	if dropped := msgs.waitFor(t, "keyframe"); dropped.T != "keyframe" {
+		t.Fatalf("first keyframe message = %+v", dropped)
+	}
+
+	pair.sendCtrl(t, ctrlIn{T: "stop"})
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("run returned %v, want nil", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("run never returned: a stalled media write held the read loop")
+	}
+}
+
+// fakeEstimator is a GCC target a test can move.
+type fakeEstimator struct {
+	mu  sync.Mutex
+	bps int
+}
+
+func (f *fakeEstimator) GetTargetBitrate() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.bps
+}
+
+func (f *fakeEstimator) set(bps int) {
+	f.mu.Lock()
+	f.bps = bps
+	f.mu.Unlock()
+}
+
+// TestTargetBitrateComesFromTheEstimator: the peer connection installs a real GCC
+// estimator, and the value the sampler sends comes from it — not from a
+// constant that never moves (docs/feat/live-lv1b.md, Review 2).
+func TestTargetBitrateComesFromTheEstimator(t *testing.T) {
+	// A real front: pion's connection-state callback reports on it (and a nil one
+	// would be a nil-pointer panic, not a stream).
+	sess := newSession(newFrontPair(t).sidecar, config{loopback: true})
+	pc, err := sess.newPeerConnection()
+	if err != nil {
+		t.Fatalf("newPeerConnection: %v", err)
+	}
+	defer func() { _ = pc.Close() }()
+	sess.pcMu.Lock()
+	installed := sess.estimator
+	sess.pcMu.Unlock()
+	if installed == nil {
+		t.Fatal("the peer connection installed no GCC estimator: the encoder can never back off")
+	}
+
+	fake := &fakeEstimator{bps: 2_500_000}
+	sess.pcMu.Lock()
+	sess.estimator = fake
+	sess.pcMu.Unlock()
+	if got := sess.targetBitrate(); got != 2_500_000 {
+		t.Fatalf("targetBitrate = %d, want the estimator's 2500000", got)
+	}
+	// The sampler reads the same source: a real change reaches the helper.
+	var sent []int
+	sampler := newBitrateSampler(sess.targetBitrate, func(bps int) { sent = append(sent, bps) })
+	sampler.sampleOnce()
+	fake.set(2_600_000) // ~4 %: below the 5 % threshold
+	sampler.sampleOnce()
+	fake.set(3_000_000)
+	sampler.sampleOnce()
+	sampler.close()
+	if len(sent) != 2 || sent[0] != 2_500_000 || sent[1] != 3_000_000 {
+		t.Fatalf("bitrate messages = %v, want [2500000 3000000]", sent)
+	}
 }

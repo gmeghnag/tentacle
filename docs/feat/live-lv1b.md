@@ -411,3 +411,120 @@ Premise table and Repro-on-`main` not re-run.
 
 **Executor.** Swift slice careful and honestly reported. Go slice committed with
 a red test and code comments claiming results that Execution disowns.
+
+### Fix round 1
+
+*— claude-code-2-1-332, 2026-12-04* (executor of Review round 1; the harness does
+not expose this session's model id, so the agent build string is given. Paths
+below are under `native/media-sidecar/`.)
+
+Every finding is addressed; no file outside the approved Implementation changed
+(no Swift, no TS, no protocol, no wire, no `go.mod`). The one production-code
+claim the Review disowned — the comment saying registering `cc` stopped all
+packets — was wrong and is deleted: `ConfigureTWCCSender` only adds the TWCC
+*generator*, never an estimator or a pacer.
+
+1. **HIGH — playout-delay applied: FIXED.** `session.go:464` registers
+   `newPlayoutDelayFactory(s.playout)`; the extension is stamped on every packet
+   when the offer negotiates it, and untouched when it does not (**mutation M1**).
+   `answer.playoutDelay` is now read from the ANSWER SDP (`:423`) instead of the
+   offer, so the field reports what was agreed rather than what was asked.
+2. **HIGH — real GCC: FIXED.** `session.go:445-460` registers pion's `cc`
+   interceptor around a real `gcc.NewSendSideBWE` (initial 6 / min 1 / max
+   6 Mbit/s) and captures the estimator through `OnNewPeerConnection`;
+   `targetBitrate` (`:608`) returns `GetTargetBitrate()` clamped, and the initial
+   target when there is no estimate (no TWCC, or before the first feedback), so
+   the stream never depends on feedback. `ConfigureTWCCSender` is replaced by
+   `ConfigureTWCCHeaderExtensionSender` plus our own factory. **The measured
+   "no packet is ever sent" did not reproduce**: with the factory registered, the
+   existing loopback test still carries SPS/PPS/IDR through the pacer and the
+   suite is green, so the pacer is kept. Pinned by
+   `TestTargetBitrateComesFromTheEstimator` (real estimator installed, sampler
+   reads it, 5 % rule) — **M2a/M2b**.
+3. **MEDIUM — the sidecar can end itself on peer `failed`/`closed`: FIXED.**
+   `teardown` now calls `shutdownFront` (`session.go:564`) before `Close`:
+   `shutdown(SHUT_RDWR)` on the socket wakes the blocked read at once, where
+   `Close` alone does not (the Review's 15 s probe). Pinned by
+   `TestSessionEndsWhenThePeerCloses`, which closes the pion peer and requires
+   `run` to return — **M3**.
+4. **MEDIUM — the fd-3 read loop never waits on pion: FIXED.**
+   `beginPeer` (`:307`) answers on its own goroutine, so `startPeer` (and its
+   bounded gathering) never runs on the read loop; AUs go through one writer
+   goroutine over a bounded 8-deep queue (`enqueueAU:220`,
+   `startSampleWriter:242`), whose overflow drops the unit and asks for exactly
+   one keyframe; `track`, `sampler` and `estimator` are mutex-guarded (the suite
+   is `-race` clean). `stop` during a stalled media write is now seen at once —
+   **M4**. Honest limit: the answer-side promptness (EOF *while gathering*) is
+   not observable on loopback, because gathering completes in milliseconds, so
+   **M6** (startPeer back on the read loop) stays green: that half is structural
+   per the plan, and only the sample path is pinned by a failing test.
+5. **MEDIUM — planned work: FIXED.**
+   - **Step 0, FlexFEC-03 → NACK only, `answer.fec=false` (OD14), reason
+     recorded.** Spike at `.tentacle/tmp/live-lv1b/fec` (pinned modules only,
+     `go 1.23`, no version bump): `webrtc.ConfigureFlexFEC03` is public API in
+     webrtc v4.1.6 + interceptor v0.1.41 (`pkg/flexfec`), and with an offer that
+     carries `il-03` the answer negotiates it and the sender emits **16 FEC
+     packets per 40 media packets**, 0 when the offer omits it (counted by an
+     interceptor registered innermost, since a FEC packet injected by the FEC
+     interceptor bypasses outer ones). But the pinned module has an FEC
+     **encoder only** (no decoder interceptor, and the FEC SSRC is not signalled
+     in the answer), so a pion receiver sees no FEC track at all — 0 of 16
+     observed. The plan's condition «FEC packets observed at the receiver» is
+     therefore not met with public APIs, and the real phone (WebKit) is LV1d.
+     NACK only, as the rule requires. The measuring seam, in the scratch module
+     (`.tentacle/tmp/live-lv1b/fec`, gitignored, so it will not survive — this is
+     the whole of it):
+
+     ```go
+     // Our sender: cc + TWCC as in session.go, plus FlexFEC-03. The counter MUST be
+     // registered FIRST: a FEC packet injected by the FEC interceptor goes
+     // downstream and bypasses any interceptor registered after it.
+     sent := &counter{} // add(&rtp.Packet{Header: *header}) keyed by PayloadType
+     ir.Add(&countFactory{sent: sent})
+     err = webrtc.ConfigureFlexFEC03(fecPT, me, ir) // 120
+     // ... NACK, RTCP reports, ConfigureTWCCHeaderExtensionSender
+     // phone: recvonly H264 + (when testing) a registered il-03 codec, then read
+     // every OnTrack packet and count PT 120 vs PT 102.
+     ```
+
+     ```
+     $ GOFLAGS=-mod=readonly go run .     # pinned modules, go1.23.12
+     sender wrote: media=40 fec=16
+     offered=true  media= 40 fec=  0 answerHasFEC=true  tracks=[video/H264]
+       sender wrote: media=40 fec=0
+     offered=false media= 40 fec=  0 answerHasFEC=false tracks=[video/H264]
+     ```
+   - **`main_test.go` added**: builds the binary in `TestMain` and runs it with
+     the socket as `ExtraFiles[0]` — exits 0 on EOF, on `stop`, and on EOF while
+     negotiating a real offer (**M5** pins the exit-code assertion).
+   - **Real build run**: `buildSidecar({universal:true})` → Mach-O universal
+     (x86_64 + arm64), 16.3 MB, ad-hoc signed, identifier
+     `dev.tentacle.desktop.media`. Size, signature and `--universal` are now
+     verified rather than assumed.
+
+**Red before green.** Findings 1–2 were red on the pre-fix tree (the Review's
+`media:test` failure at `session_test.go:421`, re-shown by M1/M2). Findings 3–4
+required the new seam (`newSession`/`run` split, `s.track` behind an interface),
+so a pre-fix tree cannot even compile those tests: their non-vacuity is shown by
+mutation instead, and the Review's own 15 s probe was the pre-fix observable for
+finding 3.
+
+**Mutations (each applied, run, reverted; tree clean before and after)**
+
+| # | Mutation | Result |
+|---|---|---|
+| M1 | drop `registry.Add(newPlayoutDelayFactory)` | red: `packet 0 playout-delay = , want 000000` |
+| M2a | drop `registry.Add(ccFactory)` | red: `the peer connection installed no GCC estimator` |
+| M2b | `targetBitrate` returns the constant 6 Mbit/s | red: `targetBitrate = 6000000, want the estimator's 2500000` |
+| M3 | no `shutdown(SHUT_RDWR)` before `Close` | red: `run kept running after the peer closed` (3 s) |
+| M4 | AU queue send blocks the read loop | red: no control frame reaches the helper (timeout) |
+| M5 | exit non-zero on a clean EOF | red: `exited with exit status 1, want 0` |
+| M6 | `startPeer` back on the read loop | **green** — see finding 4's honest limit |
+
+**Gate (narrow, this round — the full gate is the orchestrator's).** `bun run
+media:test` (`go test ./...`): ok; `go test -race ./...`: ok, no report;
+`buildSidecar({universal:true})`: as above. Not run here: Swift
+(`desktop:test`) and the TS/JSON lint, because this round touched neither.
+
+**Still unverified:** a real phone (LV1d), macOS Local Network permission for the
+sidecar's UDP (LV1c), and whether WebKit accepts this answer's FEC-free profile.
