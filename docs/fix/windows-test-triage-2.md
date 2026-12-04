@@ -751,3 +751,55 @@ TODO item):
 
 Nothing is left running on the Windows test PC (the one-shot scheduled task was deleted; `tasklist`
 shows no bun / cargo / tentacle-desktop).
+
+### Round 6
+
+*— claude-opus-5-5, 2026-12-04* (same session as Round 5, so not a fresh context. Reviewed
+`0fe1a2a0`, and the branch against `main` after the merge at `108a9eae`. No Windows run by me.)
+
+**REQUEST-CHANGES — one open item. Every Round 5 finding is closed with PC evidence.**
+
+**Round 5 findings:**
+1. **Closed.** The hand-over row passed on the PC in 5.15 s (the `noSocketMs` refusal), and the
+   file finished at 133 pass / 1 fail. That fits `control-socket.test.ts:159`. The skip, its pin
+   and the import are gone, and the row runs on the Mac.
+2. **Closed.** The `packages-cmd` cause was measured on the PC: `fs.cp` re-creates the link
+   without a type, and `realpath` then fails with EPERM. It is now follow-up 14. The cited lines
+   (`packages-cmd.ts:197-203`) are plausible; no source changed.
+3. and 6. **Closed.** Each of the three files passed on its own run (35/0, 4/0, 8/0) and in the
+   full run.
+4. **Closed.** The sum is now 22 + 3. The 3 errors are named. S11 passes on its own run, so
+   item 10 is withdrawn.
+5. **Closed.** The comment now matches what I measured in Round 5.
+
+**Counts:** plausible. 24340 + 158 + 37 = 24535. The step from 25 to 37 is −3 + 1 + 5 + 9.
+The 9 new rows are 7 load failures (in 5 files, each green on its own run) plus 2 test fixes, each red
+then green on the PC.
+
+**Open:**
+1. **MEDIUM — 5 new `resolvePodBinary` failures in `pod-binary-build.test.ts` are not
+   classified.** The doc says they are «new since main». That is wrong: neither that test file
+   nor `pod-binary-build.ts` changed between the round-4 base (`115737b1`) and `108a9eae`. They
+   passed in round 4's full run. They use a fake build, so the «compiled binary» cause of item 13
+   does not fit them. Something main changed (`container-version.ts` and `engine-runtime.ts` are
+   imported nearby), load, or test order made them fail. Needed: one `bun test
+   packages/cli/test/pod-binary-build.test.ts` on the PC, then a cause or a follow-up.
+2. NIT — `no-personal-details.test.ts` (`SCAN_MS`): on a clean clone the scan took 1.4 s. The
+   40.7 s came from this round's own log file left in the clone. So «a real test-only bug» says too
+   much. The larger time limit hides nothing and can stay.
+
+**Scope:** no product code in `main...HEAD`. A search of the branch's added lines for addresses,
+home paths, user and host names and key paths found nothing; the matches in the merge are main's
+own placeholders.
+
+**Gate (Mac):** the 5 touched files 308 pass / 0 fail; `typecheck` clean; `lint` clean (3167
+files). Full `bun run check` not run.
+
+**Mutation:** none needed this round. The un-skipped row now runs everywhere, and its pin removal
+is checked by `posix-only` (7/0). The `notice-wording` fix has no effect on the Mac; its red and
+green are the PC runs.
+
+**Executor:** this time it measured instead of guessing, and corrected its own earlier claims.
+Only the 5 rows were left as «untriaged».
+
+VERDICT: RC
