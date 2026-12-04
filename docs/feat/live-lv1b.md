@@ -609,3 +609,35 @@ on clean EOF. All red. A phone without TWCC still streams (probe).
 **Gate (narrow).** `media:test` ok, `typecheck` and `lint` clean,
 `no-personal-details` + `desktop-sidecar` 19 pass / 0 fail. Not re-run: full
 `bun run check`, Swift (unchanged), `-race`, the universal build.
+
+### Round 3
+
+*— claude-opus-5-5, 2026-12-04* (same model id as the Fix round 2 executor:
+only the context is fresh)
+
+**REQUEST-CHANGES** on `f756fdbc`. Both production fixes hold; one new test does
+not.
+
+1. **MEDIUM: `TestSessionNeverSendsAnOrphanPFrame` is flaky and can pass on the
+   bug** (`native/media-sidecar/session_test.go:818-860`). `-count=200
+   -cpu 1,2,8`, unchanged code: **48 of 600 runs fail** («orphan P-frame»). With
+   the orphan-drop branch disabled, a large share of runs PASS (269 of 600 in one
+   run). By reading: the wait at `:845` (`len(sess.aus)==0`) can hold while
+   overflow IDRs are still unread, and a late one legitimately restarts the
+   chain; the wait at `:856` is already true (every earlier sample equals
+   `idr.data`), so `stop` can drop the P-frames before they are written.
+   `TestDroppedNonKeyframesKeepAsking` cannot cover for it: its queue stays full,
+   so it stays green with the branch disabled. Fix: free a queue slot there
+   before the non-keyframes and assert nothing is queued (deterministic); give
+   the end-to-end test a distinct final keyframe and a real drain barrier, or
+   remove it.
+
+**Round-2 findings.** 1 fixed: registering `h264Codec()` turns the answer
+assertion red; probe with a feedback-generating pion phone: TWCC packets reach
+the sidecar's RTCP reader. 2 fixed in `enqueueAU`; removing the re-ask turns
+`TestDroppedNonKeyframesKeepAsking` red; the drop itself is pinned only by
+finding 1's test.
+
+**Gate (narrow).** `media:test` ok (single run), `typecheck` and `lint` clean.
+Temporary mutations and probes reverted. Not re-run: full `bun run check`,
+Swift, `-race`, the universal build, a real phone.
