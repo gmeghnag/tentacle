@@ -9,13 +9,9 @@ import { z } from "zod";
 
 export const CONTEXT_RESET_TOOL_NAME = "context_reset";
 
-const DESCRIPTION = `Renew your own context: everything in this conversation is discarded and you continue the SAME task from a fresh context holding only the system prompt (re-read from disk: identity, AGENTS.md, the skills catalog), the restart prompt you write here, the background jobs still running and the skills you have active. Use it when a new part of the work begins and a long context no longer helps (e.g. the next step of a written plan).
+const DESCRIPTION = `Renew your own context: everything before is discarded; you continue the SAME task from a fresh context holding only the system prompt (re-read from disk: identity, AGENTS.md, the skills catalog), the restart prompt you write here, the background jobs still running and the skills you have active. Use it when a new part of the work begins and a long context no longer helps.
 
-You will see NOTHING else from before, so the restart prompt must be self-sufficient:
-- the goal, and where the plan lives (a file path rather than everything inline);
-- what is done and what is verified;
-- the next step;
-- constraints, decisions taken, and anything the user asked during the work (their messages are discarded too).
+You will see NOTHING else, so the restart prompt must state: the goal and where the plan lives (a file path, not everything inline); what is done and verified; the next step; constraints, decisions taken and anything the user asked.
 
 Rules: it must be the only tool call of its message; call another tool between two resets; the user may be asked to approve it.`;
 

@@ -98,18 +98,10 @@ function countOccurrences(haystack: string, needle: string): number {
 }
 
 const fsReadInput = z.object({
-  path: z
-    .string()
-    .min(1)
-    .describe(
-      "File path (absolute or relative to cwd). May carry a line range as `path:start:end` (or `path:start` for start→end-of-file).",
-    ),
-  offset: z.number().int().positive().optional().describe("1-based first line to read."),
-  limit: z.number().int().positive().optional().describe("Number of lines to read from offset."),
-  pages: z
-    .string()
-    .optional()
-    .describe("PDF only: pages to read, e.g. `1-5`, `3`, `2,7-9` (default: the first 100)."),
+  path: z.string().min(1).describe("File path; may end in `:start:end`."),
+  offset: z.number().int().positive().optional().describe("1-based first line."),
+  limit: z.number().int().positive().optional().describe("Lines to read from offset."),
+  pages: z.string().optional().describe("PDF only: pages, e.g. `1-5` (default: the first 100)."),
 });
 
 /** The last path segment, as a name for a message (`pathBaseName`: Windows
@@ -137,7 +129,7 @@ function parsePathRange(path: string): { path: string; offset?: number; limit?: 
 export const fsReadTool: Tool<z.infer<typeof fsReadInput>> = {
   name: "fs_read",
   description:
-    "Read a UTF-8 text file. By default returns the whole file; pass `offset`/`limit` (or a `path:start:end` range) to read only a slice — preferred for large files, then edit precisely. A ranged read is prefixed with a `[path lines A-B of N]` header. A PDF is detected by content and returned as extracted text with `--- page N / M ---` markers and an `[image p.N · W×H]` line where each picture sits; use `pages` for large documents; scanned PDFs have no text.",
+    "Read a UTF-8 text file: whole by default, or a slice via `offset`/`limit` or `path:start:end` (a ranged read starts with a `[path lines A-B of N]` header). A PDF returns its text with `--- page N / M ---` markers and an `[image p.N · W×H]` line per picture; `pages` picks pages; scanned PDFs have no text.",
   inputSchema: fsReadInput,
   permission: "none",
   concurrency: pathConcurrency("read", (path) => parsePathRange(path).path),
@@ -221,7 +213,7 @@ export function createFsReadTool(opts: {
   };
   return {
     ...fsReadTool,
-    description: `${fsReadTool.description} With image_view available, a kept picture's marker carries a ref (\`[image p.N · W×H · ref <hex>]\`): call \`image_view\` with a marker's ref when a picture matters to the answer (diagrams, charts, scanned pages); skip logos. A PNG, JPEG or HEIC file (read by its bytes; HEIC is converted to JPEG where macOS's decoder exists) is kept the same way: its marker is \`[image <name> · W×H · <format> · <size> · ref <hex> · high only]\`, and only high detail is available for it.`,
+    description: `${fsReadTool.description} With image_view available, a kept picture's marker carries a ref (\`[image p.N · W×H · ref <hex>]\`): call \`image_view\` with its ref when the picture matters, not for logos. An image file (PNG/JPEG/HEIC, by its bytes; HEIC converted where a decoder exists) gets \`[image <name> · W×H · <format> · <size> · ref <hex> · high only]\`, high detail only.`,
     // The image branch of the read: the same range parsing and PDF-first order,
     // then the file's own limits, so the model's cap and Q1's side bound are the
     // session's (docs/feat/image-files.md D2).
@@ -516,7 +508,7 @@ export const fsEditTool: Tool<z.infer<typeof fsEditInput>> = {
 };
 
 const fsMultiEditInput = z.object({
-  path: z.string().min(1).describe("Path to the file to edit."),
+  path: z.string().min(1).describe("File to edit."),
   edits: z
     .array(
       z.object({
@@ -527,14 +519,14 @@ const fsMultiEditInput = z.object({
     )
     .min(1)
     .describe(
-      "Find/replace edits applied IN ORDER, each operating on the previous edit's result. Atomic: if any edit fails (string missing, or not unique without replace_all), the file is left unchanged.",
+      "Applied in order, each on the previous result. Atomic: an edit that cannot be applied (missing, or not unique without replace_all) writes nothing.",
     ),
 });
 
 export const fsMultiEditTool: Tool<z.infer<typeof fsMultiEditInput>> = {
   name: "fs_multi_edit",
   description:
-    "Apply several exact-string edits to one file in a single call, in order. Each edit sees the result of the previous one. Atomic: if any edit can't be applied, nothing is written. Prefer this over multiple fs_edit calls when changing the same file in several places.",
+    "Apply exact-string edits to one file, in order; one change is a one-element `edits[]`. Atomic: an edit that cannot be applied writes nothing.",
   inputSchema: fsMultiEditInput,
   permission: "ask",
   concurrency: pathConcurrency("write"),
@@ -605,9 +597,9 @@ const shellInput = z.object({
     .string()
     .optional()
     .describe(
-      "A short sentence (≤ 8 words) saying WHAT this command does and why, in the language the user writes in — e.g. 'Run the mobile package tests'. Shown to the user above the command.",
+      "Short sentence saying WHAT this command does and why, in the language the user writes in.",
     ),
-  cwd: z.string().optional().describe("Working directory; defaults to the environment's cwd."),
+  cwd: z.string().optional().describe("Working directory (default: the environment's)."),
   timeout: z
     .number()
     .int()
@@ -618,22 +610,20 @@ const shellInput = z.object({
     .boolean()
     .optional()
     .describe(
-      "Start the command in the background and return a job id immediately instead of waiting. Use this for a long-running process (a dev server, a watcher, `tail -f`) — NOT for a command that ends on its own (tests, a build, `tsc`): that one stays in the foreground with a larger `timeout`. Read its output later with `shell_output` and stop it with `shell_kill`.",
+      "Run it in the background, returning a job id at once — for a process that KEEPS running (a server, a watcher, `tail -f`), never for one that ends on its own. Read it with `shell_output`, stop it with `shell_kill`, and wait with `shell_output({ job_id, wait_s })`, never `sleep`.",
     ),
   // A background job's slug (docs/feat/job-rows-s3.md D3), same grammar as a
   // sub-agent's name. Ignored silently by a foreground call.
   name: z
     .string()
     .optional()
-    .describe(
-      "A short slug naming this job, shown to the user instead of the job id — only with `run_in_background` (lowercase a-z, 0-9 and '-', starting with a letter, at most 20). The job id stays the handle `shell_output`/`shell_kill` take.",
-    ),
+    .describe("A short slug naming this job, shown instead of its id — `run_in_background` only."),
 });
 
 export const shellTool: Tool<z.infer<typeof shellInput>> = {
   name: "shell",
   description:
-    "Run a shell command and capture stdout, stderr and the exit code. By default the command runs in the FOREGROUND and BLOCKS until it exits, which is what a command that ends on its own (tests, a build, `tsc`) should do — give it a larger `timeout` instead of backgrounding it. A process that KEEPS running (a server, a watcher, `tail -f`) would hang the turn, so set `run_in_background: true`: it returns a job id at once, and you read its output with `shell_output` and stop it with `shell_kill`. To WAIT on a background job, use `shell_output({ job_id, wait_s })` — never `sleep`: a foreground `sleep` of 30 s or more is refused. Always give `description`.",
+    "Run a shell command: stdout, stderr, exit code. It blocks until the command exits — give a long build a larger `timeout`. Always give `description`.",
   inputSchema: shellInput,
   permission: "ask",
   async execute(input, ctx) {
