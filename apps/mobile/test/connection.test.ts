@@ -32,6 +32,7 @@ import {
 } from "@tentacle/daemon";
 import { encodeBase64Url as encode } from "@tentacle/protocol";
 import { ToolRegistry } from "@tentacle/tools";
+import { nobleKem } from "@tentacle/transport/kem";
 import { publicKeyOf } from "@tentacle/transport/noise";
 import { createAppLog } from "../src/app-log.ts";
 import type { SecureKV } from "../src/computer-store.ts";
@@ -194,6 +195,7 @@ const open = (d: Daemon, log?: ReturnType<typeof createAppLog>): ReturnType<type
   openComputer(d.computer, {
     WebSocket: RNShapedWebSocket,
     random: systemRandomBytes,
+    kem: nobleKem(systemRandomBytes),
     ...(log === undefined ? {} : { log }),
   });
 
@@ -288,6 +290,7 @@ describe("openComputer over /e2e", () => {
       const link = await openComputer(d.computer, {
         WebSocket: RNShapedWebSocket,
         random: systemRandomBytes,
+        kem: nobleKem(systemRandomBytes),
         diagnosis,
       });
       try {
@@ -314,6 +317,7 @@ describe("openComputer over /e2e", () => {
       const caught = await openComputer(stranger, {
         WebSocket: RNShapedWebSocket,
         random: systemRandomBytes,
+        kem: nobleKem(systemRandomBytes),
       }).catch((error: unknown) => error);
       expect(caught).toBeInstanceOf(Error);
       expect((caught as Error).name).toBe("ChannelError");
@@ -327,6 +331,7 @@ describe("openComputer over /e2e", () => {
       const caught = await openComputer(broken, {
         WebSocket: RNShapedWebSocket,
         random: systemRandomBytes,
+        kem: nobleKem(systemRandomBytes),
       }).catch((error: unknown) => error);
       expect((caught as Error).name).toBe("ComputerRecordError");
       expect((caught as Error).message).toContain("pair again");
@@ -526,6 +531,7 @@ describe("openComputer over /e2e", () => {
       const outcome = await openComputer(computer, {
         WebSocket: RNShapedWebSocket,
         random: systemRandomBytes,
+        kem: nobleKem(systemRandomBytes),
         diagnosis,
       }).then(
         (link) => ({ ok: true as const, link }),
@@ -603,7 +609,12 @@ describe("openComputer over /e2e", () => {
           ...d.computer,
           addresses: [`ws://127.0.0.1:${slow.port}/e2e`, d.computer.addresses[0] ?? ""],
         },
-        { WebSocket: RNShapedWebSocket, random: systemRandomBytes, diagnosis },
+        {
+          WebSocket: RNShapedWebSocket,
+          random: systemRandomBytes,
+          kem: nobleKem(systemRandomBytes),
+          diagnosis,
+        },
       ).then(
         (link) => ({ ok: true as const, link }),
         (error: unknown) => ({ ok: false as const, error }),
@@ -660,6 +671,7 @@ describe("openComputer over /e2e", () => {
         const caught = await openComputer(stranger, {
           WebSocket: RNShapedWebSocket,
           random: systemRandomBytes,
+          kem: nobleKem(systemRandomBytes),
           diagnosis,
         }).catch((error: unknown) => error);
         // The authenticated verdict: the daemon refused this phone's key.
@@ -713,6 +725,7 @@ describe("openComputer over /e2e", () => {
       const link = await openComputer(stored, {
         WebSocket: RNShapedWebSocket,
         random: systemRandomBytes,
+        kem: nobleKem(systemRandomBytes),
       });
       try {
         const page = await link.client.sessionList();
@@ -947,6 +960,7 @@ describe("fix/mobile-connect-latency: the persisted winner, the phase timings, r
         {
           WebSocket: RNShapedWebSocket,
           random: systemRandomBytes,
+          kem: nobleKem(systemRandomBytes),
           log,
           onAnswered: (address) => {
             answered.push(address);
@@ -975,6 +989,7 @@ describe("fix/mobile-connect-latency: the persisted winner, the phase timings, r
         {
           WebSocket: RNShapedWebSocket,
           random: systemRandomBytes,
+          kem: nobleKem(systemRandomBytes),
           log,
           onAnswered: (address) => {
             answered.push(address);
@@ -1005,7 +1020,12 @@ describe("fix/mobile-connect-latency: the persisted winner, the phase timings, r
       for (const onAnswered of [throwing, rejecting]) {
         const link = await openComputer(
           { ...d.computer, addresses: [freeLoopbackAddress(), d.computer.addresses[0] ?? ""] },
-          { WebSocket: RNShapedWebSocket, random: systemRandomBytes, onAnswered },
+          {
+            WebSocket: RNShapedWebSocket,
+            random: systemRandomBytes,
+            kem: nobleKem(systemRandomBytes),
+            onAnswered,
+          },
         );
         expect(await link.client.sessionList()).toBeDefined();
         await link.close();
@@ -1123,6 +1143,7 @@ describe("fix/mobile-probe-dead-project: the phone's open is bounded", () => {
       openComputer(computer, {
         WebSocket: RNShapedWebSocket,
         random: systemRandomBytes,
+        kem: nobleKem(systemRandomBytes),
         diagnosis,
         race: { staggerMs: 10, openDeadlineMs: 300 },
       }).then(
@@ -1164,7 +1185,12 @@ describe("fix/mobile-probe-dead-project: the phone's open is bounded", () => {
         3_000,
         openComputer(
           { ...d.computer, addresses: [freeLoopbackAddress()] },
-          { WebSocket: RNShapedWebSocket, random: systemRandomBytes, race: { timer } },
+          {
+            WebSocket: RNShapedWebSocket,
+            random: systemRandomBytes,
+            kem: nobleKem(systemRandomBytes),
+            race: { timer },
+          },
         ).catch(() => {}),
       );
       expect(delays).toContain(PAIRING_OPEN_DEADLINE_MS);

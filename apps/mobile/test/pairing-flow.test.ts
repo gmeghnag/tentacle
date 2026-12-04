@@ -15,6 +15,7 @@ import {
 } from "@tentacle/protocol";
 import { RpcError } from "@tentacle/transport";
 import type { ByteCarrier } from "@tentacle/transport";
+import { nobleKem } from "@tentacle/transport/kem";
 import type { ComputerStore, PairedComputer } from "../src/computer-store.ts";
 import {
   CANCELLED_MESSAGE,
@@ -113,6 +114,7 @@ describe("the pairing reducer", () => {
         return noDial;
       },
       random: (n) => new Uint8Array(n),
+      kem: nobleKem((n) => new Uint8Array(n)),
       dispatch: () => {},
     });
     // (The runner itself is only reachable from `confirm`; this asserts the
@@ -265,6 +267,7 @@ describe("runPairing", () => {
       store: watch.store,
       dial: () => noDial,
       random: (n) => new Uint8Array(n).fill(3),
+      kem: nobleKem((n) => new Uint8Array(n).fill(3)),
       dispatch: (action) => dispatched.push(action.type),
     });
     expect(outcome.ok).toBe(false);
@@ -310,6 +313,7 @@ describe("runPairing", () => {
       // A live channel; the abort lands while the handshake waits on it.
       dial: () => async () => channel,
       random: (n) => new Uint8Array(n).fill(3),
+      kem: nobleKem((n) => new Uint8Array(n).fill(3)),
       dispatch: (action) => dispatched.push(action.type),
       signal: controller.signal,
     });
@@ -378,6 +382,7 @@ describe("runPairing: Cancel closes every channel the race opened", () => {
         store: watchStore().store,
         dial,
         random: (n) => new Uint8Array(n).fill(3),
+        kem: nobleKem((n) => new Uint8Array(n).fill(3)),
         dispatch: (action) => dispatched.push(action.type),
         signal: controller.signal,
       }),
@@ -415,6 +420,7 @@ describe("runPairing: Cancel closes every channel the race opened", () => {
       store: watchStore().store,
       dial: () => async () => channel,
       random: (n) => new Uint8Array(n).fill(3),
+      kem: nobleKem((n) => new Uint8Array(n).fill(3)),
       dispatch: () => {},
       signal: controller.signal,
     });
@@ -440,6 +446,7 @@ describe("the pairing-success hook (docs/feat/mobile-push.md P9, decision 10)", 
       },
       dial: () => noDial,
       random: (n) => new Uint8Array(n).fill(3),
+      kem: nobleKem((n) => new Uint8Array(n).fill(3)),
       dispatch: (action) => order.push(action.type),
       onPaired: (computerId) => order.push(`paired:${computerId}`),
     });

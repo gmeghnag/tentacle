@@ -71,14 +71,14 @@ describe("noble is off the computer path", () => {
   });
 
   test("the phone still imports the noble adapter through the subpath", async () => {
-    // The listed gap (D1): the phone keeps noble until P2–P4. Pinned so the
-    // guard above cannot be satisfied by deleting the phone's adapter instead.
-    // Three importers: the two call sites that pass `nobleKem` (connect and
-    // pairing) and the dev-only timing probe.
+    // The listed gap (D1): the phone keeps noble below iOS 26 until P3–P4.
+    // Pinned so the guard above cannot be satisfied by deleting the phone's
+    // adapter instead. Two importers: the ONE selector that picks CryptoKit or
+    // noble per process (docs/feat/pq-ios-cryptokit.md O1) and the dev-only
+    // timing probe — connect and pairing only receive the chosen `kem`.
     expect(await matching(PHONE, /@tentacle\/transport\/kem/)).toEqual([
-      "apps/mobile/src/connection.ts",
       "apps/mobile/src/kem-timing-expo.ts",
-      "apps/mobile/src/pairing-flow.ts",
+      "apps/mobile/src/pq-select.ts",
     ]);
   });
 });

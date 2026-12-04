@@ -1,0 +1,1 @@
+- **Native ML-KEM on iOS 26.** On iOS 26 and later the iPhone app now runs the channel's ML-KEM-768 on Apple's CryptoKit instead of `@noble/post-quantum`, with the decapsulation key kept native; iOS 18–25 and Android keep noble for now. Same wire, nothing to re-pair.

@@ -12,10 +12,34 @@ import { describe, expect, test } from "bun:test";
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
 import { kemDecapsulate, kemKeygen } from "../src/kem.ts";
 import { bunPq } from "../src/pq-bun.ts";
+import cryptokit from "./vectors/pq-crosscheck-cryptokit-v1.json";
 import crosscheck from "./vectors/pq-crosscheck-v1.json";
 
 const bytes = (hex: string): Uint8Array => Uint8Array.from(Buffer.from(hex, "hex"));
 const hex = (b: Uint8Array): string => Buffer.from(b).toString("hex").toUpperCase();
+
+/** Bun's seed route (not in the DOM typings; `bunPq` deliberately hides it, O1). */
+interface SeedRoute {
+  importKey(
+    format: "raw-seed",
+    keyData: BufferSource,
+    algorithm: { readonly name: string },
+    extractable: boolean,
+    usages: readonly string[],
+  ): Promise<CryptoKey>;
+  decapsulateBits(
+    algorithm: { readonly name: string },
+    key: CryptoKey,
+    ciphertext: BufferSource,
+  ): Promise<ArrayBuffer>;
+}
+const seedRoute = crypto.subtle as unknown as SeedRoute;
+const KEM = { name: "ML-KEM-768" } as const;
+
+async function bunDecapsulate(seed: Uint8Array, ct: Uint8Array): Promise<Uint8Array> {
+  const key = await seedRoute.importKey("raw-seed", seed, KEM, false, ["decapsulateBits"]);
+  return new Uint8Array(await seedRoute.decapsulateBits(KEM, key, ct));
+}
 
 describe("the cross-check fixture is Bun's, and the reference reproduces it", () => {
   test("every KEM row's ek is the seed's, and its secret the ciphertext's", () => {
@@ -62,5 +86,45 @@ describe("the cross-check fixture is Bun's, and the reference reproduces it", ()
         new TextEncoder().encode(row.ctx),
       ),
     ).toBe(true);
+  });
+});
+
+/**
+ * The REVERSE direction (docs/feat/pq-ios-cryptokit.md O8): the iPhone's CryptoKit
+ * (`apps/mobile/modules/tentacle-pq/ios/PqCore`, macOS `swift test`) encapsulated
+ * to `kem[0].ek` above and signed the same msg/ctx with the ML-DSA seed above; the
+ * computer's BoringSSL AND noble must read both.
+ */
+describe("CryptoKit's fixture reads back on Bun and on noble", () => {
+  const ckKem = cryptokit.kem[0];
+  const bunKem = crosscheck.kem[0];
+
+  test("it is CryptoKit's own output for Bun's key, not a copy of Bun's", () => {
+    if (!ckKem || !bunKem) throw new Error("missing kem rows");
+    expect(ckKem.seed).toBe(bunKem.seed);
+    expect(ckKem.ek).toBe(bunKem.ek ?? "Bun's kem[0] has no ek");
+    expect(ckKem.ct).not.toBe(bunKem.ct);
+    expect(cryptokit.mldsa.sig).not.toBe(crosscheck.mldsa.sig);
+  });
+
+  test("Bun (BoringSSL) and noble decapsulate CryptoKit's ciphertext to its secret", async () => {
+    if (!ckKem) throw new Error("missing kem row");
+    const seed = bytes(ckKem.seed);
+    const ct = bytes(ckKem.ct);
+    expect(hex(await bunDecapsulate(seed, ct))).toBe(ckKem.ss);
+    expect(hex(kemDecapsulate(ct, kemKeygen(seed).secretKey))).toBe(ckKem.ss);
+  });
+
+  test("Bun and noble verify CryptoKit's ML-DSA signature with its context, and not without", async () => {
+    const row = cryptokit.mldsa;
+    expect(row.seed).toBe(crosscheck.mldsa.seed);
+    expect(hex(ml_dsa65.keygen(bytes(row.seed)).publicKey)).toBe(row.pk);
+    const context = new TextEncoder().encode(row.ctx);
+    const empty = new Uint8Array(0);
+    const [pk, msg, sig] = [bytes(row.pk), bytes(row.msg), bytes(row.sig)];
+    expect(await bunPq.sigVerify(pk, msg, sig, context)).toBe(true);
+    expect(await bunPq.sigVerify(pk, msg, sig, empty)).toBe(false);
+    expect(ml_dsa65.verify(sig, msg, pk, { context })).toBe(true);
+    expect(ml_dsa65.verify(sig, msg, pk, { context: empty })).toBe(false);
   });
 });

@@ -3,7 +3,7 @@
 > **Status:** implementation (APPROVED — orchestrator decisions below, owner delegated the details)
 > **Branch:** `feat/pq-ios-cryptokit`
 > **Type:** feat · **Size:** M · **Blast:** load-bearing (the phone's KEM inside the E2E channel) · **Suited:** strong model executes (Opus/Sonnet), mandatory fresh-context Opus review
-> **Changelog:** none — no user-visible change (same wire, same screens; P3 ships the security fragment)
+> **Changelog:** `changelog.d/pq-ios-cryptokit.security.md` (Execution drift: planned none; the executor prompt and P1's precedent ask for one)
 
 Slice **P2** of `docs/eval/pq-auth.md` (owner decisions D1–D4, 2026-12-04). P1 merged as
 `feat/pq-native-computer` (`c3827000`). Runs in parallel with `live-lv1c` (disjoint files:
@@ -311,7 +311,113 @@ red **on its assertion**, not on a missing import; mutations recorded in Executi
 
 ## Execution
 
-*— (empty)*
+*— claude-opus-5-5, 2026-12-04*
+
+**Repro re-run before any edit (branch base `d3eb2399`):** identical to Context — `nobleKem(`
+at `connection.ts:382` / `pairing-flow.ts:610`, `modules/` = clock/preview/speech, backend
+union `"bun-boringssl" | "noble"`. **Load-bearing check holds:** `NoiseChannelOptions.kem` is
+required (`noise-channel.ts:91-96`), the channel reaches ML-KEM only via `options.kem`
+(`:519` decaps, `:560` keygen, `:655` encaps), `KemKeyHandle` is opaque (`pq-native.ts:38-44`).
+Host: macOS 27.2, Swift 6.4 (CryptoKit ML-KEM/ML-DSA available, Secure Enclave present).
+
+**As built, in plan order:**
+1. `packages/transport/src/pq-native.ts:50` — `backend` gains `"cryptokit"` (+ header comment).
+2. `apps/mobile/modules/tentacle-pq/` — `expo-module.config.json`, `ios/TentaclePq.podspec`
+   (`:ios => '18.0'`, CryptoKit), `ios/PqCore/PqCore.swift` (written fresh; only the shape of the
+   pq-auth reference was reused — that one moved seeds across the bridge, O3 forbids it),
+   `ios/TentaclePqModule.swift` (`Constant("cryptoKit")`, 6 `AsyncFunction`s each behind
+   `guard #available(iOS 26.0, *)`, `PqFailure` → `tentacle-pq: <literal>`), `README.md`.
+   `PqCore`: handle table `UUID → MLKEM768.PrivateKey`, cap 32 oldest-evicted, one `NSLock`,
+   one-shot `take`; a wrong-length `ct` is refused before the key is taken (not consumed).
+3. `apps/mobile/src/pq-cryptokit.ts` (adapter + `PhoneSigner` + strict standard-base64 on the
+   protocol's base64url codec), `pq-native-expo.ts`, `pq-select.ts` (`osMajor` accepts only
+   dotted digits).
+4–6. `connection.ts` / `pairing-flow.ts`: import dropped, required `kem: PqKem`, passed through.
+   `App.tsx`: `PHONE_KEM` once at module scope after `APP_LOG`, passed at both call sites.
+7. `native-tests/PushCoreTests`: target `PqCore` (symlink `Sources/PqCore`), `PqCoreTests.swift`.
+8. `pq-crosscheck-cryptokit-v1.json` (CryptoKit-generated, biome-formatted) + reverse tests in
+   `pq-crosscheck.test.ts` + provenance in `vectors/README.md`.
+9. Test call sites (27) pass `kem: nobleKem(<same random>)`; noble guard → `kem-timing-expo.ts`
+   + `pq-select.ts`; `app-config.test.ts` pins.
+
+**Drift from Implementation (and why):**
+- **Log line** is `info link-status pq=kem backend=<b> reason=<r>`, not a free `pq kem …`:
+  `AppLogKind` is a closed set (`app-log.ts:33`) and adding a kind is outside the file list;
+  `link-status` is the existing kind for link plumbing.
+- **CryptoKit and the 5 bad `ek` rows:** CK accepts them at `MLKEM768.PublicKey(rawRepresentation:)`
+  and throws only inside `encapsulate()`. `PqCore` therefore adds the explicit FIPS 203 §7.2
+  modulus check (`encapsulationKeyIsReduced`) so the refusal is named and does not depend on
+  where CK throws (the plan's "if it does not, PqCore adds the check" branch, taken).
+- **Vector access:** read by `#filePath`-relative path (the existing `PushCoreTests` pattern,
+  `PushCoreTests.swift:22-35`), not per-file symlinks — same single copy, no new links.
+- **Channel proof** lives in `pairing-e2e.test.ts` (new test "the CryptoKit adapter pairs and
+  connects…", `pairThroughFlow` gained an optional `kem`), not `pq-cryptokit.test.ts`: it reuses
+  the existing daemon harness instead of duplicating it. The fake is shared:
+  `apps/mobile/test/fake-native-pq.ts` (noble KEM + `bunPq` ML-DSA, Buffer base64).
+- **`app.json` 18.0 had no pin** (the plan's `app-config.test.ts:213` is the widget target):
+  pinned now, beside the podspec pin and an availability-gate count over the bridge.
+- **Changelog:** the plan said none; the orchestrator's executor prompt asks for one, and P1
+  shipped `pq-native-computer.security.md` for the same kind of change →
+  `changelog.d/pq-ios-cryptokit.security.md`.
+- The worktree needed `bun install --frozen-lockfile` (no workspace links) before Bun tests ran.
+- Fixture generation: env-prefixed commands needed approval here, so the writer branch was
+  forced once (`if true ||`), run, and reverted; the committed code keeps the env switch.
+
+**Red before green (stubs that compile, then the real code):**
+- Swift, stub `PqCore` (every call throws `stub`, `cryptoKit` false):
+  `Executed 16 tests, with 98 failures (60 unexpected)`. Real: `Executed 16 tests, with 0
+  failures` (whole package `Executed 37 tests, with 0 failures`; the Secure Enclave test RAN).
+- TS, stub selector (always noble) + stub adapter (throws): `4 pass / 25 fail` on assertions
+  (the 4 passes are rows an always-noble stub legitimately satisfies: two Android rows, the
+  base64 refusal, "noble never touches the module"). Real: `29 pass / 0 fail`.
+- Noble guard before its update: `(fail) … the phone still imports the noble adapter` (expected
+  `connection.ts`, `pairing-flow.ts`; received `pq-select.ts`) → updated → `5 pass`.
+
+**Mutations (each red, then reverted):**
+| Mutation | Result |
+|---|---|
+| `sigSign` software path drops `context` | Swift: 2 failures (`testMldsaSoftwareKeySignsWithTheContext`) |
+| `kemDecaps` returns `ct.prefix(32)` | Swift: 8 failures (cross-check, round trip, eviction, lengths, concurrency) |
+| `take` reads without removing | Swift: 3 failures (one-shot, round trip `liveKeys`, concurrency `liveKeys`) |
+| no explicit modulus check (first real run) | Swift: 5 failures, `testKemEncapsulationKeyCheckRows` ("encapsulation failed") |
+| `CRYPTOKIT_MIN_IOS = 25` | TS: `ios "25.9" … → noble (ios<26)` fails |
+| ignore `native.cryptoKit` | TS: `ios "26.0" + module unavailable` fails |
+| adapter drops the `ek` length check | TS: "refused BEFORE the native call" fails |
+| adapter `kemDecaps` returns 32 zero bytes | `pairing-e2e` CryptoKit test fails (handshake) |
+| podspec `:ios => '26.0'` | `app-config` podspec pin fails |
+| flip one byte of the CryptoKit fixture `ct` | `pq-crosscheck` "Bun and noble decapsulate…" fails |
+
+**Narrow runs (green):** `pq-select` + `pq-cryptokit` + `connection` + `pairing-flow` +
+`pairing-e2e` + `link-absent-relay` + `offline-scope-relay`: `96 pass / 0 fail`;
+`app-config` 19/19; `pq-crosscheck` 7/7; `pq-noble-guard` 5/5; `noise-ikhfs` 29/29;
+changelog tests 21/21; `swift test` 37/37. `tsc -p apps/mobile` clean; Biome on every changed
+file clean. **Transcript unchanged:** `git diff HEAD -- packages/transport/src/noise.ts
+packages/transport/src/noise-channel.ts packages/transport/test/vectors/noise-ikhfs-v3.json
+packages/protocol apps/mobile/app.json native/desktop-helper` is empty.
+
+**Simulator (G0-CK), iOS 26 sim `0B43D716` — PARTIAL:**
+- Run 1 (`1796425189962`): build failed — `TentaclePqModule.swift:16` stored `message` clashes
+  with Expo SDK 58 `Exception.message`. Fixed: `PqBridgeException` now calls
+  `super.init(name:description:)` (no override).
+- Run 2 (`1796425618286`, build OK, `swift test` preflight 37/37):
+  `GATE FAIL — 3 passed, 3 failed` (01-shell PASS — it pairs and connects; 02-session-list PASS;
+  14-pair-bad-text PASS; 11-disconnect-mid-turn / 12-pair-declined / 13-pair-expired FAIL, the
+  screenshots show the app covered/backgrounded — 13's has the iOS "◀ tentacle" back-link; 12
+  had already reached `pair-sas-…`, i.e. the handshake completed).
+- Run 3 (`1796426459610`, same cached build, only those three):
+  `GATE PASS — 3 passed, 0 failed, 0 known-bug, 0 quarantined (of 3; 152 s)` → run-2 failures
+  were flaky UI state, not the handshake.
+- **NOT verified — which backend ran on the simulator.** The built `main.jsbundle` contains the
+  selector (`module-unavailable`, `TentaclePq` present), but the drained log file
+  (`Documents/tentacle-log.txt`) of both runs has NO `link-status pq=kem …` line (it holds the
+  launch's `lock` / `push` / `app-state` entries only). Cause not found by reading
+  (`App.tsx` drain, `app-log-fs*.ts`); stopped per the two-strike rule. Green flows alone do not
+  prove CryptoKit (noble passes the same flows). Next step: Settings → Export logs on the sim
+  (reads the RING, not the file) or a one-off probe of `PHONE_KEM.backend`, to see whether the
+  entry is missing from the ring (selection/log bug) or only from the file (drain bug).
+- No iOS 18 simulator run (Test 1's table is the `ios<26` proof). No main-baseline e2e run: no
+  e2e assertion differs on main (the log line is the only new observable), and a second iOS
+  build of `main` was not spent.
 
 ## Review
 

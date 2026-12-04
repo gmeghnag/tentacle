@@ -24,9 +24,15 @@ let package = Package(
         // only, compiled from the module's own sources through `Sources/ClockCore`,
         // pinned to `apps/mobile/test/fixtures/clock-format-v1.json`.
         .target(name: "ClockCore"),
+        // The iPhone's post-quantum primitives (docs/feat/pq-ios-cryptokit.md):
+        // Foundation + CryptoKit only, compiled from `modules/tentacle-pq/ios/PqCore`
+        // and run against the NIST ACVP tables and the cross-check fixtures in
+        // `packages/transport/test/vectors/`. Its APIs need macOS 26: the suite
+        // FAILS on an older host, never a vacuous green.
+        .target(name: "PqCore"),
         .testTarget(
             name: "PushCoreTests",
-            dependencies: ["PushCore", "LACore", "ClockCore"],
+            dependencies: ["PushCore", "LACore", "ClockCore", "PqCore"],
             path: "Tests/PushCoreTests"
         ),
     ]

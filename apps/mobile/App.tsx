@@ -152,6 +152,8 @@ import { inUseCopies, prunePhotoCopies } from "./src/photo-copies.ts";
 import { PHOTO_SETTINGS } from "./src/photo-settings-expo.ts";
 import type { PhotoSettings } from "./src/photo-settings-store.ts";
 import { photosRoot, pickFromLibrary, takePhoto } from "./src/photo-source.ts";
+import { TENTACLE_PQ } from "./src/pq-native-expo.ts";
+import { selectPhoneKem } from "./src/pq-select.ts";
 import { trackLink } from "./src/probe-link.ts";
 import {
   type SectionInputs,
@@ -402,6 +404,24 @@ const APP_LOG_FILE = createAppLogFile(APP_LOG_FILES);
 // The perf trace (docs/fix/mobile-fan-jank-device.md): `grep ptrace` in an export.
 PERF.attach(APP_LOG);
 AppState.addEventListener("change", (state) => PERF.appState(state));
+
+/**
+ * The phone's ML-KEM backend, chosen ONCE per process (docs/feat/pq-ios-cryptokit.md
+ * O1/O2): CryptoKit on iOS 26+ with the `TentaclePq` module, noble otherwise.
+ * Every dial and every pairing uses this same object; the choice is one log line
+ * (`link-status pq=kem backend=… reason=…`) so an export and the e2e run show it.
+ */
+const PHONE_KEM = selectPhoneKem({
+  os: Platform.OS,
+  osVersion: String(Platform.Version),
+  native: TENTACLE_PQ,
+  random: phoneRandom,
+});
+APP_LOG.log("info", "link-status", {
+  pq: "kem",
+  backend: PHONE_KEM.backend,
+  reason: PHONE_KEM.reason,
+});
 
 /**
  * The app-switcher cover (D4, Owner Q2/Q3): the stock native blur Step 0 proved
@@ -805,6 +825,7 @@ const LINKS = createLinkRegistry<ComputerLink>({
     const link = await openComputer(record, {
       WebSocket: WebSocket as never,
       random: phoneRandom,
+      kem: PHONE_KEM.kem,
       diagnosis: diagnoserFor(id),
       log: APP_LOG,
       onAnswered: (address) => KEYCHAIN_STORE.setLastAddress(id, address),
@@ -1134,6 +1155,7 @@ function PairRoute({
       store: KEYCHAIN_STORE,
       dial: phoneDial,
       random: phoneRandom,
+      kem: PHONE_KEM.kem,
       dispatch,
       signal: controller.signal,
     }).then((outcome) => {

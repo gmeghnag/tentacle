@@ -38,8 +38,8 @@ import {
   isRelayDeviceAddress,
 } from "@tentacle/protocol";
 import type { ByteCarrier, DuplexChannel } from "@tentacle/transport";
-import { nobleKem } from "@tentacle/transport/kem";
 import type { Random } from "@tentacle/transport/noise";
+import type { PqKem } from "@tentacle/transport/pq-native";
 import { type AppLog, type AppLogField, createAppLog, errorShape } from "./app-log.ts";
 import type { StoredComputer } from "./computers.ts";
 import { createForegroundGate } from "./foreground-gate.ts";
@@ -86,6 +86,12 @@ export interface OpenComputerDeps {
   readonly WebSocket: RNWebSocketCtor;
   /** Randomness for the Noise handshake (`expo-crypto` on the phone: Hermes has no WebCrypto). */
   readonly random: Random;
+  /**
+   * The ML-KEM backend for the handshake, REQUIRED like `random` (the channel has
+   * no default): the app passes the ONE backend `selectPhoneKem` chose for this
+   * process — CryptoKit on iOS 26+, noble elsewhere (docs/feat/pq-ios-cryptokit.md).
+   */
+  readonly kem: PqKem;
   /**
    * The diagnosis to feed, when the caller keeps ONE per computer: a dial that
    * fails THREE times across mounts (a computer reset, F-L3) can only be called
@@ -378,8 +384,7 @@ export async function openComputer(
           staticKey: deviceKey,
           remoteStatic,
           random: deps.random,
-          // The phone's ML-KEM stays noble until its native backends ship (D1).
-          kem: nobleKem(deps.random),
+          kem: deps.kem,
         })();
         phase("dial-confirm", { ok: true });
         return secure;

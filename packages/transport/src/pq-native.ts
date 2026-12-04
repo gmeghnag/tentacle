@@ -3,7 +3,8 @@
  * shares, and nothing else (docs/feat/pq-native-computer.md). No implementation
  * and no noble module: this module is safe to reach from any end,
  * including Hermes. A backend is passed in, never defaulted — `pq-bun.ts` (the
- * computer's BoringSSL) and `kem.ts`'s `nobleKem` (the phone, until P2–P4).
+ * computer's BoringSSL), the iPhone's CryptoKit (iOS 26+, `apps/mobile/src/pq-cryptokit.ts`,
+ * docs/feat/pq-ios-cryptokit.md) and `kem.ts`'s `nobleKem` (the phone elsewhere, until P3–P4).
  *
  * Every operation is async: WebCrypto is, and a seam that is async at both ends
  * keeps one shape (the sync noble path is wrapped, not branched to).
@@ -46,7 +47,7 @@ export type KemKeyHandle = { readonly [KEM_KEY_HANDLE]: true };
 /** ML-KEM-768, FIPS 203. */
 export interface PqKem {
   /** Which implementation answered — for a log line, never for a decision. */
-  readonly backend: "bun-boringssl" | "noble";
+  readonly backend: "bun-boringssl" | "noble" | "cryptokit";
   /** A fresh ephemeral keypair, from the backend's own randomness. */
   kemKeygen(): Promise<{ readonly ek: Uint8Array; readonly dk: KemKeyHandle }>;
   kemEncaps(ek: Uint8Array): Promise<{ readonly ct: Uint8Array; readonly ss: Uint8Array }>;

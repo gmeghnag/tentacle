@@ -10,6 +10,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { encodeBase64Url } from "@tentacle/protocol";
+import { nobleKem } from "@tentacle/transport/kem";
 import { systemRandom } from "@tentacle/transport/noise";
 import { type RunningRelay, startRelay } from "../../relay/src/server.ts";
 import type { StoredComputer } from "../src/computer-store.ts";
@@ -74,6 +75,7 @@ describe("a stopped project over the relay (4404)", () => {
       const attempt = openComputer(record, {
         WebSocket: PhoneWebSocket,
         random: systemRandom,
+        kem: nobleKem(systemRandom),
         diagnosis,
       }).then(
         () => "linked",
