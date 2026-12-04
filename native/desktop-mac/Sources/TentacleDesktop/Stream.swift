@@ -44,40 +44,51 @@ struct StreamAccessUnit: Equatable {
 /// Generic over the capture handle so the race is unit-tested with no screen
 /// capture and no TCC grant (`StreamLifecycleTests`).
 final class StreamLifecycle<Handle: AnyObject>: @unchecked Sendable {
+    /// Idle = never armed (nothing runs yet), running = `start()` owns it,
+    /// stopped = a `stop()` landed. Idle and stopped are kept apart because a
+    /// stop that lands BEFORE `start()` must NOT be cleared by its `arm()`
+    /// (Review round 2): the stop is recorded, and the later `arm()` refuses.
+    private enum Stage { case idle, running, stopped }
+
     private let lock = NSLock()
-    /// Nothing runs before `arm()`: a `stop()` on a never-started pipeline is a
-    /// no-op, and `start()` cannot adopt into a stage nobody armed.
-    private var stopped = true
+    private var stage: Stage = .idle
     private var handle: Handle?
     private var tick: DispatchSourceTimer?
     private var assertion: IOPMAssertionID = 0
 
-    /// Called by `start()` before it awaits: from here `stop()` can win.
-    func arm() {
+    /// Called by `start()` at its ENTRY point, BEFORE its first await: from here
+    /// `stop()` can win. `false` = a stop already landed (before or during
+    /// `start()`), so the caller starts nothing and adopts nothing.
+    @discardableResult
+    func arm() -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        stopped = false
+        guard stage == .idle else { return false }
+        stage = .running
+        return true
     }
 
+    /// Idle counts as stopped: nothing runs before `arm()`.
     var isStopped: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return stopped
+        return stage != .running
     }
 
     var isRunning: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return handle != nil && !stopped
+        return handle != nil && stage == .running
     }
 
     /// True exactly ONCE, so every stop path stays idempotent and two of them can
-    /// never both stop the capture.
+    /// never both stop the capture. `idle` counts: a stop that lands before
+    /// `start()` is RECORDED (and so refuses the later `arm()`), not dropped.
     func markStopped() -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard !stopped else { return false }
-        stopped = true
+        guard stage != .stopped else { return false }
+        stage = .stopped
         return true
     }
 
@@ -86,7 +97,7 @@ final class StreamLifecycle<Handle: AnyObject>: @unchecked Sendable {
     func adopt(_ started: Handle) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard !stopped else { return false }
+        guard stage == .running else { return false }
         handle = started
         return true
     }
@@ -95,7 +106,7 @@ final class StreamLifecycle<Handle: AnyObject>: @unchecked Sendable {
     func adopt(tick timer: DispatchSourceTimer) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard !stopped else { return false }
+        guard stage == .running else { return false }
         tick = timer
         return true
     }
@@ -104,7 +115,7 @@ final class StreamLifecycle<Handle: AnyObject>: @unchecked Sendable {
     func adopt(assertion id: IOPMAssertionID) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard !stopped else { return false }
+        guard stage == .running else { return false }
         assertion = id
         return true
     }
@@ -184,6 +195,13 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     /// `no_such_window` (gone), `no_permission` (Screen Recording revoked) or
     /// `internal` (no hardware encoder, capture refused) with nothing left behind.
     func start() async throws {
+        // The stage is armed at the ENTRY point, before any await. Review round
+        // 2: arming after `SCShareableContent` let a `stop()` that landed during
+        // that await be overwritten by `arm()`, so a non-lease stop (LV1c
+        // `stream_stop`, LV1b's sidecar gone) was lost and capture, the tick and
+        // `NoDisplaySleep` all started anyway. `false` = a stop already landed:
+        // nothing may be created after it.
+        guard lifecycle.arm() else { return }
         let content: SCShareableContent
         do {
             content = try await SCShareableContent.excludingDesktopWindows(
@@ -192,6 +210,8 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         } catch {
             throw captureFailure(error)
         }
+        // …and a `stop()` that landed during that await: no capture is created.
+        guard !lifecycle.isStopped else { return }
         guard let target = content.windows.first(where: { $0.windowID == windowID }) else {
             throw HelperError(code: FailureCode.noSuchWindow, message: "window \(windowID) is gone")
         }
@@ -213,9 +233,8 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         configuration.queueDepth = STREAM_QUEUE_DEPTH
         let filter = SCContentFilter(desktopIndependentWindow: target)
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
-        // Ready before the first frame can land on `queue`, and ARMED before the
-        // await below: from here `stop()` can win the handshake.
-        lifecycle.arm()
+        // Ready before the first frame can land on `queue` (`start()` armed the
+        // stage at its entry, so `stop()` can win the handshake from here on).
         firstFrame = true
         visibility = .visible
         lastPixelsAt = clock()

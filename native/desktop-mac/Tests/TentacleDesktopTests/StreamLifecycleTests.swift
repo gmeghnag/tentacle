@@ -74,13 +74,20 @@ final class StreamLifecycleTests: XCTestCase {
         XCTAssertFalse(lifecycle.isRunning)
     }
 
-    // A pipeline that never started is already «stopped»: a stop() before
-    // start() (a lease that dies during setup) may not arm anything.
-    func testAStopBeforeStartLeavesTheStageDisarmed() {
+    // A `stop()` that lands BEFORE `start()` (a lease that dies during setup,
+    // LV1c's `stream_stop`, LV1b's sidecar gone) is RECORDED, and the `start()`
+    // that follows refuses to arm — so nothing is adopted and nothing runs.
+    // Review round 2: `arm()` used to clear the stop unconditionally, so the
+    // stage was re-armed and capture, the tick timer and `NoDisplaySleep` all
+    // started for a pipeline that had already been stopped.
+    func testAStopBeforeStartIsRecordedAndRefusesToArm() {
         let lifecycle = StreamLifecycle<Handle>()
+        XCTAssertTrue(lifecycle.isStopped, "idle counts as stopped: nothing runs yet")
+        XCTAssertTrue(lifecycle.markStopped(), "the stop is recorded, not dropped")
+        XCTAssertFalse(lifecycle.arm(), "a later start() may not arm over a stop")
         XCTAssertTrue(lifecycle.isStopped)
-        XCTAssertFalse(lifecycle.markStopped(), "nothing to stop before start()")
         XCTAssertFalse(lifecycle.adopt(Handle()), "a later start() adopts nothing")
+        XCTAssertFalse(lifecycle.isRunning)
     }
 
     // The handshake is on the latch thread AND on `queue`: exactly one of many
@@ -125,6 +132,21 @@ final class StreamLifecycleTests: XCTestCase {
             pipeline.responds(to: NSSelectorFromString("stream:didStopWithError:")),
             "a capture that died must reach the pipeline"
         )
+    }
+
+    // The pipeline-level property of Review round 2: `start()` arms at its
+    // ENTRY point, before its first await, so a `stop()` that lands before it
+    // is reached wins and the pipeline never starts (no capture, no tick, no
+    // power assertion). Mutation: arm after the first await, or let `arm()`
+    // clear a recorded stop → `start()` goes on to ScreenCaptureKit and throws
+    // here (red).
+    func testAPipelineStoppedBeforeStartNeverStarts() async throws {
+        let pipeline = makePipeline()
+        pipeline.stop()
+        try await pipeline.start()
+        XCTAssertTrue(pipeline.lifecycle.isStopped, "the stop before start() still wins")
+        XCTAssertFalse(pipeline.isRunning, "a pipeline stopped before start() stays stopped")
+        XCTAssertNil(pipeline.lifecycle.takeResources().handle, "no capture was adopted")
     }
 
     // …and the callback does the thing the leak needed: it stops, so no tick,

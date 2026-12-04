@@ -573,6 +573,70 @@ capture + the TCC grant) — covered by the seam's tests, to be re-checked in LV
 when `stop()` is called from the latch thread; a real stream error (grant revoked
 mid-stream) is likewise LV1c territory.
 
+### Fix round 2
+
+*— claude-opus-5-5, 2026-12-04 (executor of Review round 2; the harness does not
+expose the model id — recorded as this session's Claude model)*
+
+One finding, the MEDIUM left over from #2. Fixed; the rest of Review round 2's
+verdict stands unchanged.
+
+**#2 (MEDIUM) — a `stop()` that lands before or during `start()` wins.**
+Root cause: `StreamLifecycle` kept ONE bool `stopped = true` for both «never
+armed» and «stopped», and `arm()` cleared it unconditionally — and `start()` armed
+AFTER its first await (`SCShareableContent`), so a stop landing in that window
+was overwritten and capture, the tick timer and `NoDisplaySleep` all started.
+Now (`Stream.swift`): a three-state `Stage` (`idle`/`running`/`stopped`);
+`arm()` returns `Bool` and refuses unless `idle`; `markStopped()` records the
+stop from `idle` too (it used to be dropped); `isStopped` = `stage != .running`,
+`isRunning` = handle adopted and still running; the three `adopt(…)` guards test
+`stage == .running`. `start()` arms at its ENTRY, before any await, and returns
+done if `arm()` is false, plus one early bail right after the await so no capture
+or encoder is created for a stop that landed during it. `arm()` is
+`@discardableResult` and the pipeline-level test is the only caller that needs
+the value.
+
+RED, on the pre-fix code, on the assertions (not imports):
+
+```
+StreamLifecycleTests.swift:86: XCTAssertTrue failed - the stop is recorded, not dropped
+StreamLifecycleTests.swift:88: XCTAssertTrue failed - a later start() may not arm over a stop
+StreamLifecycleTests.swift:89: XCTAssertFalse failed - a later start() adopts nothing
+StreamLifecycleTests.swift:90: XCTAssertFalse failed
+testAPipelineStoppedBeforeStartNeverStarts: failed: caught error:
+  "HelperError(code: "no_permission", message: "Screen Recording")"
+   (start() went on to ScreenCaptureKit after a recorded stop — the property)
+Executed 2 tests, with 5 failures
+```
+
+Green after: `Test Case … testAStopBeforeStartIsRecordedAndRefusesToArm passed`,
+`testAPipelineStoppedBeforeStartNeverStarts passed` (the pipeline test now returns
+at `start()`'s entry, so it never touches ScreenCaptureKit — 0.001 s).
+
+Mutations (both reverted, tree clean):
+- `arm()`'s guard neutered (`stage == .idle || true`) = the pre-fix «arm clears
+  the stop» → both new tests red: `:87 XCTAssertFalse failed - a later start()
+  may not arm over a stop`, `:90`, and the pipeline test throws `no_permission`.
+- `guard lifecycle.arm() else { return }` moved back BELOW the
+  `SCShareableContent` await = the pre-fix placement → the pipeline test red with
+  `failed: caught error: "HelperError(code: "no_permission")"`, i.e. it pins «arm
+  at the entry point», not merely «arm exists».
+
+Tests: `testAStopBeforeStartLeavesTheStageDisarmed` (it pinned the OLD, buggy rule
+that a pre-start stop is dropped) is replaced by
+`testAStopBeforeStartIsRecordedAndRefusesToArm`, and
+`testAPipelineStoppedBeforeStartNeverStarts` covers the `StreamPipeline.start()`
+side the old test explicitly could not.
+
+**Gate (narrow):** `swift test` in `native/desktop-mac` → `Executed 135 tests,
+with 1 test skipped and 0 failures` (skip = the opt-in QP sweep; 134 before, one
+test replaced by two). No TS file touched → no `bun run lint`/`typecheck` surface,
+no changelog fragment (owner rule for this doc).
+
+**Unverified:** the same interleaving against a live `SCStream` (LV1c): a real
+stop from the latch thread during a real `SCShareableContent` await. The seam now
+records the stop, so the only remaining risk is the OS call itself.
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-04 (fresh context; SAME model as planner and resuming executor — shared blind spots possible)*
