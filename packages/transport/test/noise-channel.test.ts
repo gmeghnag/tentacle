@@ -1782,6 +1782,108 @@ describe("the injected KEM backend is the one that runs", () => {
     expect(raw.sent()).toBe(1);
   });
 
+  /** A responder held inside its encapsulation, message 1 read and the verdict given. */
+  async function heldInEncaps(verdict: boolean) {
+    const daemon = fakeKem({ defer: "encaps" });
+    const timer = fakeTimer();
+    const [a, b] = pair();
+    const rawB = counted(b);
+    const res = track(
+      noiseResponder(rawB.ch, {
+        staticKey: DAEMON,
+        authorize: () => verdict,
+        random: rng(60),
+        kem: daemon.kem,
+        timer,
+      }),
+    );
+    a.send(v3(handshakeMessage1()));
+    await ticks();
+    expect(daemon.counts.encaps).toBe(1);
+    expect(res.state).toBe("pending");
+    return { daemon, timer, a, rawB, res };
+  }
+
+  for (const verdict of [true, false]) {
+    const answer = verdict ? "allow" : "deny";
+    test(`a close while encaps is pending (${answer}) → closed, then message 2 is never sent`, async () => {
+      const held = await heldInEncaps(verdict);
+      held.a.close();
+      await ticks();
+      expect(kindOf(held.res)).toBe("closed");
+      await held.daemon.release();
+      expect(held.rawB.sent()).toBe(0);
+    });
+
+    test(`a timeout while encaps is pending (${answer}) → timeout, then message 2 is never sent`, async () => {
+      const held = await heldInEncaps(verdict);
+      held.timer.fire();
+      await ticks();
+      expect(kindOf(held.res)).toBe("timeout");
+      await held.daemon.release();
+      expect(held.rawB.sent()).toBe(0);
+    });
+  }
+
+  test("a frame while encaps is pending → handshake-failed, then message 2 is never sent", async () => {
+    const held = await heldInEncaps(true);
+    held.a.send(v3(handshakeMessage1()));
+    await ticks();
+    expect(kindOf(held.res)).toBe("handshake-failed");
+    expect((held.res.error as NoiseError).message).toContain("unexpected frame");
+    await held.daemon.release();
+    expect(held.rawB.sent()).toBe(0);
+  });
+
+  /** An initiator held inside its decapsulation: message 1 sent, message 2 read. */
+  async function heldInDecaps() {
+    const client = fakeKem({ defer: "decaps" });
+    const timer = fakeTimer();
+    const [a, b] = pair();
+    const raw = counted(a);
+    const ini = track(
+      noiseInitiator(raw.ch, {
+        staticKey: DEVICE,
+        remoteStatic: DAEMON_PUB,
+        random: rng(),
+        kem: client.kem,
+        timer,
+      }),
+    );
+    track(
+      noiseResponder(b, {
+        staticKey: DAEMON,
+        authorize: () => true,
+        random: rng(60),
+        kem: fakeKem().kem,
+        timer: fakeTimer(),
+      }),
+    );
+    await ticks();
+    expect(client.counts.decaps).toBe(1);
+    expect(ini.state).toBe("pending");
+    expect(raw.sent()).toBe(1);
+    return { client, timer, b, raw, ini };
+  }
+
+  test("a close while decaps is pending → closed, then the confirm is never sent", async () => {
+    const held = await heldInDecaps();
+    held.b.close();
+    await ticks();
+    expect(kindOf(held.ini)).toBe("closed");
+    await held.client.release();
+    expect(held.raw.sent()).toBe(1);
+  });
+
+  test("a timeout while decaps is pending → timeout, then the confirm is never sent", async () => {
+    const held = await heldInDecaps();
+    held.timer.fire();
+    await ticks();
+    expect(kindOf(held.ini)).toBe("timeout");
+    await held.client.release();
+    expect(held.raw.sent()).toBe(1);
+  });
+
   test("a keygen rejection before message 1 is loud, sends nothing and is not a violation", async () => {
     const client = fakeKem({ failsOn: "keygen" });
     const [a] = pair();

@@ -322,7 +322,108 @@ Red before green (AGENTS §9); record each red run and each mutation in Executio
 
 ## Execution
 
-*— (empty)*
+*— The first execution pass (deepseek, `7b18cef3` + `217979de`) recorded nothing here.*
+
+### Fix round 1
+
+*— claude-sonnet-5-5, 2026-12-04*
+
+No production source changed; tests, vector notes, README, changelog and this section only.
+
+**F1 (gate red).** `pq-noble-guard.test.ts` now pins the phone's three `./kem`
+importers (`connection.ts`, `kem-timing-expo.ts`, `pairing-flow.ts`). Before:
+`4 pass 1 fail` (`+ apps/mobile/src/connection.ts`, `+ …/pairing-flow.ts`); after: green.
+
+**F2 (Step 1 STOP gate): PASSES — but recorded after the code, not before it.**
+Network downloads were refused in this round, so the evidence uses the copies the
+earlier runs saved under `.tentacle/tmp/`, checked by git blob id against the saved
+tree listings at the two commits (listings not re-fetched):
+
+| File | Blob id = listing's |
+|---|---|
+| Bun `scripts/build/deps/boringssl.ts` (tree `c6da4a4d…`) | `9db3b212…` |
+| BoringSSL `crypto/fipsmodule/mlkem/mlkem.cc.inc` (tree `41bf9b59…`) | `f0ef6339…` |
+| BoringSSL `crypto/fipsmodule/mldsa/mldsa.cc.inc` (tree `41bf9b59…`) | `5b332404…` |
+
+Pin: `boringssl.ts:27` `const BORINGSSL_COMMIT = "41bf9b59c2ebf277a7aa427e1ecad5cc80dd4d4f";`.
+
+ML-KEM decaps, `mlkem.cc.inc:1155-1174` (no branch, no early return):
+```cpp
+  decrypt_cpa(decrypted, priv, ciphertext);
+  ...
+  encrypt_cpa(expected_ciphertext, &priv->pub, decrypted,
+              key_and_randomness + 32);
+  uint8_t failure_key[32];
+  kdf(failure_key, priv->fo_failure_secret, ciphertext, ciphertext_len);
+  uint8_t mask = constant_time_eq_int_8(
+      CRYPTO_memcmp(ciphertext, expected_ciphertext, ciphertext_len), 0);
+  for (int i = 0; i < MLKEM_SHARED_SECRET_BYTES; i++) {
+    out_shared_secret[i] =
+        constant_time_select_8(mask, key_and_randomness[i], failure_key[i]);
+  }
+```
+`decrypt_cpa` (`:1023-1041`) is straight-line; `reduce_once` (`:210-223`) is a mask
+select; `compress` (`:948-961`) is Barrett reduction with `constant_time_lt_w`.
+`CONSTTIME_DECLASSIFY` covers public values only: `rho` (`:1076`), `t` (`:1088`),
+the output ciphertext (`:1318`).
+
+ML-DSA signing, `mldsa.cc.inc:1908-1987`: the only `continue`s are the two FIPS 204
+rejection checks, each on a declassified combined bit:
+```cpp
+    if (constant_time_declassify_w(
+            constant_time_ge_w(z_max, gamma1<K>() - beta<K>()) |
+            constant_time_ge_w(r0_max, gamma2<K>() - beta<K>()))) {  // :1955-1957
+      continue;
+    ...
+    if (constant_time_declassify_w(constant_time_ge_w(ct0_max, gamma2<K>()) |
+                                   constant_time_lt_w(omega<K>(), h_ones))) {  // :1974-1975
+      continue;
+    ...
+    // Although computed with the private key, the signature is public.
+    CONSTTIME_DECLASSIFY(values->sign.c_tilde, sizeof(values->sign.c_tilde));  // :1985
+```
+One more declassification the eval did not name: `SampleInBall` (`:1308-1342`,
+called at `:1929`) declassifies the SHAKE output of the challenge seed (`:1325,1334`);
+its rejection loop and memory pattern leak the challenge before a rejected attempt is
+dropped. Upstream's comment (`:1321-1324`) argues it safe; it is the sampling FIPS 204
+Algorithm 29 prescribes and reads no long-term key. Judged inside the gate's criterion.
+
+**F3 (O6).** Added `changelog.d/pq-native-computer.security.md`; README paragraph now
+says the computer uses Bun's BoringSSL and only the phone uses noble.
+
+**F4 (untested failure modes).** `noise-channel.test.ts`: close and timeout while
+encaps is pending (allow and deny), a frame while encaps is pending, close and timeout
+while decaps is pending; each resolves the held op afterwards and asserts nothing more
+was sent. 82 tests in the file, green.
+
+**F5 (O5).** `test/vectors/README.md` documents `mldsa65-acvp.json` (commit, SHA-256
+and size of the four ACVP files) and `pq-crosscheck-v1.json` (how each row was made).
+Checked: all 25 keyGen rows (75 fields) and 15 external/pure sigVer rows (90 fields)
+equal the saved upstream files, 0 differences; the two earlier runs' downloads have
+identical SHA-256. Not re-fetched in this round (no network).
+
+**Mutations** (`.tentacle/tmp/pq-native-computer/mutate.ts`, file restored after each):
+```
+M1 responder re-check after encaps removed [noise-channel.ts:665] → 77 pass, 5 fail
+M2 initiator re-check after decaps removed [noise-channel.ts:525] → 79 pass, 3 fail
+M3 initiator re-check after keygen removed [noise-channel.ts:565] → 80 pass, 2 fail
+M4 noble import re-added in noise.ts → 4 pass, 1 fail (only kem.ts imports it)
+M5 context dropped in sigSign → 14 pass, 1 fail (sign/verify binds the context)
+M6 kemDecaps returns the ciphertext head → 14 pass, 1 fail (round trip)
+```
+
+**Checks.** Five transport test files + `scripts/test`: 480 pass, 0 fail; Biome clean
+on the changed test files. Simulator, `--only 02-session-list,12-pair-declined` (real
+pairing and connect, app on noble ↔ computer on Bun):
+```
+02-session-list   PASS    51       1
+12-pair-declined  PASS    46       1
+GATE PASS — 2 passed, 0 failed, 0 known-bug, 0 quarantined (of 2; 97 s)
+```
+The full e2e suite was not run. The one-off `bun build` bundle grep (Tests, Gate) was
+not run (command refused); the source guard covers the imports. To verify:
+`bun build packages/cli/src/main.ts --target bun --outfile <scratch file>`, then search
+the output for `@noble/post-quantum`.
 
 ## Review
 

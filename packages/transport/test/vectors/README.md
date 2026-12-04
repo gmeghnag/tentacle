@@ -161,3 +161,46 @@ each). Hex is NIST's (upper case). To refresh: download the four files into an
 empty directory, parse them as JSON only (untrusted data), keep the 768 groups,
 and update the commit and hashes above; the test pins the counts. Never
 hand-edit or self-generate this file: it is the independent check.
+
+## `mldsa65-acvp.json`
+
+Drives `../pq-bun-acvp.test.ts` (docs/feat/pq-native-computer.md). The NIST ACVP
+ML-DSA-65 vectors (FIPS 204 final), trimmed from `usnistgov/ACVP-Server`
+`gen-val/json-files/ML-DSA-keyGen-FIPS204` and `ML-DSA-sigVer-FIPS204`
+(`prompt.json` joined to `expectedResults.json` by `tgId`/`tcId`), upstream
+commit `c719d09ba78c58c8a2083f0967c23fafb2e088bc`:
+
+| Source file | SHA-256 | Bytes |
+|---|---|---|
+| `ML-DSA-keyGen-FIPS204/prompt.json` | `e452891e6849605ece0dedaf0d4cd216cda283abd950d7503921e7b46a3f7953` | 10062 |
+| `ML-DSA-keyGen-FIPS204/expectedResults.json` | `2de20e48f07d0e3895b84197917f564504670f17c368a36eae1eed4bc20dbf85` | 873632 |
+| `ML-DSA-sigVer-FIPS204/prompt.json` | `c079f98addbde09bb8a577fa37683fa592a32e82ea116f1de21c91eda8c8c9bb` | 3233913 |
+| `ML-DSA-sigVer-FIPS204/expectedResults.json` | `09404115e6ae01df4d7da39d26923f5e7d0f4f4aa8337968e06151ec322e4013` | 13956 |
+
+Kept: ML-DSA-65 only — all 25 keyGen rows (group 2) and the 15 sigVer rows of the
+external / pure group (group 3), the interface `bunPq` offers; the preHash and
+internal groups are dropped. Every kept field equals the source's. The four files
+were downloaded twice, by two separate runs on 2026-12-04, with identical hashes.
+To refresh: download them into an empty directory, parse them as JSON only
+(untrusted data), keep those groups, and update the commit and hashes above. Never
+hand-edit or self-generate this file: it is the independent check.
+
+## `pq-crosscheck-v1.json`
+
+Drives `../pq-crosscheck.test.ts`; the app's native backends (P2–P4) read the same
+bytes. **It is self-generated**: Bun 1.4.3's WebCrypto (BoringSSL) produced it, so
+it proves interoperability only because the test re-derives it with noble.
+
+- `kem[0]`, `kem[1]`: the seed (`d ‖ z`) of keyGen rows 0 and 1 of
+  `mlkem768-acvp.json`, the `ek` Bun derives from it (`raw-seed` import), and one
+  Bun encapsulation to that `ek` (`ct`, `ss`; random, so one run's).
+- `kem[2]`: implicit rejection — the seed of keyGen row 2, the ciphertext of
+  encapsulation row 1 (made for another key), and the `ss` Bun's decapsulation
+  answers. It has no `ek`.
+- `mldsa`: the seed of keyGen row 0 of `mldsa65-acvp.json`, its `pk`, and
+  `bunPq.sigSign` over the UTF-8 message `tentacle-pq-crosscheck/1` (hex in `msg`)
+  with the context `tentacle-e2e/4` (UTF-8 in `ctx`). Signing is hedged: one run's.
+
+To regenerate, repeat those steps with the same inputs (hex upper case) and run the
+test; the random `ct`, `ss` and `sig` change, the seeds, `ek`, `pk` and the
+implicit-rejection `ss` must not.

@@ -73,8 +73,12 @@ describe("noble is off the computer path", () => {
   test("the phone still imports the noble adapter through the subpath", async () => {
     // The listed gap (D1): the phone keeps noble until P2–P4. Pinned so the
     // guard above cannot be satisfied by deleting the phone's adapter instead.
+    // Three importers: the two call sites that pass `nobleKem` (connect and
+    // pairing) and the dev-only timing probe.
     expect(await matching(PHONE, /@tentacle\/transport\/kem/)).toEqual([
+      "apps/mobile/src/connection.ts",
       "apps/mobile/src/kem-timing-expo.ts",
+      "apps/mobile/src/pairing-flow.ts",
     ]);
   });
 });
