@@ -32,8 +32,10 @@ const strip = (s: string): string => s.replace(/\x1b\[[0-9;]*m/g, "");
 // are the property under test (same seam as `read-highlight.test.ts`).
 const level = chalk.level;
 // The SGR bytes below are the DARK palette's: pin the mode, so an ambient
-// light-terminal signal (`COLORFGBG`, the probe) cannot turn the header's dim
-// rows into the light palette's truecolor grey.
+// light-terminal signal (`COLORFGBG`, the probe) cannot rewrite them. Note dark
+// itself paints a truecolor grey (`gray` is SGR 90, so the header's rows carry
+// `38;2;140;140;140` at level 3): a bare `38;2;` is therefore not the property
+// either way — the sprite rows are asserted on the palette's own tones.
 const initialMode = themeMode();
 beforeAll(() => {
   chalk.level = 3;

@@ -10,7 +10,6 @@ import { LogSessionStore, type LogWrite } from "@tentacle/daemon";
 import { DELETE_CONTAINER_SUBCOMMAND } from "@tentacle/docker";
 import { DELETE_POD_SUBCOMMAND } from "@tentacle/k8s";
 import { APPS_EXIT_WAIT_MS } from "@tentacle/protocol";
-import { posixOnly } from "../../../scripts/test/support/posix-only.ts";
 import { type EngineHost, WorkloadNotFoundError } from "../src/engine-host.ts";
 import { provisionWorkload } from "../src/engine-runtime.ts";
 import { main } from "../src/index.ts";
@@ -1919,25 +1918,21 @@ describe("cli main: --engine", () => {
 
     // The hand-over dials the run's control socket. On POSIX that is an AF_UNIX
     // file path; win32's is a named pipe recorded in `owner.json`, and this
-    // fixture writes none, so nothing is dialable and the dial never settles
-    // (the same property is pinned OS-independently, with an injected `dial`, in
-    // `attach-run.test.ts`).
-    posixOnly("os")(
-      "a live relay on a terminal goes to the hand-over: no socket within its wait → S2's refusal, the TUI never mounted",
-      async () => {
-        // Mutation: refuse `plan.handover` up front (Phase A) → no runtime is built.
-        setup(live());
-        await withEnv(unreachable, async () => {
-          const r = await attached(["attach", "box"]);
-          expect(r.code).toBe(1);
-          expect(r.seen.runtimeBroker).toBeDefined();
-          expect(r.seen.tuiBroker).toBeUndefined();
-          expect(r.text).toContain("a detached run owns it");
-        });
-        rmSync(keptIndexDir(join(dir, "config")), { recursive: true, force: true });
-      },
-      15_000,
-    );
+    // fixture writes none, so `controlPathOf` falls back to a `.sock` path
+    // nothing listens at and the dial answers at once — the 5 s wait below is
+    // `noSocketMs`, the refusal under test, not a hang (measured natively).
+    test("a live relay on a terminal goes to the hand-over: no socket within its wait → S2's refusal, the TUI never mounted", async () => {
+      // Mutation: refuse `plan.handover` up front (Phase A) → no runtime is built.
+      setup(live());
+      await withEnv(unreachable, async () => {
+        const r = await attached(["attach", "box"]);
+        expect(r.code).toBe(1);
+        expect(r.seen.runtimeBroker).toBeDefined();
+        expect(r.seen.tuiBroker).toBeUndefined();
+        expect(r.text).toContain("a detached run owns it");
+      });
+      rmSync(keptIndexDir(join(dir, "config")), { recursive: true, force: true });
+    }, 15_000);
 
     /** A dead run of `at`, rm=true: the delete a redirect would inherit. */
     const deadRun = (at: KeptEntry, sessionId: string): void => {

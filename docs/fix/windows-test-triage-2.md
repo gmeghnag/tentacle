@@ -636,3 +636,118 @@ explanation checked against other rows — fails (1); after-count arithmetic —
 **Executor:** honest about reverted edits and unverified rows; too quick on the causes in 1 and 3.
 
 VERDICT: RC
+### Fix round 6
+
+*— deepseek, 2026-12-04*
+
+The orchestrator merged main (`108a9eae`: v0.13.0, post-quantum channel v3, one-shot session log,
+notices wording) and the owner approved one more round of access to the Windows test PC. Every
+finding of Review round 5 is closed **with runs on that machine**, not reasoning. The PC clone was
+updated by `git bundle` + `git apply` of this branch's diff (that machine has no GitHub); every run
+below was per file, serial, with `tasklist` idle, and nothing is left running.
+
+**1 — MEDIUM (skip at `main.test.ts:1924`): the row does NOT hang. It passes natively. Skip removed.**
+The skip lifted in the PC clone only (test timeouts as shipped):
+`bun test packages/cli/test/main.test.ts -t hand-over` → **2 pass / 0 fail**, the hand-over row
+`(pass)` in **5.15 s**, and bun **exited on its own** (file total 21.9 s). 5.15 s is the fixture's
+`noSocketMs` refusal (`attach-run.ts` `HANDOVER_TIMES.noSocketMs = 5000`), i.e. exactly the property
+under test: on win32 `controlPathOf` falls back to `<dir>/control.sock` (`attach-run.ts:174`), nothing
+listens there, `dialControl` fails at once, and the row's `code === 1` + «a detached run owns it» both
+hold. **There is no product bug in `tentacle attach` on Windows and no follow-up is needed.** The whole
+file, skip removed: **133 pass / 1 fail / 0 skip in 15.6 s** — the file *ends*; round 4's «>10 min, no
+summary» did not reproduce at this tree. Removed: `posixOnly("os")` + the stale comment
+(`packages/cli/test/main.test.ts:1920-1944`), its `os` pin entry and the now-unused import
+(`scripts/test/posix-only.test.ts`). Mac: the row still runs (308 pass / 0 fail across the 5 touched
+files).
+
+**2 — MEDIUM (`packages-cmd` N2): cause found on the PC; it is a real Windows PRODUCT bug → item 14.**
+Per file: `1 fail` — `packages: not a valid package: skills/alias points outside the package`, install
+exits 1. The chain, each step measured:
+- `escapingSymlink` (`config/packages.ts:144-165`) treats a link whose `realpath` throws as escaping.
+- On win32 a symlink created **without a `type`** is a *file* reparse point; probe on the PC:
+  no type → `readlink=review`, `realpath` **EPERM**; `"dir"` → `realpath` resolves inside. So a
+  type-less link to a directory is unusable on NTFS.
+- `install` stages with `cp(…, { verbatimSymlinks: true })` (`cli/src/packages-cmd.ts:197-203`), and
+  `fs.cp` re-creates every link type-less: probe → source link `realpath` OK, **copied** link
+  `realpath` **EPERM**, `readlink=review`. `loadPackage(staged)` then refuses the package.
+- Giving the fixture an explicit `type` does **not** help (measured: still exit 1): the loss happens
+  inside `cp`, not in the test. No test edit can make this row green honestly, so it stays red here
+  and is listed as **item 14**. (Round 4's «reverted, still exits 1» was right about the symptom and
+  had not found the cause.)
+
+**3 + 6 — MEDIUM (the three new reds) and NIT 6: all three are green per file AND in this full run.**
+`devices-cmd` **35 / 0**, `pdf-worker-entry` **4 / 0**, `mcp/connect` **8 / 0** — one `bun test <file>`
+each, PC idle. Round 4's reading was right that `devices-cmd:418` is a small in-process row (it does
+not spawn), so the «all three are real-process rows» sentence was false; the conclusion (load) is now
+a measurement, not a hypothesis. All three are green in the after-run below.
+
+**4 — LOW (numbers) — corrected, with the arithmetic written out.** Round 4's list adds to **22**, not
+21: `desktop-link` 2, `main` 1, `run-state` 3, `engine-keep` 1, `desktop-actions-e2e` 1,
+`packages-cmd` 1, `byte-duplex` 1, `ws-server` 1, `skills-builtin` 1, `attach-connect` 1,
+`heic-convert` 1, `discovery` 1, `tls-trust` 2, `pod-binary-build` 2, `ws-factory` 1, `confinement` 1,
+`e2e-desktop` 1 = 22; plus the 3 new reds = 25, which is the recorded fail count. **The 3 errors are
+named**: two in `desktop-link.test.ts` («a dead child fails what waited on it, never hangs»,
+«an `input` is NEVER retried after a crash») and one in `desktop-actions-e2e.test.ts` («the helper
+refuses an action with no token») — in all three the row times out at 5 s and a pending call then
+rejects with **«the desktop link is closed»** instead of `/stopped|did not answer/`, which is
+follow-up 12's family, not a new cause. **Item 10 (S11) is withdrawn**: `serve-log-store` per file is
+**22 pass / 0 fail in 63 s** — it does not hang at this tree (`proc.kill("SIGKILL")` is
+`TerminateProcess` on win32, a hard kill, so the row tests what it means to), and it is not among the
+fails of the full run.
+
+**5 — NIT (`render-lines.test.ts:33-36`): the comment now says what the pin does.** Verified locally
+with the palette pinned dark and `chalk.level = 3`: the header's grey rows carry
+`38;2;140;140;140` (`gray` is SGR 90), so dark paints a truecolor grey **itself** — a bare `38;2;`
+is not the property on either side, and the sprite rows are asserted on the palette's own tones.
+
+**The full SERIAL suite on the Windows test PC (this tree, one detached run, PC idle)** —
+`bun test`, no arguments, 24535 tests / 1684 files:
+
+| | before (this branch, round 4: main 303f6a29 merged) | after (round 6: main 108a9eae merged) |
+|---|---|---|
+| pass | 24196 | **24340** |
+| skip | 159 | **158** (−1: the hand-over row now runs) |
+| fail | 25 | **37** |
+| errors («between tests») | 3 | **3** |
+| tests / files | 24380 / 1669 | 24535 / 1684 |
+| wall | 1111 s | 1241.79 s |
+
+**The 25 → 37 arithmetic, complete:** −3 (the three round-4 reds are green here), +1
+(`desktop-actions-e2e`'s second «one OK» row, follow-up 11), +5 (`resolvePodBinary` ×5 in
+`pod-binary-build.test.ts`, round-4 item 13's family), +9 rows that main added since 03/12. Of the
+**9 new rows, 7 are load flakes** — each green per file on the idle PC: `mobile-thinking-images-artifacts`
+6/0 (5 s timeout at 10.2 s into the run), `e2e-shard` 62/0 (2 rows, 5 s), `diagram-wiring` 3/0
+(a real `mermaid` parse, 12.3 s), `app-tidy-structure` 5/0 (6.4 s), `engine-docker` 43/0 (its
+`afterEach` timed out, then `rm(undefined)` threw — 2 fails, and no error of its own). **2 were real
+test-only bugs, fixed here with a run each way**:
+- `packages/tui/test/notice-wording.test.ts` — `Bun.Glob.scanSync` answers `\` on win32, so the
+  forward-slash-keyed `ALLOW` map missed the two kept redirects and the «stale command» rule flagged
+  them. **5 pass / 1 fail → 6 pass / 0 fail** on the PC (red → green from the normalisation alone;
+  the source is untouched, Design E).
+- `scripts/test/no-personal-details.test.ts` — a whole-repo scan under bun's 5 s default: per file it
+  took **40.7 s** (with this round's own run log sitting untracked in the clone, `--others` included
+  it and the address row named it — 4 hits, all from `full6.txt`). Both scan rows now carry
+  `SCAN_MS = 120_000`; on a clean clone: **11 pass / 1 skip / 0 fail in 1.4 s**.
+**Not triaged this round:** `pod-binary-build`'s 5 `resolvePodBinary` rows (new since main, same file
+as item 13's 2 — one per-file run would say whether it is the same `bun build --compile` cause).
+
+**Red before green (§9).** The reds are the PC runs themselves, quoted above: the skipped row's
+`(pass)` at 5.15 s (red was the skip's premise, not the code), N2's `not a valid package` (1 fail,
+per file), notice-wording's 5/1 → 6/0, no-personal-details' 40.7 s timeout → 1.4 s green, S11's
+22/0 against round 4's «hangs», and the full-run counts. No assertion was added or relaxed to make a
+row pass except the two bounds/comments named here.
+
+**Gate (Mac):** the 5 touched files **308 pass / 0 fail**; `bun run typecheck` clean; `bun run lint`
+clean (`biome check .`, 3167 files).
+
+**Follow-up proposals, updated** (items 1–13 unchanged; 10 withdrawn; 14 new; owner approves any new
+TODO item):
+14. **`tentacle package install` fails on Windows for any package with an internal directory
+    symlink** — `cli/src/packages-cmd.ts:197` stages with `fs.cp({ verbatimSymlinks: true })`, which
+    re-creates a directory link as a type-less (file) reparse point, and `config/packages.ts:144-165`
+    then reads that as «points outside the package». (`packages-cmd` N2; a misleading message to a
+    Windows user; measured, above.)
+13. extended: `pod-binary-build` now also loses 5 `resolvePodBinary` rows on win32, untriaged.
+
+Nothing is left running on the Windows test PC (the one-shot scheduled task was deleted; `tasklist`
+shows no bun / cargo / tentacle-desktop).
