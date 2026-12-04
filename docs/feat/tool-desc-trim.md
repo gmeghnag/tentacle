@@ -27,4 +27,22 @@ Owner 2026-12-04 «Si grazie», after our Qwen benchmark of `feat/core-loop-slim
 
 ## Review
 
-*(pending: Qwen benchmark, then fresh-context review + full gate)*
+*— claude-sonnet-5-5, 2026-12-05 (fresh context)*
+
+**1. Text only — holds.** `git diff main...HEAD -- packages/` touches only `.describe(...)` strings and `description`/`DESCRIPTION` values. No tool name, field type, `optional()`/`min`/`int`/`positive`/`nonnegative`, enum (`until`) or default changed; the `MAX_WAIT_S` interpolation is kept.
+
+**2. Lost guidance, sentence by sentence.**
+- shell foreground/background rule: moved into `run_in_background` ("for a process that KEEPS running… never for one that ends on its own"); the shell description keeps "blocks until the command exits — larger `timeout`". Kept.
+- `sleep` refusal: the "≥ 30 s is refused" warning is gone from the text, but `run_in_background` says "never `sleep`", and the runtime refusal (`builtins.ts:659-661`) states the reason and the alternative itself. Self-correcting; no loss.
+- Job-name grammar: it was NEVER schema-enforced (`z.string().optional()` before and after). An invalid name is reported at runtime by `unusedNameText` (`core/src/item-name.ts:55-59`: the grammar, and a fallback to the id). The model now learns the grammar from that message, not upfront: at worst one wasted name, harmless.
+- `description` param: "shown to the user above the command", "≤ 8 words" and the example are gone (the shell text still says "Always give `description`"). Minor: the model no longer knows the user sees it, and the length is unbounded. Not blocking; the benchmark showed no regression.
+- fs_read, fs_multi_edit, shell_output, context_reset, image addendum: condensed, every fact kept except "prefer fs_multi_edit over several fs_edit" (replaced by "one change is a one-element `edits[]`") and "preferred for large files". Acceptable.
+- Other references: no test asserts description text; `packages/config/src/defaults.ts` has no reference to the removed wording; TUI/mobile do not render these strings; the only textual hit is a comment in `core/src/jobs.ts:3`. Nothing to update.
+
+**3. Gate:** `bun run check` — typecheck clean; `biome check`: 3187 files, no fixes/errors; tests: 24708 pass, 16 skip, 0 fail (1696 files, 105 s). Working tree clean after the run.
+
+**4. Private details:** none in the diff or doc.
+
+Non-blocking nit: restore "(≤ 8 words)" on `description` if shell descriptions grow long in practice. The benchmark verdict (MERGE) stands on the pre-registered rule.
+
+VERDICT: PASS
