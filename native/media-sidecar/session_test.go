@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -186,8 +187,21 @@ func newPhone(t *testing.T, offerPlayoutDelay bool) *phone {
 	t.Helper()
 	me := &webrtc.MediaEngine{}
 	if err := me.RegisterCodec(webrtc.RTPCodecParameters{
-		RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264, ClockRate: 90000, SDPFmtpLine: h264Fmtp},
-		PayloadType:        102,
+		RTPCodecCapability: webrtc.RTPCodecCapability{
+			MimeType:    webrtc.MimeTypeH264,
+			ClockRate:   90000,
+			SDPFmtpLine: h264Fmtp,
+			// What a browser offers: the receiver asks the sender for
+			// transport-wide feedback, FIR and NACK. The answer can only carry
+			// what the offer requests.
+			RTCPFeedback: []webrtc.RTCPFeedback{
+				{Type: "transport-cc"},
+				{Type: "ccm", Parameter: "fir"},
+				{Type: "nack"},
+				{Type: "nack", Parameter: "pli"},
+			},
+		},
+		PayloadType: 102,
 	}, webrtc.RTPCodecTypeVideo); err != nil {
 		t.Fatalf("phone RegisterCodec: %v", err)
 	}
@@ -374,6 +388,15 @@ func TestSessionStreamsAnAccessUnit(t *testing.T) {
 	}
 	if !strings.Contains(answer.SDP, "a=rtcp-fb:102 nack") && !strings.Contains(answer.SDP, "nack") {
 		t.Fatalf("answer negotiates no NACK feedback:\n%s", answer.SDP)
+	}
+	// A receiver sends transport-wide feedback (the feedback GCC runs on) only
+	// when the sender's answer asks for it, and FIR only when it is negotiated.
+	// Without these lines the target never moves off the initial 6 Mbit/s, so
+	// `bitrate` is never sent (docs/feat/live-lv1b.md, Review round 2, finding 1).
+	for _, want := range []string{"a=rtcp-fb:102 transport-cc", "a=rtcp-fb:102 ccm fir"} {
+		if !strings.Contains(answer.SDP, want) {
+			t.Fatalf("answer does not declare %q:\n%s", want, answer.SDP)
+		}
 	}
 	if !strings.Contains(answer.SDP, "H264/90000") {
 		t.Fatalf("answer has no H.264:\n%s", answer.SDP)
@@ -750,6 +773,145 @@ func TestSessionKeepsReadingWhileTheSampleWriterStalls(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("run never returned: a stalled media write held the read loop")
+	}
+}
+
+// recordTrack keeps every sample it was given and holds them while the gate is
+// open, which is a stalled pacer whose output the test can inspect.
+type recordTrack struct {
+	gate chan struct{} // closed: writes proceed
+	mu   sync.Mutex
+	got  [][]byte
+}
+
+func (r *recordTrack) WriteSample(s media.Sample) error {
+	<-r.gate
+	r.mu.Lock()
+	r.got = append(r.got, append([]byte(nil), s.Data...))
+	r.mu.Unlock()
+	return nil
+}
+
+func (r *recordTrack) samples() [][]byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([][]byte(nil), r.got...)
+}
+
+// waitUntil fails the test when cond has still not held after testTimeout.
+func waitUntil(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(testTimeout)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// TestSessionNeverSendsAnOrphanPFrame: a unit dropped by the full queue breaks
+// the reference chain, so every later non-keyframe is dropped too — writing one
+// would show artefacts — and each one asks for a keyframe again, because the
+// helper's KeyframePolicy may coalesce a single request away
+// (docs/feat/live-lv1b.md, Review round 2, finding 2).
+func TestSessionNeverSendsAnOrphanPFrame(t *testing.T) {
+	pair := newFrontPair(t)
+	sess, done := startSession(t, pair)
+	msgs := pair.collector(t)
+	if hello := msgs.next(t); hello.T != "hello" {
+		t.Fatalf("first message = %q", hello.T)
+	}
+
+	track := &recordTrack{gate: make(chan struct{})}
+	sess.trackMu.Lock()
+	sess.track = track
+	sess.trackMu.Unlock()
+
+	idr := idrAU(t)
+	// One unit is held by the stalled write, auQueueDepth fill the queue, and the
+	// rest overflow it.
+	for i := 0; i < auQueueDepth+4; i++ {
+		pair.sendAU(t, idr)
+	}
+	msgs.waitFor(t, "keyframe")
+
+	// Let the stalled write finish and the queue drain: from here on there is room
+	// again, which is exactly when an orphan P-frame would slip through. It
+	// references pixels the decoder never got, so it must be dropped — and each
+	// dropped one asks again, because the helper's KeyframePolicy may coalesce a
+	// single request away.
+	close(track.gate)
+	waitUntil(t, "the queued units to drain", func() bool {
+		return len(track.samples()) > 0 && len(sess.aus) == 0
+	})
+	pFrame := accessUnit{pts: idr.pts + 33_000, keyframe: false, data: []byte{0, 0, 0, 1, 0x41, 0x9a, 0x02}}
+	for i := 0; i < 2; i++ {
+		pair.sendAU(t, pFrame)
+	}
+
+	// The keyframe restarts the chain and must reach the track.
+	key := accessUnit{pts: pFrame.pts + 33_000, keyframe: true, data: idr.data}
+	pair.sendAU(t, key)
+	waitUntil(t, "the keyframe to be written", func() bool {
+		samples := track.samples()
+		return len(samples) > 0 && bytes.Equal(samples[len(samples)-1], idr.data)
+	})
+
+	pair.sendCtrl(t, ctrlIn{T: "stop"})
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("run returned %v, want nil", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("run never returned")
+	}
+
+	for i, sample := range track.samples() {
+		if bytes.Equal(sample, pFrame.data) {
+			t.Fatalf("sample %d is the orphan P-frame %x: it references a dropped unit", i, sample)
+		}
+	}
+}
+
+// TestDroppedNonKeyframesKeepAsking: after a unit is dropped, every later
+// non-keyframe is dropped as well — never written as an orphan P-frame — and
+// each one asks for a keyframe again, because the helper's KeyframePolicy may
+// coalesce a single request away (docs/feat/live-lv1b.md, Review round 2,
+// finding 2). No goroutine here: this is the queue rule itself.
+func TestDroppedNonKeyframesKeepAsking(t *testing.T) {
+	pair := newFrontPair(t)
+	sess := newSession(pair.sidecar, config{loopback: true})
+	msgs := pair.collector(t)
+	readKeyframe := func(what string) {
+		t.Helper()
+		if msg := msgs.waitFor(t, "keyframe"); msg.T != "keyframe" {
+			t.Fatalf("message for %s = %+v, want keyframe", what, msg)
+		}
+	}
+
+	// The queue is full, so this keyframe is the one that breaks the chain.
+	for i := 0; i < auQueueDepth; i++ {
+		sess.aus <- accessUnit{keyframe: true}
+	}
+	sess.enqueueAU(accessUnit{keyframe: true})
+	readKeyframe("the overflow")
+
+	for i := 1; i <= 2; i++ {
+		sess.enqueueAU(accessUnit{keyframe: false})
+		readKeyframe(fmt.Sprintf("dropped non-keyframe %d", i))
+	}
+	if got := len(sess.aus); got != auQueueDepth {
+		t.Fatalf("queue holds %d units, want %d: a non-keyframe was queued after a drop", got, auQueueDepth)
+	}
+
+	// A keyframe restarts the chain: it is queued (the writer goroutine makes room
+	// in the same way).
+	<-sess.aus
+	sess.enqueueAU(accessUnit{keyframe: true})
+	if got := len(sess.aus); got != auQueueDepth {
+		t.Fatalf("queue holds %d units, want %d: the keyframe was not queued", got, auQueueDepth)
 	}
 }
 

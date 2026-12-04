@@ -129,6 +129,23 @@ func h264Codec() webrtc.RTPCodecCapability {
 	}
 }
 
+// h264SenderCodec is what we register on the peer: the H.264 parameters plus the
+// feedback we are prepared to send. `transport-cc` is the feedback send-side GCC
+// runs on — a receiver echoes it only when the answer asks for it, so without
+// this line the target never moves off the initial 6 Mbit/s and `bitrate` is
+// never sent; `ccm fir` is the feedback readRTCP already answers. Both reach the
+// answer only when the offer requests them: pion intersects the two lists.
+// NACK and NACK-PLI come from ConfigureNack, not from here
+// (docs/feat/live-lv1b.md, Review round 2, finding 1).
+func h264SenderCodec() webrtc.RTPCodecCapability {
+	codec := h264Codec()
+	codec.RTCPFeedback = []webrtc.RTCPFeedback{
+		{Type: "transport-cc"},
+		{Type: "ccm", Parameter: "fir"},
+	}
+	return codec
+}
+
 func newSession(f front, cfg config) *session {
 	return &session{
 		front:    f,
@@ -224,19 +241,27 @@ func (s *session) enqueueAU(au accessUnit) {
 	default:
 	}
 	if au.keyframe {
+		// The reference chain restarts here, so this unit goes through.
 		s.awaitingKeyframe.Store(false)
+	} else if s.awaitingKeyframe.Load() {
+		// A unit was dropped, so this P-frame references pixels the decoder never
+		// got: sending it shows artefacts. Never an orphan P-frame — drop it and
+		// ask again on every one, because the helper's KeyframePolicy may coalesce
+		// a single request away (docs/feat/live-lv1b.md, Review round 2,
+		// finding 2).
+		_ = s.sendCtrl(keyframeMsg{T: "keyframe"})
+		return
 	}
 	select {
 	case s.aus <- au:
 		return
 	default:
 	}
-	// The queue is full. Drop this unit and ask for a fresh keyframe once, so the
+	// The queue is full. Drop this unit and ask for a fresh keyframe, so the
 	// decoder is out of a broken reference chain at the next IDR instead of
 	// silently showing artefacts.
-	if s.awaitingKeyframe.CompareAndSwap(false, true) {
-		_ = s.sendCtrl(keyframeMsg{T: "keyframe"})
-	}
+	s.awaitingKeyframe.Store(true)
+	_ = s.sendCtrl(keyframeMsg{T: "keyframe"})
 }
 
 func (s *session) startSampleWriter() {
@@ -427,7 +452,7 @@ func (s *session) startPeer(sdpText string) error {
 func (s *session) newPeerConnection() (*webrtc.PeerConnection, error) {
 	me := &webrtc.MediaEngine{}
 	if err := me.RegisterCodec(webrtc.RTPCodecParameters{
-		RTPCodecCapability: h264Codec(),
+		RTPCodecCapability: h264SenderCodec(),
 		PayloadType:        102,
 	}, webrtc.RTPCodecTypeVideo); err != nil {
 		return nil, err

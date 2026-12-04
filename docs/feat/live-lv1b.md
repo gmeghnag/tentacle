@@ -355,6 +355,52 @@ assertions/timeouts; `desktop-sidecar.test.ts` 0 pass / 7 fail, then 7 / 0.
 (`BuildVersion.swift`, rewritten by that script, was restored by hand).
 `media:test`, the sidecar's size/signature and `--universal`: not run.
 
+### Fix round 2
+
+*— claude-opus-5-5, 2026-12-04*
+
+Round-2 findings 1 and 2, both HIGH/MEDIUM, both red first. (Note for §10's
+different-model check: this fix round runs as the same id as the round-2
+reviewer, so that check is unreadable for this round.)
+
+1. **`transport-cc` / `ccm fir` declared** (`session.go:132-152`,
+   `newPeerConnection` `session.go:453`). Root cause: our registered codec carried
+   no `RTCPFeedback`, and the answer's `rtcp-fb` lines are the intersection of the
+   offer's list with ours (pion `rtptransceiver.go:88` for the answer path) — so
+   `ConfigureTWCCHeaderExtensionSender` added the extmap but never the feedback,
+   and a receiver was never asked for the feedback GCC runs on. New
+   `h264SenderCodec()` returns the H.264 parameters plus `transport-cc` and
+   `ccm fir` (NACK/NACK-PLI still come from `ConfigureNack`); the answer now says
+   `a=rtcp-fb:102 transport-cc` and `a=rtcp-fb:102 ccm fir` when the offer asks for
+   them, and only then. Test: the test phone now offers what a browser offers (its
+   codec carries the same four feedback entries), and
+   `TestSessionStreamsAnAccessUnit` asserts both answer lines.
+2. **No orphan P-frame after a drop** (`session.go:220-252`). Root cause:
+   `awaitingKeyframe` was only a request-dedup flag: once the queue had room again,
+   the next P-frames were enqueued although the unit they reference was dropped.
+   `enqueueAU` now drops every non-keyframe while a keyframe is outstanding and
+   re-asks on each one (the helper's `KeyframePolicy` may coalesce a single request
+   away); a keyframe clears the flag and goes through; a full queue sets the flag
+   and asks unconditionally (was: once, via `CompareAndSwap`). Tests:
+   `TestDroppedNonKeyframesKeepAsking` (unit: one request per drop, nothing queued)
+   and `TestSessionNeverSendsAnOrphanPFrame` (end to end: after the queue drains, a
+   P-frame never reaches the track, the keyframe does).
+
+**Mutations (each reverted, file byte-identical to the pre-mutation copy)**
+
+| Mutation | Result |
+|---|---|
+| register `h264Codec()` instead of `h264SenderCodec()` | red: `answer does not declare "a=rtcp-fb:102 transport-cc"` |
+| `else if false && s.awaitingKeyframe.Load()` (enqueue orphans) | red: `sample 9 is the orphan P-frame 00000001419a02` |
+| drop the orphan but `return` without re-asking | red: `timed out waiting for a control frame` |
+
+**Gate (narrow):** `go -C native/media-sidecar test ./...` ok (all 13 session/
+bitrate/framing/main tests) and `go test -race ./...` ok; `gofmt -l` empty,
+`go vet ./...` clean; `bun test` on `task-doc-signatures` + `no-personal-details`
+16 pass / 0 fail. Not run here: the full `bun run check` (the orchestrator's
+script runs it after this round), Swift and the `--universal` build (neither
+touches this change).
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-04*
