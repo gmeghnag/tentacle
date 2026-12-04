@@ -343,7 +343,7 @@ const PUSH = createPushManager({
     asked: readAskedThisInstall,
     markAsked: markAskedThisInstall,
     explain: explainPushAsk,
-    facts: () => readPushFacts(logPush),
+    facts: (computerKey) => readPushFacts(computerKey, logPush),
   },
   // Every step, so «Export logs» shows where the push path stops.
   log: (level, fields) => logPush(level, fields),

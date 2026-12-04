@@ -11,7 +11,7 @@ import {
   fitPushMessage,
 } from "@tentacle/protocol";
 import type { PushMessage } from "@tentacle/protocol";
-import { publicKeyOf, sealPush } from "@tentacle/transport/push";
+import { publicKeyOf, pushKeyId, sealPush } from "@tentacle/transport/push";
 import { computerKeyOf, createComputerStore, projectRecordId } from "../src/computer-store.ts";
 import {
   decideAction,
@@ -23,17 +23,20 @@ import {
   readAnswerMaterial,
   rewritePushDirectory,
 } from "../src/push-directory-expo.ts";
+import { ensurePushPsk } from "../src/push-psk.ts";
 
 const NOW = 1_800_000_000_000;
 const computerSk = new Uint8Array(32).fill(7);
 const phoneSk = new Uint8Array(32).fill(9);
 const computerKey = encodeBase64Url(publicKeyOf(computerSk));
 const pushKeys = [{ privateKey: encodeBase64Url(phoneSk) }];
+const pskBytes = new Uint8Array(32).fill(13);
+const psk = encodeBase64Url(pskBytes);
 
-const record = (cwd: string) => ({ id: projectRecordId("c1", cwd), computerKey, cwd });
+const record = (cwd: string) => ({ id: projectRecordId("c1", cwd), computerKey, psk, cwd });
 const A = record("/home/me/a");
 const B = record("/home/me/b");
-const LEGACY = { id: "c1", computerKey };
+const LEGACY = { id: "c1", computerKey, psk };
 
 const message = (over: Partial<PushMessage> = {}): PushMessage => ({
   v: 1,
@@ -57,7 +60,7 @@ const envelope = (msg: PushMessage, recipient = publicKeyOf(phoneSk)): object =>
   const sealed = sealPush(
     new TextEncoder().encode(JSON.stringify(msg)),
     computerSk,
-    recipient,
+    { publicKey: recipient, psk: pskBytes },
     (n) => new Uint8Array(n).fill(3),
   );
   return {
@@ -129,7 +132,7 @@ describe("two project records of one computer", () => {
   });
 
   test("two records of unknown project are ambiguous: neither is guessed", () => {
-    const unnamed = [A, B].map(({ id }) => ({ id, computerKey }));
+    const unnamed = [A, B].map(({ id }) => ({ id, computerKey, psk }));
     expect(opened(message(), unnamed)).toBe("unknown-project");
   });
 
@@ -174,6 +177,12 @@ describe("the directory's peers joined with the stored records", () => {
       random: (length) => new Uint8Array(length).fill(5),
       now: NOW,
     });
+    // The secret, saved the way a registration saves it.
+    await ensurePushPsk(pushKeyId(publicKeyOf(computerSk)), {
+      store: keychain,
+      random: () => pskBytes,
+      keychainAccessible: 1,
+    });
     // The item goes unreadable AFTER the directory named it: still a peer.
     items.set(computerKeyOf(broken.id), "{not json");
     const material = await readAnswerMaterial(directory);
@@ -185,9 +194,9 @@ describe("the directory's peers joined with the stored records", () => {
     expect(records.map((entry) => entry.state)).toEqual(["broken", "paired", "paired"]);
     // Reversed: the join is by id, never by position.
     expect(withRecordProjects(material.peers, [...records].reverse())).toEqual([
-      { id: broken.id, computerKey },
-      { id: A.id, computerKey, cwd: A.cwd },
-      { id: B.id, computerKey, cwd: B.cwd },
+      { id: broken.id, computerKey, psk },
+      { id: A.id, computerKey, psk, cwd: A.cwd },
+      { id: B.id, computerKey, psk, cwd: B.cwd },
     ]);
   });
 

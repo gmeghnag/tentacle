@@ -73,7 +73,10 @@ const computerSk = key(7);
 const computerPk = publicKeyOf(computerSk);
 const phoneSk = key(9);
 const phonePk = publicKeyOf(phoneSk);
-const computers = [{ id: "c1", computerKey: encodeBase64Url(computerPk) }];
+const psk = key(13);
+const computers = [
+  { id: "c1", computerKey: encodeBase64Url(computerPk), psk: encodeBase64Url(psk) },
+];
 const pushKeys = [{ privateKey: encodeBase64Url(phoneSk) }];
 
 /** Our envelope, sealed the way a computer's push notifier seals it. */
@@ -81,7 +84,7 @@ function envelope(message: PushMessage): { tp: Record<string, unknown> } {
   const sealed = sealPush(
     new TextEncoder().encode(JSON.stringify(message)),
     computerSk,
-    phonePk,
+    { publicKey: phonePk, psk },
     (n) => new Uint8Array(n).fill(3),
   );
   return {
@@ -97,7 +100,7 @@ function envelope(message: PushMessage): { tp: Record<string, unknown> } {
 /** Start the wiring and wait for the launching tap to be handled. */
 async function coldStart(
   rigged: {
-    computers?: readonly { id: string; computerKey: string }[];
+    computers?: readonly { id: string; computerKey: string; psk?: string }[];
     pushKeys?: readonly { privateKey: string }[];
   } = {},
 ): Promise<{

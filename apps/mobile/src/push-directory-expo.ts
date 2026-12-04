@@ -23,12 +23,14 @@ import { PUSH_ACCESS_GROUP } from "./push-access-group.ts";
 import {
   type DirectoryKey,
   type DirectoryStore,
+  type PushDirectory,
   deriveDirectory,
   readDirectory,
   writeDirectory,
 } from "./push-directory.ts";
 import { ensurePushKeypair } from "./push-key.ts";
 import type { PushKeyStore, PushKeypair } from "./push-key.ts";
+import { deletePushPsk, parsePushPsk, pushPskItem } from "./push-psk.ts";
 
 /** The shared group of the notification items: the SEPARATE `...push` group, TEAMID-prefixed. */
 export const PUSH_DIRECTORY_ACCESS_GROUP = PUSH_ACCESS_GROUP;
@@ -97,7 +99,56 @@ export async function rewritePushDirectory(deps: {
     decodeKey: decodeBase64Url,
     now,
   });
-  return writeDirectory(deps.directory, derived);
+  const written = await writeDirectory(deps.directory, derived);
+  if (written === "written") {
+    await deleteUnusedPsks(existing, derived, deps);
+  }
+  return written;
+}
+
+/**
+ * Delete the secret of every computer that just LEFT the directory
+ * (docs/feat/push-psk.md Design 10). Each one is checked against the store a
+ * second time in its own turn, so a computer paired again meanwhile keeps it.
+ */
+async function deleteUnusedPsks(
+  before: PushDirectory | undefined,
+  after: PushDirectory,
+  deps: { readonly store: ComputerStore; readonly keys: PushKeyStore },
+): Promise<void> {
+  const kept = new Set(after.peers.map((peer) => peer.kid));
+  const left = new Set((before?.peers ?? []).map((peer) => peer.kid));
+  const results = await Promise.allSettled(
+    [...left]
+      .filter((kid) => !kept.has(kid))
+      .map((kid) =>
+        deletePushPsk(kid, { store: deps.keys }, async () => {
+          const kids = await storedKids(deps.store);
+          return kids !== undefined && !kids.has(kid);
+        }),
+      ),
+  );
+  for (const result of results) {
+    if (result.status === "rejected") {
+      throw result.reason;
+    }
+  }
+}
+
+/**
+ * The key ids of every stored computer, or `undefined` when one record cannot be
+ * read: an unreadable record is not a removed one, and any secret may be its own.
+ */
+async function storedKids(store: ComputerStore): Promise<ReadonlySet<string> | undefined> {
+  const kids = new Set<string>();
+  for (const entry of await store.list()) {
+    const key = entry.state === "paired" ? decodeBase64Url(entry.computer.computerKey) : undefined;
+    if (key === undefined) {
+      return undefined;
+    }
+    kids.add(pushKeyId(key));
+  }
+  return kids;
 }
 
 /** A stored computer's PUBLIC half only — `deviceKey` is not read, so it cannot be written. */
@@ -122,20 +173,34 @@ function currentKey(
 /**
  * The key material and pinned computers an ANSWER needs (Design 3/4): the push
  * private keys (current, then ≤ 24 h retired → F8) and each paired computer's
- * pinned key, read from the SAME shared item the extension uses. `undefined`
+ * pinned key and shared secret, read from the SAME shared items the extension
+ * uses. A peer whose secret is missing or unreadable has no `psk`. `undefined`
  * keys mean "this phone has not written its directory yet": nothing can be
  * verified, so every action refuses `unverified` (which is the honest answer).
  */
 export async function readAnswerMaterial(directory: DirectoryStore): Promise<{
   readonly pushKeys: readonly { privateKey: string }[];
-  readonly peers: readonly { id: string; computerKey: string }[];
+  readonly peers: readonly { id: string; computerKey: string; psk?: string }[];
 }> {
   const stored = await readDirectory(directory);
   if (!stored) {
     return { pushKeys: [], peers: [] };
   }
+  const psks = new Map<string, string | undefined>();
+  for (const { kid } of stored.peers) {
+    if (!psks.has(kid)) {
+      psks.set(kid, parsePushPsk(await directory.get(pushPskItem(kid)).catch(() => null)));
+    }
+  }
   return {
     pushKeys: stored.keys.map((key) => ({ privateKey: key.priv })),
-    peers: stored.peers.map((peer) => ({ id: peer.computerId, computerKey: peer.computerKey })),
+    peers: stored.peers.map((peer) => {
+      const psk = psks.get(peer.kid);
+      return {
+        id: peer.computerId,
+        computerKey: peer.computerKey,
+        ...(psk === undefined ? {} : { psk }),
+      };
+    }),
   };
 }

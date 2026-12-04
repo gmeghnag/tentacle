@@ -28,7 +28,10 @@ const otherSk = key(11);
 
 /** How pairing files a record: `<computerId>.<hash>`, never the bare id. */
 const RECORD = projectRecordId("c1", "/home/me/tentacle");
-const computers = [{ id: RECORD, computerKey: encodeBase64Url(computerPk) }];
+const psk = key(13);
+const computers = [
+  { id: RECORD, computerKey: encodeBase64Url(computerPk), psk: encodeBase64Url(psk) },
+];
 const pushKeys = [{ privateKey: encodeBase64Url(phoneSk) }];
 
 const message = (over: Partial<PushMessage> = {}): PushMessage => ({
@@ -54,8 +57,11 @@ const message = (over: Partial<PushMessage> = {}): PushMessage => ({
 });
 
 const envelope = (msg: PushMessage, senderSk = computerSk): Record<string, unknown> => {
-  const sealed = sealPush(new TextEncoder().encode(JSON.stringify(msg)), senderSk, phonePk, (n) =>
-    new Uint8Array(n).fill(3),
+  const sealed = sealPush(
+    new TextEncoder().encode(JSON.stringify(msg)),
+    senderSk,
+    { publicKey: phonePk, psk },
+    (n) => new Uint8Array(n).fill(3),
   );
   return {
     tp: {
