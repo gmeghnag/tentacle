@@ -281,4 +281,78 @@ with a timeout that fails.
 
 ## Execution
 
+*— claude-sonnet-5-5, 2026-12-04* (resumed from a stopped DeepSeek run, which
+wrote the partial Go files; nothing committed)
+
+**Not complete: the Go slice (files 1) is unverified and has known defects.** In
+this session `go` commands were refused («requires approval»), so no Go test,
+build, spike or mutation was run.
+
+**Load-bearing check: holds** (read in `Stream.swift` before editing):
+`stillLeased` precedes the keyframe path, every step and every submit; `deliver`
+drops a unit after a stop; encoded bytes leave only through `sink`.
+
+| Slice | State |
+|---|---|
+| Step 0 FlexFEC spike | NOT DONE: `session.go` hard-codes `fec=false`, no spike or reason recorded |
+| A Go module | PARTIAL, unverified |
+| B `Sidecar.swift` + tests | DONE |
+| C `Stream.swift` additions + tests | DONE |
+| D build script, `package.json`, tests | DONE (a real sidecar build was never run) |
+
+**Go: found by reading, to fix with `go` available**
+- `newPlayoutDelayFactory` is never added to the registry in
+  `newPeerConnection`: no packet is stamped, while `answer.playoutDelay` is
+  taken from the offer and says `true`.
+- No GCC estimator or pacer: `targetBitrate()` is a constant. The comment there
+  says registering `cc` stopped all packets; not re-checked (E9's sender used
+  `cc` + `ConfigureTWCCHeaderExtensionSender`). Plan A is not met.
+- `startPeer` runs on the fd-3 read loop and waits up to 2 s for gathering, so
+  EOF is not seen meanwhile (against «the read loop never waits on pion»);
+  `WriteSample` runs there too.
+- `main_test.go` is missing. FIR feedback is not declared on the codec.
+- `go.mod`: `go 1.23`, no toolchain line, pion versions equal E9's (`ice/v4`
+  is now direct). `go.sum` was not compared.
+- Removed a stray built binary `native/media-sidecar/media-sidecar` (untracked,
+  not built by the planned script).
+
+**As built (Swift, scripts), drift from Implementation**
+- Backlog: one unit into an EMPTY backlog is taken even above 2 MiB (≤ 4 MiB
+  frame cap), else a large IDR could never leave; a keyframe that overflows
+  replaces the pending tail; a keyframe is re-requested on every unit dropped
+  while waiting, because `KeyframePolicy` may coalesce away a single request.
+- `onStop` is a `StreamPipeline` init parameter. LV1c wiring: build the bridge,
+  then the pipeline with `sink: bridge.send`, `onStop: bridge.encoderStopped`,
+  then `bridge.bind(pipeline)`.
+- The child gets an empty environment. The waiter uses `waitid(WNOWAIT)` and
+  reaps under the lock; after an exit the reader has 100 ms to drain.
+- `ownSidecarPath()` uses `_NSGetExecutablePath`, not `argv[0]`.
+- Residual at lease end: bytes already in the kernel socket buffer can still be
+  read by the sidecar before EOF; the kill after 500 ms bounds it.
+- Test fact: a shutdown that lands before a shell fixture's own `hello` write
+  kills it with SIGPIPE, so the stop tests first wait for a «ready» file.
+- No changelog fragment: this doc's header (owner rule, experimental) says none;
+  the spawn prompt asked for one.
+- D2 (sidecar skipped under `CI`) still has to be folded into the parent at LV1c.
+
+**Red before green** (stubs first): `StreamLifecycleTests` `onStop` 0 ≠ 1 (two
+tests), target 6000000 ≠ 2500000 and ≠ 1000000; `SidecarTests` failing on
+assertions/timeouts; `desktop-sidecar.test.ts` 0 pass / 7 fail, then 7 / 0.
+
+**Mutations (each reverted)**
+
+| Mutation | Result |
+|---|---|
+| drop `SO_NOSIGPIPE` | red: the `xctest` process dies |
+| drop `POSIX_SPAWN_CLOEXEC_DEFAULT` | red: `testTheChildInheritsNoDescriptorAndNotOurStdout` reads `leak` |
+| keep the backlog in `finish` | red: `("900042") is not equal to ("0") - nothing is queued after stop()` |
+| drop the playout interceptor | NOT RUN (Go; it is not registered today) |
+
+**Gate (narrow):** `bun run desktop:test` 158 tests, 1 skipped, 0 failures;
+`bun test` on `desktop-sidecar`, `no-personal-details`, `task-doc-signatures`
+23 pass / 0 fail; `biome check` on the changed TS/JSON clean.
+`CI=1 bun run desktop:build`: helper built, sidecar skipped with its message
+(`BuildVersion.swift`, rewritten by that script, was restored by hand).
+`media:test`, the sidecar's size/signature and `--universal`: not run.
+
 ## Review

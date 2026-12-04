@@ -1,0 +1,184 @@
+package main
+
+// Framing between the helper and this sidecar, over the single inherited
+// descriptor (fd 3): [u8 type][u32 BE length][payload]. Two types:
+//
+//	AU   = 1: [u64 BE pts µs][u8 flags, bit0 = keyframe][Annex-B]
+//	CTRL = 2: JSON
+//
+// Design: docs/feat/live-lv1b.md (A). Nothing here allocates from a claimed
+// length: the size is checked BEFORE the payload is read.
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io"
+)
+
+const (
+	// maxAUPayload bounds one access unit; a 1440 px IDR is far below it.
+	maxAUPayload = 4 << 20
+	// maxCtrlPayload bounds one control frame (SDP included).
+	maxCtrlPayload = 64 << 10
+
+	frameHeaderSize = 5
+)
+
+type frameKind byte
+
+const (
+	frameAU   frameKind = 1
+	frameCtrl frameKind = 2
+)
+
+var (
+	errUnknownFrameKind = errors.New("unknown frame kind")
+	errFrameTooLarge    = errors.New("frame payload too large")
+	errShortAU          = errors.New("short access unit")
+)
+
+type frame struct {
+	kind    frameKind
+	payload []byte
+}
+
+func (k frameKind) maxPayload() int {
+	switch k {
+	case frameAU:
+		return maxAUPayload
+	case frameCtrl:
+		return maxCtrlPayload
+	default:
+		return 0
+	}
+}
+
+// readFrame reads exactly one frame. A frame whose declared length exceeds the
+// kind's cap is refused before any payload byte is read, so a bogus length
+// can never make this process allocate.
+func readFrame(r io.Reader) (frame, error) {
+	var header [frameHeaderSize]byte
+	if _, err := io.ReadFull(r, header[:]); err != nil {
+		return frame{}, err
+	}
+	kind := frameKind(header[0])
+	limit := kind.maxPayload()
+	if limit == 0 {
+		return frame{}, errUnknownFrameKind
+	}
+	length := int(binary.BigEndian.Uint32(header[1:]))
+	if length < 0 || length > limit {
+		return frame{}, errFrameTooLarge
+	}
+	payload := make([]byte, length)
+	if _, err := io.ReadFull(r, payload); err != nil {
+		return frame{}, err
+	}
+	return frame{kind: kind, payload: payload}, nil
+}
+
+func writeFrame(w io.Writer, kind frameKind, payload []byte) error {
+	if len(payload) > kind.maxPayload() {
+		return errFrameTooLarge
+	}
+	buf := make([]byte, frameHeaderSize+len(payload))
+	buf[0] = byte(kind)
+	binary.BigEndian.PutUint32(buf[1:frameHeaderSize], uint32(len(payload)))
+	copy(buf[frameHeaderSize:], payload)
+	_, err := w.Write(buf)
+	return err
+}
+
+const (
+	auPtsSize   = 8
+	auFlagsSize = 1
+	auFlagIDR   = 1 << 0
+)
+
+type accessUnit struct {
+	pts      uint64 // microseconds
+	keyframe bool
+	data     []byte
+}
+
+func parseAU(payload []byte) (accessUnit, error) {
+	if len(payload) < auPtsSize+auFlagsSize {
+		return accessUnit{}, errShortAU
+	}
+	pts := binary.BigEndian.Uint64(payload[:auPtsSize])
+	flags := payload[auPtsSize]
+	data := payload[auPtsSize+auFlagsSize:]
+	if len(data) == 0 {
+		return accessUnit{}, errShortAU
+	}
+	return accessUnit{pts: pts, keyframe: flags&auFlagIDR != 0, data: data}, nil
+}
+
+func encodeAU(au accessUnit) []byte {
+	out := make([]byte, auPtsSize+auFlagsSize+len(au.data))
+	binary.BigEndian.PutUint64(out[:auPtsSize], au.pts)
+	if au.keyframe {
+		out[auPtsSize] = auFlagIDR
+	}
+	copy(out[auPtsSize+auFlagsSize:], au.data)
+	return out
+}
+
+// ctrlIn is an inbound control message. Unknown members are ignored (a strip
+// decode), and an unknown "t" is ignored by the caller.
+type ctrlIn struct {
+	T   string `json:"t"`
+	SDP string `json:"sdp"`
+}
+
+func parseCtrl(payload []byte) (ctrlIn, error) {
+	var msg ctrlIn
+	if err := json.Unmarshal(payload, &msg); err != nil {
+		return ctrlIn{}, err
+	}
+	return msg, nil
+}
+
+// The outbound control messages. One type per message so every member it must
+// carry is always present (fec:false and playoutDelay:false have to be said).
+type helloMsg struct {
+	T string `json:"t"`
+	V int    `json:"v"`
+}
+
+type answerMsg struct {
+	T            string `json:"t"`
+	SDP          string `json:"sdp"`
+	FEC          bool   `json:"fec"`
+	PlayoutDelay bool   `json:"playoutDelay"`
+}
+
+type keyframeMsg struct {
+	T string `json:"t"`
+}
+
+type bitrateMsg struct {
+	T   string `json:"t"`
+	Bps int    `json:"bps"`
+}
+
+type stateMsg struct {
+	T      string `json:"t"`
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// Reason tokens are fixed: no error text and no address ever reaches the helper.
+const (
+	stateConnected = "connected"
+	stateFailed    = "failed"
+	stateClosed    = "closed"
+
+	reasonBadOffer = "bad-offer"
+	reasonNoH264   = "no-h264"
+	reasonICE      = "ice"
+	reasonInternal = "internal"
+)
+
+const helloVersion = 1

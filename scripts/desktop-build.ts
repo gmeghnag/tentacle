@@ -20,6 +20,7 @@ import { dirname, join } from "node:path";
  * rebuilds; that is what a distributed build should use.
  */
 import { $ } from "bun";
+import { buildSidecar } from "./desktop-sidecar";
 
 const root = join(import.meta.dir, "..");
 const pkg = join(root, "native", "desktop-mac");
@@ -103,4 +104,15 @@ if (!version.startsWith("tentacle-desktop ")) {
 const size = (await stat(target)).size;
 console.log(`desktop:build: wrote ${target} (${(size / 1_000_000).toFixed(1)} MB)`);
 console.log(`desktop:build: ${version}`);
+
+// The media sidecar the helper spawns from its own directory (feat/live-lv1b):
+// experimental, so it is skipped under CI and without `go`.
+await buildSidecar({
+  ci: process.env.CI,
+  goPath: Bun.which("go"),
+  universal,
+  signingIdentity,
+  root,
+  outDir: out,
+});
 console.log(`desktop:build: ${dirname(target)}`);
