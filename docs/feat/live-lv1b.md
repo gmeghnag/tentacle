@@ -528,3 +528,38 @@ media:test` (`go test ./...`): ok; `go test -race ./...`: ok, no report;
 
 **Still unverified:** a real phone (LV1d), macOS Local Network permission for the
 sidecar's UDP (LV1c), and whether WebKit accepts this answer's FEC-free profile.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-04*
+
+**REQUEST-CHANGES** on `95a4d5cc`. Paths are under `native/media-sidecar/`.
+
+1. **HIGH: the answer does not negotiate `transport-cc`, so round-1 finding 2 is
+   only half fixed.** The codec (`session.go:429`) declares no RTCP feedback and
+   `ConfigureTWCCHeaderExtensionSender` adds none. Probe (phone offering as a
+   browser does): offer has `a=rtcp-fb:102 transport-cc`, answer has only `nack`
+   and `nack pli` (plus the extmap). A receiver is not asked for the feedback
+   GCC runs on, so the target can stay at 6 Mbit/s and `bitrate` never be sent.
+   The plan requires E9's feedback; E9's sender declared `transport-cc` (and
+   `ccm fir`, still missing) on its codec. The new test injects a fake
+   estimator and the test phone generates no TWCC, so nothing covers this. Fix:
+   declare the feedback; assert it in the answer SDP.
+2. **MEDIUM: AU queue overflow sends orphan P-frames** (`session.go:220-240`).
+   After a drop, later non-keyframes are enqueued as soon as there is room:
+   `awaitingKeyframe` only dedupes the request. The plan's overflow rule is
+   «never an orphan P-frame». The single request can also be coalesced away by
+   `KeyframePolicy` (the reason Swift re-asks on every drop), and then none
+   follows. By reading; the stall test asserts only the request. Fix: drop
+   non-keyframes until a keyframe is queued, re-asking meanwhile.
+
+**Round-1 findings.** 1, 3 and 5 fixed; 4 fixed for the sample path and the
+`sampler` lock (the gathering half has no failing test, as stated).
+
+**Mutations (applied together, each hit its own test, reverted):** no playout
+factory; no `shutdownFront`; blocking AU send; constant `targetBitrate`; exit 1
+on clean EOF. All red. A phone without TWCC still streams (probe).
+
+**Gate (narrow).** `media:test` ok, `typecheck` and `lint` clean,
+`no-personal-details` + `desktop-sidecar` 19 pass / 0 fail. Not re-run: full
+`bun run check`, Swift (unchanged), `-race`, the universal build.
