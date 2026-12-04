@@ -897,3 +897,40 @@ packages/cli/test/pod-binary-build.test.ts` → **19 pass / 0 fail**.
 
 Nothing is left running on the Windows test PC: the one-shot tasks were deleted, and `tasklist` shows
 no `bun` / `cargo` / `tentacle-desktop`.
+
+### Round 7
+
+*— claude-opus-5-5, 2026-12-04* (same session as Rounds 5–6, so not a fresh context. Reviewed
+`a826031c`. No Windows run by me.)
+
+**APPROVE-WITH-NITS. The one open item from Round 6 is closed.**
+
+1. **The 5 `resolvePodBinary` rows — closed.** On the PC the 5 rows never failed again in four
+   runs: the file alone, the file after a heavy run, the whole package in one process, and the full
+   suite. So round 6's exact run cannot be reproduced, and the doc says so honestly.
+   - **The mechanism is proven.** A test file that leaves `TENTACLE_POD_BIN` set produced exactly
+     round 6's shape on the PC: the first row passes, the next 5 fail, with
+     `Received: "01234567"`. Those are the 8 fake bytes the four engine test files write. In a
+     serial run every test file shares one process (AGENTS §6), and `pod-binary-build.ts:341`
+     reads that variable first.
+   - **The fix is right.** A `beforeEach` clears the variable. No assertion was changed, and the
+     first row still sets its own value and checks the override.
+   - **Item 13 is narrowed back to its 2 compiled-binary rows.** That is consistent with the fix.
+2. **Mutation (Mac):** I leaked the variable at the top of the file. With the hook: 19 pass /
+   0 fail. Without the hook: 14 pass / 5 fail. I then restored the file, and `git status` is clean.
+3. **Counts:** consistent. 24396 + 158 + 22 = 24576. Before and after the fix the counts match,
+   because these rows already passed in this round's runs.
+4. NIT — the 22 failures are named only as «the same families», not as a list per file. The test
+   total rose by 41 (24535 → 24576) with the same number of files, and the doc does not explain
+   why. Neither changes what this branch delivers.
+5. **Scope:** the commit touches one test file and this doc. There is no product code in
+   `main...HEAD`. Searching the doc for addresses, home paths, user names, host names and key paths
+   finds nothing.
+
+**Gate (Mac):** `pod-binary-build.test.ts` 19 pass / 0 fail; `typecheck` clean; `lint` clean
+(3167 files). Full `bun run check` not run.
+
+**Executor:** it measured before choosing a cause, bounded the cause with four runs, and wrote
+down what it could not prove.
+
+VERDICT: PASS
