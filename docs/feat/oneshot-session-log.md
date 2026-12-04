@@ -214,3 +214,46 @@ Write each test first and show it red. Then break the code as noted and check th
 ### Owner constraint (2026-12-04, added by the orchestrator after planning — binding for Execution and Review)
 
 The new timing metadata (model latency per round, per-tool wall time) must **not slow the live stream to a remote / mobile client**: tool wall times go into the on-disk session log only (no new `session/update` traffic); a latency field on the existing `usage` update only if this plan justifies it; the persister write stays off the stream path (`SessionPersister.schedule`, never awaited). Review checks this explicitly. If the Implementation above contradicts it, the executor STOPS and reports.
+
+### Review round 1
+
+**Verdict: REQUEST-CHANGES.** Two small fixes. The rest held up.
+
+**Findings**
+
+1. **HIGH: one-shot and `--plain` ignore `sessions.keepSuperseded`** (`packages/cli/src/oneshot-session.ts:99`). The TUI (`tui-sessions.ts:103`) and the relay (`relay.ts:370`) pass this setting to the session store. This code does not.
+   - Failure: the user sets it to `true`, and the model calls `context_reset`. The chat before the reset is not in the saved file.
+   - Proof: a run with requests of 100, 1000, 50 and 60 tokens. The file kept only 50 and 60. With the setting passed (temporary edit, reverted), it kept all four.
+   - Fix: pass the setting. Add a test that resets with it on.
+2. **MEDIUM: test 8 does not test project hooks** (`packages/cli/test/oneshot-session.test.ts:264`). Its name says they do not run, but it never creates a hooks file. If hooks started running here, it would still pass.
+   - Today's behaviour is correct: with a real `.agents/hooks.json`, the hook did not run.
+   - Fix: create that file and check that its command did not run.
+
+**Gate.** The touched test files plus `wiring`, `logs-cmd` and `output-streams`: 167 pass, 0 fail. Lint and typecheck are clean. The full `bun run check` was not run.
+
+**Mutations (reverted, tree clean).** Removing `saveNow()` made test 3 fail, as it should. Passing a stand-in trust store left test 8 green. The executor's other mutations were not repeated.
+
+**Attacks tried** (the main checkout against this branch, real processes, fake model)
+
+| Attack | Result |
+|---|---|
+| Ctrl+C during a tool, and before the first answer | Same exit code as main. Saved as `cancelled`. |
+| Background job still running at exit | Stopped on both sides. |
+| Project hooks | Not run on either side. |
+| Empty prompt | Same answer as main, plus a saved file. |
+| Context reset | `[usage]` is right (4 rounds, 1210 tokens). Saved file: finding 1. |
+| Tool list | 12 tools on both sides. |
+| Two writers, or a wake-up turn with nobody watching | Not possible by reading the code: no persister, no wake. |
+| Owner timing rule | Holds. Outside tests and docs, the diff touches only `packages/cli`. |
+| Private details in the diff | None found. |
+
+**Low, not blocking**
+
+- The Execution note says the old one-shot printed `[background] job …`. In my run, main printed no such line and this branch prints one. It is a small new line, not a restored one.
+- If the store moves a file aside, the user gets no message, because `onAside` is not set. The file is kept.
+- `connectConfiguredMcp` has no caller left in `src`.
+- Test 7 stops the run after a fixed 100 ms, so it could fail at random on a busy machine. Not reproduced.
+
+**Executor.** The notes are honest about drift, including the missing half of test 8. That half should have been written. The executor is signed as Sonnet. The planner is the same model as this reviewer, in a fresh context, so some blind spots may be shared.
+
+*— claude-opus-5-5, 2026-12-04*
