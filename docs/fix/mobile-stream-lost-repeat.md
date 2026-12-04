@@ -356,7 +356,7 @@ no notice line left.
 
 **Commands (this checkout only).** Tests here need `bun install` first (a fresh worktree has no
 `node_modules`; my first two runs resolved nothing and were discarded — every result quoted above
-is from the worktree at `/Users/gmeghnag/tentacle/.tentacle/worktrees/mobile-stream-lost-repeat`).
+is from the worktree at `<repo>/.tentacle/worktrees/mobile-stream-lost-repeat`).
 
 ### Fix round 1
 

@@ -78,7 +78,7 @@ server: responder rejected: denied
 <details><summary>route.ts (the scratch file is gitignored; pasted in full)</summary>
 
 ```ts
-const W = "/Users/gmeghnag/tentacle/.tentacle/worktrees/device-pairing/packages";
+const W = "<repo>/.tentacle/worktrees/device-pairing/packages";
 const { Agent } = await import(`${W}/agent/src/index.ts`);
 const { secureChannelFactory } = await import(`${W}/client/src/secure-channel.ts`);
 const { PermissionBroker } = await import(`${W}/core/src/index.ts`);

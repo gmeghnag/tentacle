@@ -17,6 +17,7 @@
  *
  * Pure: no React, no state. The stateful half is `usePanels.ts`.
  */
+import type { Notice } from "@tentacle/core";
 import type { CapOp, CapsPhase } from "../capability-toggles.ts";
 import type { LayerStep } from "../keys/contract.ts";
 import { NOTHING } from "../keys/contract.ts";
@@ -88,7 +89,7 @@ export interface PanelKind<P extends { readonly kind: string }> {
    * What Space says when this kind shows no switch (null: nothing to say).
    * Absent: the shared MCP/skill wording (`noSwitchNotice`).
    */
-  noSwitchNotice?(caps: CapsPhase): string | null;
+  noSwitchNotice?(caps: CapsPhase): Notice | null;
 }
 
 /**

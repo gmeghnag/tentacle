@@ -1199,7 +1199,7 @@ the red proof is M1 below. M1 forces `owner` mode, which is exactly the pre-S5
 behaviour, and both S5 tests that need `both` mode go red. The new pure modules
 did not exist before.
 
-**Mutations** (`/Users/gmeghnag/tentacle/.tentacle/tmp/a2a/mutate-s5.ts`, on
+**Mutations** (`<repo>/.tentacle/tmp/a2a/mutate-s5.ts`, on
 the 4 test files; each restored, `restored true` ×13):
 
 | Mutation | Fails |

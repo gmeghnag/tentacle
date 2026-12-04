@@ -201,7 +201,7 @@ export function sameLook(a: NoticeLook | undefined, b: NoticeLook | undefined): 
   if (a === b) {
     return true;
   }
-  return a !== undefined && b !== undefined && a.glyph === b.glyph && a.joined === b.joined;
+  return a !== undefined && b !== undefined && a.joined === b.joined;
 }
 
 /** Whether a cell drawn from `a` would draw the same from `b` (so it may be skipped). */

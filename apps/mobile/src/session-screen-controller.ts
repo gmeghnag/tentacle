@@ -14,7 +14,12 @@
  *   back (F13); a link that drops keeps the rows and the draft (F8, F12).
  */
 import type { RemoteSession, SessionEvent } from "@tentacle/client";
-import type { PermissionBroker, PermissionRequester } from "@tentacle/core";
+import {
+  type Notice,
+  type PermissionBroker,
+  type PermissionRequester,
+  info as infoNotice,
+} from "@tentacle/core";
 import type {
   ArtifactListResult,
   ArtifactMeta,
@@ -45,10 +50,10 @@ import {
   withPhase,
 } from "./artifact-join.ts";
 import { ASK_PARKS, parkKey } from "./ask-park.ts";
+import { type AutoAcceptNews, watchAutoAccept } from "./auto-accept-news.ts";
 import { browserDoneKey, riskStripItems } from "./browser-view.ts";
 import {
   COMPACTED_SHOWN_MS,
-  type OutcomeLine,
   type SlotView,
   clearOutcome,
   compactOutcome,
@@ -778,6 +783,8 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
   let activityWatch: (() => void) | undefined;
   /** The last attached handle's switches subscription (the risk strip's feed). */
   let capsWatch: (() => void) | undefined;
+  /** Another device flipping auto-accept is news (D12). */
+  let autoNews: AutoAcceptNews | undefined;
   /** The rows whose kill is in flight (mobile-activity-panel Design 4): one per row. */
   const rowStops = new Set<string>();
   /**
@@ -854,7 +861,7 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
   let compactedAt: number | null = null;
   /** The ONE timer that re-renders when `Compacted ✓` goes. */
   let compactedTimer: ReturnType<typeof setTimeout> | null = null;
-  /** The last compaction's `▲` text, until the next try. */
+  /** The last compaction's warning text, until the next try. */
   let compactFailed: string | null = null;
   let clearing = false;
   /** Clear's armed inline confirm (`clearConfirm`). */
@@ -867,16 +874,8 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
     }
   }
   /** Fold a command's own outcome line (`local_notice`). */
-  function pushLine(line: OutcomeLine): void {
-    transcript = apply(
-      transcript,
-      {
-        type: "local_notice",
-        text: line.text,
-        ...(line.level === undefined ? {} : { level: line.level }),
-      },
-      deps.now(),
-    );
+  function pushLine(notice: Notice): void {
+    transcript = apply(transcript, { type: "local_notice", notice }, deps.now());
   }
   const unmount = new AbortController();
   /**
@@ -1764,6 +1763,9 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
     // device turning auto or clear on must show the strip here (B6b).
     capsWatch?.();
     capsWatch = infoPort?.session()?.capabilities?.onChange(() => emit());
+    autoNews?.stop();
+    const auto = result.session.autoAccept;
+    autoNews = auto === undefined ? undefined : watchAutoAccept(auto, (n) => pushLine(n));
     // The header's context bar needs a figure NOW: a session attached after its
     // turns has no `agent_usage` to measure from (the TUI asks at attach too).
     if (info !== null) {
@@ -2257,6 +2259,7 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       await readCatalogue();
     },
     async setAutoAccept(on) {
+      autoNews?.own(on);
       await info?.setAutoAccept(on);
       emit();
     },
@@ -2542,6 +2545,8 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       activityWatch = undefined;
       capsWatch?.();
       capsWatch = undefined;
+      autoNews?.stop();
+      autoNews = undefined;
       await deps.controller.leave(deps.sessionId, watcher);
       emit();
     },
@@ -2600,7 +2605,7 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       compactFailed = null;
       dropCompacted();
       emit();
-      let line: OutcomeLine | null;
+      let line: Notice | null;
       try {
         await session.compact(control.signal);
         line = compactOutcome({ ok: true });
@@ -2621,7 +2626,7 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
         }, COMPACTED_SHOWN_MS);
       } else {
         pushLine(line);
-        compactFailed = line.level === "warn" ? line.text : null;
+        compactFailed = line.level === "warning" ? line.text : null;
       }
       emit();
     },
@@ -2650,7 +2655,7 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       }
       clearing = true;
       emit();
-      let line: OutcomeLine;
+      let line: Notice;
       try {
         const result = await session.clear();
         line = clearOutcome({ ok: true, ...result }, FORK_KEPT);
@@ -2678,9 +2683,7 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       draft = last.text;
       act();
       if (last.images.length > 0 || (last.documents?.length ?? 0) > 0) {
-        pushLine({
-          text: last.images.length > 0 ? RETRY_PHOTOS_NOT_SENT : RETRY_FILES_NOT_SENT,
-        });
+        pushLine(infoNotice(last.images.length > 0 ? RETRY_PHOTOS_NOT_SENT : RETRY_FILES_NOT_SENT));
       }
       emit();
     },
@@ -2702,6 +2705,8 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       activityWatch = undefined;
       capsWatch?.();
       capsWatch = undefined;
+      autoNews?.stop();
+      autoNews = undefined;
       // Idempotent and identity-scoped: a dispose that lands AFTER the next
       // screen mounted its requester withdraws nothing.
       releaseRequester();

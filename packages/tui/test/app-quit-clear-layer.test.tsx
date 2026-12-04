@@ -412,7 +412,7 @@ describe("S8: /clear executes through the hook (its step, its refs)", () => {
     await type(r.app.stdin, "/clear");
     expect(r.log.clears).toEqual(["clear"]);
     await type(r.app.stdin, "/clear");
-    expect(strip(r.app.lastFrame())).toContain("A /clear is already running.");
+    expect(strip(r.app.lastFrame())).toContain("A /clear is already running");
     expect(r.log.clears).toEqual(["clear"]);
     r.app.unmount();
   });

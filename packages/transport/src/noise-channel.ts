@@ -1,14 +1,16 @@
 /**
  * An end-to-end encrypted `DuplexChannel`: a decorator that runs
- * `Noise_IK_25519_ChaChaPoly_SHA256` over another channel and resolves only
- * once the handshake is confirmed, so whatever is built on it (`RpcPeer`,
- * `Connection`, `RemoteClient`) never sees a byte before authentication and
- * needs no change (docs/feat/e2e-channel.md). Reached only through the subpath
+ * `Noise_IKhfs_25519+MLKEM768_ChaChaPoly_SHA256` over another channel and
+ * resolves only once the handshake is confirmed, so whatever is built on it
+ * (`RpcPeer`, `Connection`, `RemoteClient`) never sees a byte before
+ * authentication and needs no change (docs/feat/e2e-channel.md,
+ * docs/feat/e2e-pq-kex.md). Reached only through the subpath
  * `@tentacle/transport/noise`, so existing importers load no crypto.
  *
- * Three flights: → IK message 1 with an EMPTY payload (replayable, so it
- * carries nothing); ← message 2 carrying one authenticated status byte (allow
- * or deny, decided by `authorize(remoteStatic)`); → a confirm, the first
+ * Three flights: → IKhfs message 1 with an EMPTY payload (replayable, so it
+ * carries nothing) plus the initiator's ML-KEM encapsulation key; ← message 2
+ * carrying one authenticated status byte (allow or deny, decided by
+ * `authorize(remoteStatic)`) and the ML-KEM ciphertext; → a confirm, the first
  * transport message. The responder resolves only on the confirm: a replayed
  * message 1 gets an answer but never a channel.
  *
@@ -22,6 +24,7 @@ import {
   type DuplexChannel,
   checkBytesFrame,
 } from "./channel.ts";
+import { KEM_MESSAGE_BYTES, KEM_SEED_BYTES } from "./kem.ts";
 import {
   type ReassembledFrame,
   Reassembler,
@@ -32,7 +35,13 @@ import {
   readVersioned,
   withVersion,
 } from "./noise-frame.ts";
-import { type CipherState, IkInitiator, IkResponder, NoiseError, publicKeyOf } from "./noise.ts";
+import {
+  type CipherState,
+  IkHfsInitiator,
+  IkHfsResponder,
+  NoiseError,
+  publicKeyOf,
+} from "./noise.ts";
 
 export { NoiseError, type NoiseErrorKind, publicKeyOf } from "./noise.ts";
 /** The pairing compare code rides the same subpath: a client that pairs loads this crypto once. */
@@ -43,8 +52,8 @@ export {
   pairingSas,
 } from "./pairing-sas.ts";
 
-/** This channel's own version, bound in the prologue (not `PROTOCOL_VERSION`: a skew stays a clean `VersionMismatch`). */
-export const E2E_CHANNEL_VERSION = 2;
+/** This channel's own version, bound in the prologue (not `PROTOCOL_VERSION`: a skew stays a clean `VersionMismatch`). v3: `IKhfs`, hybrid X25519 + ML-KEM-768. */
+export const E2E_CHANNEL_VERSION = 3;
 export const PROLOGUE: Uint8Array = new TextEncoder().encode(`tentacle-e2e/${E2E_CHANNEL_VERSION}`);
 
 /** Below the client's 15 s dial deadline, so the error stays specific. */
@@ -483,9 +492,10 @@ export function noiseInitiator(
 ): Promise<SecureChannel> {
   const max = options.maxMessageBytes ?? INITIATOR_MAX_MESSAGE_BYTES;
   return handshake(raw, options, "initiator", ({ fail, open, setStep }) => {
-    const hs = new IkInitiator({
+    const hs = new IkHfsInitiator({
       staticKey: options.staticKey,
       ephemeralKey: draw(options.random, 32),
+      kemSeed: draw(options.random, KEM_SEED_BYTES),
       remoteStatic: options.remoteStatic,
       prologue: PROLOGUE,
     });
@@ -525,9 +535,10 @@ export function noiseResponder(
   const max = options.maxMessageBytes ?? RESPONDER_MAX_MESSAGE_BYTES;
   return handshake(raw, options, "responder", (ctx) => {
     const { fail, open, phase, setPhase, setStep } = ctx;
-    const hs = new IkResponder({
+    const hs = new IkHfsResponder({
       staticKey: options.staticKey,
       ephemeralKey: draw(options.random, 32),
+      kemMessage: draw(options.random, KEM_MESSAGE_BYTES),
       prologue: PROLOGUE,
     });
     let secured: Secured | null = null;
@@ -550,9 +561,8 @@ export function noiseResponder(
           }
           throw error;
         }
-        if (hs.readMessage1(message1).length !== 0) {
-          throw new NoiseError("handshake-failed", "message 1 must carry no payload");
-        }
+        // Its exact length is checked by the handshake: no payload to inspect.
+        hs.readMessage1(message1);
         const remoteStatic = hs.remoteStatic;
         setPhase("authorizing");
         let verdict: AuthorizeVerdict | Promise<AuthorizeVerdict>;

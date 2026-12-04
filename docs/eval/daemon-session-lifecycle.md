@@ -61,7 +61,7 @@ never get torn down.
 ### Reproduction
 
 The scripts are throwaway, in the session scratchpad
-(`/private/tmp/claude-501/-Users-gmeghnag-tentacle/940cbe8a-0696-4371-ac65-d55e244ce698/scratchpad/repro.ts`,
+(`<tmp>`,
 `.../kill.ts`). They use the real `Connection` + `SessionHost` +
 `Agent` + `builtinTools` + `HostExecution` + `BackgroundJobs`, the same
 construction as `wiring.ts:76-82`. A scripted model makes the agent call

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { warning } from "@tentacle/core";
 import { autoApproves, ownRequest } from "../src/permission-ui.ts";
 import type { DisplayItem } from "../src/state.ts";
 import {
@@ -12,6 +13,7 @@ import {
   nextStep,
   refusedBeforeStart,
 } from "../src/turn-feed.ts";
+import { words } from "./support/notice-plain.ts";
 
 // docs/feat/tui-foreign-turns.md C2/C3/C6/C8: the pure decisions the App executes.
 
@@ -126,14 +128,16 @@ describe("warm (C8)", () => {
 
 describe("closedNotice (docs/feat/connect-sessions.md)", () => {
   test("says the next prompt starts a new session; only a closed one (listable runtime) offers /sessions", () => {
-    expect(closedNotice("closed", true)).toBe(
-      "_this session was closed on another device — what you type next starts a new session (/sessions to reopen it)_",
+    expect(closedNotice("closed", true)).toEqual(
+      warning(
+        "Closed on another device · your next message starts a new session · /sessions to reopen it",
+      ),
     );
-    expect(closedNotice("closed")).toBe(
-      "_this session was closed on another device — what you type next starts a new session_",
+    expect(closedNotice("closed")).toEqual(
+      warning("Closed on another device · your next message starts a new session"),
     );
-    expect(closedNotice("deleted", true)).toBe(
-      "_this session was deleted on another device — what you type next starts a new session_",
+    expect(words(closedNotice("deleted", true))).toBe(
+      "Deleted on another device · your next message starts a new session",
     );
   });
 });

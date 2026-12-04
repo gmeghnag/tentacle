@@ -155,7 +155,7 @@ describe("messagesToItems", () => {
     ]);
     expect(report).toMatchObject({
       kind: "notice",
-      text: "[background] sub-agent sa-1 (map) finished (end_turn):",
+      text: "agent #1 finished · map",
       body: "line one\nline two",
       noteKind: "subagent_report",
     });

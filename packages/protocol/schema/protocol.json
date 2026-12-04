@@ -884,6 +884,9 @@
         "agent": {
           "additionalProperties": true,
           "properties": {
+            "error": {
+              "type": "string"
+            },
             "stopReason": {
               "type": "string"
             },
@@ -1868,12 +1871,16 @@
           "pattern": "^[A-Za-z0-9_-]{43}$",
           "type": "string"
         },
+        "psk": {
+          "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$",
+          "type": "string"
+        },
         "token": {
           "pattern": "^[0-9a-f]{64,200}$",
           "type": "string"
         }
       },
-      "required": ["env", "key", "token"],
+      "required": ["env", "key", "psk", "token"],
       "type": "object"
     },
     "DevicePushRegisterResult": {
@@ -3759,6 +3766,42 @@
     "MessageNote": {
       "additionalProperties": true,
       "properties": {
+        "end": {
+          "additionalProperties": true,
+          "properties": {
+            "command": {
+              "maxLength": 1000,
+              "type": "string"
+            },
+            "description": {
+              "maxLength": 512,
+              "type": "string"
+            },
+            "exitCode": {
+              "type": "integer"
+            },
+            "lost": {
+              "type": "boolean"
+            },
+            "name": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "status": {
+              "maxLength": 32,
+              "type": "string"
+            },
+            "stopReason": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "why": {
+              "maxLength": 2000,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
         "id": {
           "maxLength": 64,
           "minLength": 1,
@@ -9961,5 +10004,5 @@
     }
   },
   "title": "tentacle wire protocol",
-  "x-protocol-version": 34
+  "x-protocol-version": 35
 }

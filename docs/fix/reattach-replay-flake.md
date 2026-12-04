@@ -50,7 +50,7 @@ The wait budget is not work: it is a fake's sleep granularity times 2049.
 cat > .tentacle/tmp/reattach-replay-flake/stress.sh <<'SH'
 #!/bin/sh
 label=$1; L=${2:-56}; R=${3:-10}
-WT=/Users/gmeghnag/tentacle/.tentacle/worktrees/reattach-replay-flake
+WT=<repo>/.tentacle/worktrees/reattach-replay-flake
 cd "$WT" || exit 1
 i=0
 while [ $i -lt $L ]; do ( while :; do :; done ) & i=$((i+1)); done

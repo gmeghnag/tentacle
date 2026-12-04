@@ -6,7 +6,7 @@
     "apps/mobile/src/screens/PermissionSheet.tsx": "c4b86419472a066070f2d8e80a5a0538588770ae",
     "apps/mobile/src/screens/SessionsDrawer.tsx": "32084b81ebf112ae65e1d2c347ed4feeb04e0296",
     "apps/mobile/src/screens/transcript/Markdown.tsx": "5a07398e06cce03b885dd37204b5b1cb32c42a97",
-    "apps/mobile/src/screens/transcript/TranscriptRow.tsx": "45b53bb88ff0e993b37b236ba7b30a18bba1ca69",
+    "apps/mobile/src/screens/transcript/TranscriptRow.tsx": "5d9abb60cfc8d80656d0d427df6abb670d16df20",
     "apps/mobile/src/step-rail.ts": "83bd11f3b10e19be6edd27a835ef90252f69f46e",
     "apps/mobile/src/theme-beta.ts": "c92c3760cdb40afa20e49dcd25bbb1f9ee4ac0c3",
     "apps/mobile/src/theme.ts": "61272af6520f7f5a3e01d1844fd434fe95ef4df8",
@@ -81,14 +81,9 @@
       "pauseTicks": 14,
       "tickMs": 80
     },
-    "harness": {
-      "info": "◇",
-      "warn": "▲",
-      "ring": "○"
-    },
     "notice": {
-      "info": "◇",
-      "warn": "▲"
+      "head": "○",
+      "connector": "⎿"
     },
     "wake": "◷",
     "therefore": "∴"

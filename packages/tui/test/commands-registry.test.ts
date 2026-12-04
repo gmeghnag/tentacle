@@ -1,3 +1,4 @@
+import { describe, expect, test } from "bun:test";
 /**
  * docs/feat/app-decomposition.md S2 — the command registry and its dispatcher,
  * as pure modules. `commands/registry.ts` is the ONE list; `SLASH_COMMANDS` is
@@ -10,18 +11,19 @@
  * registry's completeness against what the docs promise, and the dispatcher's
  * own decisions with a fake context (no React).
  */
-import { describe, expect, test } from "bun:test";
+import { type Notice, info } from "@tentacle/core";
 import { SLASH_COMMANDS } from "../src/commands.ts";
 import type { CommandContext, Live } from "../src/commands/context.ts";
 import { dispatchCommand } from "../src/commands/dispatch.ts";
 import { BUILT_INS, BUILT_IN_NAMES, canonicalName, findCommand } from "../src/commands/registry.ts";
 import type { DisplayState } from "../src/state.ts";
 import { appendNotice } from "../src/state.ts";
+import { plain } from "./support/notice-plain.ts";
 
 const live = <T>(value: T): Live<T> => ({ current: value });
 
 interface Recorded {
-  readonly notices: string[];
+  readonly notices: Notice[];
   readonly prompts: readonly { readonly text: string; readonly skill?: string }[];
   readonly reResolved: readonly string[];
   readonly restored: readonly string[];
@@ -46,7 +48,7 @@ function fakeCtx(
     skills: readonly { readonly name: string; readonly description: string }[];
   }> = {},
 ): { ctx: CommandContext; rec: Recorded } {
-  const notices: string[] = [];
+  const notices: Notice[] = [];
   const prompts: { text: string; skill?: string }[] = [];
   const reResolved: string[] = [];
   const restored: string[] = [];
@@ -61,7 +63,8 @@ function fakeCtx(
   const histIndexRef = live(0);
   const draftRef = live("");
   const ctx = {
-    pushNotice: (text: string) => notices.push(text),
+    pushNotice: (notice: Notice) => notices.push(notice),
+    pushReply: (text: string) => notices.push(info(text)),
     echoCommand: (raw: string) => void echoed.push(raw),
     restoreInput: (text: string) => restored.push(text),
     historyRef,
@@ -197,7 +200,7 @@ describe("S2 dispatchCommand: the guards around a command", () => {
     dispatchCommand(ctx, "/nope");
     await Promise.resolve();
     expect(rec.reResolved).toEqual([]);
-    expect(rec.notices).toEqual(["_Unknown command: /nope. Try /help._"]);
+    expect(rec.notices).toEqual([info("Unknown command /nope", "try /help")]);
   });
 
   test("`again` never loops: the second pass above reports it, it never re-asks", async () => {
@@ -207,7 +210,7 @@ describe("S2 dispatchCommand: the guards around a command", () => {
     dispatchCommand(ctx, "/nope", true);
     await Promise.resolve();
     expect(rec.reResolved).toEqual([]);
-    expect(rec.notices).toEqual(["_Unknown command: /nope. Try /help._"]);
+    expect(rec.notices).toEqual([info("Unknown command /nope", "try /help")]);
   });
 
   test("a skill activation is a PROMPT: recalled, then run as that skill", () => {
@@ -227,7 +230,7 @@ describe("S2 dispatchCommand: the guards around a command", () => {
     dispatchCommand(ctx, "/deploy the app");
     expect(rec.prompts).toEqual([]);
     expect(rec.notices).toEqual([
-      "_Can't run /deploy while a turn is running — stop it first (esc)._",
+      info("Can't run /deploy while a turn is running", "stop it first (esc)"),
     ]);
     // Still recalled: the user can retry it with ↑ once the turn is done.
     expect(ctx.historyRef.current).toEqual(["/deploy the app"]);
@@ -239,7 +242,7 @@ describe("S2 dispatchCommand: the guards around a command", () => {
     const c = fakeCtx({ switching: true });
     dispatchCommand(c.ctx, "/clear");
     expect(c.rec.notices).toHaveLength(1);
-    expect(c.rec.notices[0]).toContain("switch");
+    expect(plain(c.rec.notices[0])).toContain("switch");
     expect(c.rec.ran).toEqual([]);
 
     const s = fakeCtx({ switching: true, skills: [{ name: "deploy", description: "d" }] });
@@ -254,7 +257,7 @@ describe("S2 dispatchCommand: the guards around a command", () => {
       const { ctx, rec } = fakeCtx({ running: true });
       dispatchCommand(ctx, cmd);
       expect(rec.notices).toEqual([
-        `_Can't run ${cmd} while a turn is running — stop it first (esc)._`,
+        info(`Can't run ${cmd} while a turn is running`, "stop it first (esc)"),
       ]);
       expect(rec.ran).toEqual([]);
     }
@@ -293,7 +296,7 @@ describe("S2 dispatchCommand: the guards around a command", () => {
     // reported as an unknown command rather than throwing.
     const { ctx, rec } = fakeCtx();
     dispatchCommand(ctx, "");
-    expect(rec.notices).toEqual(["_Unknown command: . Try /help._"]);
+    expect(rec.notices).toEqual([info("Unknown command ", "try /help")]);
   });
 });
 
@@ -303,7 +306,7 @@ describe("S2 dispatchCommand: the transcript helpers still answer", () => {
     // so a moved notice cannot silently stop being shown.
     const { ctx } = fakeCtx();
     const before = ctx.stateRef.current;
-    ctx.pushNotice("hi");
+    ctx.pushNotice(info("hi"));
     const after = appendNotice(before, "hi");
     expect(after.items.length).toBe(before.items.length + 1);
   });
@@ -320,12 +323,12 @@ describe("RA5 (OD3): the `❯ /cmd` echo — every command, once, before its out
     const unknown = fakeCtx();
     dispatchCommand(unknown.ctx, "/nope --x");
     expect(unknown.rec.echoed).toEqual(["/nope --x"]);
-    expect(unknown.rec.notices.at(-1)).toContain("Unknown command");
+    expect(plain(unknown.rec.notices.at(-1))).toContain("Unknown command");
 
     const refused = fakeCtx({ running: true });
     dispatchCommand(refused.ctx, "/retry");
     expect(refused.rec.echoed).toEqual(["/retry"]);
-    expect(refused.rec.notices.at(-1)).toContain("while a turn is running");
+    expect(plain(refused.rec.notices.at(-1))).toContain("while a turn is running");
   });
 
   test("the re-resolve pass is the SAME typed line: it never echoes again", () => {

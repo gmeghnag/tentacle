@@ -49,7 +49,7 @@ DAEMON's (decision 17: "on failure the current truncated title stays").
 AGENTS §7: model stays on the laptop for pods; pod is untrusted; protocol
 forward-compat classes; records versioned separately from the wire.
 
-**Repro** (2026-10-24, `/Users/gmeghnag/tentacle/.tentacle/tmp/session-titles-plan/repro.ts`,
+**Repro** (2026-10-24, `<repo>/.tentacle/tmp/session-titles-plan/repro.ts`,
 run with `bun repro.ts` from that folder; it imports `hosted-session.ts` from the
 `main-ro` worktree by relative path, workspace packages from the main checkout's
 `node_modules`): proves the load-bearing assumption (below) and that an older

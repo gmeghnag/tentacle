@@ -632,6 +632,9 @@ export function createSessionFeed(deps: SessionFeedDeps): SessionFeed {
           deps.onHistoryReplaced?.();
         }
         return;
+      case "job_end":
+        deps.put(apply(deps.state(), { type: "job_end", exit: activity.exit }, deps.now?.()));
+        return;
       case "closed":
         deps.put(apply(deps.state(), { type: "closed", reason: activity.reason }));
         // The session is over: nothing foreign is stoppable any more.

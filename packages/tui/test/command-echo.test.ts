@@ -1,11 +1,12 @@
+import { describe, expect, test } from "bun:test";
+import type { AgentEvent } from "@tentacle/agent";
 /**
  * docs/feat/remote-access-ra5.md OD2 — the `❯ /cmd` echo is a NEW DisplayItem
  * kind, not a user item. These tests are the three reasons why:
  * `/retry` must not retry it, "this turn" must not be cut in two by it, and
  * `/save` must not write it. Plus what it looks like (a prompt row).
  */
-import { describe, expect, test } from "bun:test";
-import type { AgentEvent } from "@tentacle/agent";
+import { info } from "@tentacle/core";
 import { lastUserText, transcriptToMarkdown } from "../src/commands.ts";
 import { itemLines, stripAnsi } from "../src/render-lines.ts";
 import {
@@ -97,28 +98,5 @@ describe("the echo is never conversation", () => {
     // The echo neither adds a notice nor loses the turn's earlier model text.
     expect(notices(withEcho)).toBe(1);
     expect(withEcho.items.at(-1)).toEqual({ kind: "command", text: "/help" });
-  });
-});
-
-describe("the ring mark (OD5)", () => {
-  test('`pushNoticeItem(…, "ring")` appends the text LITERALLY, marked `ring`', () => {
-    // Mutation: route the ring through `harnessNoticeOf` → the text is not a
-    // `_…_` harness notice, so it becomes an assistant notice instead.
-    const s = pushNoticeItem(initialState, "remote control on · live on your phone", "ring");
-    expect(s.items).toEqual([
-      { kind: "notice", text: "remote control on · live on your phone", mark: "ring" },
-    ]);
-  });
-
-  test("a ring line draws `○` and a following info line re-opens its own `◇`", () => {
-    let state = pushNoticeItem(initialState, "_a harness line_");
-    state = pushNoticeItem(state, "remote control on", "ring");
-    state = pushNoticeItem(state, "_another harness line_");
-    const rows = state.items
-      .flatMap((item) => itemLines(item, { width: 80, expandAll: false }))
-      .map((l) => stripAnsi(l).trimEnd());
-    expect(rows[0]?.startsWith("◇ ")).toBe(true);
-    expect(rows[1]?.startsWith("○ ")).toBe(true);
-    expect(rows[2]?.startsWith("◇ ")).toBe(true);
   });
 });

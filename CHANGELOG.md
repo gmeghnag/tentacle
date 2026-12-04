@@ -8,6 +8,52 @@ those.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-04
+
+### Added
+
+- **A local model server answers one request at a time.** Requests to a server on this computer or your private network (Ollama, llama.cpp, LM Studio, vLLM) now wait in a line, so a fast local server is no longer flooded by sub-agents. Session titles go last and give way to your messages. Cloud providers are not queued.
+- **One-shot runs (`tentacle -- <prompt>`) and `--plain` now save their session.** The run prints `[session] <id> — resume: tentacle --resume <id>`, and `tentacle logs <id> --usage` shows each request's tokens and model time and each tool's time. The prompt is kept on disk like an interactive session's, and `--continue` can pick the run if it is the newest.
+
+### Changed
+
+- **Sessions get a short model-written title by default.** Turn it off with `"autoTitle": false` under `"model"`.
+- **The desktop indicator is now an icon.** The tentacle mascot sits in a ring that empties with the lease time left (macOS menu bar and Windows tray), instead of the word "tentacle"; the app name and time stay in the menu.
+- **Phone: a turn's tool calls are one live row from the first call.** While the model works, the group shows only what happens now — the running step or «Thinking», replaced in place — with no `· N done` note and no extra row under it. A lone call also closes into `Ran 1 command` / `Ran 1 tool`; opened, the group lists every step and the thoughts between them, in order. A call waiting for your permission gets its own `waiting for you` row. The TUI is unchanged.
+- **A shorter config file: name each server and each model once.** List your servers under `providers`, give each model a short name, and use that name everywhere else: in `model`, in profiles, and for sub-agents. A key can be read from a variable with `"apiKey": "${NAME}"`. Old files still work. `tentacle config migrate` rewrites an old file: it shows the change, asks first, and keeps a backup.
+- **System lines have one look, and failures say «Warning».** Every line tentacle itself writes now carries `○` (the model keeps `●`), on the Mac and the iPhone; a failure reads `○ Warning · <what happened>` with the reason under `⎿`, never cut, including a model error that used to look like a model reply. On the iPhone a long information line shows two lines until tapped.
+- **Calmer system lines for cut replies and other devices.** A reply cut at the output limit says «Reply cut · asking it to continue» while the retry runs and removes the line when the answer completes; a discarded reply's wrong text disappears; history repairs and the smaller-server-window line are no longer printed; auto-accept changed from another device shows on the phone too (MCP, skill and tool toggles no longer do); `/remote-control off` cancels a queued remote control; a copy says «Copied · N chars» in the status bar instead of a line, and a finished container update or auto-accept on at attach is no longer printed. Every other system line now reads as one short capitalised headline with the reason on the `⎿` line below it, and a deliberate delete of a session or schedule row says nothing.
+
+### Fixed
+
+- **CI: the `test` workflow's own failures fixed.** The Windows probe builds its
+  temp fixture under a canonical (`realpathSync.native`) base, so a runner's
+  short-name 8.3 `TEMP` is no longer compared against another spelling of
+  itself; the TUI tests that read a frame after a fixed sleep now wait on the
+  condition instead — Ink's stdin subscription, the mount frame read before
+  `unmount()`, and the run's frames where `CI`'s own `unmount` blanks the last
+  one; and the sub-agent worktree test keeps its fixtures under the OS temp dir
+  instead of a machine-specific `/Users/...` path.
+- **Docker host that is not a socket, on Linux.** A Docker/Podman host path that is a plain file now says "is not a socket" instead of "nothing is listening".
+- **One desktop icon, not one per tentacle process.** The macOS menu bar shows a single tentacle icon, however many tentacle processes run. Only one process can control the desktop at a time, so its Stop stops everything.
+- **One tray icon on Windows too.** The Windows tray shows a single tentacle icon, however many tentacle processes run. Only one process can control the desktop at a time, so its Stop stops everything.
+- **A photo you attach is also a file the model can open.** The image is saved in `.tentacle/attachments/` of the session's folder (with its own `.gitignore`), and the model is told the path, so it can run PIL, ffmpeg or any tool on it instead of searching your disk. Never overwrites a file already there.
+- **An attached photo is also a file in a `--model-proxy` pod.** The laptop copies the image into the pod's workspace, so a `run`/`attach` pod can open it with its own tools, exactly as a self-hosted session does; the model's own bytes still come from the laptop, and the pod can never ask for an image or any other file.
+- **A background job or sub-agent ending reads the same everywhere.** Live and after a resume, in the terminal and on the phone (which showed nothing live before), it is one line: «job #3 failed ⎿ exit code 1 · bun test», or «agent #1 finished · map the repo», instead of the note written for the model.
+- **Mobile: one stopped project no longer makes the others look offline.** The
+  app now waits (up to 3 s) for a reconnecting link before judging its project
+  (also after a long time in the background), asks again when a link comes up,
+  and the sessions drawer paints each project as its own answer lands; a
+  project not asked yet shows a faint dot with "Connecting…" instead of the
+  offline ring.
+- **The phone no longer keeps a finished turn «running» (or a stale title) after a missed turn end or a daemon restart.** On a re-attach, a link-up and ■, the screen asks the daemon for the session's own state and closes a finished turn (and takes the real title) instead of waiting for a live signal it already missed.
+- **The phone shows the real model error.** A failed turn on the phone read «that turn's stream was lost — what reached the phone is shown» for every failure, although the daemon had stated it. It now reads `Warning · The model returned an error` with the daemon's own words on a `⎿` line under it, cleaned and capped like the Mac (control/bidi characters out, one line, a config-shaped failure carrying «check its config and key with "tentacle config" on that host»). A genuinely cut link still says the stream was lost: the client raises a turn the daemon stated as failed as its own `TurnFailedError`, so the two can no longer be confused. Display only — no wire change, and the failure's text never reaches the app log.
+
+### Security
+
+- **Sessions between your devices now use hybrid post-quantum encryption.** The channel between the iPhone or `tentacle connect` and the daemon combines X25519 with ML-KEM-768, so traffic recorded today stays private even if X25519 is broken later. Update the app and tentacle together; no new pairing is needed.
+- **Notifications are now sealed with a post-quantum-protected secret.** The iPhone sends each computer a random secret over the hybrid channel, and every notification is sealed with it as well as with X25519. Update the app and tentacle together, then open the app once while connected to each computer so notifications resume; no new pairing is needed.
+
 ## [0.12.0] - 2026-12-02
 
 ### Added

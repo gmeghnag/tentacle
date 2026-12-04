@@ -21,7 +21,7 @@
   <img alt="x64 · arm64" src="https://img.shields.io/badge/x64%20%C2%B7%20arm64-555">
 <!-- quality-badges:start -->
   <img alt="coverage 87%" src="https://img.shields.io/badge/coverage-87%25-green">
-  <img alt="tests: 24,077 passing" src="https://img.shields.io/badge/tests-24%2C077%20passing-brightgreen">
+  <img alt="tests: 24,554 passing" src="https://img.shields.io/badge/tests-24%2C554%20passing-brightgreen">
 <!-- quality-badges:end -->
 </p>
 
@@ -67,6 +67,31 @@ tentacle run --engine docker --image <ref> # the same agent, in a container
 ```
 
 In a local session, `/remote-control` lets a paired phone or `tentacle attach` follow and drive it; `/remote-control off` brings it back, and `/pair` pairs a phone without leaving the TUI. At launch: `tentacle --remote-control [--pair] [--continue] [--path <dir>]` ([remote guide](docs/guide/remote.md)).
+
+## Security
+
+From v0.13.0, everything that travels between your devices is protected by a hybrid
+post-quantum key exchange, so traffic someone records today stays private even if
+the elliptic-curve cryptography it relies on is broken later ("harvest now, decrypt later").
+
+- **End to end, phone or laptop ↔ daemon.** Sessions run over the Noise protocol (`IKhfs`) with X25519 + ML-KEM-768 combined. The relay forwards only ciphertext: it cannot read or change a session. It still sees which devices connect, when, and how much they send.
+- **Hybrid, not either-or.** The session keys stay secret as long as X25519 *or* ML-KEM-768 holds.
+- **Notifications too.** Pushes and Live Activities are sealed for the phone (HPKE AuthPSK) with a secret the phone sent over that hybrid channel. Apple's push service and the relay deliver them but cannot read them.
+- **The hosted relay's TLS** also negotiates the hybrid `X25519MLKEM768` group with clients that offer it. That hop carries only routing data.
+- **Your identity stays on your laptop.** The model API key, account tokens, permission decisions and session history never go to a container or pod. A pod is not trusted: every effect it asks for on your laptop is checked and approved on your laptop.
+- **Pairing is explicit.** Each side is pinned to the other's key, and a new phone or laptop must be confirmed on the computer.
+
+**What is not post-quantum yet:** authentication (device identity keys, the signature on
+published session apps). Forging those would need a quantum computer at the moment of the
+attack, not a recording made today, so it is less urgent; hybrid post-quantum
+authentication is being designed now, and will ask you to pair your devices again once.
+ML-KEM-768 comes from `@noble/post-quantum`, pinned to an exact version and the same code
+on every end. It has not been independently audited; our tests check it against the NIST
+vectors and a second implementation, and we are moving to native implementations (Bun on
+the computer, the platform's own crypto on the phone) where they exist. Update the app and
+tentacle together; no new pairing is needed for v0.13.0.
+
+Threat model and how to report a vulnerability: [SECURITY.md](SECURITY.md).
 
 ## Documentation
 

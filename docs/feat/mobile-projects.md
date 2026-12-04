@@ -88,7 +88,7 @@ whichever answers first (`openComputer` → `firstAnswering(computer.addresses�
 `apps/mobile/src/connection.ts:325`). All three must change.
 
 **Mockup** (gitignored, not committed):
-`/Users/gmeghnag/tentacle/.tentacle/tmp/mobile-projects/mockups/index.html` —
+`<repo>/.tentacle/tmp/mobile-projects/mockups/index.html` —
 "0 — oggi"; variant **A** (recommended: computer header + one row per paired
 project in its band, "Pair a project on this Mac" as the band's last row);
 **B** (flat "Projects" list); **C** (two levels, Computers → Projects); and for A:

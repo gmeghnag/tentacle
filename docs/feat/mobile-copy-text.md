@@ -23,8 +23,8 @@ this branch = `main` b875a12d; RN from the main checkout's `node_modules`):
 
 ```sh
 #!/bin/sh
-W=/Users/gmeghnag/tentacle/.tentacle/worktrees/mobile-copy-text/apps/mobile
-RN=/Users/gmeghnag/tentacle/apps/mobile/node_modules/react-native
+W=<repo>/.tentacle/worktrees/mobile-copy-text/apps/mobile
+RN=<repo>/apps/mobile/node_modules/react-native
 echo "== onLongPress / Clipboard in transcript rows =="; grep -c "onLongPress\|Clipboard" $W/src/screens/transcript/TranscriptRow.tsx
 echo "== selectable in transcript =="; grep -n "selectable" $W/src/screens/transcript/*.tsx
 echo "== RN version =="; grep '"version"' $RN/package.json
@@ -584,7 +584,7 @@ Then check:
 
 Findings (HIGH/MEDIUM only):
 
-1. **HIGH — `apps/mobile/node_modules` is still committed** (symlink → `/Users/gmeghnag/tentacle/apps/mobile/node_modules`; `git diff main...HEAD --stat` shows it, `git show HEAD:apps/mobile/node_modules` prints the target). Execution claims it was `git rm --cached`, but no commit carries that removal and the tree is clean. `.gitignore`'s `node_modules/` (trailing slash = directories) does not match a symlink. Failure: merging puts a tracked symlink over the main checkout's real `node_modules` directory (merge/checkout conflict), and every clone/CI/worktree gets a dangling absolute link. Already visible: `bun run typecheck` here is RED (10× TS2339 in `../../../packages/client/src/permission-router.ts`) because `tsc -p apps/mobile` resolves `@tentacle/client` through the link into the MAIN checkout's packages; `tsc --noEmit` (root) and `tsc -p apps/relay` pass. Fix: `git rm --cached apps/mobile/node_modules` and commit.
+1. **HIGH — `apps/mobile/node_modules` is still committed** (symlink → `<repo>/apps/mobile/node_modules`; `git diff main...HEAD --stat` shows it, `git show HEAD:apps/mobile/node_modules` prints the target). Execution claims it was `git rm --cached`, but no commit carries that removal and the tree is clean. `.gitignore`'s `node_modules/` (trailing slash = directories) does not match a symlink. Failure: merging puts a tracked symlink over the main checkout's real `node_modules` directory (merge/checkout conflict), and every clone/CI/worktree gets a dangling absolute link. Already visible: `bun run typecheck` here is RED (10× TS2339 in `../../../packages/client/src/permission-router.ts`) because `tsc -p apps/mobile` resolves `@tentacle/client` through the link into the MAIN checkout's packages; `tsc --noEmit` (root) and `tsc -p apps/relay` pass. Fix: `git rm --cached apps/mobile/node_modules` and commit.
 2. **MEDIUM — VoiceOver copy pins the pill forever** (`SessionScreen.tsx` `copyMessage` → `copyText(outcome.text, true)`; the `empty` branch sets `pressing: true`). The accessibility action (`TranscriptRow.tsx` `CopyPress` `onAccessibilityAction`) has no touch, so `onPressOut`/`copyRelease` never fires: `pressing` stays `true`, `copyFlashShown` returns `true` and the timer is never armed. Every VoiceOver copy leaves the pill up until the next touch-press on a message. Fix: the a11y path must copy with `pressing = false` (and a test pinning it).
 3. **MEDIUM — "Copy all" in the sheet answers invisibly** (`SessionScreen.tsx` `onCopyAll={(text) => copyText(text)}`; `SelectTextSheet` is a RN `Modal`). The pill is drawn in the screen, UNDER the modal, so while the sheet is open both "Copied" and the clipboard-failure "Couldn't copy" are not seen — the failure-mode row "Clipboard write rejects → pill (no silent drop)" does not hold on this path. Fix: confirm inside the sheet (or close it on copy so the pill shows).
 

@@ -12,6 +12,7 @@ import {
   endWithoutOutcome,
   initialState,
   pushNoticeItem,
+  pushReply,
   resetHistory,
   startTurn,
   withdrawUserTurn,
@@ -271,26 +272,6 @@ describe("display state reducer", () => {
     }
   });
 
-  test("the DSML re-ask notice is a visible notice of its own (MEDIUM-1)", () => {
-    const text = "use the tool-calling mechanism";
-    const s = applyEvent(initialState, { type: "dsml_leak", text }, 0);
-    expect(s.items.at(-1)).toEqual({ kind: "notice", text });
-  });
-
-  test("history_repaired appends exactly one notice with the shared text (docs/feat/history-validity-invariant.md)", () => {
-    // Mutation: map it to a no-op state → red.
-    const s = applyEvent(
-      initialState,
-      { type: "history_repaired", invalidArguments: 2, unansweredCalls: 1, orphanResults: 1 },
-      0,
-    );
-    expect(s.items).toHaveLength(initialState.items.length + 1);
-    expect(s.items.at(-1)).toEqual({
-      kind: "notice",
-      text: "history repaired for the model: 2 tool calls with invalid arguments, 1 unanswered tool call, 1 stray tool result — the saved session is unchanged",
-    });
-  });
-
   test("an agent exit reads as a sub-agent; a shell one is unchanged (docs/feat/subagent-background.md)", () => {
     // Mutation: ignore `agent` → the shell wording → red.
     const done = backgroundExitNotice(
@@ -298,33 +279,31 @@ describe("display state reducer", () => {
       { label: "repo-map", note: "map repo" },
       "exited",
       null,
-      { stopReason: "end_turn", toolUses: 4 },
+      { stopReason: "end_turn" },
     );
-    expect(done.text).toBe(
-      "sub-agent · repo-map · map repo · finished · 4 tool uses — the agent gets its report at its next step",
-    );
+    expect(done.text).toBe("repo-map finished · map repo");
     expect(done.jobId).toBe("sa-1");
     const stopped = backgroundExitNotice("sa-2", { label: "agent #2", note: "x" }, "killed", null, {
       stopReason: "cancelled",
-      toolUses: 1,
     });
-    expect(stopped.text).toBe(
-      "sub-agent · agent #2 · x · ended (cancelled) · 1 tool uses — the agent gets its report at its next step",
-    );
-    // A child that THREW: `failed`, and the notice no longer claims a report was
-    // sent — it says what the agent actually gets (owner Q2, root cause D).
+    expect(stopped.text).toBe("agent #2 stopped · x");
+    // A child that THREW: a warning whose reason says why (D11).
     const failed = backgroundExitNotice(
       "sa-3",
       { label: "agent #3", note: "trace smem" },
       "exited",
       null,
-      { stopReason: "error", toolUses: 77 },
+      { stopReason: "error", error: "HTTP 500" },
     );
-    expect(failed.text).toBe(
-      "sub-agent · agent #3 · trace smem · failed · 77 tool uses — the agent gets its error and partial output at its next step",
-    );
+    expect(failed).toEqual({
+      kind: "notice",
+      jobId: "sa-3",
+      level: "warn",
+      text: "agent #3 failed",
+      detail: "HTTP 500 · trace smem",
+    });
     expect(backgroundExitNotice("bg-1", { label: "job #1", note: "ls" }, "exited", 0).text).toBe(
-      "background job · job #1 · ls · exited (code 0)",
+      "job #1 finished · ls",
     );
     // Through the event path too (the agent's own `background_exit`).
     const s = applyEvent(
@@ -339,9 +318,7 @@ describe("display state reducer", () => {
       },
       1000,
     );
-    expect((s.items.at(-1) as NoticeItem).text).toContain(
-      "sub-agent · agent #1 · map repo · finished",
-    );
+    expect((s.items.at(-1) as NoticeItem).text).toBe("agent #1 finished · map repo");
   });
 
   test("background_exit appends one notice and does not duplicate by jobId", () => {
@@ -358,7 +335,7 @@ describe("display state reducer", () => {
     const notice = s.items.at(-1) as NoticeItem;
     expect(notice.kind).toBe("notice");
     expect(notice.jobId).toBe("bg-1");
-    expect(notice.text).toContain("exited (code 0)");
+    expect(notice.text).toBe("job #1 finished · python3 -m http.server");
 
     // …then the agent's event for the same job is deduped (no second notice).
     s = applyEvent(
@@ -381,7 +358,7 @@ describe("display state reducer", () => {
       2100,
     );
     expect(s.items.filter((i) => i.kind === "notice")).toHaveLength(2);
-    expect((s.items.at(-1) as NoticeItem).text).toContain("killed");
+    expect((s.items.at(-1) as NoticeItem).text).toBe("job #2 stopped · serve");
   });
 });
 
@@ -449,7 +426,7 @@ describe("reconnect events (docs/feat/client-reattach.md)", () => {
 describe("a command notice is never extended by model text (docs/feat/mcp-status.md F1)", () => {
   test("text after a notice starts a new assistant item; the notice is untouched", () => {
     let s = fold(startTurn(initialState, "q", 1), [{ type: "text", delta: "part one " }]);
-    s = pushNoticeItem(s, "**MCP servers** — 1 of 1 reachable");
+    s = pushReply(s, "**MCP servers** — 1 of 1 reachable");
     s = fold(s, [{ type: "text", delta: "part two" }]);
     expect(s.items.slice(1)).toEqual([
       { kind: "assistant", text: "part one " },
@@ -459,7 +436,7 @@ describe("a command notice is never extended by model text (docs/feat/mcp-status
   });
 
   test("a notice pushed while idle is not the start of the next reply", () => {
-    let s = pushNoticeItem(initialState, "Model: `m`");
+    let s = pushReply(initialState, "Model: `m`");
     s = fold(s, [{ type: "text", delta: "reply" }]);
     expect(s.items).toEqual([
       { kind: "assistant", text: "Model: `m`", notice: true },
@@ -469,12 +446,12 @@ describe("a command notice is never extended by model text (docs/feat/mcp-status
 });
 
 describe("unsupported update kinds (docs/feat/protocol-v10-forward-compat.md)", () => {
-  test("an 'unsupported' event shows one dim notice naming the kind", () => {
+  test("unsupported kinds are said ONCE per session, without the kind", () => {
     const next = applySessionEvent(initialState, { type: "unsupported", kind: "progress" }, 0);
-    expect(next.items.at(-1)).toEqual({
-      kind: "notice",
-      text: "the daemon uses features newer than this client (`progress`): update tentacle",
-    });
+    const again = applySessionEvent(next, { type: "unsupported", kind: "other" }, 0);
+    expect(again.items).toEqual([
+      { kind: "notice", text: "Something new can't be shown here · update tentacle" },
+    ]);
   });
 });
 

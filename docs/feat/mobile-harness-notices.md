@@ -1,5 +1,8 @@
 # feat/mobile-harness-notices — the TUI's harness voice on the iPhone: `◇`/`▲`, grouped; `Compacting…` → `Compacted ✓`
 
+> **Look superseded by [fix/notice-typed](../fix/notice-typed.md)** (one `○`, warnings say «Warning · »; no `◇`/`▲`).
+> **Words superseded by [feat/notices-wording](notices-wording.md)** (one headline + `⎿` reason, capitalised, `·` not `—`; the hides and merges).
+
 > **Status:** implementation (plan written, awaiting owner approval — see *Owner questions*)
 > **Branch:** `feat/mobile-harness-notices`
 > **Size:** M (S1 S–M, S2 M) · **Blast:** contained (mobile-only; no protocol, persistence or TUI change) · **Suited:** Opus plan + DeepSeek exec, standard Review (fresh-context recommended for S2: it adds an RPC call path to the phone)

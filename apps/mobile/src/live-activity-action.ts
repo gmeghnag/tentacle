@@ -44,6 +44,8 @@ export interface LaPinnedKey {
   readonly kid: string;
   /** The DEVICE's own push key for that computer (the seal's recipient). */
   readonly pushKey: Uint8Array;
+  /** The secret this phone shares with that computer (`push-psk.ts`): without it no state opens. */
+  readonly psk: Uint8Array;
 }
 
 /** The tap the intent reported. */

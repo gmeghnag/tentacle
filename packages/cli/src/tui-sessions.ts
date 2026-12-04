@@ -7,7 +7,7 @@
  */
 import { join } from "node:path";
 import { type SessionRecord, projectKey } from "@tentacle/agent";
-import type { ChatMessage } from "@tentacle/core";
+import { type ChatMessage, type Notice, noticePlainText, warning } from "@tentacle/core";
 import type { LogSessionStore } from "@tentacle/daemon";
 import type { NoticeFeed, SessionPick } from "@tentacle/tui";
 import { NoticeHub } from "./notice-hub.ts";
@@ -86,7 +86,7 @@ export async function openTuiSessions(
   resume: ResumeRequest,
   write: (line: string) => void,
   pick?: SessionPick,
-  startup: readonly string[] = [],
+  startup: readonly Notice[] = [],
   /** RA6′ D1/D5. Default `refuse`: only the plain TUI attaches to a daemon session. */
   opts: { readonly hosted?: HostedSessions } = {},
 ): Promise<TuiSessions | { readonly exit: number }> {
@@ -102,14 +102,12 @@ export async function openTuiSessions(
   const store = laptopSessionStore(join(where.root, key), {
     keepSuperseded: where.keepSuperseded === true,
     onAside: (aside) =>
-      notices.notify(
-        `⚠ Session ${aside.id.slice(0, 8)}: ${aside.reason} — that content was saved aside in ${aside.file}`,
-      ),
+      notices.notify(warning(`Part of this session is kept in ${aside.file}`, aside.reason)),
   });
   for (const text of startup) {
     notices.notify(text);
   }
-  const saver = new SessionSaver(store, (text) => notices.notify(text));
+  const saver = new SessionSaver(store, (notice) => notices.notify(notice));
   if (!resume.wanted) {
     return { notices, saver, resume: null, store };
   }
@@ -160,7 +158,7 @@ export async function openTuiSessions(
   const quiet = silent && resolved.record === null && !resolved.fatal;
   const lines =
     silent && resolved.record !== null
-      ? resolved.notices.map((w) => `[resume] ${w}\n`)
+      ? resolved.notices.map((w) => `[resume] ${noticePlainText(w)}\n`)
       : resolved.lines;
   for (const line of quiet ? [] : lines) {
     write(line);

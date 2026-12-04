@@ -50,7 +50,7 @@ own pairing, while any other compliant server would still duplicate
 AGENTS §6 — the file is gitignored, so it is pasted here in full):
 
 ```sh
-cd /Users/gmeghnag/tentacle/.tentacle/tmp/a2a-stream-duplicate
+cd <repo>/.tentacle/tmp/a2a-stream-duplicate
 bun test ./proof.test.ts
 ```
 

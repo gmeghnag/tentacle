@@ -1,11 +1,12 @@
 {
   "name": "@tentacle/transport",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./kem": "./src/kem.ts",
     "./noise": "./src/noise-channel.ts",
     "./push": "./src/push-seal.ts",
     "./relay-id": "./src/relay-id.ts"
@@ -14,6 +15,7 @@
     "@noble/ciphers": "2.4.0",
     "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
+    "@noble/post-quantum": "0.7.1",
     "@tentacle/protocol": "workspace:*"
   },
   "devDependencies": {

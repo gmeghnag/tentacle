@@ -710,8 +710,13 @@ const FIXTURES: Record<string, Json[]> = {
   // Push registration (docs/feat/mobile-push.md Design 3, P2): the token is a
   // raw APNs token in lowercase hex, the key a 32-byte X25519 public key.
   "methods/device~1push_register/params": [
-    { token: "a".repeat(64), env: "sandbox", key: "k".repeat(43) },
-    { token: "b".repeat(200), env: "production", key: `${"-_".repeat(21)}-` },
+    { token: "a".repeat(64), env: "sandbox", key: "k".repeat(43), psk: `${"k".repeat(42)}A` },
+    {
+      token: "b".repeat(200),
+      env: "production",
+      key: `${"-_".repeat(21)}-`,
+      psk: `${"-_".repeat(21)}A`,
+    },
   ],
   "methods/device~1push_register/result": [
     { graceSeconds: 30, push: "on" },

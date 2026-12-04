@@ -82,7 +82,7 @@ disagrees with them, the reason is given.
 > does NOT recognise that shape, so it must be generalised, not reused as is.
 
 **Repro** (2026-10-26, run with
-`bun /Users/gmeghnag/tentacle/.tentacle/tmp/parallel-eval/repro.ts`):
+`bun <repo>/.tentacle/tmp/parallel-eval/repro.ts`):
 
 ```ts
 // Repro for docs/eval/parallel-tools.md + parallel-agents.md (2026-10-26, main 5e8b538).
@@ -149,7 +149,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   console.log(`C. prompts after "allow always" on call 1: concurrent=${concurrent}, serial=${prompts}`); }
 
 // D. Two fs_edit calls on the same file, concurrently (real HostExecution).
-{ const dir = mkdtempSync(join("/Users/gmeghnag/tentacle/.tentacle/tmp/parallel-eval", "ws-"));
+{ const dir = mkdtempSync(join("<repo>/.tentacle/tmp/parallel-eval", "ws-"));
   writeFileSync(join(dir, "f.txt"), "alpha\nbeta\n");
   const ctx = { sessionId: "s", signal: new AbortController().signal, env: new HostExecution({ cwd: dir, root: dir }) };
   const [r1, r2] = await Promise.all([

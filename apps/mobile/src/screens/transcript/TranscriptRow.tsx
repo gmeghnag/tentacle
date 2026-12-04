@@ -13,6 +13,7 @@
  * `row-<key>`, `tool-<callId>-<status>`, `tool-<callId>-output`,
  * `tool-<callId>-reply`, `diff-<callId>`, `image-<imageId>`.
  */
+import { NOTICE_CONNECTOR, NOTICE_GLYPH, noticeHeadline } from "@tentacle/core";
 import type { ArtifactMeta } from "@tentacle/protocol";
 import { type JSX, type ReactNode, useState } from "react";
 import { Image, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
@@ -39,7 +40,12 @@ import {
   viewerPages,
 } from "../../media-layout.ts";
 import type { CopyVia } from "../../message-copy.ts";
-import { NOTICE_GLYPHS, type NoticeLook } from "../../notice-group.ts";
+import {
+  NOTICE_INFO_LINES,
+  type NoticeLook,
+  noticeClamp,
+  noticeOfRow,
+} from "../../notice-group.ts";
 import { ROW_FALLBACK_TEXT } from "../../row-guard.ts";
 import { type FiredRow, firedRowView } from "../../schedule-view.ts";
 import { DENSE_FONT_SCALE, type Palette, isDark, radius, space, typography } from "../../theme.ts";
@@ -113,8 +119,8 @@ export interface RowProps {
   readonly diagramStyle?: DiagramStyle;
   /**
    * A notice row's drawn shape from `noticeLooks` (docs/feat/mobile-harness-notices.md
-   * S1): its glyph and whether it joins the block above. Absent (a test, a row
-   * drawn on its own): it draws as a block of its own WITH its own level's glyph.
+   * S1): whether it joins the block above. Absent (a test, a row drawn on its
+   * own): a block of its own.
    */
   readonly look?: NoticeLook;
   /**
@@ -1193,29 +1199,30 @@ function BandContent({
 }
 
 /**
- * A harness line (docs/feat/mobile-harness-notices.md S1, Owner Q2): left-aligned
- * with a fixed-width glyph column, like the TUI — `◇` grey, `▲` amber (the SHAPE
- * is the signal, the colour only a cue). A row whose look says `joined` drops its
- * top padding so consecutive lines read as ONE block, and a continuation keeps the
- * glyph column EMPTY so its text hangs aligned under the block's head.
+ * A harness line (docs/fix/notice-typed.md): left-aligned behind a fixed-width
+ * `○` column, like the TUI. A warning SAYS «Warning · » (`noticeHeadline`); its
+ * amber glyph is only a cue. A long info line is cut until tapped (`noticeClamp`,
+ * the cell's own open set); a warning and a reason are always shown whole.
  */
-function NoticeRowView({ row, palette, look: given }: RowProps): JSX.Element {
+function NoticeRowView({ row, palette, look, step }: RowProps): JSX.Element {
   const notice = row as Extract<Row, { kind: "notice" }>;
-  // No look (a test, a row drawn on its own): a block of its own, WITH its glyph
-  // — which is what a notice outside any block reads as.
-  const look: NoticeLook = given ?? {
-    glyph: notice.level === "warn" ? NOTICE_GLYPHS.warn : NOTICE_GLYPHS.info,
-    joined: false,
-  };
-  const warn = look.glyph === NOTICE_GLYPHS.warn;
+  const shape = noticeOfRow(notice);
+  const warn = shape.level === "warning";
+  const toggle = noticeClamp(shape, NOTICE_INFO_LINES) ? step : undefined;
+  const headline = (
+    <Text
+      style={[typography.footnote, { color: palette.sec }]}
+      {...(toggle === undefined || toggle.open ? {} : { numberOfLines: NOTICE_INFO_LINES })}
+    >
+      {noticeHeadline(shape)}
+    </Text>
+  );
   return (
     <View
       testID={`row-${notice.key}`}
-      style={[styles.row, look.joined ? styles.joined : undefined]}
+      style={[styles.row, look?.joined === true ? styles.joined : undefined]}
     >
       <View style={styles.harness}>
-        {/* The column is always there (`harnessGlyph` is a fixed width), so a
-            continuation's text hangs under the block's head instead of shifting. */}
         <Text
           style={[
             typography.footnote,
@@ -1223,31 +1230,25 @@ function NoticeRowView({ row, palette, look: given }: RowProps): JSX.Element {
             { color: warn ? palette.orange : palette.sec },
           ]}
         >
-          {look.glyph ?? ""}
+          {NOTICE_GLYPH}
         </Text>
         <View style={styles.harnessBody}>
-          <Text
-            style={[typography.footnote, { color: palette.sec }]}
-            // The glyph is not read reliably (VoiceOver skips it or says "up
-            // pointing triangle"): the level is spoken in words instead. A
-            // failed turn needs none — its headline IS the sentence «Warning ·
-            // The model returned an error» (docs/fix/mobile-turn-error.md), and
-            // the label would say "Warning" twice.
-            {...(warn && notice.detail === undefined
-              ? { accessibilityLabel: `Warning: ${notice.text}` }
-              : {})}
-          >
-            {notice.text}
-          </Text>
-          {notice.body === undefined ? null : (
-            <Text style={[typography.footnote, { color: palette.sec }]}>{notice.body}</Text>
+          {toggle === undefined ? (
+            headline
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: toggle.open }}
+              onPress={toggle.onToggle}
+            >
+              {headline}
+            </Pressable>
           )}
-          {notice.detail === undefined ? null : (
-            // A failed turn's own words (docs/fix/mobile-turn-error.md): ALWAYS
-            // shown (unlike `body`), on its own line, hung under the glyph
-            // column, wrapping and never truncated — it is the answer to «why
-            // did that turn fail?». Fold-side `turnErrorDetail` already made it
-            // one line and capped it.
+          {!notice.detail ? null : (
+            // The reason (a failed turn's own words, docs/fix/mobile-turn-error.md):
+            // ALWAYS shown, on its own line directly under the headline (above a
+            // `body`, e.g. a sub-agent's report), wrapping and never truncated —
+            // it is the answer to «why?».
             <View style={styles.noticeDetail}>
               <Text
                 // The flow's handle on «the fault was NAMED» (flow 54): a LOST
@@ -1255,8 +1256,11 @@ function NoticeRowView({ row, palette, look: given }: RowProps): JSX.Element {
                 // no text through React Native, only ids).
                 testID="notice-detail"
                 style={[typography.footnote, { color: palette.sec }]}
-              >{`⎿ ${notice.detail}`}</Text>
+              >{`${NOTICE_CONNECTOR} ${notice.detail}`}</Text>
             </View>
+          )}
+          {notice.body === undefined ? null : (
+            <Text style={[typography.footnote, { color: palette.sec }]}>{notice.body}</Text>
           )}
         </View>
       </View>

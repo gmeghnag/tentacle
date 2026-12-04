@@ -25,7 +25,7 @@ Slice (4) of `docs/feat/remote-access.md` (Execution order, `:604`), the last on
 **Repro** (a feat: the capability is missing). Script `.tentacle/tmp/remote-access-pair/repro.sh`, run from the worktree root (it could not be run in the planner's sandbox, so the executor pastes its output here at Step 0):
 ```zsh
 #!/bin/zsh
-export HOME=/Users/gmeghnag/tentacle/.tentacle/tmp/remote-access-pair/home
+export HOME=<repo>/.tentacle/tmp/remote-access-pair/home
 mkdir -p "$HOME"
 run() { print -r -- "\$ tentacle $*"; bun packages/cli/src/index.ts "$@" 2>&1 | head -2 }
 run --pair; run --remote-control; run --path .

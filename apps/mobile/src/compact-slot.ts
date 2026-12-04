@@ -1,3 +1,4 @@
+import { DROPPED_NOT_RETRIED } from "@tentacle/client";
 /**
  * The phone's compaction slot and outcome lines (docs/feat/mobile-hub-commands.md
  * C2 item 10, ex-mobile-harness-notices Design 5). Pure and React-free (AGENTS §7):
@@ -5,7 +6,7 @@
  * decision each, the TUI's own (`packages/tui/src/spinner-slot.ts`,
  * `packages/tui/src/send-now.ts` `onCompactionSettled`).
  */
-import { DROPPED_NOT_RETRIED } from "@tentacle/client";
+import { type Notice, info, warning } from "@tentacle/core";
 import { DomainErrorCode, JsonRpcErrorCode } from "@tentacle/protocol";
 import { RpcError } from "@tentacle/transport";
 
@@ -45,19 +46,12 @@ export function slotView(facts: SlotFacts): SlotView | null {
   return null;
 }
 
-/** The TUI's failure wording's prefix (`send-now.ts`: `_Compact failed: …_`). */
-export const COMPACT_FAILED_PREFIX = "Compact failed: ";
-export const COMPACTION_CANCELLED = "compaction cancelled";
+/** The TUI's failure wording (`send-now.ts`: `Couldn't compact`). */
+export const COMPACT_FAILED_HEADLINE = "Couldn't compact";
+export const COMPACTION_CANCELLED = "Compaction cancelled";
 export const COMPACT_ELSEWHERE = "another device is compacting";
 export const COMPACT_LINK_DROPPED =
-  "the link dropped during the compaction — the history after reconnect shows whether it ran";
-
-/** A settled compaction's line, or null for success (the slot and the separator say it). */
-export interface OutcomeLine {
-  readonly text: string;
-  /** `▲` when it went wrong; absent for news (`◇`). */
-  readonly level?: "warn";
-}
+  "The link dropped during the compaction · the history after reconnect shows whether it ran";
 
 export type CompactSettled =
   | { readonly ok: true }
@@ -76,7 +70,7 @@ const TIMED_OUT = /^request \S+ timed out$/;
 /**
  * The link's loss, not the daemon's answer: a `"once"` call cut by a drop, the
  * peer closing, a request timeout, or anything that is not an `RpcError` at all.
- * Its outcome is UNKNOWN — never a `▲`. Any other `RpcError` is the daemon's.
+ * Its outcome is UNKNOWN — never a warning. Any other `RpcError` is the daemon's.
  */
 export function isTransportLoss(error: unknown): boolean {
   if (!(error instanceof RpcError)) {
@@ -93,30 +87,30 @@ function messageOf(error: unknown): string {
 }
 
 /** The line a compaction's end leaves (C2 item 10). */
-export function compactOutcome(settled: CompactSettled): OutcomeLine | null {
+export function compactOutcome(settled: CompactSettled): Notice | null {
   if (settled.ok) {
     return null;
   }
   const { error } = settled;
   if (isTransportLoss(error)) {
-    return { text: COMPACT_LINK_DROPPED };
+    return info(COMPACT_LINK_DROPPED);
   }
   if (error instanceof RpcError && error.code === DomainErrorCode.Cancelled) {
-    return { text: COMPACTION_CANCELLED };
+    return info(COMPACTION_CANCELLED);
   }
   if (error instanceof RpcError && error.code === DomainErrorCode.CompactInProgress) {
-    return { text: `${COMPACT_FAILED_PREFIX}${COMPACT_ELSEWHERE}`, level: "warn" };
+    return warning(COMPACT_FAILED_HEADLINE, COMPACT_ELSEWHERE);
   }
-  return { text: `${COMPACT_FAILED_PREFIX}${messageOf(error)}`, level: "warn" };
+  return warning(COMPACT_FAILED_HEADLINE, messageOf(error));
 }
 
-/** Clear's failure wording (the plan's `▲ Couldn't clear: …`). */
-export const CLEAR_FAILED_PREFIX = "Couldn't clear: ";
+/** Clear's failure wording (the plan's «Warning · Couldn't clear»). */
+export const CLEAR_FAILED_HEADLINE = "Couldn't clear";
 export const CLEAR_LINK_DROPPED =
-  "the link dropped during the clear — the history after reconnect shows whether it ran";
-export const NOTHING_TO_CLEAR = "nothing to clear";
-export const CHAT_CLEARED = "chat cleared";
-export const CHAT_CLEARED_KEPT = "chat cleared — the earlier chat is kept as an archived session";
+  "The link dropped during the clear · the history after reconnect shows whether it ran";
+export const NOTHING_TO_CLEAR = "Nothing to clear";
+export const CHAT_CLEARED = "Chat cleared";
+export const CHAT_CLEARED_KEPT = "Chat cleared · the earlier chat is kept as an archived session";
 
 /**
  * The line a `/clear` leaves. `forkKept`: the daemon keeps the dropped chat as a
@@ -126,19 +120,19 @@ export const CHAT_CLEARED_KEPT = "chat cleared — the earlier chat is kept as a
 export function clearOutcome(
   settled: { readonly ok: true; readonly before: number; readonly after: number } | CompactSettled,
   forkKept: boolean,
-): OutcomeLine {
+): Notice {
   if (settled.ok) {
     if (!("before" in settled) || settled.before <= settled.after) {
-      return { text: NOTHING_TO_CLEAR };
+      return info(NOTHING_TO_CLEAR);
     }
-    return { text: forkKept ? CHAT_CLEARED_KEPT : CHAT_CLEARED };
+    return info(forkKept ? CHAT_CLEARED_KEPT : CHAT_CLEARED);
   }
   const { error } = settled;
   if (isTransportLoss(error)) {
-    return { text: CLEAR_LINK_DROPPED };
+    return info(CLEAR_LINK_DROPPED);
   }
   if (error instanceof RpcError && error.code === DomainErrorCode.CompactInProgress) {
-    return { text: `${CLEAR_FAILED_PREFIX}${COMPACT_ELSEWHERE}`, level: "warn" };
+    return warning(CLEAR_FAILED_HEADLINE, COMPACT_ELSEWHERE);
   }
-  return { text: `${CLEAR_FAILED_PREFIX}${messageOf(error)}`, level: "warn" };
+  return warning(CLEAR_FAILED_HEADLINE, messageOf(error));
 }

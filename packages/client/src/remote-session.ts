@@ -70,7 +70,12 @@ import type { DocumentsInput } from "./document-input.ts";
 import { type ReturnedRow, handBack, restoredByRefusal, stayingRows } from "./hand-back.ts";
 import type { ImageInput } from "./image-input.ts";
 import { turnRecovery } from "./link-machine.ts";
-import { type SessionEvent, stopReasonFromProtocol, updateToEvent } from "./mapping.ts";
+import {
+  type SessionEvent,
+  exitNoticeOf,
+  stopReasonFromProtocol,
+  updateToEvent,
+} from "./mapping.ts";
 import {
   type CapabilityFlip,
   type SwitchFailure,
@@ -86,6 +91,7 @@ import { PREVIEWS_UNTRUSTED_DAEMON } from "./previews.ts";
 import { AsyncQueue } from "./queue.ts";
 import {
   type ArtifactReadOptions,
+  type BackgroundExitNotice,
   DocumentsUnavailableError,
   ImagesUnavailableError,
   type PreviewLinkOutcome,
@@ -137,6 +143,9 @@ export class TurnFailedError extends RpcError {
  * the wrong thing for a daemon that restarted (review round 1, finding 1).
  */
 const DAEMON_CUT_CODES: ReadonlySet<number> = new Set([DomainErrorCode.DaemonRestarted]);
+
+/** Job ends kept for a first `watch` subscriber (the newest). */
+const UNWATCHED_JOB_ENDS_MAX = 64;
 
 /** Own turns remembered by `ownsTurn` after they end (the oldest fall off). */
 const MINTED_TURNS_MAX = 256;
@@ -258,6 +267,11 @@ export type SessionActivity =
       readonly times?: readonly number[];
       readonly reason: "compact" | "context_reset" | "clear" | null;
     }
+  /**
+   * A background job or sub-agent ended (not turn-scoped), pod strings gated.
+   * A frontend that already draws exits from the job listeners ignores it.
+   */
+  | { readonly kind: "job_end"; readonly exit: BackgroundExitNotice }
   /** The session ended daemon-side (another device's close / delete, the reaper). */
   | { readonly kind: "closed"; readonly reason: EndReason };
 
@@ -1110,6 +1124,12 @@ export class RemoteSession implements SessionStreamListener {
       this.unwatched = this.unwatched.filter((a) => a.kind !== "history");
     }
     this.unwatched.push(activity);
+    if (activity.kind === "job_end") {
+      const ends = this.unwatched.filter((a) => a.kind === "job_end");
+      if (ends.length > UNWATCHED_JOB_ENDS_MAX) {
+        this.unwatched.splice(this.unwatched.indexOf(ends[0] as SessionActivity), 1);
+      }
+    }
   }
 
   /**
@@ -2913,7 +2933,6 @@ export class RemoteSession implements SessionStreamListener {
       case "permission_request":
       case "permission_resolved":
       case "question_request":
-      case "background_exit":
       case "session_title":
       case "queued":
       case "subagents":
@@ -2924,6 +2943,13 @@ export class RemoteSession implements SessionStreamListener {
       case "desktop_lease":
       case "subagent_notify":
       case "subagent_message":
+        return;
+      // The job-exit listeners own it too, but a frontend that draws the
+      // transcript takes it HERE, in order with histories and turns: a side
+      // listener would fire before a queued history, which then wipes the line
+      // (docs/fix/job-end-parity.md). Same gate as the listeners'.
+      case "background_exit":
+        this.raise({ kind: "job_end", exit: exitNoticeOf(update) });
         return;
       default: {
         // Turn-scoped: always inside its turn's brackets (T-B0), so a null or

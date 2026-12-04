@@ -645,7 +645,7 @@ All reverted; the narrow files are green (42 tests).
   written, including the two asymmetries it implies: docker/podman REFUSE a
   `/container` part (they have none) instead of ignoring it, and k8s allows at
   most one.
-- **`bash`-level scratch only** (`/Users/gmeghnag/tentacle/.tentacle/tmp/session-hop/`:
+- **`bash`-level scratch only** (`<repo>/.tentacle/tmp/session-hop/`:
   the repro, the mutation scripts, backups). Nothing else was touched; no other
   slice started.
 

@@ -898,7 +898,7 @@ changed). One doc edit: the «B6 plan (executor proposal)» above.
   status sign over the existing `browser` tool-group switch and defer auto/clear/phone to B6b.
   I did not pick one myself: both change the approved scope, and (a) touches the broker.
 - **Process note**: this worktree is on `feat/browser-inspect` (correct); the first readings
-  above were taken with a wrong `cd` to the main checkout `/Users/gmeghnag/tentacle` — the
+  above were taken with a wrong `cd` to the main checkout `<repo>` — the
   files are identical at `262e8cf2` between the two, and every citation was re-checked from the
   worktree root.
 

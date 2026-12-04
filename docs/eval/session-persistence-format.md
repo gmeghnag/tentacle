@@ -354,7 +354,7 @@ never rendering-only events (e.g. `steer`)":
 #### The pi model (owner's sample, `pi-shape.ts`)
 
 ```
-0 session id=01a10c28-5861-7692-837d-f413cb6f04b1 parent=undefined bytes=137 {"version":3,"cwd":"/Users/gmeghnag"}
+0 session id=01a10c28-5861-7692-837d-f413cb6f04b1 parent=undefined bytes=137 {"version":3,"cwd":"~"}
 1 model_change id=e10bab1e parent=null bytes=157 {"provider":"llamacpp","modelId":"unsloth/Qwen3.8-27B-UD-IQ3_S"}
 2 thinking_level_change id=1dcff9c7 parent=e10bab1e bytes=134 {"thinkingLevel":"medium"}
 3 model_change id=47ca06a2 parent=1dcff9c7 bytes=158 {"provider":"Models Corp Qwen","modelId":"Qwen3.8-27B-FP8"}

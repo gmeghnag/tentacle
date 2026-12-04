@@ -1,14 +1,14 @@
 /** `/tokens` — the session's token totals, as last reported. */
 import type { CommandContext } from "./context.ts";
 
-type Ctx = Pick<CommandContext, "pushNotice" | "stateRef">;
+type Ctx = Pick<CommandContext, "pushReply" | "stateRef">;
 
 export const command = {
   name: "/tokens",
   description: "show token usage for the session",
   run: (ctx: Ctx): void => {
     const t = ctx.stateRef.current.sessionTokens;
-    ctx.pushNotice(
+    ctx.pushReply(
       `Tokens — prompt ${t.prompt}, completion ${t.completion}, total ${t.prompt + t.completion}`,
     );
   },

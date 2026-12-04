@@ -8,12 +8,14 @@
  * diff render identical to a local one. Pure and unit-tested.
  */
 import type { AgentEvent, AgentStopReason } from "@tentacle/agent";
-import type {
-  AttachmentRef,
-  ChatMessage,
-  ScheduledRef,
-  ToolResult,
-  ToolResultDetail,
+import {
+  type AttachmentRef,
+  type ChatMessage,
+  JOB_END_WHY_MAX,
+  type ScheduledRef,
+  type ToolResult,
+  type ToolResultDetail,
+  displayLine,
 } from "@tentacle/core";
 import {
   type ContentBlock,
@@ -25,6 +27,7 @@ import {
   isSubagentName,
 } from "@tentacle/protocol";
 import { DIFF_SCHEME, HOOK_SCHEME } from "./constants.ts";
+import type { BackgroundExitNotice } from "./remote-client.ts";
 
 /**
  * What a frontend folds from a remote turn: the agent's events, plus two that
@@ -168,6 +171,38 @@ export function gateExitMeta(
     ...(intent ? { description: intent } : {}),
     ...(call ? { callId: call } : {}),
     ...(slug !== undefined ? { name: slug } : {}),
+  };
+}
+
+/**
+ * A sub-agent's exit facts, with its free text — why it failed — gated the way
+ * the line draws it (docs/fix/job-end-parity.md): one line, no control or
+ * invisible characters, capped. ONE function for both doors.
+ */
+export function gateExitAgent(agent: {
+  readonly stopReason: string;
+  readonly toolUses: number;
+  readonly error?: string | undefined;
+}): { stopReason: string; toolUses: number; error?: string } {
+  const error = displayLine(agent.error ?? "", JOB_END_WHY_MAX);
+  return {
+    stopReason: agent.stopReason,
+    toolUses: agent.toolUses,
+    ...(error !== null ? { error } : {}),
+  };
+}
+
+/** A whole `background_exit` frame as the notice a client hands out, every pod string gated. */
+export function exitNoticeOf(
+  update: Extract<SessionUpdate, { type: "background_exit" }>,
+): BackgroundExitNotice {
+  return {
+    ...gateExitText(update.jobId, update.command),
+    status: update.status,
+    exitCode: update.exitCode,
+    ...(update.agent ? { agent: gateExitAgent(update.agent) } : {}),
+    // The launch labels take the SAME gate, from the one helper beside it.
+    ...gateExitMeta(update.description, update.callId, update.name),
   };
 }
 
@@ -348,7 +383,7 @@ export function updateToEvent(
         ...gateExitText(update.jobId, update.command),
         status: update.status,
         exitCode: update.exitCode,
-        ...(update.agent ? { agent: update.agent } : {}),
+        ...(update.agent ? { agent: gateExitAgent(update.agent) } : {}),
       };
     // A steering message was injected; the TUI drops the ⏳ entry of that id
     // (FIFO only for an older daemon, which names none).

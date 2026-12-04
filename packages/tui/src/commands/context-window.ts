@@ -6,7 +6,7 @@
 import { describeContextWindow } from "../context-window-view.ts";
 import type { CommandContext } from "./context.ts";
 
-type Ctx = Pick<CommandContext, "pushNotice" | "sessionRef" | "contextTokens" | "contextWindow">;
+type Ctx = Pick<CommandContext, "pushReply" | "sessionRef" | "contextTokens" | "contextWindow">;
 
 export const command = {
   name: "/context",
@@ -15,7 +15,7 @@ export const command = {
     const session = ctx.sessionRef.current;
     const window = ctx.contextWindow();
     const fallback = (): void =>
-      ctx.pushNotice(`Context — ${describeContextWindow(undefined, ctx.contextTokens(), window)}`);
+      ctx.pushReply(`Context — ${describeContextWindow(undefined, ctx.contextTokens(), window)}`);
     if (session?.context === undefined) {
       fallback();
       return;
@@ -27,7 +27,7 @@ export const command = {
           return;
         }
         const used = ctx.contextTokens() ?? open.used;
-        ctx.pushNotice(`Context — ${describeContextWindow(open.window, used, window)}`);
+        ctx.pushReply(`Context — ${describeContextWindow(open.window, used, window)}`);
       },
       () => {
         if (ctx.sessionRef.current === session) {

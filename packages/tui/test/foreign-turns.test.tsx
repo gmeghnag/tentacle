@@ -278,10 +278,10 @@ describe("foreign turns in the TUI", () => {
     const frame = app.lastFrame() ?? "";
     expect(frame.split(/\n─{4,}/)[0]).not.toContain("❯ mine-lost"); // transcript part: not a bubble
     expect(frame).toContain("❯ mine-lost");
-    expect(frame).toContain("another device started a turn");
+    expect(frame).toContain("Another device started a turn");
     expect(frame).toContain("❯ theirs");
     expect(frame).toContain("their answer");
-    expect(frame.indexOf("another device started a turn")).toBeLessThan(frame.indexOf("❯ theirs"));
+    expect(frame.indexOf("Another device started a turn")).toBeLessThan(frame.indexOf("❯ theirs"));
     f.push({ type: "turn_end", reason: "end_turn" });
     f.end();
     app.unmount();
@@ -374,10 +374,14 @@ describe("foreign turns in the TUI", () => {
     const app = await mount(s.ctrl);
     s.raise({ kind: "closed", reason: "closed" });
     await delay(30);
-    expect(app.lastFrame() ?? "").toContain("this session was closed on another device");
+    expect(app.lastFrame() ?? "").toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n○ Warning · Closed on another device · your next message starts a new session\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     s.raise({ kind: "closed", reason: "deleted" });
     await delay(30);
-    expect(app.lastFrame() ?? "").toContain("this session was deleted on another device");
+    expect(app.lastFrame() ?? "").toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n○ Warning · Closed on another device · your next message starts a new session\n○ Warning · Deleted on another device · your next message starts a new session\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     app.unmount();
   });
 
@@ -465,7 +469,9 @@ describe("foreign turns in the TUI", () => {
     const s = sharedSession({ open: () => Promise.reject(new Error("session is archived")) });
     const app = await mount(s.ctrl);
     expect(s.log.order).toEqual(["watch", "open"]);
-    expect(app.lastFrame() ?? "").toContain("could not open the session: session is archived");
+    expect(app.lastFrame() ?? "").toContain(
+      "tentacle\nm · /tmp/work\n/help for commands\n\n○ Warning · Couldn't open the session\n  ⎿ session is archived\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     app.unmount();
   });
 });

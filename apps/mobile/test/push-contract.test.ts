@@ -50,9 +50,13 @@ function pairWith(identity: Identity, project: boolean) {
   return {
     id: record.id,
     computerKey: record.computerKey,
+    psk: PSK,
     ...(record.project ? { cwd: record.project.cwd } : {}),
   };
 }
+
+/** The secret the phone registered (docs/feat/push-psk.md). */
+const PSK = encodeBase64Url(new Uint8Array(32).fill(13));
 
 /** The sealed payload the daemon sends for one ask, as `identity` would. */
 async function daemonPush(identity: Identity, name: string = identity.name): Promise<unknown> {
@@ -63,6 +67,7 @@ async function daemonPush(identity: Identity, name: string = identity.name): Pro
       token: "a".repeat(64),
       env: "sandbox",
       key: encodeBase64Url(publicKeyOf(DEVICE_PUSH)),
+      psk: PSK,
       registeredAt: 1,
     });
     const deliveries: { payload: unknown }[] = [];

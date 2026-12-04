@@ -318,11 +318,11 @@ describe("tentacle run/attach (end to end, fake API server)", () => {
           return new Response("not found", { status: 404 });
         }
         const body = (await req.json()) as { messages: Array<{ content: unknown }> };
-        // The context line (docs/feat/context-awareness.md) is the only addition.
-        const content = String(body.messages.at(-1)?.content).replace(
-          /\n\n\[context: [^\]]+\]$/,
-          "",
-        );
+        // The context line (docs/feat/context-awareness.md) and the first message's
+        // date line (docs/feat/oneshot-session-log.md) are the only additions.
+        const content = String(body.messages.at(-1)?.content)
+          .replace(/\n\n\[context: [^\]]+\]$/, "")
+          .replace(/^\[[A-Z][a-z]{2} \d{4}-\d{2}-\d{2} [^\]]+\]\n/, "");
         seen.push(`MODEL ${JSON.stringify(content)}`);
         return new Response("no", { status: 500 });
       },

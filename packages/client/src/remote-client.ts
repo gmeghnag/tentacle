@@ -174,7 +174,7 @@ import {
   liveness,
   stopped,
 } from "./link-machine.ts";
-import { gateExitMeta, gateExitText } from "./mapping.ts";
+import { exitNoticeOf } from "./mapping.ts";
 import {
   answerLostCause,
   normalizePermissionReply,
@@ -417,7 +417,12 @@ export interface BackgroundExitNotice {
    */
   readonly name?: string;
   /** Set when a sub-agent exited (`jobId` is its `sa-N`); absent for a shell job. */
-  readonly agent?: { readonly stopReason: string; readonly toolUses: number };
+  readonly agent?: {
+    readonly stopReason: string;
+    readonly toolUses: number;
+    /** Why it failed (`stopReason: "error"`), gated like the rest. */
+    readonly error?: string;
+  };
 }
 
 /**
@@ -1410,8 +1415,11 @@ export class RemoteClient {
 
   /**
    * Register this phone for push (`device/push_register`, docs/feat/mobile-push.md
-   * Design 7): the raw APNs token, the environment the build is signed for, and
-   * this phone's per-device push key. Resolves the daemon's status, so Settings
+   * Design 7): the raw APNs token, the environment the build is signed for,
+   * this phone's per-device push key, and the 32-byte secret it makes for THIS
+   * computer (`psk`, docs/feat/push-psk.md) — the params pass through unchanged,
+   * so a widened `DevicePushRegisterParams` needs nothing here. Resolves the
+   * daemon's status, so Settings
    * can say WHY notifications will not arrive (`off` / `relay-off` /
    * `relay-no-push`). Not re-sent after a drop (a fresh registration is the
    * caller's call: it re-registers on every connect anyway). An older daemon
@@ -5046,15 +5054,7 @@ export class RemoteClient {
         // notice and the dock's pill — so they take the SAME gate a job's row and
         // output do (`gateExitText`), because this is the one place that sees them
         // before Ink (§7: never write raw).
-        const { status, exitCode, agent } = update;
-        const notice: BackgroundExitNotice = {
-          ...gateExitText(update.jobId, update.command),
-          status,
-          exitCode,
-          ...(agent ? { agent } : {}),
-          // The launch labels take the SAME gate, from the one helper beside it.
-          ...gateExitMeta(update.description, update.callId, update.name),
-        };
+        const notice = exitNoticeOf(update);
         if (this.exitListeners.size === 0) {
           // Kept for the first subscriber: one per job, the newest 64.
           if (!this.exitBacklog.some((n) => n.jobId === notice.jobId)) {
@@ -5068,7 +5068,7 @@ export class RemoteClient {
           listener(notice);
         }
         // A sub-agent's exit also tells whoever keeps the session's copy (M5).
-        if (agent) {
+        if (update.agent) {
           for (const listener of [...this.agentExitListeners]) {
             listener(entry.id);
           }

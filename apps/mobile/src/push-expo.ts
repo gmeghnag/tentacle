@@ -30,6 +30,7 @@ import * as Notifications from "expo-notifications";
 import { Alert } from "react-native";
 import { pushEnvironmentOfAps } from "./push-env.ts";
 import { ensurePushKeypair } from "./push-key.ts";
+import { assemblePushFacts } from "./push-psk.ts";
 import {
   PUSH_ASK_BODY,
   PUSH_ASK_CONTINUE,
@@ -141,19 +142,24 @@ export function explainPushAsk(): Promise<boolean> {
 }
 
 /**
- * This phone's push key plus the APNs token, as one `PushFacts` — or `undefined`
+ * What this phone registers with ONE computer (`computerKey`: its pinned public
+ * key): the push key, the APNs token and that computer's secret — or `undefined`
  * when this build cannot produce a token (no entitlement, a simulator without
  * push support), which the runner shows as "nothing sent", never as an error.
  *
  * The token is RE-READ on every call on purpose: iOS rotates it (F11), and the
  * registration fingerprint is what turns a rotation into a re-register.
  */
-export async function readPushFacts(log?: PushLog): Promise<PushFacts | undefined> {
-  const keypair = await ensurePushKeypair({
+export async function readPushFacts(
+  computerKey: string,
+  log?: PushLog,
+): Promise<PushFacts | undefined> {
+  const keychain = {
     store: pushKeychain,
-    random: (length) => getRandomBytes(length),
+    random: (length: number) => getRandomBytes(length),
     keychainAccessible: PUSH_KEYCHAIN_ACCESSIBLE,
-  });
+  };
+  const keypair = await ensurePushKeypair(keychain);
   // BEFORE the token: an environment this build cannot state is a registration
   // that could only ever be refused, so nothing is sent (and no token read).
   const env = await signedPushEnvironment(log);
@@ -184,5 +190,7 @@ export async function readPushFacts(log?: PushLog): Promise<PushFacts | undefine
     // registration the daemon answers with `InvalidParams` (F26).
     return undefined;
   }
-  return { token, env, key: keypair.publicKey };
+  // Last, so a secret is only made when there is something to send — and saved
+  // before it is returned: the extension can read it before the computer uses it.
+  return assemblePushFacts({ token, env, key: keypair.publicKey }, computerKey, keychain);
 }

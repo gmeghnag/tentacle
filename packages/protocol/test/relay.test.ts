@@ -591,8 +591,12 @@ describe("push frames", () => {
         ok,
       });
       expect(
-        DevicePushRegisterParamsSchema.safeParse({ token, env: "sandbox", key: "k".repeat(43) })
-          .success,
+        DevicePushRegisterParamsSchema.safeParse({
+          token,
+          env: "sandbox",
+          key: "k".repeat(43),
+          psk: `${"k".repeat(42)}A`,
+        }).success,
       ).toBe(ok);
     }
   });

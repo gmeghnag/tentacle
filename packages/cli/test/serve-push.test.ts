@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "@tentacle/config";
 import type { ChatRequest, ModelProvider, StreamEvent } from "@tentacle/core";
-import { addDevice, readIdentity, readPushRegistrations } from "@tentacle/daemon";
+import { addDevice, pushDir, readIdentity, readPushRegistrations } from "@tentacle/daemon";
 import {
   DEFAULT_PUSH_GRACE_SECONDS,
   PROTOCOL_VERSION,
@@ -50,6 +50,8 @@ afterEach(async () => {
 const key = (fill: number) => new Uint8Array(32).fill(fill);
 const DEVICE_KEY = key(2);
 const PUSH_KEY = key(5);
+/** The secret the phone registered for this computer (docs/feat/push-psk.md). */
+const PUSH_PSK = key(6);
 
 /** A model that asks for one shell command, then answers: the ask is what pushes. */
 class AskingModel implements ModelProvider {
@@ -245,6 +247,7 @@ async function phone(url: string, configDir: string) {
       token: "a".repeat(64),
       env: "sandbox",
       key: encodeBase64Url(publicKeyOf(PUSH_KEY)),
+      psk: encodeBase64Url(PUSH_PSK),
     }) as Promise<{ graceSeconds: number; push: string }>;
   return { peer, register, seen };
 }
@@ -270,7 +273,7 @@ function open(apnsBody: string, computerPublicKey: Uint8Array): PushMessage {
       enc: decodeBase64Url(payload.tp.e) as Uint8Array,
       ciphertext: decodeBase64Url(payload.tp.c) as Uint8Array,
     },
-    PUSH_KEY,
+    { privateKey: PUSH_KEY, psk: PUSH_PSK },
     computerPublicKey,
   );
   const parsed = PushMessageSchema.safeParse(JSON.parse(new TextDecoder().decode(plaintext)));
@@ -330,6 +333,7 @@ describe("the register result tells the app the truth (Design 6)", () => {
         token: "a".repeat(64),
         env: "sandbox",
         key: encodeBase64Url(publicKeyOf(PUSH_KEY)),
+        psk: encodeBase64Url(PUSH_PSK),
       })
       .then(() => undefined)
       .catch((e: { code?: number }) => e);
@@ -403,7 +407,7 @@ describe("the end-to-end chain: an unanswered ask reaches the fake APNs, sealed"
           enc: decodeBase64Url(payload.tp.e) as Uint8Array,
           ciphertext: decodeBase64Url(payload.tp.c) as Uint8Array,
         },
-        PUSH_KEY,
+        { privateKey: PUSH_KEY, psk: PUSH_PSK },
         publicKeyOf(key(11)),
       ),
     ).toThrow();
@@ -453,6 +457,67 @@ describe("the end-to-end chain: an unanswered ask reaches the fake APNs, sealed"
  * streams (a snapshot carries no pending map — an ask is session state only via
  * the update stream and the replay).
  */
+describe("a skipped record is REPORTED once, and never carries the secret", () => {
+  test("two pushes over a v1 record give exactly one `push-skipped` line", async () => {
+    // The upgrade's silent half: every record an older daemon wrote is skipped
+    // now (it cannot be sealed for in the retired Auth mode), and nothing used
+    // to read `skipped` — so notifications would stop with no reason given.
+    const where = rig();
+    const relay = pushRelay();
+    pairPhone(where.configDir);
+    const legacy = "0123456789abcdef";
+    mkdirSync(pushDir(where.configDir), { recursive: true });
+    writeFileSync(
+      join(pushDir(where.configDir), `${legacy}.json`),
+      JSON.stringify({
+        v: 1,
+        token: "a".repeat(64),
+        env: "sandbox",
+        key: encodeBase64Url(publicKeyOf(key(8))),
+        registeredAt: 1,
+      }),
+    );
+    const started = await serve(where, { relay: { flagUrl: relay.url }, pushGraceSeconds: 1 });
+    await waitFor(() => started.handle.relay?.isConnected() === true, "the link to register");
+    const { peer, register, seen } = await phone(
+      started.handle.relay?.address ?? "",
+      where.configDir,
+    );
+    expect((await register()).push).toBe("on");
+    // TWO turns that ask, on two sessions: one push decision each.
+    for (const sessionId of ["S1", "S2"]) {
+      await peer.request("session/open", { sessionId, create: true });
+      void peer
+        .request("session/prompt", {
+          sessionId,
+          turnId: `t-${sessionId}`,
+          content: [{ type: "text", text: "go" }],
+        })
+        .catch(() => undefined);
+      const wanted = sessionId === "S1" ? 1 : 2;
+      await waitFor(
+        () => seen.updates.filter((u) => u.type === "permission_request").length >= wanted,
+        `ask ${wanted}`,
+      );
+    }
+    // The phone goes away: both graces end, both pushes go out.
+    peer.close();
+    await waitFor(
+      () => relay.apns.seen.length >= 2,
+      `two pushes (audit: ${started.audit.join(" | ")})`,
+    );
+    const skipped = started.audit.filter((line) => line.startsWith("push-skipped"));
+    // ONE line for the whole process, though it was read twice.
+    expect(skipped).toEqual([
+      "push-skipped 01234567 unsupported record (unknown version or invalid field)",
+    ]);
+    // The secret is never in an audit line (neither is a token or a path).
+    const secret = encodeBase64Url(PUSH_PSK);
+    expect(started.audit.join("\n")).not.toContain(secret);
+    expect(started.audit.join("\n")).not.toContain(where.configDir);
+  }, 20_000);
+});
+
 async function waitForAsk(
   seen: { updates: { type: string; requestId?: string }[] },
   timeoutMs = 4_000,
@@ -535,6 +600,7 @@ async function phoneDirect(url: string, configDir: string) {
       token: "a".repeat(64),
       env: "sandbox",
       key: encodeBase64Url(publicKeyOf(PUSH_KEY)),
+      psk: encodeBase64Url(PUSH_PSK),
     }) as Promise<{ graceSeconds: number; push: string }>;
   void readFileSync;
   return { peer, register, seen };

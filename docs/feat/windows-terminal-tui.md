@@ -143,7 +143,7 @@ clicks vanish while letters and arrows (synthesized by the reader) still work. A
 
 **S0 — run the probe on Windows (executor, first, before any edit).**
 
-1. Mac: `git -C <worktree> bundle create /Users/gmeghnag/tentacle/.tentacle/tmp/windows-terminal-tui/branch.bundle feat/windows-terminal-tui`.
+1. Mac: `git -C <worktree> bundle create <repo>/.tentacle/tmp/windows-terminal-tui/branch.bundle feat/windows-terminal-tui`.
 2. `scp -i ~/.ssh/<key>` the bundle to `<user>@<win-pc>:` and the two
    target-side scripts (`stdin-hex.ts`, `tui-harness.ts`; `driver.ts` and
    `pty-bridge.py` stay on the Mac) to `tentacle-w2/.tentacle/tmp/windows-terminal-tui/`
@@ -307,7 +307,7 @@ scripts still match the Appendix, and that the Context's macOS baseline
 reproduces. The Preconditions' `file:line` claims were not re-checked either.
 
 **To resume** (from a session or shell allowed to `ssh`/`scp`). On the Mac, with
-`S=/Users/gmeghnag/tentacle/.tentacle/tmp/windows-terminal-tui` and
+`S=<repo>/.tentacle/tmp/windows-terminal-tui` and
 `K=~/.ssh/<key>`, from the worktree:
 
 ```sh

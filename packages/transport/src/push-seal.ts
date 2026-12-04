@@ -1,10 +1,11 @@
 /**
  * `sealPush` / `openPush` — the end-to-end encryption of a push notification
- * (docs/feat/mobile-push.md Design 2, Owner Q1). HPKE (RFC 9180), **Auth mode**,
- * suite DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 / ChaCha20-Poly1305, single
- * shot: one ephemeral key, one ciphertext, no sequence number.
+ * (docs/feat/mobile-push.md Design 2, Owner Q1; docs/feat/push-psk.md). HPKE
+ * (RFC 9180), **AuthPSK mode**, suite DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 /
+ * ChaCha20-Poly1305, single shot: one ephemeral key, one ciphertext, no sequence
+ * number.
  *
- * The two properties this file exists for:
+ * The three properties this file exists for:
  *
  *  - **The relay and Apple learn nothing.** The payload is a sealed blob; only
  *    the plaintext's bucket (512/1024/2048) is visible, so even the length is
@@ -14,12 +15,19 @@
  *    or any third party) cannot forge a push that opens. The recipient checks it
  *    against the computer's public key pinned at pairing — the same rule as
  *    AGENTS §7 "a pod/relay is not trusted".
+ *  - **A recorded push outlives X25519.** A 32-byte secret (the PSK) is mixed
+ *    into the key schedule, and the phone sent it once over the hybrid
+ *    handshake (ML-KEM + X25519, docs/feat/e2e-pq-kex.md). The seal therefore
+ *    stays private if EITHER half of that channel holds: a future quantum
+ *    computer that breaks X25519 still has to break ML-KEM to read a push it
+ *    recorded today. The PSK is REQUIRED — there is no Auth-mode fallback,
+ *    because a fallback is a downgrade path (push-psk decision 6).
  *
  * iOS 17+ CryptoKit implements exactly this suite and mode
- * (`HPKE.Recipient(…authenticatedBy:)`), so the app's Notification Service
- * Extension decrypts with no hand-written Swift crypto — which is why the
- * success of this file is pinned by the RFC's own vectors
- * (`test/vectors/push-v1.json`).
+ * (`HPKE.Recipient(…authenticatedBy:presharedKey:presharedKeyIdentifier:)`), so
+ * the app's Notification Service Extension decrypts with no hand-written Swift
+ * crypto — which is why the success of this file is pinned by the RFC's own
+ * vectors (`test/vectors/push-v2.json`).
  *
  * Pure and synchronous: no I/O, no timers, no randomness of its own — the
  * ephemeral key is injected, exactly as in `noise.ts`, so the published vectors
@@ -32,7 +40,14 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { encodeBase64Url } from "@tentacle/protocol";
 
 /** The HPKE `info` for this protocol version. Changing it breaks every vector. */
-export const PUSH_INFO = "tentacle-push/1";
+export const PUSH_INFO = "tentacle-push/2";
+
+/**
+ * The length of the shared secret (the PSK) both ends must hold. Exactly 32
+ * bytes: it is an HKDF `ikm`, not a password, so a shorter one is a bug at the
+ * caller, never something to stretch.
+ */
+export const PUSH_PSK_BYTES = 32;
 
 /**
  * The domain separator of a push key id. ONE hash, one purpose: unlike the
@@ -91,8 +106,21 @@ export interface HpkeAuthSealed {
   readonly ciphertext: Uint8Array;
 }
 
-/** The inputs of {@link hpkeAuthSeal}. Every key and the ephemeral are injected, so a vector is exact. */
-export interface HpkeAuthSealInput {
+/** Who a seal is for: the device's per-device push key, and the secret it shares with THIS computer. */
+export interface PushRecipient {
+  readonly publicKey: Uint8Array;
+  /** The 32-byte secret the phone registered over the hybrid channel; `psk_id` is the key id. */
+  readonly psk: Uint8Array;
+}
+
+/** The opener's half of the same pair: the device's push private key and that secret. */
+export interface PushRecipientSecret {
+  readonly privateKey: Uint8Array;
+  readonly psk: Uint8Array;
+}
+
+/** The inputs of {@link hpkeAuthPskSeal}. Every key and the ephemeral are injected, so a vector is exact. */
+export interface HpkeAuthPskSealInput {
   readonly plaintext: Uint8Array;
   /** The AEAD's `aad`. `sealPush` passes the key id, which binds a ciphertext to one computer. */
   readonly aad: Uint8Array;
@@ -100,7 +128,9 @@ export interface HpkeAuthSealInput {
   readonly info: Uint8Array;
   /** The sender's static X25519 private key: in Auth mode this is what authenticates the sender. */
   readonly senderStatic: Uint8Array;
-  readonly recipientPublicKey: Uint8Array;
+  readonly recipient: PushRecipient;
+  /** The PSK's identifier: the push key id, so the secret is bound to one computer. */
+  readonly pskId: Uint8Array;
   readonly rng: PushRng;
 }
 
@@ -113,11 +143,11 @@ const encoder = new TextEncoder();
 const EMPTY = new Uint8Array(0);
 
 // RFC 9180 §7.1: DHKEM(X25519, HKDF-SHA256) = KEM id 0x0020; KDF-SHA256 = 0x0001;
-// AEAD_CHACHA20_POLY1305 = 0x0003. Auth mode = 0x02 (§5.1).
+// AEAD_CHACHA20_POLY1305 = 0x0003. AuthPSK mode = 0x03 (§5.1).
 const KEM_ID = 0x0020;
 const KDF_ID = 0x0001;
 const AEAD_ID = 0x0003;
-const MODE_AUTH = 0x02;
+const MODE_AUTH_PSK = 0x03;
 
 const HPKE_V1 = encoder.encode("HPKE-v1");
 /** §4.1: the KEM's own suite id starts with "KEM" — a different separator from the rest of HPKE. */
@@ -186,15 +216,22 @@ function extractAndExpand(dh: Uint8Array, kemContext: Uint8Array): Uint8Array {
   return labeledExpand(KEM_SUITE_ID, eaePrk, "shared_secret", kemContext, N_HASH);
 }
 
-/** §5.1 key schedule for Auth mode with no PSK: `(key, base_nonce)` for the single shot. */
+/**
+ * §5.1 key schedule for AuthPSK: `(key, base_nonce)` for the single shot. The
+ * secret enters at `secret = LabeledExtract(ss, "secret", psk)` and its id at
+ * `psk_id_hash`; the mode byte moves to 0x03 so a mode-2 blob from the same
+ * keys (and the same info) cannot open as this one.
+ */
 function keySchedule(
   sharedSecret: Uint8Array,
   info: Uint8Array,
+  pskId: Uint8Array,
+  psk: Uint8Array,
 ): { key: Uint8Array; baseNonce: Uint8Array } {
-  const pskIdHash = labeledExtract(HPKE_SUITE_ID, EMPTY, "psk_id_hash", EMPTY);
+  const pskIdHash = labeledExtract(HPKE_SUITE_ID, EMPTY, "psk_id_hash", pskId);
   const infoHash = labeledExtract(HPKE_SUITE_ID, EMPTY, "info_hash", info);
-  const context = cat(Uint8Array.of(MODE_AUTH), pskIdHash, infoHash);
-  const secret = labeledExtract(HPKE_SUITE_ID, sharedSecret, "secret", EMPTY);
+  const context = cat(Uint8Array.of(MODE_AUTH_PSK), pskIdHash, infoHash);
+  const secret = labeledExtract(HPKE_SUITE_ID, sharedSecret, "secret", psk);
   return {
     key: labeledExpand(HPKE_SUITE_ID, secret, "key", context, 32),
     baseNonce: labeledExpand(HPKE_SUITE_ID, secret, "base_nonce", context, NONCE_BYTES),
@@ -297,77 +334,103 @@ function unpad(padded: Uint8Array): Uint8Array {
   return unpadFrom(padded, PUSH_PAD_BUCKETS);
 }
 
+/** A PSK is 32 bytes, no more and no less: a wrong length is `bad-key`, on both ends. */
+function needPsk(psk: Uint8Array): void {
+  need(psk, PUSH_PSK_BYTES, "the preshared key");
+}
+
 /**
- * HPKE Auth mode, single shot (§5.1.1 `SetupAuthS` + `Seal`, sequence number 0).
- * `senderStatic` is the sender's static X25519 private key, which in this
- * protocol is the COMPUTER's key, and `recipientPublicKey` the device's
- * per-device push key (generated at registration, separate from its Noise key).
- * `rng` provides the 32-byte ephemeral secret — injected so a vector can fix it.
+ * HPKE AuthPSK mode, single shot (§5.1.1 `SetupAuthPSKS` + `Seal`, sequence
+ * number 0). `senderStatic` is the sender's static X25519 private key, which in
+ * this protocol is the COMPUTER's key, and `recipient` the device's per-device
+ * push key (generated at registration, separate from its Noise key) together
+ * with the 32-byte secret the phone registered for this computer. `pskId` is
+ * that secret's identifier — the push key id. `rng` provides the 32-byte
+ * ephemeral secret, injected so a vector can fix it.
  */
-export function hpkeAuthSeal(input: HpkeAuthSealInput): HpkeAuthSealed {
+export function hpkeAuthPskSeal(input: HpkeAuthPskSealInput): HpkeAuthSealed {
   need(input.senderStatic, KEY_BYTES, "the sender static key");
-  need(input.recipientPublicKey, KEY_BYTES, "the recipient public key");
+  need(input.recipient.publicKey, KEY_BYTES, "the recipient public key");
+  needPsk(input.recipient.psk);
   const ephemeral = input.rng(KEY_BYTES);
   need(ephemeral, KEY_BYTES, "the ephemeral key");
   const senderPub = publicKeyOf(input.senderStatic);
   const enc = x25519.getPublicKey(ephemeral);
   // AuthEncap: DH(skE, pkR) ‖ DH(skS, pkR) — the second half is what authenticates us.
-  const kemContext = cat(enc, input.recipientPublicKey, senderPub);
+  const kemContext = cat(enc, input.recipient.publicKey, senderPub);
   const sharedSecret = extractAndExpand(
-    cat(dh(ephemeral, input.recipientPublicKey), dh(input.senderStatic, input.recipientPublicKey)),
+    cat(
+      dh(ephemeral, input.recipient.publicKey),
+      dh(input.senderStatic, input.recipient.publicKey),
+    ),
     kemContext,
   );
-  const { key, baseNonce } = keySchedule(sharedSecret, input.info);
+  const { key, baseNonce } = keySchedule(
+    sharedSecret,
+    input.info,
+    input.pskId,
+    input.recipient.psk,
+  );
   return { enc, ciphertext: chacha20poly1305(key, baseNonce, input.aad).encrypt(input.plaintext) };
 }
 
-/** The inverse of {@link hpkeAuthSeal}: §5.1.1 `SetupAuthR` + `Open`, sequence number 0. */
-export function hpkeAuthOpen(input: {
+/** The inverse of {@link hpkeAuthPskSeal}: §5.1.1 `SetupAuthPSKR` + `Open`, sequence number 0. */
+export function hpkeAuthPskOpen(input: {
   readonly sealed: HpkeAuthSealed;
   readonly aad: Uint8Array;
   readonly info: Uint8Array;
-  readonly recipientStatic: Uint8Array;
+  readonly recipient: PushRecipientSecret;
+  readonly pskId: Uint8Array;
   readonly senderPublicKey: Uint8Array;
 }): Uint8Array {
-  need(input.recipientStatic, KEY_BYTES, "the recipient static key");
+  need(input.recipient.privateKey, KEY_BYTES, "the recipient static key");
+  needPsk(input.recipient.psk);
   need(input.senderPublicKey, KEY_BYTES, "the sender public key");
   need(input.sealed.enc, KEY_BYTES, "the ephemeral public key");
-  const recipientPub = publicKeyOf(input.recipientStatic);
+  const recipientPub = publicKeyOf(input.recipient.privateKey);
   // AuthDecap: DH(skR, pkE) ‖ DH(skR, pkS).
   const kemContext = cat(input.sealed.enc, recipientPub, input.senderPublicKey);
   const sharedSecret = extractAndExpand(
     cat(
-      dh(input.recipientStatic, input.sealed.enc),
-      dh(input.recipientStatic, input.senderPublicKey),
+      dh(input.recipient.privateKey, input.sealed.enc),
+      dh(input.recipient.privateKey, input.senderPublicKey),
     ),
     kemContext,
   );
-  const { key, baseNonce } = keySchedule(sharedSecret, input.info);
+  const { key, baseNonce } = keySchedule(
+    sharedSecret,
+    input.info,
+    input.pskId,
+    input.recipient.psk,
+  );
   try {
     return chacha20poly1305(key, baseNonce, input.aad).decrypt(input.sealed.ciphertext);
   } catch {
-    throw new PushSealError("bad-tag", "an HPKE Auth ciphertext did not authenticate");
+    throw new PushSealError("bad-tag", "an HPKE AuthPSK ciphertext did not authenticate");
   }
 }
 
 /**
  * Seal a padded push message for one device (the protocol on top of
- * {@link hpkeAuthSeal}): `info` = {@link PUSH_INFO}, `aad` = the key id.
+ * {@link hpkeAuthPskSeal}): `info` = {@link PUSH_INFO}, `aad` = the key id, and
+ * `psk_id` = the key id's bytes, so the secret is bound to the one computer it
+ * was registered with.
  */
 export function sealPush(
   plaintext: Uint8Array,
   senderStatic: Uint8Array,
-  recipientPub: Uint8Array,
+  recipient: PushRecipient,
   rng: PushRng,
 ): SealedPush {
   const padded = pad(plaintext);
   const keyId = pushKeyId(publicKeyOf(senderStatic));
-  const sealed = hpkeAuthSeal({
+  const sealed = hpkeAuthPskSeal({
     plaintext: padded,
     aad: encoder.encode(keyId),
     info: encoder.encode(PUSH_INFO),
     senderStatic,
-    recipientPublicKey: recipientPub,
+    recipient,
+    pskId: encoder.encode(keyId),
     rng,
   });
   return { keyId, enc: sealed.enc, ciphertext: sealed.ciphertext };
@@ -383,19 +446,21 @@ export function sealPush(
  */
 export function openPush(
   sealed: SealedPush,
-  recipientStatic: Uint8Array,
+  recipient: PushRecipientSecret,
   senderPub: Uint8Array,
 ): Uint8Array {
-  need(recipientStatic, KEY_BYTES, "the recipient static key");
+  need(recipient.privateKey, KEY_BYTES, "the recipient static key");
+  needPsk(recipient.psk);
   need(senderPub, KEY_BYTES, "the sender public key");
   if (sealed.keyId !== pushKeyId(senderPub)) {
     throw new PushSealError("bad-key", "the envelope names another computer's key");
   }
-  const padded = hpkeAuthOpen({
+  const padded = hpkeAuthPskOpen({
     sealed,
     aad: encoder.encode(sealed.keyId),
     info: encoder.encode(PUSH_INFO),
-    recipientStatic,
+    recipient,
+    pskId: encoder.encode(sealed.keyId),
     senderPublicKey: senderPub,
   });
   return unpad(padded);
@@ -412,7 +477,7 @@ export function openPush(
  * as a notification, or a notification's envelope rendered as a state). The
  * widget's `LACore` and the vectors pin it.
  */
-export const LA_INFO = "tentacle-la/1";
+export const LA_INFO = "tentacle-la/2";
 
 /**
  * The plaintext buckets of a content-state. TIGHTER than a push's (which reach
@@ -449,23 +514,25 @@ function activityAad(keyId: string, slot: string): Uint8Array {
 /**
  * Seal one `ActivityContent` plaintext (already JSON) for one device and one
  * activity slot. `senderStatic` is the COMPUTER's static key (as for a push) and
- * `recipientPub` the device's push key: same keys, different `info` and `aad`.
+ * `recipient` the device's push key together with the SAME secret (push-psk
+ * decision 4): `info` already separates the two protocols.
  */
 export function sealActivity(
   plaintext: Uint8Array,
   senderStatic: Uint8Array,
-  recipientPub: Uint8Array,
+  recipient: PushRecipient,
   slot: string,
   rng: PushRng,
 ): SealedPush {
   const padded = padTo(plaintext, LA_PAD_BUCKETS);
   const keyId = pushKeyId(publicKeyOf(senderStatic));
-  const sealed = hpkeAuthSeal({
+  const sealed = hpkeAuthPskSeal({
     plaintext: padded,
     aad: activityAad(keyId, slot),
     info: encoder.encode(LA_INFO),
     senderStatic,
-    recipientPublicKey: recipientPub,
+    recipient,
+    pskId: encoder.encode(keyId),
     rng,
   });
   return { keyId, enc: sealed.enc, ciphertext: sealed.ciphertext };
@@ -479,11 +546,12 @@ export function sealActivity(
  */
 export function openActivity(
   sealed: SealedPush,
-  recipientStatic: Uint8Array,
+  recipient: PushRecipientSecret,
   senderPub: Uint8Array,
   slot: string,
 ): Uint8Array {
-  need(recipientStatic, KEY_BYTES, "the recipient static key");
+  need(recipient.privateKey, KEY_BYTES, "the recipient static key");
+  needPsk(recipient.psk);
   need(senderPub, KEY_BYTES, "the sender public key");
   if (sealed.keyId !== pushKeyId(senderPub)) {
     throw new PushSealError("bad-key", "the envelope names another computer's key");
@@ -491,11 +559,12 @@ export function openActivity(
   // The ACTIVITY's own slot is the aad's second half, so a state sealed for
   // activity A cannot be rendered inside activity B (F7).
   return unpadFrom(
-    hpkeAuthOpen({
+    hpkeAuthPskOpen({
       sealed,
       aad: activityAad(sealed.keyId, slot),
       info: encoder.encode(LA_INFO),
-      recipientStatic,
+      recipient,
+      pskId: encoder.encode(sealed.keyId),
       senderPublicKey: senderPub,
     }),
     LA_PAD_BUCKETS,

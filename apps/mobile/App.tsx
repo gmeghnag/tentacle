@@ -121,6 +121,7 @@ import type { ActivityButtonMode } from "./src/floating-button.ts";
 import { loadFigtree } from "./src/fonts-expo.ts";
 import { foregroundAction } from "./src/foreground-gate.ts";
 import { playHaptic } from "./src/haptics.ts";
+import { runKemTiming } from "./src/kem-timing-expo.ts";
 import { createLinkDiagnoser } from "./src/link-diagnosis.ts";
 import { createLinkRegistry } from "./src/link-registry.ts";
 import { createLinkStatusWatcher, followLinkUp } from "./src/link-status-watcher.ts";
@@ -342,7 +343,7 @@ const PUSH = createPushManager({
     asked: readAskedThisInstall,
     markAsked: markAskedThisInstall,
     explain: explainPushAsk,
-    facts: () => readPushFacts(logPush),
+    facts: (computerKey) => readPushFacts(computerKey, logPush),
   },
   // Every step, so «Export logs» shows where the push path stops.
   log: (level, fields) => logPush(level, fields),
@@ -3567,6 +3568,14 @@ function AppShell({ theme }: { readonly theme: Theme }): JSX.Element {
       }
     })();
   }, [exporting]);
+
+  // DEV BUILDS ONLY: what ML-KEM-768 costs on this device, one app-log line per
+  // launch (docs/feat/pq-kem-primitive.md).
+  useEffect(() => {
+    if (__DEV__) {
+      runKemTiming(APP_LOG);
+    }
+  }, []);
 
   // The lock's own events also go to the FILE, so "it failed this morning"
   // survives an app kill (Owner Q7): the ring is memory, the file is not. ONE

@@ -1745,6 +1745,17 @@ export async function connectConfiguredMcp(
   tools: ToolRegistry,
 ): Promise<ConnectMcpResult> {
   const result = await connectMcpServers(config.mcpServers);
+  registerMcpTools(result, tools);
+  return result;
+}
+
+/**
+ * The registering half of `connectConfiguredMcp`: put an already-connected
+ * set of MCP tools into `tools`. A caller that builds its agent AFTER the
+ * connection (the one-shot's in-process session host, which builds per
+ * session) registers on each build.
+ */
+export function registerMcpTools(result: ConnectMcpResult, tools: ToolRegistry): void {
   for (const tool of result.tools) {
     try {
       tools.register(tool);
@@ -1752,5 +1763,4 @@ export async function connectConfiguredMcp(
       // A name clash with a built-in/other server: skip the duplicate.
     }
   }
-  return result;
 }

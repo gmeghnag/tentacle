@@ -118,9 +118,13 @@ describe("App: skills as /name", () => {
     );
     await delay(30);
     await typeAndSubmit(stdin, "/tmp/x is broken");
-    expect(lastFrame()).toContain("Unknown command: /tmp/x");
+    expect(lastFrame()).toContain(
+      "tentacle\nm · /w\n/help for commands\n\n❯ /tmp/x is broken\n\n○ Unknown command /tmp/x\n  ⎿ try /help\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/w · ctx –/128k                                                      ⏵⏵ auto-accept off (shift+tab)",
+    );
     await typeAndSubmit(stdin, "/deploy-app/x");
-    expect(lastFrame()).toContain("Unknown command: /deploy-app/x");
+    expect(lastFrame()).toContain(
+      "tentacle\nm · /w\n/help for commands\n\n❯ /tmp/x is broken\n\n○ Unknown command /tmp/x\n  ⎿ try /help\n\n❯ /deploy-app/x\n\n○ Unknown command /deploy-app/x\n  ⎿ try /help\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/w · ctx –/128k                                                      ⏵⏵ auto-accept off (shift+tab)",
+    );
     expect(sent).toEqual([]);
     unmount();
   });
@@ -166,7 +170,9 @@ describe("App: skills as /name", () => {
     );
     await delay(30);
     await typeAndSubmit(stdin, "/deploy-app");
-    expect(lastFrame()).toContain("Unknown command: /deploy-app");
+    expect(lastFrame()).toContain(
+      "tentacle\nm · /w\n/help for commands\n\n❯ /deploy-app\n\n○ Unknown command /deploy-app\n  ⎿ try /help\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/w · ctx –/128k                                                      ⏵⏵ auto-accept off (shift+tab)",
+    );
     catalog = SKILLS; // written on disk meanwhile
     await typeAndSubmit(stdin, "/deploy-app");
     expect(sent).toEqual([{ prompt: "/deploy-app", skill: "deploy-app" }]);
@@ -298,7 +304,9 @@ describe("App: skills follow the disk (docs/feat/skills-hot-reload.md, T7)", () 
     await typeAndSubmit(stdin, "/nope");
     gate.release();
     await delay(60);
-    expect(lastFrame()).toContain("Unknown command: /nope");
+    expect(lastFrame()).toContain(
+      "tentacle\nm · /w\n/help for commands\n\n❯ /nope\n\n○ Unknown command /nope\n  ⎿ try /help\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────── m ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/w · ctx –/128k                                                      ⏵⏵ auto-accept off (shift+tab)",
+    );
     expect(sent).toEqual([]);
     unmount();
   });

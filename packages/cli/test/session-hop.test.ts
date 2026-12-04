@@ -15,6 +15,7 @@ import {
   type PermissionRequest,
   type PermissionResponse,
   type StreamEvent,
+  noticePlainText,
 } from "@tentacle/core";
 import { Connection, LogSessionStore, SessionHost } from "@tentacle/daemon";
 import { ToolRegistry, shellTool } from "@tentacle/tools";
@@ -249,7 +250,7 @@ const CONTAINER: HopSpec = { target: "container", keep: true };
 /** Everything both runtimes of one hop share: ONE broker, ONE saver (D2/P2). */
 function sharedOn(store: LogSessionStore) {
   const notices: string[] = [];
-  const saver = new SessionSaver(store, (text) => notices.push(text));
+  const saver = new SessionSaver(store, (text) => notices.push(noticePlainText(text)));
   return { permissions: new PermissionBroker(), saver, notices };
 }
 
@@ -450,7 +451,7 @@ describe("D1: a failure at steps 2, 3 or 4 leaves the old runtime live (never se
         write: () => Promise.reject(new Error("ENOSPC")),
         remove: () => Promise.resolve(),
       },
-      (text) => notices.push(text),
+      (text) => notices.push(noticePlainText(text)),
     );
     const shared = { permissions: new PermissionBroker(), saver, notices };
     const a = await runtimeOn(rig(new Reply("reply-A")), shared, null);
@@ -749,7 +750,7 @@ describe("D1 step 3/4(b): cleanFor(id) — one uid's failure decides only its ow
     // blocks every hop in the process (review M1).
     const store = storeIn(dir);
     const notices: string[] = [];
-    const saver = new SessionSaver(store, (text) => notices.push(text));
+    const saver = new SessionSaver(store, (text) => notices.push(noticePlainText(text)));
     const shared = { permissions: new PermissionBroker(), saver, notices };
     const a = await runtimeOn(rig(new Reply("reply-A")), shared, null);
     const ctl = a.createSession();
@@ -1405,7 +1406,7 @@ async function blockedStore() {
   await mkdir(root, { recursive: true });
   const store = new LogSessionStore(root);
   const notices: string[] = [];
-  const saver = new SessionSaver(store, (text) => notices.push(text));
+  const saver = new SessionSaver(store, (text) => notices.push(noticePlainText(text)));
   const shared = { permissions: new PermissionBroker(), saver, notices };
   const a = await runtimeOn(rig(new Reply("reply-A")), shared, null);
   const ctl = a.createSession();

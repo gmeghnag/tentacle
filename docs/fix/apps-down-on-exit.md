@@ -20,7 +20,7 @@
 - **S4** auto-sync: a new version of an already-published artifact republishes itself (same URL); the first publish ask gains «Allow & keep updated»; secrets found ⇒ re-ask; `/apps` shows «synced», can stop syncing; never another artifact/session; never auto-accepted for external callers; no viewer live refresh.
 - **S5** remove the first-visit interstitial; apps domain → `tntcl.dev` (apps `https://<id>.tntcl.dev`, host pages `https://tntcl.dev`).
 
-**Repro** (2026-12-01, worktree at `f9ffae64`; script in `.tentacle/tmp/apps-down-on-exit/repro.test.ts`, run with `bun test /Users/gmeghnag/tentacle/.tentacle/tmp/apps-down-on-exit/repro.test.ts` from the worktree). It drives the real `SessionHost` + `Connection` + fake host API (`packages/daemon/test/support/apps-host.ts`) and the real TUI signal net:
+**Repro** (2026-12-01, worktree at `f9ffae64`; script in `.tentacle/tmp/apps-down-on-exit/repro.test.ts`, run with `bun test <repo>/.tentacle/tmp/apps-down-on-exit/repro.test.ts` from the worktree). It drives the real `SessionHost` + `Connection` + fake host API (`packages/daemon/test/support/apps-host.ts`) and the real TUI signal net:
 
 ```ts
 import { expect, test } from "bun:test";

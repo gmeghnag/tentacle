@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import type {
-  BackgroundJob,
-  ChatMessage,
-  ChatRequest,
-  ExecutionEnvironment,
-  JobController,
-  ModelProvider,
-  StreamEvent,
+import {
+  type BackgroundJob,
+  type ChatMessage,
+  type ChatRequest,
+  type ExecutionEnvironment,
+  type JobController,
+  type ModelProvider,
+  type StreamEvent,
+  jobEndNotice,
+  jobEndOfNote,
 } from "@tentacle/core";
 import { ToolRegistry } from "@tentacle/tools";
 import { Agent } from "../src/agent.ts";
@@ -90,7 +92,45 @@ describe("background-job exit trigger", () => {
     // The note carries its kind and job id (docs/feat/subagent-ledger-log.md,
     // M3), so a resume renders it as a notice, not as a row the person typed.
     // Mutation: drop the `note` field → it renders as a user message again → red.
-    expect(note?.note).toEqual({ kind: "background_exit", id: "bg-1" });
+    expect(note?.note).toEqual({
+      kind: "background_exit",
+      id: "bg-1",
+      end: { status: "exited", exitCode: 0, command: "python3 -m http.server" },
+    });
+  });
+
+  // docs/fix/job-end-parity.md: what a person reads live is what they read after a resume.
+  test.each([0, 1])("parity: the note rebuilds the live line (exit %i)", async (exitCode) => {
+    const model = new ScriptedProvider([[{ type: "text", delta: "ok" }, { type: "done" }]]);
+    const jobs = controllableJobs();
+    const agent = new Agent({ model, tools: new ToolRegistry(), env: noopEnv, jobs });
+    const job: BackgroundJob = {
+      id: "bg-1",
+      name: "suite",
+      description: "run the tests",
+      command: "bun test",
+      startedAt: 0,
+      status: "exited",
+      exitCode,
+    };
+    jobs.fireExit(job);
+    const messages: ChatMessage[] = [{ role: "user", content: "hi" }];
+    for await (const _ of agent.runMessages(messages, "s1")) {
+    }
+    const note = messages.find((m) => m.note?.kind === "background_exit");
+    expect(note?.content).toBe(
+      `[background] job bg-1 (\`bun test\`) exited with exit code ${exitCode}. Read its output with shell_output({ job_id: "bg-1" }) if relevant.`,
+    );
+    const live = jobEndNotice({
+      id: job.id,
+      name: "suite",
+      description: "run the tests",
+      command: job.command,
+      status: job.status,
+      exitCode,
+    });
+    expect(note && jobEndOfNote(note)).toEqual({ notice: live });
+    expect(live.text).toBe(exitCode === 0 ? "suite finished · run the tests" : "suite failed");
   });
 
   test("does not re-surface the same exit on a later turn", async () => {

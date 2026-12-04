@@ -415,7 +415,7 @@ describe("RA4 the real spawn: detached, the log gets the daemon's stderr, the re
       { config: real },
       {
         command: () => [process.execPath, "-e", script],
-        timeoutMs: 8_000,
+        timeoutMs: 15_000, // 8 s was not enough under the coverage run + load (release 0.13.0, 04/12)
         pollMs: 50,
       },
     );

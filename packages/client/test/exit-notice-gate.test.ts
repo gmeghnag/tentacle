@@ -15,6 +15,7 @@ import { RpcPeer, createChannelPair } from "@tentacle/transport";
 import { JOB_COMMAND_MAX } from "../src/jobs.ts";
 import { updateToEvent } from "../src/mapping.ts";
 import { type BackgroundExitNotice, RemoteClient } from "../src/remote-client.ts";
+import type { RemoteSession, SessionActivity } from "../src/remote-session.ts";
 
 /** Control characters (C0, DEL, C1). */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: detecting them is the point
@@ -29,6 +30,7 @@ async function rig(): Promise<{
   send: (update: unknown) => void;
   exits: BackgroundExitNotice[];
   close: () => void;
+  session: RemoteSession;
 }> {
   const [daemonCh, clientCh] = createChannelPair();
   let seq = 0;
@@ -57,6 +59,7 @@ async function rig(): Promise<{
       peer.notify(Notification.SessionUpdate, { sessionId: "s1", seq: ++seq, update }),
     exits,
     close: () => client.close(),
+    session,
   };
 }
 
@@ -183,5 +186,73 @@ describe("a hostile `background_exit` is gated by the CLIENT (review 5)", () => 
     expect(FORMAT.test(notice.command)).toBe(false);
     expect(notice.jobId.length).toBeLessThanOrEqual(200);
     expect(notice.command.length).toBeLessThanOrEqual(JOB_COMMAND_MAX);
+  });
+});
+
+// docs/fix/job-end-parity.md: why a sub-agent failed is the pod's free text, and
+// the exit reaches a transcript frontend IN ORDER through `watch`.
+const failed = (jobId: string, error?: string) => ({
+  type: "background_exit" as const,
+  jobId,
+  command: "c",
+  status: "exited",
+  exitCode: null,
+  agent: { stopReason: "error", toolUses: 0, ...(error === undefined ? {} : { error }) },
+});
+const HOSTILE = `bad\u001b]0;PWNED\u0007\u001b[2J\n‮${"z".repeat(5000)}`;
+
+describe("job-end-parity: `agent.error` and the ordered activity", () => {
+  test("`error` is gated at both doors", async () => {
+    const r = await rig();
+    r.send(failed("sa-1", HOSTILE));
+    r.send(failed("sa-2", "\u001b[2J"));
+    await tick();
+    const event = updateToEvent(failed("sa-1", HOSTILE), new Map());
+    const second = event?.type === "background_exit" ? event.agent : undefined;
+    for (const agent of [r.exits[0]?.agent, second]) {
+      const error = agent?.error ?? "";
+      expect(error.startsWith("bad z")).toBe(true);
+      expect(CONTROL.test(error)).toBe(false);
+      expect(FORMAT.test(error)).toBe(false);
+      expect(error.length).toBeLessThanOrEqual(2001);
+    }
+    expect(r.exits[1]?.agent && "error" in r.exits[1].agent).toBe(false);
+    r.close();
+  });
+
+  test("`watch` gets job ends in order, also those raised before it", async () => {
+    const r = await rig();
+    r.send(failed("sa-1", HOSTILE));
+    r.send({ type: "turn_start", turnId: "foreign-1", prompt: "go" });
+    r.send(failed("sa-2"));
+    await tick();
+    const seen: SessionActivity[] = [];
+    r.session.watch((a) => seen.push(a));
+    expect(seen.map((a) => a.kind)).toEqual(["job_end", "turn", "job_end"]);
+    const first = seen[0]?.kind === "job_end" ? seen[0].exit : undefined;
+    expect<BackgroundExitNotice | undefined>(first).toEqual(r.exits[0]);
+    r.send(failed("sa-3"));
+    await tick();
+    expect(seen.at(-1)?.kind).toBe("job_end");
+    r.close();
+  });
+
+  test("unwatched job ends are capped at the newest 64; a newer history keeps them", async () => {
+    const r = await rig();
+    const raise = (a: SessionActivity) =>
+      (r.session as unknown as { raise(x: SessionActivity): void }).raise(a);
+    raise({ kind: "history", messages: [], reason: null });
+    for (let i = 1; i <= 70; i++) r.send(failed(`sa-${i}`));
+    await tick();
+    raise({ kind: "history", messages: [], reason: null });
+    const seen: SessionActivity[] = [];
+    r.session.watch((a) => seen.push(a));
+    const ids = seen.flatMap((a) => (a.kind === "job_end" ? [a.exit.jobId] : []));
+    expect(ids).toHaveLength(64);
+    expect(ids[0]).toBe("sa-7");
+    expect(ids.at(-1)).toBe("sa-70");
+    expect(seen.map((a) => a.kind).filter((k) => k === "history")).toHaveLength(1);
+    expect(seen.at(-1)?.kind).toBe("history");
+    r.close();
   });
 });

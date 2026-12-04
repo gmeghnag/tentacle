@@ -1,4 +1,5 @@
 /** `/tools` — the session's built-in tools, what each costs the context, and on/off (docs/feat/tool-toggles.md D7). */
+import { info, unavailableHere } from "@tentacle/core";
 import { toolsListError } from "../commands.ts";
 import { toolsPanel } from "../panel.ts";
 import type { CommandContext } from "./context.ts";
@@ -11,7 +12,7 @@ export const command = {
   run: (ctx: Ctx): void => {
     const session = ctx.sessionRef.current;
     if (!session?.tools) {
-      ctx.pushNotice("_The tool list isn't available on this runtime._");
+      ctx.pushNotice(info(unavailableHere("the tool list")));
       return;
     }
     const list = session.tools.bind(session);

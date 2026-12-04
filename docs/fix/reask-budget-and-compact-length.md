@@ -267,7 +267,7 @@ All red on current `main` first (§9); record the red output in Execution.
 
 *— claude-opus-5-5, 2026-11-13*
 
-Worktree `/Users/gmeghnag/tentacle/.tentacle/worktrees/reask-budget-and-compact-length`,
+Worktree `<repo>/.tentacle/worktrees/reask-budget-and-compact-length`,
 branch `feat/reask-budget-and-compact-length` at `c6e5682`. Scratch:
 `.tentacle/tmp/reask-budget-and-compact-length/` in the MAIN checkout (the worktree
 has no `.tentacle/`, and the gitignored repro lives there).

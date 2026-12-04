@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionRecord } from "@tentacle/agent";
-import type { ModelProvider, StreamEvent } from "@tentacle/core";
+import { type ModelProvider, type StreamEvent, noticePlainText } from "@tentacle/core";
 import { PermissionBroker } from "@tentacle/core";
 import { Connection, LogSessionStore, type SessionHost } from "@tentacle/daemon";
 import type { SessionSettings } from "@tentacle/protocol";
@@ -73,7 +73,7 @@ describe("the settings notice through the real attach", () => {
       sessionId: UID,
       sessionSettings,
       daemonKind: "container",
-      notify: (line) => notices.push(line),
+      notify: (line) => notices.push(noticePlainText(line)),
     });
     return { runtime, notices, saver, store };
   }

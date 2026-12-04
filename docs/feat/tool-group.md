@@ -49,7 +49,7 @@ Owner rules (verbatim intent, both surfaces, one projection):
 
 **Repro** (2026-12-02, `feat/tool-group` = `main` 7c0c2678; script
 `.tentacle/tmp/tool-group/repro.ts`, run from the worktree as
-`bun /Users/gmeghnag/tentacle/.tentacle/tmp/tool-group/repro.ts`):
+`bun <repo>/.tentacle/tmp/tool-group/repro.ts`):
 
 ```ts
 import { stripAnsi, transcriptLines } from "../../worktrees/tool-group/packages/tui/src/render-lines.ts";

@@ -173,21 +173,25 @@ export interface NoticeRow {
   readonly kind: "notice";
   readonly key: string;
   readonly text: string;
+  /** A re-ask is running for this cut reply: settled at the turn's end (the TUI's `reask`). */
+  readonly reask?: "answered" | "empty";
   /** A longer body (a tentacle note's rest), shown only when expanded. */
   readonly body?: string;
   /**
-   * A failed turn's OWN words, on their own line under the headline
-   * (`docs/fix/mobile-turn-error.md`): always shown, unlike `body`. Text the
-   * daemon supplied, already cleaned and capped by the fold's
-   * `turnErrorDetail` — the row only draws it.
+   * The reason, on its own line under the headline: a failed turn's own words
+   * (`docs/fix/mobile-turn-error.md`) or a job end's why. Always shown, unlike
+   * `body`. Text the daemon supplied, already cleaned and capped by the fold —
+   * the row only draws it.
    */
   readonly detail?: string;
+  /** A LIVE job end's id: dedupes a replayed frame. A history row has none. */
+  readonly jobId?: string;
   /**
    * `warn` for something that went WRONG and the person should see (a reply cut
    * at its output limit, an empty turn — the TUI's own table,
-   * `packages/tui/src/state.ts`): it picks the glyph (`▲` vs `◇`,
-   * docs/feat/mobile-harness-notices.md S1), and the owner is colour-blind, so
-   * the SHAPE is the signal. Absent means info.
+   * `packages/tui/src/state.ts`): the row then SAYS «Warning · » before its
+   * text (`noticeHeadline`, docs/fix/notice-typed.md) — the owner is
+   * colour-blind, so a word carries it. Absent means info.
    */
   readonly level?: "warn";
   /**

@@ -9,12 +9,13 @@ import {
   type ChatMessage,
   compactionOf,
   compactionSeparatorText,
+  jobEndOfNote,
 } from "@tentacle/core";
 import type { ArtifactMeta } from "@tentacle/protocol";
 import { joinKnownArtifacts } from "./artifacts-panel.ts";
 import { imageRowText } from "./attach-draft.ts";
 import { userMessageView } from "./pdf-attach.ts";
-import type { DisplayItem, ToolItem } from "./state.ts";
+import { type DisplayItem, type ToolItem, noticeItemOf } from "./state.ts";
 
 /**
  * The separator before a context reset's restart prompt (decision 9, docs/eval/context-reset.md).
@@ -46,6 +47,17 @@ function compactionItem(m: ChatMessage): DisplayItem {
  * plain notice of the first line, so a newer `note.kind` never breaks a resume.
  */
 function noteItem(m: ChatMessage): DisplayItem {
+  // A job's or sub-agent's end reads as it did live, never as the note written
+  // for the model (docs/fix/job-end-parity.md). No `jobId`: ids restart at
+  // `bg-1` after a resume, and a history row must not hide the new exit.
+  const end = jobEndOfNote(m);
+  if (end !== null) {
+    return {
+      ...noticeItemOf(end.notice),
+      ...(end.body !== undefined ? { body: end.body } : {}),
+      ...(m.note !== undefined ? { noteKind: m.note.kind } : {}),
+    };
+  }
   const [first = "", ...rest] = m.content.split("\n");
   const body = rest.join("\n").trim();
   return {

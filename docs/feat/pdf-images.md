@@ -57,7 +57,7 @@ owner's PyMuPDF script (`estrai_immagini.py`, nearest-by-y image ↔ "Domanda N"
 `payload.ts` — the load-bearing check (does a TOOL message carrying image refs reach the model as an image today?):
 
 ```ts
-const W = "/Users/gmeghnag/tentacle/.tentacle/worktrees/pdf-images/packages";
+const W = "<repo>/.tentacle/worktrees/pdf-images/packages";
 const { buildPayload: anthropicPayload, OpenAIProvider, resolveImages, selectInlineIds } = await import(`${W}/providers/src/index.ts`);
 const { createHash } = await import("node:crypto");
 const png = new Uint8Array([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,1,2,3,4]);
@@ -99,7 +99,7 @@ hashes its pixels and looks the hash up in the GT set; also prints the page's
 `Domanda N` positions. (`bun ops.ts <from> <to>`)
 
 ```ts
-const W = "/Users/gmeghnag/tentacle/.tentacle/worktrees/pdf-images/packages/tools/node_modules/pdfjs-dist/legacy/build";
+const W = "<repo>/.tentacle/worktrees/pdf-images/packages/tools/node_modules/pdfjs-dist/legacy/build";
 (globalThis as any).pdfjsWorker = await import(`${W}/pdf.worker.mjs`);
 const pdfjs = await import(`${W}/pdf.mjs`);
 const { inflateSync } = await import("node:zlib");

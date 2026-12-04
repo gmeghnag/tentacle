@@ -1,3 +1,5 @@
+import { describe, expect, test } from "bun:test";
+import type { AgentEvent } from "@tentacle/agent";
 /**
  * S2's end-to-end half (feat/harness-notices.md): what a person SEES. Frames of
  * the real `App` via ink-testing-library (the `app.test.tsx` pattern), or the
@@ -6,8 +8,7 @@
  * RED before the fix: three harness lines drew `●` in two different colours with
  * a blank row between each.
  */
-import { describe, expect, test } from "bun:test";
-import type { AgentEvent } from "@tentacle/agent";
+import { info } from "@tentacle/core";
 import { render } from "ink-testing-library";
 import { App } from "../src/App.tsx";
 import { transcriptLines } from "../src/render-lines.ts";
@@ -35,8 +36,8 @@ describe("a reply plus three harness lines render as ONE block", () => {
         createSession={sessionOf([
           { type: "text", delta: "the answer" },
           // Three harness facts in a row: two info, then a warn.
-          { type: "dsml_leak", text: "re-asked the model" },
-          { type: "history_repaired", invalidArguments: 1, unansweredCalls: 0, orphanResults: 0 },
+          { type: "context_note", reason: "hook", text: "re-asked the model" },
+          { type: "context_note", reason: "hook", text: "and once more" },
           { type: "empty_turn" },
           { type: "turn_end", reason: "end_turn" },
         ])}
@@ -61,8 +62,8 @@ describe("a reply plus three harness lines render as ONE block", () => {
       expect(reply).toBeGreaterThanOrEqual(0);
       const tail = rows.slice(reply + 1);
       const glyphAt = (glyph: string): number => tail.findIndex((r) => r.startsWith(`${glyph} `));
-      const info = glyphAt("◇");
-      const warnAt = glyphAt("▲");
+      const info = glyphAt("○");
+      const warnAt = glyphAt("○ Warning ·");
       // ONE blank row between the reply and the block, and none inside it.
       expect(tail[0]).toBe("");
       expect(info).toBe(1);
@@ -72,12 +73,10 @@ describe("a reply plus three harness lines render as ONE block", () => {
       // unconditional blank row → `tail` has "" between the two notices).
       const between = tail.slice(info, warnAt);
       expect(between).not.toContain("");
-      expect(between[0]?.startsWith("◇ re-asked the model")).toBe(true);
-      // The second fact hangs two spaces under the first (no second glyph), and
-      // the glyph re-appears only at the LEVEL CHANGE.
-      expect(tail[info + 1]?.startsWith("  ")).toBe(true);
-      expect(tail.filter((r) => r.startsWith("◇ "))).toHaveLength(1);
-      expect(tail.filter((r) => r.startsWith("▲ "))).toHaveLength(1);
+      expect(between[0]?.startsWith("○ re-asked the model")).toBe(true);
+      // Every system line opens with its own ○; the WORD marks the warning.
+      expect(tail[info + 1]?.startsWith("○ ") || tail[info + 1]?.startsWith("  ")).toBe(true);
+      expect(tail.filter((r) => r.startsWith("○ Warning · "))).toHaveLength(1);
       // The model's `●` never appears on a harness row.
       expect(tail.slice(info).join("\n")).not.toContain("●");
     } finally {
@@ -96,12 +95,12 @@ describe("the transcript's own rows (no App)", () => {
       s,
       "the reply was cut — asked it to continue, cut again; this answer is incomplete",
     );
-    s = pushNoticeItem(s, "_Compacting the conversation…_");
+    s = pushNoticeItem(s, info("Compacting the conversation…"));
     const rows = transcriptLines(s.items, { expandAll: false, width: 100 }).map(strip);
     // reply, blank, the merged notice, then the harness line joined under it.
     expect(rows[1]).toBe("");
     expect(rows.filter((r) => r === "")).toHaveLength(1);
-    expect(rows[2]?.startsWith("◇ ")).toBe(true);
-    expect(rows[3]?.startsWith("  Compacting")).toBe(true);
+    expect(rows[2]?.startsWith("○ ")).toBe(true);
+    expect(rows[3]?.startsWith("○ Compacting")).toBe(true);
   });
 });

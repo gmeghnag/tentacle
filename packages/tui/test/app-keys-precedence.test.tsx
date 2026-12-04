@@ -364,7 +364,7 @@ describe("S0 key precedence: the first claiming layer wins, later ones never see
     const empty = fake();
     const a = await mount(empty);
     await a.keys(CTRL_T);
-    expect(a.frame()).toContain("Nothing is running in the background.");
+    expect(a.frame()).toContain("Nothing is running in the background");
     a.app.unmount();
 
     const busy = fake({ agents: [BACKGROUND_ROW.sa1] });
@@ -441,7 +441,8 @@ describe("S0 uncovered key clusters (pinned before the move)", () => {
     );
     await a.keys(...stopFirstRow);
     expect(killed).toEqual(["sa-1"]);
-    expect(a.frame()).toContain("sa-1 was not running any more: nothing was stopped");
+    expect(a.frame()).toContain("○ sa-1 had already finished");
+    expect(a.frame()).toContain("⎿ nothing was stopped");
     a.app.unmount();
 
     const b = await mount(
@@ -451,16 +452,15 @@ describe("S0 uncovered key clusters (pinned before the move)", () => {
       }),
     );
     await b.keys(...stopFirstRow);
-    expect(b.frame()).toContain("sa-1 was not stopped: link down");
+    expect(b.frame()).toContain("○ Warning · Couldn't stop it");
+    expect(b.frame()).toContain("⎿ link down");
     b.app.unmount();
 
     const c = await mount(
       fake({ agents: [BACKGROUND_ROW.sa1], extra: { killSubagent: undefined } }),
     );
     await c.keys(...stopFirstRow);
-    expect(c.frame()).toContain(
-      "this session cannot stop background sub-agents: no agent kill here",
-    );
+    expect(c.frame()).toContain("Stopping background sub-agents");
     c.app.unmount();
   });
 
@@ -479,19 +479,21 @@ describe("S0 uncovered key clusters (pinned before the move)", () => {
     );
     await a.keys(...stopFirstRow);
     expect(killed).toEqual(["bg-3"]);
-    expect(a.frame()).toContain("bg-3 was not running any more: nothing was stopped");
+    expect(a.frame()).toContain("○ bg-3 had already finished");
+    expect(a.frame()).toContain("⎿ nothing was stopped");
     a.app.unmount();
 
     const b = await mount(
       fake({ jobs: [JOB], extra: { killJob: () => Promise.reject(new Error("gone")) } }),
     );
     await b.keys(...stopFirstRow);
-    expect(b.frame()).toContain("bg-3 was not stopped: gone");
+    expect(b.frame()).toContain("○ Warning · Couldn't stop it");
+    expect(b.frame()).toContain("⎿ gone");
     b.app.unmount();
 
     const c = await mount(fake({ jobs: [JOB], extra: { killJob: undefined } }));
     await c.keys(...stopFirstRow);
-    expect(c.frame()).toContain("this session cannot stop background jobs: no job kill here");
+    expect(c.frame()).toContain("Stopping background jobs isn't available in this session");
     c.app.unmount();
   });
 
@@ -521,7 +523,7 @@ describe("S0 uncovered key clusters (pinned before the move)", () => {
     const u = await mount(fake(), { paste: () => Promise.reject(new Error("no")) });
     await u.ask(replyReq);
     await u.keys("t", CTRL_V);
-    expect(u.frame()).toContain("Clipboard unavailable.");
+    expect(u.frame()).toContain("Couldn't paste");
     expect(u.answers).toEqual([]);
     u.app.unmount();
   });

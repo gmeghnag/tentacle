@@ -6,7 +6,8 @@
  * mutations being run.
  */
 import { describe, expect, test } from "bun:test";
-import type { PushEnvironment, PushRegisterStatus } from "@tentacle/protocol";
+import { type PushEnvironment, type PushRegisterStatus, encodeBase64Url } from "@tentacle/protocol";
+import { pushPskTag } from "../src/push-psk.ts";
 import {
   METHOD_NOT_FOUND,
   type PushFacts,
@@ -28,10 +29,12 @@ import {
 
 const TOKEN = "a".repeat(64);
 const KEY = "k".repeat(43);
+const PSK = encodeBase64Url(new Uint8Array(32).fill(21));
 const facts = (over: Partial<PushFacts> = {}): PushFacts => ({
   token: TOKEN,
   env: "sandbox" as PushEnvironment,
   key: KEY,
+  psk: PSK,
   ...over,
 });
 
@@ -105,12 +108,18 @@ describe("pushFactsHash: the fingerprint is `(token, env, key)`", () => {
     expect(pushFactsHash(facts({ token: "b".repeat(64) }))).not.toBe(base);
     expect(pushFactsHash(facts({ env: "production" }))).not.toBe(base);
     expect(pushFactsHash(facts({ key: "j".repeat(43) }))).not.toBe(base);
+    // The push secret counts too, but only as its tag: the fingerprint is copied
+    // into the computer's record. Mutation: put the raw secret in → red.
+    const other = encodeBase64Url(new Uint8Array(32).fill(23));
+    expect(pushFactsHash(facts({ psk: other }))).not.toBe(base);
+    expect(base).not.toContain(PSK);
+    expect(base.endsWith(`|12:${pushPskTag(PSK)}`)).toBe(true);
   });
 
   test("fields are length-prefixed, so a shifted boundary is a different hash (mutation: plain concat → red)", () => {
     // `("ab","c")` and `("a","bc")` concatenate identically; the fingerprint must not.
-    const left = pushFactsHash({ token: "ab", env: "sandbox", key: "c" });
-    const right = pushFactsHash({ token: "a", env: "sandbox", key: "bc" });
+    const left = pushFactsHash({ token: "ab", env: "sandbox", key: "c", psk: PSK });
+    const right = pushFactsHash({ token: "a", env: "sandbox", key: "bc", psk: PSK });
     expect(left).not.toBe(right);
   });
 

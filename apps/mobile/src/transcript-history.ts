@@ -7,17 +7,19 @@
  * Owner Q5). The ONE format string this repeats — the context-reset header — is
  * pinned to the real function by `test/transcript-parity.test.ts`.
  */
-import type { ChatMessage } from "@tentacle/core";
+import type { ChatMessage, Notice } from "@tentacle/core";
 import {
   COMPACTION_SUMMARY_HEAD,
   compactionOf,
   compactionSeparatorText,
+  jobEndOfNote,
   splitFileBlocks,
   toolLabel,
 } from "@tentacle/core";
 import {
   type ContextRow,
   type ImageRef,
+  type NoticeRow,
   type Row,
   imageRef,
   mediaRowText,
@@ -76,8 +78,29 @@ function summaryBody(content: string): string {
     : content;
 }
 
+/** One job-end line as a row: the live fold and a history build the SAME one. */
+export function jobEndRow(key: string, notice: Notice): NoticeRow {
+  return {
+    kind: "notice",
+    key,
+    text: notice.text,
+    ...(notice.level === "warning" ? { level: "warn" as const } : {}),
+    ...(notice.detail === undefined ? {} : { detail: notice.detail }),
+  };
+}
+
 /** A tentacle-written note (a job's exit, a sub-agent's report): a notice, never a user row. */
 function noteRow(key: string, m: ChatMessage): Row {
+  // A job's or sub-agent's end reads as it did live, never as the note written
+  // for the model (docs/fix/job-end-parity.md). `note` stays: Activity joins on it.
+  const end = jobEndOfNote(m);
+  if (end !== null) {
+    return {
+      ...jobEndRow(key, end.notice),
+      ...(end.body === undefined ? {} : { body: end.body }),
+      ...(m.note === undefined ? {} : { note: m.note }),
+    };
+  }
   const [first = "", ...rest] = m.content.split("\n");
   const body = rest.join("\n").trim();
   return {

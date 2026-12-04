@@ -244,7 +244,7 @@ RED first (show each failing on `0510b3c3`, on the assertion):
   `useWallClock` subscribe with `NEVER` always (pin 2 must catch the `active ?`);
   put the interval back in the screen (pin 1 fails).
 - Gate 0: `bun apps/mobile/e2e/run.ts --udid <sim> --only 90-perf-stream` under
-  `sim.lock` (mkdir `/Users/gmeghnag/tentacle/.tentacle/tmp/orchestration/sim.lock`,
+  `sim.lock` (mkdir `<repo>/.tentacle/tmp/orchestration/sim.lock`,
   rmdir after), on `main` and on the branch: PERF PASS, 0 jank lines, `starts=1`,
   settle and panes no worse than `main` (s6: settle 707–735 ms, panes 3/1233/118).
   No build is published; `~/bin` and running serves untouched.

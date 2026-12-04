@@ -14,7 +14,7 @@ Owner 2026-11-17 09:14, on the iOS build of main 32dcf4fb: "sembra che qui i tes
 4. App crash-loop on a session with a chart → being fixed in `fix/mobile-crash-ibm-chart` (do not touch; re-check at the end).
 
 
-**Orchestrator addendum (09:33, owner):** the ∴ glyph beside "Thought" (and the ∴ marker on tool rows) is too small — "anche un filo più grandi" (owner screenshot `/Users/gmeghnag/Desktop/Screenshot 2026-11-17 at 09.31.19.png`, light mode). Make it a bit larger (≈ 12–13 pt instead of 10, centred on the thread line, the dots still thin), same change on the row marker; screenshot before/after in light + dark.
+**Orchestrator addendum (09:33, owner):** the ∴ glyph beside "Thought" (and the ∴ marker on tool rows) is too small — "anche un filo più grandi" (owner screenshot `~/Desktop/Screenshot 2026-11-17 at 09.31.19.png`, light mode). Make it a bit larger (≈ 12–13 pt instead of 10, centred on the thread line, the dots still thin), same change on the row marker; screenshot before/after in light + dark.
 
 
 **Orchestrator addendum (09:36, owner pick):** the running turn's live "Thinking…" node (today a static hollow ring) becomes mockup **B + D** (`.tentacle/mockups/mobile-thinking-anim/index.html`): the ∴ glyph (new larger size, above) with its three dots breathing in sequence (top → right → left, ~1.5 s, accent) AND the shimmer sweep across the word "Thinking…" (~2.2 s). When a tool starts the node becomes the tool's spinner row and the ∴ stays as the small static marker on that row; Reduce Motion → static ∴ in accent + plain grey word. Use Reanimated/Animated on the native driver (no JS-thread timers per frame); a real-screen render test + simulator screenshots/video frames.

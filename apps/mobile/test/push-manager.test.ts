@@ -8,6 +8,9 @@
  * computer's registrar is never another computer's.
  */
 import { describe, expect, test } from "bun:test";
+import { decodeBase64Url, encodeBase64Url } from "@tentacle/protocol";
+import { pushKeyId } from "@tentacle/transport/push";
+import { createAppLog, entriesToText } from "../src/app-log.ts";
 import { createComputerStore } from "../src/computer-store.ts";
 import {
   type PushClient,
@@ -17,13 +20,16 @@ import {
   keychainPushMemory,
   notificationsView,
 } from "../src/push-manager.ts";
+import { assemblePushFacts, pushPskItem } from "../src/push-psk.ts";
 import * as registration from "../src/push-registration.ts";
 import type { PushFacts, PushPermission } from "../src/push-registration.ts";
 import type { PushToggleStore } from "../src/push-toggle-store.ts";
 
 const TOKEN = "a".repeat(64);
 const KEY = "k".repeat(43);
-const facts = (): PushFacts => ({ token: TOKEN, env: "sandbox", key: KEY });
+const PSK = encodeBase64Url(new Uint8Array(32).fill(21));
+const COMPUTER_KEY = encodeBase64Url(new Uint8Array(32).fill(22));
+const facts = (): PushFacts => ({ token: TOKEN, env: "sandbox", key: KEY, psk: PSK });
 
 /** A Keychain store with push items only (the rest of a record is not this test's). */
 function fakeStore(): PushMemoryStore & {
@@ -33,19 +39,17 @@ function fakeStore(): PushMemoryStore & {
   return {
     items,
     get: async (id) => {
+      // A paired computer ALWAYS has a record; only its push fingerprint may be absent.
       const push = items.get(id);
-      if (push === undefined) {
-        return undefined;
-      }
       return {
         id,
         name: id,
-        computerKey: "c".repeat(43),
+        computerKey: COMPUTER_KEY,
         addresses: [],
         deviceName: "iPhone",
         pairedAt: 1,
         deviceKey: "d".repeat(43),
-        push,
+        ...(push === undefined ? {} : { push }),
       };
     },
     setPush: async (id, value) => {
@@ -135,6 +139,126 @@ describe("keychainPushMemory", () => {
     expect(await memory.read("c1")).toEqual({ hash: "h", registeredAt: 7 });
     await memory.write("c1", undefined);
     expect(await memory.read("c1")).toBeUndefined();
+  });
+});
+
+/** The real fact builder over a fake Keychain that records the order things happen in. */
+function pskPhone() {
+  const items = new Map<string, string>();
+  const order: string[] = [];
+  let fill = 40;
+  const chain = {
+    get: async (key: string) => items.get(key) ?? null,
+    set: async (key: string, value: string) => {
+      // A slow Keychain: sending without waiting for it would show in `order`.
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      items.set(key, value);
+      order.push("saved");
+    },
+    delete: async (key: string) => {
+      items.delete(key);
+    },
+  };
+  return {
+    items,
+    order,
+    facts: (computerKey: string) =>
+      assemblePushFacts({ token: TOKEN, env: "sandbox", key: KEY }, computerKey, {
+        store: chain,
+        random: (length) => new Uint8Array(length).fill(fill++),
+        keychainAccessible: 1,
+      }),
+  };
+}
+
+describe("the push secret (docs/feat/push-psk.md)", () => {
+  const ITEM = pushPskItem(pushKeyId(decodeBase64Url(COMPUTER_KEY) ?? new Uint8Array(0)));
+
+  test("is saved before it is sent, and no copy reaches the record or the log", async () => {
+    const phone = pskPhone();
+    const store = fakeStore();
+    const log = createAppLog({ now: () => 0, capacity: 500 });
+    const manager = createPushManager({
+      toggle: fakeToggle(),
+      store,
+      platform: platform({ facts: phone.facts }),
+      log: (level, fields) => log.log(level, "push", fields),
+    });
+    const base = fakeClient();
+    const client: PushClient = {
+      ...base,
+      pushRegister: async (seen) => {
+        phone.order.push("sent");
+        return base.pushRegister(seen);
+      },
+    };
+    await manager.sync("c1", () => client);
+    expect(phone.order).toEqual(["saved", "sent"]);
+    const psk = base.registers[0]?.psk ?? "";
+    expect(JSON.parse(phone.items.get(ITEM) ?? "{}")).toEqual({ v: 1, psk });
+    expect(psk).toHaveLength(43);
+    expect(JSON.stringify(store.items.get("c1"))).not.toContain(psk);
+    expect(entriesToText(log.entries())).not.toContain(psk);
+  });
+
+  test("a secret that was lost registers again; the same one sends nothing", async () => {
+    const phone = pskPhone();
+    const manager = createPushManager({
+      toggle: fakeToggle(),
+      store: fakeStore(),
+      platform: platform({ facts: phone.facts }),
+    });
+    const client = fakeClient();
+    await manager.sync("c1", () => client);
+    await manager.sync("c1", () => client);
+    expect(client.registers).toHaveLength(1);
+    phone.items.delete(ITEM);
+    await manager.sync("c1", () => client);
+    expect(client.registers).toHaveLength(2);
+    expect(client.registers[1]?.psk).not.toBe(client.registers[0]?.psk);
+  });
+
+  test("two project links of one computer, up together, register ONE secret", async () => {
+    const phone = pskPhone();
+    const manager = createPushManager({
+      toggle: fakeToggle(),
+      store: fakeStore(),
+      platform: platform({ facts: phone.facts }),
+    });
+    const client = fakeClient();
+    await Promise.all([manager.sync("c1.a", () => client), manager.sync("c1.b", () => client)]);
+    expect(client.registers).toHaveLength(2);
+    expect(new Set(client.registers.map((sent) => sent.psk)).size).toBe(1);
+    expect(phone.order).toEqual(["saved"]);
+  });
+
+  test("a secret that cannot be saved sends nothing, and the row says failed", async () => {
+    const manager = createPushManager({
+      toggle: fakeToggle(),
+      store: fakeStore(),
+      platform: platform({
+        facts: async () => {
+          throw new Error("keychain locked");
+        },
+      }),
+    });
+    const client = fakeClient();
+    await manager.sync("c1", () => client);
+    expect(client.registers).toEqual([]);
+    expect(manager.stateOf("c1")?.phase).toBe("failed");
+  });
+
+  test("a removed computer's late link-up makes no secret and sends nothing", async () => {
+    const phone = pskPhone();
+    const manager = createPushManager({
+      toggle: fakeToggle(),
+      store: { get: async () => undefined, setPush: async () => {} },
+      platform: platform({ facts: phone.facts }),
+    });
+    const client = fakeClient();
+    await manager.sync("c1", () => client);
+    expect(client.registers).toEqual([]);
+    expect(phone.items.size).toBe(0);
   });
 });
 

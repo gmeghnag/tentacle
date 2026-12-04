@@ -2451,13 +2451,12 @@ describe("links in the layout", () => {
     expect(off?.links).toEqual(on?.links ?? []);
   });
 
-  test("a hung harness line has the same links", () => {
+  test("a harness line under another has the same links", () => {
     const note = (text: string): DisplayItem => ({ kind: "notice", text });
     const first = note("first");
     const second = note(`also ${url}`);
     const alone = layoutTranscript([second], { expandAll: false, width: 80 }).laid[0];
     const hung = layoutTranscript([first, second], { expandAll: false, width: 80 }).laid[1];
-    expect(hung?.rows[0]).not.toBe(alone?.rows[0]);
     expect(alone?.links.length).toBeGreaterThan(0);
     expect(hung?.links).toEqual(alone?.links ?? []);
   });

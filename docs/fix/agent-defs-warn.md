@@ -25,7 +25,7 @@ path: `loadUserAgentTypes` (packages/cli/src/wiring.ts) only reports name
 clashes, built-in shadowing, and *parse* errors — never a dropped field.
 
 **Repro** (ran on `main` `c00f5c2`, 2026-10-26). Script lives at
-`/Users/gmeghnag/tentacle/.tentacle/tmp/agent-defs-warn/repro.ts` (gitignored
+`<repo>/.tentacle/tmp/agent-defs-warn/repro.ts` (gitignored
 per AGENTS §6), so pasted in full here:
 
 ```ts
@@ -33,7 +33,7 @@ per AGENTS §6), so pasted in full here:
 // sub-agent definition's frontmatter is dropped SILENTLY — the user gets no
 // warning, on the load path or anywhere else.
 //
-// Run:  bun /Users/gmeghnag/tentacle/.tentacle/tmp/agent-defs-warn/repro.ts
+// Run:  bun <repo>/.tentacle/tmp/agent-defs-warn/repro.ts
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

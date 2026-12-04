@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { noticePlainText } from "@tentacle/core";
 import { replaceFailedWarning } from "../src/container-version.ts";
 import { main } from "../src/index.ts";
 import { UNTRUSTED_TEXT_MAX, untrustedText } from "../src/untrusted-text.ts";
@@ -27,9 +28,12 @@ describe("the failed-replacement warning (R2-1)", () => {
       cause: `${HOSTILE}${"y".repeat(10_240)}`,
       localBinary: false,
     });
-    expect(warning).not.toMatch(CONTROL);
-    expect(warning.length).toBeLessThan(UNTRUSTED_TEXT_MAX + 600);
-    expect(warning).toContain("replacing it failed: boom [2J ]0;pwned ok nextevil");
+    const line = noticePlainText(warning);
+    expect(line).not.toMatch(CONTROL);
+    expect(line.length).toBeLessThan(UNTRUSTED_TEXT_MAX + 600);
+    expect(line).toContain(
+      "Warning · Couldn't update tentacle in the container — boom [2J ]0;pwned ok nextevilyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy… — continuing with the container's tentacle 0.2.0 (a protocol mismatch is still refused). To replace it: re-run \"tentacle attach\" with --bin-dir <a writable directory, e.g. /tmp>, or install tentacle 0.3.0 in the container image",
+    );
   });
 });
 

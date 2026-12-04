@@ -204,7 +204,7 @@ function envelope(token: string): PushPayload {
   const sealed = sealPush(
     new TextEncoder().encode(JSON.stringify({ token: token.slice(0, 4) })),
     new Uint8Array(32).fill(9),
-    publicKeyOf(new Uint8Array(32).fill(2)),
+    { publicKey: publicKeyOf(new Uint8Array(32).fill(2)), psk: new Uint8Array(32).fill(5) },
     (length) => new Uint8Array(length).fill(3),
   );
   return {

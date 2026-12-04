@@ -13,6 +13,7 @@ import {
   type PermissionRequester,
   type PermissionResponse,
   type StreamEvent,
+  noticePlainText,
 } from "@tentacle/core";
 import {
   Connection,
@@ -329,7 +330,7 @@ async function setup(
 ) {
   const store = new LogSessionStore(sessionsDir(), { laptop: true });
   const notices: string[] = [];
-  const saver = new SessionSaver(store, (text) => notices.push(text));
+  const saver = new SessionSaver(store, (text) => notices.push(noticePlainText(text)));
   const permissions = new PermissionBroker();
   if (opts.ask) {
     permissions.setRequester(opts.ask);
