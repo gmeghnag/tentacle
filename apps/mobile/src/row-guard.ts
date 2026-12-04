@@ -7,7 +7,7 @@
 import { type AppLogField, errorShape } from "./app-log.ts";
 
 /** What a row that could not be drawn reads as. */
-export const ROW_FALLBACK_TEXT = "couldn't display this item";
+export const ROW_FALLBACK_TEXT = "Couldn't show this item";
 
 /**
  * The app-log fields of a row that threw: the row kind and the error CLASS —

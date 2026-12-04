@@ -387,11 +387,11 @@ export function usePanels(host: PanelsHost): PanelsLayer {
             // failure (fix round 1, finding 1). Recorded BEFORE that frame can
             // arrive, as the dock's own delete does.
             ownScheduleDeletesRef.current.add(id);
-            pushNotice(info(`Deleted ${id}.`));
+            // D14: the row leaves; a successful delete needs no line.
             return;
           }
           pushNotice(
-            warning(`${id} was not deleted: ${result.reason ?? "the daemon no longer has it"}`),
+            warning("Couldn't delete that schedule", result.reason ?? "it is no longer there"),
           );
         },
         (e: unknown) => {

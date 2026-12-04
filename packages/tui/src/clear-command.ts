@@ -45,7 +45,8 @@ export function clearCommandStep(input: {
  * Mutation: answer unconditionally → an ordinary fresh `/clear` nags.
  */
 export const CLEAR_DID_NOTHING_NOTICE = info(
-  "/clear did nothing: the daemon held no chat for this session to reset — your messages are unchanged",
+  "Nothing to clear",
+  "the messages on screen are unchanged",
 );
 
 export function clearNoopNotice(input: {
@@ -60,7 +61,7 @@ export function clearNoopNotice(input: {
 
 /** A refused or failed `/clear`: nothing changed, the chat is still this session's. */
 export function clearFailedNotice(message: string): Notice {
-  return warning(`/clear failed: ${message} — still in this session`);
+  return warning("Couldn't clear", message);
 }
 
 /**
@@ -71,12 +72,12 @@ export function clearFailedNotice(message: string): Notice {
  */
 export function clearErrorNotice(message: string): Notice {
   return /not retried/i.test(message)
-    ? warning("/clear: no answer — the screen follows the daemon when the link is back")
+    ? warning("Couldn't clear", "no answer · the screen follows it when the link is back")
     : clearFailedNotice(message);
 }
 
 /** Another device cleared the shared conversation. */
-export const CLEARED_ELSEWHERE_NOTICE = info("the conversation was cleared on another device");
+export const CLEARED_ELSEWHERE_NOTICE = info("Chat cleared on another device");
 
 /**
  * This TUI's own `/clear` succeeded: the conversation is gone, the session (and
@@ -86,4 +87,4 @@ export const CLEARED_ELSEWHERE_NOTICE = info("the conversation was cleared on an
  * own count of what the fresh chat holds; it is not shown: the transcript is the
  * record, and a message count beside an empty screen is noise.
  */
-export const CLEARED_NOTICE = info("Conversation cleared — a fresh chat in this session");
+export const CLEARED_NOTICE = info("Chat cleared");

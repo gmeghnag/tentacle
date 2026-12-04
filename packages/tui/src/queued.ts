@@ -1,4 +1,4 @@
-import { type Notice, info } from "@tentacle/core";
+import { type Notice, info, needsNewer } from "@tentacle/core";
 /**
  * The messages the user queued while a turn runs (steering), shown above the
  * input until the agent injects them. Pure. Each row keeps the id it was
@@ -182,7 +182,7 @@ export function afterUnqueue(
     return {
       rows,
       text: null,
-      notice: info("this daemon can't cancel queued messages (older version)"),
+      notice: info(needsNewer("taking back queued messages")),
     };
   }
   if (answer.removed.includes(target.id)) {
@@ -191,7 +191,7 @@ export function afterUnqueue(
     // this is its only way back. One answer per id is the caller's job (review R2-1).
     return { rows: dropIds(rows, [target.id]), text: target.text, notice: null };
   }
-  return { rows, text: null, notice: info("already sent to the model — not taken back") };
+  return { rows, text: null, notice: info("Already sent · can't take it back") };
 }
 
 /** The rows minus `ids` (the ones the daemon gave back). */
@@ -210,16 +210,14 @@ export type ReturnedCause = "cancelled" | "failed" | "ended";
  */
 export function returnedNotice(n: number, cause: ReturnedCause, stoppedHere: boolean): Notice {
   const rows =
-    n === 1
-      ? "your queued message is back in the input"
-      : `your ${n} queued messages are back in the input`;
+    n === 1 ? "queued message is back in the input" : `${n} queued messages are back in the input`;
   switch (cause) {
     case "cancelled":
-      return stoppedHere ? info(upper(rows)) : info(`Turn stopped from another device: ${rows}`);
+      return stoppedHere ? info(upper(rows)) : info(`Turn stopped on another device · ${rows}`);
     case "failed":
-      return info(`The turn ended early: ${rows}`);
+      return info(upper(rows));
     case "ended":
-      return info(`The session ended: ${rows}`);
+      return info(`Session ended · ${rows}`);
   }
 }
 

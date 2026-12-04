@@ -452,7 +452,8 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
     // The seeded path (the runtime was built with the run's uid and record).
     sessions.notices.notify(
       warning(
-        `The ${noun} no longer has session ${untrustedText(plan.sessionId)}, and this laptop has no copy of it: it starts empty.`,
+        `That session is gone from the ${noun}`,
+        `this laptop has no copy of ${untrustedText(plan.sessionId)} · it starts empty`,
       ),
     );
   }
@@ -487,7 +488,7 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
   };
   if ((deps.owner.kind !== "tui" || deps.owner.state !== "attached") && !writeRecord("attached")) {
     sessions.notices.notify(
-      warning("The run's state file could not be written; tentacle ps may show it wrong."),
+      warning("Couldn't write the run's state file", "tentacle ps may show it wrong"),
     );
   }
   const others = (): number => attachers(dir, deps.procOf).filter((a) => a.pid !== pid).length;
@@ -504,7 +505,7 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
       );
   if (plan.rm) {
     sessions.notices.notify(
-      info(`Quitting removes the ${noun} if no other session is in use, a running turn stops.`),
+      info(`Quitting deletes this ${noun} unless another session uses it`, "a running turn stops"),
     );
   }
   // The session's auto-accept, shared by its TUIs, laptop-side (B3): its file
@@ -516,9 +517,7 @@ export async function joinRun(deps: JoinDeps): Promise<JoinResult> {
     fallback: deps.owner.autoAccept,
     onWriteError: (notice) => sessions.notices.notify(notice),
   });
-  if (autoAccept.current()) {
-    sessions.notices.notify(info("auto-accept on", "(Shift+Tab to turn it off)"));
-  }
+  // Auto-accept on at attach is not announced (D15): the footer shows it.
   // What the TUI's `/quit` chose and what happened to its session (A2): read
   // by `finish`; neither changes once it began.
   let finishing = false;

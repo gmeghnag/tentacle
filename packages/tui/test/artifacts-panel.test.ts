@@ -388,7 +388,7 @@ describe("S6a: an old daemon's refusal is the user's words, not a stack", () => 
 
   test("anything else keeps its message, flattened onto one line", () => {
     const text = artifactsListError(new Error("link down\nretrying"));
-    expect(plain(text)).toContain("Couldn't list artifacts: link down retrying");
+    expect(plain(text)).toContain("Warning · Couldn't list artifacts — link down retrying");
     expect(text.level).toBe("warning");
   });
 });

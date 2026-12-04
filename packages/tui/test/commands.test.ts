@@ -20,7 +20,7 @@ import {
   transcriptToMarkdown,
 } from "../src/commands.ts";
 import type { DisplayItem } from "../src/state.ts";
-import { words } from "./support/notice-plain.ts";
+import { plain } from "./support/notice-plain.ts";
 
 const items: DisplayItem[] = [
   { kind: "user", text: "first" },
@@ -348,10 +348,10 @@ describe("/mcp (docs/feat/mcp-status.md; the panel: mcp-panel.test.ts)", () => {
 
   test("errors: MethodNotFound → unsupported daemon; anything else → its message", () => {
     expect(mcpStatusError(Object.assign(new Error("unknown method"), { code: -32601 }))).toEqual(
-      info("This daemon doesn't support /mcp (it predates it)."),
+      info("Can't use /mcp here", "it needs a newer tentacle"),
     );
-    expect(words(mcpStatusError(new Error("not connected to the daemon")))).toBe(
-      "MCP status unavailable: not connected to the daemon",
+    expect(plain(mcpStatusError(new Error("not connected to the daemon")))).toBe(
+      "Warning · Couldn't use MCP status — not connected to the daemon",
     );
   });
 });

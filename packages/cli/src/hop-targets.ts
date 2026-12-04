@@ -358,7 +358,8 @@ async function daemonTarget(
       // serves, which after a race (FM 3) need not be the child we spawned.
       deps.notify(
         info(
-          `started the daemon (pid ${started.pid}, port ${started.pick.record.port} · log ${untrustedText(started.logPath)}) — it keeps running after you quit`,
+          "Background service started",
+          `pid ${started.pid} · port ${started.pick.record.port} · log ${untrustedText(started.logPath)} · it keeps running after you quit`,
         ),
       );
     }

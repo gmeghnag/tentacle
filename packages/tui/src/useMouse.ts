@@ -149,7 +149,7 @@ export function useMouse(host: MouseHost): MouseLayer {
       // Failures still surface as a notice.
       clipboard(text).then(
         () => onCopied(text.length),
-        () => pushNotice(warning("Clipboard unavailable.")),
+        () => pushNotice(warning("Couldn't copy", "no clipboard here")),
       );
     },
     [clipboard, onCopied, pushNotice, selectionRef, setSelection],

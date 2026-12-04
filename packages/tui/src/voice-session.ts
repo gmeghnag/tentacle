@@ -348,7 +348,7 @@ function capped(model: VoiceModel, commands: VoiceCommand[]): VoiceModel {
   const secs = model.config.maxSeconds % 60;
   commands.push({
     kind: "notice",
-    text: info(`stopped at ${String(mins)}:${String(secs).padStart(2, "0")} (voice.maxSeconds)`),
+    text: info(`Stopped at ${String(mins)}:${String(secs).padStart(2, "0")} · voice.maxSeconds`),
   });
   return model;
 }
@@ -426,7 +426,7 @@ export function voiceStep(model: VoiceModel, event: VoiceEvent): VoiceStep {
       if (model.phase === "starting") {
         commands.push({
           kind: "notice",
-          text: info("still starting the voice helper…"),
+          text: info("Still starting the voice helper"),
         });
         return { model, commands };
       }
@@ -463,7 +463,7 @@ export function voiceStep(model: VoiceModel, event: VoiceEvent): VoiceStep {
       commands.push({ kind: "kill" });
       commands.push({
         kind: "notice",
-        text: warning("the voice helper did not answer in time — this dictation was lost"),
+        text: warning("Dictation lost", "the voice helper did not answer in time"),
       });
       return { model: { ...idle(next), childAlive: false, lastActivityAt: now }, commands };
     }
@@ -489,7 +489,7 @@ export function voiceStep(model: VoiceModel, event: VoiceEvent): VoiceStep {
 
   if (event.kind === "protocolError") {
     commands.push({ kind: "kill" });
-    commands.push({ kind: "notice", text: warning(`voice helper: ${event.message}`) });
+    commands.push({ kind: "notice", text: warning("The voice helper failed", event.message) });
     return { model: { ...idle(model), ready: false, childAlive: false }, commands };
   }
 
@@ -512,7 +512,7 @@ export function voiceStep(model: VoiceModel, event: VoiceEvent): VoiceStep {
     if (crashes.length >= CRASH_LIMIT) {
       commands.push({
         kind: "notice",
-        text: warning("voice helper keeps stopping — voice is switched off for this session"),
+        text: warning("Voice is off for this session", "the voice helper keeps stopping"),
       });
       return {
         model: { ...idle(model), ready: false, crashes, phase: "off", childAlive: false },
@@ -622,7 +622,7 @@ export function voiceStep(model: VoiceModel, event: VoiceEvent): VoiceStep {
     }
     const text = cleanTranscript(message.text);
     if (text === "") {
-      commands.push({ kind: "notice", text: info("didn't catch anything — try again") });
+      commands.push({ kind: "notice", text: info("Didn't catch that · try again") });
     } else {
       commands.push({ kind: "insert", text });
     }

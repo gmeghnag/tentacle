@@ -11,7 +11,6 @@ import {
   previewsKey,
   previewsView,
 } from "../src/previews-view.ts";
-import { words } from "./support/notice-plain.ts";
 
 const row = (id: string, link?: PreviewRow["link"]): PreviewRow => ({
   id,
@@ -73,18 +72,18 @@ describe("previewsKey", () => {
 describe("notices", () => {
   test("a copy says which link it was, never the link", () => {
     expect(previewCopyNotice(secret, undefined)).toEqual(
-      info("Copied the secret link of web-a. Whoever has it can use the service."),
+      info("Copied the secret link of web-a", "whoever has it can use the service"),
     );
-    expect(previewCopyNotice(open, undefined)).toEqual(info("Copied the public address of web-b."));
-    expect(words(previewCopyNotice(secret, "no clipboard"))).toBe(
-      "The link of web-a was not copied: no clipboard",
+    expect(previewCopyNotice(open, undefined)).toEqual(info("Copied the public address of web-b"));
+    expect(previewCopyNotice(secret, "no clipboard")).toEqual(
+      warning("Couldn't copy the link of web-a", "no clipboard"),
     );
   });
 
   test("a stop", () => {
-    expect(previewStopNotice("web-a", { ok: true })).toEqual(info("Stopped sharing web-a."));
-    expect(words(previewStopNotice("web-a", { ok: false, reason: "no such preview" }))).toBe(
-      "web-a was not stopped: no such preview",
+    expect(previewStopNotice("web-a", { ok: true })).toEqual(info("Stopped sharing web-a"));
+    expect(previewStopNotice("web-a", { ok: false, reason: "no such preview" })).toEqual(
+      warning("Couldn't stop web-a", "no such preview"),
     );
   });
 });

@@ -50,6 +50,7 @@ import {
   withPhase,
 } from "./artifact-join.ts";
 import { ASK_PARKS, parkKey } from "./ask-park.ts";
+import { type AutoAcceptNews, watchAutoAccept } from "./auto-accept-news.ts";
 import { browserDoneKey, riskStripItems } from "./browser-view.ts";
 import {
   COMPACTED_SHOWN_MS,
@@ -782,6 +783,8 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
   let activityWatch: (() => void) | undefined;
   /** The last attached handle's switches subscription (the risk strip's feed). */
   let capsWatch: (() => void) | undefined;
+  /** Another device flipping auto-accept is news (D12). */
+  let autoNews: AutoAcceptNews | undefined;
   /** The rows whose kill is in flight (mobile-activity-panel Design 4): one per row. */
   const rowStops = new Set<string>();
   /**
@@ -1760,6 +1763,9 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
     // device turning auto or clear on must show the strip here (B6b).
     capsWatch?.();
     capsWatch = infoPort?.session()?.capabilities?.onChange(() => emit());
+    autoNews?.stop();
+    const auto = result.session.autoAccept;
+    autoNews = auto === undefined ? undefined : watchAutoAccept(auto, (n) => pushLine(n));
     // The header's context bar needs a figure NOW: a session attached after its
     // turns has no `agent_usage` to measure from (the TUI asks at attach too).
     if (info !== null) {
@@ -2253,6 +2259,7 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       await readCatalogue();
     },
     async setAutoAccept(on) {
+      autoNews?.own(on);
       await info?.setAutoAccept(on);
       emit();
     },
@@ -2538,6 +2545,8 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       activityWatch = undefined;
       capsWatch?.();
       capsWatch = undefined;
+      autoNews?.stop();
+      autoNews = undefined;
       await deps.controller.leave(deps.sessionId, watcher);
       emit();
     },
@@ -2696,6 +2705,8 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       activityWatch = undefined;
       capsWatch?.();
       capsWatch = undefined;
+      autoNews?.stop();
+      autoNews = undefined;
       // Idempotent and identity-scoped: a dispose that lands AFTER the next
       // screen mounted its requester withdraws nothing.
       releaseRequester();

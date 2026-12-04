@@ -37,7 +37,7 @@ export function dispatchCommand(ctx: Ctx, raw: string, again = false): void {
     ctx.draftRef.current = "";
     if (ctx.stateRef.current.running) {
       ctx.pushNotice(
-        info(`Can't run /${resolved.name} while a turn is running — stop it first (esc).`),
+        info(`Can't run /${resolved.name} while a turn is running`, "stop it first (esc)"),
       );
       return;
     }
@@ -70,7 +70,7 @@ export function dispatchCommand(ctx: Ctx, raw: string, again = false): void {
   // daemon refuses another device's). No branch on a session that cannot: every
   // `SessionController` has `clear` (docs/feat/remove-in-process.md).
   if (cmd && isSessionMutating(cmd) && ctx.stateRef.current.running && cmd !== "/clear") {
-    ctx.pushNotice(info(`Can't run ${cmd} while a turn is running — stop it first (esc).`));
+    ctx.pushNotice(info(`Can't run ${cmd} while a turn is running`, "stop it first (esc)"));
     return;
   }
   const found = cmd ? findCommand(cmd) : undefined;
@@ -88,5 +88,5 @@ export function dispatchCommand(ctx: Ctx, raw: string, again = false): void {
     });
     return;
   }
-  ctx.pushNotice(info(`Unknown command: ${cmd}. Try /help.`));
+  ctx.pushNotice(info(`Unknown command ${cmd}`, "try /help"));
 }

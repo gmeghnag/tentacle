@@ -30,26 +30,26 @@ describe("hopMovedNotice", () => {
     // docs/feat/session-hop-ux OD5/OD6: the notice states the mode (it is NOT
     // turned off any more) and whether the session continues by itself.
     expect(words(hopMovedNotice("docker:box", false))).toBe(
-      "Moved to docker:box — send a message to continue (auto-accept off).",
+      "Moved to docker:box · send a message to continue (auto-accept off)",
     );
     expect(words(hopMovedNotice("docker:box", true))).toBe(
-      "Moved to docker:box — send a message to continue (auto-accept on).",
+      "Moved to docker:box · send a message to continue (auto-accept on)",
     );
   });
 
   test("a note rides the same line, escaped", () => {
     expect(words(hopMovedNotice("docker:box", true, "the old session did not close"))).toBe(
-      "Moved to docker:box — the old session did not close — send a message to continue (auto-accept on).",
+      "Moved to docker:box · the old session did not close · send a message to continue (auto-accept on)",
     );
     expect(words(hopMovedNotice("local", false, "kept: tentacle rm my_box"))).toContain("my_box");
   });
 
   test("a wake says `continuing`, and an auto-accepted move says so (OD4/OD6)", () => {
     expect(words(hopMovedNotice("docker:box", true, undefined, true))).toBe(
-      "Moved to docker:box — continuing (auto-accept on).",
+      "Moved to docker:box · continuing (auto-accept on)",
     );
     expect(words(hopMovedNotice("docker:box", false, undefined, false, true))).toBe(
-      "Moved to docker:box (auto-accepted) — send a message to continue (auto-accept off).",
+      "Moved to docker:box (auto-accepted) · send a message to continue (auto-accept off)",
     );
   });
 });

@@ -94,7 +94,7 @@ describe("onCompactionSettled (D3c)", () => {
     // A failure is the ONE harness line the person must notice: `level: "warn"`
     // (docs/feat/harness-notices.md S2.2). Success carries none.
     expect(onCompactionSettled({ ...idle, result: failed(new Error("down")) })).toEqual({
-      notice: warning("Compact failed: Error: down"),
+      notice: warning("Couldn't compact", "down"),
       send: "A\n\nB",
       restore: null,
     });
@@ -111,7 +111,7 @@ describe("onCompactionSettled (D3c)", () => {
     const cancelled = failed(rpc(DomainErrorCode.Cancelled));
     // A cancel is the person's own doing: info, never `warn` (S2.2).
     expect(onCompactionSettled({ ...idle, result: cancelled, sendNowOwns: true })).toEqual({
-      notice: info("Compaction cancelled — sending now."),
+      notice: info("Compaction cancelled · sending now"),
       send: null,
       restore: null,
     });
@@ -126,7 +126,7 @@ describe("onCompactionSettled (D3c)", () => {
 
   test("Cancelled with no send-now of ours (another client's cancel) → a failure; the rows are sent", () => {
     const out = onCompactionSettled({ ...idle, result: failed(rpc(DomainErrorCode.Cancelled)) });
-    expect(plain(out.notice)).toContain("Compact failed");
+    expect(plain(out.notice)).toContain("Couldn't compact");
     expect(out.send).toBe("A\n\nB");
   });
 
@@ -234,7 +234,9 @@ describe("refusals (follow-up 2: the daemon reports what it holds)", () => {
       true,
     );
     expect(all).toMatchObject({ kind: "restore", text: "" });
-    expect(plain(all.kind === "restore" && all.notice)).toContain("the daemon holds");
+    expect(plain(all.kind === "restore" && all.notice)).toContain(
+      "Warning · Couldn't send now — code -32009 · your queued messages are still held",
+    );
     // No report: everything comes back (an older daemon; a possible duplicate, never a loss).
     expect(planRefusal(rpc(DomainErrorCode.TurnInProgress), rows, true)).toMatchObject({
       text: "A\n\nB",
@@ -260,6 +262,8 @@ describe("withRestored", () => {
 
 describe("fallbackNotice", () => {
   test("names why it is not atomic, and it is the daemon's limit", () => {
-    expect(plain(fallbackNotice())).toContain("this daemon can't send-now atomically");
+    expect(plain(fallbackNotice())).toContain(
+      "An older tentacle can't send now atomically — stopping the turn, then sending",
+    );
   });
 });

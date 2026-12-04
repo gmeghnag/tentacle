@@ -78,13 +78,13 @@ export function hopMovedNotice(
   const where = oneLine(place);
   // OD4: logged allow-once — no prompt was shown, so the record says it.
   const how = autoAccepted ? " (auto-accepted)" : "";
-  const after = note === undefined || note.trim() === "" ? how : `${how} — ${oneLine(note)}`;
+  const after = note === undefined || note.trim() === "" ? how : `${how} · ${oneLine(note)}`;
   // OD5: the MODE is a fact of the TUI, not of the hop; naming it keeps the
   // status bar and the transcript from ever disagreeing (a moved TUI keeps it on).
   const mode = autoAcceptWasOn ? "auto-accept on" : "auto-accept off";
   return continues
-    ? info(`Moved to ${where}${after} — continuing (${mode}).`)
-    : info(`Moved to ${where}${after} — send a message to continue (${mode}).`);
+    ? info(`Moved to ${where}${after} · continuing (${mode})`)
+    : info(`Moved to ${where}${after} · send a message to continue (${mode})`);
 }
 
 /**

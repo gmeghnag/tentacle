@@ -4,8 +4,10 @@ import {
   DISMISSED,
   type Notice,
   type WakeModel,
+  autoAcceptNotice,
   info,
   initialWake,
+  needsNewer,
   noticePlainText,
   wakeStep,
   warning,
@@ -60,7 +62,6 @@ import { browserDoneKey } from "./browser-view.ts";
 import {
   type CapOp,
   type CapsView,
-  remoteChangeNotices,
   sessionCapsPhase,
   settled,
   switchFailedNotice,
@@ -117,7 +118,7 @@ import { type CatalogueView, currentRun } from "./workflow-view.ts";
 
 export type { AutoAcceptFeed, AutoAcceptSharedFeed };
 
-import { meterWindow, serverWindowNotice } from "./context-window-view.ts";
+import { meterWindow } from "./context-window-view.ts";
 import {
   type DaemonQueue,
   type QueuedRows,
@@ -764,8 +765,6 @@ export function App({
   // The view's window, read when `/context` asks (a ref: no command re-binds on it).
   const contextWindowRef = useRef(contextWindow);
   contextWindowRef.current = contextWindow;
-  // The sessions already told their server window is smaller (once each, Q3).
-  const windowNoticedRef = useRef(new WeakSet<SessionController>());
   const [contextOpen, setContextOpen] = useState<ContextOpen | null>(null);
   // The ctx count on screen, read when a command asks (`/model`'s window warning).
   const contextOpenRef = useRef(contextOpen);
@@ -922,10 +921,9 @@ export function App({
       }
       // The setter's label is daemon-supplied text: sanitized, never rendered raw.
       const by = autoAcceptShared?.lastBy();
-      const who = by === undefined ? "another device" : oneLine(by);
       stateRef.current = pushNoticeItem(
         stateRef.current,
-        info(`auto-accept turned ${on ? "on" : "off"} from ${who}`),
+        autoAcceptNotice(on, by === undefined ? undefined : oneLine(by)),
       );
       setScrollOffset(0);
       flushNow();
@@ -1320,6 +1318,23 @@ export function App({
     [flushNow],
   );
   pushNoticeRef.current = pushNotice;
+  // A copy's confirmation lives in the status bar for a moment. It is NOT a
+  // transcript notice: `pushNotice` resets scrollOffset (the viewport jump).
+  const [copiedNote, setCopiedNote] = useState<string | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flashCopied = useCallback((label: string) => {
+    setCopiedNote(label);
+    if (copiedTimerRef.current) {
+      clearTimeout(copiedTimerRef.current);
+    }
+    copiedTimerRef.current = setTimeout(() => {
+      copiedTimerRef.current = null;
+      setCopiedNote(null);
+    }, COPIED_NOTE_MS);
+  }, []);
+  const onCopied = useCallback((chars: number) => flashCopied(copiedLabel(chars)), [flashCopied]);
+  // No unmount effect (the structural tests pin App's effect count): the 2 s timer
+  // only sets state, a no-op after unmount.
 
   /** A command's multi-line ANSWER: the one path to the model's look. */
   const pushReply = useCallback(
@@ -1405,20 +1420,13 @@ export function App({
 
   /**
    * The daemon reported the session's switches (a snapshot, an echo, another
-   * device's change, or none: an older daemon). The rows follow it; another
-   * device's change earns a notice (`remoteChangeNotices` decides).
+   * device's change, or none: an older daemon). The rows follow it, silently:
+   * another device's MCP/skill/tool toggle is not news (D12).
    */
-  const onCapsChange = useCallback(
-    (next: CapsView | undefined, by?: string) => {
-      const notices = remoteChangeNotices(capsRef.current, next, by, capsPendingRef.current);
-      capsRef.current = next;
-      setCapsState(next);
-      for (const text of notices) {
-        pushNotice(info(text));
-      }
-    },
-    [pushNotice],
-  );
+  const onCapsChange = useCallback((next: CapsView | undefined) => {
+    capsRef.current = next;
+    setCapsState(next);
+  }, []);
 
   // Rows changed: the dock keeps its selection BY ID, follows it when the row
   // leaves, and returns to the input when the list empties — `reconcile`'s
@@ -1462,7 +1470,7 @@ export function App({
     const read = session?.jobOutput === undefined ? undefined : session.jobOutput.bind(session);
     if (read === undefined) {
       // An older daemon: one notice, the drawer stays open and its frame intact.
-      pushNotice(info("this session cannot show a job's output (older daemon)"));
+      pushNotice(info(needsNewer("a job's output")));
       return;
     }
     let cancelled = false;
@@ -1773,13 +1781,9 @@ export function App({
     void session?.context?.().then(
       (open) => {
         if (sessionRef.current === session) {
+          // A server window smaller than configured is not announced (D7): the
+          // meter and `/context` carry the figures.
           setContextOpen(open);
-          // The server's window is smaller than configured: say so once per session.
-          const notice = serverWindowNotice(open.window);
-          if (notice !== null && session !== null && !windowNoticedRef.current.has(session)) {
-            windowNoticedRef.current.add(session);
-            pushNoticeRef.current?.(info(notice));
-          }
         }
       },
       () => {},
@@ -2168,6 +2172,7 @@ export function App({
           toggleAgents,
           attachCommand,
           clipboard,
+          onCopied,
           saveFile,
           cwd,
           shownModel,
@@ -2192,6 +2197,7 @@ export function App({
       sendSwitch,
       attachCommand,
       clipboard,
+      onCopied,
       contextTokens,
       cwd,
       echoCommand,
@@ -2248,22 +2254,6 @@ export function App({
     (artifact: ArtifactMeta) => openArtifactRef.current(artifact),
     [],
   );
-  // A copy's confirmation lives in the status bar for a moment. It is NOT a
-  // transcript notice: `pushNotice` resets scrollOffset (the viewport jump).
-  const [copiedNote, setCopiedNote] = useState<string | null>(null);
-  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const onCopied = useCallback((chars: number) => {
-    setCopiedNote(copiedLabel(chars));
-    if (copiedTimerRef.current) {
-      clearTimeout(copiedTimerRef.current);
-    }
-    copiedTimerRef.current = setTimeout(() => {
-      copiedTimerRef.current = null;
-      setCopiedNote(null);
-    }, COPIED_NOTE_MS);
-  }, []);
-  // No unmount effect (the structural tests pin App's effect count): the 2 s timer
-  // only sets state, a no-op after unmount.
   // A click on a URL (docs/feat/tui-clickable-links.md): success is silent (a
   // notice would pull the view to the tail), everything else says why inline.
   const openLink = useCallback(
@@ -2444,10 +2434,10 @@ export function App({
       return;
     }
     void clipboard(shown.payload).then(
-      () => pushNoticeRef.current(info("Pairing line copied.")),
-      () => pushNoticeRef.current(warning("Clipboard unavailable.")),
+      () => flashCopied("Copied · pairing line"),
+      () => pushNoticeRef.current(warning("Couldn't copy", "no clipboard here")),
     );
-  }, [clipboard]);
+  }, [clipboard, flashCopied]);
   // Never leave a window open behind the TUI (failure mode S1): the unmount
   // cancels the run, and the feed's `exit` hook is the net if the process
   // leaves before `done` settles.
@@ -2524,7 +2514,7 @@ export function App({
             insertIntoReply(clean);
           }
         },
-        () => pushNotice(warning("Clipboard unavailable.")),
+        () => pushNotice(warning("Couldn't paste", "no clipboard here")),
       );
     },
     exit,
@@ -2676,7 +2666,7 @@ export function App({
             routeAttachRef.current(clean);
           }
         },
-        () => pushNotice(warning("Clipboard unavailable.")),
+        () => pushNotice(warning("Couldn't paste", "no clipboard here")),
       );
     },
     submit: (text) => submit(text),
@@ -2701,7 +2691,10 @@ export function App({
         (error: unknown) => {
           pullingRef.current.delete(id);
           pushNotice(
-            warning(`not taken back: ${error instanceof Error ? error.message : String(error)}`),
+            warning(
+              "Couldn't take it back",
+              error instanceof Error ? error.message : String(error),
+            ),
           );
         },
       );

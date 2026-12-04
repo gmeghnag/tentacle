@@ -136,7 +136,7 @@ describe("switches before the first message (docs/feat/caps-before-first-message
     stdin.write("\r");
     await delay(80);
     const frame = lastFrame() ?? "";
-    expect(frame).toContain("Message not sent: a switch could not be applied");
+    expect(frame).toContain("Message not sent · a switch could not be applied");
     // Once only: in the input, not also as a transcript bubble.
     expect(frame.split("hello there").length - 1).toBe(1);
     unmount();

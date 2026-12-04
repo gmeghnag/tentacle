@@ -7,7 +7,7 @@
  * Tab titles and addresses are page text: every one passes through `oneLine`.
  */
 import { browserOffered, linkLabel, statusRefreshDue, tabSubtitle } from "@tentacle/client";
-import { type Notice, TOOL_GROUPS, info } from "@tentacle/core";
+import { type Notice, TOOL_GROUPS, info, unavailableHere } from "@tentacle/core";
 import type { BrowserStatusResult } from "@tentacle/protocol";
 import {
   type CapOp,
@@ -23,11 +23,12 @@ import { oneLine } from "./commands.ts";
 
 const MEMBERS: readonly string[] = TOOL_GROUPS.browser ?? [];
 
-export const NO_BROWSER_NOTICE = info("No browser in this session.");
+export const NO_BROWSER_NOTICE = info(unavailableHere("the browser"));
 const NOT_OPEN_NOTICE = info(
-  "The browser applies to a started session: send a first message, then try again.",
+  "The browser applies to a started session",
+  "send a first message, then try again",
 );
-const TOOLS_OFF_NOTICE = info("Turn the browser tools on first: /browser on.");
+const TOOLS_OFF_NOTICE = info("The browser tools are off", "turn them on first: /browser on");
 const USAGE_NOTICE = info("Usage: /browser [on|off|auto|ask|clear|masked]");
 
 /** One panel row: its text, whether it is drawn dim, and what Space asks (null: nothing). */

@@ -6,9 +6,10 @@
 import type { AgentEvent } from "@tentacle/agent";
 import {
   type TruncationReason,
-  describeEmptyTurn,
+  truncationNotice as cutNotice,
   describeRepairs,
-  describeTruncation,
+  emptyTurnNotice,
+  noticePlainText,
   toolLabel,
 } from "@tentacle/core";
 
@@ -67,11 +68,11 @@ export function render(event: AgentEvent): string {
       // A partial answer is never presented as a complete one. `AnswerSplit`
       // owns the per-turn dedupe and the "was anything shown?" fact, so this
       // arm (the raw per-event renderer) names the conservative case.
-      return `\n[truncated] ${describeTruncation(event.reason, { answered: true, retrying: event.retrying })}\n`;
+      return `\n[truncated] ${noticePlainText(cutNotice(event.reason, { answered: true, retrying: event.retrying }))}\n`;
     case "empty_turn":
       // The turn produced nothing: on stderr with the rest of the trace, so
       // stdout stays clean data while the user still learns why.
-      return `\n[empty turn] ${describeEmptyTurn()}\n`;
+      return `\n[empty turn] ${noticePlainText(emptyTurnNotice())}\n`;
     case "history_repaired":
       // Once per session: the model was sent a repaired copy, the saved
       // session is unchanged (docs/feat/history-validity-invariant.md).
@@ -98,10 +99,8 @@ export interface TruncationNotice {
  * budget may already be spent (Review MEDIUM-2).
  */
 export function truncationNotice(event: TruncationNotice): string {
-  return `\n[truncated] ${describeTruncation(event.reason, {
-    answered: event.answered,
-    retrying: event.retrying,
-  })}\n`;
+  const said = cutNotice(event.reason, { answered: event.answered, retrying: event.retrying });
+  return `\n[truncated] ${noticePlainText(said)}\n`;
 }
 
 /**

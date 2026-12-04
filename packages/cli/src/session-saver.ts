@@ -50,7 +50,7 @@ export function nextSaveState(
   if (outcome.ok) {
     return {
       state: { failing: false },
-      notice: previous.failing ? info(`Session ${short} saved again.`) : null,
+      notice: previous.failing ? info("Session saved again") : null,
     };
   }
   return {
@@ -58,8 +58,8 @@ export function nextSaveState(
     notice: previous.failing
       ? null
       : warning(
-          `Session ${short} not saved`,
-          `${outcome.error}. The conversation continues; tentacle retries after the next turn.`,
+          "Session not saved",
+          `${outcome.error} · the conversation continues · tentacle retries after the next turn`,
         ),
   };
 }
@@ -173,7 +173,8 @@ export class SessionSaver {
     try {
       this.notify(
         warning(
-          `Session ${id.slice(0, 8)}: the daemon's history diverged from this copy (a restarted daemon was reseeded from another copy) — this copy saved aside in ${file}`,
+          "Two copies of this session differed",
+          `the history diverged (a restart reseeded it) · this copy is kept aside in ${file}`,
         ),
       );
     } catch {
@@ -266,8 +267,8 @@ export class SessionSaver {
         try {
           this.notify(
             warning(
-              `Session ${id.slice(0, 8)}'s local copy could not be removed`,
-              `${error instanceof Error ? error.message : String(error)}.`,
+              "Couldn't remove the local copy of the session",
+              error instanceof Error ? error.message : String(error),
             ),
           );
         } catch {

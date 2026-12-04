@@ -117,7 +117,7 @@ export const workflowKind: PanelKind<WorkflowPanel> = {
     const step = workflowAt(panel);
     if (run === undefined || step === undefined) {
       // Nothing selected to act on: say so rather than send a request with no id.
-      return consumed({ kind: "pushNotice", text: info("No workflow step to act on.") });
+      return consumed({ kind: "pushNotice", text: info("No workflow step to act on") });
     }
     if (action === "detail") {
       return consumed({

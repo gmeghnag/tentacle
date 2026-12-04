@@ -13,23 +13,19 @@ const notice = (n: number, cause: string, stoppedHere: boolean) =>
 describe("returnedNotice", () => {
   test("cancelled from another device: the owner's wording", () => {
     expect(notice(2, "cancelled", false)).toEqual(
-      info("Turn stopped from another device: your 2 queued messages are back in the input"),
+      info("Turn stopped on another device · 2 queued messages are back in the input"),
     );
     expect(notice(1, "cancelled", false)).toEqual(
-      info("Turn stopped from another device: your queued message is back in the input"),
+      info("Turn stopped on another device · queued message is back in the input"),
     );
   });
   test("cancelled here: no 'another device'", () => {
-    expect(notice(2, "cancelled", true)).toEqual(
-      info("Your 2 queued messages are back in the input"),
-    );
+    expect(notice(2, "cancelled", true)).toEqual(info("2 queued messages are back in the input"));
   });
   test("failed / ended", () => {
-    expect(notice(3, "failed", false)).toEqual(
-      info("The turn ended early: your 3 queued messages are back in the input"),
-    );
+    expect(notice(3, "failed", false)).toEqual(info("3 queued messages are back in the input"));
     expect(notice(1, "ended", true)).toEqual(
-      info("The session ended: your queued message is back in the input"),
+      info("Session ended · queued message is back in the input"),
     );
   });
 });
@@ -56,9 +52,7 @@ describe("handBackRows / dropIds", () => {
         { id: "c", text: "C", state: "queued" },
       ],
       text: "fix x\n\nand y",
-      notice: info(
-        "Turn stopped from another device: your 2 queued messages are back in the input",
-      ),
+      notice: info("Turn stopped on another device · 2 queued messages are back in the input"),
     });
   });
 
@@ -72,7 +66,7 @@ describe("handBackRows / dropIds", () => {
     expect(fns.handBackRows?.(rows, back, false, new Set(["a"]))).toEqual({
       rows: [{ id: "c", text: "C", state: "queued" }],
       text: "and y",
-      notice: info("Turn stopped from another device: your queued message is back in the input"),
+      notice: info("Turn stopped on another device · queued message is back in the input"),
     });
     expect(fns.handBackRows?.(rows, back, false, new Set(["a", "b"]))).toEqual({
       rows: [{ id: "c", text: "C", state: "queued" }],

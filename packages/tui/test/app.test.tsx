@@ -1881,7 +1881,9 @@ describe("/mcp panel (docs/feat/mcp-tools-panel.md)", () => {
     );
     await delay(30);
     const frame = lastFrame() ?? "";
-    expect(frame).toContain("MCP status unavailable: not connected to the daemon");
+    expect(frame).toContain(
+      "tentacle\nqwen3 · /tmp/work\n/help for commands\n\n❯ /mcp\n\n○ Warning · Couldn't use MCP status\n  ⎿ not connected to the daemon\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────── qwen3 ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     expect(frame).not.toContain("MCP servers");
     expect(frame).toContain("Type a task or /command");
     unmount();
@@ -1897,7 +1899,9 @@ describe("/mcp panel (docs/feat/mcp-tools-panel.md)", () => {
     stdin.write("\r");
     await delay(80);
     const frame = lastFrame() ?? "";
-    expect(frame).toContain("MCP status isn't available on this runtime");
+    expect(frame).toContain(
+      "tentacle\nqwen3 · /tmp/work\n/help for commands\n\n❯ /mcp\n\n○ MCP status isn't available in this session\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────── qwen3 ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     expect(frame).not.toContain("Unknown command");
     expect(frame).not.toContain("MCP servers");
     unmount();
@@ -2101,7 +2105,9 @@ describe("/skills panel (docs/feat/skills-panel.md)", () => {
     );
     await delay(30);
     const frame = lastFrame() ?? "";
-    expect(frame).toContain("Skill list unavailable: not connected to the daemon");
+    expect(frame).toContain(
+      "tentacle\nqwen3 · /tmp/work\n/help for commands\n\n❯ /skills\n\n○ Warning · Couldn't use Skill list\n  ⎿ not connected to the daemon\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────── qwen3 ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     expect(frame).not.toContain("Skills ·");
     expect(frame).toContain("Type a task or /command");
     unmount();
@@ -2112,7 +2118,9 @@ describe("/skills panel (docs/feat/skills-panel.md)", () => {
       Promise.reject(Object.assign(new Error("Method not found"), { code: -32601 })),
     );
     await delay(30);
-    expect(lastFrame() ?? "").toContain("This daemon doesn't support /skills (it predates it).");
+    expect(lastFrame() ?? "").toContain(
+      "tentacle\nqwen3 · /tmp/work\n/help for commands\n\n❯ /skills\n\n○ Can't use /skills here\n  ⎿ it needs a newer tentacle\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────── qwen3 ─\n❯  Type a task or /command\n────────────────────────────────────────────────────────────────────────────────────────────────────\n/tmp/work · ctx –/128k                                               ⏵⏵ auto-accept off (shift+tab)",
+    );
     unmount();
   });
 
@@ -2587,10 +2595,10 @@ describe("idle warm of the other Ctrl+O view", () => {
         app.stdout.emit("resize"); // chunk 1 here; chunk 2 (the throw) in a timer
         const frame = () => app.lastFrame() ?? "";
         const start = Date.now();
-        while (!frame().includes("a background layout failed") && Date.now() - start < 1000) {
+        while (!frame().includes("A background layout failed") && Date.now() - start < 1000) {
           await delay(10); // the throw, the notice and a frame, one or two ticks later
         }
-        expect(frame()).toContain("a background layout failed");
+        expect(frame()).toContain("A background layout failed");
         expect(frame()).toContain("boom-resize-chunk-2"); // the real error, not a generic one
         expect(unhandled).toEqual([]);
       } finally {

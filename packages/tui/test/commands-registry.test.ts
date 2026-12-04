@@ -200,7 +200,7 @@ describe("S2 dispatchCommand: the guards around a command", () => {
     dispatchCommand(ctx, "/nope");
     await Promise.resolve();
     expect(rec.reResolved).toEqual([]);
-    expect(rec.notices).toEqual([info("Unknown command: /nope. Try /help.")]);
+    expect(rec.notices).toEqual([info("Unknown command /nope", "try /help")]);
   });
 
   test("`again` never loops: the second pass above reports it, it never re-asks", async () => {
@@ -210,7 +210,7 @@ describe("S2 dispatchCommand: the guards around a command", () => {
     dispatchCommand(ctx, "/nope", true);
     await Promise.resolve();
     expect(rec.reResolved).toEqual([]);
-    expect(rec.notices).toEqual([info("Unknown command: /nope. Try /help.")]);
+    expect(rec.notices).toEqual([info("Unknown command /nope", "try /help")]);
   });
 
   test("a skill activation is a PROMPT: recalled, then run as that skill", () => {
@@ -230,7 +230,7 @@ describe("S2 dispatchCommand: the guards around a command", () => {
     dispatchCommand(ctx, "/deploy the app");
     expect(rec.prompts).toEqual([]);
     expect(rec.notices).toEqual([
-      info("Can't run /deploy while a turn is running — stop it first (esc)."),
+      info("Can't run /deploy while a turn is running", "stop it first (esc)"),
     ]);
     // Still recalled: the user can retry it with ↑ once the turn is done.
     expect(ctx.historyRef.current).toEqual(["/deploy the app"]);
@@ -257,7 +257,7 @@ describe("S2 dispatchCommand: the guards around a command", () => {
       const { ctx, rec } = fakeCtx({ running: true });
       dispatchCommand(ctx, cmd);
       expect(rec.notices).toEqual([
-        info(`Can't run ${cmd} while a turn is running — stop it first (esc).`),
+        info(`Can't run ${cmd} while a turn is running`, "stop it first (esc)"),
       ]);
       expect(rec.ran).toEqual([]);
     }
@@ -296,7 +296,7 @@ describe("S2 dispatchCommand: the guards around a command", () => {
     // reported as an unknown command rather than throwing.
     const { ctx, rec } = fakeCtx();
     dispatchCommand(ctx, "");
-    expect(rec.notices).toEqual([info("Unknown command: . Try /help.")]);
+    expect(rec.notices).toEqual([info("Unknown command ", "try /help")]);
   });
 });
 

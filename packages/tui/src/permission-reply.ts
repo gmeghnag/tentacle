@@ -379,24 +379,24 @@ export type OrphanCause = "withdrawn" | "approved" | "answered" | AnswerLostCaus
 export function orphanNotice(cause: OrphanCause): Notice {
   switch (cause) {
     case "approved":
-      return info("auto-accept on: the request was approved; your reply is back in the input");
+      return info("Auto-accept approved it", "your reply is back in the input");
     case "answered":
-      return info("your reply was not sent (you answered without it): it is back in the input");
+      return info("Reply not delivered", "you answered without it · it is back in the input");
     case "settled":
       return info(
-        "your reply did not reach the agent (the request was already settled): it is back in the input",
+        "Reply not delivered",
+        "the request was already settled · it is back in the input",
       );
     case "session-lost":
-      return warning(
-        "your reply may not have reached the agent (the session was lost): it is back in the input",
-      );
+      return warning("Reply not delivered", "the session was lost · it is back in the input");
     case "failed":
-      return warning("your reply could not be sent (the send failed): it is back in the input");
+      return warning("Reply not delivered", "the send failed · it is back in the input");
     case "unreplyable":
       return info(
-        "your reply was not sent (this agent does not take a reply): it is back in the input",
+        "Reply not delivered",
+        "this agent does not take a reply · it is back in the input",
       );
     default:
-      return info("your reply was not sent (the request was withdrawn): it is back in the input");
+      return info("Reply not delivered", "the request was withdrawn · it is back in the input");
   }
 }

@@ -244,9 +244,11 @@ describe("browserCommandStep", () => {
   test("no browser in the session: said, nothing sent", () => {
     for (const raw of ["/browser", "/browser auto"]) {
       expect(notice(raw, on(caps({ noBrowser: true })))).toEqual(
-        info("No browser in this session."),
+        info("The browser isn't available in this session"),
       );
-      expect(notice(raw, { kind: "unsupported" })).toEqual(info("No browser in this session."));
+      expect(notice(raw, { kind: "unsupported" })).toEqual(
+        info("The browser isn't available in this session"),
+      );
     }
   });
 
@@ -271,7 +273,9 @@ describe("browserCommandStep", () => {
   test("tools off: auto/clear refused, ask/masked (the safe way) and on are sent", () => {
     const off = on(caps({ off: MEMBERS }));
     for (const raw of ["/browser auto", "/browser clear"]) {
-      expect(notice(raw, off)).toEqual(info("Turn the browser tools on first: /browser on."));
+      expect(notice(raw, off)).toEqual(
+        info("The browser tools are off", "turn them on first: /browser on"),
+      );
     }
     for (const raw of ["/browser ask", "/browser masked", "/browser on"]) {
       expect(browserCommandStep(raw, off).kind).toBe("op");

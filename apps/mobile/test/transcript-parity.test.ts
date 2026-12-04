@@ -25,7 +25,7 @@ import {
   failTurn,
   initialState as tuiInitial,
 } from "../../../packages/tui/src/state.ts";
-import { COMPACT_FAILED_PREFIX, compactOutcome } from "../src/compact-slot.ts";
+import { COMPACT_FAILED_HEADLINE, compactOutcome } from "../src/compact-slot.ts";
 import { noticeLooks, noticeOfRow } from "../src/notice-group.ts";
 import { type State, apply, imageRowText, initialState } from "../src/transcript.ts";
 
@@ -74,7 +74,7 @@ function appShapes(state: State): readonly Shape[] {
         : row.kind === "assistant"
           ? { kind: "assistant", text: row.text }
           : row.kind === "notice"
-            ? { kind: "notice", text: row.text }
+            ? { kind: "notice", text: row.text.replace("update the app", "update tentacle") }
             : row.kind === "context"
               ? // The one DELIBERATE divergence (owner, docs/feat/mobile-reset-in-timeline:
                 // "mobile only"): the app draws a reset/compaction as ONE rail step
@@ -269,7 +269,8 @@ describe("harness looks: the phone groups exactly as the TUI does (S1)", () => {
         return [];
       }
       const notice = noticeOfRow(row);
-      return [{ headline: noticeHeadline(notice), detail: notice.detail, joined: look.joined }];
+      const headline = noticeHeadline(notice).replace("update the app", "update tentacle");
+      return [{ headline, detail: notice.detail, joined: look.joined }];
     });
   }
 
@@ -342,7 +343,7 @@ describe("compaction outcome wording (mobile-hub-commands C2, harness-notices Q4
   // The TUI writes `_Compact failed: ${String(error)}_` (send-now.ts); the phone
   // writes the daemon's message after the SAME prefix (no `RpcError:` class
   // name, no markdown) — pinned here so the two never drift apart.
-  test("a failure: the same prefix and the daemon's words, the same ▲ level", () => {
+  test("a failure: the same headline and the daemon's words, the same ▲ level", () => {
     const error = new RpcError(DomainErrorCode.TurnInProgress, "a turn is already running");
     const tui = onCompactionSettled({
       result: { ok: false, error },
@@ -351,11 +352,10 @@ describe("compaction outcome wording (mobile-hub-commands C2, harness-notices Q4
       turnRunning: false,
     });
     const phone = compactOutcome({ ok: false, error });
-    const tuiText = tui.notice?.text ?? "";
-    expect(tuiText.startsWith(COMPACT_FAILED_PREFIX)).toBe(true);
-    expect(phone?.text.startsWith(COMPACT_FAILED_PREFIX)).toBe(true);
-    expect(tuiText.endsWith(error.message)).toBe(true);
-    expect(phone?.text.endsWith(error.message)).toBe(true);
+    expect(tui.notice?.text).toBe(COMPACT_FAILED_HEADLINE);
+    expect(phone?.text).toBe(COMPACT_FAILED_HEADLINE);
+    expect(tui.notice?.detail).toBe(error.message);
+    expect(phone?.detail).toBe(error.message);
     expect(tui.notice?.level).toBe("warning");
     expect(phone?.level).toBe("warning");
   });

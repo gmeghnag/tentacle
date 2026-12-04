@@ -584,8 +584,8 @@ export class LaptopArtifacts {
     this.warned = true;
     this.notice(
       warning(
-        "the artifacts this session presents are not being saved on this laptop",
-        `${error instanceof Error ? error.message : String(error)}, so after a restart they will read as unavailable`,
+        "The artifacts this session shows aren't being saved",
+        `${error instanceof Error ? error.message : String(error)} · after a restart they will read as unavailable`,
       ),
     );
   }
@@ -1451,9 +1451,10 @@ export async function createLocalRuntime(deps: LocalRuntimeDeps): Promise<LocalR
   client.onHistoryLost(({ turns }) => {
     deps.notify?.(
       warning(
-        `The daemon lost the session while the link was down; it was restored without your last ${
-          turns === 1 ? "turn" : `${turns} turns`
-        } (no longer in the model's context, and not saved).`,
+        "Your last turn was lost",
+        `tentacle restarted while it ran · ${
+          turns === 1 ? "it is" : `${turns} turns are`
+        } no longer in the model's context, and not saved`,
       ),
     );
   });

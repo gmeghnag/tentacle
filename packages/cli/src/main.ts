@@ -2905,7 +2905,8 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
         }
       } catch (error) {
         reopenNote = warning(
-          `The conversation of this container (session ${reopenUid.slice(0, 8)}) could not be read (${untrustedText(error instanceof Error ? error.message : String(error))}): starting a new one.`,
+          "Couldn't read the conversation of this container",
+          `session ${reopenUid.slice(0, 8)} · ${untrustedText(error instanceof Error ? error.message : String(error))} · starting a new one`,
         );
       }
     }

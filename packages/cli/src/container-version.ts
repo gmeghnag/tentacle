@@ -145,7 +145,7 @@ export function replaceFailedWarning(options: {
     ? 'run "tentacle update" on this laptop, then "tentacle attach" again'
     : `re-run "tentacle attach" with --bin-dir <a writable directory, e.g. /tmp>, or install tentacle ${options.expected} in the container image`;
   return warning(
-    `the container has tentacle ${had}, this laptop ${options.expected}; replacing it failed`,
+    "Couldn't update tentacle in the container",
     `${untrustedText(options.cause)} — continuing with the container's tentacle ${now} (a protocol mismatch is still refused). To replace it: ${fix}`,
   );
 }

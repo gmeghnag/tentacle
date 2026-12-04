@@ -607,7 +607,8 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
         restoreInput(
           text,
           info(
-            "send-now (older daemon): the transcript was resynced — your queued messages are back in the input; check them before sending",
+            "Send now · the transcript was resynced",
+            "your queued messages are back in the input · check them before sending",
           ),
         );
       }
@@ -835,7 +836,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
           // A send-now took over and started a new turn: the `/clear` that
           // stopped this one is not run — said, never dropped silently (M3).
           if (clearNow) {
-            pushNotice(info("/clear not run: a send-now started a new turn — run /clear again"));
+            pushNotice(info("/clear not run", "a send now started a new turn · run /clear again"));
           }
         }
       }
@@ -1249,7 +1250,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
       }
       if (out.restore !== null) {
         setRows(() => []);
-        restoreInput(out.restore, info("your queued messages are back in the input"));
+        restoreInput(out.restore, info("Your queued messages are back in the input"));
       }
       wakeIfPending(); // a wake deferred during the compaction
     };
@@ -1403,7 +1404,7 @@ export function useTurnDriver(host: TurnHost): TurnLayer {
               }
               setRows(() => res.rows);
               const reason = error instanceof Error ? error.message : String(error);
-              pushNotice(warning(`message not queued: ${reason}`));
+              pushNotice(warning("Message not queued", reason));
             },
           );
         }

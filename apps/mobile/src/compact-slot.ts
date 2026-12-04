@@ -46,12 +46,12 @@ export function slotView(facts: SlotFacts): SlotView | null {
   return null;
 }
 
-/** The TUI's failure wording's prefix (`send-now.ts`: `_Compact failed: …_`). */
-export const COMPACT_FAILED_PREFIX = "Compact failed: ";
-export const COMPACTION_CANCELLED = "compaction cancelled";
+/** The TUI's failure wording (`send-now.ts`: `Couldn't compact`). */
+export const COMPACT_FAILED_HEADLINE = "Couldn't compact";
+export const COMPACTION_CANCELLED = "Compaction cancelled";
 export const COMPACT_ELSEWHERE = "another device is compacting";
 export const COMPACT_LINK_DROPPED =
-  "the link dropped during the compaction — the history after reconnect shows whether it ran";
+  "The link dropped during the compaction · the history after reconnect shows whether it ran";
 
 export type CompactSettled =
   | { readonly ok: true }
@@ -99,18 +99,18 @@ export function compactOutcome(settled: CompactSettled): Notice | null {
     return info(COMPACTION_CANCELLED);
   }
   if (error instanceof RpcError && error.code === DomainErrorCode.CompactInProgress) {
-    return warning(`${COMPACT_FAILED_PREFIX}${COMPACT_ELSEWHERE}`);
+    return warning(COMPACT_FAILED_HEADLINE, COMPACT_ELSEWHERE);
   }
-  return warning(`${COMPACT_FAILED_PREFIX}${messageOf(error)}`);
+  return warning(COMPACT_FAILED_HEADLINE, messageOf(error));
 }
 
-/** Clear's failure wording (the plan's «Warning · Couldn't clear: …»). */
-export const CLEAR_FAILED_PREFIX = "Couldn't clear: ";
+/** Clear's failure wording (the plan's «Warning · Couldn't clear»). */
+export const CLEAR_FAILED_HEADLINE = "Couldn't clear";
 export const CLEAR_LINK_DROPPED =
-  "the link dropped during the clear — the history after reconnect shows whether it ran";
-export const NOTHING_TO_CLEAR = "nothing to clear";
-export const CHAT_CLEARED = "chat cleared";
-export const CHAT_CLEARED_KEPT = "chat cleared — the earlier chat is kept as an archived session";
+  "The link dropped during the clear · the history after reconnect shows whether it ran";
+export const NOTHING_TO_CLEAR = "Nothing to clear";
+export const CHAT_CLEARED = "Chat cleared";
+export const CHAT_CLEARED_KEPT = "Chat cleared · the earlier chat is kept as an archived session";
 
 /**
  * The line a `/clear` leaves. `forkKept`: the daemon keeps the dropped chat as a
@@ -132,7 +132,7 @@ export function clearOutcome(
     return info(CLEAR_LINK_DROPPED);
   }
   if (error instanceof RpcError && error.code === DomainErrorCode.CompactInProgress) {
-    return warning(`${CLEAR_FAILED_PREFIX}${COMPACT_ELSEWHERE}`);
+    return warning(CLEAR_FAILED_HEADLINE, COMPACT_ELSEWHERE);
   }
-  return warning(`${CLEAR_FAILED_PREFIX}${messageOf(error)}`);
+  return warning(CLEAR_FAILED_HEADLINE, messageOf(error));
 }

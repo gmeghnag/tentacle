@@ -422,10 +422,12 @@ describe("a stale save (docs/fix/detach-live.md Q6 → docs/feat/session-log-lap
     second.saver.write(recordWrite({ ...long, messages: long.messages.slice(0, 1) }));
     expect(await second.saver.drain()).toEqual([]);
     const text = seen.join("\n");
-    expect(text).toMatch(/saved aside in .*\.aside/);
+    expect(text).toMatch(
+      /^Warning · Part of this session is kept in .*\.aside — the file held a history this copy does not contain$/,
+    );
     expect(text).toContain(uid.slice(0, 8));
     // The longer history is in the aside file (a log too), whole.
-    const asidePath = /saved aside in (\S+\.aside)/.exec(text)?.[1] ?? "";
+    const asidePath = /kept in (\S+\.aside)/.exec(text)?.[1] ?? "";
     const aside = await readFile(asidePath, "utf8");
     expect(aside).toContain('"content":"a"');
     expect(aside).toContain('"content":"b"');

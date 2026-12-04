@@ -1667,7 +1667,7 @@ describe("RA4 a hop with no daemon for the folder starts one, then dials it", ()
       "moving to the daemon — dialling it",
     ]);
     expect(notices).toEqual([
-      "started the daemon (pid 4100, port 4100 · log /cfg/daemon/project/daemon.log) — it keeps running after you quit",
+      "Background service started — pid 4100 · port 4100 · log /cfg/daemon/project/daemon.log · it keeps running after you quit",
     ]);
     // The fake never answers the dial, so the hop is still one honest refusal.
     expect(built.kind).toBe("failed");

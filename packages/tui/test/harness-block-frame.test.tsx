@@ -36,8 +36,8 @@ describe("a reply plus three harness lines render as ONE block", () => {
         createSession={sessionOf([
           { type: "text", delta: "the answer" },
           // Three harness facts in a row: two info, then a warn.
-          { type: "dsml_leak", text: "re-asked the model" },
-          { type: "history_repaired", invalidArguments: 1, unansweredCalls: 0, orphanResults: 0 },
+          { type: "context_note", reason: "hook", text: "re-asked the model" },
+          { type: "context_note", reason: "hook", text: "and once more" },
           { type: "empty_turn" },
           { type: "turn_end", reason: "end_turn" },
         ])}

@@ -158,13 +158,7 @@ describe("a compaction is ONE step, live and after reopen (1A)", () => {
 });
 
 describe("no notice the phone writes is markdown (bug 4)", () => {
-  const notices = [
-    TURN_INTERRUPTED_NOTICE,
-    TURN_LOST_NOTICE,
-    closedNotice("gone"),
-    closedNotice("closed"),
-    closedNotice("deleted"),
-  ];
+  const notices = [TURN_INTERRUPTED_NOTICE, TURN_LOST_NOTICE, closedNotice("deleted") ?? ""];
   for (const notice of notices) {
     test(`plain text: ${notice}`, () => {
       expect(notice).not.toMatch(/^_|_$/);

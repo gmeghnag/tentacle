@@ -136,10 +136,7 @@ export function setKeptSession(dir: string, entry: KeptEntry, sessionId: string)
 
 /** The in-TUI notice for a failing `trackKeptSession` write. */
 export const keptSessionNotice = (message: string): Notice =>
-  warning(
-    "Could not record this conversation in the kept index",
-    `${message}: a later attach will start a new one.`,
-  );
+  warning("Couldn't record this conversation", `${message} · a later attach will start a new one`);
 
 /**
  * Keep `entry`'s `sessionId` at the latest session the saver saves (a `/clear` or

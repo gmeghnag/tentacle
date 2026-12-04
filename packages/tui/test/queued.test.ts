@@ -172,11 +172,13 @@ describe("pull a queued message back (docs/feat/queue-unqueue.md)", () => {
     const delivered = afterUnqueue(three(), target, { removed: [], delivered: ["b"] });
     expect(delivered.rows).toEqual(three());
     expect(delivered.text).toBeNull();
-    expect(plain(delivered.notice)).toContain("already sent");
+    expect(plain(delivered.notice)).toContain("Already sent · can't take it back");
     const old = afterUnqueue(three(), target, "unsupported");
     expect(old.rows).toEqual(three());
     expect(old.text).toBeNull();
-    expect(plain(old.notice)).toContain("can't cancel queued messages");
+    expect(plain(old.notice)).toContain(
+      "Taking back queued messages needs a newer tentacle on that computer",
+    );
   });
 
   test("removed with the row already cleared (turn end raced the answer) still gives the text back (review R2-1)", () => {

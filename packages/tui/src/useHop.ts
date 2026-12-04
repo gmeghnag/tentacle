@@ -387,6 +387,7 @@ export function useHop(host: HopHost): HopLayer {
         available: hop !== undefined,
         hopping: hopRef.current !== null,
         hopQueued: hopQueuedRef.current !== null,
+        hopQueuedSpec: hopQueuedRef.current,
         ...boundary(stateRef, rowsRef, daemonQueueRef),
       });
       if (step.kind === "notice") {
@@ -400,7 +401,7 @@ export function useHop(host: HopHost): HopLayer {
         if (remote) {
           pushNotice(remoteLine({ kind: "cancelled" }));
         } else {
-          pushNotice(info("Move cancelled."));
+          pushNotice(info("Move cancelled"));
         }
         return;
       }

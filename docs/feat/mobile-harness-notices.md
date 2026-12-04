@@ -1,6 +1,7 @@
 # feat/mobile-harness-notices — the TUI's harness voice on the iPhone: `◇`/`▲`, grouped; `Compacting…` → `Compacted ✓`
 
 > **Look superseded by [fix/notice-typed](../fix/notice-typed.md)** (one `○`, warnings say «Warning · »; no `◇`/`▲`).
+> **Words superseded by [feat/notices-wording](notices-wording.md)** (one headline + `⎿` reason, capitalised, `·` not `—`; the hides and merges).
 
 > **Status:** implementation (plan written, awaiting owner approval — see *Owner questions*)
 > **Branch:** `feat/mobile-harness-notices`
