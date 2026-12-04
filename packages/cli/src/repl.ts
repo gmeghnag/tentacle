@@ -2,11 +2,11 @@
  * Interactive REPL loop (transport-agnostic).
  *
  * Reads successive prompts from `io.prompts`, runs each as a turn against a
- * persistent `Session`, and writes the rendered stream. Slash-commands are
+ * persistent session (a `ReplSender`), and writes the rendered stream. Slash-commands are
  * handled locally. The terminal driver (`startTerminal`) supplies a readline-backed
  * `prompts` iterable and wires Ctrl+C to cancel the running turn.
  */
-import { type Agent, Session } from "@tentacle/agent";
+import type { AgentEvent } from "@tentacle/agent";
 import { AnswerSplit } from "./render.ts";
 
 export interface ReplIO {
@@ -24,6 +24,15 @@ export interface ReplIO {
   readonly onTurnEnd?: () => void;
 }
 
+/**
+ * What the REPL needs of a session: one prompt in, the turn's events out. The
+ * saved session (`oneshot-session.ts`) is the one implementation; a failed
+ * turn throws.
+ */
+export interface ReplSender {
+  send(prompt: string, signal?: AbortSignal): AsyncIterable<AgentEvent>;
+}
+
 const BANNER =
   "tentacle — interactive session\n" +
   "Type a task and press enter. /help for commands, /exit to quit.\n";
@@ -34,8 +43,7 @@ const HELP =
   "  /exit    quit the session\n" +
   "  Ctrl+C   cancel the current turn\n";
 
-export async function runRepl(agent: Agent, io: ReplIO): Promise<void> {
-  const session = new Session(agent);
+export async function runRepl(sender: ReplSender, io: ReplIO): Promise<void> {
   io.err(BANNER);
 
   for await (const raw of io.prompts) {
@@ -55,7 +63,7 @@ export async function runRepl(agent: Agent, io: ReplIO): Promise<void> {
     const signal = io.signal?.();
     const split = new AnswerSplit(io.shared === true); // the user just pressed enter: at a line start
     try {
-      for await (const event of session.send(input, signal)) {
+      for await (const event of sender.send(input, signal)) {
         const { out, err } = split.push(event);
         if (out !== "") io.out(out);
         if (err !== "") io.err(err);

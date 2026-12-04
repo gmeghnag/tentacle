@@ -29,7 +29,6 @@ import {
 } from "@tentacle/agent";
 import { type ConnectOptions, type TlsOptions, webSocketChannelFactory } from "@tentacle/client";
 import {
-  type ChatMessage,
   type Notice,
   PermissionBroker,
   info as infoNotice,
@@ -192,6 +191,7 @@ import { launchPlan, resolveDaemonSession } from "./launch-flags.ts";
 import { type LocalRuntime, startWorkerRuntime, workerStartFailureText } from "./local-runtime.ts";
 import { LOG_TAIL_DEFAULT, parseOnly } from "./log-events.ts";
 import { logsCommand } from "./logs-cmd.ts";
+import { createOneshotSession } from "./oneshot-session.ts";
 import { packagesCommand, spawnGit } from "./packages-cmd.ts";
 import { createPairFeed } from "./pair-feed.ts";
 import type { PairStyle } from "./pair-layout.ts";
@@ -259,7 +259,7 @@ import { untrustedText } from "./untrusted-text.ts";
 import { runUpdate, spawnVersion } from "./update.ts";
 import { APP_BUILD, APP_RELEASE_VERSION, APP_VERSION } from "./version.ts";
 import { runHelperCaptured, runHelperInherited, voiceCommand, voiceFacts } from "./voice-cmd.ts";
-import { buildAgent, connectConfiguredMcp, loadUserAgentTypes } from "./wiring.ts";
+import { buildAgent, loadUserAgentTypes } from "./wiring.ts";
 import {
   type WorkspacePlan,
   hideList,
@@ -2997,13 +2997,26 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   // Plain line-based REPL (scripting / no-TTY fallback). No interactive
   // permission prompt here, so the broker stays headless (approves all).
   if (mode === "plain") {
-    // Ink is not mounted here: an ignored hook failure goes to stderr.
-    return await startTerminal(
-      buildAgent(config, {
-        log: (l) => process.stderr.write(`[hook] ${l}\n`),
-        notice: (l) => process.stderr.write(`[context] ${l}\n`),
-      }).agent,
-    );
+    // Ink is not mounted here: an ignored hook failure goes to stderr. The
+    // REPL is a saved session too (docs/feat/oneshot-session-log.md); closed
+    // with no prompt it writes no file. No MCP, as before.
+    const plainUsage = new RunUsage();
+    const plain = await createOneshotSession({
+      config,
+      err: (text) => void process.stderr.write(text),
+      usage: plainUsage,
+    });
+    try {
+      return await startTerminal(plain);
+    } finally {
+      const notSaved = await plain.finish();
+      if (plain.opened) {
+        process.stderr.write(`[session] ${plain.uid} — resume: tentacle --resume ${plain.uid}\n`);
+      }
+      for (const line of notSaved) {
+        process.stderr.write(line);
+      }
+    }
   }
 
   // Rich interactive TUI. `--resume [uid]` also enters it (resuming a session).
@@ -3420,12 +3433,26 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   const startedAt = Date.now();
   const runUsage = new RunUsage();
 
-  // One-shot, no Ink: an ignored hook failure goes to stderr.
-  const { agent, tools } = buildAgent(config, {
-    log: (l) => err(`[hook] ${l}\n`),
-    notice: (l) => err(`[context] ${l}\n`),
-  });
-  const mcp = await connectConfiguredMcp(config, tools);
+  // One-shot, no Ink: an ignored hook failure goes to stderr. The run is a
+  // saved session (docs/feat/oneshot-session-log.md): the same stack the TUI
+  // drives, in this process. The id first, so a killed run still leaves it.
+  const connected: { mcp?: Awaited<ReturnType<typeof connectMcpServers>> } = {};
+  let oneshot: Awaited<ReturnType<typeof createOneshotSession>>;
+  try {
+    oneshot = await createOneshotSession({
+      config,
+      err,
+      usage: runUsage,
+      mcp: () => connected.mcp,
+    });
+  } catch (error) {
+    // The session never existed: no "not saved" line, but the spend line still ends the run.
+    err(`${new AnswerSplit(false).error(error)}${runUsage.line(Date.now() - startedAt)}\n`);
+    return 1;
+  }
+  err(`[session] ${oneshot.uid} — resume: tentacle --resume ${oneshot.uid}\n`);
+  const mcp = await connectMcpServers(config.mcpServers);
+  connected.mcp = mcp;
   for (const [name, message] of Object.entries(mcp.errors)) {
     err(`[mcp] server "${name}" failed to connect: ${message}\n`);
   }
@@ -3436,12 +3463,11 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
   const onSignal = (): void => controller.abort();
   process.on("SIGINT", onSignal);
 
-  const userMessage: ChatMessage = { role: "user", content: prompt.join(" ") };
   // D5: the answer alone on stdout; the trace (and an error) on stderr.
   const split = new AnswerSplit(outTty && errTerm.tty);
   let failed = false;
   try {
-    for await (const event of agent.run(crypto.randomUUID(), [userMessage], controller.signal)) {
+    for await (const event of oneshot.send(prompt.join(" "), controller.signal)) {
       runUsage.push(event);
       const chunk = split.push(event);
       if (chunk.out !== "") {
@@ -3458,10 +3484,13 @@ export async function main(argv: readonly string[], io: CliIO = {}): Promise<num
     return 1;
   } finally {
     process.off("SIGINT", onSignal);
+    // The last save on every exit path; a failure to save never changes the
+    // exit code, it is one line (bounded waits: 3 s close, 10 s writes).
+    const notSaved = await oneshot.finish();
     // B5: every exit path (success, model error, cancel) ends with the spend.
     // The `[error]` line already ended stderr's line; otherwise the trailer
-    // keeps the summary off a mid-line answer or trace.
-    const summary = `${runUsage.line(Date.now() - startedAt)}\n`;
+    // keeps the lines off a mid-line answer or trace.
+    const summary = `${notSaved.join("")}${runUsage.line(Date.now() - startedAt)}\n`;
     err(failed ? summary : split.trailer(summary));
     mcp.dispose();
   }
