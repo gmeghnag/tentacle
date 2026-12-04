@@ -38,7 +38,7 @@ import {
   NoiseError,
 } from "../src/noise.ts";
 import { bunPq } from "../src/pq-bun.ts";
-import { PqError } from "../src/pq-native.ts";
+import { type KemKeyHandle, PqError } from "../src/pq-native.ts";
 import { RefInitiator, RefResponder, refPublicKey } from "./support/ik-reference.ts";
 
 /** A test end may also inject a TEXT frame (a v1 peer, garbage): what a socket can deliver. */
@@ -1633,6 +1633,8 @@ function fakeKem(
       release = resolve;
     });
   };
+  /** The opaque handle the seam hands out; the fake needs its seed to decapsulate. */
+  type FakeHandle = KemKeyHandle & { readonly secretKey: Uint8Array };
   const kem = {
     backend: "noble" as const,
     async kemKeygen() {
@@ -1640,7 +1642,8 @@ function fakeKem(
       await hold("keygen");
       if (options.failsOn === "keygen") throw new Error("native key generation failed");
       const keys = kemKeygen(new Uint8Array(KEM_SEED_BYTES).fill(0xc1));
-      return { ek: keys.publicKey, dk: { secretKey: keys.secretKey } };
+      const dk: FakeHandle = { secretKey: keys.secretKey } as FakeHandle;
+      return { ek: keys.publicKey, dk };
     },
     async kemEncaps(ek: Uint8Array) {
       counts.encaps += 1;
@@ -1651,11 +1654,11 @@ function fakeKem(
       const sent = kemEncapsulate(ek, new Uint8Array(KEM_MESSAGE_BYTES).fill(0xc2));
       return { ct: sent.cipherText, ss: sent.sharedSecret };
     },
-    async kemDecaps(dk: { secretKey: Uint8Array }, ct: Uint8Array) {
+    async kemDecaps(dk: KemKeyHandle, ct: Uint8Array) {
       counts.decaps += 1;
       await hold("decaps");
       if (options.failsOn === "decaps") throw new Error("native decapsulation failed");
-      return kemDecapsulate(ct, dk.secretKey);
+      return kemDecapsulate(ct, (dk as FakeHandle).secretKey);
     },
   };
   return {
