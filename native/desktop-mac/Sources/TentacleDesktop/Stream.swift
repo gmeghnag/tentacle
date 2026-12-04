@@ -23,6 +23,9 @@ let STREAM_QUEUE_DEPTH = 6
 /// The default target: E9's 6 Mbit/s measurement, the bitrate the IDR budget is
 /// computed against until LV1b's GCC says otherwise.
 let STREAM_TARGET_BITRATE = 6_000_000
+/// The range a peer's bandwidth estimate may move the target in (LV1b).
+let STREAM_MIN_BITRATE = 1_000_000
+let STREAM_MAX_BITRATE = 6_000_000
 
 struct StreamAccessUnit: Equatable {
     var token: String
@@ -137,7 +140,9 @@ final class StreamLifecycle<Handle: AnyObject>: @unchecked Sendable {
 final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let token: String
     private let windowID: CGWindowID
-    private let targetBitrate: Int
+    /// Written only on `queue` (`setTargetBitrate`).
+    private var targetBitrate: Int
+    private let onStop: () -> Void
     private let maxEdge: Int
     private let stillLeased: () -> Bool
     private let sink: (StreamAccessUnit) -> Void
@@ -171,6 +176,7 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         stillLeased: @escaping () -> Bool,
         sink: @escaping (StreamAccessUnit) -> Void,
         onVisibility: @escaping (StreamVisibility) -> Void,
+        onStop: @escaping () -> Void = {},
         clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         onScreen: @escaping (CGWindowID) -> Bool = windowOnScreen,
         locked: @escaping () -> Bool = screenLocked
@@ -182,6 +188,7 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         self.stillLeased = stillLeased
         self.sink = sink
         self.onVisibility = onVisibility
+        self.onStop = onStop
         self.clock = clock
         self.onScreenCheck = onScreen
         self.lockedCheck = locked
@@ -285,6 +292,8 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
             self.encoders.removeAll()
             self.lastBuffer = nil
         }
+        // Once, by the winner above — a stop before `start()` included.
+        onStop()
     }
 
     /// A peer asked for a keyframe (a PLI/FIR, forwarded by LV1b's sidecar). The
@@ -306,6 +315,22 @@ final class StreamPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
             self.submit(buffer, decision: decision, at: now)
         }
     }
+
+    /// The peer's bandwidth estimate (LV1b's sidecar): clamped, then applied to
+    /// every live encoder. The IDR budget follows, since the policy reads the
+    /// same value. Callable from any thread.
+    func setTargetBitrate(_ bps: Int) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.targetBitrate = min(max(bps, STREAM_MIN_BITRATE), STREAM_MAX_BITRATE)
+            for (percent, encoder) in self.encoders {
+                encoder.setBitrate(self.bitrate(for: Double(percent) / 100))
+            }
+        }
+    }
+
+    /// The target the keyframe policy is using. Never call it from `queue`.
+    var policyTargetBitrate: Int { queue.sync { targetBitrate } }
 
     // MARK: - SCStreamOutput
 
