@@ -521,6 +521,44 @@ record it, but it does not block this task.
 **Executor behaviour:** honest. The executor stated what it had not verified instead of
 claiming G0-CK passed.
 
+### Round 2
+
+*— claude-opus-5-5, 2026-12-05*
+
+**Verdict: PASS.** The Round 1 MEDIUM is fixed and verified independently.
+
+**Gate (re-run here):**
+- I ran the simulator gate myself: `scripts/e2e-gate.sh 0B43D716-… --only 01-shell`, run
+  `1796427958167`, on the same cached build as the executor. It printed
+  `KEM OK — expected "info link-status pq=kem backend=cryptokit reason=ios26"; found: info link-status pq=kem backend=cryptokit reason=ios26`
+  · `GATE PASS — 1 passed, 0 failed, 0 known-bug, 0 quarantined (of 1; 49 s)`.
+  Its preflight ran `swift test`: 37/37.
+- The executor's pasted red run `1796427270801` (`KEM FAIL … (no selection line)`,
+  `GATE FAIL`) is the red half: before the relaunch, the gate had no evidence of the backend.
+- `kem-backend-e2e` + `pq-select` + `pq-cryptokit`: 36 pass / 0 fail.
+- `bun run typecheck` clean; `bun run lint` clean (0/0).
+
+**Mutation (my own, reverted, tree clean):** `kemOutcome` always returning `outcome` → "iOS 26: the
+module did not reach JS (noble fallback) → fail" goes red. The executor's three mutations cover
+`every`, the empty case and the major mapping.
+
+**Review hygiene note:** I edited `kem-backend.ts` for a few seconds while the gate was starting.
+The verdict does not depend on that: the KEM line it printed matches the expected string exactly.
+
+**Regressions on the diff:**
+- The relaunch runs only after `01-shell`, and each later flow starts with `clearState`.
+- A failed `simctl launch` (`.nothrow()`) produces no log line. That is a loud `KEM FAIL`,
+  never a silent pass.
+- The poll checks the same thing the verdict reads, under a deadline, so there is no fixed
+  sleep used for synchronisation (AGENTS §9).
+- No app source changed.
+
+**Unverified (not blocking):** the iOS 18 leg (`backend=noble reason=ios<26`) has not run on a
+simulator. If it is wrong, the full gate turns red rather than passing silently, and
+`pq-select.test.ts` covers that logic. The log drain losing the first launch's pre-mount
+entries predates this branch and is recorded in Notes/debt, so a later `fix` can remove the
+relaunch workaround.
+
 ## Notes / debt
 
 - **On-device CryptoKit timing** (G0-CK) is not measured: no iOS 26 device is known; the
