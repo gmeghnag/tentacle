@@ -401,6 +401,32 @@ bitrate/framing/main tests) and `go test -race ./...` ok; `gofmt -l` empty,
 script runs it after this round), Swift and the `--universal` build (neither
 touches this change).
 
+### Fix round 4
+
+Review round 3 MEDIUM: `TestSessionNeverSendsAnOrphanPFrame` was flaky (48/600
+on unchanged code, 269/600 passing with the fix disabled). Root cause: it opened
+the gate on a sleep-poll (`len(sess.aus)==0`) while the read loop could still be
+enqueueing IDRs, so late IDRs cleared `awaitingKeyframe` and the P-frames were
+legitimately queued; and it never waited for the P-frames to be processed.
+
+Fix (test only, `session_test.go`): no timing as synchronisation. (1) send one
+IDR and wait until the writer has taken it (queue empty), so the drop count is
+exactly `overflow = 3`; (2) send `auQueueDepth+3` IDRs and read the 3 `keyframe`
+requests (the sequential read loop has then enqueued everything) before opening
+the gate; (3) wait for exactly `1+auQueueDepth` samples written; (4) send 2
+P-frames and read 2 more `keyframe` requests — one per dropped P-frame, so the
+drop itself is the barrier (with the drop disabled none arrive and the test
+fails instead of racing).
+
+**Proof** (`go test -run TestSessionNeverSendsAnOrphanPFrame -count=600`):
+fixed code 600/600 pass, 0 failures; fix disabled (`else if false && …`, plus
+`testTimeout` temporarily 300 ms so a failing run is quick) 0/600 pass, 600/600
+fail; both reverted (diff is `session_test.go` only). `go test -race -count=1`
+for the package ok. Gate: `bun run media:test` ok, `typecheck` and `lint`
+clean, full `bun run test` 24638 pass / 16 skip / 0 fail.
+
+*— claude-sonnet-5-5, 2026-12-04*
+
 ## Review
 
 *— claude-opus-5-5, 2026-12-04*

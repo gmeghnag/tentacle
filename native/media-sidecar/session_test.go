@@ -829,12 +829,20 @@ func TestSessionNeverSendsAnOrphanPFrame(t *testing.T) {
 	sess.trackMu.Unlock()
 
 	idr := idrAU(t)
-	// One unit is held by the stalled write, auQueueDepth fill the queue, and the
-	// rest overflow it.
-	for i := 0; i < auQueueDepth+4; i++ {
+	// One unit is held by the stalled write: wait until the writer has taken it
+	// (the queue is empty), so the counts below do not depend on its scheduling.
+	pair.sendAU(t, idr)
+	waitUntil(t, "the writer to take the first unit", func() bool { return len(sess.aus) == 0 })
+	// auQueueDepth fill the queue; the next three each overflow it and ask for a
+	// keyframe. Reading all three requests is the barrier: the read loop is
+	// sequential, so every unit above has been enqueued before the gate opens.
+	const overflow = 3
+	for i := 0; i < auQueueDepth+overflow; i++ {
 		pair.sendAU(t, idr)
 	}
-	msgs.waitFor(t, "keyframe")
+	for i := 0; i < overflow; i++ {
+		msgs.waitFor(t, "keyframe")
+	}
 
 	// Let the stalled write finish and the queue drain: from here on there is room
 	// again, which is exactly when an orphan P-frame would slip through. It
@@ -842,12 +850,17 @@ func TestSessionNeverSendsAnOrphanPFrame(t *testing.T) {
 	// dropped one asks again, because the helper's KeyframePolicy may coalesce a
 	// single request away.
 	close(track.gate)
-	waitUntil(t, "the queued units to drain", func() bool {
-		return len(track.samples()) > 0 && len(sess.aus) == 0
+	waitUntil(t, "the queued units to be written", func() bool {
+		return len(track.samples()) == 1+auQueueDepth
 	})
 	pFrame := accessUnit{pts: idr.pts + 33_000, keyframe: false, data: []byte{0, 0, 0, 1, 0x41, 0x9a, 0x02}}
 	for i := 0; i < 2; i++ {
 		pair.sendAU(t, pFrame)
+	}
+	// One request per dropped P-frame is the barrier: without the drop there is
+	// none, and this fails instead of racing the writer.
+	for i := 0; i < 2; i++ {
+		msgs.waitFor(t, "keyframe")
 	}
 
 	// The keyframe restarts the chain and must reach the track.
