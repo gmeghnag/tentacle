@@ -393,7 +393,96 @@ message shapes.
 
 ## Execution
 
-*(empty — LV1a starts here)*
+*— claude-opus-5-5, 2026-12-04 (resumed the partial tree of a stopped executor; kept its pure modules and tests, fixed the rest)*
+
+**Load-bearing check re-run:** holds — `ArmedToken.kind`/`expiresAt`
+(`Control.swift:73-80`), `disarm` `:176`, `lookup` refuses an expired token
+`:190-194`, `stopAll` `:461`, `tick` `:568`.
+
+**Repro (feat: capability missing on the base):** the Context's `rg`/`ls` —
+no `stream`/`liveVideo` in the helper wire, config or TS wire; no
+`native/media-sidecar`.
+
+**As built (LV1a, native helper only — no wire, no TS, no protocol):**
+- `KeyframePolicy.swift` — pure `keyframeDecision(event, state, bitrate, now)`;
+  no periodic IDR, 500 ms coalescing, `idrBudgetBytes = bps × 0.2 / 8`, a
+  learning QP floor (+4 over budget, −2 under half the budget, clamped 0…51;
+  half-res IDRs teach nothing), half-edge IDR on start/resume for 1 s.
+  `STREAM_START_QP_FLOOR = 38`.
+- `StreamWatchdog.swift` — pure `streamWatchdog(facts)` per Design step 4, plus
+  `streamRepeatDue(visibility, msSinceLastSubmit, fps)` (the constant-rate repeat).
+- `Stream.swift` — `StreamPipeline` (SCStream on
+  `SCContentFilter(desktopIndependentWindow:)` of the given window, 420v, ≤1440 px,
+  30 fps, cursor; `stillLeased()` before every step and every submit; one serial
+  queue owns all state; a 30 Hz tick; `IOPMAssertion` NoDisplaySleep for the
+  pipeline's life), `VideoEncoder` (E1b settings, `MaxKeyFrameInterval` max /
+  duration 0, no `DataRateLimits`, Annex-B with SPS/PPS before each IDR),
+  `PixelScaler` (VTPixelTransfer for the half-edge frames).
+- Tests: `KeyframePolicyTests` (12), `StreamWatchdogTests` (12),
+  `KeyframeBudgetTests` (real VT on the synthetic E9 page; sweep opt-in by
+  `TENTACLE_KEYFRAME_SWEEP=1`; `XCTSkip` with no hardware encoder).
+
+**E10 — keyframe sizes** (bytes; synthetic 1920×1080 text page scrolled
+4 px/frame, stream size 1440×810, 6 Mbit/s, budget 150 000 B; start/resume are
+half edge 720×404, the forced ones full size; requests ≥ 0.5 s apart):
+
+```
+SWEEP floor=0  over=3 start=118515 forced@30=270964 forced@50=245961 forced@70=223970 resume=87732
+SWEEP floor=28 over=2 start=67893  forced@30=205060 forced@50=152677 forced@70=108319 resume=24883
+SWEEP floor=34 over=1 start=45181  forced@30=150176 forced@50=103417 forced@70=94470  resume=20575
+SWEEP floor=38 over=0 start=30840  forced@30=113743 forced@50=103417 forced@70=94470  resume=20575
+SWEEP floor=40 over=0 start=25344  forced@30=97226  forced@50=88515  forced@70=80950  resume=16952
+SWEEP floor=44 over=0 start=14670  forced@30=64710  forced@50=72157  forced@70=80950  resume=16952
+```
+
+- (ii) half-res IDR alone keeps start/resume under budget (118.5 / 87.7 KB at
+  floor 0) but not a full-size forced IDR (224–271 KB).
+- (i) QP floor: the lowest that passes everything is **38** → shipped default
+  (34 misses by 176 B on the first forced IDR, then learns; dropped).
+- (iii) the 1280 px cap is not needed on this page: `STREAM_FALLBACK_MAX_EDGE`
+  stays as a defined constant, unused, for LV1c to apply if real windows need it.
+
+**Mutations (each run, then reverted; tree re-verified):**
+- `STREAM_START_QP_FLOOR = 0` (control disabled) → `testEveryIdrFitsTheBudgetAtSixMegabits`
+  red: 3 failures, forced IDRs 270 964 / 245 961 / 223 970 B > 150 000.
+- watchdog staleness `>= STREAM_HIDDEN_AFTER_MS` → `>= 0` → red:
+  `testFreshFramesOffScreenAreNotHidden`, `testHiddenAfterExactlyTwoHundredFiftyMilliseconds`.
+- policy coalescing `< KEYFRAME_COALESCE_SECONDS` → `< 0` → red:
+  `testRequestsInsideHalfASecondCoalesce`, `testAnIdrAccessUnitStampsTheCoalescingClock`.
+- `streamRepeatDue` stub returning `false` → red on
+  `testTheConstantRateRepeatRunsOnlyWhileVisible` (assertions at :125-126), then implemented.
+
+**Gate (narrow):** `swift test --package-path native/desktop-mac` → `Executed 123
+tests, with 1 test skipped and 0 failures` (the skip = the opt-in sweep). No TS
+file changed.
+
+**Drift from Implementation (and why):**
+1. **QP floor restore point.** The plan said «restored after its output
+   callback». Measured: `VTSessionSetProperty` on the session from inside its
+   own output handler blocks — the IDR's access unit was produced (diagnostic:
+   `status=0 … annexB=25344`) and the handler never returned (5 s timeout).
+   Now `VideoEncoder.encode(…, qpFloor:)` installs the floor just before a
+   forced IDR and removes it before the next ordinary frame; `setQpFloor` is
+   private. Same property (the floor lives for the IDR only), no deadlock.
+2. **Tick + `streamRepeatDue`.** The partial pipeline encoded only on delivered
+   frames with an image buffer, so: an `idle` frame (no buffer) gave no repeat,
+   a window that stopped delivering never reached the watchdog, and the
+   `noChange` branch encoded even while hidden. Added a 30 Hz tick on the
+   pipeline queue, staleness measured from the last `complete` frame, and the
+   pure repeat rule (visible only) with its test.
+3. **VT output → queue.** Access units hop to the pipeline queue before the
+   policy learns from them and before the sink (no cross-thread state; an AU in
+   flight when the pipeline stopped is dropped).
+4. **One VT session per resolution** (half edge and full): a fresh session is
+   the reliable way to change SPS; the plan said only «a new SPS».
+5. **Changelog:** none, per this doc's owner rule (header + Context), although
+   the executor prompt asked for a fragment — the owner rule is the more
+   specific instruction; LV1a has no user-visible effect.
+
+**Unverified:** `StreamPipeline` against a real SCStream (needs the Screen
+Recording grant and LV1c's wiring of `stillLeased` to `latch.lookup`), the
+power assertion, and the `CGWindowListCopyWindowInfo` / lock facts on a
+minimised window — verify in LV1c with a leased window (minimise, lock, Stop).
 
 ## Review
 
