@@ -424,6 +424,58 @@ packages/protocol apps/mobile/app.json native/desktop-helper` is empty.
 *— (empty; mandatory fresh-context Opus review — red-team the selector, the handle table
 and the unchanged v3 wire)*
 
+### Round 1 — fresh-context adversarial review
+
+*— claude-opus-5-5, 2026-12-05*
+
+**Verdict: REQUEST-CHANGES** (one MEDIUM; the code itself holds).
+
+**Gate (re-run here):** the 11 touched test files 156 pass / 0 fail; `bun run test:swift`
+37/37; `bun run typecheck` clean (incl. `tsc -p apps/mobile`); `bun run lint` clean (0/0).
+`git diff main...HEAD` leaves `noise.ts`, `noise-channel.ts`, `noise-ikhfs-v3.json`,
+`packages/protocol`, `app.json` untouched (v3 wire unchanged; no `protocol.d/` note needed).
+No owner IP, user name, host or key path in the diff.
+
+**Mutation (my own, reverted):** `handleId` without the `HANDLES.has(dk)` check → `pq-cryptokit`
+"another backend's handle is refused without a native call" fails (1/13). Holds.
+
+**What holds.**
+- §7 "model / identity on the laptop", trust boundary: unchanged. Only the phone's KEM
+  implementation changes; the selector can only pick ML-KEM (CryptoKit or noble), never classical.
+- One seam: `connection.ts` / `pairing-flow.ts` receive `kem` as a required dep; one
+  `PHONE_KEM` per process (`App.tsx:414`). `phoneRandom` is a hoisted function
+  declaration (`App.tsx:910`), so the module-scope call has no TDZ.
+- The handle table: one-shot `take` under `NSLock`, the `ct` length is checked before the key is
+  taken (`PqCore.swift:111-112`), bounded at 32. The `lazy var core` (`TentaclePqModule.swift:45`)
+  is not raced: Expo SDK 58's AsyncFunctions run on a serial queue,
+  `expo.modules.AsyncFunctionQueue` (`expo-modules-core/ios/Core/Functions/AsyncFunctionDefinition.swift:20`).
+- The cached gate build (`e2e-app-cache/1ca86ab…/tentacle.app`) links `TentaclePq` (5 references
+  in the binary), and its `main.jsbundle` holds the selector.
+
+**MEDIUM — the core claim, "iOS 26 runs CryptoKit", is not shown on the simulator (Test 7 /
+G0-CK not met).** The executor's own Execution records it as PARTIAL: the drained
+`tentacle-log.txt` holds no `link-status pq=kem …` line. A green pairing or connect flow proves
+nothing about the backend, because noble passes the same flows. Failure scenario: the module
+constant does not reach JS as `cryptoKit === true` (an Expo `Constant` bridging or autolink
+surprise). Then every iOS 26 phone quietly gets `module-unavailable` and runs noble. Every
+test stays green, since the JS tests use a fake module and the Swift tests skip the bridge.
+**Fix:** paste deterministic evidence of `backend=cryptokit reason=ios26` from the iOS 26 sim.
+Two options:
+- Settings → Export logs, which reads the ring.
+- Better: a gate assertion in `e2e/run.ts` on `appLogText` after a pairing flow, so the
+  proof is repeatable.
+
+If the line is in the ring but not in the file, that is a drain bug that predates this branch:
+record it, but it does not block this task.
+
+**Not findings:**
+- No main-baseline e2e run: no existing e2e assertion changes, so it is acceptable.
+- The `changelog.d` fragment goes against the plan's "not touched", but it is recorded drift
+  that follows the P1 precedent.
+
+**Executor behaviour:** honest. The executor stated what it had not verified instead of
+claiming G0-CK passed.
+
 ## Notes / debt
 
 - **On-device CryptoKit timing** (G0-CK) is not measured: no iOS 26 device is known; the
