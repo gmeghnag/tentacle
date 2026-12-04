@@ -1031,7 +1031,7 @@ async function main(): Promise<number> {
           const sealed = sealPushMessage(
             message,
             options.forged === true ? keys.forgedComputerSk : keys.computerSk,
-            keys.devicePushPk,
+            { publicKey: keys.devicePushPk, psk: keys.devicePsk },
             (length) => crypto.getRandomValues(new Uint8Array(length)),
           );
           const payload = payloadFor(
@@ -1840,8 +1840,10 @@ function harnessPushSteps(deps: {
     // would), so it is written and then unused — honestly: the envelope's SHAPE
     // is what the flow asserts, and `push-envelope.ts` says so.
     pushKey: () => encodeBase64Url(publicKeyOf(crypto.getRandomValues(new Uint8Array(32)))),
-    register: ({ deviceId, token, env, key }) => {
-      writePushRegistration(deps.configDir, deviceId, { token, env, key });
+    // And its secret, made the same way and as unused.
+    pushPsk: () => encodeBase64Url(crypto.getRandomValues(new Uint8Array(32))),
+    register: ({ deviceId, token, env, key, psk }) => {
+      writePushRegistration(deps.configDir, deviceId, { token, env, key, psk });
     },
     promptOnce: () => promptOnce(deps.url, deps.token),
     apnsCount: () => deps.apns.count(),
@@ -1872,6 +1874,7 @@ async function notifyKeys(): Promise<NotifyKeys> {
     forgedComputerSk: crypto.getRandomValues(new Uint8Array(32)),
     devicePushPk: publicKeyOf(deviceSk),
     devicePushPkText: encodeBase64Url(publicKeyOf(deviceSk)),
+    devicePsk: crypto.getRandomValues(new Uint8Array(32)),
   };
   return notifyKeysCache;
 }
@@ -1893,6 +1896,8 @@ interface NotifyKeys {
   /** The device's push key pair, as a string for `device/push_register`. */
   readonly devicePushPk: Uint8Array;
   readonly devicePushPkText: string;
+  /** The secret the device shares with the computer (docs/feat/push-psk.md). */
+  readonly devicePsk: Uint8Array;
 }
 
 const notifyMessageOf = (
@@ -2008,13 +2013,19 @@ async function injectNotificationResponse(
 function writePushRegistration(
   configDir: string,
   deviceId: string,
-  value: { readonly token: string; readonly env: "sandbox" | "production"; readonly key: string },
+  value: {
+    readonly token: string;
+    readonly env: "sandbox" | "production";
+    readonly key: string;
+    readonly psk: string;
+  },
 ): void {
   const written = daemonWritePushRegistration(configDir, {
     deviceId,
     token: value.token,
     env: value.env,
     key: value.key,
+    psk: value.psk,
     registeredAt: Date.now(),
   });
   if (!written.ok) {

@@ -60,7 +60,7 @@ function sealedOf(content: ActivityContent): LaActivityLike {
   const sealed = sealActivity(
     new TextEncoder().encode(JSON.stringify(content)),
     COMPUTER_SK,
-    publicKeyOf(new Uint8Array(32).fill(6)),
+    { publicKey: publicKeyOf(new Uint8Array(32).fill(6)), psk: new Uint8Array(32).fill(8) },
     SLOT,
     (length) => new Uint8Array(length).fill(1),
   );
@@ -79,6 +79,7 @@ const keys = () => [
     publicKey: COMPUTER_PK,
     kid: KID,
     pushKey: publicKeyOf(new Uint8Array(32).fill(6)),
+    psk: new Uint8Array(32).fill(8),
   },
 ];
 

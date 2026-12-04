@@ -7,7 +7,7 @@
 //
 // `bun run test:swift` runs it (macOS only; part of `bun run e2e:mobile`'s
 // preflight, mandatory before merge). The vector files are symlinks too, to the
-// ONE copy each: `packages/transport/test/vectors/push-v1.json` (task 16) and
+// ONE copy each: `packages/transport/test/vectors/push-v2.json` (task 16) and
 // `apps/mobile/test/fixtures/push-render-v1.json` (N2).
 import PackageDescription
 

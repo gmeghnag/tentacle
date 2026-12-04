@@ -215,7 +215,7 @@ describe("clipPushText / fitPushMessage (the size guarantee)", () => {
     const APS =
       '{"aps":{"alert":{"title":"tentacle","body":"Open tentacle to see what\'s new"},"mutable-content":1,"sound":"default"}}';
     const senderStatic = new Uint8Array(32).fill(7);
-    const recipient = new Uint8Array(32).fill(9);
+    const recipient = { publicKey: new Uint8Array(32).fill(9), psk: new Uint8Array(32).fill(5) };
     const sealed = sealPush(fitPushMessage(worstCase()), senderStatic, recipient, () => {
       return new Uint8Array(32).fill(3);
     });
@@ -299,7 +299,14 @@ describe("PushEnvelope / PushPayload (what the relay carries)", () => {
 });
 
 describe("device/push_register + device/push_unregister", () => {
-  const good = { token: "a".repeat(64), env: "sandbox" as const, key: "k".repeat(43) };
+  // `psk` is the 32-byte secret, base64url: 43 characters whose LAST one is
+  // canonical (its 6 bits carry only 4, so the value must be a multiple of 4).
+  const good = {
+    token: "a".repeat(64),
+    env: "sandbox" as const,
+    key: "k".repeat(43),
+    psk: `${"k".repeat(42)}A`,
+  };
 
   test("both are registered methods, with params + result schemas", () => {
     expect(isMethodName("device/push_register")).toBe(true);
@@ -352,6 +359,46 @@ describe("device/push_register + device/push_unregister", () => {
       DevicePushRegisterParamsSchema.safeParse({ ...good, key: `${"k".repeat(42)}=` }).success,
     ).toBe(false);
     expect(DevicePushRegisterParamsSchema.safeParse({ token: good.token }).success).toBe(false);
+  });
+
+  test("the secret is REQUIRED, 32 bytes, canonical — and the error never echoes it", () => {
+    // Required: an old app sending none is InvalidParams, never a fallback to the
+    // retired Auth mode.
+    const { psk, ...withoutPsk } = good;
+    expect(psk).toBe(`${"k".repeat(42)}A`);
+    expect(DevicePushRegisterParamsSchema.safeParse(withoutPsk).success).toBe(false);
+    // 43 characters is 32 bytes; 42 and 44 are not a secret of that size.
+    expect(DevicePushRegisterParamsSchema.safeParse({ ...good, psk: "k".repeat(42) }).success).toBe(
+      false,
+    );
+    expect(DevicePushRegisterParamsSchema.safeParse({ ...good, psk: "k".repeat(44) }).success).toBe(
+      false,
+    );
+    // A non-canonical LAST character (its low 2 bits would be dropped) cannot
+    // round-trip, so it is refused instead of silently normalized.
+    expect(
+      DevicePushRegisterParamsSchema.safeParse({ ...good, psk: `${"k".repeat(42)}B` }).success,
+    ).toBe(false);
+    expect(
+      DevicePushRegisterParamsSchema.safeParse({ ...good, psk: `${"k".repeat(42)}_` }).success,
+    ).toBe(false);
+    // …while every canonical one is accepted, padding included.
+    for (const last of "AEIMQUYcgkosw048") {
+      expect(
+        DevicePushRegisterParamsSchema.safeParse({ ...good, psk: `${"k".repeat(42)}${last}` })
+          .success,
+      ).toBe(true);
+    }
+    // An outside-the-alphabet character is refused, and the message does not
+    // repeat the value (an audit line or a log must never carry it).
+    const refused = DevicePushRegisterParamsSchema.safeParse({
+      ...good,
+      psk: `${"k".repeat(41)}+A`,
+    });
+    expect(refused.success).toBe(false);
+    expect(JSON.stringify(refused.error?.issues)).not.toContain("k".repeat(41));
+    // An empty secret is a length failure, not a mode-3 seal with no psk.
+    expect(DevicePushRegisterParamsSchema.safeParse({ ...good, psk: "" }).success).toBe(false);
   });
 
   test("an unknown field is stripped from the params (v10 forward compat)", () => {

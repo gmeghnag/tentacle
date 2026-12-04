@@ -184,6 +184,7 @@ describe("the push column", () => {
       token,
       env: "sandbox",
       key: pushKey(1),
+      psk: pushKey(4),
       registeredAt: 5,
     });
     if (!written.ok) throw new Error(written.reason);
@@ -265,6 +266,7 @@ describe("reset and push registrations", () => {
         token,
         env: "production",
         key: pushKey(2),
+        psk: pushKey(4),
         registeredAt: 7,
       });
       if (!written.ok) throw new Error(written.reason);

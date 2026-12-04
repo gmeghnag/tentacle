@@ -6,8 +6,8 @@ import { normalizePermissionReply } from "@tentacle/client";
  * The security rule this file exists for: **nothing a notification carries can
  * make the phone send an answer.** `userInfo.tn` (the relay-visible hints) is
  * never trusted — the response's `userInfo.tp` is re-OPENED here with the app's
- * own push keys and the computer key pinned at pairing (task 16's `openPush`,
- * HPKE Auth), and `requestId`, the offered option kinds and the reply bound come
+ * own push keys, the secret shared with that computer and the computer key pinned
+ * at pairing (task 16's `openPush`, HPKE AuthPSK), and `requestId`, the offered option kinds and the reply bound come
  * from THAT plaintext. A forged push, a rewritten payload or a notification the
  * NSE never touched therefore yields `refuse: unverified`, and nothing is sent
  * (F4/F5/F6).
@@ -42,6 +42,8 @@ export interface SeenAnswers {
 export interface PinnedComputer {
   readonly id: string;
   readonly computerKey: string;
+  /** The secret shared with it, base64url (`push-psk.ts`); absent = its pushes cannot be opened. */
+  readonly psk?: string;
   /** The record's project folder (`project.cwd`); absent until the app knows it. */
   readonly cwd?: string;
 }
@@ -213,11 +215,13 @@ export function openNotificationResult(
   }
   const sealed: SealedPush = { keyId: k, enc, ciphertext };
   // Every PAIRED computer is tried by its pinned key; the key id inside the
-  // sealed form rules out all but (at most) one, and Auth mode makes a forgery
-  // fail the AEAD even then (task 16 F6).
+  // sealed form rules out all but (at most) one, and AuthPSK mode makes a forgery
+  // fail the AEAD even then (task 16 F6). No secret, no attempt: there is no other
+  // mode to fall back to (docs/feat/push-psk.md).
   for (const computer of computers) {
     const senderPub = decodeBase64Url(computer.computerKey);
-    if (!senderPub) {
+    const psk = computer.psk === undefined ? undefined : decodeBase64Url(computer.psk);
+    if (!senderPub || !psk) {
       continue;
     }
     for (const key of pushKeys) {
@@ -227,7 +231,7 @@ export function openNotificationResult(
       }
       let plaintext: Uint8Array;
       try {
-        plaintext = openPush(sealed, recipient, senderPub);
+        plaintext = openPush(sealed, { privateKey: recipient, psk }, senderPub);
       } catch {
         continue; // that key/computer pair is not it (or the blob was forged)
       }

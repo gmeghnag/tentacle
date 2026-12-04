@@ -3,10 +3,10 @@
 //
 // Two responsibilities, and they are the two halves `la-render.ts` specifies:
 //
-//  1. **open** one content-state: HPKE Auth with task 17's `PushCore`
+//  1. **open** one content-state: HPKE AuthPSK with task 17's `PushCore`
 //     (`openPush` is the envelope path; here the `info` and `aad` differ), so a
 //     blob sealed on the laptop decrypts inside the widget. `info` is
-//     "tentacle-la/1" and `aad` is `kid ‖ slot`, which is what binds a state to
+//     "tentacle-la/2" and `aad` is `kid ‖ slot`, which is what binds a state to
 //     ITS activity: a relay that re-addresses one session's state to another
 //     activity gets a tag failure, not content (F7).
 //  2. **render** it into the view-model the SwiftUI views draw — the Swift twin
@@ -31,7 +31,7 @@ import PushCore
 #endif
 
 /// The HPKE `info` of an activity content-state (`@tentacle/transport/push`'s `LA_INFO`).
-public let laInfo = "tentacle-la/1"
+public let laInfo = "tentacle-la/2"
 
 /// What the placeholder says. The same words `la-render.ts` hard-codes.
 public let laPlaceholderText = "tentacle — open to see"
@@ -84,6 +84,7 @@ public func openActivityState(
     contentState: TentacleActivityContentState,
     attributes: TentacleActivityAttributes,
     recipientPrivateKey: Data,
+    psk: Data,
     senderPublicKey: Data
 ) throws -> Data {
     guard contentState.v == 1, attributes.v == 1 else {
@@ -98,7 +99,8 @@ public func openActivityState(
         let enc = base64UrlDecode(contentState.e),
         let ciphertext = base64UrlDecode(contentState.c),
         recipientPrivateKey.count == 32,
-        senderPublicKey.count == 32
+        senderPublicKey.count == 32,
+        psk.count == pushPskBytes
     else { throw PushOpenError.cannotOpen }
 
     let recipientKey: Curve25519.KeyAgreement.PrivateKey
@@ -124,7 +126,10 @@ public func openActivityState(
             // `encapsulatedKey` is the sender's ephemeral key BYTES (design 2's
             // `e`), `authenticatedBy` the sender's STATIC public key (`PushCore`).
             encapsulatedKey: ephemeralKey.rawRepresentation,
-            authenticatedBy: senderKey
+            authenticatedBy: senderKey,
+            // The same secret as a push: `info` keeps the two apart.
+            presharedKey: SymmetricKey(data: psk),
+            presharedKeyIdentifier: Data(attributes.k.utf8)
         )
         return try recipient.open(ciphertext, authenticating: aad)
     } catch {

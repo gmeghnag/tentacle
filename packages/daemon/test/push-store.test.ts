@@ -35,6 +35,7 @@ import {
   loadOrCreateIdentity,
   pushDir,
   pushPathOf,
+  pushRecipientOf,
   readPushRegistration,
   readPushRegistrations,
   removeDevices,
@@ -57,6 +58,8 @@ const TOKEN = "a".repeat(64);
 const TOKEN_B = "b".repeat(64);
 /** A base64url 32-byte key, as the app sends it. */
 const pushKey = (fill: number): string => Buffer.from(key(fill)).toString("base64url");
+/** A base64url 32-byte secret — same shape on the wire, its own value. */
+const PUSH_PSK = pushKey(5);
 const DEVICE = `${"0".repeat(15)}1`;
 
 /** Register one device, asserting the write itself succeeded (so a failure is never silent). */
@@ -67,12 +70,14 @@ const register = (
   at = 1_000,
   env = "sandbox",
   devicePushKey = pushKey(3),
+  psk = PUSH_PSK,
 ): void => {
   const written = writePushRegistration(configDir, {
     deviceId,
     token,
     env,
     key: devicePushKey,
+    psk,
     registeredAt: at,
   });
   if (!written.ok) throw new Error(`${written.reason} (${written.path})`);
@@ -103,6 +108,8 @@ describe("writing and reading a registration", () => {
     expect(read.registration.env).toBe("sandbox");
     expect(read.registration.registeredAt).toBe(1_700_000_000_000);
     expect(read.registration.key).toBe(pushKey(3));
+    // The secret lives in the SAME 0600 file: it is as sensitive as the key.
+    expect(read.registration.psk).toBe(PUSH_PSK);
     // No temp file survives a successful write.
     expect(readdirSync(pushDir(configDir)).filter((n) => n.endsWith(".tmp"))).toEqual([]);
   });
@@ -110,13 +117,15 @@ describe("writing and reading a registration", () => {
   test("a re-registration REPLACES the file (tmp + rename, so no reader sees half)", () => {
     const configDir = newDir();
     register(configDir, DEVICE, TOKEN, 1_000);
-    register(configDir, DEVICE, TOKEN_B, 2_000, "production", pushKey(9));
+    register(configDir, DEVICE, TOKEN_B, 2_000, "production", pushKey(9), pushKey(11));
     const read = readPushRegistration(configDir, DEVICE);
     expect(read.ok).toBe(true);
     if (!read.ok) return;
     expect(read.registration.token).toBe(TOKEN_B);
     expect(read.registration.env).toBe("production");
     expect(read.registration.key).toBe(pushKey(9));
+    // A new registration carries its own secret; the pair never straddles two.
+    expect(read.registration.psk).toBe(pushKey(11));
     expect(readdirSync(pushDir(configDir))).toEqual([`${DEVICE}.json`]);
   });
 
@@ -129,6 +138,7 @@ describe("writing and reading a registration", () => {
         token: "zz",
         env: "sandbox",
         key: pushKey(1),
+        psk: PUSH_PSK,
         registeredAt: 1,
       }).ok,
     ).toBe(false);
@@ -138,6 +148,7 @@ describe("writing and reading a registration", () => {
         token: TOKEN,
         env: "staging",
         key: pushKey(1),
+        psk: PUSH_PSK,
         registeredAt: 1,
       }).ok,
     ).toBe(false);
@@ -147,6 +158,7 @@ describe("writing and reading a registration", () => {
         token: TOKEN,
         env: "sandbox",
         key: "short",
+        psk: PUSH_PSK,
         registeredAt: 1,
       }).ok,
     ).toBe(false);
@@ -157,6 +169,7 @@ describe("writing and reading a registration", () => {
         token: TOKEN,
         env: "sandbox",
         key: pushKey(1),
+        psk: PUSH_PSK,
         registeredAt: 1,
       }).ok,
     ).toBe(false);
@@ -188,6 +201,7 @@ describe("a record this build cannot read", () => {
       token: TOKEN,
       env: "sandbox",
       key: pushKey(1),
+      psk: PUSH_PSK,
       registeredAt: 5,
     });
     const path = unusable(configDir, DEVICE, body);
@@ -202,18 +216,94 @@ describe("a record this build cannot read", () => {
     expect(all.skipped.map((s) => s.path)).toEqual([path]);
   });
 
-  test("a bad field (a token the wire refuses) is skipped too, bytes untouched", () => {
+  test("a v1 record (no secret) is SKIPPED, bytes untouched, then replaced by a registration", () => {
+    // The upgrade's one honest cost: what an older daemon wrote cannot be sealed
+    // for in the retired Auth mode, so it is neither loaded nor upgraded.
     const configDir = newDir();
     const body = JSON.stringify({
       v: 1,
-      token: "not-a-token",
+      token: TOKEN,
       env: "sandbox",
       key: pushKey(1),
       registeredAt: 5,
     });
     const path = unusable(configDir, DEVICE, body);
     expect(readPushRegistration(configDir, DEVICE).ok).toBe(false);
+    // Its own reason, so `serve` can say `push-skipped <id8> unsupported record`
+    // once instead of pushing nothing for an unexplained reason.
+    const all = readPushRegistrations(configDir);
+    expect(all.registrations.size).toBe(0);
+    expect(all.skipped.map((s) => s.reason)).toEqual([
+      "unsupported record (unknown version or invalid field)",
+    ]);
     expect(readFileSync(path, "utf8")).toBe(body);
+    // The next registration replaces it, and then it is usable again.
+    register(configDir, DEVICE, TOKEN);
+    expect(readPushRegistration(configDir, DEVICE).ok).toBe(true);
+    expect(readPushRegistrations(configDir).skipped).toEqual([]);
+  });
+
+  test("a bad field (a token the wire refuses) is skipped too, bytes untouched", () => {
+    const configDir = newDir();
+    const body = JSON.stringify({
+      v: 2,
+      token: "not-a-token",
+      env: "sandbox",
+      key: pushKey(1),
+      psk: PUSH_PSK,
+      registeredAt: 5,
+    });
+    const path = unusable(configDir, DEVICE, body);
+    expect(readPushRegistration(configDir, DEVICE).ok).toBe(false);
+    expect(readFileSync(path, "utf8")).toBe(body);
+  });
+
+  test("a v2 record whose secret is missing or malformed is skipped, not sealed with", () => {
+    const configDir = newDir();
+    const noPsk = JSON.stringify({
+      v: 2,
+      token: TOKEN,
+      env: "sandbox",
+      key: pushKey(1),
+      registeredAt: 5,
+    });
+    unusable(configDir, DEVICE, noPsk);
+    const shortPsk = JSON.stringify({
+      v: 2,
+      token: TOKEN,
+      env: "sandbox",
+      key: pushKey(1),
+      psk: "short",
+      registeredAt: 5,
+    });
+    unusable(configDir, "1".repeat(16), shortPsk);
+    // …and the VERSION is its own check: an otherwise perfect record marked v1
+    // is still not loaded (it was written by a daemon that would seal Auth mode).
+    const v1WithPsk = JSON.stringify({
+      v: 1,
+      token: TOKEN,
+      env: "sandbox",
+      key: pushKey(1),
+      psk: PUSH_PSK,
+      registeredAt: 5,
+    });
+    unusable(configDir, "2".repeat(16), v1WithPsk);
+    const all = readPushRegistrations(configDir);
+    expect(all.registrations.size).toBe(0);
+    expect(all.skipped.length).toBe(3);
+  });
+
+  test("pushRecipientOf gives key AND secret from ONE read (they never mix)", () => {
+    const configDir = newDir();
+    register(configDir, DEVICE, TOKEN);
+    const read = readPushRegistration(configDir, DEVICE);
+    if (!read.ok) throw new Error(read.reason);
+    const pair = pushRecipientOf(read.registration);
+    expect(pair?.publicKey).toEqual(key(3));
+    expect(pair?.psk).toEqual(key(5));
+    // A record whose secret does not decode is NO pair at all: the caller drops
+    // that device rather than sealing with a half-pair.
+    expect(pushRecipientOf({ ...read.registration, psk: "nope" })).toBeUndefined();
   });
 
   test("malformed JSON and a world-readable file are both survivable", () => {

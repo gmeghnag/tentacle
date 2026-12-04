@@ -38,9 +38,11 @@ const phonePk = publicKeyOf(phoneSk);
 const otherComputerSk = key(11);
 const otherComputerPk = publicKeyOf(otherComputerSk);
 
+const psk = key(13);
 const computer: PinnedComputer = {
   id: "computer-1",
   computerKey: encodeBase64Url(computerPk),
+  psk: encodeBase64Url(psk),
 };
 const computers = [computer];
 const pushKeys = [{ privateKey: encodeBase64Url(phoneSk) }];
@@ -69,11 +71,16 @@ const message = (over: Partial<PushMessage> = {}): PushMessage => ({
 });
 
 /** The `userInfo` of a real push: `{tp: envelope}` as the relay carries it. */
-function envelopeOf(msg: PushMessage, senderSk = computerSk, recipientPk = phonePk): object {
+function envelopeOf(
+  msg: PushMessage,
+  senderSk = computerSk,
+  recipientPk = phonePk,
+  sealedWith = psk,
+): object {
   const sealed = sealPush(
     new Uint8Array(encoder.encode(JSON.stringify(msg))),
     senderSk,
-    recipientPk,
+    { publicKey: recipientPk, psk: sealedWith },
     (length) => new Uint8Array(length).fill(3),
   );
   return {
@@ -453,6 +460,44 @@ describe("Open, and everything that is not an ask", () => {
   });
 });
 
+describe("the push secret (docs/feat/push-psk.md)", () => {
+  const { psk: _none, ...withoutPsk } = computer;
+
+  test("the right secret answers; a missing, wrong or short one refuses and answers nothing", () => {
+    expect(decide({ actionId: "tentacle.approve" })).toMatchObject({ do: "approve" });
+    for (const pinned of [
+      withoutPsk,
+      { ...computer, psk: encodeBase64Url(key(14)) },
+      { ...computer, psk: encodeBase64Url(key(13).slice(0, 16)) },
+      { ...computer, psk: "" },
+      { ...computer, psk: "!!!" },
+    ]) {
+      for (const actionId of ["tentacle.approve", "tentacle.deny", "tentacle.reply"]) {
+        expect(decide({ computers: [pinned], actionId, userText: "no" })).toEqual({
+          do: "refuse",
+          why: "unverified",
+        });
+      }
+    }
+  });
+
+  test("a push sealed with another secret refuses", () => {
+    const userInfo = envelopeOf(message(), computerSk, phonePk, key(14));
+    expect(decide({ userInfo, actionId: "tentacle.deny" })).toEqual({
+      do: "refuse",
+      why: "unverified",
+    });
+  });
+
+  test("one computer without its secret does not stop another from opening", () => {
+    const other = { id: "computer-2", computerKey: encodeBase64Url(otherComputerPk) };
+    expect(decide({ computers: [other, computer] })).toMatchObject({
+      do: "deny",
+      computerId: "computer-1",
+    });
+  });
+});
+
 describe("openNotification (the seam itself)", () => {
   test("names the pinned computer that authenticated it", () => {
     const opened = openNotification(envelopeOf(message()), computers, pushKeys);
@@ -466,6 +511,7 @@ describe("openNotification (the seam itself)", () => {
     const other: PinnedComputer = {
       id: "computer-2",
       computerKey: encodeBase64Url(otherComputerPk),
+      psk: encodeBase64Url(key(14)),
     };
     for (const claim of ["computer-2", "Gabriel's Mac"]) {
       const opened = openNotification(
@@ -481,6 +527,7 @@ describe("openNotification (the seam itself)", () => {
     const projectRecord: PinnedComputer = {
       id: "computer-1.0123456789abcdef",
       computerKey: computer.computerKey,
+      psk: encodeBase64Url(psk),
     };
     const opened = openNotification(envelopeOf(message()), [projectRecord], pushKeys);
     expect(opened?.computer.id).toBe("computer-1.0123456789abcdef");
@@ -489,8 +536,11 @@ describe("openNotification (the seam itself)", () => {
   test("an unparsable plaintext (a future version) is refused, never half-read (F11)", () => {
     const future = envelopeOf({ ...message(), v: 9 } as unknown as PushMessage);
     expect(openNotification(future, computers, pushKeys)).toBeUndefined();
-    const broken = sealPush(encoder.encode("not json"), computerSk, phonePk, (n) =>
-      new Uint8Array(n).fill(3),
+    const broken = sealPush(
+      encoder.encode("not json"),
+      computerSk,
+      { publicKey: phonePk, psk },
+      (n) => new Uint8Array(n).fill(3),
     );
     expect(
       openNotification(
@@ -509,8 +559,11 @@ describe("openNotification (the seam itself)", () => {
   });
 
   test("openNotificationResult names why, one reason per early return; openNotification agrees", () => {
-    const notJson = sealPush(encoder.encode("not json"), computerSk, phonePk, (n) =>
-      new Uint8Array(n).fill(3),
+    const notJson = sealPush(
+      encoder.encode("not json"),
+      computerSk,
+      { publicKey: phonePk, psk },
+      (n) => new Uint8Array(n).fill(3),
     );
     const good = envelopeOf(message()) as { tp: Record<string, unknown> };
     const cases: readonly {

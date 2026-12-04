@@ -6,8 +6,8 @@
 //
 // The one property this file exists to make testable: a failure at ANY step is
 // `nil` (the placeholder), never a partly-rendered banner, and the extension
-// never reads anything but the two shared notification items (it never touches
-// the per-computer record that holds the Noise device key).
+// never reads anything but the shared notification items (it never touches the
+// per-computer record that holds the Noise device key).
 
 import Foundation
 
@@ -29,12 +29,18 @@ public enum PushPipeline {
         }
         guard let peer = directory.peer(forKid: envelope.keyId) else { return nil }
         guard let computerKey = decodeBase64Url(peer.computerKey) else { return nil }
+        // The secret of THIS computer only, and only once the directory named it: an
+        // unknown kid reads nothing more. No secret → the placeholder.
+        guard let psk = PushPsk.parse(keychain.read(PushKeychainItem.psk(kid: peer.kid))) else {
+            return nil
+        }
         for key in directory.keys {
             guard let privateKey = decodeBase64Url(key.priv) else { continue }
             guard
                 let plaintext = try? openPush(
                     envelope: envelope,
                     recipientPrivateKey: privateKey,
+                    psk: psk,
                     senderPublicKey: computerKey
                 )
             else { continue }

@@ -1415,8 +1415,11 @@ export class RemoteClient {
 
   /**
    * Register this phone for push (`device/push_register`, docs/feat/mobile-push.md
-   * Design 7): the raw APNs token, the environment the build is signed for, and
-   * this phone's per-device push key. Resolves the daemon's status, so Settings
+   * Design 7): the raw APNs token, the environment the build is signed for,
+   * this phone's per-device push key, and the 32-byte secret it makes for THIS
+   * computer (`psk`, docs/feat/push-psk.md) — the params pass through unchanged,
+   * so a widened `DevicePushRegisterParams` needs nothing here. Resolves the
+   * daemon's status, so Settings
    * can say WHY notifications will not arrive (`off` / `relay-off` /
    * `relay-no-push`). Not re-sent after a drop (a fresh registration is the
    * caller's call: it re-registers on every connect anyway). An older daemon
