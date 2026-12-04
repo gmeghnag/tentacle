@@ -165,3 +165,14 @@ Red before green (§9): write the model tests first against the not-yet-existing
 - **MEDIUM (race):** `desktop-lease-view.ts` `liveOffer` result handler. A start from a cancelled attempt that resolves late calls `desktopLiveStop(leaseId)`, and a stop names only the lease. Sequence: start1 in flight → collapse → expand → attempt 2 sends start2 → start1's reply arrives → the stop kills attempt 2's stream. Attempt 2 then ends as "No direct path" after 5 s. It needs a late start1 reply, so it is narrow, and the test does not cover it. Fix: skip the stop when a newer attempt already holds `startState` inflight or done on the same lease.
 - Mutation checks and the e2e gate were not re-run by me. The executor reports three mutations, each red.
 - Checked and fine: `about:blank` is always whitelisted by react-native-webview, so `originWhitelist={[]}` does not block the page. The flag-off view is pinned equal to today's. The page holds no lease or session id.
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-05*
+
+- Privacy: no real user name or absolute home path remains in the doc. The two `/Users/` hits are placeholders.
+- Stale-stop race: `newerHolds` guards both the late-reply branch and the reject branch. The new test is red when the guard is removed from the late-reply branch (25 pass, 1 fail) and green with it. I did not mutate the reject-branch guard, so it has no test of its own. This is low severity.
+- The spike remains open. It is recorded as unverified, and the slice stays flag-off.
+- Gate: 59 pass, 0 fail across the three touched mobile test files. Lint is clean and typecheck is clean. The tree is restored.
+
+Verdict: PASS (the spike is an open item for the owner's dev-build test).
