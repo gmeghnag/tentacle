@@ -449,3 +449,18 @@ Attacks tried: wire drift (none: v3 vectors unchanged, transcript test green); r
 Gate: lint clean, typecheck clean; touched files 543 pass / 1 fail (finding 1). Mobile e2e simulator gate not run (verdict already RC; run it on the fix round since `apps/mobile/src` changed).
 
 Executor behaviour: core code careful and faithful to the plan; it skipped the mandatory Step 1 record, the Execution section and O5/O6, and committed a red gate after a commit titled "script gate failures".
+
+### Round 2
+
+*— claude-opus-5-5, 2026-12-04* (fresh context; reviewing fix commit `87b4186e`, executor claude-sonnet-5-5)
+
+**Verdict: APPROVE.** All five round-1 findings are fixed. The fix commit touches only tests, docs, README and the changelog; no production source changed.
+
+- F1 fixed: the guard test now pins three phone importers. Mutation (drop `pairing-flow.ts` from the expected list) → 4 pass / 1 fail; reverted.
+- F2 fixed, late: the Step 1 evidence (pin `41bf9b59…`, ML-KEM decaps uses `CRYPTO_memcmp` + `constant_time_select_8`, ML-DSA's only `continue`s are the FIPS 204 rejection checks) is pasted and checked by git blob id. It was recorded AFTER the code, and the doc says so. The extra `SampleInBall` declassification is FIPS 204 Algorithm 29 and reads no long-term key, so I accept it.
+- F3 fixed: the changelog fragment is present and `README.md:88-92` now says the computer uses Bun's BoringSSL and the phone uses noble.
+- F4 fixed: my own mutations now fail the new tests. Responder re-check after encaps removed (`noise-channel.ts:665`) → 77 pass / 5 fail. Initiator re-check after decaps removed → 79 pass / 3 fail.
+- F5 fixed: `vectors/README.md` documents `mldsa65-acvp.json` (commit + four SHA-256) and says plainly that `pq-crosscheck-v1.json` is self-generated.
+
+Gate: `bun run test` 24593 pass · 16 skip · 0 fail (same skip count as round 1); lint clean; typecheck clean. Tree byte-identical after each mutation. The executor's simulator run (`02-session-list`, `12-pair-declined`: GATE PASS) covers phone on noble ↔ computer on Bun; I did not re-run it.
+Still unverified: the one-off `bun build` bundle grep for `@noble/post-quantum`; the command was refused here too. The source guard test covers the imports.
